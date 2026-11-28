@@ -3559,6 +3559,13 @@ below answers 404 to everyone signed in.
 - `nameQuarantineDays` (7; 0–365): a name given or changed within this many days (`principals.name_changed_at`) is held back from matching a recipient.
 - `revealsMax` (300; 1–5000), `tieMaxNotes` (2; 1–20): the most the reveals check reads; the most notes a tie may name.
 - `judgePerOwnerDay` (300; 1–100 000), `judgeShare` (0.2; 0–1): errands' judge calls for one owner a site day, and errands' share of the site's daily judge limit (with `MEMORY.judgeShare` at most 1 together).
+  **What one errand costs at most** (milestone 1, the numbers above): `intent` 1 + the notes pass `notesCalls` + `notesPerCall` = 6 + 20
+  (six batched calls, then one call per vault note for the first 20) + `reveals` min(`revealsMax`, 20 × `revealsCalls`) ÷ 20 = 15, and 15
+  again for the one rewrite = **57 judge calls**. So 300 is 5 such errands an owner a day; **10 a day need `judgePerOwnerDay` ≥ 570**, and
+  `judgeShare` × `judge.dailyLimit` ≥ 570 for each owner errands are on for (with the default `dailyLimit` 20 000: ≥ 0.0285 an owner;
+  0.057 for two; the default 0.2 carries 7). A notes pass taken over after its lease ran out may spend its 26 again. Past either count
+  every gate closes, never passes: the ask answers `unavailable`, the pass releases nothing more, `reveals` counts every item as revealed
+  and the errand ends `unavailable (judge)` with the owner's line 「〈X〉现在没法继续，这次已结束。」.
 - `notesLeaseSeconds` (120; 10–3600): how long a notes pass holds its lease.
 - `sweepMs` (60 000; 1000–3 600 000): how often the errands' sweep runs (only while `enabled`).
 - `vaultNamed` (`"release"` | `"ask"`; `"release"`): a vault note the owner named is released, or asked about.
