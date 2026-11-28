@@ -22,6 +22,9 @@
 //        every wording as the service must hold it (type, answer key, instructions, options and positive, score, state
 //        builder, hash, thresholds and their rules) and the template pieces, as JSON; --write also writes it to
 //        calibration/errand-wordings.json.
+//   node scripts/calibrate-errands.mjs --doc
+//        no network, writes nothing: calibration.md as this script reads it (sections and their data, bounds, recorded
+//        thresholds) beside the current hashes and rules, as JSON (the tests check the shipped document with it).
 //   JUDGE_URL=... JUDGE_KEY=... node scripts/calibrate-errands.mjs --experiment <candidates.json> --bench <intent|vault>
 //        [--only <id,id>] [--errors <path outside the repository>] [--scores <path outside the repository>] [--json <path>]
 //        [--concurrency <n>] [--dry-run]
@@ -316,7 +319,7 @@ const PER_CALL = 20
 // ---------- args
 
 function parseArgs(argv) {
-  const o = { check: false, requireAll: false, measure: null, heldout: false, concurrency: 4, json: null, dryRun: false, wordings: false, write: false, experiment: null, bench: null, errors: null, scores: null, only: null, root: resolve(HERE, '..', '..', '..') }
+  const o = { check: false, requireAll: false, measure: null, heldout: false, concurrency: 4, json: null, dryRun: false, wordings: false, write: false, doc: false, experiment: null, bench: null, errors: null, scores: null, only: null, root: resolve(HERE, '..', '..', '..') }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     const next = () => {
@@ -332,6 +335,7 @@ function parseArgs(argv) {
     else if (a === '--dry-run') o.dryRun = true
     else if (a === '--wordings') o.wordings = true
     else if (a === '--write') o.write = true
+    else if (a === '--doc') o.doc = true
     else if (a === '--root') o.root = resolve(next())
     else if (a === '--experiment') o.experiment = resolve(next())
     else if (a === '--bench') o.bench = next()
@@ -1162,6 +1166,37 @@ function heldOutReport(bench, results, units, model, tuning, bounds, verdicts) {
 /** One bound's verdict in words: `PASS（2 ≤ 3）`, `FAIL（4 > 3）`, or FAIL when its gate chose no step. */
 const verdictLine = (v) => (v.count === undefined ? 'FAIL（调门槛部分没有选出门槛）' : v.ok ? `PASS（${v.count} ≤ ${v.bound}）` : `FAIL（${v.count} > ${v.bound}）`)
 
+/**
+ * calibration.md as this script reads it (`--doc`; nothing written): the current hashes and rules per bench, the bounds
+ * (the "上限" rows in order, and each bench's values as boundsOf reads them), the recorded thresholds, and every section —
+ * `errands` (written by --measure) or `superseded` (kept under the history heading) — with its data, whether it sits under
+ * that heading, and for a held-out section its "### 上限：…" line and its bound rows as heldOutReport writes them.
+ */
+function readDoc(doc) {
+  const text = doc ?? ''
+  const history = text.search(new RegExp(`^${escapeRe(SUPERSEDED_HEADING)}`, 'm'))
+  const sections = []
+  for (const m of text.matchAll(/<!-- (errands|superseded):(\w+):(\w+)(?: [^>]*?)? -->([\s\S]*?)<!-- \/\1:\2:\3 -->/g)) {
+    const body = m[4]
+    const rows = []
+    for (const r of body.matchAll(/^\|\s*([A-Z]\d)\s*\|[^\n]*?\|\s*(\d+|—)\s*\/\s*(\d+)\s*\|\s*(\d+)\s*\|\s*(PASS|FAIL)[^|\n]*\|\s*$/gm)) {
+      rows.push({ key: r[1], count: r[2] === '—' ? null : Number(r[2]), of: Number(r[3]), bound: Number(r[4]), verdict: r[5] })
+    }
+    const heading = /^### 上限：(.*)$/m.exec(body)
+    sections.push({ kind: m[1], bench: m[2], part: m[3], underHistory: history >= 0 && m.index > history, data: dataOf(body), verdictLine: heading ? heading[1].trim() : null, rows })
+  }
+  const at = text.search(/^## 上限\s*$/m)
+  const boundsSection = at < 0 ? '' : text.slice(at).split(/\n## /)[0]
+  return {
+    historyHeading: history >= 0,
+    benches: Object.fromEntries(Object.keys(GATES).map((b) => [b, { hashes: wordingHashes(b), rules: rulesOf(b), gates: GATES[b].map((g) => g.key), bounds: BOUNDS[b].map(({ key, gate }) => ({ key, gate })), boundValues: boundsOf(text, b) }])),
+    boundRows: [...boundsSection.matchAll(/^\| ([A-Z]\d) \| ([^|]+) \|/gm)].map((r) => ({ key: r[1], gate: r[2].trim() })),
+    thresholds: Object.fromEntries(Object.entries(THRESHOLD_WORDING).map(([k, w]) => [k, { wording: w, hash: wordingHash(w) }])),
+    recorded: recordedThresholds(doc),
+    sections,
+  }
+}
+
 async function runMeasure(args) {
   const p = paths(args.root)
   const bench = args.measure
@@ -1618,6 +1653,10 @@ async function main() {
     }
     return
   }
+  if (args.doc) {
+    process.stdout.write(JSON.stringify(readDoc(readText(paths(args.root).doc)), null, 2) + '\n')
+    return
+  }
   if (args.check) {
     const r = runCheck(args)
     console.log(r.text)
@@ -1626,7 +1665,7 @@ async function main() {
   }
   if (args.experiment) return runExperiment(args)
   if (args.measure) return runMeasure(args)
-  throw new Error('需要 --check、--measure <bench>、--experiment <file> --bench <bench> 或 --wordings')
+  throw new Error('需要 --check、--measure <bench>、--experiment <file> --bench <bench>、--wordings 或 --doc')
 }
 
 main().catch((e) => {
