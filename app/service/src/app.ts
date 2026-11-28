@@ -55,6 +55,8 @@ import { createProviderProbe, PROBE_GUARD, type ProviderProbe } from "./provider
 import { registerProviderRoutes } from "./providers/routes.ts";
 import { createSocialEvents, type SocialEvents } from "./social/events.ts";
 import { registerAgentContactRoutes } from "./social/agent-contact-routes.ts";
+import { registerErrandRoutes } from "./errands/routes.ts";
+import { errandsNotBuilt, type ErrandsDeps } from "./errands/seams.ts";
 import { registerSocialRoutes } from "./social/routes.ts";
 import { createConversationEvents, type ConversationEvents } from "./conversations/events.ts";
 import { registerConversationRoutes } from "./conversations/routes.ts";
@@ -122,6 +124,11 @@ export interface Deps {
    * at a local fake; none ever reaches Apple.
    */
   apns: ApnsClient | null;
+  /**
+   * Errands (托办; src/errands/seams.ts): the cross-lane functions. Step 0's value is `errandsNotBuilt` (every function rejects
+   * "errands: not built", but `sweep` and `idle`, which resolve, and `afterCommit`, which does nothing); the errands lanes build it.
+   */
+  errands: ErrandsDeps;
 }
 
 /** One registered route (a GET also yields its HEAD), as declared: method, URL pattern and schema. */
@@ -148,6 +155,11 @@ declare module "fastify" {
     agentWorker: AgentWorker;
     /** The stale-run sweep (src/agents/port-impl.ts `sweepStaleRuns`): `run()` sweeps now; the timer does it every minute. */
     staleRunSweep: { run(): Promise<number> };
+    /**
+     * The errands' sweep (`deps.errands.sweep`): `run()` sweeps now, or joins the sweep under way; its timer runs every
+     * `ERRANDS.sweepMs` only while `ERRANDS.enabled` (and once after start), and closing the app waits for a sweep under way.
+     */
+    errandsSweep: { run(): Promise<void> };
     /** Delivers queued mail in `resend` mode (src/auth/mail-sender.ts); in `outbox` mode `runOnce()` does nothing. */
     mailSender: MailSender;
     /** Who a stored message is pushed to, and the push's counters (src/push/notify.ts). */
@@ -369,6 +381,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     // Built once the app's log is there, below (its log line, and the line saying why there is none).
     webEngine: overrides.webEngine ?? null,
     apns: overrides.apns !== undefined ? overrides.apns : config.apple.push ? createApnsClient(config.apple.push) : null,
+    errands: overrides.errands ?? errandsNotBuilt,
   };
 
   const underTest = process.env.NODE_ENV === "test" || Boolean(process.env.VITEST);
@@ -571,6 +584,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     log: app.log,
     proactive,
     memory,
+    errands: deps.errands,
     toolbox:
       options.tools === false
         ? null
@@ -583,6 +597,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
             // In a group, a search that found nothing there: not here, but elsewhere (Task 8).
             elsewhere: createElsewhere({ db: deps.db, config, realtime: app.realtime, log: app.log }),
             webEngine: deps.webEngine,
+            errands: deps.errands,
           }),
   });
   const agentWorker = createAgentWorker({
@@ -611,10 +626,32 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     run: (): Promise<number> => sweepStaleRuns(agentPort, deps.db, config, app.log, (id) => agentWorker.isWorking(id) || draftRuns.has(id) || memoryRuns.has(id)),
   };
   app.decorate("staleRunSweep", staleRunSweep);
+  // The errands' sweep (lane A builds `deps.errands.sweep`): one at a time — a run while one is under way joins it — and closing the app
+  // waits for the one under way. Its timer and its first run after start only while `ERRANDS.enabled`: off, nothing of it runs by itself.
+  let errandsSweeping: Promise<void> | null = null;
+  const errandsSweep = {
+    run: (): Promise<void> => {
+      errandsSweeping ??= deps.errands.sweep().finally(() => {
+        errandsSweeping = null;
+      });
+      return errandsSweeping;
+    },
+  };
+  app.decorate("errandsSweep", errandsSweep);
+  const sweepErrands = () => {
+    errandsSweep.run().catch((err: unknown) => app.log.error({ err, metric: "errands_sweep_failed" }, "the errands' sweep failed; the next one tries again"));
+  };
+  let errandsTimer: ReturnType<typeof setInterval> | undefined;
+  app.addHook("onClose", async () => {
+    if (errandsTimer !== undefined) clearInterval(errandsTimer);
+    errandsTimer = undefined;
+    await errandsSweeping?.catch(() => {});
+  });
   let staleTimer: { stop(): Promise<void> } | undefined;
   app.addHook("onReady", async () => {
     const recovered = await recoverRuns(deps.db, config, app.log);
     if (recovered > 0) app.log.info({ recovered }, "agent runs left running by the previous start were recovered");
+    if (config.errands.enabled) sweepErrands();
     // Conversations with replies nobody has reviewed yet, and groups with flags nobody has acted on (a restart delays a review, never loses it), wait for their quiet again.
     const armed = (await memory?.resume()) ?? 0;
     if (armed > 0) app.log.info({ armed }, "conversations with replies or flags still to act on were armed");
@@ -623,6 +660,10 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     if (left > 0) app.log.info({ left }, "deleted Agents left the groups they were still in");
     agentWorker.start();
     if (options.staleRunSweep !== false) staleTimer = startStaleRunSweep(() => staleRunSweep.run(), app.log, options.staleRunSweep ?? {});
+    if (config.errands.enabled) {
+      errandsTimer = setInterval(sweepErrands, config.errands.sweepMs);
+      errandsTimer.unref();
+    }
   });
   app.addHook("onClose", async () => staleTimer?.stop());
 
@@ -648,6 +689,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   registerPrincipalRoutes(app);
   registerSocialRoutes(app);
   registerAgentContactRoutes(app);
+  registerErrandRoutes(app);
   registerConversationRoutes(app);
   registerMessageRoutes(app);
   registerAttachmentRoutes(app);
