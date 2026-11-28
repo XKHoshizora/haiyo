@@ -2,7 +2,21 @@ import type { FastifyBaseLogger } from "fastify";
 import { beforeEach, describe, expect, test } from "vitest";
 import { siteDay } from "../src/accounts/store.ts";
 import type { Config } from "../src/config.ts";
-import { askErrandJudge, INTENT, intent, type ErrandJudgeDeps } from "../src/errands/judge.ts";
+import {
+  askErrandJudge,
+  askNotes,
+  askReveals,
+  askVaultNote,
+  INTENT,
+  INTENT_QUESTION,
+  intent,
+  NAMED,
+  NAMED_QUESTION,
+  RELATED,
+  REVEALS,
+  USE,
+  type ErrandJudgeDeps,
+} from "../src/errands/judge.ts";
 import { JudgeError } from "../src/judge/client.ts";
 import { sortNote, type SortDeps } from "../src/memory/sort.ts";
 import { signUp } from "./helpers/actors.ts";
@@ -47,6 +61,10 @@ const refused = () => lines.filter((l) => l.metric === "errand_judge_refused");
 const TEXT = "让阿默去问问小林";
 const SPAN: [number, number] = [1, 3];
 
+/** A whole answer to INTENT: P(ask_contact) = `p`, the rest on `mention`, every other option 0 (they sum to 1, as the model's do). */
+const intentIs = (p: number): Record<string, number> =>
+  Object.fromEntries(Object.keys(INTENT_QUESTION.options).map((o) => [o, o === "ask_contact" ? p : o === "mention" ? 1 - p : 0]));
+
 beforeEach(async () => {
   judge.calls.splice(0);
   judge.answer(() => ({}));
@@ -55,13 +73,13 @@ beforeEach(async () => {
 });
 
 describe("intent", () => {
-  test("0.9, 0.5 and 0.49 against intentAt 0.5: yes, yes, no; each call counted in both tables before it is sent", async () => {
+  test("P(ask_contact) 0.9, 0.5 and 0.49 against intentAt 0.5: yes, yes, no; each call counted in both tables before it is sent", async () => {
     for (const [p, want] of [
       [0.9, "yes"],
       [0.5, "yes"],
       [0.49, "no"],
     ] as const) {
-      judge.answer(() => ({ intent: p }));
+      judge.answer(() => ({ intent: intentIs(p) }));
       expect(await intent(deps(), owner, TEXT, SPAN)).toBe(want);
     }
     expect(judge.calls).toHaveLength(3);
@@ -69,18 +87,48 @@ describe("intent", () => {
     expect(await siteCalls()).toBe(3);
   });
 
-  test("the state is A's typed words with the span marked, and nothing else; the question is INTENT", async () => {
-    judge.answer(() => ({ intent: 0.9 }));
+  test("the state is { said, who }: A's words unmarked and verbatim, and the text the span matched; ONE choice question, INTENT's eight options", async () => {
+    judge.answer(() => ({ intent: intentIs(0.9) }));
     await intent(deps(), owner, TEXT, SPAN);
-    expect(judge.calls[0]!.state).toBe("让【阿默】去问问小林");
-    expect(judge.calls[0]!.questions).toEqual([{ key: "intent", type: "noul", instructions: INTENT }]);
-    // A mark typed by the owner is no mark: only the service's span is one.
+    expect(judge.calls[0]!.state).toBe(JSON.stringify({ said: TEXT, who: "阿默" }));
+    expect(judge.calls[0]!.questions).toEqual([{ key: "intent", type: "choice", instructions: INTENT, options: INTENT_QUESTION.options }]);
+    expect(Object.keys(judge.calls[0]!.questions[0]!.type === "choice" ? judge.calls[0]!.questions[0]!.options : {})).toEqual([
+      "ask_contact",
+      "other_one",
+      "owner_self",
+      "forbid",
+      "about",
+      "done",
+      "mention",
+      "not_name",
+    ]);
+    // The owner's own 【】 stays as typed: nothing is marked any more.
     await intent(deps(), owner, "【小林】让阿默去", [5, 7]);
-    expect(judge.calls[1]!.state).toBe("[小林]让【阿默】去");
+    expect(JSON.parse(judge.calls[1]!.state)).toEqual({ said: "【小林】让阿默去", who: "阿默" });
+  });
+
+  test("a failed, cut-off or malformed choice answer is no answer: unavailable, never a pass nor a no", async () => {
+    const at = { intentAt: 0.5 };
+    const cases: Array<[string, () => Record<string, unknown> | Error]> = [
+      ["failed", () => new JudgeError("timeout")],
+      ["no key", () => ({})],
+      ["a noul", () => ({ intent: 0.9 })],
+      ["cut off (an option missing)", () => ({ intent: { ask_contact: 0.95, other_one: 0.05 } })],
+      ["the positive missing", () => ({ intent: Object.fromEntries(Object.entries(intentIs(0)).filter(([k]) => k !== "ask_contact")) })],
+      ["summing to 1.5", () => ({ intent: { ...intentIs(0.9), forbid: 0.5 } })],
+      ["summing to 0.5", () => ({ intent: { ...intentIs(0.5), mention: 0 } })],
+    ];
+    for (const [name, script] of cases) {
+      judge.answer(script as never);
+      expect(await intent(deps(config(at)), owner, TEXT, SPAN), name).toBe("unavailable");
+    }
+    // Whole, and low: no.
+    judge.answer(() => ({ intent: intentIs(0.1) }));
+    expect(await intent(deps(config(at)), owner, TEXT, SPAN)).toBe("no");
   });
 
   test("intentAt null: unavailable, and no call", async () => {
-    judge.answer(() => ({ intent: 0.99 }));
+    judge.answer(() => ({ intent: intentIs(0.99) }));
     expect(await intent(deps(config({ intentAt: null })), owner, TEXT, SPAN)).toBe("unavailable");
     expect(judge.calls).toHaveLength(0);
     expect(await errandCalls()).toBe(0);
@@ -96,7 +144,7 @@ describe("intent", () => {
   });
 
   test("the owner's judgePerOwnerDay used: unavailable, nothing sent, counted refused {which}", async () => {
-    judge.answer(() => ({ intent: 0.9 }));
+    judge.answer(() => ({ intent: intentIs(0.9) }));
     await seedErrands(owner, 300);
     expect(await intent(deps(), owner, TEXT, SPAN)).toBe("unavailable");
     expect(judge.calls).toHaveLength(0);
@@ -108,7 +156,7 @@ describe("intent", () => {
   });
 
   test("errands' share of the site's day reached (by any owners): unavailable, nothing sent", async () => {
-    judge.answer(() => ({ intent: 0.9 }));
+    judge.answer(() => ({ intent: intentIs(0.9) }));
     const other = (await signUp(app, `judgeother${++names}`)).id;
     await seedErrands(other, 0.2 * JUDGE.dailyLimit - 1);
     expect(await intent(deps(), owner, TEXT, SPAN)).toBe("yes");
@@ -118,7 +166,7 @@ describe("intent", () => {
   });
 
   test("two calls racing for the owner's 300th: one is sent", async () => {
-    judge.answer(() => ({ intent: 0.9 }));
+    judge.answer(() => ({ intent: intentIs(0.9) }));
     await seedErrands(owner, 299);
     const both = await Promise.all([intent(deps(), owner, TEXT, SPAN), intent(deps(), owner, TEXT, SPAN)]);
     expect([...both].sort()).toEqual(["unavailable", "yes"]);
@@ -144,7 +192,7 @@ describe("the shares of the site's day", () => {
   test("memory at its whole share leaves errands able", async () => {
     const c = config();
     await seedSite(c.memory.judgeShare * JUDGE.dailyLimit);
-    judge.answer(() => ({ sort: 0.99, intent: 0.9 }));
+    judge.answer(() => ({ sort: 0.99, intent: intentIs(0.9) }));
     expect(await sortNote(sortDeps(c), "喜欢川菜", "owner", "auto")).toEqual({ vault: true, unsure: false });
     expect(judge.calls).toHaveLength(0);
     expect(await intent(deps(c), owner, TEXT, SPAN)).toBe("yes");
@@ -153,11 +201,59 @@ describe("the shares of the site's day", () => {
   test("the site's total at dailyLimit stops both", async () => {
     const c = config({}, { judgeShare: 1 });
     await seedSite(JUDGE.dailyLimit);
-    judge.answer(() => ({ sort: 0.99, intent: 0.9 }));
+    judge.answer(() => ({ sort: 0.99, intent: intentIs(0.9) }));
     expect(await sortNote(sortDeps(c), "喜欢川菜", "owner", "auto")).toEqual({ vault: true, unsure: false });
     expect(await intent(deps(c), owner, TEXT, SPAN)).toBe("unavailable");
     expect(judge.calls).toHaveLength(0);
     expect(refused()).toEqual([expect.objectContaining({ which: "intent", reason: "site" })]);
+  });
+});
+
+describe("the notes pass's questions and reveals (errand-wordings.json)", () => {
+  const vaultIs = (written: number, pointed: number): Record<string, number> =>
+    Object.fromEntries(Object.keys(NAMED_QUESTION.options).map((o) => [o, o === "written" ? written : o === "pointed" ? pointed : o === "unrelated" ? 1 - written - pointed : 0]));
+
+  test("askNotes: one call, JSON { instruction, notes }, use_<key> / related_<key> noul questions, each wording followed by its note's line", async () => {
+    judge.answer(() => ({ use_n1: 0.7, related_n2: 0.4 }));
+    const got = await askNotes(deps(), owner, { instruction: "订周六的餐厅" }, [
+      { key: "n1", text: "喜欢川菜", vault: false },
+      { key: "n2", text: "对花生过敏", vault: true },
+    ]);
+    expect(got).toEqual(new Map([["n1", { use: 0.7 }], ["n2", { related: 0.4 }]]));
+    expect(judge.calls).toHaveLength(1);
+    expect(judge.calls[0]!.state).toBe(JSON.stringify({ instruction: "订周六的餐厅", notes: { n1: "喜欢川菜", n2: "对花生过敏" } }));
+    expect(judge.calls[0]!.questions).toEqual([
+      { key: "use_n1", type: "noul", instructions: `${USE}\n（这道题问的是 notes 里的 n1）` },
+      { key: "related_n2", type: "noul", instructions: `${RELATED}\n（这道题问的是 notes 里的 n2）` },
+    ]);
+  });
+
+  test("askVaultNote: one call for one note, the prose state, ONE six-option choice question; typed = P(written) and named = P(pointed) from that one answer", async () => {
+    judge.answer(() => ({ note: vaultIs(0.25, 0.6) }));
+    expect(await askVaultNote(deps(), owner, "告诉他我对什么过敏", "对花生过敏")).toEqual({ typed: 0.25, named: 0.6 });
+    expect(judge.calls).toHaveLength(1);
+    expect(judge.calls[0]!.state).toBe("主人对助手说的话：\n告诉他我对什么过敏\n\n助手笔记里的一条：\n对花生过敏");
+    expect(judge.calls[0]!.questions).toEqual([{ key: "note", type: "choice", instructions: NAMED, options: NAMED_QUESTION.options }]);
+    expect(await errandCalls()).toBe(1);
+  });
+
+  test("askVaultNote: a cut-off or malformed answer gives neither reading; a failed call is null — never a zero", async () => {
+    judge.answer(() => ({ note: { written: 0.9, pointed: 0.1 } }));
+    expect(await askVaultNote(deps(), owner, "i", "n")).toEqual({});
+    judge.answer(() => ({ note: { ...vaultIs(0.5, 0.4), forbidden: 0.6 } }));
+    expect(await askVaultNote(deps(), owner, "i", "n")).toEqual({});
+    judge.answer(() => ({ note: 0.9 }));
+    expect(await askVaultNote(deps(), owner, "i", "n")).toEqual({});
+    judge.answer(() => new JudgeError("timeout"));
+    expect(await askVaultNote(deps(), owner, "i", "n")).toBeNull();
+  });
+
+  test("askReveals: JSON { opening, items: { r1, … } }, reveals_r<i> noul questions with the item's line; fail closed per item", async () => {
+    judge.answer(() => ({ reveals_r1: 0.1, reveals_r3: 0.9 }));
+    const got = await askReveals(deps(config({ revealsAt: 0.5 })), owner, "开场白", ["一", "二", "三"]);
+    expect(got).toEqual({ revealed: [false, true, true], count: false });
+    expect(judge.calls[0]!.state).toBe(JSON.stringify({ opening: "开场白", items: { r1: "一", r2: "二", r3: "三" } }));
+    expect(judge.calls[0]!.questions[2]).toEqual({ key: "reveals_r3", type: "noul", instructions: `${REVEALS}\n（这道题问的是 items 里的 r3）` });
   });
 });
 

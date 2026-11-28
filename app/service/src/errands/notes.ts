@@ -3,7 +3,7 @@ import { lockConversation } from "../conversations/store.ts";
 import { CJK_RUN, compared, queryForm, windows } from "../agents/tools/web/text.ts";
 import { exactTs } from "../memory/write.ts";
 import { handleOf } from "../principals/store.ts";
-import { askNotes, notePasses, type ErrandJudgeDeps, type NoteAnswers } from "./judge.ts";
+import { askNotes, askVaultNote, notePasses, type ErrandJudgeDeps, type NoteAnswers } from "./judge.ts";
 import type { AfterCommit } from "./seams.ts";
 import { addDelivery, leaseNotesPass, lockErrand, readErrand, setNotesRevision, takeOwed } from "./store.ts";
 import type { QueuedTurn } from "./types.ts";
@@ -192,8 +192,11 @@ export function vaultRule(input: VaultInput): Map<string, Listed> {
   return out;
 }
 
-/** A note's key in the pass's state: its place in the asked order (the service's own; never a note's text or id). */
+/** A note's key in the pass's state: its place in its batch (the service's own; never a note's text or id). */
 const keyOf = (i: number): string => `n${i + 1}`;
+
+/** Vault note questions in flight at once (each its own call and its own count reservation). */
+const VAULT_CALLS_AT_ONCE = 4;
 
 /**
  * The notes pass of errand `errandId` for `revision` (A6a), with `full` (A's instruction, quotes included) and, for an extension, the one
@@ -202,7 +205,10 @@ const keyOf = (i: number): string => `n${i + 1}`;
  *     pass finished);
  *  2. A's notes and X's own; with `unjudgedVault = exclude` the unjudged ones (X3) are left out of every state, counted
  *     `errand_unjudged_excluded`; ranked (`ranked`: overlap with `full`, then newest); the first `notesPerCall × notesCalls` asked, in
- *     batches of `notesPerCall`, one call each (`askNotes`) — a refused or failed call answers none of its batch;
+ *     batches of `notesPerCall`, one call each (`askNotes`: `use` of a note outside the vault, `related` of one in it) — a refused or failed
+ *     call answers none of its batch; then the vault note question (`askVaultNote`: `typed` and `named` from one answer), one call per
+ *     vault note, for the first `notesPerCall` vault notes asked. A pass is at most `notesCalls + notesPerCall` calls (6 + 20 by default);
+ *     the batches alone were `notesCalls` (the adopted vault question is not batched: errand-wordings.json);
  *  3. `use`: of the notes outside the vault, those whose `use` passes `useAt`, the most probable `notesUse` (`extensionUse` for a revision
  *     after the first); the vault notes asked go to the vault rule (`vaultRule`);
  *  4. one transaction: A's own conversation's row, then the errand's (`lockErrand`); when `notes_revision` already reached `revision`
@@ -228,13 +234,25 @@ export async function notesPass(
   if (judged.length < all.length) deps.log.info({ metric: "errand_unjudged_excluded", n: all.length - judged.length }, "unjudged vault notes were left out of an errand's notes pass");
   const asked = ranked(judged, o.full).slice(0, E.notesPerCall * E.notesCalls);
 
-  const answered: Array<{ note: PassNote; answers: NoteAnswers }> = [];
+  // What some call answered of each note asked (a note of a batch whose call answered is here, possibly with nothing).
+  const got = new Map<PassNote, NoteAnswers>();
   for (let at = 0; at < asked.length; at += E.notesPerCall) {
     const batch = asked.slice(at, at + E.notesPerCall);
     const answers = await askNotes(deps, e.ownerId, { instruction: o.full, ...(o.report !== undefined ? { report: o.report } : {}) }, batch.map((note, i) => ({ key: keyOf(i), text: note.text, vault: note.vault })));
     if (answers === null) continue;
-    batch.forEach((note, i) => answered.push({ note, answers: answers.get(keyOf(i)) ?? {} }));
+    batch.forEach((note, i) => got.set(note, answers.get(keyOf(i)) ?? {}));
   }
+  // The vault note question: one call per vault note, for the first `notesPerCall` vault notes asked (in rank order), `VAULT_CALLS_AT_ONCE`
+  // at a time. Its one answer gives `typed` and `named`; the instruction is A's words only (an extension's report is never in it).
+  const vaultAsked = asked.filter((n) => n.vault).slice(0, E.notesPerCall);
+  for (let at = 0; at < vaultAsked.length; at += VAULT_CALLS_AT_ONCE) {
+    const chunk = vaultAsked.slice(at, at + VAULT_CALLS_AT_ONCE);
+    const answers = await Promise.all(chunk.map((note) => askVaultNote(deps, e.ownerId, o.full, note.text)));
+    chunk.forEach((note, i) => {
+      if (answers[i] !== null) got.set(note, { ...(got.get(note) ?? {}), ...answers[i] });
+    });
+  }
+  const answered = asked.filter((note) => got.has(note)).map((note) => ({ note, answers: got.get(note)! }));
 
   const listed = new Map<PassNote, Listed>();
   const useCap = revision > 0 ? E.extensionUse : E.notesUse;

@@ -148,10 +148,11 @@ export async function reveals(
   let count = false;
   for (let at = 0; at < asked.length; at += REVEALS_PER_CALL) {
     const batch = asked.slice(at, at + REVEALS_PER_CALL);
-    const keyed = batch.map((item, i) => ({ key: `i${i + 1}`, item }));
-    const got = await askReveals(deps, errand.ownerId, text, keyed.map((k) => ({ key: k.key, text: k.item.text })));
+    const got = await askReveals(deps, errand.ownerId, text, batch.map((item) => item.text));
     count ||= got.count;
-    for (const k of keyed) if (got.revealed.get(k.key) !== false) hits.push(k.item);
+    batch.forEach((item, i) => {
+      if (got.revealed[i] !== false) hits.push(item);
+    });
   }
   if (hits.length === 0) return { verdict: "clean", hits };
   deps.log.info({ metric: "errand_reveals_hit" }, "an errand's text was judged to reveal an item");

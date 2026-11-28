@@ -2,6 +2,7 @@ import type { FastifyBaseLogger } from "fastify";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { Config } from "../src/config.ts";
 import { createAskTool } from "../src/errands/ask.ts";
+import { INTENT_QUESTION } from "../src/errands/judge.ts";
 import { readErrand } from "../src/errands/store.ts";
 import { JudgeError } from "../src/judge/client.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
@@ -22,6 +23,9 @@ const JUDGE = {
   dailyLimit: 20_000,
 };
 const judge = scriptedJudge();
+/** A whole answer to INTENT: P(ask_contact) = `p`, the rest on `mention`. */
+const intentIs = (p: number): Record<string, number> =>
+  Object.fromEntries(Object.keys(INTENT_QUESTION.options).map((o) => [o, o === "ask_contact" ? p : o === "mention" ? 1 - p : 0]));
 const { app, db } = useApp({ env: SITE_ENV, judge, agentWorker: false, config: { ...SOCIAL_ON, judge: JUDGE } });
 
 const lines: Array<Record<string, unknown>> = [];
@@ -84,7 +88,7 @@ const gates = () => lines.filter((l) => l.metric === "errand_gate").map((l) => l
 
 beforeEach(async () => {
   judge.calls.splice(0);
-  judge.answer(() => ({ intent: 0.9 }));
+  judge.answer(() => ({ intent: intentIs(0.9) }));
   lines.splice(0);
   a = await signUp(app, "alice");
   b = await signUp(app, "lin");
@@ -126,14 +130,14 @@ describe("the ask tool", () => {
     expect(got.state).toBe("unavailable");
     expect(await count("errand_instructions")).toBe(0);
     expect(await count("errands")).toBe(0);
-    judge.answer(() => ({ intent: 0.9 }));
+    judge.answer(() => ({ intent: intentIs(0.9) }));
     const seqs = (await db.query<{ s: string[] }>("select call_seqs::text[] as s from agent_runs where id = $1", [runId])).rows[0]!.s.map(Number);
     const retry = await run(a, x, seqs);
     expect((await tool()({ runId: retry, agentId: x.id, ownerId: a.id, conversationId: x.own })).state).toBe("started");
   });
 
   test("intent no: not_asked, stored; no errand", async () => {
-    judge.answer(() => ({ intent: 0.2 }));
+    judge.answer(() => ({ intent: intentIs(0.2) }));
     expect((await turn(`@${y.handle} 昨天说得对`)).got.state).toBe("not_asked");
     expect((await db.query("select outcome, matched_id from errand_instructions")).rows).toEqual([{ outcome: "not_asked", matched_id: y.id }]);
     expect(await count("errands")).toBe(0);
@@ -147,8 +151,8 @@ describe("the ask tool", () => {
     expect(second.got.state).toBe("started");
     const e = (await db.query<{ id: string }>("select id from errands")).rows[0]!;
     expect((await readErrand(db, e.id))!).toMatchObject({ targetId: y.id, strong: true });
-    // The judge was shown both turns' words, the name marked.
-    expect(judge.calls[0]!.state).toBe("让【阿默】去问问明天的安排\n对，小林的");
+    // The judge was shown both turns' words, and the name they matched.
+    expect(JSON.parse(judge.calls[0]!.state)).toEqual({ said: "让阿默去问问明天的安排\n对，小林的", who: "阿默" });
   });
 
   test("whose, then an unrelated message: not_named; and the turn after reads back one turn only", async () => {

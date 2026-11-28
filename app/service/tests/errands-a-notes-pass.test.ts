@@ -60,7 +60,7 @@ const byText = (p: (text: string, question: string) => number | undefined) => (s
   const notes = (JSON.parse(state) as { notes: Record<string, string> }).notes;
   const out: ScriptedAnswers = {};
   for (const q of questions) {
-    const [question, key] = q.key.split(":") as [string, string];
+    const [question, key] = q.key.split("_") as [string, string];
     const v = p(notes[key]!, question);
     if (v !== undefined) out[q.key] = v;
   }
@@ -134,6 +134,21 @@ describe("the notes pass", () => {
     const seen = judge.calls.flatMap((_c, i) => stateNotes(i));
     expect(seen).toHaveLength(120);
     expect(seen).not.toContain("最早的一条");
+  });
+
+  test("the call arithmetic: 30 vault notes and 5 others → 2 batched calls (use / related) and one vault note call each for the first 20 vault notes", async () => {
+    for (let i = 0; i < 30; i++) await note(`保险箱第 ${i} 条`, { vault: true });
+    for (let i = 0; i < 5; i++) await note(`普通第 ${i} 条`);
+    await notesPass(deps(), errand.id, 0, { full: FULL });
+    const batched = judge.calls.filter((c) => c.state.startsWith("{"));
+    const vault = judge.calls.filter((c) => c.state.startsWith("主人对助手说的话："));
+    expect(batched.map((c) => c.questions.length)).toEqual([20, 15]);
+    expect(vault).toHaveLength(20);
+    expect(vault.every((c) => c.questions.length === 1 && c.questions[0]!.type === "choice")).toBe(true);
+    // The vault notes asked their own question are the first 20 vault notes in rank order (nothing overlaps FULL: the newest).
+    const asked = new Set(vault.map((c) => c.state.slice(c.state.lastIndexOf("\n") + 1)));
+    for (let i = 10; i < 30; i++) expect(asked.has(`保险箱第 ${i} 条`)).toBe(true);
+    expect(judge.calls).toHaveLength(2 + 20);
   });
 
   test("a batch missing 5 keys → those 5 unused, the other 15 listed", async () => {

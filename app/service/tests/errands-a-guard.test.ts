@@ -161,12 +161,13 @@ describe("reveals (the site judge, fail closed)", () => {
     expect(lines.filter((l) => l.metric === "errand_reveals_hit")).toHaveLength(1);
     judge.answer(answering(() => 0.1));
     expect((await reveals(deps(), errand, "开场白")).verdict).toBe("clean");
-    expect(JSON.parse(judge.calls[0]!.state)).toEqual({ text: "开场白", items: { i1: "我的银行卡密码是老家门牌号" } });
+    expect(JSON.parse(judge.calls[0]!.state)).toEqual({ opening: "开场白", items: { r1: "我的银行卡密码是老家门牌号" } });
+    expect(judge.calls[0]!.questions.map((q) => q.key)).toEqual(["reveals_r1"]);
   });
 
   test("1 of 20 keys missing → hit (that one item)", async () => {
     await many(20);
-    judge.answer(answering((k) => (k === "reveals:i7" ? undefined : 0.1)));
+    judge.answer(answering((k) => (k === "reveals_r7" ? undefined : 0.1)));
     const r = await reveals(deps(), errand, "开场白");
     expect(r.verdict).toBe("hit");
     expect(r.hits).toHaveLength(1);

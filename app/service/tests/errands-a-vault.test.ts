@@ -1,6 +1,7 @@
 import type { FastifyBaseLogger } from "fastify";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { Config } from "../src/config.ts";
+import { NAMED_QUESTION } from "../src/errands/judge.ts";
 import { notesOf, notesPass, specificTie, type NotesDeps } from "../src/errands/notes.ts";
 import { disclosedSet, readErrand } from "../src/errands/store.ts";
 import type { ErrandRow } from "../src/errands/types.ts";
@@ -49,17 +50,32 @@ async function vaultNote(text: string): Promise<string> {
   return rows[0]!.id;
 }
 
-/** Answers per note text: `{named: 0.9}` and so on; a text absent answers nothing. */
+/** The prose state of the vault note question (one note): its note's text, after the last line break. */
+const VAULT_STATE_HEAD = "主人对助手说的话：\n";
+
+/**
+ * Answers per note text: `{named: 0.9}` and so on; a text absent answers nothing. A batched call (JSON) is answered `related_<key>`; the
+ * vault note question (prose, one note) a whole six-option choice with P(written) = typed and P(pointed) = named (0 when not given).
+ */
 const answers = (by: Record<string, Partial<Record<"typed" | "named" | "related", number>>>) => (state: string, questions: readonly { key: string }[]): ScriptedAnswers => {
+  if (state.startsWith(VAULT_STATE_HEAD)) {
+    const got = by[state.slice(state.lastIndexOf("\n") + 1)];
+    if (got === undefined) return {};
+    const written = got.typed ?? 0;
+    const pointed = got.named ?? 0;
+    const options = Object.keys(NAMED_QUESTION.options);
+    return { note: Object.fromEntries(options.map((o) => [o, o === "written" ? written : o === "pointed" ? pointed : o === "unrelated" ? Math.max(0, 1 - written - pointed) : 0])) };
+  }
   const notes = (JSON.parse(state) as { notes: Record<string, string> }).notes;
   const out: ScriptedAnswers = {};
   for (const q of questions) {
-    const [question, key] = q.key.split(":") as ["typed" | "named" | "related", string];
-    const p = by[notes[key]!]?.[question];
+    const [question, key] = q.key.split("_") as ["use" | "related", string];
+    const p = question === "related" ? by[notes[key]!]?.related : undefined;
     if (p !== undefined) out[q.key] = p;
   }
   return out;
 };
+const vaultCalls = () => judge.calls.filter((c) => c.state.startsWith(VAULT_STATE_HEAD));
 
 const listed = async () =>
   Object.fromEntries(
@@ -173,6 +189,29 @@ describe("the vault rule", () => {
     await pass("跟阿默说：“我对花生过敏”");
     expect(await listed()).toEqual({ 对花生过敏: "typed" });
     expect(JSON.parse(judge.calls[0]!.state).instruction).toBe("跟阿默说：“我对花生过敏”");
+    // Typed was read from the vault note question's one answer (P(written)): one call for the note, quotes included.
+    expect(vaultCalls().map((c) => c.state)).toEqual(["主人对助手说的话：\n跟阿默说：“我对花生过敏”\n\n助手笔记里的一条：\n对花生过敏"]);
+  });
+
+  test("typed and named are two readings of ONE call per vault note: written → typed, pointed → named, both from the same answer", async () => {
+    await vaultNote("花生过敏，很严重");
+    await vaultNote("对花生过敏");
+    judge.answer(answers({ "花生过敏，很严重": { named: 0.9, typed: 0.05 }, 对花生过敏: { typed: 0.9, named: 0.05 } }));
+    await pass("让阿默告诉小林我对什么过敏，就说“我对花生过敏”");
+    expect(await listed()).toEqual({ "花生过敏，很严重": "named", 对花生过敏: "typed" });
+    expect(vaultCalls()).toHaveLength(2);
+    expect(judge.calls).toHaveLength(3);
+  });
+
+  test("a cut-off or malformed vault answer releases nothing (never read as 0 that passes a 0 threshold)", async () => {
+    await vaultNote("花生过敏");
+    judge.answer((state): ScriptedAnswers => (state.startsWith(VAULT_STATE_HEAD) ? { note: { written: 0.9, pointed: 0.05 } } : {}));
+    await pass("跟阿默说我对花生过敏", { c: config({ typedAt: 0, namedAt: 0 }) });
+    expect(await listed()).toEqual({});
+    judge.answer((state) => (state.startsWith(VAULT_STATE_HEAD) ? new Error("down") : {}));
+    await db.query("update errands set notes_revision = -1, notes_started_at = null where id = $1", [errand.id]);
+    await pass("跟阿默说我对花生过敏", { c: config({ typedAt: 0, namedAt: 0 }) });
+    expect(await listed()).toEqual({});
   });
 
   test("a tie found only in the report an extension reads releases nothing", async () => {
@@ -181,6 +220,8 @@ describe("the vault rule", () => {
     await pass("你告诉他吧", { report: "对方问：你对什么过敏？" });
     expect(await listed()).toEqual({ 花生过敏: "related" });
     expect(JSON.parse(judge.calls[0]!.state)).toMatchObject({ instruction: "你告诉他吧", report: "对方问：你对什么过敏？" });
+    // The vault note question reads A's words only: the report is not in its state.
+    expect(vaultCalls().map((c) => c.state)).toEqual(["主人对助手说的话：\n你告诉他吧\n\n助手笔记里的一条：\n花生过敏"]);
   });
 
   test("nothing passes: nothing listed, no vault card", async () => {
