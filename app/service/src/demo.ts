@@ -155,7 +155,7 @@ export async function seedDemo(db: Db, config: Config, auth: Auth, input: DemoIn
       // Whoever signed in with it before (an earlier review) is signed out.
       await t.query(`delete from "session" where "userId" = $1`, [known.userId]);
       // Its name, and its handle if a review changed it (the handle it gave up is its own: `reserved_handles`).
-      await t.query("update principals set display_name = $2, handle = $3 where id = $1", [reviewerId, name, handle]);
+      await t.query("update principals set display_name = $2, handle = $3, name_changed_at = now() where id = $1", [reviewerId, name, handle]);
     } else {
       const user = await runInTransaction(t, () => ctx.internalAdapter.createUser({ email, name, emailVerified: true }, { method: "admin" }));
       await runInTransaction(t, () => ctx.internalAdapter.linkAccount({ userId: user.id, providerId: "credential", accountId: user.id, password: hash }));

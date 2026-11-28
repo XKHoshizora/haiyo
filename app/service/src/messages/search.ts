@@ -1,6 +1,6 @@
 import { VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Db, Queryable, Tx } from "../db.ts";
-import { MESSAGE_COLUMNS, toStored, type MessageRow, type WireMessage } from "./model.ts";
+import { MESSAGE_COLUMNS, notReport, toStored, type MessageRow, type WireMessage } from "./model.ts";
 import { principalsOf, type SyncPrincipal } from "./principals.ts";
 import { postingRun, toWireFor, type ReadConfig } from "./read.ts";
 import { handleOf } from "../principals/store.ts";
@@ -129,6 +129,10 @@ export interface SearchRowsOptions {
    * of it) counts what is left. Absent or null: nothing is left out.
    */
   answering?: { runId: string; conversationId: string; shownFrom: number | null } | null;
+  /** Errands: never a message that is a report (`body.report`, messages/model.ts `notReport`). Absent or false: reports are found as any message. */
+  withoutReports?: boolean;
+  /** Errands: only messages this principal sent (`messages.sender_id`). Absent: any sender (as `from` says). */
+  sentBy?: string;
   limit: number;
 }
 
@@ -221,7 +225,10 @@ export async function searchRows(q: Queryable, readerId: string, o: SearchRowsOp
                                 -- a group: the calls it answers; its own conversation: by position alone (a call there
                                 -- that its context no longer shows stays findable)
                                 or (a.above is null and m.seq = any(a.calls))
-                                or (a.above is not null and m.sender_id <> a.agent_id and m.seq > a.above and m.seq <= a.covers_seq)))
+                                or (a.above is not null and m.sender_id <> a.agent_id and m.seq > a.above and m.seq <= a.covers_seq)))${
+      // Errands' two options: absent, the statement's text is exactly what it was without them.
+      o.withoutReports ? `\n        and ${notReport("m")}` : ""
+    }${o.sentBy !== undefined ? "\n        and m.sender_id = $16::uuid" : ""}
       order by m.created_at desc, m.conversation_id desc, m.seq desc
       limit $11`,
     [
@@ -240,6 +247,7 @@ export async function searchRows(q: Queryable, readerId: string, o: SearchRowsOp
       o.answering?.runId ?? null,
       o.answering?.conversationId ?? null,
       o.answering?.shownFrom ?? null,
+      ...(o.sentBy !== undefined ? [o.sentBy] : []),
     ],
   );
   return rows;

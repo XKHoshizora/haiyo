@@ -102,6 +102,7 @@ async function untilIdle(app: FastifyInstance, db: Db, backgroundWorker: boolean
   while (quiet < 2 && Date.now() < deadline) {
     await memoryCountsSettled();
     let busy = !(await idleNow(app.deps.memory?.idle.bind(app.deps.memory))) || !(await idleNow(app.deps.proactive?.idle.bind(app.deps.proactive)));
+    busy ||= !(await idleNow(() => app.deps.errands.idle()));
     busy ||= !(await idleNow(app.hasDecorator("realtime") ? () => app.realtime.idle() : undefined));
     busy ||= !(await idleNow(app.hasDecorator("push") ? () => app.push.idle() : undefined));
     if (backgroundWorker) {

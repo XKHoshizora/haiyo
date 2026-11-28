@@ -231,6 +231,15 @@ export const putOthersLimits = (body) => request("PUT", "/api/me/others-limits",
 /** The one-time notice about my one number was seen → {ok: true}. */
 export const seenOthersNotice = () => request("POST", "/api/me/others-limits/seen");
 
+// ───────── Errands (托办; app/service/README.md "Agent social", Errands): 404 until errands are built and while either switch is off
+export const withdrawErrand = (errandId) => request("POST", `/api/errands/${seg(errandId)}/withdraw`, {});
+export const endErrand = (errandId) => request("POST", `/api/errands/${seg(errandId)}/end`, {});
+/** say: whether the notes the errand's card lists may be said → (lane A) */
+export const sayErrandNotes = (errandId, say) => request("POST", `/api/errands/${seg(errandId)}/notes`, { say });
+/** kind: "owner" | "self"; say: whether this one note may be said → (lane A) */
+export const sayErrandNote = (errandId, kind, noteId, say) =>
+  request("POST", `/api/errands/${seg(errandId)}/notes/${seg(kind)}/${seg(noteId)}`, { say });
+
 export const listProviders = () => request("GET", "/api/providers"); // → {providers: [Provider]}
 /** body: {name, protocol, baseUrl, apiKey, models?} → Provider */
 export const createProvider = (body) => request("POST", "/api/providers", body);

@@ -448,6 +448,147 @@ const othersSchema = z.strictObject({
   cooldownDays: positive(30, 3650),
 });
 
+/**
+ * Errands (托办, `ERRANDS`; README "Agent social", Errands; docs/design/2026-11-28-errands-plan.md, Numbers): an owner's Agent goes and
+ * talks something over with another Agent, in a bounded thread. Off by default, and nothing of it is built until the errands lanes land.
+ * Counts are whole numbers; shares and thresholds are from 0 to 1. A `null` threshold is a closed gate: it never passes (thresholds are
+ * set only from a measurement). Weights are memory/weight.ts's; times in the unit their name says.
+ */
+export interface ErrandsConfig {
+  /** The site switch: off, nothing of errands is reachable. */
+  enabled: boolean;
+  /** Whether an errand may go to an Agent of another owner (only with `enabled`). */
+  crossOwner: boolean;
+  /** Principal ids of the owners who may start one; empty: every owner. */
+  onlyOwners: string[];
+  /** Messages a side, at most, in one thread (M1: 1). */
+  turnsPerSide: number;
+  /** How long a thread lives, in hours. */
+  lifetimeHours: number;
+  /** How often the owner may add to a thread under way. */
+  extensions: number;
+  /** Threads one owner may start a site day, and toward one other owner. */
+  threadsPerDay: number;
+  threadsPerTargetOwnerDay: number;
+  /** Turns of the asking side a site day. */
+  askerTurnsPerDay: number;
+  /** The share of the asker's daily number a thread may use, and of it the turns. */
+  askerShare: number;
+  askerTurnShare: number;
+  /** Notes the notes pass may select: to use, named, related; and to use on an extension. */
+  notesUse: number;
+  notesNamed: number;
+  notesRelated: number;
+  extensionUse: number;
+  /** Notes judged per judge call, judge calls of a notes pass, and of the reveals check. */
+  notesPerCall: number;
+  notesCalls: number;
+  revealsCalls: number;
+  /** The opening's context weight, the searches of the owner's own words, its output tokens. */
+  openingWeight: number;
+  ownWordSearches: number;
+  openingOutputTokens: number;
+  /** A step's thread weight and output tokens. */
+  stepThreadWeight: number;
+  stepOutputTokens: number;
+  /** Web searches in one step, and in a whole thread for one side. */
+  stepSearches: number;
+  threadSearchesPerSide: number;
+  /** Output tokens of a report and of an end report. */
+  reportOutputTokens: number;
+  endReportOutputTokens: number;
+  /** Interim and late reports a side, at most. */
+  interimReports: number;
+  lateReports: number;
+  /** How long the opening is held on the owner's card before it is sent, in seconds. */
+  holdSeconds: number;
+  /** The quiet window of a phone's errand pushes, in minutes. */
+  pushQuietMinutes: number;
+  /** A name given or changed within this many days is held back from matching a recipient. */
+  nameQuarantineDays: number;
+  /** The most characters the reveals check reads; the most notes a tie may name. */
+  revealsMax: number;
+  tieMaxNotes: number;
+  /** Errands' judge calls for one owner a site day, and errands' share of the site's daily judge limit. */
+  judgePerOwnerDay: number;
+  judgeShare: number;
+  /** How long a notes pass holds its lease, in seconds. */
+  notesLeaseSeconds: number;
+  /** How often the errands' sweep runs, in ms. */
+  sweepMs: number;
+  /** A vault note the owner named: released, or asked about. */
+  vaultNamed: "release" | "ask";
+  /** A vault note no judge answered on: sent, or left out (the owner's ruling of 2026-11-29: sent). */
+  unjudgedVault: "send" | "exclude";
+  /** The decision thresholds; null: closed. */
+  intentAt: number | null;
+  useAt: number | null;
+  typedAt: number | null;
+  namedAt: number | null;
+  relatedAt: number | null;
+  revealsAt: number | null;
+  waitsYesAt: number | null;
+  waitsNoAt: number | null;
+  settledYesAt: number | null;
+}
+
+/** A whole number from `min` to `max`, `fallback` when absent. */
+const whole = (fallback: number, min: number, max: number) => z.number().int().min(min).max(max).default(fallback);
+/** A threshold: null (closed) or from 0 to 1; null when absent. */
+const threshold = () => z.number().min(0).max(1).nullable().default(null);
+
+const errandsSchema = z.strictObject({
+  enabled: z.boolean().default(false),
+  crossOwner: z.boolean().default(false),
+  onlyOwners: z.array(z.uuid()).max(100).default([]),
+  turnsPerSide: whole(1, 1, 20),
+  lifetimeHours: whole(72, 1, 720),
+  extensions: whole(2, 0, 20),
+  threadsPerDay: whole(10, 1, 1000),
+  threadsPerTargetOwnerDay: whole(2, 1, 1000),
+  askerTurnsPerDay: whole(8, 1, 1000),
+  askerShare: probability(0.5),
+  askerTurnShare: probability(0.85),
+  notesUse: whole(8, 0, 50),
+  notesNamed: whole(3, 0, 20),
+  notesRelated: whole(5, 0, 20),
+  extensionUse: whole(3, 0, 50),
+  notesPerCall: whole(20, 1, 100),
+  notesCalls: whole(6, 1, 50),
+  revealsCalls: whole(15, 1, 100),
+  openingWeight: whole(4000, 1, 200_000),
+  ownWordSearches: whole(3, 0, 10),
+  openingOutputTokens: whole(800, 1, 100_000),
+  stepThreadWeight: whole(6000, 1, 200_000),
+  stepOutputTokens: whole(600, 1, 100_000),
+  stepSearches: whole(1, 0, 10),
+  threadSearchesPerSide: whole(3, 0, 20),
+  reportOutputTokens: whole(600, 1, 100_000),
+  endReportOutputTokens: whole(300, 1, 100_000),
+  interimReports: whole(3, 0, 20),
+  lateReports: whole(2, 0, 20),
+  holdSeconds: whole(10, 0, 600),
+  pushQuietMinutes: whole(10, 0, 1440),
+  nameQuarantineDays: whole(7, 0, 365),
+  revealsMax: whole(300, 1, 5000),
+  tieMaxNotes: whole(2, 1, 20),
+  judgePerOwnerDay: whole(300, 1, 100_000),
+  judgeShare: probability(0.2),
+  notesLeaseSeconds: whole(120, 10, 3600),
+  sweepMs: whole(60_000, 1000, 3_600_000),
+  vaultNamed: z.enum(["release", "ask"]).default("release"),
+  unjudgedVault: z.enum(["send", "exclude"]).default("send"),
+  intentAt: threshold(),
+  useAt: threshold(),
+  typedAt: threshold(),
+  namedAt: threshold(),
+  relatedAt: threshold(),
+  revealsAt: threshold(),
+  waitsYesAt: threshold(),
+  waitsNoAt: threshold(),
+  settledYesAt: threshold(),
+});
+
 /** How a reply that failed for a passing reason is tried again by the system (`AGENTS`; README "Agents and runs", Automatic retry). */
 export interface AgentsConfig {
   /**
@@ -838,6 +979,8 @@ const envSchema = z.object({
   SOCIAL: jsonVariable(socialSchema, socialSchema.parse({})),
   /** JSON object of the numbers bounding others' use of an Agent (see OthersConfig); every field optional, unset or empty: all defaults. */
   OTHERS: jsonVariable(othersSchema, othersSchema.parse({})),
+  /** JSON object of the errands' switches and numbers (see ErrandsConfig); every field optional, unset or empty: all defaults (off). */
+  ERRANDS: jsonVariable(errandsSchema, errandsSchema.parse({})),
   /** JSON object of how failed replies are tried again by the system (see AgentsConfig); unset or empty: the default. */
   AGENTS: jsonVariable(agentsSchema, agentsSchema.parse({})),
   /** JSON object of whether the terms and the privacy policy are required (see LegalConfig); unset or empty: not required. */
@@ -1063,6 +1206,8 @@ export interface Config {
   social: SocialConfig;
   /** What bounds others' use of an Agent. */
   others: OthersConfig;
+  /** The errands' switches and numbers. */
+  errands: ErrandsConfig;
   /** How a reply that failed for a passing reason is tried again by the system. */
   agents: AgentsConfig;
   /** Whether the terms and the privacy policy are required. */
@@ -1208,6 +1353,17 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       `Invalid configuration: ATTACHMENT_MAX_BYTES (${e.ATTACHMENT_MAX_BYTES}) must not exceed ATTACHMENT_QUOTA_BYTES (${e.ATTACHMENT_QUOTA_BYTES}): no file could be stored`,
     );
   }
+  if (e.ERRANDS.crossOwner && !e.ERRANDS.enabled) {
+    throw new Error("Invalid configuration: ERRANDS: crossOwner is true while enabled is false");
+  }
+  if (e.MEMORY.judgeShare + e.ERRANDS.judgeShare > 1) {
+    throw new Error(
+      `Invalid configuration: ERRANDS: judgeShare (${e.ERRANDS.judgeShare}) and MEMORY's judgeShare (${e.MEMORY.judgeShare}) together are more than 1`,
+    );
+  }
+  if (e.ERRANDS.waitsNoAt !== null && e.ERRANDS.waitsYesAt !== null && e.ERRANDS.waitsNoAt > e.ERRANDS.waitsYesAt) {
+    throw new Error(`Invalid configuration: ERRANDS: waitsNoAt (${e.ERRANDS.waitsNoAt}) is above waitsYesAt (${e.ERRANDS.waitsYesAt})`);
+  }
   // The per-upload deadlines govern uploads: the server-wide timeouts must never cut one off first.
   const httpRequestTimeoutMs = e.HTTP_REQUEST_TIMEOUT_MS ?? e.UPLOAD_TOTAL_TIMEOUT_MS + 60_000;
   if (e.HTTP_CONNECTION_TIMEOUT_MS <= e.UPLOAD_IDLE_TIMEOUT_MS) {
@@ -1254,6 +1410,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     whispers: e.WHISPERS,
     social: e.SOCIAL,
     others: e.OTHERS,
+    errands: e.ERRANDS,
     agents: e.AGENTS,
     legal: e.LEGAL,
     blobDir: e.BLOB_DIR,

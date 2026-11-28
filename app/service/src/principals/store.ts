@@ -187,7 +187,11 @@ export async function findAvatarSubject(
 }
 
 export async function updateDisplayName(db: Queryable, id: string, displayName: string): Promise<void> {
-  await db.query("update principals set display_name = $2 where id = $1", [id, displayName]);
+  // A new name is a name given now (`name_changed_at`, migration 080); saving the same name leaves it.
+  await db.query(
+    "update principals set display_name = $2, name_changed_at = case when display_name is distinct from $2 then now() else name_changed_at end where id = $1",
+    [id, displayName],
+  );
 }
 
 /**
