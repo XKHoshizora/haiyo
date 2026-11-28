@@ -23,6 +23,8 @@ const WHISPER_QUEUE = "whispers:";
  * under way, whose own deliveries say so.
  */
 const ENDED: ReadonlySet<string> = new Set(["told", "declined", "expired"]);
+/** Errands: the system events of an errand's cards and lines, pushed again to an open page when published again (`pushCharged`). */
+const ERRAND_EVENTS: ReadonlySet<string> = new Set(["errand", "errand_line", "errand_received", "errand_vault"]);
 /** A principal's 6th socket closes its oldest. */
 export const MAX_SOCKETS_PER_PRINCIPAL = 5;
 /** WebSocket-level ping interval; a socket that has not answered the previous ping by the next one is dropped. */
@@ -586,7 +588,11 @@ export class Hub {
     this.enqueue(conversationId, { kind: "push", principalId: owner, event: { type: "run", conversationId, agentId, run } });
   }
 
-  /** `pushChargedReply`'s delivery: the reply as `principalId` may read it now, when that carries `via`. */
+  /**
+   * `pushChargedReply`'s (and `pushNoticeAgain`'s) delivery: the message as `principalId` may read it now, when it is one a page already
+   * open must see again — a reply that now carries `via`, a memory notice, a refused message, or (errands) an errand's card or line
+   * (`ERRAND_EVENTS`) or an Agent's report (`report`), published again after a state change. Anything else is not pushed.
+   */
   private async pushCharged(conversationId: string, principalId: string, seq: number): Promise<void> {
     const [reader] = this.connectedAmong([principalId]);
     if (!reader) return;
@@ -596,8 +602,12 @@ export class Hub {
       [conversationId, seq],
     );
     if (!rows[0]) return;
-    const [message] = (await toWireForReaders(this.deps.db, [reader], [toStored(rows[0])], this.deps.config)).get(reader) ?? [];
-    if (message?.via || message?.system?.event === "memory_changed" || message?.refused) this.push(reader, { type: "message", message });
+    const stored = toStored(rows[0]);
+    const [message] = (await toWireForReaders(this.deps.db, [reader], [stored], this.deps.config)).get(reader) ?? [];
+    // An errand's card or line by its notice's event; a report by its stored body (`report`: the wire carries it only to its owner, as the
+    // errands' read adds it) — and only once the reader may read it at all (`message`).
+    const errand = message !== undefined && ((message.system !== undefined && ERRAND_EVENTS.has(message.system.event)) || (stored.body as { report?: unknown }).report === true);
+    if (message?.via || message?.system?.event === "memory_changed" || message?.refused || errand) this.push(reader, { type: "message", message });
   }
 
   /**
