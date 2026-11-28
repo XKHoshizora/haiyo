@@ -630,6 +630,8 @@ export class Hub {
       }
     }
     if (!audience) return;
+    // An Agent's report of an errand (B9) posts nothing where it runs (S): nothing of it — queued, running, ended — is pushed to anyone.
+    if (audience.report) return;
     const ownerId = audience.ownerId.toLowerCase();
     // The Agent's own conversation (`placeOf`): its owner alone. A group and a social conversation: below.
     if (audience.place === "own") {

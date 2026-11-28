@@ -185,6 +185,7 @@ type StayAlias = "m" | "am";
 const latestInStay = (m: StayAlias): string =>
   `lateral (select x.id, x.status, x.error, x.resets_at, x.dismissed_at, x.lane from agent_runs x
              where x.agent_id = ${m}.principal_id and x.conversation_id = ${m}.conversation_id and x.purpose = 'reply'
+               and x.errand_report is null
                and x.covers_seq > ${m}.joined_seq
              order by x.created_at desc, x.id desc limit 1)`;
 
@@ -243,6 +244,8 @@ export interface RunAudience {
   whisperId: string | null;
   /** The run serves an errand (`agent_runs.errand_id`): in the Agent's own conversation (an opening) nothing of it is pushed (B4a). */
   errand: boolean;
+  /** The run is an Agent's report of an errand (`errand_report`): it posts nothing where it runs, and nothing of it is pushed anywhere (B9). */
+  report: boolean;
 }
 
 /**
@@ -263,8 +266,9 @@ export async function runAudience(q: Queryable, conversationId: string, runId: s
     lane: Lane | null;
     whisper_id: string | null;
     errand: boolean;
+    report: boolean;
   }>(
-    `select c.type, a.agent_id, a.owner_id, a.whisper_id, a.errand_id is not null as errand,
+    `select c.type, a.agent_id, a.owner_id, a.whisper_id, a.errand_id is not null as errand, a.errand_report is not null as report,
             case when ${groupPlaceSql("c")} or ${socialPlaceSql("c")}
                  then array(select ms.principal_id from memberships ms where ms.conversation_id = c.id and ms.left_seq is null) end as members,
             r.status, r.dismissed_at, r.lane,
@@ -279,7 +283,7 @@ export async function runAudience(q: Queryable, conversationId: string, runId: s
   const row = rows[0];
   if (!row) return null;
   const latest = row.status === null || row.lane === null ? null : { status: row.status, dismissed_at: row.dismissed_at, lane: row.lane };
-  return { place: placeOfType(row.type, conversationId, { conversationId: row.own_conversation ?? "" }), agentId: row.agent_id, ownerId: row.owner_id, memberIds: row.members ?? [], state: groupRunState(latest, "member"), whisperId: row.whisper_id, errand: row.errand };
+  return { place: placeOfType(row.type, conversationId, { conversationId: row.own_conversation ?? "" }), agentId: row.agent_id, ownerId: row.owner_id, memberIds: row.members ?? [], state: groupRunState(latest, "member"), whisperId: row.whisper_id, errand: row.errand, report: row.report };
 }
 
 /** A run to push to its owner after the transaction that changed it commits. */

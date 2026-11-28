@@ -2,13 +2,13 @@ import { stayOf } from "../agents/summary/store.ts";
 import type { Queryable } from "../db.ts";
 import { lastToWeight, weight } from "../metering/tokens.ts";
 import { disclosedSet } from "./store.ts";
-import { withoutQuoted } from "./text.ts";
+import { withoutLinksAndCalls, withoutQuoted } from "./text.ts";
 import type { Disclosed } from "./types.ts";
 
 /**
- * Errands (托办), lane B: what a run of an errand is given to read (docs/design/2026-11-28-errands-plan.md, B4a; v2 §3.2). SQL only; no
- * logging (the caller counts). Nothing here reads notes beyond the disclosed set, hearsay, a summary, a replay, a group, a file, a report,
- * S, or anything B wrote.
+ * Errands (托办), lane B: what a run of an errand is given to read (docs/design/2026-11-28-errands-plan.md, B4a, B9; v2 §3.2, §3.5). SQL
+ * only; no logging (the caller counts). Nothing here reads notes beyond the disclosed set, hearsay, a summary, a replay, a group, a file
+ * or a report; only a report reads S (its own thread), and an opening nothing of S or of anything B wrote.
  */
 
 /**
@@ -38,6 +38,64 @@ export interface OpeningLoad {
   history: OpeningTurn[];
   /** X's replies in the history's span that were shown (`read`) and left out (`skipped`: not material-free, or before `material_since`). */
   replies: { read: number; skipped: number };
+}
+
+/** One message of the thread a report is shown, oldest first: who wrote it (`from`: a label of the system's) and its text, cleaned. */
+export interface ReportTurn {
+  from: "you" | "them" | "your_owner" | "their_owner";
+  text: string;
+  seq: number;
+}
+
+/** What `loadReport` read. */
+export interface ReportLoad {
+  /** The disclosed set at the run's own revision (`disclosedSet(q, id, {revision})`): the names, the listed notes. */
+  disclosed: Disclosed;
+  /** The thread, oldest first, newest kept to `maxWeight`. */
+  thread: ReportTurn[];
+}
+
+/**
+ * A report's input (plan B9; v2 §3.5): the disclosed set at `revision` (the run's own `errand_revision`) and the thread — the text
+ * messages of S from the errand's opening on (`created_at` ≥ `opened_at`: an older thread of the same pair in the same S is not this
+ * one's) up to `upTo` (what the run covers: the conversation's last seq when it was queued), written by X (`you`), Y (`them`), A
+ * (`your_owner`) or B (`their_owner`; the same owner's messages are `your_owner`), each through `withoutLinksAndCalls` (no address to
+ * copy, nobody to call), newest first until their weight reaches `maxWeight` (the one that crosses it keeps its newest part). System
+ * lines, fixed messages and files are never read; nor is anything outside S.
+ */
+export async function loadReport(
+  q: Queryable,
+  o: { errandId: string; revision: number; conversationId: string; upTo: number; maxWeight: number },
+): Promise<ReportLoad> {
+  const disclosed = await disclosedSet(q, o.errandId, { revision: o.revision });
+  const { rows } = await q.query<{ seq: string; who: ReportTurn["from"]; text: string | null }>(
+    `select m.seq::text as seq, m.body ->> 'text' as text,
+            case when m.sender_id = e.initiator_id then 'you' when m.sender_id = e.target_id then 'them'
+                 when m.sender_id = e.owner_id then 'your_owner' else 'their_owner' end as who
+       from errands e
+       join messages m on m.conversation_id = e.conversation_id
+      where e.id = $1 and m.conversation_id = $2 and m.seq <= $3 and m.kind = 'text'
+        and (m.body -> 'fixed') is distinct from 'true'::jsonb
+        and m.created_at >= e.opened_at
+        and m.sender_id in (e.initiator_id, e.target_id, e.owner_id, e.target_owner_id)
+      order by m.seq desc
+      limit 500`,
+    [o.errandId, o.conversationId, o.upTo],
+  );
+  const thread: ReportTurn[] = [];
+  let used = 0;
+  for (const m of rows) {
+    const text = withoutLinksAndCalls(m.text ?? "").trim();
+    if (text === "") continue;
+    const left = o.maxWeight - used;
+    const shown = weight(text) <= left ? text : lastToWeight(text, left).trim();
+    if (shown !== "") {
+      thread.push({ from: m.who, text: shown, seq: Number(m.seq) });
+      used += weight(shown);
+    }
+    if (shown !== text) break;
+  }
+  return { disclosed, thread: thread.reverse() };
 }
 
 /**

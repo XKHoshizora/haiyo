@@ -3,7 +3,7 @@ import { MICRO_PER_POINT, siteDay } from "../accounts/store.ts";
 import type { BlobStore } from "../attachments/blob.ts";
 import type { Config } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
-import { currentMembership } from "../conversations/store.ts";
+import { currentMembership, lockConversation } from "../conversations/store.ts";
 import type { Db, Tx } from "../db.ts";
 import { AppError } from "../errors.ts";
 import { admitRun, classSql, HeldBack, olderMarkSql, raiseHold, type ChargeTo } from "../metering/admit.ts";
@@ -49,7 +49,7 @@ import {
 } from "./context.ts";
 import { maxCallsOf } from "./replay.ts";
 import { contextBudget, holdsNewest, partText, type ContextEntry } from "./runtime/context.ts";
-import { loadOpening } from "../errands/loaders.ts";
+import { loadOpening, loadReport } from "../errands/loaders.ts";
 import { FINAL_LINE, RESULT_FRAMING_BYTES } from "./runtime/loop.ts";
 import { openingText, postAsAgent, standingAcknowledgement, type AgentReply } from "./conversation.ts";
 import { namePartCalls } from "./mentions.ts";
@@ -73,7 +73,7 @@ import {
   type Usage,
 } from "./runtime/port.ts";
 import { detectLanguage, type ReplyLanguage } from "./runtime/language.ts";
-import { fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, NO_NOTES, openingSystemText, OWN_WORDS_RULES, passageBudget, socialSystemText, systemText, systemTokens, type PromptNotes, type SystemText, type ToolsPrompt, type WebPrompt } from "./runtime/prompt.ts";
+import { fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, NO_NOTES, openingSystemText, OWN_WORDS_RULES, passageBudget, REPORT_TURN, reportSystemText, socialSystemText, systemText, systemTokens, type PromptNotes, type SystemText, type ToolsPrompt, type WebPrompt } from "./runtime/prompt.ts";
 import { holdSearch as preHoldSearch, SearchRefused, type HeldSearch, type RefusedBy } from "./tools/web/hold.ts";
 import { fuseLine, WEB_NO_MONEY, WEB_UNAVAILABLE } from "./tools/web/tool.ts";
 import {
@@ -106,10 +106,10 @@ import {
   type Told,
 } from "./runs.ts";
 import { originOnly } from "./origin.ts";
-import { lockAgent, type AgentRow } from "./store.ts";
+import { lockAgent, lockAgentsOf, type AgentRow } from "./store.ts";
 import type { ErrandsDeps } from "../errands/seams.ts";
 import { runEnded } from "../errands/engine.ts";
-import { endErrand, lockErrand, takeOwed } from "../errands/store.ts";
+import { addReport, endErrand, lockErrand, takeOwed } from "../errands/store.ts";
 import type { ErrandRow, ErrandStep, QueuedTurn, ReportKind } from "../errands/types.ts";
 import type { EndedRuns } from "./group-leave.ts";
 
@@ -1121,6 +1121,8 @@ export class DbAgentPort implements AgentPort {
         this.flagsOf(run.id).errand = state.errand_step;
         // An errand's opening (B4a): a run of its own kind in the owner's own conversation, its request `loadOpening`'s alone.
         if (state.errand_step === "opening") return this.openingPlan(t, run, agent, state, errand!, now);
+        // An Agent's report (B9): a run of its own kind in S, for its owner alone, its request `loadReport`'s alone.
+        if (state.errand_step === "report") return this.reportPlan(t, run, agent, state, errand!, now);
       } else if (social && (await runAccess(t, agent, state, this.deps.config)) !== "ok") return { end: ACCESS_ENDED };
       // In a group: the Agent must still be a member there (nothing else may have marked the run yet); the same in a social conversation.
       const scene = group ? await loadGroupScene(t, agent, run.conversationId) : null;
@@ -1513,8 +1515,8 @@ export class DbAgentPort implements AgentPort {
       ]);
       // An automatic retry is counted as run once it is admitted: its call is made now (not at its claim).
       if (state.auto_attempt > 0) log.info({ metric: "auto_retry_ran", attempt: state.auto_attempt }, "agent run: an automatic retry was admitted");
-      // (An errand's opening moves no read marker: nothing of it is shown to its owner, B4a.)
-      const marked = state.errand_step === "opening" ? null : await markRead(t, agent.id, run.conversationId, covers);
+      // (An errand's opening moves no read marker: nothing of it is shown to its owner, B4a; nor does a report, which leaves no trace in S, B9.)
+      const marked = state.errand_step === "opening" || state.errand_step === "report" ? null : await markRead(t, agent.id, run.conversationId, covers);
       const reasoning = resolved.reasoning;
       const planned = planRatio(ratio);
       // An acknowledgement already stands for what it answers (an earlier attempt's: a retry): it posts none.
@@ -1679,6 +1681,97 @@ export class DbAgentPort implements AgentPort {
     const loaded = loadedWith(systemWith(null), 0);
     if (!holdsNewest(loaded.entries, loaded.budget, loaded.planRatio)) return { end: TOO_SMALL };
     return { ...plain, loaded, offer: null, reserved: 0, withoutTools: null, tools: null };
+  }
+
+  /**
+   * `begin`'s first step for an Agent's report (plan B9; v2 §3.5), under `lockRun` with its errand admitted (its kind in a state that
+   * runs it): the request is `loadReport`'s and nothing else — the system text `reportSystemText` (the persona, whom it talked with, the
+   * notes the owner's card listed at the run's revision, the thread through `withoutLinksAndCalls` as material, no tool) and one fixed
+   * turn (`REPORT_TURN`). Lane `own` (caller A), not for others; no reasoning; its output at most `ERRANDS.reportOutputTokens`. The same
+   * for `final`, `late` and `interim`.
+   */
+  private async reportPlan(t: Tx, run: RunTicket, agent: AgentRow, state: RunState, errand: ErrandRow, now: Date): Promise<{ end: RunEnd } | FirstPlan> {
+    const { config, log } = this.deps;
+    let found: Resolved | null;
+    try {
+      found = await resolveModel(t, config, { ...agent, reasoning: "none" });
+    } catch (err) {
+      if (!(err instanceof KeyUnreadableError)) throw err;
+      log.error({ err, runId: run.id }, "agent run: the provider's saved key cannot be opened (PROVIDER_KEY_SECRET changed, or the value was moved or damaged)");
+      return { end: KEY_UNREADABLE };
+    }
+    if (!found) return { end: MODEL_GONE };
+    const resolved: Resolved = { ...found, call: { ...found.call, maxOutputTokens: Math.min(found.call.maxOutputTokens, config.errands.reportOutputTokens) } };
+    const key = ratioKey(resolved);
+    const ratio = await readRatio(t, key);
+    const planned = planRatio(ratio);
+    const covers = Number(state.covers_seq ?? 0);
+    const input = await loadReport(t, {
+      errandId: errand.id,
+      revision: state.errand_revision ?? errand.revision,
+      conversationId: run.conversationId,
+      upTo: covers,
+      maxWeight: config.errands.stepThreadWeight,
+    });
+    if (input.thread.length === 0) return { end: BUSY };
+    const owner = await t.query<{ display_name: string }>("select display_name from principals where id = $1", [agent.ownerId]);
+    const names = input.disclosed.names;
+    const system = reportSystemText(
+      agent,
+      { displayName: owner.rows[0]!.display_name },
+      { kind: state.errand_report ?? "final", to: { name: names.y, handle: names.yHandle }, notes: input.disclosed.notes.map((n) => n.text), thread: input.thread },
+      now,
+      config.siteTimezone,
+    );
+    const loaded: LoadedContext = {
+      system,
+      speakers: [],
+      mark: null,
+      budget: contextBudget(resolved.contextTokens, resolved.call.maxOutputTokens, system, planned, 0),
+      planRatio: planned,
+      entries: [{ role: "user", text: REPORT_TURN, attachment: null }],
+      places: [covers],
+      attachments: new Map(),
+      topicStart: 0,
+      leftOut: null,
+      summary: null,
+      refs: null,
+    };
+    if (!holdsNewest(loaded.entries, loaded.budget, loaded.planRatio)) return { end: TOO_SMALL };
+    const basis = basisOf(state, agent, levelOf(agent, state.lane, false));
+    return { basis, resolved, key, ratio, covers, loaded, offer: null, reserved: 0, withoutTools: null, tools: null, told: false, forOthers: false, social: null };
+  }
+
+  /**
+   * An Agent's report's post (plan B9): no message anywhere. Its text, cleaned as an opening's is (`openingText`: no block, cut, trimmed),
+   * is written as the report's row (`addReport`: numbered, counted, its delivery to the owner queued in the outbox) in ONE transaction
+   * under S's row, its Agents' rows and then the errand's — only while the run is still running and unmarked and its errand's state
+   * still runs its kind; then the errands' door (`AfterCommit`) delivers it. A second `final` of a side writes nothing (`addReport`).
+   * "refused" for a run ended or marked meanwhile, or an errand that no longer runs it; "empty" for a text with nothing visible.
+   */
+  private async postReport(run: RunTicket, said: Reply): Promise<"posted" | "refused" | "empty"> {
+    const text = openingText(said, null);
+    if (text === null) return "empty";
+    const written = await this.deps.db.tx(async (t): Promise<{ errandId: string } | null> => {
+      if (!(await lockConversation(t, run.conversationId))) return null;
+      await lockAgentsOf(t, run.conversationId);
+      const row = await t.query<{ status: string; interrupted: string | null; errand_id: string | null; errand_report: ReportKind | null }>(
+        "select status, interrupted, errand_id, errand_report from agent_runs where id = $1 and agent_id = $2 and conversation_id = $3",
+        [run.id, run.agentId, run.conversationId],
+      );
+      const r = row.rows[0];
+      if (!r || r.status !== "running" || r.interrupted !== null || r.errand_id === null || r.errand_report === null) return null;
+      const e = await lockErrand(t, r.errand_id);
+      if (!e || e.conversationId !== run.conversationId) return null;
+      const side = run.agentId === e.initiatorId ? "initiator" : run.agentId === e.targetId ? "target" : null;
+      const runs = r.errand_report === "interim" ? e.state === "open" : e.state === "open" || e.state === "done";
+      if (side === null || !runs) return null;
+      await addReport(t, { errandId: e.id, side, kind: r.errand_report, text });
+      return { errandId: e.id };
+    });
+    if (written === null) return "refused";
+    await this.afterErrand({ errandId: written.errandId });
+    return "posted";
   }
 
   /**
@@ -1934,6 +2027,8 @@ export class DbAgentPort implements AgentPort {
     if (as === "ack" && (flags?.place === "social" || (flags?.errand ?? null) !== null)) return "refused";
     // An errand's opening posts no message: its text goes to `acceptOpening` (B4a).
     if (flags?.errand === "opening") return this.postOpening(run, said);
+    // Nor does a report: its text is the report's row (B9).
+    if (flags?.errand === "report") return this.postReport(run, said);
     const mark = flags?.mark ?? null;
     try {
       // Errands (B3; fix round 1, ruling i): the key reflects the requests that were answered — a told passage always (it is in the
