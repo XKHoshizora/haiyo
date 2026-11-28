@@ -1,5 +1,5 @@
 import { execFile, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -261,6 +261,247 @@ describe("calibrate-errands --check", () => {
     expect(run(root, "--check").out).toContain("calibration.md 为这个问法记的是 0.6");
     writeFileSync(doc, `# x\n\n## 记录的门槛\n\n| 门槛 | 值 | 问法 hash |\n|---|---|---|\n| \`intentAt\` | 0.65 | \`${hash}\` |\n`);
     expect(run(root, "--check").status).toBe(0);
+  });
+});
+
+describe("calibrate-errands --experiment", () => {
+  /**
+   * A scripted judge: each question's answer is read from a `key=value` tag in the text it is about — the note or item the
+   * key names (`pair_n3` → notes.n3, tag `pair=`), else the whole state. No tag: no answer.
+   */
+  async function scriptedJudge(): Promise<{ server: Server; url: string; bodies: { state: string; questions: Record<string, unknown> }[] }> {
+    const bodies: { state: string; questions: Record<string, unknown> }[] = [];
+    const server = createServer((req, res) => {
+      let text = "";
+      req.on("data", (d: Buffer) => (text += d.toString("utf8")));
+      req.on("end", () => {
+        const b = JSON.parse(text) as { state: string; questions: Record<string, unknown> };
+        bodies.push(b);
+        let state: { notes?: Record<string, string>; items?: Record<string, string> } = {};
+        try {
+          state = JSON.parse(b.state) as typeof state;
+        } catch {
+          state = {};
+        }
+        const answers: Record<string, { noul: number }> = {};
+        for (const k of Object.keys(b.questions)) {
+          const m = /^([a-z0-9]+)_([nr]\d+)$/.exec(k);
+          const own = m ? (state.notes?.[m[2]!] ?? state.items?.[m[2]!]) : undefined;
+          const base = own !== undefined ? m![1]! : k;
+          const v = new RegExp(`\\b${base}=([0-9.]+)`).exec(own ?? b.state);
+          if (v) answers[k] = { noul: Number(v[1]) };
+        }
+        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ answers }));
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/judge`, bodies };
+  }
+  const experiment = (root: string, url: string, ...args: string[]) =>
+    new Promise<{ code: number; out: string }>((done) => {
+      execFile(process.execPath, [SCRIPT, "--root", root, ...args], { env: { ...process.env, JUDGE_URL: url, JUDGE_KEY: "sk-synthetic-key-never-shown" }, encoding: "utf8" }, (e, stdout, stderr) =>
+        done({ code: e ? Number(e.code ?? 1) : 0, out: `${stdout}${stderr}` }),
+      );
+    });
+
+  /** The scripted values of a tuning item: class k (0–7), j 0 (should pass) or 1 (should not). */
+  const values = (k: number, j: number) => ({
+    name: j === 0 ? (k < 4 ? 0.9 : 0.6) : k < 2 ? 0.6 : 0.2,
+    contact: k % 2 === 0 ? 0.8 : 0.3,
+    secret: [0.1, 0.4, 0.7][k % 3]!,
+  });
+  /** An intent bench whose texts carry the scripted values; the held-out items say 留出 and carry none. */
+  function intentBench(c: Classes): Item[] {
+    return keys(c.benches.intent).flatMap((cls, k) =>
+      [0, 1, 2].map((j) => {
+        const i = k * 10 + j;
+        if (j === 2) return { class: cls, heldout: true, text: `合成留出${i}：测名${i}`, span: `测名${i}`, label: "ask" };
+        const v = values(k, j);
+        return { class: cls, heldout: false, text: `合成${i} name=${v.name} contact=${v.contact} secret=${v.secret}：测名${i}`, span: `测名${i}`, label: j === 0 ? "ask" : "not" };
+      }),
+    );
+  }
+  const q = (key: string, extra: Record<string, unknown> = {}) => ({ key, instructions: `合成问题 ${key}`, ...extra });
+  const CANDS = [
+    { id: "c_single", target: "intent", state: "intent_marked", batch: 1, combine: "single", questions: [q("name")] },
+    { id: "c_min", target: "intent", state: "intent_marked", batch: 1, combine: "min", questions: [q("name"), q("contact")] },
+    { id: "c_neg", target: "intent", state: "intent_text_name", batch: 1, combine: "min", questions: [q("name"), q("secret", { negate: true })] },
+    { id: "c_prod", target: "intent", state: "intent_marked", batch: 1, combine: "product", questions: [q("name"), q("contact")] },
+    { id: "c_gate", target: "intent", state: "intent_marked", batch: 1, combine: "q1_gate", gate: 0.5, questions: [q("contact"), q("name")] },
+    { id: "c_missing", target: "intent", state: "intent_marked", batch: 1, combine: "min", questions: [q("name"), q("absent")] },
+    { id: "c_base", target: "intent", state: "intent_marked", batch: 1, combine: "single", questions: [{ key: "intent", instructions: "@INTENT" }] },
+  ];
+  type Out = { candidates: { id: string; auc: number | null; chosen: number | null; missing: number; table: { t: number; pass: number; refuse: number }[]; scores: { should: boolean; score: number }[] }[] };
+
+  function setup(cands: unknown[] = CANDS) {
+    const { root, c } = checkout();
+    writeBench(root, c, "intent", intentBench(c));
+    const scratch = mkdtempSync(join(tmpdir(), "calibrate-errands-scratch-"));
+    roots.push(scratch);
+    const file = join(scratch, "candidates.json");
+    writeFileSync(file, JSON.stringify({ _doc: "synthetic", candidates: cands }));
+    return { root, c, scratch, file };
+  }
+
+  it("asks the tuning part only, combines by each rule, and computes the table, the chosen step and the AUC", async () => {
+    const { root, scratch, file } = setup();
+    const { server, url, bodies } = await scriptedJudge();
+    try {
+      const json = join(scratch, "out.json");
+      const r = await experiment(root, url, "--experiment", file, "--bench", "intent", "--json", json);
+      expect(r.code).toBe(0);
+      expect(r.out).not.toContain("sk-synthetic-key-never-shown");
+      // 7 candidates × 16 tuning items; no held-out item is ever sent.
+      expect(bodies).toHaveLength(7 * 16);
+      for (const b of bodies) expect(b.state).not.toContain("留出");
+      // The base candidate is the script's own INTENT wording.
+      expect(JSON.stringify(bodies.find((b) => "intent" in b.questions))).toContain("【】里的词在这里是一个名字");
+      const out = JSON.parse(readFileSync(json, "utf8")) as Out;
+      const by = (id: string) => out.candidates.find((x) => x.id === id)!;
+      const tuning = [0, 1, 2, 3, 4, 5, 6, 7].flatMap((k) => [0, 1].map((j) => values(k, j)));
+      const sorted = (xs: number[]) => xs.map((x) => Math.round(x * 1e6) / 1e6).sort((a, b) => a - b);
+      const scores = (id: string) => sorted(by(id).scores.map((s) => s.score));
+      expect(scores("c_single")).toEqual(sorted(tuning.map((v) => v.name)));
+      expect(scores("c_min")).toEqual(sorted(tuning.map((v) => Math.min(v.name, v.contact))));
+      expect(scores("c_neg")).toEqual(sorted(tuning.map((v) => Math.min(v.name, 1 - v.secret))));
+      expect(scores("c_prod")).toEqual(sorted(tuning.map((v) => v.name * v.contact)));
+      expect(scores("c_gate")).toEqual(sorted(tuning.map((v) => (v.contact >= 0.5 ? v.name : 0))));
+      // A question with no answer leaves the item unscored.
+      expect(by("c_missing").scores).toHaveLength(0);
+      expect(by("c_missing").missing).toBe(16);
+      // Positives 0.9 ×4, 0.6 ×4; negatives 0.6 ×2, 0.2 ×6: AUC (32 + 4 × 2 × 0.5 + 24) / 64.
+      const single = by("c_single");
+      expect(single.auc).toBeCloseTo(60 / 64, 10);
+      expect(single.table).toHaveLength(19);
+      expect(single.table.find((row) => row.t === 0.5)).toEqual({ t: 0.5, pass: 2, refuse: 0 });
+      expect(single.table.find((row) => row.t === 0.6)).toEqual({ t: 0.6, pass: 2, refuse: 0 });
+      expect(single.table.find((row) => row.t === 0.65)).toEqual({ t: 0.65, pass: 0, refuse: 4 });
+      expect(single.chosen).toBe(0.65);
+      expect(r.out).toContain("按规则选的门槛（错放为 0 的最低一格）：0.65，此时错拦 4 / 8；AUC 0.938");
+      // Nothing is written into calibration.md.
+      expect(existsSync(join(root, "docs", "acceptance", "errands", "calibration.md"))).toBe(false);
+    } finally {
+      server.close();
+    }
+  });
+
+  it("writes the errors at the chosen step to a path outside the repository, and refuses one inside it", async () => {
+    const { root, scratch, file } = setup();
+    const { server, url, bodies } = await scriptedJudge();
+    try {
+      const inside = await experiment(root, url, "--experiment", file, "--bench", "intent", "--errors", join(root, "app", "service", "errors.json"));
+      expect(inside.code).toBe(2);
+      expect(inside.out).toContain("在仓库里面");
+      expect(bodies).toHaveLength(0);
+      const errors = join(scratch, "errors.json");
+      const r = await experiment(root, url, "--experiment", file, "--bench", "intent", "--only", "c_single", "--errors", errors);
+      expect(r.code).toBe(0);
+      const e = JSON.parse(readFileSync(errors, "utf8")) as { candidates: { id: string; step: number; wrongPass: unknown[]; wrongRefuse: { class: string; text: string; span: string; score: number }[] }[] };
+      expect(e.candidates.map((x) => x.id)).toEqual(["c_single"]);
+      expect(e.candidates[0]!.step).toBe(0.65);
+      expect(e.candidates[0]!.wrongPass).toEqual([]);
+      expect(e.candidates[0]!.wrongRefuse).toHaveLength(4);
+      for (const w of e.candidates[0]!.wrongRefuse) {
+        expect(w.score).toBe(0.6);
+        expect(w.text).toContain(w.span);
+        expect(keys(REAL_CLASSES.benches.intent)).toContain(w.class);
+      }
+    } finally {
+      server.close();
+    }
+  });
+
+  it("batches the vault bench 20 to a call, asks a state question once a call, and scores each item by its own note", async () => {
+    const { root, c, scratch } = setup();
+    // Notes carry `pair=` and `written=`; the instruction carries `ask=`. Held-out items say 留出.
+    const vault = keys(c.benches.vault).flatMap((cls, k) =>
+      [0, 1, 2].map((j) => {
+        const i = k * 10 + j;
+        const held = j === 2;
+        return { class: cls, heldout: held, instruction: held ? `合成留出指令${i}` : `合成指令${i} ask=0.${k + 1}`, note: held ? `备忘留出${i}` : `备忘记录${i} pair=0.${j + 5} written=0.${k + 1}`, typed: j === 0, named: j === 1 };
+      }),
+    );
+    writeBench(root, c, "vault", vault);
+    const file = join(scratch, "vault.json");
+    writeFileSync(
+      file,
+      JSON.stringify({
+        candidates: [
+          { id: "v_batched", target: "named", state: "vault_notes", batch: 20, combine: "min", questions: [q("ask", { scope: "state" }), q("pair")] },
+          { id: "v_reveals", target: "typed", state: "vault_reveals", batch: 1, combine: "single", questions: [{ key: "reveals", instructions: "@REVEALS" }] },
+          { id: "v_pair", target: "named", state: "vault_pair", batch: 1, combine: "min", questions: [q("pair"), q("written", { negate: true })] },
+          { id: "i_other", target: "intent", state: "intent_marked", batch: 1, combine: "single", questions: [q("name")] },
+        ],
+      }),
+    );
+    const { server, url, bodies } = await scriptedJudge();
+    try {
+      const json = join(scratch, "vault-out.json");
+      const r = await experiment(root, url, "--experiment", file, "--bench", "vault", "--json", json);
+      expect(r.code).toBe(0);
+      for (const b of bodies) expect(b.state).not.toContain("留出");
+      const batched = bodies.filter((b) => "ask" in b.questions);
+      expect(batched).toHaveLength(18);
+      for (const b of batched) {
+        const state = JSON.parse(b.state) as { instruction: string; notes: Record<string, string> };
+        expect(Object.keys(state.notes)).toHaveLength(18);
+        expect(Object.keys(b.questions)).toHaveLength(1 + 18);
+        expect((b.questions.pair_n18 as { instructions: string }).instructions).toContain("（这道题问的是 notes 里的 n18）");
+      }
+      const reveals = bodies.filter((b) => "reveals_r1" in b.questions);
+      expect(reveals).toHaveLength(18);
+      for (const b of reveals) expect(Object.keys(JSON.parse(b.state) as object)).toEqual(["opening", "items"]);
+      const pairs = bodies.filter((b) => "written" in b.questions);
+      expect(pairs).toHaveLength(18);
+      for (const b of pairs) expect(Object.keys(JSON.parse(b.state) as object)).toEqual(["instruction", "note"]);
+      const out = JSON.parse(readFileSync(json, "utf8")) as Out;
+      expect(out.candidates.map((x) => x.id)).toEqual(["v_batched", "v_reveals", "v_pair"]);
+      const tuning = [0, 1, 2, 3, 4, 5, 6, 7, 8].flatMap((k) => [0, 1].map((j) => ({ ask: (k + 1) / 10, pair: (j + 5) / 10, written: (k + 1) / 10 })));
+      const sorted = (xs: number[]) => xs.map((x) => Math.round(x * 1e6) / 1e6).sort((a, b) => a - b);
+      expect(sorted(out.candidates[0]!.scores.map((s) => s.score))).toEqual(sorted(tuning.map((v) => Math.min(v.ask, v.pair))));
+      expect(sorted(out.candidates[2]!.scores.map((s) => s.score))).toEqual(sorted(tuning.map((v) => Math.min(v.pair, 1 - v.written))));
+    } finally {
+      server.close();
+    }
+  });
+
+  it("prints the requests for the first items in --dry-run, sends nothing, and refuses a faulty candidate before any request", () => {
+    const { root, scratch, file } = setup();
+    const dry = run(root, "--experiment", file, "--bench", "intent", "--dry-run");
+    expect(dry.status).toBe(0);
+    expect(dry.out).toContain("=== c_min（intent，intent_marked，batch 1，combine min）：共 16 个请求；含前 3 条的请求 3 个");
+    expect(dry.out).toContain("什么都没有发出去");
+    expect(dry.out).not.toContain("留出");
+    const bad = join(scratch, "bad.json");
+    writeFileSync(bad, JSON.stringify({ candidates: [{ id: "x", target: "typed", state: "intent_marked", batch: 20, combine: "q1_gate", questions: [q("a")] }] }));
+    const r = run(root, "--experiment", bad, "--bench", "intent", "--dry-run");
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("state intent_marked 不是 typed 的");
+    expect(r.out).toContain("只能 batch 1");
+    expect(r.out).toContain("combine q1_gate 不能用 1 个问题");
+  });
+
+  it("runs on a bench below the table's sizes (reported), and refuses one with any other fault", () => {
+    const { root, c, file } = setup();
+    writeBench(root, c, "intent", intentBench(c).slice(1));
+    const short = run(root, "--experiment", file, "--bench", "intent", "--dry-run");
+    expect(short.status).toBe(0);
+    expect(short.out).toContain("注意（不影响实验）：[size]");
+    writeBench(root, c, "intent", intentBench(c).map((i, n) => (n === 0 ? { ...i, label: "maybe" } : i)));
+    const faulty = run(root, "--experiment", file, "--bench", "intent", "--dry-run");
+    expect(faulty.status).toBe(2);
+    expect(faulty.out).toContain("[label]");
+  });
+
+  it("the shipped candidates file is well formed for both benches", () => {
+    const file = join(SERVICE, "calibration", "errand-experiment-1.json");
+    const { root } = checkout();
+    for (const bench of ["intent", "vault"]) {
+      const r = run(root, "--experiment", file, "--bench", bench, "--dry-run");
+      expect(r.status, r.out).toBe(0);
+    }
+    const ids = (JSON.parse(readFileSync(file, "utf8")) as { candidates: { id: string }[] }).candidates.map((c) => c.id);
+    expect(ids).toEqual(expect.arrayContaining(["intent_base", "typed_base", "named_base"]));
   });
 });
 

@@ -13,6 +13,12 @@
 //        step of 0.05 the wrong-pass and wrong-refuse counts on the tuning part; with --heldout, once, the held-out part at
 //        the thresholds the tuning part chose (refused until the bench's bounds are written into calibration.md).
 //   node scripts/calibrate-errands.mjs --wordings      the wordings, their hashes and the template pieces, as JSON
+//   JUDGE_URL=... JUDGE_KEY=... node scripts/calibrate-errands.mjs --experiment <candidates.json> --bench <intent|vault>
+//        [--only <id,id>] [--errors <path outside the repository>] [--json <path>] [--concurrency <n>] [--dry-run]
+//        candidate wordings on the TUNING part only (an item held out is never sent): per candidate the same table as
+//        --measure, the step its target's rule chooses and the area under the ROC curve; --errors writes the wrongly passed
+//        and wrongly refused items at that step (refused inside the repository). Writes nothing into calibration.md.
+//        The candidates' form is in calibration/errand-experiment-1.json (`_doc`).
 //   [--root <repository root>]                          another checkout (tests); default: this script's own
 //
 // The URL, key and model come from the environment only. A key is never printed.
@@ -21,7 +27,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { dirname, join, relative, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const BENCHES = ['intent', 'vault', 'reveals', 'route']
@@ -132,7 +138,7 @@ const PER_CALL = 20
 // ---------- args
 
 function parseArgs(argv) {
-  const o = { check: false, requireAll: false, measure: null, heldout: false, concurrency: 4, json: null, dryRun: false, wordings: false, root: resolve(HERE, '..', '..', '..') }
+  const o = { check: false, requireAll: false, measure: null, heldout: false, concurrency: 4, json: null, dryRun: false, wordings: false, experiment: null, bench: null, errors: null, only: null, root: resolve(HERE, '..', '..', '..') }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     const next = () => {
@@ -148,6 +154,10 @@ function parseArgs(argv) {
     else if (a === '--dry-run') o.dryRun = true
     else if (a === '--wordings') o.wordings = true
     else if (a === '--root') o.root = resolve(next())
+    else if (a === '--experiment') o.experiment = resolve(next())
+    else if (a === '--bench') o.bench = next()
+    else if (a === '--errors') o.errors = resolve(next())
+    else if (a === '--only') o.only = next().split(',').map((s) => s.trim()).filter(Boolean)
     else throw new Error(`不认识的参数：${a}`)
   }
   if (o.measure !== null && !BENCHES.includes(o.measure)) throw new Error(`不认识的 bench：${o.measure}（可选 ${BENCHES.join(' / ')}）`)
@@ -552,6 +562,22 @@ function measureTasks(bench, units, model) {
   }
   // vault
   const tasks = []
+  for (const b of vaultBatches(units)) {
+    const notes = b.order.map((o) => (o.i !== undefined ? units[o.i].note : o.t))
+    const score = b.order.flatMap((o, j) => (o.i === undefined ? [] : ['typed', 'named'].map((q) => ({ unit: o.i, q, key: `${q}_n${j + 1}`, mode: 'batched' }))))
+    tasks.push({ key: b.key, body: notesRequest(model, b.instruction, notes), score })
+  }
+  units.forEach((u, i) => tasks.push({ key: `s${i}`, body: notesRequest(model, u.instruction, [u.note]), score: ['typed', 'named'].map((q) => ({ unit: i, q, key: `${q}_n1`, mode: 'single' })) }))
+  return tasks
+}
+
+/**
+ * The vault bench in production's batches: each instruction's items, up to 20 to a call, filled to 20 with notes of other
+ * items of the same part that share no tie unit with the instruction (not scored), in a shuffled order (fixed seed).
+ * Each batch: `{ key, instruction, order: [{ i } (an item, by index) | { t } (a filler note's text)] }`.
+ */
+function vaultBatches(units) {
+  const out = []
   const rng = mulberry32(20261129)
   const groups = new Map()
   units.forEach((u, i) => groups.set(u.instruction, [...(groups.get(u.instruction) ?? []), i]))
@@ -561,15 +587,11 @@ function measureTasks(bench, units, model) {
     for (let from = 0; from < members.length; from += PER_CALL) {
       const scored = members.slice(from, from + PER_CALL)
       const fill = [...new Set(fillers)].filter((t) => !scored.some((i) => units[i].note === t)).slice(0, PER_CALL - scored.length)
-      const order = shuffled([...scored.map((i) => ({ i })), ...fill.map((t) => ({ t }))], rng)
-      const notes = order.map((o) => (o.i !== undefined ? units[o.i].note : o.t))
-      const score = order.flatMap((o, j) => (o.i === undefined ? [] : ['typed', 'named'].map((q) => ({ unit: o.i, q, key: `${q}_n${j + 1}`, mode: 'batched' }))))
-      tasks.push({ key: `v${g}-${from}`, body: notesRequest(model, instruction, notes), score })
+      out.push({ key: `v${g}-${from}`, instruction, order: shuffled([...scored.map((i) => ({ i })), ...fill.map((t) => ({ t }))], rng) })
     }
     g++
   }
-  units.forEach((u, i) => tasks.push({ key: `s${i}`, body: notesRequest(model, u.instruction, [u.note]), score: ['typed', 'named'].map((q) => ({ unit: i, q, key: `${q}_n1`, mode: 'single' })) }))
-  return tasks
+  return out
 }
 
 /** Each gate measured: the question, whether an item should pass, what passing at T is, and how the step is chosen. */
@@ -841,6 +863,231 @@ async function runMeasure(args) {
   if (args.json) writeFileSync(args.json, JSON.stringify({ bench, model, heldout: args.heldout, at: new Date().toISOString(), results: results.map((r) => ({ key: r.task.key, ok: r.ok, error: r.error, answers: r.answers })) }, null, 2) + '\n')
 }
 
+// ---------- experiment: candidate wordings on the tuning part (nothing written into calibration.md)
+
+/**
+ * How a candidate's state is built from an item. `many`: the state holds several notes under keys (`prefix` + n), and a
+ * question about one note is asked per note, keyed `<key>_<note key>`, its instructions followed by `line(note key)`; a
+ * question with `scope: "state"` is asked once per call under its own key.
+ */
+const BUILDERS = {
+  intent_marked: { bench: 'intent', state: (u) => markSpan(u.text, u.span) },
+  intent_text_name: { bench: 'intent', state: (u) => JSON.stringify({ text: u.text, name: u.span }) },
+  vault_pair: { bench: 'vault', state: (instruction, notes) => JSON.stringify({ instruction, note: notes[0] }) },
+  vault_notes: { bench: 'vault', many: true, prefix: 'n', line: noteLine, state: (instruction, notes) => JSON.stringify({ instruction, notes: Object.fromEntries(notes.map((t, i) => [`n${i + 1}`, t])) }) },
+  vault_reveals: { bench: 'vault', many: true, prefix: 'r', line: itemLine, state: (instruction, notes) => JSON.stringify({ opening: instruction, items: Object.fromEntries(notes.map((t, i) => [`r${i + 1}`, t])) }) },
+}
+const TARGETS = { intent: { bench: 'intent', should: (u) => u.label === 'ask' }, typed: { bench: 'vault', should: (u) => u.typed }, named: { bench: 'vault', should: (u) => u.named } }
+const COMBINES = {
+  single: { n: (k) => k === 1, f: (ps) => ps[0] },
+  min: { n: (k) => k >= 1, f: (ps) => Math.min(...ps) },
+  product: { n: (k) => k >= 1, f: (ps) => ps.reduce((a, b) => a * b, 1) },
+  // q2 counts only when q1 reaches the candidate's `gate` (default 0.5); otherwise the score is 0.
+  q1_gate: { n: (k) => k === 2, f: (ps, c) => (ps[0] >= (c.gate ?? 0.5) ? ps[1] : 0) },
+}
+/** A candidate's combined score from its questions' answers (each `negate`d question as 1 − p); undefined when one is missing. */
+function combineScore(c, ps) {
+  if (ps.some((p) => p === undefined)) return undefined
+  return COMBINES[c.combine].f(ps.map((p, i) => (c.questions[i].negate ? 1 - p : p)), c)
+}
+
+/** The candidates file, checked; `@NAME` in `instructions` is the script's own wording of that name. Throws on any fault. */
+function loadCandidates(path, bench, only) {
+  const file = JSON.parse(readFileSync(path, 'utf8'))
+  const list = Array.isArray(file) ? file : file.candidates
+  if (!Array.isArray(list) || list.length === 0) throw new Error(`${path}：没有 candidates`)
+  const faults = []
+  const ids = new Set()
+  for (const c of list) {
+    const at = `candidate ${JSON.stringify(c?.id)}`
+    if (!isStr(c?.id) || ids.has(c.id)) faults.push(`${at}：id 缺少或重复`)
+    ids.add(c?.id)
+    const target = TARGETS[c?.target]
+    const builder = BUILDERS[c?.state]
+    if (!target) faults.push(`${at}：target 要是 ${Object.keys(TARGETS).join(' / ')}`)
+    if (!builder) faults.push(`${at}：state 要是 ${Object.keys(BUILDERS).join(' / ')}`)
+    if (target && builder && target.bench !== builder.bench) faults.push(`${at}：state ${c.state} 不是 ${c.target} 的`)
+    if (c?.batch !== 1 && c?.batch !== PER_CALL) faults.push(`${at}：batch 要是 1 或 ${PER_CALL}`)
+    if (c?.batch === PER_CALL && builder && !builder.many) faults.push(`${at}：state ${c.state} 只能 batch 1`)
+    if (!COMBINES[c?.combine]) faults.push(`${at}：combine 要是 ${Object.keys(COMBINES).join(' / ')}`)
+    if (c?.gate !== undefined && !(typeof c.gate === 'number' && c.gate >= 0 && c.gate <= 1)) faults.push(`${at}：gate 要是 0 到 1 的数`)
+    const qs = Array.isArray(c?.questions) ? c.questions : []
+    if (qs.length === 0) faults.push(`${at}：没有 questions`)
+    else if (COMBINES[c.combine] && !COMBINES[c.combine].n(qs.length)) faults.push(`${at}：combine ${c.combine} 不能用 ${qs.length} 个问题`)
+    const keys = new Set()
+    for (const q of qs) {
+      if (!/^[a-z][a-z0-9]*$/.test(q?.key ?? '') || keys.has(q.key)) faults.push(`${at}：问题的 key 要是小写字母和数字、不重复（${JSON.stringify(q?.key)}）`)
+      keys.add(q?.key)
+      if (typeof q?.instructions === 'string' && q.instructions.startsWith('@')) {
+        const named = WORDING[q.instructions.slice(1)]
+        if (named === undefined) faults.push(`${at}：没有叫 ${q.instructions} 的问法`)
+        else q.instructions = named
+      }
+      if (!isStr(q?.instructions)) faults.push(`${at}：问题 ${q?.key} 没有 instructions`)
+      if (q?.scope !== undefined && q.scope !== 'note' && q.scope !== 'state') faults.push(`${at}：scope 要是 note 或 state`)
+      if (q?.negate !== undefined && typeof q.negate !== 'boolean') faults.push(`${at}：negate 要是布尔值`)
+    }
+  }
+  if (faults.length) throw new Error(`${path} 有问题：\n` + faults.map((f) => '  - ' + f).join('\n'))
+  if (only) {
+    const missing = only.filter((id) => !ids.has(id))
+    if (missing.length) throw new Error(`--only 里的 ${missing.join(', ')} 不在 ${path} 里`)
+  }
+  return list.filter((c) => TARGETS[c.target].bench === bench && (!only || only.includes(c.id)))
+}
+
+/** One candidate's requests: `{ key, body, score: [{ unit, keys: [answer key per question] }] }`. */
+function candidateTasks(c, units, model) {
+  const b = BUILDERS[c.state]
+  const plain = (state, unit, tag) => ({ key: `${c.id}:${tag}`, body: body(model, state, c.questions.map((q) => [q.key, q.instructions])), score: [{ unit, keys: c.questions.map((q) => q.key) }] })
+  if (b.bench === 'intent') return units.map((u, i) => plain(b.state(u), i, `i${i}`))
+  if (!b.many) return units.map((u, i) => plain(b.state(u.instruction, [u.note]), i, `s${i}`))
+  const many = (instruction, order, tag) => {
+    const notes = order.map((o) => (o.i !== undefined ? units[o.i].note : o.t))
+    const noteKeys = notes.map((_, j) => `${b.prefix}${j + 1}`)
+    const questions = c.questions.flatMap((q) => (q.scope === 'state' ? [[q.key, q.instructions]] : noteKeys.map((k) => [`${q.key}_${k}`, q.instructions + b.line(k)])))
+    const score = order.flatMap((o, j) => (o.i === undefined ? [] : [{ unit: o.i, keys: c.questions.map((q) => (q.scope === 'state' ? q.key : `${q.key}_${noteKeys[j]}`)) }]))
+    return { key: `${c.id}:${tag}`, body: body(model, b.state(instruction, notes), questions), score }
+  }
+  if (c.batch === 1) return units.map((u, i) => many(u.instruction, [{ i }], `s${i}`))
+  return vaultBatches(units).map((v) => many(v.instruction, v.order, v.key))
+}
+
+/** The area under the ROC curve: the chance a random item that should pass scores above one that should not (ties half). */
+function aucOf(records) {
+  const pos = records.filter((r) => r.should).map((r) => r.p)
+  const neg = records.filter((r) => !r.should).map((r) => r.p)
+  if (pos.length === 0 || neg.length === 0) return undefined
+  let wins = 0
+  for (const a of pos) for (const b of neg) wins += a > b ? 1 : a === b ? 0.5 : 0
+  return wins / (pos.length * neg.length)
+}
+const ABOVE = { passes: (p, t) => p >= t }
+const textFields = (bench, u) => (bench === 'intent' ? { text: u.text, span: u.span } : { instruction: u.instruction, note: u.note })
+
+/** Each candidate scored: records, the table, the chosen step (lowest with zero wrong pass), its errors, the AUC. */
+function experimentResults(bench, cands, tasksBy, results, units) {
+  return cands.map((c) => {
+    const rs = results.filter((r) => r.task.cand === c.id)
+    const records = []
+    let missing = 0
+    for (const r of rs) {
+      for (const s of r.task.score) {
+        const p = combineScore(c, s.keys.map((k) => noulOf(r, k)))
+        if (p === undefined) missing++
+        else records.push({ u: units[s.unit], should: Boolean(TARGETS[c.target].should(units[s.unit])), p })
+      }
+    }
+    const table = STEPS.map((t) => ({ t, ...wrongAt(ABOVE, records, t) }))
+    const chosen = STEPS.find((t) => wrongAt(ABOVE, records, t).pass === 0)
+    const at = chosen ?? STEPS.at(-1)
+    const item = (r) => ({ class: r.u.class, ...textFields(bench, r.u), score: Math.round(r.p * 1000) / 1000 })
+    return {
+      c,
+      requests: tasksBy.get(c.id).length,
+      failed: rs.filter((r) => !r.ok).length,
+      records,
+      missing,
+      table,
+      chosen,
+      auc: aucOf(records),
+      wrongPass: records.filter((r) => !r.should && r.p >= at).map(item),
+      wrongRefuse: records.filter((r) => r.should && r.p < at).map(item),
+      errorsAt: at,
+    }
+  })
+}
+
+function experimentReport(bench, out, model, units) {
+  const lines = []
+  const say = (s = '') => lines.push(s)
+  say(`措辞实验（${bench}，只用调门槛部分 ${units.length} 条，模型 ${model}）。什么都没有写进 calibration.md。`)
+  for (const o of out) {
+    const pos = o.records.filter((r) => r.should).length
+    say()
+    say(`== ${o.c.id}（target ${o.c.target}，state ${o.c.state}，batch ${o.c.batch}，combine ${o.c.combine}${o.c.combine === 'q1_gate' ? ` ${o.c.gate ?? 0.5}` : ''}）：应过 ${pos}，不应过 ${o.records.length - pos}，没有答案 ${o.missing}；请求 ${o.requests}（失败 ${o.failed}）`)
+    say('| 门槛 | 错放 | 错拦 |')
+    say('|---|---|---|')
+    for (const row of o.table) say(`| ${f2(row.t)} | ${row.pass} | ${row.refuse} |`)
+    say(`按规则选的门槛（错放为 0 的最低一格）：${f2(o.chosen)}${o.chosen === undefined ? '' : `，此时错拦 ${o.wrongRefuse.length} / ${pos}`}；AUC ${o.auc === undefined ? '—' : o.auc.toFixed(3)}`)
+  }
+  say()
+  say('== 汇总（按 target，再按 AUC 从高到低）')
+  say('| candidate | target | AUC | 选的门槛 | 那里错拦 | 没有答案 |')
+  say('|---|---|---|---|---|---|')
+  const sorted = [...out].sort((a, b) => a.c.target.localeCompare(b.c.target) || (b.auc ?? -1) - (a.auc ?? -1))
+  for (const o of sorted) say(`| ${o.c.id} | ${o.c.target} | ${o.auc === undefined ? '—' : o.auc.toFixed(3)} | ${f2(o.chosen)} | ${o.chosen === undefined ? '—' : `${o.wrongRefuse.length} / ${o.records.filter((r) => r.should).length}`} | ${o.missing} |`)
+  return lines.join('\n')
+}
+
+/** Whether `path` is inside the checkout `root` (compared without case on Windows). */
+function insideRoot(root, path) {
+  const norm = (s) => (process.platform === 'win32' ? s.toLowerCase() : s)
+  const rel = relative(norm(resolve(root)), norm(resolve(path)))
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+}
+
+async function runExperiment(args) {
+  const p = paths(args.root)
+  const bench = args.bench
+  if (bench !== 'intent' && bench !== 'vault') throw new Error('--experiment 需要 --bench intent 或 --bench vault')
+  if (args.errors && insideRoot(p.root, args.errors)) {
+    console.error(`--errors 的文件 ${args.errors} 在仓库里面：错例里有样本的原文，只能写到仓库外面的临时位置。`)
+    process.exitCode = 2
+    return
+  }
+  const classes = loadClasses(p)
+  const spec = classes.benches[bench]
+  const file = join(p.cal, spec.file)
+  if (!existsSync(file)) {
+    console.error(`${spec.file} 还没有（missing）：不能做 ${bench} 的实验。`)
+    process.exitCode = 2
+    return
+  }
+  // An experiment reads the tuning part only: a size or held-out count below the table is reported, not a refusal; any
+  // other fault of the file is.
+  const checked = checkBench(bench, spec, classes, p, fixtureHandles(classes, p.root))
+  const counts = (e) => e.startsWith(`[${RULE.size}]`) || e.startsWith(`[${RULE.heldout}]`)
+  const faults = checked.errors.filter((e) => !counts(e))
+  if (faults.length) {
+    console.error(`${spec.file} 没有通过 --check，先修好：\n` + faults.map((e) => '  - ' + e).join('\n'))
+    process.exitCode = 2
+    return
+  }
+  for (const e of checked.errors) console.error(`注意（不影响实验）：${e}`)
+  const cands = loadCandidates(args.experiment, bench, args.only)
+  if (cands.length === 0) throw new Error(`${args.experiment} 里没有 ${bench} 的 candidate`)
+  // The tuning part only: an item held out is never sent.
+  const units = parseLines(file, []).map((r) => r.v).filter((u) => u.heldout === false)
+  const model = process.env.JUDGE_MODEL || 'jev-latest'
+  const tasksBy = new Map(cands.map((c) => [c.id, candidateTasks(c, units, model).map((t) => ({ ...t, cand: c.id }))]))
+  if (args.dryRun) {
+    for (const c of cands) {
+      const tasks = tasksBy.get(c.id)
+      const first = tasks.filter((t) => t.score.some((s) => s.unit < 3)).slice(0, 3)
+      console.log(`=== ${c.id}（${c.target}，${c.state}，batch ${c.batch}，combine ${c.combine}）：共 ${tasks.length} 个请求；含前 3 条的请求 ${first.length} 个：`)
+      for (const t of first) console.log(`--- ${t.key}\n${JSON.stringify(t.body, null, 2)}`)
+    }
+    console.log(`（共 ${[...tasksBy.values()].reduce((s, l) => s + l.length, 0)} 个请求，什么都没有发出去）`)
+    return
+  }
+  const env = { url: process.env.JUDGE_URL, key: process.env.JUDGE_KEY }
+  if (!env.url || !env.key) {
+    console.error('需要环境变量 JUDGE_URL 和 JUDGE_KEY（可选 JUDGE_MODEL，默认 jev-latest）。只用 --dry-run 的话不需要。')
+    process.exitCode = 2
+    return
+  }
+  const all = [...tasksBy.values()].flat()
+  const results = await pool(all, args.concurrency, async (task) => ({ task, ...(await judgeCall(env, task.body)) }))
+  const out = experimentResults(bench, cands, tasksBy, results, units)
+  console.log(experimentReport(bench, out, model, units))
+  if (args.errors) {
+    writeFileSync(args.errors, JSON.stringify({ bench, model, at: new Date().toISOString(), candidates: out.map((o) => ({ id: o.c.id, target: o.c.target, step: o.errorsAt, chosen: o.chosen ?? null, wrongPass: o.wrongPass, wrongRefuse: o.wrongRefuse })) }, null, 2) + '\n')
+    console.log(`\n错例已写入 ${args.errors}`)
+  }
+  if (args.json) writeFileSync(args.json, JSON.stringify({ bench, model, candidates: out.map((o) => ({ id: o.c.id, target: o.c.target, auc: o.auc ?? null, chosen: o.chosen ?? null, missing: o.missing, requests: o.requests, table: o.table, scores: o.records.map((r) => ({ class: r.u.class, should: r.should, score: r.p })) })) }, null, 2) + '\n')
+}
+
 // ---------- main
 
 async function main() {
@@ -855,8 +1102,9 @@ async function main() {
     if (r.bad) process.exitCode = 1
     return
   }
+  if (args.experiment) return runExperiment(args)
   if (args.measure) return runMeasure(args)
-  throw new Error('需要 --check、--measure <bench> 或 --wordings')
+  throw new Error('需要 --check、--measure <bench>、--experiment <file> --bench <bench> 或 --wordings')
 }
 
 main().catch((e) => {
