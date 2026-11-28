@@ -367,8 +367,12 @@ export function setAvatarVersion(state, principalId, version) {
 
 // ───────── a reply in progress (runs and their streams)
 
-/** Whether `m` is a message of the conversation's Agent (its reply), not a notice. */
-const fromAgent = (conv, m) => conv.type === "agent" && Boolean(conv.agentId) && m.senderId === conv.agentId && m.kind !== "system";
+/**
+ * Whether `m` is a message of the conversation's Agent (its reply), not a notice. An errand's report (`report`, 托办) is never a reply:
+ * it is delivered by the outbox, not posted by a run the owner is shown, so it neither ends nor hides a reply being written (fix round 1,
+ * finding 3).
+ */
+const fromAgent = (conv, m) => conv.type === "agent" && Boolean(conv.agentId) && m.senderId === conv.agentId && m.kind !== "system" && m.report !== true;
 
 /**
  * Messages arrived while the conversation's run is running; is one of them its reply (one run at a time, posted before

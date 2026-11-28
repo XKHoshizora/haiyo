@@ -6,7 +6,8 @@ import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, screen, within } from "@testing-library/react";
 import { A1, AG1, BO, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, notice, runOf, syncOf, wire } from "./fixtures.js";
-import { click, installBrowser, openApp, push } from "./harness.jsx";
+import { click, elapse, installBrowser, openApp, push } from "./harness.jsx";
+import * as M from "../src/data/model.js";
 import { LINE_CODES, lineText } from "../src/data/errandCopy.js";
 import { activityLine } from "../src/pages/AgentChatBits.jsx";
 
@@ -117,6 +118,41 @@ describe("the errand's lines", () => {
     const { transport } = await openChat(BASE);
     await push(transport, { type: "message", message: line(4, "ended_other") });
     expect(li(4).textContent).toBe("对方结束了这次对话。");
+  });
+});
+
+describe("a report while X answers the owner (fix round 1, finding 3)", () => {
+  const bubble = () => document.querySelector("ol.messages li.streaming .bubble");
+
+  it("does not end or hide the reply being written; the reply itself still does", async () => {
+    const { transport } = await openChat(BASE);
+    await push(transport, { type: "run", conversationId: A1, run: runOf(R1, "running") });
+    await push(transport, { type: "delta", conversationId: A1, runId: R1, text: "我想一下" });
+    await elapse(2000);
+    expect(bubble()?.textContent).toContain("我想一下");
+    // X's report of an errand lands now (an outbox delivery, not this run's reply).
+    await push(transport, { type: "message", message: report(4, "小米回复了。") });
+    expect(li(4).querySelector(".errand-report-text").textContent).toBe("小米回复了。");
+    await push(transport, { type: "delta", conversationId: A1, runId: R1, text: "，好了" });
+    await elapse(2000);
+    expect(bubble()?.textContent).toContain("我想一下，好了");
+    // The run's own reply ends it.
+    await push(transport, { type: "message", message: wire(A1, 5, AG1, "我想一下，好了。") });
+    await push(transport, { type: "run", conversationId: A1, run: runOf(R1, "done") });
+    expect(bubble()).toBeNull();
+  });
+
+  it("in the model: a pushed report keeps the run unposted and its stream; a report held after `since` is not its reply either", () => {
+    const sync = syncOf([agentConv(A1, AG1, { lastSeq: 3, readSeq: 3 })], BASE, [...PRINCIPALS, agentPrincipal()]);
+    let s = M.applyAgents(M.applySync(M.initial(), sync), [agentOf(AG1, { model: SITE_FREE })]);
+    s = M.applyRun(s, A1, runOf(R1, "running"));
+    s = M.applyDelta(s, { conversationId: A1, runId: R1, text: "我想" });
+    s = M.applyMessage(s, report(4, "小米回复了。")).state;
+    expect(s.runs[A1].posted).toBeFalsy();
+    expect(s.streams[R1]?.text).toBe("我想");
+    // A run learned of later (a fetch, not ordered) whose start was before the report: the report is not its reply.
+    const fetched = M.applyRun(M.applySync(M.initial(), syncOf([agentConv(A1, AG1, { lastSeq: 4, readSeq: 4 })], [...BASE, report(4, "小米回复了。")], [...PRINCIPALS, agentPrincipal()])), A1, runOf(R1, "running"), { since: 3 });
+    expect(fetched.runs[A1].posted).toBeFalsy();
   });
 });
 
