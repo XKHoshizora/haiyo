@@ -9,7 +9,9 @@ import { isRunEnd, type AgentPort, type Prepared } from "../src/agents/runtime/p
 import { TOOL_MATERIAL } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import { siteDateTime } from "../src/agents/tools/clock.ts";
+import { ASK_AGENT } from "../src/agents/tools/ask.ts";
 import { createToolbox, CURRENT_TIME, READ_FILE, SEARCH_MESSAGES, SEARCH_WEB } from "../src/agents/tools/index.ts";
+import { errandsNotBuilt } from "../src/errands/seams.ts";
 import type { WebEngine, WebResult, WebSearchError } from "../src/agents/tools/web/engine.ts";
 import { WEB_QUERY_PRIVATE } from "../src/agents/tools/web/tool.ts";
 import { PROTOCOLS, type Config, type WebSearchConfig } from "../src/config.ts";
@@ -435,5 +437,27 @@ describe("the facts have one reader", () => {
       }
     const logged = logLines.join("\n");
     for (const s of [QUERY, EXCERPT_NOTE, "news2.example.com", "摘要内容", "新闻标题"]) expect([s, logged.includes(s)]).toEqual([s, false]);
+  });
+});
+
+describe("errands B11: a tooled request whose history holds no ask_agent call", () => {
+  it("is shown that history exactly as before, ask_agent offered or not (its pin may change only with an ask_agent call in it)", async () => {
+    // Errands and the social switch on, and an `ask` to hand the toolbox: the reply is offered ask_agent too.
+    const errandsOn: Config = { ...webConfig(), errands: { ...app.deps.config.errands, enabled: true }, social: { ...app.deps.config.social, enabled: true } };
+    const asking = (gateway: ScriptedGateway) => {
+      const { db: pool, blobs, conversations, reads, searches } = app.deps;
+      const errands = { ...errandsNotBuilt, ask: async () => ({ state: "not_asked" as const }) };
+      const toolbox = createToolbox({ db: pool, blobs, searches, config: errandsOn, log: app.log, webEngine: fakeEngine(), errands });
+      const port = createAgentPort({ db: pool, config: errandsOn, blobs, realtime: app.realtime, conversations, reads, log: app.log, toolbox, errands });
+      return { port, worker: createAgentWorker({ port, models: gateway, runTimeoutMs: errandsOn.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: errandsOn.tools }) };
+    };
+    const plain = await searchedThenAsked("rpq");
+    const gateway = scriptedGateway();
+    const offered = await searchedThenAsked("rpr", gateway, fakeEngine(), asking(gateway));
+    expect((plain.later.tools ?? []).map((t) => t.name)).not.toContain(ASK_AGENT);
+    expect((offered.later.tools ?? []).map((t) => t.name)).toContain(ASK_AGENT);
+    // The same turns, the replayed call's id aside (made from each reply's own message id).
+    const turns = (call: ModelCall) => JSON.stringify(shape(call)).replace(/"id":"[0-9a-f]{22}"/g, '"id":"…"');
+    expect(turns(offered.later)).toBe(turns(plain.later));
   });
 });

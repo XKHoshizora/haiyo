@@ -1,5 +1,10 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import { ASK_AGENT } from "../src/agents/tools/ask.ts";
 import {
+  ASK_REAL_RESULT_MAX_WEIGHT,
+  ASK_REPORT_MAX_WEIGHT,
+  type AskedFacts,
   EXCERPT_NOTE,
   EXCERPT_SNIPPET_MAX_WEIGHT,
   EXCERPT_TITLE_MAX_WEIGHT,
@@ -368,5 +373,88 @@ describe("the plan: a reply and its replay are one unit, weighed by one function
     const whole = new ContextPlan(entries, newest + minimalTokens(entries[2]!) + minimalTokens(entries[1]!) + minimalTokens(entries[0]!));
     whole.keepOlder();
     expect(whole.shownAt()).toEqual([0, 1, 2, 3]);
+  });
+});
+
+describe("ask_agent in the replay (errands B11)", () => {
+  const facts = (asked?: AskedFacts | null) => ({ messageId: "4711", day: DAY, webSources: sources(["news1.example.com"]), webCites: [], ...(asked === undefined ? {} : { asked }) });
+  const ask = (round = 1, input: unknown = {}): ToolTrace => ({ name: ASK_AGENT, round, outcome: "ok", input });
+  const long = (c: string, n: number) => c.repeat(n);
+
+  it("a reply that searched and asked in one round keeps both — the ask with no input, whatever the model sent — and returns with both", () => {
+    const stored = storedToolCalls([web("北京 天气", [1]), ask(1, { to: "@lin 秘密 13800138000" })], null);
+    expect(stored).toEqual([
+      { name: SEARCH_WEB, round: 1, outcome: "ok", input: { query: "北京 天气" }, pages: [1] },
+      { name: ASK_AGENT, round: 1, outcome: "ok", input: {} },
+    ]);
+    expect(toolCallsOf(stored)).toEqual(stored);
+    const rounds = replayOf(stored, facts({ to: "lin.lin_bot", status: "open" }), ALL)!;
+    expect(rounds.length).toBe(1);
+    expect(rounds[0]!.calls.map((c) => [c.name, c.input])).toEqual([
+      [SEARCH_WEB, { query: "北京 天气" }],
+      [ASK_AGENT, {}],
+    ]);
+    expect(rounds[0]!.results[1]!.output).toEqual({ to: "lin.lin_bot", status: "open", date: DAY });
+  });
+
+  it("one ask a reply, counted apart from the step-1 caps: ten searches and an ask are kept; two asks are not", () => {
+    const ten = Array.from({ length: 10 }, (_, i) => (i < 3 ? web(`q${i}`, [i + 1]) : refused(WEB_WORDS.WEB_QUERY_PRIVATE, SEARCH_WEB, 1 + Math.floor(i / 4))));
+    expect(storedToolCalls([...ten, ask(4)], null)).toHaveLength(11);
+    expect(replayOf(storedToolCalls([...ten, ask(4)], null), facts({ to: "a", status: "open" }), ALL)).not.toBeNull();
+    expect(storedToolCalls([ask(1), ask(2)], null)).toBeNull();
+    expect(toolCallsOf([{ name: ASK_AGENT, round: 1, outcome: "ok", input: {} }, { name: ASK_AGENT, round: 2, outcome: "ok", input: {} }])).toBeNull();
+    // An input kept by hand is no stored ask.
+    expect(toolCallsOf([{ name: ASK_AGENT, round: 1, outcome: "ok", input: { query: "x" } }])).toBeNull();
+  });
+
+  it("the thread's latest call (the context says which): under the material sentence, at most 3 reports, each at most 200 weight; otherwise {to, status, date}; both within their bounds", () => {
+    const stored = storedToolCalls([ask()], null);
+    const reports = [1, 2, 3, 4].map((n) => ({ kind: n === 1 ? "final" : "late", text: `${n}${long("周六下午三点以后可以，", 60)}` }));
+    const real = replayOf(stored, facts({ to: long("h", 200), status: "done", reports }), ALL)![0]!.results[0]!.output as Record<string, any>;
+    expect(Object.keys(real)).toEqual(["about", "to", "status", "date", "reports"]);
+    expect(real.about).toBe(TOOL_MATERIAL);
+    // The newest three, oldest first.
+    expect(real.reports.map((r: { text: string }) => r.text[0])).toEqual(["2", "3", "4"]);
+    expect(real.reports.map((r: { kind: string }) => r.kind)).toEqual(["late", "late", "late"]);
+    for (const r of real.reports) expect(weight(JSON.stringify(r.text))).toBeLessThanOrEqual(ASK_REPORT_MAX_WEIGHT);
+    expect(ASK_REPORT_MAX_WEIGHT).toBe(200);
+    expect(weight(JSON.stringify(real))).toBeLessThanOrEqual(ASK_REAL_RESULT_MAX_WEIGHT);
+    // The worst case by construction: every field at its cut.
+    const worst = replayOf(stored, facts({ to: long("\"", 200), status: long("\"", 200), reports: [1, 2, 3].map(() => ({ kind: long("\"", 50), text: long("\"", 500) })) }), ALL)![0]!.results[0]!.output;
+    expect(weight(JSON.stringify(worst))).toBeLessThanOrEqual(ASK_REAL_RESULT_MAX_WEIGHT);
+    const worstPlain = replayOf(stored, facts({ to: long("\"", 200), status: long("\"", 200) }), ALL)![0]!.results[0]!.output;
+    expect(weight(JSON.stringify(worstPlain))).toBeLessThanOrEqual(RESULT_MAX_WEIGHT);
+    const plain = replayOf(stored, facts({ to: long("h", 200), status: "done" }), ALL)![0]!.results[0]!.output;
+    expect(Object.keys(plain as object)).toEqual(["to", "status", "date"]);
+    expect(weight(JSON.stringify(plain))).toBeLessThanOrEqual(RESULT_MAX_WEIGHT);
+  });
+
+  it("a call that made no errand: its status alone; one with nothing known of it: not_started; a refused ask: no input, its sentence", () => {
+    const stored = storedToolCalls([ask()], null);
+    expect(replayOf(stored, facts({ to: null, status: "not_named" }), ALL)![0]!.results[0]!.output).toEqual({ status: "not_named", date: DAY });
+    expect(replayOf(stored, facts(), ALL)![0]!.results[0]!.output).toEqual({ status: "not_started", date: DAY });
+    const refusedAsk = storedToolCalls([refused(UNUSABLE, ASK_AGENT)], null);
+    expect(refusedAsk).toEqual([{ name: ASK_AGENT, round: 1, outcome: "refused", error: UNUSABLE }]);
+    const round = replayOf(refusedAsk, facts(), ALL)![0]!;
+    expect(round.calls[0]!.input).toEqual({});
+    expect(round.results[0]!.output).toEqual({ error: UNUSABLE, note: REFUSAL_NOTE, date: DAY });
+  });
+
+  it("a request not offered ask_agent (a tool-less one, errands off) sees nothing of it: the reply returns as its text", () => {
+    const stored = storedToolCalls([web("北京 天气", [1]), ask()], null);
+    expect(replayOf(stored, facts({ to: "a", status: "done", reports: [{ kind: "final", text: "报告" }] }), new Set([SEARCH_WEB, SEARCH_MESSAGES, CURRENT_TIME]))).toBeNull();
+  });
+
+  it("a replay without ask_agent is byte-identical to what it was before B11 (pin)", () => {
+    const trace: ToolTrace[] = [
+      web("北京 天气", [1, 2, 3, 4], 1, EXCERPTS),
+      { name: CURRENT_TIME, round: 1, outcome: "ok", input: {} },
+      { name: SEARCH_MESSAGES, round: 2, outcome: "ok", input: { query: "周末 安排", from: "主人" }, found: 7 },
+      refused(WEB_WORDS.WEB_NO_MONEY, SEARCH_WEB, 3),
+    ];
+    const stored = storedToolCalls(trace, null);
+    const f = { messageId: "4711", day: DAY, webSources: sources(["news1.example.com", "news2.example.com", "news3.example.com", "news4.example.com"]), webCites: [{ at: 1, n: 3 }] };
+    const both = JSON.stringify([stored, replayOf(stored, f, ALL), replayOf(stored, f, ALL, CAP, true)]);
+    expect(createHash("sha256").update(both).digest("hex")).toBe("dd907a290e842d898a3a0c4bfb38cf37424e7377499550d17c8b723024f8644e");
   });
 });
