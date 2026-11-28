@@ -1,0 +1,167 @@
+import { describe, expect, test } from "vitest";
+import { loadConfig } from "../src/config.ts";
+
+/** `ERRANDS` (errands Step 0, Task 0.2): every key, its default and its range; a value out of range stops the start naming the group. */
+const base = {
+  DATABASE_URL: "postgres://x/y",
+  APP_ORIGIN: "http://localhost:5173",
+  AUTH_SECRET: "x".repeat(32),
+  PROVIDER_KEY_SECRET: "p".repeat(32),
+};
+const errands = (v: unknown) => loadConfig({ ...base, ERRANDS: JSON.stringify(v) }).errands;
+
+const THRESHOLDS = ["intentAt", "useAt", "typedAt", "namedAt", "relatedAt", "revealsAt", "waitsYesAt", "waitsNoAt", "settledYesAt"] as const;
+
+/** The plan's Task 0.2 table, exactly. */
+const DEFAULTS = {
+  enabled: false,
+  crossOwner: false,
+  onlyOwners: [],
+  turnsPerSide: 1,
+  lifetimeHours: 72,
+  extensions: 2,
+  threadsPerDay: 10,
+  threadsPerTargetOwnerDay: 2,
+  askerTurnsPerDay: 8,
+  askerShare: 0.5,
+  askerTurnShare: 0.85,
+  notesUse: 8,
+  notesNamed: 3,
+  notesRelated: 5,
+  extensionUse: 3,
+  notesPerCall: 20,
+  notesCalls: 6,
+  revealsCalls: 15,
+  openingWeight: 4000,
+  ownWordSearches: 3,
+  openingOutputTokens: 800,
+  stepThreadWeight: 6000,
+  stepOutputTokens: 600,
+  stepSearches: 1,
+  threadSearchesPerSide: 3,
+  reportOutputTokens: 600,
+  endReportOutputTokens: 300,
+  interimReports: 3,
+  lateReports: 2,
+  holdSeconds: 10,
+  pushQuietMinutes: 10,
+  nameQuarantineDays: 7,
+  revealsMax: 300,
+  tieMaxNotes: 2,
+  judgePerOwnerDay: 300,
+  judgeShare: 0.2,
+  notesLeaseSeconds: 120,
+  sweepMs: 60_000,
+  vaultNamed: "release",
+  unjudgedVault: "send",
+  intentAt: null,
+  useAt: null,
+  typedAt: null,
+  namedAt: null,
+  relatedAt: null,
+  revealsAt: null,
+  waitsYesAt: null,
+  waitsNoAt: null,
+  settledYesAt: null,
+};
+
+/** Each numeric key: [min, max, whole]. */
+const RANGES: Record<string, [number, number, boolean]> = {
+  turnsPerSide: [1, 20, true],
+  lifetimeHours: [1, 720, true],
+  extensions: [0, 20, true],
+  threadsPerDay: [1, 1000, true],
+  threadsPerTargetOwnerDay: [1, 1000, true],
+  askerTurnsPerDay: [1, 1000, true],
+  askerShare: [0, 1, false],
+  askerTurnShare: [0, 1, false],
+  notesUse: [0, 50, true],
+  notesNamed: [0, 20, true],
+  notesRelated: [0, 20, true],
+  extensionUse: [0, 50, true],
+  notesPerCall: [1, 100, true],
+  notesCalls: [1, 50, true],
+  revealsCalls: [1, 100, true],
+  openingWeight: [1, 200_000, true],
+  ownWordSearches: [0, 10, true],
+  openingOutputTokens: [1, 100_000, true],
+  stepThreadWeight: [1, 200_000, true],
+  stepOutputTokens: [1, 100_000, true],
+  stepSearches: [0, 10, true],
+  threadSearchesPerSide: [0, 20, true],
+  reportOutputTokens: [1, 100_000, true],
+  endReportOutputTokens: [1, 100_000, true],
+  interimReports: [0, 20, true],
+  lateReports: [0, 20, true],
+  holdSeconds: [0, 600, true],
+  pushQuietMinutes: [0, 1440, true],
+  nameQuarantineDays: [0, 365, true],
+  revealsMax: [1, 5000, true],
+  tieMaxNotes: [1, 20, true],
+  judgePerOwnerDay: [1, 100_000, true],
+  judgeShare: [0, 1, false],
+  notesLeaseSeconds: [10, 3600, true],
+  sweepMs: [1000, 3_600_000, true],
+  ...Object.fromEntries(THRESHOLDS.map((k) => [k, [0, 1, false] as [number, number, boolean]])),
+};
+
+describe("ERRANDS", () => {
+  test("unset (or empty, or {}) is every default of the plan's table, exactly", () => {
+    expect(loadConfig({ ...base }).errands).toEqual(DEFAULTS);
+    expect(loadConfig({ ...base, ERRANDS: "" }).errands).toEqual(DEFAULTS);
+    expect(errands({})).toEqual(DEFAULTS);
+    // Every key of the table is one the group knows, and nothing else.
+    // (The five without a numeric range: enabled, crossOwner, onlyOwners, vaultNamed, unjudgedVault.)
+    expect(Object.keys(RANGES).length + 5).toBe(Object.keys(DEFAULTS).length);
+  });
+
+  test("every threshold reads null by default (a closed gate), and takes a number from 0 to 1", () => {
+    const c = loadConfig({ ...base }).errands;
+    for (const k of THRESHOLDS) expect(c[k], k).toBeNull();
+    expect(errands({ intentAt: 0.7, waitsNoAt: 0.2, waitsYesAt: 0.6 })).toMatchObject({ intentAt: 0.7, waitsNoAt: 0.2, waitsYesAt: 0.6 });
+    expect(errands({ useAt: null }).useAt).toBeNull();
+  });
+
+  test.each(Object.entries(RANGES))("%s: its bounds are taken; below its minimum and above its maximum stop the start naming ERRANDS", (key, [min, max, whole]) => {
+    // judgeShare's maximum, 1, is taken only with memory's share at 0 (the cross-check): that is the row's world.
+    const errands = (v: unknown) =>
+      loadConfig({ ...base, ...(key === "judgeShare" ? { MEMORY: '{"judgeShare":0}' } : {}), ERRANDS: JSON.stringify(v) }).errands;
+    expect(errands({ [key]: min })[key as keyof typeof DEFAULTS]).toBe(min);
+    expect(errands({ [key]: max })[key as keyof typeof DEFAULTS]).toBe(max);
+    const step = whole ? 1 : 0.01;
+    expect(() => errands({ [key]: min - step }), `${key} below`).toThrow(/^Invalid configuration: ERRANDS: /);
+    expect(() => errands({ [key]: max + step }), `${key} above`).toThrow(/^Invalid configuration: ERRANDS: /);
+    expect(() => errands({ [key]: String(min) }), `${key} as text`).toThrow(/ERRANDS/);
+    if (whole) expect(() => errands({ [key]: min + 0.5 }), `${key} fraction`).toThrow(/^Invalid configuration: ERRANDS: /);
+  });
+
+  test("the switches, the owners' list and the two choices", () => {
+    expect(errands({ enabled: true, crossOwner: true })).toMatchObject({ enabled: true, crossOwner: true });
+    const id = "4f1c2b8e-1d3a-4c5b-9e6f-7a8b9c0d1e2f";
+    expect(errands({ onlyOwners: [id] }).onlyOwners).toEqual([id]);
+    const many = Array.from({ length: 100 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`);
+    expect(errands({ onlyOwners: many }).onlyOwners).toHaveLength(100);
+    expect(() => errands({ onlyOwners: [...many, id] })).toThrow(/^Invalid configuration: ERRANDS: /);
+    expect(() => errands({ onlyOwners: ["abc"] })).toThrow(/^Invalid configuration: ERRANDS: /);
+    expect(() => errands({ onlyOwners: id })).toThrow(/ERRANDS/);
+    expect(errands({ vaultNamed: "ask", unjudgedVault: "exclude" })).toMatchObject({ vaultNamed: "ask", unjudgedVault: "exclude" });
+    for (const bad of [{ vaultNamed: "never" }, { unjudgedVault: "ask" }, { enabled: "yes" }, { crossOwner: 1 }, { surprise: 1 }]) {
+      expect(() => errands(bad), JSON.stringify(bad)).toThrow(/^Invalid configuration: ERRANDS: /);
+    }
+    for (const bad of ["[]", "nope", "1"]) expect(() => loadConfig({ ...base, ERRANDS: bad }), bad).toThrow(/ERRANDS/);
+  });
+
+  test("the three cross-checks stop the start naming ERRANDS", () => {
+    expect(() => errands({ crossOwner: true })).toThrow(/ERRANDS/);
+    expect(() => errands({ enabled: false, crossOwner: true })).toThrow(/ERRANDS.*crossOwner|crossOwner.*ERRANDS/);
+    // Memory's share at its default (0.5) and errands' at 0.9: over 1.
+    expect(() => errands({ judgeShare: 0.9 })).toThrow(/ERRANDS/);
+    expect(errands({ judgeShare: 0.5 }).judgeShare).toBe(0.5);
+    expect(() => loadConfig({ ...base, MEMORY: '{"judgeShare":0.9}', ERRANDS: '{"judgeShare":0.2}' })).toThrow(/ERRANDS/);
+    expect(loadConfig({ ...base, MEMORY: '{"judgeShare":0.8}', ERRANDS: '{"judgeShare":0.2}' }).errands.judgeShare).toBe(0.2);
+    // waitsNoAt above waitsYesAt, both set: refused; either unset, or equal: taken.
+    expect(() => errands({ waitsNoAt: 0.7, waitsYesAt: 0.6 })).toThrow(/ERRANDS/);
+    expect(errands({ waitsNoAt: 0.7 }).waitsNoAt).toBe(0.7);
+    expect(errands({ waitsYesAt: 0.6, waitsNoAt: 0.6 }).waitsYesAt).toBe(0.6);
+  });
+});

@@ -423,6 +423,8 @@ function validParams(route: Pick<RouteEntry, "method" | "url">, fx: Fixture): Re
     else if (name === "agentId") out[name] = fx.agent;
     else if (name === "subjectId") out[name] = fx.peer.id;
     else if (name === "personId") out[name] = fx.victim.id; // 停止往来 of the one whose removal, unfriending or blocking costs nothing
+    // Errands (Step 0): a note's kind is one of two words.
+    else if (name === "kind") out[name] = "owner";
     else {
       const collection = url.split(`/:${name}`)[0]!.split("/").pop();
       out[name] =
@@ -494,6 +496,13 @@ function plausibleBody(route: RouteEntry, fx: Fixture): Record<string, unknown> 
       return { move: false };
     case "PUT /api/agents/:id/contact-policy":
       return { policy: "ask", picked: false, picks: [], dryRun: true };
+    // Errands (Step 0): the four stubs (404 to everyone signed in until errands are built).
+    case "POST /api/errands/:id/withdraw":
+    case "POST /api/errands/:id/end":
+      return {};
+    case "POST /api/errands/:id/notes":
+    case "POST /api/errands/:id/notes/:kind/:noteId":
+      return { say: false };
     case "POST /api/providers":
       return providerBody({ name: `fz${n}`, models: [{ name: "m", reasoning: true, reasoningLevels: ["low", "high"] }] });
     case "PATCH /api/providers/:id":
