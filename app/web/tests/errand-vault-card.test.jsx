@@ -74,7 +74,9 @@ describe("the vault card", () => {
     const { api } = await openChat([...BASE, vaultCard(4)]);
     await click(row(4, "体检报告：花生过敏").getByRole("button", { name: "说" }));
     expect(api.sayErrandNote).toHaveBeenCalledWith(E1, "owner", "v1", true);
-    expect(row(4, "体检报告：花生过敏").getByText("已告诉 小米")).toBeTruthy();
+    // A press's answer is no evidence that anything reached 小米 (fix round 1, finding 1): what is certainly true is said.
+    expect(row(4, "体检报告：花生过敏").getByText("这次已经发出，下次会用上。")).toBeTruthy();
+    expect(li(4).textContent).not.toContain("已告诉");
     await click(row(4, "主人不想让别人知道的病史").getByRole("button", { name: "不说" }));
     expect(api.sayErrandNote).toHaveBeenCalledWith(E1, "self", "v3", false);
     expect(row(4, "主人不想让别人知道的病史").getByText("这次不说")).toBeTruthy();
@@ -85,7 +87,7 @@ describe("the vault card", () => {
     const { api } = await openChat([...BASE, vaultCard(4), vaultCard(5)]);
     await click(inLi(4).getByRole("button", { name: "都说" }));
     expect(api.sayErrandNotes).toHaveBeenCalledWith(E1, true);
-    expect(inLi(4).getAllByText("已告诉 小米").length).toBe(3);
+    expect(inLi(4).getAllByText("这次已经发出，下次会用上。").length).toBe(3);
     await click(inLi(5).getByRole("button", { name: "都不说" }));
     expect(api.sayErrandNotes).toHaveBeenCalledWith(E1, false);
     expect(inLi(5).getAllByText("这次不说").length).toBe(3);
@@ -96,7 +98,7 @@ describe("the vault card", () => {
   it("an answered note shows its answer and offers nothing; the others are still asked", async () => {
     await openChat([
       ...BASE,
-      vaultCard(4, { notes: [{ ...VAULT_NOTES[0], answer: true }, { ...VAULT_NOTES[1], answer: false }, VAULT_NOTES[2]] }),
+      vaultCard(4, { notes: [{ ...VAULT_NOTES[0], answer: "told" }, { ...VAULT_NOTES[1], answer: false }, VAULT_NOTES[2]] }),
     ]);
     expect(row(4, "体检报告：花生过敏").getByText("已告诉 小米")).toBeTruthy();
     expect(row(4, "上个月住院一周").getByText("这次不说")).toBeTruthy();
@@ -113,6 +115,47 @@ describe("the vault card", () => {
     expect(li(4).textContent).not.toContain("已告诉");
     await click(inLi(5).getByRole("button", { name: "都说" }));
     expect(inLi(5).getAllByText("这次已经发出，下次会用上。").length).toBe(3);
+  });
+
+  describe("已告诉 only on the service's word that it was told (fix round 1, finding 1)", () => {
+    const LATER = "这次已经发出，下次会用上。";
+
+    it("an empty success answer to 说 is no evidence: it says what is certainly true", async () => {
+      await openChat([...BASE, vaultCard(4)], { api: { sayErrandNote: vi.fn(async () => null), sayErrandNotes: vi.fn(async () => ({})) } });
+      await click(row(4, "体检报告：花生过敏").getByRole("button", { name: "说" }));
+      expect(row(4, "体检报告：花生过敏").getByText(LATER)).toBeTruthy();
+      await click(inLi(4).getByRole("button", { name: "都说" }));
+      expect(inLi(4).getAllByText(LATER).length).toBe(3);
+      expect(li(4).textContent).not.toContain("已告诉");
+    });
+
+    it("the round trip: 说 at M1, then the copy recorded `said` (re-published, and after a reload) still does not say told", async () => {
+      const said = vaultCard(4, { notes: [{ ...VAULT_NOTES[0], answer: "said" }, VAULT_NOTES[1], VAULT_NOTES[2]] });
+      const { transport } = await openChat([...BASE, vaultCard(4)], { api: { sayErrandNote: vi.fn(async () => ({ applied: false })) } });
+      await click(row(4, "体检报告：花生过敏").getByRole("button", { name: "说" }));
+      await push(transport, { type: "message", message: said });
+      expect(row(4, "体检报告：花生过敏").getByText(LATER)).toBeTruthy();
+      expect(li(4).textContent).not.toContain("已告诉");
+      cleanup();
+      // The page loaded again: only the stored copy is there.
+      await openChat([...BASE, said]);
+      expect(row(4, "体检报告：花生过敏").getByText(LATER)).toBeTruthy();
+      expect(li(4).textContent).not.toContain("已告诉");
+    });
+
+    it("an answer that does not say it was delivered (`true`) reads as recorded, not told", async () => {
+      await openChat([...BASE, vaultCard(4, { notes: [{ ...VAULT_NOTES[0], answer: true }, VAULT_NOTES[1], VAULT_NOTES[2]] })]);
+      expect(row(4, "体检报告：花生过敏").getByText(LATER)).toBeTruthy();
+      expect(li(4).textContent).not.toContain("已告诉");
+    });
+
+    it("a newer copy from the service stands over what a press here showed", async () => {
+      const { transport } = await openChat([...BASE, vaultCard(4)], { api: { sayErrandNote: vi.fn(async () => ({ applied: false })) } });
+      await click(row(4, "体检报告：花生过敏").getByRole("button", { name: "说" }));
+      expect(row(4, "体检报告：花生过敏").getByText(LATER)).toBeTruthy();
+      await push(transport, { type: "message", message: vaultCard(4, { notes: [{ ...VAULT_NOTES[0], answer: "told" }, VAULT_NOTES[1], VAULT_NOTES[2]] }) });
+      expect(row(4, "体检报告：花生过敏").getByText("已告诉 小米")).toBeTruthy();
+    });
   });
 
   it("a lapsed card says 「这次已经结束，不用选了。」 and offers nothing; what was answered still shows", async () => {

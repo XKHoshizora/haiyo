@@ -1,7 +1,8 @@
 // Errands (托办), W2: the vault card in A's own conversation — notes of the 保险箱 that this errand may need and that A did not name: each
 // asked with 说 / 不说, or all at once with 都说 / 都不说. Nobody waits for it (不选也会先办着); it lapses with the thread. Wire: the
 // `errand_vault` event's `system.card` `{notes: [{id, text, answer}], open}`, sent to A alone (app/service/README.md "Errands"). System
-// wording only (data/errandCopy.js); the notes' texts are A's own.
+// wording only (data/errandCopy.js); the notes' texts are A's own. 「已告诉 {Y}」 is drawn only for `answer: "told"`, the service's word that the
+// note went out in this exchange; nothing else (a press's success, `"said"`, `true`) is taken for it.
 import React, { useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { socialErrorText } from "../data/errorTexts.js";
@@ -23,26 +24,34 @@ import { useDecision } from "./AgentChatBits.jsx";
 import { cardNames, errandCardOf } from "./ErrandCard.jsx";
 
 const NOTE_KINDS = new Set(["owner", "self"]);
-/** A note's answer as the card sends it: `told`, `unsaid`, or null while it is not answered. */
-const answerOf = (answer) => (answer === true || answer === "said" ? "told" : answer === false || answer === "unsaid" ? "unsaid" : null);
+/**
+ * A note's answer as the card sends it: `told` only on the service's explicit word that the note went out in this exchange (`"told"`);
+ * any other yes (`"said"`, `true`: recorded, delivery not stated) is `later`, what is certainly true; `unsaid`; null while unanswered.
+ * The web never says 已告诉 without that word (fix round 1, finding 1): an owner could rely on a warning that never reached the other side.
+ */
+const answerOf = (answer) =>
+  answer === "told" ? "told" : answer === true || answer === "said" ? "later" : answer === false || answer === "unsaid" ? "unsaid" : null;
 /** The notes the page can draw: an id and a text each. */
 const notesOf = (card) => (Array.isArray(card.notes) ? card.notes : []).filter((n) => n && typeof n.id === "string" && typeof n.text === "string");
 
-/** What a press here came to for one note: `told` (said, and it takes effect), `later` (recorded for the next time), `unsaid`. */
-const outcomeOf = (say, res) => (!say ? "unsaid" : res?.applied === false ? "later" : "told");
+/**
+ * What a press here came to for one note: `later` for 说 (recorded; a route's success, empty or `{applied}`, is no evidence that anything
+ * was told — only a newer copy of the card can say `told`), `unsaid` for 不说.
+ */
+const outcomeOf = (say) => (say ? "later" : "unsaid");
 
 /** The vault card at `msg` (an `errand_vault` event with its `card`) in A's own conversation `conv` with X. */
 export function ErrandVaultCard({ msg, conv }) {
   const { state, actions } = useStore();
   const { busy, refusal, decide } = useDecision();
-  /** note id → the outcome of a press in this visit (it stands until the card is drawn again from a newer copy that answers it). */
+  /** note id → the outcome of a press in this visit (shown only while the copy held does not answer the note: the service's answer stands). */
   const [local, setLocal] = useState({});
   const card = msg.system.card;
   const errandId = msg.system.errandId;
   // Y's name from this errand's own card, when it is held here.
   const names = cardNames(state, conv, errandCardOf(conv, errandId));
   const notes = notesOf(card);
-  const outcome = (note) => local[note.id] ?? answerOf(note.answer);
+  const outcome = (note) => answerOf(note.answer) ?? local[note.id] ?? null;
   const waiting = notes.filter((n) => outcome(n) === null);
   const open = card.open === true;
   // No button whose route answers 404 while the site's Agent social switch is off.
@@ -51,8 +60,8 @@ export function ErrandVaultCard({ msg, conv }) {
     decide(
       key,
       request().then(
-        (res) => {
-          const got = outcomeOf(say, res);
+        () => {
+          const got = outcomeOf(say);
           setLocal((was) => ({ ...was, ...Object.fromEntries(ids.map((id) => [id, got])) }));
           return { ok: true };
         },
