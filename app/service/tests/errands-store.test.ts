@@ -7,10 +7,12 @@ import {
   countMessage,
   disclosedSet,
   endErrand,
+  errandOfRun,
   leaseNotesPass,
   owe,
   queueTurn,
   readErrand,
+  reportWritten,
   requeueOnce,
   setNotesRevision,
   settleErrand,
@@ -727,5 +729,83 @@ describe("fix round 2: a disclosed set is one revision's", () => {
     expect(await tx((t) => setNotesRevision(t, e.id, 0))).toBe(false);
     const row = (await readErrand(db, e.id))!;
     expect([row.notesRevision, row.notesStartedAt]).toEqual([1, expect.any(Date)]);
+  });
+});
+
+describe("fix round 3: a run of an errand its Agent is no party to, and a report already written", () => {
+  /** A report run of `kind` for `agentId` on errand `errandId` in `conversationId`, started `startedAgo` ago (null: still queued). */
+  async function seedReportRun(o: {
+    agentId: string;
+    ownerId: string;
+    conversationId: string;
+    errandId: string;
+    kind: "interim" | "final" | "late";
+    startedAgo: string | null;
+  }): Promise<string> {
+    const { rows } = await db.query<{ id: string }>(
+      `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, started_at, errand_id, errand_step, errand_report)
+       values ('reply', $1, $2, $3, case when $6::interval is null then 'queued' else 'running' end, now() - $6::interval, $4, 'report', $5)
+       returning id`,
+      [o.conversationId, o.agentId, o.ownerId, o.errandId, o.kind, o.startedAgo],
+    );
+    return rows[0]!.id;
+  }
+  /** A report row of `side`, made `ago` ago, numbered after that side's rows. */
+  const report = (errandId: string, side: Side, kind: "interim" | "final" | "late", ago = "0 seconds") =>
+    db.query(
+      `insert into errand_reports (errand_id, side, n, kind, text, created_at)
+       values ($1, $2, (select count(*) + 1 from errand_reports where errand_id = $1 and side = $2), $3, 'r', now() - $4::interval)`,
+      [errandId, side, kind, ago],
+    );
+
+  test("errandOfRun: the initiator's run and the target's are classed by side; a third Agent's run naming the errand, and a run of none, are null", async () => {
+    const s = await seedErrand(app, { a, b, state: "open" });
+    const third = (await mustCreateAgent(app, b)).id as string;
+    const mine = await seedRun({ agentId: s.x, ownerId: a.id, conversationId: s.s!, status: "running", errandId: s.errand.id });
+    const theirs = await seedRun({ agentId: s.y, ownerId: b.id, conversationId: s.s!, status: "done", errandId: s.errand.id, step: "answer" });
+    const stranger = await seedRun({ agentId: third, ownerId: b.id, conversationId: await ownConversationOf(third), status: "running", errandId: s.errand.id });
+    const plain = await seedRun({ agentId: s.x, ownerId: a.id, conversationId: s.own, status: "done" });
+    expect((await errandOfRun(db, mine))!.side).toBe("initiator");
+    expect(await errandOfRun(db, theirs)).toMatchObject({ errandId: s.errand.id, step: "answer", side: "target" });
+    expect(await errandOfRun(db, stranger)).toBeNull();
+    expect(await errandOfRun(db, plain)).toBeNull();
+    expect(await errandOfRun(db, "00000000-0000-0000-0000-000000000000")).toBeNull();
+  });
+
+  test("reportWritten: an interim or late counts only a row of its side and kind made since the run began; a final, any final of its side", async () => {
+    const s = await seedErrand(app, { a, b, state: "open" });
+    const interim = await seedReportRun({ agentId: s.x, ownerId: a.id, conversationId: s.s!, errandId: s.errand.id, kind: "interim", startedAgo: "1 minute" });
+    // An earlier interim (before the run began), the target's interim and an initiator's late: none of them is this run's.
+    await report(s.errand.id, "initiator", "interim", "2 minutes");
+    await report(s.errand.id, "target", "interim");
+    await report(s.errand.id, "initiator", "late");
+    expect(await reportWritten(db, interim)).toBe(false);
+    // Its own: written.
+    await tx((t) => addReport(t, { errandId: s.errand.id, side: "initiator", kind: "interim", text: "进展" }));
+    expect(await reportWritten(db, interim)).toBe(true);
+    await db.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [interim]);
+
+    // The target's final, still queued: false until the target's side has a final (the initiator's is not it); then true — a second
+    // final can never be written (addReport's null), so the run owes nothing.
+    const final = await seedReportRun({ agentId: s.y, ownerId: b.id, conversationId: s.s!, errandId: s.errand.id, kind: "final", startedAgo: null });
+    expect(await reportWritten(db, final)).toBe(false);
+    await report(s.errand.id, "initiator", "final");
+    expect(await reportWritten(db, final)).toBe(false);
+    await report(s.errand.id, "target", "final", "1 hour");
+    expect(await reportWritten(db, final)).toBe(true);
+  });
+
+  test("reportWritten: false for a run that is no report, a run of no party, a run of no errand and no run at all", async () => {
+    const s = await seedErrand(app, { a, b, state: "open" });
+    const third = (await mustCreateAgent(app, b)).id as string;
+    await report(s.errand.id, "initiator", "final", "1 hour");
+    await report(s.errand.id, "target", "final", "1 hour");
+    const step = await seedRun({ agentId: s.x, ownerId: a.id, conversationId: s.s!, status: "running", errandId: s.errand.id });
+    const stranger = await seedReportRun({ agentId: third, ownerId: b.id, conversationId: await ownConversationOf(third), errandId: s.errand.id, kind: "final", startedAgo: "2 hours" });
+    const plain = await seedRun({ agentId: s.x, ownerId: a.id, conversationId: s.own, status: "running" });
+    expect(await reportWritten(db, step)).toBe(false);
+    expect(await reportWritten(db, stranger)).toBe(false);
+    expect(await reportWritten(db, plain)).toBe(false);
+    expect(await reportWritten(db, "00000000-0000-0000-0000-000000000000")).toBe(false);
   });
 });
