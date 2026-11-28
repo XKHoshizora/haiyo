@@ -17,6 +17,9 @@ import { modelsUsable, modelUsable } from "../models/resolve.ts";
 import type { RunEnd } from "./runtime/port.ts";
 import { agentModelOf, lockAgent, type AgentRow } from "./store.ts";
 import { mayTell, tellableRuns } from "../whispers/store.ts";
+import { owedOf } from "../errands/engine.ts";
+import { endErrand, lockErrand, requeueOnce } from "../errands/store.ts";
+import type { ErrandStep, ReportKind } from "../errands/types.ts";
 
 /**
  * Reply runs (`agent_runs` rows of purpose `reply`) as the routes and the send path see them: the trigger, retry, stop,
@@ -473,18 +476,40 @@ export async function interruptRuns(
   agent: AgentRow,
   reason: "agent_paused" | "agent_deleted",
 ): Promise<{ cancelled: Announced[]; running: string[] }> {
+  // Errands (B2b; plan T37): a live errand whose turn waits on this Agent — owed on its side, or a run of it active now — cannot be made:
+  // it ends `unavailable` with this cause in this transaction, not at the sweep. Its rows are locked before any run row (L2).
+  const errands = await t.query<{ id: string; side: "initiator" | "target" }>(
+    `select e.id, case when e.initiator_id = $1 then 'initiator' else 'target' end as side from errands e
+      where e.state in ('drafting', 'holding', 'open') and (e.initiator_id = $1 or e.target_id = $1)
+        and ((e.initiator_id = $1 and e.initiator_owed is not null) or (e.target_id = $1 and e.target_owed is not null)
+             or exists (select 1 from agent_runs x where x.errand_id = e.id and x.agent_id = $1 and x.status in ('queued', 'running')))
+      order by e.id for update of e`,
+    [agent.id],
+  );
   // Nothing follows these: an Agent paused or deleted answers nothing. (A run made active after the lock is ended by its `begin`.)
-  const ids = await lockActiveRuns(t, "r.agent_id = $1", [agent.id]);
+  const ids =
+    errands.rows.length === 0
+      ? await lockActiveRuns(t, "r.agent_id = $1", [agent.id])
+      : await lockActiveRuns(t, "r.agent_id = $1 or r.errand_id = any($2::uuid[])", [agent.id, errands.rows.map((e) => e.id)]);
+  const ended: Announced[] = [];
+  const endedRunning: string[] = [];
+  for (const e of errands.rows) {
+    const done = await endErrand(t, e.id, "unavailable", { cause: reason === "agent_paused" ? "paused" : "deleted", side: e.side });
+    if (done === null) continue;
+    ended.push(...done.cancelled);
+    endedRunning.push(...done.running);
+  }
   const queued = await t.query<RunRow & { conversation_id: string }>(
     `update agent_runs as r set status = 'cancelled', error = $2, finished_at = now()
-      where r.id = any($1::uuid[]) and r.status = 'queued' returning ${RUN_COLUMNS}, r.conversation_id`,
-    [ids, reason],
+      where r.id = any($1::uuid[]) and r.status = 'queued' and r.agent_id = $3 returning ${RUN_COLUMNS}, r.conversation_id`,
+    [ids, reason, agent.id],
   );
-  const running = await t.query<{ id: string }>("update agent_runs set interrupted = $2 where id = any($1::uuid[]) and status = 'running' returning id", [ids, reason]);
+  const running = await t.query<{ id: string }>("update agent_runs set interrupted = $2 where id = any($1::uuid[]) and status = 'running' and agent_id = $3 returning id", [ids, reason, agent.id]);
   await dropDeferred(t, { agentId: agent.id });
+  const mine = new Set(running.rows.map((r) => r.id));
   return {
-    cancelled: queued.rows.map((r) => ({ ownerId: agent.ownerId, conversationId: r.conversation_id, run: toWireRun(r) })),
-    running: running.rows.map((r) => r.id),
+    cancelled: [...ended, ...queued.rows.map((r) => ({ ownerId: agent.ownerId, conversationId: r.conversation_id, run: toWireRun(r) }))],
+    running: [...running.rows.map((r) => r.id), ...endedRunning.filter((id) => !mine.has(id))],
   };
 }
 
@@ -1838,11 +1863,14 @@ export async function triggerInSocial(t: Tx, lock: WriteLock, message: StoredMes
  * before the running ones: a run claimed in between is seen as one or the other (as `endGrants` orders them).
  */
 async function interjection(t: Tx, conversationId: string, agentIds: readonly string[]): Promise<Triggered> {
+  // Errands (B2b): the errands this conversation is the thread of, locked before any run row (the lock order, L2): a queued run of
+  // one that this cancels is owed again below, in this transaction.
+  const errands = await t.query<{ id: string }>("select id from errands where conversation_id = $1 and state in ('open', 'done') order by id for update", [conversationId]);
   const ids = await lockActiveRuns(t, "r.conversation_id = $1 and r.agent_id = any($2::uuid[]) and r.purpose = 'reply'", [conversationId, [...agentIds]]);
-  const queued = await t.query<RunRow & { owner_id: string }>(
+  const queued = await t.query<RunRow & { owner_id: string; agent_id: string; errand_id: string | null; errand_step: ErrandStep | null; errand_report: ReportKind | null }>(
     `update agent_runs r set status = 'cancelled', error = 'owner_spoke', finished_at = now()
       where r.id = any($1::uuid[]) and r.status = 'queued'
-      returning ${RUN_COLUMNS}, r.owner_id`,
+      returning ${RUN_COLUMNS}, r.owner_id, r.agent_id, r.errand_id, r.errand_step, r.errand_report`,
     [ids],
   );
   const running = await t.query<{ id: string }>(
@@ -1850,9 +1878,23 @@ async function interjection(t: Tx, conversationId: string, agentIds: readonly st
     [ids],
   );
   await dropDeferred(t, { conversationId, agentIds });
+  // A queued errand run its owner's words stopped is owed again at once, free: an owner's message never costs the thread its one second
+  // try (plan B2b, T37). It reads the conversation, the owner's words with it, when it begins. A running one is owed again at its end
+  // (errands/engine.ts). Only what the errand's state still admits.
+  const requeued: Announced[] = [];
+  if ((errands.rowCount ?? 0) > 0) {
+    for (const r of queued.rows) {
+      if (r.errand_id === null || r.errand_step === null) continue;
+      const e = await lockErrand(t, r.errand_id);
+      if (!e || !(e.state === "open" || (e.state === "done" && r.errand_step === "report" && r.errand_report !== "interim"))) continue;
+      const side = r.agent_id === e.initiatorId ? "initiator" : "target";
+      const again = await requeueOnce(t, e.id, side, owedOf({ step: r.errand_step, report: r.errand_report }, e), { free: true });
+      if (again !== "deferred" && again !== "spent") requeued.push({ ownerId: again.ownerId, conversationId: again.conversationId, run: again.run });
+    }
+  }
   return {
     ...noneTriggered(),
-    runs: queued.rows.map((r) => ({ ownerId: r.owner_id, conversationId, run: toWireRun(r) })),
+    runs: [...queued.rows.map((r) => ({ ownerId: r.owner_id, conversationId, run: toWireRun(r) })), ...requeued],
     stopped: running.rows.map((r) => r.id),
   };
 }
@@ -1906,7 +1948,8 @@ export type AutoRetry = { retry: Announced; attempt: number } | { gaveUp: "attem
  * (the lock order) — BEFORE any call waiting there is taken (`takeDeferred`): the retry takes the slot, and the calls wait a bounded
  * time more (its attempts are bounded). Not for (README "Replies", Automatic retry, the table): a reply nobody asked for (lane
  * `proactive`: the moment for an unasked remark has passed); a told reply (`告诉他们`: its owner has just pressed it, and its whisper's
- * own rule offers 重试); a new Agent's greeting; the owner's own 重试 (`owner_retry`: the owner is there); an Agent paused, deleted or
+ * own rule offers 重试); a new Agent's greeting; the owner's own 重试 (`owner_retry`: the owner is there); a run that serves an errand
+ * (`errand_id`: errands/engine.ts queues its turn again once, by its own rule); an Agent paused, deleted or
  * without a model; none at all while `AGENTS.autoRetryDelaysMs` is empty. Each original call is tried again at most once per wait in
  * that list (`auto_attempt`, carried on the chain, `retry_of`), the n-th retry `delays[n-1]` after this end (by the port's clock,
  * `now`), and never one scheduled to start more than `AUTO_RETRY_WINDOW_MS` after the original call was made (nor started later:
@@ -1940,15 +1983,17 @@ export async function scheduleAutoRetry(
     auto_attempt: number;
     original: string;
     original_at: Date;
+    errand: boolean;
   }>(
     `select r.purpose, r.lane, r.caller_id, r.triggered_by, r.asker_ids, r.covers_seq::text as covers, r.whisper_id, r.greets, r.owner_retry, r.auto_attempt,
-            coalesce(r.retry_of, r.id) as original, coalesce(o.created_at, r.created_at) as original_at
+            coalesce(r.retry_of, r.id) as original, coalesce(o.created_at, r.created_at) as original_at, r.errand_id is not null as errand
        from agent_runs r left join agent_runs o on o.id = r.retry_of
       where r.id = $1 and r.agent_id = $2 and r.conversation_id = $3`,
     [runId, agent.id, conversationId],
   );
   const run = rows[0];
-  if (!run || run.purpose !== "reply" || run.lane === "proactive" || run.whisper_id !== null || run.greets || run.owner_retry) return null;
+  // (A run that serves an errand is never retried so: its turn is queued again by the errands' own rule, once — errands/engine.ts.)
+  if (!run || run.purpose !== "reply" || run.lane === "proactive" || run.whisper_id !== null || run.greets || run.owner_retry || run.errand) return null;
   const attempt = run.auto_attempt + 1;
   if (attempt > delays.length) return { gaveUp: "attempts" };
   const notBefore = new Date(now.getTime() + delays[attempt - 1]!);
