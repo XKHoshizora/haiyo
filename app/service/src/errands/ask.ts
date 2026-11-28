@@ -56,6 +56,14 @@ export interface Ask {
 
 export type AskOutcome = { state: ToolState; errandId?: string };
 
+/**
+ * The lock of one instruction (A's own conversation, its highest call seq), for the rest of transaction `t`: every writer of its stored
+ * outcome takes it (`askAgent`, the tool's `keep`), so its outcome is decided once. Nothing else takes it.
+ */
+async function lockInstruction(t: Tx, ownConversationId: string, maxSeq: number): Promise<void> {
+  await t.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`errand-instruction:${ownConversationId}:${maxSeq}`]);
+}
+
 interface AgentFacts {
   id: string;
   owner_id: string;
@@ -94,8 +102,14 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
   const cross = targetOwner !== ask.ownerId;
   /** Step 2 made a request to B in this transaction (told after commit). */
   let requestMade = false as boolean;
+  /** This transaction started the errand (a copy that found it stored did not: only the first starts the notes pass). */
+  let created = false as boolean;
   const out = await deps.db.tx(async (t): Promise<AskOutcome> => {
     requestMade = false;
+    created = false;
+    // Every writer of this instruction's outcome, one after the other (fix round 1, I-3): a copy that stores a refusal (`keep`) cannot
+    // commit between this transaction's lookup of a stored outcome and its insert. Taken first: only copies of this instruction take it.
+    await lockInstruction(t, ask.ownConversationId, ask.maxSeq);
     await lockPairs(t, [
       [ask.ownerId, targetOwner],
       [ask.agentId, ask.targetId],
@@ -169,9 +183,10 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
       [ask.ownConversationId, ask.maxSeq, ask.callSeqs, ask.runId, errandId, y.id],
     );
     await addDelivery(t, { errandId, ownerId: ask.ownerId, agentId: x.id, kind: "card" });
+    created = true;
     return { state: "started", errandId };
   });
-  if (out.state === "started" && out.errandId !== undefined) deps.started?.(out.errandId);
+  if (created && out.errandId !== undefined) deps.started?.(out.errandId);
   if (requestMade) {
     deps.push?.requestWaiting({ agentId: ask.targetId, subjectId: ask.agentId });
     deps.social?.emit([ask.ownerId, targetOwner], deps.log);
@@ -258,9 +273,14 @@ type ToolAnswer = Awaited<ReturnType<AskTool>>;
  *  - nobody, and X the target of an open thread → `in_thread` with the peer's handle; nobody → `not_named` (a continuation is A14's, M2);
  *  - two or more → `ambiguous` with their handles; `whose` → `whose` with the handle;
  *  - one → `intent` (A2): `no` → `not_asked`, `unavailable` → `unavailable`; `yes` → `askAgent` (A3).
- * Only terminal outcomes are stored (X23); `started` by `askAgent` itself, in its transaction. Counted `errand_gate {state}`, once a call.
+ * Only terminal outcomes are stored (X23); `started` by `askAgent` itself, in its transaction. A stored outcome is answered whole
+ * (`storedAnswer`: an `ambiguous` with its handles, a `whose` with its handle, an `in_thread` with its peer). The same instruction asked
+ * twice at once is decided once (fix round 1, I-3): copies in this process share one decision (one judge call); every writer of its outcome
+ * in any process holds its lock (`lockInstruction`). Counted `errand_gate {state}`, once a call.
  */
 export function createAskTool(deps: AskToolDeps): AskTool {
+  /** The decisions under way in this process, by instruction (A's own conversation and its highest call seq). */
+  const deciding = new Map<string, Promise<ToolAnswer>>();
   return async (run) => {
     const found = await deps.db.query<AskingRun>(
       `select r.conversation_id, r.agent_id, r.owner_id, r.caller_id, r.lane, r.call_seqs::text[] as call_seqs,
@@ -281,10 +301,45 @@ export function createAskTool(deps: AskToolDeps): AskTool {
     ) {
       throw new Error("errands: not an asking run");
     }
-    const answer = await decide(deps, run, r.call_seqs.map(Number));
+    const seqs = r.call_seqs.map(Number);
+    const key = `${run.conversationId}:${Math.max(...seqs)}`;
+    let decision = deciding.get(key);
+    if (decision === undefined) {
+      decision = decide(deps, run, seqs).finally(() => deciding.delete(key));
+      deciding.set(key, decision);
+    }
+    const answer = await decision;
     deps.log.info({ metric: "errand_gate", state: answer.state }, "an errand was asked for");
     return answer;
   };
+}
+
+/** A stored instruction as `storedAnswer` reads it. */
+interface StoredRow {
+  outcome: StoredOutcome;
+  matched_id: string | null;
+  call_seqs: string[];
+}
+
+/**
+ * A stored outcome answered whole: `whose` with its Agent's handle and `in_thread` with its peer's (both stored as `matched_id`);
+ * `ambiguous` with the handles its words name now (its call seqs read again — `errand_instructions` has no column for them: the lane
+ * report's need; the same words and the same Agents name the same handles); anything else its state.
+ */
+async function storedAnswer(deps: AskToolDeps, run: Parameters<AskTool>[0], row: StoredRow): Promise<ToolAnswer> {
+  const handleOfId = async (id: string): Promise<string | undefined> =>
+    (await deps.db.query<{ handle: string }>(`select ${handleOf("p")} as handle from principals p where p.id = $1`, [id])).rows[0]?.handle;
+  if ((row.outcome === "whose" || row.outcome === "in_thread") && row.matched_id !== null) {
+    const handle = await handleOfId(row.matched_id);
+    if (handle === undefined) return { state: row.outcome };
+    return row.outcome === "whose" ? { state: "whose", handles: [handle] } : { state: "in_thread", peer: handle };
+  }
+  if (row.outcome === "ambiguous") {
+    const reduced = reducedText(await typedBy(deps, run.conversationId, run.ownerId, row.call_seqs.map(Number)));
+    const r = await resolveRecipient(deps.db, deps.config, { ownerId: run.ownerId, agentId: run.agentId, reduced });
+    return { state: "ambiguous", handles: "many" in r ? r.many : [] };
+  }
+  return { state: row.outcome };
 }
 
 async function decide(deps: AskToolDeps, run: Parameters<AskTool>[0], seqs: number[]): Promise<ToolAnswer> {
@@ -292,29 +347,29 @@ async function decide(deps: AskToolDeps, run: Parameters<AskTool>[0], seqs: numb
   if (!config.errands.enabled) return { state: "unavailable" };
   const maxSeq = Math.max(...seqs);
   const minSeq = Math.min(...seqs);
-  const storedNow = async (): Promise<StoredOutcome | undefined> =>
-    (
-      await deps.db.query<{ outcome: StoredOutcome }>("select outcome from errand_instructions where own_conversation_id = $1 and max_seq = $2", [
-        run.conversationId,
-        maxSeq,
-      ])
-    ).rows[0]?.outcome;
-  const already = await storedNow();
-  if (already !== undefined) return { state: already };
+  const STORED_ROW = "select outcome, matched_id, call_seqs::text[] as call_seqs from errand_instructions where own_conversation_id = $1 and max_seq = $2";
+  const already = (await deps.db.query<StoredRow>(STORED_ROW, [run.conversationId, maxSeq])).rows[0];
+  if (already !== undefined) return storedAnswer(deps, run, already);
 
   /** The instruction's call seqs: this turn's, or with the turn read back, both turns' (what the notes pass and the card read, I-2). */
   let instruction = seqs;
 
-  /** Stores a terminal outcome for this instruction (a concurrent copy of the same ask keeps the first) and answers what is stored. */
+  /**
+   * Stores a terminal outcome for this instruction under its lock (`lockInstruction`: never between another copy's lookup and its insert)
+   * — a copy that stored first keeps its outcome — and answers what is stored, whole.
+   */
   const keep = async (answer: ToolAnswer, matchedId: string | null = null): Promise<ToolAnswer> => {
     if (!isStored(answer.state)) return answer;
-    await deps.db.query(
-      `insert into errand_instructions (own_conversation_id, max_seq, call_seqs, ask_run_id, outcome, matched_id)
-       values ($1, $2, $3::bigint[], $4, $5, $6) on conflict (own_conversation_id, max_seq) do nothing`,
-      [run.conversationId, maxSeq, instruction, run.runId, answer.state, matchedId],
-    );
-    const outcome = (await storedNow()) ?? answer.state;
-    return outcome === answer.state ? answer : { state: outcome };
+    const row = await deps.db.tx(async (t) => {
+      await lockInstruction(t, run.conversationId, maxSeq);
+      await t.query(
+        `insert into errand_instructions (own_conversation_id, max_seq, call_seqs, ask_run_id, outcome, matched_id)
+         values ($1, $2, $3::bigint[], $4, $5, $6) on conflict (own_conversation_id, max_seq) do nothing`,
+        [run.conversationId, maxSeq, instruction, run.runId, answer.state, matchedId],
+      );
+      return (await t.query<StoredRow>(STORED_ROW, [run.conversationId, maxSeq])).rows[0]!;
+    });
+    return row.outcome === answer.state && row.matched_id === matchedId ? answer : storedAnswer(deps, run, row);
   };
 
   const listed = config.errands.onlyOwners;
@@ -350,12 +405,13 @@ async function decide(deps: AskToolDeps, run: Parameters<AskTool>[0], seqs: numb
   }
 
   if ("none" in r) {
-    const peer = await deps.db.query<{ handle: string }>(
-      `select ${handleOf("p")} as handle from errands e join principals p on p.id = e.initiator_id
+    const peer = await deps.db.query<{ id: string; handle: string }>(
+      `select p.id, ${handleOf("p")} as handle from errands e join principals p on p.id = e.initiator_id
         where e.target_id = $1 and e.state = 'open' order by e.opened_at desc, e.id limit 1`,
       [run.agentId],
     );
-    if (peer.rows[0]) return keep({ state: "in_thread", peer: peer.rows[0].handle });
+    // (The peer is kept as the instruction's `matched_id`: a retry answers it again.)
+    if (peer.rows[0]) return keep({ state: "in_thread", peer: peer.rows[0].handle }, peer.rows[0].id);
     return keep({ state: "not_named" });
   }
   if ("many" in r) return keep({ state: "ambiguous", handles: r.many });

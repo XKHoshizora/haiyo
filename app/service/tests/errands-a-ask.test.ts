@@ -287,6 +287,19 @@ describe("askAgent", () => {
     expect(await count("errands")).toBe(0);
   });
 
+  test("two copies of one instruction at once (fix round 1, I-3): one errand, and the notes pass is started by the copy that made it only", async () => {
+    const x = await agentOf(a, "xa");
+    const y = await agentOf(a, "ya");
+    const r = await askingRun(a, x);
+    let starts = 0;
+    const counting: AskDeps = { ...deps(), started: () => void starts++ };
+    const one = { ownerId: a.id, agentId: x.id, targetId: y.id, ownConversationId: x.own, runId: r.runId, maxSeq: r.seq, callSeqs: [r.seq], strong: true };
+    const both = await Promise.all([askAgent(counting, one), askAgent(counting, one)]);
+    expect(both.map((o) => o.state)).toEqual(["started", "started"]);
+    expect(await count("errands")).toBe(1);
+    expect(starts).toBe(1);
+  });
+
   test("the same instruction asked again: its stored outcome, nothing new", async () => {
     const x = await agentOf(a, "xa");
     const y = await agentOf(a, "ya");

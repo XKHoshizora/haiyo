@@ -84,6 +84,13 @@ async function turn(text: string, c?: Config) {
   return { runId, got: await tool(c)({ runId, agentId: x.id, ownerId: a.id, conversationId: x.own }) };
 }
 
+/** The owner's 重试 of asking run `runId`: a new run over the same calls, and the tool asked from it. */
+async function retry(runId: string) {
+  const seqs = (await db.query<{ s: string[] }>("select call_seqs::text[] as s from agent_runs where id = $1", [runId])).rows[0]!.s.map(Number);
+  const again = await run(a, x, seqs);
+  return tool()({ runId: again, agentId: x.id, ownerId: a.id, conversationId: x.own });
+}
+
 const count = async (sql: string, params: unknown[] = []) => (await db.query<{ n: number }>(`select count(*)::int as n from ${sql}`, params)).rows[0]!.n;
 const gates = () => lines.filter((l) => l.metric === "errand_gate").map((l) => l.state);
 
@@ -230,6 +237,84 @@ describe("the ask tool", () => {
     expect(await tool()({ runId, agentId: y.id, ownerId: b.id, conversationId: y.own })).toEqual({ state: "in_thread", peer: x.handle });
     expect(await count("errands")).toBe(1);
     expect((await db.query("select outcome from errand_instructions")).rows).toEqual([{ outcome: "in_thread" }]);
+  });
+
+  test("a stored outcome is returned whole on a retry (fix round 1, I-3): ambiguous with its handles, whose with its handle, in_thread with its peer", async () => {
+    const z = await agentOf(a, "zz", "阿默");
+    await db.query("update principals set name_changed_at = now() - interval '30 days'");
+    const amb = await turn(`让 @${y.handle} 和阿默一起`);
+    expect(amb.got.state).toBe("ambiguous");
+    expect(await retry(amb.runId)).toEqual(amb.got);
+    expect([...(amb.got.handles ?? [])].sort()).toEqual([y.handle, z.handle].sort());
+
+    await db.query("update agents set deleted_at = now() where principal_id = $1", [z.id]);
+    await message(x.own, x.id, "好的");
+    const whose = await turn("让阿默去问问");
+    expect(whose.got).toEqual({ state: "whose", handles: [y.handle] });
+    expect(await retry(whose.runId)).toEqual(whose.got);
+
+    const s = await db.query<{ id: string }>("insert into conversations (type, creator_id) values ('agent_social', $1) returning id", [x.id]);
+    await db.query(
+      `insert into errands (owner_id, initiator_id, target_id, target_owner_id, own_conversation_id, conversation_id, strong, state, opened_at)
+       values ($1, $2, $3, $4, $5, $6, true, 'open', now())`,
+      [a.id, x.id, y.id, b.id, x.own, s.rows[0]!.id],
+    );
+    const seq = await message(y.own, b.id, "帮我回一下他");
+    const yRun = await run(b, y, [seq]);
+    const first = await tool()({ runId: yRun, agentId: y.id, ownerId: b.id, conversationId: y.own });
+    expect(first).toEqual({ state: "in_thread", peer: x.handle });
+    const again = await run(b, y, [seq]);
+    expect(await tool()({ runId: again, agentId: y.id, ownerId: b.id, conversationId: y.own })).toEqual(first);
+  });
+
+  test("the same instruction twice at once (fix round 1, I-3): one outcome, one judge call, one instruction, the notes pass started once", async () => {
+    let starts = 0;
+    const once = createAskTool({ db, judge, config: config(), log, started: () => void starts++ });
+    // The judge would answer the two copies differently: only one may ask.
+    let calls = 0;
+    judge.answer(() => ({ intent: intentIs(++calls === 1 ? 0.9 : 0.1) }));
+    const seq = await message(x.own, a.id, `让 @${y.handle} 帮我问问`);
+    const runId = await run(a, x, [seq]);
+    const both = await Promise.all([once({ runId, agentId: x.id, ownerId: a.id, conversationId: x.own }), once({ runId, agentId: x.id, ownerId: a.id, conversationId: x.own })]);
+    expect(both[0]).toEqual(both[1]);
+    expect(both[0].state).toBe("started");
+    expect(judge.calls).toHaveLength(1);
+    expect(await count("errand_instructions")).toBe(1);
+    expect(await count("errands")).toBe(1);
+    expect(starts).toBe(1);
+  });
+
+  test("two copies racing in two tools, a no committed between the yes's lookup and its insert (fix round 1, I-3): one stored outcome, no error", async () => {
+    let calls = 0;
+    judge.answer(() => ({ intent: intentIs(++calls === 1 ? 0.9 : 0.1) }));
+    const seq = await message(x.own, a.id, `让 @${y.handle} 帮我问问`);
+    const runId = await run(a, x, [seq]);
+    const asking = { runId, agentId: x.id, ownerId: a.id, conversationId: x.own };
+    // A's account held: the yes copy stops in its transaction after its lookup of a stored outcome, before it inserts.
+    let release!: () => void;
+    const held = new Promise<void>((done) => (release = done));
+    let locked!: () => void;
+    const holding = new Promise<void>((done) => (locked = done));
+    const blocker = db.tx(async (t) => {
+      await t.query("select 1 from accounts where principal_id = $1 for update", [a.id]);
+      locked();
+      await held;
+    });
+    await holding;
+    const yes = tool()(asking).then((v) => v, (e: Error) => e);
+    const waiting = () => count("pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'");
+    for (let i = 0; i < 200 && (await waiting()) < 1; i++) await new Promise((done) => setTimeout(done, 25));
+    expect(await waiting()).toBe(1);
+    // The no copy, in another tool (another process's), while the yes copy waits.
+    const no = tool()(asking).then((v) => v, (e: Error) => e);
+    for (let i = 0; i < 40 && (await waiting()) < 2; i++) await new Promise((done) => setTimeout(done, 25));
+    release();
+    await blocker;
+    const got = await Promise.all([yes, no]);
+    expect(got[0]).not.toBeInstanceOf(Error);
+    expect(got[1]).not.toBeInstanceOf(Error);
+    expect(got[0]).toEqual(got[1]);
+    expect(await count("errand_instructions")).toBe(1);
   });
 
   test("onlyOwners set and A not listed: not_named, nothing asked", async () => {
