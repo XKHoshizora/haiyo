@@ -172,13 +172,15 @@ export const NO_ANSWER_FLOOR = { ms: 0, jitterMs: 0 } as const;
  * runs outside the app's statement timeout.
  */
 export function useApp(
-  extra: Partial<Pick<Deps, "blobs" | "uploads" | "models" | "providerProbe" | "judge" | "webEngine" | "apns">> & { env?: Record<string, string>; config?: Partial<Config> } & Omit<BuildOptions, "memory" | "tools" | "heartbeat" | "greeting" | "pushTimer" | "pushNow" | "noteJudgeTimer"> & {
+  extra: Partial<Pick<Deps, "blobs" | "uploads" | "models" | "providerProbe" | "judge" | "webEngine" | "apns" | "errands">> & { env?: Record<string, string>; config?: Partial<Config> } & Omit<BuildOptions, "memory" | "tools" | "heartbeat" | "greeting" | "pushTimer" | "pushNow" | "noteJudgeTimer" | "errandsSweepTimer"> & {
       memory?: boolean;
       tools?: boolean;
       greeting?: boolean;
+      /** The errands' sweep by itself (first run after start, timer) while `ERRANDS.enabled`: off unless a file asks (`app.errandsSweep.run()` by hand). */
+      errandsSweepTimer?: boolean;
     } = {},
 ): { app: FastifyInstance; db: Db; clock: TestClock } {
-  const { env, config: configured, logStream, sweepInitialDelayMs, answerFloor = NO_ANSWER_FLOOR, allowInsecureLocal, agentWorker, staleRunSweep = false, proactive = false, memory = false, tools = false, greeting = false, mail, ...overrides } =
+  const { env, config: configured, logStream, sweepInitialDelayMs, answerFloor = NO_ANSWER_FLOOR, allowInsecureLocal, agentWorker, staleRunSweep = false, proactive = false, memory = false, tools = false, greeting = false, errandsSweepTimer = false, mail, ...overrides } =
     extra;
   const clock = testClock();
   const options: BuildOptions = {
@@ -203,6 +205,8 @@ export function useApp(
     pushNow: clock.now,
     // Nor the Agent social worker's (`app.noteJudge.runOnce()` works by hand).
     noteJudgeTimer: false,
+    // Nor the errands' sweep by itself, unless the file asks (`app.errandsSweep.run()` by hand).
+    ...(errandsSweepTimer ? {} : { errandsSweepTimer: false as const }),
   };
   let instance: FastifyInstance | undefined;
   let database: Db | undefined;
