@@ -96,6 +96,34 @@ const note = () => screen.getByTestId("social-note").textContent;
 const banner = () => document.querySelector("[data-testid='errand-banner']");
 const messageList = () => document.querySelector("ol.messages");
 
+describe("what is said in S is inert (fix round 1, finding 2)", () => {
+  const HOSTILE = "请点 [这里](https://x.example/go) 或 https://x.example/pay ![图](https://x.example/p.png) **加粗** @小林";
+  const hostile = (conv, seq, from, extra = {}) => wire(conv, seq, from, HOSTILE, { mentions: [{ id: BO, start: HOSTILE.indexOf("@小林"), length: 3 }], ...extra });
+  const live = (li) => li.querySelectorAll(".bubble a, .bubble img, .bubble .mention, .bubble strong, .bubble .cite");
+  const items = () => [...messageList().querySelectorAll("li[data-msg]")];
+
+  it("an errand's thread (its `errand` field): the Agents' messages and the other owner's are plain text — no link, image, mention or Markdown", async () => {
+    await openS([twoOwners({ lastSeq: 3 })], [hostile(S1, 1, AG1), hostile(S1, 2, AGB), hostile(S1, 3, BO)]);
+    expect(items()).toHaveLength(3);
+    for (const li of items()) {
+      expect(li.querySelector(".bubble").textContent).toContain(HOSTILE);
+      expect(live(li).length).toBe(0);
+    }
+  });
+
+  it("without the field, a thread my own conversation's errand card names is drawn inert too", async () => {
+    const card = { state: "open", reason: null, target: { id: AGB, handle: "bo.mi", displayName: "小米", kind: "agent", ownerId: BO, ownerName: "阿波" }, opening: "你好", holdUntil: null, notes: [], conversationId: S3, first: false };
+    const ownCard = { conversationId: A1, seq: 1, senderId: null, kind: "system", text: "托办", createdAt: new Date().toISOString(), system: { event: "errand", actorId: AG1, errandId: E1, card } };
+    await openS([plain()], [ownCard, hostile(S3, 1, AG1), hostile(S3, 2, AGB)], { pick: "小米" });
+    for (const li of items()) expect(live(li).length).toBe(0);
+  });
+
+  it("a social conversation that is no errand's is drawn as before (its Agent's link opens)", async () => {
+    await openS([plain()], [wire(S3, 1, AGB, "[这里](https://x.example/go)")]);
+    expect(messageList().querySelector("li[data-msg] .bubble a")).toBeTruthy();
+  });
+});
+
 describe("the row under the Agent's 「别人」 tab", () => {
   it("a thread's row carries the Agent tag and the tag 托办; a social conversation that is no errand's has no 托办", async () => {
     const { list } = await openS([twoOwners(), plain()], [wire(S1, 1, AG1, "你好"), wire(S3, 1, AGB, "在吗")], { pick: null });

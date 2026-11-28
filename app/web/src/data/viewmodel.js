@@ -514,7 +514,26 @@ function refusedLines(refused, nameOf) {
   });
 }
 
-function messageView(m, { alias, meId, pair, peerReadSeq, now, nameOf, agentId, keepsOwners, proposalAt, social, socialChat = false }) {
+/**
+ * The ids of the errands' threads (S) my own conversations' cards name (A's card `errand`, B's card `errand_received`, their
+ * `conversationId`): a thread is known as one by them even when its own `errand` field has not come (fix round 1, finding 2).
+ */
+function errandThreads(model) {
+  const ids = new Set();
+  for (const conv of Object.values(model.conversations)) {
+    if (conv.type !== "agent") continue;
+    for (const list of [model.messages[conv.id], model.windows?.[conv.id]?.messages]) {
+      for (const m of Array.isArray(list) ? list : []) {
+        const event = m.kind === "system" ? m.system?.event : null;
+        const s = m.system?.card?.conversationId;
+        if ((event === "errand" || event === "errand_received") && typeof s === "string") ids.add(s);
+      }
+    }
+  }
+  return ids;
+}
+
+function messageView(m, { alias, meId, pair, peerReadSeq, now, nameOf, agentId, keepsOwners, proposalAt, social, socialChat = false, errandThread = false }) {
   const attachment = m.kind === "file" ? attachmentView(m.attachment) : null;
   const kind = kindOf(m.kind, attachment);
   const system = systemView(m.system, alias);
@@ -583,6 +602,17 @@ function messageView(m, { alias, meId, pair, peerReadSeq, now, nameOf, agentId, 
     view.report = true;
     view.errand = typeof m.errand === "string" ? m.errand : null;
     view.mentions = [];
+  }
+  // What anyone but me says in an errand's thread S (the Agents, the other owner): relayed text, drawn inert as a report is — plain text,
+  // no live link, image, mention, citation or web source (pages/Messages.jsx), whatever the service marks (fix round 1, finding 2).
+  if (errandThread && m.kind === "text" && m.senderId !== meId) {
+    view.inert = true;
+    view.mentions = [];
+    view.cites = [];
+    view.webSources = [];
+    view.webCites = [];
+    view.found = [];
+    view.lookups = null;
   }
   // An Agent's acknowledgement: shown as any message, but never the chat list's preview (state/selectors.js).
   if (m.ack === true) view.ack = true;
@@ -923,6 +953,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     pendingByConv.set(p.conversationId, list);
   }
 
+  const threads = errandThreads(model);
   const convs = {};
   const ranking = [];
   for (const conv of Object.values(model.conversations)) {
@@ -931,6 +962,8 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     // A social conversation (`agent_social`: Agent social) is its own kind of chat, never mapped as a group; it is read like one
     // where an Agent's replies are concerned (an owner's own Agents' thinking is kept, a reply in progress has its row).
     const socialChat = conv.type === "agent_social";
+    // An errand's thread S (托办): what is said there is relayed and drawn inert (`messageView`'s `inert`).
+    const errandThread = socialChat && (Boolean(conv.errand) || threads.has(conv.id));
     const held = model.messages[conv.id] ?? [];
     let members = conv.members.map((m) => alias(m.id));
     if (direct) members = [ME, conv.peerId ?? members.find((id) => id !== ME)].filter(Boolean);
@@ -945,7 +978,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     // Which held messages are replies that are only a persona proposal (what a quote of one says).
     const proposalOnly = new Set(held.filter((m) => m.proposal && !m.text).map((m) => m.seq));
     const viewOf = (m) =>
-      messageView(m, { alias, meId, pair: direct || agentChat, peerReadSeq: conv.peerReadSeq, now, nameOf, agentId: conv.agentId, keepsOwners, proposalAt: (seq) => proposalOnly.has(seq), social: model.socialOn === true, socialChat });
+      messageView(m, { alias, meId, pair: direct || agentChat, peerReadSeq: conv.peerReadSeq, now, nameOf, agentId: conv.agentId, keepsOwners, proposalAt: (seq) => proposalOnly.has(seq), social: model.socialOn === true, socialChat, errandThread });
     const messages = held.map(viewOf);
     const win = model.windows?.[conv.id] ?? null;
     const claimed = new Set();
@@ -983,7 +1016,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     convs[conv.id] = {
       id: conv.id,
       type: direct ? "human" : agentChat ? "agent" : socialChat ? "social" : "group",
-      ...(socialChat ? { social: conv.social ?? null, errand: conv.errand ?? null } : {}),
+      ...(socialChat ? { social: conv.social ?? null, errand: conv.errand ?? null, errandThread } : {}),
       agentId: conv.agentId ?? null,
       agent: conv.agent ?? null,
       run,

@@ -122,6 +122,14 @@ function CitingAgentText({ msg, onJump }) {
 function Body({ msg, conv, agent, onJump }) {
   // An errand's report (托办, W3): the 转述 label, then the Agent's text drawn inert — never as the Agent's own words with live links.
   if (msg.report) return <ErrandReportBody msg={msg} conv={conv} />;
+  // What is said in an errand's thread S (viewmodel's `inert`): plain text, as a report — nothing in it opens, fetches or names anyone.
+  if (msg.inert)
+    return (
+      <div className="bubble">
+        <Quote quote={msg.quote} />
+        <p className="errand-report-text">{msg.text}</p>
+      </div>
+    );
   if (msg.kind === "image" || msg.kind === "file")
     return (
       <>
@@ -285,7 +293,7 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
         {!(ownChat && msg.proposal && !msg.text && !msg.quote) && <Body msg={msg} conv={conv} agent={agent} onJump={onJump} />}
         {/* What the reply looked up with its tools: one quiet line, for whoever reads the reply (its own per conversation);
             the web pages it was handed open from it (folded until the reader opens them). */}
-        {agent && <ReplyLookups key={`${conv.id}:${msg.id}`} msg={msg} conv={conv} onJump={onJump} />}
+        {agent && !msg.inert && <ReplyLookups key={`${conv.id}:${msg.id}`} msg={msg} conv={conv} onJump={onJump} />}
         {/* What my own Agent's reply to someone else could refer to of my notes (ring 1b): mine alone, folded. */}
         {thinking && conv.type === "social" && <ShownNotes key={`notes:${conv.id}:${msg.id}`} msg={msg} conv={conv} />}
         {ownChat && msg.proposal && <ProposalCard msg={msg} conv={conv} />}
