@@ -154,6 +154,60 @@ describe("the vault rule", () => {
     expect(await listed()).toEqual({ [aboutB]: "related", [aboutY]: "related" });
   });
 
+  describe("the recipient exclusion (ruling c)", () => {
+    const setName = (id: string, name: string, changed: "before" | "now") =>
+      db.query(
+        `update principals set display_name = $2, name_changed_at = case when $3 = 'now' then now() else now() - interval '30 days' end where id = $1`,
+        [id, name, changed],
+      );
+
+    test("a one-character name of B's: a note that mentions it is related, never named, though the tie holds", async () => {
+      await setName(b.id, "林", "before");
+      await vaultNote("林也对花生过敏");
+      judge.answer(answers({ 林也对花生过敏: { named: 0.9 } }));
+      await pass("让 @bob.amo 告诉他我对什么过敏");
+      expect(await listed()).toEqual({ 林也对花生过敏: "related" });
+    });
+
+    test("a rename since the instruction: the old name of Y's no longer reads as Y's now, so nothing is released as named at all", async () => {
+      await setName(errand.targetId, "阿默", "before");
+      await vaultNote("阿默知道我花生过敏");
+      await vaultNote("对花生过敏，很严重");
+      await setName(errand.targetId, "小白", "now");
+      judge.answer(answers({ 阿默知道我花生过敏: { named: 0.9 }, "对花生过敏，很严重": { named: 0.9 } }));
+      await pass("让阿默告诉小林我对什么过敏");
+      expect(await listed()).toEqual({ 阿默知道我花生过敏: "related", "对花生过敏，很严重": "related" });
+    });
+
+    test("a rename while the pass judges: the names before the calls count as well as the names after", async () => {
+      await setName(errand.targetId, "阿默", "before");
+      await vaultNote("阿默知道我花生过敏");
+      judge.answer((state, questions) => {
+        void db.query("update principals set display_name = '小白' where id = $1", [errand.targetId]);
+        return answers({ 阿默知道我花生过敏: { named: 0.9 } })(state, questions);
+      });
+      await pass("让 @bob.amo 告诉他我对什么过敏");
+      expect(await listed()).toEqual({ 阿默知道我花生过敏: "related" });
+    });
+
+    test("before the judge's answer can matter: with the judge down, a note about B is still offered (related)", async () => {
+      await setName(b.id, "林", "before");
+      await vaultNote("林也对花生过敏");
+      await vaultNote("对花生过敏");
+      judge.answer(() => new Error("down"));
+      await pass("让 @bob.amo 告诉他我对什么过敏");
+      expect(await listed()).toEqual({ 林也对花生过敏: "related" });
+    });
+
+    test("typed still releases what A wrote out, whoever it is about (design §3.2: typed is A's own message)", async () => {
+      await setName(b.id, "林", "before");
+      await vaultNote("林也对花生过敏");
+      judge.answer(answers({ 林也对花生过敏: { typed: 0.9 } }));
+      await pass("跟阿默说：“林也对花生过敏”");
+      expect(await listed()).toEqual({ 林也对花生过敏: "typed" });
+    });
+  });
+
   test("vaultNamed = ask → every named note related", async () => {
     await vaultNote("花生过敏");
     judge.answer(answers({ 花生过敏: { named: 0.9 } }));

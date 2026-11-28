@@ -95,8 +95,13 @@ export async function notesOf(q: ErrandJudgeDeps["db"], ownerId: string, agentId
 /** What the vault rule is given: the answers of the vault notes the pass asked, and what it needs to decide on them. */
 export interface VaultInput {
   config: Pick<Config, "errands">;
-  /** The vault notes that were asked in a call that answered, with what was answered of each (possibly nothing). */
+  /** Every vault note the pass took as a candidate, with what was answered of each (nothing when no call answered it). */
   asked: ReadonlyArray<{ note: PassNote; answers: NoteAnswers }>;
+  /**
+   * A name of the four parties was given or changed since A typed the instruction (`renamed`): the names the recipient was resolved by
+   * are not all known now, so no note is released as named (ruling c).
+   */
+  renamed?: boolean;
   /** Every note of A's and X's (the tie's rarity is counted over all of them). */
   all: readonly PassNote[];
   /** The full instruction (A's typed words, quotes included): the only text the tie is found in. */
@@ -108,15 +113,26 @@ export interface VaultInput {
   parties: { names: readonly string[]; handles: readonly string[] };
 }
 
+/** A name of Latin letters, digits and handle marks only: found as a whole word, not inside one (`lin` is not in `linen`). */
+const LATIN_NAME = /^[\p{Script=Latin}0-9_.\-']+$/u;
+const escaped = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 /**
- * Whether `text` is about the recipient's side: it holds Y's or B's display name or full handle (2 characters or more, in the web guard's
- * comparison form). Such a note is never released as named, whatever the judge says of its meaning: the code's rule, not the judge's.
+ * Whether `text` is about the recipient's side (ruling c): it holds a display name of Y's or B's, a full handle, or a part of one — of ANY
+ * length, one character included. A name of Latin letters and digits is found as a whole word of `queryForm`; any other (CJK) inside the
+ * web guard's comparison form (`compared`: separators and punctuation gone). Such a note is never released as named, whatever the judge
+ * says of its meaning: the code's rule, not the judge's.
  */
 export function aboutRecipient(text: string, recipient: VaultInput["recipient"]): boolean {
   const form = compared(text);
-  return [...recipient.names, ...recipient.handles].some((name) => {
+  const words = queryForm(text);
+  const names = [...recipient.names, ...recipient.handles, ...recipient.handles.flatMap((h) => h.split("."))];
+  return names.some((name) => {
+    const plain = queryForm(name);
+    if (plain === "") return false;
+    if (LATIN_NAME.test(plain)) return new RegExp(`(?<![\\p{L}\\p{N}_])${escaped(plain)}(?![\\p{L}\\p{N}_])`, "u").test(words);
     const n = compared(name);
-    return Array.from(n).length >= 2 && form.includes(n);
+    return n !== "" && form.includes(n);
   });
 }
 
@@ -153,9 +169,11 @@ export function specificTie(
  * listed.
  *  - `typed` at `typedAt` or more → `typed` (A wrote it out: it is A's own message);
  *  - `named` at `namedAt` or more → `named` only when, also, the specific tie holds (`specificTie`, in `full` only — never in a report),
- *    the recipient was resolved strongly, the note is not about the recipient's side (`aboutRecipient`) and `vaultNamed` is `release`;
- *    at most `notesNamed`, the most probable; every other such note → `related`;
- *  - a note about the recipient's side is always offered (`related`), whatever the judge said of it;
+ *    the recipient was resolved strongly, no party's name changed since the instruction (`renamed`), the note is not about the
+ *    recipient's side (`aboutRecipient`) and `vaultNamed` is `release`; at most `notesNamed`, the most probable; every other such note →
+ *    `related`;
+ *  - a note about the recipient's side is always offered (`related`), whatever the judge said of it or whether it answered at all (ruling
+ *    c: decided before any answer can matter). `typed` alone comes first: what A wrote out is A's own message, whoever it is about;
  *  - `related` at `relatedAt` or more → `related`;
  *  - `related` at most `notesRelated`, the most probable (a note whose named answer passed ranks by it, the others by their related one).
  */
@@ -173,7 +191,7 @@ export function vaultRule(input: VaultInput): Map<string, Listed> {
     }
     const about = aboutRecipient(note.text, input.recipient);
     if (notePasses(config, "named", answers.named)) {
-      const releasable = E.vaultNamed === "release" && input.strong && !about && specificTie(note, input.all, input.full, input.parties, E.tieMaxNotes) !== null;
+      const releasable = E.vaultNamed === "release" && input.strong && !input.renamed && !about && specificTie(note, input.all, input.full, input.parties, E.tieMaxNotes) !== null;
       if (releasable) named.push({ key, p: answers.named! });
       else related.push({ key, p: answers.named! });
     } else if (about || notePasses(config, "related", answers.related)) {
@@ -229,6 +247,8 @@ export async function notesPass(
   const judged = E.unjudgedVault === "exclude" ? all.filter((n) => !n.unjudged) : all;
   if (judged.length < all.length) deps.log.info({ metric: "errand_unjudged_excluded", n: all.length - judged.length }, "unjudged vault notes were left out of an errand's notes pass");
   const asked = ranked(judged, o.full).slice(0, E.notesPerCall * E.notesCalls);
+  // The parties' names BEFORE any call (ruling c): with those after the calls, what the recipient exclusion and the tie read.
+  const namesBefore = await namesOf(deps.db, errandId);
 
   // What some call answered of each note asked (a note of a batch whose call answered is here, possibly with nothing).
   const got = new Map<PassNote, NoteAnswers>();
@@ -257,11 +277,12 @@ export async function notesPass(
     .sort((p, q) => q.answers.use! - p.answers.use!)
     .slice(0, useCap)
     .forEach((a) => listed.set(a.note, "use"));
-  const names = await namesOf(deps.db, errandId);
-  const vault = vaultRule({ config: deps.config, asked: answered.filter((a) => a.note.vault), all, full: o.full, strong: e.strong, ...names });
-  for (const a of answered) {
-    const how = vault.get(noteKey(a.note));
-    if (a.note.vault && how !== undefined) listed.set(a.note, how);
+  const names = unionNames(namesBefore, await namesOf(deps.db, errandId));
+  // Every vault candidate goes to the rule, answered or not: a note about the recipient's side is offered whatever came back (ruling c).
+  const vault = vaultRule({ config: deps.config, asked: asked.filter((n) => n.vault).map((note) => ({ note, answers: got.get(note) ?? {} })), all, full: o.full, strong: e.strong, ...names });
+  for (const note of asked) {
+    const how = vault.get(noteKey(note));
+    if (note.vault && how !== undefined) listed.set(note, how);
   }
 
   let queued: QueuedTurn | null = null;
@@ -301,18 +322,40 @@ export async function notesPass(
 /** A note's identity across its two tables. */
 export const noteKey = (n: Pick<PassNote, "kind" | "id">): string => `${n.kind}:${n.id}`;
 
-/** The display names and handles of the errand's four parties: the recipient's side (Y, B) and all four (for the tie). */
-async function namesOf(q: ErrandJudgeDeps["db"], errandId: string): Promise<Pick<VaultInput, "recipient" | "parties">> {
-  const { rows } = await q.query<{ display_name: string; handle: string; recipient: boolean }>(
-    `select p.display_name, ${handleOf("p")} as handle, p.id in (e.target_id, e.target_owner_id) as recipient
-       from errands e join principals p on p.id in (e.target_id, e.target_owner_id, e.owner_id, e.initiator_id) where e.id = $1`,
+type Names = Pick<VaultInput, "recipient" | "parties" | "renamed">;
+
+/**
+ * The display names and handles of the errand's four parties, now: the recipient's side (Y, B) and all four (for the tie); and `renamed`
+ * when any of their names or handles (an Agent's handle with its owner's) was given or changed after A typed the instruction (its first
+ * message at the errand's revision; the errand's creation when there is none) — the names the recipient was resolved by are then not all
+ * known (`errand_instructions` keeps no matched text: the lane report's need).
+ */
+async function namesOf(q: ErrandJudgeDeps["db"], errandId: string): Promise<Names> {
+  const { rows } = await q.query<{ display_name: string; handle: string; recipient: boolean; renamed: boolean }>(
+    `select p.display_name, ${handleOf("p")} as handle, p.id in (e.target_id, e.target_owner_id) as recipient,
+            (p.name_changed_at > c.cut or coalesce(p.handle_changed_at > c.cut, false)
+             or exists (select 1 from principals ho where ho.id = p.owner_id and p.kind = 'agent' and ho.handle_changed_at > c.cut)) as renamed
+       from errands e
+       cross join lateral (
+         select coalesce((select min(m.created_at) from errand_instructions i
+                            join messages m on m.conversation_id = i.own_conversation_id and m.seq = any(i.call_seqs)
+                           where i.errand_id = e.id and i.revision = e.revision), e.created_at) as cut) c
+       join principals p on p.id in (e.target_id, e.target_owner_id, e.owner_id, e.initiator_id)
+      where e.id = $1`,
     [errandId],
   );
   const side = rows.filter((r) => r.recipient);
   return {
     recipient: { names: side.map((r) => r.display_name), handles: side.map((r) => r.handle) },
     parties: { names: rows.map((r) => r.display_name), handles: rows.map((r) => r.handle) },
+    renamed: rows.some((r) => r.renamed),
   };
+}
+
+/** Two reads of the names together (before and after the calls): every name of either, renamed if either says so. */
+function unionNames(p: Names, q: Names): Names {
+  const both = (x: VaultInput["recipient"], y: VaultInput["recipient"]) => ({ names: [...new Set([...x.names, ...y.names])], handles: [...new Set([...x.handles, ...y.handles])] });
+  return { recipient: both(p.recipient, q.recipient), parties: both(p.parties, q.parties), renamed: !!(p.renamed || q.renamed) };
 }
 
 /**
