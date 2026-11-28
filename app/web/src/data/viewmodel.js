@@ -205,8 +205,10 @@ export function noticeText(system, fallback, nameOf, where = {}) {
       text = "人格里有句话可能被说给别人";
       break;
     case "errand":
-      // An errand's card (托办; pages/ErrandCard.jsx draws it): for the asking owner alone (`card`), in their own conversation with the Agent.
-      // It previews as the service's own sentence (names of its moment); anywhere else, or without its card, it shows nothing.
+    case "errand_vault":
+      // An errand's card and its vault card (托办; pages/ErrandCard.jsx, ErrandVaultCard.jsx draw them): for the asking owner alone (`card`),
+      // in their own conversation with the Agent. Each previews as the service's own sentence (names of its moment); anywhere else, or without
+      // its card, it shows nothing.
       if (!where.agentId || !system.card) return null;
       text = fallback;
       break;

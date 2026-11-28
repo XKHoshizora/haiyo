@@ -21,6 +21,7 @@ import { AgentText, ProposalCard, Thinking, TopicDivider } from "./AgentChatBits
 import { MemoryNotice } from "./MemoryChip.jsx";
 import { PersonaFactCard } from "./SocialCards.jsx";
 import { ErrandCard } from "./ErrandCard.jsx";
+import { ErrandVaultCard } from "./ErrandVaultCard.jsx";
 import { ReplyLookups } from "./ReplyLookups.jsx";
 import { ShownNotes } from "./ShownNotes.jsx";
 import { citingOf } from "./WebSources.jsx";
@@ -207,6 +208,8 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
   if (msg.kind === "system" && msg.system?.event === "persona_fact") return conv.type === "agent" && msg.system.card ? <PersonaFactCard msg={msg} conv={conv} /> : null;
   // An errand's card (托办, W1): only in my own conversation with the Agent, and only when the service sent its `card` (to me alone).
   if (msg.kind === "system" && msg.system?.event === "errand") return conv.type === "agent" && msg.system.card ? <ErrandCard msg={msg} conv={conv} /> : null;
+  // An errand's vault card (W2): the same rule.
+  if (msg.kind === "system" && msg.system?.event === "errand_vault") return conv.type === "agent" && msg.system.card ? <ErrandVaultCard msg={msg} conv={conv} /> : null;
   // A notice of an event this client does not know shows nothing.
   if (msg.hidden) return null;
   if (msg.kind === "system") {

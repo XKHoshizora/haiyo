@@ -109,7 +109,12 @@
 .errand-note-text { flex: 1 1 12em; min-width: 0; color: var(--ink-2); line-height: 1.5; }
 .errand-note .field-msg { flex: 1 1 100%; margin: 0; }
 .errand-first { margin: 8px 0 0; font-size: 12.5px; line-height: 1.5; }
+/* The vault card (W2): each note with 说 / 不说 beside it, then 都说 / 都不说 and the one line under them. */
+.errand-vault-card { width: min(420px, 100%); box-sizing: border-box; text-align: left; overflow-wrap: anywhere; min-width: 0; }
+.errand-vault-notes { margin: 0; padding: 0; list-style: none; font-size: 13.5px; }
+.errand-vault-actions { display: inline-flex; gap: 6px; flex: none; }
+.errand-vault-ask { margin: 8px 0 0; font-size: 12.5px; line-height: 1.5; }
 @media (pointer: coarse), (max-width: 480px) {
-  .errand-card .btn, .errand-note .btn { min-height: 44px; }
+  .errand-card .btn, .errand-note .btn, .errand-vault-card .btn { min-height: 44px; }
   .errand-counter { min-height: 44px; }
 }

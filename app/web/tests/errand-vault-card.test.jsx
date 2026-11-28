@@ -1,0 +1,165 @@
+// @vitest-environment jsdom
+// Errands (托办), W2: the vault card — 「这些在保险箱里，这次可能用得上：」, each note with 说 / 不说, 都说 / 都不说, and what came of each (wire:
+// app/service/README.md "Errands", the `errand_vault` event's `system.card`, sent to the asking owner alone). System wording only.
+import "./markdown-ready.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, screen, within } from "@testing-library/react";
+import { A1, AG1, BO, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, notice, syncOf, wire } from "./fixtures.js";
+import { click, installBrowser, openApp, push } from "./harness.jsx";
+import { parseCss, read, rulesFor } from "./css-rules.js";
+
+beforeEach(installBrowser);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+const SITE_FREE = { source: "site", id: "free-1" };
+const E1 = "00000000-0000-4000-8000-00000000e001";
+const Y = "00000000-0000-4000-8000-0000000000b9";
+const target = { id: Y, handle: "xiaomi", displayName: "小米", avatarVersion: 0, kind: "agent", ownerId: BO, ownerName: "阿波", intro: "", field: "" };
+const errandCard = notice(A1, 3, "托办：小助手 去找 小米", {
+  event: "errand",
+  actorId: AG1,
+  errandId: E1,
+  card: { state: "drafting", reason: null, target, opening: null, holdUntil: null, notes: [], conversationId: null, first: false },
+});
+const VAULT_NOTES = [
+  { kind: "owner", id: "v1", text: "体检报告：花生过敏", answer: null },
+  { kind: "owner", id: "v2", text: "上个月住院一周", answer: null },
+  { kind: "self", id: "v3", text: "主人不想让别人知道的病史", answer: null },
+];
+const vaultCard = (seq, card = {}) =>
+  notice(A1, seq, "保险箱里有几条这次可能用得上", { event: "errand_vault", actorId: AG1, errandId: E1, revision: 0, card: { notes: VAULT_NOTES, open: true, ...card } });
+const BASE = [wire(A1, 1, ME_ID, "让小助手跟小米说说我的情况"), wire(A1, 2, AG1, "好。"), errandCard];
+
+async function openChat(messages, { api = {}, social = { enabled: true } } = {}) {
+  const record = agentOf(AG1, { model: SITE_FREE });
+  const lastSeq = messages.reduce((max, m) => Math.max(max, m.seq), 0);
+  const conversation = agentConv(A1, AG1, { lastSeq, readSeq: lastSeq, agent: { paused: false, deleted: false }, canSend: { ok: true } });
+  const app = await openApp({
+    sync: () => ({ ...syncOf([conversation], messages, [...PRINCIPALS, agentPrincipal()]), social }),
+    api: {
+      sayErrandNote: vi.fn(async () => ({ applied: true })),
+      sayErrandNotes: vi.fn(async () => ({ applied: true })),
+      listProviders: vi.fn(async () => ({ providers: [] })),
+      ...api,
+    },
+    handlers: { agents: () => ({ agents: [record] }), agent: () => record, run: () => ({ run: null }), models: () => MODELS },
+  });
+  await click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
+  return app;
+}
+
+const li = (seq) => document.querySelector(`ol.messages li[data-msg="m${seq}"]`);
+const inLi = (seq) => within(li(seq));
+const row = (seq, text) => within(inLi(seq).getByText(text).closest("li"));
+const buttons = (seq) => [...li(seq).querySelectorAll("button")].map((b) => b.textContent.trim());
+
+describe("the vault card", () => {
+  it("says the lead, each note with 说 and 不说, 都说 and 都不说, and asks about 小米 by name", async () => {
+    await openChat([...BASE, vaultCard(4)]);
+    expect(inLi(4).getByText("这些在保险箱里，这次可能用得上：")).toBeTruthy();
+    for (const note of VAULT_NOTES) {
+      expect(row(4, note.text).getByRole("button", { name: "说" })).toBeTruthy();
+      expect(row(4, note.text).getByRole("button", { name: "不说" })).toBeTruthy();
+    }
+    expect(inLi(4).getByRole("button", { name: "都说" })).toBeTruthy();
+    expect(inLi(4).getByRole("button", { name: "都不说" })).toBeTruthy();
+    expect(inLi(4).getByText("要告诉 小米 吗？不选也会先办着。")).toBeTruthy();
+  });
+
+  it("说 and 不说 answer for that one note (mine, or the Agent's own)", async () => {
+    const { api } = await openChat([...BASE, vaultCard(4)]);
+    await click(row(4, "体检报告：花生过敏").getByRole("button", { name: "说" }));
+    expect(api.sayErrandNote).toHaveBeenCalledWith(E1, "owner", "v1", true);
+    expect(row(4, "体检报告：花生过敏").getByText("已告诉 小米")).toBeTruthy();
+    await click(row(4, "主人不想让别人知道的病史").getByRole("button", { name: "不说" }));
+    expect(api.sayErrandNote).toHaveBeenCalledWith(E1, "self", "v3", false);
+    expect(row(4, "主人不想让别人知道的病史").getByText("这次不说")).toBeTruthy();
+    expect(row(4, "主人不想让别人知道的病史").queryByRole("button")).toBeNull();
+  });
+
+  it("都说 and 都不说 answer for every note at once", async () => {
+    const { api } = await openChat([...BASE, vaultCard(4), vaultCard(5)]);
+    await click(inLi(4).getByRole("button", { name: "都说" }));
+    expect(api.sayErrandNotes).toHaveBeenCalledWith(E1, true);
+    expect(inLi(4).getAllByText("已告诉 小米").length).toBe(3);
+    await click(inLi(5).getByRole("button", { name: "都不说" }));
+    expect(api.sayErrandNotes).toHaveBeenCalledWith(E1, false);
+    expect(inLi(5).getAllByText("这次不说").length).toBe(3);
+    expect(buttons(4)).toEqual([]);
+    expect(buttons(5)).toEqual([]);
+  });
+
+  it("an answered note shows its answer and offers nothing; the others are still asked", async () => {
+    await openChat([
+      ...BASE,
+      vaultCard(4, { notes: [{ ...VAULT_NOTES[0], answer: true }, { ...VAULT_NOTES[1], answer: false }, VAULT_NOTES[2]] }),
+    ]);
+    expect(row(4, "体检报告：花生过敏").getByText("已告诉 小米")).toBeTruthy();
+    expect(row(4, "上个月住院一周").getByText("这次不说")).toBeTruthy();
+    expect(row(4, "体检报告：花生过敏").queryByRole("button")).toBeNull();
+    expect(row(4, "主人不想让别人知道的病史").getByRole("button", { name: "说" })).toBeTruthy();
+  });
+
+  it("{applied: false} after 说 says 「这次已经发出，下次会用上。」 (one exchange: the opening has left)", async () => {
+    await openChat([...BASE, vaultCard(4), vaultCard(5)], {
+      api: { sayErrandNote: vi.fn(async () => ({ applied: false })), sayErrandNotes: vi.fn(async () => ({ applied: false })) },
+    });
+    await click(row(4, "体检报告：花生过敏").getByRole("button", { name: "说" }));
+    expect(row(4, "体检报告：花生过敏").getByText("这次已经发出，下次会用上。")).toBeTruthy();
+    expect(li(4).textContent).not.toContain("已告诉");
+    await click(inLi(5).getByRole("button", { name: "都说" }));
+    expect(inLi(5).getAllByText("这次已经发出，下次会用上。").length).toBe(3);
+  });
+
+  it("a lapsed card says 「这次已经结束，不用选了。」 and offers nothing; what was answered still shows", async () => {
+    await openChat([...BASE, vaultCard(4, { open: false, notes: [{ ...VAULT_NOTES[0], answer: false }, VAULT_NOTES[1], VAULT_NOTES[2]] })]);
+    expect(inLi(4).getByText("这次已经结束，不用选了。")).toBeTruthy();
+    expect(row(4, "体检报告：花生过敏").getByText("这次不说")).toBeTruthy();
+    expect(buttons(4)).toEqual([]);
+    expect(li(4).textContent).not.toContain("不选也会先办着");
+  });
+
+  it("the card re-published as lapsed ends it where it is shown", async () => {
+    const { transport } = await openChat([...BASE, vaultCard(4)]);
+    await push(transport, { type: "message", message: vaultCard(4, { open: false }) });
+    expect(inLi(4).getByText("这次已经结束，不用选了。")).toBeTruthy();
+    expect(buttons(4)).toEqual([]);
+  });
+
+  it("a refusal is said on the card, and the note is still asked", async () => {
+    const sayErrandNote = vi.fn(async () => {
+      throw apiError(429, "rate_limited");
+    });
+    await openChat([...BASE, vaultCard(4)], { api: { sayErrandNote } });
+    await click(row(4, "上个月住院一周").getByRole("button", { name: "说" }));
+    expect(inLi(4).getByRole("alert").textContent).toBe("操作太频繁了，请稍等一分钟再试。");
+    expect(row(4, "上个月住院一周").getByRole("button", { name: "说" })).toBeTruthy();
+  });
+
+  it("a note whose kind the card does not give is answered only by 都说 / 都不说 (its route needs the kind)", async () => {
+    await openChat([...BASE, vaultCard(4, { notes: [{ id: "v9", text: "没有种类的一条", answer: null }] })]);
+    expect(row(4, "没有种类的一条").queryByRole("button")).toBeNull();
+    expect(inLi(4).getByRole("button", { name: "都说" })).toBeTruthy();
+  });
+
+  it("no button while the site's Agent social switch is off; without the owner's card, nothing", async () => {
+    await openChat([...BASE, vaultCard(4), notice(A1, 5, "保险箱里有几条这次可能用得上", { event: "errand_vault", actorId: AG1, errandId: E1, revision: 0 })], {
+      social: { enabled: false },
+    });
+    expect(inLi(4).getByText("体检报告：花生过敏")).toBeTruthy();
+    expect(buttons(4)).toEqual([]);
+    expect(li(5)?.textContent ?? "").toBe("");
+  });
+
+  it("its controls are 44px targets on a coarse pointer or a narrow screen, and it fits a 360px column", async () => {
+    await openChat([...BASE, vaultCard(4)]);
+    expect(li(4).querySelector(".errand-vault-card")).toBeTruthy();
+    const rules = parseCss(read("src/styles/social.css"));
+    expect(rulesFor(rules, ".errand-vault-card .btn", "(pointer: coarse), (max-width: 480px)").some((r) => r.decl["min-height"] === "44px")).toBe(true);
+    expect(rulesFor(rules, ".errand-vault-card", null).some((r) => r.decl.width === "min(420px, 100%)" && r.decl["overflow-wrap"] === "anywhere")).toBe(true);
+  });
+});
