@@ -4,6 +4,7 @@ import {
   addDelivery,
   addReport,
   claimTurn,
+  countMessage,
   disclosedSet,
   endErrand,
   leaseNotesPass,
@@ -247,6 +248,98 @@ describe("queueTurn and takeOwed", () => {
     await set(seeded.errand.id, "target_owed = 'answer'");
     expect(await tx((t) => takeOwed(t, { agentId: seeded.y, conversationId: seeded.s! }))).toBeNull();
     expect(await runsOfErrand(seeded.errand.id)).toEqual([]);
+  });
+});
+
+describe("fix round 1: only runnable errands owe a run", () => {
+  test("a dead marker on an older errand of the same pair does not stop a younger errand's run from being taken", async () => {
+    const older = await seedErrand(app, { a, b, state: "open" });
+    await tx((t) => endErrand(t, older.errand.id, "cancelled", { by: a.id }));
+    // A marker left on the ended row by hand (what a stray requeue wrote before this fix), and one on a done errand of the pair.
+    await set(older.errand.id, "target_owed = 'answer', created_at = now() - interval '2 hours'");
+    const done = await seedErrand(app, { a, b, state: "done", x: older.x, y: older.y });
+    await set(done.errand.id, "target_owed = 'answer', created_at = now() - interval '1 hour'");
+    const younger = await seedErrand(app, { a, b, state: "open", x: older.x, y: older.y });
+    expect([done.s, younger.s]).toEqual([older.s, older.s]);
+    const queued = await tx((t) => queueTurn(t, younger.errand.id, "target", "answer"));
+    expect(queued).not.toBe("deferred");
+    expect((await runsOfErrand(younger.errand.id)).map((r) => r.id)).toEqual([(queued as QueuedTurn).run.id]);
+    expect(await runsOfErrand(older.errand.id)).toEqual([]);
+    expect(await runsOfErrand(done.errand.id)).toEqual([]);
+  });
+
+  test("an older errand still waiting for its notes pass does not hold up a younger one's opening", async () => {
+    const older = await seedErrand(app, { a, b, state: "drafting" });
+    await set(older.errand.id, "initiator_owed = 'opening', created_at = now() - interval '1 hour'");
+    const other = (await mustCreateAgent(app, b)).id as string;
+    const younger = await seedErrand(app, { a, b, state: "drafting", x: older.x, y: other });
+    await set(younger.errand.id, "notes_revision = 0");
+    const queued = await tx((t) => queueTurn(t, younger.errand.id, "initiator", "opening"));
+    expect((queued as QueuedTurn).errand).toEqual({ step: "opening", own: true });
+    expect((await runsOfErrand(younger.errand.id))).toHaveLength(1);
+  });
+
+  test("owe on an ended errand (and a marker its state does not admit) writes nothing", async () => {
+    const { errand: e } = await seedErrand(app, { a, b, state: "open" });
+    await tx((t) => endErrand(t, e.id, "withdrawn"));
+    const before = await rowJson(e.id);
+    for (const [side, what] of [["target", "answer"], ["initiator", "step"], ["initiator", "final"], ["target", "late"]] as Array<[Side, Owed]>) {
+      await tx((t) => owe(t, e.id, side, what));
+      expect(await rowJson(e.id)).toEqual(before);
+    }
+    expect(await tx((t) => queueTurn(t, e.id, "target", "answer"))).toBe("deferred");
+    expect(await rowJson(e.id)).toEqual(before);
+    // Drafting admits only the opening's markers; done only the reports.
+    const drafting = (await seedErrand(app, { a, b, state: "drafting" })).errand;
+    await tx((t) => owe(t, drafting.id, "initiator", "step"));
+    expect((await readErrand(db, drafting.id))!.initiatorOwed).toBeNull();
+    const done = (await seedErrand(app, { a, b, state: "done" })).errand;
+    await tx((t) => owe(t, done.id, "target", "answer"));
+    await tx((t) => owe(t, done.id, "initiator", "late"));
+    expect([(await readErrand(db, done.id))!.targetOwed, (await readErrand(db, done.id))!.initiatorOwed]).toEqual([null, "late"]);
+  });
+
+  test("settleErrand drops a leftover step marker and keeps a final", async () => {
+    const { errand: e } = await seedErrand(app, { a, b, state: "open" });
+    await set(e.id, "initiator_owed = 'step', target_owed = 'final'");
+    expect(await tx((t) => settleErrand(t, e.id, 72))).toBe(true);
+    const after = (await readErrand(db, e.id))!;
+    expect([after.state, after.initiatorOwed, after.targetOwed]).toEqual(["done", null, "final"]);
+    await tx((t) => owe(t, e.id, "initiator", "final"));
+    expect((await readErrand(db, e.id))!.initiatorOwed).toBe("final");
+  });
+});
+
+describe("fix round 1: one lost run spends one retry", () => {
+  test("the opening lost once then posted: Y's answer lost once is requeued, not spent", async () => {
+    const seeded = await seedErrand(app, { a, b, state: "drafting", opened: true });
+    const e = seeded.errand;
+    await set(e.id, "notes_revision = 0");
+    expect(typeof (await tx((t) => requeueOnce(t, e.id, "initiator", "opening")))).toBe("object");
+    expect((await readErrand(db, e.id))!.requeued).toBe(true);
+    await finishRuns(e.id);
+    // The second opening run posted: the errand opens and the opening is counted.
+    await set(e.id, "state = 'open', opened_at = now()");
+    await tx((t) => countMessage(t, e.id, "initiator", "target"));
+    expect((await readErrand(db, e.id))!.requeued).toBe(false);
+    expect(typeof (await tx((t) => queueTurn(t, e.id, "target", "answer")))).toBe("object");
+    await finishRuns(e.id);
+    // Y's answer lost once.
+    const again = await tx((t) => requeueOnce(t, e.id, "target", "answer"));
+    expect(typeof again).toBe("object");
+    expect((again as QueuedTurn).errand.step).toBe("answer");
+  });
+
+  test("a final report lost once then written: a later late report lost once is requeued", async () => {
+    const { errand: e } = await seedErrand(app, { a, b, state: "open" });
+    expect(typeof (await tx((t) => requeueOnce(t, e.id, "initiator", "final")))).toBe("object");
+    await finishRuns(e.id);
+    expect(await tx((t) => addReport(t, { errandId: e.id, side: "initiator", kind: "final", text: "结论" }))).toEqual({ n: 1 });
+    expect((await readErrand(db, e.id))!.requeued).toBe(false);
+    await tx((t) => settleErrand(t, e.id, 72));
+    const late = await tx((t) => requeueOnce(t, e.id, "initiator", "late"));
+    expect(typeof late).toBe("object");
+    expect((late as QueuedTurn).errand.step).toBe("late");
   });
 });
 

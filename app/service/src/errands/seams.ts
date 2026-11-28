@@ -20,7 +20,12 @@ export type GuardText = (errandId: string, cleanedText: string) => Promise<boole
  * `queued.errand.own` is false.
  */
 export type AfterCommit = (errandId: string, o?: { ended?: EndedRuns | null; queued?: QueuedTurn | null }) => void;
-export type RunEnded = (t: Tx, run: RunErrand, end: RunEnd) => Promise<QueuedTurn | null>;
+/**
+ * What a run of an errand's end does to its errand, in the caller's transaction: the turn it queued next (`queued`), and, when it ended the
+ * errand, what `endErrand` ended (`ended`: runs cancelled, to be announced; runs marked, to be stopped; the pairs to take after commit).
+ * The caller hands both to `AfterCommit` once committed.
+ */
+export type RunEnded = (t: Tx, run: RunErrand, end: RunEnd) => Promise<{ queued: QueuedTurn | null; ended: EndedRuns | null }>;
 
 export interface ErrandsDeps { ask: AskTool; acceptOpening: AcceptOpening; acceptExtension: AcceptExtension; routeChecks: RouteChecks;
   askerAdmissible: AskerAdmissible; guardText: GuardText; afterCommit: AfterCommit; runEnded: RunEnded;
