@@ -12,9 +12,10 @@ import { insertMessage } from "../src/messages/model.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
-import { seedSocial, SOCIAL_ON } from "./helpers/social.ts";
+import { seedSocial } from "./helpers/social.ts";
 
 /**
  * Errands lane B, B6b (T16): Y's answer — a social reply in S whose tools are S's search, the clock and (if Y has it) the web search, no
@@ -22,13 +23,14 @@ import { seedSocial, SOCIAL_ON } from "./helpers/social.ts";
  * recorded; a shown note put in the vault between its begin and its post → nothing posted, requeued once, lost the second time; its
  * output bound is the social reply's own.
  */
-const { app, db } = useApp({ env: SITE_ENV, agentWorker: false, config: SOCIAL_ON });
+const { app, db } = useApp({ ...hermetic(SITE_ENV, { social: { enabled: true } }), agentWorker: false });
 
 const config = (web = false): Config => ({
   ...app.deps.config,
   errands: { ...app.deps.config.errands, enabled: true },
   social: { ...app.deps.config.social, enabled: true },
-  tools: { ...app.deps.config.tools, enabled: true, ...(web ? { web: { ...app.deps.config.tools.web, enabled: true, pointsMicroPerSearch: 770_350, costMicroUsdPerSearch: 2000 } } : {}) },
+  // The web search on or off as the test says (never as the machine's environment file has it: block 3).
+  tools: { ...app.deps.config.tools, enabled: true, web: { ...app.deps.config.tools.web, enabled: web, ...(web ? { pointsMicroPerSearch: 770_350, costMicroUsdPerSearch: 2000 } : {}) } },
 });
 const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, askerAdmissible: async () => "ok" };
 const engine: WebEngine = { name: "fake", searchWeb: async () => ({ results: [] }) };
@@ -125,10 +127,12 @@ describe("Y's answer", () => {
 
   it("its output bound is the social reply's own", async () => {
     const r = rig();
-    await answerDue(await signUp(app, "Ma"), await signUp(app, "Mb"));
+    const due = await answerDue(await signUp(app, "Ma"), await signUp(app, "Mb"));
     r.gateway.reply("周六可以。");
     expect(await r.worker.runOnce()).toBe(true);
     const answer = r.gateway.calls.at(-1)!;
+    // (X's final report, queued as that thread settled (B7a), is not this test's: out of the worker's way.)
+    await db.query("update agent_runs set status = 'cancelled', finished_at = now() where errand_id = $1 and status = 'queued'", [due.errand.id]);
     // An ordinary social reply of an Agent on the same model.
     const owner = await signUp(app, "Mo");
     const agent = await mustCreateAgent(app, owner, { handle: "mo_bot", name: "小莫", model: { source: "site", id: "fast" } });

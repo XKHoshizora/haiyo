@@ -10,6 +10,7 @@ import { insertMessage } from "../src/messages/model.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent } from "./helpers/agents.ts";
+import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 import { grant, METER_ENV } from "./helpers/metering.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
@@ -20,7 +21,7 @@ import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
  * and an errand's report (`body.report`) is read by no later own-conversation request, no `search_messages`, no lookup elsewhere.
  * Merged dark: none of it needs `ERRANDS` on.
  */
-const { app, db } = useApp({ env: METER_ENV, agentWorker: false });
+const { app, db } = useApp({ ...hermetic(METER_ENV), agentWorker: false });
 
 const PAID = { source: "site", id: "meter_paid" } as const;
 const RESULTS: WebResult[] = [1, 2].map((i) => ({ url: `https://news${i}.example.com/a/${i}`, title: `标题${i}`, snippet: `摘要${i}`, age: "2026-11-20T08:00:00Z" }));

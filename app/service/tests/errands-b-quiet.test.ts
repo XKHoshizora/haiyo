@@ -5,9 +5,10 @@ import { interruptRuns } from "../src/agents/runs.ts";
 import { lockAgent } from "../src/agents/store.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
+import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway } from "./helpers/models.ts";
-import { SOCIAL_ON, seedSocial } from "./helpers/social.ts";
+import { seedSocial } from "./helpers/social.ts";
 
 /**
  * Errands lane B, fix round 1 (controller ruling a): ORDINARY REPLIES PAY NOTHING. With `ERRANDS.enabled` false, a reply — own, with a
@@ -22,7 +23,7 @@ import { SOCIAL_ON, seedSocial } from "./helpers/social.ts";
  * both commits unchanged.
  */
 const gateway = scriptedGateway();
-const { app, db } = useApp({ env: SITE_ENV, models: gateway, agentWorker: false, tools: true, config: SOCIAL_ON });
+const { app, db } = useApp({ ...hermetic(SITE_ENV, { social: { enabled: true } }), models: gateway, agentWorker: false, tools: true });
 
 const FAST = { source: "site", id: "fast" } as const;
 const LOCK = /\bfor\s+(no\s+key\s+update|update|key\s+share|share)\b/i;

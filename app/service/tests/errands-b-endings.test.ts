@@ -11,8 +11,8 @@ import { insertMessage } from "../src/messages/model.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
-import { SOCIAL_ON } from "./helpers/social.ts";
 
 /**
  * Errands lane B, fix round 1 (controller ruling f): every ending of an errand run makes exactly ONE outcome on its errand — never zero,
@@ -20,7 +20,7 @@ import { SOCIAL_ON } from "./helpers/social.ts";
  * on a done errand, a run stopped before any output, and a restart after a report's row was written but before the run's end (recovery
  * knows it by that row and writes nothing twice). On the real port and database; no model is called.
  */
-const { app, db } = useApp({ env: { ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true }) }, agentWorker: false, config: SOCIAL_ON });
+const { app, db } = useApp({ ...hermetic({ ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true }) }, { social: { enabled: true } }), agentWorker: false });
 
 const configWith = (o: { social?: boolean } = {}): Config => ({
   ...app.deps.config,

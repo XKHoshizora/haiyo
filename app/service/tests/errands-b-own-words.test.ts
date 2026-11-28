@@ -14,15 +14,15 @@ import { insertMessage, type MessageBody } from "../src/messages/model.ts";
 import { signUp } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
-import { SOCIAL_ON } from "./helpers/social.ts";
 
 /**
  * Errands lane B, B4b (T3): `search_own_words`, the opening's one tool — the owner's own words in this conversation, any age, without
  * what they quoted; never what the Agent said or a file held; at most `ownWordSearches` a run; not offered on attempt 2.
  */
-const { app, db } = useApp({ env: SITE_ENV, agentWorker: false, config: SOCIAL_ON });
+const { app, db } = useApp({ ...hermetic(SITE_ENV, { social: { enabled: true } }), agentWorker: false });
 
 const config = (): Config => ({
   ...app.deps.config,

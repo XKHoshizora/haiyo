@@ -10,10 +10,10 @@ import { insertMessage } from "../src/messages/model.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 import { paidReply } from "./helpers/metering.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
-import { SOCIAL_ON } from "./helpers/social.ts";
 
 /**
  * Errands lane B, B6a (T12): Y's turn at admission — lane `others`, caller A, on B's wallet (same owner: `own`, no per-asker check); B's
@@ -21,7 +21,7 @@ import { SOCIAL_ON } from "./helpers/social.ts";
  * side, in the admission's own transaction; nothing of it on X's message or A's wire; Y paused, deleted or without a model at begin →
  * that cause at once.
  */
-const { app, db } = useApp({ env: SITE_ENV, agentWorker: false, config: SOCIAL_ON });
+const { app, db } = useApp({ ...hermetic(SITE_ENV, { social: { enabled: true } }), agentWorker: false });
 
 const config = (): Config => ({
   ...app.deps.config,

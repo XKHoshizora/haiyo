@@ -12,17 +12,18 @@ import type { ModelCall } from "../src/models/gateway.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent } from "./helpers/agents.ts";
 import { seedErrand } from "./helpers/errands.ts";
+import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 import { grant, METER_ENV } from "./helpers/metering.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
-import { SOCIAL_ON, seedSocial } from "./helpers/social.ts";
+import { seedSocial } from "./helpers/social.ts";
 
 /**
  * Errands lane B, B1 (T2, T13): `ask_agent` — no argument, offered only to the owner's own reply to their own words in the Agent's own
  * conversation with both switches on; refused `not_now` after any tool result of an earlier round; once a reply. On the real port and
  * toolbox, the errands' `ask` a double (lane A builds it).
  */
-const { app, db } = useApp({ env: METER_ENV, agentWorker: false, config: SOCIAL_ON });
+const { app, db } = useApp({ ...hermetic(METER_ENV, { social: { enabled: true } }), agentWorker: false });
 
 const PAID = { source: "site", id: "meter_paid" } as const;
 const RESULTS: WebResult[] = [1, 2].map((i) => ({ url: `https://news${i}.example.com/a/${i}`, title: `标题${i}`, snippet: `摘要${i}`, age: "2026-11-20T08:00:00Z" }));

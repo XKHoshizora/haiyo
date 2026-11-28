@@ -12,9 +12,9 @@ import { insertMessage } from "../src/messages/model.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
-import { SOCIAL_ON } from "./helpers/social.ts";
 import { closeAllSockets, connect } from "./helpers/ws.ts";
 
 /**
@@ -23,7 +23,7 @@ import { closeAllSockets, connect } from "./helpers/ws.ts";
  * writes the report's row (one per (errand, side, n)) and nothing else: no message anywhere, no frame on anyone's socket; the outbox
  * (lane A's `AfterCommit`, a double here) delivers it.
  */
-const { app, db } = useApp({ env: { ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true }) }, agentWorker: false, config: SOCIAL_ON });
+const { app, db } = useApp({ ...hermetic({ ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true }) }, { social: { enabled: true } }), agentWorker: false });
 
 const configWith = (): Config => ({
   ...app.deps.config,

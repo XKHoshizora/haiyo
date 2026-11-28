@@ -10,16 +10,16 @@ import { insertMessage } from "../src/messages/model.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
-import { SOCIAL_ON } from "./helpers/social.ts";
 
 /**
  * Errands lane B, B7a (T13): the engine at M1 — one exchange. Y's one answer posted under its claim brings both sides to their cap
  * (`turnsPerSide` 1): in the post's own transaction the thread settles `done` and X's final report is queued (or owed while X has a run
  * in S). No routing check, nothing else queued, nothing else triggered in S. On the real port, worker and database.
  */
-const { app, db } = useApp({ env: { ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true }) }, agentWorker: false, config: SOCIAL_ON });
+const { app, db } = useApp({ ...hermetic({ ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true }) }, { social: { enabled: true } }), agentWorker: false });
 
 const configWith = (): Config => ({
   ...app.deps.config,

@@ -14,10 +14,10 @@ import { endGrants } from "../src/social/agent-contacts.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 import { someoneWaits } from "./helpers/locks.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
-import { SOCIAL_ON } from "./helpers/social.ts";
 
 /**
  * Errands lane B, B2b (T14, T16): an errand turn's post — the conversation, both Agents and the errand locked, both switches and
@@ -26,7 +26,7 @@ import { SOCIAL_ON } from "./helpers/social.ts";
  * is owed taken before what waited. On the real port, worker and database; the scripted gateway answers.
  */
 // (Errands on for the app too: an owner's line in S stops and owes a turn again only while they are, fix round 1 ruling a.)
-const { app, db } = useApp({ env: { ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true }) }, agentWorker: false, config: SOCIAL_ON });
+const { app, db } = useApp({ ...hermetic({ ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true }) }, { social: { enabled: true } }), agentWorker: false });
 
 const configWith = (o: { errands?: boolean; social?: boolean; retry?: number[] } = {}): Config => ({
   ...app.deps.config,

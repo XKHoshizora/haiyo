@@ -9,9 +9,10 @@ import type { Owed, Side } from "../src/errands/types.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 import { holdThen, someoneWaits } from "./helpers/locks.ts";
-import { SOCIAL_ON, seedSocial } from "./helpers/social.ts";
+import { seedSocial } from "./helpers/social.ts";
 
 /**
  * Errands lane B, B2a (T14): the claim at a run's begin. A run that serves an errand (`agent_runs.errand_id`) is admitted only for
@@ -19,7 +20,7 @@ import { SOCIAL_ON, seedSocial } from "./helpers/social.ts";
  * exists, `reach(X, Y, 'social')`; else `access_ended` before anything is read or called. At begin it records the revision and the
  * thread position it read. `lockRun` takes the errand's row after the Agent's and before the run's.
  */
-const { app, db } = useApp({ env: SITE_ENV, agentWorker: false, config: SOCIAL_ON });
+const { app, db } = useApp({ ...hermetic(SITE_ENV, { social: { enabled: true } }), agentWorker: false });
 
 const ACCESS_ENDED: RunEnd = { status: "cancelled", error: "access_ended" };
 
