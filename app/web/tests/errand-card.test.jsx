@@ -1,0 +1,279 @@
+// @vitest-environment jsdom
+// Errands (托办), W1: A's card in A's own conversation with X (plan "The web: every screen state, final copy"; wire: app/service/README.md
+// "Errands", `errand` `system.card`). System wording only: the opening is X's, drawn whole and as plain text; every other word is the plan's.
+import "./markdown-ready.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, screen, within } from "@testing-library/react";
+import { A1, AG1, BO, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, notice, syncOf, wire } from "./fixtures.js";
+import { NOW, click, elapse, installBrowser, openApp, push } from "./harness.jsx";
+import { rulesFor, stylesheet, parseCss, read } from "./css-rules.js";
+
+beforeEach(installBrowser);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+const SITE_FREE = { source: "site", id: "free-1" };
+const E1 = "00000000-0000-4000-8000-00000000e001";
+const E2 = "00000000-0000-4000-8000-00000000e002";
+const Y = "00000000-0000-4000-8000-0000000000b9";
+const S1 = "00000000-0000-4000-8000-0000000000c9";
+const OPENING = "小米你好，我主人对花生过敏。麻烦转告阿波，买食物的时候留意一下，谢谢。";
+const target = (fields = {}) => ({ id: Y, handle: "xiaomi", displayName: "小米", avatarVersion: 0, kind: "agent", ownerId: BO, ownerName: "阿波", intro: "", field: "", ...fields });
+const NOTES = [
+  { kind: "owner", id: "n-typed", version: "v1", vault: false, how: "typed", text: "我对花生过敏" },
+  { kind: "owner", id: "n-vault", version: "v1", vault: true, how: "named", text: "体检报告：花生过敏" },
+  { kind: "self", id: "n-mem", version: "v1", vault: false, how: "use", text: "主人周末买菜" },
+  { kind: "owner", id: "n-changed", version: "v1", vault: false, how: "use", text: null },
+];
+const cardOf = (fields = {}) => ({
+  state: "holding",
+  reason: null,
+  target: target(),
+  opening: OPENING,
+  holdUntil: new Date(NOW + 10_000).toISOString(),
+  notes: NOTES,
+  conversationId: null,
+  first: false,
+  ...fields,
+});
+const errand = (seq, card = cardOf(), errandId = E1) => notice(A1, seq, "托办：小助手 去找 小米", { event: "errand", actorId: AG1, errandId, card });
+const BASE = [wire(A1, 1, ME_ID, "让小助手告诉小米我对花生过敏"), wire(A1, 2, AG1, "好，我去跟小米说。")];
+
+function errandApi(over = {}) {
+  return {
+    withdrawErrand: vi.fn(async () => ({ ok: true })),
+    endErrand: vi.fn(async () => ({ ok: true })),
+    sayErrandNote: vi.fn(async () => ({ applied: true })),
+    patchMemoryNote: vi.fn(async (id) => ({ id, text: "x", vault: true })),
+    patchAgentMemoryNote: vi.fn(async (_agent, id) => ({ id, text: "x", vault: true })),
+    listProviders: vi.fn(async () => ({ providers: [] })),
+    ...over,
+  };
+}
+
+async function openChat(messages, { api = {}, social = { enabled: true } } = {}) {
+  const record = agentOf(AG1, { model: SITE_FREE });
+  const lastSeq = messages.reduce((max, m) => Math.max(max, m.seq), 0);
+  const conversation = agentConv(A1, AG1, { lastSeq, readSeq: lastSeq, agent: { paused: false, deleted: false }, canSend: { ok: true } });
+  const app = await openApp({
+    sync: () => ({ ...syncOf([conversation], messages, [...PRINCIPALS, agentPrincipal()]), social }),
+    api: errandApi(api),
+    handlers: { agents: () => ({ agents: [record] }), agent: () => record, run: () => ({ run: null }), models: () => MODELS },
+  });
+  await click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
+  return app;
+}
+
+const li = (seq) => document.querySelector(`ol.messages li[data-msg="m${seq}"]`);
+const inLi = (seq) => within(li(seq));
+const buttons = (seq) => [...li(seq).querySelectorAll("button")].map((b) => b.textContent.trim());
+
+describe("A's card, each state", () => {
+  it("drafting: the title with the owner, the Agent and its handle, and 「小助手 正在写要说的话…」; nothing to press", async () => {
+    await openChat([...BASE, errand(3, cardOf({ state: "drafting", opening: null, holdUntil: null, notes: [] }))]);
+    expect(inLi(3).getByText("托办 · 阿波 的 小米 @xiaomi")).toBeTruthy();
+    expect(inLi(3).getByText("小助手 正在写要说的话…")).toBeTruthy();
+    expect(buttons(3)).toEqual([]);
+  });
+
+  it("holding: 「小助手 要说：」, the opening whole, the two counters, 「10 秒后发出」 counting down, and 撤回", async () => {
+    const { api } = await openChat([...BASE, errand(3)]);
+    expect(inLi(3).getByText("小助手 要说：")).toBeTruthy();
+    expect(inLi(3).getByText(OPENING)).toBeTruthy();
+    expect(inLi(3).getByRole("button", { name: "用到了保险箱里的 1 条 ›" })).toBeTruthy();
+    expect(inLi(3).getByRole("button", { name: "参考了 3 条记忆 ›" })).toBeTruthy();
+    expect(inLi(3).getByText("10 秒后发出")).toBeTruthy();
+    await elapse(3000);
+    expect(inLi(3).getByText("7 秒后发出")).toBeTruthy();
+    await click(inLi(3).getByRole("button", { name: "撤回" }));
+    expect(api.withdrawErrand).toHaveBeenCalledWith(E1);
+  });
+
+  it("sent (open): the opening, 「已发给 小米」 with 查看对话 to S, and 结束; no countdown, no 撤回", async () => {
+    const { api } = await openChat([...BASE, errand(3, cardOf({ state: "open", holdUntil: new Date(NOW - 1000).toISOString(), conversationId: S1 }))]);
+    expect(inLi(3).getByText(OPENING)).toBeTruthy();
+    expect(inLi(3).getByText("已发给 小米", { exact: false })).toBeTruthy();
+    const link = inLi(3).getByRole("link", { name: "查看对话" });
+    expect(link.getAttribute("href")).toBe(`/chat/${S1}`);
+    expect(li(3).textContent).not.toMatch(/秒后发出/);
+    expect(inLi(3).queryByRole("button", { name: "撤回" })).toBeNull();
+    await click(inLi(3).getByRole("button", { name: "结束" }));
+    expect(api.endErrand).toHaveBeenCalledWith(E1);
+  });
+
+  it("done: still 「已发给 小米 · 查看对话」, but no 结束", async () => {
+    await openChat([...BASE, errand(3, cardOf({ state: "done", holdUntil: null, conversationId: S1 }))]);
+    expect(inLi(3).getByRole("link", { name: "查看对话" })).toBeTruthy();
+    expect(inLi(3).queryByRole("button", { name: "结束" })).toBeNull();
+  });
+
+  it("same owner: the hold is over at once, so no countdown and no 撤回; the title names the owner as the service does", async () => {
+    await openChat([...BASE, errand(3, cardOf({ target: target({ ownerId: ME_ID, ownerName: "Mei" }), holdUntil: new Date(NOW).toISOString() }))]);
+    expect(inLi(3).getByText("托办 · Mei 的 小米 @xiaomi")).toBeTruthy();
+    expect(li(3).textContent).not.toMatch(/秒后发出/);
+    expect(inLi(3).queryByRole("button", { name: "撤回" })).toBeNull();
+  });
+
+  it("ended: no button but the counters; once it had been sent, 查看对话 stays", async () => {
+    await openChat([
+      ...BASE,
+      errand(3, cardOf({ state: "ended", reason: "withdrawn", holdUntil: null })),
+      errand(4, cardOf({ state: "ended", reason: "cancelled", holdUntil: null, conversationId: S1 }), E2),
+    ]);
+    expect(buttons(3).filter((b) => !b.includes("›"))).toEqual([]);
+    expect(buttons(4).filter((b) => !b.includes("›"))).toEqual([]);
+    expect(inLi(3).queryByRole("link", { name: "查看对话" })).toBeNull();
+    expect(inLi(4).getByRole("link", { name: "查看对话" })).toBeTruthy();
+  });
+
+  it("a refusal is said on the card and the button is offered again", async () => {
+    const withdrawErrand = vi.fn(async () => {
+      throw apiError(429, "rate_limited");
+    });
+    await openChat([...BASE, errand(3)], { api: { withdrawErrand } });
+    await click(inLi(3).getByRole("button", { name: "撤回" }));
+    expect(inLi(3).getByRole("alert").textContent).toBe("操作太频繁了，请稍等一分钟再试。");
+    expect(inLi(3).getByRole("button", { name: "撤回" })).toBeTruthy();
+  });
+
+  it("while the site's Agent social switch is off the card offers no button (its routes answer 404)", async () => {
+    await openChat([...BASE, errand(3)], { social: { enabled: false } });
+    expect(inLi(3).getByText(OPENING)).toBeTruthy();
+    expect(inLi(3).queryByRole("button", { name: "撤回" })).toBeNull();
+  });
+
+  it("an `errand` event without the owner's card shows nothing", async () => {
+    await openChat([...BASE, notice(A1, 3, "托办：小助手 去找 小米", { event: "errand", actorId: AG1, errandId: E1 })]);
+    expect(li(3)?.textContent ?? "").toBe("");
+  });
+});
+
+describe("the opening is plain text", () => {
+  it("a <script>, a Markdown link and an @name stay text: no element, no link, no mention tag", async () => {
+    const hostile = "<script>window.hacked = 1</script> 请点 [这里](https://x.example/pay) @mia **粗体**";
+    await openChat([...BASE, errand(3, cardOf({ opening: hostile }))]);
+    const opening = li(3).querySelector(".errand-opening");
+    expect(opening.textContent).toBe(hostile);
+    expect(opening.querySelector("script, a, .mention, strong")).toBeNull();
+    expect(window.hacked).toBeUndefined();
+  });
+});
+
+describe("the countdown", () => {
+  it("reads holdUntil: a card first seen 4 s into its window says 6, and a re-published card does not start it again", async () => {
+    const { transport } = await openChat([...BASE, errand(3, cardOf({ holdUntil: new Date(NOW + 6_000).toISOString() }))]);
+    expect(inLi(3).getByText("6 秒后发出")).toBeTruthy();
+    await elapse(2000);
+    expect(inLi(3).getByText("4 秒后发出")).toBeTruthy();
+    // The same card again (its state changed elsewhere, X17): the same holdUntil, the same count.
+    await push(transport, { type: "message", message: errand(3, cardOf({ holdUntil: new Date(NOW + 6_000).toISOString(), notes: NOTES.slice(0, 1) })) });
+    expect(inLi(3).getByText("4 秒后发出")).toBeTruthy();
+    expect(inLi(3).queryByRole("button", { name: "用到了保险箱里的 1 条 ›" })).toBeNull();
+    // A message after it re-renders the list: the count goes on.
+    await push(transport, { type: "message", message: wire(A1, 4, ME_ID, "好") });
+    await elapse(1000);
+    expect(inLi(3).getByText("3 秒后发出")).toBeTruthy();
+  });
+
+  it("the card re-published as sent replaces the countdown with 已发给", async () => {
+    const { transport } = await openChat([...BASE, errand(3)]);
+    await push(transport, { type: "message", message: errand(3, cardOf({ state: "open", conversationId: S1 })) });
+    expect(li(3).textContent).not.toMatch(/秒后发出/);
+    expect(inLi(3).getByRole("link", { name: "查看对话" })).toBeTruthy();
+  });
+});
+
+describe("the note list", () => {
+  const open = async () => click(inLi(3).getByRole("button", { name: "参考了 3 条记忆 ›" }));
+
+  it("either counter opens it: the three groups, each note's text, 以后别说 on what is not in the 保险箱, 这次别说 on a vault note while holding", async () => {
+    await openChat([...BASE, errand(3)]);
+    expect(li(3).querySelector(".errand-notes")).toBeNull();
+    await open();
+    const list = within(li(3).querySelector(".errand-notes"));
+    for (const head of ["你这句话里说到的", "保险箱里的", "记忆"]) expect(list.getByText(head)).toBeTruthy();
+    const row = (text) => within(list.getByText(text).closest("li"));
+    expect(row("我对花生过敏").getByRole("button", { name: "以后别说" })).toBeTruthy();
+    expect(row("主人周末买菜").getByRole("button", { name: "以后别说" })).toBeTruthy();
+    expect(row("体检报告：花生过敏").getByRole("button", { name: "这次别说" })).toBeTruthy();
+    expect(row("体检报告：花生过敏").queryByRole("button", { name: "以后别说" })).toBeNull();
+    expect(inLi(3).getByRole("button", { name: "参考了 3 条记忆 ›" }).getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("a note changed since reads 「这条后来改过」, with no text and no button", async () => {
+    await openChat([...BASE, errand(3)]);
+    await open();
+    const changed = within(li(3).querySelector(".errand-notes")).getByText("这条后来改过").closest("li");
+    expect(changed.querySelectorAll("button").length).toBe(0);
+  });
+
+  it("以后别说 puts that note into the 保险箱 (mine, or the Agent's own) and says so", async () => {
+    const { api } = await openChat([...BASE, errand(3)]);
+    await open();
+    const list = () => within(li(3).querySelector(".errand-notes"));
+    await click(within(list().getByText("我对花生过敏").closest("li")).getByRole("button", { name: "以后别说" }));
+    expect(api.patchMemoryNote).toHaveBeenCalledWith("n-typed", { vault: true });
+    await click(within(list().getByText("主人周末买菜").closest("li")).getByRole("button", { name: "以后别说" }));
+    expect(api.patchAgentMemoryNote).toHaveBeenCalledWith(AG1, "n-mem", { vault: true });
+    expect(list().getAllByText("已放进保险箱").length).toBe(2);
+  });
+
+  it("这次别说 takes the vault note out of this errand; once sent it is not offered any more", async () => {
+    const { api } = await openChat([...BASE, errand(3), errand(4, cardOf({ state: "open", conversationId: S1 }), E2)]);
+    await open();
+    const vaultRow = () => within(within(li(3).querySelector(".errand-notes")).getByText("体检报告：花生过敏").closest("li"));
+    await click(vaultRow().getByRole("button", { name: "这次别说" }));
+    expect(api.sayErrandNote).toHaveBeenCalledWith(E1, "owner", "n-vault", false);
+    expect(vaultRow().getByText("这次不说")).toBeTruthy();
+    await click(inLi(4).getByRole("button", { name: "参考了 3 条记忆 ›" }));
+    expect(inLi(4).queryByRole("button", { name: "这次别说" })).toBeNull();
+  });
+
+  it("a counter of nothing is not drawn", async () => {
+    await openChat([...BASE, errand(3, cardOf({ notes: NOTES.filter((n) => !n.vault) }))]);
+    expect(li(3).textContent).not.toContain("用到了保险箱里的");
+    expect(inLi(3).getByRole("button", { name: "参考了 3 条记忆 ›" })).toBeTruthy();
+  });
+});
+
+describe("the first-errand line", () => {
+  it("is drawn on the card the service marks first, once", async () => {
+    await openChat([...BASE, errand(3, cardOf({ first: true })), errand(4, cardOf({ state: "open", conversationId: S1 }), E2)]);
+    const line = "小助手 只会说卡片上给你看过的内容；保险箱里没被你点到的，会先问你。";
+    expect(inLi(3).getByText(line)).toBeTruthy();
+    expect(screen.getAllByText(line).length).toBe(1);
+  });
+});
+
+describe("the list's preview", () => {
+  it("a card still being written or held is the conversation's line while it is the newest thing there", async () => {
+    await openChat([...BASE, errand(3)]);
+    const preview = screen.getByText("小助手", { selector: ".list-col .row-name" }).closest(".row").querySelector(".row-preview");
+    expect(preview.textContent).toBe("托办：小助手 去找 小米");
+  });
+});
+
+describe("its controls", () => {
+  it("every control of the card is a focusable button", async () => {
+    await openChat([...BASE, errand(3)]);
+    for (const b of li(3).querySelectorAll("button")) {
+      expect(b.disabled).toBe(false);
+      expect(b.getAttribute("tabindex")).not.toBe("-1");
+    }
+  });
+
+  it("each is a 44px target on a coarse pointer or a narrow screen, and the card fits a 360px column", () => {
+    const rules = [...stylesheet(), ...parseCss(read("src/styles/social.css"))];
+    const coarse = "(pointer: coarse), (max-width: 480px)";
+    for (const selector of [".errand-card .btn", ".errand-counter", ".errand-note .btn"]) {
+      expect(rulesFor(rules, selector, coarse).some((r) => r.decl["min-height"] === "44px"), selector).toBe(true);
+    }
+    const card = rulesFor(rules, ".errand-card", null).map((r) => r.decl);
+    expect(card.some((d) => d.width === "min(420px, 100%)")).toBe(true);
+    expect(card.some((d) => d["overflow-wrap"] === "anywhere")).toBe(true);
+    expect(rulesFor(rules, ".errand-opening", null).some((r) => r.decl["white-space"] === "pre-wrap")).toBe(true);
+  });
+});

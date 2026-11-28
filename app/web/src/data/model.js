@@ -1097,13 +1097,17 @@ function replaceBySeq(list, wire) {
  * run is charged; someone else's Agent's loses it first) it replaces the copy held and a window's (`applyMessageUpdate`);
  * otherwise nothing changes.
  */
+/** The notices the service pushes again, the same seq, when what they show changed. */
+const REPUBLISHED = new Set(["memory_changed", "errand"]);
+
 function chargedCopy(state, conv, wire) {
   const [kept] = withoutOthersPrivate(state, conv.type, [wire]);
   // (A memory-change notice is pushed again when its status changes: undone, confirmed, discarded. A message whose call a limit
   // refused after it was sent is pushed again to the one reader the refusal is for — its sender, or the person behind an Agent's
   // relay — carrying `refused`: the service decided who that is, so the copy is applied as sent, whatever this client knows of the
   // sender yet (T2 fix 2, R5).)
-  const again = kept?.via !== undefined || kept?.system?.event === "memory_changed" || Array.isArray(kept?.refused);
+  // (An errand's card is pushed again at every change of its state, plan X17.)
+  const again = kept?.via !== undefined || REPUBLISHED.has(kept?.system?.event) || Array.isArray(kept?.refused);
   return again ? applyMessageUpdate(state, kept) : state;
 }
 

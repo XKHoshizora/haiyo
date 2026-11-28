@@ -89,3 +89,27 @@
 }
 /* An Agent's face on its own (a sheet's while its card is asked, or one not to be found by me): the tag keeps its size, as in the card. */
 .agent-found-head .member-body > .tag { align-self: flex-start; }
+
+/* ───────── errands (托办): A's card in the owner's own conversation (W1). The opening is X's text shown whole, as plain text, its line breaks
+   kept; the counters open the note list. Phone width first: everything wraps inside its column, every control a 44px target on touch. */
+.errand-card { width: min(420px, 100%); box-sizing: border-box; text-align: left; overflow-wrap: anywhere; min-width: 0; }
+.errand-card .card-head strong { min-width: 0; }
+.errand-lead { margin: 0 0 4px; color: var(--ink-2); font-size: 13px; }
+.errand-opening { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--surface); white-space: pre-wrap; line-height: 1.55; }
+.errand-counters { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 8px 0 0; font-size: 12.5px; }
+.errand-counter {
+  padding: 0; border: 0; border-radius: 4px; background: none; font: inherit; color: var(--ink-2); cursor: pointer;
+  text-decoration: underline; text-decoration-style: dotted; text-decoration-color: var(--line-strong); text-underline-offset: 3px;
+}
+@media (hover: hover) { .errand-counter:hover { color: var(--purple-dark); } }
+.errand-notes { margin-top: 6px; padding-left: 10px; border-left: 3px solid var(--line-strong); font-size: 13px; }
+.errand-note-group > p { margin: 6px 0 2px; font-size: 12px; }
+.errand-note-rows { margin: 0; padding: 0; list-style: none; }
+.errand-note { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; padding: 4px 0; min-width: 0; }
+.errand-note-text { flex: 1 1 12em; min-width: 0; color: var(--ink-2); line-height: 1.5; }
+.errand-note .field-msg { flex: 1 1 100%; margin: 0; }
+.errand-first { margin: 8px 0 0; font-size: 12.5px; line-height: 1.5; }
+@media (pointer: coarse), (max-width: 480px) {
+  .errand-card .btn, .errand-note .btn { min-height: 44px; }
+  .errand-counter { min-height: 44px; }
+}

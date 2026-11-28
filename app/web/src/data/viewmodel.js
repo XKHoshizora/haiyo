@@ -204,6 +204,12 @@ export function noticeText(system, fallback, nameOf, where = {}) {
       if (!where.agentId || !where.social || !system.card) return null;
       text = "人格里有句话可能被说给别人";
       break;
+    case "errand":
+      // An errand's card (托办; pages/ErrandCard.jsx draws it): for the asking owner alone (`card`), in their own conversation with the Agent.
+      // It previews as the service's own sentence (names of its moment); anywhere else, or without its card, it shows nothing.
+      if (!where.agentId || !system.card) return null;
+      text = fallback;
+      break;
     case "agent_quieted":
       text = `「${n(system.agentId)}」暂时不主动发言，需要时可以 @ 一下`;
       break;

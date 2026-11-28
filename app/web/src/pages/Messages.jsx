@@ -20,6 +20,7 @@ import { AgentModelSwitch, everywhereNote, levelLabel } from "./ModelPicker.jsx"
 import { AgentText, ProposalCard, Thinking, TopicDivider } from "./AgentChatBits.jsx";
 import { MemoryNotice } from "./MemoryChip.jsx";
 import { PersonaFactCard } from "./SocialCards.jsx";
+import { ErrandCard } from "./ErrandCard.jsx";
 import { ReplyLookups } from "./ReplyLookups.jsx";
 import { ShownNotes } from "./ShownNotes.jsx";
 import { citingOf } from "./WebSources.jsx";
@@ -204,6 +205,8 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
   // The persona aid's card (A8b): only in my own conversation with the Agent, and only when the service sent its `card` (to the owner alone).
   // Before the hidden test: the notice sentence of the event is not worded here (it has no line of its own), the card is the notice.
   if (msg.kind === "system" && msg.system?.event === "persona_fact") return conv.type === "agent" && msg.system.card ? <PersonaFactCard msg={msg} conv={conv} /> : null;
+  // An errand's card (托办, W1): only in my own conversation with the Agent, and only when the service sent its `card` (to me alone).
+  if (msg.kind === "system" && msg.system?.event === "errand") return conv.type === "agent" && msg.system.card ? <ErrandCard msg={msg} conv={conv} /> : null;
   // A notice of an event this client does not know shows nothing.
   if (msg.hidden) return null;
   if (msg.kind === "system") {
