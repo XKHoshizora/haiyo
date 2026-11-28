@@ -207,8 +207,9 @@ export function noticeText(system, fallback, nameOf, where = {}) {
       break;
     case "errand":
     case "errand_vault":
-      // An errand's card and its vault card (托办; pages/ErrandCard.jsx, ErrandVaultCard.jsx draw them): for the asking owner alone (`card`),
-      // in their own conversation with the Agent. Each previews as the service's own sentence (names of its moment); anywhere else, or without
+    case "errand_received":
+      // An errand's card and its vault card (托办; pages/ErrandCard.jsx, ErrandVaultCard.jsx draw them), and B's card (ErrandReceivedCard.jsx,
+      // to the owner of the Agent asked): each for its owner alone (`card`), in their own conversation with the Agent. Each previews as the service's own sentence (names of its moment); anywhere else, or without
       // its card, it shows nothing.
       if (!where.agentId || !system.card) return null;
       text = fallback;

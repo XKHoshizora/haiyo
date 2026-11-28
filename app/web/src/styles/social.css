@@ -117,10 +117,17 @@
 /* A report (W3): the system's 转述 label (a link to S), then the Agent's text as plain text, its line breaks kept. */
 .errand-report-label { margin: 0 0 4px; font-size: 12.5px; color: var(--ink-2); }
 .errand-report-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* B's card (W5): who came on whose behalf, and 查看对话; how it ended. */
+.errand-received-card { width: min(420px, 100%); box-sizing: border-box; text-align: left; overflow-wrap: anywhere; min-width: 0; }
+.errand-received-text, .errand-received-link, .errand-received-state { margin: 0; line-height: 1.55; }
+.errand-received-text + .errand-received-link, .errand-received-text + .errand-received-state { margin-top: 6px; }
+/* 我的 Agent 发出的申请 (W5): the row's sentence wraps; its refusal under it. */
+.errand-ask-row .row-name { white-space: normal; overflow-wrap: anywhere; }
+.errand-ask-row .field-msg { display: block; margin: 2px 0 0; }
 /* S's banner (W4): whose turn it is, done or ended, with 结束 while open; above the composer. */
 .errand-banner { overflow-wrap: anywhere; min-width: 0; }
 .errand-banner .field-msg { margin: 4px 16px 0; }
 @media (pointer: coarse), (max-width: 480px) {
-  .errand-card .btn, .errand-note .btn, .errand-vault-card .btn, .errand-banner .btn { min-height: 44px; }
+  .errand-card .btn, .errand-note .btn, .errand-vault-card .btn, .errand-banner .btn, .errand-ask-row .btn { min-height: 44px; }
   .errand-counter { min-height: 44px; }
 }

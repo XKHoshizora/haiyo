@@ -22,6 +22,7 @@ import { MemoryNotice } from "./MemoryChip.jsx";
 import { PersonaFactCard } from "./SocialCards.jsx";
 import { ErrandCard } from "./ErrandCard.jsx";
 import { ErrandVaultCard } from "./ErrandVaultCard.jsx";
+import { ErrandReceivedCard } from "./ErrandReceivedCard.jsx";
 import { ErrandLine, ErrandReportBody, drawnLine } from "./ErrandBits.jsx";
 import { ReplyLookups } from "./ReplyLookups.jsx";
 import { ShownNotes } from "./ShownNotes.jsx";
@@ -211,6 +212,8 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
   if (msg.kind === "system" && msg.system?.event === "persona_fact") return conv.type === "agent" && msg.system.card ? <PersonaFactCard msg={msg} conv={conv} /> : null;
   // An errand's card (托办, W1): only in my own conversation with the Agent, and only when the service sent its `card` (to me alone).
   if (msg.kind === "system" && msg.system?.event === "errand") return conv.type === "agent" && msg.system.card ? <ErrandCard msg={msg} conv={conv} /> : null;
+  // B's card (W5): someone's Agent came to talk with mine; the same rule (sent to me alone, in my own conversation with my Agent).
+  if (msg.kind === "system" && msg.system?.event === "errand_received") return conv.type === "agent" && msg.system.card ? <ErrandReceivedCard msg={msg} conv={conv} /> : null;
   // An errand's vault card (W2): the same rule.
   if (msg.kind === "system" && msg.system?.event === "errand_vault") return conv.type === "agent" && msg.system.card ? <ErrandVaultCard msg={msg} conv={conv} /> : null;
   // An errand's line (W3): its sentence, in my own conversation with the Agent; a code this page does not know draws nothing.

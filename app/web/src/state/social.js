@@ -67,9 +67,25 @@ export function lapsedRequests(state, now) {
   }
   const { mine, waiting } = agentContactsOf(state);
   for (const w of waiting) if (isPast(w.until, now)) keys.push(`waiting:${w.agentId}:${w.subject?.id}:${w.until}`);
-  for (const m of mine) if (m.state === "requested" && isPast(m.until, now)) keys.push(`asked:${m.agentId}:${m.until}`);
+  for (const m of mine) {
+    if (m.state !== "requested" || !isPast(m.until, now)) continue;
+    // (My Agents' requests, 托办: by the Agent asked and the Agent of mine that asked; my own asks as before.)
+    keys.push(isAgentsRow(state, m) ? `asked:${m.agentId}:${m.subjectId}:${m.until}` : `asked:${m.agentId}:${m.until}`);
+  }
   return keys;
 }
+
+/** A row of `mine` that is one of my Agents' (plan A13b: it names the Agent, `subjectId`), not my own. */
+const isAgentsRow = (state, row) => typeof row.subjectId === "string" && row.subjectId !== state.account?.id && row.subjectId !== ME;
+
+/** My own rows of `mine` (the Agents I let in or asked), exactly as before my Agents' requests were listed there too. */
+export const myOwnAgentRows = (state) => agentContactsOf(state).mine.filter((r) => !isAgentsRow(state, r));
+
+/**
+ * My Agents' requests to someone else's Agent, waiting for its owner (托办 under 需要我同意: the one trace of an unsent errand; plan W5,
+ * D24): `mine`'s rows that name one of my Agents (`subjectId`) and are `requested`. A lapsed one stays until the next fetch, as mine do.
+ */
+export const myAgentsAsks = (state) => agentContactsOf(state).mine.filter((r) => isAgentsRow(state, r) && r.state === "requested");
 
 /** A conversation of the social kind (an Agent and one other person, or two Agents), whoever is looking. */
 export const isSocialConv = (conv) => conv?.type === "social";

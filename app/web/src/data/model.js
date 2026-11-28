@@ -254,11 +254,13 @@ function advance(list, seq) {
  * Counts towards unread: a visible message from someone else that is not a system notice, nor an Agent's acknowledgement
  * (`ack`: what its reply said before it looked something up — the answer after it counts). One notice counts too: the persona aid's card
  * (`persona_fact` with the `card` only its Agent's owner is sent), a question that waits for me, while the site's Agent social switch is on
- * (`social`; off, the card is not drawn). The service counts by the same rule (sync/read.ts).
+ * (`social`; off, the card is not drawn); and an errand's notices for their owner (托办: B's card, an errand's line, the vault card, each
+ * with the `card` only its owner is sent; plan A8b). The service counts by the same rule (sync/read.ts).
  */
+const ERRAND_UNREAD = new Set(["errand_received", "errand_line", "errand_vault"]);
 const countsAsUnread = (m, meId, social) =>
   m.kind === "system"
-    ? social === true && m.system?.event === "persona_fact" && Boolean(m.system.card)
+    ? (social === true && m.system?.event === "persona_fact" && Boolean(m.system.card)) || (ERRAND_UNREAD.has(m.system?.event) && Boolean(m.system.card))
     : m.ack !== true && m.senderId !== null && m.senderId !== meId;
 
 function unreadAfterReading(conv, list, meId, oldRead, newRead, social) {
@@ -1114,7 +1116,7 @@ function replaceBySeq(list, wire) {
  * otherwise nothing changes.
  */
 /** The notices the service pushes again, the same seq, when what they show changed. */
-const REPUBLISHED = new Set(["memory_changed", "errand", "errand_vault"]);
+const REPUBLISHED = new Set(["memory_changed", "errand", "errand_vault", "errand_received"]);
 
 function chargedCopy(state, conv, wire) {
   const [kept] = withoutOthersPrivate(state, conv.type, [wire]);
@@ -1122,7 +1124,7 @@ function chargedCopy(state, conv, wire) {
   // refused after it was sent is pushed again to the one reader the refusal is for — its sender, or the person behind an Agent's
   // relay — carrying `refused`: the service decided who that is, so the copy is applied as sent, whatever this client knows of the
   // sender yet (T2 fix 2, R5).)
-  // (An errand's card and its vault card are pushed again at every change of their state, plan X17.)
+  // (An errand's card, its vault card and B's card are pushed again at every change of their state, plan X17.)
   const again = kept?.via !== undefined || REPUBLISHED.has(kept?.system?.event) || Array.isArray(kept?.refused);
   return again ? applyMessageUpdate(state, kept) : state;
 }
