@@ -547,7 +547,7 @@ interface ErrandNext {
 async function errandAfterEnd(
   t: Tx,
   config: Pick<Config, "errands">,
-  run: Pick<RunTicket, "agentId" | "conversationId">,
+  run: Pick<RunTicket, "id" | "agentId" | "conversationId">,
   state: Pick<RunState, "errand_id" | "errand_step" | "errand_report" | "errand_turn" | "errand_revision" | "errand_thread_seq">,
   errand: ErrandRow | null,
   end: RunEnd,
@@ -555,6 +555,10 @@ async function errandAfterEnd(
 ): Promise<ErrandNext | null> {
   const side = errand === null ? null : run.agentId === errand.initiatorId ? "initiator" : run.agentId === errand.targetId ? "target" : null;
   if (state.errand_id !== null && errand !== null && state.errand_step !== null && side !== null) {
+    // A report run is recognised by what it durably wrote (fix round 1, ruling f): its report's row, made after the run began, stands —
+    // a restart between that row's commit and the run's end (no message is a report's post) leaves it `done` to the engine, never run
+    // or numbered twice.
+    const wrote = end.status !== "done" && state.errand_step === "report" && state.errand_report !== null && (await reportWritten(t, run.id, errand.id, side, state.errand_report));
     const r = await runEnded(
       t,
       {
@@ -566,13 +570,28 @@ async function errandAfterEnd(
         revision: state.errand_revision,
         threadSeq: state.errand_thread_seq === null ? null : Number(state.errand_thread_seq),
       },
-      end,
+      wrote ? { status: "done" } : end,
     );
     return r.queued === null && r.ended === null ? null : { errandId: errand.id, ...r };
   }
   if (!owes || !config.errands.enabled) return null;
   const owed = await takeOwed(t, { agentId: run.agentId, conversationId: run.conversationId });
   return owed === null ? null : { errandId: null, queued: owed };
+}
+
+/**
+ * Whether report run `runId` wrote its report (errands, fix round 1 ruling f): a row of its errand, its side and its kind made since the
+ * run began (`started_at`). An Agent's report runs of one errand follow one another in one conversation (one active run there), so a row
+ * of that side and kind made after this one began is this one's.
+ */
+async function reportWritten(t: Tx, runId: string, errandId: string, side: "initiator" | "target", kind: ReportKind): Promise<boolean> {
+  const { rowCount } = await t.query(
+    `select 1 from errand_reports p, agent_runs r
+      where r.id = $1 and p.errand_id = $2 and p.side = $3 and p.kind = $4 and p.created_at >= r.started_at
+      limit 1`,
+    [runId, errandId, side, kind],
+  );
+  return (rowCount ?? 0) > 0;
 }
 
 /**
@@ -774,18 +793,34 @@ export class DbAgentPort implements AgentPort {
       `select exists (select 1 from agent_runs r where ${queuedSocial}) or exists (select 1 from deferred_calls r where ${waitingSocial}) as found`,
     );
     if (found[0]?.found !== true) return;
-    const rows = await this.deps.db.tx(async (t) => {
+    const { rows, errands } = await this.deps.db.tx(async (t) => {
+      // Errands (fix round 1, ruling f): an errand whose run is queued here cannot go on with the switch off — it ends `unavailable`
+      // (`switch`) in this transaction, its rows locked before any run row (L2), so the run's cancelling is that ending's one outcome.
+      // (With errands off nothing of them is read: the sweep ends every open thread while a switch is off.)
+      const errandIds = this.deps.config.errands.enabled
+        ? (
+            await t.query<{ id: string }>(
+              `select e.id from errands e where e.id in (select r.errand_id from agent_runs r where ${queuedSocial} and r.errand_id is not null) order by e.id for update of e`,
+            )
+          ).rows.map((e) => e.id)
+        : [];
       // The run rows first, then the calls waiting behind them (the lock order, as a disable takes them: T2 fix 3, S2).
       const ids = await lockActiveRuns(t, queuedSocial, []);
+      const errands: ErrandNext[] = [];
+      for (const id of errandIds) {
+        const ended = await endErrand(t, id, "unavailable", { cause: "switch" });
+        if (ended !== null) errands.push({ errandId: id, ended });
+      }
       const ended = await t.query<RunRow & { owner_id: string; conversation_id: string }>(
         `update agent_runs r set status = 'cancelled', error = 'access_ended', finished_at = now() where r.id = any($1::uuid[]) and r.status = 'queued'
           returning ${RUN_COLUMNS}, r.owner_id, r.conversation_id`,
         [ids],
       );
       await dropWaiting(t, waitingSocial, []);
-      return ended.rows;
+      return { rows: ended.rows, errands };
     });
     for (const row of rows) this.announce({ ownerId: row.owner_id, conversationId: row.conversation_id, run: toWireRun(row) });
+    for (const next of errands) await this.afterErrand(next);
   }
 
   /**
@@ -2374,7 +2409,7 @@ async function recoverRun(t: Tx, config: Config, runId: string, log: Pick<Fastif
   const retried = transientFailure(end) && !state.stop_asked ? await scheduleAutoRetry(t, runId, agent, conversationId, now, config) : null;
   // Errands (B2b): the engine for a run that serves one (a run lost to a restart is run again once); for any run, what an errand owes
   // of the Agent here, before what waited.
-  const errandNext = retried !== null && "retry" in retried ? null : await errandAfterEnd(t, config, { agentId: agent.id, conversationId }, state, errand, end, owes);
+  const errandNext = retried !== null && "retry" in retried ? null : await errandAfterEnd(t, config, { id: runId, agentId: agent.id, conversationId }, state, errand, end, owes);
   const { run: next, ...told } = retried !== null && "retry" in retried ? nextOf(null) : await takeDeferred(t, agent, conversationId, Number(state.covers_seq ?? 0), config);
   return {
     runs: next ? [ended, next] : [ended],

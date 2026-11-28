@@ -45,7 +45,7 @@ export function owedOf(run: Pick<RunErrand, "step" | "report">, e: Pick<ErrandRo
 /**
  * The `RunEnded` seam (plan B2b; PA2-N3, N4; `ErrandsDeps.runEnded`, the port's own way to it too): every errand run that ended, in the transaction that
  * recorded its end (its row no longer active), after its row's end was written. A run that ended having written what it was for
- * (`done`, or `stopped`) changes nothing here. Otherwise:
+ * (`done`; a report run whose report's row stands is handed in as `done` by its caller) changes nothing here. Otherwise:
  * - any kind ended for its owner's money, its Agent paused or deleted, or its model gone → the errand ends `unavailable` with that
  *   cause and the run's side, at once (an initiator's final report also delivers the `done` line, so the thread closes on A's screen);
  * - a `step` / `answer` whose turn is still due (`open`, `next_side` its side): stopped by its owner's message (`owner_spoke`) → owed
@@ -63,7 +63,10 @@ export const runEnded: RunEnded = async (t: Tx, run: RunErrand, end: RunEnd): Pr
   if (!e) return { queued: null, ended: null };
   let queued: QueuedTurn | null = null;
   let ended: EndedRuns | null = null;
-  const wrote = end.status === "done" || end.status === "stopped";
+  // Only a run recorded `done` wrote what it was for (its post, or — the caller's durable evidence — its report's row: port-impl.ts
+  // `errandAfterEnd`). A `stopped` one may have stopped before any output (fix round 1, ruling f): it goes by the rules below, whose
+  // checks of the errand (a turn still due, an opening not yet stored) leave alone whatever a stopped run did write.
+  const wrote = end.status === "done";
   const cause = wrote ? null : causeOf(end);
   const finalOfInitiator = run.step === "report" && run.report === "final" && run.side === "initiator";
   const doneLine = () => addDelivery(t, { errandId: e.id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: "done" });

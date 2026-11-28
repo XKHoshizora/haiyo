@@ -1,0 +1,145 @@
+import { describe, expect, it } from "vitest";
+import { createAgentPort, recoverRuns, type DbAgentPort } from "../src/agents/port-impl.ts";
+import { NOTHING, type RunEnd } from "../src/agents/runtime/port.ts";
+import type { Config } from "../src/config.ts";
+import { lockConversation } from "../src/conversations/store.ts";
+import { runEnded } from "../src/errands/engine.ts";
+import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
+import { addReport, queueTurn, readErrand } from "../src/errands/store.ts";
+import type { Owed, Side } from "../src/errands/types.ts";
+import { insertMessage } from "../src/messages/model.ts";
+import { api, signUp, type Actor } from "./helpers/actors.ts";
+import { SITE_ENV } from "./helpers/agents.ts";
+import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { useApp } from "./helpers/harness.ts";
+import { SOCIAL_ON } from "./helpers/social.ts";
+
+/**
+ * Errands lane B, fix round 1 (controller ruling f): every ending of an errand run makes exactly ONE outcome on its errand — never zero,
+ * never two. Here the endings block 1 left with none: the social switch off while a turn is queued, a pause while a final report waits
+ * on a done errand, a run stopped before any output, and a restart after a report's row was written but before the run's end (recovery
+ * knows it by that row and writes nothing twice). On the real port and database; no model is called.
+ */
+const { app, db } = useApp({ env: { ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true }) }, agentWorker: false, config: SOCIAL_ON });
+
+const configWith = (o: { social?: boolean } = {}): Config => ({
+  ...app.deps.config,
+  errands: { ...app.deps.config.errands, enabled: true },
+  social: { ...app.deps.config.social, enabled: o.social ?? true },
+});
+const log = { info: () => {}, warn: () => {}, error: () => {} };
+const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, askerAdmissible: async () => "ok" };
+
+function port(config: Config = configWith()): DbAgentPort {
+  const { db: pool, blobs, conversations, reads } = app.deps;
+  return createAgentPort({ db: pool, config, blobs, realtime: app.realtime, conversations, reads, log, errands });
+}
+
+async function queued(errandId: string, side: Side, what: Owed): Promise<string> {
+  const q = await db.tx((t) => queueTurn(t, errandId, side, what));
+  if (q === "deferred") throw new Error("queued: deferred");
+  return q.run.id;
+}
+
+async function withModel(ids: string[]) {
+  await db.query("update agents set model_source = 'site', site_model_id = 'fast', provider_id = null, provider_model = null where principal_id = any($1::uuid[])", [ids]);
+}
+
+/** An open errand of A's X toward Y: X's opening in S, Y's answer queued. */
+async function answerDue(a: Actor): Promise<SeededErrand & { run: string }> {
+  const seeded = await seedErrand(app, { a, state: "open", nextSide: "target" });
+  await withModel([seeded.x, seeded.y]);
+  await db.tx(async (t) => {
+    await lockConversation(t, seeded.s!);
+    await insertMessage(t, seeded.s!, seeded.x, "text", { text: "你好，我替主人来问问周末的安排。" }, `errand:${seeded.errand.id}:opening`);
+  });
+  await db.query("update errands set initiator_turns = 1, thread_seq = 1 where id = $1", [seeded.errand.id]);
+  return { ...seeded, run: await queued(seeded.errand.id, "target", "answer") };
+}
+
+const runsOf = async (errandId: string) =>
+  (await db.query<{ id: string; status: string; error: string | null; errand_step: string; errand_report: string | null }>(
+    "select id, status, error, errand_step, errand_report from agent_runs where errand_id = $1 order by created_at, id",
+    [errandId],
+  )).rows;
+const linesOf = async (errandId: string) =>
+  (await db.query<{ code: string }>("select code from errand_deliveries where errand_id = $1 and kind = 'line' order by id", [errandId])).rows.map((r) => r.code);
+
+describe("every ending of an errand run makes one outcome", () => {
+  it("the social switch off while Y's answer is queued: the errand ends unavailable (switch) with the run's cancelling, one line", async () => {
+    const due = await answerDue(await signUp(app, "Sw"));
+    expect(await port(configWith({ social: false })).claimNext()).toBeNull();
+    const e = (await readErrand(db, due.errand.id))!;
+    expect([e.state, e.endReason, e.endCause]).toEqual(["ended", "unavailable", "switch"]);
+    expect((await runsOf(due.errand.id)).map((r) => [r.status, r.error])).toEqual([["cancelled", "errand_ended"]]);
+    expect(await linesOf(due.errand.id)).toEqual(["unavailable_self"]);
+  });
+
+  it("X paused while its final report is queued on a done errand: the report is left unwritten, the done line delivered once", async () => {
+    const a = await signUp(app, "Pf");
+    const seeded = await seedErrand(app, { a, state: "done" });
+    await withModel([seeded.x]);
+    const run = await queued(seeded.errand.id, "initiator", "final");
+    expect((await api(app, a, "POST", `/api/agents/${seeded.x}/pause`)).status).toBe(200);
+    expect((await runsOf(seeded.errand.id)).map((r) => [r.id, r.status, r.error])).toEqual([[run, "cancelled", "agent_paused"]]);
+    const e = (await readErrand(db, seeded.errand.id))!;
+    expect([e.state, e.initiatorOwed]).toEqual(["done", null]);
+    expect(await linesOf(seeded.errand.id)).toEqual(["done"]);
+    // Owed (not yet queued) when the pause comes: the same.
+    const b = await signUp(app, "Pg");
+    const owed = await seedErrand(app, { a: b, state: "done" });
+    await db.query("update errands set initiator_owed = 'final' where id = $1", [owed.errand.id]);
+    expect((await api(app, b, "POST", `/api/agents/${owed.x}/pause`)).status).toBe(200);
+    expect([(await readErrand(db, owed.errand.id))!.initiatorOwed, await linesOf(owed.errand.id)]).toEqual([null, ["done"]]);
+  });
+
+  it("a run stopped before any output has written nothing: its turn is queued again once (never left due with no run)", async () => {
+    const due = await answerDue(await signUp(app, "St"));
+    const p = port();
+    const ticket = (await p.claimNext())!;
+    expect(ticket.id).toBe(due.run);
+    p.requestStop(ticket.id);
+    const end = (await p.begin(ticket)) as RunEnd;
+    expect(end).toEqual({ status: "stopped" });
+    await p.finish(ticket, end, null, NOTHING);
+    expect((await runsOf(due.errand.id)).map((r) => [r.status, r.errand_step])).toEqual([
+      ["stopped", "answer"],
+      ["queued", "answer"],
+    ]);
+    expect((await readErrand(db, due.errand.id))!.requeued).toBe(true);
+  });
+
+  it("a restart after a report's row was written and before its run's end: recovery knows it by the row — no second run, no second report", async () => {
+    for (const [name, state, kind] of [
+      ["Rf", "done", "final"],
+      ["Ri", "open", "interim"],
+    ] as const) {
+      const seeded = await seedErrand(app, { a: await signUp(app, name), state });
+      await withModel([seeded.x]);
+      const run = await queued(seeded.errand.id, "initiator", kind);
+      const p = port();
+      const ticket = (await p.claimNext())!;
+      expect(ticket.id).toBe(run);
+      // The report's post committed (B9 writes the row in the run's post), then the process died before `finish`.
+      expect(await db.tx((t) => addReport(t, { errandId: seeded.errand.id, side: "initiator", kind, text: "已经转告。" }))).toEqual({ n: 1 });
+      expect(await recoverRuns(db, configWith(), log)).toBe(1);
+      const runs = await runsOf(seeded.errand.id);
+      expect([name, runs.map((r) => [r.status, r.errand_report])]).toEqual([name, [["failed", kind]]]);
+      expect((await db.query("select 1 from errand_reports where errand_id = $1", [seeded.errand.id])).rowCount).toBe(1);
+      expect((await readErrand(db, seeded.errand.id))!.requeued).toBe(false);
+    }
+  });
+
+  it("a report run lost BEFORE its row was written is run again once (the row it finds is an older one's)", async () => {
+    const seeded = await seedErrand(app, { a: await signUp(app, "Ro"), state: "open" });
+    await withModel([seeded.x]);
+    // An earlier interim report, written before this run began.
+    await db.tx((t) => addReport(t, { errandId: seeded.errand.id, side: "initiator", kind: "interim", text: "阿默说先问问小林。" }));
+    const run = await queued(seeded.errand.id, "initiator", "interim");
+    const ticket = (await port().claimNext())!;
+    expect(ticket.id).toBe(run);
+    expect(await recoverRuns(db, configWith(), log)).toBe(1);
+    expect((await runsOf(seeded.errand.id)).map((r) => r.status)).toEqual(["failed", "queued"]);
+    expect((await readErrand(db, seeded.errand.id))!.requeued).toBe(true);
+  });
+});

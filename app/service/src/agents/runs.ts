@@ -18,7 +18,7 @@ import type { RunEnd } from "./runtime/port.ts";
 import { agentModelOf, lockAgent, type AgentRow } from "./store.ts";
 import { mayTell, tellableRuns } from "../whispers/store.ts";
 import { owedOf } from "../errands/engine.ts";
-import { endErrand, lockErrand, requeueOnce } from "../errands/store.ts";
+import { addDelivery, endErrand, lockErrand, requeueOnce } from "../errands/store.ts";
 import type { ErrandStep, ReportKind } from "../errands/types.ts";
 
 /**
@@ -485,18 +485,27 @@ export async function interruptRuns(
   config?: Pick<Config, "errands">,
 ): Promise<{ cancelled: Announced[]; running: string[] }> {
   // Errands (B2b; plan T37): a live errand whose turn waits on this Agent — owed on its side, or a run of it active now — cannot be made:
-  // it ends `unavailable` with this cause in this transaction, not at the sweep. Its rows are locked before any run row (L2). With
-  // errands off (`config` says so) the errands table is not read at all: an ordinary pause makes the statements it made before errands
-  // (fix round 1, ruling a); what is left of an errand then is the sweep's (it ends every open thread while the switch is off). A caller
-  // that passes no `config` is taken to have errands on.
+  // it ends `unavailable` with this cause in this transaction, not at the sweep. A `done` errand whose report waits on it (owed, or a
+  // report run of it active) leaves that report unwritten, its marker cleared, and for the initiator's `final` the `done` line is
+  // delivered so the thread still closes on its owner's screen (fix round 1, ruling f: the engine's rule for a report its Agent's pause
+  // ends). Its rows are locked before any run row (L2). With errands off (`config` says so) the errands table is not read at all: an
+  // ordinary pause makes the statements it made before errands (ruling a); what is left of an errand then is the sweep's (it ends every
+  // open thread while the switch is off). A caller that passes no `config` is taken to have errands on.
   const errands =
     config !== undefined && !config.errands.enabled
-      ? { rows: [] as Array<{ id: string; side: "initiator" | "target" }> }
-      : await t.query<{ id: string; side: "initiator" | "target" }>(
-          `select e.id, case when e.initiator_id = $1 then 'initiator' else 'target' end as side from errands e
-            where e.state in ('drafting', 'holding', 'open') and (e.initiator_id = $1 or e.target_id = $1)
-              and ((e.initiator_id = $1 and e.initiator_owed is not null) or (e.target_id = $1 and e.target_owed is not null)
-                   or exists (select 1 from agent_runs x where x.errand_id = e.id and x.agent_id = $1 and x.status in ('queued', 'running')))
+      ? { rows: [] as Array<{ id: string; side: "initiator" | "target"; state: string; final_due: boolean }> }
+      : await t.query<{ id: string; side: "initiator" | "target"; state: string; final_due: boolean }>(
+          `select e.id, case when e.initiator_id = $1 then 'initiator' else 'target' end as side, e.state,
+                  (e.initiator_id = $1 and (e.initiator_owed = 'final'
+                     or exists (select 1 from agent_runs x where x.errand_id = e.id and x.agent_id = $1 and x.status in ('queued', 'running') and x.errand_report = 'final'))) as final_due
+             from errands e
+            where (e.initiator_id = $1 or e.target_id = $1)
+              and ((e.state in ('drafting', 'holding', 'open')
+                    and ((e.initiator_id = $1 and e.initiator_owed is not null) or (e.target_id = $1 and e.target_owed is not null)
+                         or exists (select 1 from agent_runs x where x.errand_id = e.id and x.agent_id = $1 and x.status in ('queued', 'running'))))
+                or (e.state = 'done'
+                    and ((e.initiator_id = $1 and e.initiator_owed in ('final', 'late')) or (e.target_id = $1 and e.target_owed in ('final', 'late'))
+                         or exists (select 1 from agent_runs x where x.errand_id = e.id and x.agent_id = $1 and x.status in ('queued', 'running')))))
             order by e.id for update of e`,
           [agent.id],
         );
@@ -508,6 +517,12 @@ export async function interruptRuns(
   const ended: Announced[] = [];
   const endedRunning: string[] = [];
   for (const e of errands.rows) {
+    if (e.state === "done") {
+      // Its report runs are the Agent's: cancelled below with the pause's reason. Nothing of this side is owed any more.
+      await t.query(`update errands set ${e.side}_owed = null where id = $1`, [e.id]);
+      if (e.final_due) await addDelivery(t, { errandId: e.id, ownerId: agent.ownerId, agentId: agent.id, kind: "line", code: "done" });
+      continue;
+    }
     const done = await endErrand(t, e.id, "unavailable", { cause: reason === "agent_paused" ? "paused" : "deleted", side: e.side });
     if (done === null) continue;
     ended.push(...done.cancelled);
