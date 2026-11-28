@@ -49,8 +49,8 @@ export function errandCardOf(conv, errandId) {
   return null;
 }
 
-/** 查看对话: opens S (the conversation of the two Agents), or asks for it first when this page has not heard of it yet. */
-export function ThreadLink({ conversationId }) {
+/** 查看对话 (or `children`): opens S (the conversation of the two Agents), or asks for it first when this page has not heard of it yet. */
+export function ThreadLink({ conversationId, children = VIEW_THREAD }) {
   const { state, dispatch, actions } = useStore();
   const open = (event) => {
     event.preventDefault();
@@ -62,7 +62,7 @@ export function ThreadLink({ conversationId }) {
   };
   return (
     <TextLink href={`/chat/${conversationId}`} onClick={open}>
-      {VIEW_THREAD}
+      {children}
     </TextLink>
   );
 }

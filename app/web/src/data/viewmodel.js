@@ -5,6 +5,7 @@ import { attachmentUrl, avatarUrl, groupAvatarUrl } from "../api/routes.js";
 import { isPast } from "./deadline.js";
 import { ME } from "./identities.js";
 import { mentionsIn } from "./mentions.js";
+import { LINE_CODES } from "./errandCopy.js";
 import { ownsAgent } from "./model.js";
 
 const pad = (n) => String(n).padStart(2, "0");
@@ -210,6 +211,11 @@ export function noticeText(system, fallback, nameOf, where = {}) {
       // in their own conversation with the Agent. Each previews as the service's own sentence (names of its moment); anywhere else, or without
       // its card, it shows nothing.
       if (!where.agentId || !system.card) return null;
+      text = fallback;
+      break;
+    case "errand_line":
+      // An errand's line (pages/ErrandBits.jsx draws it with the names now): the same rule, and a code this client does not know shows nothing.
+      if (!where.agentId || !system.card || !LINE_CODES.includes(system.card.code)) return null;
       text = fallback;
       break;
     case "agent_quieted":
@@ -570,6 +576,13 @@ function messageView(m, { alias, meId, pair, peerReadSeq, now, nameOf, agentId, 
   };
   view.webCites = m.kind === "text" ? webCitesView(m.webCites, view.webSources, m.text ?? "") : [];
   if (hidden) view.hidden = true;
+  // An errand's report (托办): an Agent's message the service marks `report` (and its errand's id, `errand`), to its owner alone. It is
+  // drawn under the 转述 label as plain text (pages/ErrandBits.jsx); its mentions are never drawn.
+  if (m.kind === "text" && m.report === true) {
+    view.report = true;
+    view.errand = typeof m.errand === "string" ? m.errand : null;
+    view.mentions = [];
+  }
   // An Agent's acknowledgement: shown as any message, but never the chat list's preview (state/selectors.js).
   if (m.ack === true) view.ack = true;
   if (kind === "image") view.src = attachment.url;

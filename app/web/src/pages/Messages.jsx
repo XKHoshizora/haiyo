@@ -22,6 +22,7 @@ import { MemoryNotice } from "./MemoryChip.jsx";
 import { PersonaFactCard } from "./SocialCards.jsx";
 import { ErrandCard } from "./ErrandCard.jsx";
 import { ErrandVaultCard } from "./ErrandVaultCard.jsx";
+import { ErrandLine, ErrandReportBody, drawnLine } from "./ErrandBits.jsx";
 import { ReplyLookups } from "./ReplyLookups.jsx";
 import { ShownNotes } from "./ShownNotes.jsx";
 import { citingOf } from "./WebSources.jsx";
@@ -117,7 +118,9 @@ function CitingAgentText({ msg, onJump }) {
   );
 }
 
-function Body({ msg, agent, onJump }) {
+function Body({ msg, conv, agent, onJump }) {
+  // An errand's report (托办, W3): the 转述 label, then the Agent's text drawn inert — never as the Agent's own words with live links.
+  if (msg.report) return <ErrandReportBody msg={msg} conv={conv} />;
   if (msg.kind === "image" || msg.kind === "file")
     return (
       <>
@@ -210,6 +213,8 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
   if (msg.kind === "system" && msg.system?.event === "errand") return conv.type === "agent" && msg.system.card ? <ErrandCard msg={msg} conv={conv} /> : null;
   // An errand's vault card (W2): the same rule.
   if (msg.kind === "system" && msg.system?.event === "errand_vault") return conv.type === "agent" && msg.system.card ? <ErrandVaultCard msg={msg} conv={conv} /> : null;
+  // An errand's line (W3): its sentence, in my own conversation with the Agent; a code this page does not know draws nothing.
+  if (msg.kind === "system" && msg.system?.event === "errand_line") return conv.type === "agent" && drawnLine(msg.system) ? <ErrandLine msg={msg} conv={conv} /> : null;
   // A notice of an event this client does not know shows nothing.
   if (msg.hidden) return null;
   if (msg.kind === "system") {
@@ -270,7 +275,7 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
         </div>
         {thinking && <Thinking text={msg.reasoning} startOpen={thinkingOpen} />}
         {/* A reply that is only a persona proposal has no text: its card alone, no empty bubble. */}
-        {!(ownChat && msg.proposal && !msg.text && !msg.quote) && <Body msg={msg} agent={agent} onJump={onJump} />}
+        {!(ownChat && msg.proposal && !msg.text && !msg.quote) && <Body msg={msg} conv={conv} agent={agent} onJump={onJump} />}
         {/* What the reply looked up with its tools: one quiet line, for whoever reads the reply (its own per conversation);
             the web pages it was handed open from it (folded until the reader opens them). */}
         {agent && <ReplyLookups key={`${conv.id}:${msg.id}`} msg={msg} conv={conv} onJump={onJump} />}
