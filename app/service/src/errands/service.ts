@@ -1,4 +1,5 @@
 import { createAskTool, type AskToolDeps } from "./ask.ts";
+import { createGuardText } from "./guard.ts";
 import { askerAdmissible } from "./limits.ts";
 import { startNotesPass } from "./notes.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "./seams.ts";
@@ -14,13 +15,14 @@ export type ErrandsServiceDeps = Omit<AskToolDeps, "started">;
 
 /**
  * Lane A's `ErrandsDeps` so far: `ask` (A3, A4, A5; an ask that started an errand starts its notes pass after commit, A6a),
- * `askerAdmissible` (A5); `idle` waits for the notes passes under way.
+ * `askerAdmissible` (A5), `guardText` (A7a); `idle` waits for the notes passes under way.
  */
 export function createErrands(deps: ErrandsServiceDeps): ErrandsDeps {
   const pending = new Set<Promise<unknown>>();
   const errands: ErrandsDeps = {
     ...errandsNotBuilt,
     askerAdmissible: (t, config, errand, now) => askerAdmissible(t, config, errand, now),
+    guardText: createGuardText(deps),
     idle: async () => {
       while (pending.size > 0) await Promise.allSettled([...pending]);
     },

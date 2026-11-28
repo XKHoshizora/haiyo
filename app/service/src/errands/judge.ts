@@ -106,18 +106,29 @@ async function reserve(deps: ErrandJudgeDeps, ownerId: string, day: string, dail
  * no answer); null when refused or when the call failed.
  */
 export async function askErrandJudge(deps: ErrandJudgeDeps, ownerId: string, state: string, questions: readonly Question[], which: JudgeWhich): Promise<Map<string, Answer> | null> {
+  const asked = await askErrandJudgeWhy(deps, ownerId, state, questions, which);
+  return "answers" in asked ? asked.answers : null;
+}
+
+/** Why an errand call gave no answers: refused for a count (the owner's day, errands' share, the site's limit), refused otherwise, or failed. */
+type Asked = { answers: Map<string, Answer> } | { refused: Refusal } | { failed: true };
+/** The refusals that are a count used up (what A7b ends an errand `unavailable (judge)` for), as against a judge that is not there. */
+const COUNTS: ReadonlySet<Refusal> = new Set<Refusal>(["owner", "share", "site"]);
+
+/** `askErrandJudge`, telling why nothing came back. */
+async function askErrandJudgeWhy(deps: ErrandJudgeDeps, ownerId: string, state: string, questions: readonly Question[], which: JudgeWhich): Promise<Asked> {
   const judgeConfig = deps.config.judge;
   const refusal: Refusal | null =
     deps.judge === null || judgeConfig === null ? "no_judge" : await reserve(deps, ownerId, siteDay(new Date(), deps.config.siteTimezone), judgeConfig.dailyLimit);
   if (refusal !== null || deps.judge === null || judgeConfig === null) {
     deps.log.info({ metric: "errand_judge_refused", which, reason: refusal ?? "no_judge" }, "an errand's judgement was not asked");
-    return null;
+    return { refused: refusal ?? "no_judge" };
   }
   try {
-    return await deps.judge.ask(state, questions, AbortSignal.timeout(judgeConfig.timeoutMs * Math.max(1, judgeConfig.channels.length)));
+    return { answers: await deps.judge.ask(state, questions, AbortSignal.timeout(judgeConfig.timeoutMs * Math.max(1, judgeConfig.channels.length))) };
   } catch {
     // No answer: every caller fails closed.
-    return null;
+    return { failed: true };
   }
 }
 
@@ -198,6 +209,39 @@ export async function askNotes(
     if (Object.keys(got).length > 0) out.set(n.key, got);
   }
   return out;
+}
+
+/** How many items one `reveals` call asks about (v2 §3.2: 20 a call). */
+export const REVEALS_PER_CALL = 20;
+
+/**
+ * One `reveals` call (A7a; v2 §3.2): whether `text` reveals each of `items` (one batch, at most `REVEALS_PER_CALL`). The state is JSON
+ * `{text, items: {<key>: text}}`, one question per item keyed `reveals:<key>`. Per item, FAIL CLOSED: `true` (revealed) when its answer is
+ * at `revealsAt` or more, when its key was not answered, and for every item when `revealsAt` is null (then nothing is sent), when the call
+ * failed or when it was refused; `false` only for an answer below `revealsAt`. `count`: the call was refused because a count was used up
+ * (the owner's day, errands' share, the site's limit) — told apart so that the opening's ladder can end the errand `unavailable (judge)`.
+ */
+export async function askReveals(
+  deps: ErrandJudgeDeps,
+  ownerId: string,
+  text: string,
+  items: ReadonlyArray<{ key: string; text: string }>,
+): Promise<{ revealed: Map<string, boolean>; count: boolean }> {
+  const at = deps.config.errands.revealsAt;
+  const all = (count: boolean) => ({ revealed: new Map(items.map((i) => [i.key, true])), count });
+  if (items.length === 0) return { revealed: new Map(), count: false };
+  if (at === null) return all(false);
+  const state = JSON.stringify({ text, items: Object.fromEntries(items.map((i) => [i.key, i.text])) });
+  const questions: Question[] = items.map((i) => ({ key: `reveals:${i.key}`, type: "noul", instructions: aboutKey(REVEALS, "items", i.key) }));
+  const asked = await askErrandJudgeWhy(deps, ownerId, state, questions, "reveals");
+  if ("refused" in asked) return all(COUNTS.has(asked.refused));
+  if ("failed" in asked) return all(false);
+  const revealed = new Map<string, boolean>();
+  for (const i of items) {
+    const a = asked.answers.get(`reveals:${i.key}`);
+    revealed.set(i.key, a?.type !== "noul" || a.p >= at);
+  }
+  return { revealed, count: false };
 }
 
 /** Whether an answer passes its question's threshold: never while the threshold is null (closed) or when there is no answer. */
