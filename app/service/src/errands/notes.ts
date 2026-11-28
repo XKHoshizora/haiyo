@@ -6,7 +6,10 @@ import { handleOf } from "../principals/store.ts";
 import { askNotes, askVaultNote, notePasses, type ErrandJudgeDeps, type NoteAnswers } from "./judge.ts";
 import type { AfterCommit } from "./seams.ts";
 import { addDelivery, leaseNotesPass, lockErrand, readErrand, setNotesRevision, takeOwed } from "./store.ts";
+import { nameWord, tieWords } from "./tie.ts";
 import type { QueuedTurn } from "./types.ts";
+
+export { TIE_STOPLIST } from "./tie.ts";
 
 /**
  * Errands (托办), lane A: the notes pass (docs/design/2026-11-28-errands-plan.md, A6a, A6b; v2 §3.2; X3, X4, X19; T4, T5, T31, T38). On the
@@ -101,18 +104,9 @@ export interface VaultInput {
   strong: boolean;
   /** The recipient's side: Y's and B's display names and handles. */
   recipient: { names: readonly string[]; handles: readonly string[] };
+  /** The names no tie rests on: Y's, B's, A's and X's display names and handles (ruling a). */
+  parties: { names: readonly string[]; handles: readonly string[] };
 }
-
-/**
- * What the specific tie never rests on (v2 §3.2; R3-I1): the owner, pronouns and common function bigrams. A constant, extended from the
- * vault bench.
- */
-export const TIE_STOPLIST: ReadonlySet<string> = new Set([
-  "主人",
-  "我们", "你们", "他们", "她们", "自己", "大家",
-  "一下", "时候", "什么", "这个", "那个", "可以", "需要", "知道", "告诉", "注意", "一些", "还有", "因为", "所以", "如果", "已经", "没有",
-  "不是", "就是", "还是", "怎么", "这样", "那样", "的话", "时间", "东西", "事情", "问题", "现在", "今天", "明天",
-]);
 
 /**
  * Whether `text` is about the recipient's side: it holds Y's or B's display name or full handle (2 characters or more, in the web guard's
@@ -127,29 +121,31 @@ export function aboutRecipient(text: string, recipient: VaultInput["recipient"])
 }
 
 /**
- * The specific tie of vault note `note` to the full instruction (v2 §3.2; R3-I1), or null: a unit of `lexicalUnits` (a 2-character CJK
- * run, or a Latin word of 4 letters or more) that the note and `full` share, outside `TIE_STOPLIST`, not part of the recipient's names or
- * handles (a name matched to resolve the recipient ties nothing), and found in at most `tieMaxNotes` of `all` (A's notes and X's own). Of
- * several, the rarest, then the first in `full`.
+ * The specific tie of vault note `note` to the full instruction (v2 §3.2; R3-I1; ruling a of fix round 2), or null: a WORD (`tieWords`:
+ * Intl.Segmenter's word-like segments in zh, ja and en, of 2 Han or katakana characters or 4 Latin letters, outside the stoplist) that the
+ * note and `full` share, not a name of `parties` (`nameWord`: the recipient, its owner, the asking owner, the asking Agent — display names
+ * and handles), and a word of at most `tieMaxNotes` of `all`. `all` is every note of A's and of X's own, in the vault or not, judged or
+ * not, whatever X's memory settings (the stricter count: a word common in the owner's notes is no pointer to one of them). Of several, the
+ * rarest, then the first in `full`.
  */
 export function specificTie(
   note: Pick<PassNote, "text">,
   all: ReadonlyArray<Pick<PassNote, "text">>,
   full: string,
-  recipient: VaultInput["recipient"],
+  parties: VaultInput["parties"],
   tieMaxNotes: number,
 ): string | null {
-  const names = new Set([...recipient.names, ...recipient.handles].flatMap((n) => [...lexicalUnits(n)]));
-  const mine = lexicalUnits(note.text);
-  const candidates = [...lexicalUnits(full)].filter((u) => mine.has(u) && !TIE_STOPLIST.has(u) && !names.has(u));
+  const names = [...parties.names, ...parties.handles];
+  const mine = tieWords(note.text);
+  const candidates = [...tieWords(full)].filter((w) => mine.has(w) && !nameWord(w, names));
   if (candidates.length === 0) return null;
-  const unitsOfAll = all.map((n) => lexicalUnits(n.text));
-  let best: { unit: string; n: number } | null = null;
-  for (const unit of candidates) {
-    const n = unitsOfAll.filter((units) => units.has(unit)).length;
-    if (n <= tieMaxNotes && (best === null || n < best.n)) best = { unit, n };
+  const wordsOfAll = all.map((n) => tieWords(n.text));
+  let best: { word: string; n: number } | null = null;
+  for (const word of candidates) {
+    const n = wordsOfAll.filter((words) => words.has(word)).length;
+    if (n <= tieMaxNotes && (best === null || n < best.n)) best = { word, n };
   }
-  return best?.unit ?? null;
+  return best?.word ?? null;
 }
 
 /**
@@ -177,7 +173,7 @@ export function vaultRule(input: VaultInput): Map<string, Listed> {
     }
     const about = aboutRecipient(note.text, input.recipient);
     if (notePasses(config, "named", answers.named)) {
-      const releasable = E.vaultNamed === "release" && input.strong && !about && specificTie(note, input.all, input.full, input.recipient, E.tieMaxNotes) !== null;
+      const releasable = E.vaultNamed === "release" && input.strong && !about && specificTie(note, input.all, input.full, input.parties, E.tieMaxNotes) !== null;
       if (releasable) named.push({ key, p: answers.named! });
       else related.push({ key, p: answers.named! });
     } else if (about || notePasses(config, "related", answers.related)) {
@@ -261,8 +257,8 @@ export async function notesPass(
     .sort((p, q) => q.answers.use! - p.answers.use!)
     .slice(0, useCap)
     .forEach((a) => listed.set(a.note, "use"));
-  const names = await recipientOf(deps.db, errandId);
-  const vault = vaultRule({ config: deps.config, asked: answered.filter((a) => a.note.vault), all, full: o.full, strong: e.strong, recipient: names });
+  const names = await namesOf(deps.db, errandId);
+  const vault = vaultRule({ config: deps.config, asked: answered.filter((a) => a.note.vault), all, full: o.full, strong: e.strong, ...names });
   for (const a of answered) {
     const how = vault.get(noteKey(a.note));
     if (a.note.vault && how !== undefined) listed.set(a.note, how);
@@ -305,13 +301,18 @@ export async function notesPass(
 /** A note's identity across its two tables. */
 export const noteKey = (n: Pick<PassNote, "kind" | "id">): string => `${n.kind}:${n.id}`;
 
-/** Y's and B's display names and handles (the recipient's side, for the vault rule). */
-async function recipientOf(q: ErrandJudgeDeps["db"], errandId: string): Promise<VaultInput["recipient"]> {
-  const { rows } = await q.query<{ display_name: string; handle: string }>(
-    `select p.display_name, ${handleOf("p")} as handle from errands e join principals p on p.id in (e.target_id, e.target_owner_id) where e.id = $1`,
+/** The display names and handles of the errand's four parties: the recipient's side (Y, B) and all four (for the tie). */
+async function namesOf(q: ErrandJudgeDeps["db"], errandId: string): Promise<Pick<VaultInput, "recipient" | "parties">> {
+  const { rows } = await q.query<{ display_name: string; handle: string; recipient: boolean }>(
+    `select p.display_name, ${handleOf("p")} as handle, p.id in (e.target_id, e.target_owner_id) as recipient
+       from errands e join principals p on p.id in (e.target_id, e.target_owner_id, e.owner_id, e.initiator_id) where e.id = $1`,
     [errandId],
   );
-  return { names: rows.map((r) => r.display_name), handles: rows.map((r) => r.handle) };
+  const side = rows.filter((r) => r.recipient);
+  return {
+    recipient: { names: side.map((r) => r.display_name), handles: side.map((r) => r.handle) },
+    parties: { names: rows.map((r) => r.display_name), handles: rows.map((r) => r.handle) },
+  };
 }
 
 /**

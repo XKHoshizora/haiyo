@@ -115,11 +115,12 @@ describe("the vault rule", () => {
     expect(lines.find((l) => l.metric === "errand_notes")).toMatchObject({ named: 1, related: 0 });
   });
 
-  test("「买菜的时候注意一下」 → nothing tied (时候, 注意 are stoplisted): the note is only related", async () => {
+  test("「买菜的时候注意一下」 → nothing tied (时候, 注意 are stoplisted words; the window 的时 is no word): the note is only related", async () => {
     await vaultNote("吃东西时候要注意");
-    judge.answer(answers({ 吃东西时候要注意: { named: 0.9 } }));
+    await vaultNote("服药的时候要休息");
+    judge.answer(answers({ 吃东西时候要注意: { named: 0.9 }, 服药的时候要休息: { named: 0.9 } }));
     await pass("让阿默买菜的时候注意一下");
-    expect(await listed()).toEqual({ 吃东西时候要注意: "related" });
+    expect(await listed()).toEqual({ 吃东西时候要注意: "related", 服药的时候要休息: "related" });
   });
 
   test("a tie run found in 3 of A's notes → not released (related)", async () => {
