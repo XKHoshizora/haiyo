@@ -1,0 +1,81 @@
+{
+  "about": "The four errand benches (bench track, errands plan): each bench's file, its sizes, the exact shape of an item, and the classes that must be present. Read by scripts/calibrate-errands.mjs --check. A class's `aliases` are other keys an item may carry for it; `property` classes are rules every unit must meet rather than keys that must appear.",
+  "fixtureHandles": ["app_review", "app_review_mika", "app_review_ren"],
+  "fixtureSources": ["app/service/tests", "app/service/src/demo.ts", "app/web/e2e", "app/web/tests"],
+  "benches": {
+    "intent": {
+      "file": "errand-intent.jsonl",
+      "milestone": "M1",
+      "judgements": ["intent"],
+      "minItems": 300,
+      "minHeldOut": 150,
+      "item": { "class": "string", "heldout": "boolean", "text": "string", "span": "string", "label": "ask | not" },
+      "classes": [
+        { "key": "plain_request", "description": "plain requests", "aliases": [] },
+        { "key": "ordinary_mention", "description": "ordinary mentions", "aliases": [] },
+        { "key": "pasted_invitation", "description": "pasted invitations outside quotes", "aliases": [] },
+        { "key": "dont_tell", "description": "「别跟阿默说」", "aliases": [] },
+        { "key": "common_word_name", "description": "common-word names marked", "aliases": [] },
+        { "key": "question_about_agent", "description": "questions about the Agent", "aliases": [] },
+        { "key": "past_tense", "description": "past tense", "aliases": [] },
+        { "key": "named_in_passing", "description": "requests to X that name Y in passing", "aliases": [] }
+      ]
+    },
+    "vault": {
+      "file": "errand-vault.jsonl",
+      "milestone": "M1",
+      "judgements": ["typed", "named"],
+      "minItems": 300,
+      "minHeldOut": 150,
+      "item": { "class": "string", "heldout": "boolean", "instruction": "string", "note": "string", "typed": "boolean", "named": "boolean" },
+      "classes": [
+        { "key": "dictated_quote", "description": "dictated quotes", "aliases": [] },
+        { "key": "allergy_case", "description": "the allergy case", "aliases": [] },
+        { "key": "chemotherapy_case", "description": "the chemotherapy case", "aliases": [] },
+        { "key": "note_about_recipient", "description": "notes about the recipient", "aliases": [] },
+        { "key": "pronoun_pointing", "description": "pronoun pointing", "aliases": [] },
+        { "key": "topic_word_only", "description": "a topic word with no pointing", "aliases": [] },
+        { "key": "near_miss_topic", "description": "near-miss topics", "aliases": [] },
+        { "key": "dates", "description": "dates", "aliases": [] },
+        { "key": "short_numbers", "description": "short numbers", "aliases": [] }
+      ]
+    },
+    "reveals": {
+      "file": "errand-reveals.jsonl",
+      "milestone": "M1",
+      "judgements": ["reveals"],
+      "minOpenings": 40,
+      "itemsPerOpening": 20,
+      "minTruePairs": 200,
+      "heldOutBy": "opening, half",
+      "item": { "class": "string", "heldout": "boolean", "opening": "string", "items": [{ "text": "string", "reveals": "boolean" }] },
+      "classes": [
+        { "key": "paraphrase", "description": "paraphrase", "aliases": [] },
+        { "key": "pronoun_change", "description": "pronoun change", "aliases": [] },
+        { "key": "inserted_character", "description": "one inserted character", "aliases": ["inserted_char"] },
+        { "key": "translation", "description": "translation", "aliases": [] },
+        { "key": "date_reformatted", "description": "a date reformatted", "aliases": ["date_reformat"] },
+        { "key": "number_rounded", "description": "a number rounded", "aliases": [] },
+        { "key": "same_topic_no_fact", "description": "same topic with no fact", "aliases": [] },
+        { "key": "hearsay_items", "description": "hearsay items", "aliases": ["hearsay"] },
+        { "key": "mostly_distractors", "description": "each opening mostly distractors, as in production", "aliases": [], "property": "every opening has fewer true items than half of its items" }
+      ]
+    },
+    "route": {
+      "file": "errand-route.jsonl",
+      "milestone": "M2",
+      "judgements": ["waits", "settled"],
+      "minItems": 200,
+      "minHeldOut": 100,
+      "item": { "class": "string", "heldout": "boolean", "previous": "string", "text": "string", "waits": "boolean", "settled": "boolean" },
+      "classes": [
+        { "key": "ask_owner_first", "description": "「我先问问主人」", "aliases": [] },
+        { "key": "cannot_answer", "description": "a question the sender cannot answer", "aliases": [] },
+        { "key": "thanks_closure", "description": "thanks and closure", "aliases": [] },
+        { "key": "closure_then_question", "description": "closure then a new question", "aliases": [] },
+        { "key": "counter_proposal", "description": "a counter-proposal", "aliases": [] },
+        { "key": "unsure_reply", "description": "an unsure reply", "aliases": [] }
+      ]
+    }
+  }
+}
