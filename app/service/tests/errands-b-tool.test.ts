@@ -90,6 +90,24 @@ describe("ask_agent in a reply's rounds", () => {
     expect(resultOf(gateway.calls[2]!, ASK_AGENT)).toEqual({ about: ASK_MATERIAL, state: "not_now", note: ASK_NOTES.not_now });
   });
 
+  it("after a round whose only result the worker made itself (a malformed call's error) → not_now too, the service not called (fix round 1, ruling h)", async () => {
+    for (const [name, malformed] of [
+      ["ebm", { name: "no_such_tool", input: { q: 1 } }],
+      ["ebn", { name: SEARCH_WEB, input: { query: 42 } }],
+    ] as const) {
+      const gateway = scriptedGateway();
+      const { worker } = portWith(configWith(), gateway);
+      const { owner, own } = await owned(name);
+      await say(owner, own, "去跟阿默说一声");
+      gateway.callTools([malformed]).callTools([{ name: ASK_AGENT, input: {} }]).reply("好的。");
+      expect(await worker.runOnce()).toBe(true);
+      // The first round's result was the worker's own error, handed to the model as any result is.
+      expect(JSON.stringify(gateway.calls[1]!.steps![0]!.results[0]!.output)).toContain("error");
+      expect([name, asked]).toEqual([name, []]);
+      expect(resultOf(gateway.calls[2]!, ASK_AGENT)).toEqual({ about: ASK_MATERIAL, state: "not_now", note: ASK_NOTES.not_now });
+    }
+  });
+
   it("in the same round as a search → the ask runs (only completed rounds count), with the run and nothing the model wrote", async () => {
     const gateway = scriptedGateway();
     const { worker } = portWith(configWith(), gateway);

@@ -423,12 +423,12 @@ interface RunFlags {
   /** A social reply: how many notes it was shown (its run's `shown_notes`), from `begin` once the call is admitted; 0 until then, and elsewhere. A count only. */
   shownNotes: number;
   /**
-   * Errands (`ask_agent`): how many completed rounds of the reply had a tool call run through `tool` (a round completes when the
-   * worker asks `extend` for the next call), and whether the round under way has one yet (`roundCalled`). An ask is refused
-   * `not_now` once `roundsWithResults` is above 0 (tools/ask.ts); a call in the same round as the ask never counts against it.
+   * Errands (`ask_agent`): how many rounds of the reply have completed, each handing the model its results — of tools run through
+   * `tool`, or made by the worker itself (a malformed call's error, a repeat's or a cap's note): a round completes when the worker asks
+   * `extend` for the next call (fix round 1, ruling h). An ask is refused `not_now` once it is above 0 (tools/ask.ts); a call in the same
+   * round as the ask never counts against it.
    */
   roundsWithResults: number;
-  roundCalled: boolean;
   /**
    * Errands (B3; v2 §3.2): the reply's request carried material — a replayed web excerpt, a report as material, or a told passage
    * (`carriedMaterial`) — so its message is stored with `material: true` (messages/model.ts `CONTEXT_ONLY_KEYS`: never on any wire).
@@ -1712,9 +1712,8 @@ export class DbAgentPort implements AgentPort {
     const { shown, ownerAsked } = flags.tools;
     // A reply offered the web search: what it was shown and whose call it answers (its query guard), its pre-hold (`holdSearch`).
     const web = shown === undefined ? {} : { shown, ownerAsked: ownerAsked === true, holdSearch: () => this.holdSearch(run) };
-    // Errands: the completed rounds that had a tool call before this one (`ask_agent` is refused after any); this round now has one.
+    // Errands: the rounds completed before this one, whose results the model was handed (`ask_agent` is refused after any).
     const rounds = flags.roundsWithResults;
-    flags.roundCalled = true;
     // An ask may make an errand that owes its opening here: this reply's end takes it (`recordIn`), before what waited.
     if (call.name === ASK_AGENT) flags.asked = true;
     const scope: RunScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, mark: flags.mark, shownFrom: flags.tools.shownFrom, ...web, ...(rounds > 0 ? { roundsWithResults: rounds } : {}) };
@@ -1772,12 +1771,11 @@ export class DbAgentPort implements AgentPort {
     assertCount("extend: estimated.inputChars", estimated.inputChars);
     assertCount("extend: estimated.outputChars", estimated.outputChars);
     assertCount("extend: nextInputTokens", nextInputTokens);
-    // A round has completed (the worker asks before each call after the first): one that had a tool call counts (`ask_agent`).
+    // A round has completed (the worker asks before each call after the first, once the round's results are assembled): the model is
+    // handed a result of it — of a tool run here, or one the worker made itself (a malformed call's error, a repeat's or a cap's note) —
+    // so it counts for `ask_agent`'s "after a tool result of an earlier round" (fix round 1, ruling h), whatever went through `tool`.
     const flags = this.flags.get(run.id);
-    if (flags?.roundCalled) {
-      flags.roundsWithResults += 1;
-      flags.roundCalled = false;
-    }
+    if (flags) flags.roundsWithResults += 1;
     const money = flags?.money;
     // A run this process did not begin: nothing more is called for it.
     if (!money) return "stop";
@@ -2291,7 +2289,7 @@ const REFUSED_METRIC: Readonly<Record<RefusedBy, string | null>> = {
 };
 
 /** A run's flags as an attempt starts. */
-const freshFlags = (): RunFlags => ({ stop: false, silenced: false, place: "own", mark: null, money: null, model: null, leftOut: null, tools: null, shownNotes: 0, roundsWithResults: 0, roundCalled: false, material: false, errand: null, asked: false });
+const freshFlags = (): RunFlags => ({ stop: false, silenced: false, place: "own", mark: null, money: null, model: null, leftOut: null, tools: null, shownNotes: 0, roundsWithResults: 0, material: false, errand: null, asked: false });
 
 export function createAgentPort(deps: AgentPortDeps): DbAgentPort {
   return new DbAgentPort(deps);
