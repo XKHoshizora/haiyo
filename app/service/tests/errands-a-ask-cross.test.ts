@@ -70,13 +70,20 @@ const count = async (sql: string, params: unknown[] = []) => (await db.query<{ n
 const policy = (agent: string, p: "ask" | "contacts" | "none") => db.query("update agents set contact_policy = $2 where principal_id = $1", [agent, p]);
 
 /** A thread of A's that reached `open` at `openedAt` (now: today), toward `y` (owner `yOwner`), now `done`: what the daily numbers count. */
-async function openedThread(x: AgentOf, y: AgentOf, yOwner: string, openedAt: "today" | "yesterday" | null, state: "done" | "ended" = "done") {
+async function openedThread(
+  x: AgentOf,
+  y: AgentOf,
+  yOwner: string,
+  openedAt: "today" | "yesterday" | null,
+  state: "done" | "ended" = "done",
+  reason: "withdrawn" | "private" = "withdrawn",
+) {
   const s = await db.query<{ id: string }>("insert into conversations (type, creator_id) values ('agent_social', $1) returning id", [x.id]);
   const at = openedAt === null ? null : openedAt === "today" ? new Date() : new Date(siteDayStart(new Date(), app.deps.config.siteTimezone, 0).getTime() - 3_600_000);
   await db.query(
     `insert into errands (owner_id, initiator_id, target_id, target_owner_id, own_conversation_id, conversation_id, strong, state, end_reason, opened_at)
      values ($1, $2, $3, $4, $5, $6, true, $7, case when $7 = 'ended' then $8 end, $9)`,
-    [a.id, x.id, y.id, yOwner, x.own, state === "ended" || at !== null ? s.rows[0]!.id : null, state, openedAt === null ? "withdrawn" : "cancelled", at],
+    [a.id, x.id, y.id, yOwner, x.own, state === "ended" || at !== null ? s.rows[0]!.id : null, state, openedAt === null ? reason : "cancelled", at],
   );
 }
 
@@ -179,7 +186,7 @@ describe("A's daily numbers (threads that reached open today)", () => {
     await db.query("insert into agent_contacts (agent_id, subject_id, person_id, state, basis) values ($1, $2, $3, 'live', 'approved')", [y.id, x.id, a.id]);
     for (let i = 0; i < 9; i++) await openedThread(x, z, c.id, "today");
     await openedThread(x, z, c.id, null, "ended"); // withdrawn: never opened
-    await openedThread(x, z, c.id, null, "ended"); // private: never opened
+    await openedThread(x, z, c.id, null, "ended", "private"); // private: never opened
     await openedThread(x, z, c.id, "yesterday");
     // 9 threads opened today (to carol, so the per-owner number is not what binds): the tenth may start.
     const tenth = await ask(a, x, y, deps(config({ threadsPerTargetOwnerDay: 1000 })));
@@ -203,6 +210,70 @@ describe("A's daily numbers (threads that reached open today)", () => {
     await db.query("update errands set state = 'ended', end_reason = 'withdrawn' where id = $1", [second.errandId]);
     await openedThread(x, w, b.id, "today");
     expect((await ask(a, x, y)).state).toBe("limit");
+  });
+
+  describe("the last unit is promised once (ruling h)", () => {
+    test("at 9 opened today: an ask makes a draft; a second ask on another pair, before the first opens, → limit", async () => {
+      const x = await agentOf(a, "xa");
+      const x2 = await agentOf(a, "xb");
+      const c = await signUp(app, "carol");
+      const d = await signUp(app, "dave");
+      const z = await agentOf(c, "zc");
+      const y = await agentOf(b, "yb");
+      const w = await agentOf(d, "wd");
+      await db.query("insert into agent_contacts (agent_id, subject_id, person_id, state, basis) values ($1, $2, $3, 'live', 'approved'), ($4, $5, $3, 'live', 'approved')", [
+        y.id,
+        x.id,
+        a.id,
+        w.id,
+        x2.id,
+      ]);
+      for (let i = 0; i < 9; i++) await openedThread(x, z, c.id, "today");
+      expect((await ask(a, x, y)).state).toBe("started");
+      expect((await ask(a, x2, w)).state).toBe("limit");
+      expect(await count("errands where state = 'drafting'")).toBe(1);
+    });
+
+    test("two asks at once on two connections for the last unit: one started, one limit", async () => {
+      const x = await agentOf(a, "xa");
+      const x2 = await agentOf(a, "xb");
+      const c = await signUp(app, "carol");
+      const d = await signUp(app, "dave");
+      const z = await agentOf(c, "zc");
+      const y = await agentOf(b, "yb");
+      const w = await agentOf(d, "wd");
+      await db.query("insert into agent_contacts (agent_id, subject_id, person_id, state, basis) values ($1, $2, $3, 'live', 'approved'), ($4, $5, $3, 'live', 'approved')", [
+        y.id,
+        x.id,
+        a.id,
+        w.id,
+        x2.id,
+      ]);
+      for (let i = 0; i < 9; i++) await openedThread(x, z, c.id, "today");
+      const [r1, r2] = await Promise.all([askingRun(a, x), askingRun(a, x2)]);
+      const one = (xx: AgentOf, yy: AgentOf, r: { runId: string; seq: number }) =>
+        askAgent(deps(), { ownerId: a.id, agentId: xx.id, targetId: yy.id, ownConversationId: xx.own, runId: r.runId, maxSeq: r.seq, callSeqs: [r.seq], strong: true });
+      const got = await Promise.all([one(x, y, r1), one(x2, w, r2)]);
+      expect(got.map((g) => g.state).sort()).toEqual(["limit", "started"]);
+      expect(await count("errands where state = 'drafting'")).toBe(1);
+    });
+
+    test("to one target owner: one opened today and one draft → the next to B's Agents is limit", async () => {
+      const x = await agentOf(a, "xa");
+      const x2 = await agentOf(a, "xb");
+      const y = await agentOf(b, "yb");
+      const w = await agentOf(b, "wb");
+      await db.query("insert into agent_contacts (agent_id, subject_id, person_id, state, basis) values ($1, $2, $3, 'live', 'approved'), ($4, $5, $3, 'live', 'approved')", [
+        y.id,
+        x.id,
+        a.id,
+        w.id,
+        x2.id,
+      ]);
+      await openedThread(x, w, b.id, "today");
+      expect((await ask(a, x, y)).state).toBe("started");
+      expect((await ask(a, x2, w)).state).toBe("limit");
+    });
   });
 
   test("the same owner: no daily number is asked (step 3 is cross-owner only)", async () => {

@@ -88,7 +88,8 @@ interface AgentFacts {
  *     it, A9); a request → made here, `needs_approval` (after commit B is pushed when this ask made it, and A and B refetch); a cooldown →
  *     `declined`;
  *  3. Y paused, with no model, or its model not there to call → `unavailable`;
- *  4. the accounts of A and B in id order; the same owner: A's own minute (`overLaneLimit`); else A's calls a minute on others' Agents →
+ *  4. the accounts of A and B in id order; another owner's Y: A's daily numbers read again under A's account row, drafts counted as
+ *     promised (`limit`; ruling h: the day's last unit is promised once); the same owner: A's own minute (`overLaneLimit`); else A's calls a minute on others' Agents →
  *     `too_often`;
  *  5. a live thread on the pair, either direction → `busy` (A14, M2, makes X's own open one an extension);
  *  6. the errand `drafting`, `strong` as resolved, no S, the opening owed (`initiator_owed = 'opening'`); the instruction `started` at
@@ -173,7 +174,10 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
     if (model === null || !(await modelUsable(t, config, { ownerId: y.owner_id, model }))) return { state: "unavailable" };
 
     await lockAccounts(t, [ask.ownerId, targetOwner]);
-    if (cross ? (await calledLastMinute(t, ask.ownerId)) >= config.agentCallerRunsPerMinute : await overLaneLimit(t, ask.ownerId, "own", config)) {
+    // A's daily numbers again, now under A's account row (every ask of A's takes it before its draft; ruling h): two asks on different
+    // pairs cannot both take the day's last unit (the draft this transaction writes counts as promised for the next).
+    if (cross && (await threadsReached(t, config, ask.ownerId, targetOwner, new Date()))) return { state: "limit" };
+    if (cross ?(await calledLastMinute(t, ask.ownerId)) >= config.agentCallerRunsPerMinute : await overLaneLimit(t, ask.ownerId, "own", config)) {
       return { state: "too_often" };
     }
 

@@ -25,9 +25,11 @@ function today(config: Pick<Config, "siteTimezone">, now: Date): [Date, Date] {
 
 /**
  * Whether A's daily thread numbers are reached for one more thread toward target owner `targetOwnerId`: A's threads (any target, the same
- * owner's too) that reached `open` in the site day of `now` — `opened_at` in it, whatever they became since — at `threadsPerDay` or more,
- * or those toward that target owner's Agents at `threadsPerTargetOwnerDay` or more. A thread withdrawn or ended `private` never opened and
- * is not counted. One statement.
+ * owner's too) that reached `open` in the site day of `now` — `opened_at` in it, whatever they became since — together with the threads
+ * PROMISED (ruling h of fix round 2: an errand `drafting` or `holding`, which may still open), at `threadsPerDay` or more, or those toward
+ * that target owner's Agents at `threadsPerTargetOwnerDay` or more. A thread withdrawn or ended `private` never opened and is not counted.
+ * One statement; the ask reads it again under A's account row before it writes the draft (`askAgent`), so the last unit of a day is
+ * promised once.
  */
 export async function threadsReached(
   q: Queryable,
@@ -39,7 +41,7 @@ export async function threadsReached(
   const [from, to] = today(config, now);
   const { rows } = await q.query<{ total: number; target: number }>(
     `select count(*)::int as total, count(*) filter (where target_owner_id = $2)::int as target
-       from errands where owner_id = $1 and opened_at >= $3 and opened_at < $4`,
+       from errands where owner_id = $1 and ((opened_at >= $3 and opened_at < $4) or state in ('drafting', 'holding'))`,
     [ownerId, targetOwnerId, from, to],
   );
   const r = rows[0]!;
