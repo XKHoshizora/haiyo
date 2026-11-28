@@ -2,7 +2,7 @@
 // (plan X17; wire: app/service/README.md "Errands", the `errand` event's `system.card`, sent to A alone). System wording only, every
 // sentence from data/errandCopy.js; the one text that is not is the opening, X's own words, shown whole and as plain text before it
 // leaves. The note list says what travels with it, by id and version: a note changed since reads text-free.
-import React, { useEffect, useId, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { socialErrorText } from "../data/errorTexts.js";
 import { serverNow } from "../api/serverClock.js";
@@ -239,6 +239,7 @@ export function ErrandCard({ msg, conv }) {
   const [pressed, setPressed] = useState(null);
   /** The control last pressed: its refusal is said only while it is still offered (the true state fetched after it may have none). */
   const [tried, setTried] = useState(null);
+  const cardRef = useRef(null);
   const listId = useId();
   const card = msg.system.card;
   const errandId = msg.system.errandId;
@@ -265,6 +266,7 @@ export function ErrandCard({ msg, conv }) {
     setTried(key);
     if (key === "withdraw" && secondsLeft(Date.parse(card.holdUntil)) <= 0) {
       setPressed(key);
+      cardRef.current?.focus();
       return refresh();
     }
     return decide(
@@ -272,6 +274,8 @@ export function ErrandCard({ msg, conv }) {
       request().then(
         () => {
           setPressed(key);
+          // Its button is gone: focus stays on the card rather than falling to the page (fix round 1, finding 9).
+          cardRef.current?.focus();
           return { ok: true };
         },
         (err) => {
@@ -292,7 +296,7 @@ export function ErrandCard({ msg, conv }) {
     );
   return (
     <li className="msg-memory" data-msg={msg.id}>
-      <div className="card errand-card">
+      <div className="card errand-card" ref={cardRef} tabIndex={-1} aria-label={cardTitle(names)}>
         <div className="card-head">
           <strong>{cardTitle(names)}</strong>
         </div>

@@ -3,7 +3,7 @@
 // `errand_vault` event's `system.card` `{notes: [{id, text, answer}], open}`, sent to A alone (app/service/README.md "Errands"). System
 // wording only (data/errandCopy.js); the notes' texts are A's own. 「已告诉 {Y}」 is drawn only for `answer: "told"`, the service's word that the
 // note went out in this exchange; nothing else (a press's success, `"said"`, `true`) is taken for it.
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { socialErrorText } from "../data/errorTexts.js";
 import {
@@ -46,6 +46,7 @@ export function ErrandVaultCard({ msg, conv }) {
   const { busy, refusal, decide } = useDecision();
   /** note id → the outcome of a press in this visit (shown only while the copy held does not answer the note: the service's answer stands). */
   const [local, setLocal] = useState({});
+  const cardRef = useRef(null);
   const card = msg.system.card;
   const errandId = msg.system.errandId;
   // Y's name from this errand's own card when it is held here, else from what the vault card carries (`target`, when the service sends it).
@@ -64,6 +65,8 @@ export function ErrandVaultCard({ msg, conv }) {
         () => {
           const got = outcomeOf(say);
           setLocal((was) => ({ ...was, ...Object.fromEntries(ids.map((id) => [id, got])) }));
+          // The pressed button is gone: focus stays on the card rather than falling to the page (fix round 1, finding 9).
+          cardRef.current?.focus();
           return { ok: true };
         },
         (err) => ({ ok: false, text: socialErrorText(err) }),
@@ -74,7 +77,7 @@ export function ErrandVaultCard({ msg, conv }) {
   const said = (kind) => (kind === "told" ? (names.y ? vaultTold(names) : vaultTold(names).replace(/\s+$/, "")) : kind === "later" ? VAULT_AFTER_SENT : VAULT_NOT_SAID);
   return (
     <li className="msg-memory" data-msg={msg.id}>
-      <div className="card errand-vault-card">
+      <div className="card errand-vault-card" ref={cardRef} tabIndex={-1} aria-label={VAULT_LEAD}>
         <div className="card-head">
           <strong>{VAULT_LEAD}</strong>
         </div>

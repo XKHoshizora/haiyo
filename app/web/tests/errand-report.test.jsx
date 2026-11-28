@@ -88,6 +88,17 @@ describe("a report", () => {
   });
 });
 
+describe("the live region (fix round 1, finding 9)", () => {
+  it("reads a pushed report as a 转述, not as X's own words", async () => {
+    const { transport } = await openChat(BASE);
+    await push(transport, { type: "message", message: report(4, "小米回复了。") });
+    const live = document.querySelector('.chat > [aria-live="polite"]');
+    expect(live.textContent).toContain("转述");
+    expect(live.textContent).toContain("小米回复了。");
+    expect(live.textContent).not.toBe("小助手：小米回复了。");
+  });
+});
+
 describe("the errand's lines", () => {
   it("every LineCode draws its sentence, with the names now; 已办完 with 查看对话", async () => {
     const messages = [...BASE, ...LINE_CODES.map((code, i) => line(4 + i, code, E1, `（旧名字）${code}`))];

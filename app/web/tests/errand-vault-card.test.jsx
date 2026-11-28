@@ -5,8 +5,7 @@ import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, screen, within } from "@testing-library/react";
 import { A1, AG1, BO, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, notice, syncOf, wire } from "./fixtures.js";
-import { click, installBrowser, openApp, push } from "./harness.jsx";
-import { parseCss, read, rulesFor } from "./css-rules.js";
+import { click, installBrowser, openApp, push } from "./harness.jsx";import { parseCss, read, rulesFor } from "./css-rules.js";
 
 beforeEach(installBrowser);
 afterEach(() => {
@@ -227,6 +226,30 @@ describe("the vault card", () => {
     expect(inLi(4).getByText("体检报告：花生过敏")).toBeTruthy();
     expect(buttons(4)).toEqual([]);
     expect(li(5)?.textContent ?? "").toBe("");
+  });
+
+  it("after 说 takes the note's buttons away, focus is on the card, not lost (fix round 1, finding 9)", async () => {
+    await openChat([...BASE, vaultCard(4)]);
+    const say = row(4, "体检报告：花生过敏").getByRole("button", { name: "说" });
+    say.focus();
+    await click(say);
+    expect(document.activeElement).toBe(li(4).querySelector(".errand-vault-card"));
+  });
+
+  it("a pushed vault card and a pushed line count as unread at once (review finding 8: already so since W5)", async () => {
+    const record = agentOf(AG1, { model: SITE_FREE });
+    const conversation = agentConv(A1, AG1, { lastSeq: 3, readSeq: 3, agent: { paused: false, deleted: false }, canSend: { ok: true } });
+    const { transport } = await openApp({
+      sync: () => ({ ...syncOf([conversation], BASE, [...PRINCIPALS, agentPrincipal()]), social: { enabled: true } }),
+      api: { listProviders: vi.fn(async () => ({ providers: [] })) },
+      handlers: { agents: () => ({ agents: [record] }), agent: () => record, run: () => ({ run: null }), models: () => MODELS },
+    });
+    const badge = () => document.querySelector(".list-col .badge.inline")?.textContent ?? null;
+    expect(badge()).toBeNull();
+    await push(transport, { type: "message", message: vaultCard(4) });
+    expect(badge()).toBe("1");
+    await push(transport, { type: "message", message: notice(A1, 5, "已撤回，没有发出。", { event: "errand_line", actorId: AG1, errandId: E1, code: "withdrawn", n: 0, card: { code: "withdrawn" } }) });
+    expect(badge()).toBe("2");
   });
 
   it("its controls are 44px targets on a coarse pointer or a narrow screen, and it fits a 360px column", async () => {

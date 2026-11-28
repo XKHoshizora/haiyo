@@ -391,6 +391,14 @@ describe("its controls", () => {
     }
   });
 
+  it("after a press that takes its button away, focus is on the card, not lost (fix round 1, finding 9)", async () => {
+    await openChat([...BASE, errand(3)]);
+    const withdraw = inLi(3).getByRole("button", { name: "撤回" });
+    withdraw.focus();
+    await click(withdraw);
+    expect(document.activeElement).toBe(li(3).querySelector(".errand-card"));
+  });
+
   it("each is a 44px target on a coarse pointer or a narrow screen, and the card fits a 360px column", () => {
     const rules = [...stylesheet(), ...parseCss(read("src/styles/social.css"))];
     const coarse = "(pointer: coarse), (max-width: 480px)";
