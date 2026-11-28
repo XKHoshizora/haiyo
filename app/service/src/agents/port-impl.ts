@@ -484,6 +484,13 @@ async function runAccess(t: Tx, agent: AgentRow, state: Pick<RunState, "caller_i
   return reach(t, state.caller_id, agent.id, "social", config);
 }
 
+/** An errand's answer refused at admission by its asker's numbers (`askerAdmissible`; plan B6a). */
+class AskerRefused extends Error {
+  constructor(readonly refused: "asker_share" | "asker_turns") {
+    super(`errand turn refused at admission: ${refused}`);
+  }
+}
+
 /** What `begin`'s first step plans (`beginOnce`; an errand's opening: `openingPlan`), for its third to admit. */
 interface FirstPlan {
   /** What the plan was made for (its calls left, the Agent's settings): step 3 admits it only for the same. */
@@ -1343,10 +1350,22 @@ export class DbAgentPort implements AgentPort {
             : roomCapTokens;
       const lastCall = tools.length === 0 ? 0n : maxCostMicro(resolved, Math.min(held + growthTokens, roomCapTokens));
       let admission;
+      // Errands (B6a): Y's answer for another owner's errand meets its asker's numbers too (`askerAdmissible`, under B's account lock).
+      const asker = state.errand_step === "answer" && state.lane === "others" && errand !== null ? this.askerHook(t, errand) : undefined;
       try {
         // (The day its owner's number is read for is the day it is under the account lock, not the day `begin` started on.)
-        admission = await admitRun(t, config, run.id, run.ownerId, resolved, held, () => new Date(), lastCall);
+        admission = await admitRun(t, config, run.id, run.ownerId, resolved, held, () => new Date(), lastCall, asker);
       } catch (err) {
+        // An errand's turn refused at admission (B6a): its owner's number (`others_limit`) or its asker's (`asker_share`, `asker_turns`)
+        // ends the errand `unavailable` on the target's side in THIS transaction — no call, nothing held, no refusal on anyone's message,
+        // nothing of the cause to the asker — and the run with it (its mark, `errand_ended`); what that ended goes on after commit.
+        const cause = errand === null ? null : err instanceof AskerRefused ? err.refused : err instanceof OthersLimit && state.errand_id !== null ? ("others_limit" as const) : null;
+        if (cause !== null && errand !== null) {
+          const ended = await endErrand(t, errand.id, "unavailable", { cause, side: "target" });
+          if (cause !== "others_limit") log.info({ metric: "errand_per_asker_refused", cause }, "errand turn: its asker's number is reached; the errand ended");
+          else log.info({ metric: "others_limit_refused", at: "admission" }, "agent run: its owner's number for others' use is reached; the errand ended");
+          return { end: ENDED_AT_ADMISSION, recordedEnd: await this.endHere(t, run, { status: "cancelled", error: "errand_ended" }), errandEnded: { errandId: errand.id, ended } };
+        }
         if (err instanceof OthersLimit) {
           // Others' use of its owner's Agents today has reached the owner's one number: no call, nothing held or charged. Each person
           // a call of its assignment is for is told on their own message (taking the call out of any assignment for good, C-b), and its
@@ -1471,6 +1490,19 @@ export class DbAgentPort implements AgentPort {
     // In its own conversation, where what its call shows begins (`RunScope.shownFrom`): known once its context is built.
     flags.tools = result.prepared.tools.length > 0 && first.tools !== null ? { ...first.tools, shownFrom: flags.place !== "own" ? null : context.shownFrom } : null;
     return result.prepared;
+  }
+
+  /**
+   * The admission hook of Y's answer for another owner's errand (plan B6a, X9; metering/admit.ts `admitRun`'s `hook`): the errands'
+   * `askerAdmissible` at the moment of admission, under B's account lock; anything but `ok` refuses (`AskerRefused`).
+   */
+  private askerHook(t: Tx, errand: ErrandRow): (at: Date) => Promise<void> {
+    return async (at) => {
+      const errands = this.deps.errands;
+      if (!errands) throw new Error("errands: not built");
+      const answer = await errands.askerAdmissible(t, this.deps.config, errand, at);
+      if (answer !== "ok") throw new AskerRefused(answer);
+    };
   }
 
   /**

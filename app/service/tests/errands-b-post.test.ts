@@ -41,7 +41,8 @@ const log = {
   warn: () => {},
   error: () => {},
 };
-const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded };
+// (Y's answer for another owner meets its asker's numbers at admission, B6a: admitted here.)
+const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, askerAdmissible: async () => "ok" };
 
 function rig(config: Config = configWith(), gateway: ScriptedGateway = scriptedGateway()): { port: DbAgentPort; worker: AgentWorker; gateway: ScriptedGateway; config: Config } {
   const { db: pool, blobs, conversations, reads } = app.deps;
