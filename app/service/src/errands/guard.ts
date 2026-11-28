@@ -42,9 +42,11 @@ export interface GuardItem {
  * VERSION NOW — `disclosedSet`'s rule for a vault note, read with the note itself. So a note edited after its release, a note listed `use`
  * and moved into the vault since, a note listed `related` or `unsaid`, and a 说 staged at `revision + 1` are unreleased, whenever the
  * change committed: the exemptions and the notes are never read in two states.
+ * A missing errand THROWS (`no errand`, fix round 2 leftover a): the same statement returns one marker row for the errand it read, so
+ * "no such errand" is never an empty set of items, which every check would read as clean.
  */
 export async function guardItems(q: Db, errandId: string, revision?: number): Promise<GuardItem[]> {
-  const { rows } = await q.query<{ kind: GuardItem["kind"]; id: string; text: string; vault: boolean; unjudged: boolean; updated_at: Date }>(
+  const { rows } = await q.query<{ kind: GuardItem["kind"] | "errand"; id: string; text: string; vault: boolean; unjudged: boolean; updated_at: Date }>(
     `with e as (
        select e.id, e.owner_id, e.initiator_id, coalesce($2::int, e.revision) as revision,
               coalesce((select new_notes from accounts where principal_id = e.owner_id), 'auto') as new_notes
@@ -62,10 +64,15 @@ export async function guardItems(q: Db, errandId: string, revision?: number): Pr
          where en.errand_id = e.id and en.revision <= e.revision and en.note_kind = n.kind and en.note_id = n.id
            and en.note_version = n.version and en.how in ('typed', 'named', 'said'))
      union all
-     select 'hearsay', h.id, h.text, false, false, h.created_at from agent_hearsay h join e on h.agent_id = e.initiator_id`,
+     select 'hearsay', h.id, h.text, false, false, h.created_at from agent_hearsay h join e on h.agent_id = e.initiator_id
+     union all
+     select 'errand', e.id, '', false, false, now() from e`,
     [errandId, revision ?? null],
   );
-  return rows.map((r): GuardItem => ({ kind: r.kind, id: r.id, text: r.text, vault: r.vault, unjudged: r.unjudged, updatedAt: r.updated_at }));
+  if (!rows.some((r) => r.kind === "errand")) throw new Error("errands: no errand to guard");
+  return rows.flatMap((r): GuardItem[] =>
+    r.kind === "errand" ? [] : [{ kind: r.kind, id: r.id, text: r.text, vault: r.vault, unjudged: r.unjudged, updatedAt: r.updated_at }],
+  );
 }
 
 /** The shortest number of a vault note or hearsay item the guard holds a text to (a date is held whatever its digits). */
@@ -89,12 +96,17 @@ const ORDINAL = "(?:st|nd|rd|th)?";
  *  5. slash dates without a year first, or with a year last: `5/2`, `5/2/2026`, `5/2/26` — read BOTH ways (5-2 and 2-5), as the order of
  *     month and day is the writer's habit.
  * Each date is kept as month-day (`5-2`): another year, or another form, of the same day is the same date (the stricter reading).
+ * Every number of a date is a COMPLETE digit token (fix round 2 leftover d): no digit right before or after it, so a year never takes the
+ * first four digits of a longer number (`May 2 884212` is the date May 2 and the number 884212) and no date is read inside a number.
+ * A slash pair with no year is a FRACTION, not a date, when it is the fraction of a mixed number (`1 1/2`) or an amount followed by its
+ * unit (`1/2 cup`, `1/2 of`, `1/2 杯`: `FRACTION_UNIT`); a bare `1/2` is still read both ways (the stricter reading).
  */
-const DATE_FORMS: ReadonlyArray<{ re: RegExp; read: (m: RegExpExecArray) => Array<[number, number]> }> = [
-  { re: /(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})\s*[日号]?/gu, read: (m) => [[Number(m[2]), Number(m[3])]] },
-  { re: /(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]/gu, read: (m) => [[Number(m[1]), Number(m[2])]] },
+type DateRead = (m: RegExpExecArray, before: string, after: string) => Array<[number, number]>;
+const DATE_FORMS: ReadonlyArray<{ re: RegExp; read: DateRead }> = [
+  { re: /(?<!\d)(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})(?!\d)\s*[日号]?/gu, read: (m) => [[Number(m[2]), Number(m[3])]] },
+  { re: /(?<!\d)(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]/gu, read: (m) => [[Number(m[1]), Number(m[2])]] },
   {
-    re: new RegExp(`(?<![\\p{L}])${MONTH}\\.?\\s+(\\d{1,2})${ORDINAL}(?![\\p{L}\\d])(?:,?\\s*\\d{4})?`, "gu"),
+    re: new RegExp(`(?<![\\p{L}])${MONTH}\\.?\\s+(\\d{1,2})${ORDINAL}(?![\\p{L}\\d])(?:,?\\s*\\d{4}(?!\\d))?`, "gu"),
     read: (m) => [[monthOf(m[1]!), Number(m[2])]],
   },
   {
@@ -102,13 +114,21 @@ const DATE_FORMS: ReadonlyArray<{ re: RegExp; read: (m: RegExpExecArray) => Arra
     read: (m) => [[monthOf(m[2]!), Number(m[1])]],
   },
   {
-    re: /(?<![\d/])(\d{1,2})\/(\d{1,2})(?:\/(?:\d{4}|\d{2}))?(?![\d/])/gu,
-    read: (m) => [
-      [Number(m[1]), Number(m[2])],
-      [Number(m[2]), Number(m[1])],
-    ],
+    re: /(?<![\d/])(\d{1,2})\/(\d{1,2})(\/(?:\d{4}|\d{2}))?(?![\d/])/gu,
+    read: (m, before, after) =>
+      m[3] === undefined && (MIXED_NUMBER.test(before) || FRACTION_UNIT.test(after))
+        ? []
+        : [
+            [Number(m[1]), Number(m[2])],
+            [Number(m[2]), Number(m[1])],
+          ],
   },
 ];
+/** A whole number and a space right before a slash pair: a mixed number's fraction (`1 1/2`). */
+const MIXED_NUMBER = /\d\s+$/u;
+/** A unit (or `of`) right after a slash pair: an amount (`1/2 cup`, `3/4 inch`, `1/2 of it`, `1/2杯`). */
+const FRACTION_UNIT =
+  /^\s*(?:(?:cups?|tsp|tbsp|teaspoons?|tablespoons?|oz|ounces?|lbs?|pounds?|kg|g|grams?|ml|lit(?:er|re)s?|inch(?:es)?|feet|ft|miles?|km|cm|mm|hours?|hrs?|minutes?|mins?|of)(?![\p{L}\d])|[杯勺匙碗片块份个斤克升]|小时|公斤|毫升|分钟|公里|カップ|個|時間)/u;
 
 /** The dates in `text` (NFKC, lower case), each as month-day (`5-2`), and the text with them taken out. */
 function datesOf(text: string): { dates: Set<string>; rest: string } {
@@ -116,8 +136,13 @@ function datesOf(text: string): { dates: Set<string>; rest: string } {
   const dates = new Set<string>();
   for (const form of DATE_FORMS) {
     rest = rest.replace(form.re, (...args: unknown[]) => {
+      // (match, …groups, offset, whole string): the context a slash pair is read in.
+      const whole = args.at(-1) as string;
+      const offset = args.at(-2) as number;
       const m = args.slice(0, -2) as unknown as RegExpExecArray;
-      for (const [month, day] of form.read(m)) if (month >= 1 && month <= 12 && day >= 1 && day <= 31) dates.add(`${month}-${day}`);
+      const before = whole.slice(0, offset);
+      const after = whole.slice(offset + (m[0] as string).length);
+      for (const [month, day] of form.read(m, before, after)) if (month >= 1 && month <= 12 && day >= 1 && day <= 31) dates.add(`${month}-${day}`);
       return " ";
     });
   }
@@ -152,7 +177,8 @@ export function guardHit(text: string, items: ReadonlyArray<Pick<GuardItem, "tex
 
 /**
  * The guard on `text` for errand `errandId` (its items at `revision`, the run's: `guardItems`): true is a hit. Counted `errand_guard {at}`
- * on a hit when `at` is given (`opening`: the opening's check, A7b).
+ * on a hit when `at` is given (`opening`: the opening's check, A7b). A missing errand throws (`guardItems`): nothing is ever posted on a
+ * check that read no errand — so do the seam (`createGuardText`) and `reveals`.
  */
 export async function guardErrand(
   deps: Pick<GuardDeps, "db" | "log">,

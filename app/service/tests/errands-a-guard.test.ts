@@ -104,6 +104,27 @@ describe("guardHit (the verbatim guard, pure)", () => {
     expect(guardHit("maybe May 2", [{ text: "小周说他5月2日去新加坡", vault: false }])).toBe(true);
   });
 
+  test("fix round 2 leftover d: a year is a complete four-digit token — it never swallows the first digits of a longer number, which stays protected", () => {
+    // After a month-name date: `May 2 884212` — the old optional year took `8842` and left `12`, so 884212 was no number of the item.
+    expect(guardHit("the code is 884212", [{ text: "dentist May 2 884212", vault: true }])).toBe(true);
+    expect(guardHit("the code is 884212", [{ text: "dentist May 2, 884212", vault: true }])).toBe(true);
+    // Before a year-first date: `842026-5-2` holds no year 2026 (it is inside 842026).
+    expect(guardHit("the code is 842026", [{ text: "门禁 842026-5-2", vault: true }])).toBe(true);
+    expect(guardHit("5月2日去吧", [{ text: "门禁 842026-5-2", vault: true }])).toBe(false);
+    // A real year is still a year, not a number of its own.
+    expect(guardHit("2026年会更好", [{ text: "dentist May 2, 2026", vault: true }])).toBe(false);
+    expect(guardHit("see you May 2nd", [{ text: "dentist May 2, 2026", vault: true }])).toBe(true);
+  });
+
+  test("fix round 2 leftover d: a fraction is not a date — a mixed number or an amount with its unit; a bare slash pair is still read both ways", () => {
+    const jan2 = [{ text: "生日 1月2日", vault: true }];
+    for (const t of ["add 1/2 cup of sugar", "1 1/2 hours", "about 1/2 of it", "加 1/2 杯水", "2/1 tsp"]) expect(guardHit(t, jan2), t).toBe(false);
+    for (const t of ["see you on 1/2", "1/2 works", "1/2/2027", "Jan 2", "2/1"]) expect(guardHit(t, jan2), t).toBe(true);
+    // A fraction in an item is no date of it either.
+    expect(guardHit("Jan 2 works", [{ text: "recipe: 1/2 cup butter", vault: true }])).toBe(false);
+    expect(guardHit("Jan 2 works", [{ text: "dentist 1/2", vault: true }])).toBe(true);
+  });
+
   test("3 Latin words in a row, 7 digits in a row", () => {
     const items = [{ text: "my secret pass phrase is blue horse", vault: false }];
     expect(guardHit("the pass phrase is here", items)).toBe(true);
@@ -113,6 +134,17 @@ describe("guardHit (the verbatim guard, pure)", () => {
 });
 
 describe("guardErrand (the items of an errand)", () => {
+  test("fix round 2 leftover a: a missing errand is an explicit failure — never an empty set that reads as clean (guardItems, guardErrand, the seam, reveals)", async () => {
+    const missing = "00000000-0000-4000-8000-000000000000";
+    await expect(guardItems(db, missing)).rejects.toThrow(/no errand/);
+    await expect(guardErrand(deps(), missing, "任何话", "opening")).rejects.toThrow(/no errand/);
+    await expect(createGuardText(deps())(missing, "任何话")).rejects.toThrow(/no errand/);
+    await expect(reveals(deps(), { id: missing, ownerId: a.id }, "任何话")).rejects.toThrow(/no errand/);
+    // An errand with nothing to guard is an empty set, and clean.
+    expect(await guardItems(db, errand.id)).toEqual([]);
+    expect(await guardErrand(deps(), errand.id, "任何话", null)).toBe(false);
+  });
+
   test("an unreleased vault note's text → hit; once released → none; a note outside the vault → none", async () => {
     const id = await note("我的银行卡密码是老家门牌号");
     await note("喜欢吃辣的川菜馆子", { vault: false });
