@@ -1,8 +1,14 @@
+import type { EndedRuns } from "../agents/group-leave.ts";
+import type { ConversationEvents } from "../conversations/events.ts";
+import type { Notifier } from "../push/notify.ts";
 import { createAskTool, type AskToolDeps } from "./ask.ts";
+import { deliver, type DeliverDeps } from "./deliver.ts";
 import { createGuardText } from "./guard.ts";
 import { askerAdmissible } from "./limits.ts";
 import { startNotesPass } from "./notes.ts";
+import { acceptOpening, postOpening, withdraw, type PostDeps, type PostOutcome } from "./opening.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "./seams.ts";
+import type { QueuedTurn } from "./types.ts";
 
 /**
  * Errands (托办), lane A: the cross-lane functions as lane A builds them (`ErrandsDeps`, src/errands/seams.ts). Each task fills its seam
@@ -11,29 +17,95 @@ import { errandsNotBuilt, type ErrandsDeps } from "./seams.ts";
  * and with `ERRANDS.enabled` false nothing may reach any of it (D26 of block 1).
  */
 
-export type ErrandsServiceDeps = Omit<AskToolDeps, "started">;
+export type ErrandsServiceDeps = Omit<AskToolDeps, "started" | "push"> & {
+  /** After commit: delivered messages and S to their sockets. */
+  conversations?: Pick<ConversationEvents, "publish">;
+  /** A delivered card pushed to its owner again (X17): `Hub.pushNoticeAgain`. */
+  realtime?: DeliverDeps["realtime"];
+  push?: Pick<Notifier, "requestWaiting" | "errandReceived">;
+  /** `AfterCommit`'s queued run: the worker woken, and the run pushed to its owner when it is not in an own conversation (A12 wires it). */
+  announce?: (queued: QueuedTurn) => void;
+  /** `AfterCommit`'s ended runs: announced and stopped as `endGrants`' callers do (A12 wires it). */
+  ended?: (ended: EndedRuns) => void;
+  /** The service's clock (ms): the hold window's. Default `Date.now`. */
+  now?: () => number;
+};
+
+/** How long a post found early (its `hold_until` not reached on this clock) waits before it is tried again. */
+const EARLY_RETRY_MS = 250;
+
+/** What `createErrands` gives beyond the seams: 撤回, for the route (A11). */
+export type Errands = ErrandsDeps & { withdraw(errandId: string, byId: string): Promise<"withdrawn" | "not_found"> };
 
 /**
  * Lane A's `ErrandsDeps` so far: `ask` (A3, A4, A5; an ask that started an errand starts its notes pass after commit, A6a),
- * `askerAdmissible` (A5), `guardText` (A7a); `idle` waits for the notes passes under way.
+ * `askerAdmissible` (A5), `guardText` (A7a), `acceptOpening` (A7b; a held opening is posted by the hold timer at its `hold_until`, A9),
+ * `afterCommit` (the outbox delivered; queued and ended runs to `announce` / `ended`); `idle` waits for the notes passes, posts and
+ * deliveries under way (not for a hold still waiting: the sweep posts what a restart lost).
  */
-export function createErrands(deps: ErrandsServiceDeps): ErrandsDeps {
+export function createErrands(deps: ErrandsServiceDeps): Errands {
   const pending = new Set<Promise<unknown>>();
-  const errands: ErrandsDeps = {
+  const now = deps.now ?? Date.now;
+  const track = (work: Promise<unknown>): void => {
+    const p = work.finally(() => pending.delete(p));
+    pending.add(p);
+  };
+  const deliverDeps: DeliverDeps = {
+    db: deps.db,
+    log: deps.log,
+    ...(deps.conversations ? { conversations: deps.conversations } : {}),
+    ...(deps.realtime ? { realtime: deps.realtime } : {}),
+    ...(deps.push ? { push: deps.push } : {}),
+  };
+  const afterCommit: ErrandsDeps["afterCommit"] = (errandId, o) => {
+    if (o?.queued) deps.announce?.(o.queued);
+    if (o?.ended) deps.ended?.(o.ended);
+    track(deliver(deliverDeps, errandId).catch(() => deps.log.error({ metric: "errand_deliver_failed" }, "an errand's delivery failed; the sweep delivers it")));
+  };
+  const postDeps: PostDeps = {
+    db: deps.db,
+    log: deps.log,
+    config: deps.config,
+    afterCommit,
+    now,
+    ...(deps.conversations ? { conversations: deps.conversations } : {}),
+    ...(deps.realtime ? { realtime: deps.realtime } : {}),
+    ...(deps.push ? { push: deps.push } : {}),
+    ...(deps.social ? { social: deps.social } : {}),
+  };
+  /** The hold timer: the post of a held opening at its `hold_until` on the service's clock; one found early is tried again shortly. */
+  const held = (errandId: string, holdUntil: Date): void => {
+    const timer = setTimeout(() => {
+      track(
+        postOpening(postDeps, errandId).then(
+          (out: PostOutcome) => {
+            if (out === "early") held(errandId, new Date(now() + EARLY_RETRY_MS));
+          },
+          () => deps.log.error({ metric: "errand_post_failed" }, "an errand's opening could not be posted; the sweep posts it"),
+        ),
+      );
+    }, Math.max(0, holdUntil.getTime() - now()));
+    timer.unref?.();
+  };
+  const errands: Errands = {
     ...errandsNotBuilt,
     // (Assigned whole: the seam's `o` — an answer, or B9y's report — reaches it.)
     askerAdmissible,
     guardText: createGuardText(deps),
+    acceptOpening: (runId, cleanedText) => acceptOpening({ ...deps, afterCommit, held, now, ...(deps.realtime ? { realtime: deps.realtime } : {}) }, runId, cleanedText),
+    afterCommit,
+    withdraw: (errandId, byId) => withdraw(postDeps, errandId, byId),
     idle: async () => {
       while (pending.size > 0) await Promise.allSettled([...pending]);
     },
   };
   /** The notes pass of an errand the ask just started (never waited for: the ask's reply goes on; a pass that fails is the sweep's, A12). */
   const started = (errandId: string): void => {
-    const pass = startNotesPass({ ...deps, afterCommit: (id, o) => errands.afterCommit(id, o) }, errandId)
-      .catch(() => deps.log.error({ metric: "errand_notes_failed" }, "an errand's notes pass failed; the sweep runs it again"))
-      .finally(() => pending.delete(pass));
-    pending.add(pass);
+    track(
+      startNotesPass({ ...deps, afterCommit: (id, o) => errands.afterCommit(id, o) }, errandId).catch(() =>
+        deps.log.error({ metric: "errand_notes_failed" }, "an errand's notes pass failed; the sweep runs it again"),
+      ),
+    );
   };
   errands.ask = createAskTool({ ...deps, started });
   return errands;
