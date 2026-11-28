@@ -241,6 +241,8 @@ export interface RunAudience {
   state: GroupRunState;
   /** The whisper the run tells (`告诉他们`'s told reply, `agent_runs.whisper_id`), its owner's: pushed to them after the run. */
   whisperId: string | null;
+  /** The run serves an errand (`agent_runs.errand_id`): in the Agent's own conversation (an opening) nothing of it is pushed (B4a). */
+  errand: boolean;
 }
 
 /**
@@ -260,8 +262,9 @@ export async function runAudience(q: Queryable, conversationId: string, runId: s
     dismissed_at: Date | null;
     lane: Lane | null;
     whisper_id: string | null;
+    errand: boolean;
   }>(
-    `select c.type, a.agent_id, a.owner_id, a.whisper_id,
+    `select c.type, a.agent_id, a.owner_id, a.whisper_id, a.errand_id is not null as errand,
             case when ${groupPlaceSql("c")} or ${socialPlaceSql("c")}
                  then array(select ms.principal_id from memberships ms where ms.conversation_id = c.id and ms.left_seq is null) end as members,
             r.status, r.dismissed_at, r.lane,
@@ -276,7 +279,7 @@ export async function runAudience(q: Queryable, conversationId: string, runId: s
   const row = rows[0];
   if (!row) return null;
   const latest = row.status === null || row.lane === null ? null : { status: row.status, dismissed_at: row.dismissed_at, lane: row.lane };
-  return { place: placeOfType(row.type, conversationId, { conversationId: row.own_conversation ?? "" }), agentId: row.agent_id, ownerId: row.owner_id, memberIds: row.members ?? [], state: groupRunState(latest, "member"), whisperId: row.whisper_id };
+  return { place: placeOfType(row.type, conversationId, { conversationId: row.own_conversation ?? "" }), agentId: row.agent_id, ownerId: row.owner_id, memberIds: row.members ?? [], state: groupRunState(latest, "member"), whisperId: row.whisper_id, errand: row.errand };
 }
 
 /** A run to push to its owner after the transaction that changed it commits. */
@@ -305,10 +308,13 @@ export async function ownedAgentOf(q: Queryable, ownerId: string, conversationId
   return rows[0]?.agent_id ?? null;
 }
 
-/** The conversation's newest run (there is at most one active, and it is the newest). */
+/**
+ * The conversation's newest run (there is at most one active, and it is the newest) that serves no errand: an errand's opening in an
+ * Agent's own conversation is never shown to its owner (`GET …/run`, errands B4a).
+ */
 export async function latestRun(q: Queryable, conversationId: string): Promise<RunRow | null> {
   const { rows } = await q.query<RunRow>(
-    `select ${RUN_COLUMNS} from agent_runs r where r.conversation_id = $1 order by r.created_at desc, r.id desc limit 1`,
+    `select ${RUN_COLUMNS} from agent_runs r where r.conversation_id = $1 and r.errand_id is null order by r.created_at desc, r.id desc limit 1`,
     [conversationId],
   );
   return rows[0] ?? null;
@@ -899,15 +905,15 @@ export async function dropWaiting(t: Tx, where: string, params: readonly unknown
  * The Agents' active runs in the conversation (queued or running; at most one each), locked (`for update`, after the conversation's
  * row, which the caller holds, and in ascending run id: `lockActiveRuns`' order), each with whether a call of its own identity may be
  * folded into it: a reply queued and never claimed (`held_back_by` none), that is no retry (an automatic one keeps its assignment;
- * the owner's 重试 is of one), no tell, no greeting and not a reply nobody asked for (each answers no call: zero-call runs, which a
- * call never joins). And how many calls wait for each Agent there (`deferred_calls`). The worker's claim skips a locked row, so what
+ * the owner's 重试 is of one), no tell, no greeting, not a reply nobody asked for and serves no errand (each answers no call: zero-call
+ * runs, which a call never joins; an errand's opening waits for nothing of its owner's, who is answered after it, errands B4a). And how many calls wait for each Agent there (`deferred_calls`). The worker's claim skips a locked row, so what
  * this reads stays so until commit.
  */
 async function pairsOf(t: Tx, agentIds: readonly string[], conversationId: string): Promise<Map<string, Pair>> {
   const { rows } = await t.query<{ id: string; agent_id: string; foldable: boolean; lane: Lane; caller_id: string | null }>(
     `select r.id, r.agent_id, r.lane, r.caller_id,
             (r.status = 'queued' and r.held_back_by is null and r.retry_of is null and not r.owner_retry and r.whisper_id is null and not r.greets
-             and r.lane <> 'proactive') as foldable
+             and r.lane <> 'proactive' and r.errand_id is null) as foldable
        from agent_runs r where r.agent_id = any($1::uuid[]) and r.conversation_id = $2 and r.status in ('queued', 'running')
       order by r.id for update of r`,
     [[...agentIds], conversationId],
@@ -2098,7 +2104,8 @@ export async function retryRun(
   const place = await runSitePlace(t, conversationId);
   if (place === "social") throw notFound();
   // Whose reply it is, read before any lock (the Agent's row is locked after the conversation's), then read again under them.
-  const of = await t.query<{ agent_id: string }>("select agent_id from agent_runs where id = $1 and conversation_id = $2 and purpose = 'reply'", [
+  // (A run that serves an errand is retried by no one: its errand queues it again by its own rule — the 404 of a run that does not exist.)
+  const of = await t.query<{ agent_id: string }>("select agent_id from agent_runs where id = $1 and conversation_id = $2 and purpose = 'reply' and errand_id is null", [
     runId,
     conversationId,
   ]);
@@ -2193,7 +2200,8 @@ export async function stopRun(
   if ((await runSitePlace(t, conversationId)) !== "own") await lockForWrite(t, conversationId, ownerId);
   else if (!(await ownedAgentOf(t, ownerId, conversationId))) throw notFound();
   // The run's Agent row before the run's (the lock order): the stop of a queued run may take what waited behind it.
-  const peek = (await t.query<{ agent_id: string }>("select agent_id from agent_runs where id = $1 and conversation_id = $2 and owner_id = $3 and purpose = 'reply'", [runId, conversationId, ownerId])).rows[0];
+  // (A run that serves an errand is stopped by no one here: the 404 of a run that does not exist; its errand ends it, errands B4a.)
+  const peek = (await t.query<{ agent_id: string }>("select agent_id from agent_runs where id = $1 and conversation_id = $2 and owner_id = $3 and purpose = 'reply' and errand_id is null", [runId, conversationId, ownerId])).rows[0];
   if (!peek) throw notFound();
   const agent = await lockAgent(t, peek.agent_id, conversationId);
   const { rows } = await t.query<{ status: RunStatus; covers: string | null }>(
@@ -2221,7 +2229,8 @@ export interface Dismissed {
 }
 
 /**
- * `POST …/runs/dismiss`: the latest run, if it failed, is no longer shown by `GET …/run`. 404 unless the caller's. In a
+ * `POST …/runs/dismiss`: the latest run (in an Agent's own conversation, of those `GET …/run` shows: none serving an errand), if it
+ * failed, is no longer shown by `GET …/run`. 404 unless the caller's. In a
  * group (`agentId` required; `ownAgentInGroup`): the latest run of that Agent there, also when the Agent has left the
  * group since; returns it when this dismissed it, so the other members can be told. Elsewhere `agentId` plays no part.
  */
@@ -2240,7 +2249,7 @@ export async function dismissRun(t: Tx, ownerId: string, conversationId: string,
   if (!(await ownedAgentOf(t, ownerId, conversationId))) throw notFound();
   await t.query(
     `update agent_runs set dismissed_at = now()
-      where id = (select id from agent_runs where conversation_id = $1 order by created_at desc, id desc limit 1)
+      where id = (select id from agent_runs where conversation_id = $1 and errand_id is null order by created_at desc, id desc limit 1)
         and status = 'failed' and dismissed_at is null`,
     [conversationId],
   );

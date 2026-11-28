@@ -415,8 +415,9 @@ describe("the facts have one reader", () => {
     const named = (pattern: RegExp) => files(SRC).filter((f) => pattern.test(readFileSync(f, "utf8"))).map((f) => path.relative(SRC, f).split(path.sep).join("/")).sort();
     expect(named(/->>?\s*'toolCalls'/)).toEqual(["agents/context.ts"]);
     // And in code: the key named as a string, or a body's member, only where it is read for the context, written by the
-    // post, and listed as a context-only key (review M5).
-    expect(named(/["']toolCalls["']|body\??\.\s*toolCalls|body\??\[\s*["'`]toolCalls/)).toEqual(["agents/context.ts", "agents/conversation.ts", "messages/model.ts"]);
+    // post, and listed as a context-only key (review M5) — and, by name only, in the errands' opening loader, which never reads it:
+    // a reply whose body HAS the key is kept out of an opening (errands B4a, `NOT_MATERIAL_FREE`, Postgres `?|`).
+    expect(named(/["']toolCalls["']|body\??\.\s*toolCalls|body\??\[\s*["'`]toolCalls/)).toEqual(["agents/context.ts", "agents/conversation.ts", "errands/loaders.ts", "messages/model.ts"]);
     expect(CONTEXT_ONLY_KEYS).toContain("toolCalls");
     // The rolling summary and the memory review read a message's text (and attachment, event) by name, never its whole body:
     // no `m.body` that is not followed by a key, and not the columns the wire's reader takes (`MESSAGE_COLUMNS`).

@@ -539,6 +539,19 @@ export async function postAsAgent(
  */
 export type ErrandRefused = { refused: "access_ended" | "errand_ended"; stale?: true; ended?: { errandId: string; ended: EndedRuns | null } };
 
+/**
+ * An errand's opening as `acceptOpening` is handed it (plan B4a: "its post → `acceptOpening` with the cleaned text"): the text as a
+ * message of the owner's own conversation would keep it, but never read for a proposal — it follows the rules of message text
+ * (`cleanModelText`), loses everything from its first `<af-` on (`withoutUnfinishedBlock`, as in a group: no block reaches anyone), is
+ * cut at `MESSAGE_TEXT_MAX` characters and trimmed. Its reasoning is never kept. Null when nothing visible is left.
+ */
+export function openingText(reply: Pick<AgentReply, "text">): string | null {
+  const placed = withoutUnfinishedBlockPlaced({ text: cleanModelText(reply.text), cites: [] });
+  const characters = Array.from(placed.text);
+  const text = (characters.length > MESSAGE_TEXT_MAX ? characters.slice(0, MESSAGE_TEXT_MAX).join("") : placed.text).trim();
+  return hasVisibleText(text) ? text : null;
+}
+
 /** The claim an errand's turn makes with its message (errands/store.ts `claimTurn`). */
 type ErrandClaim = Parameters<typeof claimTurn>[1];
 

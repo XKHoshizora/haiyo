@@ -633,6 +633,9 @@ export class Hub {
     const ownerId = audience.ownerId.toLowerCase();
     // The Agent's own conversation (`placeOf`): its owner alone. A group and a social conversation: below.
     if (audience.place === "own") {
+      // ... but nothing of a run serving an errand there (an opening, errands B4a): not queued, running, held back, ended or recovered,
+      // nor what its tool does — whoever announced it (`pushRun`, `pushRunToOwner`, `pushActivity`).
+      if (audience.errand) return;
       if (run) this.push(ownerId, { type: "run", conversationId, run, ...tool });
       return;
     }

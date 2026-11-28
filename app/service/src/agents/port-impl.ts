@@ -45,9 +45,10 @@ import {
   type Speaker,
 } from "./context.ts";
 import { maxCallsOf } from "./replay.ts";
-import { contextBudget, holdsNewest, partText } from "./runtime/context.ts";
+import { contextBudget, holdsNewest, partText, type ContextEntry } from "./runtime/context.ts";
+import { loadOpening } from "../errands/loaders.ts";
 import { FINAL_LINE, RESULT_FRAMING_BYTES } from "./runtime/loop.ts";
-import { postAsAgent, standingAcknowledgement, type AgentReply } from "./conversation.ts";
+import { openingText, postAsAgent, standingAcknowledgement, type AgentReply } from "./conversation.ts";
 import { namePartCalls } from "./mentions.ts";
 import type { Reviewer } from "../memory/reviewer.ts";
 import type { ProactiveScheduler } from "./proactive/scheduler.ts";
@@ -69,7 +70,7 @@ import {
   type Usage,
 } from "./runtime/port.ts";
 import { detectLanguage, type ReplyLanguage } from "./runtime/language.ts";
-import { fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, NO_NOTES, passageBudget, socialSystemText, systemText, systemTokens, type PromptNotes, type SystemText, type ToolsPrompt, type WebPrompt } from "./runtime/prompt.ts";
+import { fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, NO_NOTES, openingSystemText, passageBudget, socialSystemText, systemText, systemTokens, type PromptNotes, type SystemText, type ToolsPrompt, type WebPrompt } from "./runtime/prompt.ts";
 import { holdSearch as preHoldSearch, SearchRefused, type HeldSearch, type RefusedBy } from "./tools/web/hold.ts";
 import { fuseLine, WEB_NO_MONEY, WEB_UNAVAILABLE } from "./tools/web/tool.ts";
 import {
@@ -432,6 +433,12 @@ interface RunFlags {
    * From `begin` once its context is built; false until then.
    */
   material: boolean;
+  /**
+   * Errands: the step of the errand the run serves (`agent_runs.errand_step`), from `begin` once its errand admitted it; null until then
+   * and for every other run. Such a run posts no acknowledgement (`acknowledge` answers "refused") and streams nothing (`emit`); an
+   * `opening` (in its owner's own conversation, B4a) shows no activity either, and its post is `acceptOpening`'s, not a message.
+   */
+  errand: ErrandStep | null;
 }
 
 /**
@@ -475,6 +482,26 @@ function recorded(end: RunEnd, s: { posted: boolean; interrupted: Interruption |
 async function runAccess(t: Tx, agent: AgentRow, state: Pick<RunState, "caller_id" | "lane">, config: Pick<Config, "social">): Promise<"ok" | "no_access" | "gone" | "blocked" | "barred"> {
   if (state.caller_id === null || state.caller_id === agent.ownerId || state.lane !== "others") return "no_access";
   return reach(t, state.caller_id, agent.id, "social", config);
+}
+
+/** What `begin`'s first step plans (`beginOnce`; an errand's opening: `openingPlan`), for its third to admit. */
+interface FirstPlan {
+  /** What the plan was made for (its calls left, the Agent's settings): step 3 admits it only for the same. */
+  basis: PlanBasis;
+  resolved: Resolved;
+  loaded: LoadedContext;
+  covers: number;
+  key: string;
+  ratio: number;
+  offer: Offer | null;
+  reserved: number;
+  withoutTools: string | null;
+  tools: { refs: RunRefs; heardTo: number; shown?: readonly string[]; ownerAsked?: boolean } | null;
+  told: boolean;
+  /** A reply somebody other than its owner caused: made at the Agent's level for such replies, with one tool round of one real call. */
+  forOthers: boolean;
+  /** A social run: the notes it was shown, to be written to the run with its admission (B7c). */
+  social: { shown: readonly ShownNote[] } | null;
 }
 
 /**
@@ -974,27 +1001,7 @@ export class DbAgentPort implements AgentPort {
     const now = new Date();
     // This attempt's flags (`claimNext` started them): a later attempt of the same run has flags of its own.
     const mine = this.flagsOf(run.id);
-    const first = await db.tx(async (t): Promise<
-      | { end: RunEnd; recordedEnd?: Recorded | null; errandEnded?: ErrandNext | null }
-      | {
-          /** What the plan was made for (its calls left, the Agent's settings): step 3 admits it only for the same. */
-          basis: PlanBasis;
-          resolved: Resolved;
-          loaded: LoadedContext;
-          covers: number;
-          key: string;
-          ratio: number;
-          offer: Offer | null;
-          reserved: number;
-          withoutTools: string | null;
-          tools: { refs: RunRefs; heardTo: number; shown?: readonly string[]; ownerAsked?: boolean } | null;
-          told: boolean;
-          /** A reply somebody other than its owner caused: made at the Agent's level for such replies, with one tool round of one real call. */
-          forOthers: boolean;
-          /** A social run: the notes it was shown, to be written to the run with its admission (B7c). */
-          social: { shown: readonly ShownNote[] } | null;
-        }
-    > => {
+    const first = await db.tx(async (t): Promise<{ end: RunEnd; recordedEnd?: Recorded | null; errandEnded?: ErrandNext | null } | FirstPlan> => {
       const { agent, state, errand } = await this.lockRun(t, run);
       const halted = this.halted(run, agent, state);
       if (halted) return { end: halted };
@@ -1011,6 +1018,9 @@ export class DbAgentPort implements AgentPort {
       if (state.errand_id !== null) {
         const refused = await this.errandAdmits(t, run, state, errand, true);
         if (refused) return { end: refused.end, errandEnded: refused.ended };
+        this.flagsOf(run.id).errand = state.errand_step;
+        // An errand's opening (B4a): a run of its own kind in the owner's own conversation, its request `loadOpening`'s alone.
+        if (state.errand_step === "opening") return this.openingPlan(t, run, agent, state, errand!, now);
       } else if (social && (await runAccess(t, agent, state, this.deps.config)) !== "ok") return { end: ACCESS_ENDED };
       // In a group: the Agent must still be a member there (nothing else may have marked the run yet); the same in a social conversation.
       const scene = group ? await loadGroupScene(t, agent, run.conversationId) : null;
@@ -1385,7 +1395,8 @@ export class DbAgentPort implements AgentPort {
       ]);
       // An automatic retry is counted as run once it is admitted: its call is made now (not at its claim).
       if (state.auto_attempt > 0) log.info({ metric: "auto_retry_ran", attempt: state.auto_attempt }, "agent run: an automatic retry was admitted");
-      const marked = await markRead(t, agent.id, run.conversationId, covers);
+      // (An errand's opening moves no read marker: nothing of it is shown to its owner, B4a.)
+      const marked = state.errand_step === "opening" ? null : await markRead(t, agent.id, run.conversationId, covers);
       const reasoning = resolved.reasoning;
       const planned = planRatio(ratio);
       // An acknowledgement already stands for what it answers (an earlier attempt's: a retry): it posts none.
@@ -1462,12 +1473,83 @@ export class DbAgentPort implements AgentPort {
     return result.prepared;
   }
 
+  /**
+   * `begin`'s first step for an errand's opening (plan B4a; v2 §3.2), under `lockRun` with its errand admitted: the request is
+   * `loadOpening`'s and nothing of the ordinary own arm's — the system text `openingSystemText` (the persona, whom it writes to, the notes
+   * A's card lists; no memory passage, no summary, no replay, no proposal rules), then the history (A's other messages without their
+   * quotes, X's material-free replies; none on attempt 2) and the full instruction as the last turn. Lane `own`, not for others; no
+   * reasoning, its output at most `ERRANDS.openingOutputTokens`. Counted: `errand_opening_replies` (X's replies read and skipped).
+   */
+  private async openingPlan(t: Tx, run: RunTicket, agent: AgentRow, state: RunState, errand: ErrandRow, now: Date): Promise<{ end: RunEnd } | FirstPlan> {
+    const { config, log } = this.deps;
+    let found: Resolved | null;
+    try {
+      found = await resolveModel(t, config, { ...agent, reasoning: "none" });
+    } catch (err) {
+      if (!(err instanceof KeyUnreadableError)) throw err;
+      log.error({ err, runId: run.id }, "agent run: the provider's saved key cannot be opened (PROVIDER_KEY_SECRET changed, or the value was moved or damaged)");
+      return { end: KEY_UNREADABLE };
+    }
+    if (!found) return { end: MODEL_GONE };
+    const resolved: Resolved = { ...found, call: { ...found.call, maxOutputTokens: Math.min(found.call.maxOutputTokens, config.errands.openingOutputTokens) } };
+    const key = ratioKey(resolved);
+    const ratio = await readRatio(t, key);
+    const planned = planRatio(ratio);
+    const input = await loadOpening(t, {
+      errandId: errand.id,
+      revision: state.errand_revision ?? errand.revision,
+      attempt: errand.openingAttempt,
+      ownConversationId: errand.ownConversationId,
+      ownerId: errand.ownerId,
+      agentId: agent.id,
+      maxWeight: config.errands.openingWeight,
+    });
+    log.info({ metric: "errand_opening_replies", read: input.replies.read, skipped: input.replies.skipped }, "errand opening: the Agent's earlier replies it reads");
+    if (input.instruction === "") return { end: BUSY };
+    const owner = await t.query<{ display_name: string }>("select display_name from principals where id = $1", [agent.ownerId]);
+    const names = input.disclosed.names;
+    const system = openingSystemText(agent, { displayName: owner.rows[0]!.display_name }, { to: { name: names.y, handle: names.yHandle }, notes: input.disclosed.notes.map((n) => n.text) }, now, config.siteTimezone);
+    const entries: ContextEntry[] = [...input.history.map((h) => ({ role: h.role, text: h.text, attachment: null })), { role: "user", text: input.instruction, attachment: null }];
+    const loaded: LoadedContext = {
+      system,
+      speakers: [],
+      mark: null,
+      budget: contextBudget(resolved.contextTokens, resolved.call.maxOutputTokens, system, planned, 0),
+      planRatio: planned,
+      entries,
+      places: [...input.history.map((h) => h.seq), input.instructionSeq],
+      attachments: new Map(),
+      topicStart: 0,
+      leftOut: null,
+      summary: null,
+      refs: null,
+    };
+    if (!holdsNewest(loaded.entries, loaded.budget, loaded.planRatio)) return { end: TOO_SMALL };
+    return { basis: basisOf(state, agent, levelOf(agent, state.lane, false)), resolved, loaded, covers: Number(state.covers_seq ?? 0), key, ratio, offer: null, reserved: 0, withoutTools: null, tools: null, told: false, forOthers: false, social: null };
+  }
+
+  /**
+   * An errand's opening's post (plan B4a): no message. Its text, cleaned as a message of its own conversation would be (`openingText`),
+   * goes to `acceptOpening` (lane A: the guard, `reveals`, the card). Whatever that says — held, a rewrite owed (taken at this run's own
+   * end), private, ended — the run wrote what it was for ("posted"): nothing more is done for it here. "empty" for a text with nothing
+   * visible.
+   */
+  private async postOpening(run: RunTicket, said: Reply): Promise<"posted" | "empty"> {
+    const text = openingText(said);
+    if (text === null) return "empty";
+    const errands = this.deps.errands;
+    if (!errands) throw new Error("errands: not built");
+    await errands.acceptOpening(run.id, text);
+    return "posted";
+  }
+
   emit(run: RunTicket, delta: Delta): void {
     // Checked now and again when the hub delivers it, against the flags it was emitted under: once the pause, delete or
     // removal from the run's group has answered, no delta goes out, however late it is delivered. A run that has
     // finished emits nothing, and a run in a group never does (to nobody, its owner included).
     const flags = this.flags.get(run.id);
-    if (!flags || flags.silenced || flags.place !== "own") return;
+    // (Nor does a run that serves an errand: an opening is never streamed to its owner, B4a.)
+    if (!flags || flags.silenced || flags.place !== "own" || flags.errand !== null) return;
     this.deps.realtime.pushDelta(run.ownerId, run.conversationId, run.id, delta, () => !flags.silenced);
   }
 
@@ -1614,7 +1696,8 @@ export class DbAgentPort implements AgentPort {
    */
   activity(run: RunTicket, activity: Activity | null): void {
     const flags = this.flags.get(run.id);
-    if (!flags || flags.silenced) return;
+    // (An errand's opening shows its owner nothing of what it does, B4a: `search_own_words` has no activity.)
+    if (!flags || flags.silenced || flags.errand === "opening") return;
     this.deps.realtime.pushActivity(run.conversationId, run.id, activity, () => !flags.silenced);
   }
 
@@ -1694,7 +1777,10 @@ export class DbAgentPort implements AgentPort {
     // A social conversation has no acknowledgement MESSAGE. What the reply says before it calls a tool is kept as the beginning of the
     // one reply that is posted: "refused" is the answer that leaves the worker's stream alone (it restarts it on anything else) and sets
     // no stop flag (only the catch below does). If nothing follows the tool round, that text is the reply.
-    if (as === "ack" && flags?.place === "social") return "refused";
+    // Nor does a run that serves an errand (PA2-N1): what it writes before a tool is never a message, its owner's own conversation included.
+    if (as === "ack" && (flags?.place === "social" || (flags?.errand ?? null) !== null)) return "refused";
+    // An errand's opening posts no message: its text goes to `acceptOpening` (B4a).
+    if (flags?.errand === "opening") return this.postOpening(run, said);
     const mark = flags?.mark ?? null;
     try {
       const posted = await this.deps.db.tx(async (t) => {
@@ -2052,7 +2138,7 @@ const REFUSED_METRIC: Readonly<Record<RefusedBy, string | null>> = {
 };
 
 /** A run's flags as an attempt starts. */
-const freshFlags = (): RunFlags => ({ stop: false, silenced: false, place: "own", mark: null, money: null, model: null, leftOut: null, tools: null, shownNotes: 0, roundsWithResults: 0, roundCalled: false, material: false });
+const freshFlags = (): RunFlags => ({ stop: false, silenced: false, place: "own", mark: null, money: null, model: null, leftOut: null, tools: null, shownNotes: 0, roundsWithResults: 0, roundCalled: false, material: false, errand: null });
 
 export function createAgentPort(deps: AgentPortDeps): DbAgentPort {
   return new DbAgentPort(deps);
