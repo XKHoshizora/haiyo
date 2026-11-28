@@ -174,6 +174,52 @@ describe("askAgent", () => {
     expect(await count("errands")).toBe(0);
   });
 
+  test("a target hidden from A (or hidden since it was resolved) and an unknown id (fix round 1, I-5): the same state, the same statements, no lock waited for", async () => {
+    const x = await agentOf(a, "xa");
+    const y = await agentOf(b, "yb");
+    await liveRow(y.id, x.id, a.id);
+    await db.query("update agents set contact_policy = 'none' where principal_id = $1", [y.id]);
+    // Everything the hidden target's ask would lock, held by another transaction.
+    let release!: () => void;
+    const held = new Promise<void>((done) => (release = done));
+    let locked!: () => void;
+    const holding = new Promise<void>((done) => (locked = done));
+    const blocker = db.tx(async (t) => {
+      await lockPairs(t, [
+        [a.id, b.id],
+        [x.id, y.id],
+      ]);
+      await t.query("select 1 from agents where principal_id = any($1::uuid[]) for update", [[x.id, y.id]]);
+      locked();
+      await held;
+    });
+    await holding;
+    const counting = (): { d: AskDeps; n: () => number } => {
+      let n = 0;
+      const counted = <Q extends object>(q: Q): Q =>
+        new Proxy(q, {
+          get: (o, k) => {
+            const v = (o as Record<string | symbol, unknown>)[k];
+            if (k === "query") return (...args: unknown[]) => (n++, (v as (...a: unknown[]) => unknown).apply(o, args));
+            return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(o) : v;
+          },
+        });
+      const d: AskDeps = { ...deps(), db: { ...db, query: counted(db).query, tx: (fn) => db.tx((t) => fn(counted(t))) } };
+      return { d, n: () => n };
+    };
+    const within = <T>(p: Promise<T>): Promise<T | "waited"> => Promise.race([p, new Promise<"waited">((done) => setTimeout(() => done("waited"), 1500))]);
+    const run = await askingRun(a, x);
+    const asking = (targetId: string) => ({ ownerId: a.id, agentId: x.id, targetId, ownConversationId: x.own, runId: run.runId, maxSeq: run.seq, callSeqs: [run.seq], strong: true });
+    const hidden = counting();
+    const unknown = counting();
+    const got = [await within(askAgent(hidden.d, asking(y.id))), await within(askAgent(unknown.d, asking("00000000-0000-4000-8000-000000000000")))];
+    release();
+    await blocker;
+    expect(got).toEqual([{ state: "not_named" }, { state: "not_named" }]);
+    expect(hidden.n()).toBe(unknown.n());
+    expect(await count("errand_instructions")).toBe(0);
+  });
+
   test("blocked either way: declined; a live thread on the pair, either direction: busy", async () => {
     const x = await agentOf(a, "xa");
     const y = await agentOf(b, "yb");

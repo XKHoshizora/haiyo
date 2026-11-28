@@ -11,7 +11,7 @@ import type { SocialEvents } from "../social/events.ts";
 import { orderedPair, lockPairs } from "../social/pair.ts";
 import type { Judge } from "../judge/client.ts";
 import { handleOf } from "../principals/store.ts";
-import { discoverable, reach } from "../social/reach.ts";
+import { discoverable, discoverableSql, reach } from "../social/reach.ts";
 import { intent } from "./judge.ts";
 import { threadsReached } from "./limits.ts";
 import { reducedText, resolveRecipient, type Resolution } from "./recipient.ts";
@@ -79,6 +79,7 @@ interface AgentFacts {
  * The ask's one transaction (the tool runs it with no other transaction open; A's own conversation's row is NOT taken for update, L1). In
  * the lock order: the pair locks of (A, B) and (X, Y) → A's own conversation `for key share` (what the inserts' foreign keys take; taken
  * first, conversations/store.ts `lockConversationKeys`) → S's row when the pair has one → both Agents' rows, in one statement → accounts.
+ * Before it, one statement: an unknown id, a deleted Agent and another owner's Agent hidden from A or X → `not_named`, with no lock (I-5).
  *  0. an instruction stored already for (A's own conversation, `maxSeq`) → its outcome, nothing written (two copies of one ask);
  *  1. X deleted or paused → throws; Y gone (no Agent, deleted), or another owner's Y not discoverable to A and to X → `not_named`;
  *  2. another owner's Y (A5): `crossOwner` off → `not_named`; `reach(X, Y, 'social')`: `gone` → `not_named`, `blocked` / `barred` →
@@ -96,9 +97,20 @@ interface AgentFacts {
  */
 export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
   const { config } = deps;
-  const owners = await deps.db.query<{ owner_id: string }>("select owner_id from principals where id = $1 and kind = 'agent'", [ask.targetId]);
-  const targetOwner = owners.rows[0]?.owner_id;
-  if (targetOwner === undefined) return { state: "not_named" };
+  // ONE statement, before any lock, for an unknown id, a deleted Agent and another owner's Agent hidden from A or X alike (fix round 1, I-5):
+  // the same state and the same work — a hidden target never waits on the pair's locks an unknown one cannot take. (Checked again under
+  // the locks below, for a change since.)
+  const socialOn = config.social.enabled ? "true" : "false";
+  const found = await deps.db.query<{ owner_id: string; visible: boolean }>(
+    `select p.owner_id,
+            (p.owner_id = $2 or (${discoverableSql({ agent: "p.id", viewer: "$2::uuid", socialOn })} and ${discoverableSql({ agent: "p.id", viewer: "$3::uuid", socialOn })})) as visible
+       from principals p join agents ag on ag.principal_id = p.id and ag.deleted_at is null
+      where p.id = $1 and p.kind = 'agent'`,
+    [ask.targetId, ask.ownerId, ask.agentId],
+  );
+  const target = found.rows[0];
+  if (target === undefined || !target.visible) return { state: "not_named" };
+  const targetOwner = target.owner_id;
   const cross = targetOwner !== ask.ownerId;
   /** Step 2 made a request to B in this transaction (told after commit). */
   let requestMade = false as boolean;
