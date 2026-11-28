@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { createAgentPort } from "../src/agents/port-impl.ts";
 import type { RunEnd, RunTicket } from "../src/agents/runtime/port.ts";
 import type { Config } from "../src/config.ts";
+import { lockConversation } from "../src/conversations/store.ts";
 import { queueTurn, readErrand } from "../src/errands/store.ts";
+import { insertMessage } from "../src/messages/model.ts";
 import type { Owed, Side } from "../src/errands/types.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
@@ -67,16 +69,65 @@ const begun = async (runId: string, config?: Config) => port(config).begin(await
 const isAccessEnded = (end: unknown) => JSON.stringify(end) === JSON.stringify(ACCESS_ENDED);
 
 describe("the claim at begin", () => {
-  it("the turn the errand is at is admitted, and the run records the revision and thread position it read", async () => {
+  it("the turn the errand is at is admitted: the run keeps the revision it was queued for and records the thread position it read", async () => {
     const a = await signUp(app, "Ann");
-    const due = await answerDue(a);
-    await db.query("update errands set revision = 3, notes_revision = 3 where id = $1", [due.errand.id]);
-    const end = await begun(due.run);
+    const seeded = await seedErrand(app, { a, state: "open", nextSide: "target" });
+    await db.query("update errands set initiator_turns = 1, thread_seq = 1, revision = 3, notes_revision = 3 where id = $1", [seeded.errand.id]);
+    const run = await queued(seeded.errand.id, "target", "answer");
+    const end = await begun(run);
     expect(isAccessEnded(end)).toBe(false);
-    const row = (await db.query<{ errand_revision: number; errand_thread_seq: string }>("select errand_revision, errand_thread_seq::text from agent_runs where id = $1", [due.run])).rows[0]!;
+    const row = (await db.query<{ errand_revision: number; errand_thread_seq: string }>("select errand_revision, errand_thread_seq::text from agent_runs where id = $1", [run])).rows[0]!;
     expect([row.errand_revision, row.errand_thread_seq]).toEqual([3, "1"]);
     const opening = await openingDue(await signUp(app, "Abe"));
     expect(isAccessEnded(await begun(opening.run))).toBe(false);
+  });
+
+  it("a run queued for an older revision is never relabelled: begun after the errand moved on, it is refused before any call (fix round 1, ruling d)", async () => {
+    const due = await answerDue(await signUp(app, "Rel"));
+    await db.query("update errands set revision = 1, notes_revision = 1 where id = $1", [due.errand.id]);
+    expect(await begun(due.run)).toEqual(ACCESS_ENDED);
+    const row = (await db.query<{ errand_revision: number }>("select errand_revision from agent_runs where id = $1", [due.run])).rows[0]!;
+    expect(row.errand_revision).toBe(0);
+    // An opening queued for revision 0 whose errand is at revision 1 (its notes pass done for it): refused too, not relabelled.
+    const opening = await openingDue(await signUp(app, "Reo"));
+    await db.query("update errands set revision = 1, notes_revision = 1 where id = $1", [opening.errand.id]);
+    expect(await begun(opening.run)).toEqual(ACCESS_ENDED);
+  });
+
+  it("the revision moving between begin's first step and its admission refuses the run there: no model call (ruling d)", async () => {
+    const due = await answerDue(await signUp(app, "Mid"));
+    await db.query("update agents set model_source = 'site', site_model_id = 'fast', provider_id = null, provider_model = null where principal_id = $1", [due.y]);
+    await db.tx(async (t) => {
+      await lockConversation(t, due.s!);
+      await insertMessage(t, due.s!, due.x, "text", { text: "你好，我替主人来问问周末的安排。" }, `errand:${due.errand.id}:opening`);
+    });
+    await db.query("update agent_runs set covers_seq = (select max(seq) from messages where conversation_id = $2), call_seqs = array[(select max(seq) from messages where conversation_id = $2)] where id = $1", [due.run, due.s]);
+    const p = port();
+    const ticket = await claimed(due.run);
+    // The first step plans; the revision moves while its attachments are read (between the two locked steps).
+    const read = (p as unknown as { lockRun: (t: unknown, r: RunTicket) => Promise<unknown> }).lockRun.bind(p);
+    let calls = 0;
+    (p as unknown as { lockRun: (t: unknown, r: RunTicket) => Promise<unknown> }).lockRun = async (t, r) => {
+      if (++calls === 2) await db.query("update errands set revision = 1, notes_revision = 1 where id = $1", [due.errand.id]);
+      return read(t, r);
+    };
+    expect(await p.begin(ticket)).toEqual(ACCESS_ENDED);
+    expect(calls).toBe(2);
+  });
+
+  it("a run of an errand it is no party to, refused at begin, leaves that errand's retry and state untouched when it ends (ruling e)", async () => {
+    const mine = await answerDue(await signUp(app, "Pty"));
+    const theirs = await seedErrand(app, { a: await signUp(app, "Pth"), state: "open" });
+    await db.query("update errands set next_side = 'target', initiator_turns = 1, thread_seq = 1 where id = $1", [theirs.errand.id]);
+    await db.query("update agent_runs set errand_id = $2 where id = $1", [mine.run, theirs.errand.id]);
+    const p = port();
+    const ticket = await claimed(mine.run);
+    const end = await p.begin(ticket);
+    expect(end).toEqual(ACCESS_ENDED);
+    await p.finish(ticket, end as RunEnd, null, { inputChars: 0, outputChars: 0 });
+    const e = (await readErrand(db, theirs.errand.id))!;
+    expect([e.state, e.requeued, e.nextSide, e.targetTurns, e.targetOwed]).toEqual(["open", false, "target", 0, null]);
+    expect((await db.query("select 1 from agent_runs where errand_id = $1 and id <> $2", [theirs.errand.id, mine.run])).rowCount).toBe(0);
   });
 
   it("a run off by one in state, side, turn, lane, caller, conversation or errand is refused (access_ended), nothing read", async () => {

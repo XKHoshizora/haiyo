@@ -327,7 +327,7 @@ export async function latestRun(q: Queryable, conversationId: string): Promise<R
  */
 export type RunLimits = Pick<
   Config,
-  "agentRunsPerMinute" | "agentOthersRunsPerMinute" | "agentCallerRunsPerMinute" | "siteTimezone" | "siteModels" | "others" | "social"
+  "agentRunsPerMinute" | "agentOthersRunsPerMinute" | "agentCallerRunsPerMinute" | "siteTimezone" | "siteModels" | "others" | "social" | "errands"
 >;
 
 /**
@@ -482,17 +482,24 @@ export async function interruptRuns(
   t: Tx,
   agent: AgentRow,
   reason: "agent_paused" | "agent_deleted",
+  config?: Pick<Config, "errands">,
 ): Promise<{ cancelled: Announced[]; running: string[] }> {
   // Errands (B2b; plan T37): a live errand whose turn waits on this Agent — owed on its side, or a run of it active now — cannot be made:
-  // it ends `unavailable` with this cause in this transaction, not at the sweep. Its rows are locked before any run row (L2).
-  const errands = await t.query<{ id: string; side: "initiator" | "target" }>(
-    `select e.id, case when e.initiator_id = $1 then 'initiator' else 'target' end as side from errands e
-      where e.state in ('drafting', 'holding', 'open') and (e.initiator_id = $1 or e.target_id = $1)
-        and ((e.initiator_id = $1 and e.initiator_owed is not null) or (e.target_id = $1 and e.target_owed is not null)
-             or exists (select 1 from agent_runs x where x.errand_id = e.id and x.agent_id = $1 and x.status in ('queued', 'running')))
-      order by e.id for update of e`,
-    [agent.id],
-  );
+  // it ends `unavailable` with this cause in this transaction, not at the sweep. Its rows are locked before any run row (L2). With
+  // errands off (`config` says so) the errands table is not read at all: an ordinary pause makes the statements it made before errands
+  // (fix round 1, ruling a); what is left of an errand then is the sweep's (it ends every open thread while the switch is off). A caller
+  // that passes no `config` is taken to have errands on.
+  const errands =
+    config !== undefined && !config.errands.enabled
+      ? { rows: [] as Array<{ id: string; side: "initiator" | "target" }> }
+      : await t.query<{ id: string; side: "initiator" | "target" }>(
+          `select e.id, case when e.initiator_id = $1 then 'initiator' else 'target' end as side from errands e
+            where e.state in ('drafting', 'holding', 'open') and (e.initiator_id = $1 or e.target_id = $1)
+              and ((e.initiator_id = $1 and e.initiator_owed is not null) or (e.target_id = $1 and e.target_owed is not null)
+                   or exists (select 1 from agent_runs x where x.errand_id = e.id and x.agent_id = $1 and x.status in ('queued', 'running')))
+            order by e.id for update of e`,
+          [agent.id],
+        );
   // Nothing follows these: an Agent paused or deleted answers nothing. (A run made active after the lock is ended by its `begin`.)
   const ids =
     errands.rows.length === 0
@@ -1827,7 +1834,7 @@ export async function triggerInSocial(t: Tx, lock: WriteLock, message: StoredMes
   const sender = message.senderId;
   // A supervisor: the owner of a participating Agent, in the conversation as its observer.
   const owned = agents.filter((a) => a.owner_id === sender);
-  if (owned.length > 0 && lock.membership.role === "observer") return interjection(t, conversationId, owned.map((a) => a.id));
+  if (owned.length > 0 && lock.membership.role === "observer") return interjection(t, conversationId, owned.map((a) => a.id), config);
   // The visitor's: a person participant of a person-to-Agent conversation.
   const visitor = parts.find((p) => p.kind === "human" && p.id === sender);
   if (!visitor || agents.length !== 1) return noneTriggered();
@@ -1869,10 +1876,13 @@ export async function triggerInSocial(t: Tx, lock: WriteLock, message: StoredMes
  * stays), and returned for the caller to abandon; the calls waiting for them there are dropped (`dropDeferred`). The queued ones
  * before the running ones: a run claimed in between is seen as one or the other (as `endGrants` orders them).
  */
-async function interjection(t: Tx, conversationId: string, agentIds: readonly string[]): Promise<Triggered> {
+async function interjection(t: Tx, conversationId: string, agentIds: readonly string[], config: Pick<Config, "errands">): Promise<Triggered> {
   // Errands (B2b): the errands this conversation is the thread of, locked before any run row (the lock order, L2): a queued run of
-  // one that this cancels is owed again below, in this transaction.
-  const errands = await t.query<{ id: string }>("select id from errands where conversation_id = $1 and state in ('open', 'done') order by id for update", [conversationId]);
+  // one that this cancels is owed again below, in this transaction. With errands off nothing of them is read (fix round 1, ruling a):
+  // a queued errand run cancelled then is left to the sweep, which ends every open thread while the switch is off.
+  const errands = config.errands.enabled
+    ? await t.query<{ id: string }>("select id from errands where conversation_id = $1 and state in ('open', 'done') order by id for update", [conversationId])
+    : { rowCount: 0 };
   const ids = await lockActiveRuns(t, "r.conversation_id = $1 and r.agent_id = any($2::uuid[]) and r.purpose = 'reply'", [conversationId, [...agentIds]]);
   const queued = await t.query<RunRow & { owner_id: string; agent_id: string; errand_id: string | null; errand_step: ErrandStep | null; errand_report: ReportKind | null }>(
     `update agent_runs r set status = 'cancelled', error = 'owner_spoke', finished_at = now()

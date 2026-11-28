@@ -311,10 +311,14 @@ export async function postAsAgent(
   mark: string | null,
   config: RunLimits & Pick<Config, "agentChainLimit" | "tools" | "errands">,
   as: "reply" | "ack" = "reply",
+  known?: string | null,
 ): Promise<PostedReply | null | ErrandRefused | { refused: "access_ended" }> {
   // A run that serves an errand (`errand_id`, written once with its row): its post takes the conversation's row, then BOTH of its
   // Agents' rows in one statement (`lockAgentsOf`: the lock order of a post in S), in place of `lockAgent`'s one, then the errand's.
-  const errandId = (await t.query<{ errand_id: string | null }>("select errand_id from agent_runs where id = $1", [runId])).rows[0]?.errand_id ?? null;
+  // `known`: what the caller read of that row already (the port's claim, fix round 1 ruling a: an ordinary post makes no statement for
+  // errands); absent, it is read here. The run's row, read below under the locks, must say the same.
+  const errandId =
+    known !== undefined ? known : ((await t.query<{ errand_id: string | null }>("select errand_id from agent_runs where id = $1", [runId])).rows[0]?.errand_id ?? null);
   if (errandId !== null) {
     if (!(await lockConversation(t, conversationId))) throw notFound();
     await lockAgentsOf(t, conversationId);
@@ -339,17 +343,19 @@ export async function postAsAgent(
     covers: string;
     told: boolean;
     origin: boolean;
+    errand_id: string | null;
     errand_step: ErrandStep | null;
     errand_turn: number | null;
     errand_revision: number | null;
     errand_thread_seq: string | null;
   }>(
     `select status, interrupted, lane, caller_id, covers_seq::text as covers, whisper_id is not null as told, origin_seq is not null as origin,
-            errand_step, errand_turn, errand_revision, errand_thread_seq::text as errand_thread_seq
+            errand_id, errand_step, errand_turn, errand_revision, errand_thread_seq::text as errand_thread_seq
        from agent_runs where id = $1 and agent_id = $2 and conversation_id = $3`,
     [runId, agentId, conversationId],
   );
   if (run.rows[0]?.status !== "running") throw new RunNotRunning(runId, run.rows[0]?.status ?? null);
+  if (run.rows[0].errand_id !== errandId) throw new Error("postAsAgent: the run's errand is not the one its caller read");
   const interrupted = run.rows[0].interrupted;
   if (interrupted) throw new AppError(409, interrupted);
   if (agent.deleted) throw new AppError(409, "agent_deleted");

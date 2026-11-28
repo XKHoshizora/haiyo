@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAgentPort, type DbAgentPort } from "../src/agents/port-impl.ts";
 import type { EndedRuns } from "../src/agents/group-leave.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
+import { ASK_AGENT } from "../src/agents/tools/ask.ts";
+import { createToolbox } from "../src/agents/tools/index.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
 import { runEnded } from "../src/errands/engine.ts";
@@ -41,11 +43,14 @@ afterEach(() => {
 const log = { info: () => {}, warn: () => {}, error: () => {} };
 const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, afterCommit: (errandId, o) => void door.push({ errandId, ended: o?.ended, queued: o?.queued }) };
 
-function rig(gateway: ScriptedGateway = scriptedGateway()): { port: DbAgentPort; worker: AgentWorker; gateway: ScriptedGateway } {
+function rig(gateway: ScriptedGateway = scriptedGateway(), ask?: ErrandsDeps["ask"]): { port: DbAgentPort; worker: AgentWorker; gateway: ScriptedGateway } {
   const config = configWith();
-  const { db: pool, blobs, conversations, reads } = app.deps;
+  const { db: pool, blobs, conversations, reads, searches } = app.deps;
   vi.spyOn(app.realtime, "pushRun").mockImplementation((_c, run) => void pushed.push({ id: run.id, status: run.status }));
-  const port = createAgentPort({ db: pool, config, blobs, realtime: app.realtime, conversations, reads, log, errands });
+  // With `ask`: the real toolbox, its `ask_agent` answered by that double.
+  const deps = ask ? { ...errands, ask } : errands;
+  const toolbox = ask ? createToolbox({ db: pool, blobs, searches, config, log: app.log, errands: deps }) : undefined;
+  const port = createAgentPort({ db: pool, config, blobs, realtime: app.realtime, conversations, reads, log, errands: deps, ...(toolbox ? { toolbox } : {}) });
   const worker = createAgentWorker({ port, models: gateway, runTimeoutMs: config.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: config.tools });
   return { port, worker, gateway };
 }
@@ -104,15 +109,19 @@ describe("after a run of an errand ended", () => {
   });
 
   it("an opening queued in the own conversation at the end of the asking reply is not pushed, and AfterCommit names its errand", async () => {
-    const { worker, gateway } = rig();
     const a = await signUp(app, "Oq");
     const seeded = await seedErrand(app, { a });
+    // The reply asks (`ask_agent`): the double makes the errand owe its opening, its notes pass done.
+    const { worker, gateway } = rig(scriptedGateway(), async () => {
+      await db.query("update errands set initiator_owed = 'opening', notes_revision = 0 where id = $1", [seeded.errand.id]);
+      return { state: "started" };
+    });
     await db.query("update agents set model_source = 'site', site_model_id = 'fast', provider_id = null, provider_model = null where principal_id = $1", [seeded.x]);
     expect((await api(app, a, "POST", `/api/conversations/${seeded.own}/messages`, { text: "去跟小二说一声", clientTxn: "oq1" })).status).toBe(201);
+    gateway.callTools([{ name: ASK_AGENT, input: {} }]);
     const held = gateway.hang();
     const running = worker.runOnce();
     await held.reached;
-    await db.query("update errands set initiator_owed = 'opening', notes_revision = 0 where id = $1", [seeded.errand.id]);
     held.release("好的，我去说。");
     expect(await running).toBe(true);
     const opening = (await db.query<{ id: string }>("select id from agent_runs where errand_id = $1", [seeded.errand.id])).rows[0]!.id;

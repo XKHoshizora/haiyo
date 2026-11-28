@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createAgentPort, recoverRuns, type DbAgentPort } from "../src/agents/port-impl.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
+import { ASK_AGENT } from "../src/agents/tools/ask.ts";
+import { createToolbox } from "../src/agents/tools/index.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
 import { runEnded } from "../src/errands/engine.ts";
@@ -23,7 +25,8 @@ import { SOCIAL_ON } from "./helpers/social.ts";
  * when its owner's words stopped it, ended at once for money, a pause or a missing model, never retried by the automatic retry; what
  * is owed taken before what waited. On the real port, worker and database; the scripted gateway answers.
  */
-const { app, db } = useApp({ env: SITE_ENV, agentWorker: false, config: SOCIAL_ON });
+// (Errands on for the app too: an owner's line in S stops and owes a turn again only while they are, fix round 1 ruling a.)
+const { app, db } = useApp({ env: { ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true }) }, agentWorker: false, config: SOCIAL_ON });
 
 const configWith = (o: { errands?: boolean; social?: boolean; retry?: number[] } = {}): Config => ({
   ...app.deps.config,
@@ -44,9 +47,16 @@ const log = {
 // (Y's answer for another owner meets its asker's numbers at admission, B6a: admitted here.)
 const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, askerAdmissible: async () => "ok" };
 
-function rig(config: Config = configWith(), gateway: ScriptedGateway = scriptedGateway()): { port: DbAgentPort; worker: AgentWorker; gateway: ScriptedGateway; config: Config } {
-  const { db: pool, blobs, conversations, reads } = app.deps;
-  const port = createAgentPort({ db: pool, config, blobs, realtime: app.realtime, conversations, reads, log, errands });
+function rig(
+  config: Config = configWith(),
+  gateway: ScriptedGateway = scriptedGateway(),
+  ask?: ErrandsDeps["ask"],
+): { port: DbAgentPort; worker: AgentWorker; gateway: ScriptedGateway; config: Config } {
+  const { db: pool, blobs, conversations, reads, searches } = app.deps;
+  // With `ask`: the real toolbox, its `ask_agent` answered by that double (lane A's `ask`).
+  const deps = ask ? { ...errands, ask } : errands;
+  const toolbox = ask ? createToolbox({ db: pool, blobs, searches, config, log: app.log, errands: deps }) : undefined;
+  const port = createAgentPort({ db: pool, config, blobs, realtime: app.realtime, conversations, reads, log, errands: deps, ...(toolbox ? { toolbox } : {}) });
   const worker = createAgentWorker({ port, models: gateway, runTimeoutMs: config.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: config.tools });
   return { port, worker, gateway, config };
 }
@@ -145,7 +155,9 @@ describe("the claim at post", () => {
   it("a run that read revision 1 cannot post after revision 2: zero rows, errand_ended, settled once, counted; its turn queued afresh once", async () => {
     const { worker, gateway } = rig();
     const due = await answerDue(await signUp(app, "Rv"));
+    // (Queued for revision 1: a run keeps the revision it was queued for, fix round 1 ruling d.)
     await db.query("update errands set revision = 1, notes_revision = 1 where id = $1", [due.errand.id]);
+    await db.query("update agent_runs set errand_revision = 1 where id = $1", [due.run]);
     const held = gateway.hang();
     const running = worker.runOnce();
     await held.reached;
@@ -329,22 +341,65 @@ describe("a run's end", () => {
     expect(lines.rows.map((r) => r.code)).toEqual(["done"]);
   });
 
-  it("an errand owed of the Agent in its own conversation is queued at the end of its reply there, before a message that waited", async () => {
-    const { worker, gateway } = rig();
-    const a = await signUp(app, "Ow");
+  /** A's own conversation where X's reply asks (`ask_agent`; the double makes the errand owe its opening, its notes pass done). */
+  async function asking(name: string) {
+    const a = await signUp(app, name);
     const seeded = await seedErrand(app, { a });
     await withModel([seeded.x]);
-    expect((await api(app, a, "POST", `/api/conversations/${seeded.own}/messages`, { text: "去跟小二说一声", clientTxn: "ow1" })).status).toBe(201);
-    // The asking reply is running; the errand owes its opening (the notes pass done) and A's next message waits behind the reply.
+    const ask: ErrandsDeps["ask"] = async () => {
+      await db.query("update errands set initiator_owed = 'opening', notes_revision = 0 where id = $1", [seeded.errand.id]);
+      return { state: "started" };
+    };
+    const { worker, gateway } = rig(configWith(), scriptedGateway(), ask);
+    expect((await api(app, a, "POST", `/api/conversations/${seeded.own}/messages`, { text: "去跟小二说一声", clientTxn: `${name}1` })).status).toBe(201);
+    gateway.callTools([{ name: ASK_AGENT, input: {} }]);
+    return { a, seeded, worker, gateway };
+  }
+  const queuedIn = async (conv: string) =>
+    (await db.query<{ errand_step: string | null }>("select errand_step from agent_runs where conversation_id = $1 and status = 'queued'", [conv])).rows;
+
+  it("the opening an ask owes is queued at the end of the asking reply, before a message that waited", async () => {
+    const { a, seeded, worker, gateway } = await asking("Ow");
+    // The asking reply's last call is under way; A's next message waits behind the reply.
     const held = gateway.hang();
     const running = worker.runOnce();
     await held.reached;
-    await db.query("update errands set initiator_owed = 'opening', notes_revision = 0 where id = $1", [seeded.errand.id]);
     expect((await api(app, a, "POST", `/api/conversations/${seeded.own}/messages`, { text: "还有一件事", clientTxn: "ow2" })).status).toBe(201);
     held.release("好的，我去说。");
     expect(await running).toBe(true);
-    const active = await db.query<{ errand_step: string | null }>("select errand_step from agent_runs where conversation_id = $1 and status = 'queued'", [seeded.own]);
-    expect(active.rows).toEqual([{ errand_step: "opening" }]);
+    expect(await queuedIn(seeded.own)).toEqual([{ errand_step: "opening" }]);
     expect((await db.query("select 1 from deferred_calls where conversation_id = $1", [seeded.own])).rowCount).toBe(1);
+  });
+
+  it("its end takes the errand's row before the run's (and the account's): held by another meanwhile, the end waits for it and still queues the opening first (fix round 1, ruling g)", async () => {
+    const { a, seeded, worker, gateway } = await asking("Ol");
+    const held = gateway.hang();
+    const running = worker.runOnce();
+    await held.reached;
+    expect((await api(app, a, "POST", `/api/conversations/${seeded.own}/messages`, { text: "还有一件事", clientTxn: "ol2" })).status).toBe(201);
+    const run = (await db.query<{ id: string }>("select id from agent_runs where conversation_id = $1 and status = 'running'", [seeded.own])).rows[0]!.id;
+    // Another transaction holds the errand's row (a notes pass finishing, say) while the reply ends.
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let locked!: () => void;
+    const isLocked = new Promise<void>((r) => (locked = r));
+    const holder = db.tx(async (t) => {
+      await t.query("select 1 from errands where id = $1 for update", [seeded.errand.id]);
+      locked();
+      await gate;
+    });
+    await isLocked;
+    held.release("好的，我去说。");
+    try {
+      await someoneWaits(db, ["%from errands e%for update%"]);
+      // It waits on the errand holding no row of the run's (nor of the account's): the errand comes first.
+      const probe = await db.tx(async (t) => (await t.query("select 1 from agent_runs where id = $1 for update nowait", [run])).rowCount);
+      expect(probe).toBe(1);
+    } finally {
+      release();
+    }
+    await holder;
+    expect(await running).toBe(true);
+    expect(await queuedIn(seeded.own)).toEqual([{ errand_step: "opening" }]);
   });
 });

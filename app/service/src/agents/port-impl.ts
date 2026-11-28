@@ -20,6 +20,7 @@ import { count } from "../memory/stats.ts";
 import { markRead, type ReadEvents } from "../messages/read.ts";
 import type { ToolCall, ToolSpec } from "../models/gateway.ts";
 import { resolveModel, type Resolved } from "../models/resolve.ts";
+import { ASK_AGENT } from "./tools/ask.ts";
 import { toldHits, toldPassage } from "./tools/elsewhere.ts";
 import { RunRefs } from "./tools/refs.ts";
 import type { RunScope } from "./tools/index.ts";
@@ -440,6 +441,17 @@ interface RunFlags {
    * `opening` (in its owner's own conversation, B4a) shows no activity either, and its post is `acceptOpening`'s, not a message.
    */
   errand: ErrandStep | null;
+  /**
+   * Errands (fix round 1, ruling a): the errand the run's row names (`agent_runs.errand_id`, written once with the row), read by the
+   * claim that started these flags (`claimNext`'s own statement). Absent when not known (flags of a run this process did not claim):
+   * then whoever needs it reads it from the row. An ordinary run is told apart by it without a statement of its own.
+   */
+  errandId?: string | null;
+  /**
+   * Errands: the reply called `ask_agent` (`tool`): it may have made an errand that owes its opening here, which its end takes
+   * (`takeOwed`, before what waited: T32). No other ordinary run looks at what is owed (ruling a; the sweep heals the rest).
+   */
+  asked: boolean;
 }
 
 /**
@@ -528,7 +540,9 @@ interface ErrandNext {
  * conversation's row, its Agent's and its errand's: a run that serves an errand goes to the engine (`runEnded`: requeued once, the
  * errand ended at once for money, a pause, a delete or a missing model, then what is owed); any other run, while errands are on, gives
  * way to what an errand owes of its Agent there (`takeOwed`) — BEFORE what waited behind it (`takeDeferred`, T32): the owner asked for
- * it. Null when nothing was done.
+ * it — but only when its caller locked what is owed there first (`owes`: the asking reply, `lockOwedHere`; recovery): no other
+ * ordinary run's end makes a statement for errands (fix round 1, ruling a). A run whose row names an errand it is no party to (neither
+ * its initiator nor its target) is no errand's run here: it can change no errand (ruling e). Null when nothing was done.
  */
 async function errandAfterEnd(
   t: Tx,
@@ -537,15 +551,17 @@ async function errandAfterEnd(
   state: Pick<RunState, "errand_id" | "errand_step" | "errand_report" | "errand_turn" | "errand_revision" | "errand_thread_seq">,
   errand: ErrandRow | null,
   end: RunEnd,
+  owes: boolean,
 ): Promise<ErrandNext | null> {
-  if (state.errand_id !== null && errand !== null && state.errand_step !== null) {
+  const side = errand === null ? null : run.agentId === errand.initiatorId ? "initiator" : run.agentId === errand.targetId ? "target" : null;
+  if (state.errand_id !== null && errand !== null && state.errand_step !== null && side !== null) {
     const r = await runEnded(
       t,
       {
         errandId: errand.id,
         step: state.errand_step,
         report: state.errand_report,
-        side: run.agentId === errand.initiatorId ? "initiator" : "target",
+        side,
         turn: state.errand_turn,
         revision: state.errand_revision,
         threadSeq: state.errand_thread_seq === null ? null : Number(state.errand_thread_seq),
@@ -554,20 +570,62 @@ async function errandAfterEnd(
     );
     return r.queued === null && r.ended === null ? null : { errandId: errand.id, ...r };
   }
-  if (!config.errands.enabled) return null;
+  if (!owes || !config.errands.enabled) return null;
   const owed = await takeOwed(t, { agentId: run.agentId, conversationId: run.conversationId });
   return owed === null ? null : { errandId: null, queued: owed };
 }
 
 /**
- * The errand run `runId` serves, its row locked (`lockErrand`); null for a run with none. Its `errand_id` is read first, unlocked: it
- * is written once, as the run's row is made, and never changes.
+ * The errand `errandId` names (a run's `errand_id`), its row locked (`lockErrand`); null for none. A caller that does not know it
+ * (`undefined`) reads it from run `runId`'s row first, unlocked: it is written once, as the run's row is made, and never changes.
  */
-async function lockErrandOf(t: Tx, runId: string): Promise<ErrandRow | null> {
-  const of = await t.query<{ errand_id: string | null }>("select errand_id from agent_runs where id = $1", [runId]);
-  const errandId = of.rows[0]?.errand_id ?? null;
-  return errandId === null ? null : lockErrand(t, errandId);
+async function lockErrandOf(t: Tx, runId: string, errandId?: string | null): Promise<ErrandRow | null> {
+  const id = errandId !== undefined ? errandId : ((await t.query<{ errand_id: string | null }>("select errand_id from agent_runs where id = $1", [runId])).rows[0]?.errand_id ?? null);
+  return id === null ? null : lockErrand(t, id);
 }
+
+/**
+ * Errands (B2b, fix round 1 ruling g): the errands that owe Agent `agentId` a run in conversation `conversationId` — its opening (or its
+ * rewrite) in its owner's own conversation, or anything owed in a thread there — locked in id order BEFORE the run's row (the lock order:
+ * the errand before the run, L2, and before the account settlement takes), so that `takeOwed` at the end finds them held by this
+ * transaction, never skipped as locked by another nor taken after the account. Whether there is any.
+ */
+async function lockOwedHere(t: Tx, agentId: string, conversationId: string): Promise<boolean> {
+  const { rowCount } = await t.query(
+    `select e.id from errands e
+      where (e.initiator_id = $1 and e.initiator_owed is not null and (e.own_conversation_id = $2 or e.conversation_id = $2))
+         or (e.target_id = $1 and e.target_owed is not null and e.conversation_id = $2)
+      order by e.id for update`,
+    [agentId, conversationId],
+  );
+  return (rowCount ?? 0) > 0;
+}
+
+/**
+ * Errands (fix round 1, ruling d): the claim at begin as one statement on run `$1`'s row and errand `$2`'s (both locked by the caller):
+ * the run's own tuple against the errand as it is — an `opening` in the errand's own conversation of a `drafting` errand, of the errand's
+ * revision, its notes pass done for it; a `step` / `answer` in S of an `open` errand whose `next_side` is the run's, its turn that side's
+ * count + 1, its revision the errand's; an `extension` in S of an `open` errand, its revision the errand's + 1; a `report` in S, the
+ * errand in a state its kind runs in (`interim`: open; `final`, `late`: open or done). At begin's first step (`$3` true) it records the
+ * thread position it read; afterwards (`$3` false) a turn must still be at that position. One row: admitted.
+ */
+const ADMITTED = `
+  update agent_runs r set errand_thread_seq = case when $3::boolean then e.thread_seq else r.errand_thread_seq end
+    from errands e
+   where r.id = $1 and e.id = $2 and r.errand_id = e.id
+     and case r.errand_step
+           when 'opening' then e.state = 'drafting' and r.conversation_id = e.own_conversation_id
+                               and r.errand_revision = e.revision and e.notes_revision >= r.errand_revision
+           when 'step' then e.state = 'open' and r.conversation_id = e.conversation_id and e.next_side = 'initiator'
+                            and r.errand_turn = e.initiator_turns + 1 and r.errand_revision = e.revision
+           when 'answer' then e.state = 'open' and r.conversation_id = e.conversation_id and e.next_side = 'target'
+                              and r.errand_turn = e.target_turns + 1 and r.errand_revision = e.revision
+           when 'extension' then e.state = 'open' and r.conversation_id = e.conversation_id and r.errand_revision = e.revision + 1
+           when 'report' then r.conversation_id = e.conversation_id
+                              and (e.state = 'open' or (e.state = 'done' and r.errand_report in ('final', 'late')))
+           else false
+         end
+     and ($3::boolean or r.errand_step not in ('step', 'answer') or r.errand_thread_seq = e.thread_seq)`;
 
 /**
  * Errands (plan B2a; the claim at begin, T14): whether a run that serves an errand (`errand_id`) may begin — exactly the turn its
@@ -579,6 +637,9 @@ async function lockErrandOf(t: Tx, runId: string): Promise<ErrandRow | null> {
  * - `extension`: `open`, in S, its initiator, its revision the errand's + 1;
  * - `report`: `open` or `done`, in S;
  * - always: its caller the errand's owner, its lane the one the errand gives (`own`; `others` for the target's side across owners).
+ * The run's own tuple is never changed to fit: a run keeps the revision it was queued for (`takeOwed`), and what the errand must be for
+ * it is ONE statement on the two locked rows (`ADMITTED`, fix round 1 ruling d), which at begin's first step (`read`) also records the
+ * thread position it read, and at its admission (`read` false) holds a turn to that position too.
  * "no_access" for any of that; then "switch" when either switch is off (`ERRANDS.enabled`, `SOCIAL.enabled`), and, once S exists,
  * "reach" when `reach(initiator, target, 'social')` is not `ok`. "ok" otherwise.
  */
@@ -586,35 +647,19 @@ async function errandAccess(
   t: Tx,
   config: Pick<Config, "errands" | "social">,
   run: RunTicket,
-  state: Pick<RunState, "caller_id" | "lane" | "errand_step" | "errand_turn" | "errand_revision">,
+  state: Pick<RunState, "caller_id" | "lane" | "errand_step">,
   e: ErrandRow | null,
+  read: boolean,
 ): Promise<"ok" | "no_access" | "switch" | "reach"> {
   if (e === null) return "no_access";
   const side = run.agentId === e.initiatorId ? "initiator" : run.agentId === e.targetId ? "target" : null;
   if (side === null || state.caller_id !== e.ownerId) return "no_access";
   if (state.lane !== (side === "target" && e.targetOwnerId !== e.ownerId ? "others" : "own")) return "no_access";
-  const inS = e.conversationId !== null && run.conversationId === e.conversationId;
-  switch (state.errand_step) {
-    case "opening":
-      if (side !== "initiator" || e.state !== "drafting" || run.conversationId !== e.ownConversationId) return "no_access";
-      if (state.errand_revision === null || e.notesRevision < state.errand_revision) return "no_access";
-      break;
-    case "step":
-    case "answer": {
-      if (side !== (state.errand_step === "step" ? "initiator" : "target")) return "no_access";
-      const count = side === "initiator" ? e.initiatorTurns : e.targetTurns;
-      if (e.state !== "open" || !inS || e.nextSide !== side || state.errand_turn !== count + 1) return "no_access";
-      break;
-    }
-    case "extension":
-      if (side !== "initiator" || e.state !== "open" || !inS || state.errand_revision !== e.revision + 1) return "no_access";
-      break;
-    case "report":
-      if (!(e.state === "open" || e.state === "done") || !inS) return "no_access";
-      break;
-    default:
-      return "no_access";
-  }
+  const sideOf: Readonly<Record<ErrandStep, "initiator" | "target" | null>> = { opening: "initiator", extension: "initiator", step: "initiator", answer: "target", report: null };
+  const step = state.errand_step;
+  if (step === null || !(step in sideOf) || (sideOf[step] !== null && sideOf[step] !== side)) return "no_access";
+  const admitted = await t.query(ADMITTED, [run.id, e.id, read]);
+  if ((admitted.rowCount ?? 0) === 0) return "no_access";
   if (!config.errands.enabled || !config.social.enabled) return "switch";
   if (e.conversationId !== null && (await reach(t, e.initiatorId, e.targetId, "social", config)) !== "ok") return "reach";
   return "ok";
@@ -784,7 +829,7 @@ export class DbAgentPort implements AgentPort {
     // allowance alone, so the balance stays the waiting paid reply's (metering/admit.ts); an old code's `free` mark holds
     // back free-tier replies only.
     const sharesWithQ = `(o.held_back_on = ${classOfQ} or (o.held_back_on = 'any' and ${classOfQ} is not null))`;
-    const { rows } = await this.deps.db.query<RunRow & { agent_id: string; owner_id: string; conversation_id: string; lane: string; wait_ms: number; again: boolean; auto_attempt: number }>(
+    const { rows } = await this.deps.db.query<RunRow & { agent_id: string; owner_id: string; conversation_id: string; lane: string; wait_ms: number; again: boolean; auto_attempt: number; errand_id: string | null }>(
       `with next as (
          select q.id from agent_runs q
           where q.status = 'queued' and q.purpose = 'reply'
@@ -800,7 +845,7 @@ export class DbAgentPort implements AgentPort {
           for update of q skip locked
        )
        update agent_runs as r set status = 'running', started_at = now() from next where r.id = next.id
-       returning ${RUN_COLUMNS}, r.agent_id, r.owner_id, r.conversation_id, r.lane, r.held_back_by is not null as again, r.auto_attempt,
+       returning ${RUN_COLUMNS}, r.agent_id, r.owner_id, r.conversation_id, r.lane, r.held_back_by is not null as again, r.auto_attempt, r.errand_id,
                  (extract(epoch from (r.started_at - r.created_at)) * 1000)::int as wait_ms`,
       [
         config.agentMaxConcurrentRuns,
@@ -816,7 +861,8 @@ export class DbAgentPort implements AgentPort {
     const row = rows[0];
     if (!row) return null;
     const run: RunTicket = { id: row.id, agentId: row.agent_id, ownerId: row.owner_id, conversationId: row.conversation_id };
-    this.flags.set(run.id, freshFlags());
+    // Whether it serves an errand, as its row said in this same statement (no statement of its own: fix round 1, ruling a).
+    this.flags.set(run.id, { ...freshFlags(), errandId: row.errand_id });
     if (row.again) {
       this.deps.realtime.pushRunToOwner(run.conversationId, toWireRun(row));
     } else if (row.auto_attempt > 0) {
@@ -837,31 +883,39 @@ export class DbAgentPort implements AgentPort {
    */
   private async lockRun(t: Tx, run: RunTicket): Promise<{ agent: AgentRow; state: RunState; errand: ErrandRow | null }> {
     const agent = await lockAgent(t, run.agentId, run.conversationId);
-    const errand = await lockErrandOf(t, run.id);
+    const errand = await this.errandOf(t, run);
     const state = await t.query<RunState>(`select ${RUN_STATE} from agent_runs where id = $1 for update`, [run.id]);
     // Ended elsewhere meanwhile (another instance's recovery, or the stale-run sweep): nothing more of it is done here.
     if (state.rows[0]?.status !== "running") throw new RunNotRunning(run.id, state.rows[0]?.status ?? null);
+    this.sameErrand(run, state.rows[0]);
     return { agent, state: state.rows[0], errand };
   }
 
   /**
+   * The errand run `run` serves, locked (the errand before the run, L2); null for an ordinary run — told apart by what its claim read of
+   * its row (`RunFlags.errandId`), so an ordinary run's locks make no statement more than before errands (fix round 1, ruling a). A run
+   * this process did not claim has its row read for it.
+   */
+  private errandOf(t: Tx, run: RunTicket): Promise<ErrandRow | null> {
+    return lockErrandOf(t, run.id, this.flags.get(run.id)?.errandId);
+  }
+
+  /** The row read under its lock names the errand the claim read (it is written once): anything else is a fault, never acted on. */
+  private sameErrand(run: RunTicket, state: Pick<RunState, "errand_id">): void {
+    const known = this.flags.get(run.id)?.errandId;
+    if (known !== undefined && known !== state.errand_id) throw new Error("agent run: its errand is not the one its claim read");
+  }
+
+  /**
    * Under `lockRun`, for a run that serves an errand: null when it may go on (`errandAccess` "ok"; at its begin's first step, `read`,
-   * it records the revision it read — an extension's own is the one it is for — and the thread position), else how it ends:
+   * it records the thread position it read — never its revision, which stays the one it was queued for), else how it ends:
    * `access_ended`, nothing read or called. A switch found off ends the errand `unavailable` (`switch`), a `reach` refused ends it
    * `declined`, in this transaction (the run marked `access_ended` first, so that the ending's own mark does not replace it);
    * `ended`: what that ending did, for after commit (`afterErrand`).
    */
   private async errandAdmits(t: Tx, run: RunTicket, state: RunState, errand: ErrandRow | null, read: boolean): Promise<{ end: RunEnd; ended: ErrandNext | null } | null> {
-    const access = await errandAccess(t, this.deps.config, run, state, errand);
-    if (access === "ok") {
-      if (read) {
-        await t.query(
-          "update agent_runs set errand_revision = case when errand_step = 'extension' then errand_revision else $2 end, errand_thread_seq = $3 where id = $1",
-          [run.id, errand!.revision, errand!.threadSeq],
-        );
-      }
-      return null;
-    }
+    const access = await errandAccess(t, this.deps.config, run, state, errand, read);
+    if (access === "ok") return null;
     if (access === "no_access" || errand === null) return { end: ACCESS_ENDED, ended: null };
     await t.query("update agent_runs set interrupted = coalesce(interrupted, 'access_ended') where id = $1", [run.id]);
     const ended = await endErrand(t, errand.id, access === "switch" ? "unavailable" : "declined", access === "switch" ? { cause: "switch" } : {});
@@ -1626,6 +1680,8 @@ export class DbAgentPort implements AgentPort {
     // Errands: the completed rounds that had a tool call before this one (`ask_agent` is refused after any); this round now has one.
     const rounds = flags.roundsWithResults;
     flags.roundCalled = true;
+    // An ask may make an errand that owes its opening here: this reply's end takes it (`recordIn`), before what waited.
+    if (call.name === ASK_AGENT) flags.asked = true;
     const scope: RunScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, mark: flags.mark, shownFrom: flags.tools.shownFrom, ...web, ...(rounds > 0 ? { roundsWithResults: rounds } : {}) };
     return box.run(scope, call, signal);
   }
@@ -1844,7 +1900,7 @@ export class DbAgentPort implements AgentPort {
     try {
       const posted = await this.deps.db.tx(async (t) => {
         const reply: AgentReply = { ...said, refs: flags?.tools?.refs ?? null, ...(flags?.material === true ? { material: true } : {}) };
-        return postAsAgent(t, run.agentId, run.conversationId, run.id, reply, mark, this.deps.config, as);
+        return postAsAgent(t, run.agentId, run.conversationId, run.id, reply, mark, this.deps.config, as, flags?.errandId);
       });
       // The access ended meanwhile (a social reply), or an errand's turn was refused at its post: the run was marked in that
       // transaction, which committed.
@@ -2009,9 +2065,12 @@ export class DbAgentPort implements AgentPort {
     const { config } = this.deps;
     {
       const agent = await lockAgent(t, run.agentId, run.conversationId);
-      // A run that serves an errand: the errand's row before the run's (L2).
-      const errand = await lockErrandOf(t, run.id);
+      // A run that serves an errand: the errand's row before the run's (L2). The reply that asked (`ask_agent`): what an errand owes of
+      // its Agent here, before the run's (and the account's, which settlement takes), taken at its end below. Any other run: nothing.
+      const errand = await this.errandOf(t, run);
+      const owes = errand === null && this.flags.get(run.id)?.asked === true && config.errands.enabled ? await lockOwedHere(t, run.agentId, run.conversationId) : false;
       const state = await t.query<RunState>(`select ${RUN_STATE} from agent_runs where id = $1 for update`, [run.id]);
+      if (state.rows[0]) this.sameErrand(run, state.rows[0]);
       if (state.rows[0]?.status !== "running") {
         const current = await t.query<RunRow>(`select ${RUN_COLUMNS} from agent_runs r where r.id = $1`, [run.id]);
         if (!current.rows[0]) return null;
@@ -2054,7 +2113,7 @@ export class DbAgentPort implements AgentPort {
       // consumption takes what waited (runs.ts `takeDeferred`), in this same transaction.
       const retried = transientFailure(final) && !state.rows[0].stop_asked ? await scheduleAutoRetry(t, run.id, agent, run.conversationId, now, config) : null;
       // Errands (B2b): the engine for a run that serves one; for any run, what an errand owes of the Agent here, before what waited.
-      const errandNext = retried !== null && "retry" in retried ? null : await errandAfterEnd(t, config, run, state.rows[0], errand, final);
+      const errandNext = retried !== null && "retry" in retried ? null : await errandAfterEnd(t, config, run, state.rows[0], errand, final, owes);
       const next = retried !== null && "retry" in retried ? nextOf(null) : await takeDeferred(t, agent, run.conversationId, Number(state.rows[0].covers_seq ?? 0), config);
       return {
         ended,
@@ -2197,7 +2256,7 @@ const REFUSED_METRIC: Readonly<Record<RefusedBy, string | null>> = {
 };
 
 /** A run's flags as an attempt starts. */
-const freshFlags = (): RunFlags => ({ stop: false, silenced: false, place: "own", mark: null, money: null, model: null, leftOut: null, tools: null, shownNotes: 0, roundsWithResults: 0, roundCalled: false, material: false, errand: null });
+const freshFlags = (): RunFlags => ({ stop: false, silenced: false, place: "own", mark: null, money: null, model: null, leftOut: null, tools: null, shownNotes: 0, roundsWithResults: 0, roundCalled: false, material: false, errand: null, asked: false });
 
 export function createAgentPort(deps: AgentPortDeps): DbAgentPort {
   return new DbAgentPort(deps);
@@ -2267,7 +2326,7 @@ export async function recoverRuns(
  */
 async function recoverRun(t: Tx, config: Config, runId: string, log: Pick<FastifyBaseLogger, "warn">, now: Date, progress = false): Promise<Recovered | null> {
   const of = (
-    await t.query<{ agent_id: string | null; conversation_id: string | null }>("select agent_id, conversation_id from agent_runs where id = $1", [runId])
+    await t.query<{ agent_id: string | null; conversation_id: string | null; errand_id: string | null }>("select agent_id, conversation_id, errand_id from agent_runs where id = $1", [runId])
   ).rows[0];
   if (!of) return null;
   // A reply has its Agent and conversation; a persona draft has neither.
@@ -2275,8 +2334,10 @@ async function recoverRun(t: Tx, config: Config, runId: string, log: Pick<Fastif
     of.agent_id !== null && of.conversation_id !== null
       ? { agent: await lockAgent(t, of.agent_id, of.conversation_id), conversationId: of.conversation_id }
       : null;
-  // A run that serves an errand: the errand's row before the run's (L2).
-  const errand = reply === null ? null : await lockErrandOf(t, runId);
+  // A run that serves an errand: the errand's row before the run's (L2). Any other reply, while errands are on: what an errand owes of
+  // its Agent here (it may be the asking reply, lost before its end took it), locked before the run's row too.
+  const errand = reply === null ? null : await lockErrandOf(t, runId, of.errand_id);
+  const owes = reply !== null && of.errand_id === null && config.errands.enabled ? await lockOwedHere(t, reply.agent.id, reply.conversationId) : false;
   const state = (await t.query<RunState>(`select ${RUN_STATE} from agent_runs where id = $1 for update`, [runId])).rows[0];
   if (state?.status !== "running") return null;
   const posted =
@@ -2313,7 +2374,7 @@ async function recoverRun(t: Tx, config: Config, runId: string, log: Pick<Fastif
   const retried = transientFailure(end) && !state.stop_asked ? await scheduleAutoRetry(t, runId, agent, conversationId, now, config) : null;
   // Errands (B2b): the engine for a run that serves one (a run lost to a restart is run again once); for any run, what an errand owes
   // of the Agent here, before what waited.
-  const errandNext = retried !== null && "retry" in retried ? null : await errandAfterEnd(t, config, { agentId: agent.id, conversationId }, state, errand, end);
+  const errandNext = retried !== null && "retry" in retried ? null : await errandAfterEnd(t, config, { agentId: agent.id, conversationId }, state, errand, end, owes);
   const { run: next, ...told } = retried !== null && "retry" in retried ? nextOf(null) : await takeDeferred(t, agent, conversationId, Number(state.covers_seq ?? 0), config);
   return {
     runs: next ? [ended, next] : [ended],
