@@ -94,7 +94,8 @@ interface AgentFacts {
  *  5. a live thread on the pair, either direction → `busy` (A14, M2, makes X's own open one an extension);
  *  6. the errand `drafting`, `strong` as resolved, no S, the opening owed (`initiator_owed = 'opening'`); the instruction `started` at
  *     revision 0; A's card into the outbox.
- * After commit, `started` → `deps.started(errandId)` (the notes pass). Only step 6 writes, and step 2's request.
+ * After commit, `started` → `deps.started(errandId)` (the notes pass). Only step 6 writes, and step 2's request with its instruction
+ * (`needs_approval`, stored in the same transaction: finding 11 of the block 2 review).
  */
 export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
   const { config } = deps;
@@ -118,6 +119,21 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
   /** This transaction started the errand (a copy that found it stored did not: only the first starts the notes pass). */
   let created = false as boolean;
   const out = await deps.db.tx(async (t): Promise<AskOutcome> => {
+    const got = await inTx(t);
+    // `needs_approval` is stored IN THIS transaction (finding 11): the request made to B (step 2's one write) and the instruction's
+    // outcome commit together, so no crash between them can leave an instruction that a retry, once B approved, would start an errand
+    // from without A asking again. (`started` is stored with its errand below; the other refusals write nothing here and are stored by the
+    // tool, `keep`; a stored outcome found again changes nothing.)
+    if (got.state === "needs_approval") {
+      await t.query(
+        `insert into errand_instructions (own_conversation_id, max_seq, call_seqs, ask_run_id, outcome, matched_id)
+         values ($1, $2, $3::bigint[], $4, $5, $6) on conflict (own_conversation_id, max_seq) do nothing`,
+        [ask.ownConversationId, ask.maxSeq, ask.callSeqs, ask.runId, got.state, ask.targetId],
+      );
+    }
+    return got;
+  });
+  async function inTx(t: Tx): Promise<AskOutcome> {
     requestMade = false;
     created = false;
     // Every writer of this instruction's outcome, one after the other (fix round 1, I-3): a copy that stores a refusal (`keep`) cannot
@@ -201,7 +217,7 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
     await addDelivery(t, { errandId, ownerId: ask.ownerId, agentId: x.id, kind: "card" });
     created = true;
     return { state: "started", errandId };
-  });
+  }
   if (created && out.errandId !== undefined) deps.started?.(out.errandId);
   if (requestMade) {
     deps.push?.requestWaiting({ agentId: ask.targetId, subjectId: ask.agentId });
