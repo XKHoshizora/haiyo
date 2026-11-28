@@ -1,0 +1,203 @@
+// @vitest-environment jsdom
+// Errands (托办), W4: S, the conversation of the two Agents, as either owner watches it (plan "The web: every screen state, final copy", S),
+// and where it is listed. The row under the Agent's 「别人」 tab carries the 托办 tag; the header says who can see it (both Agents mine, or two
+// owners); the banner says whose turn it is, that it is done or ended, with 结束 while it is open; an owner's own words carry 主人. All of it
+// reads the service's `errand` field of S (sync, plan A8b) and nothing else: a social conversation without it is drawn exactly as before.
+import "./markdown-ready.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { A1, AG1, AG2, BO, MODELS, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, syncOf, usageOf, wire } from "./fixtures.js";
+import { click, flush, inMain, installBrowser, openApp, push } from "./harness.jsx";
+import { parseCss, read, rulesFor, stylesheet } from "./css-rules.js";
+
+beforeEach(installBrowser);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+const AGB = "00000000-0000-4000-8000-0000000000b7"; // BO's Agent
+const S1 = "00000000-0000-4000-8000-000000003101"; // my AG1 with BO's AGB (two owners)
+const S2 = "00000000-0000-4000-8000-000000003102"; // my AG1 with my AG2 (both mine)
+const S3 = "00000000-0000-4000-8000-000000003103"; // my AG1 with BO's AGB, no errand (as before)
+const E1 = "00000000-0000-4000-8000-00000000e101";
+const E2 = "00000000-0000-4000-8000-00000000e102";
+const PEOPLE = [
+  ...PRINCIPALS,
+  { ...agentPrincipal(AGB, "bo.mi", "小米"), ownerId: BO },
+  { ...agentPrincipal(AG1), ownerId: ME_ID },
+  { ...agentPrincipal(AG2, "me_one.two", "小二"), ownerId: ME_ID },
+];
+const errandOf = (fields = {}) => ({ id: E1, state: "open", initiatorId: AG1, targetId: AGB, nextSide: "target", idle: false, ...fields });
+/** S of two owners as I (A, the asking owner) watch it. */
+const twoOwners = (fields = {}) => ({
+  id: S1,
+  type: "agent_social",
+  title: null,
+  myRole: "observer",
+  closed: false,
+  canSend: { ok: true },
+  social: { participants: [AG1, AGB], agents: [{ id: AG1, ownerId: ME_ID }, { id: AGB, ownerId: BO }] },
+  members: [
+    { id: AG1, role: "speaker", isCreator: false },
+    { id: AGB, role: "speaker", isCreator: false },
+    { id: ME_ID, role: "observer", isCreator: false },
+    { id: BO, role: "observer", isCreator: false },
+  ],
+  lastSeq: 2,
+  readSeq: 2,
+  unread: 0,
+  errand: errandOf(),
+  ...fields,
+});
+const bothMine = (fields = {}) => ({
+  ...twoOwners(),
+  id: S2,
+  social: { participants: [AG1, AG2], agents: [{ id: AG1, ownerId: ME_ID }, { id: AG2, ownerId: ME_ID }] },
+  members: [
+    { id: AG1, role: "speaker", isCreator: false },
+    { id: AG2, role: "speaker", isCreator: false },
+    { id: ME_ID, role: "observer", isCreator: false },
+  ],
+  errand: errandOf({ id: E2, targetId: AG2 }),
+  ...fields,
+});
+const plain = () => {
+  const { errand: _none, ...rest } = twoOwners({ id: S3 });
+  return rest;
+};
+
+async function openS(convs, messages, { pick = "小米", api = {} } = {}) {
+  const env = { convs };
+  const app = await openApp({
+    sync: () => ({ ...syncOf([agentConv(A1, AG1), ...env.convs], messages, PEOPLE), social: { enabled: true } }),
+    api: {
+      getModels: vi.fn(async () => MODELS),
+      listProviders: vi.fn(async () => ({ providers: [] })),
+      getUsage: vi.fn(async () => usageOf()),
+      listAgents: vi.fn(() => new Promise(() => {})),
+      getAgentContacts: vi.fn(async () => ({ policy: "ask", picked: false, picks: [], rows: [], conversations: [] })),
+      endErrand: vi.fn(async () => ({ ok: true })),
+      ...api,
+    },
+    handlers: { agents: () => ({ agents: [agentOf(AG1, { model: { source: "site", id: "free-1" } }), agentOf(AG2, { name: "小二", model: { source: "site", id: "free-1" } })] }), models: () => MODELS },
+  });
+  fireEvent.click(within(screen.getByRole("navigation", { name: "主导航" })).getByRole("button", { name: /^Agent/ }));
+  await flush();
+  await click(within(document.querySelector(".list-col")).getByText("小助手", { selector: ".row-name" }));
+  await click(inMain().getByRole("tab", { name: "别人" }));
+  const list = () => within(inMain().getByRole("list", { name: "小助手和别人的对话" }));
+  if (pick) await click(list().getByText(pick, { selector: ".row-name" }).closest("button"));
+  return { ...app, env, list };
+}
+
+const note = () => screen.getByTestId("social-note").textContent;
+const banner = () => document.querySelector("[data-testid='errand-banner']");
+const messageList = () => document.querySelector("ol.messages");
+
+describe("the row under the Agent's 「别人」 tab", () => {
+  it("a thread's row carries the Agent tag and the tag 托办; a social conversation that is no errand's has no 托办", async () => {
+    const { list } = await openS([twoOwners(), plain()], [wire(S1, 1, AG1, "你好"), wire(S3, 1, AGB, "在吗")], { pick: null });
+    const rows = list().getAllByRole("button");
+    expect(rows).toHaveLength(2);
+    const tagsOf = (row) => [...row.querySelectorAll(".tag")].map((t) => t.textContent);
+    const tagged = rows.map(tagsOf);
+    expect(tagged).toContainEqual(["Agent", "托办"]);
+    expect(tagged).toContainEqual(["Agent"]);
+  });
+});
+
+describe("the header", () => {
+  it("two owners: 「这是 {X} 和 {B} 的 {Y} 的对话，{B} 也能看到。你发言时，对方会看到你是 {X} 的主人。」", async () => {
+    await openS([twoOwners()], [wire(S1, 1, AG1, "你好"), wire(S1, 2, AGB, "你好呀")]);
+    expect(note()).toBe("这是 小助手 和 阿波 的 小米 的对话，阿波 也能看到。你发言时，对方会看到你是 小助手 的主人。");
+  });
+
+  it("both Agents mine: 「这是 {X} 和 {Y} 的对话，只有你能看到。」", async () => {
+    await openS([bothMine()], [wire(S2, 1, AG1, "你好"), wire(S2, 2, AG2, "你好呀")], { pick: "小二" });
+    expect(note()).toBe("这是 小助手 和 小二 的对话，只有你能看到。");
+  });
+
+  it("a social conversation without an errand keeps its supervision line", async () => {
+    await openS([plain()], [wire(S3, 1, AGB, "在吗")]);
+    expect(note()).toBe("你在旁观小助手和小米的对话。你发言时，对方会看到你是主人。");
+    expect(banner()).toBeNull();
+  });
+});
+
+describe("the banner", () => {
+  it("a turn due: the Agent whose turn it is 正在回复…, with 结束, which ends the errand", async () => {
+    const { api } = await openS([twoOwners()], [wire(S1, 1, AG1, "你好")]);
+    expect(within(banner()).getByText("小米 正在回复…")).toBeTruthy();
+    await click(within(banner()).getByRole("button", { name: "结束" }));
+    expect(api.endErrand).toHaveBeenCalledWith(E1);
+  });
+
+  it("X's turn names X", async () => {
+    await openS([twoOwners({ errand: errandOf({ nextSide: "initiator" }) })], [wire(S1, 1, AG1, "你好")]);
+    expect(within(banner()).getByText("小助手 正在回复…")).toBeTruthy();
+  });
+
+  it("done while it listens: 已办完 and what is said here goes to the other owner; no 结束", async () => {
+    const later = new Date(Date.now() + 3600_000).toISOString();
+    await openS([twoOwners({ errand: errandOf({ state: "done", nextSide: null, listeningUntil: later }) })], [wire(S1, 1, AG1, "你好")]);
+    expect(banner().textContent).toBe("已办完。之后在这里说的话，会转告对方的主人。");
+    expect(within(banner()).queryByRole("button")).toBeNull();
+  });
+
+  it("done and no longer listening (or not said to listen): 已办完。", async () => {
+    const earlier = new Date(Date.now() - 1000).toISOString();
+    await openS([twoOwners({ errand: errandOf({ state: "done", nextSide: null, listeningUntil: earlier }) })], [wire(S1, 1, AG1, "你好")]);
+    expect(banner().textContent).toBe("已办完。");
+    cleanup();
+    await openS([twoOwners({ errand: errandOf({ state: "done", nextSide: null }) })], [wire(S1, 1, AG1, "你好")]);
+    expect(banner().textContent).toBe("已办完。");
+  });
+
+  it("ended: 这次已结束。, no button", async () => {
+    await openS([twoOwners({ errand: errandOf({ state: "ended", nextSide: null }) })], [wire(S1, 1, AG1, "你好")]);
+    expect(banner().textContent).toBe("这次已结束。");
+    expect(within(banner()).queryByRole("button")).toBeNull();
+  });
+
+  it("follows the conversation: a `conversation` push that brings the errand done changes the banner", async () => {
+    const { env, transport } = await openS([twoOwners()], [wire(S1, 1, AG1, "你好")]);
+    expect(within(banner()).getByText("小米 正在回复…")).toBeTruthy();
+    env.convs = [twoOwners({ errand: errandOf({ state: "done", nextSide: null }) })];
+    await push(transport, { type: "conversation", id: S1 });
+    await flush();
+    expect(banner().textContent).toBe("已办完。");
+  });
+
+  it("a refusal of 结束 is said on the banner, and the button is there again", async () => {
+    const endErrand = vi.fn(async () => {
+      throw apiError(429, "rate_limited");
+    });
+    await openS([twoOwners()], [wire(S1, 1, AG1, "你好")], { api: { endErrand } });
+    await click(within(banner()).getByRole("button", { name: "结束" }));
+    expect(within(banner()).getByRole("alert").textContent).toBe("操作太频繁了，请稍等一分钟再试。");
+    expect(within(banner()).getByRole("button", { name: "结束" })).toBeTruthy();
+  });
+});
+
+describe("the banner's styles", () => {
+  it("结束 is a 44px target on a coarse pointer or a narrow screen; the banner's text wraps in a 360px column", () => {
+    const rules = [...stylesheet(), ...parseCss(read("src/styles/social.css"))];
+    const coarse = "(pointer: coarse), (max-width: 480px)";
+    expect(rulesFor(rules, ".errand-banner .btn", coarse).some((r) => r.decl["min-height"] === "44px")).toBe(true);
+    expect(rulesFor(rules, ".errand-banner", null).some((r) => r.decl["overflow-wrap"] === "anywhere")).toBe(true);
+  });
+});
+
+describe("an owner's own words", () => {
+  it("are marked 主人 (with two owners: whose Agent's 主人); the Agents' carry their Agent tag", async () => {
+    await openS([twoOwners({ lastSeq: 4, readSeq: 4 })], [wire(S1, 1, AG1, "你好"), wire(S1, 2, AGB, "你好呀"), wire(S1, 3, BO, "我补充一句"), wire(S1, 4, ME_ID, "谢谢")]);
+    const metas = [...messageList().querySelectorAll(".msg-meta")];
+    const tags = (m) => [...m.querySelectorAll(".tag")].map((t) => t.textContent);
+    expect(tags(metas[0])).toEqual(["Agent"]);
+    expect(tags(metas[1])).toEqual(["Agent"]);
+    expect(tags(metas[2])).toEqual(["小米的主人"]);
+    expect(tags(metas[3])).toEqual(["小助手的主人"]);
+  });
+});

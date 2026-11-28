@@ -288,7 +288,23 @@ function metadata(entry) {
     members: entry.members ?? [],
     createdAt: entry.createdAt ?? null,
     // A social conversation: its participants and their Agents (`agent_social` only; nothing owner-only).
-    ...(entry.type === "agent_social" ? { social: entry.social ?? null } : {}),
+    // Its errand (托办; plan A8b, for an observing owner only): what the page reads of the thread, or null for one that is no errand's.
+    ...(entry.type === "agent_social" ? { social: entry.social ?? null, errand: errandField(entry.errand) } : {}),
+  };
+}
+
+const ERRAND_STATES = new Set(["drafting", "holding", "open", "done", "ended"]);
+/** S's `errand` as the service sent it (`{id, state, initiatorId, targetId, nextSide, idle}`, `listeningUntil` when it says it), or null. */
+function errandField(errand) {
+  if (!errand || typeof errand !== "object" || typeof errand.id !== "string" || !ERRAND_STATES.has(errand.state)) return null;
+  return {
+    id: errand.id,
+    state: errand.state,
+    initiatorId: typeof errand.initiatorId === "string" ? errand.initiatorId : null,
+    targetId: typeof errand.targetId === "string" ? errand.targetId : null,
+    nextSide: errand.nextSide === "initiator" || errand.nextSide === "target" ? errand.nextSide : null,
+    idle: errand.idle === true,
+    listeningUntil: typeof errand.listeningUntil === "string" ? errand.listeningUntil : null,
   };
 }
 

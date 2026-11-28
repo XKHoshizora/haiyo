@@ -982,7 +982,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     convs[conv.id] = {
       id: conv.id,
       type: direct ? "human" : agentChat ? "agent" : socialChat ? "social" : "group",
-      ...(socialChat ? { social: conv.social ?? null } : {}),
+      ...(socialChat ? { social: conv.social ?? null, errand: conv.errand ?? null } : {}),
       agentId: conv.agentId ?? null,
       agent: conv.agent ?? null,
       run,
