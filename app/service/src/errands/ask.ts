@@ -6,11 +6,15 @@ import type { Config } from "../config.ts";
 import { lockConversation } from "../conversations/store.ts";
 import type { Db, Tx } from "../db.ts";
 import { modelUsable } from "../models/resolve.ts";
+import type { Notifier } from "../push/notify.ts";
+import { addContact } from "../social/agent-contacts.ts";
+import type { SocialEvents } from "../social/events.ts";
 import { orderedPair, lockPairs } from "../social/pair.ts";
 import type { Judge } from "../judge/client.ts";
 import { handleOf } from "../principals/store.ts";
 import { discoverable, reach } from "../social/reach.ts";
 import { intent } from "./judge.ts";
+import { threadsReached } from "./limits.ts";
 import { reducedText, resolveRecipient, type Resolution } from "./recipient.ts";
 import type { AskTool } from "./seams.ts";
 import { addDelivery } from "./store.ts";
@@ -28,9 +32,13 @@ export interface AskDeps {
     Config,
     "errands" | "social" | "others" | "siteModels" | "siteTimezone" | "agentRunsPerMinute" | "agentOthersRunsPerMinute" | "agentCallerRunsPerMinute"
   >;
-  log: Pick<FastifyBaseLogger, "info">;
+  log: Pick<FastifyBaseLogger, "info" | "error">;
   /** Called after an ask that started an errand has committed: the notes pass (A6a), which takes its lease first. */
   started?: (errandId: string) => void;
+  /** After an ask that made a request to B has committed: B's phone is told someone waits (as the add route does; never waited for). */
+  push?: Pick<Notifier, "requestWaiting">;
+  /** After an ask that made a request to B has committed: A and B refetch their lists. */
+  social?: Pick<SocialEvents, "emit">;
 }
 
 /** One ask, as the tool resolved it: who asks (A, through X), whom (Y), from which instruction (the asking run's calls in A's own conversation). */
@@ -86,15 +94,18 @@ interface AgentFacts {
  * order: the pair locks of (A, B) and (X, Y) → S's row when the pair has one → both Agents' rows, in one statement → accounts.
  *  0. an instruction stored already for (A's own conversation, `maxSeq`) → its outcome, nothing written (two copies of one ask);
  *  1. X deleted or paused → throws; Y gone (no Agent, deleted), or another owner's Y not discoverable to A and to X → `not_named`;
- *  2. another owner's Y: `crossOwner` off → `not_named`; `reach(X, Y, 'social')`: `ok` goes on, `gone` → `not_named`, `blocked` / `barred`
- *     → `declined`, `no_access` → `unavailable` (A5 replaces this arm with what B's policy gives X, and adds A's daily numbers);
+ *  2. another owner's Y (A5): `crossOwner` off → `not_named`; `reach(X, Y, 'social')`: `gone` → `not_named`, `blocked` / `barred` →
+ *     `declined`; A's daily numbers reached (`threadsReached`: threads that reached `open` today, 10 in all or 2 toward B's Agents) →
+ *     `limit`; `ok` goes on; `no_access` → what B's policy gives X now (`policyGives`): let in → goes on, no row written (the post writes
+ *     it, A9); a request → made here, `needs_approval` (after commit B is pushed when this ask made it, and A and B refetch); a cooldown →
+ *     `declined`;
  *  3. Y paused, with no model, or its model not there to call → `unavailable`;
  *  4. the accounts of A and B in id order; the same owner: A's own minute (`overLaneLimit`); else A's calls a minute on others' Agents →
  *     `too_often`;
  *  5. a live thread on the pair, either direction → `busy` (A14, M2, makes X's own open one an extension);
  *  6. the errand `drafting`, `strong` as resolved, no S, the opening owed (`initiator_owed = 'opening'`); the instruction `started` at
  *     revision 0; A's card into the outbox.
- * After commit, `started` → `deps.started(errandId)` (the notes pass). Only step 6 writes.
+ * After commit, `started` → `deps.started(errandId)` (the notes pass). Only step 6 writes, and step 2's request.
  */
 export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
   const { config } = deps;
@@ -102,7 +113,10 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
   const targetOwner = owners.rows[0]?.owner_id;
   if (targetOwner === undefined) return { state: "not_named" };
   const cross = targetOwner !== ask.ownerId;
+  /** Step 2 made a request to B in this transaction (told after commit). */
+  let requestMade = false as boolean;
   const out = await deps.db.tx(async (t): Promise<AskOutcome> => {
+    requestMade = false;
     await lockPairs(t, [
       [ask.ownerId, targetOwner],
       [ask.agentId, ask.targetId],
@@ -134,7 +148,15 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
       const r = await reach(t, x.id, y.id, "social", config);
       if (r === "gone") return { state: "not_named" };
       if (r === "blocked" || r === "barred") return { state: "declined" };
-      if (r === "no_access") return { state: "unavailable" };
+      if (await threadsReached(t, config, ask.ownerId, targetOwner, new Date())) return { state: "limit" };
+      if (r === "no_access") {
+        const given = await policyGives(t, config, x.id, y.id);
+        if (given === "not_named" || given === "declined") return { state: given };
+        if (given !== "let_in") {
+          requestMade = given.created;
+          return { state: "needs_approval" };
+        }
+      }
     }
 
     if (y.paused) return { state: "unavailable" };
@@ -167,7 +189,31 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
     return { state: "started", errandId };
   });
   if (out.state === "started" && out.errandId !== undefined) deps.started?.(out.errandId);
+  if (requestMade) {
+    deps.push?.requestWaiting({ agentId: ask.targetId, subjectId: ask.agentId });
+    deps.social?.emit([ask.ownerId, targetOwner], deps.log);
+  }
   return out;
+}
+
+/**
+ * What B's policy gives X on Y now, when X has no row `reach` passes (`no_access`), decided by THE add flow (`addContact`, which takes the
+ * locks this transaction holds already: the pair locks, S's row, Y's row) so that the ask and the opening's post (A9) never decide it two
+ * ways. Inside a savepoint: let in → everything the add wrote (the live row, S, `social_opened`) is rolled back and `let_in` answered — the
+ * row is the post's to write (K4: 撤回 leaves no relationship behind); a request → kept (`created`: this call made it; false: one was
+ * waiting already, nothing changed); a cooldown → `declined`, rolled back; anything else (`not_found`, `is_yours`) → `not_named`.
+ */
+async function policyGives(t: Tx, config: AskDeps["config"], x: string, y: string): Promise<"let_in" | "declined" | "not_named" | { created: boolean }> {
+  await t.query("savepoint errand_policy");
+  const added = await addContact(t, config, x, y);
+  if ("refused" in added || added.state === "live") {
+    await t.query("rollback to savepoint errand_policy");
+    await t.query("release savepoint errand_policy");
+    if (!("refused" in added)) return "let_in";
+    return added.refused === "cooldown" ? "declined" : "not_named";
+  }
+  await t.query("release savepoint errand_policy");
+  return { created: added.created };
 }
 
 export interface AskToolDeps extends AskDeps {
