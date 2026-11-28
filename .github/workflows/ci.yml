@@ -122,6 +122,9 @@ jobs:
       # Needs no install: it only reads the sample files and the service sources.
       - run: node scripts/calibrate-memory.mjs --check
         working-directory: app/service
+      # The errand benches: a bench file not written yet is "missing (pending)"; add --require-all once all four have landed.
+      - run: node scripts/calibrate-errands.mjs --check
+        working-directory: app/service
 
   web:
     name: web lint, tests, build
