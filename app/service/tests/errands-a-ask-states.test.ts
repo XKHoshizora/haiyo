@@ -6,7 +6,7 @@ import { INTENT_QUESTION } from "../src/errands/judge.ts";
 import { startNotesPass } from "../src/errands/notes.ts";
 import { readErrand } from "../src/errands/store.ts";
 import { JudgeError } from "../src/judge/client.ts";
-import { signUp, type Actor } from "./helpers/actors.ts";
+import { befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
@@ -77,6 +77,13 @@ async function run(owner: Actor, agent: AgentOf, seqs: number[]): Promise<string
   return rows[0]!.id;
 }
 
+/** X's final reply of asking run `runId` (its client_txn the run's id): what A8 needs before a turn can answer an ask-back. */
+async function reply(runId: string, text: string): Promise<number> {
+  const seq = await message(x.own, x.id, text);
+  await db.query("update messages set client_txn = $3 where conversation_id = $1 and seq = $2", [x.own, seq, runId]);
+  return seq;
+}
+
 /** A turn of A's in X's own conversation, and the tool asked from its run. */
 async function turn(text: string, c?: Config) {
   const seq = await message(x.own, a.id, text);
@@ -109,12 +116,19 @@ beforeEach(async () => {
 });
 
 describe("the ask tool", () => {
-  test("a handle, intent yes: started, strong; counted errand_gate once", async () => {
+  test("a handle, intent yes: started — WEAK with a live row only (R-b: STRONG by handle needs own, history or a friend's); counted errand_gate once", async () => {
     const { got } = await turn(`让 @${y.handle} 帮我问问`);
     expect(got).toEqual({ state: "started" });
     const e = (await db.query<{ id: string }>("select id from errands")).rows[0]!;
-    expect((await readErrand(db, e.id))!).toMatchObject({ targetId: y.id, strong: true, state: "drafting" });
+    expect((await readErrand(db, e.id))!).toMatchObject({ targetId: y.id, strong: false, state: "drafting" });
     expect(gates()).toEqual(["started"]);
+  });
+
+  test("R-b: a handle of a friend's Agent → STRONG", async () => {
+    await befriend(app, a, b);
+    expect((await turn(`让 @${y.handle} 帮我问问`)).got).toEqual({ state: "started" });
+    const e = (await db.query<{ id: string }>("select id from errands")).rows[0]!;
+    expect((await readErrand(db, e.id))!).toMatchObject({ targetId: y.id, strong: true });
   });
 
   test("the same run asking twice, an automatic retry and the owner's 重试: one instruction, the same outcome", async () => {
@@ -144,31 +158,33 @@ describe("the ask tool", () => {
     expect((await tool()({ runId: retry, agentId: x.id, ownerId: a.id, conversationId: x.own })).state).toBe("started");
   });
 
-  test("intent no: not_asked, stored; no errand", async () => {
+  test("intent no: not_asked, stored (no Agent matched: matched_id null); no errand", async () => {
     judge.answer(() => ({ intent: intentIs(0.2) }));
     expect((await turn(`@${y.handle} 昨天说得对`)).got.state).toBe("not_asked");
-    expect((await db.query("select outcome, matched_id from errand_instructions")).rows).toEqual([{ outcome: "not_asked", matched_id: y.id }]);
+    expect((await db.query("select outcome, matched_id from errand_instructions")).rows).toEqual([{ outcome: "not_asked", matched_id: null }]);
     expect(await count("errands")).toBe(0);
   });
 
-  test("whose, then 「对，小林的」: the two turns resolve together — started, strong", async () => {
+  test("whose, then 「对，小林的」: the two turns resolve together — started, WEAK (a name with its owner's name, resolver v4)", async () => {
     const first = await turn("让阿默去问问明天的安排");
     expect(first.got).toEqual({ state: "whose", handles: [y.handle] });
-    expect(judge.calls).toHaveLength(0);
-    await message(x.own, x.id, "是小林的阿默吗？");
+    // v4: the key is judged before eligibility (A7.5 before A7.9).
+    expect(judge.calls).toHaveLength(1);
+    expect(JSON.parse(judge.calls[0]!.state)).toEqual({ said: "让阿默去问问明天的安排", who: "阿默" });
+    await reply(first.runId, "是小林的阿默吗？");
     const second = await turn("对，小林的");
     expect(second.got.state).toBe("started");
     const e = (await db.query<{ id: string }>("select id from errands")).rows[0]!;
-    expect((await readErrand(db, e.id))!).toMatchObject({ targetId: y.id, strong: true });
-    // The judge was shown both turns' words, and the name they matched.
-    expect(JSON.parse(judge.calls[0]!.state)).toEqual({ said: "让阿默去问问明天的安排\n对，小林的", who: "阿默" });
+    expect((await readErrand(db, e.id))!).toMatchObject({ targetId: y.id, strong: false });
+    // The judge was shown both turns' words, exactly as typed, and the name's typed text.
+    expect(JSON.parse(judge.calls[1]!.state)).toEqual({ said: "让阿默去问问明天的安排\n对，小林的", who: "阿默" });
   });
 
   test("the started instruction is BOTH turns (fix round 1, I-2): its call seqs, and the full instruction the notes pass reads", async () => {
     const one = await message(x.own, a.id, "让阿默去问问明天的安排");
     const firstRun = await run(a, x, [one]);
     expect((await tool()({ runId: firstRun, agentId: x.id, ownerId: a.id, conversationId: x.own })).state).toBe("whose");
-    await message(x.own, x.id, "是小林的阿默吗？");
+    await reply(firstRun, "是小林的阿默吗？");
     const second = await turn("对，小林的");
     expect(second.got.state).toBe("started");
     const two = Number((await db.query<{ s: string }>("select max(seq)::text as s from messages where conversation_id = $1 and sender_id = $2", [x.own, a.id])).rows[0]!.s);
@@ -188,16 +204,26 @@ describe("the ask tool", () => {
     // X's reply failed: the owner never saw 「是谁的阿默？」, and writes again.
     expect((await turn("对，小林的")).got.state).toBe("not_named");
     expect(await count("errands")).toBe(0);
-    expect(judge.calls).toHaveLength(0);
+    // (Only the first turn's key was judged.)
+    expect(judge.calls).toHaveLength(1);
+  });
+
+  test("a message of X's that is not the asking run's own reply does not open the ask-back (A8)", async () => {
+    expect((await turn("让阿默去问问明天的安排")).got.state).toBe("whose");
+    await message(x.own, x.id, "是小林的阿默吗？");
+    expect((await turn("对，小林的")).got.state).toBe("not_named");
+    expect(judge.calls).toHaveLength(1);
   });
 
   test("whose, then an unrelated message: not_named; and the turn after reads back one turn only", async () => {
-    expect((await turn("让阿默去问问")).got.state).toBe("whose");
-    await message(x.own, x.id, "是谁的阿默？");
-    expect((await turn("今天天气不错")).got.state).toBe("not_named");
-    await message(x.own, x.id, "好的");
+    const first = await turn("让阿默去问问");
+    expect(first.got.state).toBe("whose");
+    await reply(first.runId, "是谁的阿默？");
+    const second = await turn("今天天气不错");
+    expect(second.got.state).toBe("not_named");
+    await reply(second.runId, "好的");
     expect((await turn("对，小林的")).got.state).toBe("not_named");
-    expect(judge.calls).toHaveLength(0);
+    expect(judge.calls).toHaveLength(1);
     expect((await db.query("select outcome from errand_instructions order by max_seq")).rows.map((r) => r.outcome)).toEqual(["whose", "not_named", "not_named"]);
   });
 

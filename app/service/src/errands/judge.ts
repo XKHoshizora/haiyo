@@ -4,7 +4,6 @@ import { judgementsOn } from "../agents/proactive/decide.ts";
 import type { Config } from "../config.ts";
 import type { Db, Queryable } from "../db.ts";
 import type { Answer, Judge, Question } from "../judge/client.ts";
-import type { Span } from "./recipient.ts";
 
 /**
  * Errands (托办), lane A, A2: every errand question to the site's judgement model goes through `askErrandJudge` (docs/design/2026-11-28-
@@ -51,7 +50,7 @@ export const INTENT_QUESTION = {
   positive: ["ask_contact"],
 } as const;
 
-/** INTENT's state: A's reduced words, unmarked and verbatim, and the matched text of the one Agent they resolved to. */
+/** INTENT's state: A's words, unmarked and verbatim, and the typed text of the one key it asks about. */
 const intentState = (said: string, who: string): string => JSON.stringify({ said, who });
 
 // ---------- the notes pass, batched: USE (a note outside the vault) and RELATED (a vault note), noul, up to `notesPerCall` notes a call.
@@ -165,20 +164,20 @@ type Refusal = "no_judge" | "owner" | "share" | "site" | "unread";
  * the other), the owner's errand calls today below `judgePerOwnerDay`, errands' calls today below `judgeShare` of `dailyLimit`, and the site's
  * judgements below `dailyLimit`; then counted in both tables. Else the refusal.
  */
-async function reserve(deps: ErrandJudgeDeps, ownerId: string, day: string, dailyLimit: number): Promise<Refusal | null> {
+async function reserve(deps: ErrandJudgeDeps, ownerId: string, day: string, dailyLimit: number, n = 1): Promise<Refusal | null> {
   const E = deps.config.errands;
   try {
     return await deps.db.tx(async (t) => {
       await t.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`errand-judge:${day}`]);
       const mine = await t.query<{ n: number }>("select coalesce(sum(calls), 0)::int as n from errand_judge_usage where owner_id = $1 and day = $2::date", [ownerId, day]);
-      if (mine.rows[0]!.n >= E.judgePerOwnerDay) return "owner";
-      if ((await errandJudgementsOn(t, day)) >= E.judgeShare * dailyLimit) return "share";
-      if ((await judgementsOn(t, day)) >= dailyLimit) return "site";
+      if (mine.rows[0]!.n + n > E.judgePerOwnerDay) return "owner";
+      if ((await errandJudgementsOn(t, day)) + n > E.judgeShare * dailyLimit) return "share";
+      if ((await judgementsOn(t, day)) + n > dailyLimit) return "site";
       await t.query(
-        "insert into errand_judge_usage (owner_id, day, calls) values ($1, $2::date, 1) on conflict (owner_id, day) do update set calls = errand_judge_usage.calls + 1",
-        [ownerId, day],
+        "insert into errand_judge_usage (owner_id, day, calls) values ($1, $2::date, $3) on conflict (owner_id, day) do update set calls = errand_judge_usage.calls + $3",
+        [ownerId, day, n],
       );
-      await t.query("insert into judge_usage (day, calls) values ($1::date, 1) on conflict (day) do update set calls = judge_usage.calls + 1", [day]);
+      await t.query("insert into judge_usage (day, calls) values ($1::date, $2) on conflict (day) do update set calls = judge_usage.calls + $2", [day, n]);
       return null;
     });
   } catch {
@@ -204,10 +203,21 @@ type Asked = { answers: Map<string, Answer> } | { refused: Refusal } | { failed:
 const COUNTS: ReadonlySet<Refusal> = new Set<Refusal>(["owner", "share", "site"]);
 
 /** `askErrandJudge`, telling why nothing came back. */
-async function askErrandJudgeWhy(deps: ErrandJudgeDeps, ownerId: string, state: string, questions: readonly Question[], which: JudgeWhich): Promise<Asked> {
+async function askErrandJudgeWhy(
+  deps: ErrandJudgeDeps,
+  ownerId: string,
+  state: string,
+  questions: readonly Question[],
+  which: JudgeWhich,
+  reserved = false,
+): Promise<Asked> {
   const judgeConfig = deps.config.judge;
   const refusal: Refusal | null =
-    deps.judge === null || judgeConfig === null ? "no_judge" : await reserve(deps, ownerId, siteDay(new Date(), deps.config.siteTimezone), judgeConfig.dailyLimit);
+    deps.judge === null || judgeConfig === null
+      ? "no_judge"
+      : reserved
+        ? null
+        : await reserve(deps, ownerId, siteDay(new Date(), deps.config.siteTimezone), judgeConfig.dailyLimit);
   if (refusal !== null || deps.judge === null || judgeConfig === null) {
     deps.log.info({ metric: "errand_judge_refused", which, reason: refusal ?? "no_judge" }, "an errand's judgement was not asked");
     return { refused: refusal ?? "no_judge" };
@@ -223,18 +233,34 @@ async function askErrandJudgeWhy(deps: ErrandJudgeDeps, ownerId: string, state: 
 // ---------- intent
 
 /**
- * Whether A's words ask X to contact the ONE Agent they resolved to (A1): the state is `{said, who}` — `said` A's reduced words verbatim,
- * `who` the text `span` matched in them, so what the judge reads and the target the resolver selected are the same object — and one
- * question (INTENT). `yes` when P(ask_contact) is at `intentAt` or more, `no` below; `unavailable` — never a pass — when `intentAt` is null
- * (no call is made), when the call is refused or fails, and when the answer is not whole (`choiceScore`).
+ * `n` intent calls of owner `ownerId`, reserved at once before any is sent (resolver v4, R-k: a decision's judged keys, at most four, are
+ * reserved together; refused whole — nothing counted — past the owner's day, errands' share or the site's limit). True when reserved; then
+ * each call is made with `{ reserved: true }`.
  */
-export async function intent(deps: ErrandJudgeDeps, ownerId: string, said: string, span: Span): Promise<"yes" | "no" | "unavailable"> {
+export async function reserveIntent(deps: ErrandJudgeDeps, ownerId: string, n: number): Promise<boolean> {
+  const judgeConfig = deps.config.judge;
+  if (deps.judge === null || judgeConfig === null) {
+    deps.log.info({ metric: "errand_judge_refused", which: "intent", reason: "no_judge" }, "an errand's judgement was not asked");
+    return false;
+  }
+  const refusal = await reserve(deps, ownerId, siteDay(new Date(), deps.config.siteTimezone), judgeConfig.dailyLimit, n);
+  if (refusal !== null) deps.log.info({ metric: "errand_judge_refused", which: "intent", reason: refusal }, "an errand's judgement was not asked");
+  return refusal === null;
+}
+
+/**
+ * Whether A's words `said` (verbatim, both turns after a clarification) ask X to contact the Agent of ONE key (resolver v4, A6): the state
+ * is `{said, who}` — `who` the typed text of that key's first untainted occurrence (else its first) — and one question (INTENT). `yes` when
+ * P(ask_contact) is at `intentAt` or more, `no` below; `unavailable` — never a pass — when `intentAt` is null (no call is made), when the
+ * call is refused or fails, and when the answer is not whole (`choiceScore`). `reserved`: counted already (`reserveIntent`).
+ */
+export async function intent(deps: ErrandJudgeDeps, ownerId: string, said: string, who: string, o: { reserved?: boolean } = {}): Promise<"yes" | "no" | "unavailable"> {
   const at = deps.config.errands.intentAt;
   if (at === null) return "unavailable";
-  const who = said.slice(span[0], span[1]);
   if (who === "") return "unavailable";
   const q = INTENT_QUESTION;
-  const answers = await askErrandJudge(deps, ownerId, intentState(said, who), [{ key: q.key, type: "choice", instructions: INTENT, options: q.options }], "intent");
+  const asked = await askErrandJudgeWhy(deps, ownerId, intentState(said, who), [{ key: q.key, type: "choice", instructions: INTENT, options: q.options }], "intent", o.reserved === true);
+  const answers = "answers" in asked ? asked.answers : null;
   const p = choiceScore(answers?.get(q.key), q.options, q.positive);
   if (p === undefined) return "unavailable";
   return p >= at ? "yes" : "no";
