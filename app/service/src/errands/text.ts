@@ -21,8 +21,8 @@ const BLOCK_QUOTE = /^[ \t]*>/;
 /**
  * `text` without what it quotes: every span between a pair of exactly these four — 「…」, 『…』, “…”, "…" (the ASCII double quote paired
  * in order of appearance) — removed with its marks; nested pairs go with the outermost; an opening mark nothing closes removes nothing.
- * Then every block-quoted line (its first character after optional spaces or tabs is `>`) outside a code block (agents/mentions.ts
- * `codeRanges`) goes, with its line break. What remains keeps its line breaks.
+ * Then every block-quoted line (its first character after optional spaces or tabs is `>`) outside a fenced code block (agents/mentions.ts
+ * `codeRanges`, its fenced ranges) goes, with its line break. What remains keeps its line breaks.
  */
 export function withoutQuoted(text: string): string {
   let out = "";
@@ -47,24 +47,30 @@ export function withoutQuoted(text: string): string {
   return withoutBlockQuotes(out);
 }
 
-/** The index of the mark that closes the span opened at `start` (nested pairs inside it closed first), or -1 when nothing closes it. */
+/**
+ * The index of the mark that closes the span opened at `start`, or -1 when nothing closes it: the first closing mark of its own kind at
+ * its own depth, counting only nested marks of the same kind (「a「b」c」 closes at the last 」). Marks of the other kinds inside it are
+ * text — an unclosed one (「他说“好」) does not keep the outer pair open, and a nested pair of another kind goes with the outer span.
+ */
 function spanEnd(text: string, start: number): number {
-  const expected: string[] = [PAIRS.get(text[start]!)!];
+  const open = text[start]!;
+  const close = PAIRS.get(open)!;
+  if (open === close) return text.indexOf(close, start + 1);
+  let depth = 1;
   for (let i = start + 1; i < text.length; i++) {
     const ch = text[i]!;
-    if (ch === expected[expected.length - 1]) {
-      expected.pop();
-      if (expected.length === 0) return i;
-      continue;
-    }
-    const close = PAIRS.get(ch);
-    if (close !== undefined) expected.push(close);
+    if (ch === open) depth++;
+    else if (ch === close && --depth === 0) return i;
   }
   return -1;
 }
 
+/** A fenced code block's range (of `codeRanges`): it begins, after indentation, quote or list markers, with a fence of ``` or ~~~. */
+const FENCED = /^[ \t>*+\-0-9.)]*(```|~~~)/;
+
 function withoutBlockQuotes(text: string): string {
-  const code = codeRanges(text);
+  // Fenced code blocks only (the brief's rule): a `>` line indented four columns or more, or inside an inline span, is still a quote.
+  const code = codeRanges(text).filter(([from, to]) => FENCED.test(text.slice(from, to)));
   const inCode = (at: number) => code.some(([from, to]) => at >= from && at < to);
   let out = "";
   let at = 0;

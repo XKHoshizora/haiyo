@@ -119,7 +119,9 @@ async function errandNotice(q: Queryable, e: ErrandEvent): Promise<string> {
         ? "{A} 的 {X} 替 {A} 来找 {Y} 谈一件事"
         : e.event === "errand_vault"
           ? "保险箱里有几条这次可能用得上"
-          : (ERRAND_LINES[e.code] ?? ERRAND_LINE_OTHER);
+          : Object.hasOwn(ERRAND_LINES, e.code)
+            ? ERRAND_LINES[e.code]!
+            : ERRAND_LINE_OTHER;
   if (!/\{[ABXY]\}/.test(template)) return template;
   const name = (p: string) =>
     `(select case when exists (select 1 from agents d where d.principal_id = ${p}.id and d.deleted_at is not null) then null else ${p}.display_name end)`;

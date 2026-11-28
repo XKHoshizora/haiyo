@@ -174,44 +174,63 @@ export async function claimTurn(
   return (rowCount ?? 0) > 0;
 }
 
-/** A message of `side` counted on an open errand outside a claim: its count and `thread_seq` raised, `next_side` set, not idle. */
+/**
+ * A message of `side` counted on an open errand outside a claim: its count and `thread_seq` raised, `next_side` set, not idle, and the
+ * retry free again (`requeued` cleared: the run whose work this records succeeded, so a later run's first loss is requeued once).
+ */
 export async function countMessage(t: Tx, errandId: string, side: Side, next: Side | null): Promise<void> {
   const s = prefix(side);
   await t.query(
-    `update errands set ${s}_turns = ${s}_turns + 1, thread_seq = thread_seq + 1, next_side = $2, idle_since = null
+    `update errands set ${s}_turns = ${s}_turns + 1, thread_seq = thread_seq + 1, next_side = $2, idle_since = null, requeued = false
       where id = $1 and state = 'open'`,
     [errandId, next],
   );
 }
 
+/** SQL: the states of `errands e` that admit marker column `col`'s value (the one rule of `owe` and `takeOwed`, `ADMITS`). */
+const admittedSql = (col: string): string =>
+  `(case when ${col} in ('opening', 'rewrite') then e.state = 'drafting'
+         when ${col} in ('extension', 'step', 'answer', 'interim') then e.state = 'open'
+         when ${col} in ('final', 'late') then e.state in ('open', 'done')
+         else false end)`;
+
 /**
- * Sets `side`'s marker to `what`, keeping the one there when it ranks higher (`OWED_RANK`). The target's side takes `answer`, `final`
- * and `late` only, the initiator's never `answer`: anything else throws.
+ * Sets `side`'s marker to `what`, keeping the one there when it ranks higher (`OWED_RANK`) — only while the errand's state admits `what`
+ * (`opening`, `rewrite`: drafting; `extension`, `step`, `answer`, `interim`: open; `final`, `late`: open or done); otherwise nothing is
+ * written, so no marker an errand can never run is left on its row. The target's side takes `answer`, `final` and `late` only, the
+ * initiator's never `answer`: anything else throws.
  */
 export async function owe(t: Tx, errandId: string, side: Side, what: Owed): Promise<void> {
   const s = prefix(side);
   if (!OWED_RANK.includes(what)) throw new Error("errands: not a marker");
   if (s === "target" ? !TARGET_OWED.has(what) : what === "answer") throw new Error(`errands: the ${s}'s side is never owed ${what}`);
   await t.query(
-    `update errands set ${s}_owed = case when ${s}_owed is null or array_position($3::text[], ${s}_owed) > array_position($3::text[], $2::text)
-                                     then $2 else ${s}_owed end
-      where id = $1`,
-    [errandId, what, OWED_RANK],
+    `update errands e set ${s}_owed = case when ${s}_owed is null or array_position($3::text[], ${s}_owed) > array_position($3::text[], $2::text)
+                                       then $2 else ${s}_owed end
+      where id = $1 and e.state = any($4::text[])`,
+    [errandId, what, OWED_RANK, ADMITS[what]],
   );
 }
 
 /**
- * The run the oldest errand owes of Agent `agentId` in conversation `conversationId` (`created_at`, then `id`; locked `for update skip
- * locked`), queued and its marker cleared in this transaction; null, doing nothing, when there is none, when that Agent has an active
- * run there, when the marker waits for a notes pass (`notes_revision` below the run's revision) or when the errand's state does not
- * admit it. The run's columns are the plan's table (Task 0.2, `takeOwed`).
+ * The run the oldest RUNNABLE errand owes of Agent `agentId` in conversation `conversationId`, queued and its marker cleared in this
+ * transaction. Candidates are only errands whose state admits their marker and, for `opening`, `rewrite` and `extension`, whose notes pass
+ * of the run's revision has finished (`notes_revision` ≥ `revision`, ≥ `revision + 1` for `extension`): a marker that cannot run never
+ * holds up a younger errand of the same Agents. Of those the oldest (`created_at`, then `id`; locked `for update skip locked`). Null,
+ * doing nothing, when there is none or when that Agent has an active run there. The caller holds that conversation's row (L3): it is what
+ * keeps two transactions from taking runs of two different errands for one Agent there at once (`skip locked` serialises one errand).
+ * The run's columns are the plan's table (Task 0.2, `takeOwed`).
  */
 export async function takeOwed(t: Tx, at: { agentId: string; conversationId: string }): Promise<QueuedTurn | null> {
   const { rows } = await t.query(
     `select ${ERRAND_COLUMNS} from errands e
-      where (e.initiator_id = $1 and e.initiator_owed in ('opening', 'rewrite') and e.own_conversation_id = $2)
-         or (e.initiator_id = $1 and e.initiator_owed in ('extension', 'step', 'interim', 'final', 'late') and e.conversation_id = $2)
-         or (e.target_id = $1 and e.target_owed is not null and e.conversation_id = $2)
+      where (e.initiator_id = $1 and e.initiator_owed in ('opening', 'rewrite') and e.own_conversation_id = $2
+             and e.notes_revision >= e.revision and ${admittedSql("e.initiator_owed")})
+         or (e.initiator_id = $1 and e.initiator_owed = 'extension' and e.conversation_id = $2
+             and e.notes_revision >= e.revision + 1 and ${admittedSql("e.initiator_owed")})
+         or (e.initiator_id = $1 and e.initiator_owed in ('step', 'interim', 'final', 'late') and e.conversation_id = $2
+             and ${admittedSql("e.initiator_owed")})
+         or (e.target_id = $1 and e.target_owed is not null and e.conversation_id = $2 and ${admittedSql("e.target_owed")})
       order by e.created_at, e.id
       limit 1
       for update of e skip locked`,
@@ -219,12 +238,7 @@ export async function takeOwed(t: Tx, at: { agentId: string; conversationId: str
   );
   if (!rows[0]) return null;
   const e = toErrand(rows[0]);
-  const side: Side =
-    e.initiatorId === at.agentId &&
-    ((OWN_OWED.has(e.initiatorOwed as Owed) && e.ownConversationId === at.conversationId) ||
-      (e.initiatorOwed !== null && !OWN_OWED.has(e.initiatorOwed) && e.conversationId === at.conversationId))
-      ? "initiator"
-      : "target";
+  const side: Side = e.initiatorId === at.agentId ? "initiator" : "target";
   const marker = (side === "initiator" ? e.initiatorOwed : e.targetOwed)!;
   const active = await t.query(
     "select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running') limit 1",
@@ -232,8 +246,6 @@ export async function takeOwed(t: Tx, at: { agentId: string; conversationId: str
   );
   if ((active.rowCount ?? 0) > 0) return null;
   const forRevision = marker === "extension" ? e.revision + 1 : e.revision;
-  if ((marker === "opening" || marker === "rewrite" || marker === "extension") && e.notesRevision < forRevision) return null;
-  if (!ADMITS[marker].includes(e.state)) return null;
 
   const own = OWN_OWED.has(marker);
   const initiator = side === "initiator";
@@ -266,11 +278,16 @@ export async function takeOwed(t: Tx, at: { agentId: string; conversationId: str
     ownerId: initiator ? e.ownerId : e.targetOwnerId,
     conversationId: (own ? e.ownConversationId : e.conversationId)!,
     run: toWireRun(inserted.rows[0]!),
-    errand: { step: marker, own },
+    errand: { step: marker, own, errandId: e.id },
   };
 }
 
-/** `owe`, then `takeOwed` for that side's Agent in that marker's conversation: the run, or `"deferred"` while the marker stays. */
+/**
+ * `owe`, then `takeOwed` for that side's Agent in that marker's conversation: the run, or `"deferred"` while the marker stays (also when
+ * the errand's state does not admit the marker: then nothing is owed at all). The run is whatever `takeOwed` queued for that Agent there:
+ * an OLDER errand's turn of the same Agents when one was runnable first (`errand.errandId` names the run's errand; the requested errand's
+ * marker then stays, taken at that Agent's next run end).
+ */
 export async function queueTurn(t: Tx, errandId: string, side: Side, what: Owed): Promise<QueuedTurn | "deferred"> {
   await owe(t, errandId, side, what);
   const { rows } = await t.query<{ agent_id: string; conversation_id: string | null }>(
@@ -285,7 +302,8 @@ export async function queueTurn(t: Tx, errandId: string, side: Side, what: Owed)
 }
 
 /**
- * A turn queued again after its run could not be made: once per claim (`requeued`, cleared by `claimTurn`) — the second time
+ * A turn queued again after its run could not be made: once per run that succeeded since (`requeued`, cleared by `claimTurn`,
+ * `countMessage` and `addReport`: whenever a run's work is recorded) — the second time
  * `"spent"`, writing nothing. With `free` it is not counted (`requeued` untouched).
  */
 export async function requeueOnce(t: Tx, errandId: string, side: Side, what: Owed, o: { free?: boolean } = {}): Promise<QueuedTurn | "deferred" | "spent"> {
@@ -344,7 +362,10 @@ export async function endErrand(t: Tx, id: string, reason: EndReason, o: { by?: 
 /** An open errand settles: `done`, listening until `lifetimeHours` after it opened. True iff a row changed. */
 export async function settleErrand(t: Tx, id: string, lifetimeHours: number): Promise<boolean> {
   const { rowCount } = await t.query(
-    `update errands set state = 'done', next_side = null, idle_since = null, listening_until = opened_at + make_interval(hours => $2)
+    // Only a report can still run on a done errand: any other marker left on the row goes with the settling.
+    `update errands set state = 'done', next_side = null, idle_since = null, listening_until = opened_at + make_interval(hours => $2),
+            initiator_owed = case when initiator_owed in ('final', 'late') then initiator_owed end,
+            target_owed = case when target_owed in ('final', 'late') then target_owed end
       where id = $1 and state = 'open'`,
     [id, lifetimeHours],
   );
@@ -362,10 +383,13 @@ export async function stopListening(t: Tx, x: string, y: string): Promise<void> 
 
 /**
  * A report of `side`: numbered after that side's reports so far; `interim` and `late` counted on the row; a `report` delivery to that
- * side's owner (and for the initiator's `final` a `done` line). Null, writing nothing, once that side has a `final`.
+ * side's owner (and for the initiator's `final` a `done` line); and the retry free again (`requeued` cleared: the report's run succeeded).
+ * Null, writing nothing, once that side has a `final`. It takes the errand's row first (`for update`; a no-op when the caller holds it,
+ * as the lock order has it), so the number and the one-final check are never read stale by two writers at once.
  */
 export async function addReport(t: Tx, r: { errandId: string; side: Side; kind: ReportKind; text: string }): Promise<{ n: number } | null> {
   const s = prefix(r.side);
+  await t.query("select 1 from errands where id = $1 for update", [r.errandId]);
   const seen = await t.query<{ n: number; finals: number }>(
     "select count(*)::int as n, count(*) filter (where kind = 'final')::int as finals from errand_reports where errand_id = $1 and side = $2",
     [r.errandId, s],
@@ -377,7 +401,7 @@ export async function addReport(t: Tx, r: { errandId: string; side: Side; kind: 
     [r.errandId, s, n, r.kind, r.text],
   );
   const count = r.kind === "interim" ? `${s}_reports` : r.kind === "late" ? `${s}_late` : null;
-  if (count !== null) await t.query(`update errands set ${count} = ${count} + 1 where id = $1`, [r.errandId]);
+  await t.query(`update errands set ${count === null ? "" : `${count} = ${count} + 1, `}requeued = false where id = $1`, [r.errandId]);
   const who = await t.query<{ owner_id: string; agent_id: string }>(
     s === "initiator"
       ? "select owner_id, initiator_id as agent_id from errands where id = $1"
@@ -413,17 +437,26 @@ export async function leaseNotesPass(t: Tx, id: string, revision: number, leaseS
   return (rowCount ?? 0) > 0;
 }
 
-/** A notes pass finished `revision`: recorded, and its lease let go. */
-export async function setNotesRevision(t: Tx, id: string, revision: number): Promise<void> {
-  await t.query("update errands set notes_revision = $2, notes_started_at = null where id = $1", [id, revision]);
+/**
+ * A notes pass finished `revision`: recorded, and its lease let go. True iff it moved `notes_revision` up; once that revision (or a later
+ * one) is recorded, false and nothing written — a pass that outlived its lease never moves the revision back nor clears another's lease.
+ */
+export async function setNotesRevision(t: Tx, id: string, revision: number): Promise<boolean> {
+  const { rowCount } = await t.query("update errands set notes_revision = $2, notes_started_at = null where id = $1 and notes_revision < $2", [id, revision]);
+  return (rowCount ?? 0) > 0;
 }
 
 /**
  * The disclosed set: the opening shown whole, the owner's instructions (the text of A's messages at each instruction's `call_seqs`, joined
  * by a line break, in revision order), the listed notes that still hold (the note exists, is A's or X's, is at the stored version and is not
  * now in the vault unless A typed, named or said it), the four display names now and the two Agents' handles.
+ *
+ * ONE revision R for every read: `o.revision`, else the errand's `revision` now; the result's `revision` is R. An instruction or a listed
+ * note above R (or an instruction with no revision) is staged and is not in the set: an extension's instruction or note before
+ * `acceptExtension` raises the revision, or at M1 a 说 recorded as not applied (A11 writes it at `revision + 1`, so its `{applied: false}`
+ * is true). A run passes its own `errand_revision`, so a row written after it was queued never reaches what it posts.
  */
-export async function disclosedSet(q: Queryable, id: string): Promise<Disclosed> {
+export async function disclosedSet(q: Queryable, id: string, o: { revision?: number } = {}): Promise<Disclosed> {
   const head = await q.query<{ revision: number; opening_text: string | null; a: string; x: string; y: string; b: string; x_handle: string; y_handle: string }>(
     `select e.revision, e.opening_text, pa.display_name as a, px.display_name as x, py.display_name as y, pb.display_name as b,
             ${handleOf("px")} as x_handle, ${handleOf("py")} as y_handle
@@ -437,14 +470,15 @@ export async function disclosedSet(q: Queryable, id: string): Promise<Disclosed>
   );
   const h = head.rows[0];
   if (!h) throw new Error("errands: no such errand");
+  const revision = o.revision ?? h.revision;
   const instructions = await q.query<{ text: string | null }>(
     `select (select string_agg(coalesce(m.body ->> 'text', ''), E'\\n' order by m.seq)
                from messages m
               where m.conversation_id = i.own_conversation_id and m.seq = any(i.call_seqs) and m.sender_id = e.owner_id) as text
        from errand_instructions i join errands e on e.id = i.errand_id
-      where i.errand_id = $1
-      order by i.revision nulls last, i.created_at, i.id`,
-    [id],
+      where i.errand_id = $1 and i.revision <= $2
+      order by i.revision, i.created_at, i.id`,
+    [id, revision],
   );
   const notes = await q.query<{ kind: "owner" | "self"; id: string; version: string; vault: boolean; how: DisclosedNote["how"]; text: string }>(
     `select en.note_kind as kind, en.note_id as id, en.note_version as version, n.vault, en.how, n.text
@@ -457,14 +491,14 @@ export async function disclosedSet(q: Queryable, id: string): Promise<Disclosed>
          select g.vault, g.text, ${exactTs("g.updated_at")} as version from agent_notes g
           where en.note_kind = 'self' and g.id = en.note_id and g.agent_id = e.initiator_id
        ) n on true
-      where en.errand_id = $1 and en.how in ('use', 'typed', 'named', 'said')
+      where en.errand_id = $1 and en.revision <= $2 and en.how in ('use', 'typed', 'named', 'said')
         and n.version = en.note_version
         and (not n.vault or en.how in ('typed', 'named', 'said'))
       order by en.revision, en.note_kind, en.note_id`,
-    [id],
+    [id, revision],
   );
   return {
-    revision: h.revision,
+    revision,
     opening: h.opening_text,
     instructions: instructions.rows.map((r) => r.text ?? ""),
     notes: notes.rows.map((r) => ({ kind: r.kind, id: r.id, version: r.version, vault: r.vault, how: r.how, text: r.text })),

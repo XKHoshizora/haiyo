@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import { beforeEach, describe, expect, test } from "vitest";
+import { calledLastMinute, lockAccounts } from "../src/agents/runs.ts";
+import type { calledLastMinute as CalledLastMinute, lockAccounts as LockAccounts } from "../src/agents/runs.ts";
 import { lockAgents, lockAgentsOf } from "../src/agents/store.ts";
 import type { Activity } from "../src/agents/runtime/port.ts";
 import { loadConfig } from "../src/config.ts";
@@ -28,6 +30,13 @@ describe("withoutQuoted", () => {
     expect(withoutQuoted("x「a『b』c」y")).toBe("xy");
     expect(withoutQuoted("说“好")).toBe("说“好");
     expect(withoutQuoted('"a" b "c"')).toBe(" b ");
+    // Fix round 1 (M1): an unclosed mark of another kind inside a closed pair is text; the outer pair still goes.
+    expect(withoutQuoted("甲「他说“好」乙")).toBe("甲乙");
+    expect(withoutQuoted('甲「a"b」乙')).toBe("甲乙");
+    expect(withoutQuoted("甲『x「y』乙")).toBe("甲乙");
+    // Same-kind nesting is counted; an inner pair of another kind goes with the outer one.
+    expect(withoutQuoted("「a「b」c」d")).toBe("d");
+    expect(withoutQuoted("“a「b」c”d")).toBe("d");
     // Other marks stay.
     expect(withoutQuoted("‘单引号’ 《书名》 (括号)")).toBe("‘单引号’ 《书名》 (括号)");
   });
@@ -36,8 +45,11 @@ describe("withoutQuoted", () => {
     expect(withoutQuoted("第一行\n> 引用\n第三行")).toBe("第一行\n第三行");
     expect(withoutQuoted("  > 缩进的引用\n留下")).toBe("留下");
     expect(withoutQuoted("前\n \t> 缩进的引用\n留下")).toBe("前\n留下");
-    // Four columns at the start (a tab): an indented code block as codeRanges reads it, so the line stays.
-    expect(withoutQuoted("\t> 代码\n留下")).toBe("\t> 代码\n留下");
+    // Fix round 1 (M2): only a FENCED code block keeps a `>` line; indented four columns or more, it is still a quote and goes.
+    expect(withoutQuoted("\t> 引用\n留下")).toBe("留下");
+    expect(withoutQuoted("前\n\n    > 引用\n留下")).toBe("前\n\n留下");
+    expect(withoutQuoted("~~~\n> 代码里的\n~~~\n> 引用")).toBe("~~~\n> 代码里的\n~~~\n");
+    expect(withoutQuoted("- ```\n  > 列表里的代码\n  ```")).toBe("- ```\n  > 列表里的代码\n  ```");
     expect(withoutQuoted("```\n> 代码里的\n```")).toBe("```\n> 代码里的\n```");
     expect(withoutQuoted("a > b")).toBe("a > b");
     expect(withoutQuoted("一\n\n二")).toBe("一\n\n二");
@@ -150,6 +162,10 @@ describe("renderNotice of the errands' four events", () => {
     expect(await render({ event: "errand_vault", actorId: seeded.x, errandId: id, revision: 0 })).toBe("保险箱里有几条这次可能用得上");
     for (const [code, text] of ROWS) expect(await render({ event: "errand_line", actorId: seeded.x, errandId: id, code, n: 0 }), code).toBe(text);
     expect(await render({ event: "errand_line", actorId: seeded.x, errandId: id, code: "surprise" as LineCode, n: 0 })).toBe("托办有了新进展");
+    // Fix round 2: only the table's own keys (an inherited `constructor` or `toString` is an unknown code).
+    for (const code of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
+      expect(await render({ event: "errand_line", actorId: seeded.x, errandId: id, code: code as LineCode, n: 0 }), code).toBe("托办有了新进展");
+    }
     await db.query("update agents set deleted_at = now() where principal_id = $1", [seeded.y]);
     expect(await render({ event: "errand", actorId: seeded.x, errandId: id })).toBe("托办：小林 去找 某人");
     expect(await render({ event: "errand_line", actorId: seeded.x, errandId: id, code: "unavailable_other", n: 0 })).toBe("某人 现在回复不了，这次已结束。");
@@ -240,5 +256,22 @@ describe("principals.name_changed_at at the three rename sites", () => {
     const old = await changedAt(id);
     await seed("Reviewer Two");
     expect(await changedAt(id)).toBeGreaterThan(old + 29 * 86_400_000);
+  });
+});
+
+describe("fix round 2: agents/runs.ts exports lockAccounts and calledLastMinute (A3 imports them)", () => {
+  test("the signatures; a caller's count is 0, then 1 after one run on another's Agent in the others lane", async () => {
+    const signatures: [typeof LockAccounts, typeof CalledLastMinute] = [lockAccounts, calledLastMinute];
+    expect(signatures.map((f) => f.length)).toEqual([2, 2]);
+    const a = await signUp(app, "Alice");
+    const b = await signUp(app, "Bob");
+    const y = (await mustCreateAgent(app, b)) as { id: string; conversationId: string };
+    expect(await db.tx(async (t) => (await lockAccounts(t, [b.id, a.id, a.id]), calledLastMinute(t, a.id)))).toBe(0);
+    await db.query(
+      "insert into agent_runs (purpose, status, conversation_id, agent_id, owner_id, caller_id, lane) values ('reply', 'queued', $1, $2, $3, $4, 'others')",
+      [y.conversationId, y.id, b.id, a.id],
+    );
+    expect(await db.tx((t) => calledLastMinute(t, a.id))).toBe(1);
+    expect(await db.tx((t) => calledLastMinute(t, b.id))).toBe(0);
   });
 });

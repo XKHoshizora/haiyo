@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, test, vi } from "vitest";
 import { buildApp } from "../src/app.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
+import { wireMessageSchema } from "../src/messages/model.ts";
+import { conversationEntrySchema } from "../src/sync/routes.ts";
 import { api, signUp } from "./helpers/actors.ts";
 import { useApp } from "./helpers/harness.ts";
 
@@ -118,11 +120,12 @@ describe("the errands' sweep", () => {
       { enabled: true, sweepMs: 1000 },
     );
     try {
-      await wait(100);
+      // (Margins wide enough for a loaded machine: the first run is due at once, the interval's at 1 s.)
+      await wait(400);
       expect(sweeps).toBe(1);
       // A run by hand while one is under way joins it.
       await Promise.all([built.errandsSweep.run(), built.errandsSweep.run()]);
-      await wait(1100);
+      await wait(1800);
       expect(sweeps).toBeGreaterThanOrEqual(3);
       expect(most).toBe(1);
     } finally {
@@ -131,6 +134,27 @@ describe("the errands' sweep", () => {
     const after = sweeps;
     await wait(1200);
     expect(sweeps).toBe(after);
+  });
+
+  test("errandsSweepTimer: false — enabled, yet no first sweep and no timer; run() by hand still works", async () => {
+    let sweeps = 0;
+    const built = await buildApp(
+      {
+        config: { ...app.deps.config, errands: { ...app.deps.config.errands, enabled: true, sweepMs: 1000 } },
+        db: app.deps.db,
+        errands: { ...errandsNotBuilt, sweep: async () => void sweeps++ },
+      },
+      { agentWorker: false, staleRunSweep: false, tools: false, greeting: false, mail: { sender: false }, heartbeat: false, pushTimer: false, noteJudgeTimer: false, errandsSweepTimer: false },
+    );
+    await built.ready();
+    try {
+      await wait(1300);
+      expect(sweeps).toBe(0);
+      await built.errandsSweep.run();
+      expect(sweeps).toBe(1);
+    } finally {
+      await built.close();
+    }
   });
 
   test("closing the app with a sweep under way waits for it", async () => {
@@ -157,5 +181,62 @@ describe("the errands' sweep", () => {
     await sweeping;
     await closing;
     expect([finished, closed]).toEqual([true, true]);
+  });
+});
+
+describe("fix round 2: useApp takes `errands`, and its sweep timer is off by default", () => {
+  let sweeps = 0;
+  const double: ErrandsDeps = { ...errandsNotBuilt, sweep: async () => void sweeps++ };
+  const { app: doubled } = useApp({ agentWorker: false, tools: true, errands: double, env: { ERRANDS: JSON.stringify({ enabled: true, sweepMs: 1000 }) } });
+
+  test("app.deps.errands is the double, and the toolbox and the port factories receive it", () => {
+    expect(doubled.deps.errands).toBe(double);
+    expect(seen.toolbox.some((d) => (d as { errands?: unknown }).errands === double)).toBe(true);
+    expect(seen.port.some((d) => (d as { errands?: unknown }).errands === double)).toBe(true);
+  });
+
+  test("with ERRANDS enabled and the harness's default, no sweep runs at start nor on a timer", async () => {
+    expect(doubled.deps.config.errands.enabled).toBe(true);
+    await wait(1300);
+    expect(sweeps).toBe(0);
+    await doubled.errandsSweep.run();
+    expect(sweeps).toBe(1);
+  });
+});
+
+describe("fix round 2: the wire schemas carry the errands' fields", () => {
+  const message = { conversationId: "c", seq: 12, senderId: "x", kind: "text" as const, text: "报告", createdAt: "2026-11-29T00:00:00.000Z" };
+  test("wireMessageSchema: a report's `report` and `errand` kept when given, absent when not", () => {
+    const populated = { ...message, report: true, errand: { id: "e", conversationId: "s" } };
+    expect(wireMessageSchema.parse(populated)).toEqual(populated);
+    const bare = wireMessageSchema.parse(message);
+    expect(["report" in bare, "errand" in bare]).toEqual([false, false]);
+    expect(() => wireMessageSchema.parse({ ...message, report: false })).toThrow();
+  });
+
+  const entry = {
+    id: "c",
+    type: "agent_social" as const,
+    title: null,
+    myRole: "observer" as const,
+    closed: false,
+    createdAt: "2026-11-29T00:00:00.000Z",
+    canSend: { ok: false },
+    members: [],
+    lastSeq: 105,
+    readSeq: 12,
+    unread: 93,
+  };
+  test("conversationEntrySchema: S's `errand` and an own conversation's `errands` kept when given, absent when not", () => {
+    const observed = {
+      ...entry,
+      errand: { id: "e", state: "done", initiatorId: "x", targetId: "y", nextSide: null, idle: false, listening: true },
+    };
+    expect(conversationEntrySchema.parse(observed)).toEqual(observed);
+    const own = { ...entry, type: "agent" as const, errands: [{ id: "e", targetId: "y", state: "holding" }] };
+    expect(conversationEntrySchema.parse(own)).toEqual(own);
+    const bare = conversationEntrySchema.parse(entry);
+    expect(["errand" in bare, "errands" in bare]).toEqual([false, false]);
+    expect(() => conversationEntrySchema.parse({ ...own, errands: [{ id: "e", targetId: "y", state: "done" }] })).toThrow();
   });
 });

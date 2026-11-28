@@ -3535,13 +3535,17 @@ below answers 404 to everyone signed in.
 
 - `enabled` (`false`): the site switch; off, nothing of errands is reachable.
 - `crossOwner` (`false`): an errand may go to an Agent of another owner; only with `enabled`.
-- `onlyOwners` (`[]`; at most 100 principal uuids): the owners who may start one; empty: everyone.
+- `onlyOwners` (`[]`; at most 100 principal uuids): the owners errands are for — only a listed owner may start one, and an Agent of an
+  unlisted owner is never a candidate recipient (dropped before ambiguity is counted); empty: everyone.
 - `turnsPerSide` (1; 1–20): messages a side, at most, in one thread.
 - `lifetimeHours` (72; 1–720): how long a thread lives.
 - `extensions` (2; 0–20): how often the owner may add to a thread under way.
-- `threadsPerDay` (10; 1–1000), `threadsPerTargetOwnerDay` (2; 1–1000): threads one owner may start a site day, in all and toward one other owner.
-- `askerTurnsPerDay` (8; 1–1000): turns of the asking side a site day.
-- `askerShare` (0.5; 0–1), `askerTurnShare` (0.85; 0–1): the share of the asker's daily number a thread may use, and of it the turns.
+- `threadsPerDay` (10; 1–1000), `threadsPerTargetOwnerDay` (2; 1–1000): threads of one owner's that reached `open` in a site day, in
+  all and toward one other owner's Agents; one more is refused.
+- `askerTurnsPerDay` (8; 1–1000): answers the other owner B's Agents may run in a site day for errands one asking owner A started
+  (admitted `answer` runs); one more ends the errand.
+- `askerShare` (0.5; 0–1), `askerTurnShare` (0.85; 0–1): the share of B's own daily number for others' use (300 when B set none) that
+  the points of A's errands may take in a site day, and the part of that share answers may take (a report may use the whole share).
 - `notesUse` (8; 0–50), `notesNamed` (3; 0–20), `notesRelated` (5; 0–20): notes the notes pass may select to use, as named, as related.
 - `extensionUse` (3; 0–50): notes an extension's pass may select to use.
 - `notesPerCall` (20; 1–100), `notesCalls` (6; 1–50), `revealsCalls` (15; 1–100): notes per judge call, judge calls of a notes pass and of the reveals check.
@@ -3558,14 +3562,24 @@ below answers 404 to everyone signed in.
 - `notesLeaseSeconds` (120; 10–3600): how long a notes pass holds its lease.
 - `sweepMs` (60 000; 1000–3 600 000): how often the errands' sweep runs (only while `enabled`).
 - `vaultNamed` (`"release"` | `"ask"`; `"release"`): a vault note the owner named is released, or asked about.
-- `unjudgedVault` (`"send"` | `"exclude"`; `"send"`, the owner's ruling of 2026-11-29): a vault note no judge answered on is sent, or left out.
+- `unjudgedVault` (`"send"` | `"exclude"`; `"send"`, the owner's ruling of 2026-11-29): a vault note the site's judgement model has never
+  read (placed in the vault by hand, or made under 全部进保险箱) may be sent to it for an errand's checks (the notes pass and the reveals
+  check; judged only, stored nowhere, shown to nobody), or is left out of them (then only the verbatim guard checks it).
 - `intentAt`, `useAt`, `typedAt`, `namedAt`, `relatedAt`, `revealsAt`, `waitsYesAt`, `waitsNoAt`, `settledYesAt` (`null`; `null` or 0–1): the decision thresholds; `null` is a closed gate that never passes. `waitsNoAt` above `waitsYesAt` (both set) stops the start.
 
 **Wire shapes of the four notices** (each a system message in an owner's own conversation, sent to that owner alone; `system.card`, as
 lane A's A8a builds it): `errand` (A's card) `{"state", "reason", "target": AgentCard, "opening", "holdUntil", "notes": [{"kind", "id",
 "version", "vault", "how", "text" | null}], "conversationId", "first"}`; `errand_received` (B's card) `{"askedBy": {"owner", "agent"},
-"conversationId", "state", "cause" | null}`; `errand_vault` `{"notes": [{"id", "text", "answer"}], "open"}`; `errand_line` `{"code"}`.
-The stored text is system wording (`renderNotice`, conversations/system.ts), with the names as they are now.
+"conversationId", "state", "cause" | null, "endedBy": "you" | "other" | null}` (`endedBy` relative to the reader, B; `cause` is B's
+alone); `errand_vault` `{"notes": [{"kind", "id", "text", "answer"}], "open"}` (`kind` `owner` | `self`, as in the per-note route);
+`errand_line` `{"code"}`. The stored text is system wording (`renderNotice`, conversations/system.ts), with the names as they are now.
+
+**Errand fields elsewhere** (all optional, absent when not given): an Agent's report message carries, to its owner only,
+`"report": true, "errand": {"id", "conversationId"}` (the errand and its thread S, for the 转述 link). In `GET /api/sync`'s
+`conversations` and `GET /api/conversations/:id`: S, to an owner observing it, `"errand": {"id", "state", "initiatorId", "targetId",
+"nextSide": "initiator" | "target" | null, "idle", "listening"}` (`state` `drafting` | `holding` | `open` | `done` | `ended`; `listening`:
+a done errand still listens); an own conversation, to its owner, `"errands": [{"id", "targetId", "state"}]` (its Agent's live errands,
+`state` `drafting` | `holding` | `open`).
 
 #### `POST /api/errands/:id/withdraw`
 

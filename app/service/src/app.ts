@@ -157,7 +157,8 @@ declare module "fastify" {
     staleRunSweep: { run(): Promise<number> };
     /**
      * The errands' sweep (`deps.errands.sweep`): `run()` sweeps now, or joins the sweep under way; its timer runs every
-     * `ERRANDS.sweepMs` only while `ERRANDS.enabled` (and once after start), and closing the app waits for a sweep under way.
+     * `ERRANDS.sweepMs` only while `ERRANDS.enabled` (and once after start; neither with `errandsSweepTimer: false`), and closing the
+     * app waits for a sweep under way.
      */
     errandsSweep: { run(): Promise<void> };
     /** Delivers queued mail in `resend` mode (src/auth/mail-sender.ts); in `outbox` mode `runOnce()` does nothing. */
@@ -241,6 +242,12 @@ export interface BuildOptions {
    * for the same reason as `heartbeat`.
    */
   noteJudgeTimer?: false;
+  /**
+   * The errands' sweep by itself (its first run after start and its timer, every `ERRANDS.sweepMs`). Tests: `false` turns both off
+   * whatever `ERRANDS.enabled` says (`app.errandsSweep.run()` by hand), as the harness does unless a file asks, for the same reason as
+   * `heartbeat`.
+   */
+  errandsSweepTimer?: false;
 }
 
 /**
@@ -627,7 +634,9 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   };
   app.decorate("staleRunSweep", staleRunSweep);
   // The errands' sweep (lane A builds `deps.errands.sweep`): one at a time — a run while one is under way joins it — and closing the app
-  // waits for the one under way. Its timer and its first run after start only while `ERRANDS.enabled`: off, nothing of it runs by itself.
+  // waits for the one under way. Its timer and its first run after start only while `ERRANDS.enabled` (and not `errandsSweepTimer: false`):
+  // off, nothing of it runs by itself.
+  const errandsSweepsItself = config.errands.enabled && options.errandsSweepTimer !== false;
   let errandsSweeping: Promise<void> | null = null;
   const errandsSweep = {
     run: (): Promise<void> => {
@@ -651,7 +660,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   app.addHook("onReady", async () => {
     const recovered = await recoverRuns(deps.db, config, app.log);
     if (recovered > 0) app.log.info({ recovered }, "agent runs left running by the previous start were recovered");
-    if (config.errands.enabled) sweepErrands();
+    if (errandsSweepsItself) sweepErrands();
     // Conversations with replies nobody has reviewed yet, and groups with flags nobody has acted on (a restart delays a review, never loses it), wait for their quiet again.
     const armed = (await memory?.resume()) ?? 0;
     if (armed > 0) app.log.info({ armed }, "conversations with replies or flags still to act on were armed");
@@ -660,7 +669,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     if (left > 0) app.log.info({ left }, "deleted Agents left the groups they were still in");
     agentWorker.start();
     if (options.staleRunSweep !== false) staleTimer = startStaleRunSweep(() => staleRunSweep.run(), app.log, options.staleRunSweep ?? {});
-    if (config.errands.enabled) {
+    if (errandsSweepsItself) {
       errandsTimer = setInterval(sweepErrands, config.errands.sweepMs);
       errandsTimer.unref();
     }
