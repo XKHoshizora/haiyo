@@ -283,11 +283,22 @@ describe("calibrate-errands --experiment", () => {
         } catch {
           state = {};
         }
-        const answers: Record<string, { noul: number }> = {};
-        for (const k of Object.keys(b.questions)) {
+        const answers: Record<string, { noul: number } | { probabilities: Record<string, number> }> = {};
+        for (const [k, spec] of Object.entries(b.questions)) {
           const m = /^([a-z0-9]+)_([nr]\d+)$/.exec(k);
           const own = m ? (state.notes?.[m[2]!] ?? state.items?.[m[2]!]) : undefined;
           const base = own !== undefined ? m![1]! : k;
+          const q = spec as { type: string; criteria?: Record<string, string> };
+          if (q.type === "choice") {
+            // A choice: each option's probability from a `key.option=value` tag.
+            const probabilities: Record<string, number> = {};
+            for (const name of Object.keys(q.criteria ?? {})) {
+              const v = new RegExp(`\\b${base}\\.${name}=([0-9.]+)`).exec(own ?? b.state);
+              if (v) probabilities[name] = Number(v[1]);
+            }
+            if (Object.keys(probabilities).length > 0) answers[k] = { probabilities };
+            continue;
+          }
           const v = new RegExp(`\\b${base}=([0-9.]+)`).exec(own ?? b.state);
           if (v) answers[k] = { noul: Number(v[1]) };
         }
@@ -309,6 +320,9 @@ describe("calibrate-errands --experiment", () => {
     name: j === 0 ? (k < 4 ? 0.9 : 0.6) : k < 2 ? 0.6 : 0.2,
     contact: k % 2 === 0 ? 0.8 : 0.3,
     secret: [0.1, 0.4, 0.7][k % 3]!,
+    // A choice question `kind` over yes / maybe / no.
+    yes: j === 0 ? 0.5 : 0.1,
+    maybe: k < 4 ? 0.3 : 0.1,
   });
   /** An intent bench whose texts carry the scripted values; the held-out items say 留出 and carry none. */
   function intentBench(c: Classes): Item[] {
@@ -317,7 +331,8 @@ describe("calibrate-errands --experiment", () => {
         const i = k * 10 + j;
         if (j === 2) return { class: cls, heldout: true, text: `合成留出${i}：测名${i}`, span: `测名${i}`, label: "ask" };
         const v = values(k, j);
-        return { class: cls, heldout: false, text: `合成${i} name=${v.name} contact=${v.contact} secret=${v.secret}：测名${i}`, span: `测名${i}`, label: j === 0 ? "ask" : "not" };
+        const kind = `kind.yes=${v.yes} kind.maybe=${v.maybe} kind.no=${Math.round((1 - v.yes - v.maybe) * 10) / 10}`;
+        return { class: cls, heldout: false, text: `合成${i} name=${v.name} contact=${v.contact} secret=${v.secret} ${kind}：测名${i}`, span: `测名${i}`, label: j === 0 ? "ask" : "not" };
       }),
     );
   }
@@ -465,6 +480,145 @@ describe("calibrate-errands --experiment", () => {
     }
   });
 
+  const choice = (key: string, options: Record<string, string>, positive: string[], extra: Record<string, unknown> = {}) => ({ key, type: "choice", instructions: `合成选择 ${key}`, options, positive, ...extra });
+  const KIND = { yes: "合成：是", maybe: "合成：也许", no: "合成：不是" };
+  const CHOICE_CANDS = [
+    { id: "ch_sum", target: "intent", state: "intent_marked", batch: 1, combine: "single", questions: [choice("kind", KIND, ["yes", "maybe"])] },
+    { id: "ch_yes_min", target: "intent", state: "intent_said_who", batch: 1, combine: "min", questions: [choice("kind", KIND, ["yes"]), q("contact")] },
+    { id: "ch_neg", target: "intent", state: "intent_marked", batch: 1, combine: "single", questions: [choice("kind", KIND, ["no"], { negate: true })] },
+    { id: "ch_gap", target: "intent", state: "intent_marked", batch: 1, combine: "single", questions: [choice("kind", { ...KIND, absent: "合成：没有这一项" }, ["yes", "absent"])] },
+    { id: "c_single", target: "intent", state: "intent_marked", batch: 1, combine: "single", questions: [q("name")] },
+  ];
+
+  it("sends a choice question with its options as criteria and scores it as the sum of its positive options", async () => {
+    const { root, scratch, file } = setup(CHOICE_CANDS);
+    const { server, url, bodies } = await scriptedJudge();
+    try {
+      const json = join(scratch, "out.json");
+      const r = await experiment(root, url, "--experiment", file, "--bench", "intent", "--json", json);
+      expect(r.code, r.out).toBe(0);
+      const sent = bodies.find((b) => typeof b.state === "string" && !b.state.startsWith("{") && JSON.stringify(b.questions).includes("合成：也许"))!;
+      expect(sent.questions.kind).toEqual({ type: "choice", instructions: "合成选择 kind", criteria: KIND });
+      // intent_said_who: JSON { said, who }.
+      const saidWho = bodies.find((b) => "contact" in b.questions)!;
+      expect(Object.keys(JSON.parse(saidWho.state) as object)).toEqual(["said", "who"]);
+      const out = JSON.parse(readFileSync(json, "utf8")) as Out;
+      const by = (id: string) => out.candidates.find((x) => x.id === id)!;
+      const tuning = [0, 1, 2, 3, 4, 5, 6, 7].flatMap((k) => [0, 1].map((j) => values(k, j)));
+      const sorted = (xs: number[]) => xs.map((x) => Math.round(x * 1e6) / 1e6).sort((a, b) => a - b);
+      const scores = (id: string) => sorted(by(id).scores.map((s) => s.score));
+      expect(scores("ch_sum")).toEqual(sorted(tuning.map((v) => v.yes + v.maybe)));
+      expect(scores("ch_yes_min")).toEqual(sorted(tuning.map((v) => Math.min(v.yes, v.contact))));
+      expect(scores("ch_neg")).toEqual(sorted(tuning.map((v) => v.yes + v.maybe)));
+      // A positive option the answer gives no probability for: no answer.
+      expect(by("ch_gap").scores).toHaveLength(0);
+      expect(by("ch_gap").missing).toBe(16);
+    } finally {
+      server.close();
+    }
+  });
+
+  it("refuses a malformed choice question before any request", () => {
+    const { root, scratch } = setup();
+    const bad = join(scratch, "bad-choice.json");
+    const base = { target: "intent", state: "intent_marked", batch: 1, combine: "single" };
+    writeFileSync(
+      bad,
+      JSON.stringify({
+        candidates: [
+          { id: "a", ...base, questions: [choice("kind", KIND, ["absent"])] },
+          { id: "b", ...base, questions: [choice("kind", KIND, ["yes", "maybe", "no"])] },
+          { id: "c", ...base, questions: [choice("kind", { yes: "合成" }, ["yes"])] },
+          { id: "d", ...base, questions: [choice("kind", KIND, [])] },
+          { id: "e", ...base, questions: [q("name", { options: KIND })] },
+          { id: "f", ...base, questions: [q("name", { type: "scale" })] },
+          { id: "g", ...base, questions: [choice("kind", { Yes: "合成", no: "" }, ["Yes"])] },
+        ],
+      }),
+    );
+    const r = run(root, "--experiment", bad, "--bench", "intent", "--dry-run");
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("positive 里有不在 options 里的名字");
+    expect(r.out).toContain("positive 不能是全部 options");
+    expect(r.out).toContain("要有至少 2 个 options");
+    expect(r.out).toContain("要有 positive");
+    expect(r.out).toContain("不是 choice，不能有 options / positive");
+    expect(r.out).toContain("type 要是 noul 或 choice");
+    expect(r.out).toContain('option "Yes" 名字要是小写字母');
+    expect(r.out).toContain('option "no" 名字要是小写字母');
+  });
+
+  it("writes every tuning item's score per candidate to --scores outside the repository, and refuses a path inside it", async () => {
+    const { root, scratch, file } = setup(CHOICE_CANDS);
+    const { server, url, bodies } = await scriptedJudge();
+    try {
+      const inside = await experiment(root, url, "--experiment", file, "--bench", "intent", "--scores", join(root, "scores.json"));
+      expect(inside.code).toBe(2);
+      expect(inside.out).toContain("--scores 的文件");
+      expect(inside.out).toContain("在仓库里面");
+      expect(bodies).toHaveLength(0);
+      const path = join(scratch, "scores.json");
+      const r = await experiment(root, url, "--experiment", file, "--bench", "intent", "--only", "c_single,ch_gap", "--scores", path);
+      expect(r.code, r.out).toBe(0);
+      type Row = { class: string; text: string; span: string; label: string; should: boolean; score: number | null };
+      const s = JSON.parse(readFileSync(path, "utf8")) as { bench: string; candidates: { id: string; target: string; items: Row[] }[] };
+      expect(s.bench).toBe("intent");
+      expect(s.candidates.map((c) => c.id)).toEqual(["ch_gap", "c_single"]);
+      const single = s.candidates[1]!.items;
+      expect(single).toHaveLength(16);
+      for (const row of single) {
+        expect(row.text).toContain(row.span);
+        expect(row.text).not.toContain("留出");
+        expect(row.should).toBe(row.label === "ask");
+        expect(keys(REAL_CLASSES.benches.intent)).toContain(row.class);
+      }
+      // Highest first: positives 0.9 ×4, then 0.6 ×6 (4 positives, 2 negatives), then negatives 0.2 ×6.
+      expect(single.map((row) => row.score)).toEqual([...Array(4).fill(0.9), ...Array(6).fill(0.6), ...Array(6).fill(0.2)]);
+      expect(single.filter((row) => row.score === 0.6 && !row.should)).toHaveLength(2);
+      // An item with no answer is listed too, its score null.
+      expect(s.candidates[0]!.items).toHaveLength(16);
+      for (const row of s.candidates[0]!.items) expect(row.score).toBeNull();
+    } finally {
+      server.close();
+    }
+  });
+
+  it("prints beside the first rule the step with the fewest wrong refusals whose wrong passes are at most 2% of the negatives", async () => {
+    const { root, c, scratch } = setup();
+    // 8 positives and 56 negatives (2%: at most 1 wrong pass). Positives 0.9 ×6, 0.7, 0.3; negatives 0.85, 0.6, 0.1 ×54.
+    const pos = [0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.7, 0.3];
+    const neg = [0.85, 0.6, ...Array(54).fill(0.1)];
+    const classes = keys(c.benches.intent);
+    const items: Item[] = [];
+    let i = 0;
+    const add = (s: number, label: string) => {
+      const cls = classes[i % classes.length]!;
+      items.push({ class: cls, heldout: false, text: `合成${i} s=${s}：测名${i}`, span: `测名${i}`, label });
+      i++;
+    };
+    pos.forEach((s) => add(s, "ask"));
+    neg.forEach((s) => add(s, "not"));
+    for (const cls of classes) items.push({ class: cls, heldout: true, text: `合成留出${i}：测名${i}`, span: `测名${i++}`, label: "not" });
+    writeBench(root, c, "intent", items);
+    const file = join(scratch, "bounded.json");
+    writeFileSync(file, JSON.stringify({ candidates: [{ id: "b_s", target: "intent", state: "intent_marked", batch: 1, combine: "single", questions: [q("s")] }] }));
+    const { server, url } = await scriptedJudge();
+    try {
+      const json = join(scratch, "bounded-out.json");
+      const r = await experiment(root, url, "--experiment", file, "--bench", "intent", "--json", json);
+      expect(r.code, r.out).toBe(0);
+      // First rule: 0.90 (zero wrong pass), 2 refused. Second: 0.65 and 0.70 both pass 1 and refuse 1; the higher is taken.
+      expect(r.out).toContain("按规则选的门槛（错放为 0 的最低一格）：0.90，此时错拦 2 / 8");
+      expect(r.out).toContain("第二条规则（错放不超过不应过的 2%，即 ≤ 1.12 条，错拦最少的一格）：0.70，此时错放 1 / 56，错拦 1 / 8");
+      expect(r.out).toContain("| b_s | intent | ");
+      expect(r.out).toMatch(/\| b_s \| intent \| [0-9.]+ \| 0\.90 \| 2 \/ 8 \| 0\.70 \| 1 \/ 56 \| 1 \/ 8 \| 0 \|/);
+      const out = JSON.parse(readFileSync(json, "utf8")) as { candidates: { bounded: { t: number; pass: number; refuse: number } | null }[] };
+      expect(out.candidates[0]!.bounded).toEqual({ t: 0.7, pass: 1, refuse: 1 });
+    } finally {
+      server.close();
+    }
+  });
+
   it("prints the requests for the first items in --dry-run, sends nothing, and refuses a faulty candidate before any request", () => {
     const { root, scratch, file } = setup();
     const dry = run(root, "--experiment", file, "--bench", "intent", "--dry-run");
@@ -493,15 +647,20 @@ describe("calibrate-errands --experiment", () => {
     expect(faulty.out).toContain("[label]");
   });
 
-  it("the shipped candidates file is well formed for both benches", () => {
-    const file = join(SERVICE, "calibration", "errand-experiment-1.json");
+  it("the shipped candidates files are well formed for both benches", () => {
     const { root } = checkout();
-    for (const bench of ["intent", "vault"]) {
-      const r = run(root, "--experiment", file, "--bench", bench, "--dry-run");
-      expect(r.status, r.out).toBe(0);
+    for (const [name, want] of [
+      ["errand-experiment-1.json", ["intent_base", "typed_base", "named_base"]],
+      ["errand-experiment-2.json", ["intent_base", "named_base"]],
+    ] as const) {
+      const file = join(SERVICE, "calibration", name);
+      for (const bench of ["intent", "vault"]) {
+        const r = run(root, "--experiment", file, "--bench", bench, "--dry-run");
+        expect(r.status, r.out).toBe(0);
+      }
+      const ids = (JSON.parse(readFileSync(file, "utf8")) as { candidates: { id: string }[] }).candidates.map((c) => c.id);
+      expect(ids).toEqual(expect.arrayContaining([...want]));
     }
-    const ids = (JSON.parse(readFileSync(file, "utf8")) as { candidates: { id: string }[] }).candidates.map((c) => c.id);
-    expect(ids).toEqual(expect.arrayContaining(["intent_base", "typed_base", "named_base"]));
   });
 });
 

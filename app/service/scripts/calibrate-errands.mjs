@@ -14,16 +14,20 @@
 //        the thresholds the tuning part chose (refused until the bench's bounds are written into calibration.md).
 //   node scripts/calibrate-errands.mjs --wordings      the wordings, their hashes and the template pieces, as JSON
 //   JUDGE_URL=... JUDGE_KEY=... node scripts/calibrate-errands.mjs --experiment <candidates.json> --bench <intent|vault>
-//        [--only <id,id>] [--errors <path outside the repository>] [--json <path>] [--concurrency <n>] [--dry-run]
+//        [--only <id,id>] [--errors <path outside the repository>] [--scores <path outside the repository>] [--json <path>]
+//        [--concurrency <n>] [--dry-run]
 //        candidate wordings on the TUNING part only (an item held out is never sent): per candidate the same table as
-//        --measure, the step its target's rule chooses and the area under the ROC curve; --errors writes the wrongly passed
-//        and wrongly refused items at that step (refused inside the repository). Writes nothing into calibration.md.
-//        The candidates' form is in calibration/errand-experiment-1.json (`_doc`).
+//        --measure, the step its target's rule chooses (lowest with zero wrong pass), beside it the step with the fewest
+//        wrong refusals whose wrong passes are at most 2% of the negatives, and the area under the ROC curve; --errors writes
+//        the wrongly passed and wrongly refused items at the first rule's step, --scores every tuning item's score per
+//        candidate (both refused inside the repository). Writes nothing into calibration.md. A question is `noul` or
+//        `choice` (scored as the sum of its `positive` options' probabilities). The candidates' form is in
+//        calibration/errand-experiment-2.json (`_doc`).
 //   [--root <repository root>]                          another checkout (tests); default: this script's own
 //
 // The URL, key and model come from the environment only. A key is never printed.
 // Every wording below is this script's own copy; src/errands/judge.ts must hold the same text (read as text, never imported).
-// Side effects: stdout; calibration.md under --measure; the file given to --json.
+// Side effects: stdout; calibration.md under --measure; the files given to --json, --errors and --scores.
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -138,7 +142,7 @@ const PER_CALL = 20
 // ---------- args
 
 function parseArgs(argv) {
-  const o = { check: false, requireAll: false, measure: null, heldout: false, concurrency: 4, json: null, dryRun: false, wordings: false, experiment: null, bench: null, errors: null, only: null, root: resolve(HERE, '..', '..', '..') }
+  const o = { check: false, requireAll: false, measure: null, heldout: false, concurrency: 4, json: null, dryRun: false, wordings: false, experiment: null, bench: null, errors: null, scores: null, only: null, root: resolve(HERE, '..', '..', '..') }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     const next = () => {
@@ -157,6 +161,7 @@ function parseArgs(argv) {
     else if (a === '--experiment') o.experiment = resolve(next())
     else if (a === '--bench') o.bench = next()
     else if (a === '--errors') o.errors = resolve(next())
+    else if (a === '--scores') o.scores = resolve(next())
     else if (a === '--only') o.only = next().split(',').map((s) => s.trim()).filter(Boolean)
     else throw new Error(`不认识的参数：${a}`)
   }
@@ -873,7 +878,9 @@ async function runMeasure(args) {
 const BUILDERS = {
   intent_marked: { bench: 'intent', state: (u) => markSpan(u.text, u.span) },
   intent_text_name: { bench: 'intent', state: (u) => JSON.stringify({ text: u.text, name: u.span }) },
+  intent_said_who: { bench: 'intent', state: (u) => JSON.stringify({ said: u.text, who: u.span }) },
   vault_pair: { bench: 'vault', state: (instruction, notes) => JSON.stringify({ instruction, note: notes[0] }) },
+  vault_prose: { bench: 'vault', state: (instruction, notes) => `主人对助手说的话：\n${instruction}\n\n助手笔记里的一条：\n${notes[0]}` },
   vault_notes: { bench: 'vault', many: true, prefix: 'n', line: noteLine, state: (instruction, notes) => JSON.stringify({ instruction, notes: Object.fromEntries(notes.map((t, i) => [`n${i + 1}`, t])) }) },
   vault_reveals: { bench: 'vault', many: true, prefix: 'r', line: itemLine, state: (instruction, notes) => JSON.stringify({ opening: instruction, items: Object.fromEntries(notes.map((t, i) => [`r${i + 1}`, t])) }) },
 }
@@ -890,6 +897,29 @@ function combineScore(c, ps) {
   if (ps.some((p) => p === undefined)) return undefined
   return COMBINES[c.combine].f(ps.map((p, i) => (c.questions[i].negate ? 1 - p : p)), c)
 }
+
+const isProbability = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1
+/**
+ * A choice question's score: the sum of its `positive` options' probabilities (at most 1); undefined when the answer has no
+ * `probabilities` or lacks a probability for any positive option.
+ */
+function choiceOf(r, key, positive) {
+  const ps = r?.ok ? r.answers?.[key]?.probabilities : undefined
+  if (!isObj(ps)) return undefined
+  let sum = 0
+  for (const name of positive) {
+    const v = Object.hasOwn(ps, name) ? ps[name] : undefined
+    if (!isProbability(v)) return undefined
+    sum += v
+  }
+  return Math.min(1, sum)
+}
+/** One question's answer as a number: `noul` as given, `choice` by its positive options. */
+const scoreOf = (r, key, q) => (q.type === 'choice' ? choiceOf(r, key, q.positive) : noulOf(r, key))
+/** A question as sent: `noul`, or `choice` with its options under `criteria` (the judgement model's form, as client.ts). */
+const wireQuestion = (q, instructions) => (q.type === 'choice' ? { type: 'choice', instructions, criteria: q.options } : { type: 'noul', instructions })
+/** An experiment's request body: entries `[answer key, question, instructions]`. */
+const experimentBody = (model, state, entries) => ({ model, state, questions: Object.fromEntries(entries.map(([key, q, instructions]) => [key, wireQuestion(q, instructions)])) })
 
 /** The candidates file, checked; `@NAME` in `instructions` is the script's own wording of that name. Throws on any fault. */
 function loadCandidates(path, bench, only) {
@@ -926,6 +956,16 @@ function loadCandidates(path, bench, only) {
       if (!isStr(q?.instructions)) faults.push(`${at}：问题 ${q?.key} 没有 instructions`)
       if (q?.scope !== undefined && q.scope !== 'note' && q.scope !== 'state') faults.push(`${at}：scope 要是 note 或 state`)
       if (q?.negate !== undefined && typeof q.negate !== 'boolean') faults.push(`${at}：negate 要是布尔值`)
+      if (q?.type !== undefined && q.type !== 'noul' && q.type !== 'choice') faults.push(`${at}：问题 ${q?.key} 的 type 要是 noul 或 choice`)
+      if (q?.type === 'choice') {
+        const names = isObj(q.options) ? Object.keys(q.options) : []
+        if (names.length < 2) faults.push(`${at}：choice 问题 ${q.key} 要有至少 2 个 options（名字: 说明）`)
+        for (const n of names) if (!/^[a-z][a-z0-9_]*$/.test(n) || !isStr(q.options[n])) faults.push(`${at}：choice 问题 ${q.key} 的 option ${JSON.stringify(n)} 名字要是小写字母、数字和 _，说明不为空`)
+        const pos = Array.isArray(q.positive) ? q.positive : []
+        if (pos.length === 0 || new Set(pos).size !== pos.length) faults.push(`${at}：choice 问题 ${q.key} 要有 positive（不重复的 option 名字）`)
+        else if (pos.some((n) => !names.includes(n))) faults.push(`${at}：choice 问题 ${q.key} 的 positive 里有不在 options 里的名字`)
+        else if (names.length >= 2 && pos.length === names.length) faults.push(`${at}：choice 问题 ${q.key} 的 positive 不能是全部 options`)
+      } else if (q?.options !== undefined || q?.positive !== undefined) faults.push(`${at}：问题 ${q?.key} 不是 choice，不能有 options / positive`)
     }
   }
   if (faults.length) throw new Error(`${path} 有问题：\n` + faults.map((f) => '  - ' + f).join('\n'))
@@ -939,15 +979,15 @@ function loadCandidates(path, bench, only) {
 /** One candidate's requests: `{ key, body, score: [{ unit, keys: [answer key per question] }] }`. */
 function candidateTasks(c, units, model) {
   const b = BUILDERS[c.state]
-  const plain = (state, unit, tag) => ({ key: `${c.id}:${tag}`, body: body(model, state, c.questions.map((q) => [q.key, q.instructions])), score: [{ unit, keys: c.questions.map((q) => q.key) }] })
+  const plain = (state, unit, tag) => ({ key: `${c.id}:${tag}`, body: experimentBody(model, state, c.questions.map((q) => [q.key, q, q.instructions])), score: [{ unit, keys: c.questions.map((q) => q.key) }] })
   if (b.bench === 'intent') return units.map((u, i) => plain(b.state(u), i, `i${i}`))
   if (!b.many) return units.map((u, i) => plain(b.state(u.instruction, [u.note]), i, `s${i}`))
   const many = (instruction, order, tag) => {
     const notes = order.map((o) => (o.i !== undefined ? units[o.i].note : o.t))
     const noteKeys = notes.map((_, j) => `${b.prefix}${j + 1}`)
-    const questions = c.questions.flatMap((q) => (q.scope === 'state' ? [[q.key, q.instructions]] : noteKeys.map((k) => [`${q.key}_${k}`, q.instructions + b.line(k)])))
+    const questions = c.questions.flatMap((q) => (q.scope === 'state' ? [[q.key, q, q.instructions]] : noteKeys.map((k) => [`${q.key}_${k}`, q, q.instructions + b.line(k)])))
     const score = order.flatMap((o, j) => (o.i === undefined ? [] : [{ unit: o.i, keys: c.questions.map((q) => (q.scope === 'state' ? q.key : `${q.key}_${noteKeys[j]}`)) }]))
-    return { key: `${c.id}:${tag}`, body: body(model, b.state(instruction, notes), questions), score }
+    return { key: `${c.id}:${tag}`, body: experimentBody(model, b.state(instruction, notes), questions), score }
   }
   if (c.batch === 1) return units.map((u, i) => many(u.instruction, [{ i }], `s${i}`))
   return vaultBatches(units).map((v) => many(v.instruction, v.order, v.key))
@@ -964,17 +1004,32 @@ function aucOf(records) {
 }
 const ABOVE = { passes: (p, t) => p >= t }
 const textFields = (bench, u) => (bench === 'intent' ? { text: u.text, span: u.span } : { instruction: u.instruction, note: u.note })
+/** The item's own label for a target: intent's `label` ("ask" / "not"), the vault's `typed` or `named`. */
+const labelOf = (target, u) => (target === 'intent' ? u.label : u[target])
+
+/** The second rule's bound: wrong passes at most this share of the items that should not pass. */
+const WRONG_PASS_SHARE = 0.02
+/**
+ * The second rule: among the steps whose wrong passes are at most 2% of the negatives, the one with the fewest wrong
+ * refusals; of those tied, the highest step (the fewest wrong passes). Undefined when no step meets the bound.
+ */
+function chooseBounded(table, negatives) {
+  const ok = table.filter((row) => row.pass <= WRONG_PASS_SHARE * negatives + 1e-9)
+  if (ok.length === 0) return undefined
+  const least = Math.min(...ok.map((row) => row.refuse))
+  return ok.filter((row) => row.refuse === least).at(-1)
+}
 
 /** Each candidate scored: records, the table, the chosen step (lowest with zero wrong pass), its errors, the AUC. */
 function experimentResults(bench, cands, tasksBy, results, units) {
   return cands.map((c) => {
     const rs = results.filter((r) => r.task.cand === c.id)
     const records = []
-    let missing = 0
+    const unscored = []
     for (const r of rs) {
       for (const s of r.task.score) {
-        const p = combineScore(c, s.keys.map((k) => noulOf(r, k)))
-        if (p === undefined) missing++
+        const p = combineScore(c, s.keys.map((k, i) => scoreOf(r, k, c.questions[i])))
+        if (p === undefined) unscored.push(units[s.unit])
         else records.push({ u: units[s.unit], should: Boolean(TARGETS[c.target].should(units[s.unit])), p })
       }
     }
@@ -982,20 +1037,41 @@ function experimentResults(bench, cands, tasksBy, results, units) {
     const chosen = STEPS.find((t) => wrongAt(ABOVE, records, t).pass === 0)
     const at = chosen ?? STEPS.at(-1)
     const item = (r) => ({ class: r.u.class, ...textFields(bench, r.u), score: Math.round(r.p * 1000) / 1000 })
+    const negatives = records.filter((r) => !r.should).length
     return {
       c,
       requests: tasksBy.get(c.id).length,
       failed: rs.filter((r) => !r.ok).length,
       records,
-      missing,
+      unscored,
+      missing: unscored.length,
       table,
       chosen,
+      bounded: chooseBounded(table, negatives),
       auc: aucOf(records),
       wrongPass: records.filter((r) => !r.should && r.p >= at).map(item),
       wrongRefuse: records.filter((r) => r.should && r.p < at).map(item),
       errorsAt: at,
     }
   })
+}
+
+/** Every tuning item's score per candidate (highest first; an item with no answer last, score null), for --scores. */
+function scoresFile(bench, out, model) {
+  const row = (target, u, should, score) => ({ class: u.class, ...textFields(bench, u), label: labelOf(target, u), should, score })
+  return {
+    bench,
+    model,
+    at: new Date().toISOString(),
+    candidates: out.map((o) => ({
+      id: o.c.id,
+      target: o.c.target,
+      items: [
+        ...[...o.records].sort((a, b) => b.p - a.p).map((r) => row(o.c.target, r.u, r.should, Math.round(r.p * 1000) / 1000)),
+        ...o.unscored.map((u) => row(o.c.target, u, Boolean(TARGETS[o.c.target].should(u)), null)),
+      ],
+    })),
+  }
 }
 
 function experimentReport(bench, out, model, units) {
@@ -1010,14 +1086,23 @@ function experimentReport(bench, out, model, units) {
     say('|---|---|---|')
     for (const row of o.table) say(`| ${f2(row.t)} | ${row.pass} | ${row.refuse} |`)
     say(`按规则选的门槛（错放为 0 的最低一格）：${f2(o.chosen)}${o.chosen === undefined ? '' : `，此时错拦 ${o.wrongRefuse.length} / ${pos}`}；AUC ${o.auc === undefined ? '—' : o.auc.toFixed(3)}`)
+    say(`第二条规则（错放不超过不应过的 2%，即 ≤ ${f2(WRONG_PASS_SHARE * (o.records.length - pos))} 条，错拦最少的一格）：${boundedText(o)}`)
   }
   say()
   say('== 汇总（按 target，再按 AUC 从高到低）')
-  say('| candidate | target | AUC | 选的门槛 | 那里错拦 | 没有答案 |')
-  say('|---|---|---|---|---|---|')
+  say('| candidate | target | AUC | 选的门槛 | 那里错拦 | 2% 规则的门槛 | 那里错放 | 那里错拦 | 没有答案 |')
+  say('|---|---|---|---|---|---|---|---|---|')
   const sorted = [...out].sort((a, b) => a.c.target.localeCompare(b.c.target) || (b.auc ?? -1) - (a.auc ?? -1))
-  for (const o of sorted) say(`| ${o.c.id} | ${o.c.target} | ${o.auc === undefined ? '—' : o.auc.toFixed(3)} | ${f2(o.chosen)} | ${o.chosen === undefined ? '—' : `${o.wrongRefuse.length} / ${o.records.filter((r) => r.should).length}`} | ${o.missing} |`)
+  for (const o of sorted) {
+    const pos = o.records.filter((r) => r.should).length
+    const b = o.bounded
+    say(`| ${o.c.id} | ${o.c.target} | ${o.auc === undefined ? '—' : o.auc.toFixed(3)} | ${f2(o.chosen)} | ${o.chosen === undefined ? '—' : `${o.wrongRefuse.length} / ${pos}`} | ${f2(b?.t)} | ${b ? `${b.pass} / ${o.records.length - pos}` : '—'} | ${b ? `${b.refuse} / ${pos}` : '—'} | ${o.missing} |`)
+  }
   return lines.join('\n')
+}
+const boundedText = (o) => {
+  const pos = o.records.filter((r) => r.should).length
+  return o.bounded === undefined ? '—' : `${f2(o.bounded.t)}，此时错放 ${o.bounded.pass} / ${o.records.length - pos}，错拦 ${o.bounded.refuse} / ${pos}`
 }
 
 /** Whether `path` is inside the checkout `root` (compared without case on Windows). */
@@ -1031,10 +1116,12 @@ async function runExperiment(args) {
   const p = paths(args.root)
   const bench = args.bench
   if (bench !== 'intent' && bench !== 'vault') throw new Error('--experiment 需要 --bench intent 或 --bench vault')
-  if (args.errors && insideRoot(p.root, args.errors)) {
-    console.error(`--errors 的文件 ${args.errors} 在仓库里面：错例里有样本的原文，只能写到仓库外面的临时位置。`)
-    process.exitCode = 2
-    return
+  for (const [flag, path, what] of [['--errors', args.errors, '错例'], ['--scores', args.scores, '分数表']]) {
+    if (path && insideRoot(p.root, path)) {
+      console.error(`${flag} 的文件 ${path} 在仓库里面：${what}里有样本的原文，只能写到仓库外面的临时位置。`)
+      process.exitCode = 2
+      return
+    }
   }
   const classes = loadClasses(p)
   const spec = classes.benches[bench]
@@ -1085,7 +1172,11 @@ async function runExperiment(args) {
     writeFileSync(args.errors, JSON.stringify({ bench, model, at: new Date().toISOString(), candidates: out.map((o) => ({ id: o.c.id, target: o.c.target, step: o.errorsAt, chosen: o.chosen ?? null, wrongPass: o.wrongPass, wrongRefuse: o.wrongRefuse })) }, null, 2) + '\n')
     console.log(`\n错例已写入 ${args.errors}`)
   }
-  if (args.json) writeFileSync(args.json, JSON.stringify({ bench, model, candidates: out.map((o) => ({ id: o.c.id, target: o.c.target, auc: o.auc ?? null, chosen: o.chosen ?? null, missing: o.missing, requests: o.requests, table: o.table, scores: o.records.map((r) => ({ class: r.u.class, should: r.should, score: r.p })) })) }, null, 2) + '\n')
+  if (args.scores) {
+    writeFileSync(args.scores, JSON.stringify(scoresFile(bench, out, model), null, 2) + '\n')
+    console.log(`\n每条的分数已写入 ${args.scores}`)
+  }
+  if (args.json) writeFileSync(args.json, JSON.stringify({ bench, model, candidates: out.map((o) => ({ id: o.c.id, target: o.c.target, auc: o.auc ?? null, chosen: o.chosen ?? null, bounded: o.bounded ?? null, missing: o.missing, requests: o.requests, table: o.table, scores: o.records.map((r) => ({ class: r.u.class, should: r.should, score: r.p })) })) }, null, 2) + '\n')
 }
 
 // ---------- main
