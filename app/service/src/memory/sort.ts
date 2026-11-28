@@ -3,7 +3,7 @@ import { siteDay } from "../accounts/store.ts";
 import { countJudgement, judgementsOn } from "../agents/proactive/decide.ts";
 import type { Config } from "../config.ts";
 import type { Db } from "../db.ts";
-import { errandJudgementsOn } from "../errands/judge.ts";
+import { siteAndErrandJudgementsOn } from "../errands/judge.ts";
 import { JudgeError, type Answer, type Judge, type Question } from "../judge/client.ts";
 import { sameKey } from "./ops.ts";
 import { count } from "./stats.ts";
@@ -16,7 +16,7 @@ export interface SortDeps {
   /** The owner whose memory the call is made for: their allowance (`MEMORY.judgePerOwnerDay`) is checked and counted. */
   ownerId: string;
   judge: Judge | null;
-  config: Pick<Config, "judge" | "memory" | "siteTimezone">;
+  config: Pick<Config, "judge" | "memory" | "siteTimezone"> & Partial<Pick<Config, "errands">>;
   log: Pick<FastifyBaseLogger, "info" | "debug">;
 }
 
@@ -137,8 +137,10 @@ export async function askAllOutcome(deps: SortDeps, state: string, questions: re
     }
     // Memory takes at most its share of the site's day, counted on memory's own calls (the site's total less errands', which errands hold
     // to a share of their own: errands plan X5, PA2-N5); the rest is for unasked replies. Nor anything once the site's day is used up.
-    const total = await judgementsOn(db, day);
-    if (total - (await errandJudgementsOn(db, day)) >= ceiling * config.memory.judgeShare * config.judge.dailyLimit || total >= config.judge.dailyLimit) {
+    // Both read in ONE statement (one snapshot: an errand call counted between two reads would make memory's own count too low); with
+    // errands off, the site's total alone, as before errands — no errand query that could fail a note's sort (errands fix round 1, I-4).
+    const { total, errands } = config.errands?.enabled === true ? await siteAndErrandJudgementsOn(db, day) : { total: await judgementsOn(db, day), errands: 0 };
+    if (total - errands >= ceiling * config.memory.judgeShare * config.judge.dailyLimit || total >= config.judge.dailyLimit) {
       log.debug({ metric: "judge_memory_share" }, "memory's share of the site's judgements of the day is used up: not judged");
       return { answers: null, why: "site_share", started: false };
     }

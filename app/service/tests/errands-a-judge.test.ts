@@ -2,6 +2,7 @@ import type { FastifyBaseLogger } from "fastify";
 import { beforeEach, describe, expect, test } from "vitest";
 import { siteDay } from "../src/accounts/store.ts";
 import type { Config } from "../src/config.ts";
+import type { Db } from "../src/db.ts";
 import {
   askErrandJudge,
   askNotes,
@@ -179,8 +180,8 @@ describe("the shares of the site's day", () => {
   const sortDeps = (c: Config): SortDeps => ({ db, judge, ownerId: owner, config: c, log });
 
   test("errands at their whole share leave memory's sort able to judge", async () => {
-    // Memory's share as errands' (0.2): the site's total at it, all of it errands'.
-    const c = config({}, { judgeShare: 0.2 });
+    // Memory's share as errands' (0.2): the site's total at it, all of it errands'. (Errands on: off, memory reads the site's total alone.)
+    const c = config({ enabled: true }, { judgeShare: 0.2 });
     const other = (await signUp(app, `judgeother${++names}`)).id;
     await seedErrands(other, 0.2 * JUDGE.dailyLimit);
     await seedSite(0.2 * JUDGE.dailyLimit);
@@ -196,6 +197,43 @@ describe("the shares of the site's day", () => {
     expect(await sortNote(sortDeps(c), "喜欢川菜", "owner", "auto")).toEqual({ vault: true, unsure: false });
     expect(judge.calls).toHaveLength(0);
     expect(await intent(deps(c), owner, TEXT, SPAN)).toBe("yes");
+  });
+
+  test("memory reads the site's total and errands' part in one snapshot (fix round 1, I-4): an errand call counted between cannot let memory past its share", async () => {
+    const c = config({ enabled: true });
+    // Memory at its whole share, all of it memory's.
+    await seedSite(c.memory.judgeShare * JUDGE.dailyLimit);
+    // An errand call is counted right after memory's first read of the site's day.
+    let raced = false;
+    const racing: Db = {
+      ...db,
+      query: (async (text: string, params?: unknown[]) => {
+        const result = await db.query(text, params);
+        if (!raced && /\bfrom judge_usage\b/.test(text)) {
+          raced = true;
+          await seedErrands(owner, 1);
+          await db.query("update judge_usage set calls = calls + 1 where day = $1::date", [today()]);
+        }
+        return result;
+      }) as Db["query"],
+      tx: (fn) => db.tx(fn),
+    };
+    judge.answer(() => ({ sort: 0.99 }));
+    expect(await sortNote({ ...sortDeps(c), db: racing }, "喜欢川菜", "owner", "auto")).toEqual({ vault: true, unsure: false });
+    expect(raced).toBe(true);
+    expect(judge.calls).toHaveLength(0);
+  });
+
+  test("with ERRANDS off, an ordinary note sort makes no errand query (fix round 1, I-4): a failing errand table cannot fail it", async () => {
+    const c = config({ enabled: false });
+    const errandsFail: Db = {
+      ...db,
+      query: ((text: string, params?: unknown[]) => (/errand_/.test(text) ? Promise.reject(new Error("errand table down")) : db.query(text, params))) as Db["query"],
+      tx: (fn) => db.tx(fn),
+    };
+    judge.answer(() => ({ sort: 0.99 }));
+    expect(await sortNote({ ...sortDeps(c), db: errandsFail }, "喜欢川菜", "owner", "auto")).toEqual({ vault: false, unsure: false });
+    expect(judge.calls).toHaveLength(1);
   });
 
   test("the site's total at dailyLimit stops both", async () => {
