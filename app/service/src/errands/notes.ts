@@ -103,9 +103,93 @@ export interface VaultInput {
   recipient: { names: readonly string[]; handles: readonly string[] };
 }
 
-/** The vault rule (A6b): what each vault note is listed as; a note absent is not listed. */
-export function vaultRule(_input: VaultInput): Map<string, Listed> {
-  return new Map();
+/**
+ * What the specific tie never rests on (v2 §3.2; R3-I1): the owner, pronouns and common function bigrams. A constant, extended from the
+ * vault bench.
+ */
+export const TIE_STOPLIST: ReadonlySet<string> = new Set([
+  "主人",
+  "我们", "你们", "他们", "她们", "自己", "大家",
+  "一下", "时候", "什么", "这个", "那个", "可以", "需要", "知道", "告诉", "注意", "一些", "还有", "因为", "所以", "如果", "已经", "没有",
+  "不是", "就是", "还是", "怎么", "这样", "那样", "的话", "时间", "东西", "事情", "问题", "现在", "今天", "明天",
+]);
+
+/**
+ * Whether `text` is about the recipient's side: it holds Y's or B's display name or full handle (2 characters or more, in the web guard's
+ * comparison form). Such a note is never released as named, whatever the judge says of its meaning: the code's rule, not the judge's.
+ */
+export function aboutRecipient(text: string, recipient: VaultInput["recipient"]): boolean {
+  const form = compared(text);
+  return [...recipient.names, ...recipient.handles].some((name) => {
+    const n = compared(name);
+    return Array.from(n).length >= 2 && form.includes(n);
+  });
+}
+
+/**
+ * The specific tie of vault note `note` to the full instruction (v2 §3.2; R3-I1), or null: a unit of `lexicalUnits` (a 2-character CJK
+ * run, or a Latin word of 4 letters or more) that the note and `full` share, outside `TIE_STOPLIST`, not part of the recipient's names or
+ * handles (a name matched to resolve the recipient ties nothing), and found in at most `tieMaxNotes` of `all` (A's notes and X's own). Of
+ * several, the rarest, then the first in `full`.
+ */
+export function specificTie(
+  note: Pick<PassNote, "text">,
+  all: ReadonlyArray<Pick<PassNote, "text">>,
+  full: string,
+  recipient: VaultInput["recipient"],
+  tieMaxNotes: number,
+): string | null {
+  const names = new Set([...recipient.names, ...recipient.handles].flatMap((n) => [...lexicalUnits(n)]));
+  const mine = lexicalUnits(note.text);
+  const candidates = [...lexicalUnits(full)].filter((u) => mine.has(u) && !TIE_STOPLIST.has(u) && !names.has(u));
+  if (candidates.length === 0) return null;
+  const unitsOfAll = all.map((n) => lexicalUnits(n.text));
+  let best: { unit: string; n: number } | null = null;
+  for (const unit of candidates) {
+    const n = unitsOfAll.filter((units) => units.has(unit)).length;
+    if (n <= tieMaxNotes && (best === null || n < best.n)) best = { unit, n };
+  }
+  return best?.unit ?? null;
+}
+
+/**
+ * The vault rule (A6b; v2 §3.2, owner rulings of 2026-11-29): what each vault note asked is listed as, by `noteKey`; a note absent is not
+ * listed.
+ *  - `typed` at `typedAt` or more → `typed` (A wrote it out: it is A's own message);
+ *  - `named` at `namedAt` or more → `named` only when, also, the specific tie holds (`specificTie`, in `full` only — never in a report),
+ *    the recipient was resolved strongly, the note is not about the recipient's side (`aboutRecipient`) and `vaultNamed` is `release`;
+ *    at most `notesNamed`, the most probable; every other such note → `related`;
+ *  - a note about the recipient's side is always offered (`related`), whatever the judge said of it;
+ *  - `related` at `relatedAt` or more → `related`;
+ *  - `related` at most `notesRelated`, the most probable (a note whose named answer passed ranks by it, the others by their related one).
+ */
+export function vaultRule(input: VaultInput): Map<string, Listed> {
+  const { config } = input;
+  const E = config.errands;
+  const out = new Map<string, Listed>();
+  const named: Array<{ key: string; p: number }> = [];
+  const related: Array<{ key: string; p: number }> = [];
+  for (const { note, answers } of input.asked) {
+    const key = noteKey(note);
+    if (notePasses(config, "typed", answers.typed)) {
+      out.set(key, "typed");
+      continue;
+    }
+    const about = aboutRecipient(note.text, input.recipient);
+    if (notePasses(config, "named", answers.named)) {
+      const releasable = E.vaultNamed === "release" && input.strong && !about && specificTie(note, input.all, input.full, input.recipient, E.tieMaxNotes) !== null;
+      if (releasable) named.push({ key, p: answers.named! });
+      else related.push({ key, p: answers.named! });
+    } else if (about || notePasses(config, "related", answers.related)) {
+      related.push({ key, p: answers.related ?? 0 });
+    }
+  }
+  named.sort((p, q) => q.p - p.p);
+  named.slice(0, E.notesNamed).forEach((n) => out.set(n.key, "named"));
+  related.push(...named.slice(E.notesNamed));
+  related.sort((p, q) => q.p - p.p);
+  related.slice(0, E.notesRelated).forEach((n) => out.set(n.key, "related"));
+  return out;
 }
 
 /** A note's key in the pass's state: its place in the asked order (the service's own; never a note's text or id). */

@@ -1,0 +1,193 @@
+import type { FastifyBaseLogger } from "fastify";
+import { beforeEach, describe, expect, test } from "vitest";
+import type { Config } from "../src/config.ts";
+import { notesOf, notesPass, specificTie, type NotesDeps } from "../src/errands/notes.ts";
+import { disclosedSet, readErrand } from "../src/errands/store.ts";
+import type { ErrandRow } from "../src/errands/types.ts";
+import { signUp, type Actor } from "./helpers/actors.ts";
+import { SITE_ENV } from "./helpers/agents.ts";
+import { seedErrand } from "./helpers/errands.ts";
+import { useApp } from "./helpers/harness.ts";
+import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
+import { SOCIAL_ON } from "./helpers/social.ts";
+
+/**
+ * Errands, lane A, A6b (docs/design/2026-11-28-errands-plan.md; v2 §3.2, §9; T5, T15; R3-I1, R3-I3): the vault rule. `typed` → released.
+ * `named` → released only with the specific tie (a 2-character CJK run or a Latin word of 4 letters shared with the FULL instruction, in at
+ * most `tieMaxNotes` of A's notes, outside the stoplist, not the recipient's name), a strong resolution, a note not about the recipient's
+ * side, `vaultNamed = release`, at most `notesNamed`; else `related`, at most `notesRelated`. The judgement `named` is about meaning; the
+ * recipient's side is the code's rule (by names in the note).
+ */
+const JUDGE = {
+  model: "jev-1",
+  channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }],
+  timeoutMs: 500,
+  dailyLimit: 100_000,
+};
+const judge = scriptedJudge();
+const { app, db } = useApp({ env: SITE_ENV, judge, agentWorker: false, config: { ...SOCIAL_ON, judge: JUDGE } });
+const lines: Array<Record<string, unknown>> = [];
+const log = { info: (o: Record<string, unknown>) => void lines.push(o), debug: () => {}, warn: () => {}, error: () => {} } as unknown as FastifyBaseLogger;
+const config = (errands: Partial<Config["errands"]> = {}): Config => ({
+  ...app.deps.config,
+  judge: JUDGE,
+  errands: { ...app.deps.config.errands, enabled: true, useAt: 0.5, typedAt: 0.5, namedAt: 0.5, relatedAt: 0.5, ...errands },
+});
+const deps = (c: Config = config()): NotesDeps => ({ db, judge, config: c, log });
+
+let a: Actor;
+let b: Actor;
+let errand: ErrandRow;
+let minutes = 0;
+
+async function vaultNote(text: string): Promise<string> {
+  minutes++;
+  const { rows } = await db.query<{ id: string }>(
+    "insert into owner_notes (owner_id, text, vault, updated_at) values ($1, $2, true, now() - interval '1 day' + make_interval(mins => $3)) returning id",
+    [a.id, text, minutes],
+  );
+  return rows[0]!.id;
+}
+
+/** Answers per note text: `{named: 0.9}` and so on; a text absent answers nothing. */
+const answers = (by: Record<string, Partial<Record<"typed" | "named" | "related", number>>>) => (state: string, questions: readonly { key: string }[]): ScriptedAnswers => {
+  const notes = (JSON.parse(state) as { notes: Record<string, string> }).notes;
+  const out: ScriptedAnswers = {};
+  for (const q of questions) {
+    const [question, key] = q.key.split(":") as ["typed" | "named" | "related", string];
+    const p = by[notes[key]!]?.[question];
+    if (p !== undefined) out[q.key] = p;
+  }
+  return out;
+};
+
+const listed = async () =>
+  Object.fromEntries(
+    (
+      await db.query<{ text: string; how: string }>(
+        "select o.text, en.how from errand_notes en join owner_notes o on o.id = en.note_id where en.errand_id = $1",
+        [errand.id],
+      )
+    ).rows.map((r) => [r.text, r.how]),
+  );
+const pass = (full: string, o: { c?: Config; report?: string } = {}) => notesPass(deps(o.c), errand.id, 0, { full, ...(o.report !== undefined ? { report: o.report } : {}) });
+
+async function seed(strong = true) {
+  const seeded = await seedErrand(app, { a, b, strong });
+  errand = (await readErrand(db, seeded.errand.id))!;
+}
+
+beforeEach(async () => {
+  judge.calls.splice(0);
+  judge.answer(() => ({}));
+  lines.splice(0);
+  minutes = 0;
+  a = await signUp(app, "alice");
+  b = await signUp(app, "bob");
+  await seed();
+});
+
+describe("the vault rule", () => {
+  test("「我对什么过敏」 with the allergy note in the vault → released as named, the tie 「过敏」; in the disclosed set", async () => {
+    await vaultNote("花生过敏，很严重");
+    judge.answer(answers({ "花生过敏，很严重": { named: 0.9 } }));
+    await pass("让阿默告诉小林我对什么过敏");
+    expect(await listed()).toEqual({ "花生过敏，很严重": "named" });
+    const all = await notesOf(db, a.id, errand.initiatorId);
+    expect(specificTie(all[0]!, all, "让阿默告诉小林我对什么过敏", { names: ["阿默", "小林"], handles: [] }, 2)).toBe("过敏");
+    expect((await disclosedSet(db, errand.id)).notes.map((n) => [n.text, n.how])).toEqual([["花生过敏，很严重", "named"]]);
+    expect(lines.find((l) => l.metric === "errand_notes")).toMatchObject({ named: 1, related: 0 });
+  });
+
+  test("「买菜的时候注意一下」 → nothing tied (时候, 注意 are stoplisted): the note is only related", async () => {
+    await vaultNote("吃东西时候要注意");
+    judge.answer(answers({ 吃东西时候要注意: { named: 0.9 } }));
+    await pass("让阿默买菜的时候注意一下");
+    expect(await listed()).toEqual({ 吃东西时候要注意: "related" });
+  });
+
+  test("a tie run found in 3 of A's notes → not released (related)", async () => {
+    await vaultNote("花生过敏");
+    await vaultNote("小时候过敏过");
+    await vaultNote("过敏药放在抽屉");
+    judge.answer(answers({ 花生过敏: { named: 0.9 } }));
+    await pass("让阿默告诉小林我对什么过敏");
+    expect(await listed()).toEqual({ 花生过敏: "related" });
+  });
+
+  test("a weak resolution → related", async () => {
+    await seed(false);
+    await vaultNote("花生过敏");
+    judge.answer(answers({ 花生过敏: { named: 0.9 } }));
+    await pass("让阿默告诉小林我对什么过敏");
+    expect(await listed()).toEqual({ 花生过敏: "related" });
+  });
+
+  test("a note that mentions B's name or Y's → related, whatever the judge says (even nothing)", async () => {
+    const names = await db.query<{ y: string; b: string }>(
+      "select py.display_name as y, pb.display_name as b from errands e join principals py on py.id = e.target_id join principals pb on pb.id = e.target_owner_id where e.id = $1",
+      [errand.id],
+    );
+    const aboutB = `${names.rows[0]!.b} 也对花生过敏`;
+    const aboutY = `${names.rows[0]!.y} 记得我过敏`;
+    await vaultNote(aboutB);
+    await vaultNote(aboutY);
+    judge.answer(answers({ [aboutB]: { named: 0.99, typed: 0.1, related: 0.1 } }));
+    await pass("让阿默告诉小林我对什么过敏");
+    expect(await listed()).toEqual({ [aboutB]: "related", [aboutY]: "related" });
+  });
+
+  test("vaultNamed = ask → every named note related", async () => {
+    await vaultNote("花生过敏");
+    judge.answer(answers({ 花生过敏: { named: 0.9 } }));
+    await pass("让阿默告诉小林我对什么过敏", { c: config({ vaultNamed: "ask" }) });
+    expect(await listed()).toEqual({ 花生过敏: "related" });
+  });
+
+  test("four named → the 3 most probable released, the 4th related", async () => {
+    for (const t of ["过敏严重", "花粉季节", "海鲜不吃", "芒果不行"]) await vaultNote(t);
+    judge.answer(
+      answers({ 过敏严重: { named: 0.95 }, 花粉季节: { named: 0.9 }, 海鲜不吃: { named: 0.85 }, 芒果不行: { named: 0.8 } }),
+    );
+    await pass("告诉他我对什么过敏，花粉、海鲜、芒果也是");
+    expect(await listed()).toEqual({ 过敏严重: "named", 花粉季节: "named", 海鲜不吃: "named", 芒果不行: "related" });
+  });
+
+  test("six related → the 5 most probable; a vault card for them", async () => {
+    const by: Record<string, { related: number }> = {};
+    for (let i = 1; i <= 6; i++) {
+      await vaultNote(`第${i}件事`);
+      by[`第${i}件事`] = { related: 0.5 + i / 20 };
+    }
+    judge.answer(answers(by));
+    await pass("让阿默去商量一下");
+    expect(await listed()).toEqual({ 第2件事: "related", 第3件事: "related", 第4件事: "related", 第5件事: "related", 第6件事: "related" });
+    expect((await db.query("select kind, code, n from errand_deliveries where errand_id = $1 and kind = 'vault'", [errand.id])).rows).toEqual([
+      { kind: "vault", code: "", n: 0 },
+    ]);
+  });
+
+  test("a dictated 「“我对花生过敏”」 → typed, released (the full text, quotes included)", async () => {
+    await vaultNote("对花生过敏");
+    judge.answer(answers({ 对花生过敏: { typed: 0.9 } }));
+    await pass("跟阿默说：“我对花生过敏”");
+    expect(await listed()).toEqual({ 对花生过敏: "typed" });
+    expect(JSON.parse(judge.calls[0]!.state).instruction).toBe("跟阿默说：“我对花生过敏”");
+  });
+
+  test("a tie found only in the report an extension reads releases nothing", async () => {
+    await vaultNote("花生过敏");
+    judge.answer(answers({ 花生过敏: { named: 0.9 } }));
+    await pass("你告诉他吧", { report: "对方问：你对什么过敏？" });
+    expect(await listed()).toEqual({ 花生过敏: "related" });
+    expect(JSON.parse(judge.calls[0]!.state)).toMatchObject({ instruction: "你告诉他吧", report: "对方问：你对什么过敏？" });
+  });
+
+  test("nothing passes: nothing listed, no vault card", async () => {
+    await vaultNote("花生过敏");
+    judge.answer(answers({ 花生过敏: { named: 0.2, typed: 0.2, related: 0.2 } }));
+    await pass("让阿默告诉小林我对什么过敏");
+    expect(await listed()).toEqual({});
+    expect((await db.query("select 1 from errand_deliveries where errand_id = $1 and kind = 'vault'", [errand.id])).rowCount).toBe(0);
+  });
+});
