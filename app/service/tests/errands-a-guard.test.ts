@@ -2,6 +2,7 @@ import type { FastifyBaseLogger } from "fastify";
 import { beforeEach, describe, expect, test } from "vitest";
 import { siteDay } from "../src/accounts/store.ts";
 import type { Config } from "../src/config.ts";
+import type { Db } from "../src/db.ts";
 import { createGuardText, guardErrand, guardHit, guardItems, reveals, type GuardDeps } from "../src/errands/guard.ts";
 import { readErrand } from "../src/errands/store.ts";
 import type { ErrandRow } from "../src/errands/types.ts";
@@ -129,6 +130,57 @@ describe("guardErrand (the items of an errand)", () => {
     await list(id, "named");
     await db.query("update owner_notes set text = text || '。', updated_at = now() where id = $1", [id]);
     expect(await guardErrand(deps(), errand.id, "密码是老家门牌", null)).toBe(true);
+  });
+
+  describe("an exemption is one note version in its vault state, read with the notes in ONE read (ruling b)", () => {
+    /**
+     * The guard's reads on `db`, with `between` run on ANOTHER connection right after the first statement that reads `errand_notes` (the
+     * exemptions): the interleaving of a change between the two reads of the old code.
+     */
+    const interleaved = (between: () => Promise<unknown>): Db => {
+      let done = false;
+      const query = (async (sql: string, params?: unknown[]) => {
+        const r = await db.query(sql, params as never);
+        if (!done && sql.includes("errand_notes")) {
+          done = true;
+          await between();
+        }
+        return r;
+      }) as Db["query"];
+      return { ...db, query } as Db;
+    };
+
+    // In each test, ONE transaction on another connection changes two notes so that the text is a hit in the state before it AND in the
+    // state after it: only a guard that read the exemptions in one state and the notes in the other can pass the text.
+    test("a note listed `use` and moved into the vault between the reads is guarded", async () => {
+      const p = await note("我的银行卡密码是老家门牌号", { vault: false });
+      await list(p, "use");
+      const q = await note("另一条：密码是老家门牌号");
+      const change = () =>
+        db.tx(async (t) => {
+          await t.query("update owner_notes set vault = true, vault_by = 'owner' where id = $1", [p]);
+          await t.query("update owner_notes set text = '另一条：早就改了', updated_at = now() where id = $1", [q]);
+        });
+      expect(await guardErrand({ db: interleaved(change), log }, errand.id, "密码是老家门牌", null)).toBe(true);
+    });
+
+    test("a note released as named and edited between the reads is guarded", async () => {
+      const p = await note("我的银行卡密码是老家门牌号");
+      await list(p, "named");
+      const q = await note("另一条：密码是老家门牌号");
+      const change = () =>
+        db.tx(async (t) => {
+          await t.query("update owner_notes set text = text || '，别说', updated_at = now() where id = $1", [p]);
+          await t.query("update owner_notes set text = '另一条：早就改了', updated_at = now() where id = $1", [q]);
+        });
+      expect(await guardErrand({ db: interleaved(change), log }, errand.id, "密码是老家门牌", null)).toBe(true);
+    });
+
+    test("with nothing in between, the released version stays exempt", async () => {
+      const id = await note("我的银行卡密码是老家门牌号");
+      await list(id, "named");
+      expect(await guardErrand({ db: interleaved(async () => {}), log }, errand.id, "密码是老家门牌", null)).toBe(false);
+    });
   });
 
   test("a said row staged at revision + 1 is unreleased and guarded: by default, at the run's revision, and released only at revision + 1", async () => {

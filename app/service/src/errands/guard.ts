@@ -2,10 +2,10 @@ import type { FastifyBaseLogger } from "fastify";
 import { compared, CJK_RUN, CJK_RUN_MIN, DIGIT_RUN, DIGIT_RUN_MIN, LATIN_RUN_MIN, latinRuns, queryForm, windows } from "../agents/tools/web/text.ts";
 import type { Config } from "../config.ts";
 import type { Db } from "../db.ts";
+import { exactTs } from "../memory/write.ts";
 import { askReveals, REVEALS_PER_CALL, type ErrandJudgeDeps } from "./judge.ts";
-import { noteKey, notesOf, ranked } from "./notes.ts";
+import { ranked } from "./notes.ts";
 import type { GuardText } from "./seams.ts";
-import { disclosedSet } from "./store.ts";
 import type { ErrandRow } from "./types.ts";
 
 /**
@@ -36,21 +36,36 @@ export interface GuardItem {
 }
 
 /**
- * The items of errand `errandId`: A's and X's vault notes that are not released (not in `disclosedSet` at `revision` — the run's own
- * revision, else the errand's now — so a note released at an older version, listed `related` or `unsaid`, or staged above that revision (a
- * 说 not applied, written at `revision + 1`) is unreleased), and every hearsay item of X's. Unjudged notes included.
+ * The items of errand `errandId`, in ONE statement (one snapshot; ruling b of fix round 2): A's and X's vault notes that are not released,
+ * and every hearsay item of X's; unjudged notes included. A vault note is released only by a row of `errand_notes` at revision R or below
+ * (R: `revision`, the run's own, else the errand's now, read in the same statement) that lists it `typed`, `named` or `said` AT ITS
+ * VERSION NOW — `disclosedSet`'s rule for a vault note, read with the note itself. So a note edited after its release, a note listed `use`
+ * and moved into the vault since, a note listed `related` or `unsaid`, and a 说 staged at `revision + 1` are unreleased, whenever the
+ * change committed: the exemptions and the notes are never read in two states.
  */
 export async function guardItems(q: Db, errandId: string, revision?: number): Promise<GuardItem[]> {
-  const set = await disclosedSet(q, errandId, revision === undefined ? {} : { revision });
-  const released = new Set(set.notes.map(noteKey));
-  const head = await q.query<{ owner_id: string; initiator_id: string }>("select owner_id, initiator_id from errands where id = $1", [errandId]);
-  const e = head.rows[0];
-  if (!e) return [];
-  const notes = (await notesOf(q, e.owner_id, e.initiator_id))
-    .filter((n) => n.vault && !released.has(noteKey(n)))
-    .map((n): GuardItem => ({ kind: n.kind, id: n.id, text: n.text, vault: true, unjudged: n.unjudged, updatedAt: n.updatedAt }));
-  const hearsay = await q.query<{ id: string; text: string; created_at: Date }>("select id, text, created_at from agent_hearsay where agent_id = $1", [e.initiator_id]);
-  return [...notes, ...hearsay.rows.map((h): GuardItem => ({ kind: "hearsay", id: h.id, text: h.text, vault: false, unjudged: false, updatedAt: h.created_at }))];
+  const { rows } = await q.query<{ kind: GuardItem["kind"]; id: string; text: string; vault: boolean; unjudged: boolean; updated_at: Date }>(
+    `with e as (
+       select e.id, e.owner_id, e.initiator_id, coalesce($2::int, e.revision) as revision,
+              coalesce((select new_notes from accounts where principal_id = e.owner_id), 'auto') as new_notes
+         from errands e where e.id = $1),
+     notes as (
+       select 'owner' as kind, o.id, o.text, o.vault_by, ${exactTs("o.updated_at")} as version, o.updated_at
+         from owner_notes o join e on o.owner_id = e.owner_id where o.vault
+       union all
+       select 'self', g.id, g.text, g.vault_by, ${exactTs("g.updated_at")}, g.updated_at
+         from agent_notes g join e on g.agent_id = e.initiator_id where g.vault)
+     select n.kind, n.id, n.text, true as vault, (n.vault_by = 'owner' or e.new_notes <> 'auto') as unjudged, n.updated_at
+       from notes n cross join e
+      where not exists (
+        select 1 from errand_notes en
+         where en.errand_id = e.id and en.revision <= e.revision and en.note_kind = n.kind and en.note_id = n.id
+           and en.note_version = n.version and en.how in ('typed', 'named', 'said'))
+     union all
+     select 'hearsay', h.id, h.text, false, false, h.created_at from agent_hearsay h join e on h.agent_id = e.initiator_id`,
+    [errandId, revision ?? null],
+  );
+  return rows.map((r): GuardItem => ({ kind: r.kind, id: r.id, text: r.text, vault: r.vault, unjudged: r.unjudged, updatedAt: r.updated_at }));
 }
 
 /** The shortest number of a vault note the guard holds a text to (a date is held whatever its digits). */
