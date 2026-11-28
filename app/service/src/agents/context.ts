@@ -913,6 +913,20 @@ export async function loadSocialScene(q: Queryable, agent: Pick<AgentRow, "id" |
 }
 
 /**
+ * Errands (B6b; plan D28): whose Agent asks for whom in errand `errandId`'s conversation, for Y's answer (`socialSystemText`'s
+ * `askedBy`): the initiating Agent's display name and its owner's, as they are now. A plain read.
+ */
+export async function askedByOf(q: Queryable, errandId: string): Promise<{ agent: string; onBehalfOf: string } | null> {
+  const { rows } = await q.query<{ agent: string; owner: string }>(
+    `select px.display_name as agent, pa.display_name as owner
+       from errands e join principals px on px.id = e.initiator_id join principals pa on pa.id = e.owner_id
+      where e.id = $1`,
+    [errandId],
+  );
+  return rows[0] ? { agent: rows[0].agent, onBehalfOf: rows[0].owner } : null;
+}
+
+/**
  * `scene` with its roster (owner-marker design rule 8, and the plan's ruling on its order): of those in the group now
  * besides the Agent, each once and at most `GROUP_PEOPLE_NAMED`, in this order — its owner; whoever its owner gave an
  * appellation that shows (`shownAppellation`), in the order they joined; whoever spoke in what the run is shown

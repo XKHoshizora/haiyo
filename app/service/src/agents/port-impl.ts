@@ -28,6 +28,7 @@ import { markToolsOff, markToolsOn } from "../providers/store.ts";
 import type { Hub } from "../sync/hub.ts";
 import { createWhisper, type WhisperBody } from "../whispers/store.ts";
 import {
+  askedByOf,
   askerLine,
   BlobStoreDown,
   buildContext,
@@ -160,7 +161,7 @@ export interface Toolbox {
   offer(
     run: RunTicket,
     /** `ask`: the run may be offered `ask_agent` (errands, `mayAsk`); `ask` in the answer: it is (its rules: prompt.ts `ASK_RULES`). */
-    where: { place: Place; web?: boolean; ask?: boolean; errand?: "opening" },
+    where: { place: Place; web?: boolean; ask?: boolean; errand?: "opening" | "answer" },
   ):{ tools: ToolSpec[]; perTool: Record<string, number>; kinds: Record<string, Activity>; web?: WebPrompt; ask?: true };
   run(scope: RunScope, call: ToolCall, signal: AbortSignal): Promise<ToolOutcome>;
 }
@@ -1121,6 +1122,10 @@ export class DbAgentPort implements AgentPort {
       // system text). Never anything but its owner's own reply to their own words in its own conversation.
       const ask = mayAsk(config, agent, place, state);
       let asking = false;
+      // Errands (B6b): Y's answer in the errand's conversation — a social reply with one line of whose Agent asks for whom
+      // (`askedByOf`, plan D28) and no `read_file`.
+      const answering = social && state.errand_step === "answer" && errand !== null;
+      const askedBy = answering ? await askedByOf(t, errand.id) : null;
       // The language the message being answered is written in (lane lang), decided once here from that message and handed to
       // the system text as its code only: set below, for a reply offered tools that answers a call.
       let replyLanguage: ReplyLanguage | undefined;
@@ -1131,12 +1136,14 @@ export class DbAgentPort implements AgentPort {
       const system =
         (offered: boolean) =>
         (mark: string, speakers: readonly Speaker[]): SystemText => {
-          const tools: ToolsPrompt = offered && asking ? { ...(web !== undefined ? { web } : {}), ask: true } : offered && web !== undefined ? { web } : offered;
+          const said: ToolsPrompt = offered && asking ? { ...(web !== undefined ? { web } : {}), ask: true } : offered && web !== undefined ? { web } : offered;
+          // Y's answer in an errand's conversation is offered no `read_file` (B6b): its passage does not name it.
+          const tools: ToolsPrompt = offered && answering ? { ...(typeof said === "object" ? said : {}), noFile: true } : said;
           const text = scene
             ? groupSystemText({ ...agent, bare }, { displayName }, withRoster(scene, speakers), now, config.siteTimezone, mark, unasked, notes, told === null ? tools : "told", replyLanguage, calls.length)
 
             : socialScene
-              ? socialSystemText(agent, socialScene.owners, socialScene.other, now, config.siteTimezone, mark, notes, tools, replyLanguage)
+              ? socialSystemText(agent, socialScene.owners, socialScene.other, now, config.siteTimezone, mark, notes, tools, replyLanguage, askedBy ?? undefined)
               : systemText(agent, { displayName }, now, agent.persona === "" ? "onboarding" : "normal", config.siteTimezone, notes, tools, replyLanguage);
           // A new Agent's first reply greets its owner in its own words (`greets`): the fixed instruction last.
           if (state.greets && place === "own") return { text: `${text.text}\n\n${GREETING_LINE}`, rest: `${text.rest}\n\n${GREETING_LINE}`, passage: text.passage };
@@ -1184,7 +1191,7 @@ export class DbAgentPort implements AgentPort {
       // (A social run is offered the tools scoped to its conversation alone: `RunScope.place`.)
       let offer: Offer | null =
         told === null && !state.greets && config.tools.enabled && resolved.tools && this.deps.toolbox
-          ? this.deps.toolbox.offer(run, { place, ...(mayWeb ? { web: true } : {}), ...(ask ? { ask: true } : {}) })
+          ? this.deps.toolbox.offer(run, { place, ...(mayWeb ? { web: true } : {}), ...(ask ? { ask: true } : {}), ...(answering ? { errand: "answer" as const } : {}) })
           : null;
       if (offer !== null && offer.tools.length === 0) offer = null;
       web = offer?.web;

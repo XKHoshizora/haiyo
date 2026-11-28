@@ -554,6 +554,23 @@ export function openingText(reply: Pick<AgentReply, "text">, refs: RunRefs | nul
   return hasVisibleText(text) ? text : null;
 }
 
+/**
+ * Whether a note run `runId` was shown (`agent_runs.shown_notes`: `{kind, id, version}` each) is in the vault now — the owner's
+ * (`owner_notes`) or the Agent's own (`agent_notes`). A note deleted since is not (it reveals nothing more than it did).
+ */
+async function shownNoteVaulted(t: Tx, runId: string): Promise<boolean> {
+  const { rows } = await t.query<{ vaulted: boolean }>(
+    `select exists (
+       select 1 from agent_runs r, jsonb_array_elements(coalesce(r.shown_notes, '[]'::jsonb)) s
+        where r.id = $1
+          and ((s ->> 'kind' = 'owner' and exists (select 1 from owner_notes o where o.id::text = s ->> 'id' and o.vault))
+            or (s ->> 'kind' = 'self' and exists (select 1 from agent_notes g where g.id::text = s ->> 'id' and g.vault)))
+     ) as vaulted`,
+    [runId],
+  );
+  return rows[0]?.vaulted === true;
+}
+
 /** The claim an errand's turn makes with its message (errands/store.ts `claimTurn`). */
 type ErrandClaim = Parameters<typeof claimTurn>[1];
 
@@ -591,6 +608,12 @@ async function errandRefusal(
   if ((await reach(t, e.initiatorId, e.targetId, "social", config)) !== "ok") {
     await mark("access_ended");
     return { refused: "access_ended", ended: { errandId: e.id, ended: await endErrand(t, e.id, "declined") } };
+  }
+  // Y's answer (B6b, the vault recheck): a note it was shown (`shown_notes`, written at its admission) put in the vault since → nothing
+  // is posted; the run is marked `notes_changed`, and its end queues the turn again once (errands/engine.ts: the second time it is lost).
+  if (run.errand_step === "answer" && (await shownNoteVaulted(t, runId))) {
+    await t.query("update agent_runs set interrupted = coalesce(interrupted, 'notes_changed') where id = $1", [runId]);
+    return { refused: "errand_ended" };
   }
   const other = side === "initiator" ? "target" : "initiator";
   const otherTurns = other === "initiator" ? e.initiatorTurns : e.targetTurns;

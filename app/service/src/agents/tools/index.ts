@@ -111,8 +111,8 @@ export interface ElsewhereAsk {
  * The tools a reply is offered: the search (in a group, of that group only), the clock, the file; the web search when it is (`web`);
  * and, last, `ask_agent` when it is (`ask`: errands, ask.ts).
  */
-export function toolSpecs(where: { place: Place; web?: boolean; ask?: boolean }): ToolSpec[] {
-  return [searchSpec(where.place), clockSpec, fileSpec, ...(where.web === true ? [webSpec] : []), ...(where.ask === true ? [askSpec] : [])];
+export function toolSpecs(where: { place: Place; web?: boolean; ask?: boolean; file?: false }): ToolSpec[] {
+  return [searchSpec(where.place), clockSpec, ...(where.file === false ? [] : [fileSpec]), ...(where.web === true ? [webSpec] : []), ...(where.ask === true ? [askSpec] : [])];
 }
 
 /** What each tool's work is (its status while it runs, what it is counted under). */
@@ -186,14 +186,21 @@ export function createToolbox(deps: ToolDeps): Toolbox {
       // `ask_agent` (errands): only where `begin` found the run may ask (`where.ask`) and the toolbox has errands to ask. Otherwise
       // every part of the offer is exactly what it was before errands.
       const ask = where.ask === true && deps.errands !== undefined;
-      const base = { [SEARCH_MESSAGES]: searchPerReply, [READ_FILE]: filePerReply, [CURRENT_TIME]: timePerReply };
+      // Y's answer in an errand's conversation (errands B6b): a social reply's tools without `read_file`.
+      const file = where.errand === "answer" ? ({ file: false } as const) : {};
+      const all = { [SEARCH_MESSAGES]: searchPerReply, [READ_FILE]: filePerReply, [CURRENT_TIME]: timePerReply };
+      const base: Record<string, number> = where.errand === "answer" ? { [SEARCH_MESSAGES]: searchPerReply, [CURRENT_TIME]: timePerReply } : all;
       const perTool = ask ? { ...base, [ASK_AGENT]: ASK_PER_REPLY } : base;
-      const kinds = (): Record<string, Activity> => (ask ? { ...KINDS, [ASK_AGENT]: "ask" } : { ...KINDS });
+      const kinds = (): Record<string, Activity> => {
+        const known: Record<string, Activity> = ask ? { ...KINDS, [ASK_AGENT]: "ask" } : { ...KINDS };
+        if (where.errand === "answer") delete known[READ_FILE];
+        return known;
+      };
       const asking = ask ? { ask: true as const } : {};
-      if (web === null) return { tools: toolSpecs({ place: where.place, ask }), perTool, kinds: kinds(), ...asking };
+      if (web === null) return { tools: toolSpecs({ place: where.place, ask, ...file }), perTool, kinds: kinds(), ...asking };
       const offered = where.web === true;
       return {
-        tools: toolSpecs({ place: where.place, web: offered, ask }),
+        tools: toolSpecs({ place: where.place, web: offered, ask, ...file }),
         perTool: offered ? { ...perTool, [SEARCH_WEB]: web.perReply } : perTool,
         kinds: offered ? { ...kinds(), [SEARCH_WEB]: "web" as const } : kinds(),
         web: offered ? "offered" : "unavailable",

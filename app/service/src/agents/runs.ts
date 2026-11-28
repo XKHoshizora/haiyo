@@ -407,8 +407,9 @@ export async function calledLastMinute(t: Tx, callerId: string): Promise<number>
  * Agent left the run's conversation (`agent_removed`), or because a member of the group halted Agents calling each
  * other and an Agent's message had called for it (`halted`, `haltAgents`). Agent social adds four: the owner wrote in the
  * social conversation the reply was for (`owner_spoke`), the access the reply was for ended (`access_ended`), an errand it served
- * ended (`errand_ended`; the errands plan's), and `notes_changed`, which nothing writes any more (ring 1b, option A, has no post-time
- * note check) and is kept so a row that holds it still reads.
+ * ended (`errand_ended`; the errands plan's), and `notes_changed`, which no social reply writes any more (ring 1b, option A, has no
+ * post-time note check) — only an errand's answer whose shown note went into the vault before its post (errands B6b,
+ * conversation.ts `errandRefusal`).
  */
 export type Interruption = "agent_paused" | "agent_deleted" | "agent_removed" | "halted" | "owner_spoke" | "access_ended" | "notes_changed" | "errand_ended";
 
