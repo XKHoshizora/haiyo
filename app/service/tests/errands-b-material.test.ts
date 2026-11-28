@@ -89,6 +89,25 @@ describe("the material key", () => {
     expect((await bodiesOf(plain.own, plain.agent.id))[0]!.material).toBeUndefined();
   });
 
+  it("what a material turn writes before a tool call (its acknowledgement) is stored with material too (fix round 1, C2)", async () => {
+    const gateway = scriptedGateway();
+    const w = worker(gateway);
+    const { owner, agent, own } = await owned("emk");
+    await say(owner, own, "北京今天天气怎么样？");
+    gateway.callTools([{ name: SEARCH_WEB, input: { query: "北京 天气" } }]).reply("今天晴〔w1〕。");
+    expect(await w.runOnce()).toBe(true);
+    await say(owner, own, "那上海呢？");
+    gateway.callTools([{ name: SEARCH_MESSAGES, input: { query: "上海" } }], { text: "我查一下北京的结果对照。" }).reply("上海也晴。");
+    expect(await w.runOnce()).toBe(true);
+    expect(replayedExcerpt(gateway.calls.at(-1)!)).toBe(true);
+    const bodies = await bodiesOf(own, agent.id);
+    const ack = bodies.find((b) => b.ack === true);
+    expect(ack?.text).toBe("我查一下北京的结果对照。");
+    expect(ack!.material).toBe(true);
+    // Every message of that turn carries the key: none of it is stored without it.
+    expect(bodies.slice(1).every((b) => b.material === true)).toBe(true);
+  });
+
   it("a reply whose request replayed only a placeholder (a search of messages, no excerpt) is stored without material", async () => {
     const gateway = scriptedGateway();
     const w = worker(gateway);

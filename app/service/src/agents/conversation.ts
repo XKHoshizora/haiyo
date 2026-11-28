@@ -224,7 +224,7 @@ export interface AgentReply extends LookupFields {
   /**
    * Errands (B3): the reply's request carried material — a replayed web excerpt, report material or a told passage (port-impl.ts
    * `carriedMaterial`): the message is stored with `material: true`, a key no wire, search, summary or review reads
-   * (messages/model.ts `CONTEXT_ONLY_KEYS`). Never on an acknowledgement.
+   * (messages/model.ts `CONTEXT_ONLY_KEYS`). An acknowledgement of such a reply carries it too: no text of the turn is stored without it.
    */
   material?: boolean;
 }
@@ -440,6 +440,9 @@ export async function postAsAgent(
   if (reply.stopped) body.stopped = true;
   if (truncated) body.truncated = true;
   if (proposalId !== null) body.proposalId = proposalId;
+  // Errands (B3; fix round 1, C2): written from a request that carried material, wherever the reply is (read by the opening's loader
+  // alone) — decided before anything of the turn is stored, so what it says before a tool (its acknowledgement) carries it too.
+  if (reply.material === true) body.material = true;
   if (ack) {
     body.ack = true;
     // The reply has produced something (what recovery reads after a restart: runtime/port.ts `passingEnding`).
@@ -493,8 +496,6 @@ export async function postAsAgent(
   // sent, searched, summarised or logged.
   const toolCalls = own && !ack && reply.toolCalls ? storedToolCalls(reply.toolCalls, refs, maxCallsOf(config.tools)) : null;
   if (toolCalls !== null) body.toolCalls = toolCalls;
-  // Errands (B3): written from a request that carried material, wherever the reply is (read by the opening's loader alone).
-  if (reply.material === true) body.material = true;
   // An errand's turn: the atomic claim of (side, turn, revision, thread position), in this transaction, with the message (T14). Zero
   // rows — a stale run, one that read an older disclosed set, a turn made meanwhile — and nothing is posted: the run is marked
   // `errand_ended` (the mark commits), and its end queues a turn still due afresh (errands/engine.ts).
