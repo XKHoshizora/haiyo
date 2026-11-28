@@ -179,6 +179,31 @@ export function modelParams(model: AgentModel): [string | null, string | null, s
 }
 
 /**
+ * Locks the `agents` rows of `agentIds` `for update` in ONE statement, in id order (the lock order: Agents' rows in one statement, in id
+ * order; errands plan, Lock order). An empty list does nothing. It takes no conversation row: that is the caller's to take first.
+ */
+export async function lockAgents(t: Tx, agentIds: readonly string[]): Promise<void> {
+  if (agentIds.length === 0) return;
+  await t.query("select principal_id from agents where principal_id = any($1::uuid[]) order by principal_id for update", [agentIds]);
+}
+
+/**
+ * The Agents taking part in social conversation `conversationId` (its `social_pairs` row's parties that are Agents), locked as
+ * `lockAgents` locks them; their ids in id order. None for a conversation that is not a social one.
+ */
+export async function lockAgentsOf(t: Tx, conversationId: string): Promise<string[]> {
+  const { rows } = await t.query<{ principal_id: string }>(
+    `select a.principal_id from agents a
+       join principals p on p.id = a.principal_id and p.kind = 'agent'
+       join social_pairs sp on sp.conversation_id = $1 and a.principal_id in (sp.a_id, sp.b_id)
+      order by a.principal_id
+      for update of a`,
+    [conversationId],
+  );
+  return rows.map((r) => r.principal_id);
+}
+
+/**
  * Locks one conversation row, then the Agent's `agents` row (`for update`): the order every writer uses (pair lock →
  * one conversation → agents → run rows → accounts). One conversation is taken `for update`; a writer that also writes rows
  * pointing at other conversations (groups) takes those rows `for key share` before all of it, in id order, in one statement
@@ -364,7 +389,8 @@ export async function updateAgent(t: Tx, current: AgentRow, patch: AgentPatch): 
       next.proactiveReasoning,
     ],
   );
-  if (next.name !== current.name) await t.query("update principals set display_name = $2 where id = $1", [current.id, next.name]);
+  // A new name is a name given now (`name_changed_at`, migration 080: errands hold a fresh name back from matching a recipient).
+  if (next.name !== current.name) await t.query("update principals set display_name = $2, name_changed_at = now() where id = $1", [current.id, next.name]);
   return { ...next, personaVersion };
 }
 

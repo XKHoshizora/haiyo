@@ -36,18 +36,18 @@ export function queryForm(query: string): string {
 const IGNORED = /[\s\p{Z}\p{P}\p{S}\p{Cf}]+/gu;
 
 /** The one comparison form of every rule but the Latin words': `queryForm`, then `IGNORED` taken out. */
-const compared = (text: string): string => queryForm(text).replace(IGNORED, "");
+export const compared = (text: string): string => queryForm(text).replace(IGNORED, "");
 
 /**
  * A CJK character, by Script_Extensions (so the katakana long vowel `ー`, Script=Common, counts as kana): Han, kana,
  * Hangul. Their punctuation (`、。「」`, also in these extensions) is gone from the comparison form already.
  */
 const CJK = "\\p{scx=Han}\\p{scx=Hiragana}\\p{scx=Katakana}\\p{scx=Hangul}";
-const CJK_RUN = new RegExp(`[${CJK}]+`, "gu");
+export const CJK_RUN = new RegExp(`[${CJK}]+`, "gu");
 /** A Latin word: Latin letters and digits (on `queryForm`, its words apart). */
 const LATIN_WORD = /[\p{Script=Latin}0-9]+/gu;
 /** A run of digits (on the comparison form: whatever separated them is gone). */
-const DIGIT_RUN = /[0-9]+/g;
+export const DIGIT_RUN = /[0-9]+/g;
 
 /** How many CJK characters in a row, Latin words in a row and digits in a row a query may share with what the run was shown. */
 export const CJK_RUN_MIN = 6;
@@ -57,7 +57,7 @@ export const DIGIT_RUN_MIN = 7;
 export const NAME_MIN = 2;
 
 /** Every `size`-character window of every run `pattern` matches in `form`. */
-function windows(form: string, pattern: RegExp, size: number): string[] {
+export function windows(form: string, pattern: RegExp, size: number): string[] {
   const out: string[] = [];
   for (const run of form.match(pattern) ?? []) {
     const chars = Array.from(run);
@@ -67,7 +67,7 @@ function windows(form: string, pattern: RegExp, size: number): string[] {
 }
 
 /** Every `size` Latin words in a row of `form` (a `queryForm`), each joined by one space. */
-function latinRuns(form: string, size: number): string[] {
+export function latinRuns(form: string, size: number): string[] {
   const words = form.match(LATIN_WORD) ?? [];
   const out: string[] = [];
   for (let i = 0; i + size <= words.length; i++) out.push(words.slice(i, i + size).join(" "));

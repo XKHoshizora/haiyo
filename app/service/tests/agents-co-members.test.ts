@@ -47,6 +47,17 @@ const HIDDEN = {
 };
 /** Keys of an Agent's configuration, state and runs: no response to anyone but its owner carries one, at any depth. */
 const HIDDEN_KEYS = [
+  // Errands (Step 0, T0.4): an errand's cards, reports, opening, notes and causes are their owner's alone.
+  "errand",
+  "errands",
+  "errandId",
+  "report",
+  "material",
+  "opening",
+  "holdUntil",
+  "notes",
+  "cause",
+  "askedBy",
   // Whether the site's operator turned an Agent off: its owner's view alone (fix round 1, m5).
   "operatorDisabled",
   // The levels of its replies for others and of its proactive replies: its owner's settings (fix round 2, migration 076).

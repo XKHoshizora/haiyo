@@ -252,7 +252,7 @@ function mentionsInHit(source: string, window: { line: string; start: number; en
 }
 
 /** `text` with no `@` that would call someone (agents/mentions.ts's rule): `@mia_bot` → `mia_bot`. */
-const uncalled = (text: string): string => text.replace(/(?<![A-Za-z0-9_])@(?=[A-Za-z0-9_])/g, "");
+export const uncalled = (text: string): string => text.replace(/(?<![A-Za-z0-9_])@(?=[A-Za-z0-9_])/g, "");
 
 /**
  * What the run `告诉他们` queued is told in its system text: what to do, what not to say, that the hits are material, and

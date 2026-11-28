@@ -1140,6 +1140,11 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       ),
     putOthersLimits: (body) => call(() => api.putOthersLimits(body)),
     seenOthersNotice: () => call(() => api.seenOthersNotice()),
+    // Errands (托办, Step 0): thin, as the social ones are. Each route answers 404 until errands are built; nothing calls these yet.
+    withdrawErrand: (errandId) => call(() => api.withdrawErrand(errandId)),
+    endErrand: (errandId) => call(() => api.endErrand(errandId)),
+    sayErrandNotes: (errandId, say) => call(() => api.sayErrandNotes(errandId, say)),
+    sayErrandNote: (errandId, kind, noteId, say) => call(() => api.sayErrandNote(errandId, kind, noteId, say)),
     /** Asks for a full refresh (a conversation the screen expects is not held yet). */
     syncNow: () => request({ sync: true }),
     /** Asks for /api/social again, and with it the requests on my Agents (what a `social` push asks for): a held request ran out. */

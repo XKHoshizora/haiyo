@@ -103,6 +103,7 @@ import {
 } from "./runs.ts";
 import { originOnly } from "./origin.ts";
 import { lockAgent, type AgentRow } from "./store.ts";
+import type { ErrandsDeps } from "../errands/seams.ts";
 
 export interface AgentPortDeps {
   db: Db;
@@ -125,6 +126,8 @@ export interface AgentPortDeps {
   memory?: Pick<Reviewer, "noted" | "summarise"> | null;
   /** The tools a reply may be offered and how they run; none (the default): no reply is offered any. */
   toolbox?: Toolbox | null;
+  /** Errands (app `Deps.errands`, src/errands/seams.ts): unread in Step 0; lane B's from then on. */
+  errands?: ErrandsDeps;
   /**
    * The clock automatic retries are scheduled and claimed by (`not_before`: runs.ts `scheduleAutoRetry`, `claimNext`);
    * default the wall clock. Tests fake it.
