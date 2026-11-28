@@ -1,9 +1,10 @@
 import type { EndedRuns } from "../agents/group-leave.ts";
+import { lockAgentsOf } from "../agents/store.ts";
 import type { RunEnd } from "../agents/runtime/port.ts";
 import type { Tx } from "../db.ts";
 import type { RunEnded } from "./seams.ts";
 import { addDelivery, endErrand, lockErrand, queueTurn, requeueOnce, settleErrand, takeOwed } from "./store.ts";
-import type { EndCause, ErrandRow, Owed, QueuedTurn, RunErrand } from "./types.ts";
+import type { EndCause, ErrandRow, Owed, QueuedTurn, RunErrand, Side } from "./types.ts";
 
 /**
  * Errands (托办), lane B: the thread engine (docs/design/2026-11-28-errands-plan.md, B2b; v2 §3.3). Every function takes the caller's
@@ -70,6 +71,47 @@ export async function postTurn(t: Tx, claim: { errandId: string; turn: number },
   const queued = await queueTurn(t, e.id, "initiator", "final");
   posted.queued = queued === "deferred" ? null : queued;
   return posted;
+}
+
+/**
+ * A message written in S while a `done` errand there listens (plan B8a; v2 §3.5), in the message's own transaction, under S's row: null
+ * when S holds no such errand (`listening_until` ahead) — the caller goes on as before (the owner's interjection). Otherwise both Agents'
+ * rows are locked (`lockAgentsOf`), then the listening errand's (the newest, should there be more), and the message is a late one: its
+ * writer's side is the side whose owner wrote it (an owner of both sides — the same owner's errand — is no one's other side: nothing),
+ * and the OTHER side is owed a `late` report (`queueTurn`: queued at once when that Agent has no run in S, else the marker for its run's
+ * end) only while that side's late reports — written (`<side>_late`), queued or running, and the marker if it is `late` — are under
+ * `lateReports`. At M1 only X reports: a message of A's side owes nothing (Y's reports are B9y, M2). It queues no turn, stops nothing
+ * and is counted nowhere. `{ queued }`: the run it queued (null when owed, capped, or nothing).
+ */
+export async function lateMessage(
+  t: Tx,
+  conversationId: string,
+  senderId: string,
+  config: { errands: { lateReports: number } },
+): Promise<{ queued: QueuedTurn | null } | null> {
+  const listening = await t.query<{ id: string; at: Date }>(
+    "select id, now() as at from errands where conversation_id = $1 and state = 'done' and listening_until > now() order by created_at desc, id desc limit 1",
+    [conversationId],
+  );
+  const found = listening.rows[0];
+  if (found === undefined) return null;
+  const id = found.id;
+  await lockAgentsOf(t, conversationId);
+  const e = await lockErrand(t, id);
+  if (!e || e.state !== "done" || e.conversationId !== conversationId || e.listeningUntil === null || e.listeningUntil.getTime() <= found.at.getTime()) return { queued: null };
+  const writer: Side | null = e.ownerId === e.targetOwnerId ? null : senderId === e.ownerId ? "initiator" : senderId === e.targetOwnerId ? "target" : null;
+  // At M1 only the initiator writes reports: only a message of the target's side owes one.
+  if (writer !== "target") return { queued: null };
+  const side: Side = "initiator";
+  const agentId = e.initiatorId;
+  const { rows } = await t.query<{ n: string }>(
+    "select count(*) as n from agent_runs where errand_id = $1 and agent_id = $2 and errand_report = 'late' and status in ('queued', 'running')",
+    [e.id, agentId],
+  );
+  const owedLate = e.initiatorOwed === "late" ? 1 : 0;
+  if (e.initiatorLate + Number(rows[0]!.n) + owedLate >= config.errands.lateReports) return { queued: null };
+  const queued = await queueTurn(t, e.id, side, "late");
+  return { queued: queued === "deferred" ? null : queued };
 }
 
 /**

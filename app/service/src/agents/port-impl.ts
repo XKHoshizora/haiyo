@@ -1736,7 +1736,7 @@ export class DbAgentPort implements AgentPort {
   private async postReport(run: RunTicket, said: Reply): Promise<"posted" | "refused" | "empty"> {
     const text = openingText(said, null);
     if (text === null) return "empty";
-    const written = await this.deps.db.tx(async (t): Promise<{ errandId: string } | null> => {
+    const written = await this.deps.db.tx(async (t): Promise<{ errandId: string; late: boolean } | null> => {
       if (!(await lockConversation(t, run.conversationId))) return null;
       await lockAgentsOf(t, run.conversationId);
       const row = await t.query<{ status: string; interrupted: string | null; errand_id: string | null; errand_report: ReportKind | null }>(
@@ -1750,10 +1750,12 @@ export class DbAgentPort implements AgentPort {
       const side = run.agentId === e.initiatorId ? "initiator" : run.agentId === e.targetId ? "target" : null;
       const runs = r.errand_report === "interim" ? e.state === "open" : e.state === "open" || e.state === "done";
       if (side === null || !runs) return null;
-      await addReport(t, { errandId: e.id, side, kind: r.errand_report, text });
-      return { errandId: e.id };
+      const added = await addReport(t, { errandId: e.id, side, kind: r.errand_report, text });
+      return { errandId: e.id, late: added !== null && r.errand_report === "late" };
     });
     if (written === null) return "refused";
+    // A late report written (B8a): counted, no more (no errand, no principal, no text).
+    if (written.late) this.deps.log.info({ metric: "errand_late_report" }, "errand: a late report was written");
     await this.afterErrand({ errandId: written.errandId });
     return "posted";
   }

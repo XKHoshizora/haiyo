@@ -17,7 +17,7 @@ import { modelsUsable, modelUsable } from "../models/resolve.ts";
 import type { RunEnd } from "./runtime/port.ts";
 import { agentModelOf, lockAgent, type AgentRow } from "./store.ts";
 import { mayTell, tellableRuns } from "../whispers/store.ts";
-import { owedOf } from "../errands/engine.ts";
+import { lateMessage, owedOf } from "../errands/engine.ts";
 import { addDelivery, endErrand, lockErrand, requeueOnce } from "../errands/store.ts";
 import type { ErrandStep, ReportKind } from "../errands/types.ts";
 
@@ -1853,7 +1853,16 @@ export async function triggerInSocial(t: Tx, lock: WriteLock, message: StoredMes
   const sender = message.senderId;
   // A supervisor: the owner of a participating Agent, in the conversation as its observer.
   const owned = agents.filter((a) => a.owner_id === sender);
-  if (owned.length > 0 && lock.membership.role === "observer") return interjection(t, conversationId, owned.map((a) => a.id), config);
+  if (owned.length > 0 && lock.membership.role === "observer") {
+    // Errands (B8a): an owner's message in an Agent↔Agent conversation whose `done` errand listens is a late one — it owes the other
+    // side's Agent a late report and stops nothing (errands/engine.ts `lateMessage`). Read only while errands are on and only between
+    // two Agents (the only place an errand's thread is): no other message makes a statement for it (fix round 1, ruling a).
+    if (config.errands.enabled && agents.length === 2) {
+      const late = await lateMessage(t, conversationId, sender, config);
+      if (late !== null) return { ...noneTriggered(), runs: late.queued ? [{ ownerId: late.queued.ownerId, conversationId: late.queued.conversationId, run: late.queued.run }] : [] };
+    }
+    return interjection(t, conversationId, owned.map((a) => a.id), config);
+  }
   // The visitor's: a person participant of a person-to-Agent conversation.
   const visitor = parts.find((p) => p.kind === "human" && p.id === sender);
   if (!visitor || agents.length !== 1) return noneTriggered();
