@@ -226,7 +226,8 @@ const VAULT_CALLS_AT_ONCE = 4;
  *  3. `use`: of the notes outside the vault, those whose `use` passes `useAt`, the most probable `notesUse` (`extensionUse` for a revision
  *     after the first); the vault notes asked go to the vault rule (`vaultRule`);
  *  4. one transaction: A's own conversation's row, then the errand's (`lockErrand`); when `notes_revision` already reached `revision`
- *     (a pass that outlived its lease lost) → `lost`, nothing written; else the rows at `revision` (`on conflict do nothing`: a note listed
+ *     (a pass that outlived its lease lost), or the lease held now is not the one this pass took (its exact time, ruling d: another
+ *     worker took over) → `lost`, nothing written and no lease cleared; else the rows at `revision` (`on conflict do nothing`: a note listed
  *     already keeps its row), a vault card when a note is `related`, `setNotesRevision`, and `takeOwed` for X there;
  *  5. after commit, the run it queued to `afterCommit`. Counted `errand_notes {use, typed, named, related}`.
  * A judge that answers nothing lists nothing and the revision is still recorded: the opening is never held up by the judge.
@@ -238,8 +239,13 @@ export async function notesPass(
   o: { full: string; report?: string },
 ): Promise<"done" | "leased" | "lost"> {
   const E = deps.config.errands;
-  const leased = await deps.db.tx((t) => leaseNotesPass(t, errandId, revision, E.notesLeaseSeconds));
-  if (!leased) return "leased";
+  // The lease and its identity (ruling d): the exact time it was taken, read in the transaction that took it. Only the holder of THIS
+  // lease may finish; a worker whose lease ran out and was taken over writes nothing and clears nothing.
+  const lease = await deps.db.tx(async (t) => {
+    if (!(await leaseNotesPass(t, errandId, revision, E.notesLeaseSeconds))) return null;
+    return (await t.query<{ token: string }>(`select ${exactTs("notes_started_at")} as token from errands where id = $1`, [errandId])).rows[0]!.token;
+  });
+  if (lease === null) return "leased";
   const e = await readErrand(deps.db, errandId);
   if (!e) return "lost";
 
@@ -292,6 +298,9 @@ export async function notesPass(
     await lockConversation(t, e.ownConversationId);
     const now = await lockErrand(t, errandId);
     if (!now || now.notesRevision >= revision) return false;
+    // Still this pass's lease (the row is held): another worker took over after this one's ran out → lost, nothing written or cleared.
+    const holder = await t.query<{ token: string | null }>(`select ${exactTs("notes_started_at")} as token from errands where id = $1`, [errandId]);
+    if (holder.rows[0]?.token !== lease) return false;
     const rows = [...listed];
     if (rows.length > 0) {
       await t.query(

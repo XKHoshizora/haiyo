@@ -266,6 +266,47 @@ describe("the notes pass", () => {
     expect(await runs()).toBe(1);
   });
 
+  test("ruling d: an expired worker finishing while the one that took over is still judging writes nothing and clears nothing", async () => {
+    const first = await note("第一次会选的");
+    const second = await note("第二次会选的");
+    /** A judge held at its call until `open()`; `inside` resolves when the call arrived. */
+    const held = (pick: string) => {
+      let open!: () => void;
+      const gate = new Promise<void>((r) => (open = r));
+      let arrived!: () => void;
+      const inside = new Promise<void>((r) => (arrived = r));
+      const j: Judge = {
+        async ask(state, questions) {
+          arrived();
+          await gate;
+          return judge.answer(byText((t) => (t === pick ? 0.9 : 0.1))).ask(state, questions);
+        },
+      };
+      return { j, open, inside };
+    };
+    const oldJudge = held("第一次会选的");
+    const old = notesPass(deps(config(), oldJudge.j), errand.id, 0, { full: FULL });
+    await oldJudge.inside;
+    await db.query("update errands set notes_started_at = now() - interval '121 seconds' where id = $1", [errand.id]);
+    const newJudge = held("第二次会选的");
+    const next = notesPass(deps(config(), newJudge.j), errand.id, 0, { full: FULL });
+    await newJudge.inside;
+    // The old worker finishes LAST of the two to start, while the new one still judges.
+    oldJudge.open();
+    expect(await old).toBe("lost");
+    expect(await rows()).toEqual([]);
+    const mid = (await readErrand(db, errand.id))!;
+    expect(mid.notesRevision).toBe(-1);
+    expect(mid.notesStartedAt).not.toBeNull();
+    expect(mid.initiatorOwed).toBe("opening");
+    expect(await runs()).toBe(0);
+    newJudge.open();
+    expect(await next).toBe("done");
+    expect((await rows()).map((r) => r.note_id)).toEqual([second]);
+    expect((await rows()).some((r) => r.note_id === first)).toBe(false);
+    expect(await runs()).toBe(1);
+  });
+
   test("started from the instruction: the full text of A's messages at its call seqs, quotes included", async () => {
     await note("喜欢的菜");
     const seq = Number((await db.query<{ seq: string }>("update conversations set seq = seq + 1 where id = $1 returning seq::text", [own])).rows[0]!.seq);
