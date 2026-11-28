@@ -9,7 +9,7 @@ import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
 import { owe, queueTurn, readErrand, settleErrand } from "../src/errands/store.ts";
 import type { Owed } from "../src/errands/types.ts";
 import { insertMessage } from "../src/messages/model.ts";
-import { signUp, type Actor } from "./helpers/actors.ts";
+import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
@@ -135,6 +135,29 @@ describe("B9: X's report run", () => {
       const frames = socket.events.filter((f) => f.type === "run" || f.type === "delta" || f.type === "message");
       expect(frames.filter((f) => f.conversationId === e.s || f.run?.id === e.run || f.runId === e.run)).toEqual([]);
     }
+  });
+
+  it("leaves no run state in S: queued, or failed, X's report is no 'replying' or 'unavailable' to B or to A", async () => {
+    const r = rig();
+    const a = await signUp(app, "Sa");
+    const b = await signUp(app, "Sb");
+    const e = await settled(a, b);
+    const runsSeen = async (who: Actor) => {
+      const res = await api(app, who, "GET", `/api/conversations/${e.s}/runs`);
+      expect(res.status).toBe(200);
+      return (res.json.runs as Array<{ agentId: string }>).filter((x) => x.agentId === e.x);
+    };
+    expect([await runsSeen(a), await runsSeen(b)]).toEqual([[], []]);
+    // Lost once: queued again (its one requeue); lost again: nothing more is tried, the failed run stays X's latest in S.
+    r.gateway.fail("provider_unavailable", { status: 503 });
+    expect(await r.worker.runOnce()).toBe(true);
+    expect((await runRow(e.run)).status).toBe("failed");
+    expect([await runsSeen(a), await runsSeen(b)]).toEqual([[], []]);
+    r.gateway.fail("provider_unavailable", { status: 503 });
+    expect(await r.worker.runOnce()).toBe(true);
+    const last = await db.query<{ status: string }>("select status from agent_runs where errand_id = $1 order by created_at desc, id desc limit 1", [e.errand.id]);
+    expect(last.rows).toEqual([{ status: "failed" }]);
+    expect([await runsSeen(a), await runsSeen(b)]).toEqual([[], []]);
   });
 
   it("one row per (errand, side, n): the final is 1, a late one after it 2 (counted); a second final writes nothing and its run still ends done", async () => {
