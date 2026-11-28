@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, expectTypeOf, test, vi } from "vitest";
+import type { AgentPort, Reply } from "../src/agents/runtime/port.ts";
 import { buildApp } from "../src/app.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
 import { wireMessageSchema } from "../src/messages/model.ts";
@@ -238,5 +239,16 @@ describe("fix round 2: the wire schemas carry the errands' fields", () => {
     const bare = conversationEntrySchema.parse(entry);
     expect(["errand" in bare, "errands" in bare]).toEqual([false, false]);
     expect(() => conversationEntrySchema.parse({ ...own, errands: [{ id: "e", targetId: "y", state: "done" }] })).toThrow();
+  });
+});
+
+describe("fix round 3: a reply and an acknowledgement carry `replayed` formally (typed: `npx tsc --noEmit` is the check)", () => {
+  test("Reply and acknowledge's `said` take `replayed` as an optional boolean; without it they are as before", () => {
+    const reply: Reply = { text: "答", reasoning: "", stopped: false, truncated: false, replayed: false };
+    const bare: Reply = { text: "答", reasoning: "", stopped: false, truncated: false };
+    const said: Parameters<AgentPort["acknowledge"]>[1] = { text: "稍等", reasoning: "", replayed: true };
+    expectTypeOf<Reply["replayed"]>().toEqualTypeOf<boolean | undefined>();
+    expectTypeOf<Parameters<AgentPort["acknowledge"]>[1]["replayed"]>().toEqualTypeOf<boolean | undefined>();
+    expect([reply.replayed, "replayed" in bare, said.replayed]).toEqual([false, false, true]);
   });
 });
