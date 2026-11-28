@@ -268,11 +268,15 @@ export function ErrandCard({ msg, conv }) {
       ),
     );
   };
-  const counter = (text) => (
-    <button type="button" className="errand-counter" aria-expanded={listOpen} aria-controls={listOpen ? listId : undefined} onClick={() => setListOpen((was) => !was)}>
-      {text}
-    </button>
-  );
+  // Both counters are said wherever the opening is (the brief's copy, a 0 included); one of 0 has nothing to open, so it is text.
+  const counter = (count, text) =>
+    count > 0 ? (
+      <button type="button" className="errand-counter" aria-expanded={listOpen} aria-controls={listOpen ? listId : undefined} onClick={() => setListOpen((was) => !was)}>
+        {text}
+      </button>
+    ) : (
+      <span className="errand-counter-none muted">{text}</span>
+    );
   return (
     <li className="msg-memory" data-msg={msg.id}>
       <div className="card errand-card">
@@ -286,10 +290,10 @@ export function ErrandCard({ msg, conv }) {
             <p className="errand-opening">{card.opening}</p>
           </>
         )}
-        {(vaultCount > 0 || memoryCount > 0) && (
+        {hasOpening && (
           <p className="errand-counters">
-            {vaultCount > 0 && counter(vaultCountText(vaultCount))}
-            {memoryCount > 0 && counter(notesCountText(memoryCount))}
+            {counter(vaultCount, vaultCountText(vaultCount))}{" "}
+            {counter(memoryCount, notesCountText(memoryCount))}
           </p>
         )}
         {listOpen && <NoteList id={listId} notes={notes} conv={conv} errandId={errandId} holding={holding} offered={offered} />}

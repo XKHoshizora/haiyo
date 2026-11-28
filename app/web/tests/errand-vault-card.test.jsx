@@ -166,6 +166,11 @@ describe("the vault card", () => {
     expect(li(4).textContent).not.toContain("不选也会先办着");
   });
 
+  it("lapsed with every note answered, it still says 「这次已经结束，不用选了。」 (fix round 1, finding 7)", async () => {
+    await openChat([...BASE, vaultCard(4, { open: false, notes: VAULT_NOTES.map((n) => ({ ...n, answer: false })) })]);
+    expect(inLi(4).getByText("这次已经结束，不用选了。")).toBeTruthy();
+  });
+
   it("the card re-published as lapsed ends it where it is shown", async () => {
     const { transport } = await openChat([...BASE, vaultCard(4)]);
     await push(transport, { type: "message", message: vaultCard(4, { open: false }) });

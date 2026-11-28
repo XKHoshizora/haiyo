@@ -103,8 +103,11 @@ export function ErrandVaultCard({ msg, conv }) {
             );
           })}
         </ul>
-        {waiting.length > 0 &&
-          (open ? (
+        {/* Lapsed: said whatever was answered (the brief's copy). */}
+        {!open ? (
+          <p className="muted errand-vault-ask">{VAULT_LAPSED}</p>
+        ) : (
+          waiting.length > 0 && (
             <>
               {offered && (
                 <div className="card-actions">
@@ -118,9 +121,8 @@ export function ErrandVaultCard({ msg, conv }) {
               )}
               {names.y && <p className="muted errand-vault-ask">{vaultAsk(names)}</p>}
             </>
-          ) : (
-            <p className="muted errand-vault-ask">{VAULT_LAPSED}</p>
-          ))}
+          )
+        )}
         {refusal && (
           <p className="field-msg" role="alert">
             {refusal}

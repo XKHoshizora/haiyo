@@ -350,10 +350,18 @@ describe("the note list", () => {
     expect(inLi(4).queryByRole("button", { name: "这次别说" })).toBeNull();
   });
 
-  it("a counter of nothing is not drawn", async () => {
-    await openChat([...BASE, errand(3, cardOf({ notes: NOTES.filter((n) => !n.vault) }))]);
-    expect(li(3).textContent).not.toContain("用到了保险箱里的");
+  it("both counters are always said, as the brief's copy; a counter of 0 is text with nothing to open (fix round 1, finding 7)", async () => {
+    await openChat([...BASE, errand(3, cardOf({ notes: NOTES.filter((n) => !n.vault) })), errand(4, cardOf({ state: "open", conversationId: S1, notes: [] }), E2)]);
+    expect(inLi(3).getByText("用到了保险箱里的 0 条 ›")).toBeTruthy();
+    expect(inLi(3).queryByRole("button", { name: "用到了保险箱里的 0 条 ›" })).toBeNull();
     expect(inLi(3).getByRole("button", { name: "参考了 3 条记忆 ›" })).toBeTruthy();
+    expect(inLi(4).getByText("用到了保险箱里的 0 条 ›")).toBeTruthy();
+    expect(inLi(4).getByText("参考了 0 条记忆 ›")).toBeTruthy();
+  });
+
+  it("drafting draws no counter (nothing is chosen yet)", async () => {
+    await openChat([...BASE, errand(3, cardOf({ state: "drafting", opening: null, holdUntil: null, notes: [] }))]);
+    expect(li(3).textContent).not.toContain("条 ›");
   });
 });
 
