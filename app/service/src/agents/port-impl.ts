@@ -20,7 +20,6 @@ import { count } from "../memory/stats.ts";
 import { markRead, type ReadEvents } from "../messages/read.ts";
 import type { ToolCall, ToolSpec } from "../models/gateway.ts";
 import { resolveModel, type Resolved } from "../models/resolve.ts";
-import type { Answered } from "./runtime/worker.ts";
 import { ASK_AGENT } from "./tools/ask.ts";
 import { toldHits, toldPassage } from "./tools/elsewhere.ts";
 import { RunRefs } from "./tools/refs.ts";
@@ -109,7 +108,7 @@ import { originOnly } from "./origin.ts";
 import { lockAgent, lockAgentsOf, type AgentRow } from "./store.ts";
 import type { ErrandsDeps } from "../errands/seams.ts";
 import { runEnded } from "../errands/engine.ts";
-import { addReport, endErrand, lockErrand, takeOwed } from "../errands/store.ts";
+import { addReport, endErrand, lockErrand, reportWritten, takeOwed } from "../errands/store.ts";
 import type { ErrandRow, ErrandStep, QueuedTurn, ReportKind } from "../errands/types.ts";
 import type { EndedRuns } from "./group-leave.ts";
 
@@ -558,10 +557,10 @@ async function errandAfterEnd(
 ): Promise<ErrandNext | null> {
   const side = errand === null ? null : run.agentId === errand.initiatorId ? "initiator" : run.agentId === errand.targetId ? "target" : null;
   if (state.errand_id !== null && errand !== null && state.errand_step !== null && side !== null) {
-    // A report run is recognised by what it durably wrote (fix round 1, ruling f): its report's row, made after the run began, stands —
-    // a restart between that row's commit and the run's end (no message is a report's post) leaves it `done` to the engine, never run
-    // or numbered twice.
-    const wrote = end.status !== "done" && state.errand_step === "report" && state.errand_report !== null && (await reportWritten(t, run.id, errand.id, side, state.errand_report));
+    // A report run is recognised by what it durably wrote (fix round 1, ruling f; the store's `reportWritten`, Step 0 fix round 3): its
+    // report's row stands — a restart between that row's commit and the run's end (no message is a report's post) leaves it `done` to the
+    // engine, never run or numbered twice.
+    const wrote = end.status !== "done" && state.errand_step === "report" && state.errand_report !== null && (await reportWritten(t, run.id));
     const r = await runEnded(
       t,
       {
@@ -580,21 +579,6 @@ async function errandAfterEnd(
   if (!owes || !config.errands.enabled) return null;
   const owed = await takeOwed(t, { agentId: run.agentId, conversationId: run.conversationId });
   return owed === null ? null : { errandId: null, queued: owed };
-}
-
-/**
- * Whether report run `runId` wrote its report (errands, fix round 1 ruling f): a row of its errand, its side and its kind made since the
- * run began (`started_at`). An Agent's report runs of one errand follow one another in one conversation (one active run there), so a row
- * of that side and kind made after this one began is this one's.
- */
-async function reportWritten(t: Tx, runId: string, errandId: string, side: "initiator" | "target", kind: ReportKind): Promise<boolean> {
-  const { rowCount } = await t.query(
-    `select 1 from errand_reports p, agent_runs r
-      where r.id = $1 and p.errand_id = $2 and p.side = $3 and p.kind = $4 and p.created_at >= r.started_at
-      limit 1`,
-    [runId, errandId, side, kind],
-  );
-  return (rowCount ?? 0) > 0;
 }
 
 /**
@@ -2009,7 +1993,7 @@ export class DbAgentPort implements AgentPort {
    * nothing: every token of its run is taken out (tools/refs.ts `takeCites`). Refused, or empty, as `post`. In a social conversation
    * nothing is posted and the answer is "refused": the text stays with the reply (see `posting`).
    */
-  acknowledge(run: RunTicket, said: { text: string; reasoning: string }): Promise<"posted" | "refused" | "empty"> {
+  acknowledge(run: RunTicket, said: { text: string; reasoning: string; replayed?: boolean }): Promise<"posted" | "refused" | "empty"> {
     return this.posting(run, { ...said, stopped: false, truncated: false }, "ack");
   }
 
@@ -2032,8 +2016,8 @@ export class DbAgentPort implements AgentPort {
     const mark = flags?.mark ?? null;
     try {
       // Errands (B3; fix round 1, ruling i): the key reflects the requests that were answered — a told passage always (it is in the
-      // system text), replayed material only when it reached the model (`Answered.replayed`: not lowered, not the plain call).
-      const { replayed, ...written } = said as Reply & Answered;
+      // system text), replayed material only when it reached the model (`Reply.replayed`: not lowered, not the plain call).
+      const { replayed, ...written } = said;
       const material = flags?.toldMaterial === true || (flags?.material === true && replayed !== false);
       const posted = await this.deps.db.tx(async (t) => {
         const reply: AgentReply = { ...written, refs: flags?.tools?.refs ?? null, ...(material ? { material: true } : {}) };

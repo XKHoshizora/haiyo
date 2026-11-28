@@ -160,14 +160,10 @@ interface Round {
 }
 
 /**
- * Errands (fix round 1, ruling i): what the worker tells the port, beside a reply or an acknowledgement, of the requests that were
- * answered: `replayed` false when none of them reached the model with the earlier replies' replayed tool use — the gateway lowered it
- * (`replay_lowered`), or it was the plain call, which sends none. The port then marks the message `material` only for what the answered
- * requests carried (a told passage, in the system text, is never lowered). Absent: as the request was prepared.
+ * Errands (fix round 1, ruling i): what the worker tells the port, in a reply or an acknowledgement, of the requests that were answered —
+ * `Reply.replayed` (Step 0 fix round 3), false when none of them reached the model with the earlier replies' replayed tool use.
  */
-export interface Answered {
-  replayed?: boolean;
-}
+type Answered = Pick<Reply, "replayed">;
 
 /** A reply that can make no further call: what it wrote stands, as cut. */
 const CUT_SHORT: Finished = { usage: null, truncated: true, toolCalls: [], assistant: [], toolsRefused: false };
@@ -322,7 +318,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     }
   }
 
-  async function post(run: RunTicket, reply: Reply & Answered): Promise<"posted" | "refused" | "empty" | "failed"> {
+  async function post(run: RunTicket, reply: Reply): Promise<"posted" | "refused" | "empty" | "failed"> {
     try {
       return await port.post(run, reply);
     } catch (err) {
@@ -468,7 +464,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
   async function acknowledge(run: RunTicket, out: ReplyStream, answered: Answered = {}): Promise<boolean> {
     out.flushNow();
     try {
-      const said: { text: string; reasoning: string } & Answered = { text: cleanModelText(out.text), reasoning: cleanModelText(out.reasoning), ...answered };
+      const said: Parameters<AgentPort["acknowledge"]>[1] = { text: cleanModelText(out.text), reasoning: cleanModelText(out.reasoning), ...answered };
       const posted = await port.acknowledge(run, said);
       if (posted !== "refused") out.restart();
       return posted === "posted";
