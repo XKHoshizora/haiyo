@@ -28,6 +28,13 @@ describe("withoutQuoted", () => {
     expect(withoutQuoted("x「a『b』c」y")).toBe("xy");
     expect(withoutQuoted("说“好")).toBe("说“好");
     expect(withoutQuoted('"a" b "c"')).toBe(" b ");
+    // Fix round 1 (M1): an unclosed mark of another kind inside a closed pair is text; the outer pair still goes.
+    expect(withoutQuoted("甲「他说“好」乙")).toBe("甲乙");
+    expect(withoutQuoted('甲「a"b」乙')).toBe("甲乙");
+    expect(withoutQuoted("甲『x「y』乙")).toBe("甲乙");
+    // Same-kind nesting is counted; an inner pair of another kind goes with the outer one.
+    expect(withoutQuoted("「a「b」c」d")).toBe("d");
+    expect(withoutQuoted("“a「b」c”d")).toBe("d");
     // Other marks stay.
     expect(withoutQuoted("‘单引号’ 《书名》 (括号)")).toBe("‘单引号’ 《书名》 (括号)");
   });
@@ -36,8 +43,11 @@ describe("withoutQuoted", () => {
     expect(withoutQuoted("第一行\n> 引用\n第三行")).toBe("第一行\n第三行");
     expect(withoutQuoted("  > 缩进的引用\n留下")).toBe("留下");
     expect(withoutQuoted("前\n \t> 缩进的引用\n留下")).toBe("前\n留下");
-    // Four columns at the start (a tab): an indented code block as codeRanges reads it, so the line stays.
-    expect(withoutQuoted("\t> 代码\n留下")).toBe("\t> 代码\n留下");
+    // Fix round 1 (M2): only a FENCED code block keeps a `>` line; indented four columns or more, it is still a quote and goes.
+    expect(withoutQuoted("\t> 引用\n留下")).toBe("留下");
+    expect(withoutQuoted("前\n\n    > 引用\n留下")).toBe("前\n\n留下");
+    expect(withoutQuoted("~~~\n> 代码里的\n~~~\n> 引用")).toBe("~~~\n> 代码里的\n~~~\n");
+    expect(withoutQuoted("- ```\n  > 列表里的代码\n  ```")).toBe("- ```\n  > 列表里的代码\n  ```");
     expect(withoutQuoted("```\n> 代码里的\n```")).toBe("```\n> 代码里的\n```");
     expect(withoutQuoted("a > b")).toBe("a > b");
     expect(withoutQuoted("一\n\n二")).toBe("一\n\n二");

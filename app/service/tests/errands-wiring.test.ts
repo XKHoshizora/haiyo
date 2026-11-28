@@ -118,11 +118,12 @@ describe("the errands' sweep", () => {
       { enabled: true, sweepMs: 1000 },
     );
     try {
-      await wait(100);
+      // (Margins wide enough for a loaded machine: the first run is due at once, the interval's at 1 s.)
+      await wait(400);
       expect(sweeps).toBe(1);
       // A run by hand while one is under way joins it.
       await Promise.all([built.errandsSweep.run(), built.errandsSweep.run()]);
-      await wait(1100);
+      await wait(1800);
       expect(sweeps).toBeGreaterThanOrEqual(3);
       expect(most).toBe(1);
     } finally {
