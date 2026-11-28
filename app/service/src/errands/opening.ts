@@ -129,17 +129,22 @@ export async function postOpening(deps: PostDeps, errandId: string): Promise<Pos
     if (e.targetOwnerId !== e.ownerId) {
       let r = await reach(t, e.initiatorId, e.targetId, "social", deps.config);
       if (r === "no_access") {
+        // In a savepoint: a let-in that `reach` then refuses leaves nothing behind (no S, no row); a request is kept.
+        await t.query("savepoint errand_post_add");
         const added = await addContact(t, deps.config, e.initiatorId, e.targetId);
         if ("refused" in added) {
+          await t.query("rollback to savepoint errand_post_add");
           await end(t, "declined");
           return "declined";
         }
         if (added.state === "requested") {
+          await t.query("release savepoint errand_post_add");
           requestMade = added.created;
           await end(t, "needs_approval");
           return "needs_approval";
         }
         r = await reach(t, e.initiatorId, e.targetId, "social", deps.config);
+        await t.query(r === "ok" ? "release savepoint errand_post_add" : "rollback to savepoint errand_post_add");
       }
       if (r !== "ok") {
         await end(t, "declined");
