@@ -104,6 +104,9 @@ import {
 import { originOnly } from "./origin.ts";
 import { lockAgent, type AgentRow } from "./store.ts";
 import type { ErrandsDeps } from "../errands/seams.ts";
+import { endErrand, lockErrand } from "../errands/store.ts";
+import type { ErrandRow, ErrandStep, ReportKind } from "../errands/types.ts";
+import type { EndedRuns } from "./group-leave.ts";
 
 export interface AgentPortDeps {
   db: Db;
@@ -332,9 +335,15 @@ interface RunState {
   social: boolean;
   /** The errand the run serves (errands, migration 079); null for every other run. */
   errand_id: string | null;
+  /** What the run is of its errand (`agent_runs.errand_step`, `errand_report`, `errand_turn`, `errand_revision`); null without one. */
+  errand_step: ErrandStep | null;
+  errand_report: ReportKind | null;
+  errand_turn: number | null;
+  errand_revision: number | null;
 }
 const RUN_STATE =
-  "status, covers_seq::text, interrupted, lane, call_seqs::text[] as call_seqs, origin_seq::text as origin_seq, held_back_by is not null as marked, stop_asked, whisper_id is not null as told, triggered_by, caller_id, greets, retry_of, auto_attempt, progressed, errand_id, " +
+  "status, covers_seq::text, interrupted, lane, call_seqs::text[] as call_seqs, origin_seq::text as origin_seq, held_back_by is not null as marked, stop_asked, whisper_id is not null as told, triggered_by, caller_id, greets, retry_of, auto_attempt, progressed, " +
+  "errand_id, errand_step, errand_report, errand_turn, errand_revision, " +
   "case when auto_attempt > 0 then (select o.created_at from agent_runs o where o.id = agent_runs.retry_of) end as original_at, " +
   "coalesce((select sc.type = 'agent_social' from conversations sc where sc.id = agent_runs.conversation_id), false) as social";
 
@@ -446,6 +455,67 @@ function recorded(end: RunEnd, s: { posted: boolean; interrupted: Interruption |
 async function runAccess(t: Tx, agent: AgentRow, state: Pick<RunState, "caller_id" | "lane">, config: Pick<Config, "social">): Promise<"ok" | "no_access" | "gone" | "blocked" | "barred"> {
   if (state.caller_id === null || state.caller_id === agent.ownerId || state.lane !== "others") return "no_access";
   return reach(t, state.caller_id, agent.id, "social", config);
+}
+
+/**
+ * The errand run `runId` serves, its row locked (`lockErrand`); null for a run with none. Its `errand_id` is read first, unlocked: it
+ * is written once, as the run's row is made, and never changes.
+ */
+async function lockErrandOf(t: Tx, runId: string): Promise<ErrandRow | null> {
+  const of = await t.query<{ errand_id: string | null }>("select errand_id from agent_runs where id = $1", [runId]);
+  const errandId = of.rows[0]?.errand_id ?? null;
+  return errandId === null ? null : lockErrand(t, errandId);
+}
+
+/**
+ * Errands (plan B2a; the claim at begin, T14): whether a run that serves an errand (`errand_id`) may begin — exactly the turn its
+ * errand (`e`, locked) is at, and nothing else:
+ * - `opening`: in the errand's own conversation, the errand `drafting`, the Agent its initiator, its notes pass done for the run's
+ *   revision (`notes_revision ≥ errand_revision`);
+ * - `step` (the initiator's) / `answer` (the target's): `open`, in S, the run's side the errand's `next_side`, its turn that side's
+ *   count + 1;
+ * - `extension`: `open`, in S, its initiator, its revision the errand's + 1;
+ * - `report`: `open` or `done`, in S;
+ * - always: its caller the errand's owner, its lane the one the errand gives (`own`; `others` for the target's side across owners).
+ * "no_access" for any of that; then "switch" when either switch is off (`ERRANDS.enabled`, `SOCIAL.enabled`), and, once S exists,
+ * "reach" when `reach(initiator, target, 'social')` is not `ok`. "ok" otherwise.
+ */
+async function errandAccess(
+  t: Tx,
+  config: Pick<Config, "errands" | "social">,
+  run: RunTicket,
+  state: Pick<RunState, "caller_id" | "lane" | "errand_step" | "errand_turn" | "errand_revision">,
+  e: ErrandRow | null,
+): Promise<"ok" | "no_access" | "switch" | "reach"> {
+  if (e === null) return "no_access";
+  const side = run.agentId === e.initiatorId ? "initiator" : run.agentId === e.targetId ? "target" : null;
+  if (side === null || state.caller_id !== e.ownerId) return "no_access";
+  if (state.lane !== (side === "target" && e.targetOwnerId !== e.ownerId ? "others" : "own")) return "no_access";
+  const inS = e.conversationId !== null && run.conversationId === e.conversationId;
+  switch (state.errand_step) {
+    case "opening":
+      if (side !== "initiator" || e.state !== "drafting" || run.conversationId !== e.ownConversationId) return "no_access";
+      if (state.errand_revision === null || e.notesRevision < state.errand_revision) return "no_access";
+      break;
+    case "step":
+    case "answer": {
+      if (side !== (state.errand_step === "step" ? "initiator" : "target")) return "no_access";
+      const count = side === "initiator" ? e.initiatorTurns : e.targetTurns;
+      if (e.state !== "open" || !inS || e.nextSide !== side || state.errand_turn !== count + 1) return "no_access";
+      break;
+    }
+    case "extension":
+      if (side !== "initiator" || e.state !== "open" || !inS || state.errand_revision !== e.revision + 1) return "no_access";
+      break;
+    case "report":
+      if (!(e.state === "open" || e.state === "done") || !inS) return "no_access";
+      break;
+    default:
+      return "no_access";
+  }
+  if (!config.errands.enabled || !config.social.enabled) return "switch";
+  if (e.conversationId !== null && (await reach(t, e.initiatorId, e.targetId, "social", config)) !== "ok") return "reach";
+  return "ok";
 }
 
 /**
@@ -658,13 +728,49 @@ export class DbAgentPort implements AgentPort {
     return run;
   }
 
-  /** Locks the run's conversation row, then the Agent's `agents` row (`lockAgent`), then the run's row, and reads them. */
-  private async lockRun(t: Tx, run: RunTicket): Promise<{ agent: AgentRow; state: RunState }> {
+  /**
+   * Locks the run's conversation row, then the Agent's `agents` row (`lockAgent`), then — a run that serves an errand — the errand's
+   * row (`lockErrand`: the lock order, L2: a transaction that holds a run row and will touch an errand took the errand first), then
+   * the run's row, and reads them. `errand`: null for a run with none.
+   */
+  private async lockRun(t: Tx, run: RunTicket): Promise<{ agent: AgentRow; state: RunState; errand: ErrandRow | null }> {
     const agent = await lockAgent(t, run.agentId, run.conversationId);
+    const errand = await lockErrandOf(t, run.id);
     const state = await t.query<RunState>(`select ${RUN_STATE} from agent_runs where id = $1 for update`, [run.id]);
     // Ended elsewhere meanwhile (another instance's recovery, or the stale-run sweep): nothing more of it is done here.
     if (state.rows[0]?.status !== "running") throw new RunNotRunning(run.id, state.rows[0]?.status ?? null);
-    return { agent, state: state.rows[0] };
+    return { agent, state: state.rows[0], errand };
+  }
+
+  /**
+   * Under `lockRun`, for a run that serves an errand: null when it may go on (`errandAccess` "ok"; at its begin's first step, `read`,
+   * it records the revision it read — an extension's own is the one it is for — and the thread position), else how it ends:
+   * `access_ended`, nothing read or called. A switch found off ends the errand `unavailable` (`switch`), a `reach` refused ends it
+   * `declined`, in this transaction (the run marked `access_ended` first, so that the ending's own mark does not replace it);
+   * `ended`: what that ending did, for after commit (`afterErrandEnded`).
+   */
+  private async errandAdmits(t: Tx, run: RunTicket, state: RunState, errand: ErrandRow | null, read: boolean): Promise<{ end: RunEnd; ended: { id: string; ended: EndedRuns | null } | null } | null> {
+    const access = await errandAccess(t, this.deps.config, run, state, errand);
+    if (access === "ok") {
+      if (read) {
+        await t.query(
+          "update agent_runs set errand_revision = case when errand_step = 'extension' then errand_revision else $2 end, errand_thread_seq = $3 where id = $1",
+          [run.id, errand!.revision, errand!.threadSeq],
+        );
+      }
+      return null;
+    }
+    if (access === "no_access" || errand === null) return { end: ACCESS_ENDED, ended: null };
+    await t.query("update agent_runs set interrupted = coalesce(interrupted, 'access_ended') where id = $1", [run.id]);
+    const ended = await endErrand(t, errand.id, access === "switch" ? "unavailable" : "declined", access === "switch" ? { cause: "switch" } : {});
+    this.deps.log.info({ metric: "errand_access_ended", at: "begin", why: access }, "errand run: refused at its begin; the errand ended");
+    return { end: ACCESS_ENDED, ended: { id: errand.id, ended } };
+  }
+
+  /** After the transaction that ended an errand committed (`errandAdmits`): what it ended goes on through the errands' one door. */
+  private afterErrandEnded(ended: { id: string; ended: EndedRuns | null } | null | undefined): void {
+    if (!ended) return;
+    this.deps.errands?.afterCommit(ended.id, { ended: ended.ended });
   }
 
   /**
@@ -781,7 +887,7 @@ export class DbAgentPort implements AgentPort {
     // This attempt's flags (`claimNext` started them): a later attempt of the same run has flags of its own.
     const mine = this.flagsOf(run.id);
     const first = await db.tx(async (t): Promise<
-      | { end: RunEnd; recordedEnd?: Recorded | null }
+      | { end: RunEnd; recordedEnd?: Recorded | null; errandEnded?: { id: string; ended: EndedRuns | null } | null }
       | {
           /** What the plan was made for (its calls left, the Agent's settings): step 3 admits it only for the same. */
           basis: PlanBasis;
@@ -801,7 +907,7 @@ export class DbAgentPort implements AgentPort {
           social: { shown: readonly ShownNote[] } | null;
         }
     > => {
-      const { agent, state } = await this.lockRun(t, run);
+      const { agent, state, errand } = await this.lockRun(t, run);
       const halted = this.halted(run, agent, state);
       if (halted) return { end: halted };
       // Where the run is, read once for this attempt: the Agent's own conversation (no query), a group, or a social conversation. Not
@@ -812,8 +918,12 @@ export class DbAgentPort implements AgentPort {
       const social = place === "social";
       const away = place !== "own";
       if (away) this.flagsOf(run.id).place = place;
-      // A social run: its one visitor may still reach the Agent (`runAccess`); anything else ends it before any call, unread.
-      if (social && (await runAccess(t, agent, state, this.deps.config)) !== "ok") return { end: ACCESS_ENDED };
+      // A run that serves an errand: exactly the turn its errand is at (`errandAccess`, wherever it is), recording what it read; anything
+      // else ends it before any call, unread. A social run otherwise: its one visitor may still reach the Agent (`runAccess`).
+      if (state.errand_id !== null) {
+        const refused = await this.errandAdmits(t, run, state, errand, true);
+        if (refused) return { end: refused.end, errandEnded: refused.ended };
+      } else if (social && (await runAccess(t, agent, state, this.deps.config)) !== "ok") return { end: ACCESS_ENDED };
       // In a group: the Agent must still be a member there (nothing else may have marked the run yet); the same in a social conversation.
       const scene = group ? await loadGroupScene(t, agent, run.conversationId) : null;
       if (group && scene === null) return { end: REMOVED };
@@ -1037,6 +1147,7 @@ export class DbAgentPort implements AgentPort {
     if ("end" in first) {
       // Ended in that transaction (every call refused): what `finish` does once its transaction has committed, done here.
       if (first.recordedEnd !== undefined) await this.afterEndedHere(run, first.recordedEnd);
+      this.afterErrandEnded(first.errandEnded);
       return first.end;
     }
 
@@ -1058,9 +1169,11 @@ export class DbAgentPort implements AgentPort {
     const result = await db.tx(async (
       t,
     ): Promise<
-      { end: RunEnd; told?: Told; queued?: Announced; recordedEnd?: Recorded | null } | { stale: true } | { prepared: Prepared; read: number | null; money: RunMoney; wasMarked: boolean }
+      | { end: RunEnd; told?: Told; queued?: Announced; recordedEnd?: Recorded | null; errandEnded?: { id: string; ended: EndedRuns | null } | null }
+      | { stale: true }
+      | { prepared: Prepared; read: number | null; money: RunMoney; wasMarked: boolean }
     > => {
-      const { agent, state } = await this.lockRun(t, run);
+      const { agent, state, errand } = await this.lockRun(t, run);
       const halted = this.halted(run, agent, state);
       if (halted) return { end: halted };
       // ADMISSION (fix round 4, R3). The terms a reply is made on — its model and level, its output limit, its tool caps, the hold
@@ -1084,8 +1197,12 @@ export class DbAgentPort implements AgentPort {
         log.info({ metric: "stale_plan" }, "agent run: its calls or its Agent's settings changed while it was prepared; its plan is made again");
         return { stale: true };
       }
-      // A social run: its visitor may still reach the Agent now, after the attachments were read outside any transaction (B-4 review m1).
-      if (this.flags.get(run.id)?.place === "social" && (await runAccess(t, agent, state, this.deps.config)) !== "ok") return { end: ACCESS_ENDED };
+      // A run that serves an errand: still exactly its errand's turn, with both switches on and `reach` (errands B2a). A social run
+      // otherwise: its visitor may still reach the Agent now, after the attachments were read outside any transaction (B-4 review m1).
+      if (state.errand_id !== null) {
+        const refused = await this.errandAdmits(t, run, state, errand, false);
+        if (refused) return { end: refused.end, errandEnded: refused.ended };
+      } else if (this.flags.get(run.id)?.place === "social" && (await runAccess(t, agent, state, this.deps.config)) !== "ok") return { end: ACCESS_ENDED };
       // Too late to start (it crossed the bound while its attachments were read).
       if (this.tooLate(state)) return { end: RETRY_TOO_LATE };
       // The service may have started closing while this waited for the locks: then nothing is admitted (thrown, so the
@@ -1236,6 +1353,7 @@ export class DbAgentPort implements AgentPort {
       if (result.told) this.actOnTold(result.told);
       // Ended with its refusal: what `finish` does once its transaction has committed, done here.
       if (result.recordedEnd !== undefined) await this.afterEndedHere(run, result.recordedEnd);
+      this.afterErrandEnded(result.errandEnded);
       return result.end;
     }
     // Admitted after it was held back: the owner's younger replies its mark kept waiting may be claimed now.
