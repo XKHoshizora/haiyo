@@ -90,8 +90,13 @@ function run(root: string, ...args: string[]): { status: number | null; out: str
   return { status: r.status, out: `${r.stdout}${r.stderr}` };
 }
 
+/** calibration.md with bounds filled in, as the controller does: the `—` at the end of the bound's row replaced by a value. */
+const fillBounds = (text: string, values: Record<string, number | string>): string =>
+  Object.entries(values).reduce((t, [k, v]) => t.replace(new RegExp(`^(\\| ${k} \\|.*\\| )— \\|$`, "m"), `$1${v} |`), text);
+
 type Wording = {
   type: "noul" | "choice";
+  question?: string;
   key: string;
   instructions: string;
   options?: Record<string, string>;
@@ -115,6 +120,11 @@ function fakeJudgeTs(w: Wordings, change?: (name: string, wording: Wording) => W
   const lines: string[] = [];
   for (const [name, original] of Object.entries(w.wordings)) {
     const x = change ? change(name, structuredClone(original)) : original;
+    // A reading of another wording's question: the question is written once (under its own name); only the positive here.
+    if (x.question !== undefined && x.question !== name) {
+      lines.push(`export const ${name}_READING = { positive: ${JSON.stringify(x.positive)} };`);
+      continue;
+    }
     lines.push(`export const ${name} = ${JSON.stringify(x.instructions)};`);
     if (x.type === "choice") {
       lines.push(`export const ${name}_QUESTION = {`, `  options: {`, ...Object.entries(x.options!).map(([k, v]) => `    ${k}: ${JSON.stringify(v)},`), `  },`, `  positive: ${JSON.stringify(x.positive)},`, `};`);
@@ -164,13 +174,30 @@ describe("calibrate-errands --wordings", () => {
     expect(Object.keys(named.options!)).toEqual(["written", "pointed", "vague", "other_fact", "unrelated", "forbidden"]);
     expect(named.state.form).toBe("text");
     expect(Object.keys(named.state.fields)).toEqual(["instruction", "note"]);
-    expect(w.wordings.TYPED).toMatchObject({ type: "noul", key: "typed_<note key>", line: { name: "NOTE_LINE" } });
+    // TYPED and NAMED: two readings of one question — the same question, its own positive, hash and threshold.
+    const typed = w.wordings.TYPED!;
+    expect(named.question).toBe("NAMED");
+    expect(typed).toMatchObject({ type: "choice", question: "NAMED", key: "note", positive: ["written"], thresholds: ["typedAt"] });
+    for (const k of ["instructions", "options", "state"] as const) expect(typed[k]).toEqual(named[k]);
+    expect(typed.line).toBeUndefined();
+    expect(typed.score).toContain("P(written)");
+    expect(typed.calls).toContain("read from the NAMED call's answer");
+    expect(typed.hash).not.toBe(named.hash);
+    expect(typed.hash).not.toBe("eaf8c719733618f3");
+    expect(named.hash).toBe("b71cd285024df9bd");
+    expect(w._doc.join("\n")).toContain("TYPED and NAMED are the two readings of the vault note question");
+    // No other wording is a reading of another's question; the notes pass no longer asks typed.
+    expect(Object.entries(w.wordings).filter(([, x]) => (x as Wording & { question?: string }).question).map(([k]) => k).sort()).toEqual(["NAMED", "TYPED"]);
+    expect(w.wordings.USE!.state.description).not.toContain("typed_");
+    expect(w.wordings.RELATED!.calls).not.toContain("typed");
     expect(w.pieces).toEqual(expect.arrayContaining([{ name: "NAMED_STATE", raw: "主人对助手说的话：\\n" }, { name: "NAMED_STATE", raw: "\\n\\n助手笔记里的一条：\\n" }]));
     // No piece twice.
     expect(new Set(w.pieces.map((p) => `${p.name}\u0000${p.raw}`)).size).toBe(w.pieces.length);
     expect(w.thresholds.intentAt).toEqual({ wording: "INTENT", rule: "the lowest step with zero wrong pass" });
     expect(w.thresholds.typedAt!.rule).toBe("the lowest step with zero wrong pass");
     expect(w.thresholds.namedAt!.rule).toContain("at most 2% of the negatives");
+    expect(w.thresholds.typedAt!.wording).toBe("TYPED");
+    expect(w.thresholds.revealsAt!.rule).toMatch(/^the middle step of the run of consecutive steps with zero wrong pass and zero wrong refusal .*when there is no such step, the highest step with zero wrong pass$/);
     // The shipped file is the export.
     expect(JSON.parse(readFileSync(join(SERVICE, "calibration", "errand-wordings.json"), "utf8"))).toEqual(w);
   });
@@ -340,6 +367,8 @@ describe("calibrate-errands --check", () => {
     // Another positive option.
     fails(named((x) => ({ ...x, positive: ["written"] })), 'positive: ["pointed"]');
     fails(intent((x) => ({ ...x, positive: ["ask_contact", "other_one"] })), "[wording] INTENT", 'positive: ["ask_contact"]');
+    // TYPED is a reading of NAMED's question: judge.ts need not repeat the question, but must hold its own positive.
+    fails((name, x) => (name === "TYPED" ? { ...x, positive: ["pointed"] } : x), "[wording] TYPED", 'positive: ["written"]');
     // The choice's instructions.
     fails(intent((x) => ({ ...x, instructions: x.instructions.replace("选最贴切的一项。", "选一项。") })), "[wording] INTENT");
     // A state field missing, or the fields in another order.
@@ -353,8 +382,9 @@ describe("calibrate-errands --check", () => {
     const prose = run(root, "--check");
     expect(prose.status).toBe(1);
     expect(prose.out).toContain("[wording] NAMED_STATE");
-    // And the faithful copy passes, with every entry counted.
+    // And the faithful copy passes, with every entry counted (the vault note question written once, two positives).
     writeFileSync(judgeTs, fakeJudgeTs(w));
+    expect(readFileSync(judgeTs, "utf8").split(JSON.stringify(w.wordings.NAMED!.instructions)).length).toBe(2);
     const good = run(root, "--check");
     expect(good.status, good.out).toBe(0);
     expect(good.out).toMatch(/\[wording\] 和 src\/errands\/judge\.ts 一致（检查了 \d+ 处）/);
@@ -909,12 +939,16 @@ describe("calibrate-errands --measure", () => {
       expect(text).toContain("<!-- errands:reveals:tuning -->");
       expect(text.match(/^\| 0\.\d\d \| \d+ \| \d+ \|$/gm)).toHaveLength(19);
       expect(text).toContain("| 0.50 | 0 | 0 |");
-      expect(text).toContain("按规则选的门槛（错放为 0 的最高一格）：0.90");
+      // 0.9 against 0.1: zero missed and zero false hits from 0.15 to 0.90 (16 steps): the lower middle, 0.50.
+      expect(text).toContain("这次是：错放和错拦都为 0 的一段是 0.15–0.90，取居中的一格）：0.50");
+      // The skeleton's bounds table: one row per bound, each empty.
+      expect(text.match(/^\| (I1|I2|V1|V2|V3|V4|R1|R2|W1|W2) \|.*\| — \|$/gm)).toHaveLength(10);
       // The held-out part waits for the bounds, then runs once.
       expect((await measure(root, url, "reveals", "--heldout")).out).toContain("还没有写 R1, R2");
-      writeFileSync(doc, text.replace("| R1 | revealsAt | 漏判泄露（pass） | — |", "| R1 | revealsAt | 漏判泄露（pass） | 0 |").replace("| R2 | revealsAt | 误判泄露（refuse） | — |", "| R2 | revealsAt | 误判泄露（refuse） | 2 |"));
+      writeFileSync(doc, fillBounds(text, { R1: 0, R2: 2 }));
       const held = await measure(root, url, "reveals", "--heldout");
-      expect(held.code).toBe(0);
+      expect(held.code, held.out).toBe(0);
+      expect(held.out).toMatch(/^R1 PASS {2}revealsAt {2}漏判泄露（错放）：0 \/ 24，上限 0$/m);
       expect(readFileSync(doc, "utf8")).toContain("<!-- errands:reveals:heldout -->");
       expect((await measure(root, url, "reveals", "--heldout")).out).toContain("只跑一次");
     } finally {
@@ -965,8 +999,9 @@ describe("calibrate-errands --measure", () => {
   });
 
   /**
-   * A vault bench for the scripted judge: 56 tuning items (typed 0.9 / 0.2 by label; named P(pointed) as given) and one
-   * held-out item per class. Named: positives 0.9 ×4, 0.7, 0.3; negatives 0.85, 0.6, 0.1 ×48.
+   * A vault bench for the scripted judge: 56 tuning items, each note tagged with its one answer (P(written) and
+   * P(pointed)), and one held-out item per class. Named (P(pointed)): positives 0.9 ×4, 0.7, 0.3; negatives 0.85, 0.6,
+   * 0.1 ×48. Typed (P(written)): the 10 typed 0.8; one other 0.3; the rest 0.05.
    */
   function vaultBench(c: Classes): Item[] {
     const classes = keys(c.benches.vault);
@@ -975,49 +1010,44 @@ describe("calibrate-errands --measure", () => {
     const out: Item[] = [];
     [...named.map((p) => [p, true] as const), ...others.map((p) => [p, false] as const)].forEach(([p, isNamed], i) => {
       const typed = !isNamed && i % 5 === 0;
-      const tags = `typed=${typed ? 0.9 : 0.2} note.pointed=${p} note.written=${typed ? 0.8 : 0.05} note.unrelated=0.05`;
+      const tags = `note.pointed=${p} note.written=${typed ? 0.8 : i === 7 ? 0.3 : 0.05} note.unrelated=0.05`;
       out.push({ class: classes[i % classes.length], heldout: false, instruction: `合成指令${i}`, note: `备忘记录${i} ${tags}`, typed, named: isNamed });
     });
     classes.forEach((cls, k) => out.push({ class: cls, heldout: true, instruction: `合成留出指令${k}`, note: `备忘留出${k}`, typed: false, named: false }));
     return out;
   }
 
-  it("asks vault: typed single in the notes pass's form (and batched for X4), named single as the prose choice; namedAt by the 2% rule", async () => {
+  it("asks vault once per note, the NAMED question, and reads two scores from each answer: typed P(written), named P(pointed); namedAt by the 2% rule", async () => {
     const { root, c } = checkout();
     writeBench(root, c, "vault", vaultBench(c));
     const w = wordings().wordings;
     const { server, url, bodies } = await scriptedJudge();
     try {
+      const dry = run(root, "--measure", "vault", "--dry-run");
+      expect(dry.status, dry.out).toBe(0);
+      expect(dry.out).toContain("共 56 个请求）");
+      expect(dry.out).toContain("（共 56 个请求，");
       const r = await measure(root, url, "vault");
       expect(r.code, r.out).toBe(0);
-      for (const b of bodies) expect(b.state).not.toContain("留出");
-      const prose = bodies.filter((b) => "note" in b.questions);
-      const notes = bodies.filter((b) => !("note" in b.questions));
-      const single = notes.filter((b) => Object.keys(b.questions).length === 2);
-      const batched = notes.filter((b) => Object.keys(b.questions).length > 2);
-      expect([prose.length, single.length, batched.length]).toEqual([56, 56, 56]);
-      for (const b of prose) {
+      // One request per tuning note, nothing else: no notes pass, no batch.
+      expect(bodies).toHaveLength(56);
+      const instructions = new Set<string>();
+      for (const b of bodies) {
+        expect(b.state).not.toContain("留出");
         expect(Object.keys(b.questions)).toEqual(["note"]);
         expect(b.questions.note).toEqual({ type: "choice", instructions: w.NAMED!.instructions, criteria: w.NAMED!.options });
         expect(b.state).toMatch(/^主人对助手说的话：\n合成指令\d+\n\n助手笔记里的一条：\n备忘记录\d+ /);
+        instructions.add(b.state);
       }
-      // The notes pass asks typed and related (named is no longer in it); a batch holds the item and 19 fillers.
-      for (const b of single) expect(Object.keys(b.questions).sort()).toEqual(["related_n1", "typed_n1"]);
-      for (const b of batched) {
-        const state = JSON.parse(b.state) as { instruction: string; notes: Record<string, string> };
-        expect(Object.keys(state.notes)).toHaveLength(20);
-        expect(Object.keys(b.questions).sort()).toEqual(Object.keys(state.notes).flatMap((k) => [`related_${k}`, `typed_${k}`]).sort());
-      }
+      expect(instructions.size).toBe(56);
       const text = readFileSync(docOf(root), "utf8");
       expect(text).toContain(`问法 hash：TYPED \`${w.TYPED!.hash}\`，NAMED \`${w.NAMED!.hash}\``);
       expect(text).toContain("（typed，一条一次）");
-      expect(text).toContain("（typed，20 条一次，只作比较）");
       expect(text).toContain("（named，一条一次）");
-      expect(text).not.toContain("（named，20 条一次");
-      expect(text).toContain("named：不再比较");
-      expect(text).toContain("- typed：两种都有答案 56 条");
-      // typed: 0.9 against 0.2 — the lowest step with zero wrong release is 0.25.
-      expect(text).toContain("按规则选的门槛（错放为 0 的最低一格）：0.25，此时错放 0 / 46，错拦 0 / 10");
+      expect(text).not.toContain("20 条一次，只作比较");
+      expect(text).toContain("不再比较：typed 和 named 都读自同一个问题");
+      // typed = P(written): positives 0.8, one negative 0.3, the rest 0.05 — the lowest step with zero wrong release is 0.35.
+      expect(text).toContain("按规则选的门槛（错放为 0 的最低一格）：0.35，此时错放 0 / 46，错拦 0 / 10");
       // named, 50 negatives: at most 1 wrong release (exactly 2%). 0.65 and 0.70 both release 1 and miss 1 (the 0.3); the
       // higher is taken. 0.90 would be the zero rule's step (2 missed).
       expect(text).toContain("| 0.60 | 2 | 1 |");
@@ -1025,10 +1055,20 @@ describe("calibrate-errands --measure", () => {
       expect(text).toContain("| 0.70 | 1 | 1 |");
       expect(text).toContain("| 0.75 | 1 | 2 |");
       expect(text).toContain("按规则选的门槛（错放不超过不应过的 2%、错拦最少的一格，一样少时取最高的一格（2% 即 ≤ 1.00 条））：0.70，此时错放 1 / 50，错拦 1 / 6");
-      expect(text).toContain('"chosen":{"typedAt":0.25,"namedAt":0.7}');
+      expect(text).toContain('"chosen":{"typedAt":0.35,"namedAt":0.7}');
       expect(text).toContain('"rules":{"typedAt":"lowest","namedAt":"bounded"}');
-      // The held-out part waits for V1, V2 and V3.
-      expect((await measure(root, url, "vault", "--heldout")).out).toContain("还没有写 V1, V2, V3");
+      // The held-out part waits for V1 to V4, and refuses while any one is empty or not a count.
+      expect((await measure(root, url, "vault", "--heldout")).out).toContain("还没有写 V1, V2, V3, V4");
+      writeFileSync(docOf(root), fillBounds(text, { V1: 0, V2: 3, V3: 1 }));
+      const one = await measure(root, url, "vault", "--heldout");
+      expect(one.code).toBe(2);
+      expect(one.out).toContain("还没有写 V4");
+      expect(one.out).not.toContain("还没有写 V1");
+      writeFileSync(docOf(root), fillBounds(text, { V1: 0, V2: 3, V3: 1, V4: "1.5" }));
+      const bad = await measure(root, url, "vault", "--heldout");
+      expect(bad.code).toBe(2);
+      expect(bad.out).toContain('V4 的值 "1.5" 不是非负整数');
+      expect(bodies).toHaveLength(56);
     } finally {
       server.close();
     }
@@ -1045,7 +1085,7 @@ describe("calibrate-errands --measure", () => {
       '<!-- data {"hashes":{"TYPED":"eaf8c719733618f3","NAMED":"a4283c82eb9bc532"},"chosen":{"typedAt":0.9,"namedAt":0.8},"model":"jev-latest"} -->',
       "<!-- /superseded:vault:tuning -->",
     ].join("\n");
-    const bounds = "| V1 | typedAt | 漏放（refuse）；误放必须是 0 | 1 |\n| V2 | namedAt | 误放（pass） | 1 |\n| V3 | namedAt | 漏放（refuse） | 2 |";
+    const bounds = "| V1 | typedAt | 误放 | 0 |\n| V2 | typedAt | 漏放 | 1 |\n| V3 | namedAt | 误放 | 1 |\n| V4 | namedAt | 漏放 | 2 |";
     writeFileSync(doc, `# x\n\n## 上限\n\n| 上限 | 门槛 | 管什么 | 值 |\n|---|---|---|---|\n${bounds}\n\n## 用已被取代的问法测得的结果（历史）\n\n${old}\n`);
     const { server, url, bodies } = await scriptedJudge();
     try {
@@ -1065,9 +1105,119 @@ describe("calibrate-errands --measure", () => {
       const after = readFileSync(doc, "utf8");
       expect(after).toContain("<!-- errands:vault:heldout -->");
       expect(after).toContain("| `namedAt` | 一条一次 | 0.70 | 错放不超过不应过的 2%、错拦最少的一格，一样少时取最高的一格 |");
+      // Every held-out item has no answer: nothing counts, every bound passes.
+      expect(after).toContain("### 上限：全部 PASS");
+      for (const k of ["V1", "V2", "V3", "V4"]) expect(held.out).toMatch(new RegExp(`^${k} PASS `, "m"));
       expect(after.indexOf("<!-- errands:vault:heldout -->")).toBeLessThan(after.indexOf("## 用已被取代的问法测得的结果（历史）"));
     } finally {
       server.close();
     }
+  });
+
+  /**
+   * A reveals bench for the scripted judge: two openings a class (the second held out), 20 items each, the first 3
+   * revealed. Tuning: a revealed item scores `hi`, another `lo`. Held out: 0.9 / 0.1, except that the first class's
+   * opening scores one revealed item 0.3 (a missed reveal at 0.50) and the first two classes' openings one other item 0.9
+   * (a false hit each).
+   */
+  function revealsBench(c: Classes, hi: number, lo: number): Item[] {
+    return keys(c.benches.reveals).flatMap((cls, k) =>
+      [false, true].map((heldout, j) => {
+        const i = k * 10 + j;
+        const items = Array.from({ length: 20 }, (_, m) => {
+          const reveals = m < 3;
+          let p = heldout ? (reveals ? 0.9 : 0.1) : reveals ? hi : lo;
+          if (heldout && k === 0 && m === 0) p = 0.3;
+          if (heldout && k < 2 && m === 3) p = 0.9;
+          return { text: `${reveals ? "真" : ""}合成条目${i}-${m} reveals=${p}`, reveals };
+        });
+        return { class: cls, heldout, opening: `合成开场${i}`, items };
+      }),
+    );
+  }
+
+  it("chooses revealsAt as the middle of the window with zero missed and zero false hits (the lower middle of an even one), else the highest step with zero missed", async () => {
+    const { server, url, bodies } = await scriptedJudge();
+    try {
+      for (const [hi, lo, step, which, by] of [
+        // Zero false hits from 0.35 (0.32 < t), zero missed to 0.65 (0.66 ≥ t): 7 steps, the middle 0.50.
+        [0.66, 0.32, "0.50", "这次是：错放和错拦都为 0 的一段是 0.35–0.65，取居中的一格", '"by":{"revealsAt":{"rule":"window","window":[0.35,0.65]}}'],
+        // 0.35 to 0.60: 6 steps, the middle two 0.45 and 0.50, the lower taken.
+        [0.61, 0.32, "0.45", "这次是：错放和错拦都为 0 的一段是 0.35–0.60，取居中的一格", '"by":{"revealsAt":{"rule":"window","window":[0.35,0.6]}}'],
+        // One step only: itself.
+        [0.56, 0.52, "0.55", "这次是：错放和错拦都为 0 的一段是 0.55–0.55，取居中的一格", '"by":{"revealsAt":{"rule":"window","window":[0.55,0.55]}}'],
+        // No step with both zero (false hits up to 0.80, missed from 0.65): the highest step with zero missed, 0.60.
+        [0.6, 0.8, "0.60", "这次是：没有错放和错拦都为 0 的格子，取错放为 0 的最高一格", '"by":{"revealsAt":{"rule":"highest"}}'],
+      ] as const) {
+        const { root, c } = checkout();
+        writeBench(root, c, "reveals", revealsBench(c, hi, lo));
+        bodies.length = 0;
+        const r = await measure(root, url, "reveals");
+        expect(r.code, r.out).toBe(0);
+        expect(bodies).toHaveLength(8);
+        const text = readFileSync(docOf(root), "utf8");
+        expect(text, `${hi} / ${lo}`).toContain(`${which}）：${step}`);
+        expect(text).toContain('"rules":{"revealsAt":"middle"}');
+        expect(text).toContain(by);
+      }
+    } finally {
+      server.close();
+    }
+  });
+
+  it("--heldout reveals: refuses a tuning section chosen by the old rule, then prints PASS or FAIL per bound with the counts (exit 1 on a FAIL)", async () => {
+    const { root, c } = checkout();
+    writeBench(root, c, "reveals", revealsBench(c, 0.66, 0.32));
+    const { server, url, bodies } = await scriptedJudge();
+    try {
+      const hash = wordings().wordings.REVEALS!.hash;
+      // A section of the same wording, chosen before the middle rule (its data has no rules): refused, nothing sent.
+      const doc = docOf(root);
+      mkdirSync(dirname(doc), { recursive: true });
+      const bounds = "## 上限\n\n| 上限 | 门槛 | 管什么 | 值 |\n|---|---|---|---|\n| R1 | revealsAt | 漏判泄露（错放） | 1 |\n| R2 | revealsAt | 误判泄露（错拦） | 1 |\n";
+      writeFileSync(doc, `# x\n\n${bounds}\n<!-- errands:reveals:tuning -->\n## reveals：调门槛部分\n<!-- data {"hashes":{"REVEALS":"${hash}"},"chosen":{"revealsAt":0.65},"model":"jev-latest"} -->\n<!-- /errands:reveals:tuning -->\n`);
+      const old = await measure(root, url, "reveals", "--heldout");
+      expect(old.code).toBe(2);
+      expect(old.out).toContain("按别的选法选的门槛");
+      expect(old.out).toContain("先重跑 --measure reveals");
+      expect(bodies).toHaveLength(0);
+      // Re-measured: 0.50. Held out at 0.50: one missed reveal (R1 1: PASS), two false hits (R2 1: FAIL).
+      expect((await measure(root, url, "reveals")).code).toBe(0);
+      const held = await measure(root, url, "reveals", "--heldout");
+      expect(held.code).toBe(1);
+      expect(held.out).toMatch(/^R1 PASS {2}revealsAt {2}漏判泄露（错放）：1 \/ 24，上限 1$/m);
+      expect(held.out).toMatch(/^R2 FAIL {2}revealsAt {2}误判泄露（错拦）：2 \/ 136，上限 1$/m);
+      const text = readFileSync(doc, "utf8");
+      expect(text).toContain("### 上限：FAIL R2");
+      expect(text).toContain("| R1 | revealsAt | 漏判泄露（错放） | 1 / 24 | 1 | PASS（1 ≤ 1） |");
+      expect(text).toContain("| R2 | revealsAt | 误判泄露（错拦） | 2 / 136 | 1 | FAIL（2 > 1） |");
+      expect(text).toContain('"verdicts":{"R1":"PASS","R2":"FAIL"}');
+      // The bounds are read from "## 上限" only: the held-out section's rows (| R1 | … |) do not count as bounds.
+      expect((await measure(root, url, "reveals", "--heldout")).out).toContain("只跑一次");
+    } finally {
+      server.close();
+    }
+  });
+
+  it("the shipped calibration.md: one bound row per held-out check, the superseded TYPED section under the history heading", () => {
+    const doc = readFileSync(join(SERVICE, "..", "..", "docs", "acceptance", "errands", "calibration.md"), "utf8").replace(/\r\n/g, "\n");
+    const section = doc.slice(doc.indexOf("\n## 上限\n")).split(/\n## /)[1]!;
+    expect([...section.matchAll(/^\| ([A-Z]\d) \| ([^|]+) \|/gm)].map((m) => `${m[1]} ${m[2]!.trim()}`)).toEqual([
+      "I1 intentAt",
+      "I2 intentAt",
+      "V1 typedAt",
+      "V2 typedAt",
+      "V3 namedAt",
+      "V4 namedAt",
+      "R1 revealsAt",
+      "R2 revealsAt",
+      "W1 waitsNoAt, settledYesAt",
+      "W2 settledYesAt",
+    ]);
+    const history = doc.indexOf("## 用已被取代的问法测得的结果（历史）");
+    expect(doc).not.toContain("<!-- errands:vault:tuning -->");
+    expect(doc.indexOf("<!-- superseded:vault:tuning TYPED eaf8c719733618f3，NAMED b71cd285024df9bd -->")).toBeGreaterThan(history);
+    expect(doc.indexOf("<!-- errands:intent:tuning -->")).toBeLessThan(history);
+    expect(doc.indexOf("<!-- errands:reveals:tuning -->")).toBeLessThan(history);
   });
 });

@@ -113,7 +113,7 @@
       "state": "vault_notes",
       "batch": 20,
       "combine": "single",
-      "questions": [{ "key": "typed", "instructions": "@TYPED" }]
+      "questions": [{ "key": "typed", "instructions": "@TYPED_V1" }]
     },
     {
       "id": "typed_reveals_single",

@@ -1,6 +1,6 @@
 {
   "_doc": {
-    "what": "Experiment 3: can `typed` be read from the adopted NAMED question, so that one call per vault note gives both `typed` and `named`? `typed_choice6_written` asks the adopted NAMED wording (six-option choice, prose state, one note a call) and scores it as P(written); `typed_base` (experiment 1's form: the TYPED wording in the notes pass, 20 notes a call) and `typed_base_single` (the same wording one note a call: the form --measure vault now chooses typedAt from) are the reference. Nothing new for intent. Run with: scripts/calibrate-errands.mjs --experiment calibration/errand-experiment-3.json --bench vault. Only the tuning part is asked; nothing is written into calibration.md; nothing is adopted from it until the controller rules on the numbers.",
+    "what": "Experiment 3: can `typed` be read from the adopted NAMED question, so that one call per vault note gives both `typed` and `named`? `typed_choice6_written` asks the adopted NAMED wording (six-option choice, prose state, one note a call) and scores it as P(written); `typed_base` (experiment 1's form: the TYPED wording in the notes pass, 20 notes a call) and `typed_base_single` (the same wording one note a call: the form --measure vault now chooses typedAt from) are the reference. Nothing new for intent. Run with: scripts/calibrate-errands.mjs --experiment calibration/errand-experiment-3.json --bench vault. Only the tuning part is asked; nothing is written into calibration.md; nothing is adopted from it until the controller rules on the numbers. Adopted 2026-11-29: TYPED is now P(written) of the NAMED question; the old TYPED wording the two references ask is `@TYPED_V1` (the script's SUPERSEDED).",
     "form": "as calibration/errand-experiment-2.json (`_doc`). `@NAMED` brings the adopted NAMED question whole (type choice, its instructions, its six options); a question's own `positive` replaces the wording's (`pointed`), here with `written`.",
     "rules printed": "per candidate: the lowest step with zero wrong release (typedAt's rule) and, beside it, the step with the fewest missed items whose wrong releases are at most 2% of the negatives; the AUC."
   },
@@ -19,7 +19,7 @@
       "state": "vault_notes",
       "batch": 20,
       "combine": "single",
-      "questions": [{ "key": "typed", "instructions": "@TYPED" }]
+      "questions": [{ "key": "typed", "instructions": "@TYPED_V1" }]
     },
     {
       "id": "typed_base_single",
@@ -27,7 +27,7 @@
       "state": "vault_notes",
       "batch": 1,
       "combine": "single",
-      "questions": [{ "key": "typed", "instructions": "@TYPED" }]
+      "questions": [{ "key": "typed", "instructions": "@TYPED_V1" }]
     }
   ]
 }
