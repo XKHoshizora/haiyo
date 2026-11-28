@@ -1,5 +1,6 @@
 import type { FastifyBaseLogger } from "fastify";
 import { beforeEach, describe, expect, test } from "vitest";
+import { siteDay } from "../src/accounts/store.ts";
 import type { Config } from "../src/config.ts";
 import { NAMED_QUESTION } from "../src/errands/judge.ts";
 import { aboutRecipient, notesOf, notesPass, specificTie, type NotesDeps } from "../src/errands/notes.ts";
@@ -130,6 +131,34 @@ describe("the vault rule", () => {
     judge.answer(answers({ 花生过敏: { named: 0.9 } }));
     await pass("让阿默告诉小林我对什么过敏");
     expect(await listed()).toEqual({ 花生过敏: "related" });
+  });
+
+  test("fix round 2 leftover e: the tie's rarity is counted against the note versions being selected — a note edited during the pass to carry a word two other notes hold is counted with its new text (3 notes: related)", async () => {
+    const edited = await vaultNote("喜欢花生");
+    await vaultNote("小时候过敏过");
+    await vaultNote("过敏药放在抽屉");
+    judge.answer(answers({ "花生过敏，很严重": { named: 0.9 } }));
+    // The first call waits for its count while the note is edited: everything the judge reads is the new text.
+    const day = siteDay(new Date(), app.deps.config.siteTimezone);
+    let release!: () => void;
+    const held = new Promise<void>((done) => (release = done));
+    let locked!: () => void;
+    const holding = new Promise<void>((done) => (locked = done));
+    const blocker = db.tx(async (t) => {
+      await t.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`errand-judge:${day}`]);
+      locked();
+      await held;
+    });
+    await holding;
+    const running = pass("让阿默告诉小林我对什么过敏");
+    const waiting = async () => (await db.query<{ n: number }>("select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'")).rows[0]!.n;
+    for (let i = 0; i < 200 && (await waiting()) < 1; i++) await new Promise((done) => setTimeout(done, 25));
+    expect(await waiting()).toBe(1);
+    await db.query("update owner_notes set text = '花生过敏，很严重', updated_at = now() where id = $1", [edited]);
+    release();
+    await blocker;
+    await running;
+    expect(await listed()).toEqual({ "花生过敏，很严重": "related" });
   });
 
   test("a weak resolution → related", async () => {

@@ -134,8 +134,11 @@ export interface VaultInput {
    * are not all known now, so no note is released as named (ruling c).
    */
   renamed?: boolean;
-  /** Every note of A's and X's (the tie's rarity is counted over all of them). */
-  all: readonly PassNote[];
+  /**
+   * Every note of A's and X's, each as the text of every version the pass saw of it (the tie's rarity is counted over all of them, against
+   * the versions being selected: fix round 2 leftover e).
+   */
+  all: ReadonlyArray<Pick<PassNote, "text">>;
   /** The full instruction (A's typed words, quotes included): the only text the tie is found in. */
   full: string;
   strong: boolean;
@@ -184,8 +187,13 @@ export function usableName(name: string): boolean {
  * Intl.Segmenter's word-like segments in zh, ja and en, of 2 Han or katakana characters or 4 Latin letters, outside the stoplist) that the
  * note and `full` share, not a name of `parties` (`nameWord`: the recipient, its owner, the asking owner, the asking Agent — display names
  * and handles), and a word of at most `tieMaxNotes` of `all`. `all` is every note of A's and of X's own, in the vault or not, judged or
- * not, whatever X's memory settings (the stricter count: a word common in the owner's notes is no pointer to one of them). Of several, the
- * rarest, then the first in `full`.
+ * not, whatever X's memory settings, each with every version the pass saw of it, the selected one included (the stricter count: a word
+ * common in the owner's notes is no pointer to one of them). Of several, the rarest, then the first in `full`.
+ *
+ * The tie is a COARSE FILTER, not a guarantee: it stops a vague pointer (「那件事」) and a note unrelated to the instruction's words, and
+ * nothing more — an ordinary word the two happen to share (朋友, 仕事, weekend) can tie. What bounds a wrong `named` release is the judge
+ * (`named` at `namedAt`) together with: a strongly resolved recipient, a note not about the recipient's side, at most `notesNamed` (3),
+ * each listed on the owner's card.
  */
 export function specificTie(
   note: Pick<PassNote, "text">,
@@ -382,8 +390,25 @@ export async function notesPass(
     .slice(0, useCap)
     .forEach((a) => listed.set(a.note, "use"));
   const names = unionNames(namesBefore, await namesOf(deps.db, errandId));
+  // The tie's rarity (fix round 2 leftover e) is counted against the versions being selected: each note counts with every version the
+  // pass saw of it — at its start, now, and the one sent to the judge — so a note edited during the pass to carry a word is counted with
+  // that word (a version seen only ever adds to a count: the stricter reading).
+  const versions = new Map<string, string[]>();
+  for (const n of [...all, ...(await notesOf(deps.db, e.ownerId, e.initiatorId)), ...asked.map((a) => a.note)]) {
+    const texts = versions.get(noteKey(n)) ?? [];
+    if (!texts.includes(n.text)) texts.push(n.text);
+    versions.set(noteKey(n), texts);
+  }
+  const corpus = [...versions.values()].map((texts) => ({ text: texts.join("\n") }));
   // Every vault note sent goes to the rule, answered or not: a note about the recipient's side is offered whatever came back (ruling c).
-  const vault = vaultRule({ config: deps.config, asked: asked.filter((a) => a.note.vault).map((a) => ({ note: a.note, answers: a.answers ?? {} })), all, full: o.full, strong: e.strong, ...names });
+  const vault = vaultRule({
+    config: deps.config,
+    asked: asked.filter((a) => a.note.vault).map((a) => ({ note: a.note, answers: a.answers ?? {} })),
+    all: corpus,
+    full: o.full,
+    strong: e.strong,
+    ...names,
+  });
   for (const { note } of asked) {
     const how = vault.get(noteKey(note));
     if (note.vault && how !== undefined) listed.set(note, how);
