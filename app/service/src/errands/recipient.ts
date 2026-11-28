@@ -168,50 +168,85 @@ const BARRIER_CHAR = /^[\n\r\v\f\x85\p{Zl}\p{Zp}]$/u;
 const BARRIER = "\n";
 const latin = (c: string): boolean => LATIN_CHAR.test(c);
 
+/** A combining mark: it always belongs with what stands before it. */
+const MARK = /^\p{M}$/u;
+
+/** A code point of `text` and where it stands. */
+interface Point {
+  cp: string;
+  at: number;
+  end: number;
+}
+
 /**
  * `text` in the web guard's comparison form (web/text.ts `compared`: cleaned as stored text is, NFKC, case-folded, without white space,
- * punctuation, symbols or format characters), one code point at a time so that each kept character knows where it came from and whether
- * something it dropped stood before it (a Latin word's boundary). A line break is kept, as a barrier (`BARRIER`), and so is each of
- * `masked` (the handle-shaped runs, `handleRuns`): one barrier for the whole run, nothing of it read.
+ * punctuation, symbols or format characters), each kept character knowing where it came from and whether something it dropped stood before
+ * it (a Latin word's boundary). Format (invisible) characters are removed first. NFKC is applied to the WHOLE of each run of text between
+ * barriers (fix round 1, I-6: per code point, a half-width ｶﾞ or a decomposed カ + U+3099 never became ガ): see `normalizedRun`. A line
+ * break is kept, as a barrier (`BARRIER`), and so is each of `masked` (the handle-shaped runs, `handleRuns`): one barrier for the whole run,
+ * nothing of it read.
  */
 function formOf(text: string, masked: ReadonlyArray<{ start: number; end: number }> = []): FormChar[] {
   const out: FormChar[] = [];
-  let gap = true;
+  let run: Point[] = [];
+  const flush = (): void => {
+    normalizedRun(run, out);
+    run = [];
+  };
   let at = 0;
   let m = 0;
   for (const cp of text) {
     const end = at + cp.length;
     while (m < masked.length && masked[m]!.end <= at) m++;
     if (m < masked.length && masked[m]!.start <= at) {
-      if (masked[m]!.start === at) out.push({ c: BARRIER, at, end: masked[m]!.end, gap: true });
-      gap = true;
-      at = end;
-      continue;
-    }
-    if (FORMAT_CHAR.test(cp)) {
-      at = end;
-      continue;
-    }
-    if (BARRIER_CHAR.test(cp)) {
+      if (masked[m]!.start === at) {
+        flush();
+        out.push({ c: BARRIER, at, end: masked[m]!.end, gap: true });
+      }
+    } else if (BARRIER_CHAR.test(cp)) {
       // A line break (what a removed span became, `SEPARATOR`) is kept as itself: no name matches across it.
+      flush();
       out.push({ c: BARRIER, at, end, gap: true });
-      gap = true;
-      at = end;
-      continue;
+    } else if (!FORMAT_CHAR.test(cp)) {
+      run.push({ cp, at, end });
     }
-    const cleaned = cleanText(cp);
+    at = end;
+  }
+  flush();
+  return out;
+}
+
+/**
+ * The comparison form of one run of text (no barrier, no format character in it), pushed onto `out`: NFKC of the whole run, cut into the
+ * smallest pieces normalisation does not cross so that each kept character knows where it came from — a piece is a code point with every
+ * combining mark after it, and with anything after it that normalises differently together than apart (the half-width voiced mark, a Hangul
+ * vowel or final jamo). The pieces' forms are checked to make exactly the whole run's NFKC; when they do not (a composition the pieces cannot
+ * show), the run is one piece. Then cleaned, case-folded, the ignored characters dropped (each makes a gap).
+ */
+function normalizedRun(run: readonly Point[], out: FormChar[]): void {
+  if (run.length === 0) return;
+  let pieces: Point[] = [];
+  for (const p of run) {
+    const last = pieces.at(-1);
+    if (last && (MARK.test(p.cp) || (last.cp + p.cp).normalize("NFKC") !== last.cp.normalize("NFKC") + p.cp.normalize("NFKC"))) {
+      pieces[pieces.length - 1] = { cp: last.cp + p.cp, at: last.at, end: p.end };
+    } else pieces.push(p);
+  }
+  const whole = run.map((p) => p.cp).join("");
+  if (pieces.map((p) => p.cp.normalize("NFKC")).join("") !== whole.normalize("NFKC")) pieces = [{ cp: whole, at: run[0]!.at, end: run.at(-1)!.end }];
+  let gap = true;
+  for (const piece of pieces) {
+    const cleaned = cleanText(piece.cp);
     if (cleaned === "") gap = true;
     for (const c of cleaned.normalize("NFKC").toLowerCase()) {
       if (IGNORED_CHAR.test(c) || FORMAT_CHAR.test(c)) {
         gap = true;
         continue;
       }
-      out.push({ c, at, end, gap });
+      out.push({ c, at: piece.at, end: piece.end, gap });
       gap = false;
     }
-    at = end;
   }
-  return out;
 }
 
 /** A name's occurrence in the text's form: from entry `from`, `length` entries. */
@@ -439,7 +474,10 @@ export async function resolveRecipient(
   }
 
   const s = searchable(o.reduced, runs);
-  const nameHits = new Map(visible.map((r) => [r.id, hitsOf(s, r.name)]));
+  // The quarantine first (fix round 1, I-6; ruling e): a name given or changed in the last `nameQuarantineDays` (another owner's Agent, or
+  // its owner's) is no name at all here — it matches nothing, so it can neither hide, shorten nor win over a longer-standing one.
+  const named = visible.filter((r) => r.own || !r.fresh);
+  const nameHits = new Map(named.map((r) => [r.id, hitsOf(s, r.name)]));
   const allHits = [...nameHits.values()].flat();
   const matched = new Map<string, { level: Level; span: Span }>();
   const take = (id: string, level: Level, span: Span): void => {
@@ -449,8 +487,7 @@ export async function resolveRecipient(
 
   for (const r of visible) {
     for (const t of tokens) if (t.handle === r.handle) take(r.id, "strong", [t.start, t.start + t.length]);
-    if (!r.own && r.fresh) continue;
-    const hits = nameHits.get(r.id)!.filter((h) => !allHits.some((other) => inside(h, other)));
+    const hits = (nameHits.get(r.id) ?? []).filter((h) => !allHits.some((other) => inside(h, other)));
     if (hits.length === 0) continue;
     const first = spanOf(s, hits[0]!);
     if (r.own) {

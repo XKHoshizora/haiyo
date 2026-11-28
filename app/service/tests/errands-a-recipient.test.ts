@@ -182,6 +182,43 @@ describe("resolveRecipient: a typed handle is matched whole, never searched for 
   });
 });
 
+describe("resolveRecipient: one normalisation of the whole string; quarantine before matches compete (fix round 1, I-6)", () => {
+  const cp = (...points: number[]) => String.fromCodePoint(...points);
+  // ガモ written three ways: precomposed; half-width with the half-width voiced mark (ｶﾞﾓ); decomposed (カ + combining voiced mark + モ).
+  const precomposed = cp(0x30ac, 0x30e2);
+  const halfwidth = cp(0xff76, 0xff9e, 0xff93);
+  const decomposed = cp(0x30ab, 0x3099, 0x30e2);
+
+  test("a name with a voiced kana matches whichever of its equivalent forms is typed, and an invisible character inside changes nothing", async () => {
+    const stored = await agent(a, precomposed);
+    await settleNames();
+    for (const typed of [precomposed, halfwidth, decomposed, cp(0x30ab, 0x200b, 0x3099, 0x30e2)]) {
+      const r = oneOf(await resolve(`让${typed}去问问`));
+      expect(r, JSON.stringify(typed)).toMatchObject({ id: stored.id, strong: true });
+      expect(reducedText([`让${typed}去问问`]).slice(r!.span[0], r!.span[1]).replace(cp(0x200b), "").normalize("NFKC")).toBe(precomposed);
+    }
+  });
+
+  test("a name stored half-width matches its full-width typing", async () => {
+    const stored = await agent(a, halfwidth);
+    await settleNames();
+    expect(oneOf(await resolve(`让${precomposed}去问问`))).toMatchObject({ id: stored.id });
+  });
+
+  test("a newly named Agent of someone else cannot hide a longer-standing eligible name inside its own", async () => {
+    const lin = await person("lin", "小林");
+    await befriend(app, a, lin);
+    const amo = await agent(lin, "阿默", "amo");
+    await history(amo.id);
+    const fresh = await agent(lin, "阿默默", "fresh");
+    await settleNames();
+    await db.query("update principals set name_changed_at = now() - interval '1 day' where id = $1", [fresh.id]);
+    // 阿默默 is held back (by handle only): it competes with no name, so the eligible 阿默 in the text is found.
+    expect(oneOf(await resolve("让阿默默去问问"))).toMatchObject({ id: amo.id });
+    expect(oneOf(await resolve(`让 @${fresh.handle} 去问问`))).toMatchObject({ id: fresh.id });
+  });
+});
+
 describe("resolveRecipient", () => {
   test("a name or handle only quoted, block-quoted, in code or in an address → none", async () => {
     await agent(a, "阿默");
