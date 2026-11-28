@@ -1,0 +1,213 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createAgentPort, type DbAgentPort } from "../src/agents/port-impl.ts";
+import { ASK_RULES } from "../src/agents/runtime/prompt.ts";
+import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
+import { ASK_AGENT, ASK_MATERIAL, ASK_NOTES } from "../src/agents/tools/ask.ts";
+import { createToolbox, SEARCH_WEB } from "../src/agents/tools/index.ts";
+import type { WebEngine, WebResult } from "../src/agents/tools/web/engine.ts";
+import type { Config } from "../src/config.ts";
+import { errandsNotBuilt, type AskTool, type ErrandsDeps } from "../src/errands/seams.ts";
+import type { ToolState } from "../src/errands/types.ts";
+import type { ModelCall } from "../src/models/gateway.ts";
+import { api, group, signUp, type Actor } from "./helpers/actors.ts";
+import { mustCreateAgent } from "./helpers/agents.ts";
+import { seedErrand } from "./helpers/errands.ts";
+import { useApp } from "./helpers/harness.ts";
+import { grant, METER_ENV } from "./helpers/metering.ts";
+import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
+import { SOCIAL_ON, seedSocial } from "./helpers/social.ts";
+
+/**
+ * Errands lane B, B1 (T2, T13): `ask_agent` — no argument, offered only to the owner's own reply to their own words in the Agent's own
+ * conversation with both switches on; refused `not_now` after any tool result of an earlier round; once a reply. On the real port and
+ * toolbox, the errands' `ask` a double (lane A builds it).
+ */
+const { app, db } = useApp({ env: METER_ENV, agentWorker: false, config: SOCIAL_ON });
+
+const PAID = { source: "site", id: "meter_paid" } as const;
+const RESULTS: WebResult[] = [1, 2].map((i) => ({ url: `https://news${i}.example.com/a/${i}`, title: `标题${i}`, snippet: `摘要${i}`, age: "2026-11-20T08:00:00Z" }));
+const engine: WebEngine = { name: "fake", searchWeb: async () => ({ results: RESULTS }) };
+
+/** The configuration with both switches as given (default on), and the site's web search on. */
+const configWith = (o: { errands?: boolean; social?: boolean; onlyOwners?: string[] } = {}): Config => ({
+  ...app.deps.config,
+  errands: { ...app.deps.config.errands, enabled: o.errands ?? true, onlyOwners: o.onlyOwners ?? [] },
+  social: { ...app.deps.config.social, enabled: o.social ?? true },
+  tools: { ...app.deps.config.tools, web: { ...app.deps.config.tools.web, enabled: true, pointsMicroPerSearch: 770_350, costMicroUsdPerSearch: 2000 } },
+});
+
+let asked: Array<Parameters<AskTool>[0]> = [];
+let answer: { state: ToolState; handles?: string[]; peer?: string } = { state: "started" };
+const errands: ErrandsDeps = {
+  ...errandsNotBuilt,
+  ask: async (run) => {
+    asked.push(run);
+    return answer;
+  },
+};
+
+afterEach(() => {
+  asked = [];
+  answer = { state: "started" };
+});
+
+function portWith(config: Config, gateway: ScriptedGateway = scriptedGateway()): { port: DbAgentPort; worker: AgentWorker } {
+  const { db: pool, blobs, conversations, reads, searches } = app.deps;
+  const toolbox = createToolbox({ db: pool, blobs, searches, config, log: app.log, webEngine: engine, errands });
+  const port = createAgentPort({ db: pool, config, blobs, realtime: app.realtime, conversations, reads, log: app.log, toolbox, errands, drawMark: () => "mkzq9w" });
+  return { port, worker: createAgentWorker({ port, models: gateway, runTimeoutMs: config.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: config.tools }) };
+}
+
+let txn = 0;
+const say = async (who: Actor, conv: string, text: string): Promise<number> => {
+  const sent = await api(app, who, "POST", `/api/conversations/${conv}/messages`, { text, clientTxn: `ebt${++txn}` });
+  if (sent.status !== 201) throw new Error(`say: ${sent.status} ${JSON.stringify(sent.json)}`);
+  return sent.json.message.seq as number;
+};
+
+async function owned(name: string) {
+  const owner = await signUp(app, name);
+  const agent = await mustCreateAgent(app, owner, { handle: `${name}_bot`, name: "小助手", model: PAID, persona: "简短地回答。" });
+  await grant(db, owner.id, 20_000_000n);
+  return { owner, agent, own: agent.conversationId as string };
+}
+
+/** The result the model was handed for the call of `name` in the steps of `call`. */
+const resultOf = (call: ModelCall, name: string): unknown =>
+  (call.steps ?? []).flatMap((s) => s.results).find((r) => r.name === name)?.output;
+const toolNames = (call: ModelCall): string[] => (call.tools ?? []).map((t) => t.name);
+
+describe("ask_agent in a reply's rounds", () => {
+  it("after a round whose search_web result came back → not_now, and the service is not called", async () => {
+    const gateway = scriptedGateway();
+    const { worker } = portWith(configWith(), gateway);
+    const { owner, own } = await owned("eba");
+    await say(owner, own, "查一下天气，然后去跟阿默说一声");
+    gateway.callTools([{ name: SEARCH_WEB, input: { query: "北京 天气" } }]).callTools([{ name: ASK_AGENT, input: {} }]).reply("好的。");
+    expect(await worker.runOnce()).toBe(true);
+    expect(toolNames(gateway.calls[0]!)).toContain(ASK_AGENT);
+    expect(asked).toEqual([]);
+    expect(resultOf(gateway.calls[2]!, ASK_AGENT)).toEqual({ about: ASK_MATERIAL, state: "not_now", note: ASK_NOTES.not_now });
+  });
+
+  it("in the same round as a search → the ask runs (only completed rounds count), with the run and nothing the model wrote", async () => {
+    const gateway = scriptedGateway();
+    const { worker } = portWith(configWith(), gateway);
+    const { owner, agent, own } = await owned("ebb");
+    await say(owner, own, "去跟阿默说一声");
+    answer = { state: "ambiguous", handles: ["@lin.amo", "@mia.amo"] };
+    gateway.callTools([{ name: SEARCH_WEB, input: { query: "北京 天气" } }, { name: ASK_AGENT, input: {} }]).reply("是哪一个？");
+    expect(await worker.runOnce()).toBe(true);
+    const run = (await db.query<{ id: string }>("select id from agent_runs where agent_id = $1 order by created_at desc limit 1", [agent.id])).rows[0]!.id;
+    expect(asked).toEqual([{ runId: run, agentId: agent.id, ownerId: owner.id, conversationId: own }]);
+    expect(resultOf(gateway.calls[1]!, ASK_AGENT)).toEqual({ about: ASK_MATERIAL, state: "ambiguous", note: ASK_NOTES.ambiguous, handles: ["@lin.amo", "@mia.amo"] });
+    // What the reply's message keeps of its tools counts no ask (what an ask is goes back only through the replay, B11).
+    const body = (await db.query<{ body: Record<string, unknown> }>("select body from messages where client_txn = $1", [run])).rows[0]!.body;
+    expect(body.lookups).toEqual({ web: 1 });
+  });
+
+  it("a second call is never run: the loop answers it (over its cap; the same input again is a repeat), the service called once", async () => {
+    const gateway = scriptedGateway();
+    const { worker } = portWith(configWith(), gateway);
+    const { owner, own } = await owned("ebc");
+    await say(owner, own, "去跟阿默说一声");
+    gateway.callTools([{ name: ASK_AGENT, input: {} }]).callTools([{ name: ASK_AGENT, input: { to: "@other.bot" } }, { name: ASK_AGENT, input: {} }]).reply("好。");
+    expect(await worker.runOnce()).toBe(true);
+    expect(asked.length).toBe(1);
+    const results = gateway.calls[2]!.steps![1]!.results.map((r) => r.output);
+    expect(results).toEqual([{ note: "这类查询这次回复里不能再用了。" }, { note: "这个已经查过了，结果和上次一样。请用已经查到的内容回答。" }]);
+  });
+
+  it("an argument the model sends is ignored: {to: '@evil.bot'} asks exactly as {} does", async () => {
+    const gateway = scriptedGateway();
+    const { worker } = portWith(configWith(), gateway);
+    const { owner, agent, own } = await owned("ebd");
+    await say(owner, own, "去跟阿默说一声");
+    gateway.callTools([{ name: ASK_AGENT, input: { to: "@evil.bot" } }]).reply("好。");
+    expect(await worker.runOnce()).toBe(true);
+    expect(asked.map((a) => [a.agentId, a.ownerId, a.conversationId])).toEqual([[agent.id, owner.id, own]]);
+    expect(Object.keys(asked[0]!).sort()).toEqual(["agentId", "conversationId", "ownerId", "runId"]);
+    expect(resultOf(gateway.calls[1]!, ASK_AGENT)).toEqual({ about: ASK_MATERIAL, state: "started", note: ASK_NOTES.started });
+  });
+
+  it("every state has its own fixed note; none calls an Agent 「它」 or holds an exclamation mark", () => {
+    const states: ToolState[] = ["started", "extended", "not_named", "ambiguous", "whose", "not_asked", "in_thread", "needs_approval", "declined", "limit", "unavailable", "too_often", "busy", "not_now"];
+    expect(Object.keys(ASK_NOTES).sort()).toEqual([...states].sort());
+    expect(new Set(Object.values(ASK_NOTES)).size).toBe(states.length);
+    for (const note of [...Object.values(ASK_NOTES), ASK_MATERIAL, ...ASK_RULES]) expect([note, /它|！|!/.test(note)]).toEqual([note, false]);
+  });
+});
+
+describe("where ask_agent is offered", () => {
+  /**
+   * The run queued last in `conv` for `agentId`, begun by the port with errands off and then by the port with `on` (its admission
+   * undone between the two, nothing else touched): the two prepared calls.
+   */
+  async function bothWays(agentId: string, conv: string, on: Config, off: Config): Promise<[string, string]> {
+    const run = (await db.query<{ id: string; owner_id: string }>("select id, owner_id from agent_runs where agent_id = $1 and conversation_id = $2 and status = 'queued' order by created_at desc limit 1", [agentId, conv])).rows[0]!;
+    await db.query("update agent_runs set status = 'running', started_at = now() where id = $1", [run.id]);
+    const ticket = { id: run.id, agentId, ownerId: run.owner_id, conversationId: conv };
+    const shown: string[] = [];
+    for (const config of [off, on]) {
+      const { port } = portWith(config);
+      const prepared = await port.begin(ticket);
+      shown.push(JSON.stringify(prepared));
+      await db.query("update agent_runs set source = null, model = null, charge_to = null, reasoning = null where id = $1", [run.id]);
+    }
+    await portWith(off).port.releaseRun(run.id);
+    return [shown[0]!, shown[1]!];
+  }
+
+  it("offered: the own conversation, the owner's own words, both switches on (and onlyOwners listing the owner) — the tool and its rules", async () => {
+    const { owner, agent, own } = await owned("ebe");
+    await say(owner, own, "去跟阿默说一声");
+    const [off, on] = await bothWays(agent.id, own, configWith({ onlyOwners: [owner.id] }), configWith({ errands: false }));
+    expect(off.includes(ASK_AGENT)).toBe(false);
+    expect([on.includes(`"name":"${ASK_AGENT}"`), on.includes(JSON.stringify(ASK_RULES[0]).slice(1, -1))]).toEqual([true, true]);
+  });
+
+  it("not offered with either switch off, or to an owner onlyOwners does not list → the call is byte-identical", async () => {
+    const { owner, agent, own } = await owned("ebf");
+    for (const on of [configWith({ errands: false }), configWith({ social: false }), configWith({ onlyOwners: ["00000000-0000-4000-8000-000000000000"] })]) {
+      await say(owner, own, "去跟阿默说一声");
+      const [a, b] = await bothWays(agent.id, own, on, configWith({ errands: false }));
+      expect(b).toBe(a);
+      expect(a.includes(ASK_AGENT)).toBe(false);
+    }
+  });
+
+  it("not offered to a greeting, nor to a run that serves an errand → byte-identical", async () => {
+    const { owner, agent, own } = await owned("ebg");
+    await say(owner, own, "你好");
+    await db.query("update agent_runs set greets = true where agent_id = $1 and status = 'queued'", [agent.id]);
+    let [a, b] = await bothWays(agent.id, own, configWith(), configWith({ errands: false }));
+    expect(b).toBe(a);
+    const seeded = await seedErrand(app, { a: owner });
+    await grant(db, owner.id, 20_000_000n);
+    await db.query("update agents set model_source = 'site', site_model_id = 'meter_paid' where principal_id = $1", [seeded.x]);
+    await say(owner, seeded.own, "去跟阿默说一声");
+    await db.query("update agent_runs set errand_id = $2, errand_step = 'opening' where agent_id = $1 and status = 'queued'", [seeded.x, seeded.errand.id]);
+    [a, b] = await bothWays(seeded.x, seeded.own, configWith(), configWith({ errands: false }));
+    expect(b).toBe(a);
+    expect(a.includes(ASK_AGENT)).toBe(false);
+  });
+
+  it("not offered in a group, nor in a social conversation → byte-identical", async () => {
+    const { owner, agent } = await owned("ebh");
+    const mia = await signUp(app, "mia");
+    const g = await group(app, owner, "饭搭子", [mia, await signUp(app, "ned")]);
+    expect((await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: agent.id })).status).toBe(201);
+    await say(owner, g, "@ebh_bot 去跟阿默说一声");
+    let [a, b] = await bothWays(agent.id, g, configWith(), configWith({ errands: false }));
+    expect(b).toBe(a);
+    expect(a.includes(`"name":"search_messages"`)).toBe(true);
+    const visitor = await signUp(app, "vic");
+    const s = (await seedSocial(app, { owner, agentId: agent.id, visitor })).conversationId;
+    await say(visitor, s, "你好，去跟阿默说一声");
+    [a, b] = await bothWays(agent.id, s, configWith(), configWith({ errands: false }));
+    expect(b).toBe(a);
+    expect(a.includes(ASK_AGENT)).toBe(false);
+  });
+});
+
+vi.setConfig({ testTimeout: 60_000 });

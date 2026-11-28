@@ -154,8 +154,9 @@ export interface Toolbox {
    */
   offer(
     run: RunTicket,
-    where: { place: Place; web?: boolean },
-  ): { tools: ToolSpec[]; perTool: Record<string, number>; kinds: Record<string, Activity>; web?: WebPrompt };
+    /** `ask`: the run may be offered `ask_agent` (errands, `mayAsk`); `ask` in the answer: it is (its rules: prompt.ts `ASK_RULES`). */
+    where: { place: Place; web?: boolean; ask?: boolean },
+  ):{ tools: ToolSpec[]; perTool: Record<string, number>; kinds: Record<string, Activity>; web?: WebPrompt; ask?: true };
   run(scope: RunScope, call: ToolCall, signal: AbortSignal): Promise<ToolOutcome>;
 }
 
@@ -329,9 +330,11 @@ interface RunState {
   progressed: boolean;
   /** The run is in a social conversation (`agent_social`): how an ended access is recorded (`interruptionEnd`). */
   social: boolean;
+  /** The errand the run serves (errands, migration 079); null for every other run. */
+  errand_id: string | null;
 }
 const RUN_STATE =
-  "status, covers_seq::text, interrupted, lane, call_seqs::text[] as call_seqs, origin_seq::text as origin_seq, held_back_by is not null as marked, stop_asked, whisper_id is not null as told, triggered_by, caller_id, greets, retry_of, auto_attempt, progressed, " +
+  "status, covers_seq::text, interrupted, lane, call_seqs::text[] as call_seqs, origin_seq::text as origin_seq, held_back_by is not null as marked, stop_asked, whisper_id is not null as told, triggered_by, caller_id, greets, retry_of, auto_attempt, progressed, errand_id, " +
   "case when auto_attempt > 0 then (select o.created_at from agent_runs o where o.id = agent_runs.retry_of) end as original_at, " +
   "coalesce((select sc.type = 'agent_social' from conversations sc where sc.id = agent_runs.conversation_id), false) as social";
 
@@ -405,6 +408,13 @@ interface RunFlags {
   tools: { refs: RunRefs; heardTo: number; shown?: readonly string[]; ownerAsked?: boolean; shownFrom: number | null } | null;
   /** A social reply: how many notes it was shown (its run's `shown_notes`), from `begin` once the call is admitted; 0 until then, and elsewhere. A count only. */
   shownNotes: number;
+  /**
+   * Errands (`ask_agent`): how many completed rounds of the reply had a tool call run through `tool` (a round completes when the
+   * worker asks `extend` for the next call), and whether the round under way has one yet (`roundCalled`). An ask is refused
+   * `not_now` once `roundsWithResults` is above 0 (tools/ask.ts); a call in the same round as the ask never counts against it.
+   */
+  roundsWithResults: number;
+  roundCalled: boolean;
 }
 
 /**
@@ -436,6 +446,23 @@ function recorded(end: RunEnd, s: { posted: boolean; interrupted: Interruption |
 async function runAccess(t: Tx, agent: AgentRow, state: Pick<RunState, "caller_id" | "lane">, config: Pick<Config, "social">): Promise<"ok" | "no_access" | "gone" | "blocked" | "barred"> {
   if (state.caller_id === null || state.caller_id === agent.ownerId || state.lane !== "others") return "no_access";
   return reach(t, state.caller_id, agent.id, "social", config);
+}
+
+/**
+ * Errands (plan B1): whether a run may be offered `ask_agent` — its Agent's own conversation, lane `own`, called by its owner's own
+ * message (`triggered_by` `human`, at least one call: never a greeting, a reply nobody asked for or an origin run), serving no errand,
+ * with both switches on (`ERRANDS.enabled`, `SOCIAL.enabled`) and `ERRANDS.onlyOwners` empty or listing its owner. Anything else is
+ * offered exactly what it was before errands.
+ */
+function mayAsk(
+  config: Pick<Config, "errands" | "social">,
+  agent: Pick<AgentRow, "ownerId">,
+  place: Place,
+  state: Pick<RunState, "lane" | "triggered_by" | "call_seqs" | "greets" | "errand_id">,
+): boolean {
+  if (!config.errands.enabled || !config.social.enabled) return false;
+  if (config.errands.onlyOwners.length > 0 && !config.errands.onlyOwners.includes(agent.ownerId)) return false;
+  return place === "own" && state.lane === "own" && state.triggered_by === "human" && (state.call_seqs?.length ?? 0) > 0 && !state.greets && state.errand_id === null;
 }
 
 /**
@@ -875,6 +902,10 @@ export class DbAgentPort implements AgentPort {
       // says of it then.
       const mayWeb = agent.webSearch;
       let web: WebPrompt | undefined;
+      // Errands: whether the reply may be offered `ask_agent` (`mayAsk`), and whether the toolbox then offered it (its rules in the
+      // system text). Never anything but its owner's own reply to their own words in its own conversation.
+      const ask = mayAsk(config, agent, place, state);
+      let asking = false;
       // The language the message being answered is written in (lane lang), decided once here from that message and handed to
       // the system text as its code only: set below, for a reply offered tools that answers a call.
       let replyLanguage: ReplyLanguage | undefined;
@@ -885,7 +916,7 @@ export class DbAgentPort implements AgentPort {
       const system =
         (offered: boolean) =>
         (mark: string, speakers: readonly Speaker[]): SystemText => {
-          const tools: ToolsPrompt = offered && web !== undefined ? { web } : offered;
+          const tools: ToolsPrompt = offered && asking ? { ...(web !== undefined ? { web } : {}), ask: true } : offered && web !== undefined ? { web } : offered;
           const text = scene
             ? groupSystemText({ ...agent, bare }, { displayName }, withRoster(scene, speakers), now, config.siteTimezone, mark, unasked, notes, told === null ? tools : "told", replyLanguage, calls.length)
 
@@ -937,9 +968,12 @@ export class DbAgentPort implements AgentPort {
       // bring back (below).
       // (A social run is offered the tools scoped to its conversation alone: `RunScope.place`.)
       let offer: Offer | null =
-        told === null && !state.greets && config.tools.enabled && resolved.tools && this.deps.toolbox ? this.deps.toolbox.offer(run, mayWeb ? { place, web: true } : { place }) : null;
+        told === null && !state.greets && config.tools.enabled && resolved.tools && this.deps.toolbox
+          ? this.deps.toolbox.offer(run, { place, ...(mayWeb ? { web: true } : {}), ...(ask ? { ask: true } : {}) })
+          : null;
       if (offer !== null && offer.tools.length === 0) offer = null;
       web = offer?.web;
+      asking = ask && offer?.ask === true;
       // Only a reply offered tools says its language (`REPLY_LANGUAGE`), and not one nobody called for. The message answered: in
       // the Agent's own conversation its owner's latest at or before what the run covers; in a group the latest call it answers.
       if (offer !== null && !unasked) {
@@ -1240,7 +1274,10 @@ export class DbAgentPort implements AgentPort {
     const { shown, ownerAsked } = flags.tools;
     // A reply offered the web search: what it was shown and whose call it answers (its query guard), its pre-hold (`holdSearch`).
     const web = shown === undefined ? {} : { shown, ownerAsked: ownerAsked === true, holdSearch: () => this.holdSearch(run) };
-    const scope: RunScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, mark: flags.mark, shownFrom: flags.tools.shownFrom, ...web };
+    // Errands: the completed rounds that had a tool call before this one (`ask_agent` is refused after any); this round now has one.
+    const rounds = flags.roundsWithResults;
+    flags.roundCalled = true;
+    const scope: RunScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, mark: flags.mark, shownFrom: flags.tools.shownFrom, ...web, ...(rounds > 0 ? { roundsWithResults: rounds } : {}) };
     return box.run(scope, call, signal);
   }
 
@@ -1295,7 +1332,13 @@ export class DbAgentPort implements AgentPort {
     assertCount("extend: estimated.inputChars", estimated.inputChars);
     assertCount("extend: estimated.outputChars", estimated.outputChars);
     assertCount("extend: nextInputTokens", nextInputTokens);
-    const money = this.flags.get(run.id)?.money;
+    // A round has completed (the worker asks before each call after the first): one that had a tool call counts (`ask_agent`).
+    const flags = this.flags.get(run.id);
+    if (flags?.roundCalled) {
+      flags.roundsWithResults += 1;
+      flags.roundCalled = false;
+    }
+    const money = flags?.money;
     // A run this process did not begin: nothing more is called for it.
     if (!money) return "stop";
     const { db, config } = this.deps;
@@ -1786,7 +1829,7 @@ const REFUSED_METRIC: Readonly<Record<RefusedBy, string | null>> = {
 };
 
 /** A run's flags as an attempt starts. */
-const freshFlags = (): RunFlags => ({ stop: false, silenced: false, place: "own", mark: null, money: null, model: null, leftOut: null, tools: null, shownNotes: 0 });
+const freshFlags = (): RunFlags => ({ stop: false, silenced: false, place: "own", mark: null, money: null, model: null, leftOut: null, tools: null, shownNotes: 0, roundsWithResults: 0, roundCalled: false });
 
 export function createAgentPort(deps: AgentPortDeps): DbAgentPort {
   return new DbAgentPort(deps);
