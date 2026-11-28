@@ -7,7 +7,12 @@ import { lockConversation } from "../conversations/store.ts";
 import type { Db, Tx } from "../db.ts";
 import { modelUsable } from "../models/resolve.ts";
 import { orderedPair, lockPairs } from "../social/pair.ts";
+import type { Judge } from "../judge/client.ts";
+import { handleOf } from "../principals/store.ts";
 import { discoverable, reach } from "../social/reach.ts";
+import { intent } from "./judge.ts";
+import { reducedText, resolveRecipient, type Resolution } from "./recipient.ts";
+import type { AskTool } from "./seams.ts";
 import { addDelivery } from "./store.ts";
 import type { StoredOutcome, ToolState } from "./types.ts";
 
@@ -163,4 +168,176 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
   });
   if (out.state === "started" && out.errandId !== undefined) deps.started?.(out.errandId);
   return out;
+}
+
+export interface AskToolDeps extends AskDeps {
+  judge: Judge | null;
+  config: AskDeps["config"] & Pick<Config, "judge">;
+}
+
+/** The outcomes an instruction keeps (X23): everything but `unavailable`, `too_often`, `busy` and `not_now`, which a 重试 tries again. */
+const STORED: ReadonlySet<ToolState> = new Set<StoredOutcome>([
+  "started",
+  "extended",
+  "not_named",
+  "ambiguous",
+  "whose",
+  "not_asked",
+  "in_thread",
+  "needs_approval",
+  "declined",
+  "limit",
+]);
+const isStored = (s: ToolState): s is StoredOutcome => STORED.has(s);
+
+/** What a turn after one of these outcomes reads of that turn too. */
+const READ_BACK: ReadonlySet<StoredOutcome> = new Set<StoredOutcome>(["ambiguous", "whose", "not_named"]);
+
+/** The asking run as its row has it. */
+interface AskingRun {
+  conversation_id: string;
+  agent_id: string;
+  owner_id: string;
+  caller_id: string | null;
+  lane: string;
+  call_seqs: string[];
+  own: boolean;
+}
+
+/** The text of A's text messages at `seqs` of conversation `conversationId`, in order: A's typed words, nothing else (no file, no quote of another message, no one else's). */
+async function typedBy(deps: AskDeps, conversationId: string, ownerId: string, seqs: readonly number[]): Promise<string[]> {
+  const { rows } = await deps.db.query<{ text: string | null }>(
+    "select body ->> 'text' as text from messages where conversation_id = $1 and seq = any($2::bigint[]) and sender_id = $3 and kind = 'text' order by seq",
+    [conversationId, seqs, ownerId],
+  );
+  return rows.map((r) => r.text ?? "");
+}
+
+type ToolAnswer = Awaited<ReturnType<AskTool>>;
+
+/**
+ * The ask tool (the `AskTool` seam; the tool itself, `ask_agent()`, is lane B's B1): what one asking run's `ask_agent()` comes to. The run
+ * must be a reply in X's own conversation, lane `own`, called by A (X's owner), with calls; anything else throws. Then, in order:
+ *  - `ERRANDS.enabled` off → `unavailable`;
+ *  - an instruction stored for (this own conversation, the run's highest call seq) → its outcome again (an automatic retry, 重试, a second
+ *    call of the same run);
+ *  - `onlyOwners` set without A → `not_named`;
+ *  - A1 on the reduced text of A's messages of the run's calls; when it names nobody, and the conversation's latest instruction was
+ *    `ambiguous`, `whose` or `not_named` and belongs to the turn just before (no message of A's between), that turn's words are read with
+ *    this one's (one turn back, never more): one match goes on, two are `ambiguous`, anything else is nobody;
+ *  - nobody, and X the target of an open thread → `in_thread` with the peer's handle; nobody → `not_named` (a continuation is A14's, M2);
+ *  - two or more → `ambiguous` with their handles; `whose` → `whose` with the handle;
+ *  - one → `intent` (A2): `no` → `not_asked`, `unavailable` → `unavailable`; `yes` → `askAgent` (A3).
+ * Only terminal outcomes are stored (X23); `started` by `askAgent` itself, in its transaction. Counted `errand_gate {state}`, once a call.
+ */
+export function createAskTool(deps: AskToolDeps): AskTool {
+  return async (run) => {
+    const found = await deps.db.query<AskingRun>(
+      `select r.conversation_id, r.agent_id, r.owner_id, r.caller_id, r.lane, r.call_seqs::text[] as call_seqs,
+              exists (select 1 from agent_conversations ac where ac.agent_id = r.agent_id and ac.conversation_id = r.conversation_id) as own
+         from agent_runs r where r.id = $1 and r.purpose = 'reply'`,
+      [run.runId],
+    );
+    const r = found.rows[0];
+    if (
+      !r ||
+      !r.own ||
+      r.conversation_id !== run.conversationId ||
+      r.agent_id !== run.agentId ||
+      r.owner_id !== run.ownerId ||
+      r.caller_id !== run.ownerId ||
+      r.lane !== "own" ||
+      r.call_seqs.length === 0
+    ) {
+      throw new Error("errands: not an asking run");
+    }
+    const answer = await decide(deps, run, r.call_seqs.map(Number));
+    deps.log.info({ metric: "errand_gate", state: answer.state }, "an errand was asked for");
+    return answer;
+  };
+}
+
+async function decide(deps: AskToolDeps, run: Parameters<AskTool>[0], seqs: number[]): Promise<ToolAnswer> {
+  const { config } = deps;
+  if (!config.errands.enabled) return { state: "unavailable" };
+  const maxSeq = Math.max(...seqs);
+  const minSeq = Math.min(...seqs);
+  const storedNow = async (): Promise<StoredOutcome | undefined> =>
+    (
+      await deps.db.query<{ outcome: StoredOutcome }>("select outcome from errand_instructions where own_conversation_id = $1 and max_seq = $2", [
+        run.conversationId,
+        maxSeq,
+      ])
+    ).rows[0]?.outcome;
+  const already = await storedNow();
+  if (already !== undefined) return { state: already };
+
+  /** Stores a terminal outcome for this instruction (a concurrent copy of the same ask keeps the first) and answers what is stored. */
+  const keep = async (answer: ToolAnswer, matchedId: string | null = null): Promise<ToolAnswer> => {
+    if (!isStored(answer.state)) return answer;
+    await deps.db.query(
+      `insert into errand_instructions (own_conversation_id, max_seq, call_seqs, ask_run_id, outcome, matched_id)
+       values ($1, $2, $3::bigint[], $4, $5, $6) on conflict (own_conversation_id, max_seq) do nothing`,
+      [run.conversationId, maxSeq, seqs, run.runId, answer.state, matchedId],
+    );
+    const outcome = (await storedNow()) ?? answer.state;
+    return outcome === answer.state ? answer : { state: outcome };
+  };
+
+  const listed = config.errands.onlyOwners;
+  if (listed.length > 0 && !listed.some((id) => id.toLowerCase() === run.ownerId.toLowerCase())) return keep({ state: "not_named" });
+
+  const resolveOn = async (texts: string[]): Promise<{ reduced: string; r: Resolution }> => {
+    const reduced = reducedText(texts);
+    return { reduced, r: await resolveRecipient(deps.db, config, { ownerId: run.ownerId, agentId: run.agentId, reduced }) };
+  };
+  const texts = await typedBy(deps, run.conversationId, run.ownerId, seqs);
+  let { reduced, r } = await resolveOn(texts);
+
+  if ("none" in r) {
+    const previous = await deps.db.query<{ outcome: StoredOutcome; call_seqs: string[]; between: boolean }>(
+      `select i.outcome, i.call_seqs::text[] as call_seqs,
+              exists (select 1 from messages m where m.conversation_id = i.own_conversation_id and m.sender_id = $3 and m.seq > i.max_seq and m.seq < $2) as between
+         from errand_instructions i where i.own_conversation_id = $1 and i.max_seq < $2
+        order by i.max_seq desc limit 1`,
+      [run.conversationId, minSeq, run.ownerId],
+    );
+    const p = previous.rows[0];
+    if (p && READ_BACK.has(p.outcome) && !p.between) {
+      const back = await resolveOn([...(await typedBy(deps, run.conversationId, run.ownerId, p.call_seqs.map(Number))), ...texts]);
+      if ("one" in back.r || "many" in back.r) ({ reduced, r } = back);
+    }
+  }
+
+  if ("none" in r) {
+    const peer = await deps.db.query<{ handle: string }>(
+      `select ${handleOf("p")} as handle from errands e join principals p on p.id = e.initiator_id
+        where e.target_id = $1 and e.state = 'open' order by e.opened_at desc, e.id limit 1`,
+      [run.agentId],
+    );
+    if (peer.rows[0]) return keep({ state: "in_thread", peer: peer.rows[0].handle });
+    return keep({ state: "not_named" });
+  }
+  if ("many" in r) return keep({ state: "ambiguous", handles: r.many });
+  if ("whose" in r) {
+    const handle = await deps.db.query<{ handle: string }>(`select ${handleOf("p")} as handle from principals p where p.id = $1`, [r.whose]);
+    return keep({ state: "whose", handles: [handle.rows[0]!.handle] }, r.whose);
+  }
+
+  const one = r.one;
+  const asked = await intent(deps, run.ownerId, reduced, one.span);
+  if (asked === "unavailable") return { state: "unavailable" };
+  if (asked === "no") return keep({ state: "not_asked" }, one.id);
+  const out = await askAgent(deps, {
+    ownerId: run.ownerId,
+    agentId: run.agentId,
+    targetId: one.id,
+    ownConversationId: run.conversationId,
+    runId: run.runId,
+    maxSeq,
+    callSeqs: seqs,
+    strong: one.strong,
+  });
+  if (out.state === "started") return { state: "started" };
+  return keep({ state: out.state }, one.id);
 }
