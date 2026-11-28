@@ -10,10 +10,21 @@ import type { ErrandRow, QueuedTurn, RunErrand, ToolState } from "./types.ts";
  */
 
 export type AskTool = (run: { runId: string; agentId: string; ownerId: string; conversationId: string }) => Promise<{ state: ToolState; handles?: string[]; peer?: string }>;
-export type AcceptOpening = (runId: string, cleanedText: string) => Promise<"held" | "rewrite" | "private">;
+/**
+ * `ended`: the errand ended in `acceptOpening`'s own transaction for another reason (e.g. the judge count exhausted: `unavailable (judge)`);
+ * like `private`, nothing more for the run.
+ */
+export type AcceptOpening = (runId: string, cleanedText: string) => Promise<"held" | "rewrite" | "private" | "ended">;
 export type AcceptExtension = (runId: string, cleanedText: string) => Promise<"posted" | "refused">;
 export type RouteChecks = (errand: RunErrand, cleanedText: string, previous: string | null) => Promise<"on" | "waits" | "settled">;
-export type AskerAdmissible = (t: Tx, config: Pick<Config, "errands" | "others" | "siteTimezone">, errand: ErrandRow, now: Date) => Promise<"ok" | "asker_share" | "asker_turns">;
+/** `o.kind`: the run to admit, an `answer` (absent) or a `report` (admitted up to the whole share; M2's B9y). */
+export type AskerAdmissible = (
+  t: Tx,
+  config: Pick<Config, "errands" | "others" | "siteTimezone">,
+  errand: ErrandRow,
+  now: Date,
+  o?: { kind?: "answer" | "report" },
+) => Promise<"ok" | "asker_share" | "asker_turns">;
 export type GuardText = (errandId: string, cleanedText: string) => Promise<boolean>;
 /**
  * The one place a queued errand run is told to the worker: it wakes the worker for `queued`, and pushes the run to its owner only when

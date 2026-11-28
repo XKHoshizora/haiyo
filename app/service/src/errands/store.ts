@@ -278,14 +278,15 @@ export async function takeOwed(t: Tx, at: { agentId: string; conversationId: str
     ownerId: initiator ? e.ownerId : e.targetOwnerId,
     conversationId: (own ? e.ownConversationId : e.conversationId)!,
     run: toWireRun(inserted.rows[0]!),
-    errand: { step: marker, own },
+    errand: { step: marker, own, errandId: e.id },
   };
 }
 
 /**
  * `owe`, then `takeOwed` for that side's Agent in that marker's conversation: the run, or `"deferred"` while the marker stays (also when
  * the errand's state does not admit the marker: then nothing is owed at all). The run is whatever `takeOwed` queued for that Agent there:
- * an OLDER errand's turn of the same Agents when one was runnable first (its own `errand_id`, read from the run, is the run's errand).
+ * an OLDER errand's turn of the same Agents when one was runnable first (`errand.errandId` names the run's errand; the requested errand's
+ * marker then stays, taken at that Agent's next run end).
  */
 export async function queueTurn(t: Tx, errandId: string, side: Side, what: Owed): Promise<QueuedTurn | "deferred"> {
   await owe(t, errandId, side, what);
@@ -436,17 +437,26 @@ export async function leaseNotesPass(t: Tx, id: string, revision: number, leaseS
   return (rowCount ?? 0) > 0;
 }
 
-/** A notes pass finished `revision`: recorded, and its lease let go. */
-export async function setNotesRevision(t: Tx, id: string, revision: number): Promise<void> {
-  await t.query("update errands set notes_revision = $2, notes_started_at = null where id = $1", [id, revision]);
+/**
+ * A notes pass finished `revision`: recorded, and its lease let go. True iff it moved `notes_revision` up; once that revision (or a later
+ * one) is recorded, false and nothing written — a pass that outlived its lease never moves the revision back nor clears another's lease.
+ */
+export async function setNotesRevision(t: Tx, id: string, revision: number): Promise<boolean> {
+  const { rowCount } = await t.query("update errands set notes_revision = $2, notes_started_at = null where id = $1 and notes_revision < $2", [id, revision]);
+  return (rowCount ?? 0) > 0;
 }
 
 /**
  * The disclosed set: the opening shown whole, the owner's instructions (the text of A's messages at each instruction's `call_seqs`, joined
  * by a line break, in revision order), the listed notes that still hold (the note exists, is A's or X's, is at the stored version and is not
  * now in the vault unless A typed, named or said it), the four display names now and the two Agents' handles.
+ *
+ * ONE revision R for every read: `o.revision`, else the errand's `revision` now; the result's `revision` is R. An instruction or a listed
+ * note above R (or an instruction with no revision) is staged and is not in the set: an extension's instruction or note before
+ * `acceptExtension` raises the revision, or at M1 a 说 recorded as not applied (A11 writes it at `revision + 1`, so its `{applied: false}`
+ * is true). A run passes its own `errand_revision`, so a row written after it was queued never reaches what it posts.
  */
-export async function disclosedSet(q: Queryable, id: string): Promise<Disclosed> {
+export async function disclosedSet(q: Queryable, id: string, o: { revision?: number } = {}): Promise<Disclosed> {
   const head = await q.query<{ revision: number; opening_text: string | null; a: string; x: string; y: string; b: string; x_handle: string; y_handle: string }>(
     `select e.revision, e.opening_text, pa.display_name as a, px.display_name as x, py.display_name as y, pb.display_name as b,
             ${handleOf("px")} as x_handle, ${handleOf("py")} as y_handle
@@ -460,14 +470,15 @@ export async function disclosedSet(q: Queryable, id: string): Promise<Disclosed>
   );
   const h = head.rows[0];
   if (!h) throw new Error("errands: no such errand");
+  const revision = o.revision ?? h.revision;
   const instructions = await q.query<{ text: string | null }>(
     `select (select string_agg(coalesce(m.body ->> 'text', ''), E'\\n' order by m.seq)
                from messages m
               where m.conversation_id = i.own_conversation_id and m.seq = any(i.call_seqs) and m.sender_id = e.owner_id) as text
        from errand_instructions i join errands e on e.id = i.errand_id
-      where i.errand_id = $1
-      order by i.revision nulls last, i.created_at, i.id`,
-    [id],
+      where i.errand_id = $1 and i.revision <= $2
+      order by i.revision, i.created_at, i.id`,
+    [id, revision],
   );
   const notes = await q.query<{ kind: "owner" | "self"; id: string; version: string; vault: boolean; how: DisclosedNote["how"]; text: string }>(
     `select en.note_kind as kind, en.note_id as id, en.note_version as version, n.vault, en.how, n.text
@@ -480,14 +491,14 @@ export async function disclosedSet(q: Queryable, id: string): Promise<Disclosed>
          select g.vault, g.text, ${exactTs("g.updated_at")} as version from agent_notes g
           where en.note_kind = 'self' and g.id = en.note_id and g.agent_id = e.initiator_id
        ) n on true
-      where en.errand_id = $1 and en.how in ('use', 'typed', 'named', 'said')
+      where en.errand_id = $1 and en.revision <= $2 and en.how in ('use', 'typed', 'named', 'said')
         and n.version = en.note_version
         and (not n.vault or en.how in ('typed', 'named', 'said'))
       order by en.revision, en.note_kind, en.note_id`,
-    [id],
+    [id, revision],
   );
   return {
-    revision: h.revision,
+    revision,
     opening: h.opening_text,
     instructions: instructions.rows.map((r) => r.text ?? ""),
     notes: notes.rows.map((r) => ({ kind: r.kind, id: r.id, version: r.version, vault: r.vault, how: r.how, text: r.text })),

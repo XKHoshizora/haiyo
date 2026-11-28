@@ -354,6 +354,10 @@ export const wireMessageSchema = z.object({
   found: z.array(z.object({ conversationId: z.string(), seq: z.number() })).optional(),
   /** The words its searches were for: to the Agent's owner, in the Agent's own conversation only. */
   queries: z.array(z.string()).optional(),
+  /** Errands (托办): an Agent's report of an errand, in its owner's own conversation, to that owner only. Never false. */
+  report: z.literal(true).optional(),
+  /** Errands: of a report, the errand it is of and that errand's thread S (the 转述 link), to the report's owner only. */
+  errand: z.object({ id: z.string(), conversationId: z.string() }).optional(),
   /**
    * An Agent's reply in a social conversation, to the Agent's owner only (absent for everyone else, and when it was shown no note): the
    * notes its run could refer to (`agent_runs.shown_notes`, ring 1b), in that order — each a note about the owner (`owner`) or one of the
