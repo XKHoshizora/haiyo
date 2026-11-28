@@ -37,5 +37,9 @@ export interface DisclosedNote { kind: "owner" | "self"; id: string; version: st
 export interface Disclosed { revision: number; opening: string | null; instructions: string[]; notes: DisclosedNote[];
   names: { a: string; x: string; y: string; b: string; xHandle: string; yHandle: string } }
 
-/** A run the store queued: what `Announced` is (agents/runs.ts:280), and that it is an errand's. `own`: it is in an own conversation, where nothing of it is pushed to the owner. */
-export type QueuedTurn = Announced & { errand: { step: Owed; own: boolean } };
+/**
+ * A run the store queued: what `Announced` is (agents/runs.ts:280), and that it is an errand's. `own`: it is in an own conversation, where
+ * nothing of it is pushed to the owner. `errandId`: the errand the run is of (`takeOwed` always sets it; optional so that a double written
+ * as a literal still compiles).
+ */
+export type QueuedTurn = Announced & { errand: { step: Owed; own: boolean; errandId?: string } };

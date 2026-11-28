@@ -369,7 +369,7 @@ export async function overLaneLimit(t: Tx, ownerId: string, lane: Lane, config: 
  * Locks the `accounts` rows of `ids` — owners', callers' — in ascending id, each once: the one order every transaction that locks
  * more than one account keeps (the lock order's last step), so two of them never wait on each other. A row held already is a no-op.
  */
-async function lockAccounts(t: Tx, ids: Iterable<string>): Promise<void> {
+export async function lockAccounts(t: Tx, ids: Iterable<string>): Promise<void> {
   for (const id of [...new Set(ids)].sort()) await lockAccount(t, id);
 }
 
@@ -383,7 +383,7 @@ async function lockAccounts(t: Tx, ids: Iterable<string>): Promise<void> {
  * none. Counted under the caller's `accounts` row lock (`reachAgents` takes it with the owners', in id order), so two
  * calls the same person makes at once are counted one after the other.
  */
-async function calledLastMinute(t: Tx, callerId: string): Promise<number> {
+export async function calledLastMinute(t: Tx, callerId: string): Promise<number> {
   await lockAccount(t, callerId);
   const { rows } = await t.query<{ n: number }>(
     `select (select count(*) from agent_runs where caller_id = $1 and lane <> 'own' and ${STARTED_LAST_MINUTE})::int
