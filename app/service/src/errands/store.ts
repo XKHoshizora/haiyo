@@ -126,7 +126,10 @@ export async function readErrand(q: Queryable, id: string): Promise<ErrandRow | 
   return rows[0] ? toErrand(rows[0]) : null;
 }
 
-/** What run `runId` is of its errand, from its own row (`agent_runs`); null for a run with no errand (or none at all). */
+/**
+ * What run `runId` is of its errand, from its own row (`agent_runs`); null for a run with no errand (or none at all), and for a run that
+ * names an errand its Agent is no party to (neither its initiator nor its target): such a run is no errand's and can change none.
+ */
 export async function errandOfRun(q: Queryable, runId: string): Promise<RunErrand | null> {
   const { rows } = await q.query<{
     errand_id: string;
@@ -140,7 +143,7 @@ export async function errandOfRun(q: Queryable, runId: string): Promise<RunErran
     `select r.errand_id, r.errand_step, r.errand_report, case when r.agent_id = e.initiator_id then 'initiator' else 'target' end as side,
             r.errand_turn, r.errand_revision, r.errand_thread_seq::text as errand_thread_seq
        from agent_runs r join errands e on e.id = r.errand_id
-      where r.id = $1`,
+      where r.id = $1 and r.agent_id in (e.initiator_id, e.target_id)`,
     [runId],
   );
   const r = rows[0];
@@ -154,6 +157,28 @@ export async function errandOfRun(q: Queryable, runId: string): Promise<RunErran
     revision: r.errand_revision,
     threadSeq: r.errand_thread_seq === null ? null : Number(r.errand_thread_seq),
   };
+}
+
+/**
+ * Whether report run `runId` has nothing left to write: its report's `errand_reports` row stands (fix round 3). For an `interim` or a
+ * `late`, a row of its errand, its side and its kind made since the run began (`started_at`; a run that never started wrote none) — an
+ * Agent's report runs of one errand follow one another in one conversation (one active run there), so such a row is this run's. For a
+ * `final`, any final of its side: there is only ever one (`addReport`), so once it stands the run owes nothing, whoever wrote it. False
+ * for a run that is no report, names no errand, is of an Agent no party to its errand (`errandOfRun`'s rule), or does not exist. The one
+ * place the sweep and recovery ask it, so that a report whose row stands is ended `done`, never requeued or written twice.
+ */
+export async function reportWritten(q: Queryable, runId: string): Promise<boolean> {
+  const { rows } = await q.query<{ written: boolean }>(
+    `select exists (
+       select 1 from agent_runs r
+         join errands e on e.id = r.errand_id
+         join errand_reports p on p.errand_id = e.id and p.kind = r.errand_report
+              and p.side = case when r.agent_id = e.initiator_id then 'initiator' when r.agent_id = e.target_id then 'target' end
+        where r.id = $1 and r.errand_step = 'report' and (p.kind = 'final' or p.created_at >= r.started_at)
+     ) as written`,
+    [runId],
+  );
+  return rows[0]!.written;
 }
 
 /**
