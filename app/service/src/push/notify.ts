@@ -131,6 +131,13 @@ export interface Notifier {
    */
   requestWaiting(request: WaitingRequest): void;
   /**
+   * Errands (托办, A8b): B's card (`errand_received`, message `seq` of B's own conversation `conversationId`) was delivered, after its
+   * commit: B's phones are pushed `PUSH_BODY`, content-free, as a push of its own kind — present, re-checked after a probe, and one per
+   * phone within the errands' quiet window (`errandQuietMs`: `ERRANDS.pushQuietMinutes`), whichever errand; counted `errand_push {sent |
+   * coalesced}`. Nothing else of errands' notices is pushed (a system notice is not `countsForPush`). Never throws, never waits.
+   */
+  errandReceived(r: { conversationId: string; ownerId: string; seq: number }): void;
+  /**
    * The stop: stops listening, closes the sender (its retry waits end at once), waits at most `STOP_WAIT_MS` for what is
    * under way, and writes the last counters. Again: nothing more.
    */
@@ -158,6 +165,30 @@ export interface NotifierDeps {
   everyMs?: number;
   /** The clock of the quiet windows (`REQUEST_QUIET_MS`), default `Date.now`. Tests only: the harness's clock moves it. */
   now?: () => number;
+  /** Errands: the quiet window of a phone's errand pushes (`ERRANDS.pushQuietMinutes`), default 10 minutes. */
+  errandQuietMs?: number;
+}
+
+/** The key of the errands' push on a phone: one quiet window for every errand's card (a constant: it names no person and no errand). */
+const ERRANDS_KEY = "errands";
+
+/** B's card's push: a phone of B's, B's own conversation it opens, and the card's seq there. */
+type ErrandTarget = Phone & { conversationId: string; newestSeq: number };
+
+/**
+ * The phones B's card is pushed to: B's (the card's owner, a current member of that own conversation), whose session still lasts.
+ */
+async function errandTargets(db: Db, r: { conversationId: string; ownerId: string; seq: number }): Promise<ErrandTarget[]> {
+  const { rows } = await db.query<PhoneRow>(
+    `select distinct ${PHONE_COLUMNS}
+       from memberships ms
+       join push_devices d on d.principal_id = ms.principal_id
+       ${LASTING_SESSION}
+      where ms.conversation_id = $1 and ms.principal_id = $2 and ms.left_seq is null
+      order by d.id`,
+    [r.conversationId, r.ownerId],
+  );
+  return rows.map((p) => ({ ...phoneOf(p), conversationId: r.conversationId, newestSeq: r.seq }));
 }
 
 /** A phone to push, as it was read when its push was decided. */
@@ -475,6 +506,45 @@ export function createNotifier(deps: NotifierDeps): Notifier {
     return tracked;
   };
 
+  /** The errands' pushes out now, by `<device id>:<person>:errands` (one at a time a phone, as `pushesOf` holds its keys). */
+  const errandsOut = new Set<string>();
+  const errandQuietMs = deps.errandQuietMs ?? 10 * 60_000;
+  /**
+   * B's card's push (`errandReceived`): to each of B's phones unless that phone's errand push is out or in its quiet window (`coalesced`,
+   * asked before any probe), else pushed as a message's push is (`pushOne`: present, re-checked after a probe — a phone that has read the
+   * card meanwhile is not pushed); a push APNs took opens the window. Never rejects.
+   */
+  async function pushErrand(client: ApnsClient, r: { conversationId: string; ownerId: string; seq: number }): Promise<void> {
+    let found: ErrandTarget[];
+    try {
+      found = await errandTargets(db, r);
+    } catch (err) {
+      log.warn({ metric: "push_targets_failed", code: (err as { code?: string }).code }, "push: who to push to could not be read");
+      return;
+    }
+    await Promise.all(
+      found.map(async (t) => {
+        const key = `${t.id}:${t.principalId}:${ERRANDS_KEY}`;
+        if (errandsOut.has(key) || inQuiet(key)) {
+          stats.coalesced++;
+          log.info({ metric: "errand_push", outcome: "coalesced" }, "push: an errand's card was coalesced");
+          return;
+        }
+        errandsOut.add(key);
+        try {
+          if (await pushOne(client, MESSAGE_PUSH, t)) {
+            quietUntil.set(key, now() + errandQuietMs);
+            log.info({ metric: "errand_push", outcome: "sent" }, "push: an errand's card was pushed");
+          }
+        } catch (err) {
+          log.warn({ metric: "push_failed", code: (err as { code?: string }).code }, "push: a push could not be finished");
+        } finally {
+          errandsOut.delete(key);
+        }
+      }),
+    );
+  }
+
   const off = deps.conversations.onMessages((messages) => {
     if (apns === null || closed) return;
     const counted = messages.filter(countsForPush);
@@ -561,6 +631,10 @@ export function createNotifier(deps: NotifierDeps): Notifier {
     requestWaiting(request) {
       if (apns === null || closed) return;
       start(pushRequests(apns, () => requestTargets(db, request)));
+    },
+    errandReceived(r) {
+      if (apns === null || closed) return;
+      start(pushErrand(apns, r));
     },
     close() {
       closing ??= stop();
