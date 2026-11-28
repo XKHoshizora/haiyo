@@ -1954,6 +1954,10 @@ export class DbAgentPort implements AgentPort {
       }
       if (!posted) return "empty";
       const { message, duplicate, triggered } = posted;
+      // An errand's turn (B7a): counted by its number, and what its post did to the thread (settled, X's final report queued) goes
+      // through the errands' door once committed, after the message is published (below).
+      const turn = posted.errand;
+      if (turn) this.deps.log.info({ metric: "errand_turns", n: turn.n }, "errand turn: posted under its claim");
       // In a group, the notices the Agent's message led to follow it; the runs it called for go to their owners, the
       // calls over its owner's limit on other people's Agents are logged, and the owners whose one number for others' use
       // refused a call of it are told.
@@ -1968,6 +1972,7 @@ export class DbAgentPort implements AgentPort {
       // The group moved on: a judgement waiting there for a person's message is dropped (the decision would refuse that
       // message now). Nothing ever waits in the Agent's own conversation.
       if (!duplicate) this.deps.proactive?.cancelled(run.conversationId);
+      if (turn) await this.afterErrand({ errandId: turn.errandId, queued: turn.queued });
       return "posted";
     } catch (err) {
       if (err instanceof AppError && REFUSED.has(err.code)) {

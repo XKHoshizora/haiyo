@@ -71,6 +71,8 @@ describe("Y's answer", () => {
     expect(r.gateway.calls[0]!.tools?.map((t) => t.name)).toEqual([SEARCH_MESSAGES, CURRENT_TIME]);
     expect(r.gateway.calls[0]!.system).not.toContain("read_file");
     expect(await yMessages(e)).toBe(1);
+    // (X's final report, queued as that thread settled (B7a), is not this test's: out of the worker's way.)
+    await db.query("update agent_runs set status = 'cancelled', finished_at = now() where errand_id = $1 and status = 'queued'", [e.errand.id]);
     const w = rig({ web: true });
     const e2 = await answerDue(await signUp(app, "Wa"), await signUp(app, "Wb"));
     await db.query("update agents set web_search = true where principal_id = $1", [e2.y]);

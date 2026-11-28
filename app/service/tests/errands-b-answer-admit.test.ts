@@ -88,6 +88,8 @@ describe("Y's turn at admission", () => {
     expect(await r.worker.runOnce()).toBe(true);
     expect(await runOf(cross.run)).toMatchObject({ lane: "others", caller_id: a.id, owner_id: b.id, status: "done", source: "site" });
     expect(asked).toEqual([{ errandId: cross.errand.id }]);
+    // (X's final report, queued as that thread settled (B7a), is not this test's: out of the worker's way.)
+    await db.query("update agent_runs set status = 'cancelled', finished_at = now() where errand_id = $1 and status = 'queued'", [cross.errand.id]);
     const same = await answerDue(await signUp(app, "Ws"));
     r.gateway.reply("周日可以。");
     expect(await r.worker.runOnce()).toBe(true);

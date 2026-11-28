@@ -227,10 +227,17 @@ describe("a run's end", () => {
     // Owed on Y's side while its answer ran (as a post's successor is), then the process dies before `finish`.
     await db.query("update errands set target_owed = 'final' where id = $1", [due.errand.id]);
     expect(await recoverRuns(db, configWith(), log)).toBe(1);
-    const runs = await runsOf(due.errand.id);
-    expect(runs.map((r) => [r.status, r.errand_step, r.errand_report])).toEqual([
-      ["done", "answer", null],
-      ["queued", "report", "final"],
+    // (Y's answer settled the thread, which queued X's final report in its post's transaction, B7a; Y's marker is taken by recovery.)
+    const runs = (await runsOf(due.errand.id)).map((r) => r.id);
+    const of = async (id: string) =>
+      (await db.query<{ who: string; status: string; errand_step: string; errand_report: string | null }>(
+        "select case when agent_id = $2 then 'Y' else 'X' end as who, status, errand_step, errand_report from agent_runs where id = $1",
+        [id, due.y],
+      )).rows[0]!;
+    expect(await Promise.all(runs.map(of))).toEqual([
+      { who: "Y", status: "done", errand_step: "answer", errand_report: null },
+      { who: "X", status: "queued", errand_step: "report", errand_report: "final" },
+      { who: "Y", status: "queued", errand_step: "report", errand_report: "final" },
     ]);
     expect((await readErrand(db, due.errand.id))!.targetOwed).toBe(null);
   });

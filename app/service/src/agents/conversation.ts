@@ -3,6 +3,7 @@ import { lockAccount } from "../accounts/store.ts";
 import type { Config } from "../config.ts";
 import type { Change } from "../conversations/events.ts";
 import { currentMembership, lockConversation, VISIBLE_JOIN } from "../conversations/store.ts";
+import { postTurn, type TurnPosted } from "../errands/engine.ts";
 import { claimTurn, endErrand, lockErrand } from "../errands/store.ts";
 import type { ErrandStep } from "../errands/types.ts";
 import type { EndedRuns } from "./group-leave.ts";
@@ -55,8 +56,11 @@ import {
 } from "./store.ts";
 import type { ProactiveLevel, ReasoningLevel } from "../config.ts";
 
-/** What `postAsAgent` returns for a reply it posted (or found already posted): the message, whether it was a repeat, and what the message called for. */
-export type PostedReply = { message: StoredMessage; duplicate: boolean; triggered: Triggered };
+/**
+ * What `postAsAgent` returns for a reply it posted (or found already posted): the message, whether it was a repeat, and what the message
+ * called for; an errand's turn also what its post did to the thread (`errand`, errands/engine.ts `postTurn`).
+ */
+export type PostedReply = { message: StoredMessage; duplicate: boolean; triggered: Triggered; errand?: TurnPosted };
 
 /** The most of a reply's reasoning that is stored; the rest is cut (it is never shown to a model again). */
 export const REASONING_MAX = 32_000;
@@ -536,6 +540,9 @@ export async function postAsAgent(
   const triggered = own || social
     ? noneTriggered()
     : await triggerFromAgent(t, conversationId, message, agent, postedBy, config, () => askersHandedDown(t, runId, covered, message.seq));
+  // An errand's turn (B7a): what its post does to the thread, in this transaction, after its message — at the cap the thread settles and
+  // X's final report is queued (or owed); the caller hands what it queued to the errands' door after commit.
+  if (claim !== null) return { message, duplicate: false, triggered, errand: await postTurn(t, claim, config) };
   return { message, duplicate: false, triggered };
 }
 

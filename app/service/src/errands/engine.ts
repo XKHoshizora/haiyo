@@ -2,7 +2,7 @@ import type { EndedRuns } from "../agents/group-leave.ts";
 import type { RunEnd } from "../agents/runtime/port.ts";
 import type { Tx } from "../db.ts";
 import type { RunEnded } from "./seams.ts";
-import { addDelivery, endErrand, lockErrand, requeueOnce, takeOwed } from "./store.ts";
+import { addDelivery, endErrand, lockErrand, queueTurn, requeueOnce, settleErrand, takeOwed } from "./store.ts";
 import type { EndCause, ErrandRow, Owed, QueuedTurn, RunErrand } from "./types.ts";
 
 /**
@@ -40,6 +40,36 @@ export function owedOf(run: Pick<RunErrand, "step" | "report">, e: Pick<ErrandRo
     default:
       return run.step;
   }
+}
+
+/** What a turn's post did to its errand (`postTurn`), for after commit: the turn's number, whether the thread settled, the run it queued. */
+export interface TurnPosted {
+  errandId: string;
+  /** The turn's number on its side (its claim's `turn`): the counter's bucket (`errand_turns {n}`). */
+  n: number;
+  settled: boolean;
+  queued: QueuedTurn | null;
+}
+
+/**
+ * A turn's post (plan B7a; v2 §3.3), in the post's transaction, right after its message was stored under its claim (`claimTurn`, which
+ * found its row): the caller holds S's row, both Agents' rows (`lockAgentsOf`) and the errand's. When both sides have reached
+ * `turnsPerSide` the thread settles (`settleErrand`: `done`, listening until `lifetimeHours` after it opened) and X's final report is owed
+ * and taken at once (`queueTurn(initiator, 'final')`: queued in this transaction when X has no run in S, else left as the marker for that
+ * run's end). No routing check is ever asked at the cap. Under the cap nothing is queued here: what follows a turn under the cap is
+ * routing (B7b, M2) — at M1 `turnsPerSide` is 1 and both sides are at their cap after Y's answer. Y's own report (B9y, M2) is not owed.
+ */
+export async function postTurn(t: Tx, claim: { errandId: string; turn: number }, config: { errands: { turnsPerSide: number; lifetimeHours: number } }): Promise<TurnPosted> {
+  const e = await lockErrand(t, claim.errandId);
+  const posted: TurnPosted = { errandId: claim.errandId, n: claim.turn, settled: false, queued: null };
+  if (!e || e.state !== "open") return posted;
+  const cap = config.errands.turnsPerSide;
+  if (e.initiatorTurns < cap || e.targetTurns < cap) return posted;
+  posted.settled = await settleErrand(t, e.id, config.errands.lifetimeHours);
+  if (!posted.settled) return posted;
+  const queued = await queueTurn(t, e.id, "initiator", "final");
+  posted.queued = queued === "deferred" ? null : queued;
+  return posted;
 }
 
 /**
