@@ -116,7 +116,7 @@ describe("the notes pass", () => {
     expect(e.initiatorOwed).toBeNull();
     expect(await runs()).toBe(1);
     expect(told).toHaveLength(1);
-    expect(told[0]!.errand).toEqual({ step: "opening", own: true });
+    expect(told[0]!.errand).toEqual({ step: "opening", own: true, errandId: errand.id });
     expect(lines.find((l) => l.metric === "errand_notes")).toMatchObject({ use: 8, named: 0, related: 0 });
   });
 

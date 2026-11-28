@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { siteDayStart } from "../src/accounts/store.ts";
 import type { Config } from "../src/config.ts";
 import { askerAdmissible } from "../src/errands/limits.ts";
+import { createErrands } from "../src/errands/service.ts";
 import type { ErrandRow } from "../src/errands/types.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
@@ -126,5 +127,12 @@ describe("askerAdmissible: the points", () => {
     for (let i = 0; i < 8; i++) await yRun();
     expect(await admit()).toBe("asker_turns");
     expect(await admit("report")).toBe("ok");
+  });
+
+  test("the service's seam passes `o` on: a report through `createErrands` is a report", async () => {
+    const errands = createErrands({ db, judge: null, config: app.deps.config, log: { info: () => {}, error: () => {} } });
+    for (let i = 0; i < 8; i++) await yRun();
+    expect(await db.tx((t) => errands.askerAdmissible(t, config(), errand, new Date()))).toBe("asker_turns");
+    expect(await db.tx((t) => errands.askerAdmissible(t, config(), errand, new Date(), { kind: "report" }))).toBe("ok");
   });
 });

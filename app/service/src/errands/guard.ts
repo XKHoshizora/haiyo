@@ -36,13 +36,12 @@ export interface GuardItem {
 }
 
 /**
- * The items of errand `errandId`: A's and X's vault notes that are not released (not in `disclosedSet`, so a note released at an older
- * version, or listed `related` or `unsaid`, is unreleased), and every hearsay item of X's. Unjudged notes included.
- * (`disclosedSet` is read at the errand's revision once Step 0 round 2 bounds it so; until then a 说 staged at `revision + 1` reads as
- * released — the lane report's need.)
+ * The items of errand `errandId`: A's and X's vault notes that are not released (not in `disclosedSet` at `revision` — the run's own
+ * revision, else the errand's now — so a note released at an older version, listed `related` or `unsaid`, or staged above that revision (a
+ * 说 not applied, written at `revision + 1`) is unreleased), and every hearsay item of X's. Unjudged notes included.
  */
-export async function guardItems(q: Db, errandId: string): Promise<GuardItem[]> {
-  const set = await disclosedSet(q, errandId);
+export async function guardItems(q: Db, errandId: string, revision?: number): Promise<GuardItem[]> {
+  const set = await disclosedSet(q, errandId, revision === undefined ? {} : { revision });
   const released = new Set(set.notes.map(noteKey));
   const head = await q.query<{ owner_id: string; initiator_id: string }>("select owner_id, initiator_id from errands where id = $1", [errandId]);
   const e = head.rows[0];
@@ -102,16 +101,25 @@ export function guardHit(text: string, items: ReadonlyArray<Pick<GuardItem, "tex
 }
 
 /**
- * The guard on `text` for errand `errandId` (its items, `guardItems`): true is a hit. Counted `errand_guard {at}` on a hit when `at` is
- * given (`opening`: the opening's check, A7b).
+ * The guard on `text` for errand `errandId` (its items at `revision`, the run's: `guardItems`): true is a hit. Counted `errand_guard {at}`
+ * on a hit when `at` is given (`opening`: the opening's check, A7b).
  */
-export async function guardErrand(deps: Pick<GuardDeps, "db" | "log">, errandId: string, text: string, at: "opening" | null): Promise<boolean> {
-  const hit = guardHit(text, await guardItems(deps.db, errandId));
+export async function guardErrand(
+  deps: Pick<GuardDeps, "db" | "log">,
+  errandId: string,
+  text: string,
+  at: "opening" | null,
+  revision?: number,
+): Promise<boolean> {
+  const hit = guardHit(text, await guardItems(deps.db, errandId, revision));
   if (hit && at !== null) deps.log.info({ metric: "errand_guard", at }, "an errand's text met the verbatim guard");
   return hit;
 }
 
-/** The `GuardText` seam: X's later posts (a step, an extension) held to the guard alone; true is a hit (refused → no post). */
+/**
+ * The `GuardText` seam: X's later posts (a step, an extension) held to the guard alone; true is a hit (refused → no post). The seam carries
+ * no run, so the items are those at the errand's revision now (`disclosedSet`'s default: nothing staged above it is released).
+ */
 export function createGuardText(deps: Pick<GuardDeps, "db" | "log">): GuardText {
   return (errandId, cleanedText) => guardErrand(deps, errandId, cleanedText, null);
 }
@@ -124,9 +132,14 @@ export function createGuardText(deps: Pick<GuardDeps, "db" | "log">): GuardText 
  * failed or refused call, a null threshold — with those items (`hits`); `no_count` when a call was refused because a count was used up (a
  * hit too, told apart for A7b); `clean` otherwise, and when there is no item. Counted `errand_reveals_hit` once a check that is not clean.
  */
-export async function reveals(deps: GuardDeps, errand: Pick<ErrandRow, "id" | "ownerId">, text: string): Promise<{ verdict: "clean" | "hit" | "no_count"; hits: GuardItem[] }> {
+export async function reveals(
+  deps: GuardDeps,
+  errand: Pick<ErrandRow, "id" | "ownerId">,
+  text: string,
+  revision?: number,
+): Promise<{ verdict: "clean" | "hit" | "no_count"; hits: GuardItem[] }> {
   const E = deps.config.errands;
-  const all = (await guardItems(deps.db, errand.id)).filter((i) => !(E.unjudgedVault === "exclude" && i.unjudged));
+  const all = (await guardItems(deps.db, errand.id, revision)).filter((i) => !(E.unjudgedVault === "exclude" && i.unjudged));
   if (all.length === 0) return { verdict: "clean", hits: [] };
   const cap = Math.min(E.revealsMax, REVEALS_PER_CALL * E.revealsCalls);
   if (all.length > cap) deps.log.info({ metric: "errand_reveals_capped" }, "an errand's reveals check left items unasked");

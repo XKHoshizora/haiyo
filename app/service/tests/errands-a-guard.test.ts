@@ -131,11 +131,14 @@ describe("guardErrand (the items of an errand)", () => {
     expect(await guardErrand(deps(), errand.id, "密码是老家门牌", null)).toBe(true);
   });
 
-  // Step 0 round 2 bounds `disclosedSet` by one revision; until it lands, a 说 staged at revision + 1 reads as released.
-  test.fails("a said row staged at revision + 1 is unreleased and guarded (needs Step 0 fix round 2: disclosedSet bounded by the revision)", async () => {
+  test("a said row staged at revision + 1 is unreleased and guarded: by default, at the run's revision, and released only at revision + 1", async () => {
     const id = await note("我的银行卡密码是老家门牌号");
     await list(id, "said", 1);
     expect(await guardErrand(deps(), errand.id, "密码是老家门牌", null)).toBe(true);
+    expect(await guardErrand(deps(), errand.id, "密码是老家门牌", null, 0)).toBe(true);
+    expect((await guardItems(db, errand.id, 0)).map((i) => i.id)).toEqual([id]);
+    // The run of the revision that applies it (M2's extension) reads it as released.
+    expect(await guardErrand(deps(), errand.id, "密码是老家门牌", null, 1)).toBe(false);
   });
 });
 

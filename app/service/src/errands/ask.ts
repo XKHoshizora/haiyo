@@ -1,6 +1,5 @@
 import type { FastifyBaseLogger } from "fastify";
-import { lockAccount } from "../accounts/store.ts";
-import { overLaneLimit } from "../agents/runs.ts";
+import { calledLastMinute, lockAccounts, overLaneLimit } from "../agents/runs.ts";
 import { agentModelOf, lockAgents } from "../agents/store.ts";
 import type { Config } from "../config.ts";
 import { lockConversation } from "../conversations/store.ts";
@@ -56,27 +55,6 @@ export interface Ask {
 }
 
 export type AskOutcome = { state: ToolState; errandId?: string };
-
-/**
- * A reply started a minute (agents/runs.ts `STARTED_LAST_MINUTE`, the same text): not one a limit refused, nor one the owner's interjection
- * cancelled before it was admitted.
- */
-const STARTED_LAST_MINUTE =
-  "purpose = 'reply' and created_at > now() - interval '1 minute' and error is distinct from 'rate_limited' and (error is distinct from 'owner_spoke' or admitted_at is not null)";
-
-/**
- * Calls person `callerId` has made in the last minute on other people's Agents, as agents/runs.ts `calledLastMinute` counts them (the same
- * statement; that function is not exported, and runs.ts is lane B's: see the lane report). Counted under the caller's `accounts` row lock.
- */
-async function calledLastMinute(t: Tx, callerId: string): Promise<number> {
-  await lockAccount(t, callerId);
-  const { rows } = await t.query<{ n: number }>(
-    `select (select count(*) from agent_runs where caller_id = $1 and lane <> 'own' and ${STARTED_LAST_MINUTE})::int
-          + (select count(*) from deferred_calls where caller_id = $1 and lane = 'others' and accepted_at > now() - interval '1 minute')::int as n`,
-    [callerId],
-  );
-  return rows[0]!.n;
-}
 
 interface AgentFacts {
   id: string;
@@ -163,7 +141,7 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
     const model = agentModelOf(y);
     if (model === null || !(await modelUsable(t, config, { ownerId: y.owner_id, model }))) return { state: "unavailable" };
 
-    for (const id of [...new Set([ask.ownerId, targetOwner])].sort()) await lockAccount(t, id);
+    await lockAccounts(t, [ask.ownerId, targetOwner]);
     if (cross ? (await calledLastMinute(t, ask.ownerId)) >= config.agentCallerRunsPerMinute : await overLaneLimit(t, ask.ownerId, "own", config)) {
       return { state: "too_often" };
     }

@@ -21,7 +21,8 @@ export function createErrands(deps: ErrandsServiceDeps): ErrandsDeps {
   const pending = new Set<Promise<unknown>>();
   const errands: ErrandsDeps = {
     ...errandsNotBuilt,
-    askerAdmissible: (t, config, errand, now) => askerAdmissible(t, config, errand, now),
+    // (Assigned whole: the seam's `o` — an answer, or B9y's report — reaches it.)
+    askerAdmissible,
     guardText: createGuardText(deps),
     idle: async () => {
       while (pending.size > 0) await Promise.allSettled([...pending]);

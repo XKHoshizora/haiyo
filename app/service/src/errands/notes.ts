@@ -251,6 +251,8 @@ export async function notesPass(
   }
 
   let queued: QueuedTurn | null = null;
+  /** Thrown to roll the last transaction back when the revision was recorded already: the rows written before it go too. */
+  const LOST = new Error("errands: the notes pass lost");
   const done = await deps.db.tx(async (t) => {
     await lockConversation(t, e.ownConversationId);
     const now = await lockErrand(t, errandId);
@@ -266,9 +268,13 @@ export async function notesPass(
     }
     // The vault card (`vault`, keyed by the revision): A is offered the related notes; nothing waits for an answer.
     if (rows.some(([, h]) => h === "related")) await addDelivery(t, { errandId, ownerId: now.ownerId, agentId: now.initiatorId, kind: "vault", n: revision });
-    await setNotesRevision(t, errandId, revision);
+    // (The errand's row is held and was checked above, so this records; false — a later pass recorded — rolls everything back.)
+    if (!(await setNotesRevision(t, errandId, revision))) throw LOST;
     queued = await takeOwed(t, { agentId: now.initiatorId, conversationId: now.ownConversationId });
     return true;
+  }).catch((err: unknown) => {
+    if (err === LOST) return false;
+    throw err;
   });
   if (!done) return "lost";
   const counts = { use: 0, typed: 0, named: 0, related: 0 };
