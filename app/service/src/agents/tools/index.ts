@@ -17,6 +17,7 @@ import type { HeldSearch } from "./web/hold.ts";
 import { SEARCH_WEB, searchWebTool, webSpec } from "./web/tool.ts";
 import type { ErrandsDeps } from "../../errands/seams.ts";
 import { ASK_AGENT, askAgentTool, askSpec } from "./ask.ts";
+import { ownWordsSpec, SEARCH_OWN_WORDS, searchOwnWords } from "./own-words.ts";
 
 export { ASK_AGENT } from "./ask.ts";
 export { CURRENT_TIME } from "./clock.ts";
@@ -77,7 +78,7 @@ export interface ToolDeps {
   blobs: BlobStore;
   /** The searches in progress (app `Deps.searches`): an Agent's take a slot as a person's do, under its own principal. */
   searches: Slots;
-  config: Pick<Config, "siteTimezone" | "searchStatementTimeoutMs" | "tools">;
+  config: Pick<Config, "siteTimezone" | "searchStatementTimeoutMs" | "tools" | "errands">;
   log: Pick<FastifyBaseLogger, "error" | "warn" | "info">;
   /** The clock (`current_time`); default the wall clock. */
   now?: () => Date;
@@ -136,6 +137,8 @@ export async function runTool(deps: ToolDeps, scope: RunScope, call: ToolCall, s
     case ASK_AGENT:
       // Nothing of `input` is read: the tool takes no argument (ask.ts).
       return askAgentTool(deps.errands, scope);
+    case SEARCH_OWN_WORDS:
+      return searchOwnWords(deps, scope, input as { query: string }, signal);
     case SEARCH_WEB:
       if (!deps.webEngine || !webSlots) return { output: { error: UNUSABLE } };
       return searchWebTool(
@@ -173,6 +176,13 @@ export function createToolbox(deps: ToolDeps): Toolbox {
   const run = (scope: RunScope, call: ToolCall, signal: AbortSignal) => runTool(deps, scope, call, signal, slots);
   return {
     offer: (_run, where) => {
+      // An errand's opening (errands B4b): `search_own_words` alone, at most `ERRANDS.ownWordSearches` times, with no activity kind
+      // (nothing of the opening is shown to its owner); none at all when that number is 0.
+      if (where.errand === "opening") {
+        const n = deps.config.errands.ownWordSearches;
+        const perTool: Record<string, number> = n > 0 ? { [SEARCH_OWN_WORDS]: n } : {};
+        return { tools: n > 0 ? [ownWordsSpec] : [], perTool, kinds: {} };
+      }
       // `ask_agent` (errands): only where `begin` found the run may ask (`where.ask`) and the toolbox has errands to ask. Otherwise
       // every part of the offer is exactly what it was before errands.
       const ask = where.ask === true && deps.errands !== undefined;

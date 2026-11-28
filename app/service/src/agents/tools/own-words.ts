@@ -1,0 +1,105 @@
+import { withoutQuoted } from "../../errands/text.ts";
+import { inSearchBudget, searchRows, type SearchRow } from "../../messages/search.ts";
+import { weight } from "../../metering/tokens.ts";
+import type { ToolSpec } from "../../models/gateway.ts";
+import type { ToolOutcome } from "../runtime/port.ts";
+import { cleanText, TOOL_MATERIAL } from "../runtime/prompt.ts";
+import { siteDateTime, siteWeekday } from "./clock.ts";
+import type { RunScope, ToolDeps } from "./index.ts";
+import { excerpt, matchAt, NOT_FOUND, QUERY_MAX_WEIGHT, SEARCH_RESULTS_MAX } from "./search.ts";
+import { QUERY_TOO_LONG, QUERY_TOO_SHORT, SEARCH_BUSY, SEARCH_TIMEOUT } from "./search-words.ts";
+
+/**
+ * Errands (B4b; v2 §3.2): `search_own_words`, the one tool of an errand's opening run — a search scope of its own: the owner's own
+ * conversation with the Agent, messages the OWNER sent only (`searchRows` `sentBy`), text messages only (a file's name or caption is not
+ * searched), any age up to what the run covers, and of each hit only what is left once its quoted and block-quoted spans are dropped
+ * (`withoutQuoted`: an earlier paste is not the owner's own words). A hit whose text no longer holds the words once they are dropped is
+ * no hit: the search pages back until `SEARCH_RESULTS_MAX` real hits are found or the conversation is read (at most `OWN_WORDS_PAGES`
+ * pages of `OWN_WORDS_PAGE`). Never a report, never anything the Agent or anyone else wrote. Its results carry no number (nothing of
+ * the opening cites), and it has no activity kind (nothing of the opening is shown to its owner). Nothing here logs what it was asked
+ * or gave.
+ */
+
+export const SEARCH_OWN_WORDS = "search_own_words";
+
+/** Rows read a page, newest first. */
+export const OWN_WORDS_PAGE = 50;
+/** At most this many pages a call (2 500 of the owner's messages): past it `more` says the rest was not read. */
+export const OWN_WORDS_PAGES = 50;
+
+export const ownWordsSpec: ToolSpec = {
+  name: SEARCH_OWN_WORDS,
+  description:
+    "在主人以前亲手写给你的消息里按原文查找：找包含这些字的消息，不是按意思找；只查主人自己写的话，主人引用或转贴的内容不算。返回最新的几条，每条有什么时候 when、原文片段 text。more 为 true 时还有更早的。",
+  parameters: {
+    type: "object",
+    properties: { query: { type: "string", description: "要找的字或词，原文里连着出现的，至少两个字。" } },
+    required: ["query"],
+    additionalProperties: false,
+  },
+};
+
+/** Whether `err` is Postgres cancelling a statement past its time (`statement_timeout`). */
+const timedOut = (err: unknown): boolean => (err as { code?: unknown } | null)?.code === "57014";
+
+/**
+ * One call for `scope`'s opening: words too short or too heavy refused without touching the database; then, holding one of the Agent's
+ * search slots, one read-only transaction under the search timeout, paging back through the owner's text messages in this conversation
+ * that match (`searchRows`, a window up to `heardTo`) and keeping those whose text, without its quotes, still holds the words.
+ * `{about, more, results: [{when, text}]}`, newest first, or `{results: [], note}` when there is none.
+ */
+export async function searchOwnWords(deps: ToolDeps, scope: RunScope, input: { query: string }, signal: AbortSignal): Promise<ToolOutcome> {
+  const term = cleanText(input.query);
+  if (Array.from(term).length < 2) return { output: { error: QUERY_TOO_SHORT } };
+  if (weight(term) > QUERY_MAX_WEIGHT) return { output: { error: QUERY_TOO_LONG } };
+  const taken = deps.searches.take(scope.agentId);
+  if (taken !== "taken") return { output: { error: SEARCH_BUSY } };
+  let found: { hits: Array<{ row: SearchRow; text: string }>; more: boolean };
+  try {
+    signal.throwIfAborted();
+    found = await inSearchBudget(deps.db, deps.config.searchStatementTimeoutMs, async (t) => {
+      const hits: Array<{ row: SearchRow; text: string }> = [];
+      let upTo = scope.heardTo;
+      for (let page = 0; page < OWN_WORDS_PAGES; page++) {
+        const rows = await searchRows(t, scope.agentId, {
+          conversationIds: [scope.conversationId],
+          term,
+          from: null,
+          before: null,
+          after: null,
+          timeZone: deps.config.siteTimezone,
+          window: { conversationId: scope.conversationId, after: 0, upTo },
+          withoutReports: true,
+          sentBy: scope.ownerId,
+          limit: OWN_WORDS_PAGE,
+        });
+        for (const row of rows) {
+          upTo = Math.min(upTo, Number(row.seq) - 1);
+          if (row.attachment !== null) continue;
+          const text = withoutQuoted(row.text ?? "");
+          if (matchAt(text, term) < 0) continue;
+          hits.push({ row, text });
+          if (hits.length > SEARCH_RESULTS_MAX) return { hits, more: true };
+        }
+        if (rows.length < OWN_WORDS_PAGE) return { hits, more: false };
+      }
+      return { hits, more: true };
+    });
+  } catch (err) {
+    if (timedOut(err)) return { output: { error: SEARCH_TIMEOUT } };
+    throw err;
+  } finally {
+    deps.searches.release(scope.agentId);
+  }
+  if (found.hits.length === 0) return { output: { results: [], note: NOT_FOUND } };
+  const results = found.hits.slice(0, SEARCH_RESULTS_MAX).map(({ row, text }) => {
+    const { date, time } = siteDateTime(row.created_at, deps.config.siteTimezone);
+    return { when: `${date} ${time} ${siteWeekday(row.created_at, deps.config.siteTimezone)}`, text: excerpt(text, term) };
+  });
+  const more = found.more || found.hits.length > SEARCH_RESULTS_MAX;
+  // As many as fit `TOOLS.resultMaxWeight` whole, the newest first.
+  let kept = results.length;
+  const weighs = (n: number) => weight(JSON.stringify({ about: TOOL_MATERIAL, more: true, results: results.slice(0, n) }));
+  while (kept > 1 && weighs(kept) > deps.config.tools.resultMaxWeight) kept--;
+  return { output: { about: TOOL_MATERIAL, more: more || kept < results.length, results: results.slice(0, kept) } };
+}

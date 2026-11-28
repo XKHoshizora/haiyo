@@ -543,10 +543,12 @@ export type ErrandRefused = { refused: "access_ended" | "errand_ended"; stale?: 
  * An errand's opening as `acceptOpening` is handed it (plan B4a: "its post → `acceptOpening` with the cleaned text"): the text as a
  * message of the owner's own conversation would keep it, but never read for a proposal — it follows the rules of message text
  * (`cleanModelText`), loses everything from its first `<af-` on (`withoutUnfinishedBlock`, as in a group: no block reaches anyone), is
- * cut at `MESSAGE_TEXT_MAX` characters and trimmed. Its reasoning is never kept. Null when nothing visible is left.
+ * cut at `MESSAGE_TEXT_MAX` characters and trimmed. A run offered its tool (`refs`, B4b) first loses every token-shaped string, citing
+ * nothing (`takeCites`): no number of a run reaches anyone. Its reasoning is never kept. Null when nothing visible is left.
  */
-export function openingText(reply: Pick<AgentReply, "text">): string | null {
-  const placed = withoutUnfinishedBlockPlaced({ text: cleanModelText(reply.text), cites: [] });
+export function openingText(reply: Pick<AgentReply, "text">, refs: RunRefs | null = null): string | null {
+  const said: Placed = refs ? takeCites(cleanModelText(reply.text), refs, { cite: false }) : { text: cleanModelText(reply.text), cites: [] };
+  const placed = withoutUnfinishedBlockPlaced(said);
   const characters = Array.from(placed.text);
   const text = (characters.length > MESSAGE_TEXT_MAX ? characters.slice(0, MESSAGE_TEXT_MAX).join("") : placed.text).trim();
   return hasVisibleText(text) ? text : null;

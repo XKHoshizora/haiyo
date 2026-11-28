@@ -70,7 +70,7 @@ import {
   type Usage,
 } from "./runtime/port.ts";
 import { detectLanguage, type ReplyLanguage } from "./runtime/language.ts";
-import { fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, NO_NOTES, openingSystemText, passageBudget, socialSystemText, systemText, systemTokens, type PromptNotes, type SystemText, type ToolsPrompt, type WebPrompt } from "./runtime/prompt.ts";
+import { fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, NO_NOTES, openingSystemText, OWN_WORDS_RULES, passageBudget, socialSystemText, systemText, systemTokens, type PromptNotes, type SystemText, type ToolsPrompt, type WebPrompt } from "./runtime/prompt.ts";
 import { holdSearch as preHoldSearch, SearchRefused, type HeldSearch, type RefusedBy } from "./tools/web/hold.ts";
 import { fuseLine, WEB_NO_MONEY, WEB_UNAVAILABLE } from "./tools/web/tool.ts";
 import {
@@ -160,7 +160,7 @@ export interface Toolbox {
   offer(
     run: RunTicket,
     /** `ask`: the run may be offered `ask_agent` (errands, `mayAsk`); `ask` in the answer: it is (its rules: prompt.ts `ASK_RULES`). */
-    where: { place: Place; web?: boolean; ask?: boolean },
+    where: { place: Place; web?: boolean; ask?: boolean; errand?: "opening" },
   ):{ tools: ToolSpec[]; perTool: Record<string, number>; kinds: Record<string, Activity>; web?: WebPrompt; ask?: true };
   run(scope: RunScope, call: ToolCall, signal: AbortSignal): Promise<ToolOutcome>;
 }
@@ -1508,13 +1508,14 @@ export class DbAgentPort implements AgentPort {
     if (input.instruction === "") return { end: BUSY };
     const owner = await t.query<{ display_name: string }>("select display_name from principals where id = $1", [agent.ownerId]);
     const names = input.disclosed.names;
-    const system = openingSystemText(agent, { displayName: owner.rows[0]!.display_name }, { to: { name: names.y, handle: names.yHandle }, notes: input.disclosed.notes.map((n) => n.text) }, now, config.siteTimezone);
+    const about = { to: { name: names.y, handle: names.yHandle }, notes: input.disclosed.notes.map((n) => n.text) };
+    const systemWith = (tools: string | null) => openingSystemText(agent, { displayName: owner.rows[0]!.display_name }, about, now, config.siteTimezone, tools);
     const entries: ContextEntry[] = [...input.history.map((h) => ({ role: h.role, text: h.text, attachment: null })), { role: "user", text: input.instruction, attachment: null }];
-    const loaded: LoadedContext = {
+    const loadedWith = (system: SystemText, reserved: number): LoadedContext => ({
       system,
       speakers: [],
       mark: null,
-      budget: contextBudget(resolved.contextTokens, resolved.call.maxOutputTokens, system, planned, 0),
+      budget: contextBudget(resolved.contextTokens, resolved.call.maxOutputTokens, system, planned, reserved),
       planRatio: planned,
       entries,
       places: [...input.history.map((h) => h.seq), input.instructionSeq],
@@ -1523,9 +1524,28 @@ export class DbAgentPort implements AgentPort {
       leftOut: null,
       summary: null,
       refs: null,
-    };
+    });
+    const covers = Number(state.covers_seq ?? 0);
+    const basis = basisOf(state, agent, levelOf(agent, state.lane, false));
+    const plain = { basis, resolved, key, ratio, covers, told: false, forOthers: false, social: null };
+    // Its one tool (B4b): `search_own_words`, on attempt 1 only, where a reply may be offered tools at all (`TOOLS.enabled`, a model
+    // that can use them, a toolbox), reserved in the plan as any reply's tools are; when they do not fit, none.
+    let offer: Offer | null = errand.openingAttempt === 1 && config.tools.enabled && resolved.tools && this.deps.toolbox ? this.deps.toolbox.offer(run, { place: "own", errand: "opening" }) : null;
+    if (offer !== null && offer.tools.length === 0) offer = null;
+    if (offer !== null) {
+      const system = systemWith(OWN_WORDS_RULES);
+      const definitions = estimateTokens(JSON.stringify(offer.tools), planned * TOOL_TEXT_FACTOR) + TOOL_PREAMBLE_TOKENS;
+      const first = loadedWith(system, definitions);
+      const reserved = definitions + estimateTokens(`\n\n${FINAL_LINE}`, planned) + resultReserve(config.tools.resultMaxWeight, planned, first.budget);
+      const loaded = loadedWith(system, reserved);
+      if (holdsNewest(loaded.entries, loaded.budget, loaded.planRatio)) {
+        const refs = new RunRefs({}, false);
+        return { ...plain, loaded, offer, reserved, withoutTools: systemWith(null).text, tools: { refs, heardTo: covers } };
+      }
+    }
+    const loaded = loadedWith(systemWith(null), 0);
     if (!holdsNewest(loaded.entries, loaded.budget, loaded.planRatio)) return { end: TOO_SMALL };
-    return { basis: basisOf(state, agent, levelOf(agent, state.lane, false)), resolved, loaded, covers: Number(state.covers_seq ?? 0), key, ratio, offer: null, reserved: 0, withoutTools: null, tools: null, told: false, forOthers: false, social: null };
+    return { ...plain, loaded, offer: null, reserved: 0, withoutTools: null, tools: null };
   }
 
   /**
@@ -1535,7 +1555,7 @@ export class DbAgentPort implements AgentPort {
    * visible.
    */
   private async postOpening(run: RunTicket, said: Reply): Promise<"posted" | "empty"> {
-    const text = openingText(said);
+    const text = openingText(said, this.flags.get(run.id)?.tools?.refs ?? null);
     if (text === null) return "empty";
     const errands = this.deps.errands;
     if (!errands) throw new Error("errands: not built");
