@@ -2,6 +2,7 @@ import type { FastifyBaseLogger } from "fastify";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { Config } from "../src/config.ts";
 import type { Judge } from "../src/judge/client.ts";
+import { guardItems } from "../src/errands/guard.ts";
 import { notesPass, startNotesPass, type NotesDeps } from "../src/errands/notes.ts";
 import { leaseNotesPass, readErrand, takeOwed } from "../src/errands/store.ts";
 import type { ErrandRow, QueuedTurn } from "../src/errands/types.ts";
@@ -264,6 +265,84 @@ describe("the notes pass", () => {
     expect((await rows()).map((r) => r.note_id)).toEqual([second]);
     expect((await rows()).some((r) => r.note_id === first)).toBe(false);
     expect(await runs()).toBe(1);
+  });
+
+  describe("the candidates follow X's own settings and their state at each call (rulings e, f)", () => {
+    const allStates = () => judge.calls.map((c) => c.state).join("\n");
+    /** The scripted judge, with `before(n)` awaited (on another connection) before its n-th call (from 1) is answered. */
+    const hooked = (before: (n: number) => Promise<unknown>, p: (text: string) => number): Judge => {
+      let n = 0;
+      return {
+        async ask(state, questions) {
+          await before(++n);
+          return judge.answer(byText(p)).ask(state, questions);
+        },
+      };
+    };
+
+    test("X's memory off → no note is a candidate: no call, nothing listed; the guard still holds every vault note", async () => {
+      await note("喜欢的菜");
+      await note("我的银行卡密码是老家门牌号", { vault: true });
+      await note("自己的一条", { self: true });
+      await db.query("update agents set memory = false where principal_id = $1", [x]);
+      judge.answer(byText(() => 0.9));
+      expect(await notesPass(deps(), errand.id, 0, { full: FULL })).toBe("done");
+      expect(judge.calls).toHaveLength(0);
+      expect(await rows()).toEqual([]);
+      expect((await guardItems(db, errand.id)).map((i) => i.text)).toEqual(["我的银行卡密码是老家门牌号"]);
+    });
+
+    test("X's shared notes off → only X's own notes are candidates; A's notes reach no state", async () => {
+      await note("主人的一条");
+      await note("主人保险箱里的", { vault: true });
+      const mine = await note("自己的一条", { self: true });
+      await db.query("update agents set shared_notes = false where principal_id = $1", [x]);
+      judge.answer(byText(() => 0.9));
+      await notesPass(deps(), errand.id, 0, { full: FULL });
+      expect(allStates()).not.toContain("主人");
+      expect((await rows()).map((r) => r.note_id)).toEqual([mine]);
+    });
+
+    test("memory switched off while the pass judges → nothing is listed", async () => {
+      await note("喜欢的菜");
+      const j = hooked(() => db.query("update agents set memory = false where principal_id = $1", [x]), () => 0.9);
+      await notesPass(deps(config(), j), errand.id, 0, { full: FULL });
+      expect(judge.calls).toHaveLength(1);
+      expect(await rows()).toEqual([]);
+    });
+
+    test("exclude: a later batch's note placed in the vault by hand while the first call is pending is never sent", async () => {
+      const ids: string[] = [];
+      for (let i = 0; i < 25; i++) ids.push(await note(`第 ${i} 条`));
+      // Nothing overlaps FULL: the newest are asked first, so the oldest five are the second batch.
+      const later = ids[0]!;
+      const j = hooked((n) => (n === 1 ? db.query("update owner_notes set vault = true, vault_by = 'owner' where id = $1", [later]) : Promise.resolve()), () => 0.1);
+      await notesPass(deps(config({ unjudgedVault: "exclude" }), j), errand.id, 0, { full: FULL });
+      expect(judge.calls).toHaveLength(2);
+      expect(allStates()).not.toContain("第 0 条");
+      expect(stateNotes(1)).toHaveLength(4);
+    });
+
+    test("the instruction is read from A's text messages only: a file's caption among its call seqs is not in it", async () => {
+      await note("喜欢的菜");
+      const add = async (kind: string, text: string) => {
+        const seq = Number((await db.query<{ seq: string }>("update conversations set seq = seq + 1 where id = $1 returning seq::text", [own])).rows[0]!.seq);
+        await db.query("insert into messages (conversation_id, seq, sender_id, kind, body) values ($1, $2, $3, $4, jsonb_build_object('text', $5::text))", [own, seq, a.id, kind, text]);
+        return seq;
+      };
+      const s1 = await add("text", "让阿默去问问周六的安排");
+      const s2 = await add("file", "附件说明：花生过敏");
+      const run = await db.query<{ id: string }>(
+        "insert into agent_runs (purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, finished_at) values ('reply', 'done', $1, $2, $3, $3, 'own', 'human', now()) returning id",
+        [own, x, a.id],
+      );
+      await db.query(
+        "insert into errand_instructions (own_conversation_id, max_seq, call_seqs, ask_run_id, outcome, errand_id, revision) values ($1, $2, array[$3::bigint, $2::bigint], $4, 'started', $5, 0)",
+        [own, s2, s1, run.rows[0]!.id, errand.id],
+      );
+      await startNotesPass(deps(), errand.id);
+      expect(JSON.parse(judge.calls[0]!.state).instruction).toBe("让阿默去问问周六的安排");
+    });
   });
 
   test("ruling d: an expired worker finishing while the one that took over is still judging writes nothing and clears nothing", async () => {

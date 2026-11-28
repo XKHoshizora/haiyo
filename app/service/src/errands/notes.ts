@@ -1,4 +1,5 @@
 import type { Config } from "../config.ts";
+import type { Queryable } from "../db.ts";
 import { lockConversation } from "../conversations/store.ts";
 import { CJK_RUN, compared, queryForm, windows } from "../agents/tools/web/text.ts";
 import { exactTs } from "../memory/write.ts";
@@ -88,6 +89,37 @@ export async function notesOf(q: ErrandJudgeDeps["db"], ownerId: string, agentId
             g.vault and (g.vault_by = 'owner' or (select new_notes from setting) <> 'auto'), g.updated_at
        from agent_notes g where g.agent_id = $2`,
     [ownerId, agentId],
+  );
+  return rows.map((r) => ({ kind: r.kind, id: r.id, version: r.version, text: r.text, vault: r.vault, unjudged: r.unjudged, updatedAt: r.updated_at }));
+}
+
+/**
+ * The notes X may use in its ordinary replies, as they are now (ruling e; memory/store.ts `notesFor`, the usage rules): nothing while X's
+ * memory is off; A's notes only while X uses the shared ones; X's own. Under `exclude` the unjudged vault notes are left out. With `keys`,
+ * only those notes (`noteKey`): the pass reads its candidates again before each call (ruling f), in one statement each time.
+ */
+export async function candidatesOf(
+  q: Queryable,
+  ownerId: string,
+  agentId: string,
+  o: { exclude: boolean; keys?: readonly string[] },
+): Promise<PassNote[]> {
+  const ids = (kind: "owner" | "self") => (o.keys === undefined ? null : o.keys.filter((k) => k.startsWith(`${kind}:`)).map((k) => k.slice(kind.length + 1)));
+  const { rows } = await q.query<{ kind: "owner" | "self"; id: string; version: string; text: string; vault: boolean; unjudged: boolean; updated_at: Date }>(
+    `with setting as (select coalesce((select new_notes from accounts where principal_id = $1), 'auto') as new_notes),
+          x as (select a.memory, a.shared_notes from agents a where a.principal_id = $2 and a.deleted_at is null),
+          n as (
+            select 'owner' as kind, o.id, ${exactTs("o.updated_at")} as version, o.text, o.vault,
+                   o.vault and (o.vault_by = 'owner' or (select new_notes from setting) <> 'auto') as unjudged, o.updated_at
+              from owner_notes o, x
+             where o.owner_id = $1 and x.memory and x.shared_notes and ($3::uuid[] is null or o.id = any($3::uuid[]))
+            union all
+            select 'self', g.id, ${exactTs("g.updated_at")}, g.text, g.vault,
+                   g.vault and (g.vault_by = 'owner' or (select new_notes from setting) <> 'auto'), g.updated_at
+              from agent_notes g, x
+             where g.agent_id = $2 and x.memory and ($4::uuid[] is null or g.id = any($4::uuid[])))
+     select * from n where not ($5 and unjudged)`,
+    [ownerId, agentId, ids("owner"), ids("self"), o.exclude],
   );
   return rows.map((r) => ({ kind: r.kind, id: r.id, version: r.version, text: r.text, vault: r.vault, unjudged: r.unjudged, updatedAt: r.updated_at }));
 }
@@ -217,8 +249,10 @@ const VAULT_CALLS_AT_ONCE = 4;
  * `report` A answers (A14; the judge reads it, the tie never does):
  *  1. the lease (`leaseNotesPass`, `notesLeaseSeconds`): not taken → `leased`, nothing done (another pass holds it, or this revision's
  *     pass finished);
- *  2. A's notes and X's own; with `unjudgedVault = exclude` the unjudged ones (X3) are left out of every state, counted
- *     `errand_unjudged_excluded`; ranked (`ranked`: overlap with `full`, then newest); the first `notesPerCall × notesCalls` asked, in
+ *  2. the notes X may use in its ordinary replies (`candidatesOf`, ruling e: none with X's memory off, A's only with its shared notes on);
+ *     with `unjudgedVault = exclude` the unjudged ones (X3) are left out of every state, counted `errand_unjudged_excluded`; EACH CALL
+ *     reads its notes again just before it is made and sends only those still candidates, as they are then (ruling f); a note changed
+ *     between two of its calls counts no answer; ranked (`ranked`: overlap with `full`, then newest); the first `notesPerCall × notesCalls` asked, in
  *     batches of `notesPerCall`, one call each (`askNotes`: `use` of a note outside the vault, `related` of one in it) — a refused or failed
  *     call answers none of its batch; then the vault note question (`askVaultNote`: `typed` and `named` from one answer), one call per
  *     vault note, for the first `notesPerCall` vault notes asked. A pass is at most `notesCalls + notesPerCall` calls (6 + 20 by default);
@@ -249,44 +283,77 @@ export async function notesPass(
   const e = await readErrand(deps.db, errandId);
   if (!e) return "lost";
 
+  // The tie's rarity is counted over every note of A's and X's (`notesOf`); the candidates are only what X may use (ruling e).
   const all = await notesOf(deps.db, e.ownerId, e.initiatorId);
-  const judged = E.unjudgedVault === "exclude" ? all.filter((n) => !n.unjudged) : all;
-  if (judged.length < all.length) deps.log.info({ metric: "errand_unjudged_excluded", n: all.length - judged.length }, "unjudged vault notes were left out of an errand's notes pass");
-  const asked = ranked(judged, o.full).slice(0, E.notesPerCall * E.notesCalls);
+  const exclude = E.unjudgedVault === "exclude";
+  const usable = await candidatesOf(deps.db, e.ownerId, e.initiatorId, { exclude: false });
+  const judged = exclude ? usable.filter((n) => !n.unjudged) : usable;
+  if (judged.length < usable.length) deps.log.info({ metric: "errand_unjudged_excluded", n: usable.length - judged.length }, "unjudged vault notes were left out of an errand's notes pass");
+  const ranks = ranked(judged, o.full).slice(0, E.notesPerCall * E.notesCalls);
   // The parties' names BEFORE any call (ruling c): with those after the calls, what the recipient exclusion and the tie read.
   const namesBefore = await namesOf(deps.db, errandId);
 
-  // What some call answered of each note asked (a note of a batch whose call answered is here, possibly with nothing).
-  const got = new Map<PassNote, NoteAnswers>();
-  for (let at = 0; at < asked.length; at += E.notesPerCall) {
-    const batch = asked.slice(at, at + E.notesPerCall);
+  /** Each note as last sent to the judge (by `noteKey`): read again just before its call, so only its state at that moment counts. */
+  const sent = new Map<string, PassNote>();
+  /** Notes whose text, version or vault state changed between two of their calls: their answers are of different notes, so none counts. */
+  const spoiled = new Set<string>();
+  /** What some call answered of each note sent (a note of a batch whose call answered is here, possibly with nothing). */
+  const got = new Map<string, NoteAnswers>();
+  /**
+   * `notes` as they are now and still candidates (ruling f: under `exclude`, a note placed in the vault by hand since is not; ruling e:
+   * nor any note once X's memory or shared notes are off), in their order; recorded as sent.
+   */
+  const fresh = async (notes: readonly PassNote[]): Promise<PassNote[]> => {
+    if (notes.length === 0) return [];
+    const now = new Map((await candidatesOf(deps.db, e.ownerId, e.initiatorId, { exclude, keys: notes.map(noteKey) })).map((n) => [noteKey(n), n]));
+    const out: PassNote[] = [];
+    for (const old of notes) {
+      const key = noteKey(old);
+      const n = now.get(key);
+      if (n === undefined) continue;
+      const before = sent.get(key);
+      if (before !== undefined && (before.version !== n.version || before.vault !== n.vault)) spoiled.add(key);
+      sent.set(key, n);
+      out.push(n);
+    }
+    return out;
+  };
+
+  for (let at = 0; at < ranks.length; at += E.notesPerCall) {
+    const batch = await fresh(ranks.slice(at, at + E.notesPerCall));
+    if (batch.length === 0) continue;
     const answers = await askNotes(deps, e.ownerId, { instruction: o.full, ...(o.report !== undefined ? { report: o.report } : {}) }, batch.map((note, i) => ({ key: keyOf(i), text: note.text, vault: note.vault })));
     if (answers === null) continue;
-    batch.forEach((note, i) => got.set(note, answers.get(keyOf(i)) ?? {}));
+    batch.forEach((note, i) => got.set(noteKey(note), answers.get(keyOf(i)) ?? {}));
   }
-  // The vault note question: one call per vault note, for the first `notesPerCall` vault notes asked (in rank order), `VAULT_CALLS_AT_ONCE`
-  // at a time. Its one answer gives `typed` and `named`; the instruction is A's words only (an extension's report is never in it).
-  const vaultAsked = asked.filter((n) => n.vault).slice(0, E.notesPerCall);
+  // The vault note question: one call per vault note, for the first `notesPerCall` vault notes sent (in rank order), `VAULT_CALLS_AT_ONCE`
+  // at a time, each read again just before. Its one answer gives `typed` and `named`; the instruction is A's words only (an extension's
+  // report is never in it).
+  const vaultAsked = ranks.map((n) => sent.get(noteKey(n))).filter((n): n is PassNote => n !== undefined && n.vault).slice(0, E.notesPerCall);
   for (let at = 0; at < vaultAsked.length; at += VAULT_CALLS_AT_ONCE) {
-    const chunk = vaultAsked.slice(at, at + VAULT_CALLS_AT_ONCE);
+    const chunk = (await fresh(vaultAsked.slice(at, at + VAULT_CALLS_AT_ONCE))).filter((n) => n.vault);
     const answers = await Promise.all(chunk.map((note) => askVaultNote(deps, e.ownerId, o.full, note.text)));
     chunk.forEach((note, i) => {
-      if (answers[i] !== null) got.set(note, { ...(got.get(note) ?? {}), ...answers[i] });
+      if (answers[i] !== null) got.set(noteKey(note), { ...(got.get(noteKey(note)) ?? {}), ...answers[i] });
     });
   }
-  const answered = asked.filter((note) => got.has(note)).map((note) => ({ note, answers: got.get(note)! }));
+  /** Every note sent, as last sent and unchanged between its calls, with what was answered of it (nothing when no call answered). */
+  const asked = ranks
+    .map((n) => sent.get(noteKey(n)))
+    .filter((n): n is PassNote => n !== undefined && !spoiled.has(noteKey(n)))
+    .map((note) => ({ note, answers: got.get(noteKey(note)) }));
 
   const listed = new Map<PassNote, Listed>();
   const useCap = revision > 0 ? E.extensionUse : E.notesUse;
-  answered
-    .filter((a) => !a.note.vault && notePasses(deps.config, "use", a.answers.use))
-    .sort((p, q) => q.answers.use! - p.answers.use!)
+  asked
+    .filter((a) => !a.note.vault && notePasses(deps.config, "use", a.answers?.use))
+    .sort((p, q) => q.answers!.use! - p.answers!.use!)
     .slice(0, useCap)
     .forEach((a) => listed.set(a.note, "use"));
   const names = unionNames(namesBefore, await namesOf(deps.db, errandId));
-  // Every vault candidate goes to the rule, answered or not: a note about the recipient's side is offered whatever came back (ruling c).
-  const vault = vaultRule({ config: deps.config, asked: asked.filter((n) => n.vault).map((note) => ({ note, answers: got.get(note) ?? {} })), all, full: o.full, strong: e.strong, ...names });
-  for (const note of asked) {
+  // Every vault note sent goes to the rule, answered or not: a note about the recipient's side is offered whatever came back (ruling c).
+  const vault = vaultRule({ config: deps.config, asked: asked.filter((a) => a.note.vault).map((a) => ({ note: a.note, answers: a.answers ?? {} })), all, full: o.full, strong: e.strong, ...names });
+  for (const { note } of asked) {
     const how = vault.get(noteKey(note));
     if (note.vault && how !== undefined) listed.set(note, how);
   }
@@ -301,6 +368,13 @@ export async function notesPass(
     // Still this pass's lease (the row is held): another worker took over after this one's ran out → lost, nothing written or cleared.
     const holder = await t.query<{ token: string | null }>(`select ${exactTs("notes_started_at")} as token from errands where id = $1`, [errandId]);
     if (holder.rows[0]?.token !== lease) return false;
+    // Only notes that are still candidates, at the version and vault state the judge read (ruling e: X's memory or shared notes turned
+    // off during the pass lists nothing of them).
+    const still = new Map((await candidatesOf(t, now.ownerId, now.initiatorId, { exclude, keys: [...listed.keys()].map(noteKey) })).map((n) => [noteKey(n), n]));
+    for (const n of [...listed.keys()]) {
+      const s = still.get(noteKey(n));
+      if (s === undefined || s.version !== n.version || s.vault !== n.vault) listed.delete(n);
+    }
     const rows = [...listed];
     if (rows.length > 0) {
       await t.query(
@@ -369,14 +443,16 @@ function unionNames(p: Names, q: Names): Names {
 
 /**
  * The pass for an errand's current revision, from its instruction (the `started` hook of the ask, and the sweep's, A12): the full text of
- * A's messages at that revision's instruction's call seqs (quotes included), joined by a line break. Nothing when the errand is gone.
+ * A's TEXT messages at that revision's instruction's call seqs (quotes included; a file's caption is not A's instruction, as the ask reads
+ * it: ask.ts `typedBy`), joined by a line break. Nothing when the errand is gone.
  */
 export async function startNotesPass(deps: NotesDeps, errandId: string): Promise<"done" | "leased" | "lost"> {
   const e = await readErrand(deps.db, errandId);
   if (!e) return "lost";
   const { rows } = await deps.db.query<{ text: string | null }>(
     `select string_agg(coalesce(m.body ->> 'text', ''), E'\\n' order by m.seq) as text
-       from errand_instructions i join messages m on m.conversation_id = i.own_conversation_id and m.seq = any(i.call_seqs) and m.sender_id = $2
+       from errand_instructions i
+       join messages m on m.conversation_id = i.own_conversation_id and m.seq = any(i.call_seqs) and m.sender_id = $2 and m.kind = 'text'
       where i.errand_id = $1 and i.revision = $3`,
     [errandId, e.ownerId, e.revision],
   );
