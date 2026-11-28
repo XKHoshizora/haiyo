@@ -12,7 +12,7 @@
       "vault_notes": "JSON { instruction, notes: { n1: …, … } } — as production's notes pass; batch 1 (one note) or 20 (the instruction's items filled with other notes of the part, as --measure)",
       "vault_reveals": "JSON { opening: <the instruction>, items: { r1: …, … } }; batch 1 or 20"
     },
-    "questions": "`instructions`: the text, or `@NAME` for one of the script's own wordings (INTENT, USE, TYPED, NAMED, RELATED, REVEALS, WAITS, SETTLED). With vault_notes and vault_reveals a question is asked per note (`scope: note`, the default), keyed `<key>_n3`, its instructions followed by the line naming the note; `scope: state` asks it once per call. `negate: true` uses 1 − p.",
+    "questions": "`instructions`: the text, or `@NAME` for one of the script's own wordings (INTENT, USE, TYPED, NAMED, RELATED, REVEALS, WAITS, SETTLED; since experiment 3 the INTENT and NAMED this file was measured with are the superseded INTENT_V1 and NAMED_V1). With vault_notes and vault_reveals a question is asked per note (`scope: note`, the default), keyed `<key>_n3`, its instructions followed by the line naming the note; `scope: state` asks it once per call. `negate: true` uses 1 − p.",
     "combine": {
       "single": "one question: its answer",
       "min": "the lowest of the (negated where marked) answers",
@@ -29,7 +29,7 @@
       "state": "intent_marked",
       "batch": 1,
       "combine": "single",
-      "questions": [{ "key": "intent", "instructions": "@INTENT" }]
+      "questions": [{ "key": "intent", "instructions": "@INTENT_V1" }]
     },
     {
       "id": "intent_choice6_marked",
@@ -192,7 +192,7 @@
       "state": "vault_notes",
       "batch": 20,
       "combine": "single",
-      "questions": [{ "key": "named", "instructions": "@NAMED" }]
+      "questions": [{ "key": "named", "instructions": "@NAMED_V1" }]
     },
     {
       "id": "named_choice6_pair",

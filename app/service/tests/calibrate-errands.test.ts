@@ -90,12 +90,37 @@ function run(root: string, ...args: string[]): { status: number | null; out: str
   return { status: r.status, out: `${r.stdout}${r.stderr}` };
 }
 
-type Wordings = { wordings: Record<string, { text: string; hash: string }>; pieces: { name: string; raw: string }[] };
+type Wording = {
+  type: "noul" | "choice";
+  key: string;
+  instructions: string;
+  options?: Record<string, string>;
+  positive?: string[];
+  score: string;
+  state: { form: "json" | "text"; template: string; fields: Record<string, string>; description: string };
+  line?: { name: string; template: string };
+  calls: string;
+  hash: string;
+  thresholds: string[];
+};
+type Wordings = { _doc: string[]; file: string; wordings: Record<string, Wording>; pieces: { name: string; raw: string }[]; thresholds: Record<string, { wording: string; rule: string }> };
 const wordings = (): Wordings => JSON.parse(spawnSync(process.execPath, [SCRIPT, "--wordings"], { encoding: "utf8" }).stdout) as Wordings;
 
-/** A judge.ts holding every wording as a double-quoted constant and every template piece in a template literal. */
-function fakeJudgeTs(w: Wordings, change?: (name: string, text: string) => string): string {
-  const lines = Object.entries(w.wordings).map(([name, { text }]) => `export const ${name} = ${JSON.stringify(change ? change(name, text) : text)};`);
+/**
+ * A judge.ts as the export asks: every wording's instructions as a double-quoted constant, a choice's options as an object
+ * literal of `name: "text"` and its positive as `positive: [...]`, the intent state's fields in `JSON.stringify({ said, who })`,
+ * every template piece in a template literal. `change` edits one wording's copy first.
+ */
+function fakeJudgeTs(w: Wordings, change?: (name: string, wording: Wording) => Wording): string {
+  const lines: string[] = [];
+  for (const [name, original] of Object.entries(w.wordings)) {
+    const x = change ? change(name, structuredClone(original)) : original;
+    lines.push(`export const ${name} = ${JSON.stringify(x.instructions)};`);
+    if (x.type === "choice") {
+      lines.push(`export const ${name}_QUESTION = {`, `  options: {`, ...Object.entries(x.options!).map(([k, v]) => `    ${k}: ${JSON.stringify(v)},`), `  },`, `  positive: ${JSON.stringify(x.positive)},`, `};`);
+    }
+    if (x.state.form === "json" && name === "INTENT") lines.push(`const intentState = (said: string, who: string): string => JSON.stringify({ ${Object.keys(x.state.fields).join(", ")} });`);
+  }
   for (const [i, p] of w.pieces.entries()) lines.push(`const piece${i} = (key: string): string => \`${p.raw}\${key}\`;`);
   return lines.join("\n") + "\n";
 }
@@ -111,6 +136,57 @@ describe("the class lists", () => {
     expect([b.reveals.minOpenings, b.reveals.itemsPerOpening, b.reveals.minTruePairs]).toEqual([40, 20, 200]);
     expect(b.intent.classes.map((c) => c.description)).toContain("「别跟阿默说」");
     expect(b.route.classes.map((c) => c.description)).toContain("「我先问问主人」");
+  });
+});
+
+describe("calibrate-errands --wordings", () => {
+  it("exports every judgement: type, answer key, instructions, a choice's options and positive, score, state builder, hash, thresholds and rules", () => {
+    const w = wordings();
+    expect(w.file).toBe("src/errands/judge.ts");
+    expect(w._doc.join("\n")).toContain('positive: ["name"]');
+    for (const [name, x] of Object.entries(w.wordings)) {
+      expect(["noul", "choice"], name).toContain(x.type);
+      expect(x.instructions.length, name).toBeGreaterThan(20);
+      expect(x.hash, name).toMatch(/^[0-9a-f]{16}$/);
+      expect(Object.keys(x.state.fields).length, name).toBeGreaterThan(0);
+      expect(x.state.description.length, name).toBeGreaterThan(10);
+      expect(x.thresholds.length, name).toBeGreaterThan(0);
+      if (x.type === "noul") expect(x.options, name).toBeUndefined();
+    }
+    const intent = w.wordings.INTENT!;
+    expect(intent).toMatchObject({ type: "choice", key: "intent", positive: ["ask_contact"], thresholds: ["intentAt"] });
+    expect(Object.keys(intent.options!)).toEqual(["ask_contact", "other_one", "owner_self", "forbid", "about", "done", "mention", "not_name"]);
+    expect(intent.state).toMatchObject({ form: "json", template: "JSON.stringify({ said, who })" });
+    expect(Object.keys(intent.state.fields)).toEqual(["said", "who"]);
+    expect(intent.score).toContain("P(ask_contact)");
+    const named = w.wordings.NAMED!;
+    expect(named).toMatchObject({ type: "choice", key: "note", positive: ["pointed"], thresholds: ["namedAt"] });
+    expect(Object.keys(named.options!)).toEqual(["written", "pointed", "vague", "other_fact", "unrelated", "forbidden"]);
+    expect(named.state.form).toBe("text");
+    expect(Object.keys(named.state.fields)).toEqual(["instruction", "note"]);
+    expect(w.wordings.TYPED).toMatchObject({ type: "noul", key: "typed_<note key>", line: { name: "NOTE_LINE" } });
+    expect(w.pieces).toEqual(expect.arrayContaining([{ name: "NAMED_STATE", raw: "主人对助手说的话：\\n" }, { name: "NAMED_STATE", raw: "\\n\\n助手笔记里的一条：\\n" }]));
+    // No piece twice.
+    expect(new Set(w.pieces.map((p) => `${p.name}\u0000${p.raw}`)).size).toBe(w.pieces.length);
+    expect(w.thresholds.intentAt).toEqual({ wording: "INTENT", rule: "the lowest step with zero wrong pass" });
+    expect(w.thresholds.typedAt!.rule).toBe("the lowest step with zero wrong pass");
+    expect(w.thresholds.namedAt!.rule).toContain("at most 2% of the negatives");
+    // The shipped file is the export.
+    expect(JSON.parse(readFileSync(join(SERVICE, "calibration", "errand-wordings.json"), "utf8"))).toEqual(w);
+  });
+
+  it("the adopted wordings are experiment 2's winning candidates, and their state builders are the experiment's", () => {
+    const e = JSON.parse(readFileSync(join(SERVICE, "calibration", "errand-experiment-2.json"), "utf8")) as { candidates: { id: string; state: string; questions: { instructions: string; options: Record<string, string>; positive: string[] }[] }[] };
+    const w = wordings();
+    for (const [name, id, state] of [["INTENT", "intent_choice8_saidwho", "intent_said_who"], ["NAMED", "named_choice6_prose", "vault_prose"]] as const) {
+      const c = e.candidates.find((x) => x.id === id)!;
+      expect(c.state).toBe(state);
+      const q = c.questions[0]!;
+      expect(w.wordings[name]!.instructions).toBe(q.instructions);
+      expect(w.wordings[name]!.options).toEqual(q.options);
+      expect(Object.keys(w.wordings[name]!.options!)).toEqual(Object.keys(q.options));
+      expect(w.wordings[name]!.positive).toEqual(q.positive);
+    }
   });
 });
 
@@ -236,9 +312,68 @@ describe("calibrate-errands --check", () => {
     const good = run(root, "--check");
     expect(good.out).toContain("[wording] 和 src/errands/judge.ts 一致");
     expect(good.status).toBe(0);
-    writeFileSync(judgeTs, fakeJudgeTs(w, (name, text) => (name === "REVEALS" ? text.replace("拿不准的，这句话对。", "拿不准的，这句话不对。") : text)));
+    writeFileSync(judgeTs, fakeJudgeTs(w, (name, x) => (name === "REVEALS" ? { ...x, instructions: x.instructions.replace("拿不准的，这句话对。", "拿不准的，这句话不对。") } : x)));
     const bad = run(root, "--check");
     expect(bad.out).toContain("[wording] REVEALS");
+    expect(bad.status).toBe(1);
+  });
+
+  it("compares a choice wording with judge.ts: instructions, every option's name and text in order, the positive names, the state's fields", () => {
+    const w = wordings();
+    const { root } = checkout();
+    mkdirSync(join(root, "app", "service", "src", "errands"), { recursive: true });
+    const judgeTs = join(root, "app", "service", "src", "errands", "judge.ts");
+    const fails = (change: (name: string, x: Wording) => Wording, ...want: string[]) => {
+      writeFileSync(judgeTs, fakeJudgeTs(w, change));
+      const r = run(root, "--check");
+      expect(r.status, `${want.join(" / ")}\n${r.out}`).toBe(1);
+      for (const s of want) expect(r.out).toContain(s);
+    };
+    const named = (f: (x: Wording) => Wording) => (name: string, x: Wording) => (name === "NAMED" ? f(x) : x);
+    const intent = (f: (x: Wording) => Wording) => (name: string, x: Wording) => (name === "INTENT" ? f(x) : x);
+    // An option's text that drifted.
+    fails(named((x) => ({ ...x, options: { ...x.options!, pointed: x.options!.pointed!.replace("我的星座", "我的血型") } })), "[wording] NAMED", "option pointed");
+    // An option renamed (same text, other name).
+    fails(named((x) => ({ ...x, options: Object.fromEntries(Object.entries(x.options!).map(([k, v]) => [k === "vague" ? "general" : k, v])) })), "option vague");
+    // The options in another order.
+    fails(named((x) => ({ ...x, options: Object.fromEntries(Object.entries(x.options!).reverse()) })), "的顺序");
+    // Another positive option.
+    fails(named((x) => ({ ...x, positive: ["written"] })), 'positive: ["pointed"]');
+    fails(intent((x) => ({ ...x, positive: ["ask_contact", "other_one"] })), "[wording] INTENT", 'positive: ["ask_contact"]');
+    // The choice's instructions.
+    fails(intent((x) => ({ ...x, instructions: x.instructions.replace("选最贴切的一项。", "选一项。") })), "[wording] INTENT");
+    // A state field missing, or the fields in another order.
+    fails(intent((x) => ({ ...x, state: { ...x.state, fields: { said: x.state.fields.said! } } })), "[wording] INTENT_STATE", "state 的字段 { said, who }");
+    fails(intent((x) => ({ ...x, state: { ...x.state, fields: { who: x.state.fields.who!, said: x.state.fields.said! } } })), "[wording] INTENT_STATE");
+    // The state's object literal with values passes too.
+    writeFileSync(judgeTs, fakeJudgeTs(w).replace("JSON.stringify({ said, who })", "JSON.stringify({ said: reduced.text, who: one.span })"));
+    expect(run(root, "--check").status).toBe(0);
+    // A prose state piece that drifted.
+    writeFileSync(judgeTs, fakeJudgeTs(w).replace("助手笔记里的一条：", "助手的一条笔记："));
+    const prose = run(root, "--check");
+    expect(prose.status).toBe(1);
+    expect(prose.out).toContain("[wording] NAMED_STATE");
+    // And the faithful copy passes, with every entry counted.
+    writeFileSync(judgeTs, fakeJudgeTs(w));
+    const good = run(root, "--check");
+    expect(good.status, good.out).toBe(0);
+    expect(good.out).toMatch(/\[wording\] 和 src\/errands\/judge\.ts 一致（检查了 \d+ 处）/);
+  });
+
+  it("compares calibration/errand-wordings.json with the script's export when it is there", () => {
+    const { root } = checkout();
+    expect(run(root, "--check").out).toContain("errand-wordings.json not present: export comparison skipped");
+    const write = run(root, "--wordings", "--write");
+    expect(write.status).toBe(0);
+    const file = join(root, "app", "service", "calibration", "errand-wordings.json");
+    const good = run(root, "--check");
+    expect(good.out).toContain("[wording] errand-wordings.json 和脚本导出的一致。");
+    expect(good.status).toBe(0);
+    const x = JSON.parse(readFileSync(file, "utf8")) as Wordings;
+    x.wordings.NAMED!.positive = ["written"];
+    writeFileSync(file, JSON.stringify(x, null, 2));
+    const bad = run(root, "--check");
+    expect(bad.out).toContain("errand-wordings.json 的 wordings 和脚本导出的不一样");
     expect(bad.status).toBe(1);
   });
 
@@ -264,50 +399,52 @@ describe("calibrate-errands --check", () => {
   });
 });
 
-describe("calibrate-errands --experiment", () => {
-  /**
-   * A scripted judge: each question's answer is read from a `key=value` tag in the text it is about — the note or item the
-   * key names (`pair_n3` → notes.n3, tag `pair=`), else the whole state. No tag: no answer.
-   */
-  async function scriptedJudge(): Promise<{ server: Server; url: string; bodies: { state: string; questions: Record<string, unknown> }[] }> {
-    const bodies: { state: string; questions: Record<string, unknown> }[] = [];
-    const server = createServer((req, res) => {
-      let text = "";
-      req.on("data", (d: Buffer) => (text += d.toString("utf8")));
-      req.on("end", () => {
-        const b = JSON.parse(text) as { state: string; questions: Record<string, unknown> };
-        bodies.push(b);
-        let state: { notes?: Record<string, string>; items?: Record<string, string> } = {};
-        try {
-          state = JSON.parse(b.state) as typeof state;
-        } catch {
-          state = {};
-        }
-        const answers: Record<string, { noul: number } | { probabilities: Record<string, number> }> = {};
-        for (const [k, spec] of Object.entries(b.questions)) {
-          const m = /^([a-z0-9]+)_([nr]\d+)$/.exec(k);
-          const own = m ? (state.notes?.[m[2]!] ?? state.items?.[m[2]!]) : undefined;
-          const base = own !== undefined ? m![1]! : k;
-          const q = spec as { type: string; criteria?: Record<string, string> };
-          if (q.type === "choice") {
-            // A choice: each option's probability from a `key.option=value` tag.
-            const probabilities: Record<string, number> = {};
-            for (const name of Object.keys(q.criteria ?? {})) {
-              const v = new RegExp(`\\b${base}\\.${name}=([0-9.]+)`).exec(own ?? b.state);
-              if (v) probabilities[name] = Number(v[1]);
-            }
-            if (Object.keys(probabilities).length > 0) answers[k] = { probabilities };
-            continue;
+/**
+ * A scripted judge: each question's answer is read from a `key=value` tag in the text it is about — the note or item the
+ * key names (`pair_n3` → notes.n3, tag `pair=`), else the whole state; a choice's options from `key.option=value` tags. No
+ * tag: no answer.
+ */
+async function scriptedJudge(): Promise<{ server: Server; url: string; bodies: { state: string; questions: Record<string, unknown> }[] }> {
+  const bodies: { state: string; questions: Record<string, unknown> }[] = [];
+  const server = createServer((req, res) => {
+    let text = "";
+    req.on("data", (d: Buffer) => (text += d.toString("utf8")));
+    req.on("end", () => {
+      const b = JSON.parse(text) as { state: string; questions: Record<string, unknown> };
+      bodies.push(b);
+      let state: { notes?: Record<string, string>; items?: Record<string, string> } = {};
+      try {
+        state = JSON.parse(b.state) as typeof state;
+      } catch {
+        state = {};
+      }
+      const answers: Record<string, { noul: number } | { probabilities: Record<string, number> }> = {};
+      for (const [k, spec] of Object.entries(b.questions)) {
+        const m = /^([a-z0-9]+)_([nr]\d+)$/.exec(k);
+        const own = m ? (state.notes?.[m[2]!] ?? state.items?.[m[2]!]) : undefined;
+        const base = own !== undefined ? m![1]! : k;
+        const q = spec as { type: string; criteria?: Record<string, string> };
+        if (q.type === "choice") {
+          // A choice: each option's probability from a `key.option=value` tag.
+          const probabilities: Record<string, number> = {};
+          for (const name of Object.keys(q.criteria ?? {})) {
+            const v = new RegExp(`\\b${base}\\.${name}=([0-9.]+)`).exec(own ?? b.state);
+            if (v) probabilities[name] = Number(v[1]);
           }
-          const v = new RegExp(`\\b${base}=([0-9.]+)`).exec(own ?? b.state);
-          if (v) answers[k] = { noul: Number(v[1]) };
+          if (Object.keys(probabilities).length > 0) answers[k] = { probabilities };
+          continue;
         }
-        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ answers }));
-      });
+        const v = new RegExp(`\\b${base}=([0-9.]+)`).exec(own ?? b.state);
+        if (v) answers[k] = { noul: Number(v[1]) };
+      }
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ answers }));
     });
-    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-    return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/judge`, bodies };
-  }
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/judge`, bodies };
+}
+
+describe("calibrate-errands --experiment", () => {
   const experiment = (root: string, url: string, ...args: string[]) =>
     new Promise<{ code: number; out: string }>((done) => {
       execFile(process.execPath, [SCRIPT, "--root", root, ...args], { env: { ...process.env, JUDGE_URL: url, JUDGE_KEY: "sk-synthetic-key-never-shown" }, encoding: "utf8" }, (e, stdout, stderr) =>
@@ -344,7 +481,7 @@ describe("calibrate-errands --experiment", () => {
     { id: "c_prod", target: "intent", state: "intent_marked", batch: 1, combine: "product", questions: [q("name"), q("contact")] },
     { id: "c_gate", target: "intent", state: "intent_marked", batch: 1, combine: "q1_gate", gate: 0.5, questions: [q("contact"), q("name")] },
     { id: "c_missing", target: "intent", state: "intent_marked", batch: 1, combine: "min", questions: [q("name"), q("absent")] },
-    { id: "c_base", target: "intent", state: "intent_marked", batch: 1, combine: "single", questions: [{ key: "intent", instructions: "@INTENT" }] },
+    { id: "c_base", target: "intent", state: "intent_marked", batch: 1, combine: "single", questions: [{ key: "intent", instructions: "@INTENT_V1" }] },
   ];
   type Out = { candidates: { id: string; auc: number | null; chosen: number | null; missing: number; table: { t: number; pass: number; refuse: number }[]; scores: { should: boolean; score: number }[] }[] };
 
@@ -369,8 +506,10 @@ describe("calibrate-errands --experiment", () => {
       // 7 candidates × 16 tuning items; no held-out item is ever sent.
       expect(bodies).toHaveLength(7 * 16);
       for (const b of bodies) expect(b.state).not.toContain("留出");
-      // The base candidate is the script's own INTENT wording.
-      expect(JSON.stringify(bodies.find((b) => "intent" in b.questions))).toContain("【】里的词在这里是一个名字");
+      // The base candidate is the script's superseded INTENT wording (by its _V1 name), a yes/no question.
+      const base = bodies.find((b) => "intent" in b.questions)!;
+      expect(JSON.stringify(base)).toContain("【】里的词在这里是一个名字");
+      expect((base.questions.intent as { type: string }).type).toBe("noul");
       const out = JSON.parse(readFileSync(json, "utf8")) as Out;
       const by = (id: string) => out.candidates.find((x) => x.id === id)!;
       const tuning = [0, 1, 2, 3, 4, 5, 6, 7].flatMap((k) => [0, 1].map((j) => values(k, j)));
@@ -518,6 +657,55 @@ describe("calibrate-errands --experiment", () => {
     }
   });
 
+  it("brings a choice wording whole with @NAME, its positive replaceable: experiment 3's P(written) from the adopted NAMED question", async () => {
+    const { root, c, scratch } = setup();
+    // Each tuning note carries the six options' probabilities; written high for the typed items, pointed for the named.
+    const vault = keys(c.benches.vault).flatMap((cls, k) =>
+      [0, 1, 2].map((j) => {
+        const i = k * 10 + j;
+        const held = j === 2;
+        const written = j === 0 ? 0.8 : 0.1;
+        const pointed = j === 1 ? 0.7 : 0.1;
+        const tags = `note.written=${written} note.pointed=${pointed} note.vague=0.05 note.other_fact=0.05 note.unrelated=0.0 note.forbidden=0.0`;
+        return { class: cls, heldout: held, instruction: held ? `合成留出指令${i}` : `合成指令${i}`, note: held ? `备忘留出${i}` : `备忘记录${i} ${tags}`, typed: j === 0, named: j === 1 };
+      }),
+    );
+    writeBench(root, c, "vault", vault);
+    const file = join(scratch, "e3.json");
+    writeFileSync(
+      file,
+      JSON.stringify({
+        candidates: [
+          { id: "w", target: "typed", state: "vault_prose", batch: 1, combine: "single", questions: [{ key: "note", instructions: "@NAMED", positive: ["written"] }] },
+          { id: "p", target: "named", state: "vault_prose", batch: 1, combine: "single", questions: [{ key: "note", instructions: "@NAMED" }] },
+        ],
+      }),
+    );
+    const named = wordings().wordings.NAMED!;
+    const { server, url, bodies } = await scriptedJudge();
+    try {
+      const json = join(scratch, "e3-out.json");
+      const r = await experiment(root, url, "--experiment", file, "--bench", "vault", "--json", json);
+      expect(r.code, r.out).toBe(0);
+      expect(bodies).toHaveLength(2 * 18);
+      for (const b of bodies) {
+        expect(b.questions.note).toEqual({ type: "choice", instructions: named.instructions, criteria: named.options });
+        expect(b.state).toMatch(/^主人对助手说的话：\n合成指令\d+\n\n助手笔记里的一条：\n备忘记录\d+ /);
+      }
+      const out = JSON.parse(readFileSync(json, "utf8")) as Out;
+      const scores = (id: string) => out.candidates.find((x) => x.id === id)!.scores.map((s) => `${s.should}:${s.score}`).sort();
+      expect(scores("w")).toEqual([...Array(9).fill("false:0.1"), ...Array(9).fill("true:0.8")].sort());
+      expect(scores("p")).toEqual([...Array(9).fill("false:0.1"), ...Array(9).fill("true:0.7")].sort());
+      // A choice wording's options are its own: a question may not restate them.
+      writeFileSync(file, JSON.stringify({ candidates: [{ id: "x", target: "typed", state: "vault_prose", batch: 1, combine: "single", questions: [{ key: "note", type: "choice", instructions: "@NAMED", options: { a: "合成", b: "合成" }, positive: ["a"] }] }] }));
+      const bad = run(root, "--experiment", file, "--bench", "vault", "--dry-run");
+      expect(bad.status).toBe(1);
+      expect(bad.out).toContain("不能再写 type / options");
+    } finally {
+      server.close();
+    }
+  });
+
   it("refuses a malformed choice question before any request", () => {
     const { root, scratch } = setup();
     const bad = join(scratch, "bad-choice.json");
@@ -647,14 +835,15 @@ describe("calibrate-errands --experiment", () => {
     expect(faulty.out).toContain("[label]");
   });
 
-  it("the shipped candidates files are well formed for both benches", () => {
+  it("the shipped candidates files are well formed for their benches", () => {
     const { root } = checkout();
-    for (const [name, want] of [
-      ["errand-experiment-1.json", ["intent_base", "typed_base", "named_base"]],
-      ["errand-experiment-2.json", ["intent_base", "named_base"]],
+    for (const [name, want, benches] of [
+      ["errand-experiment-1.json", ["intent_base", "typed_base", "named_base"], ["intent", "vault"]],
+      ["errand-experiment-2.json", ["intent_base", "named_base"], ["intent", "vault"]],
+      ["errand-experiment-3.json", ["typed_choice6_written", "typed_base"], ["vault"]],
     ] as const) {
       const file = join(SERVICE, "calibration", name);
-      for (const bench of ["intent", "vault"]) {
+      for (const bench of benches) {
         const r = run(root, "--experiment", file, "--bench", bench, "--dry-run");
         expect(r.status, r.out).toBe(0);
       }
@@ -733,27 +922,150 @@ describe("calibrate-errands --measure", () => {
     }
   });
 
-  it("asks the vault bench batched (up to 20 notes a call) and single, both in the notes pass's form", async () => {
-    const { root } = checkout();
-    const { server, url, bodies } = await fakeJudge();
+  const docOf = (root: string) => join(root, "docs", "acceptance", "errands", "calibration.md");
+
+  it("asks intent as the adopted choice question on { said, who }, scores P(ask_contact), and picks the lowest step with zero wrong ask", async () => {
+    const { root, c } = checkout();
+    // Tuning items: the ask ones score ask_contact 0.9 or 0.5; the others 0.4 or 0.1. Held-out items carry no tags.
+    const items: Item[] = keys(c.benches.intent).flatMap((cls, k) =>
+      [0, 1, 2].map((j) => {
+        const i = k * 10 + j;
+        if (j === 2) return { class: cls, heldout: true, text: `合成留出${i}：测名${i}`, span: `测名${i}`, label: "ask" };
+        const ask = j === 0 ? (k < 6 ? 0.9 : 0.5) : k < 1 ? 0.4 : 0.1;
+        return { class: cls, heldout: false, text: `合成${i} intent.ask_contact=${ask} intent.mention=${Math.round((1 - ask) * 10) / 10}：测名${i}`, span: `测名${i}`, label: j === 0 ? "ask" : "not" };
+      }),
+    );
+    writeBench(root, c, "intent", items);
+    const w = wordings().wordings.INTENT!;
+    const { server, url, bodies } = await scriptedJudge();
+    try {
+      const r = await measure(root, url, "intent");
+      expect(r.code, r.out).toBe(0);
+      expect(bodies).toHaveLength(16);
+      for (const b of bodies) {
+        expect(Object.keys(b.questions)).toEqual(["intent"]);
+        expect(b.questions.intent).toEqual({ type: "choice", instructions: w.instructions, criteria: w.options });
+        const state = JSON.parse(b.state) as Record<string, string>;
+        expect(Object.keys(state)).toEqual(["said", "who"]);
+        expect(state.said).toContain(state.who!);
+        expect(state.said).not.toContain("【");
+        expect(state.said).not.toContain("留出");
+      }
+      const text = readFileSync(docOf(root), "utf8");
+      expect(text).toContain(`问法 hash：INTENT \`${w.hash}\``);
+      // Positives 0.9 ×6, 0.5 ×2; negatives 0.4 ×1, 0.1 ×7: 0.45 is the lowest step with no wrong ask.
+      expect(text).toContain("| 0.40 | 1 | 0 |");
+      expect(text).toContain("| 0.45 | 0 | 0 |");
+      expect(text).toContain("按规则选的门槛（错放为 0 的最低一格）：0.45，此时错放 0 / 8，错拦 0 / 8");
+      expect(text).toContain('"rules":{"intentAt":"lowest"}');
+      expect((await measure(root, url, "intent", "--heldout")).out).toContain("还没有写 I1, I2");
+    } finally {
+      server.close();
+    }
+  });
+
+  /**
+   * A vault bench for the scripted judge: 56 tuning items (typed 0.9 / 0.2 by label; named P(pointed) as given) and one
+   * held-out item per class. Named: positives 0.9 ×4, 0.7, 0.3; negatives 0.85, 0.6, 0.1 ×48.
+   */
+  function vaultBench(c: Classes): Item[] {
+    const classes = keys(c.benches.vault);
+    const named = [0.9, 0.9, 0.9, 0.9, 0.7, 0.3];
+    const others = [0.85, 0.6, ...Array<number>(48).fill(0.1)];
+    const out: Item[] = [];
+    [...named.map((p) => [p, true] as const), ...others.map((p) => [p, false] as const)].forEach(([p, isNamed], i) => {
+      const typed = !isNamed && i % 5 === 0;
+      const tags = `typed=${typed ? 0.9 : 0.2} note.pointed=${p} note.written=${typed ? 0.8 : 0.05} note.unrelated=0.05`;
+      out.push({ class: classes[i % classes.length], heldout: false, instruction: `合成指令${i}`, note: `备忘记录${i} ${tags}`, typed, named: isNamed });
+    });
+    classes.forEach((cls, k) => out.push({ class: cls, heldout: true, instruction: `合成留出指令${k}`, note: `备忘留出${k}`, typed: false, named: false }));
+    return out;
+  }
+
+  it("asks vault: typed single in the notes pass's form (and batched for X4), named single as the prose choice; namedAt by the 2% rule", async () => {
+    const { root, c } = checkout();
+    writeBench(root, c, "vault", vaultBench(c));
+    const w = wordings().wordings;
+    const { server, url, bodies } = await scriptedJudge();
     try {
       const r = await measure(root, url, "vault");
-      expect(r.code).toBe(0);
-      const single = bodies.filter((b) => Object.keys(b.questions).length === 3);
-      const batched = bodies.filter((b) => Object.keys(b.questions).length > 3);
-      expect(single).toHaveLength(18);
-      // Each instruction's one note, filled with the part's 17 other notes (none shares a tie unit with it): 18 notes, 54 questions.
-      expect(batched).toHaveLength(18);
-      for (const b of batched) expect(Object.keys(b.questions)).toHaveLength(54);
-      for (const b of bodies) {
-        const state = JSON.parse(b.state) as { instruction: string; notes: Record<string, string> };
-        expect(Object.keys(state.notes).length).toBeLessThanOrEqual(20);
-        expect(Object.keys(b.questions).sort()).toEqual(Object.keys(state.notes).flatMap((k) => [`named_${k}`, `related_${k}`, `typed_${k}`]).sort());
+      expect(r.code, r.out).toBe(0);
+      for (const b of bodies) expect(b.state).not.toContain("留出");
+      const prose = bodies.filter((b) => "note" in b.questions);
+      const notes = bodies.filter((b) => !("note" in b.questions));
+      const single = notes.filter((b) => Object.keys(b.questions).length === 2);
+      const batched = notes.filter((b) => Object.keys(b.questions).length > 2);
+      expect([prose.length, single.length, batched.length]).toEqual([56, 56, 56]);
+      for (const b of prose) {
+        expect(Object.keys(b.questions)).toEqual(["note"]);
+        expect(b.questions.note).toEqual({ type: "choice", instructions: w.NAMED!.instructions, criteria: w.NAMED!.options });
+        expect(b.state).toMatch(/^主人对助手说的话：\n合成指令\d+\n\n助手笔记里的一条：\n备忘记录\d+ /);
       }
-      const text = readFileSync(join(root, "docs", "acceptance", "errands", "calibration.md"), "utf8");
-      expect(text).toContain("（typed，20 条一次）");
+      // The notes pass asks typed and related (named is no longer in it); a batch holds the item and 19 fillers.
+      for (const b of single) expect(Object.keys(b.questions).sort()).toEqual(["related_n1", "typed_n1"]);
+      for (const b of batched) {
+        const state = JSON.parse(b.state) as { instruction: string; notes: Record<string, string> };
+        expect(Object.keys(state.notes)).toHaveLength(20);
+        expect(Object.keys(b.questions).sort()).toEqual(Object.keys(state.notes).flatMap((k) => [`related_${k}`, `typed_${k}`]).sort());
+      }
+      const text = readFileSync(docOf(root), "utf8");
+      expect(text).toContain(`问法 hash：TYPED \`${w.TYPED!.hash}\`，NAMED \`${w.NAMED!.hash}\``);
+      expect(text).toContain("（typed，一条一次）");
+      expect(text).toContain("（typed，20 条一次，只作比较）");
       expect(text).toContain("（named，一条一次）");
-      expect(text).toContain("20 条一次 和 一条一次 的比较（X4）");
+      expect(text).not.toContain("（named，20 条一次");
+      expect(text).toContain("named：不再比较");
+      expect(text).toContain("- typed：两种都有答案 56 条");
+      // typed: 0.9 against 0.2 — the lowest step with zero wrong release is 0.25.
+      expect(text).toContain("按规则选的门槛（错放为 0 的最低一格）：0.25，此时错放 0 / 46，错拦 0 / 10");
+      // named, 50 negatives: at most 1 wrong release (exactly 2%). 0.65 and 0.70 both release 1 and miss 1 (the 0.3); the
+      // higher is taken. 0.90 would be the zero rule's step (2 missed).
+      expect(text).toContain("| 0.60 | 2 | 1 |");
+      expect(text).toContain("| 0.65 | 1 | 1 |");
+      expect(text).toContain("| 0.70 | 1 | 1 |");
+      expect(text).toContain("| 0.75 | 1 | 2 |");
+      expect(text).toContain("按规则选的门槛（错放不超过不应过的 2%、错拦最少的一格，一样少时取最高的一格（2% 即 ≤ 1.00 条））：0.70，此时错放 1 / 50，错拦 1 / 6");
+      expect(text).toContain('"chosen":{"typedAt":0.25,"namedAt":0.7}');
+      expect(text).toContain('"rules":{"typedAt":"lowest","namedAt":"bounded"}');
+      // The held-out part waits for V1, V2 and V3.
+      expect((await measure(root, url, "vault", "--heldout")).out).toContain("还没有写 V1, V2, V3");
+    } finally {
+      server.close();
+    }
+  });
+
+  it("writes new sections above the superseded ones, and --heldout ignores a superseded section of the same bench", async () => {
+    const { root, c } = checkout();
+    writeBench(root, c, "vault", vaultBench(c));
+    const doc = docOf(root);
+    mkdirSync(dirname(doc), { recursive: true });
+    const old = [
+      "<!-- superseded:vault:tuning TYPED x，NAMED y -->",
+      "### vault：调门槛部分（旧问法）",
+      '<!-- data {"hashes":{"TYPED":"eaf8c719733618f3","NAMED":"a4283c82eb9bc532"},"chosen":{"typedAt":0.9,"namedAt":0.8},"model":"jev-latest"} -->',
+      "<!-- /superseded:vault:tuning -->",
+    ].join("\n");
+    const bounds = "| V1 | typedAt | 漏放（refuse）；误放必须是 0 | 1 |\n| V2 | namedAt | 误放（pass） | 1 |\n| V3 | namedAt | 漏放（refuse） | 2 |";
+    writeFileSync(doc, `# x\n\n## 上限\n\n| 上限 | 门槛 | 管什么 | 值 |\n|---|---|---|---|\n${bounds}\n\n## 用已被取代的问法测得的结果（历史）\n\n${old}\n`);
+    const { server, url, bodies } = await scriptedJudge();
+    try {
+      // The bounds are there, but the only vault section is superseded: no tuning result for the current wordings.
+      const early = await measure(root, url, "vault", "--heldout");
+      expect(early.code).toBe(2);
+      expect(early.out).toContain("先跑 --measure vault");
+      expect(bodies).toHaveLength(0);
+      expect((await measure(root, url, "vault")).code).toBe(0);
+      const text = readFileSync(doc, "utf8");
+      const fresh = text.indexOf("<!-- errands:vault:tuning -->");
+      expect(fresh).toBeGreaterThan(0);
+      expect(fresh).toBeLessThan(text.indexOf("## 用已被取代的问法测得的结果（历史）"));
+      expect(text).toContain(old);
+      const held = await measure(root, url, "vault", "--heldout");
+      expect(held.code, held.out).toBe(0);
+      const after = readFileSync(doc, "utf8");
+      expect(after).toContain("<!-- errands:vault:heldout -->");
+      expect(after).toContain("| `namedAt` | 一条一次 | 0.70 | 错放不超过不应过的 2%、错拦最少的一格，一样少时取最高的一格 |");
+      expect(after.indexOf("<!-- errands:vault:heldout -->")).toBeLessThan(after.indexOf("## 用已被取代的问法测得的结果（历史）"));
     } finally {
       server.close();
     }
