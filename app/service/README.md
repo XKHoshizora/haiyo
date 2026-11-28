@@ -3580,6 +3580,21 @@ lane A's A8a builds it): `errand` (A's card) `{"state", "reason", "target": Agen
 "conversationId", "state", "cause" | null, "endedBy": "you" | "other" | null}` (`endedBy` relative to the reader, B; `cause` is B's
 alone); `errand_vault` `{"notes": [{"kind", "id", "text", "answer"}], "open"}` (`kind` `owner` | `self`, as in the per-note route);
 `errand_line` `{"code"}`. The stored text is system wording (`renderNotice`, conversations/system.ts), with the names as they are now.
+Each card is built when it is read (src/errands/deliver.ts `errandWireOf`) and sent to the owner it was delivered to alone (A's card,
+the vault card and A's lines to A; B's card to B), on every read path; anyone else is sent nothing of the message. Its values:
+`state` `drafting` | `holding` | `open` | `done` | `ended`; `reason` null, or once ended `cancelled` | `withdrawn` | `private` |
+`expired` | `declined` | `unavailable` | `needs_approval`; `opening` X's text as stored (null until it passed the checks); `holdUntil`
+an ISO-8601 time on the service's clock while `holding`, else null; `notes` the notes the errand lists at its revision that travel
+(`how` `use` | `typed` | `named` | `said`; a row staged above the revision, a `related` and an `unsaid` one are not listed), `version`
+as listed, `vault` whether the note is in the vault now, `text` the note's text now, or null once it was edited, deleted or (for `use`)
+moved into the vault since; `conversationId` S, null until the opening is posted and on every ending before that; `first` true on the
+owner's first errand. B's card: `askedBy` the display names now of A and of X (strings); `cause` (`EndCause`) only when the thread
+ended `unavailable`. The vault card: `notes` the errand's vault notes offered at that revision (`related`) and those answered from it;
+`text` null once the note changed; `answer` `null` (not answered) | `"unsaid"` (不说) | `"said"` (说 recorded, not told) | `"told"`.
+**`"told"` is sent only when** the note is in the disclosed set (its 说 at the errand's revision or below — never a 说 recorded with
+`applied: false`, which is staged above it) **and** its content was part of a message posted to the other side in this exchange: a
+text message of X's in S posted by a run of this errand that read that revision or a later one, holding the note's text as the
+verbatim guard reads it. At milestone 1 every 说 is staged, so `"told"` is never sent. `open`: the errand is still live.
 
 **Errand fields elsewhere** (all optional, absent when not given): an Agent's report message carries, to its owner only,
 `"report": true, "errand": {"id", "conversationId"}` (the errand and its thread S, for the 转述 link). In `GET /api/sync`'s
