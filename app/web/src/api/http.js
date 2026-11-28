@@ -1,4 +1,5 @@
 // The one place that talks to the service over HTTP. Same-origin, cookie session, JSON in and out.
+import { noteServerDate } from "./serverClock.js";
 
 export class ApiError extends Error {
   /**
@@ -132,18 +133,25 @@ export async function request(method, path, body, options) {
   }
 
   const epoch = sessionEpoch;
+  const sentAt = Date.now();
   let res;
   try {
     res = await fetch(path, init);
   } catch {
     return cut();
   }
+  readServerDate(res, sentAt);
 
   const data = await readJson(res);
   if (res.ok) return data;
   if (isAccountChanged(res.status, data)) return accountChanged(epoch);
 
   throw apiErrorOf(res.status, data, path, epoch);
+}
+
+/** The service's clock, from an answer's `Date` header (api/serverClock.js). */
+function readServerDate(res, sentAt) {
+  noteServerDate(res?.headers?.get?.("date") ?? null, sentAt, Date.now());
 }
 
 /**
@@ -156,12 +164,14 @@ export async function request(method, path, body, options) {
  */
 export async function requestBytes(method, path, body, contentType) {
   const epoch = sessionEpoch;
+  const sentAt = Date.now();
   let res;
   try {
     res = await fetch(path, { method, credentials: "same-origin", headers: { Accept: "application/json", "Content-Type": contentType, ...accountHeaders() }, body });
   } catch {
     return cut();
   }
+  readServerDate(res, sentAt);
   const data = await readJson(res);
   if (res.ok) return data;
   if (isAccountChanged(res.status, data)) return accountChanged(epoch);

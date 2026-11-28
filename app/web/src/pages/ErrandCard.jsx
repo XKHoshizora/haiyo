@@ -5,6 +5,7 @@
 import React, { useEffect, useId, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { socialErrorText } from "../data/errorTexts.js";
+import { serverNow } from "../api/serverClock.js";
 import {
   CHANGED_SINCE,
   END,
@@ -86,26 +87,25 @@ export function ThreadLink({ conversationId, children = VIEW_THREAD }) {
   );
 }
 
-/** The whole seconds left until `until` (an ISO time), kept current at each whole second while there are any; 0 when it is past or absent. */
+/** The whole seconds left until `at` (ms, the service's clock) by the service's clock now; 0 when it is past or not a time. */
+const secondsLeft = (at) => (Number.isFinite(at) ? Math.max(0, Math.ceil((at - serverNow()) / 1000)) : 0);
+
+/**
+ * The whole seconds left until `until` (an ISO time the service set), by the service's clock (api/serverClock.js: the `Date` of its
+ * answers), never the device's alone (fix round 1, finding 4). Read afresh at every render — a render after the moment never shows a count
+ * kept from before it — and drawn again at each whole second while there are any.
+ */
 function useSecondsLeft(until) {
   const at = typeof until === "string" ? Date.parse(until) : NaN;
-  const [now, setNow] = useState(() => Date.now());
-  const counting = Number.isFinite(at) && at > Date.now();
+  const [, setTick] = useState(0);
+  const left = secondsLeft(at);
   useEffect(() => {
-    if (!counting) return undefined;
-    let timer = null;
-    // Each tick schedules the next, at the next whole second before `at`, until it is reached.
-    const tick = () => {
-      const t = Date.now();
-      setNow(t);
-      if (t >= at) return;
-      const into = (at - t) % 1000;
-      timer = setTimeout(tick, into > 0 ? into : 1000);
-    };
-    tick();
+    if (left <= 0) return undefined;
+    const into = (at - serverNow()) % 1000;
+    const timer = setTimeout(() => setTick((n) => n + 1), into > 0 ? into : 1000);
     return () => clearTimeout(timer);
-  }, [at, counting]);
-  return Number.isFinite(at) ? Math.max(0, Math.ceil((at - now) / 1000)) : 0;
+  });
+  return left;
 }
 
 /** Which group of the list a note is in: what A typed, what is in the 保险箱, the rest of the memory. */
@@ -224,6 +224,8 @@ export function ErrandCard({ msg, conv }) {
   const [listOpen, setListOpen] = useState(false);
   /** Set once a press here was answered: its button is not offered again (the re-published card says what came of it). */
   const [pressed, setPressed] = useState(null);
+  /** The control last pressed: its refusal is said only while it is still offered (the true state fetched after it may have none). */
+  const [tried, setTried] = useState(null);
   const listId = useId();
   const card = msg.system.card;
   const errandId = msg.system.errandId;
@@ -241,17 +243,31 @@ export function ErrandCard({ msg, conv }) {
   const sentTo = (SENT.has(card.state) || card.state === "ended") && typeof card.conversationId === "string" ? card.conversationId : null;
   // No button whose route answers 404 while the site's Agent social switch is off.
   const offered = socialOn(state);
-  const act = (key, request) =>
-    decide(
+  const withdrawOffered = holding && offered && pressed !== "withdraw";
+  const endOffered = sentTo !== null && card.state === "open" && !ended && offered && pressed !== "end";
+  // The service keeps the window and settles a race (two tabs): a press made past the window by its clock sends nothing, and a refused one
+  // — whatever the reason — fetches the card's true state, so no stale control is left (fix round 1, finding 4).
+  const refresh = () => actions.refreshMessage(conv.id, msg.seq);
+  const act = (key, request) => {
+    setTried(key);
+    if (key === "withdraw" && secondsLeft(Date.parse(card.holdUntil)) <= 0) {
+      setPressed(key);
+      return refresh();
+    }
+    return decide(
       key,
       request().then(
         () => {
           setPressed(key);
           return { ok: true };
         },
-        (err) => ({ ok: false, text: socialErrorText(err) }),
+        (err) => {
+          refresh();
+          return { ok: false, text: socialErrorText(err) };
+        },
       ),
     );
+  };
   const counter = (text) => (
     <button type="button" className="errand-counter" aria-expanded={listOpen} aria-controls={listOpen ? listId : undefined} onClick={() => setListOpen((was) => !was)}>
       {text}
@@ -280,7 +296,7 @@ export function ErrandCard({ msg, conv }) {
         {holding && (
           <div className="card-actions">
             <span className="muted">{holdingLine(left)}</span>
-            {offered && pressed !== "withdraw" && (
+            {withdrawOffered && (
               <Btn disabled={busy !== null} onClick={() => act("withdraw", () => actions.withdrawErrand(errandId))}>
                 {busy === "withdraw" ? "处理中…" : WITHDRAW}
               </Btn>
@@ -292,7 +308,7 @@ export function ErrandCard({ msg, conv }) {
             <span className="muted">
               {sentLine(names.y)} · <ThreadLink conversationId={sentTo} />
             </span>
-            {card.state === "open" && !ended && offered && pressed !== "end" && (
+            {endOffered && (
               <Btn disabled={busy !== null} onClick={() => act("end", () => actions.endErrand(errandId))}>
                 {busy === "end" ? "处理中…" : END}
               </Btn>
@@ -300,7 +316,7 @@ export function ErrandCard({ msg, conv }) {
           </div>
         )}
         {card.first === true && <p className="muted errand-first">{firstErrandText(names)}</p>}
-        {refusal && (
+        {refusal && ((tried === "withdraw" && withdrawOffered) || (tried === "end" && endOffered)) && (
           <p className="field-msg" role="alert">
             {refusal}
           </p>

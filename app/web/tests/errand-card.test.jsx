@@ -7,6 +7,7 @@ import { cleanup, screen, within } from "@testing-library/react";
 import { A1, A2, AG1, AG2, BO, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, notice, syncOf, wire } from "./fixtures.js";
 import { NOW, click, elapse, installBrowser, openApp, push } from "./harness.jsx";
 import * as M from "../src/data/model.js";
+import { noteServerDate, resetServerClock } from "../src/api/serverClock.js";
 import { rulesFor, stylesheet, parseCss, read } from "./css-rules.js";
 
 beforeEach(installBrowser);
@@ -177,6 +178,64 @@ describe("the countdown", () => {
     await push(transport, { type: "message", message: wire(A1, 4, ME_ID, "好") });
     await elapse(1000);
     expect(inLi(3).getByText("3 秒后发出")).toBeTruthy();
+  });
+
+  describe("on the service's clock, not the device's (fix round 1, finding 4)", () => {
+    afterEach(resetServerClock);
+    const date = (ms) => new Date(ms).toUTCString();
+
+    it("a device 5 s fast still shows the whole window and keeps 撤回 until the service's moment", async () => {
+      noteServerDate(date(NOW - 5000), NOW, NOW); // the service is 4.5 s (±0.5) behind this device
+      await openChat([...BASE, errand(3, cardOf({ holdUntil: new Date(NOW - 5000 + 10_000).toISOString() }))]);
+      expect(inLi(3).getByText("10 秒后发出")).toBeTruthy();
+      await elapse(6000);
+      expect(inLi(3).getByText("4 秒后发出")).toBeTruthy();
+      expect(inLi(3).getByRole("button", { name: "撤回" })).toBeTruthy();
+    });
+
+    it("a device 20 s slow does not extend it: at the service's moment the countdown and 撤回 are gone", async () => {
+      noteServerDate(date(NOW + 20_000), NOW, NOW);
+      await openChat([...BASE, errand(3, cardOf({ holdUntil: new Date(NOW + 20_000 + 10_000).toISOString() }))]);
+      expect(inLi(3).getByText("10 秒后发出")).toBeTruthy();
+      await elapse(10_000);
+      expect(li(3).textContent).not.toMatch(/秒后发出/);
+      expect(inLi(3).queryByRole("button", { name: "撤回" })).toBeNull();
+    });
+
+    it("a press after the window sends nothing and fetches the card's true state", async () => {
+      const getMessage = vi.fn(async () => ({ message: errand(3, cardOf({ state: "open", conversationId: S1 })), principals: [] }));
+      const { api } = await openChat([...BASE, errand(3)], { api: { getMessage } });
+      // An answer now says the service's clock is 30 s ahead: the window is over, though nothing was drawn again yet.
+      noteServerDate(date(NOW + 30_000), NOW, NOW);
+      await click(inLi(3).getByRole("button", { name: "撤回" }));
+      expect(api.withdrawErrand).not.toHaveBeenCalled();
+      expect(getMessage).toHaveBeenCalledWith(A1, 3);
+      expect(inLi(3).getByRole("link", { name: "查看对话" })).toBeTruthy();
+      expect(inLi(3).queryByRole("button", { name: "撤回" })).toBeNull();
+    });
+
+    it("a refusal (the other tab won, or the window closed there) fetches the true state; no stale control or retry invitation is left", async () => {
+      const withdrawErrand = vi.fn(async () => {
+        throw apiError(404, "not_found");
+      });
+      const getMessage = vi.fn(async () => ({ message: errand(3, cardOf({ state: "ended", reason: "withdrawn", holdUntil: null })), principals: [] }));
+      await openChat([...BASE, errand(3)], { api: { withdrawErrand, getMessage } });
+      await click(inLi(3).getByRole("button", { name: "撤回" }));
+      expect(getMessage).toHaveBeenCalledWith(A1, 3);
+      expect(inLi(3).queryByRole("button", { name: "撤回" })).toBeNull();
+      expect(li(3).textContent).not.toMatch(/秒后发出/);
+      expect(inLi(3).queryByRole("alert")).toBeNull();
+    });
+
+    it("a render after the moment never shows a count left over from before it", async () => {
+      const { transport } = await openChat([...BASE, errand(3, cardOf({ holdUntil: new Date(NOW + 2000).toISOString() }))]);
+      expect(inLi(3).getByText("2 秒后发出")).toBeTruthy();
+      // The clock moves past the moment without its timer having run, then something draws the list again.
+      vi.setSystemTime(NOW + 5000);
+      await push(transport, { type: "message", message: wire(A1, 4, ME_ID, "好") });
+      expect(li(3).textContent).not.toMatch(/秒后发出/);
+      expect(inLi(3).queryByRole("button", { name: "撤回" })).toBeNull();
+    });
   });
 
   it("the card re-published as sent replaces the countdown with 已发给", async () => {
