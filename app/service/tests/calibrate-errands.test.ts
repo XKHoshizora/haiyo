@@ -1199,25 +1199,128 @@ describe("calibrate-errands --measure", () => {
     }
   });
 
-  it("the shipped calibration.md: one bound row per held-out check, the superseded TYPED section under the history heading", () => {
-    const doc = readFileSync(join(SERVICE, "..", "..", "docs", "acceptance", "errands", "calibration.md"), "utf8").replace(/\r\n/g, "\n");
-    const section = doc.slice(doc.indexOf("\n## 上限\n")).split(/\n## /)[1]!;
-    expect([...section.matchAll(/^\| ([A-Z]\d) \| ([^|]+) \|/gm)].map((m) => `${m[1]} ${m[2]!.trim()}`)).toEqual([
-      "I1 intentAt",
-      "I2 intentAt",
-      "V1 typedAt",
-      "V2 typedAt",
-      "V3 namedAt",
-      "V4 namedAt",
-      "R1 revealsAt",
-      "R2 revealsAt",
-      "W1 waitsNoAt, settledYesAt",
-      "W2 settledYesAt",
-    ]);
-    const history = doc.indexOf("## 用已被取代的问法测得的结果（历史）");
-    expect(doc).not.toContain("<!-- errands:vault:tuning -->");
-    expect(doc.indexOf("<!-- superseded:vault:tuning TYPED eaf8c719733618f3，NAMED b71cd285024df9bd -->")).toBeGreaterThan(history);
-    expect(doc.indexOf("<!-- errands:intent:tuning -->")).toBeLessThan(history);
-    expect(doc.indexOf("<!-- errands:reveals:tuning -->")).toBeLessThan(history);
+  it("the shipped calibration.md, as the script reads it, is a valid state (whatever has been measured so far)", () => {
+    const r = run(join(SERVICE, "..", ".."), "--doc");
+    expect(r.status, r.out).toBe(0);
+    expect(docViolations(JSON.parse(r.out) as DocRead)).toEqual([]);
+  });
+
+  it("the calibration.md invariants catch real damage", () => {
+    const shipped = readFileSync(join(SERVICE, "..", "..", "docs", "acceptance", "errands", "calibration.md"), "utf8").replace(/\r\n/g, "\n");
+    const violationsOf = (text: string): string[] => {
+      const { root } = checkout();
+      mkdirSync(dirname(docOf(root)), { recursive: true });
+      writeFileSync(docOf(root), text);
+      const r = run(root, "--doc");
+      expect(r.status, r.out).toBe(0);
+      return docViolations(JSON.parse(r.out) as DocRead);
+    };
+    const hashes = (bench: string): Record<string, string> => (JSON.parse(run(join(SERVICE, "..", ".."), "--doc").out) as DocRead).benches[bench]!.hashes;
+    // The shipped file, read from a checkout of its own, is valid: each case below damages it in one way.
+    expect(violationsOf(shipped)).toEqual([]);
+    // A held-out section with no tuning section of the same wording.
+    const intentHash = hashes("intent").INTENT!;
+    const noTuning = `# x\n\n## 上限\n\n| 上限 | 门槛 | 管什么 | 值 |\n|---|---|---|---|\n| I1 | intentAt | a | 2 |\n| I2 | intentAt | b | 6 |\n\n<!-- errands:intent:heldout -->\n## intent：留出部分（只跑一次）\n\n### 上限：全部 PASS\n\n| I1 | intentAt | a | 0 / 10 | 2 | PASS（0 ≤ 2） |\n| I2 | intentAt | b | 1 / 10 | 6 | PASS（1 ≤ 6） |\n\n<!-- data {"hashes":{"INTENT":"${intentHash}"},"at":{"intentAt":0.4},"rules":{"intentAt":"lowest"},"bounds":{"I1":2,"I2":6},"verdicts":{"I1":"PASS","I2":"PASS"},"model":"m"} -->\n<!-- /errands:intent:heldout -->\n`;
+    expect(violationsOf(noTuning).join("\n")).toContain("intent heldout: no tuning section");
+    // A live section measured with a wording that is no longer current, above the history heading.
+    expect(violationsOf(shipped.replace(`"INTENT":"${intentHash}"},"chosen"`, '"INTENT":"0000000000000000"},"chosen"')).join("\n")).toContain("intent tuning: hashes");
+    // A verdict that disagrees with its count and bound.
+    expect(violationsOf(shipped.replace("| 2 / 49 | 6 | PASS（2 ≤ 6） |", "| 7 / 49 | 6 | PASS（7 ≤ 6） |")).join("\n")).toContain("I2: verdict PASS");
+    // A bound changed after the held-out part was read.
+    expect(violationsOf(shipped.replace("| R2 | revealsAt | 误判泄露（错拦） | 9 |", "| R2 | revealsAt | 误判泄露（错拦） | — |")).join("\n")).toContain("reveals heldout: bounds");
+    // The history heading moved below the superseded sections (they are now above it, among the live ones).
+    const history = "## 用已被取代的问法测得的结果（历史）";
+    expect(violationsOf(`${shipped.replace(`${history}\n`, "")}\n${history}\n`).join("\n")).toContain("superseded intent tuning: not under the history heading");
+    // A recorded threshold that no section chose.
+    const recorded = shipped.replace("| 门槛 | 值 | 问法 hash |\n|---|---|---|\n", `| 门槛 | 值 | 问法 hash |\n|---|---|---|\n| intentAt | 0.55 | \`${intentHash}\` |\n`);
+    expect(violationsOf(recorded).join("\n")).toContain("recorded intentAt 0.55");
+    expect(violationsOf(recorded.replace("| intentAt | 0.55 |", "| intentAt | 0.4 |"))).toEqual([]);
   });
 });
+
+type SectionRead = {
+  kind: "errands" | "superseded";
+  bench: string;
+  part: string;
+  underHistory: boolean;
+  data: { hashes?: Record<string, string>; chosen?: Record<string, number>; at?: Record<string, number>; rules?: Record<string, string>; bounds?: Record<string, number>; verdicts?: Record<string, string> } | null;
+  verdictLine: string | null;
+  rows: { key: string; count: number | null; of: number; bound: number; verdict: "PASS" | "FAIL" }[];
+};
+type DocRead = {
+  historyHeading: boolean;
+  benches: Record<string, { hashes: Record<string, string>; rules: Record<string, string>; gates: string[]; bounds: { key: string; gate: string }[]; boundValues: { values: Record<string, number>; empty: string[]; bad: [string, string][] } }>;
+  boundRows: { key: string; gate: string }[];
+  thresholds: Record<string, { wording: string; hash: string }>;
+  recorded: { key: string; value: number; hash: string }[];
+  sections: SectionRead[];
+};
+
+/**
+ * What is true of calibration.md in every valid state, whatever has been measured so far (returns the violations):
+ * the "上限" table holds one row per bound the script checks, in its order, every value a non-negative integer or empty;
+ * a live section (errands:…) sits above the history heading, at most one per bench and part, and carries the bench's
+ * current hashes; a superseded section sits under that heading; a held-out section exists only beside a tuning section of
+ * the same hashes, at its chosen steps and rules, with every bound of its bench filled and equal to those it recorded; each
+ * of its bound rows says PASS exactly when count ≤ bound, agreeing with its data and its "### 上限：…" line; a recorded
+ * threshold is one a section of that wording's hash chose (thresholds this script does not measure: a known hash only).
+ */
+function docViolations(d: DocRead): string[] {
+  const bad: string[] = [];
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const expectedRows = Object.values(d.benches).flatMap((b) => b.bounds);
+  if (!same(d.boundRows, expectedRows)) bad.push(`上限 rows ${JSON.stringify(d.boundRows)} ≠ the script's ${JSON.stringify(expectedRows)}`);
+  for (const [bench, b] of Object.entries(d.benches)) if (b.boundValues.bad.length) bad.push(`${bench}: bounds not non-negative integers ${JSON.stringify(b.boundValues.bad)}`);
+  const live = d.sections.filter((s) => s.kind === "errands");
+  for (const s of d.sections) {
+    const name = `${s.kind === "superseded" ? "superseded " : ""}${s.bench} ${s.part}`;
+    if (!(s.bench in d.benches) || !["tuning", "heldout"].includes(s.part)) bad.push(`${name}: unknown bench or part`);
+    if (!s.data?.hashes) bad.push(`${name}: no data or no hashes`);
+    if (s.kind === "superseded") {
+      if (!s.underHistory) bad.push(`${name}: not under the history heading`);
+      continue;
+    }
+    if (s.underHistory) bad.push(`${name}: a live section under the history heading`);
+    if (live.filter((t) => t.bench === s.bench && t.part === s.part).length > 1) bad.push(`${name}: more than one`);
+    const current = d.benches[s.bench]?.hashes;
+    if (s.data?.hashes && !same(s.data.hashes, current)) bad.push(`${name}: hashes ${JSON.stringify(s.data.hashes)} are not the current ${JSON.stringify(current)}`);
+    if (s.part === "tuning") continue;
+    // A held-out section.
+    const tuning = live.find((t) => t.bench === s.bench && t.part === "tuning");
+    if (!tuning) {
+      bad.push(`${name}: no tuning section`);
+      continue;
+    }
+    if (!same(tuning.data?.hashes, s.data?.hashes)) bad.push(`${name}: hashes differ from the tuning section's`);
+    if (!same(tuning.data?.chosen, s.data?.at)) bad.push(`${name}: steps ${JSON.stringify(s.data?.at)} are not the tuning section's ${JSON.stringify(tuning.data?.chosen)}`);
+    if (!same(tuning.data?.rules, s.data?.rules)) bad.push(`${name}: rules differ from the tuning section's`);
+    const table = d.benches[s.bench]!.boundValues;
+    if (table.empty.length || table.bad.length || !same(table.values, s.data?.bounds)) bad.push(`${name}: bounds ${JSON.stringify(s.data?.bounds)} ≠ the 上限 table's ${JSON.stringify(table)}`);
+    const keys = d.benches[s.bench]!.bounds.map((x) => x.key);
+    if (!same(s.rows.map((r) => r.key), keys)) bad.push(`${name}: bound rows ${JSON.stringify(s.rows.map((r) => r.key))} ≠ ${JSON.stringify(keys)}`);
+    for (const r of s.rows) {
+      const pass = r.count !== null && r.count <= r.bound && r.count <= r.of;
+      if ((r.verdict === "PASS") !== pass) bad.push(`${r.key}: verdict ${r.verdict} with ${r.count} / ${r.of}, bound ${r.bound}`);
+      if (s.data?.bounds?.[r.key] !== r.bound) bad.push(`${r.key}: row bound ${r.bound} ≠ data ${s.data?.bounds?.[r.key]}`);
+      if (s.data?.verdicts?.[r.key] !== r.verdict) bad.push(`${r.key}: row ${r.verdict} ≠ data ${s.data?.verdicts?.[r.key]}`);
+    }
+    const fails = s.rows.filter((r) => r.verdict === "FAIL").map((r) => r.key);
+    const line = fails.length ? `FAIL ${fails.join(", ")}` : "全部 PASS";
+    if (s.verdictLine !== line) bad.push(`${name}: "### 上限：${s.verdictLine}" ≠ "${line}"`);
+  }
+  const measured = new Set(Object.values(d.benches).flatMap((b) => b.gates));
+  for (const row of d.recorded) {
+    const t = d.thresholds[row.key];
+    if (!t) {
+      bad.push(`recorded ${row.key}: not a threshold of the script`);
+      continue;
+    }
+    if (!measured.has(row.key)) {
+      if (row.hash !== t.hash) bad.push(`recorded ${row.key}: hash ${row.hash} is not the current ${t.hash}`);
+      continue;
+    }
+    const chosenBy = d.sections.filter((s) => s.part === "tuning" && s.data?.hashes?.[t.wording] === row.hash && s.data?.chosen?.[row.key] === row.value);
+    if (!chosenBy.length) bad.push(`recorded ${row.key} ${row.value} (hash ${row.hash}): no tuning section of that hash chose it`);
+  }
+  return bad;
+}
