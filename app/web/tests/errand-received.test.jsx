@@ -29,7 +29,8 @@ const received = (seq, card) =>
     event: "errand_received",
     actorId: AG1,
     errandId: E1,
-    card: { askedBy: { owner: "阿波", agent: "小米" }, conversationId: S1, state: "open", cause: null, ...card },
+    // Every field of the frozen shape (app/service/README.md "Wire shapes of the four notices", `errand_received`).
+    card: { askedBy: { owner: "阿波", agent: "小米" }, conversationId: S1, state: "open", cause: null, endedBy: null, ...card },
   });
 
 async function openOwn(messages, { readSeq } = {}) {
@@ -61,11 +62,16 @@ describe("B's card", () => {
     expect(within(li(3)).getByRole("link", { name: "查看对话" })).toBeTruthy();
   });
 
-  it("ended by me: 已结束。; by the other side: 对方结束了这次对话。; an end the card does not say whose: 已结束。", async () => {
-    await openOwn([...BASE, received(3, { state: "ended", by: "self" }), received(4, { state: "ended", by: "other" }), received(5, { state: "ended" })]);
+  it("ended by me (`endedBy: \"you\"`): 已结束。; by the other side (`\"other\"`): 对方结束了这次对话。; an end the card does not say whose (null): 已结束。", async () => {
+    await openOwn([...BASE, received(3, { state: "ended", endedBy: "you" }), received(4, { state: "ended", endedBy: "other" }), received(5, { state: "ended", endedBy: null })]);
     expect(li(3).querySelector(".errand-received-state").textContent).toBe("已结束。");
     expect(li(4).querySelector(".errand-received-state").textContent).toBe("对方结束了这次对话。");
     expect(li(5).querySelector(".errand-received-state").textContent).toBe("已结束。");
+  });
+
+  it("the old proposed `by` is no field of the frozen shape: `by: \"other\"` without `endedBy` is not taken for the other side", async () => {
+    await openOwn([...BASE, received(3, { state: "ended", endedBy: null, by: "other" })]);
+    expect(li(3).querySelector(".errand-received-state").textContent).toBe("已结束。");
   });
 
   it.each([

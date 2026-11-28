@@ -318,7 +318,11 @@ function metadata(entry) {
 }
 
 const ERRAND_STATES = new Set(["drafting", "holding", "open", "done", "ended"]);
-/** S's `errand` as the service sent it (`{id, state, initiatorId, targetId, nextSide, idle}`, `listeningUntil` when it says it), or null. */
+/**
+ * S's `errand` as the service sends it (app/service/README.md "Errand fields elsewhere", sync/routes.ts `conversationEntrySchema`, frozen:
+ * `{id, state, initiatorId, targetId, nextSide: "initiator" | "target" | null, idle, listening}`), or null. A field out of its shape reads
+ * as its safe value: no id, no turn, not idle, not listening.
+ */
 function errandField(errand) {
   if (!errand || typeof errand !== "object" || typeof errand.id !== "string" || !ERRAND_STATES.has(errand.state)) return null;
   return {
@@ -328,7 +332,8 @@ function errandField(errand) {
     targetId: typeof errand.targetId === "string" ? errand.targetId : null,
     nextSide: errand.nextSide === "initiator" || errand.nextSide === "target" ? errand.nextSide : null,
     idle: errand.idle === true,
-    listeningUntil: typeof errand.listeningUntil === "string" ? errand.listeningUntil : null,
+    // A done errand still listens: what is written in S now is passed on (the service's word; never guessed from a time).
+    listening: errand.listening === true,
   };
 }
 

@@ -18,14 +18,14 @@ export const receivedNames = (state, conv, card) => ({ a: nameIn(card?.askedBy?.
 /**
  * What the card says of where the thread is: `{text, link}` (`link`: 查看对话 follows it). Open — who came; done — 已谈完; ended with a cause
  * the card names — that Y could not answer and why (B's own state, to B alone); any other end — 已结束。, or 对方结束了这次对话。 only when the
- * card says the other side ended it (`by: "other"`): without it, the sentence that is true whoever ended it.
+ * card says the other side ended it (`endedBy: "other"`, relative to B; `"you"` or null: the sentence that is true whoever ended it).
  */
 export function receivedState(card, names) {
   if (card.state === "done") return { text: RECEIVED_DONE, link: true };
   if (card.state === "ended") {
     const cause = typeof card.cause === "string" ? receivedCause(card.cause, names) : null;
     if (cause) return { text: `${receivedStopped(names)}${cause}`, link: false };
-    return { text: card.by === "other" ? RECEIVED_ENDED_OTHER : RECEIVED_ENDED_SELF, link: false };
+    return { text: card.endedBy === "other" ? RECEIVED_ENDED_OTHER : RECEIVED_ENDED_SELF, link: false };
   }
   return null;
 }

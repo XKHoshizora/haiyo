@@ -33,7 +33,8 @@ const errandCard = (seq, errandId = E1) =>
     errandId,
     card: { state: "done", reason: null, target, opening: "你好", holdUntil: null, notes: [], conversationId: S1, first: false },
   });
-const report = (seq, text, errandId = E1, extra = {}) => wire(A1, seq, AG1, text, { errand: errandId, report: true, ...extra });
+/** A report as the frozen wire carries it (app/service/README.md "Errand fields elsewhere"): `report: true`, `errand: {id, conversationId}`. */
+const report = (seq, text, errandId = E1, extra = {}) => wire(A1, seq, AG1, text, { report: true, errand: { id: errandId, conversationId: S1 }, ...extra });
 /** The service's stored sentence of a line (conversations/system.ts), names of its moment. */
 const line = (seq, code, errandId = E1, text = lineText(code, NAMES)) => notice(A1, seq, text, { event: "errand_line", actorId: AG1, errandId, code, n: 0, card: { code } });
 const BASE = [wire(A1, 1, ME_ID, "让小助手去问问小米"), wire(A1, 2, AG1, "好。"), errandCard(3)];
@@ -75,10 +76,23 @@ describe("a report", () => {
     expect([...li(4).querySelectorAll(".bubble a")].map((a) => a.getAttribute("href"))).toEqual([`/chat/${S1}`]);
   });
 
-  it("whose errand's card is not held here still reads as a 转述, with nothing to open", async () => {
+  it("whose errand's card is not held here reads as 转述 alone (the report names no one), still linked to the S it names", async () => {
     await openChat([wire(A1, 1, ME_ID, "在吗"), report(2, "小米回复了。", E2)]);
     expect(li(2).querySelector(".errand-report-label").textContent).toBe("转述");
+    expect([...li(2).querySelectorAll(".bubble a")].map((a) => a.getAttribute("href"))).toEqual([`/chat/${S1}`]);
+  });
+
+  it("without `errand` (optional on the wire) it is still a 转述, inert, with nothing to open", async () => {
+    await openChat([wire(A1, 1, ME_ID, "在吗"), wire(A1, 2, AG1, "[这里](https://x.example/go)", { report: true })]);
+    expect(li(2).querySelector(".errand-report-label").textContent).toBe("转述");
+    expect(li(2).querySelector(".errand-report-text").textContent).toBe("[这里](https://x.example/go)");
     expect(li(2).querySelectorAll(".bubble a").length).toBe(0);
+  });
+
+  it("an `errand` that is a bare id (no field of the frozen shape) is not read: no link", async () => {
+    await openChat([...BASE, wire(A1, 4, AG1, "小米回复了。", { report: true, errand: E1 })]);
+    expect(li(4).querySelector(".errand-report-label").textContent).toBe("转述");
+    expect(li(4).querySelectorAll(".bubble a").length).toBe(0);
   });
 
   it("a message that is not a report is drawn as ever (its link opens)", async () => {
@@ -132,17 +146,18 @@ describe("the errand's lines", () => {
   });
 });
 
-describe("whose errand's card is paged out, but the service sends who and where (fix round 1, finding 6: the proposed wire)", () => {
-  it("a report whose `errand` carries Y and S keeps its label and link", async () => {
-    await openChat([wire(A1, 1, ME_ID, "在吗"), report(2, "小米回复了。", { id: E2, target, conversationId: S1 })]);
-    expect(within(li(2)).getByRole("link", { name: "转述 · 和 小米 的对话 ›" }).getAttribute("href")).toBe(`/chat/${S1}`);
+describe("whose errand's card is paged out (the frozen wire: a line carries `code` alone, a report `{id, conversationId}`)", () => {
+  it("a line names nobody from fields the frozen shape does not have: a proposed `target` on its card is not read", async () => {
+    // (fix round 1 read `card.target` and `card.conversationId` on a line, a wire proposed to lane A; the frozen `errand_line` is `{code}`.)
+    const withExtra = (seq, code, text) => notice(A1, seq, text, { event: "errand_line", actorId: AG1, errandId: E2, code, n: 0, card: { code, target, conversationId: S1 } });
+    await openChat([wire(A1, 1, ME_ID, "在吗"), withExtra(2, "unavailable_other", "（旧名字） 现在回复不了，这次已结束。"), withExtra(3, "done", "已办完")]);
+    expect(li(2).textContent).toBe("（旧名字） 现在回复不了，这次已结束。");
+    expect(li(3).textContent).toBe("已办完");
   });
 
-  it("a line whose card carries Y and S names them now, and 已办完 keeps 查看对话", async () => {
-    const withSource = (seq, code, text) => notice(A1, seq, text, { event: "errand_line", actorId: AG1, errandId: E2, code, n: 0, card: { code, target, conversationId: S1 } });
-    await openChat([wire(A1, 1, ME_ID, "在吗"), withSource(2, "unavailable_other", "（旧名字） 现在回复不了，这次已结束。"), withSource(3, "done", "已办完")]);
-    expect(li(2).textContent).toBe("小米 现在回复不了，这次已结束。");
-    expect(within(li(3)).getByRole("link", { name: "查看对话" }).getAttribute("href")).toBe(`/chat/${S1}`);
+  it("a report keeps its link to S from its own `errand.conversationId`, without a name", async () => {
+    await openChat([wire(A1, 1, ME_ID, "在吗"), wire(A1, 2, AG1, "小米回复了。", { report: true, errand: { id: E2, conversationId: S1, target } })]);
+    expect(within(li(2)).getByRole("link", { name: "转述" }).getAttribute("href")).toBe(`/chat/${S1}`);
   });
 });
 

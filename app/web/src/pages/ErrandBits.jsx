@@ -4,20 +4,22 @@
 import React from "react";
 import { useStore } from "../data/store.jsx";
 import { LINE_CODES, lineText, reportLabel } from "../data/errandCopy.js";
-import { ThreadLink, cardNames, errandSourceOf } from "./ErrandCard.jsx";
+import { ThreadLink, cardNames, errandCardOf } from "./ErrandCard.jsx";
 
-/** The label's word alone, for a report whose errand's card is not held here (its names and S are not known). */
+/** The label's word alone, for a report whose errand's card is not held here (Y's name is not known: the report carries none). */
 const REPORT_WORD = "转述";
 /** A line that names nobody (its sentence needs no card). */
 const NAMELESS = new Set(["done", "withdrawn", "ended_self", "ended_other", "expired"]);
 
-/** The 转述 label of a report: a link to S with Y's name, from the errand's card held here (or what the report carries); else the word alone. */
-function ReportLabel({ conv, errandId, source }) {
+/**
+ * The 转述 label of a report: with Y's name from the errand's card held here, else the word alone; a link to S, the thread the report itself
+ * names (`errand.conversationId`, viewmodel's `reportThread`) or else its card's, and no link when neither says.
+ */
+function ReportLabel({ conv, errandId, thread }) {
   const { state } = useStore();
-  const card = errandSourceOf(conv, errandId, source);
-  if (!card?.target) return <p className="errand-report-label">{REPORT_WORD}</p>;
-  const text = reportLabel(cardNames(state, conv, card));
-  const s = typeof card.conversationId === "string" ? card.conversationId : null;
+  const card = errandCardOf(conv, errandId);
+  const text = card?.target ? reportLabel(cardNames(state, conv, card)) : REPORT_WORD;
+  const s = thread ?? (typeof card?.conversationId === "string" && card.conversationId !== "" ? card.conversationId : null);
   return <p className="errand-report-label">{s ? <ThreadLink conversationId={s}>{text}</ThreadLink> : text}</p>;
 }
 
@@ -25,7 +27,7 @@ function ReportLabel({ conv, errandId, source }) {
 export function ErrandReportBody({ msg, conv }) {
   return (
     <div className="bubble errand-report">
-      <ReportLabel conv={conv} errandId={msg.errand} source={msg.errandSource} />
+      <ReportLabel conv={conv} errandId={msg.errand} thread={msg.reportThread ?? null} />
       <p className="errand-report-text">{msg.text}</p>
     </div>
   );
@@ -41,7 +43,7 @@ export const drawnLine = (system) => Boolean(system?.card) && LINE_CODES.include
 export function ErrandLine({ msg, conv }) {
   const { state } = useStore();
   const code = msg.system.card.code;
-  const card = errandSourceOf(conv, msg.system.errandId, msg.system.card);
+  const card = errandCardOf(conv, msg.system.errandId);
   const text = card?.target || NAMELESS.has(code) ? lineText(code, cardNames(state, conv, card)) : msg.text;
   const s = code === "done" && typeof card?.conversationId === "string" ? card.conversationId : null;
   return (

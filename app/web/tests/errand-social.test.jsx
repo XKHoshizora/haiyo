@@ -29,7 +29,8 @@ const PEOPLE = [
   { ...agentPrincipal(AG1), ownerId: ME_ID },
   { ...agentPrincipal(AG2, "me_one.two", "小二"), ownerId: ME_ID },
 ];
-const errandOf = (fields = {}) => ({ id: E1, state: "open", initiatorId: AG1, targetId: AGB, nextSide: "target", idle: false, ...fields });
+/** S's `errand`, every field of the frozen shape (app/service/README.md "Errand fields elsewhere"). */
+const errandOf = (fields = {}) => ({ id: E1, state: "open", initiatorId: AG1, targetId: AGB, nextSide: "target", idle: false, listening: false, ...fields });
 /** S of two owners as I (A, the asking owner) watch it. */
 const twoOwners = (fields = {}) => ({
   id: S1,
@@ -167,19 +168,31 @@ describe("the banner", () => {
     expect(within(banner()).getByText("小助手 正在回复…")).toBeTruthy();
   });
 
-  it("done while it listens: 已办完 and what is said here goes to the other owner; no 结束", async () => {
-    const later = new Date(Date.now() + 3600_000).toISOString();
-    await openS([twoOwners({ errand: errandOf({ state: "done", nextSide: null, listeningUntil: later }) })], [wire(S1, 1, AG1, "你好")]);
+  it("done while it listens (`listening: true`): 已办完 and what is said here goes to the other owner; no 结束", async () => {
+    await openS([twoOwners({ errand: errandOf({ state: "done", nextSide: null, listening: true }) })], [wire(S1, 1, AG1, "你好")]);
     expect(banner().textContent).toBe("已办完。之后在这里说的话，会转告对方的主人。");
     expect(within(banner()).queryByRole("button")).toBeNull();
   });
 
-  it("done and no longer listening (or not said to listen): 已办完。", async () => {
-    const earlier = new Date(Date.now() - 1000).toISOString();
-    await openS([twoOwners({ errand: errandOf({ state: "done", nextSide: null, listeningUntil: earlier }) })], [wire(S1, 1, AG1, "你好")]);
+  it("done and no longer listening (`listening: false`, or not said): 已办完。", async () => {
+    await openS([twoOwners({ errand: errandOf({ state: "done", nextSide: null, listening: false }) })], [wire(S1, 1, AG1, "你好")]);
     expect(banner().textContent).toBe("已办完。");
     cleanup();
-    await openS([twoOwners({ errand: errandOf({ state: "done", nextSide: null }) })], [wire(S1, 1, AG1, "你好")]);
+    const { listening: _unsaid, ...withoutListening } = errandOf({ state: "done", nextSide: null });
+    await openS([twoOwners({ errand: withoutListening })], [wire(S1, 1, AG1, "你好")]);
+    expect(banner().textContent).toBe("已办完。");
+    cleanup();
+    // The old proposed `listeningUntil` is no field of the frozen shape: a time ahead is not taken for listening.
+    await openS([twoOwners({ errand: { ...withoutListening, listeningUntil: new Date(Date.now() + 3600_000).toISOString() } })], [wire(S1, 1, AG1, "你好")]);
+    expect(banner().textContent).toBe("已办完。");
+  });
+
+  it("a `conversation` push that says it stopped listening changes the banner", async () => {
+    const { env, transport } = await openS([twoOwners({ errand: errandOf({ state: "done", nextSide: null, listening: true }) })], [wire(S1, 1, AG1, "你好")]);
+    expect(banner().textContent).toBe("已办完。之后在这里说的话，会转告对方的主人。");
+    env.convs = [twoOwners({ errand: errandOf({ state: "done", nextSide: null, listening: false }) })];
+    await push(transport, { type: "conversation", id: S1 });
+    await flush();
     expect(banner().textContent).toBe("已办完。");
   });
 

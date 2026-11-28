@@ -198,9 +198,26 @@ describe("the vault card", () => {
     });
   });
 
-  it("whose errand's card is paged out still asks about Y by name when the vault card carries `target` (fix round 1, finding 6)", async () => {
+  it("whose errand's card is paged out names no one (the frozen `errand_vault` is `{notes, open}`): no ask, the notes still offered", async () => {
+    // (fix round 1 read a proposed `target` here; it is no field of the frozen shape, so it is not read.)
     await openChat([BASE[0], BASE[1], vaultCard(4, { target })]);
-    expect(inLi(4).getByText("要告诉 小米 吗？不选也会先办着。")).toBeTruthy();
+    expect(inLi(4).queryByText(/要告诉/)).toBeNull();
+    expect(inLi(4).queryByText(/小米/)).toBeNull();
+    expect(row(4, "上个月住院一周").getByRole("button", { name: "说" })).toBeTruthy();
+    expect(inLi(4).getByRole("button", { name: "都说" })).toBeTruthy();
+  });
+
+  it("an owner's note and an Agent's own with the same id are two notes: a press on one answers it alone", async () => {
+    const twins = [
+      { kind: "owner", id: "v7", text: "主人那条", answer: null },
+      { kind: "self", id: "v7", text: "Agent 自己那条", answer: null },
+    ];
+    const sayErrandNote = vi.fn(async () => ({ applied: false }));
+    await openChat([...BASE, vaultCard(4, { notes: twins })], { api: { sayErrandNote } });
+    await click(row(4, "Agent 自己那条").getByRole("button", { name: "不说" }));
+    expect(sayErrandNote).toHaveBeenCalledWith(E1, "self", "v7", false);
+    expect(row(4, "Agent 自己那条").getByText("这次不说")).toBeTruthy();
+    expect(row(4, "主人那条").getByRole("button", { name: "说" })).toBeTruthy();
   });
 
   it("a refusal is said on the card, and the note is still asked", async () => {

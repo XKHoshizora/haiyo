@@ -6,7 +6,6 @@ import { convTitle, convSubtitle, drawnTextOf, groupCounts, isAgent, nameOf, pub
 import { disclosureOf, errandBanner, isObserved, isSocialConv, pictureConv, socialOn, supervisionText } from "../state/social.js";
 import { END } from "../data/errandCopy.js";
 import { socialErrorText } from "../data/errorTexts.js";
-import { useNow } from "./useAction.js";
 import { ConvAvatar, Btn, HeadCounts, IconBtn, Notice, Tag } from "../ui/primitives.jsx";
 import { isEscape } from "../ui/keys.js";
 import { AgentModelSwitch } from "./ModelPicker.jsx";
@@ -98,10 +97,9 @@ function AgentModel({ agentId, deleted = false }) {
  */
 function ErrandBanner({ conv }) {
   const { state, actions } = useStore();
-  const now = useNow();
   const { busy, refusal, decide } = useDecision();
   const [pressed, setPressed] = useState(false);
-  const banner = errandBanner(state, conv, now);
+  const banner = errandBanner(state, conv);
   if (!banner) return null;
   const errandId = conv.errand.id;
   const end = () =>

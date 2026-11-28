@@ -596,15 +596,14 @@ function messageView(m, { alias, meId, pair, peerReadSeq, now, nameOf, agentId, 
   };
   view.webCites = m.kind === "text" ? webCitesView(m.webCites, view.webSources, m.text ?? "") : [];
   if (hidden) view.hidden = true;
-  // An errand's report (托办): an Agent's message the service marks `report` (and its errand's id, `errand`), to its owner alone. It is
-  // drawn under the 转述 label as plain text (pages/ErrandBits.jsx); its mentions are never drawn.
+  // An errand's report (托办): an Agent's message the service marks `report: true`, to its owner alone, with `errand: {id, conversationId}`
+  // (the errand and its thread S; app/service/README.md "Errand fields elsewhere", messages/model.ts `wireMessageSchema`, frozen). It is
+  // drawn under the 转述 label as plain text (pages/ErrandBits.jsx); its mentions are never drawn. Without `errand` it is still a report.
   if (m.kind === "text" && m.report === true) {
     view.report = true;
-    // `errand`: the errand's id, or (the wire proposed to lane A) `{id, target, conversationId}`, who and where for a report whose card is
-    // paged out (fix round 1, finding 6).
     const errand = m.errand && typeof m.errand === "object" ? m.errand : null;
-    view.errand = typeof m.errand === "string" ? m.errand : typeof errand?.id === "string" ? errand.id : null;
-    view.errandSource = errand ? { target: errand.target ?? null, conversationId: errand.conversationId ?? null } : null;
+    view.errand = typeof errand?.id === "string" ? errand.id : null;
+    view.reportThread = typeof errand?.conversationId === "string" && errand.conversationId !== "" ? errand.conversationId : null;
     view.mentions = [];
   }
   // What anyone but me says in an errand's thread S (the Agents, the other owner): relayed text, drawn inert as a report is — plain text,

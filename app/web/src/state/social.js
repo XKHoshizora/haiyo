@@ -134,7 +134,7 @@ export function supervisionText(state, conv) {
 // ── Errands (托办): S, the conversation of two Agents an errand made, as an observing owner reads it (plan "The web: every screen state", S).
 // Everything below reads the service's `errand` field of S (plan A8b; data/model.js `errandField`): without it, nothing changes.
 
-/** S's errand as held (`{id, state, initiatorId, targetId, nextSide, idle, listeningUntil}`), for an observing owner only; else null. */
+/** S's errand as held (`{id, state, initiatorId, targetId, nextSide, idle, listening}`), for an observing owner only; else null. */
 export const errandOfConv = (conv) => (isObserved(conv) && conv.errand ? conv.errand : null);
 
 /**
@@ -157,11 +157,11 @@ export function errandHeaderText(state, conv) {
 }
 
 /**
- * The banner of an errand's thread at `now` (ms), or null: `{text, end}` — `end`: 结束 is offered (the thread is open). A turn due names the
- * Agent whose turn it is; done says that what is written here is passed on only while the service says the thread listens (`listeningUntil`
- * ahead); an idle thread (M2) has no banner here.
+ * The banner of an errand's thread, or null: `{text, end}` — `end`: 结束 is offered (the thread is open). A turn due names the Agent whose
+ * turn it is; done says that what is written here is passed on only while the service says the thread listens (`listening: true`, sent with
+ * every change of S); an idle thread (M2) has no banner here.
  */
-export function errandBanner(state, conv, now) {
+export function errandBanner(state, conv) {
   const errand = errandOfConv(conv);
   if (!errand) return null;
   if (errand.state === "open") {
@@ -169,10 +169,7 @@ export function errandBanner(state, conv, now) {
     const agentId = errand.nextSide === "initiator" ? errand.initiatorId : errand.targetId;
     return agentId ? { text: bannerTurn(nameOf(state, agentId)), end: true } : null;
   }
-  if (errand.state === "done") {
-    const until = errand.listeningUntil ? Date.parse(errand.listeningUntil) : NaN;
-    return { text: Number.isFinite(until) && until > now ? BANNER_DONE_LISTENING : BANNER_DONE, end: false };
-  }
+  if (errand.state === "done") return { text: errand.listening === true ? BANNER_DONE_LISTENING : BANNER_DONE, end: false };
   if (errand.state === "ended") return { text: BANNER_ENDED, end: false };
   return null;
 }

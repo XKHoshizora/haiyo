@@ -38,8 +38,13 @@ export const cardNames = (state, conv, card) => ({
   yHandle: card?.target?.handle ?? "",
 });
 
-/** The card of errand `errandId` in `conv` as held now (the newest copy), or null when it is not held here. */
+/**
+ * The card of errand `errandId` in `conv` as held now (the newest copy), or null when it is not held here. It is the one source of Y's name
+ * for a line, the vault card and a report: their frozen shapes carry no name (`errand_line` `{code}`, `errand_vault` `{notes, open}`, a
+ * report's `errand` `{id, conversationId}`), so with the card paged out they say the service's own sentence or no name at all.
+ */
 export function errandCardOf(conv, errandId) {
+  if (typeof errandId !== "string") return null;
   const lists = [conv.window?.messages, conv.messages].filter(Array.isArray);
   for (const list of lists) {
     for (let i = list.length - 1; i >= 0; i -= 1) {
@@ -48,19 +53,6 @@ export function errandCardOf(conv, errandId) {
     }
   }
   return null;
-}
-
-/**
- * Who and where an errand is for a notice of it (a line, the vault card, a report): its card held here, or else what the notice carries
- * itself (`carried`: `{target: AgentCard, conversationId}`, the wire proposed to lane A for when the card is paged out; fix round 1,
- * finding 6); null when neither says.
- */
-export function errandSourceOf(conv, errandId, carried) {
-  const held = typeof errandId === "string" ? errandCardOf(conv, errandId) : null;
-  if (held?.target) return held;
-  return carried && typeof carried.target === "object" && carried.target !== null
-    ? { target: carried.target, conversationId: typeof carried.conversationId === "string" ? carried.conversationId : null }
-    : held;
 }
 
 /** The line codes that end an errand (every one but `done`, after which the thread still listens, and the M2 lines that end nothing). */
