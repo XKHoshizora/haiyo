@@ -252,8 +252,9 @@ type ToolAnswer = Awaited<ReturnType<AskTool>>;
  *    call of the same run);
  *  - `onlyOwners` set without A → `not_named`;
  *  - A1 on the reduced text of A's messages of the run's calls; when it names nobody, and the conversation's latest instruction was
- *    `ambiguous`, `whose` or `not_named` and belongs to the turn just before (no message of A's between), that turn's words are read with
- *    this one's (one turn back, never more): one match goes on, two are `ambiguous`, anything else is nobody;
+ *    `ambiguous`, `whose` or `not_named` and belongs to the turn just before (no message of A's between, and X's reply to it reached A: a
+ *    message of X's after it), that turn's own words are read with this one's (one turn back, never more): one match goes on — the
+ *    instruction is then BOTH turns (its call seqs), two are `ambiguous`, anything else is nobody;
  *  - nobody, and X the target of an open thread → `in_thread` with the peer's handle; nobody → `not_named` (a continuation is A14's, M2);
  *  - two or more → `ambiguous` with their handles; `whose` → `whose` with the handle;
  *  - one → `intent` (A2): `no` → `not_asked`, `unavailable` → `unavailable`; `yes` → `askAgent` (A3).
@@ -301,13 +302,16 @@ async function decide(deps: AskToolDeps, run: Parameters<AskTool>[0], seqs: numb
   const already = await storedNow();
   if (already !== undefined) return { state: already };
 
+  /** The instruction's call seqs: this turn's, or with the turn read back, both turns' (what the notes pass and the card read, I-2). */
+  let instruction = seqs;
+
   /** Stores a terminal outcome for this instruction (a concurrent copy of the same ask keeps the first) and answers what is stored. */
   const keep = async (answer: ToolAnswer, matchedId: string | null = null): Promise<ToolAnswer> => {
     if (!isStored(answer.state)) return answer;
     await deps.db.query(
       `insert into errand_instructions (own_conversation_id, max_seq, call_seqs, ask_run_id, outcome, matched_id)
        values ($1, $2, $3::bigint[], $4, $5, $6) on conflict (own_conversation_id, max_seq) do nothing`,
-      [run.conversationId, maxSeq, seqs, run.runId, answer.state, matchedId],
+      [run.conversationId, maxSeq, instruction, run.runId, answer.state, matchedId],
     );
     const outcome = (await storedNow()) ?? answer.state;
     return outcome === answer.state ? answer : { state: outcome };
@@ -324,17 +328,24 @@ async function decide(deps: AskToolDeps, run: Parameters<AskTool>[0], seqs: numb
   let { reduced, r } = await resolveOn(texts);
 
   if ("none" in r) {
-    const previous = await deps.db.query<{ outcome: StoredOutcome; call_seqs: string[]; between: boolean }>(
-      `select i.outcome, i.call_seqs::text[] as call_seqs,
-              exists (select 1 from messages m where m.conversation_id = i.own_conversation_id and m.sender_id = $3 and m.seq > i.max_seq and m.seq < $2) as between
+    // The turn before: its OWN words (its asking run's calls, never what it read back itself: one turn back, never more); read back only
+    // when A wrote nothing between and X's reply to it reached A (a message of X's after it: a refusal A never saw asked nothing).
+    const previous = await deps.db.query<{ outcome: StoredOutcome; turn_seqs: string[] | null; between: boolean; replied: boolean }>(
+      `select i.outcome, (select r.call_seqs::text[] from agent_runs r where r.id = i.ask_run_id) as turn_seqs,
+              exists (select 1 from messages m where m.conversation_id = i.own_conversation_id and m.sender_id = $3 and m.seq > i.max_seq and m.seq < $2) as between,
+              exists (select 1 from messages m where m.conversation_id = i.own_conversation_id and m.sender_id = $4 and m.seq > i.max_seq and m.seq < $2) as replied
          from errand_instructions i where i.own_conversation_id = $1 and i.max_seq < $2
         order by i.max_seq desc limit 1`,
-      [run.conversationId, minSeq, run.ownerId],
+      [run.conversationId, minSeq, run.ownerId, run.agentId],
     );
     const p = previous.rows[0];
-    if (p && READ_BACK.has(p.outcome) && !p.between) {
-      const back = await resolveOn([...(await typedBy(deps, run.conversationId, run.ownerId, p.call_seqs.map(Number))), ...texts]);
-      if ("one" in back.r || "many" in back.r) ({ reduced, r } = back);
+    if (p && READ_BACK.has(p.outcome) && !p.between && p.replied && p.turn_seqs !== null) {
+      const before = p.turn_seqs.map(Number);
+      const back = await resolveOn([...(await typedBy(deps, run.conversationId, run.ownerId, before)), ...texts]);
+      if ("one" in back.r || "many" in back.r) {
+        ({ reduced, r } = back);
+        instruction = [...new Set([...before, ...seqs])].sort((p1, p2) => p1 - p2);
+      }
     }
   }
 
@@ -364,7 +375,7 @@ async function decide(deps: AskToolDeps, run: Parameters<AskTool>[0], seqs: numb
     ownConversationId: run.conversationId,
     runId: run.runId,
     maxSeq,
-    callSeqs: seqs,
+    callSeqs: instruction,
     strong: one.strong,
   });
   if (out.state === "started") return { state: "started" };

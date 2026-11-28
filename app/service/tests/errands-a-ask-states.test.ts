@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 import type { Config } from "../src/config.ts";
 import { createAskTool } from "../src/errands/ask.ts";
 import { INTENT_QUESTION } from "../src/errands/judge.ts";
+import { startNotesPass } from "../src/errands/notes.ts";
 import { readErrand } from "../src/errands/store.ts";
 import { JudgeError } from "../src/judge/client.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
@@ -147,6 +148,7 @@ describe("the ask tool", () => {
     const first = await turn("让阿默去问问明天的安排");
     expect(first.got).toEqual({ state: "whose", handles: [y.handle] });
     expect(judge.calls).toHaveLength(0);
+    await message(x.own, x.id, "是小林的阿默吗？");
     const second = await turn("对，小林的");
     expect(second.got.state).toBe("started");
     const e = (await db.query<{ id: string }>("select id from errands")).rows[0]!;
@@ -155,9 +157,38 @@ describe("the ask tool", () => {
     expect(JSON.parse(judge.calls[0]!.state)).toEqual({ said: "让阿默去问问明天的安排\n对，小林的", who: "阿默" });
   });
 
+  test("the started instruction is BOTH turns (fix round 1, I-2): its call seqs, and the full instruction the notes pass reads", async () => {
+    const one = await message(x.own, a.id, "让阿默去问问明天的安排");
+    const firstRun = await run(a, x, [one]);
+    expect((await tool()({ runId: firstRun, agentId: x.id, ownerId: a.id, conversationId: x.own })).state).toBe("whose");
+    await message(x.own, x.id, "是小林的阿默吗？");
+    const second = await turn("对，小林的");
+    expect(second.got.state).toBe("started");
+    const two = Number((await db.query<{ s: string }>("select max(seq)::text as s from messages where conversation_id = $1 and sender_id = $2", [x.own, a.id])).rows[0]!.s);
+    const stored = (await db.query<{ call_seqs: string[]; max_seq: string; errand_id: string }>("select call_seqs::text[] as call_seqs, max_seq::text, errand_id from errand_instructions where outcome = 'started'")).rows[0]!;
+    expect(stored.call_seqs.map(Number)).toEqual([one, two]);
+    expect(Number(stored.max_seq)).toBe(two);
+    // The notes pass reads the instruction from those seqs: both turns.
+    await db.query("insert into owner_notes (owner_id, text, vault) values ($1, '喜欢川菜', false)", [a.id]);
+    judge.calls.splice(0);
+    judge.answer(() => ({}));
+    await startNotesPass({ db, judge, config: config(), log }, stored.errand_id);
+    expect(JSON.parse(judge.calls[0]!.state).instruction).toBe("让阿默去问问明天的安排\n对，小林的");
+  });
+
+  test("a refusal whose reply never reached the owner is not read back (fix round 1, I-2): X posted nothing after `whose`", async () => {
+    expect((await turn("让阿默去问问明天的安排")).got.state).toBe("whose");
+    // X's reply failed: the owner never saw 「是谁的阿默？」, and writes again.
+    expect((await turn("对，小林的")).got.state).toBe("not_named");
+    expect(await count("errands")).toBe(0);
+    expect(judge.calls).toHaveLength(0);
+  });
+
   test("whose, then an unrelated message: not_named; and the turn after reads back one turn only", async () => {
     expect((await turn("让阿默去问问")).got.state).toBe("whose");
+    await message(x.own, x.id, "是谁的阿默？");
     expect((await turn("今天天气不错")).got.state).toBe("not_named");
+    await message(x.own, x.id, "好的");
     expect((await turn("对，小林的")).got.state).toBe("not_named");
     expect(judge.calls).toHaveLength(0);
     expect((await db.query("select outcome from errand_instructions order by max_seq")).rows.map((r) => r.outcome)).toEqual(["whose", "not_named", "not_named"]);
