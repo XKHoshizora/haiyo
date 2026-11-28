@@ -173,6 +173,27 @@ describe("the vault card", () => {
     expect(buttons(4)).toEqual([]);
   });
 
+  describe("it follows its errand's ending (fix round 1, finding 5)", () => {
+    it("a delayed same-seq copy still open does not reopen a lapsed card", async () => {
+      const { transport } = await openChat([...BASE, vaultCard(4, { open: false })]);
+      await push(transport, { type: "message", message: vaultCard(4) });
+      expect(inLi(4).getByText("这次已经结束，不用选了。")).toBeTruthy();
+      expect(buttons(4)).toEqual([]);
+    });
+
+    it("an errand ended (its card, or its ending line) lapses its vault card, whatever the vault card's own copy says", async () => {
+      const endedCard = notice(A1, 3, "托办：小助手 去找 小米", { ...errandCard.system, card: { ...errandCard.system.card, state: "ended", reason: "cancelled" } });
+      await openChat([BASE[0], BASE[1], endedCard, vaultCard(4)]);
+      expect(inLi(4).getByText("这次已经结束，不用选了。")).toBeTruthy();
+      expect(buttons(4)).toEqual([]);
+      cleanup();
+      const endLine = notice(A1, 5, "对方结束了这次对话。", { event: "errand_line", actorId: AG1, errandId: E1, code: "ended_other", n: 0, card: { code: "ended_other" } });
+      await openChat([...BASE, vaultCard(4), endLine]);
+      expect(inLi(4).getByText("这次已经结束，不用选了。")).toBeTruthy();
+      expect(buttons(4)).toEqual([]);
+    });
+  });
+
   it("a refusal is said on the card, and the note is still asked", async () => {
     const sayErrandNote = vi.fn(async () => {
       throw apiError(429, "rate_limited");

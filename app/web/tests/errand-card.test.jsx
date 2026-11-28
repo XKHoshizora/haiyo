@@ -4,8 +4,9 @@
 import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, screen, within } from "@testing-library/react";
-import { A1, AG1, BO, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, notice, syncOf, wire } from "./fixtures.js";
+import { A1, A2, AG1, AG2, BO, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, notice, syncOf, wire } from "./fixtures.js";
 import { NOW, click, elapse, installBrowser, openApp, push } from "./harness.jsx";
+import * as M from "../src/data/model.js";
 import { rulesFor, stylesheet, parseCss, read } from "./css-rules.js";
 
 beforeEach(installBrowser);
@@ -183,6 +184,64 @@ describe("the countdown", () => {
     await push(transport, { type: "message", message: errand(3, cardOf({ state: "open", conversationId: S1 })) });
     expect(li(3).textContent).not.toMatch(/秒后发出/);
     expect(inLi(3).getByRole("link", { name: "查看对话" })).toBeTruthy();
+  });
+});
+
+describe("an ended errand never regains controls (fix round 1, finding 5)", () => {
+  const ended = (seq) => errand(seq, cardOf({ state: "ended", reason: "withdrawn", holdUntil: null }));
+
+  it("a delayed same-seq copy of an earlier state does not overwrite the ending", async () => {
+    const { transport } = await openChat([...BASE, ended(3)]);
+    await push(transport, { type: "message", message: errand(3) });
+    expect(inLi(3).queryByRole("button", { name: "撤回" })).toBeNull();
+    expect(li(3).textContent).not.toMatch(/秒后发出/);
+    await push(transport, { type: "message", message: errand(3, cardOf({ state: "open", conversationId: S1 })) });
+    expect(inLi(3).queryByRole("button", { name: "结束" })).toBeNull();
+  });
+
+  it("nor does a copy fetched again (a reconnect's refetch, a refresh after a press); the order is drafting|holding < open < done < ended", () => {
+    const loaded = (card) => M.applySync(M.initial(), syncOf([agentConv(A1, AG1, { lastSeq: 3, readSeq: 3 })], [...BASE, errand(3, card)], [...PRINCIPALS, agentPrincipal()]));
+    const stateAt = (s) => s.messages[A1].find((m) => m.seq === 3).system.card.state;
+    expect(stateAt(M.applyMessageUpdate(loaded(cardOf({ state: "ended", holdUntil: null })), errand(3)))).toBe("ended");
+    expect(stateAt(M.applyMessageUpdate(loaded(cardOf({ state: "done", conversationId: S1 })), errand(3, cardOf({ state: "open", conversationId: S1 }))))).toBe("done");
+    expect(stateAt(M.applyMessageUpdate(loaded(cardOf({ state: "open", conversationId: S1 })), errand(3, cardOf({ state: "ended", conversationId: S1 }))))).toBe("ended");
+    // A rewrite takes a held opening back to drafting (这次别说): both are before sending, and either may follow the other.
+    expect(stateAt(M.applyMessageUpdate(loaded(cardOf()), errand(3, cardOf({ state: "drafting", opening: null }))))).toBe("drafting");
+    expect(stateAt(M.applyMessageUpdate(loaded(cardOf({ state: "drafting", opening: null })), errand(3)))).toBe("holding");
+  });
+
+  it("a reconnect fetches again every errand card that still offers something (its end may have been missed), not an ended one", () => {
+    const vault = notice(A1, 6, "保险箱", { event: "errand_vault", actorId: AG1, errandId: E1, card: { notes: [], open: true } });
+    const lapsed = notice(A1, 7, "保险箱", { event: "errand_vault", actorId: AG1, errandId: E2, card: { notes: [], open: false } });
+    const messages = [...BASE, errand(3), errand(4, cardOf({ state: "ended", holdUntil: null }), E2), errand(5, cardOf({ state: "done", conversationId: S1 }), E2), vault, lapsed];
+    const s = M.applySync(M.initial(), syncOf([agentConv(A1, AG1, { lastSeq: 7, readSeq: 7 })], messages, [...PRINCIPALS, agentPrincipal()]));
+    expect(M.openProposals(s, AG1)).toEqual({ conversationId: A1, seqs: [3, 6] });
+  });
+
+  it("an ending line held for the errand ends a card whose own copy did not follow", async () => {
+    await openChat([...BASE, errand(3), notice(A1, 4, "已撤回，没有发出。", { event: "errand_line", actorId: AG1, errandId: E1, code: "withdrawn", n: 0, card: { code: "withdrawn" } })]);
+    expect(inLi(3).queryByRole("button", { name: "撤回" })).toBeNull();
+    expect(li(3).textContent).not.toMatch(/秒后发出/);
+  });
+
+  it("the card's local state stays with its errand: a card at the same seq of another conversation offers its own buttons", async () => {
+    const records = [agentOf(AG1, { model: SITE_FREE }), agentOf(AG2, { model: SITE_FREE, handle: "two", name: "小二" })];
+    const convs = [
+      agentConv(A1, AG1, { lastSeq: 3, readSeq: 3, agent: { paused: false, deleted: false }, canSend: { ok: true } }),
+      agentConv(A2, AG2, { lastSeq: 3, readSeq: 3, agent: { paused: false, deleted: false }, canSend: { ok: true } }),
+    ];
+    const other = notice(A2, 3, "托办：小二 去找 小米", { event: "errand", actorId: AG2, errandId: E2, card: cardOf() });
+    const { api } = await openApp({
+      sync: () => ({ ...syncOf(convs, [...BASE, errand(3), wire(A2, 1, ME_ID, "在"), wire(A2, 2, AG2, "在"), other], [...PRINCIPALS, agentPrincipal(), agentPrincipal(AG2, "two", "小二")]), social: { enabled: true } }),
+      api: errandApi(),
+      handlers: { agents: () => ({ agents: records }), agent: (id) => records.find((r) => r.id === id), run: () => ({ run: null }), models: () => MODELS },
+    });
+    await click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
+    await click(inLi(3).getByRole("button", { name: "撤回" }));
+    expect(api.withdrawErrand).toHaveBeenCalledWith(E1);
+    expect(inLi(3).queryByRole("button", { name: "撤回" })).toBeNull();
+    await click(screen.getByText("小二", { selector: ".list-col .row-name" }));
+    expect(inLi(3).getByRole("button", { name: "撤回" })).toBeTruthy();
   });
 });
 

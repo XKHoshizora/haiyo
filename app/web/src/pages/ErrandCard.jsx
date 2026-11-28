@@ -49,6 +49,25 @@ export function errandCardOf(conv, errandId) {
   return null;
 }
 
+/** The line codes that end an errand (every one but `done`, after which the thread still listens, and the M2 lines that end nothing). */
+const ENDING_LINES = new Set(["withdrawn", "ended_self", "ended_other", "private", "expired", "declined", "needs_approval", "unavailable_other", "unavailable_self"]);
+
+/**
+ * Whether errand `errandId` has ended as far as `conv` holds it: its card says `ended`, or one of its ending lines is held (its card's own
+ * copy may not have followed: a re-publish missed while away). An ended errand never offers anything again (fix round 1, finding 5).
+ */
+export function errandEnded(conv, errandId) {
+  const lists = [conv.window?.messages, conv.messages].filter(Array.isArray);
+  return lists.some((list) =>
+    list.some(
+      (m) =>
+        m.kind === "system" &&
+        m.system?.errandId === errandId &&
+        ((m.system.event === "errand" && m.system.card?.state === "ended") || (m.system.event === "errand_line" && ENDING_LINES.has(m.system.card?.code))),
+    ),
+  );
+}
+
 /** 查看对话 (or `children`): opens S (the conversation of the two Agents), or asks for it first when this page has not heard of it yet. */
 export function ThreadLink({ conversationId, children = VIEW_THREAD }) {
   const { state, dispatch, actions } = useStore();
@@ -214,8 +233,10 @@ export function ErrandCard({ msg, conv }) {
   const notes = notesOf(card);
   const vaultCount = notes.filter((n) => n.vault).length;
   const memoryCount = notes.length - vaultCount;
+  // An ending held for the errand (its line) stands over a copy of the card that did not follow: nothing is offered again.
+  const ended = card.state === "ended" || errandEnded(conv, errandId);
   // The window runs: the countdown, 撤回 and 这次别说 (none once it is over: the service posts the opening now).
-  const holding = card.state === "holding" && left > 0;
+  const holding = !ended && card.state === "holding" && left > 0;
   const hasOpening = typeof card.opening === "string" && card.opening !== "";
   const sentTo = (SENT.has(card.state) || card.state === "ended") && typeof card.conversationId === "string" ? card.conversationId : null;
   // No button whose route answers 404 while the site's Agent social switch is off.
@@ -271,7 +292,7 @@ export function ErrandCard({ msg, conv }) {
             <span className="muted">
               {sentLine(names.y)} · <ThreadLink conversationId={sentTo} />
             </span>
-            {card.state === "open" && offered && pressed !== "end" && (
+            {card.state === "open" && !ended && offered && pressed !== "end" && (
               <Btn disabled={busy !== null} onClick={() => act("end", () => actions.endErrand(errandId))}>
                 {busy === "end" ? "处理中…" : END}
               </Btn>

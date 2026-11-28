@@ -21,7 +21,7 @@ import {
 import { socialOn } from "../state/social.js";
 import { Btn } from "../ui/primitives.jsx";
 import { useDecision } from "./AgentChatBits.jsx";
-import { cardNames, errandCardOf } from "./ErrandCard.jsx";
+import { cardNames, errandCardOf, errandEnded } from "./ErrandCard.jsx";
 
 const NOTE_KINDS = new Set(["owner", "self"]);
 /**
@@ -53,7 +53,8 @@ export function ErrandVaultCard({ msg, conv }) {
   const notes = notesOf(card);
   const outcome = (note) => answerOf(note.answer) ?? local[note.id] ?? null;
   const waiting = notes.filter((n) => outcome(n) === null);
-  const open = card.open === true;
+  // It lapses with its errand: an ended errand (its card or its ending line held here) closes it whatever its own copy says.
+  const open = card.open === true && !errandEnded(conv, errandId);
   // No button whose route answers 404 while the site's Agent social switch is off.
   const offered = socialOn(state) && open;
   const press = (key, request, ids, say) =>

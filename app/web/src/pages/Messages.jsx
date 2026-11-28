@@ -210,12 +210,16 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
   // The persona aid's card (A8b): only in my own conversation with the Agent, and only when the service sent its `card` (to the owner alone).
   // Before the hidden test: the notice sentence of the event is not worded here (it has no line of its own), the card is the notice.
   if (msg.kind === "system" && msg.system?.event === "persona_fact") return conv.type === "agent" && msg.system.card ? <PersonaFactCard msg={msg} conv={conv} /> : null;
+  // An errand's cards are keyed by their conversation and errand (the list keys a message by its seq alone): a card's local state — a press
+  // answered, a note's outcome — never shows on another errand's card at the same seq of another conversation (fix round 1, finding 5).
+  const errandKey = `${conv.id}:${msg.system?.errandId ?? ""}:${msg.seq}`;
   // An errand's card (托办, W1): only in my own conversation with the Agent, and only when the service sent its `card` (to me alone).
-  if (msg.kind === "system" && msg.system?.event === "errand") return conv.type === "agent" && msg.system.card ? <ErrandCard msg={msg} conv={conv} /> : null;
+  if (msg.kind === "system" && msg.system?.event === "errand") return conv.type === "agent" && msg.system.card ? <ErrandCard key={errandKey} msg={msg} conv={conv} /> : null;
   // B's card (W5): someone's Agent came to talk with mine; the same rule (sent to me alone, in my own conversation with my Agent).
-  if (msg.kind === "system" && msg.system?.event === "errand_received") return conv.type === "agent" && msg.system.card ? <ErrandReceivedCard msg={msg} conv={conv} /> : null;
+  if (msg.kind === "system" && msg.system?.event === "errand_received")
+    return conv.type === "agent" && msg.system.card ? <ErrandReceivedCard key={errandKey} msg={msg} conv={conv} /> : null;
   // An errand's vault card (W2): the same rule.
-  if (msg.kind === "system" && msg.system?.event === "errand_vault") return conv.type === "agent" && msg.system.card ? <ErrandVaultCard msg={msg} conv={conv} /> : null;
+  if (msg.kind === "system" && msg.system?.event === "errand_vault") return conv.type === "agent" && msg.system.card ? <ErrandVaultCard key={errandKey} msg={msg} conv={conv} /> : null;
   // An errand's line (W3): its sentence, in my own conversation with the Agent; a code this page does not know draws nothing.
   if (msg.kind === "system" && msg.system?.event === "errand_line") return conv.type === "agent" && drawnLine(msg.system) ? <ErrandLine msg={msg} conv={conv} /> : null;
   // A notice of an event this client does not know shows nothing.

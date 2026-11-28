@@ -206,8 +206,29 @@ function refusedOf(held, incoming) {
 }
 
 /**
+ * The order of an errand card's states (托办; A's card `errand`, B's card `errand_received`), defined once: a copy of an earlier state never
+ * replaces a later one held at the same seq, whether it comes as a push, a snapshot or a refetch (fix round 1, finding 5). `drafting` and
+ * `holding` are one step: a rewrite (这次别说) takes a held opening back to drafting.
+ */
+const ERRAND_ORDER = Object.freeze({ drafting: 0, holding: 0, open: 1, done: 2, ended: 3 });
+const ERRAND_CARDS = new Set(["errand", "errand_received"]);
+/** Whether `incoming` (the same seq as `held`) is an earlier copy of an errand's card than the one held: then the held one stays. A lapsed vault card (`open: false`) stays lapsed. */
+export function staleErrandCopy(held, incoming) {
+  const was = held?.system;
+  const now = incoming?.system;
+  if (!was?.card || !now || was.event !== now.event) return false;
+  if (ERRAND_CARDS.has(was.event)) {
+    const before = ERRAND_ORDER[was.card.state];
+    const after = ERRAND_ORDER[now.card?.state];
+    return before !== undefined && (after === undefined || after < before);
+  }
+  if (was.event === "errand_vault") return was.card.open === false && now.card?.open !== false;
+  return false;
+}
+
+/**
  * Merges ascending, seq-unique lists; on equal seqs the incoming copy wins but keeps what this page knows (`LOCAL_KEYS`) and the
- * refusals held (`refusedOf`).
+ * refusals held (`refusedOf`) — unless it is an earlier copy of an errand's card (`staleErrandCopy`).
  */
 function mergeBySeq(held, incoming) {
   if (incoming.length === 0) return held;
@@ -215,6 +236,7 @@ function mergeBySeq(held, incoming) {
   const bySeq = new Map(held.map((m) => [m.seq, m]));
   for (const m of incoming) {
     const old = bySeq.get(m.seq);
+    if (old && staleErrandCopy(old, m)) continue;
     const kept = old ? LOCAL_KEYS.filter((key) => m[key] == null && old[key] != null) : [];
     const merged = old ? refusedOf(old, m) : m;
     bySeq.set(m.seq, kept.length > 0 ? { ...merged, ...Object.fromEntries(kept.map((key) => [key, old[key]])) } : merged);
@@ -1090,9 +1112,14 @@ export const memorySettingsOf = (me) => ({
 /** Whether `m` is a memory-change notice (`memory_changed`) still waiting for the owner's decision. */
 const pendingMemoryChange = (m) => m.system?.event === "memory_changed" && m.system.status === "pending";
 
+/** Whether `m` is an errand's card that still offers something (A's card before its end, an open vault card): its end may have been missed. */
+const liveErrandCard = (m) =>
+  (m.system?.event === "errand" && ["drafting", "holding", "open"].includes(m.system.card?.state)) || (m.system?.event === "errand_vault" && m.system.card?.open === true);
+
 /**
  * The conversation of `agentId` (held) and the seqs of its messages, held or in a window, whose proposal is still open
- * or whose memory-change card still waits for a decision (both are cards that may be decided elsewhere).
+ * or whose memory-change card still waits for a decision (both are cards that may be decided elsewhere), and an errand's card that still
+ * offers something (托办: its re-publish may have been missed while the connection was down; fix round 1, finding 5).
  */
 export function openProposals(state, agentId) {
   const conversationId =
@@ -1100,14 +1127,14 @@ export function openProposals(state, agentId) {
   if (!conversationId || !state.conversations[conversationId]) return { conversationId: null, seqs: [] };
   const seqs = new Set();
   const shown = [...(state.messages[conversationId] ?? []), ...(state.windows[conversationId]?.messages ?? [])];
-  for (const m of shown) if (m.proposal?.status === "open" || pendingMemoryChange(m)) seqs.add(m.seq);
+  for (const m of shown) if (m.proposal?.status === "open" || pendingMemoryChange(m) || liveErrandCard(m)) seqs.add(m.seq);
   return { conversationId, seqs: [...seqs].sort((a, b) => a - b) };
 }
 
 /** Replaces `list`'s message with `wire`'s seq (keeping a known clientTxn); the same list when there is none. */
 function replaceBySeq(list, wire) {
   const at = list.findIndex((m) => m.seq === wire.seq);
-  if (at < 0) return list;
+  if (at < 0 || staleErrandCopy(list[at], wire)) return list;
   const next = [...list];
   const merged = refusedOf(list[at], wire);
   next[at] = list[at].clientTxn ? { ...merged, clientTxn: list[at].clientTxn } : merged;
