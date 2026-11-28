@@ -3,7 +3,7 @@ import { compared, CJK_RUN, CJK_RUN_MIN, DIGIT_RUN, DIGIT_RUN_MIN, LATIN_RUN_MIN
 import type { Config } from "../config.ts";
 import type { Db } from "../db.ts";
 import { exactTs } from "../memory/write.ts";
-import { askReveals, REVEALS_PER_CALL, type ErrandJudgeDeps } from "./judge.ts";
+import { askReveals, isCountRefusal, REVEALS_PER_CALL, reserveCalls, type ErrandJudgeDeps } from "./judge.ts";
 import { ranked } from "./notes.ts";
 import type { GuardText } from "./seams.ts";
 import type { ErrandRow } from "./types.ts";
@@ -203,7 +203,8 @@ export function createGuardText(deps: Pick<GuardDeps, "db" | "log">): GuardText 
 /**
  * `reveals` (v2 §3.2; R3-C1): whether `text` reveals any item of errand `errand` to the site judge, on `errand.ownerId`'s count. The items
  * are `guardItems` less, under `unjudgedVault = exclude`, the unjudged notes; ranked (`ranked`: overlap with `text`, then newest); the first
- * `min(revealsMax, 20 × revealsCalls)` asked, 20 a call (`askReveals`); the rest are not asked and are no hits (counted
+ * `min(revealsMax, 20 × revealsCalls)` asked, 20 a call (`askReveals`), each call's count reserved before its items are read again and
+ * sent (fix round 2 leftover c); the rest are not asked and are no hits (counted
  * `errand_reveals_capped`, once a check). `hit` when any item asked is revealed — an answer at `revealsAt` or more, a key not answered, a
  * failed or refused call, a null threshold — with those items (`hits`); `no_count` when a call was refused because a count was used up (a
  * hit too, told apart for A7b); `clean` otherwise, and when there is no item. Counted `errand_reveals_hit` once a check that is not clean.
@@ -215,18 +216,38 @@ export async function reveals(
   revision?: number,
 ): Promise<{ verdict: "clean" | "hit" | "no_count"; hits: GuardItem[] }> {
   const E = deps.config.errands;
-  const all = (await guardItems(deps.db, errand.id, revision)).filter((i) => !(E.unjudgedVault === "exclude" && i.unjudged));
+  const eligible = (i: GuardItem): boolean => !(E.unjudgedVault === "exclude" && i.unjudged);
+  const all = (await guardItems(deps.db, errand.id, revision)).filter(eligible);
   if (all.length === 0) return { verdict: "clean", hits: [] };
   const cap = Math.min(E.revealsMax, REVEALS_PER_CALL * E.revealsCalls);
   if (all.length > cap) deps.log.info({ metric: "errand_reveals_capped" }, "an errand's reveals check left items unasked");
   const asked = ranked(all, text).slice(0, cap);
   const hits: GuardItem[] = [];
   let count = false;
+  const itemKey = (i: GuardItem): string => `${i.kind}:${i.id}`;
   for (let at = 0; at < asked.length; at += REVEALS_PER_CALL) {
     const batch = asked.slice(at, at + REVEALS_PER_CALL);
-    const got = await askReveals(deps, errand.ownerId, text, batch.map((item) => item.text));
+    // A null threshold: every item a hit, nothing sent, nothing counted.
+    if (E.revealsAt === null) {
+      hits.push(...batch);
+      continue;
+    }
+    // The count reserved FIRST; a refusal makes the whole batch hits (fail closed; `no_count` when a count was used up).
+    const refusal = await reserveCalls(deps, errand.ownerId, 1, "reveals");
+    if (refusal !== null) {
+      hits.push(...batch);
+      count ||= isCountRefusal(refusal);
+      continue;
+    }
+    // Then the items read again, just before the send (fix round 2 leftover c): under `exclude` an item placed in the vault by hand while
+    // the batch waited for its count is not sent (the guard still holds it); an item released or gone since is not asked; an edited one
+    // is asked as it is now.
+    const now = new Map((await guardItems(deps.db, errand.id, revision)).filter(eligible).map((i) => [itemKey(i), i]));
+    const send = batch.flatMap((i) => now.get(itemKey(i)) ?? []);
+    if (send.length === 0) continue;
+    const got = await askReveals(deps, errand.ownerId, text, send.map((item) => item.text), { reserved: true });
     count ||= got.count;
-    batch.forEach((item, i) => {
+    send.forEach((item, i) => {
       if (got.revealed[i] !== false) hits.push(item);
     });
   }

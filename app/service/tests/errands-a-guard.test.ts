@@ -249,6 +249,45 @@ describe("reveals (the site judge, fail closed)", () => {
     return out;
   };
 
+  test("fix round 2 leftover c, exclude: an item placed in the vault by hand while a batch waits for its count reservation is not sent (each batch reads the items again after its reservation); the guard still holds it", async () => {
+    await many(25);
+    const late = await note("刚放进去的一条");
+    // The second batch (5 items) is the one held: the count's lock is taken while the first batch is answered.
+    const day = siteDay(new Date(), app.deps.config.siteTimezone);
+    let release!: () => void;
+    const held = new Promise<void>((done) => (release = done));
+    let blocker: Promise<unknown> = Promise.resolve();
+    let calls = 0;
+    const j = {
+      async ask(state: string, questions: readonly { key: string; type: string; instructions: string }[]) {
+        if (++calls === 1) {
+          let locked!: () => void;
+          const holding = new Promise<void>((done) => (locked = done));
+          blocker = db.tx(async (t) => {
+            await t.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`errand-judge:${day}`]);
+            locked();
+            await held;
+          });
+          await holding;
+        }
+        return judge.answer(answering(() => 0.1)).ask(state, questions as never);
+      },
+    };
+    // Ranked by overlap: the text shares 第二十 with 第20条…第29条 and nothing with the late note, so the late note is in the second batch.
+    const running = reveals({ ...deps(config({ unjudgedVault: "exclude" })), judge: j }, errand, "第二十几条之外的开场白");
+    const waiting = async () => (await db.query<{ n: number }>("select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'")).rows[0]!.n;
+    for (let i = 0; i < 200 && (await waiting()) < 1; i++) await new Promise((done) => setTimeout(done, 25));
+    expect(await waiting()).toBe(1);
+    await db.query("update owner_notes set vault_by = 'owner' where id = $1", [late]);
+    release();
+    await blocker;
+    expect((await running).verdict).toBe("clean");
+    expect(judge.calls).toHaveLength(2);
+    expect(itemsAsked()).not.toContain("刚放进去的一条");
+    expect(itemsAsked()).toHaveLength(25);
+    expect(await guardErrand(deps(), errand.id, "刚放进去的一条", null)).toBe(true);
+  });
+
   test("0.9 against revealsAt 0.5 → hit, counted; 0.1 → clean", async () => {
     const id = await note("我的银行卡密码是老家门牌号");
     judge.answer(answering(() => 0.9));

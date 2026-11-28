@@ -1,5 +1,6 @@
 import type { FastifyBaseLogger } from "fastify";
 import { beforeEach, describe, expect, test } from "vitest";
+import { siteDay } from "../src/accounts/store.ts";
 import type { Config } from "../src/config.ts";
 import type { Judge } from "../src/judge/client.ts";
 import { guardItems } from "../src/errands/guard.ts";
@@ -323,6 +324,84 @@ describe("the notes pass", () => {
       expect(judge.calls).toHaveLength(2);
       expect(allStates()).not.toContain("第 0 条");
       expect(stateNotes(1)).toHaveLength(4);
+    });
+
+    /**
+     * Fix round 2 leftover c: the count's lock (`errand-judge:<day>`) held on another connection, so that the pass's next call waits in its
+     * reservation; `meanwhile` runs while it waits; then the lock is let go.
+     */
+    async function whileReserving(start: () => Promise<unknown>, meanwhile: () => Promise<unknown>): Promise<void> {
+      const day = siteDay(new Date(), app.deps.config.siteTimezone);
+      let release!: () => void;
+      const held = new Promise<void>((done) => (release = done));
+      let locked!: () => void;
+      const holding = new Promise<void>((done) => (locked = done));
+      const blocker = db.tx(async (t) => {
+        await t.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`errand-judge:${day}`]);
+        locked();
+        await held;
+      });
+      await holding;
+      const running = start();
+      const waiting = async () => (await db.query<{ n: number }>("select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'")).rows[0]!.n;
+      for (let i = 0; i < 200 && (await waiting()) < 1; i++) await new Promise((done) => setTimeout(done, 25));
+      expect(await waiting()).toBe(1);
+      await meanwhile();
+      release();
+      await blocker;
+      await running;
+    }
+
+    test("fix round 2 leftover c, exclude: a vault note placed in the vault by hand while its call waits for its count reservation is never sent (eligibility read after the reservation, just before the send)", async () => {
+      await note("喜欢的菜");
+      const v = await note("保险箱里的一条", { vault: true });
+      judge.answer(byText(() => 0.1));
+      await whileReserving(
+        () => notesPass(deps(config({ unjudgedVault: "exclude" })), errand.id, 0, { full: FULL }),
+        () => db.query("update owner_notes set vault_by = 'owner' where id = $1", [v]),
+      );
+      expect(allStates()).toContain("喜欢的菜");
+      expect(allStates()).not.toContain("保险箱里的一条");
+    });
+
+    test("fix round 2 leftover c, exclude: … the same for a vault note call (each vault note's call reads it again after its own reservation)", async () => {
+      const v1 = await note("保险箱里的第一条", { vault: true });
+      await note("保险箱里的第二条", { vault: true });
+      // While the batched call is being answered (its count taken), the count's lock is taken on another connection: the vault note calls
+      // that follow wait in their reservations; meanwhile v1 is placed in the vault by hand; then the lock is let go.
+      const day = siteDay(new Date(), app.deps.config.siteTimezone);
+      let release!: () => void;
+      const held = new Promise<void>((done) => (release = done));
+      let blocker: Promise<unknown> = Promise.resolve();
+      let first = true;
+      const j: Judge = {
+        async ask(state, questions) {
+          if (first) {
+            first = false;
+            let locked!: () => void;
+            const holding = new Promise<void>((done) => (locked = done));
+            blocker = db.tx(async (t) => {
+              await t.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`errand-judge:${day}`]);
+              locked();
+              await held;
+            });
+            await holding;
+          }
+          return judge.answer(() => ({})).ask(state, questions);
+        },
+      };
+      const running = notesPass(deps(config({ unjudgedVault: "exclude" }), j), errand.id, 0, { full: FULL });
+      const waiting = async () => (await db.query<{ n: number }>("select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'")).rows[0]!.n;
+      for (let i = 0; i < 200 && (await waiting()) < 1; i++) await new Promise((done) => setTimeout(done, 25));
+      expect(await waiting()).toBeGreaterThanOrEqual(1);
+      await db.query("update owner_notes set vault_by = 'owner' where id = $1", [v1]);
+      release();
+      await blocker;
+      await running;
+      // The batched call carried both (before the change); of the vault note calls, only the second note's was sent.
+      const vaultStates = judge.calls.slice(1).map((c) => c.state);
+      expect(vaultStates.join("\n")).not.toContain("保险箱里的第一条");
+      expect(vaultStates.join("\n")).toContain("保险箱里的第二条");
     });
 
     test("the instruction is read from A's text messages only: a file's caption among its call seqs is not in it", async () => {

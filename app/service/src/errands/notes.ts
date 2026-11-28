@@ -4,7 +4,7 @@ import { lockConversation } from "../conversations/store.ts";
 import { CJK_RUN, compared, queryForm, windows } from "../agents/tools/web/text.ts";
 import { exactTs } from "../memory/write.ts";
 import { handleOf } from "../principals/store.ts";
-import { askNotes, askVaultNote, notePasses, type ErrandJudgeDeps, type NoteAnswers } from "./judge.ts";
+import { askNotes, askVaultNote, notePasses, reserveCalls, type ErrandJudgeDeps, type NoteAnswers } from "./judge.ts";
 import type { AfterCommit } from "./seams.ts";
 import { addDelivery, leaseNotesPass, lockErrand, readErrand, setNotesRevision, takeOwed } from "./store.ts";
 import { nameWord, tieWords } from "./tie.ts";
@@ -266,7 +266,8 @@ const VAULT_CALLS_AT_ONCE = 4;
  *     pass finished);
  *  2. the notes X may use in its ordinary replies (`candidatesOf`, ruling e: none with X's memory off, A's only with its shared notes on);
  *     with `unjudgedVault = exclude` the unjudged ones (X3) are left out of every state, counted `errand_unjudged_excluded`; EACH CALL
- *     reads its notes again just before it is made and sends only those still candidates, as they are then (ruling f); a note changed
+ *     reserves its count, THEN reads its notes again and sends only those still candidates, as they are then (ruling f; fix round 2
+ *     leftover c: the read is after the wait for the count, immediately before the send); a note changed
  *     between two of its calls counts no answer; ranked (`ranked`: overlap with `full`, then newest); the first `notesPerCall × notesCalls` asked, in
  *     batches of `notesPerCall`, one call each (`askNotes`: `use` of a note outside the vault, `related` of one in it) — a refused or failed
  *     call answers none of its batch; then the vault note question (`askVaultNote`: `typed` and `named` from one answer), one call per
@@ -334,23 +335,38 @@ export async function notesPass(
     return out;
   };
 
+  // Every call: its count reserved FIRST, then its notes read again (`fresh`), then sent — nothing but building the request between the
+  // read and the send (fix round 2 leftover c: under `exclude`, a note placed in the vault by hand while a call waits for its count is
+  // never sent). A refused reservation sends nothing and answers none of its notes.
   for (let at = 0; at < ranks.length; at += E.notesPerCall) {
+    if ((await reserveCalls(deps, e.ownerId, 1, "notes")) !== null) continue;
     const batch = await fresh(ranks.slice(at, at + E.notesPerCall));
     if (batch.length === 0) continue;
-    const answers = await askNotes(deps, e.ownerId, { instruction: o.full, ...(o.report !== undefined ? { report: o.report } : {}) }, batch.map((note, i) => ({ key: keyOf(i), text: note.text, vault: note.vault })));
+    const answers = await askNotes(
+      deps,
+      e.ownerId,
+      { instruction: o.full, ...(o.report !== undefined ? { report: o.report } : {}) },
+      batch.map((note, i) => ({ key: keyOf(i), text: note.text, vault: note.vault })),
+      { reserved: true },
+    );
     if (answers === null) continue;
     batch.forEach((note, i) => got.set(noteKey(note), answers.get(keyOf(i)) ?? {}));
   }
   // The vault note question: one call per vault note, for the first `notesPerCall` vault notes sent (in rank order), `VAULT_CALLS_AT_ONCE`
-  // at a time, each read again just before. Its one answer gives `typed` and `named`; the instruction is A's words only (an extension's
-  // report is never in it).
+  // at a time, EACH reserving its count and then reading its note again just before it is sent. Its one answer gives `typed` and `named`;
+  // the instruction is A's words only (an extension's report is never in it).
   const vaultAsked = ranks.map((n) => sent.get(noteKey(n))).filter((n): n is PassNote => n !== undefined && n.vault).slice(0, E.notesPerCall);
   for (let at = 0; at < vaultAsked.length; at += VAULT_CALLS_AT_ONCE) {
-    const chunk = (await fresh(vaultAsked.slice(at, at + VAULT_CALLS_AT_ONCE))).filter((n) => n.vault);
-    const answers = await Promise.all(chunk.map((note) => askVaultNote(deps, e.ownerId, o.full, note.text)));
-    chunk.forEach((note, i) => {
-      if (answers[i] !== null) got.set(noteKey(note), { ...(got.get(noteKey(note)) ?? {}), ...answers[i] });
-    });
+    const answered = await Promise.all(
+      vaultAsked.slice(at, at + VAULT_CALLS_AT_ONCE).map(async (old) => {
+        if ((await reserveCalls(deps, e.ownerId, 1, "named")) !== null) return null;
+        const note = (await fresh([old])).find((n) => n.vault);
+        if (note === undefined) return null;
+        const answers = await askVaultNote(deps, e.ownerId, o.full, note.text, { reserved: true });
+        return answers === null ? null : { note, answers };
+      }),
+    );
+    for (const a of answered) if (a !== null) got.set(noteKey(a.note), { ...(got.get(noteKey(a.note)) ?? {}), ...a.answers });
   }
   /** Every note sent, as last sent and unchanged between its calls, with what was answered of it (nothing when no call answered). */
   const asked = ranks

@@ -157,7 +157,7 @@ export async function siteAndErrandJudgementsOn(q: Queryable, day: string): Prom
   return rows[0]!;
 }
 
-type Refusal = "no_judge" | "owner" | "share" | "site" | "unread";
+export type Refusal = "no_judge" | "owner" | "share" | "site" | "unread";
 
 /**
  * The owner's errand call of today, if it may be made: under one lock of the site's day (so two calls racing for the last unit are one after
@@ -192,8 +192,15 @@ async function reserve(deps: ErrandJudgeDeps, ownerId: string, day: string, dail
  * counted (`reserve`) and sent, bounded as memory's calls are (each channel its `timeoutMs`). The answers it gave, by key (a key left out is
  * no answer); null when refused or when the call failed.
  */
-export async function askErrandJudge(deps: ErrandJudgeDeps, ownerId: string, state: string, questions: readonly Question[], which: JudgeWhich): Promise<Map<string, Answer> | null> {
-  const asked = await askErrandJudgeWhy(deps, ownerId, state, questions, which);
+export async function askErrandJudge(
+  deps: ErrandJudgeDeps,
+  ownerId: string,
+  state: string,
+  questions: readonly Question[],
+  which: JudgeWhich,
+  reserved = false,
+): Promise<Map<string, Answer> | null> {
+  const asked = await askErrandJudgeWhy(deps, ownerId, state, questions, which, reserved);
   return "answers" in asked ? asked.answers : null;
 }
 
@@ -201,6 +208,22 @@ export async function askErrandJudge(deps: ErrandJudgeDeps, ownerId: string, sta
 type Asked = { answers: Map<string, Answer> } | { refused: Refusal } | { failed: true };
 /** The refusals that are a count used up (what A7b ends an errand `unavailable (judge)` for), as against a judge that is not there. */
 const COUNTS: ReadonlySet<Refusal> = new Set<Refusal>(["owner", "share", "site"]);
+/** Whether a refusal is a count used up. */
+export const isCountRefusal = (r: Refusal): boolean => COUNTS.has(r);
+
+/**
+ * `n` errand calls of owner `ownerId` for `which`, reserved before any is sent: null when reserved (each call is then made with
+ * `reserved`), else the refusal (counted `errand_judge_refused {which, reason}`, nothing counted). Resolver v4 (R-k) reserves a decision's
+ * intent calls together; the notes pass and `reveals` reserve each call and only THEN read which notes it may carry (fix round 2 leftover
+ * c: under `unjudgedVault = exclude` eligibility is read after the wait for the count, immediately before the send).
+ */
+export async function reserveCalls(deps: ErrandJudgeDeps, ownerId: string, n: number, which: JudgeWhich): Promise<Refusal | null> {
+  const judgeConfig = deps.config.judge;
+  const refusal: Refusal | null =
+    deps.judge === null || judgeConfig === null ? "no_judge" : await reserve(deps, ownerId, siteDay(new Date(), deps.config.siteTimezone), judgeConfig.dailyLimit, n);
+  if (refusal !== null) deps.log.info({ metric: "errand_judge_refused", which, reason: refusal }, "an errand's judgement was not asked");
+  return refusal;
+}
 
 /** `askErrandJudge`, telling why nothing came back. */
 async function askErrandJudgeWhy(
@@ -238,14 +261,7 @@ async function askErrandJudgeWhy(
  * each call is made with `{ reserved: true }`.
  */
 export async function reserveIntent(deps: ErrandJudgeDeps, ownerId: string, n: number): Promise<boolean> {
-  const judgeConfig = deps.config.judge;
-  if (deps.judge === null || judgeConfig === null) {
-    deps.log.info({ metric: "errand_judge_refused", which: "intent", reason: "no_judge" }, "an errand's judgement was not asked");
-    return false;
-  }
-  const refusal = await reserve(deps, ownerId, siteDay(new Date(), deps.config.siteTimezone), judgeConfig.dailyLimit, n);
-  if (refusal !== null) deps.log.info({ metric: "errand_judge_refused", which: "intent", reason: refusal }, "an errand's judgement was not asked");
-  return refusal === null;
+  return (await reserveCalls(deps, ownerId, n, "intent")) === null;
 }
 
 /**
@@ -286,13 +302,14 @@ const THRESHOLD: Readonly<Record<NoteQuestion, "useAt" | "typedAt" | "namedAt" |
  * One batched call of the notes pass (A6a) about `notes` (at most `notesPerCall`): the state is JSON `{instruction, notes: {<key>: text}}`
  * (with an extension's `report`, A14, also `report`, and NOTES_REPORT after each wording); one noul question per note — USE for a note
  * outside the vault, RELATED for one in it — keyed `use_<key>` / `related_<key>`, its wording followed by NOTE_LINE. The answers by note key
- * (`use` or `related`; a note not answered is absent); null when the call was refused or failed.
+ * (`use` or `related`; a note not answered is absent); null when the call was refused or failed. `reserved`: counted already (`reserveCalls`).
  */
 export async function askNotes(
   deps: ErrandJudgeDeps,
   ownerId: string,
   material: { instruction: string; report?: string },
   notes: readonly NoteAsked[],
+  o: { reserved?: boolean } = {},
 ): Promise<Map<string, NoteAnswers> | null> {
   if (notes.length === 0) return new Map();
   const report = material.report !== undefined;
@@ -307,7 +324,7 @@ export async function askNotes(
     type: "noul",
     instructions: `${n.vault ? RELATED : USE}${report ? NOTES_REPORT : ""}${noteLine(n.key)}`,
   }));
-  const answers = await askErrandJudge(deps, ownerId, state, questions, "notes");
+  const answers = await askErrandJudge(deps, ownerId, state, questions, "notes", o.reserved === true);
   if (answers === null) return null;
   const out = new Map<string, NoteAnswers>();
   for (const n of notes) {
@@ -320,11 +337,18 @@ export async function askNotes(
 /**
  * The vault note question about one vault note (one call, this question alone): the state is the prose of NAMED_STATE — the instruction
  * (A's words only: an extension's report is never in it) and the note — and its one answer is read twice: `typed` = P(written), `named` =
- * P(pointed). A cut-off or malformed answer gives neither (`choiceScore`: `{}`); null when the call was refused or failed.
+ * P(pointed). A cut-off or malformed answer gives neither (`choiceScore`: `{}`); null when the call was refused or failed. `reserved`:
+ * counted already (`reserveCalls`).
  */
-export async function askVaultNote(deps: ErrandJudgeDeps, ownerId: string, instruction: string, note: string): Promise<Pick<NoteAnswers, "typed" | "named"> | null> {
+export async function askVaultNote(
+  deps: ErrandJudgeDeps,
+  ownerId: string,
+  instruction: string,
+  note: string,
+  o: { reserved?: boolean } = {},
+): Promise<Pick<NoteAnswers, "typed" | "named"> | null> {
   const q = NAMED_QUESTION;
-  const answers = await askErrandJudge(deps, ownerId, namedState(instruction, note), [{ key: q.key, type: "choice", instructions: NAMED, options: q.options }], "named");
+  const answers = await askErrandJudge(deps, ownerId, namedState(instruction, note), [{ key: q.key, type: "choice", instructions: NAMED, options: q.options }], "named", o.reserved === true);
   if (answers === null) return null;
   const answer = answers.get(q.key);
   const typed = choiceScore(answer, q.options, q.readings.typed.positive);
@@ -349,9 +373,15 @@ export const REVEALS_PER_CALL = 20;
  * (`revealed[i]`): true when its answer is at `revealsAt` or more, when it was not answered, and for every item when `revealsAt` is null (then
  * nothing is sent), when the call failed or when it was refused; false only for an answer below `revealsAt`. `count`: the call was refused
  * because a count was used up (the owner's day, errands' share, the site's limit) — told apart so that the opening's ladder can end the
- * errand `unavailable (judge)`.
+ * errand `unavailable (judge)`. `reserved`: counted already (`reserveCalls`).
  */
-export async function askReveals(deps: ErrandJudgeDeps, ownerId: string, opening: string, items: readonly string[]): Promise<{ revealed: boolean[]; count: boolean }> {
+export async function askReveals(
+  deps: ErrandJudgeDeps,
+  ownerId: string,
+  opening: string,
+  items: readonly string[],
+  o: { reserved?: boolean } = {},
+): Promise<{ revealed: boolean[]; count: boolean }> {
   const at = deps.config.errands.revealsAt;
   const all = (count: boolean) => ({ revealed: items.map(() => true), count });
   if (items.length === 0) return { revealed: [], count: false };
@@ -359,7 +389,7 @@ export async function askReveals(deps: ErrandJudgeDeps, ownerId: string, opening
   const keyOf = (i: number): string => `r${i + 1}`;
   const state = JSON.stringify({ opening, items: Object.fromEntries(items.map((text, i) => [keyOf(i), text])) });
   const questions: Question[] = items.map((_text, i) => ({ key: `reveals_${keyOf(i)}`, type: "noul", instructions: `${REVEALS}${itemLine(keyOf(i))}` }));
-  const asked = await askErrandJudgeWhy(deps, ownerId, state, questions, "reveals");
+  const asked = await askErrandJudgeWhy(deps, ownerId, state, questions, "reveals", o.reserved === true);
   if ("refused" in asked) return all(COUNTS.has(asked.refused));
   if ("failed" in asked) return all(false);
   return {
