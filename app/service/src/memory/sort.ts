@@ -3,6 +3,7 @@ import { siteDay } from "../accounts/store.ts";
 import { countJudgement, judgementsOn } from "../agents/proactive/decide.ts";
 import type { Config } from "../config.ts";
 import type { Db } from "../db.ts";
+import { errandJudgementsOn } from "../errands/judge.ts";
 import { JudgeError, type Answer, type Judge, type Question } from "../judge/client.ts";
 import { sameKey } from "./ops.ts";
 import { count } from "./stats.ts";
@@ -134,8 +135,10 @@ export async function askAllOutcome(deps: SortDeps, state: string, questions: re
       log.debug({ metric: "judge_owner_limit" }, "an owner's memory checks of the day are used up: not judged");
       return { answers: null, why: "owner_limit", started: false };
     }
-    // Memory takes at most its share of the site's day: the rest is for unasked replies.
-    if ((await judgementsOn(db, day)) >= ceiling * config.memory.judgeShare * config.judge.dailyLimit) {
+    // Memory takes at most its share of the site's day, counted on memory's own calls (the site's total less errands', which errands hold
+    // to a share of their own: errands plan X5, PA2-N5); the rest is for unasked replies. Nor anything once the site's day is used up.
+    const total = await judgementsOn(db, day);
+    if (total - (await errandJudgementsOn(db, day)) >= ceiling * config.memory.judgeShare * config.judge.dailyLimit || total >= config.judge.dailyLimit) {
       log.debug({ metric: "judge_memory_share" }, "memory's share of the site's judgements of the day is used up: not judged");
       return { answers: null, why: "site_share", started: false };
     }
