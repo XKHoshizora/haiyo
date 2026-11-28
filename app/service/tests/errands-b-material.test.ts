@@ -177,6 +177,21 @@ describe("a report in the run path", () => {
     expect(JSON.stringify(gateway.calls.at(-1)!).includes("REPORT-CANARY")).toBe(false);
   });
 
+  it("is in no later own-conversation request when its owner quotes it (the quote resolves to nothing; fix round 1, C1)", async () => {
+    const gateway = scriptedGateway();
+    const w = worker(gateway);
+    const { owner, agent, own } = await owned("emq");
+    await report(own, agent.id, CANARY);
+    const reported = (await db.query<{ seq: string }>("select seq::text from messages where conversation_id = $1 and (body -> 'report') = 'true'::jsonb", [own])).rows[0]!;
+    const sent = await api(app, owner, "POST", `/api/conversations/${own}/messages`, { text: "这个怎么办？", clientTxn: `ebm${++txn}`, replyToSeq: Number(reported.seq) });
+    expect(sent.status).toBe(201);
+    gateway.reply("我看看。");
+    expect(await w.runOnce()).toBe(true);
+    expect(JSON.stringify(gateway.calls.at(-1)!).includes("REPORT-CANARY")).toBe(false);
+    // Nothing of it reaches what the reply stores as not carrying material either: the request was plain.
+    expect((await bodiesOf(own, agent.id)).at(-1)!.material).toBeUndefined();
+  });
+
   it("is in no search_messages result", async () => {
     const gateway = scriptedGateway();
     const w = worker(gateway);

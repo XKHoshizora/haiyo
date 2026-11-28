@@ -481,8 +481,9 @@ const inGroupNow = (ms: string): string =>
  * With `run.replay` (its own conversation, a reply offered tools), a reply of the Agent's that kept its calls returns
  * with them (agents/replay.ts `replayOf`: each call and a placeholder of stored facts, never what was found) when this
  * request offers every tool they call; anything else of a body — or a body read for anyone else — is never read here.
- * An errand's report (`notReport`) is never read here at all: a report is inert, never the Agent's own words to a later run
- * (errands; it returns only inside a replayed `ask_agent` call, B11).
+ * An errand's report (`notReport`) is never read here at all — neither as a message nor as the quote of one (an owner's reply to a
+ * report shows its own text only, as a quote the Agent cannot see does): a report is inert, never the Agent's own words to a later
+ * run (errands; it returns only inside a replayed `ask_agent` call, B11).
  * `more`: as many as `limit` (there may be older ones).
  */
 async function loadPage(
@@ -544,7 +545,7 @@ async function loadPage(
     const quoted = await q.query<{ seq: string; text: string | null; attachment: AttachmentRef | null }>(
       `select m.seq::text as seq, m.body ->> 'text' as text, m.body -> 'attachment' as attachment
          from messages m ${VISIBLE_JOIN}
-        where m.conversation_id = $2 and m.seq = any($3::bigint[]) and m.seq > $4`,
+        where m.conversation_id = $2 and m.seq = any($3::bigint[]) and m.seq > $4 and ${notReport("m")}`,
       [run.agentId, run.conversationId, quotedSeqs, run.group?.after ?? 0],
     );
     for (const r of quoted.rows) {
