@@ -50,6 +50,19 @@ export function errandCardOf(conv, errandId) {
   return null;
 }
 
+/**
+ * Who and where an errand is for a notice of it (a line, the vault card, a report): its card held here, or else what the notice carries
+ * itself (`carried`: `{target: AgentCard, conversationId}`, the wire proposed to lane A for when the card is paged out; fix round 1,
+ * finding 6); null when neither says.
+ */
+export function errandSourceOf(conv, errandId, carried) {
+  const held = typeof errandId === "string" ? errandCardOf(conv, errandId) : null;
+  if (held?.target) return held;
+  return carried && typeof carried.target === "object" && carried.target !== null
+    ? { target: carried.target, conversationId: typeof carried.conversationId === "string" ? carried.conversationId : null }
+    : held;
+}
+
 /** The line codes that end an errand (every one but `done`, after which the thread still listens, and the M2 lines that end nothing). */
 const ENDING_LINES = new Set(["withdrawn", "ended_self", "ended_other", "private", "expired", "declined", "needs_approval", "unavailable_other", "unavailable_self"]);
 

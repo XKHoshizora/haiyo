@@ -21,7 +21,7 @@ import {
 import { socialOn } from "../state/social.js";
 import { Btn } from "../ui/primitives.jsx";
 import { useDecision } from "./AgentChatBits.jsx";
-import { cardNames, errandCardOf, errandEnded } from "./ErrandCard.jsx";
+import { cardNames, errandEnded, errandSourceOf } from "./ErrandCard.jsx";
 
 const NOTE_KINDS = new Set(["owner", "self"]);
 /**
@@ -48,8 +48,8 @@ export function ErrandVaultCard({ msg, conv }) {
   const [local, setLocal] = useState({});
   const card = msg.system.card;
   const errandId = msg.system.errandId;
-  // Y's name from this errand's own card, when it is held here.
-  const names = cardNames(state, conv, errandCardOf(conv, errandId));
+  // Y's name from this errand's own card when it is held here, else from what the vault card carries (`target`, when the service sends it).
+  const names = cardNames(state, conv, errandSourceOf(conv, errandId, card));
   const notes = notesOf(card);
   const outcome = (note) => answerOf(note.answer) ?? local[note.id] ?? null;
   const waiting = notes.filter((n) => outcome(n) === null);

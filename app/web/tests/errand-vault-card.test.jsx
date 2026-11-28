@@ -199,6 +199,11 @@ describe("the vault card", () => {
     });
   });
 
+  it("whose errand's card is paged out still asks about Y by name when the vault card carries `target` (fix round 1, finding 6)", async () => {
+    await openChat([BASE[0], BASE[1], vaultCard(4, { target })]);
+    expect(inLi(4).getByText("要告诉 小米 吗？不选也会先办着。")).toBeTruthy();
+  });
+
   it("a refusal is said on the card, and the note is still asked", async () => {
     const sayErrandNote = vi.fn(async () => {
       throw apiError(429, "rate_limited");

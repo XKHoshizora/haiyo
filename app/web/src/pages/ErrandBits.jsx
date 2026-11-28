@@ -4,17 +4,17 @@
 import React from "react";
 import { useStore } from "../data/store.jsx";
 import { LINE_CODES, lineText, reportLabel } from "../data/errandCopy.js";
-import { ThreadLink, cardNames, errandCardOf } from "./ErrandCard.jsx";
+import { ThreadLink, cardNames, errandSourceOf } from "./ErrandCard.jsx";
 
 /** The label's word alone, for a report whose errand's card is not held here (its names and S are not known). */
 const REPORT_WORD = "转述";
 /** A line that names nobody (its sentence needs no card). */
 const NAMELESS = new Set(["done", "withdrawn", "ended_self", "ended_other", "expired"]);
 
-/** The 转述 label of a report: a link to S with Y's name, from the errand's card held here; else the word alone. */
-function ReportLabel({ conv, errandId }) {
+/** The 转述 label of a report: a link to S with Y's name, from the errand's card held here (or what the report carries); else the word alone. */
+function ReportLabel({ conv, errandId, source }) {
   const { state } = useStore();
-  const card = typeof errandId === "string" ? errandCardOf(conv, errandId) : null;
+  const card = errandSourceOf(conv, errandId, source);
   if (!card?.target) return <p className="errand-report-label">{REPORT_WORD}</p>;
   const text = reportLabel(cardNames(state, conv, card));
   const s = typeof card.conversationId === "string" ? card.conversationId : null;
@@ -25,7 +25,7 @@ function ReportLabel({ conv, errandId }) {
 export function ErrandReportBody({ msg, conv }) {
   return (
     <div className="bubble errand-report">
-      <ReportLabel conv={conv} errandId={msg.errand} />
+      <ReportLabel conv={conv} errandId={msg.errand} source={msg.errandSource} />
       <p className="errand-report-text">{msg.text}</p>
     </div>
   );
@@ -41,7 +41,7 @@ export const drawnLine = (system) => Boolean(system?.card) && LINE_CODES.include
 export function ErrandLine({ msg, conv }) {
   const { state } = useStore();
   const code = msg.system.card.code;
-  const card = errandCardOf(conv, msg.system.errandId);
+  const card = errandSourceOf(conv, msg.system.errandId, msg.system.card);
   const text = card?.target || NAMELESS.has(code) ? lineText(code, cardNames(state, conv, card)) : msg.text;
   const s = code === "done" && typeof card?.conversationId === "string" ? card.conversationId : null;
   return (

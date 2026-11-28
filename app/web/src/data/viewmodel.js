@@ -600,7 +600,11 @@ function messageView(m, { alias, meId, pair, peerReadSeq, now, nameOf, agentId, 
   // drawn under the 转述 label as plain text (pages/ErrandBits.jsx); its mentions are never drawn.
   if (m.kind === "text" && m.report === true) {
     view.report = true;
-    view.errand = typeof m.errand === "string" ? m.errand : null;
+    // `errand`: the errand's id, or (the wire proposed to lane A) `{id, target, conversationId}`, who and where for a report whose card is
+    // paged out (fix round 1, finding 6).
+    const errand = m.errand && typeof m.errand === "object" ? m.errand : null;
+    view.errand = typeof m.errand === "string" ? m.errand : typeof errand?.id === "string" ? errand.id : null;
+    view.errandSource = errand ? { target: errand.target ?? null, conversationId: errand.conversationId ?? null } : null;
     view.mentions = [];
   }
   // What anyone but me says in an errand's thread S (the Agents, the other owner): relayed text, drawn inert as a report is — plain text,

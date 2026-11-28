@@ -121,6 +121,20 @@ describe("the errand's lines", () => {
   });
 });
 
+describe("whose errand's card is paged out, but the service sends who and where (fix round 1, finding 6: the proposed wire)", () => {
+  it("a report whose `errand` carries Y and S keeps its label and link", async () => {
+    await openChat([wire(A1, 1, ME_ID, "在吗"), report(2, "小米回复了。", { id: E2, target, conversationId: S1 })]);
+    expect(within(li(2)).getByRole("link", { name: "转述 · 和 小米 的对话 ›" }).getAttribute("href")).toBe(`/chat/${S1}`);
+  });
+
+  it("a line whose card carries Y and S names them now, and 已办完 keeps 查看对话", async () => {
+    const withSource = (seq, code, text) => notice(A1, seq, text, { event: "errand_line", actorId: AG1, errandId: E2, code, n: 0, card: { code, target, conversationId: S1 } });
+    await openChat([wire(A1, 1, ME_ID, "在吗"), withSource(2, "unavailable_other", "（旧名字） 现在回复不了，这次已结束。"), withSource(3, "done", "已办完")]);
+    expect(li(2).textContent).toBe("小米 现在回复不了，这次已结束。");
+    expect(within(li(3)).getByRole("link", { name: "查看对话" }).getAttribute("href")).toBe(`/chat/${S1}`);
+  });
+});
+
 describe("a report while X answers the owner (fix round 1, finding 3)", () => {
   const bubble = () => document.querySelector("ol.messages li.streaming .bubble");
 
