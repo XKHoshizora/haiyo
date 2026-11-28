@@ -20,6 +20,7 @@ import { count } from "../memory/stats.ts";
 import { markRead, type ReadEvents } from "../messages/read.ts";
 import type { ToolCall, ToolSpec } from "../models/gateway.ts";
 import { resolveModel, type Resolved } from "../models/resolve.ts";
+import type { Answered } from "./runtime/worker.ts";
 import { ASK_AGENT } from "./tools/ask.ts";
 import { toldHits, toldPassage } from "./tools/elsewhere.ts";
 import { RunRefs } from "./tools/refs.ts";
@@ -435,6 +436,8 @@ interface RunFlags {
    * From `begin` once its context is built; false until then.
    */
   material: boolean;
+  /** Errands (B3): the reply is a told one: its told passage (in the system text, never lowered) is material whatever was answered. */
+  toldMaterial: boolean;
   /**
    * Errands: the step of the errand the run serves (`agent_runs.errand_step`), from `begin` once its errand admitted it; null until then
    * and for every other run. Such a run posts no acknowledgement (`acknowledge` answers "refused") and streams nothing (`emit`); an
@@ -1579,8 +1582,10 @@ export class DbAgentPort implements AgentPort {
     flags.money = result.money;
     flags.leftOut = first.loaded.leftOut;
     flags.shownNotes = first.social?.shown.length ?? 0;
-    // Errands (B3): what the request carried — a replayed web excerpt, reports, a told passage — marks the message it posts.
-    flags.material = carriedMaterial(first.told, result.prepared.call.messages);
+    // Errands (B3): what the request carried — a replayed web excerpt, reports, a told passage — marks the message it posts (the replayed
+    // part only when it reaches the model: `posting`).
+    flags.material = carriedMaterial(false, result.prepared.call.messages);
+    flags.toldMaterial = first.told;
     const { resolved } = first;
     flags.model = resolved.source === "site" ? { source: "site", id: resolved.name } : { source: "provider", providerId: resolved.providerId!, name: resolved.name, toolsUnknown: resolved.toolsUnknown === true };
     // In its own conversation, where what its call shows begins (`RunScope.shownFrom`): known once its context is built.
@@ -1931,8 +1936,12 @@ export class DbAgentPort implements AgentPort {
     if (flags?.errand === "opening") return this.postOpening(run, said);
     const mark = flags?.mark ?? null;
     try {
+      // Errands (B3; fix round 1, ruling i): the key reflects the requests that were answered — a told passage always (it is in the
+      // system text), replayed material only when it reached the model (`Answered.replayed`: not lowered, not the plain call).
+      const { replayed, ...written } = said as Reply & Answered;
+      const material = flags?.toldMaterial === true || (flags?.material === true && replayed !== false);
       const posted = await this.deps.db.tx(async (t) => {
-        const reply: AgentReply = { ...said, refs: flags?.tools?.refs ?? null, ...(flags?.material === true ? { material: true } : {}) };
+        const reply: AgentReply = { ...written, refs: flags?.tools?.refs ?? null, ...(material ? { material: true } : {}) };
         return postAsAgent(t, run.agentId, run.conversationId, run.id, reply, mark, this.deps.config, as, flags?.errandId);
       });
       // The access ended meanwhile (a social reply), or an errand's turn was refused at its post: the run was marked in that
@@ -2289,7 +2298,7 @@ const REFUSED_METRIC: Readonly<Record<RefusedBy, string | null>> = {
 };
 
 /** A run's flags as an attempt starts. */
-const freshFlags = (): RunFlags => ({ stop: false, silenced: false, place: "own", mark: null, money: null, model: null, leftOut: null, tools: null, shownNotes: 0, roundsWithResults: 0, material: false, errand: null, asked: false });
+const freshFlags = (): RunFlags => ({ stop: false, silenced: false, place: "own", mark: null, money: null, model: null, leftOut: null, tools: null, shownNotes: 0, roundsWithResults: 0, material: false, toldMaterial: false, errand: null, asked: false });
 
 export function createAgentPort(deps: AgentPortDeps): DbAgentPort {
   return new DbAgentPort(deps);

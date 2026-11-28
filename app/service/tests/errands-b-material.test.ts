@@ -108,6 +108,37 @@ describe("the material key", () => {
     expect(bodies.slice(1).every((b) => b.material === true)).toBe(true);
   });
 
+  it("a reply whose answered request had the replay lowered by the gateway (replay_lowered) is stored without material (fix round 1, ruling i)", async () => {
+    const inner = scriptedGateway();
+    let lower = false;
+    // The upstream refuses the request carrying the replay; the gateway makes it again without it (gateway.ts `replay_lowered`).
+    const gateway = Object.assign(Object.create(inner) as ScriptedGateway, {
+      stream: (call: ModelCall) =>
+        (async function* () {
+          if (lower) yield { type: "replay_lowered" as const };
+          yield* inner.stream(call);
+        })(),
+    });
+    const w = worker(gateway);
+    const { owner, agent, own } = await owned("eml");
+    await say(owner, own, "北京今天天气怎么样？");
+    inner.callTools([{ name: SEARCH_WEB, input: { query: "北京 天气" } }]).reply("今天晴〔w1〕。");
+    expect(await w.runOnce()).toBe(true);
+    lower = true;
+    await say(owner, own, "那明天呢？");
+    inner.reply("也晴。");
+    expect(await w.runOnce()).toBe(true);
+    // Prepared with the excerpt, answered without it: no key.
+    expect(replayedExcerpt(inner.calls.at(-1)!)).toBe(true);
+    expect((await bodiesOf(own, agent.id)).map((b) => b.material === true)).toEqual([false, false]);
+    // Answered with it again: the key.
+    lower = false;
+    await say(owner, own, "后天呢？");
+    inner.reply("还是晴。");
+    expect(await w.runOnce()).toBe(true);
+    expect((await bodiesOf(own, agent.id)).map((b) => b.material === true)).toEqual([false, false, true]);
+  });
+
   it("a reply whose request replayed only a placeholder (a search of messages, no excerpt) is stored without material", async () => {
     const gateway = scriptedGateway();
     const w = worker(gateway);
