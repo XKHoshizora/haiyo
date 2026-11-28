@@ -5,7 +5,7 @@ import { findDownloadable, type Downloadable } from "../attachments/store.ts";
 import { currentMembership, VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Queryable } from "../db.ts";
 import { IMAGE_TOKENS, pdfTokens } from "../metering/prices.ts";
-import { notAcknowledgement, type AttachmentRef } from "../messages/model.ts";
+import { notAcknowledgement, notReport, type AttachmentRef } from "../messages/model.ts";
 import { postingRun } from "../messages/read.ts";
 import type { ModelCall } from "../models/gateway.ts";
 import type { Resolved } from "../models/resolve.ts";
@@ -343,7 +343,8 @@ export async function askerLine(q: Queryable, runId: string): Promise<number> {
  * `covers_seq` alone when not known — a call `runs.ts dropRefusedCalls` dropped is in neither), those that are text or
  * file messages the Agent can see (`VISIBLE_JOIN`) — one at or before the run's line
  * `line` (`askerLine`) only when it has text: it is shown even there, but as its text only (fix round 3: not its file).
- * What it was asked is answered, whoever spoke since. None: nothing is left to answer.
+ * Never an errand's report (`notReport`: a report is inert, and no run reads it as what it is asked). What it was asked is
+ * answered, whoever spoke since. None: nothing is left to answer.
  */
 export async function callsSeen(q: Queryable, agentId: string, runId: string, line: number): Promise<number[]> {
   const { rows } = await q.query<{ seq: string }>(
@@ -352,7 +353,7 @@ export async function callsSeen(q: Queryable, agentId: string, runId: string, li
        join messages m on m.conversation_id = r.conversation_id
         and m.seq = any(case when ${originOnlySql("r")} then array[r.origin_seq] else coalesce(r.call_seqs, array[r.covers_seq]) end)
        ${VISIBLE_JOIN}
-      where r.id = $2 and m.kind in ('text', 'file') and (m.body -> 'fixed') is distinct from 'true'::jsonb
+      where r.id = $2 and m.kind in ('text', 'file') and (m.body -> 'fixed') is distinct from 'true'::jsonb and ${notReport("m")}
         and (m.seq > $3 or coalesce(m.body ->> 'text', '') <> '')
       order by m.seq`,
     [agentId, runId, line],
@@ -480,6 +481,8 @@ const inGroupNow = (ms: string): string =>
  * With `run.replay` (its own conversation, a reply offered tools), a reply of the Agent's that kept its calls returns
  * with them (agents/replay.ts `replayOf`: each call and a placeholder of stored facts, never what was found) when this
  * request offers every tool they call; anything else of a body — or a body read for anyone else — is never read here.
+ * An errand's report (`notReport`) is never read here at all: a report is inert, never the Agent's own words to a later run
+ * (errands; it returns only inside a replayed `ask_agent` call, B11).
  * `more`: as many as `limit` (there may be older ones).
  */
 async function loadPage(
@@ -511,7 +514,7 @@ async function loadPage(
        left join agent_runs r on m.sender_id = $1 and ${postingRun("m", "r")}
        left join persona_proposals pp on pp.message_id = m.id and pp.agent_id = $1 and m.sender_id = $1 and not $8::boolean
       where m.conversation_id = $2 and ($4::bigint is null or m.seq < $4::bigint)
-        and m.kind in ('text', 'file') and (m.body -> 'fixed') is distinct from 'true'::jsonb
+        and m.kind in ('text', 'file') and (m.body -> 'fixed') is distinct from 'true'::jsonb and ${notReport("m")}
         and ((m.seq > $3 and coalesce(r.covers_seq, m.seq) > $3) or m.seq = any($9::bigint[]))
         and (m.sender_id = $6 or ($8::boolean and m.sender_id <> $1) or coalesce(r.covers_seq, m.seq) <= $5)
         and ($10::bigint is null or m.seq <= $10::bigint or (m.sender_id = $1 and r.covers_seq is not null and r.covers_seq <= $10::bigint))

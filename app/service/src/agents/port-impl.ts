@@ -426,6 +426,24 @@ interface RunFlags {
    */
   roundsWithResults: number;
   roundCalled: boolean;
+  /**
+   * Errands (B3; v2 §3.2): the reply's request carried material — a replayed web excerpt, a report as material, or a told passage
+   * (`carriedMaterial`) — so its message is stored with `material: true` (messages/model.ts `CONTEXT_ONLY_KEYS`: never on any wire).
+   * From `begin` once its context is built; false until then.
+   */
+  material: boolean;
+}
+
+/**
+ * Whether a request carried material (errands B3): a told passage (`told`), or among its turns a replayed tool result holding a web
+ * excerpt (agents/replay.ts: a recent reply's real result, `excerpts`) or reports (an errand's, `reports`). Read from the turns the
+ * request is made of, never from anything a model wrote.
+ */
+export function carriedMaterial(told: boolean, messages: ReadonlyArray<{ parts: ReadonlyArray<{ type: string; output?: unknown }> }>): boolean {
+  if (told) return true;
+  const holds = (output: unknown, key: "excerpts" | "reports"): boolean =>
+    typeof output === "object" && output !== null && Array.isArray((output as Record<string, unknown>)[key]) && ((output as Record<string, unknown[]>)[key]!.length ?? 0) > 0;
+  return messages.some((m) => m.parts.some((p) => p.type === "tool-result" && (holds(p.output, "excerpts") || holds(p.output, "reports"))));
 }
 
 /**
@@ -1425,6 +1443,8 @@ export class DbAgentPort implements AgentPort {
     flags.money = result.money;
     flags.leftOut = first.loaded.leftOut;
     flags.shownNotes = first.social?.shown.length ?? 0;
+    // Errands (B3): what the request carried — a replayed web excerpt, reports, a told passage — marks the message it posts.
+    flags.material = carriedMaterial(first.told, result.prepared.call.messages);
     const { resolved } = first;
     flags.model = resolved.source === "site" ? { source: "site", id: resolved.name } : { source: "provider", providerId: resolved.providerId!, name: resolved.name, toolsUnknown: resolved.toolsUnknown === true };
     // In its own conversation, where what its call shows begins (`RunScope.shownFrom`): known once its context is built.
@@ -1668,7 +1688,7 @@ export class DbAgentPort implements AgentPort {
     const mark = flags?.mark ?? null;
     try {
       const posted = await this.deps.db.tx(async (t) => {
-        const reply: AgentReply = { ...said, refs: flags?.tools?.refs ?? null };
+        const reply: AgentReply = { ...said, refs: flags?.tools?.refs ?? null, ...(flags?.material === true ? { material: true } : {}) };
         return postAsAgent(t, run.agentId, run.conversationId, run.id, reply, mark, this.deps.config, as);
       });
       // The access ended meanwhile (a social reply), or an errand's turn was refused at its post: the run was marked in that
@@ -2022,7 +2042,7 @@ const REFUSED_METRIC: Readonly<Record<RefusedBy, string | null>> = {
 };
 
 /** A run's flags as an attempt starts. */
-const freshFlags = (): RunFlags => ({ stop: false, silenced: false, place: "own", mark: null, money: null, model: null, leftOut: null, tools: null, shownNotes: 0, roundsWithResults: 0, roundCalled: false });
+const freshFlags = (): RunFlags => ({ stop: false, silenced: false, place: "own", mark: null, money: null, model: null, leftOut: null, tools: null, shownNotes: 0, roundsWithResults: 0, roundCalled: false, material: false });
 
 export function createAgentPort(deps: AgentPortDeps): DbAgentPort {
   return new DbAgentPort(deps);
@@ -2055,6 +2075,9 @@ export async function recoverRuns(
   log: Pick<FastifyBaseLogger, "error" | "warn"> & Partial<Pick<FastifyBaseLogger, "info">>,
   now: () => Date = () => new Date(),
 ): Promise<number> {
+  // Errands (B3; plan X22, T26): the moment replies began to be marked `material` — written once, at the first start that knows the
+  // mark, and never again: the opening reads only the Agent's replies after it.
+  await db.query("insert into errand_marks (key) values ('material_since') on conflict (key) do nothing");
   const { rows } = await db.query<{ id: string }>("select id from agent_runs where status = 'running' order by started_at, id");
   let recovered = 0;
   for (const run of rows) {

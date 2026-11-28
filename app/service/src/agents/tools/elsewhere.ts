@@ -146,6 +146,8 @@ async function lookFor(deps: ElsewhereDeps, scope: RunScope, ask: ElsewhereAsk):
       timeZone: config.siteTimezone,
       window: null,
       alsoVisibleTo: scope.ownerId,
+      // Never an errand's report: a report is in no Agent search, nor in what one finds elsewhere (errands B3, T9).
+      withoutReports: true,
       limit: ELSEWHERE_HITS_MAX,
     });
   });
