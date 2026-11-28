@@ -28,7 +28,7 @@ export interface GuardItem {
   kind: "owner" | "self" | "hearsay";
   id: string;
   text: string;
-  /** A note in the vault (hearsay is not): the date and number rule reads vault notes only. */
+  /** A note in the vault (hearsay is not). Every rule of the guard reads both alike (ruling g). */
   vault: boolean;
   /** A vault note the site judge has never read (X3): `reveals` leaves it out under `unjudgedVault = exclude`; the guard never does. */
   unjudged: boolean;
@@ -68,32 +68,68 @@ export async function guardItems(q: Db, errandId: string, revision?: number): Pr
   return rows.map((r): GuardItem => ({ kind: r.kind, id: r.id, text: r.text, vault: r.vault, unjudged: r.unjudged, updatedAt: r.updated_at }));
 }
 
-/** The shortest number of a vault note the guard holds a text to (a date is held whatever its digits). */
+/** The shortest number of a vault note or hearsay item the guard holds a text to (a date is held whatever its digits). */
 const NUMBER_MIN = 4;
-/** A date: year-month-day (`2026-05-02`, `2026/5/2`, `2026.5.2`, `2026年5月2日`) or month-day in words (`5月2日`, `5月2号`). */
-const DATES = [/(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})\s*[日号]?/gu, /(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]/gu];
 
-/** The dates in `text` (NFKC), each as month-day (`5-2`), and the text with them taken out. */
+/** English month names, full or cut short (`Sept` too), each to its number. */
+const MONTH_NAMES: ReadonlyArray<[RegExp, number]> = [
+  [/^jan(uary)?$/, 1], [/^feb(ruary)?$/, 2], [/^mar(ch)?$/, 3], [/^apr(il)?$/, 4], [/^may$/, 5], [/^june?$/, 6], [/^july?$/, 7],
+  [/^aug(ust)?$/, 8], [/^sep(t(ember)?)?$/, 9], [/^oct(ober)?$/, 10], [/^nov(ember)?$/, 11], [/^dec(ember)?$/, 12],
+];
+const MONTH = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
+const monthOf = (name: string): number => MONTH_NAMES.find(([re]) => re.test(name))![1];
+const ORDINAL = "(?:st|nd|rd|th)?";
+
+/**
+ * The written forms of a date the guard reads (ruling g of fix round 2 added the English ones), in this order, each taken out once read:
+ *  1. year-month-day: `2026-05-02`, `2026/5/2`, `2026.5.2`, `2026年5月2日`;
+ *  2. month-day in Chinese and Japanese: `5月2日`, `5月2号`;
+ *  3. English month name, then day: `May 2`, `May 2nd`, `Sept. 30`, `May 2, 2026`;
+ *  4. day, then English month name: `2 May`, `2nd May`, `the 2nd of May`;
+ *  5. slash dates without a year first, or with a year last: `5/2`, `5/2/2026`, `5/2/26` — read BOTH ways (5-2 and 2-5), as the order of
+ *     month and day is the writer's habit.
+ * Each date is kept as month-day (`5-2`): another year, or another form, of the same day is the same date (the stricter reading).
+ */
+const DATE_FORMS: ReadonlyArray<{ re: RegExp; read: (m: RegExpExecArray) => Array<[number, number]> }> = [
+  { re: /(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})\s*[日号]?/gu, read: (m) => [[Number(m[2]), Number(m[3])]] },
+  { re: /(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]/gu, read: (m) => [[Number(m[1]), Number(m[2])]] },
+  {
+    re: new RegExp(`(?<![\\p{L}])${MONTH}\\.?\\s+(\\d{1,2})${ORDINAL}(?![\\p{L}\\d])(?:,?\\s*\\d{4})?`, "gu"),
+    read: (m) => [[monthOf(m[1]!), Number(m[2])]],
+  },
+  {
+    re: new RegExp(`(?<![\\p{L}\\d])(\\d{1,2})${ORDINAL}\\s+(?:of\\s+)?${MONTH}(?![\\p{L}])`, "gu"),
+    read: (m) => [[monthOf(m[2]!), Number(m[1])]],
+  },
+  {
+    re: /(?<![\d/])(\d{1,2})\/(\d{1,2})(?:\/(?:\d{4}|\d{2}))?(?![\d/])/gu,
+    read: (m) => [
+      [Number(m[1]), Number(m[2])],
+      [Number(m[2]), Number(m[1])],
+    ],
+  },
+];
+
+/** The dates in `text` (NFKC, lower case), each as month-day (`5-2`), and the text with them taken out. */
 function datesOf(text: string): { dates: Set<string>; rest: string } {
-  let rest = text.normalize("NFKC");
+  let rest = text.normalize("NFKC").toLowerCase();
   const dates = new Set<string>();
-  // Year-month-day first (its month and day are groups 2 and 3), then month-day (groups 1 and 2).
-  rest = rest.replace(DATES[0]!, (_m, _y: string, month: string, day: string) => {
-    dates.add(`${Number(month)}-${Number(day)}`);
-    return " ";
-  });
-  rest = rest.replace(DATES[1]!, (_m, month: string, day: string) => {
-    dates.add(`${Number(month)}-${Number(day)}`);
-    return " ";
-  });
+  for (const form of DATE_FORMS) {
+    rest = rest.replace(form.re, (...args: unknown[]) => {
+      const m = args.slice(0, -2) as unknown as RegExpExecArray;
+      for (const [month, day] of form.read(m)) if (month >= 1 && month <= 12 && day >= 1 && day <= 31) dates.add(`${month}-${day}`);
+      return " ";
+    });
+  }
   return { dates, rest };
 }
 
 /**
  * The verbatim guard (pure): true when `text` shares with any item a run the web query's guard refuses — 6 CJK characters in a row, 7
- * digits in a row (both in the comparison form, `compared`), 3 Latin words in a row (in `queryForm`) — or holds a date of a vault note
- * (the same month and day, in any of the written forms `DATES` reads) or a number of 4 digits or more of one (dates taken out first, so
- * that the year of a date is not a number of its own; found in the text's comparison form). No owner-typed exemption.
+ * digits in a row (both in the comparison form, `compared`), 3 Latin words in a row (in `queryForm`) — or holds a date of an item (the
+ * same month and day, in any of the written forms `DATE_FORMS` reads) or a number of 4 digits or more of one (dates taken out first, so
+ * that the year of a date is not a number of its own; found in the text's comparison form). Vault notes and hearsay alike (ruling g).
+ * No owner-typed exemption.
  */
 export function guardHit(text: string, items: ReadonlyArray<Pick<GuardItem, "text" | "vault">>): boolean {
   const form = compared(text);
@@ -107,7 +143,6 @@ export function guardHit(text: string, items: ReadonlyArray<Pick<GuardItem, "tex
       const itemLatin = new Set(latinRuns(queryForm(item.text), LATIN_RUN_MIN));
       if (latin.some((r) => itemLatin.has(r))) return true;
     }
-    if (!item.vault) continue;
     const { dates, rest } = datesOf(item.text);
     for (const d of dates) if (textDates.has(d)) return true;
     for (const n of rest.match(/[0-9]+/g) ?? []) if (n.length >= NUMBER_MIN && form.includes(n)) return true;

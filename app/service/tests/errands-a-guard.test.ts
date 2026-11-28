@@ -87,8 +87,21 @@ describe("guardHit (the verbatim guard, pure)", () => {
     expect(guardHit("号码是884", items)).toBe(false);
     expect(guardHit("307号", [{ text: "门牌 307", vault: true }])).toBe(false);
     expect(guardHit("2026年会更好", items)).toBe(false);
-    // Hearsay is held to the query's runs only: its numbers are not a vault note's.
-    expect(guardHit("号码是8842", [{ text: "他说门禁 8842", vault: false }])).toBe(false);
+  });
+
+  test("ruling g: English month-name dates and slash dates, either order, with or without a year; hearsay's dates and numbers alike", () => {
+    const may2 = [{ text: "dentist on May 2", vault: true }];
+    for (const t of ["see you May 2nd", "on 2 May", "the 2nd of May", "May 2, 2026", "on 5/2", "5/2/2026", "2/5", "那天是5月2日", "2026-05-02"]) {
+      expect(guardHit(t, may2), t).toBe(true);
+    }
+    for (const t of ["May 3", "on 5/3", "in May", "1/2 cup"]) expect(guardHit(t, may2), t).toBe(false);
+    expect(guardHit("dinner on Sept 30", [{ text: "体检 9/30", vault: true }])).toBe(true);
+    expect(guardHit("dinner on September 30th", [{ text: "体检 9月30号", vault: true }])).toBe(true);
+    expect(guardHit("Jan. 5 works", [{ text: "生日 1/5", vault: true }])).toBe(true);
+    // Hearsay is held to the date and number rule as a vault note is.
+    expect(guardHit("号码是8842", [{ text: "他说门禁 8842", vault: false }])).toBe(true);
+    expect(guardHit("号码是884", [{ text: "他说门禁 884", vault: false }])).toBe(false);
+    expect(guardHit("maybe May 2", [{ text: "小周说他5月2日去新加坡", vault: false }])).toBe(true);
   });
 
   test("3 Latin words in a row, 7 digits in a row", () => {
@@ -264,9 +277,10 @@ describe("reveals (the site judge, fail closed)", () => {
   });
 
   test("ranked by overlap with the text, then newest: with a cap of 2, the two that share words with the text are asked", async () => {
-    await note("毫不相干的最新一条");
+    // The two that overlap are the OLDEST: newest-first alone would ask the unrelated one.
     await note("老家门牌号三十七");
     await note("银行卡密码六位");
+    await note("毫不相干的最新一条");
     judge.answer(answering(() => 0.1));
     await reveals(deps(config({ revealsMax: 2 })), errand, "我们聊聊银行卡和老家门牌");
     expect(itemsAsked().sort()).toEqual(["老家门牌号三十七", "银行卡密码六位"].sort());
