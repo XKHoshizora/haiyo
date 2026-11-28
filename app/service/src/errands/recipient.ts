@@ -1,10 +1,9 @@
-import { mentionTokens, typedReading, type Range } from "../agents/mentions.ts";
+import { codeRanges, mentionTokens, typedReading, type Range } from "../agents/mentions.ts";
 import { cleanText } from "../agents/runtime/prompt.ts";
 import type { Config } from "../config.ts";
 import type { Queryable } from "../db.ts";
 import { handleOf } from "../principals/store.ts";
 import { discoverableSql } from "../social/reach.ts";
-import { withoutQuoted } from "./text.ts";
 
 /**
  * Errands (托办), lane A, A1: who the owner A asks their Agent X to go to, read from A's typed words only (docs/design/2026-11-28-errands-
@@ -24,26 +23,129 @@ export type Span = Range;
 export type Resolution = { one: { id: string; strong: boolean; span: Span } } | { many: string[] } | { whose: string } | { none: true };
 
 /**
- * The reduced text of A's messages of one turn: of each, what `typedReading` reads no `@` in — code and addresses — taken out (each such part
- * one space, its line breaks kept), then what it quotes (`withoutQuoted`: the four quotation pairs and block-quoted lines). The texts are
- * joined by a line break. Read only for names and for `intent`.
+ * The reduced text of A's messages of one turn: of each, everything removed that `typedReading` reads no `@` in — code and addresses — and
+ * everything it quotes (the four quotation pairs of errands/text.ts `withoutQuoted`, and block-quoted lines), found together on the text as
+ * typed (`removedRanges`), each removed span replaced by ONE line break (`SEPARATOR`): the two sides of a removed span never join into a
+ * word, a name or a handle the owner never typed (fix round 1, C1). The texts are joined by a line break. Read only for names and `intent`.
  */
 export function reducedText(texts: readonly string[]): string {
   return texts.map(reduceOne).join("\n");
 }
 
+/** What a removed span becomes: a line break, which no name crosses (`formOf`) and no handle runs over (`MENTION`). */
+const SEPARATOR = "\n";
+
 function reduceOne(text: string): string {
-  const { skip } = typedReading(text);
-  const ranges = [...skip].sort((x, y) => x[0] - y[0]);
   let out = "";
   let at = 0;
-  for (const [from, to] of ranges) {
-    if (to <= at) continue;
-    const start = Math.max(from, at);
-    out += text.slice(at, start) + " " + text.slice(start, to).replace(/[^\n]/g, "");
+  for (const [from, to] of removedRanges(text)) {
+    out += text.slice(at, from) + SEPARATOR;
     at = to;
   }
-  return withoutQuoted(out + text.slice(at));
+  return out + text.slice(at);
+}
+
+/** The quotation marks (errands/text.ts `PAIRS`): opening mark → its closing mark (the ASCII double quote closes itself). */
+const QUOTE_PAIRS: ReadonlyMap<string, string> = new Map([
+  ["「", "」"],
+  ["『", "』"],
+  ["“", "”"],
+  ['"', '"'],
+]);
+/** Any quotation mark. No address holds one (a URL writes `"` as `%22`, and the CJK marks are never in one unencoded). */
+const QUOTE_MARK = /["「」『』“”]/;
+/** A block-quoted line (errands/text.ts): its first character after optional spaces or tabs is `>`. */
+const BLOCK_QUOTE = /^[ \t]*>/;
+/** A fenced code block's range (errands/text.ts): it begins, after indentation, quote or list markers, with a fence of ``` or ~~~. */
+const FENCED = /^[ \t>*+\-0-9.)]*(```|~~~)/;
+
+/**
+ * What `reduceOne` removes from `text`, merged and in order: code (`codeRanges`); addresses (`addressRanges`), each cut short before the
+ * first quotation mark in it — so a quote that ends in a URL still closes (`「…https://x.y/a」`); every quoted span with its marks, read with
+ * marks inside code not counted (`quotedRanges`); every block-quoted line outside a fenced code block, with its line break.
+ */
+function removedRanges(text: string): Array<[number, number]> {
+  const { skip } = typedReading(text);
+  const code = codeRanges(text);
+  const addresses = skip
+    .filter((r) => !code.some((c) => c[0] === r[0] && c[1] === r[1]))
+    .map(([from, to]): [number, number] => {
+      const mark = text.slice(from, to).search(QUOTE_MARK);
+      return [from, mark === -1 ? to : from + mark];
+    });
+  const inCode = (at: number) => code.some(([from, to]) => at >= from && at < to);
+  const ranges: Array<[number, number]> = [...code.map(([f, t]): [number, number] => [f, t]), ...addresses, ...quotedRanges(text, inCode), ...blockQuotedLines(text)];
+  const merged: Array<[number, number]> = [];
+  for (const [from, to] of ranges.filter(([f, t]) => t > f).sort((x, y) => x[0] - y[0])) {
+    const last = merged.at(-1);
+    if (last && from <= last[1]) last[1] = Math.max(last[1], to);
+    else merged.push([from, to]);
+  }
+  return merged;
+}
+
+/**
+ * The quoted spans of `text`, marks included (errands/text.ts `withoutQuoted`'s reading, as ranges): a mark at a position `skip` says (code)
+ * is no mark; an opening mark's span ends at the first closing mark of its kind at its own depth, nested marks of its own kind counted
+ * (marks of the other kinds inside it are text); the ASCII double quote pairs in order. One stricter rule (fix round 1, C1): an opening mark
+ * whose depth never closes but which has a closing mark of its kind after it (「a「b」) quotes up to the LAST such mark — an unbalanced
+ * quote is read as a quote, never as the owner's own words. An opening mark with no closing mark of its kind after it is text.
+ */
+function quotedRanges(text: string, skip: (at: number) => boolean): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  let at = 0;
+  while (at < text.length) {
+    const open = text[at]!;
+    const close = QUOTE_PAIRS.get(open);
+    if (close === undefined || skip(at)) {
+      at++;
+      continue;
+    }
+    let end = -1;
+    let last = -1;
+    let depth = 1;
+    for (let i = at + 1; i < text.length; i++) {
+      if (skip(i)) continue;
+      const ch = text[i]!;
+      if (open === close) {
+        if (ch === close) {
+          end = i;
+          break;
+        }
+      } else if (ch === open) depth++;
+      else if (ch === close) {
+        last = i;
+        if (--depth === 0) {
+          end = i;
+          break;
+        }
+      }
+    }
+    if (end === -1) end = last;
+    if (end === -1) {
+      at++;
+      continue;
+    }
+    out.push([at, end + 1]);
+    at = end + 1;
+  }
+  return out;
+}
+
+/** The block-quoted lines of `text` outside fenced code blocks (errands/text.ts `withoutBlockQuotes`), each with its line break. */
+function blockQuotedLines(text: string): Array<[number, number]> {
+  const fenced = codeRanges(text).filter(([from, to]) => FENCED.test(text.slice(from, to)));
+  const inFence = (at: number) => fenced.some(([from, to]) => at >= from && at < to);
+  const out: Array<[number, number]> = [];
+  let at = 0;
+  while (at < text.length) {
+    const newline = text.indexOf("\n", at);
+    const end = newline === -1 ? text.length : newline + 1;
+    const quote = BLOCK_QUOTE.exec(text.slice(at, end));
+    if (quote && !inFence(at + quote[0].length - 1)) out.push([at, end]);
+    at = end;
+  }
+  return out;
 }
 
 /** One character of a comparison form: itself, where it came from in the text, and whether anything ignored stood before it. */
@@ -60,12 +162,16 @@ const IGNORED_CHAR = /^[\s\p{Z}\p{P}\p{S}]$/u;
 const FORMAT_CHAR = /^\p{Cf}$/u;
 /** A character a Latin word is made of (web/text.ts `LATIN_WORD`). */
 const LATIN_CHAR = /^[\p{Script=Latin}0-9]$/u;
+/** A line break or other vertical space (line and paragraph separators included): a barrier in the comparison form. */
+const BARRIER_CHAR = /^[\n\r\v\f\x85\p{Zl}\p{Zp}]$/u;
+/** What a barrier is in the form: a line break, which no display name holds, so no name matches across one. */
+const BARRIER = "\n";
 const latin = (c: string): boolean => LATIN_CHAR.test(c);
 
 /**
  * `text` in the web guard's comparison form (web/text.ts `compared`: cleaned as stored text is, NFKC, case-folded, without white space,
  * punctuation, symbols or format characters), one code point at a time so that each kept character knows where it came from and whether
- * something it dropped stood before it (a Latin word's boundary).
+ * something it dropped stood before it (a Latin word's boundary). A line break is kept, as a barrier (`BARRIER`).
  */
 function formOf(text: string): FormChar[] {
   const out: FormChar[] = [];
@@ -74,6 +180,13 @@ function formOf(text: string): FormChar[] {
   for (const cp of text) {
     const end = at + cp.length;
     if (FORMAT_CHAR.test(cp)) {
+      at = end;
+      continue;
+    }
+    if (BARRIER_CHAR.test(cp)) {
+      // A line break (what a removed span became, `SEPARATOR`) is kept as itself: no name matches across it.
+      out.push({ c: BARRIER, at, end, gap: true });
+      gap = true;
       at = end;
       continue;
     }
@@ -127,7 +240,7 @@ function searchable(text: string): Searchable {
  */
 function hitsOf(s: Searchable, name: string): Hit[] {
   const n = formOf(name);
-  if (n.length < NAME_MIN) return [];
+  if (n.length < NAME_MIN || n.some((f) => f.c === BARRIER)) return [];
   const needle = n.map((f) => f.c).join("");
   const out: Hit[] = [];
   for (let off = s.joined.indexOf(needle); off !== -1; off = s.joined.indexOf(needle, off + 1)) {

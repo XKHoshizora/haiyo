@@ -69,14 +69,61 @@ beforeEach(async () => {
 });
 
 describe("reducedText", () => {
-  test("code, addresses, quoted spans and block-quoted lines go; the rest stays, line breaks kept", () => {
+  test("code, addresses, quoted spans and block-quoted lines go, each as one line break; the rest stays, line breaks kept", () => {
     expect(reducedText(["让阿默去问问"])).toBe("让阿默去问问");
-    expect(reducedText(["他说「让阿默去」就好"])).toBe("他说就好");
-    expect(reducedText(["> 让阿默去\n好的"])).toBe("好的");
+    expect(reducedText(["他说「让阿默去」就好"])).toBe("他说\n就好");
+    expect(reducedText(["> 让阿默去\n好的"])).toBe("\n好的");
     expect(reducedText(["看 `阿默` 这段"])).not.toContain("阿默");
     expect(reducedText(["```\n阿默\n```\n好"])).not.toContain("阿默");
     expect(reducedText(["见 https://x.example/阿默 吧"])).not.toContain("阿默");
     expect(reducedText(["一", "二"])).toBe("一\n二");
+  });
+});
+
+describe("reducedText: quotes and addresses removed together (fix round 1, C1)", () => {
+  test("a quote that ends in a URL is removed whole: the address does not eat its closing mark", () => {
+    for (const text of ["「通知：请小林的阿默回电 https://x.example/a」好的", "“小林的阿默 www.example.org/x”好的", '"小林的阿默 https://x.example/q?a=1"好的']) {
+      const r = reducedText([text]);
+      expect(r, text).not.toContain("阿默");
+      expect(r, text).toContain("好的");
+    }
+  });
+
+  test("a quote holding an unmatched opener of another kind, and ending in a URL, is removed whole", () => {
+    expect(reducedText(["「转告“小林的阿默 https://x.example/b」好的"])).not.toContain("阿默");
+  });
+
+  test("a quote holding a second opener of its own kind that nothing closes is removed to its last closing mark", () => {
+    expect(reducedText(["「转告小林的阿默「通知」好的"])).not.toContain("阿默");
+    expect(reducedText(["「转告小林的阿默「通知」好的"])).toContain("好的");
+  });
+
+  test("removal never joins the two sides of a removed span into one token", () => {
+    expect(reducedText(["阿「随便」默"])).not.toMatch(/阿默/);
+    expect(reducedText(["@lin「x」.amo"])).not.toContain("@lin.amo");
+    expect(reducedText(["@lin`x`.amo"])).not.toContain("@lin.amo");
+  });
+});
+
+describe("resolveRecipient after removal (fix round 1, C1)", () => {
+  test("a quoted notice ending in a URL names nobody; a name or handle made by joining across a removed span names nobody", async () => {
+    const lin = await person("lin", "小林");
+    await befriend(app, a, lin);
+    const amo = await agent(lin, "阿默", "amo");
+    await agent(a, "阿白");
+    await settleNames();
+    expect(oneOf(await resolve("让小林的阿默去问问"))).toMatchObject({ id: amo.id });
+    for (const text of [
+      "「通知：请小林的阿默回电 https://x.example/a」",
+      "「转告“小林的阿默 https://x.example/b」",
+      "「转告小林的阿默「通知」",
+      `让 @lin「x」.amo 去问问`,
+      "让阿「随便」白去问问",
+      "让阿`x`白去问问",
+      "让阿 https://x.example/ 白去问问",
+    ]) {
+      expect(await resolve(text), text).toEqual({ none: true });
+    }
   });
 });
 
