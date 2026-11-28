@@ -104,7 +104,7 @@ import {
 import { originOnly } from "./origin.ts";
 import { lockAgent, type AgentRow } from "./store.ts";
 import type { ErrandsDeps } from "../errands/seams.ts";
-import { runEndedWith } from "../errands/engine.ts";
+import { runEnded } from "../errands/engine.ts";
 import { endErrand, lockErrand, takeOwed } from "../errands/store.ts";
 import type { ErrandRow, ErrandStep, QueuedTurn, ReportKind } from "../errands/types.ts";
 import type { EndedRuns } from "./group-leave.ts";
@@ -477,15 +477,20 @@ async function runAccess(t: Tx, agent: AgentRow, state: Pick<RunState, "caller_i
   return reach(t, state.caller_id, agent.id, "social", config);
 }
 
-/** What a run's end did of errands, for after commit (`DbAgentPort.afterErrand`): a run queued (owed or requeued) and an errand ended. */
+/**
+ * What a transaction did of errands, for after commit (`DbAgentPort.afterErrand`): `errandId` the errand an ending ended (`ended`, what
+ * `endErrand` ended: runs cancelled, runs marked, idle pairs), and a run queued (owed or requeued; its own errand is
+ * `queued.errand.errandId`).
+ */
 interface ErrandNext {
-  queued: { errandId: string; turn: QueuedTurn } | null;
-  ended: { id: string; ended: EndedRuns | null } | null;
+  errandId: string | null;
+  queued?: QueuedTurn | null;
+  ended?: EndedRuns | null;
 }
 
 /**
  * Errands (plan B2b), in the transaction that wrote run `run`'s end (its row no longer active; `recordIn`, `recoverRun`), under its
- * conversation's row, its Agent's and its errand's: a run that serves an errand goes to the engine (`runEndedWith`: requeued once, the
+ * conversation's row, its Agent's and its errand's: a run that serves an errand goes to the engine (`runEnded`: requeued once, the
  * errand ended at once for money, a pause, a delete or a missing model, then what is owed); any other run, while errands are on, gives
  * way to what an errand owes of its Agent there (`takeOwed`) — BEFORE what waited behind it (`takeDeferred`, T32): the owner asked for
  * it. Null when nothing was done.
@@ -499,7 +504,7 @@ async function errandAfterEnd(
   end: RunEnd,
 ): Promise<ErrandNext | null> {
   if (state.errand_id !== null && errand !== null && state.errand_step !== null) {
-    const r = await runEndedWith(
+    const r = await runEnded(
       t,
       {
         errandId: errand.id,
@@ -512,13 +517,11 @@ async function errandAfterEnd(
       },
       end,
     );
-    return r.queued === null && r.ended === null ? null : { queued: r.queued === null ? null : { errandId: errand.id, turn: r.queued }, ended: r.ended };
+    return r.queued === null && r.ended === null ? null : { errandId: errand.id, ...r };
   }
   if (!config.errands.enabled) return null;
   const owed = await takeOwed(t, { agentId: run.agentId, conversationId: run.conversationId });
-  if (owed === null) return null;
-  const of = await t.query<{ errand_id: string }>("select errand_id from agent_runs where id = $1", [owed.run.id]);
-  return { queued: { errandId: of.rows[0]!.errand_id, turn: owed }, ended: null };
+  return owed === null ? null : { errandId: null, queued: owed };
 }
 
 /**
@@ -811,9 +814,9 @@ export class DbAgentPort implements AgentPort {
    * it records the revision it read — an extension's own is the one it is for — and the thread position), else how it ends:
    * `access_ended`, nothing read or called. A switch found off ends the errand `unavailable` (`switch`), a `reach` refused ends it
    * `declined`, in this transaction (the run marked `access_ended` first, so that the ending's own mark does not replace it);
-   * `ended`: what that ending did, for after commit (`afterErrandEnded`).
+   * `ended`: what that ending did, for after commit (`afterErrand`).
    */
-  private async errandAdmits(t: Tx, run: RunTicket, state: RunState, errand: ErrandRow | null, read: boolean): Promise<{ end: RunEnd; ended: { id: string; ended: EndedRuns | null } | null } | null> {
+  private async errandAdmits(t: Tx, run: RunTicket, state: RunState, errand: ErrandRow | null, read: boolean): Promise<{ end: RunEnd; ended: ErrandNext | null } | null> {
     const access = await errandAccess(t, this.deps.config, run, state, errand);
     if (access === "ok") {
       if (read) {
@@ -828,27 +831,34 @@ export class DbAgentPort implements AgentPort {
     await t.query("update agent_runs set interrupted = coalesce(interrupted, 'access_ended') where id = $1", [run.id]);
     const ended = await endErrand(t, errand.id, access === "switch" ? "unavailable" : "declined", access === "switch" ? { cause: "switch" } : {});
     this.deps.log.info({ metric: "errand_access_ended", at: "begin", why: access }, "errand run: refused at its begin; the errand ended");
-    return { end: ACCESS_ENDED, ended: { id: errand.id, ended } };
-  }
-
-  /** After the transaction that ended an errand committed (`errandAdmits`): what it ended goes on through the errands' one door. */
-  private afterErrandEnded(ended: { id: string; ended: EndedRuns | null } | null | undefined): void {
-    if (!ended) return;
-    this.deps.errands?.afterCommit(ended.id, { ended: ended.ended });
+    return { end: ACCESS_ENDED, ended: { errandId: errand.id, ended } };
   }
 
   /**
-   * After the transaction of a run's end committed (`errandAfterEnd`): an errand it ended, and the errand run it queued, go through the
-   * errands' one door (`AfterCommit`: it tells the worker, and the owner only when the run is not in an own conversation); the worker
-   * is woken here too, so a queued turn never waits on a door that is not built yet.
+   * After a transaction that did something of errands committed (a run's end, `errandAfterEnd`; a refusal at begin or at post that
+   * ended its errand): what an ending ended is treated exactly as what any other ending ended (group-leave.ts `announceEnded`) — the
+   * running runs' calls abandoned and silenced, each cancelled run announced, then what waits behind the queued ones it cancelled taken
+   * (`consumeIdle`) — and the run queued is announced (a run in an own conversation only wakes the worker: nothing of it is pushed to
+   * its owner, T39); then both go through the errands' one door (`AfterCommit`, lane A's: deliveries and lines).
    */
-  private afterErrand(next: ErrandNext | null): void {
-    if (next === null) return;
-    if (next.ended !== null && (next.queued === null || next.queued.errandId !== next.ended.id)) this.afterErrandEnded(next.ended);
-    if (next.queued !== null) {
-      this.deps.errands?.afterCommit(next.queued.errandId, { ...(next.ended?.id === next.queued.errandId ? { ended: next.ended.ended } : {}), queued: next.queued.turn });
-      this.wakeWorker();
+  private async afterErrand(next: ErrandNext | null | undefined): Promise<void> {
+    if (!next) return;
+    const ended = next.ended ?? null;
+    const queued = next.queued ?? null;
+    if (ended !== null) {
+      this.interruptRuns(ended.running);
+      for (const cancelled of ended.cancelled) this.announce(cancelled);
     }
+    if (queued !== null) {
+      if (queued.errand.own) this.wakeWorker();
+      else this.announce(queued);
+    }
+    if (next.errandId !== null && next.errandId !== queued?.errand.errandId) this.deps.errands?.afterCommit(next.errandId, { ended });
+    if (queued !== null) {
+      const of = queued.errand.errandId ?? next.errandId;
+      if (of !== null) this.deps.errands?.afterCommit(of, { ...(of === next.errandId ? { ended } : {}), queued });
+    }
+    if (ended?.idle && ended.idle.length > 0) await this.consumeIdle(ended.idle);
   }
 
   /**
@@ -965,7 +975,7 @@ export class DbAgentPort implements AgentPort {
     // This attempt's flags (`claimNext` started them): a later attempt of the same run has flags of its own.
     const mine = this.flagsOf(run.id);
     const first = await db.tx(async (t): Promise<
-      | { end: RunEnd; recordedEnd?: Recorded | null; errandEnded?: { id: string; ended: EndedRuns | null } | null }
+      | { end: RunEnd; recordedEnd?: Recorded | null; errandEnded?: ErrandNext | null }
       | {
           /** What the plan was made for (its calls left, the Agent's settings): step 3 admits it only for the same. */
           basis: PlanBasis;
@@ -1225,7 +1235,7 @@ export class DbAgentPort implements AgentPort {
     if ("end" in first) {
       // Ended in that transaction (every call refused): what `finish` does once its transaction has committed, done here.
       if (first.recordedEnd !== undefined) await this.afterEndedHere(run, first.recordedEnd);
-      this.afterErrandEnded(first.errandEnded);
+      await this.afterErrand(first.errandEnded);
       return first.end;
     }
 
@@ -1247,7 +1257,7 @@ export class DbAgentPort implements AgentPort {
     const result = await db.tx(async (
       t,
     ): Promise<
-      | { end: RunEnd; told?: Told; queued?: Announced; recordedEnd?: Recorded | null; errandEnded?: { id: string; ended: EndedRuns | null } | null }
+      | { end: RunEnd; told?: Told; queued?: Announced; recordedEnd?: Recorded | null; errandEnded?: ErrandNext | null }
       | { stale: true }
       | { prepared: Prepared; read: number | null; money: RunMoney; wasMarked: boolean }
     > => {
@@ -1431,7 +1441,7 @@ export class DbAgentPort implements AgentPort {
       if (result.told) this.actOnTold(result.told);
       // Ended with its refusal: what `finish` does once its transaction has committed, done here.
       if (result.recordedEnd !== undefined) await this.afterEndedHere(run, result.recordedEnd);
-      this.afterErrandEnded(result.errandEnded);
+      await this.afterErrand(result.errandEnded);
       return result.end;
     }
     // Admitted after it was held back: the owner's younger replies its mark kept waiting may be claimed now.
@@ -1696,7 +1706,7 @@ export class DbAgentPort implements AgentPort {
       if (posted !== null && "refused" in posted) {
         if ("stale" in posted && posted.stale) this.deps.log.info({ metric: "errand_stale_post" }, "errand run: its claim found the turn gone; nothing was posted");
         else this.deps.log.info({ metric: "social_post_refused", reason: posted.refused }, "agent run: a social reply was not posted (its access ended before the post)");
-        if ("ended" in posted) this.afterErrandEnded(posted.ended);
+        if ("ended" in posted) await this.afterErrand(posted.ended);
         return "refused";
       }
       if (!posted) return "empty";
@@ -1803,7 +1813,7 @@ export class DbAgentPort implements AgentPort {
       if (leftOut !== null) this.deps.memory?.summarise(run.agentId, run.conversationId, leftOut.to);
     }
     // Errands: what its end queued or ended goes through the errands' one door (B2b), before the next reply.
-    this.afterErrand(result.errand);
+    await this.afterErrand(result.errand);
     if (result.next.run) this.announce(result.next.run);
     // A notice deciding the next reply appended (a chain budget spent), and whom a refusal of it tells (the owner's number for others'
     // use reached): after the run's end.
@@ -1951,7 +1961,7 @@ export class DbAgentPort implements AgentPort {
     // Tried again by the system: its owner alone is told of the queued retry (as `finish` tells it); nothing else.
     if (retried !== null && "retry" in retried) this.deps.realtime.pushRunToOwner(retried.retry.conversationId, retried.retry.run);
     else for (const a of recovered.runs) this.announce(a);
-    this.afterErrand(recovered.errand);
+    await this.afterErrand(recovered.errand);
     this.actOnTold(recovered.told);
     return true;
   }

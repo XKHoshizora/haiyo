@@ -537,7 +537,7 @@ export async function postAsAgent(
  * its claim found zero rows (counted `errand_stale_post`). `ended`: an errand this refusal ended (a switch off, `reach` refused), for
  * after commit.
  */
-export type ErrandRefused = { refused: "access_ended" | "errand_ended"; stale?: true; ended?: { id: string; ended: EndedRuns | null } };
+export type ErrandRefused = { refused: "access_ended" | "errand_ended"; stale?: true; ended?: { errandId: string; ended: EndedRuns | null } };
 
 /** The claim an errand's turn makes with its message (errands/store.ts `claimTurn`). */
 type ErrandClaim = Parameters<typeof claimTurn>[1];
@@ -571,11 +571,11 @@ async function errandRefusal(
   }
   if (!config.errands.enabled || !config.social.enabled) {
     await mark("access_ended");
-    return { refused: "access_ended", ended: { id: e.id, ended: await endErrand(t, e.id, "unavailable", { cause: "switch" }) } };
+    return { refused: "access_ended", ended: { errandId: e.id, ended: await endErrand(t, e.id, "unavailable", { cause: "switch" }) } };
   }
   if ((await reach(t, e.initiatorId, e.targetId, "social", config)) !== "ok") {
     await mark("access_ended");
-    return { refused: "access_ended", ended: { id: e.id, ended: await endErrand(t, e.id, "declined") } };
+    return { refused: "access_ended", ended: { errandId: e.id, ended: await endErrand(t, e.id, "declined") } };
   }
   const other = side === "initiator" ? "target" : "initiator";
   const otherTurns = other === "initiator" ? e.initiatorTurns : e.targetTurns;

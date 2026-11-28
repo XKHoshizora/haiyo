@@ -63,13 +63,13 @@ async function queued(errandId: string, side: Side, what: Owed): Promise<string>
 
 /** An open errand of A's X toward Y (B's when `b`): X's opening posted in S, Y's answer queued. */
 async function answerDue(a: Actor, b?: Actor): Promise<SeededErrand & { run: string; opening: number }> {
-  const seeded = await seedErrand(app, { a, ...(b ? { b } : {}), state: "open" });
+  const seeded = await seedErrand(app, { a, ...(b ? { b } : {}), state: "open", nextSide: "target" });
   await withModel([seeded.x, seeded.y]);
   const opening = await db.tx(async (t) => {
     await lockConversation(t, seeded.s!);
     return (await insertMessage(t, seeded.s!, seeded.x, "text", { text: "你好，我替主人来问问周末的安排。" }, `errand:${seeded.errand.id}:opening`)).seq;
   });
-  await db.query("update errands set next_side = 'target', initiator_turns = 1, thread_seq = 1 where id = $1", [seeded.errand.id]);
+  await db.query("update errands set initiator_turns = 1, thread_seq = 1 where id = $1", [seeded.errand.id]);
   return { ...seeded, opening, run: await queued(seeded.errand.id, "target", "answer") };
 }
 

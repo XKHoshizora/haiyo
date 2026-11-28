@@ -51,8 +51,8 @@ async function claimed(runId: string): Promise<RunTicket> {
 
 /** An open errand of A's X toward Y (B's when `b`), Y's turn due: its answer run queued. */
 async function answerDue(a: Actor, b?: Actor): Promise<SeededErrand & { run: string }> {
-  const seeded = await seedErrand(app, { a, ...(b ? { b } : {}), state: "open" });
-  await db.query("update errands set next_side = 'target', initiator_turns = 1, thread_seq = 1 where id = $1", [seeded.errand.id]);
+  const seeded = await seedErrand(app, { a, ...(b ? { b } : {}), state: "open", nextSide: "target" });
+  await db.query("update errands set initiator_turns = 1, thread_seq = 1 where id = $1", [seeded.errand.id]);
   return { ...seeded, run: await queued(seeded.errand.id, "target", "answer") };
 }
 
@@ -129,11 +129,9 @@ describe("the claim at begin", () => {
     const a = await signUp(app, "Reuse");
     const old = await answerDue(a);
     await db.query("update errands set state = 'ended', end_reason = 'cancelled', next_side = null where id = $1", [old.errand.id]);
-    await db.query(
-      `insert into errands (owner_id, initiator_id, target_id, target_owner_id, own_conversation_id, conversation_id, strong, state, next_side, initiator_turns, thread_seq, opened_at)
-       values ($1, $2, $3, $1, $4, $5, true, 'open', 'target', 1, 1, now())`,
-      [a.id, old.x, old.y, old.own, old.s],
-    );
+    const fresh = await seedErrand(app, { a, x: old.x, y: old.y, state: "open", nextSide: "target" });
+    expect(fresh.s).toBe(old.s);
+    await db.query("update errands set initiator_turns = 1, thread_seq = 1 where id = $1", [fresh.errand.id]);
     expect(await begun(old.run)).toEqual(ACCESS_ENDED);
   });
 

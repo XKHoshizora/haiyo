@@ -11,11 +11,12 @@ import type { EndCause, ErrandRow, Owed, QueuedTurn, RunErrand } from "./types.t
  * none logs anything but counters.
  */
 
-/** What a run's end did to its errand, for after commit: the run it queued (owed or requeued), and what an ending ended. */
-export interface RunEndedResult {
-  queued: QueuedTurn | null;
-  ended: { id: string; ended: EndedRuns | null } | null;
-}
+/**
+ * What a run's end did to its errand, for after commit (the seam's own shape, `RunEnded`): the run it queued (owed or requeued; its
+ * errand is `queued.errand.errandId`, which may be an OLDER errand of the same Agent there: `takeOwed`), and, when it ended the run's own
+ * errand (`run.errandId`), what `endErrand` ended.
+ */
+export type RunEndedResult = Awaited<ReturnType<RunEnded>>;
 
 /**
  * Why a run that ended `end` ends its errand at once (never tried again: plan T34, T37): its owner's money (`no_quota`), its Agent
@@ -42,7 +43,7 @@ export function owedOf(run: Pick<RunErrand, "step" | "report">, e: Pick<ErrandRo
 }
 
 /**
- * The `RunEnded` seam (plan B2b; PA2-N3, N4), with what an ending it made ended: every errand run that ended, in the transaction that
+ * The `RunEnded` seam (plan B2b; PA2-N3, N4; `ErrandsDeps.runEnded`, the port's own way to it too): every errand run that ended, in the transaction that
  * recorded its end (its row no longer active), after its row's end was written. A run that ended having written what it was for
  * (`done`, or `stopped`) changes nothing here. Otherwise:
  * - any kind ended for its owner's money, its Agent paused or deleted, or its model gone → the errand ends `unavailable` with that
@@ -57,22 +58,22 @@ export function owedOf(run: Pick<RunErrand, "step" | "report">, e: Pick<ErrandRo
  * - an `extension` (M2, B10) → nothing here.
  * Then what is owed of that Agent in that conversation (`takeOwed`), when nothing was queued above.
  */
-export async function runEndedWith(t: Tx, run: RunErrand, end: RunEnd): Promise<RunEndedResult> {
+export const runEnded: RunEnded = async (t: Tx, run: RunErrand, end: RunEnd): Promise<RunEndedResult> => {
   const e = await lockErrand(t, run.errandId);
   if (!e) return { queued: null, ended: null };
   let queued: QueuedTurn | null = null;
-  let ended: RunEndedResult["ended"] = null;
+  let ended: EndedRuns | null = null;
   const wrote = end.status === "done" || end.status === "stopped";
   const cause = wrote ? null : causeOf(end);
   const finalOfInitiator = run.step === "report" && run.report === "final" && run.side === "initiator";
   const doneLine = () => addDelivery(t, { errandId: e.id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: "done" });
   const lost = async () => {
-    ended = { id: e.id, ended: await endErrand(t, e.id, "unavailable", { cause: "lost", side: run.side }) };
+    ended = await endErrand(t, e.id, "unavailable", { cause: "lost", side: run.side });
   };
   const again = (o: { free?: boolean } = {}) => requeueOnce(t, e.id, run.side, owedOf(run, e), o);
   if (cause !== null) {
     if (finalOfInitiator) await doneLine();
-    ended = { id: e.id, ended: await endErrand(t, e.id, "unavailable", { cause, side: run.side }) };
+    ended = await endErrand(t, e.id, "unavailable", { cause, side: run.side });
   } else if (!wrote) {
     switch (run.step) {
       case "step":
@@ -107,7 +108,4 @@ export async function runEndedWith(t: Tx, run: RunErrand, end: RunEnd): Promise<
   const conversationId = run.step === "opening" ? e.ownConversationId : e.conversationId;
   if (conversationId !== null) queued ??= await takeOwed(t, { agentId: run.side === "initiator" ? e.initiatorId : e.targetId, conversationId });
   return { queued, ended };
-}
-
-/** `runEndedWith` as the seam gives it (`ErrandsDeps.runEnded`): the run it queued. */
-export const runEnded: RunEnded = async (t, run, end) => (await runEndedWith(t, run, end)).queued;
+};
