@@ -2,7 +2,7 @@ import type { FastifyBaseLogger } from "fastify";
 import { calledLastMinute, lockAccounts, overLaneLimit } from "../agents/runs.ts";
 import { agentModelOf, lockAgents } from "../agents/store.ts";
 import type { Config } from "../config.ts";
-import { lockConversation } from "../conversations/store.ts";
+import { lockConversation, lockConversationKeys } from "../conversations/store.ts";
 import type { Db, Tx } from "../db.ts";
 import { modelUsable } from "../models/resolve.ts";
 import type { Notifier } from "../push/notify.ts";
@@ -68,8 +68,9 @@ interface AgentFacts {
 }
 
 /**
- * The ask's one transaction (the tool runs it with no other transaction open; A's own conversation's row is NOT taken, L1). In the lock
- * order: the pair locks of (A, B) and (X, Y) → S's row when the pair has one → both Agents' rows, in one statement → accounts.
+ * The ask's one transaction (the tool runs it with no other transaction open; A's own conversation's row is NOT taken for update, L1). In
+ * the lock order: the pair locks of (A, B) and (X, Y) → A's own conversation `for key share` (what the inserts' foreign keys take; taken
+ * first, conversations/store.ts `lockConversationKeys`) → S's row when the pair has one → both Agents' rows, in one statement → accounts.
  *  0. an instruction stored already for (A's own conversation, `maxSeq`) → its outcome, nothing written (two copies of one ask);
  *  1. X deleted or paused → throws; Y gone (no Agent, deleted), or another owner's Y not discoverable to A and to X → `not_named`;
  *  2. another owner's Y (A5): `crossOwner` off → `not_named`; `reach(X, Y, 'social')`: `gone` → `not_named`, `blocked` / `barred` →
@@ -99,6 +100,10 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
       [ask.ownerId, targetOwner],
       [ask.agentId, ask.targetId],
     ]);
+    // The rows this transaction will insert point at A's own conversation (`errands`, `errand_instructions`): the key share those inserts
+    // take is taken HERE, before any Agent's row (fix round 1, I-1). A pause or delete of X holds that conversation `for update` and then
+    // asks for X's row (agents/store.ts `lockAgent`); taken after X's row, the two would wait on each other.
+    await lockConversationKeys(t, [ask.ownConversationId]);
     const [lo, hi] = orderedPair(ask.agentId, ask.targetId);
     const social = await t.query<{ conversation_id: string }>("select conversation_id from social_pairs where a_id = $1 and b_id = $2", [lo, hi]);
     if (social.rows[0]) await lockConversation(t, social.rows[0].conversation_id);

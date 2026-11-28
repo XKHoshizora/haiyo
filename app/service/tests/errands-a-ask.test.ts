@@ -1,6 +1,7 @@
 import type { FastifyBaseLogger } from "fastify";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { Config } from "../src/config.ts";
+import { lockConversation } from "../src/conversations/store.ts";
 import { askAgent, type AskDeps } from "../src/errands/ask.ts";
 import { readErrand } from "../src/errands/store.ts";
 import { lockPairs } from "../src/social/pair.ts";
@@ -221,6 +222,38 @@ describe("askAgent", () => {
     const states = (await both).map((r) => r.state).sort();
     expect(states).toEqual(["busy", "started"]);
     expect(await count("errands")).toBe(1);
+  });
+
+  test("an ask and a pause of the asking Agent on two connections (fix round 1, I-1): the lock order holds — no deadlock, the ask sees X paused", async () => {
+    const x = await agentOf(a, "xa");
+    const y = await agentOf(a, "ya");
+    const r = await askingRun(a, x);
+    let release!: () => void;
+    const held = new Promise<void>((done) => (release = done));
+    let locked!: () => void;
+    const holding = new Promise<void>((done) => (locked = done));
+    // The pause, as `lockAgent` takes its locks: X's own conversation for update, then X's row.
+    const pause = db.tx(async (t) => {
+      await lockConversation(t, x.own);
+      locked();
+      await held;
+      await t.query("select 1 from agents where principal_id = $1 for update", [x.id]);
+      await t.query("update agents set paused = true where principal_id = $1", [x.id]);
+    });
+    await holding;
+    const asked = askAgent(deps(), { ownerId: a.id, agentId: x.id, targetId: y.id, ownConversationId: x.own, runId: r.runId, maxSeq: r.seq, callSeqs: [r.seq], strong: true }).then(
+      (out) => ({ out, err: null as Error | null }),
+      (err: Error) => ({ out: null, err }),
+    );
+    // The ask waits on the pause (a real wait) before the pause asks for X's row.
+    const waiting = () => count("pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'");
+    for (let i = 0; i < 200 && (await waiting()) < 1; i++) await new Promise((done) => setTimeout(done, 25));
+    expect(await waiting()).toBe(1);
+    release();
+    await expect(pause).resolves.toBeUndefined();
+    const got = await asked;
+    expect(got.err?.message).toMatch(/cannot ask now/);
+    expect(await count("errands")).toBe(0);
   });
 
   test("a done thread of the pair that listens keeps listening after the ask", async () => {
