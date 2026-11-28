@@ -610,7 +610,7 @@ function messageView(m, { alias, meId, pair, peerReadSeq, now, nameOf, agentId, 
   // What anyone but me says in an errand's thread S (the Agents, the other owner): relayed text, drawn inert as a report is — plain text,
   // no live link, image, mention, citation or web source (pages/Messages.jsx), whatever the service marks (fix round 1, finding 2).
   if (errandThread && m.kind === "text" && m.senderId !== meId) {
-    view.inert = true;
+    view.relayed = true;
     view.mentions = [];
     view.cites = [];
     view.webSources = [];
@@ -966,7 +966,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     // A social conversation (`agent_social`: Agent social) is its own kind of chat, never mapped as a group; it is read like one
     // where an Agent's replies are concerned (an owner's own Agents' thinking is kept, a reply in progress has its row).
     const socialChat = conv.type === "agent_social";
-    // An errand's thread S (托办): what is said there is relayed and drawn inert (`messageView`'s `inert`).
+    // An errand's thread S (托办): what is said there is relayed and drawn inert (`messageView`'s `relayed`).
     const errandThread = socialChat && (Boolean(conv.errand) || threads.has(conv.id));
     const held = model.messages[conv.id] ?? [];
     let members = conv.members.map((m) => alias(m.id));

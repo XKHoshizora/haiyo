@@ -321,7 +321,8 @@ export function ChatView({ conv }) {
     } else if (seq > announced.current.seq) {
       announced.current.seq = seq;
       // An errand's report is read as what it is, a 转述 (relayed), never as the Agent's own words (fix round 1, finding 9).
-      setAnnouncement(newestReply.report ?`${nameOf(state, conv.agentId)} 转述：${newestReply.text}` : `${nameOf(state, conv.agentId)}：${drawnTextOf(state, newestReply)}`);
+      const name = nameOf(state, conv.agentId);
+      setAnnouncement(newestReply.report ? `${name} 转述：${newestReply.text}` : `${name}：${drawnTextOf(state, newestReply)}`);
     }
   }, [conv.id, newestReply?.seq]);
 
