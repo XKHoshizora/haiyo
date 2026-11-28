@@ -154,14 +154,16 @@ describe("the notes pass", () => {
 
   test("a batch missing 5 keys → those 5 unused, the other 15 listed", async () => {
     const texts: string[] = [];
+    const ids: string[] = [];
     for (let i = 0; i < 20; i++) {
       texts.push(`条目 ${i}`);
-      await note(`条目 ${i}`);
+      ids.push(await note(`条目 ${i}`));
     }
     const missing = new Set(texts.slice(0, 5));
     judge.answer(byText((t) => (missing.has(t) ? undefined : 0.9)));
     await notesPass(deps(config({ notesUse: 50 })), errand.id, 0, { full: FULL });
-    expect(await rows()).toHaveLength(15);
+    // Exactly the 15 answered: none of the 5 whose keys were missing.
+    expect((await rows()).map((r) => r.note_id).sort()).toEqual(ids.slice(5).sort());
   });
 
   test("the judge down → no note, the revision still recorded, the opening still owed while the asking reply runs, then queued", async () => {
