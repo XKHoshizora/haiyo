@@ -317,6 +317,28 @@ describe("the ask tool", () => {
     expect(await count("errand_instructions")).toBe(1);
   });
 
+  test("what intent judges is what the resolver selected (fix round 1, ruling b): `who` is the matched text of the target, the errand's target the id that match produced", async () => {
+    const z = await agentOf(a, "zz", "阿白");
+    await db.query("update principals set name_changed_at = now() - interval '30 days'");
+    const cases = [
+      { text: `让 @${y.handle} 帮我问问`, who: `@${y.handle}`, target: y.id },
+      { text: "让小林的阿默帮我问问", who: "阿默", target: y.id },
+      { text: "小林说让阿白帮我问问", who: "阿白", target: z.id },
+    ];
+    for (const [i, c] of cases.entries()) {
+      const { got } = await turn(c.text);
+      expect(got.state, c.text).toBe("started");
+      const state = JSON.parse(judge.calls[i]!.state) as { said: string; who: string };
+      expect(state, c.text).toEqual({ said: c.text, who: c.who });
+      const e = (await db.query<{ id: string; target_id: string }>("select id, target_id from errands where state = 'drafting'")).rows;
+      expect(e.map((r) => r.target_id), c.text).toEqual([c.target]);
+      // The instruction stores the same id as its match.
+      expect((await db.query("select matched_id from errand_instructions where errand_id = $1", [e[0]!.id])).rows).toEqual([{ matched_id: c.target }]);
+      await db.query("update errands set state = 'ended', end_reason = 'withdrawn', initiator_owed = null where id = $1", [e[0]!.id]);
+      await message(x.own, x.id, "好的");
+    }
+  });
+
   test("onlyOwners set and A not listed: not_named, nothing asked", async () => {
     const { got } = await turn(`让 @${y.handle} 帮我问问`, config({ onlyOwners: [b.id] }));
     expect(got.state).toBe("not_named");
