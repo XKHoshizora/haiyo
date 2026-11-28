@@ -2,7 +2,7 @@ import type { FastifyBaseLogger } from "fastify";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { Config } from "../src/config.ts";
 import { NAMED_QUESTION } from "../src/errands/judge.ts";
-import { notesOf, notesPass, specificTie, type NotesDeps } from "../src/errands/notes.ts";
+import { aboutRecipient, notesOf, notesPass, specificTie, type NotesDeps } from "../src/errands/notes.ts";
 import { disclosedSet, readErrand } from "../src/errands/store.ts";
 import type { ErrandRow } from "../src/errands/types.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
@@ -197,6 +197,34 @@ describe("the vault rule", () => {
       judge.answer(() => new Error("down"));
       await pass("让 @bob.amo 告诉他我对什么过敏");
       expect(await listed()).toEqual({ 林也对花生过敏: "related" });
+    });
+
+    test("fix round 2 leftover b: a Latin name adjoining CJK text (`Juno说`) is found — the note is related, never named", async () => {
+      await setName(b.id, "Juno", "before");
+      await vaultNote("Juno说她也对花生过敏");
+      judge.answer(answers({ Juno说她也对花生过敏: { named: 0.9 } }));
+      await pass("让 @bob.amo 告诉他我对什么过敏");
+      expect(await listed()).toEqual({ Juno说她也对花生过敏: "related" });
+      // Still a whole word: `Junot` is not Juno.
+      expect(aboutRecipient("Junot说她也对花生过敏", { names: ["Juno"], handles: [] })).toBe(false);
+      expect(aboutRecipient("和juno一起", { names: ["Juno"], handles: [] })).toBe(true);
+      expect(aboutRecipient("ジュノ、Junoさん", { names: ["Juno"], handles: [] })).toBe(true);
+    });
+
+    test("fix round 2 leftover b: a recipient's (or its owner's) name that folds to nothing usable (emoji only) — no note is released as named for that errand (fail closed)", async () => {
+      await setName(b.id, "🌸🌸", "before");
+      await vaultNote("花生过敏，很严重");
+      judge.answer(answers({ "花生过敏，很严重": { named: 0.9 } }));
+      await pass("让 @bob.amo 告诉他我对什么过敏");
+      expect(await listed()).toEqual({ "花生过敏，很严重": "related" });
+    });
+
+    test("… the Agent's own name unusable: the same", async () => {
+      await setName(errand.targetId, "✨", "before");
+      await vaultNote("花生过敏，很严重");
+      judge.answer(answers({ "花生过敏，很严重": { named: 0.9 } }));
+      await pass("让 @bob.amo 告诉他我对什么过敏");
+      expect(await listed()).toEqual({ "花生过敏，很严重": "related" });
     });
 
     test("typed still releases what A wrote out, whoever it is about (design §3.2: typed is A's own message)", async () => {

@@ -151,21 +151,32 @@ const escaped = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
  * Whether `text` is about the recipient's side (ruling c): it holds a display name of Y's or B's, a full handle, or a part of one — of ANY
- * length, one character included. A name of Latin letters and digits is found as a whole word of `queryForm`; any other (CJK) inside the
- * web guard's comparison form (`compared`: separators and punctuation gone). Such a note is never released as named, whatever the judge
- * says of its meaning: the code's rule, not the judge's.
+ * length, one character included. A name of Latin letters and digits is found as a whole word of `queryForm` — whole among LATIN letters
+ * and digits only, so it is found where it adjoins CJK text (`Juno说`, fix round 2 leftover b) and not inside a longer Latin word (`Junot`);
+ * any other (CJK) inside the web guard's comparison form (`compared`: separators and punctuation gone). Such a note is never released as
+ * named, whatever the judge says of its meaning: the code's rule, not the judge's.
  */
 export function aboutRecipient(text: string, recipient: VaultInput["recipient"]): boolean {
   const form = compared(text);
   const words = queryForm(text);
   const names = [...recipient.names, ...recipient.handles, ...recipient.handles.flatMap((h) => h.split("."))];
   return names.some((name) => {
+    if (!usableName(name)) return false;
     const plain = queryForm(name);
-    if (plain === "") return false;
-    if (LATIN_NAME.test(plain)) return new RegExp(`(?<![\\p{L}\\p{N}_])${escaped(plain)}(?![\\p{L}\\p{N}_])`, "u").test(words);
-    const n = compared(name);
-    return n !== "" && form.includes(n);
+    if (LATIN_NAME.test(plain)) return new RegExp(`(?<![\\p{Script=Latin}\\p{N}_])${escaped(plain)}(?![\\p{Script=Latin}\\p{N}_])`, "u").test(words);
+    return form.includes(compared(name));
   });
+}
+
+/**
+ * Whether `name` leaves anything `aboutRecipient` can look for (fix round 2 leftover b): a display name of emoji or symbols only folds to
+ * nothing, and a note about that party could not be told apart. While a recipient-side name is not usable, NO note is released as named
+ * for the errand (`vaultRule`: fail closed).
+ */
+export function usableName(name: string): boolean {
+  const plain = queryForm(name);
+  if (plain === "") return false;
+  return LATIN_NAME.test(plain) || compared(name) !== "";
 }
 
 /**
@@ -201,8 +212,9 @@ export function specificTie(
  * listed.
  *  - `typed` at `typedAt` or more → `typed` (A wrote it out: it is A's own message);
  *  - `named` at `namedAt` or more → `named` only when, also, the specific tie holds (`specificTie`, in `full` only — never in a report),
- *    the recipient was resolved strongly, no party's name changed since the instruction (`renamed`), the note is not about the
- *    recipient's side (`aboutRecipient`) and `vaultNamed` is `release`; at most `notesNamed`, the most probable; every other such note →
+ *    the recipient was resolved strongly, no party's name changed since the instruction (`renamed`), every name of the recipient's side
+ *    is usable (`usableName`: an emoji-only name blocks every named release, fail closed), the note is not about the recipient's side
+ *    (`aboutRecipient`) and `vaultNamed` is `release`; at most `notesNamed`, the most probable; every other such note →
  *    `related`;
  *  - a note about the recipient's side is always offered (`related`), whatever the judge said of it or whether it answered at all (ruling
  *    c: decided before any answer can matter). `typed` alone comes first: what A wrote out is A's own message, whoever it is about;
@@ -215,6 +227,8 @@ export function vaultRule(input: VaultInput): Map<string, Listed> {
   const out = new Map<string, Listed>();
   const named: Array<{ key: string; p: number }> = [];
   const related: Array<{ key: string; p: number }> = [];
+  // A recipient-side name that folds to nothing usable: the exclusion cannot see that party, so nothing is named (fail closed).
+  const sideReadable = input.recipient.names.every(usableName);
   for (const { note, answers } of input.asked) {
     const key = noteKey(note);
     if (notePasses(config, "typed", answers.typed)) {
@@ -223,7 +237,8 @@ export function vaultRule(input: VaultInput): Map<string, Listed> {
     }
     const about = aboutRecipient(note.text, input.recipient);
     if (notePasses(config, "named", answers.named)) {
-      const releasable = E.vaultNamed === "release" && input.strong && !input.renamed && !about && specificTie(note, input.all, input.full, input.parties, E.tieMaxNotes) !== null;
+      const releasable =
+        E.vaultNamed === "release" && input.strong && !input.renamed && sideReadable && !about && specificTie(note, input.all, input.full, input.parties, E.tieMaxNotes) !== null;
       if (releasable) named.push({ key, p: answers.named! });
       else related.push({ key, p: answers.named! });
     } else if (about || notePasses(config, "related", answers.related)) {
