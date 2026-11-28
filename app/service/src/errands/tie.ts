@@ -14,6 +14,11 @@
  *  - is a word of the text under EVERY one of the three segmentations (the intersection: the stricter reading, as the tie only ever opens
  *    a release; on the ICU that Node ships the three segment alike).
  * The caller (`notes.ts` `specificTie`) adds the two rules that need the errand: not a name (`nameWord`) and rare (`tieMaxNotes`).
+ *
+ * WHAT IT IS FOR: the tie is a COARSE FILTER, not a guarantee (fix round 2 leftover f). It stops vague pointers (「那件事」, "that thing")
+ * and notes unrelated to the instruction's words; it cannot tell an ordinary word the two texts happen to share (朋友, 仕事, weekend) from
+ * a pointer. What bounds a wrong `named` release is the judge (`named` at `namedAt`) plus: a strongly resolved recipient, a note not about
+ * the recipient's side, at most `notesNamed` (3), each listed on the owner's card.
  */
 
 /** The languages a text is segmented in, each once. */

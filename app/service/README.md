@@ -3536,7 +3536,7 @@ below answers 404 to everyone signed in.
 - `enabled` (`false`): the site switch; off, nothing of errands is reachable.
 - `crossOwner` (`false`): an errand may go to an Agent of another owner; only with `enabled`.
 - `onlyOwners` (`[]`; at most 100 principal uuids): the owners errands are for — only a listed owner may start one, and an Agent of an
-  unlisted owner is never a candidate recipient (dropped before ambiguity is counted); empty: everyone.
+  unlisted owner is never selected as the recipient (its name still counts as a name typed: a turn naming it asks back); empty: everyone.
 - `turnsPerSide` (1; 1–20): messages a side, at most, in one thread.
 - `lifetimeHours` (72; 1–720): how long a thread lives.
 - `extensions` (2; 0–20): how often the owner may add to a thread under way.
@@ -3556,10 +3556,17 @@ below answers 404 to everyone signed in.
 - `interimReports` (3; 0–20), `lateReports` (2; 0–20): interim and late reports a side, at most.
 - `holdSeconds` (10; 0–600): how long the opening is held on the owner's card before it is sent.
 - `pushQuietMinutes` (10; 0–1440): the quiet window of a phone's errand pushes.
-- `nameQuarantineDays` (7; 0–365): a name given or changed within this many days (`principals.name_changed_at`) is held back from matching a recipient.
-- `revealsMax` (300; 1–5000), `tieMaxNotes` (2; 1–20): the most the reveals check reads; the most notes a tie may name.
+- `nameQuarantineDays` (7; 0–365): another owner's Agent whose name (or its owner's) was given or changed within this many days
+  (`principals.name_changed_at`) is never selected by that name — only by its handle (the recipient resolver, src/errands/resolve.ts).
+- `revealsMax` (300; 1–5000), `tieMaxNotes` (2; 1–20): the most the reveals check reads; the most of the owner's notes (every version the
+  notes pass saw of each counted) a tie word may occur in. The tie — a word the instruction and a vault note share, rare among the owner's
+  notes, not a name — is a **coarse filter, not a guarantee**: it stops a vague pointer (「那件事」) and a note unrelated to the
+  instruction's words; an ordinary shared word (朋友, 仕事, weekend) can still tie. What bounds a wrong `named` release is the judge
+  (`named` at `namedAt`) plus: a strongly resolved recipient, a note not about the recipient's side (by its names; an unusable name
+  releases nothing as named), at most 3 (`notesNamed`), each listed on the owner's card.
 - `judgePerOwnerDay` (300; 1–100 000), `judgeShare` (0.2; 0–1): errands' judge calls for one owner a site day, and errands' share of the site's daily judge limit (with `MEMORY.judgeShare` at most 1 together).
-  **What one errand costs at most** (milestone 1, the numbers above): `intent` 1 + the notes pass `notesCalls` + `notesPerCall` = 6 + 20
+  **What one errand costs** (milestone 1, the numbers above; `intent` is asked once per name or handle typed — usually 1, at most 4 a
+  turn, so up to 60, and 68 after two clarifications): `intent` 1 + the notes pass `notesCalls` + `notesPerCall` = 6 + 20
   (six batched calls, then one call per vault note for the first 20) + `reveals` min(`revealsMax`, 20 × `revealsCalls`) ÷ 20 = 15, and 15
   again for the one rewrite = **57 judge calls**. So 300 is 5 such errands an owner a day; **10 a day need `judgePerOwnerDay` ≥ 570**, and
   `judgeShare` × `judge.dailyLimit` ≥ 570 for each owner errands are on for (with the default `dailyLimit` 20 000: ≥ 0.0285 an owner;

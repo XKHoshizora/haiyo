@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 import { specificTie } from "../src/errands/notes.ts";
 import { STOPWORDS, TIE_LANGUAGES, tieWords } from "../src/errands/tie.ts";
@@ -53,5 +56,23 @@ describe("the specific tie is a word (ruling a)", () => {
     expect(TIE_LANGUAGES).toEqual(["zh", "ja", "en"]);
     for (const lang of TIE_LANGUAGES) for (const w of STOPWORDS[lang]) expect(tieWords(`${w} ${w}`).has(w.toLowerCase())).toBe(false);
     for (const w of ["的时", "时候", "注意", "一下", "意一"]) expect(tieWords("买菜的时候注意一下").has(w)).toBe(false);
+  });
+});
+
+describe("what the tie is said to be (fix round 2 leftover f)", () => {
+  test("the README and the design-facing comments call the tie a COARSE FILTER, and name what bounds a wrong named release", () => {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const readme = readFileSync(join(here, "..", "README.md"), "utf8");
+    const line = readme.split("\n").find((l) => l.includes("`tieMaxNotes`"))!;
+    const at = readme.indexOf(line);
+    const section = readme.slice(at, readme.indexOf("\n- ", at + 1));
+    expect(section).toMatch(/coarse filter/i);
+    expect(section).toMatch(/not a guarantee/i);
+    for (const bound of ["judge", "strongly resolved", "not about the recipient", "at most 3", "card"]) expect(section, bound).toContain(bound);
+    for (const file of ["tie.ts", "notes.ts"]) {
+      const src = readFileSync(join(here, "..", "src", "errands", file), "utf8");
+      expect(src, file).toContain("COARSE FILTER");
+      expect(src, file).not.toMatch(/the tie (guarantees|ensures)/i);
+    }
   });
 });
