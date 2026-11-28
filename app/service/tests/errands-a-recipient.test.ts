@@ -127,6 +127,61 @@ describe("resolveRecipient after removal (fix round 1, C1)", () => {
   });
 });
 
+describe("resolveRecipient: a typed handle is matched whole, never searched for a name (fix round 1, C2)", () => {
+  /** Bea's Agent named `Amo`, with history (X had an errand open with it): a bare 「Amo」 names it, weak. */
+  async function beasAmo(): Promise<{ id: string; handle: string }> {
+    const bea = await person("bea", "Bea");
+    const amo = await agent(bea, "Amo", "beamo");
+    await history(amo.id);
+    return amo;
+  }
+
+  test("`@lin.amo` hidden or unknown, and an Agent named Amo A has history with: none — the name is never read inside the handle", async () => {
+    const bamo = await beasAmo();
+    await settleNames();
+    expect(oneOf(await resolve("ask Amo about lunch"))).toMatchObject({ id: bamo.id, strong: false });
+    // Unknown: there is no lin.amo.
+    expect(await resolve("Ask @lin.amo about lunch.")).toEqual({ none: true });
+    // Hidden: lin.amo exists and is not discoverable.
+    const lin = await person("lin", "小林");
+    const lamo = await agent(lin, "林家的", "amo");
+    await db.query("update agents set contact_policy = 'none' where principal_id = $1", [lamo.id]);
+    await settleNames();
+    expect(await resolve("Ask @lin.amo about lunch.")).toEqual({ none: true });
+    // Nor a bare @-token: it is a handle's shape, and no name is read in it.
+    expect(await resolve("Ask @amo about lunch.")).toEqual({ none: true });
+  });
+
+  test("a typed handle that resolves to nobody A may reach: none, even with another Agent named elsewhere — never a fallback", async () => {
+    const mine = await agent(a, "阿白");
+    await settleNames();
+    expect(oneOf(await resolve("让阿白去问问"))).toMatchObject({ id: mine.id });
+    expect(await resolve("让 @lin.nobody 和阿白去问问")).toEqual({ none: true });
+    // X's own handle typed is no other Agent: it does not hold the name back.
+    const xHandle = (await db.query<{ h: string }>("select o.handle || '.' || p.handle as h from principals p join principals o on o.id = p.owner_id where p.id = $1", [xId])).rows[0]!.h;
+    expect(oneOf(await resolve(`@${xHandle} 你让阿白去问问`))).toMatchObject({ id: mine.id });
+  });
+
+  test("a handle cut by a look-alike letter or an invisible character is not a shorter handle: it is no handle (none)", async () => {
+    const lin = await person("lin", "小林");
+    await befriend(app, a, lin);
+    const short = await agent(lin, "短的", "am");
+    const long = await agent(lin, "长的", "amo");
+    await settleNames();
+    expect(oneOf(await resolve("让 @lin.am 去问问"))).toMatchObject({ id: short.id });
+    expect(oneOf(await resolve("让 @lin.amo 去问问"))).toMatchObject({ id: long.id });
+    const cyrillicO = String.fromCodePoint(0x43e);
+    const zeroWidth = String.fromCodePoint(0x200b);
+    const fullwidthO = String.fromCodePoint(0xff4f);
+    const combining = String.fromCodePoint(0x301);
+    for (const text of [`让 @lin.am${cyrillicO} 去问问`, `让 @lin.am${zeroWidth}o 去问问`, `让 @lin.am${fullwidthO} 去问问`, `让 @lin.amo${combining} 去问问`, `让 @lin${zeroWidth}.amo 去问问`]) {
+      expect(await resolve(text), JSON.stringify(text)).toEqual({ none: true });
+    }
+    // A CJK character right after a handle is ordinary typing, not part of it.
+    expect(oneOf(await resolve("让@lin.amo去问问"))).toMatchObject({ id: long.id });
+  });
+});
+
 describe("resolveRecipient", () => {
   test("a name or handle only quoted, block-quoted, in code or in an address → none", async () => {
     await agent(a, "阿默");

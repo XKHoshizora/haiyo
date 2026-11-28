@@ -171,14 +171,23 @@ const latin = (c: string): boolean => LATIN_CHAR.test(c);
 /**
  * `text` in the web guard's comparison form (web/text.ts `compared`: cleaned as stored text is, NFKC, case-folded, without white space,
  * punctuation, symbols or format characters), one code point at a time so that each kept character knows where it came from and whether
- * something it dropped stood before it (a Latin word's boundary). A line break is kept, as a barrier (`BARRIER`).
+ * something it dropped stood before it (a Latin word's boundary). A line break is kept, as a barrier (`BARRIER`), and so is each of
+ * `masked` (the handle-shaped runs, `handleRuns`): one barrier for the whole run, nothing of it read.
  */
-function formOf(text: string): FormChar[] {
+function formOf(text: string, masked: ReadonlyArray<{ start: number; end: number }> = []): FormChar[] {
   const out: FormChar[] = [];
   let gap = true;
   let at = 0;
+  let m = 0;
   for (const cp of text) {
     const end = at + cp.length;
+    while (m < masked.length && masked[m]!.end <= at) m++;
+    if (m < masked.length && masked[m]!.start <= at) {
+      if (masked[m]!.start === at) out.push({ c: BARRIER, at, end: masked[m]!.end, gap: true });
+      gap = true;
+      at = end;
+      continue;
+    }
     if (FORMAT_CHAR.test(cp)) {
       at = end;
       continue;
@@ -222,8 +231,8 @@ interface Searchable {
   entryAt: Map<number, number>;
 }
 
-function searchable(text: string): Searchable {
-  const form = formOf(text);
+function searchable(text: string, masked: ReadonlyArray<{ start: number; end: number }> = []): Searchable {
+  const form = formOf(text, masked);
   const entryAt = new Map<number, number>();
   let joined = "";
   form.forEach((f, i) => {
@@ -260,6 +269,65 @@ function hitsOf(s: Searchable, name: string): Hit[] {
   return out;
 }
 
+/** A character a handle is made of (agents/mentions.ts `MENTION`: ASCII word characters). */
+const HANDLE_CHAR = /^[A-Za-z0-9_]$/;
+/** A character before an `@` that makes it part of an address of its own (`bob@amo.com`): it is masked with what follows. */
+const BEFORE_AT = /^[A-Za-z0-9_.+-]$/;
+/** Scripts written without spaces between words: their characters right after a handle are ordinary typing, not part of it. */
+const UNSPACED = /^[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}\p{scx=Bopomofo}]$/u;
+/**
+ * A character that, right after a handle's ASCII run, continues it — so the run is no handle, not a shorter one (fix round 1, C2; ruling d):
+ * a mark, a format (invisible) character, or a letter or number of a script written with spaces (a Cyrillic `о`, a Greek `ο`, a fullwidth
+ * `ｏ`, a digit of any kind). A Chinese or Japanese character is not one (`让@lin.amo去` is ordinary typing).
+ */
+const continuesHandle = (cp: string): boolean => /^[\p{M}\p{Cf}]$/u.test(cp) || (/^[\p{L}\p{N}]$/u.test(cp) && !UNSPACED.test(cp));
+
+/**
+ * A run of `text` shaped like a handle: from `start` (before the `@` when an address's characters stand before it) to `end`, the `@` at
+ * `at`; `dotted`: it has an `owner.part` shape; `clean`: nothing but ASCII handle characters after its `@` (no look-alike, no invisible
+ * character, no combining mark).
+ */
+interface HandleRun {
+  start: number;
+  at: number;
+  end: number;
+  dotted: boolean;
+  clean: boolean;
+}
+
+/**
+ * Every handle-shaped run of `text` (fix round 1, C2; rulings a and d): an `@` and the ASCII handle characters after it — a `.` followed
+ * by more of them included, as far as they go —, then whatever continues it (`continuesHandle`, which makes it not `clean`). None of it is
+ * ever read for a display name (it is masked in the comparison form); only a `clean` run that is exactly one typed `@owner.part`
+ * (`mentionTokens`) can name an Agent, by its handle, whole.
+ */
+function handleRuns(text: string): HandleRun[] {
+  const out: HandleRun[] = [];
+  const cpAt = (i: number): string => String.fromCodePoint(text.codePointAt(i)!);
+  for (let at = text.indexOf("@"); at !== -1; at = text.indexOf("@", at + 1)) {
+    let start = at;
+    while (start > 0 && BEFORE_AT.test(text[start - 1]!)) start--;
+    let end = at + 1;
+    let clean = true;
+    let dotted = false;
+    while (end < text.length) {
+      const cp = cpAt(end);
+      if (HANDLE_CHAR.test(cp)) end += 1;
+      else if (cp === "." && end + 1 < text.length && (HANDLE_CHAR.test(text[end + 1]!) || continuesHandle(cpAt(end + 1)))) {
+        dotted = true;
+        end += 1;
+      } else if (continuesHandle(cp)) {
+        clean = false;
+        end += cp.length;
+      } else break;
+    }
+    if (end === at + 1) continue;
+    out.push({ start, at, end, dotted, clean });
+    at = end - 1;
+  }
+  return out;
+}
+
 const overlaps = (x: Hit, y: Hit): boolean => x.from < y.from + y.length && y.from < x.from + x.length;
 const inside = (x: Hit, y: Hit): boolean => y.from <= x.from && x.from + x.length <= y.from + y.length && y.length > x.length;
 const spanOf = (s: Searchable, h: Hit): Span => [s.form[h.from]!.at, s.form[h.from + h.length - 1]!.end];
@@ -272,6 +340,8 @@ interface Candidate {
   owner_id: string;
   owner_name: string;
   owner_handle: string;
+  /** X itself: never a candidate; read only so that X's own handle typed is no unresolved handle. */
+  self: boolean;
   own: boolean;
   fresh: boolean;
   disc: boolean;
@@ -281,9 +351,10 @@ interface Candidate {
 }
 
 /**
- * The Agents A's words could name, in ONE statement whatever they are (a hidden Agent costs what an unknown one does): A's own (not X, not
+ * The Agents A's words could name, in ONE statement whatever they are (a hidden Agent costs what an unknown one does): A's own (not
  * deleted); any Agent whose full handle was typed; A's friends' Agents; the Agents A or X has a live row with; the Agents X has had an
- * errand open with; the Agents A has written to in A's own social conversation with them. Each with what the rules need.
+ * errand open with; the Agents A has written to in A's own social conversation with them; and X itself (`self`, never a candidate). Each
+ * with what the rules need.
  */
 const CANDIDATES = (socialOn: string): string => `
   with ids as (
@@ -302,9 +373,11 @@ const CANDIDATES = (socialOn: string): string => `
     union
     select case when sp.a_id = $1 then sp.b_id else sp.a_id end from social_pairs sp
      where (sp.a_id = $1 or sp.b_id = $1) and exists (select 1 from messages m where m.conversation_id = sp.conversation_id and m.sender_id = $1)
+    union
+    select $2::uuid
   )
   select p.id, lower(${handleOf("p")}) as handle, p.display_name as name, p.owner_id, o.display_name as owner_name, o.handle::text as owner_handle,
-         p.owner_id = $1 as own,
+         p.id = $2 as self, p.owner_id = $1 as own,
          (p.name_changed_at > now() - make_interval(days => $5) or o.name_changed_at > now() - make_interval(days => $5)) as fresh,
          (${discoverableSql({ agent: "p.id", viewer: "$1::uuid", socialOn })} and ${discoverableSql({ agent: "p.id", viewer: "$2::uuid", socialOn })}) as disc,
          exists (select 1 from friendships f where f.a_id = least($1::uuid, p.owner_id) and f.b_id = greatest($1::uuid, p.owner_id)) as friend,
@@ -317,7 +390,6 @@ const CANDIDATES = (socialOn: string): string => `
     join principals p on p.id = ids.id
     join agents ag on ag.principal_id = p.id and ag.deleted_at is null
     join principals o on o.id = p.owner_id
-   where p.id <> $2
    order by p.id`;
 
 /** How an Agent was matched, strongest first. */
@@ -328,7 +400,8 @@ const RANK: Record<Level, number> = { strong: 0, weak: 1, whose: 2 };
  * Who `reduced` (A's typed words of one turn, `reducedText`) names, for A (`ownerId`) asking X (`agentId`). Candidates (the statement
  * above): an Agent whose owner is not in a non-empty `onlyOwners` is dropped first, and so is another owner's Agent not discoverable to A
  * and to X — as if it did not exist. Then, outside code, addresses and quotes (already gone from `reduced`):
- * - `@owner.part`, its full handle: strong;
+ * - `@owner.part`, its full handle typed whole (`handleRuns`): strong; a typed `@owner.part` that names nobody A may reach → nobody at all
+ *   (no other Agent is ever taken instead), and nothing of a handle-shaped run is read for a name (fix round 1, C2);
  * - its whole display name (`hitsOf`; a match inside another candidate's longer matched name is dropped): one of A's own → strong; another
  *   owner's, unless its name or its owner's was given or changed in the last `nameQuarantineDays` (then by handle only) — with its owner's
  *   display name or handle also typed (elsewhere in the text) and it a friend's, one A or X has a live row with, or one with history →
@@ -341,7 +414,9 @@ export async function resolveRecipient(
   config: Pick<Config, "errands" | "social">,
   o: { ownerId: string; agentId: string; reduced: string },
 ): Promise<Resolution> {
-  const tokens = mentionTokens(o.reduced).filter((t) => t.handle.includes("."));
+  const runs = handleRuns(o.reduced);
+  // The typed `@owner.part`s: each a whole clean run, exactly as `mentionTokens` reads it (a run it reads shorter is no handle).
+  const tokens = mentionTokens(o.reduced).filter((t) => t.handle.includes(".") && runs.some((r) => r.clean && r.at === t.start && r.end === t.start + t.length));
   const handles = [...new Set(tokens.map((t) => t.handle))];
   const owners = [...new Set(handles.map((h) => h.slice(0, h.indexOf("."))))];
   const { rows } = await q.query<Candidate>(CANDIDATES(config.social.enabled ? "true" : "false"), [
@@ -352,9 +427,18 @@ export async function resolveRecipient(
     config.errands.nameQuarantineDays,
   ]);
   const listed = config.errands.onlyOwners.length === 0 ? null : new Set(config.errands.onlyOwners.map((id) => id.toLowerCase()));
-  const visible = rows.filter((r) => (listed === null || listed.has(r.owner_id.toLowerCase())) && (r.own || r.disc));
+  const visible = rows.filter((r) => !r.self && (listed === null || listed.has(r.owner_id.toLowerCase())) && (r.own || r.disc));
+  const selfHandle = rows.find((r) => r.self)?.handle;
 
-  const s = searchable(o.reduced);
+  // A typed `@owner.part` must name, whole, someone A may reach (or X itself); one that names nobody — unknown, hidden, deleted, outside
+  // `onlyOwners`, or no handle at all (a look-alike or invisible character in it) — makes the turn name nobody: never another Agent.
+  for (const run of runs) {
+    if (run.start !== run.at || !run.dotted) continue;
+    const token = tokens.find((t) => t.start === run.at);
+    if (token === undefined || !(token.handle === selfHandle || visible.some((r) => r.handle === token.handle))) return { none: true };
+  }
+
+  const s = searchable(o.reduced, runs);
   const nameHits = new Map(visible.map((r) => [r.id, hitsOf(s, r.name)]));
   const allHits = [...nameHits.values()].flat();
   const matched = new Map<string, { level: Level; span: Span }>();
