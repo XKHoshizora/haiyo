@@ -619,6 +619,8 @@ function messageView(m, { alias, meId, pair, peerReadSeq, now, nameOf, agentId, 
     view.found = [];
     view.lookups = null;
   }
+  // A file or picture from the other side in S: the file is drawn as any, its caption as plain text — no mention chip (re-review M5).
+  if (errandThread && attachment && m.senderId !== meId) view.mentions = [];
   // An Agent's acknowledgement: shown as any message, but never the chat list's preview (state/selectors.js).
   if (m.ack === true) view.ack = true;
   if (kind === "image") view.src = attachment.url;

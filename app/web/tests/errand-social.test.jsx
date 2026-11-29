@@ -119,6 +119,19 @@ describe("what is said in S is inert (fix round 1, finding 2)", () => {
     for (const li of items()) expect(live(li).length).toBe(0);
   });
 
+  it("a file's caption from the other side in S keeps no mention chip (re-review M5); the file itself is still drawn", async () => {
+    const CAPTION = "看看这个 @小林";
+    const file = (seq, from) =>
+      wire(S1, seq, from, CAPTION, { kind: "file", attachment: { id: `f${seq}`, name: "单子.pdf", size: 1536, inline: false }, mentions: [{ id: ME_ID, start: CAPTION.indexOf("@小林"), length: 3 }] });
+    await openS([twoOwners({ lastSeq: 2 })], [file(1, AGB), file(2, BO)]);
+    expect(items()).toHaveLength(2);
+    for (const li of items()) {
+      expect(li.textContent).toContain("单子.pdf");
+      expect(li.textContent).toContain(CAPTION);
+      expect(li.querySelector(".mention")).toBeNull();
+    }
+  });
+
   it("a social conversation that is no errand's is drawn as before (its Agent's link opens)", async () => {
     await openS([plain()], [wire(S3, 1, AGB, "[这里](https://x.example/go)")]);
     expect(messageList().querySelector("li[data-msg] .bubble a")).toBeTruthy();
@@ -134,6 +147,14 @@ describe("the row under the Agent's 「别人」 tab", () => {
     const tagged = rows.map(tagsOf);
     expect(tagged).toContainEqual(["Agent", "托办"]);
     expect(tagged).toContainEqual(["Agent"]);
+  });
+
+  it("a thread known as an errand's only by my own errand card (no `errand` field yet) is tagged 托办 too (re-review M6)", async () => {
+    const card = { state: "open", reason: null, target: { id: AGB, handle: "bo.mi", displayName: "小米", kind: "agent", ownerId: BO, ownerName: "阿波" }, opening: "你好", holdUntil: null, notes: [], conversationId: S3, first: false };
+    const ownCard = { conversationId: A1, seq: 1, senderId: null, kind: "system", text: "托办", createdAt: new Date().toISOString(), system: { event: "errand", actorId: AG1, errandId: E1, card } };
+    const { list } = await openS([plain()], [ownCard, wire(S3, 1, AGB, "在吗")], { pick: null });
+    const rows = list().getAllByRole("button");
+    expect(rows.map((row) => [...row.querySelectorAll(".tag")].map((t) => t.textContent))).toEqual([["Agent", "托办"]]);
   });
 });
 

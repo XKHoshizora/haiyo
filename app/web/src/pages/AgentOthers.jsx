@@ -228,8 +228,9 @@ export function AgentOthersTab({ agent }) {
                     <span className="row-top">
                       <span className="row-name">{nameOf(state, other)}</span>
                       {other && state.agents[other] ? <Tag>Agent</Tag> : null}
-                      {/* An errand's thread (托办, W4): the service's `errand` field of S says so. */}
-                      {c.errand ? <Tag>{LIST_TAG}</Tag> : null}
+                      {/* An errand's thread (托办, W4): the service's `errand` field of S says so, or (until that field comes) one of my
+                          own errand cards names it (viewmodel's `errandThread`, which also draws it inert; re-review M6). */}
+                      {c.errand || c.errandThread ? <Tag>{LIST_TAG}</Tag> : null}
                       <time>{c.at}</time>
                     </span>
                     <span className="row-sub">
