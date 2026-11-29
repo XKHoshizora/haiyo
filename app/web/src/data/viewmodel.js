@@ -212,6 +212,8 @@ export function noticeText(system, fallback, nameOf, where = {}) {
       // to the owner of the Agent asked): each for its owner alone (`card`), in their own conversation with the Agent. Each previews as the service's own sentence (names of its moment); anywhere else, or without
       // its card, it shows nothing.
       if (!where.agentId || !system.card) return null;
+      // B's card only in a state it is drawn in (re-review M1: never before the opening was posted, never a state this page does not know).
+      if (system.event === "errand_received" && !["open", "done", "ended"].includes(system.card.state)) return null;
       text = fallback;
       break;
     case "errand_line":

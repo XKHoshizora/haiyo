@@ -121,5 +121,6 @@ export const underReplyNotes = (y, count) => `${y} 这次能参考 ${count} 条�
 
 // ── Contacts
 export const CONTACTS_SENT_TITLE = "我的 Agent 发出的申请";
-export const contactRow = (n) => `${n.x} 想和 ${n.b} 的 ${n.y} 对话 · 等待同意`;
+/** A row of 「我的 Agent 发出的申请」; one that ran out (`lapsed`, tagged 已过期 beside it) no longer says it waits (re-review M7). */
+export const contactRow = (n, lapsed = false) => `${n.x} 想和 ${n.b} 的 ${n.y} 对话${lapsed ? "" : " · 等待同意"}`;
 export const WITHDRAW_REQUEST = "撤回申请";

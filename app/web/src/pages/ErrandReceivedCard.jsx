@@ -12,8 +12,18 @@ import { ThreadLink } from "./ErrandCard.jsx";
 const nameIn = (value) =>
   typeof value === "string" ? value : value && typeof value === "object" ? (typeof value.displayName === "string" ? value.displayName : typeof value.name === "string" ? value.name : "") : "";
 
-/** The names B's card takes: A and X from `askedBy`, Y the Agent of this conversation. */
-export const receivedNames = (state, conv, card) => ({ a: nameIn(card?.askedBy?.owner), x: nameIn(card?.askedBy?.agent), y: nameOf(state, conv.agentId) ?? "" });
+/**
+ * The names B's card takes: A and X from `askedBy`, Y the Agent of this conversation. A name the service did not send reads as the word for
+ * one it cannot name (「某人」, 「Agent」, as the contacts page's rows do), never an empty gap in the sentence.
+ */
+export const receivedNames = (state, conv, card) => ({
+  a: nameIn(card?.askedBy?.owner) || "某人",
+  x: nameIn(card?.askedBy?.agent) || "Agent",
+  y: nameOf(state, conv.agentId) || "Agent",
+});
+
+/** The states B's card is drawn in: the service writes it only once the opening is posted (design §3.6); anything else draws nothing. */
+const DRAWN = new Set(["open", "done", "ended"]);
 
 /**
  * What the card says of where the thread is: `{text, link}` (`link`: 查看对话 follows it). Open — who came; done — 已谈完; ended with a cause
@@ -34,6 +44,8 @@ export function receivedState(card, names) {
 export function ErrandReceivedCard({ msg, conv }) {
   const { state } = useStore();
   const card = msg.system.card;
+  // (Fails closed: a card in a state before the opening was posted, or one this page does not know, would tell B that X came.)
+  if (!DRAWN.has(card.state)) return null;
   const names = receivedNames(state, conv, card);
   const s = typeof card.conversationId === "string" && card.conversationId !== "" ? card.conversationId : null;
   const ending = receivedState(card, names);

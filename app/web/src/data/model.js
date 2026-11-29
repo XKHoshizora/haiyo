@@ -1117,9 +1117,14 @@ export const memorySettingsOf = (me) => ({
 /** Whether `m` is a memory-change notice (`memory_changed`) still waiting for the owner's decision. */
 const pendingMemoryChange = (m) => m.system?.event === "memory_changed" && m.system.status === "pending";
 
-/** Whether `m` is an errand's card that still offers something (A's card before its end, an open vault card): its end may have been missed. */
+/**
+ * Whether `m` is an errand's card that still offers something or invites something (A's card before its end, an open vault card, B's open
+ * card that invites B to write in S): its end may have been missed (re-review M4 for B's card).
+ */
 const liveErrandCard = (m) =>
-  (m.system?.event === "errand" && ["drafting", "holding", "open"].includes(m.system.card?.state)) || (m.system?.event === "errand_vault" && m.system.card?.open === true);
+  (m.system?.event === "errand" && ["drafting", "holding", "open"].includes(m.system.card?.state)) ||
+  (m.system?.event === "errand_vault" && m.system.card?.open === true) ||
+  (m.system?.event === "errand_received" && m.system.card?.state === "open");
 
 /**
  * The conversation of `agentId` (held) and the seqs of its messages, held or in a window, whose proposal is still open

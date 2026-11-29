@@ -22,15 +22,19 @@ const heldName = (state, id, fallback) => (typeof id === "string" && entity(stat
 
 /**
  * 「{X} 想和 {B} 的 {Y} 对话 · 等待同意」 for one of my Agents' requests: X my Agent (`subjectId`), Y the Agent asked (`agentId`), B its owner as
- * this page knows them (an Agent's `ownerId`); a name not held here reads as the service's word for one it cannot name.
+ * this page knows them (an Agent's `ownerId`); a name not held here reads as the service's word for one it cannot name. One that ran out
+ * (`lapsed`) drops 「· 等待同意」: its row says 已过期 instead.
  */
-export function askText(state, row) {
+export function askText(state, row, lapsed = false) {
   const y = state.agents[row.agentId];
-  return contactRow({
-    x: heldName(state, row.subjectId, "Agent"),
-    y: heldName(state, row.agentId, "Agent"),
-    b: heldName(state, y?.ownerId ?? null, UNNAMED),
-  });
+  return contactRow(
+    {
+      x: heldName(state, row.subjectId, "Agent"),
+      y: heldName(state, row.agentId, "Agent"),
+      b: heldName(state, y?.ownerId ?? null, UNNAMED),
+    },
+    lapsed,
+  );
 }
 const UNNAMED = "某人";
 
@@ -57,7 +61,7 @@ function AgentsAskRow({ row, now }) {
       <Avatar id={row.subjectId} size={48} />
       <span className="row-body">
         <span className="row-top">
-          <span className="row-name">{askText(state, row)}</span>
+          <span className="row-name">{askText(state, row, lapsed)}</span>
           {lapsed && <Tag tone="muted">已过期</Tag>}
         </span>
         {row.until && (

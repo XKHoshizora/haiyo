@@ -9,6 +9,7 @@ import { cleanup, screen, within } from "@testing-library/react";
 import { A1, AG1, AG2, BO, MODELS, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, emptySocial, notice, syncOf, wire } from "./fixtures.js";
 import { NOW, click, flush, goContacts, installBrowser, openApp, push } from "./harness.jsx";
 import { lapsedRequests } from "../src/state/social.js";
+import * as M from "../src/data/model.js";
 import { parseCss, read, rulesFor, stylesheet } from "./css-rules.js";
 
 beforeEach(installBrowser);
@@ -102,6 +103,24 @@ describe("B's card", () => {
     expect(li(3).querySelector(".errand-received-state").textContent).toBe("已谈完 · 查看对话");
   });
 
+  // Re-review M1: the service writes B's card only once the opening is posted (design §3.6); the web fails closed on any other state, so a
+  // mistaken pre-post card never tells B that X came before anything was sent.
+  it.each(["drafting", "holding", "surprise", undefined])("a state that is not open, done or ended (%s) draws nothing", async (s) => {
+    await openOwn([...BASE, received(3, { state: s })]);
+    expect(li(3)?.textContent ?? "").toBe("");
+  });
+
+  it("names the service did not send read 某人 and Agent, never an empty gap (re-review M1)", async () => {
+    await openOwn([...BASE, received(3, { askedBy: { owner: "", agent: null } })]);
+    expect(li(3).querySelector(".errand-received-text").textContent).toBe("某人 的 Agent 替 某人 来找 小助手 谈一件事。你可以直接在那段对话里说。");
+  });
+
+  it("a reconnect fetches B's open card again (its re-publish may have been missed), not a done or ended one (re-review M4)", () => {
+    const messages = [...BASE, received(3), received(4, { state: "done" }), received(5, { state: "ended" })];
+    const s = M.applySync(M.initial(), syncOf([agentConv(A1, AG1, { lastSeq: 5, readSeq: 5 })], messages, PEOPLE));
+    expect(M.openProposals(s, AG1)).toEqual({ conversationId: A1, seqs: [3] });
+  });
+
   it("is drawn only with its card (sent to me alone): without it, nothing", async () => {
     await openOwn([...BASE, received(3), { ...received(4), system: { event: "errand_received", actorId: AG1, errandId: E1 } }]);
     expect(li(3).textContent).toContain("查看对话");
@@ -181,6 +200,9 @@ describe("我的 Agent 发出的申请", () => {
   it("one that ran out reads 已过期 and offers nothing, and is asked about as my own asks are; it counts nothing on the badge", async () => {
     await openContacts({ mine: [myAsk({ until: new Date(NOW - 1000).toISOString() })], waiting: [] });
     expect(askRows()[0].textContent).toContain("已过期");
+    // Re-review M7: it no longer says it waits beside 已过期.
+    expect(askRows()[0].querySelector(".row-name").textContent).toBe("小助手 想和 阿波 的 小黑 对话");
+    expect(askRows()[0].textContent).not.toContain("等待同意");
     expect(within(askRows()[0]).queryByRole("button")).toBeNull();
     const badge = within(screen.getByRole("navigation", { name: "主导航" })).getByRole("button", { name: /^通讯录/ }).querySelector(".badge");
     expect(badge).toBeNull();
