@@ -98,6 +98,19 @@ export function accountFromBeforeStepL(principalId) {
   });
 }
 
+/**
+ * Makes the names of `principalIds` (people or Agents) as if given `days` whole days ago (`principals.name_changed_at`, migration 080): the
+ * errands resolver holds a name given within `ERRANDS.nameQuarantineDays` (7 by default) back from matching a recipient by name, and every
+ * name a spec gives is given that minute. What app/service/tests/errands-ring1-walks.test.ts `settle()` does. Resolves with how many rows changed.
+ */
+export function settleNames(principalIds, days = 30) {
+  if (!Array.isArray(principalIds) || principalIds.length === 0 || !Number.isSafeInteger(days) || days < 1) throw new Error("principal ids and a whole number of days");
+  return withDatabase(
+    async (client) =>
+      (await client.query("update principals set name_changed_at = now() - make_interval(days => $2) where id = any($1::uuid[])", [principalIds, days])).rowCount,
+  );
+}
+
 /** Moves `setterId`'s 停止往来 of `otherId` `days` whole days into the past (a stop made then); resolves with its new time (an ISO string). */
 export function backdateStop(setterId, otherId, days) {
   if (!Number.isSafeInteger(days) || days < 1) throw new Error("a whole number of days");

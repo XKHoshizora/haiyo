@@ -3,11 +3,15 @@
 // judge would: `errandAnswer`). Walk 2 on screen: A tells the Agent to pass on what A is allergic to; the card shows the opening whole with
 // its countdown; 撤回 once (nothing reaches B); then a second run through — the window runs out, B gets B's card, Y's answer is in S, X's
 // report reaches A as 转述, and the ending line 已办完. At 402×874 and at 360×740, touch. Written to the plan; the integration part 2
-// round did not run the browser suite (as instructed): its first run is the controller's.
+// round did not run the browser suite (as instructed): its first run is the controller's. Integration part 5 (its first run timed out
+// typing into a conversation it had never opened): every conversation is opened from the list (`openChat`), as on a phone one pane shows
+// at a time; the four names are settled as the in-process walk settles them (`settleNames`: a name given this minute is held back from
+// matching a recipient for `nameQuarantineDays`, 7 by default); the scripted steps start only once Y's reply to 你好 is stored.
 import { test, expect } from "./support/fixtures.mjs";
 import { befriend, sendApi } from "./support/accounts.mjs";
-import { chatPane, composer, listRow, messageList, sendText } from "./support/app.mjs";
+import { composer, messageList, openChat, sendText } from "./support/app.mjs";
 import { canControlService, restartService } from "./support/control.mjs";
+import { settleNames } from "./support/db.mjs";
 import { judgeStub } from "./support/judge-stub.mjs";
 import { modelStub } from "./support/model-stub.mjs";
 import { agentApi } from "./support/tools.mjs";
@@ -49,9 +53,19 @@ for (const [size, contextOptions] of SIZES) {
     // History on the pair (resolver ruling R-c): A has written in A's own social conversation with Y, so 阿默 by name is strong.
     const added = await ann.request.post("/api/agent-contacts", { data: { agentId: y.id } });
     expect(added.status()).toBe(201);
-    await sendApi(ann, (await added.json()).conversationId, "你好");
-    // Y's ordinary reply there takes the stub's default answer; nothing is scripted until it is over.
+    const social = (await added.json()).conversationId;
+    await sendApi(ann, social, "你好");
+    // Y's ordinary reply there takes the stub's default answer; nothing is scripted until it is stored (and the stub is quiet after it).
+    await expect
+      .poll(
+        async () => ((await (await ann.request.get(`/api/conversations/${social}/messages`)).json()).messages ?? []).some((m) => m.senderId === y.id && m.kind === "text"),
+        { message: "Y's reply to 你好 in A's social conversation with Y", timeout: 30_000 },
+      )
+      .toBe(true);
     await modelStub.quiet(4_000);
+    // The four names as old as the in-process walk makes them (errands-ring1-walks `settle()`): 阿默 and 小林 given this minute are held
+    // back from matching a recipient by name (`fresh`, `nameQuarantineDays` 7) and the ask would ask back (whose) instead of starting.
+    expect(await settleNames([ann.id, bo.id, x.id, y.id])).toBe(4);
     expect((await ann.request.post("/api/memory/notes", { data: { text: ALLERGY, vault: true } })).status()).toBe(201);
 
     // ── First run: the opening shown whole, the countdown, 撤回. Nothing reaches B.
@@ -59,8 +73,9 @@ for (const [size, contextOptions] of SIZES) {
     await modelStub.reply("好，我去跟阿默说。");
     await modelStub.reply(`阿默你好, 我主人${ALLERGY}. 麻烦转告小林, 买食物的时候留意一下.`);
     await ann.page.reload();
+    // (A phone shows one pane: the list, then the conversation opened from it.)
+    const chat = await openChat(ann.page, "小记");
     await sendText(ann.page, "小记", "让阿默告诉小林我对什么过敏，买食物的时候要注意一下");
-    const chat = chatPane(ann.page, "小记");
     const card = messageList(chat).locator(".errand-card").last();
     await expect(card).toContainText(ALLERGY, { timeout: 30_000 });
     await expect(card).toContainText(/\d+ 秒后发出/);
@@ -69,9 +84,8 @@ for (const [size, contextOptions] of SIZES) {
     await card.getByRole("button", { name: "撤回" }).click();
     await expect(messageList(chat)).toContainText("已撤回，没有发出。");
     await bo.page.reload();
-    await expect(listRow(bo.page, "阿默").first()).toBeVisible();
-    await listRow(bo.page, "阿默").first().click();
-    await expect(messageList(chatPane(bo.page, "阿默"))).not.toContainText("替");
+    const bChat = await openChat(bo.page, "阿默");
+    await expect(messageList(bChat)).not.toContainText("替");
 
     // ── Second run: the window runs out; posted.
     await modelStub.callTools([{ name: "ask_agent", input: {} }]);
@@ -83,10 +97,10 @@ for (const [size, contextOptions] of SIZES) {
     const second = messageList(chat).locator(".errand-card").last();
     await expect(second).toContainText(/秒后发出/, { timeout: 30_000 });
     await expect(second).toContainText("已发给 阿默", { timeout: 40_000 });
-    // B's card in B's own conversation with Y, and Y's answer in S.
-    await bo.page.reload();
-    await listRow(bo.page, "阿默").first().click();
-    const bChat = chatPane(bo.page, "阿默");
+    // B's card in B's own conversation with Y. (B's page shows that conversation since the first run — on a phone without the list or the
+    // tab bar —, so the list is loaded again and the conversation opened from it.)
+    await bo.page.goto("/");
+    await openChat(bo.page, "阿默");
     await expect(messageList(bChat)).toContainText("阿夏 的 小记 替 阿夏 来找 阿默 谈一件事", { timeout: 30_000 });
     // X's report to A (转述) and the ending line.
     await expect(messageList(chat)).toContainText("转述", { timeout: 60_000 });
