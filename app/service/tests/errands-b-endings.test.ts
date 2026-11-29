@@ -168,6 +168,24 @@ describe("every ending of an errand run makes one outcome", () => {
     }
   });
 
+  // Fix round 2 (the review's I4: "the specified second-late-report case is missing"): a SECOND late report, its row written, then a
+  // restart — known by its own row (made after the run began), not by the first late one's.
+  it("a restart after a second late report's row was written: recorded done, not run again, no third report", async () => {
+    const seeded = await seedErrand(app, { a: await signUp(app, "Rl"), state: "done" });
+    await withModel([seeded.x]);
+    await db.query("update errands set listening_until = now() + interval '1 day' where id = $1", [seeded.errand.id]);
+    await db.tx((t) => addReport(t, { errandId: seeded.errand.id, side: "initiator", kind: "final", text: "办完了。" }));
+    await db.tx((t) => addReport(t, { errandId: seeded.errand.id, side: "initiator", kind: "late", text: "对方补了一句。" }));
+    const run = await queued(seeded.errand.id, "initiator", "late");
+    const ticket = (await port().claimNext())!;
+    expect(ticket.id).toBe(run);
+    expect(await db.tx((t) => addReport(t, { errandId: seeded.errand.id, side: "initiator", kind: "late", text: "对方又说了一句。" }))).toEqual({ n: 3 });
+    expect(await recoverRuns(db, configWith(), log)).toBe(1);
+    expect((await runsOf(seeded.errand.id)).map((r) => [r.status, r.errand_report])).toEqual([["done", "late"]]);
+    expect((await db.query("select 1 from errand_reports where errand_id = $1", [seeded.errand.id])).rowCount).toBe(3);
+    expect((await readErrand(db, seeded.errand.id))!.requeued).toBe(false);
+  });
+
   it("a report run lost BEFORE its row was written is run again once (the row it finds is an older one's)", async () => {
     const seeded = await seedErrand(app, { a: await signUp(app, "Ro"), state: "open" });
     await withModel([seeded.x]);
