@@ -306,4 +306,18 @@ describe("the opening run is hidden from its owner", () => {
     const rows = (await db.query<{ status: string }>("select status from agent_runs where errand_id = $1 order by created_at, id", [e.errand.id])).rows;
     expect(rows.map((x) => x.status)).toEqual(["failed", "queued"]);
   });
+
+  // Fix round 2, review finding 5: `acceptOpening` committed a first hit (attempt 2, the rewrite owed: plan A7a) and the process died
+  // before the run's end. That run did what it was for: the rewrite is queued from the marker, and its own one second try is untouched.
+  it("a restart after acceptOpening owed the rewrite and before the run's end queues the rewrite without spending its retry", async () => {
+    const e = await drafting(await signUp(app, "Rw"));
+    const run = await instruct(e, "告诉对方周六见。");
+    await db.query("update agent_runs set status = 'running', started_at = now() where id = $1", [run]);
+    await db.query("update errands set opening_attempt = 2, initiator_owed = 'rewrite' where id = $1", [e.errand.id]);
+    expect(await recoverRuns(db, configWith(), log)).toBe(1);
+    const row = (await db.query<{ requeued: boolean; owed: string | null; attempt: number }>("select requeued, initiator_owed as owed, opening_attempt as attempt from errands where id = $1", [e.errand.id])).rows[0]!;
+    expect(row).toEqual({ requeued: false, owed: null, attempt: 2 });
+    const rows = (await db.query<{ status: string; step: string }>("select status, errand_step as step from agent_runs where errand_id = $1 order by created_at, id", [e.errand.id])).rows;
+    expect(rows).toEqual([{ status: "failed", step: "opening" }, { status: "queued", step: "opening" }]);
+  });
 });

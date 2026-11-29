@@ -166,6 +166,11 @@ export const runEnded: RunEnded = async (t: Tx, run: RunErrand, end: RunEnd): Pr
       }
       case "opening": {
         if (e.state !== "drafting" || e.openingText !== null) break;
+        // The rewrite owed (`acceptOpening`'s first hit, plan A7a, committed in its own transaction): this run did what it was for, though
+        // it never reached its end (a restart) — the rewrite is taken from the marker below, its own one second try untouched (fix round 2,
+        // review finding 5). No run can be lost while a `rewrite` marker it did not cause is set: a requeued rewrite leaves its marker only
+        // when no run of X's is queued for it (`requeueOnce` deferred), and the marker is cleared as that run is queued.
+        if (e.initiatorOwed === "rewrite") break;
         const r = await again();
         if (r === "spent") await lost();
         else if (r !== "deferred") queued = r;
