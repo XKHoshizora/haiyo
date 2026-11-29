@@ -93,7 +93,7 @@ function AgentModel({ agentId, deleted = false }) {
  * An errand's thread (托办, W4), as an observing owner reads it: whose turn it is, or that it is done or ended (state/social.js
  * `errandBanner`), with 结束 while it is open. Nothing in a social conversation that is no errand's; no button while the site's Agent social
  * switch is off (the route answers 404 then). A press is answered by the service's next word on S (a `conversation` push); its refusal is
- * said here.
+ * said here, and S is fetched again (another tab may have ended it: re-review M2) — the refusal is said only while 结束 is still offered.
  */
 function ErrandBanner({ conv }) {
   const { state, actions } = useStore();
@@ -110,15 +110,19 @@ function ErrandBanner({ conv }) {
           setPressed(true);
           return { ok: true };
         },
-        (err) => ({ ok: false, text: socialErrorText(err) }),
+        (err) => {
+          actions.refreshConversation(conv.id);
+          return { ok: false, text: socialErrorText(err) };
+        },
       ),
     );
+  const offered = banner.end && socialOn(state) && !pressed;
   return (
     <div className="errand-banner" data-testid="errand-banner">
       <Notice
         tone="info"
         action={
-          banner.end && socialOn(state) && !pressed ? (
+          offered ? (
             <Btn small disabled={busy !== null} onClick={end}>
               {busy === "end" ? "处理中…" : END}
             </Btn>
@@ -127,7 +131,7 @@ function ErrandBanner({ conv }) {
       >
         {banner.text}
       </Notice>
-      {refusal && (
+      {refusal && offered && (
         <p className="field-msg" role="alert">
           {refusal}
         </p>

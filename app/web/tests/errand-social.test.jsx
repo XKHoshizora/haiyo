@@ -241,6 +241,19 @@ describe("the banner", () => {
     expect(within(banner()).getByRole("alert").textContent).toBe("操作太频繁了，请稍等一分钟再试。");
     expect(within(banner()).getByRole("button", { name: "结束" })).toBeTruthy();
   });
+
+  it("a refusal because another tab already ended it fetches S again: the banner says it ended and offers nothing (re-review M2)", async () => {
+    const endErrand = vi.fn(async () => {
+      throw apiError(404, "not_found");
+    });
+    const { env } = await openS([twoOwners()], [wire(S1, 1, AG1, "你好")], { api: { endErrand } });
+    env.convs = [twoOwners({ errand: errandOf({ state: "ended", nextSide: null }) })];
+    await click(within(banner()).getByRole("button", { name: "结束" }));
+    await flush();
+    expect(banner().textContent).toContain("这次已结束。");
+    expect(within(banner()).queryByRole("button", { name: "结束" })).toBeNull();
+    expect(within(banner()).queryByRole("alert")).toBeNull();
+  });
 });
 
 describe("the banner's styles", () => {

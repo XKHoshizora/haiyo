@@ -1163,6 +1163,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
         return false;
       }
     },
+    /** Asks for one held conversation's entry again (what a `conversation` push asks for): S's banner after 结束 was refused. */
+    refreshConversation: (conversationId) => request({ conversation: conversationId }),
     /** Asks for a full refresh (a conversation the screen expects is not held yet). */
     syncNow: () => request({ sync: true }),
     /** Asks for /api/social again, and with it the requests on my Agents (what a `social` push asks for): a held request ran out. */
