@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync } from "node:fs";
 import pg from "pg";
 import { describe, expect, it } from "vitest";
+import { createAgentPort } from "../src/agents/port-impl.ts";
 import { interruptRuns } from "../src/agents/runs.ts";
 import { lockAgent } from "../src/agents/store.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
@@ -101,6 +102,8 @@ const BEFORE: Record<string, Counted> = {
   social: { statements: 116, locks: 29 },
   pause: { statements: 8, locks: 4 },
   interjection: { statements: 19, locks: 4 },
+  // (Fix round 4, item 7, measured on 070c83b's copy twice, 2026-11-29.)
+  socialOff: { statements: 7, locks: 3 },
 };
 
 /**
@@ -119,6 +122,7 @@ const BEFORE_SHAPES: Record<string, string> = {
   social: "9b2527d13646e57a",
   pause: "3f614528c090573a",
   interjection: "7e77e9dc027f274d",
+  socialOff: "64031ddbc4b8d7c7",
 };
 const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> = [
   ["case when $11::boolean and m.sender_id = $1 then r.id::text end as run_id, ", "", "B11: the context's page read also returns the posting run's id"],
@@ -134,6 +138,12 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
   ],
   ["and status = ? and agent_id = $3 returning id", "and status = ? returning id", "fix round 1, ruling e: a pause marks only its Agent's runs"],
   [", r.owner_id, r.agent_id, r.errand_id, r.errand_step, r.errand_report", ", r.owner_id", "B2b: an interjection says which cancelled runs served an errand"],
+  [
+    " as found, exists (select ? from agent_runs r where r.purpose = ? and r.status = ? and exists (select ? from conversations c where c.id = r.conversation_id and c.type = ?) and r.errand_id is not null) as errand",
+    " as found",
+    "fix round 4, item 7: the social switch's cleanup says in its first look whether a queued run there serves an errand",
+  ],
+  [" and r.status = ? and ($2::boolean or r.errand_id is null) returning", " and r.status = ? returning", "fix round 4, item 7: an errand run the cleanup did not look for is left queued"],
 ];
 const asBefore = (shape: string): string => KNOWN.reduce((s, [now, before]) => s.split(now).join(before), shape);
 const setHash = (shapes: readonly string[]): string => createHash("sha256").update([...new Set(shapes)].sort().join("\n")).digest("hex").slice(0, 16);
@@ -242,5 +252,22 @@ describe("with errands off, ordinary work makes the statements it made before th
     check("interjection", await counted(async () => {
       await say(owner, seeded.conversationId, "我来说两句");
     }));
+  });
+
+  // Fix round 4, item 7: with BOTH switches off (errands off in this file's app; the social switch off on this port), the claim's
+  // cleanup cancelling an ordinary queued social reply makes no errand statement and takes no extra lock.
+  it("both switches off: the claim's cleanup cancels an ordinary queued social reply", async () => {
+    const { owner, agent } = await owned("off");
+    const v = await signUp(app, "q_v_off");
+    const seeded = await seedSocial(app, { owner, agentId: agent.id, visitor: v });
+    await say(v, seeded.conversationId, "你好");
+    // (Nothing else queued for the claim to take: only the cleanup is measured.)
+    await db.query("update agent_runs set status = 'cancelled', finished_at = now() where status = 'queued' and conversation_id <> $1", [seeded.conversationId]);
+    const { db: pool, blobs, conversations, reads } = app.deps;
+    const port = createAgentPort({ db: pool, config: { ...app.deps.config, social: { ...app.deps.config.social, enabled: false } }, blobs, realtime: app.realtime, conversations, reads, log: app.log });
+    check("socialOff", await counted(async () => {
+      expect(await port.claimNext()).toBe(null);
+    }));
+    expect((await db.query<{ status: string }>("select status from agent_runs where conversation_id = $1", [seeded.conversationId])).rows).toEqual([{ status: "cancelled" }]);
   });
 });

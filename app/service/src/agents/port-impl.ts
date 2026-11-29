@@ -798,24 +798,31 @@ export class DbAgentPort implements AgentPort {
     const queuedSocial = "r.purpose = 'reply' and r.status = 'queued' and exists (select 1 from conversations c where c.id = r.conversation_id and c.type = 'agent_social')";
     const waitingSocial = "exists (select 1 from conversations c where c.id = r.conversation_id and c.type = 'agent_social')";
     // Nothing to end (what nearly every claim finds while the switch is off): one statement, no transaction, no lock (T2 fix 3, S2).
-    const { rows: found } = await this.deps.db.query<{ found: boolean }>(
-      `select exists (select 1 from agent_runs r where ${queuedSocial}) or exists (select 1 from deferred_calls r where ${waitingSocial}) as found`,
+    // (Fix round 4, item 7: the same statement says whether a queued run there serves an errand — `errand`: only then are errands read.)
+    const { rows: found } = await this.deps.db.query<{ found: boolean; errand: boolean }>(
+      `select exists (select 1 from agent_runs r where ${queuedSocial}) or exists (select 1 from deferred_calls r where ${waitingSocial}) as found,
+              exists (select 1 from agent_runs r where ${queuedSocial} and r.errand_id is not null) as errand`,
     );
     if (found[0]?.found !== true) return;
+    const withErrands = found[0].errand === true;
     const { rows, errands } = await this.deps.db.tx(async (t) => {
       // Errands (fix round 1, ruling f): an errand whose run is queued here cannot go on with the switch off — it ends `unavailable`
       // (`switch`) in this transaction, its rows locked before any run row (L2), so the run's cancelling is that ending's one outcome.
-      // Fix round 2, ruling 5: with errands off too (this runs only while the social switch is off and something is queued: no ordinary
-      // work pays for it), and only an errand that a queued run of one of ITS Agents names — a run's `errand_id` alone is trusted by
-      // nothing (a run of an errand its Agent is no party to changes nothing).
-      const errandIds = (
-        await t.query<{ id: string }>(
-          `select e.id from errands e
-            where e.id in (select r.errand_id from agent_runs r join errands x on x.id = r.errand_id
-                            where ${queuedSocial} and r.agent_id in (x.initiator_id, x.target_id))
-            order by e.id for update of e`,
-        )
-      ).rows.map((e) => e.id);
+      // Fix round 2, ruling 5: with errands off too, and only an errand that a queued run of one of ITS Agents names — a run's `errand_id`
+      // alone is trusted by nothing (a run of an errand its Agent is no party to changes nothing). Fix round 4, item 7: only when a queued
+      // run here serves an errand (`withErrands`): cancelling ordinary social replies makes no errand statement and takes no errand's lock,
+      // with either switch, and an errand run queued after that look is left queued below (never cancelled without its errand's outcome)
+      // for the next claim's cleanup.
+      const errandIds = !withErrands
+        ? []
+        : (
+            await t.query<{ id: string }>(
+              `select e.id from errands e
+                where e.id in (select r.errand_id from agent_runs r join errands x on x.id = r.errand_id
+                                where ${queuedSocial} and r.agent_id in (x.initiator_id, x.target_id))
+                order by e.id for update of e`,
+            )
+          ).rows.map((e) => e.id);
       // The run rows first, then the calls waiting behind them (the lock order, as a disable takes them: T2 fix 3, S2).
       const ids = await lockActiveRuns(t, queuedSocial, []);
       const errands: ErrandNext[] = [];
@@ -838,8 +845,9 @@ export class DbAgentPort implements AgentPort {
       }
       const ended = await t.query<RunRow & { owner_id: string; conversation_id: string }>(
         `update agent_runs r set status = 'cancelled', error = 'access_ended', finished_at = now() where r.id = any($1::uuid[]) and r.status = 'queued'
+            and ($2::boolean or r.errand_id is null)
           returning ${RUN_COLUMNS}, r.owner_id, r.conversation_id`,
-        [ids],
+        [ids, withErrands],
       );
       await dropWaiting(t, waitingSocial, []);
       return { rows: ended.rows, errands };
