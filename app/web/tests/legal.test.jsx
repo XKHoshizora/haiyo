@@ -131,19 +131,22 @@ describe("the texts", () => {
   });
 
   // Errands (托办, plan W7; owner ruling 2026-11-29 「可以送去核对」): before anything is sent, the site's judgement model checks what is about to
-  // be sent and the owner's notes, the vault's included (also those never sent to a model before); a check only, shown to nobody; of the
-  // notes, only those the card showed the owner are used; the other Agent's owner can read the two Agents' conversation. Each language
-  // names it in its own words, the vault by its name in the app (保险箱).
+  // be sent and the owner's notes, the vault's included (also those never sent to a model before); a check only, never shown to the other
+  // side (re-review M8b: not "to nobody", right after naming the site's model); of the notes, only those the card showed the owner are used;
+  // the other Agent's owner can read the two Agents' conversation. An errand goes to another Agent, someone else's or one's own (re-review
+  // M8a: zh no narrower than en and ja). Each language names it in its own words, the vault by its name in the app (保险箱).
   const ERRAND_TERMS = {
-    zh: ["托办", "保险箱", "站点的判断模型", "在发出任何内容之前", "全部进保险箱", "不会把你的笔记拿给别人看", "卡片上给你看过的", "对方 Agent 的主人能看到两个 Agent 之间的对话"],
-    en: ["托办", "vault (保险箱)", "the site's judgement model", "before anything is sent", "全部进保险箱", "shows your notes to nobody", "the card in your conversation has shown you", "The other Agent's owner can read the conversation between the two Agents"],
-    ja: ["托办", "保管庫", "本サービスの判定モデル", "何かを送る前に", "全部进保险箱", "メモを誰かに見せることはありません", "カードで利用者に示した", "相手の Agent のオーナーは、2 つの Agent の間の会話を読むことができます"],
+    zh: ["托办", "保险箱", "站点的判断模型", "在发出任何内容之前", "全部进保险箱", "不会把你的笔记拿给对方看", "卡片上给你看过的", "对方 Agent 的主人能看到两个 Agent 之间的对话", "去和另一个 Agent 谈一件事"],
+    en: ["托办", "vault (保险箱)", "the site's judgement model", "before anything is sent", "全部进保险箱", "does not show your notes to the other side", "the card in your conversation has shown you", "The other Agent's owner can read the conversation between the two Agents", "with another Agent"],
+    ja: ["托办", "保管庫", "本サービスの判定モデル", "何かを送る前に", "全部进保险箱", "メモを相手に見せることはありません", "カードで利用者に示した", "相手の Agent のオーナーは、2 つの Agent の間の会話を読むことができます", "他の Agent と話をしてくる"],
   };
+  const ERRAND_NOT = { zh: ["别人的 Agent 谈一件事", "拿给别人看"], en: ["to nobody"], ja: ["誰かに見せる"] };
   const privacyText = (lang) => readFileSync(path.join(TEXTS, `privacy.${lang}.md`), "utf8");
 
   it.each(LANGS)("the privacy policy (%s) says what an errand sends to the judgement model, and before what", (lang) => {
     const text = privacyText(lang);
     for (const term of ERRAND_TERMS[lang]) expect([lang, term, text.includes(term)]).toEqual([lang, term, true]);
+    for (const term of ERRAND_NOT[lang]) expect([lang, term, text.includes(term)]).toEqual([lang, term, false]);
     // The use is listed among what content is used for, and the judgement among what the site's models do.
     const uses = parseLegal(text).blocks.filter((b) => b.type === "ul").map((b) => b.items.map((parts) => parts.map((p) => p.text).join("")));
     expect([lang, uses.some((items) => items.length === 6 && items.some((item) => item.includes("托办")))]).toEqual([lang, true]);
