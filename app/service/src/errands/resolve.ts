@@ -24,7 +24,8 @@
  *  - VETO (A5): a mention `@` that does not start an untainted occurrence of an Agent's handle key or of an owner's HANDLE key (an owner's
  *    display name that begins with `@` never answers a mention).
  *  - DECIDE (A7, R-a, R-b, R-g): veto → cap (more than 4 judged keys) → a verdict per key → the Agents each passing key denotes, narrowed by
- *    `co` when a name is shared (an untainted owner-key occurrence that is no occurrence of — overlaps none of — the name key) → one Agent,
+ *    `co` when a name is shared (an untainted owner-key occurrence that is not the name itself — inside no occurrence of the name key; every
+ *    owner so typed counts, two or more ask back) → one Agent,
  *    a failed handle, eligibility (by handle: discoverable, listed, a relationship or a confirmed first contact; by name: an untainted
  *    occurrence and own, or history, or a friend's or live-row Agent with its owner's name typed) → in a clarification, a selection
  *    outside S asks back about it → strength.
@@ -468,12 +469,14 @@ export type Decision =
   | { outcome: "selected"; selection: Selection; strong: boolean };
 
 /**
- * A7.6's `co`: an untainted occurrence, in `region`, of an owner key (name or handle) of `y`'s owner that is not itself an occurrence of
- * `k` — it overlaps none of `k`'s occurrences (so it is disjoint from some): an owner called like the Agent is, typed once, is the name.
+ * A7.6's `co` (fix round 4, B-i): an untainted occurrence, in `region`, of an owner key (name or handle) of `y`'s owner that is not the name
+ * itself typed — it lies inside none of `k`'s occurrences. An owner called like the Agent, typed once, is the name (`Ask Amo`); an owner key
+ * that only CONTAINS or crosses an occurrence of the name is the owner typed (「阿默家的阿默」: 阿默家 counts). With same-named Agents every owner
+ * so typed is counted: two or more → ask back (A7.6: |O| > 1 → D(k)).
  */
 function co(r: Reading, y: Row, k: KeyRead, region: (o: Occurrence) => boolean): boolean {
   const owned = r.ownerOcc(y.id).filter((o) => !o.tainted && region(o));
-  return owned.some((o) => k.occ.every((q) => q.at + q.len <= o.at || o.at + o.len <= q.at));
+  return owned.some((o) => !k.occ.some((q) => q.at <= o.at && o.at + o.len <= q.at + q.len));
 }
 
 /** A9/A10 with R-a, R-g: whether the selected Agent may be the recipient. */

@@ -193,7 +193,8 @@ interface RResult {
   fold: RFold;
 }
 
-const overlaps = (a: ROcc, b: ROcc): boolean => a.at < b.at + b.len && b.at < a.at + a.len;
+/** `o` lies inside `q` (fix round 4, B-i: an owner-key occurrence inside an occurrence of the name is the name typed, not the owner). */
+const inside = (o: ROcc, q: ROcc): boolean => q.at <= o.at && o.at + o.len <= q.at + q.len;
 
 /** A0–A10 with R-a…R-k: the decision, from scratch. */
 function reference(messages: readonly string[], rows: readonly RRow[], verdictOf: (k: { kind: string; key: string }) => RVerdict, clar?: RClar): RResult {
@@ -269,7 +270,7 @@ function reference(messages: readonly string[], rows: readonly RRow[], verdictOf
   const inReplyRegion = (k: RKey): boolean => clar !== undefined && k.ids.some((id) => ownerOcc(id).some((o) => o.at >= clar.replyAt));
   const co = (id: string, k: RKey): boolean => {
     const region = (o: ROcc) => (clar === undefined ? true : inReplyRegion(k) ? o.at >= clar.replyAt : o.at < clar.replyAt);
-    return ownerOcc(id).some((o) => !o.tainted && region(o) && !k.occ.some((q) => overlaps(o, q)));
+    return ownerOcc(id).some((o) => !o.tainted && region(o) && !k.occ.some((q) => inside(o, q)));
   };
   const N = new Map<RKey, string[]>();
   for (const k of P) {
@@ -349,9 +350,10 @@ const NAMES: ReadonlyArray<readonly string[]> = [
 ];
 const OWNERS: ReadonlyArray<{ id: string; handle: string; names: readonly string[] }> = [
   { id: "A", handle: "ann", names: ["安娜", "Ann"] },
-  { id: "L", handle: "lin", names: ["小林", "Lin", "@ghost"] },
+  // "阿默家" and "Amo Kai" hold an Agent's name (fix round 4, B-i: an owner key that contains the name is the owner typed, and counts).
+  { id: "L", handle: "lin", names: ["小林", "Lin", "@ghost", "阿默家"] },
   { id: "B", handle: "bea", names: ["贝贝", "Bea", "Amo"] },
-  { id: "K", handle: "kai", names: ["カイ", "Kai", "카이", "@kai"] },
+  { id: "K", handle: "kai", names: ["カイ", "Kai", "카이", "@kai", "Amo Kai"] },
 ];
 const PARTS = ["amo", "mo", "bot", "am", "amwww", "xa", "zz"];
 const FILLER = [
@@ -728,7 +730,7 @@ describe("resolver v4: properties (R-j scopes)", () => {
           const coOf = (x: Row) => {
             const kx = rKeysOf(x);
             const owned = [...(kx.ownerName !== null ? rOcc(rf, kx.ownerName) : []), ...rOcc(rf, kx.ownerHandle)].filter((o) => !o.tainted);
-            return owned.some((o) => !kOcc.some((q) => overlaps(o, q)));
+            return owned.some((o) => !kOcc.some((q) => inside(o, q)));
           };
           expect(coOf(y), w1).toBe(true);
           expect(same.filter((x) => x.id !== y.id).some(coOf), w1).toBe(false);

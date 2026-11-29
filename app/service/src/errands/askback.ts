@@ -62,7 +62,36 @@ export function recordKeys(instructionId: string, record: AskRecord): string[] {
   return keys;
 }
 
-/** The record held by `keys` (any order), or null: none, a gap in the chunks, or not readable. */
+const isRowKeys = (k: unknown): boolean => {
+  const r = k as Record<string, unknown> | null;
+  return (
+    typeof r === "object" && r !== null && (r.name === null || typeof r.name === "string") && typeof r.handle === "string" &&
+    (r.ownerName === null || typeof r.ownerName === "string") && typeof r.ownerHandle === "string"
+  );
+};
+const isAgents = (xs: unknown): xs is AskedAgent[] => Array.isArray(xs) && xs.every((a) => typeof a?.id === "string" && isRowKeys(a.keys));
+
+/**
+ * A decoded record of ANY version this branch ever stored, as version 2 (fix round 4, B-ii), or null when it is not one of them or not well
+ * formed — never a guess:
+ *  - v2 (6acd2491 on): as is;
+ *  - v1 (123d53e1, the first stored record): chunk numbers zero-padded (read numerically, as v2's), no `mapped` — its mapping was S alone
+ *    (the v1 record's text: "the stored set S — each Agent with the keys it had when the ask-back was shown"), so `mapped: []`; its keys
+ *    had no `who` and no `score`: `""` and null (neither is read to decide anything).
+ * S's keys are folded strings as they were stored; a clarification reads the earlier turns by them alone (R-f).
+ */
+function upgraded(got: unknown): AskRecord | null {
+  const r = got as Record<string, unknown> | null;
+  if (typeof r !== "object" || r === null || !isAgents(r.asked) || !Array.isArray(r.keys) || typeof r.turns !== "number") return null;
+  if (r.v === 2) return isAgents(r.mapped) ? (r as unknown as AskRecord) : null;
+  if (r.v === 1) {
+    const keys = (r.keys as Array<Record<string, unknown>>).map((k) => ({ kind: k.kind, key: k.key, who: "", verdict: k.verdict, score: null, ids: k.ids }));
+    return { v: 2, reason: r.reason as RecordReason, strong: r.strong as boolean | null, saidSha256: r.saidSha256 as string, turns: r.turns, asked: r.asked, mapped: [], keys: keys as KeyVerdict[] };
+  }
+  return null;
+}
+
+/** The record held by `keys` (any order), or null: none, a gap in the chunks, or not readable (no version this branch stored, B-ii). */
 export function recordOf(instructionId: string, keys: readonly string[]): AskRecord | null {
   if (keys.length === 0) return null;
   const head = `${PREFIX}${instructionId}:`;
@@ -78,8 +107,7 @@ export function recordOf(instructionId: string, keys: readonly string[]): AskRec
   chunks.sort((p, q) => p[0] - q[0]);
   if (chunks.some(([n], i) => n !== i)) return null;
   try {
-    const got = JSON.parse(Buffer.from(chunks.map(([, c]) => c).join(""), "base64url").toString("utf8")) as AskRecord;
-    return got.v === 2 && Array.isArray(got.asked) && Array.isArray(got.mapped) ? got : null;
+    return upgraded(JSON.parse(Buffer.from(chunks.map(([, c]) => c).join(""), "base64url").toString("utf8")));
   } catch {
     return null;
   }
