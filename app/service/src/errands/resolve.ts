@@ -268,12 +268,6 @@ export function typedRange(f: Folded, o: Occurrence): [number, number] {
   return [f.cps[f.cp[o.at]!]![0], f.cps[f.cp[o.at + o.len - 1]!]![1]];
 }
 
-/** (Until the service reads messages apart.) The index of the first folded character whose code point starts at or after typed `offset`. */
-export function charFrom(f: Folded, offset: number): number {
-  const i = f.cp.findIndex((p) => f.cps[p]![0] >= offset);
-  return i === -1 ? f.chars.length : i;
-}
-
 // ---------- rows and keys
 
 /** What the rules read of an Agent (A0): flags are the statement's; `circle`: in C (else only in U, read by its handle). */

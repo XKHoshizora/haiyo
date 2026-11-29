@@ -3,7 +3,7 @@ import { calledLastMinute, lockAccounts, overLaneLimit } from "../agents/runs.ts
 import { agentModelOf, lockAgents } from "../agents/store.ts";
 import type { Config } from "../config.ts";
 import { lockConversation, lockConversationKeys } from "../conversations/store.ts";
-import type { Db, Tx } from "../db.ts";
+import type { Db, Queryable, Tx } from "../db.ts";
 import { modelUsable } from "../models/resolve.ts";
 import type { Notifier } from "../push/notify.ts";
 import { addContact } from "../social/agent-contacts.ts";
@@ -13,21 +13,24 @@ import type { Judge } from "../judge/client.ts";
 import { handleOf } from "../principals/store.ts";
 import { discoverable, discoverableSql, reach } from "../social/reach.ts";
 import { type AskedAgent, type AskRecord, type KeyVerdict, readRecord, saidSha256, storeRecord } from "./askback.ts";
-import { intent, reserveIntent } from "./judge.ts";
+import { intentScored, reserveIntent } from "./judge.ts";
 import { threadsReached } from "./limits.ts";
 import { circleOf, flagsNow } from "./recipient.ts";
 import {
   answersAskBack,
-  charFrom,
   type Clarify,
+  type Decision,
   decide,
   eligibility,
+  fold,
   judged,
   JUDGED_MAX,
   keyId,
   read,
   type Reading,
+  type RowKeys,
   type Selection,
+  SEPARATOR,
   SHOWN_MAX,
   strength,
   type Verdict,
@@ -73,12 +76,22 @@ export interface Ask {
    */
   selection?: Pick<Selection, "by" | "unique" | "co" | "untainted" | "confirmed">;
   strong?: boolean;
+  /**
+   * R-k, whole: the decision made again, IN this transaction, from the rows as they are then (the same typed text, the same verdicts per
+   * key, the same stored ask-back): uniqueness, relationship, eligibility and strength all re-read. When it no longer selects `targetId`
+   * (a twin appeared while the judge was asked, a relationship went, the Agent is gone), nothing is written and the decision is answered
+   * (`redecided`) for the caller to act on. Supersedes `selection`.
+   */
+  redecide?: (t: Tx) => Promise<Decision>;
   /** What the instruction stores beside its row (askback.ts), written with it. */
   record?: AskRecord;
 }
 
-/** `reason`: why a selection was refused here (R-k's re-read): not eligible now, or a first contact now (R-a). */
-export type AskOutcome = { state: ToolState; errandId?: string; reason?: "not_eligible" | "first_contact" };
+/**
+ * `reason`: why a selection was refused here (R-k's re-read): not eligible now, or a first contact now (R-a). `redecided`: the decision
+ * made again in the transaction no longer selects the target (`Ask.redecide`); nothing was written.
+ */
+export type AskOutcome = { state: ToolState; errandId?: string; reason?: "not_eligible" | "first_contact"; redecided?: Decision };
 
 /**
  * The lock of one instruction (A's own conversation, its highest call seq), for the rest of transaction `t`: every writer of its stored
@@ -199,7 +212,11 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
     // R-k: Y's relationship with A and X read again HERE, under the pair locks, and the selection's eligibility and strength decided from it
     // (resolve.ts `eligibility`, `strength`): a friendship, a live row or history gone since the decision refuses (whose), or asks first
     // (first contact, R-a); a STRONG it no longer earns is WEAK.
-    if (ask.selection) {
+    if (ask.redecide) {
+      const d = await ask.redecide(t);
+      if (d.outcome !== "selected" || d.selection.id !== y.id) return { state: "unavailable", redecided: d };
+      strong = d.strong;
+    } else if (ask.selection) {
       const flags = await flagsNow(t, config, { ownerId: ask.ownerId, agentId: ask.agentId, targetId: y.id });
       if (flags === null) return { state: "not_named" };
       const e = eligibility(flags, ask.selection);
@@ -288,6 +305,8 @@ async function policyGives(t: Tx, config: AskDeps["config"], x: string, y: strin
 export interface AskToolDeps extends AskDeps {
   judge: Judge | null;
   config: AskDeps["config"] & Pick<Config, "judge">;
+  /** The instruction reservation's lease (tests shorten it); `RESERVATION_LEASE` by default. */
+  lease?: { staleSeconds: number; renewMs: number };
 }
 
 /** The outcomes an instruction keeps (X23): everything but `unavailable`, `too_often`, `busy` and `not_now`, which a 重试 tries again. */
@@ -363,7 +382,9 @@ export function createAskTool(deps: AskToolDeps): AskTool {
     }
     const { reason, ...answer } = await decideOnce(deps, run, r.call_seqs.map(Number));
     deps.log.info({ metric: "errand_gate", state: answer.state, ...(reason ? { reason } : {}) }, "an errand was asked for");
-    return answer;
+    // R-a: a first contact reaches the asking Agent as such, so that it asks in its own words whether to contact that Agent (the seam's
+    // `AskTool` type has no field for it yet — the lane report's need; the object carries it).
+    return reason === "first_contact" ? { ...answer, reason } : answer;
   };
 }
 
@@ -400,17 +421,27 @@ async function storedAnswer(deps: AskToolDeps, run: Run, row: StoredRow): Promis
   if (row.outcome === "ambiguous" || row.outcome === "whose") {
     const record = await readRecord(deps.db, row.id);
     const ids = record ? record.asked.map((a) => a.id) : row.matched_id ? [row.matched_id] : [];
-    return { state: row.outcome, handles: await visibleHandles(deps, run.ownerId, ids) };
+    const handles = await visibleHandles(deps, run.ownerId, ids);
+    // R-a: a first contact is answered as such on a retry too.
+    return record?.reason === "first_contact" ? { state: row.outcome, handles, reason: "first_contact" } : { state: row.outcome, handles };
   }
   return { state: row.outcome };
 }
 
-/** The instruction's reservation in `errand_marks`: taken by one copy at a time; one older than this is a dead copy's and is taken over. */
-const RESERVATION_STALE_SECONDS = 120;
+/**
+ * The instruction's reservation in `errand_marks` (R-k): a lease, taken by one copy at a time and RENEWED by its holder every
+ * `renewMs` while it decides; another copy takes it over only when it has not been renewed for `staleSeconds` (its holder is dead).
+ */
+export const RESERVATION_LEASE = { staleSeconds: 120, renewMs: 15_000 };
 
-/** One instruction decided once: its stored row, or the decision of the copy holding its reservation (R-k). */
+/**
+ * One instruction decided once: its stored row, or the decision of the copy holding its reservation (R-k). The reservation is taken in one
+ * statement that also finds no stored row, and the stored row is looked up again once it is held — a copy that looked before another
+ * stored its decision and released finds that decision, never decides again; while deciding, the lease is renewed.
+ */
 async function decideOnce(deps: AskToolDeps, run: Run, seqs: number[]): Promise<ToolAnswer> {
   if (!deps.config.errands.enabled) return { state: "unavailable" };
+  const lease = deps.lease ?? RESERVATION_LEASE;
   const maxSeq = Math.max(...seqs);
   const key = `errand-deciding:${run.conversationId}:${maxSeq}`;
   const judge = deps.config.judge;
@@ -422,16 +453,35 @@ async function decideOnce(deps: AskToolDeps, run: Run, seqs: number[]): Promise<
     // (`at` read back as text: a JS Date keeps milliseconds, Postgres microseconds — compared as a Date, the release would never match and
     // the reservation would stand until it went stale.)
     const taken = await deps.db.query<{ at: string }>(
-      `insert into errand_marks (key) values ($1)
-       on conflict (key) do update set at = now() where errand_marks.at < now() - make_interval(secs => $2) returning at::text`,
-      [key, RESERVATION_STALE_SECONDS],
+      `insert into errand_marks (key)
+       select $1 where not exists (select 1 from errand_instructions where own_conversation_id = $3 and max_seq = $4)
+       on conflict (key) do update set at = clock_timestamp()
+        where errand_marks.at < clock_timestamp() - make_interval(secs => $2)
+          and not exists (select 1 from errand_instructions where own_conversation_id = $3 and max_seq = $4)
+       returning at::text`,
+      [key, lease.staleSeconds, run.conversationId, maxSeq],
     );
-    const at = taken.rows[0]?.at;
+    let at = taken.rows[0]?.at;
     if (at !== undefined) {
+      // Renewed while held; every renewal and the release are conditioned on the lease being still this copy's.
+      let chain: Promise<unknown> = Promise.resolve();
+      const timer = setInterval(() => {
+        chain = chain.then(async () => {
+          if (at === undefined) return;
+          const renewed = await deps.db.query<{ at: string }>("update errand_marks set at = clock_timestamp() where key = $1 and at = $2::timestamptz returning at::text", [key, at]);
+          at = renewed.rows[0]?.at;
+        });
+      }, lease.renewMs);
       try {
+        // Looked up again now that the reservation is held: a decision stored (and its reservation released) after the lookup above is
+        // answered, not made again.
+        const now = (await deps.db.query<StoredRow>(STORED_ROW, [run.conversationId, maxSeq])).rows[0];
+        if (now !== undefined) return await storedAnswer(deps, run, now);
         return await decideReserved(deps, run, seqs);
       } finally {
-        await deps.db.query("delete from errand_marks where key = $1 and at = $2::timestamptz", [key, at]);
+        clearInterval(timer);
+        await chain.catch(() => {});
+        if (at !== undefined) await deps.db.query("delete from errand_marks where key = $1 and at = $2::timestamptz", [key, at]);
       }
     }
     if (Date.now() > until) return { state: "unavailable" };
@@ -449,20 +499,29 @@ interface AskBack {
 /**
  * The latest instruction of this conversation before this turn, when this turn may answer it (A8, R-f): an ask-back (`ambiguous` or
  * `whose`) with a stored set S that is not empty (a veto stores none), A sent nothing between, the asking run's OWN final reply was
- * delivered (the message of X whose client_txn is that run's id, or a 重试 of it; an acknowledgement is no reply), at most
- * `ASK_BACK_MINUTES` ago (R-f: after that the turn is a fresh evaluation), and the chain holds at most two earlier
- * turns. Else null: the turn is read alone.
+ * delivered (the message of X whose client_txn is that run's id, or a 重试 of it; an acknowledgement is no reply), and this turn's messages
+ * were all stored AFTER that delivery (by seq) and within `ASK_BACK_MINUTES` of it (by their `created_at`): R-f's 30 minutes run from the
+ * ask-back's delivery to the owner's reply as stored — two message facts, read once in this statement, never the clock of the processing
+ * or of a 重试, and a reply stored before the delivery confirms nothing. The chain holds at most two earlier turns. Else null: the turn is
+ * read alone.
  */
-async function askBackFor(deps: AskToolDeps, run: Run, minSeq: number): Promise<AskBack | null> {
+async function askBackFor(deps: AskToolDeps, run: Run, seqs: readonly number[]): Promise<AskBack | null> {
+  const minSeq = Math.min(...seqs);
   const { rows } = await deps.db.query<{ id: string; outcome: StoredOutcome; call_seqs: string[]; between: boolean; fresh: boolean }>(
     `select i.id, i.outcome, i.call_seqs::text[] as call_seqs,
             exists (select 1 from messages m where m.conversation_id = i.own_conversation_id and m.sender_id = $3 and m.seq > i.max_seq and m.seq < $2) as between,
-            exists (select 1 from messages m where m.conversation_id = i.own_conversation_id and m.sender_id = $4
-                      and m.client_txn in (select x.id::text from agent_runs x where x.id = i.ask_run_id or x.retry_of = i.ask_run_id)
-                      and m.created_at > now() - make_interval(mins => $5)) as fresh
-       from errand_instructions i where i.own_conversation_id = $1 and i.max_seq < $2
+            coalesce(d.seq < $2 and r.last_at <= d.created_at + make_interval(mins => $5), false) as fresh
+       from errand_instructions i
+       left join lateral (
+         select m.seq, m.created_at from messages m
+          where m.conversation_id = i.own_conversation_id and m.sender_id = $4
+            and m.client_txn in (select x.id::text from agent_runs x where x.id = i.ask_run_id or x.retry_of = i.ask_run_id)
+          order by m.seq limit 1) d on true
+       cross join lateral (
+         select max(m.created_at) as last_at from messages m where m.conversation_id = i.own_conversation_id and m.seq = any($6::bigint[])) r
+      where i.own_conversation_id = $1 and i.max_seq < $2
       order by i.max_seq desc limit 1`,
-    [run.conversationId, minSeq, run.ownerId, run.agentId, ASK_BACK_MINUTES],
+    [run.conversationId, minSeq, run.ownerId, run.agentId, ASK_BACK_MINUTES, seqs],
   );
   const p = rows[0];
   if (!p || (p.outcome !== "ambiguous" && p.outcome !== "whose") || p.between || !p.fresh) return null;
@@ -475,14 +534,17 @@ async function askBackFor(deps: AskToolDeps, run: Run, minSeq: number): Promise<
 async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Promise<ToolAnswer> {
   const { config } = deps;
   const maxSeq = Math.max(...seqs);
-  const minSeq = Math.min(...seqs);
 
   /** The instruction's call seqs and turn count: this turn's, or with an ask-back answered, every turn's. */
   let instruction = seqs;
   let turns = 1;
+  /** The typed messages read (this turn's, or the earlier turns' and then this one's), and `said`, them joined (A0, A8). */
+  let parts: string[] = [];
   let said = "";
   let reading: Reading;
   let clarify: Clarify | undefined;
+  /** R-f: the ask-back's mapping — every Agent it holds with its keys as shown — when this turn answers it. */
+  let mapping = new Map<string, RowKeys>();
 
   /**
    * Stores a terminal outcome for this instruction, with its record, under its lock (`lockInstruction`) — the copy whose insert wins keeps
@@ -497,61 +559,82 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
          values ($1, $2, $3::bigint[], $4, $5, $6) on conflict (own_conversation_id, max_seq) do nothing returning id`,
         [run.conversationId, maxSeq, instruction, run.runId, answer.state, matchedId],
       );
-      if (inserted.rows[0]) await storeRecord(t, inserted.rows[0].id, { v: 1, saidSha256: saidSha256(said), turns, ...record });
+      if (inserted.rows[0]) await storeRecord(t, inserted.rows[0].id, { v: 2, saidSha256: saidSha256(said), turns, ...record });
       return { won: inserted.rows[0] !== undefined, row: (await t.query<StoredRow>(STORED_ROW, [run.conversationId, maxSeq])).rows[0]! };
     });
     return row.won ? answer : storedAnswer(deps, run, row.row);
   };
 
   const listed = config.errands.onlyOwners;
-  said = (await typedBy(deps, run.conversationId, run.ownerId, seqs)).join("\n");
+  parts = await typedBy(deps, run.conversationId, run.ownerId, seqs);
+  said = parts.join(SEPARATOR);
   if (listed.length > 0 && !listed.some((id) => id.toLowerCase() === run.ownerId.toLowerCase())) {
-    return keep({ state: "not_named" }, { reason: "none", strong: null, asked: [], keys: [] });
+    return keep({ state: "not_named" }, { reason: "none", strong: null, asked: [], mapped: [], keys: [] });
   }
 
-  // A8: an ask-back this turn may answer is read over both turns, the Agents of S carrying the keys stored when it was shown (R-f); the turn
-  // answers it only when a key of an Agent of S occurs in its own words. Otherwise the turn is read alone.
-  const back = await askBackFor(deps, run, minSeq);
-  reading = read(said, await circleOf(deps.db, config, { ownerId: run.ownerId, agentId: run.agentId, text: said }));
+  // A8: an ask-back this turn may answer is read over the earlier turns and this one (their messages, each apart: `SEPARATOR`), the Agents
+  // of its mapping carrying the keys stored when it was shown (R-f); the turn answers it only when a key of an Agent of S occurs in its own
+  // words. Otherwise the turn is read alone.
+  const circle = (q: Queryable, text: string, stored?: ReadonlyMap<string, RowKeys>) => circleOf(q, config, { ownerId: run.ownerId, agentId: run.agentId, text, ...(stored ? { stored } : {}) });
+  const back = await askBackFor(deps, run, seqs);
+  reading = read(parts, await circle(deps.db, said));
   if (back !== null) {
-    const earlier = (await typedBy(deps, run.conversationId, run.ownerId, back.seqs)).join("\n");
-    const joined = `${earlier}\n${said}`;
-    const stored = new Map(back.record.asked.map((a) => [a.id, a.keys]));
-    const both = read(joined, await circleOf(deps.db, config, { ownerId: run.ownerId, agentId: run.agentId, text: joined, stored }));
-    const c: Clarify = { asked: new Set(stored.keys()), replyAt: charFrom(both.folded, earlier.length + 1), firstContact: back.firstContact };
+    const earlier = await typedBy(deps, run.conversationId, run.ownerId, back.seqs);
+    const joined = [...earlier, ...parts];
+    const stored = new Map([...back.record.asked, ...back.record.mapped].map((a) => [a.id, a.keys]));
+    const both = read(joined, await circle(deps.db, joined.join(SEPARATOR), stored));
+    const c: Clarify = { asked: new Set(back.record.asked.map((a) => a.id)), replyAt: fold(joined).partAt[earlier.length]!, firstContact: back.firstContact };
     if (answersAskBack(both, c)) {
       reading = both;
       clarify = c;
-      said = joined;
+      parts = joined;
+      said = joined.join(SEPARATOR);
+      mapping = stored;
       instruction = [...new Set([...back.seqs, ...seqs])].sort((p1, p2) => p1 - p2);
       turns = back.record.turns + 1;
     }
   }
 
-  const askedOf = (ids: readonly string[]): AskedAgent[] => ids.map((id) => ({ id, keys: reading.keysById.get(id)! }));
   const verdicts = new Map<string, Verdict>();
+  const scores = new Map<string, number>();
+  const judgedKeys = (): ReturnType<typeof judged> => judged(reading, clarify);
   const keyRecord = (): KeyVerdict[] =>
-    judged(reading, clarify).map((k) => {
+    judgedKeys().map((k) => {
       const v = verdicts.get(keyId(k));
-      return { kind: k.kind, key: k.key, verdict: v === "pass" || v === "fail" ? v : null, ids: k.ids };
+      return { kind: k.kind, key: k.key, who: k.who, verdict: v === "pass" || v === "fail" ? v : null, score: scores.get(keyId(k)) ?? null, ids: k.ids };
     });
+  /** S with the keys shown, and (R-f) every other Agent the judged keys denoted, with its keys then. */
+  const askedOf = (ids: readonly string[]): AskedAgent[] => ids.flatMap((id) => (reading.keysById.has(id) ? [{ id, keys: reading.keysById.get(id)! }] : []));
+  const mappedBesides = (ids: readonly string[]): AskedAgent[] => askedOf([...new Set(judgedKeys().flatMap((k) => k.ids))].filter((id) => !ids.includes(id)));
 
   // A7.2–A7.4 before any judge: a veto, nobody, the cap.
-  const keys = reading.veto ? [] : judged(reading, clarify);
+  const keys = reading.veto ? [] : judgedKeys();
   if (!reading.veto && keys.length > 0 && keys.length <= JUDGED_MAX) {
+    // No threshold, no call: nothing is reserved for calls that would not be made.
+    if (config.errands.intentAt === null) return { state: "unavailable", reason: "judge" };
     // R-k: every call of this decision reserved before any is sent; then one `intent` per key, `who` its typed text.
     if (!(await reserveIntent(deps, run.ownerId, keys.length))) return { state: "unavailable", reason: "judge" };
     for (const k of keys) {
-      const v = await intent(deps, run.ownerId, said, k.who, { reserved: true });
-      verdicts.set(keyId(k), v === "yes" ? "pass" : v === "no" ? "fail" : "unavailable");
-      if (v === "unavailable") break;
+      const v = await intentScored(deps, run.ownerId, said, k.who, { reserved: true });
+      verdicts.set(keyId(k), v.verdict === "yes" ? "pass" : v.verdict === "no" ? "fail" : "unavailable");
+      if (v.score !== null) scores.set(keyId(k), v.score);
+      if (v.verdict === "unavailable") break;
     }
   }
-  const d = decide(reading, verdicts, clarify);
+  /**
+   * R-k: the decision made again in the transaction that starts the errand — the rows read again there (with the same mapping), the
+   * same typed text, the same verdicts and the same ask-back.
+   */
+  let reread: Reading | null = null;
+  const redecide = async (t: Tx): Promise<Decision> => {
+    reread = read(parts, await circle(t, said, clarify ? mapping : undefined));
+    return decide(reread, verdicts, clarify);
+  };
+  let d = decide(reading, verdicts, clarify);
 
-  switch (d.outcome) {
+  for (let attempt = 1; ; attempt++) switch (d.outcome) {
     case "veto":
-      return keep({ state: "not_named", reason: "veto" }, { reason: "veto", strong: null, asked: [], keys: [] });
+      return keep({ state: "not_named", reason: "veto" }, { reason: "veto", strong: null, asked: [], mapped: [], keys: [] });
     case "none": {
       const peer = await deps.db.query<{ id: string; handle: string }>(
         `select p.id, ${handleOf("p")} as handle from errands e join principals p on p.id = e.initiator_id
@@ -559,23 +642,27 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
         [run.agentId],
       );
       // (The peer is kept as the instruction's `matched_id`: a retry answers it again.)
-      if (peer.rows[0]) return keep({ state: "in_thread", peer: peer.rows[0].handle }, { reason: "none", strong: null, asked: [], keys: [] }, peer.rows[0].id);
-      return keep({ state: "not_named", reason: "none" }, { reason: "none", strong: null, asked: [], keys: [] });
+      if (peer.rows[0]) return keep({ state: "in_thread", peer: peer.rows[0].handle }, { reason: "none", strong: null, asked: [], mapped: [], keys: [] }, peer.rows[0].id);
+      return keep({ state: "not_named", reason: "none" }, { reason: "none", strong: null, asked: [], mapped: [], keys: [] });
     }
     case "unavailable":
       return { state: "unavailable", reason: "judge" };
     case "not_asked":
-      return keep({ state: "not_asked", reason: "not_asked" }, { reason: "not_asked", strong: null, asked: [], keys: keyRecord() });
+      return keep({ state: "not_asked", reason: "not_asked" }, { reason: "not_asked", strong: null, asked: [], mapped: [], keys: keyRecord() });
     case "not_named":
-      return keep({ state: "not_named", reason: "self" }, { reason: "self", strong: null, asked: [], keys: keyRecord() });
+      return keep({ state: "not_named", reason: "self" }, { reason: "self", strong: null, asked: [], mapped: [], keys: keyRecord() });
     case "ambiguous":
     case "whose": {
       const handles = await visibleHandles(deps, run.ownerId, d.asked);
-      return keep({ state: d.outcome, handles, reason: d.reason }, { reason: d.reason, strong: null, asked: askedOf(d.asked), keys: keyRecord() }, d.outcome === "whose" ? d.asked[0] : null);
+      return keep(
+        { state: d.outcome, handles, reason: d.reason },
+        { reason: d.reason, strong: null, asked: askedOf(d.asked), mapped: mappedBesides(d.asked), keys: keyRecord() },
+        d.outcome === "whose" ? d.asked[0] : null,
+      );
     }
     case "selected": {
       const y = d.selection.id;
-      const record: AskRecord = { v: 1, reason: null, strong: d.strong, saidSha256: saidSha256(said), turns, asked: askedOf([y]), keys: keyRecord() };
+      const record: AskRecord = { v: 2, reason: null, strong: d.strong, saidSha256: saidSha256(said), turns, asked: askedOf([y]), mapped: mappedBesides([y]), keys: keyRecord() };
       const out = await askAgent(deps, {
         ownerId: run.ownerId,
         agentId: run.agentId,
@@ -584,16 +671,20 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
         runId: run.runId,
         maxSeq,
         callSeqs: instruction,
-        selection: d.selection,
+        redecide,
         record,
       });
+      if (out.redecided !== undefined) {
+        // R-k: what the rows say now decides (a twin that appeared while the judge was asked asks back, as same-named Agents do).
+        if (attempt >= 3) return { state: "unavailable", reason: "judge" };
+        const latest = reread as Reading | null;
+        if (latest !== null) reading = latest;
+        d = out.redecided;
+        continue;
+      }
       if (out.state === "started") return { state: "started" };
       if (out.state === "needs_approval") return { state: "needs_approval" };
-      if (out.state === "whose") {
-        const handles = await visibleHandles(deps, run.ownerId, [y]);
-        return keep({ state: "whose", handles, reason: out.reason }, { reason: out.reason ?? "not_eligible", strong: null, asked: askedOf([y]), keys: keyRecord() }, y);
-      }
-      return keep({ state: out.state }, { reason: null, strong: d.strong, asked: askedOf([y]), keys: keyRecord() }, y);
+      return keep({ state: out.state }, { reason: null, strong: d.strong, asked: askedOf([y]), mapped: mappedBesides([y]), keys: keyRecord() }, y);
     }
   }
 }

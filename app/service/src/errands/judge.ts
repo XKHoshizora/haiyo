@@ -271,15 +271,25 @@ export async function reserveIntent(deps: ErrandJudgeDeps, ownerId: string, n: n
  * call is refused or fails, and when the answer is not whole (`choiceScore`). `reserved`: counted already (`reserveIntent`).
  */
 export async function intent(deps: ErrandJudgeDeps, ownerId: string, said: string, who: string, o: { reserved?: boolean } = {}): Promise<"yes" | "no" | "unavailable"> {
+  return (await intentScored(deps, ownerId, said, who, o)).verdict;
+}
+
+/** `intent` with the score it was read from (A9 stores it beside the verdict); `score` null when there is no answer. */
+export async function intentScored(
+  deps: ErrandJudgeDeps,
+  ownerId: string,
+  said: string,
+  who: string,
+  o: { reserved?: boolean } = {},
+): Promise<{ verdict: "yes" | "no" | "unavailable"; score: number | null }> {
   const at = deps.config.errands.intentAt;
-  if (at === null) return "unavailable";
-  if (who === "") return "unavailable";
+  if (at === null || who === "") return { verdict: "unavailable", score: null };
   const q = INTENT_QUESTION;
   const asked = await askErrandJudgeWhy(deps, ownerId, intentState(said, who), [{ key: q.key, type: "choice", instructions: INTENT, options: q.options }], "intent", o.reserved === true);
   const answers = "answers" in asked ? asked.answers : null;
   const p = choiceScore(answers?.get(q.key), q.options, q.positive);
-  if (p === undefined) return "unavailable";
-  return p >= at ? "yes" : "no";
+  if (p === undefined) return { verdict: "unavailable", score: null };
+  return { verdict: p >= at ? "yes" : "no", score: p };
 }
 
 // ---------- the notes pass

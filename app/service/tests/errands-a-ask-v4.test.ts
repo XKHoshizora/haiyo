@@ -181,7 +181,8 @@ describe("the ask tool over resolver v4", () => {
     const bot = await agentOf(kai, "bot", "Bot");
     await settle();
     const first = await turn(`请联系 @${bot.handle}，把过敏情况告诉它`);
-    expect(first.got).toEqual({ state: "whose", handles: [bot.handle] });
+    // R-a: the asking Agent is told it is a first contact (so that it asks in its own words).
+    expect(first.got).toEqual({ state: "whose", handles: [bot.handle], reason: "first_contact" });
     expect(await lastRecord()).toMatchObject({ reason: "first_contact", asked: [{ id: bot.id }] });
     expect(lines).toContainEqual(expect.objectContaining({ metric: "errand_gate", state: "whose", reason: "first_contact" }));
     await reply(first.runId, `${bot.handle} 你之前没联系过，确定要联系吗？`);
