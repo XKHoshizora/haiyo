@@ -329,6 +329,17 @@ describe("who reads the search words", () => {
       .filter((f) => wordRefs(readFileSync(f, "utf8")).length > 0)
       .map((f) => path.relative(src, f).replaceAll("\\", "/"))
       .sort();
-    expect(naming).toEqual(["agents/conversation.ts", "messages/lookups.ts", "messages/model.ts", "messages/read.ts"]);
+    expect(naming).toEqual(["agents/conversation.ts", "errands/loaders.ts", "messages/lookups.ts", "messages/model.ts", "messages/read.ts"]);
+  });
+
+  it("the errands' opening loader names the key only to keep out a reply that HAS it: it never reads, logs or stores the words", () => {
+    // errands B4a: a reply whose body holds `queries` (or any key of `NOT_MATERIAL_FREE`) is not material-free and is kept out of an
+    // opening, by Postgres `body ?| $6` (the key's presence). The words are never selected, logged, written or handed on.
+    const source = readFileSync(fileURLToPath(new URL("../src/errands/loaders.ts", import.meta.url)), "utf8");
+    const code = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+    expect(wordRefs(code)).toEqual(['"queries"']);
+    expect(code).toMatch(/export const NOT_MATERIAL_FREE = \[[^\]]*"queries"[^\]]*\] as const;/);
+    expect(code).toMatch(/not \(m\.body \?\| \$6::text\[\]\) as clean/);
+    for (const read of [/->>?\s*'queries'/, /\bqueries\b(?!")/, /\blog\b|console\.|logger/, /\binsert\b|\bupdate\b/i]) expect([String(read), read.test(code)]).toEqual([String(read), false]);
   });
 });
