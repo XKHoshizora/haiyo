@@ -239,6 +239,11 @@ const BLOCKED_SINCE: RunEnd = { status: "cancelled" };
  * with no call ends quietly with no error: `BLOCKED_SINCE`). The visitor is never told why: the run's state is all they see.
  */
 const ACCESS_ENDED: RunEnd = { status: "cancelled", error: "access_ended" };
+/**
+ * Errands (fix round 3, ruling 3): a late report whose range holds nothing new — everything since the previous report's endpoint was
+ * already reported — ends before any call, nothing held or charged, `done`: it had nothing to write, and nothing is tried again.
+ */
+const NOTHING_NEW: RunEnd = { status: "done" };
 /** The model's context cannot hold the owner's newest message (`holdsNewest`): no call is made. */
 const TOO_SMALL: RunEnd = { status: "failed", error: "context_too_small" };
 /** The provider's saved key cannot be opened (`KeyUnreadableError`): as a refused key, its owner must save it again. */
@@ -1713,10 +1718,14 @@ export class DbAgentPort implements AgentPort {
       errandId: errand.id,
       revision: state.errand_revision ?? errand.revision,
       conversationId: run.conversationId,
+      side: run.agentId === errand.targetId ? "target" : "initiator",
       upTo: covers,
       maxWeight: config.errands.stepThreadWeight,
     });
-    if (input.thread.length === 0) return { end: BUSY };
+    // Fix round 3, ruling 3: a report with nothing new in its range (what came since the previous report's endpoint) is never started: no
+    // call, no row, a late one's slot unspent — e.g. a late one owed behind a final queued again after a restart, which read B's words
+    // already. It ended doing all it was for. (A side's first report always holds the opening.)
+    if (input.thread.length === 0) return { end: input.since !== null ? NOTHING_NEW : BUSY };
     const owner = await t.query<{ display_name: string }>("select display_name from principals where id = $1", [agent.ownerId]);
     const names = input.disclosed.names;
     const system = reportSystemText(

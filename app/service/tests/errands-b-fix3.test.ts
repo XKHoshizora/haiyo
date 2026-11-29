@@ -4,9 +4,10 @@ import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worke
 import type { AgentPort } from "../src/agents/runtime/port.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
-import { runEnded } from "../src/errands/engine.ts";
+import { REPORT_DATA } from "../src/agents/runtime/prompt.ts";
+import { lateMessage, runEnded } from "../src/errands/engine.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
-import { addReport, queueTurn, readErrand, settleErrand } from "../src/errands/store.ts";
+import { addReport, queueTurn, readErrand, settleErrand, stopListening, takeOwed } from "../src/errands/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
@@ -160,6 +161,120 @@ describe("ruling 2: late reports are counted once", () => {
       [2, "late"],
       [3, "late"],
     ]);
+  });
+});
+
+/** The JSON data a report run was given (`reportSystemText`: the line after `REPORT_DATA`). */
+const reportData = (call: { system: string }): { thread: Array<{ from: string; text?: string; caption?: string }>; opening?: string; instructions?: string[]; notes: string[] } =>
+  JSON.parse(call.system.split(`${REPORT_DATA}\n`)[1]!.split("\n")[0]!);
+const said = (call: { system: string }) => reportData(call).thread.map((m) => m.text ?? `caption:${m.caption}`);
+
+describe("ruling 3: every report knows what it covers", () => {
+  it("a late report is given only what came after the previous report's endpoint; the next late only what came after that one's", async () => {
+    const r = rig();
+    const b = await signUp(app, "Rb");
+    const e = await settled(await signUp(app, "Ra"), b);
+    r.gateway.reply("对方说周六下午可以。");
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(said(r.gateway.calls.at(-1)!)).toEqual([OPENING.replace("，", ","), ANSWER.replace("，", ",")]);
+    await says(b, e.s!, "周日上午也可以。");
+    r.gateway.reply("对方后来说周日上午也可以。");
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(said(r.gateway.calls.at(-1)!)).toEqual(["周日上午也可以。"]);
+    await says(b, e.s!, "其实周日全天都行。");
+    r.gateway.reply("对方又说周日全天都行。");
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(said(r.gateway.calls.at(-1)!)).toEqual(["其实周日全天都行。"]);
+  });
+
+  it("the endpoint is what the report read: B's words written while the final was being written are in the late report, not taken as covered", async () => {
+    const r = rig();
+    const b = await signUp(app, "Wb");
+    const e = await settled(await signUp(app, "Wa"), b);
+    const held = r.gateway.hang();
+    const running = r.worker.runOnce();
+    await held.reached;
+    await says(b, e.s!, "补一句：带伞。");
+    held.release("对方说周六下午可以。");
+    expect(await running).toBe(true);
+    expect(said(r.gateway.calls.at(-1)!)).not.toContain("补一句:带伞。");
+    r.gateway.reply("对方补了一句：带伞。");
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(said(r.gateway.calls.at(-1)!)).toEqual(["补一句:带伞。"]);
+    expect(await reportsOf(e.errand.id)).toEqual([
+      [1, "final"],
+      [2, "late"],
+    ]);
+  });
+
+  it("a late report owed of an old thread reads only that thread, never a later thread opened on the same S", async () => {
+    const r = rig();
+    const a = await signUp(app, "Oa");
+    const b = await signUp(app, "Ob");
+    const e = await settled(a, b, { final: "written" });
+    // B's word for the old thread, owed as a late report while X's slot in S is taken (here: the marker alone, no run yet).
+    await db.tx(async (t) => {
+      await lockConversation(t, e.s!);
+      await insertMessage(t, e.s!, b.id, "text", { text: "旧事：周日也行。" }, "old-b");
+      await t.query("update errands set initiator_owed = 'late' where id = $1", [e.errand.id]);
+    });
+    // A new thread on the pair opens in the same S (its own opening), and stops the old one listening.
+    const f = await seedErrand(app, { a, b, x: e.x, y: e.y, state: "open" });
+    expect(f.s).toBe(e.s);
+    await db.tx(async (t) => {
+      await lockConversation(t, e.s!);
+      await stopListening(t, e.x, e.y);
+      await insertMessage(t, e.s!, e.x, "text", { text: "新事：下周一起吃饭吗？" }, "new-opening");
+      await insertMessage(t, e.s!, b.id, "text", { text: "新事：好啊。" }, "new-b");
+      const q = await takeOwed(t, { agentId: e.x, conversationId: e.s! });
+      expect(q?.errand.errandId).toBe(e.errand.id);
+    });
+    r.gateway.reply("对方后来说周日也行。");
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(said(r.gateway.calls.at(-1)!)).toEqual(["旧事:周日也行。"]);
+  });
+
+  it("a file's caption is something B said: it owes a late report and is shown to it marked as a caption, the file itself not", async () => {
+    const r = rig();
+    const b = await signUp(app, "Fb");
+    const e = await settled(await signUp(app, "Fa"), b, { final: "written" });
+    await db.tx(async (t) => {
+      await lockConversation(t, e.s!);
+      await insertMessage(t, e.s!, b.id, "file", { text: "这是周日的路线图", attachment: { id: "00000000-0000-0000-0000-000000000001", name: "route-secret-name.png", mime: "image/png", size: 10, inline: true } }, "b-file");
+      expect(await lateMessage(t, e.s!, b.id, r.config)).not.toBe(null);
+    });
+    r.gateway.reply("对方发了周日的路线图。");
+    expect(await r.worker.runOnce()).toBe(true);
+    const data = reportData(r.gateway.calls.at(-1)!);
+    expect(data.thread).toEqual([{ from: "their_owner", caption: "这是周日的路线图" }]);
+    expect(r.gateway.calls.at(-1)!.system).not.toContain("route-secret-name");
+    expect(await reportsOf(e.errand.id)).toEqual([
+      [1, "final"],
+      [2, "late"],
+    ]);
+  });
+
+  it("a late report with nothing new in its range is never started: no call, no row, its slot unspent", async () => {
+    const r = rig();
+    const b = await signUp(app, "Nb");
+    const e = await settled(await signUp(app, "Na"), b);
+    r.gateway.reply("对方说周六下午可以。");
+    expect(await r.worker.runOnce()).toBe(true);
+    // A late report owed with nothing said since the final's endpoint (a file with no caption, say).
+    const late = await db.tx(async (t) => {
+      await lockConversation(t, e.s!);
+      return queueTurn(t, e.errand.id, "initiator", "late");
+    });
+    expect(late).not.toBe("deferred");
+    const calls = r.gateway.calls.length;
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(r.gateway.calls.length).toBe(calls);
+    expect(await reportsOf(e.errand.id)).toEqual([[1, "final"]]);
+    expect(await reportRuns(e.errand.id)).toEqual([
+      ["done", null, "final"],
+      ["done", null, "late"],
+    ]);
+    expect((await readErrand(db, e.errand.id))!.initiatorLate).toBe(0);
   });
 });
 

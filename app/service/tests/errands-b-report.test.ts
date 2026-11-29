@@ -165,6 +165,11 @@ describe("B9: X's report run", () => {
     const e = await settled(await signUp(app, "Na"));
     r.gateway.reply("对方说周六可以。");
     expect(await r.worker.runOnce()).toBe(true);
+    // (Something new in S for it to report: a report with nothing since the previous one's endpoint is never started, fix round 3.)
+    await db.tx(async (t) => {
+      await lockConversation(t, e.s!);
+      await insertMessage(t, e.s!, e.y, "text", { text: "周日也行。" }, "y-later");
+    });
     const late = await queued(e.errand.id, "late");
     r.gateway.reply("对方后来又说周日也行。");
     expect(await r.worker.runOnce()).toBe(true);

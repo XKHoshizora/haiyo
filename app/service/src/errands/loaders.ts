@@ -40,47 +40,82 @@ export interface OpeningLoad {
   replies: { read: number; skipped: number };
 }
 
-/** One message of the thread a report is shown, oldest first: who wrote it (`from`: a label of the system's) and its text, cleaned. */
+/**
+ * One message of the thread a report is shown, oldest first: who wrote it (`from`: a label of the system's) and its text, cleaned. A file
+ * message's caption is something its writer said (fix round 3, ruling 3): `caption` marks it (the file itself is never read or shown).
+ */
 export interface ReportTurn {
   from: "you" | "them" | "your_owner" | "their_owner";
   text: string;
   seq: number;
+  caption?: true;
 }
 
 /** What `loadReport` read. */
 export interface ReportLoad {
-  /** The disclosed set at the run's own revision (`disclosedSet(q, id, {revision})`): the names, the listed notes. */
+  /** The disclosed set at the run's own revision (`disclosedSet(q, id, {revision})`): the names, the opening, the instructions, the notes. */
   disclosed: Disclosed;
-  /** The thread, oldest first, newest kept to `maxWeight`. */
+  /** The thread's range this report covers, oldest first, newest kept to `maxWeight`. */
   thread: ReportTurn[];
+  /** Where the previous report of this side ended (`reportEndSql`): this one covers what came after it; null for the side's first report. */
+  since: number | null;
 }
 
 /**
- * A report's input (plan B9; v2 §3.5): the disclosed set at `revision` (the run's own `errand_revision`) and the thread — the text
- * messages of S from the errand's opening on (`created_at` ≥ `opened_at`: an older thread of the same pair in the same S is not this
- * one's) up to `upTo` (what the run covers: the conversation's last seq when it was queued), written by X (`you`), Y (`them`), A
- * (`your_owner`) or B (`their_owner`; the same owner's messages are `your_owner`), each through `withoutLinksAndCalls` (no address to
- * copy, nobody to call), newest first until their weight reaches `maxWeight` (the one that crosses it keeps its newest part). System
- * lines, fixed messages and files are never read; nor is anything outside S.
+ * Fix round 3, ruling 3: SQL, the seq a report row `p` covered up to — its endpoint. The frozen `errand_reports` has no column for it (the
+ * fix round 3 report's need), so it is derived from what cannot move: the report run that wrote the row — of `p`'s errand, kind and side's
+ * Agent, begun at or before the row was made, the latest (an Agent's report runs of one errand follow one another in S, one active run
+ * there: the store's `reportWritten` rule read the other way) — and that run's `covers_seq`, which is what it read (`upTo`) and never changes
+ * once it has begun. A row no run wrote (written straight into the database) is taken to cover the thread's messages made before it.
+ * Needs `e` (the errand's row) in scope.
+ */
+const reportEndSql = (p: string): string => `coalesce(
+    (select r.covers_seq from agent_runs r
+      where r.errand_id = ${p}.errand_id and r.errand_step = 'report' and r.errand_report = ${p}.kind
+        and r.agent_id = case when ${p}.side = 'initiator' then e.initiator_id else e.target_id end
+        and r.started_at <= ${p}.created_at
+      order by r.started_at desc, r.id desc limit 1),
+    (select max(m.seq) from messages m where m.conversation_id = e.conversation_id and m.created_at <= ${p}.created_at), 0)`;
+
+/**
+ * A report's input (plan B9; v2 §3.5; fix round 3, rulings 3 and 5): the disclosed set at `revision` (the run's own `errand_revision`) and
+ * the range of ITS OWN thread that this report covers. The thread is S's messages from the errand's opening on (`created_at` ≥ `opened_at`:
+ * an older thread of the same pair in the same S is not this one's) and before the next thread on S opened (`opened_at` of a later errand
+ * of S: a later thread's words are never this one's, however late this report runs). The range: after the endpoint of this side's previous
+ * report (`reportEndSql`; none: from the opening) up to `upTo` (what the run covers: the conversation's last seq when it was queued). Read of
+ * it: text messages and file messages' captions (`caption`), written by X (`you`), Y (`them`), A (`your_owner`) or B (`their_owner`; the
+ * same owner's messages are `your_owner`), each through `withoutLinksAndCalls` (no address to copy, nobody to call), newest first until
+ * their weight reaches `maxWeight` (the one that crosses it keeps its newest part). System lines, fixed messages and the files themselves
+ * are never read; nor is anything outside S.
  */
 export async function loadReport(
   q: Queryable,
-  o: { errandId: string; revision: number; conversationId: string; upTo: number; maxWeight: number },
+  o: { errandId: string; revision: number; conversationId: string; side: "initiator" | "target"; upTo: number; maxWeight: number },
 ): Promise<ReportLoad> {
   const disclosed = await disclosedSet(q, o.errandId, { revision: o.revision });
-  const { rows } = await q.query<{ seq: string; who: ReportTurn["from"]; text: string | null }>(
-    `select m.seq::text as seq, m.body ->> 'text' as text,
+  const prev = await q.query<{ since: string }>(
+    `select ${reportEndSql("p")}::text as since
+       from errands e join errand_reports p on p.errand_id = e.id and p.side = $2
+      where e.id = $1
+      order by p.n desc limit 1`,
+    [o.errandId, o.side],
+  );
+  const since = prev.rows[0] ? Number(prev.rows[0].since) : null;
+  const { rows } = await q.query<{ seq: string; who: ReportTurn["from"]; text: string | null; caption: boolean }>(
+    `select m.seq::text as seq, m.body ->> 'text' as text, m.kind = 'file' as caption,
             case when m.sender_id = e.initiator_id then 'you' when m.sender_id = e.target_id then 'them'
                  when m.sender_id = e.owner_id then 'your_owner' else 'their_owner' end as who
        from errands e
        join messages m on m.conversation_id = e.conversation_id
-      where e.id = $1 and m.conversation_id = $2 and m.seq <= $3 and m.kind = 'text'
+      where e.id = $1 and m.conversation_id = $2 and m.seq <= $3 and m.seq > $4 and m.kind in ('text', 'file')
         and (m.body -> 'fixed') is distinct from 'true'::jsonb
         and m.created_at >= e.opened_at
+        and m.created_at < coalesce((select min(n.opened_at) from errands n
+                                      where n.conversation_id = e.conversation_id and n.id <> e.id and n.opened_at > e.opened_at), 'infinity')
         and m.sender_id in (e.initiator_id, e.target_id, e.owner_id, e.target_owner_id)
       order by m.seq desc
       limit 500`,
-    [o.errandId, o.conversationId, o.upTo],
+    [o.errandId, o.conversationId, o.upTo, since ?? 0],
   );
   const thread: ReportTurn[] = [];
   let used = 0;
@@ -90,12 +125,12 @@ export async function loadReport(
     const left = o.maxWeight - used;
     const shown = weight(text) <= left ? text : lastToWeight(text, left).trim();
     if (shown !== "") {
-      thread.push({ from: m.who, text: shown, seq: Number(m.seq) });
+      thread.push({ from: m.who, text: shown, seq: Number(m.seq), ...(m.caption ? { caption: true as const } : {}) });
       used += weight(shown);
     }
     if (shown !== text) break;
   }
-  return { disclosed, thread: thread.reverse() };
+  return { disclosed, thread: thread.reverse(), since };
 }
 
 /**
