@@ -106,16 +106,28 @@ export async function lateMessage(
   const writer: Side | null = e.ownerId === e.targetOwnerId ? null : senderId === e.ownerId ? "initiator" : senderId === e.targetOwnerId ? "target" : null;
   // At M1 only the initiator writes reports: only a message of the target's side owes one.
   if (writer !== "target") return { queued: null };
-  const side: Side = "initiator";
-  const agentId = e.initiatorId;
-  const { rows } = await t.query<{ n: string }>(
-    "select count(*) as n from agent_runs where errand_id = $1 and agent_id = $2 and errand_report = 'late' and status in ('queued', 'running')",
-    [e.id, agentId],
+  // Fix round 3, ruling 2: the count and the marker in ONE statement, each late report counted once. Written (`initiator_late`, raised with
+  // the report's row) + X's late runs queued or running that have NOT written their row yet (a row of this errand's late kind made since
+  // the run began — the store's `reportWritten` rule: a run whose row stands is no longer counted beside it) + the marker when it already
+  // owes a late one (which then covers this message too: its run reads S as it is when queued). Under the cap the marker is set (kept when
+  // it owes more: a final, queued after this message, reads it). The report run's post takes this errand's row before its row is written,
+  // as this transaction holds it: the two never see each other half done.
+  const owed = await t.query(
+    // (`late` ranks below every other marker in the store's `owe`: a marker there stays.)
+    `update errands e set initiator_owed = coalesce(e.initiator_owed, 'late')
+      where e.id = $1 and e.state in ('open', 'done')
+        and e.initiator_late
+            + (select count(*) from agent_runs r
+                where r.errand_id = e.id and r.agent_id = e.initiator_id and r.errand_step = 'report' and r.errand_report = 'late'
+                  and r.status in ('queued', 'running')
+                  and not exists (select 1 from errand_reports p
+                                   where p.errand_id = e.id and p.side = 'initiator' and p.kind = 'late' and p.created_at >= r.started_at))
+            + (case when e.initiator_owed = 'late' then 1 else 0 end) < $2`,
+    [e.id, config.errands.lateReports],
   );
-  const owedLate = e.initiatorOwed === "late" ? 1 : 0;
-  if (e.initiatorLate + Number(rows[0]!.n) + owedLate >= config.errands.lateReports) return { queued: null };
-  const queued = await queueTurn(t, e.id, side, "late");
-  return { queued: queued === "deferred" ? null : queued };
+  if ((owed.rowCount ?? 0) === 0) return { queued: null };
+  // Queued at once when X has no run in S, else left for that run's end.
+  return { queued: await takeOwed(t, { agentId: e.initiatorId, conversationId }) };
 }
 
 /** A queued run a bulk path cancelled, as its cancelling statement returned it (`returning r.agent_id, r.errand_id, …`). */

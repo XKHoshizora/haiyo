@@ -95,6 +95,74 @@ const reportRuns = async (errandId: string) =>
 const linesOf = async (errandId: string) =>
   (await db.query<{ code: string }>("select code from errand_deliveries where errand_id = $1 and kind = 'line' order by created_at, id", [errandId])).rows.map((r) => r.code);
 
+/** A port whose post, once it has returned, runs `between` before the worker records the run's end. */
+const postThen = (between: () => Promise<void>) => (port: DbAgentPort): AgentPort => {
+  const wrapped = Object.create(port) as DbAgentPort;
+  wrapped.post = async (run, reply) => {
+    const posted = await port.post(run, reply);
+    await between();
+    return posted;
+  };
+  return wrapped;
+};
+
+describe("ruling 2: late reports are counted once", () => {
+  it("B's second message committing between the first late report's row and its run's end → a second late report is owed and written", async () => {
+    let b!: Actor;
+    let e!: SeededErrand;
+    let once = false;
+    const r = rig({
+      wrap: postThen(async () => {
+        if (once) return;
+        once = true;
+        // The first late report's row is committed; its run is still running.
+        expect([await reportsOf(e.errand.id), (await reportRuns(e.errand.id)).at(-1)]).toEqual([[[1, "final"], [2, "late"]], ["running", null, "late"]]);
+        await says(b, e.s!, "第二句：周日全天都行。");
+      }),
+    });
+    b = await signUp(app, "Cb");
+    e = await settled(await signUp(app, "Ca"), b, { final: "written" });
+    await says(b, e.s!, "第一句：周日上午也可以。");
+    r.gateway.reply("对方后来说周日上午也可以。");
+    expect(await r.worker.runOnce()).toBe(true);
+    expect((await readErrand(db, e.errand.id))!.initiatorOwed === "late" || (await reportRuns(e.errand.id)).at(-1)![0] === "queued").toBe(true);
+    r.gateway.reply("对方又说周日全天都行。");
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(JSON.stringify(r.gateway.calls.at(-1)!.system)).toContain("周日全天都行");
+    expect(await r.worker.runOnce()).toBe(false);
+    expect(await reportsOf(e.errand.id)).toEqual([
+      [1, "final"],
+      [2, "late"],
+      [3, "late"],
+    ]);
+    const row = (await readErrand(db, e.errand.id))!;
+    expect([row.initiatorLate, row.initiatorOwed]).toEqual([2, null]);
+  });
+
+  it("B's message committing while the first late report runs (before its row) → owed behind it, the cap still holds at two", async () => {
+    const r = rig();
+    const b = await signUp(app, "Db");
+    const e = await settled(await signUp(app, "Da"), b, { final: "written" });
+    await says(b, e.s!, "一");
+    const held = r.gateway.hang();
+    const running = r.worker.runOnce();
+    await held.reached;
+    await says(b, e.s!, "二");
+    await says(b, e.s!, "三");
+    held.release("第一次转述。");
+    expect(await running).toBe(true);
+    r.gateway.reply("第二次转述。");
+    expect(await r.worker.runOnce()).toBe(true);
+    await says(b, e.s!, "四");
+    expect(await r.worker.runOnce()).toBe(false);
+    expect(await reportsOf(e.errand.id)).toEqual([
+      [1, "final"],
+      [2, "late"],
+      [3, "late"],
+    ]);
+  });
+});
+
 describe("ruling 1: a report's post re-checks access", () => {
   const cases: Array<[string, (r: Rig, e: SeededErrand) => Promise<void>]> = [
     ["B removed X's row on Y while X wrote its final", async (_r, e) => void (await db.query("update agent_contacts set state = 'ended', end_reason = 'removed' where agent_id = $1 and subject_id = $2", [e.y, e.x]))],
