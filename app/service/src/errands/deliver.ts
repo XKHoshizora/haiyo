@@ -6,7 +6,7 @@ import { lockConversation } from "../conversations/store.ts";
 import { renderNotice } from "../conversations/system.ts";
 import type { Db, Queryable, Tx } from "../db.ts";
 import { exactTs } from "../memory/write.ts";
-import { insertMessage, type MessageBody, type StoredMessage, type SystemEvent } from "../messages/model.ts";
+import { insertMessage, MESSAGE_COLUMNS, toStored, type MessageBody, type MessageRow, type StoredMessage, type SystemEvent } from "../messages/model.ts";
 import { AGENT_CARD_COLUMNS, agentCardOf, type AgentCard, type AgentCardRow } from "../principals/store.ts";
 import { discoverableSql } from "../social/reach.ts";
 import { guardHit } from "./guard.ts";
@@ -576,6 +576,22 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
     }
   }
   return out;
+}
+
+/**
+ * A's card of errand `errandId` as A reads it now (`errandWireOf` on the card's delivered message), or null while it is not delivered:
+ * what 立即发送 answers with, so the card is drawn again from the answer before the re-publish arrives.
+ */
+export async function ownerCardOf(q: Queryable, errandId: string, o: { errandsOn?: boolean; socialOn?: boolean } = {}): Promise<ErrandCardWire | null> {
+  const { rows } = await q.query<MessageRow>(
+    `select ${MESSAGE_COLUMNS} from messages m
+      where m.id = (select d.message_id from errand_deliveries d where d.errand_id = $1 and d.kind = 'card' and d.message_id is not null order by d.id limit 1)`,
+    [errandId],
+  );
+  if (!rows[0]) return null;
+  const m = toStored(rows[0]);
+  const card = (await errandWireOf(q, [m], o)).get(m.id)?.card;
+  return card && "opening" in card ? card : null;
 }
 
 /**

@@ -5,19 +5,22 @@ import { notFound } from "../errors.ts";
 import { perPrincipalLimit } from "../limits.ts";
 import { uuidParam } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
-import { answerVault, endThread, withdraw, type PostDeps } from "./opening.ts";
+import { ownerCardOf } from "./deliver.ts";
+import { answerVault, endThread, postOpening, withdraw, type PostDeps } from "./opening.ts";
 
 // Errands (托办), lane A's route plugin (docs/design/2026-11-28-errands-plan.md, Step 0, Task 0.4; A11). Every route asks for a session
 // first, then answers 404 while either switch (`ERRANDS.enabled`, `SOCIAL.enabled`) is off — exactly what Step 0's stubs answered —, then
-// counts the press (20 a minute a principal, the four routes together). Whoever is not the errand's (the other owner where it is not
+// counts the press (20 a minute a principal, the five routes together). Whoever is not the errand's (the other owner where it is not
 // theirs, a stranger, an id that is no errand's) and whatever there is nothing to do for gets the same 404 (`notFound`). A route kept here
 // keeps, in the same edit, its probe row in tests/fuzz.test.ts and its README heading.
 const empty = z.object({});
 const errandParams = z.object({ id: uuidParam });
 const noteParams = z.object({ id: uuidParam, kind: z.enum(["owner", "self"]), noteId: uuidParam });
 const say = z.object({ say: z.boolean() });
+/** 立即发送's body: the card version the card shows (a moment in microseconds: a safe integer). */
+const sendNow = z.object({ version: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER) });
 
-/** Presses on errands a principal may make in a minute, the four routes together (A11). */
+/** Presses on errands a principal may make in a minute, the five routes together (A11). */
 const PRESSES_PER_MINUTE = 20;
 
 export function registerErrandRoutes(app: FastifyInstance): void {
@@ -49,6 +52,21 @@ export function registerErrandRoutes(app: FastifyInstance): void {
     const me = await admit(req);
     if ((await withdraw(deps(), req.params.id, me)) !== "withdrawn") throw notFound();
     return { ok: true as const };
+  });
+
+  /**
+   * 立即发送: A, while the errand is `holding` at the card version A's card shows (`version`) — the hold's own post now (opening.ts
+   * `postOpening` with the press: every lock, re-check and outcome of the timer's). Anything else is 撤回's late answer (404, nothing
+   * changed). The answer: what came of it, and A's card as it is now, to be drawn from at once (its re-publish follows as after the timer).
+   */
+  api.post("/api/errands/:id/send", { schema: { params: errandParams, querystring: empty, body: sendNow } }, async (req) => {
+    const me = await admit(req);
+    const out = await postOpening(deps(), req.params.id, { by: me, version: req.body.version });
+    if (out === "not_holding" || out === "early") throw notFound();
+    const { config, db } = app.deps;
+    const card = await ownerCardOf(db, req.params.id, { errandsOn: config.errands.enabled, socialOn: config.social.enabled });
+    const outcome = out === "posted" ? ("posted" as const) : out === "redrafted" ? ("redrafting" as const) : ("ended" as const);
+    return { outcome, card };
   });
 
   /** 结束: A or B, while the thread is `open` (opening.ts `endThread`). */

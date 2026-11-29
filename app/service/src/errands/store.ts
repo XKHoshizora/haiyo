@@ -361,6 +361,18 @@ export async function touchErrand(t: Tx, errandId: string): Promise<void> {
   );
 }
 
+/**
+ * The errand's card version as it stands (what `errandWireOf` sends as `version`: `versionKey`'s moment in microseconds, 0 before the
+ * errand's first change). Read in the caller's transaction; under the errand's row lock nothing raises it until the commit.
+ */
+export async function cardVersion(q: Queryable, errandId: string): Promise<number> {
+  const { rows } = await q.query<{ v: string }>(
+    "select coalesce((select (extract(epoch from k.at) * 1000000)::bigint from errand_marks k where k.key = $1), 0)::text as v",
+    [versionKey(errandId)],
+  );
+  return Number(rows[0]?.v ?? 0);
+}
+
 /** A's line for an ending (the plan's table, Task 0.2 `endErrand`). */
 function endLine(e: ErrandRow, reason: EndReason, o: { by?: string; cause?: EndCause; side?: Side }): LineCode {
   switch (reason) {

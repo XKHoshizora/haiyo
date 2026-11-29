@@ -16,7 +16,7 @@ import { closedBySubject, reach } from "../social/reach.ts";
 import { deliverCardIn, publishDelivered, republishCards, type DeliverDeps } from "./deliver.ts";
 import { guardHit, guardState, reveals, type GuardDeps, type GuardItem, type GuardState } from "./guard.ts";
 import type { AfterCommit } from "./seams.ts";
-import { addDelivery, countMessage, endErrand, errandOfRun, lockErrand, owe, queueTurn, readErrand, stopListening, takeOwed, touchErrand } from "./store.ts";
+import { addDelivery, cardVersion, countMessage, endErrand, errandOfRun, lockErrand, owe, queueTurn, readErrand, stopListening, takeOwed, touchErrand } from "./store.ts";
 import type { EndCause, EndReason, ErrandRow, QueuedTurn, Side } from "./types.ts";
 
 /**
@@ -56,6 +56,15 @@ export interface PostDeps {
   now?: () => number;
 }
 
+/**
+ * 立即发送 (send now; the owner's request of 2026-11-30): the asking owner A's press on A's held card — `by` A's principal id, `version`
+ * the card version the card showed (`ErrandCardWire.version`). The post then skips the rest of the window and nothing else.
+ */
+export interface SendNow {
+  by: string;
+  version: number;
+}
+
 export type PostOutcome = "posted" | "early" | "not_holding" | "needs_approval" | "declined" | "unavailable" | "redrafted" | "private";
 
 /**
@@ -75,9 +84,12 @@ async function lockForPost(t: Tx, e: Pick<ErrandRow, "ownerId" | "targetOwnerId"
 }
 
 /**
- * `postOpening(errandId)` (A9; "The opening run", 4; fix round 3, rulings 1, 4, 5): the service's own post of a held opening, one
+ * `postOpening(errandId, press?)` (A9; "The opening run", 4; fix round 3, rulings 1, 4, 5): the service's own post of a held opening, one
  * transaction — `lockForPost` (pair locks → S → both Agents) → the contacts (cross-owner: Y's rows for X and for A) → the errand; THEN the
  * service's clock (read after every lock) — `holding` and due (`hold_until` ≤ now; not due → `early`, anything else → `not_holding`) →
+ * (立即发送, `press`: instead of "due", the errand A's and its card version the one A's card showed, else `not_holding`; all below is the
+ * same post as the timer's and the sweep's — one function under one errand lock, so a press racing the timer, the sweep or 撤回 is
+ * ordered by that lock and the later one finds the errand no longer `holding`: `not_holding`, nothing written) →
  *  - held past `sweepMs` + 60 s (a post the timer and the sweep both missed) → `endErrand(unavailable, lost)`;
  *  - `ERRANDS.enabled` or `SOCIAL.enabled` off, or `ERRANDS.crossOwner` off for a cross-owner errand → `endErrand(unavailable, switch)`;
  *  - under the asking side's memory locks: the verbatim guard hits the opening on the current unreleased items, or what the checks read
@@ -114,9 +126,9 @@ async function lockForPost(t: Tx, e: Pick<ErrandRow, "ownerId" | "targetOwnerId"
  * the post, and the post, holding 1–5, waits for that writer only, which can finish: no cycle. (The same holds for the run lane's answer
  * recheck, agents/conversation.ts, which takes S → both Agents → the errand → Y's side's rooms.)
  */
-export async function postOpening(deps: PostDeps, errandId: string): Promise<PostOutcome> {
+export async function postOpening(deps: PostDeps, errandId: string, press?: SendNow): Promise<PostOutcome> {
   const head = await readErrand(deps.db, errandId);
-  if (!head) return "not_holding";
+  if (!head || (press !== undefined && head.ownerId !== press.by)) return "not_holding";
   const E = deps.config.errands;
   const cross = head.targetOwnerId !== head.ownerId;
   let ended: EndedRuns | null = null;
@@ -146,7 +158,11 @@ export async function postOpening(deps: PostDeps, errandId: string): Promise<Pos
     // The clock read AFTER every lock is held (ruling 4): a wait for a lock never lets an early or a lost post through.
     const now = new Date((deps.now ?? Date.now)());
     if (!e || e.state !== "holding" || e.holdUntil === null || e.openingText === null) return "not_holding";
-    if (e.holdUntil.getTime() > now.getTime()) return "early";
+    // 立即发送 (`press`): A's own errand, held at the card version A's card showed — read under the errand's lock, which every raise of it
+    // holds, so no answer, redraft or new hold slips in between — else nothing, as after the window. Then the timer's post, without the wait.
+    if (press !== undefined) {
+      if (e.ownerId !== press.by || (await cardVersion(t, errandId)) !== press.version) return "not_holding";
+    } else if (e.holdUntil.getTime() > now.getTime()) return "early";
     if (now.getTime() - e.holdUntil.getTime() > E.sweepMs + 60_000) {
       await end(t, "unavailable", { cause: "lost" });
       return "unavailable";

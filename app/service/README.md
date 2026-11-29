@@ -3655,6 +3655,20 @@ errand's cards are drawn again and pushed to their owners (a newer `version`), a
 *Session: required.* Body `{}`. 撤回: A, while the errand is `drafting` or `holding` → 200 `{"ok": true}`; it ends `withdrawn` and nothing
 was ever sent (no conversation, membership or row for X on Y was made).
 
+#### `POST /api/errands/:id/send`
+
+*Session: required.* Body `{"version": number}`, the card version A's card shows. 立即发送 (send now; the owner's request of 2026-11-30):
+A, while the errand is `holding` at that card version → the hold's own post runs now (src/errands/opening.ts `postOpening`, the one the
+window's timer and the sweep call): every lock, every check made again — the whole guard input and its recorded basis, the listed notes,
+X's memory permission, the switches, both Agents (deleted, paused, the operator's disable), Y's access — and the one redraft, as when the
+window runs out; only the rest of the window is skipped. 200 `{"outcome", "card"}`: `outcome` `posted` (S made or joined, the opening
+in it, B's card, Y's answer queued), `redrafting` (something it rests on moved: nothing sent, the opening written again once, a new window
+then) or `ended` (nothing sent; the card's `reason` says why, the same values as on the card); `card` A's card as A reads it now (the
+`errand` wire above, or null while it is not delivered), drawn again and pushed as after the timer's post. Any other state (drafting,
+posted already — by the timer, the sweep or an earlier press —, ended, 撤回 first), a `version` that is not the errand's now, B, anyone
+else → 404 `not_found`, nothing changed — what a late 撤回 is answered. The timer, the sweep, 撤回 and a press take the errand's row in
+the same order, so one of them acts and the others find it no longer `holding`: the opening is posted at most once.
+
 #### `POST /api/errands/:id/end`
 
 *Session: required.* Body `{}`. 结束: A or B, while the errand is `open` → 200 `{"ok": true}`; it ends `cancelled`, the turn under way stops,
