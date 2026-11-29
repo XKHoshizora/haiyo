@@ -50,9 +50,14 @@ export const cardTitle = (n) => (n.yHandle ? `托办 · ${n.b} 的 ${n.y} @${n.y
 export const draftingLine = (n) => `${n.x} 正在写要说的话…`;
 /** Above the opening shown whole, while holding. */
 export const openingLead = (n) => `${n.x} 要说：`;
-/** The card's two counters (each opens the note list). */
-export const vaultCountText = (count) => `用到了保险箱里的 ${count} 条 ›`;
-export const notesCountText = (count) => `参考了 ${count} 条记忆 ›`;
+/** The card's header (design A, 2026-11-30): to whom it goes, and whose Agent that is (the handle is in `cardTitle`, the card's label). */
+export const cardTo = (n) => `发给 ${n.y}`;
+export const cardWhose = (n, mine) => (mine ? "你的 Agent" : n.b ? `${n.b} 的 Agent` : "Agent");
+/** The card's two counters (each opens the note list); as chips, their words without the ›, and only when there is something to open. */
+export const vaultChipText = (count) => `用到了保险箱里的 ${count} 条`;
+export const notesChipText = (count) => `参考了 ${count} 条记忆`;
+export const vaultCountText = (count) => `${vaultChipText(count)} ›`;
+export const notesCountText = (count) => `${notesChipText(count)} ›`;
 /** The countdown before the opening is sent. */
 export const holdingLine = (seconds) => `${seconds} 秒后发出`;
 export const WITHDRAW = "撤回";
@@ -85,7 +90,11 @@ export const firstErrandText = (n) => `${n.x} 只会说卡片上给你看过的�
 
 // ── B's own conversation with Y
 /** The received card once the opening is posted (beside it, `VIEW_THREAD`). */
-export const receivedText = (n) => `${n.a} 的 ${n.x} 替 ${n.a} 来找 ${n.y} 谈一件事。你可以直接在那段对话里说。`;
+export const receivedText = (n) => `${receivedWho(n)} ${receivedWhy(n)}。${RECEIVED_SAY_THERE}`;
+/** The same sentence in the card's three places (design A): the header's two lines and the body line. */
+export const receivedWho = (n) => `${n.a} 的 ${n.x}`;
+export const receivedWhy = (n) => `替 ${n.a} 来找 ${n.y} 谈一件事`;
+export const RECEIVED_SAY_THERE = "你可以直接在那段对话里说。";
 export const RECEIVED_DONE = "已谈完";
 export const RECEIVED_ENDED_SELF = "已结束。";
 export const RECEIVED_ENDED_OTHER = "对方结束了这次对话。";

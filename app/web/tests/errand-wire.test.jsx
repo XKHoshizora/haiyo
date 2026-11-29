@@ -12,8 +12,13 @@ import { A1, AG1, BO, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrinci
 import { NOW, click, elapse, installBrowser, openApp } from "./harness.jsx";
 import * as M from "../src/data/model.js";
 import { errandBanner } from "../src/state/social.js";
+import { forgetErrandHintMemory } from "../src/data/errandHint.js";
 
-beforeEach(installBrowser);
+beforeEach(() => {
+  installBrowser();
+  localStorage.clear();
+  forgetErrandHintMemory();
+});
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
@@ -204,23 +209,25 @@ describe("A's own conversation reads every field it uses", () => {
 
   it("`errand`: state, target, opening, holdUntil, notes (kind, id, vault, how, text), first; then conversationId once sent", async () => {
     const { api } = await openOwn([...BASE, card(3, "errand", E1, ERRAND_HOLDING), card(4, "errand", E2, ERRAND_OPEN)]);
-    // target (AgentCard: displayName, ownerName, handle) → the title.
-    expect(inLi(3).getByText("托办 · 阿波 的 小米 @bo.xiaomi")).toBeTruthy();
+    // target (AgentCard: displayName, ownerName, handle) → the card's name; displayName and ownerName → its head (design A).
+    expect(li(3).querySelector(".errand-card").getAttribute("aria-label")).toBe("托办 · 阿波 的 小米 @bo.xiaomi");
+    expect([...li(3).querySelectorAll(".errand-head .errand-who > *")].map((x) => x.textContent)).toEqual(["发给 小米", "阿波 的 Agent"]);
     // opening → whole, as plain text; state holding + holdUntil → the count on the service's clock, and 撤回.
     expect(inLi(3).getByText(OPENING)).toBeTruthy();
     expect(inLi(3).getByText("10 秒后发出")).toBeTruthy();
     await elapse(2000);
     expect(inLi(3).getByText("8 秒后发出")).toBeTruthy();
     // notes: vault → the counters (2 in the 保险箱, 2 of the memory); how `typed` → its group; text null → changed since.
-    expect(inLi(3).getByRole("button", { name: "用到了保险箱里的 2 条 ›" })).toBeTruthy();
-    await click(inLi(3).getByRole("button", { name: "参考了 2 条记忆 ›" }));
+    expect(inLi(3).getByRole("button", { name: "用到了保险箱里的 2 条" })).toBeTruthy();
+    await click(inLi(3).getByRole("button", { name: "参考了 2 条记忆" }));
     expect(within(inLi(3).getByRole("list", { name: "你这句话里说到的" })).getByText("我对花生过敏")).toBeTruthy();
     expect(within(inLi(3).getByRole("list", { name: "记忆" })).getByText("主人周末买菜")).toBeTruthy();
     expect(within(inLi(3).getByRole("list", { name: "保险箱里的" })).getByText("这条后来改过")).toBeTruthy();
     // kind and id → the per-note route (这次别说 on a vault note while held).
     await click(within(inLi(3).getByText("体检报告：花生过敏").closest("li")).getByRole("button", { name: "这次别说" }));
     expect(api.sayErrandNote).toHaveBeenCalledWith(E1, "owner", "n-vault", false);
-    // first → the one-time line.
+    // The one-time line: design A shows it once per person per browser, under the first card seen held (data/errandHint.js), whatever
+    // `first` says — here the first held card is also the one the service marks first.
     expect(li(3).querySelector(".errand-first")).toBeTruthy();
     expect(li(4).querySelector(".errand-first")).toBeNull();
     await click(inLi(3).getByRole("button", { name: "撤回" }));
@@ -259,7 +266,8 @@ describe("A's own conversation reads every field it uses", () => {
 
   it("`targetName`: with Y no longer to be found by A (`target` null), the card is still drawn and names Y as the errand was asked", async () => {
     await openOwn([...BASE, card(3, "errand", E2, { ...ERRAND_OPEN, target: null, targetName: "小米" })]);
-    expect(inLi(3).getByText("托办 · 小米")).toBeTruthy();
+    expect(li(3).querySelector(".errand-card").getAttribute("aria-label")).toBe("托办 · 小米");
+    expect(li(3).querySelector(".errand-who-1").textContent).toBe("发给 小米");
     expect(li(3).textContent).toContain("已发给 小米");
   });
 
@@ -288,9 +296,9 @@ describe("A's own conversation reads every field it uses", () => {
 describe("B's own conversation reads `errand_received`", () => {
   it("askedBy (owner, agent), conversationId, state, cause, endedBy", async () => {
     await openOwn([wire(A1, 1, ME_ID, "早"), card(2, "errand_received", E3, RECEIVED_DONE), card(3, "errand_received", E1, RECEIVED_ENDED)]);
-    // askedBy → who came; state done + conversationId → 已谈完 · 查看对话.
+    // askedBy → who came; state done + conversationId → 已谈完 and 查看对话.
     expect(li(2).querySelector(".errand-received-text").textContent).toBe("阿波 的 小米 替 阿波 来找 小助手 谈一件事。你可以直接在那段对话里说。");
-    expect(li(2).querySelector(".errand-received-state").textContent).toBe("已谈完 · 查看对话");
+    expect(li(2).querySelector(".errand-received-state").textContent).toBe("已谈完");
     expect(inLi(2).getByRole("link", { name: "查看对话" }).getAttribute("href")).toBe(`/chat/${S2}`);
     // state ended, cause null, endedBy "other" → 对方结束了这次对话。
     expect(li(3).querySelector(".errand-received-state").textContent).toBe("对方结束了这次对话。");

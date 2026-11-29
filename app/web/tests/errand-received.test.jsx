@@ -57,10 +57,31 @@ describe("B's card", () => {
     expect(card.getByRole("link", { name: "查看对话" }).getAttribute("href")).toBe(`/chat/${S1}`);
   });
 
-  it("done: 已谈完 · 查看对话", async () => {
+  it("design A: the head (the asking Agent's face, 「阿波 的 小米」, 「替 阿波 来找 小助手 谈一件事」), the body line, 查看对话 › at the footer's right", async () => {
+    await openOwn([...BASE, received(3)]);
+    const head = [...li(3).querySelectorAll(".errand-head .errand-who > *")].map((x) => x.textContent);
+    expect(head).toEqual(["阿波 的 小米", "替 阿波 来找 小助手 谈一件事"]);
+    expect(li(3).querySelector(".errand-head .avatar")).toBeTruthy();
+    expect(li(3).querySelector(".errand-received-body").textContent).toBe("你可以直接在那段对话里说。");
+    expect(li(3).querySelector(".errand-foot .errand-foot-actions a").textContent).toBe("查看对话");
+    // (The sentence is said once to a screen reader: the face's split copy of it is hidden from it.)
+    expect(li(3).querySelector(".errand-head").getAttribute("aria-hidden")).toBe("true");
+    expect(li(3).querySelector(".errand-received-body").getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("done: 已谈完 at the footer's left, 查看对话 at its right", async () => {
     await openOwn([...BASE, received(3, { state: "done" })]);
-    expect(li(3).querySelector(".errand-received-state").textContent).toBe("已谈完 · 查看对话");
+    expect(li(3).querySelector(".errand-foot .errand-received-state").textContent).toBe("已谈完");
+    expect(li(3).querySelector(".errand-foot .errand-foot-actions a").textContent).toBe("查看对话");
     expect(within(li(3)).getByRole("link", { name: "查看对话" })).toBeTruthy();
+  });
+
+  it("ended: the head still says who came (to a screen reader too), no body line, no link", async () => {
+    await openOwn([...BASE, received(3, { state: "ended", endedBy: "you" })]);
+    expect(li(3).querySelector(".errand-head").getAttribute("aria-hidden")).toBeNull();
+    expect(li(3).textContent).toContain("阿波 的 小米");
+    expect(li(3).textContent).not.toContain("你可以直接在那段对话里说。");
+    expect(within(li(3)).queryByRole("link")).toBeNull();
   });
 
   it("ended by me (`endedBy: \"you\"`): 已结束。; by the other side (`\"other\"`): 对方结束了这次对话。; an end the card does not say whose (null): 已结束。", async () => {
@@ -100,7 +121,8 @@ describe("B's card", () => {
   it("re-published with the same seq (its state changed), the card changes on screen", async () => {
     const { transport } = await openOwn([...BASE, received(3)]);
     await push(transport, { type: "message", message: received(3, { state: "done" }) });
-    expect(li(3).querySelector(".errand-received-state").textContent).toBe("已谈完 · 查看对话");
+    expect(li(3).querySelector(".errand-received-state").textContent).toBe("已谈完");
+    expect(within(li(3)).getByRole("link", { name: "查看对话" })).toBeTruthy();
   });
 
   // Re-review M1: the service writes B's card only once the opening is posted (design §3.6); the web fails closed on any other state, so a
@@ -239,9 +261,11 @@ describe("我的 Agent 发出的申请", () => {
 describe("styles", () => {
   it("the card fits a 360px column and its link wraps; 撤回申请 is a 44px target on a coarse pointer or a narrow screen", () => {
     const rules = [...stylesheet(), ...parseCss(read("src/styles/social.css"))];
-    const card = rulesFor(rules, ".errand-received-card", null).map((r) => r.decl);
-    expect(card.some((d) => d.width === "min(420px, 100%)")).toBe(true);
-    expect(card.some((d) => d["overflow-wrap"] === "anywhere")).toBe(true);
+    // (B's card is an `.errand-face` in an `.errand-row`: the A card's tests pin their column, width and wrapping.)
+    const face = rulesFor(rules, ".errand-face", null).map((r) => r.decl);
+    expect(face.some((d) => d["overflow-wrap"] === "anywhere")).toBe(true);
+    expect(rulesFor(rules, ".errand-row > .errand-face", null).some((r) => r.decl["max-width"] === "100%")).toBe(true);
+    expect(rulesFor(rules, ".errand-received-state", null).some((r) => r.decl["overflow-wrap"] === "anywhere")).toBe(true);
     expect(rulesFor(rules, ".errand-ask-row .btn", "(pointer: coarse), (max-width: 480px)").some((r) => r.decl["min-height"] === "44px")).toBe(true);
   });
 });

@@ -19,10 +19,11 @@ import {
   vaultAsk,
   vaultTold,
 } from "../data/errandCopy.js";
+import { Lock } from "../icons.js";
 import { socialOn } from "../state/social.js";
 import { Btn } from "../ui/primitives.jsx";
 import { useDecision } from "./AgentChatBits.jsx";
-import { cardNames, errandCardOf, errandEnded } from "./ErrandCard.jsx";
+import { ErrandHead, cardNames, errandCardOf, errandEnded } from "./ErrandCard.jsx";
 
 const NOTE_KINDS = new Set(["owner", "self"]);
 /**
@@ -78,13 +79,18 @@ export function ErrandVaultCard({ msg, conv }) {
   const one = (note, say) => press(`${keyOf(note)}:${say}`, () => actions.sayErrandNote(errandId, note.kind, note.id, say), [keyOf(note)], say);
   const all = (say) => press(`all:${say}`, () => actions.sayErrandNotes(errandId, say), waiting.map(keyOf), say);
   const said = (kind) => (kind === "told" ? (names.y ? vaultTold(names) : vaultTold(names).replace(/\s+$/, "")) : kind === "later" ? VAULT_AFTER_SENT : VAULT_NOT_SAID);
+  // The question only beside its answers: with the site's Agent social switch off nothing can be answered, and lapsed nothing waits.
+  const asking = open && waiting.length > 0 && offered;
   return (
-    <li className="msg-memory" data-msg={msg.id}>
-      <div className="card errand-vault-card" ref={cardRef} tabIndex={-1} aria-label={VAULT_LEAD}>
-        <div className="card-head">
-          <strong>{VAULT_LEAD}</strong>
-        </div>
-        <ul className="errand-vault-notes">
+    <li className="msg-memory errand-row" data-msg={msg.id}>
+      <div className="errand-face errand-vault-card" ref={cardRef} tabIndex={-1} aria-label={VAULT_LEAD}>
+        <ErrandHead
+          icon={<Lock size={16} />}
+          line1={VAULT_LEAD}
+          line2={asking && names.y ? <span className="errand-vault-ask">{vaultAsk(names)}</span> : null}
+          wrap
+        />
+        <ul className="errand-vault-notes errand-body">
           {notes.map((note) => {
             const got = outcome(note);
             return (
@@ -109,25 +115,23 @@ export function ErrandVaultCard({ msg, conv }) {
             );
           })}
         </ul>
-        {/* Lapsed: said whatever was answered (the brief's copy). */}
+        {/* Lapsed: said whatever was answered (the brief's copy). Else 都不说 / 都说 at the right, the affirmative last. */}
         {!open ? (
-          <p className="muted errand-vault-ask">{VAULT_LAPSED}</p>
+          <div className="errand-foot">
+            <p className="errand-foot-state errand-vault-lapsed">{VAULT_LAPSED}</p>
+          </div>
         ) : (
-          waiting.length > 0 && (
-            <>
-              {offered && (
-                <div className="card-actions">
-                  <Btn disabled={busy !== null} onClick={() => all(true)}>
-                    {VAULT_SAY_ALL}
-                  </Btn>
-                  <Btn disabled={busy !== null} onClick={() => all(false)}>
-                    {VAULT_SAY_NONE}
-                  </Btn>
-                </div>
-              )}
-              {/* (The question only beside its answers: with the site's Agent social switch off nothing can be answered.) */}
-              {offered && names.y && <p className="muted errand-vault-ask">{vaultAsk(names)}</p>}
-            </>
+          asking && (
+            <div className="errand-foot errand-foot-end">
+              <div className="errand-foot-actions">
+                <Btn disabled={busy !== null} onClick={() => all(false)}>
+                  {VAULT_SAY_NONE}
+                </Btn>
+                <Btn disabled={busy !== null} onClick={() => all(true)}>
+                  {VAULT_SAY_ALL}
+                </Btn>
+              </div>
+            </div>
           )
         )}
         {refusal && (

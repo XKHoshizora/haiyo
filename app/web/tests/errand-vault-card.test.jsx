@@ -273,9 +273,25 @@ describe("the vault card", () => {
 
   it("its controls are 44px targets on a coarse pointer or a narrow screen, and it fits a 360px column", async () => {
     await openChat([...BASE, vaultCard(4)]);
-    expect(li(4).querySelector(".errand-vault-card")).toBeTruthy();
+    expect(li(4).querySelector(".errand-face.errand-vault-card")).toBeTruthy();
+    expect(li(4).classList.contains("errand-row")).toBe(true);
     const rules = parseCss(read("src/styles/social.css"));
-    expect(rulesFor(rules, ".errand-vault-card .btn", "(pointer: coarse), (max-width: 480px)").some((r) => r.decl["min-height"] === "44px")).toBe(true);
-    expect(rulesFor(rules, ".errand-vault-card", null).some((r) => r.decl.width === "min(420px, 100%)" && r.decl["overflow-wrap"] === "anywhere")).toBe(true);
+    expect(rulesFor(rules, ".errand-face .btn", "(pointer: coarse), (max-width: 480px)").some((r) => r.decl["min-height"] === "44px")).toBe(true);
+    expect(rulesFor(rules, ".errand-face", null).some((r) => r.decl["overflow-wrap"] === "anywhere")).toBe(true);
+    expect(rulesFor(rules, ".errand-row > .errand-face", null).some((r) => r.decl["max-width"] === "100%")).toBe(true);
+  });
+
+  it("design A: the head (the lock, the lead, the question while it is asked), the notes, then 都不说 / 都说 at the footer's right, the affirmative last", async () => {
+    await openChat([...BASE, vaultCard(4)]);
+    expect(li(4).querySelector(".errand-head .errand-head-icon svg")).toBeTruthy();
+    const head = [...li(4).querySelectorAll(".errand-head .errand-who > *")].map((x) => x.textContent);
+    expect(head).toEqual(["这些在保险箱里，这次可能用得上：", "要告诉 小米 吗？不选也会先办着。"]);
+    expect([...li(4).querySelectorAll(".errand-foot .errand-foot-actions button")].map((b) => b.textContent)).toEqual(["都不说", "都说"]);
+  });
+
+  it("lapsed: 「这次已经结束，不用选了。」 at the footer's left, no question in the head", async () => {
+    await openChat([...BASE, vaultCard(4, { open: false })]);
+    expect(li(4).querySelector(".errand-foot .errand-foot-state").textContent).toBe("这次已经结束，不用选了。");
+    expect(li(4).querySelectorAll(".errand-head .errand-who > *")).toHaveLength(1);
   });
 });

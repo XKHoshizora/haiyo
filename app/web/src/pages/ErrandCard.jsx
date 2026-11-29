@@ -2,6 +2,9 @@
 // (plan X17; wire: app/service/README.md "Errands", the `errand` event's `system.card`, sent to A alone). System wording only, every
 // sentence from data/errandCopy.js; the one text that is not is the opening, X's own words, shown whole and as plain text before it
 // leaves. The note list says what travels with it, by id and version: a note changed since reads text-free.
+// Design A (the owner's choice, 2026-11-30): "like a message waiting to be sent" — in the Agent's bubble column, a head (the recipient's
+// avatar, 发给 {Y}, whose Agent), the words at a message's size, the note chips, while held a draining bar and the footer (the countdown,
+// 撤回), once sent 已发给 {Y} and 查看对话; the one-time hint under the first held card instead of a sentence on every card's face.
 import React, { useEffect, useId, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { socialErrorText } from "../data/errorTexts.js";
@@ -16,19 +19,24 @@ import {
   VIEW_THREAD,
   WITHDRAW,
   cardTitle,
+  cardTo,
+  cardWhose,
   draftingLine,
   firstErrandText,
   holdingLine,
-  notesCountText,
+  lineText,
+  notesChipText,
   openingLead,
   sentLine,
-  vaultCountText,
+  vaultChipText,
 } from "../data/errandCopy.js";
-import { nameOf } from "../state/selectors.js";
+import { readErrandHint, writeErrandHint } from "../data/errandHint.js";
+import { Check, ChevronRight, Info, Lock, X } from "../icons.js";
+import { isMyAgent, nameOf } from "../state/selectors.js";
 import { socialOn } from "../state/social.js";
-import { Btn, TextLink } from "../ui/primitives.jsx";
+import { Avatar, Btn, IconBtn, TextLink } from "../ui/primitives.jsx";
 import { VAULTED } from "./ShownNotes.jsx";
-import { useDecision } from "./AgentChatBits.jsx";
+import { Dots, useDecision } from "./AgentChatBits.jsx";
 
 /**
  * The names a sentence of an errand takes, from its card (`card.target` is Y's AgentCard while A may still find Y; else `targetName`, Y's
@@ -77,8 +85,11 @@ export function errandEnded(conv, errandId) {
   );
 }
 
-/** 查看对话 (or `children`): opens S (the conversation of the two Agents), or asks for it first when this page has not heard of it yet. */
-export function ThreadLink({ conversationId, children = VIEW_THREAD }) {
+/**
+ * 查看对话 (or `children`): opens S (the conversation of the two Agents), or asks for it first when this page has not heard of it yet.
+ * `more`: drawn with a › after it (a card's footer), which is not part of its name.
+ */
+export function ThreadLink({ conversationId, children = VIEW_THREAD, more = false, className = "" }) {
   const { state, dispatch, actions } = useStore();
   const open = (event) => {
     event.preventDefault();
@@ -89,9 +100,35 @@ export function ThreadLink({ conversationId, children = VIEW_THREAD }) {
     }
   };
   return (
-    <TextLink href={`/chat/${conversationId}`} onClick={open}>
+    <TextLink href={`/chat/${conversationId}`} onClick={open} className={className}>
       {children}
+      {more && <ChevronRight size={14} aria-hidden="true" className="errand-more" />}
     </TextLink>
+  );
+}
+
+/**
+ * The head of an errand's card (design A): a picture — an Agent's avatar, or `icon` — then two lines; `title`: the hover text of the lines
+ * (A's card: the recipient's @handle, which is not on the card's face). `wrap`: the lines wrap (a sentence) rather than end in an ellipsis
+ * (a name). `hidden`: the head is said elsewhere to a screen reader (B's card: the whole sentence).
+ */
+export function ErrandHead({ agentId = null, name = "", icon = null, line1, line2 = null, title, wrap = false, hidden = false }) {
+  return (
+    <div className={`errand-head${wrap ? " errand-head-wrap" : ""}`} aria-hidden={hidden ? "true" : undefined}>
+      {icon ? (
+        <span className="errand-head-icon" aria-hidden="true">
+          {icon}
+        </span>
+      ) : (
+        <span className="errand-head-face" aria-hidden="true">
+          <Avatar id={agentId ?? undefined} name={name} size={32} />
+        </span>
+      )}
+      <div className="errand-who" title={title}>
+        <strong className="errand-who-1">{line1}</strong>
+        {line2 && <span className="errand-who-2">{line2}</span>}
+      </div>
+    </div>
   );
 }
 
@@ -114,6 +151,70 @@ function useSecondsLeft(until) {
     return () => clearTimeout(timer);
   });
   return left;
+}
+
+/** The hold the service runs by default (`ERRANDS.holdSeconds`, 10): the bar's full length when the card is first seen with less left. */
+const HOLD_MS = 10_000;
+/** Each held window's length as this page first saw it (`errandId:holdUntil` → ms): a card drawn again does not start its bar again. */
+const holdSpans = new Map();
+
+/**
+ * The bar that drains over the hold window (design A), from the same deadline and the same clock as the countdown: it starts at the share of
+ * the window left (the window's length is not on the wire: the default hold, or what was left at first sight when that is more) and runs to
+ * empty at `until`. With reduced motion it does not move by itself: it steps with the seconds the countdown shows.
+ */
+function HoldBar({ errandId, until, left }) {
+  const at = Date.parse(until);
+  const key = `${errandId}:${until}`;
+  const remaining = Math.max(0, at - serverNow());
+  if (!holdSpans.has(key)) holdSpans.set(key, Math.max(HOLD_MS, remaining));
+  const span = holdSpans.get(key);
+  // (Fixed for the bar's life: a re-render does not restart its animation.)
+  const [start] = useState(() => ({ from: Math.min(1, remaining / span), ms: Math.round(remaining) }));
+  const style = { "--errand-from": start.from, "--errand-ms": `${start.ms}ms`, "--errand-left": Math.min(1, (left * 1000) / span) };
+  return (
+    <div className="errand-hold-bar" aria-hidden="true">
+      <i style={style} />
+    </div>
+  );
+}
+
+/**
+ * The one-time hint (data/errandHint.js): shown under the card of `errandId` when that is the first card this person sees held in this
+ * browser, until it is closed. `holding`: this card is held now (only then may it take the hint).
+ */
+function useFirstHint(who, errandId, holding) {
+  const [record, setRecord] = useState(() => readErrandHint(who));
+  useEffect(() => {
+    if (!holding || typeof errandId !== "string") return;
+    const now = readErrandHint(who);
+    if (now !== null) {
+      setRecord(now);
+      return;
+    }
+    const taken = { errandId, dismissed: false };
+    writeErrandHint(who, taken);
+    setRecord(taken);
+  }, [who, errandId, holding]);
+  const shown = record !== null && !record.dismissed && record.errandId === errandId;
+  const dismiss = () => {
+    const closed = { errandId, dismissed: true };
+    writeErrandHint(who, closed);
+    setRecord(closed);
+  };
+  return [shown, dismiss];
+}
+
+/** The latest ending line held for errand `errandId` in `conv` (its code), or null. */
+function endingCodeOf(conv, errandId) {
+  const lists = [conv.window?.messages, conv.messages].filter(Array.isArray);
+  for (const list of lists) {
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      const m = list[i];
+      if (m.kind === "system" && m.system?.event === "errand_line" && m.system.errandId === errandId && ENDING_LINES.has(m.system.card?.code)) return m.system.card.code;
+    }
+  }
+  return null;
 }
 
 /** Which group of the list a note is in: what A typed, what is in the 保险箱, the rest of the memory. */
@@ -239,16 +340,22 @@ export function ErrandCard({ msg, conv }) {
   const card = msg.system.card;
   const errandId = msg.system.errandId;
   const left = useSecondsLeft(card.state === "holding" ? card.holdUntil : null);
-  // Y as A may find Y now, or else by the name stored with the errand (`targetName`); with neither, nothing to name: not drawn.
-  if ((!card.target || typeof card.target !== "object") && typeof card.targetName !== "string") return null;
-  const names = cardNames(state, conv, card);
-  const notes = notesOf(card);
-  const vaultCount = notes.filter((n) => n.vault).length;
-  const memoryCount = notes.length - vaultCount;
   // An ending held for the errand (its line) stands over a copy of the card that did not follow: nothing is offered again.
   const ended = card.state === "ended" || errandEnded(conv, errandId);
   // The window runs: the countdown, 撤回 and 这次别说 (none once it is over: the service posts the opening now).
   const holding = !ended && card.state === "holding" && left > 0;
+  const drawn = (card.target && typeof card.target === "object") || typeof card.targetName === "string";
+  const [hintShown, dismissHint] = useFirstHint(state.account?.id ?? null, errandId, holding && drawn);
+  // Y as A may find Y now, or else by the name stored with the errand (`targetName`); with neither, nothing to name: not drawn.
+  if (!drawn) return null;
+  const names = cardNames(state, conv, card);
+  const notes = notesOf(card);
+  const vaultCount = notes.filter((n) => n.vault).length;
+  const memoryCount = notes.length - vaultCount;
+  const targetId = typeof card.target?.id === "string" ? card.target.id : null;
+  const mineY = (targetId !== null && isMyAgent(state, targetId)) || (typeof card.target?.ownerId === "string" && card.target.ownerId === state.account?.id);
+  // The ending's own sentence (its line held here, else the card's reason when that is a line's code), said in the footer.
+  const endingCode = ended ? (endingCodeOf(conv, errandId) ?? (ENDING_LINES.has(card.reason) ? card.reason : null)) : null;
   const hasOpening = typeof card.opening === "string" && card.opening !== "";
   const sentTo = (SENT.has(card.state) || card.state === "ended") && typeof card.conversationId === "string" ? card.conversationId : null;
   // No button whose route answers 404 while the site's Agent social switch is off.
@@ -281,64 +388,103 @@ export function ErrandCard({ msg, conv }) {
       ),
     );
   };
-  // Both counters are said wherever the opening is (the brief's copy, a 0 included); one of 0 has nothing to open, so it is text.
-  const counter = (count, text) =>
-    count > 0 ? (
-      <button type="button" className="errand-counter" aria-expanded={listOpen} aria-controls={listOpen ? listId : undefined} onClick={() => setListOpen((was) => !was)}>
-        {text}
+  // A chip a kind of note (design A): only when it has something to open — a count of 0 draws no chip. Either opens the note list.
+  const chip = (count, text, icon) =>
+    count > 0 && (
+      <button
+        type="button"
+        className="errand-chip errand-counter"
+        aria-expanded={listOpen}
+        aria-controls={listOpen ? listId : undefined}
+        onClick={() => setListOpen((was) => !was)}
+      >
+        {icon}
+        <span>{text}</span>
       </button>
-    ) : (
-      <span className="errand-counter-none muted">{text}</span>
     );
+  const chips = hasOpening && (vaultCount > 0 || memoryCount > 0);
+  // Withdrawn or ended before it was posted: the words never left, so they are drawn in the quiet colour.
+  const unsent = ended && !sentTo;
+  // The footer's left side: the countdown, that it was sent, or how it ended (its line's own sentence).
+  const footState = holding ? (
+    <span className="errand-foot-state errand-countdown">{holdingLine(left)}</span>
+  ) : endingCode ? (
+    <span className="errand-foot-state errand-ending">{lineText(endingCode, names)}</span>
+  ) : sentTo ? (
+    <span className="errand-foot-state errand-sent">
+      <Check size={15} aria-hidden="true" />
+      <span className="errand-sent-text">{sentLine(names.y)}</span>
+    </span>
+  ) : null;
+  const footActions = holding ? (
+    withdrawOffered && (
+      <Btn disabled={busy !== null} onClick={() => act("withdraw", () => actions.withdrawErrand(errandId))}>
+        {busy === "withdraw" ? "处理中…" : WITHDRAW}
+      </Btn>
+    )
+  ) : sentTo ? (
+    <>
+      <ThreadLink conversationId={sentTo} more className="errand-thread-link" />
+      {endOffered && (
+        <Btn disabled={busy !== null} onClick={() => act("end", () => actions.endErrand(errandId))}>
+          {busy === "end" ? "处理中…" : END}
+        </Btn>
+      )}
+    </>
+  ) : null;
   return (
-    <li className="msg-memory" data-msg={msg.id}>
-      <div className="card errand-card" ref={cardRef} tabIndex={-1} aria-label={cardTitle(names)}>
-        <div className="card-head">
-          <strong>{cardTitle(names)}</strong>
-        </div>
-        {card.state === "drafting" && <p className="muted">{draftingLine(names)}</p>}
-        {hasOpening && (
-          <>
-            {!sentTo && <p className="errand-lead">{openingLead(names)}</p>}
-            <p className="errand-opening">{card.opening}</p>
-          </>
-        )}
-        {hasOpening && (
-          <p className="errand-counters">
-            {counter(vaultCount, vaultCountText(vaultCount))}{" "}
-            {counter(memoryCount, notesCountText(memoryCount))}
+    <li className="msg-memory errand-row" data-msg={msg.id}>
+      {/* The card's name keeps 托办 and the recipient with the @handle (the face shows neither the word nor the handle). */}
+      <div className="errand-face errand-card" ref={cardRef} tabIndex={-1} aria-label={cardTitle(names)}>
+        <ErrandHead
+          agentId={targetId}
+          name={names.y}
+          line1={cardTo(names)}
+          line2={cardWhose(names, mineY)}
+          title={names.yHandle ? `@${names.yHandle}` : undefined}
+        />
+        {card.state === "drafting" && (
+          <p className="errand-drafting">
+            <Dots />
+            <span>{draftingLine(names)}</span>
           </p>
         )}
+        {hasOpening && (
+          <div className="errand-body">
+            {/* (Who will say it: the conversation's Agent; said to a screen reader before the words, as the face's lead used to.) */}
+            {!sentTo && <span className="sr-only errand-lead">{openingLead(names)}</span>}
+            <p className={`errand-opening${unsent ? " errand-opening-unsent" : ""}`}>{card.opening}</p>
+          </div>
+        )}
+        {chips && (
+          <div className="errand-chips">
+            {chip(vaultCount, vaultChipText(vaultCount), <Lock size={13} aria-hidden="true" />)}
+            {chip(memoryCount, notesChipText(memoryCount), null)}
+          </div>
+        )}
         {listOpen && <NoteList id={listId} notes={notes} conv={conv} errandId={errandId} holding={holding} offered={offered} />}
-        {holding && (
-          <div className="card-actions">
-            <span className="muted">{holdingLine(left)}</span>
-            {withdrawOffered && (
-              <Btn disabled={busy !== null} onClick={() => act("withdraw", () => actions.withdrawErrand(errandId))}>
-                {busy === "withdraw" ? "处理中…" : WITHDRAW}
-              </Btn>
-            )}
+        {holding && <HoldBar key={card.holdUntil} errandId={errandId} until={card.holdUntil} left={left} />}
+        {(footState || footActions) && (
+          <div className="errand-foot">
+            {footState ?? <span className="errand-foot-state" />}
+            {footActions && <div className="errand-foot-actions">{footActions}</div>}
           </div>
         )}
-        {sentTo && (
-          <div className="card-actions">
-            <span className="muted">
-              {sentLine(names.y)} · <ThreadLink conversationId={sentTo} />
-            </span>
-            {endOffered && (
-              <Btn disabled={busy !== null} onClick={() => act("end", () => actions.endErrand(errandId))}>
-                {busy === "end" ? "处理中…" : END}
-              </Btn>
-            )}
-          </div>
-        )}
-        {card.first === true && <p className="muted errand-first">{firstErrandText(names)}</p>}
         {refusal && ((tried === "withdraw" && withdrawOffered) || (tried === "end" && endOffered)) && (
           <p className="field-msg" role="alert">
             {refusal}
           </p>
         )}
       </div>
+      {hintShown && (
+        <div className="errand-hint" role="note">
+          <Info size={15} aria-hidden="true" className="errand-hint-icon" />
+          <p className="errand-first">{firstErrandText(names)}</p>
+          <IconBtn label="关闭" className="errand-hint-close" onClick={dismissHint}>
+            <X size={16} aria-hidden="true" />
+          </IconBtn>
+        </div>
+      )}
     </li>
   );
 }

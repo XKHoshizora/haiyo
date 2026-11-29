@@ -4,9 +4,19 @@
 // them, drawn as text; its one link is 查看对话.
 import React from "react";
 import { useStore } from "../data/store.jsx";
-import { RECEIVED_DONE, RECEIVED_ENDED_OTHER, RECEIVED_ENDED_SELF, receivedCause, receivedStopped, receivedText } from "../data/errandCopy.js";
+import {
+  RECEIVED_DONE,
+  RECEIVED_ENDED_OTHER,
+  RECEIVED_ENDED_SELF,
+  RECEIVED_SAY_THERE,
+  receivedCause,
+  receivedStopped,
+  receivedText,
+  receivedWho,
+  receivedWhy,
+} from "../data/errandCopy.js";
 import { nameOf } from "../state/selectors.js";
-import { ThreadLink } from "./ErrandCard.jsx";
+import { ErrandHead, ThreadLink } from "./ErrandCard.jsx";
 
 /** A name of `askedBy` as the service sends it: the display name itself, or a principal-like object with one. */
 const nameIn = (value) =>
@@ -49,27 +59,29 @@ export function ErrandReceivedCard({ msg, conv }) {
   const names = receivedNames(state, conv, card);
   const s = typeof card.conversationId === "string" && card.conversationId !== "" ? card.conversationId : null;
   const ending = receivedState(card, names);
+  const open = card.state !== "ended";
+  const link = s && (ending ? ending.link : true);
   return (
-    <li className="msg-memory" data-msg={msg.id}>
-      <div className="card errand-received-card">
+    <li className="msg-memory errand-row" data-msg={msg.id}>
+      <div className="errand-face errand-received-card">
+        {/* The whole sentence, as one, for a screen reader (the face splits it into the head's two lines and the body line). */}
+        {open && <p className="sr-only errand-received-text">{receivedText(names)}</p>}
+        <ErrandHead name={names.x} line1={receivedWho(names)} line2={receivedWhy(names)} wrap hidden={open} />
         {/* (Once it ended, the card no longer invites me to write there: it says how it ended.) */}
-        {card.state !== "ended" && <p className="errand-received-text">{receivedText(names)}</p>}
-        {ending ? (
-          <p className="muted errand-received-state">
-            {ending.text}
-            {ending.link && s && (
-              <>
-                {" · "}
-                <ThreadLink conversationId={s} />
-              </>
-            )}
+        {open && (
+          <p className="errand-body errand-received-body" aria-hidden="true">
+            {RECEIVED_SAY_THERE}
           </p>
-        ) : (
-          s && (
-            <p className="errand-received-link">
-              <ThreadLink conversationId={s} />
-            </p>
-          )
+        )}
+        {(ending || link) && (
+          <div className="errand-foot">
+            {ending ? <p className="errand-foot-state errand-received-state">{ending.text}</p> : <span className="errand-foot-state" />}
+            {link && (
+              <div className="errand-foot-actions">
+                <ThreadLink conversationId={s} more className="errand-thread-link" />
+              </div>
+            )}
+          </div>
         )}
       </div>
     </li>

@@ -62,7 +62,7 @@ export function Thinking({ text, startOpen = false }) {
   );
 }
 
-const Dots = () => (
+export const Dots = () => (
   <span className="dots" aria-hidden="true">
     <i />
     <i />

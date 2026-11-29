@@ -67,6 +67,16 @@ describe("errandCopy", () => {
     expect(copy.sentLine("小米")).toBe("已发给 小米");
     expect(copy.cardTitle(NAMES)).toBe("托办 · 老周 的 小米 @zhou.xiaomi");
     expect(copy.receivedText(NAMES)).toBe("阿梅 的 小林 替 阿梅 来找 小米 谈一件事。你可以直接在那段对话里说。");
+    // Design A splits the same sentence over the card's head and body; the parts are the sentence's own words.
+    expect(copy.receivedWho(NAMES)).toBe("阿梅 的 小林");
+    expect(copy.receivedWhy(NAMES)).toBe("替 阿梅 来找 小米 谈一件事");
+    expect(copy.RECEIVED_SAY_THERE).toBe("你可以直接在那段对话里说。");
+    expect(copy.cardTo(NAMES)).toBe("发给 小米");
+    expect(copy.cardWhose(NAMES, false)).toBe("老周 的 Agent");
+    expect(copy.cardWhose(NAMES, true)).toBe("你的 Agent");
+    expect(copy.vaultChipText(1)).toBe("用到了保险箱里的 1 条");
+    expect(copy.notesChipText(3)).toBe("参考了 3 条记忆");
+    expect(copy.vaultCountText(1)).toBe("用到了保险箱里的 1 条 ›");
     expect(copy.headerTwoOwners(NAMES)).toBe("这是 小林 和 老周 的 小米 的对话，老周 也能看到。你发言时，对方会看到你是 小林 的主人。");
     expect(copy.contactRow(NAMES)).toBe("小林 想和 老周 的 小米 对话 · 等待同意");
     expect(copy.receivedCause("others_limit", NAMES)).toBe("今天别人能用的额度用完了");
