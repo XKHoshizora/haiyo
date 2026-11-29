@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { createAgentPort, type DbAgentPort } from "../src/agents/port-impl.ts";
+import { createAgentPort, recoverRuns, type DbAgentPort } from "../src/agents/port-impl.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import type { AgentPort } from "../src/agents/runtime/port.ts";
 import type { Config } from "../src/config.ts";
@@ -276,6 +276,27 @@ describe("ruling 3: every report knows what it covers", () => {
       ["done", null, "late"],
     ]);
     expect((await readErrand(db, e.errand.id))!.initiatorLate).toBe(0);
+  });
+});
+
+describe("review finding 4 (fixed in fix round 2): a lost final keeps B's late report owed", () => {
+  it("the final lost to a restart, then its retry failing too → the done line, and the late report still reads B's words, from the opening", async () => {
+    const r = rig();
+    const b = await signUp(app, "Xb");
+    const e = await settled(await signUp(app, "Xa"), b);
+    const ticket = (await r.port.claimNext())!;
+    expect("status" in (await r.port.begin(ticket))).toBe(false);
+    await says(b, e.s!, "我再说一句：周日也行");
+    expect((await readErrand(db, e.errand.id))!.initiatorOwed).toBe("late");
+    expect(await recoverRuns(db, configWith(), log)).toBe(1);
+    r.gateway.fail("provider_unavailable", { status: 503 });
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(await linesOf(e.errand.id)).toEqual(["done"]);
+    r.gateway.reply("对方说周六下午可以，后来又说周日也行。");
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(said(r.gateway.calls.at(-1)!)).toEqual([OPENING.replace("，", ","), ANSWER.replace("，", ","), "我再说一句:周日也行"]);
+    expect(await r.worker.runOnce()).toBe(false);
+    expect(await reportsOf(e.errand.id)).toEqual([[1, "late"]]);
   });
 });
 
