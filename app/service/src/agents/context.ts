@@ -486,8 +486,8 @@ const holdsAsk = (toolCalls: unknown): boolean => (toolCallsOf(toolCalls) ?? [])
 
 /**
  * Errands (B11; v2 §3.5): the facts of the `ask_agent` calls of the replies `rows` holds, by the run that posted each — ONE statement, made
- * only when one of them returns with such a call (no other request pays anything). The run's instruction (`errand_instructions`, its
- * `ask_run_id`; the newest when there are more), its errand when it made one of this Agent's from this conversation (whom it went to,
+ * only when one of them returns with such a call (no other request pays anything). The run's instruction (`errand_instructions` at the
+ * own conversation and the highest seq of the run's calls: the service's idempotency key, fix round 3 ruling 4), its errand when it made one of this Agent's from this conversation (whom it went to,
  * its state or how it ended), whether that instruction is its thread's latest, and that Agent's own reports to its owner (the initiator's
  * side), the newest `3`. Nothing of S is read: no message, no note, nothing of the other side's.
  */
@@ -495,18 +495,22 @@ async function askFacts(q: Queryable, run: ContextRun, rows: readonly MessageRow
   const runIds = [...new Set(rows.flatMap((r) => (r.run_id !== null && r.sender_id === run.agentId && holdsAsk(r.tool_calls) ? [r.run_id] : [])))];
   const out = new Map<string, AskRow>();
   if (runIds.length === 0) return out;
+  // Fix round 3, ruling 4: the instruction is found by what it was — the service's idempotency key, (own conversation, the highest seq of
+  // the calls the reply answered: its posting run's `call_seqs`), unique in `errand_instructions` — never by which run asked: a reply
+  // retried (重试, a new run for the same calls) after its ask succeeded is posted under another run's id and is the same instruction.
   const { rows: found } = await q.query<AskRow>(
-    `select distinct on (i.ask_run_id) i.ask_run_id::text as run_id, i.outcome, e.state, e.end_reason, ${handleOf("tp")} as to_handle,
+    `select r.id::text as run_id, i.outcome, e.state, e.end_reason, ${handleOf("tp")} as to_handle,
             e.id is not null and not exists (select 1 from errand_instructions j
                                              where j.errand_id = e.id and (j.created_at, j.id) > (i.created_at, i.id)) as latest,
             coalesce((select json_agg(json_build_object('kind', p.kind, 'text', p.text) order by p.n)
                         from (select p.kind, p.text, p.n from errand_reports p where p.errand_id = e.id and p.side = 'initiator'
                                order by p.n desc limit 3) p), '[]'::json) as reports
-       from errand_instructions i
+       from agent_runs r
+       join errand_instructions i on i.own_conversation_id = r.conversation_id
+                                 and i.max_seq = (select max(s) from unnest(r.call_seqs) as s)
        left join errands e on e.id = i.errand_id and e.initiator_id = $2 and e.own_conversation_id = $3
        left join principals tp on tp.id = e.target_id
-      where i.ask_run_id = any($1::uuid[]) and i.own_conversation_id = $3
-      order by i.ask_run_id, i.created_at desc, i.id desc`,
+      where r.id = any($1::uuid[]) and r.agent_id = $2 and r.conversation_id = $3`,
     [runIds, run.agentId, run.conversationId],
   );
   for (const f of found) out.set(f.run_id, f);

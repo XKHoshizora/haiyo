@@ -46,9 +46,13 @@ afterEach(() => {
   made = [];
 });
 const ask: AskTool = async (run) => {
+  // An instruction is (own conversation, the highest seq of the calls the reply answers), as the service's idempotency has it (A-I11):
+  // a retried reply (重试: a new run for the same calls) finds it and gets the same outcome.
+  const seq = Number((await db.query<{ s: string }>("select coalesce(max(s), 0)::text as s from agent_runs r, unnest(r.call_seqs) as s where r.id = $1", [run.runId])).rows[0]!.s);
+  const known = await db.query<{ outcome: "started" | "extended" }>("select outcome from errand_instructions where own_conversation_id = $1 and max_seq = $2", [run.conversationId, seq]);
+  if (known.rows[0]) return { state: known.rows[0].outcome };
   const next = planned.shift();
   if (!next) return { state: "not_asked" };
-  const seq = Number((await db.query<{ s: string }>("select coalesce(max(seq), 0)::text as s from messages where conversation_id = $1", [run.conversationId])).rows[0]!.s);
   const owner = (await db.query<Actor>("select id from principals where id = $1", [run.ownerId])).rows[0]!;
   const e = next.kind === "new" ? await seedErrand(app, { a: owner as Actor, b: next.b, x: run.agentId, state: "open" }) : next.errand();
   if (next.kind === "new") made.push(e);
@@ -135,6 +139,35 @@ describe("B11: ask_agent in the replay", () => {
     // The request carried reports as material: its reply is stored with the key (B3).
     const answered = (await db.query<{ material: string | null }>("select body ->> 'material' as material from messages where conversation_id = $1 and sender_id = $2 order by seq desc limit 1", [own, agent.id])).rows[0]!;
     expect(answered.material).toBe("true");
+  });
+
+  // Fix round 3, ruling 4: the replay finds the instruction by what it was — the own conversation and the highest seq of the calls the reply
+  // answered, the service's idempotency key — not by which run posted the reply.
+  it("a retried asking reply (重试 after the ask succeeded and the reply failed) is replayed with its real errand and its reports", async () => {
+    const { worker, gateway } = rig();
+    const { owner, own, agent } = await owned("rpr");
+    const b = await signUp(app, "Rpr2");
+    planned = [{ kind: "new", b }];
+    await say(owner, own, "去跟小林说周六的事");
+    gateway.callTools([{ name: ASK_AGENT, input: {} }]).fail("provider_unavailable", { status: 503 });
+    expect(await worker.runOnce()).toBe(true);
+    const first = (await db.query<{ id: string; status: string }>("select id, status from agent_runs where conversation_id = $1 and agent_id = $2 order by created_at desc limit 1", [own, agent.id])).rows[0]!;
+    expect(first.status).toBe("failed");
+    expect((await api(app, owner, "POST", `/api/conversations/${own}/runs/retry`, { runId: first.id })).status).toBe(201);
+    gateway.callTools([{ name: ASK_AGENT, input: {} }]).reply("好的，我去问问。");
+    expect(await worker.runOnce()).toBe(true);
+    const retried = (await db.query<{ id: string }>("select id from agent_runs where conversation_id = $1 and agent_id = $2 and status = 'done' order by created_at desc limit 1", [own, agent.id])).rows[0]!;
+    // The instruction names the first run (the one that asked); the reply was posted by the retry.
+    expect(retried.id).not.toBe(first.id);
+    expect((await db.query<{ ask_run_id: string }>("select ask_run_id from errand_instructions where own_conversation_id = $1", [own])).rows).toEqual([{ ask_run_id: first.id }]);
+    const e = made[0]!;
+    await settleWith(e, ["对方说周六可以。"]);
+    await say(owner, own, "后来怎么样了？");
+    gateway.reply("对方说周六可以。");
+    expect(await worker.runOnce()).toBe(true);
+    expect(askResults(gateway.calls.at(-1)!)).toEqual([
+      { about: TOOL_MATERIAL, to: await handle(e.y), status: "done", date: today(), reports: [{ kind: "final", text: "对方说周六可以。" }] },
+    ]);
   });
 
   it("only the thread's latest call in the 2 newest replies that hold one shows reports; older calls {to, status, date}", async () => {
