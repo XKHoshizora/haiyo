@@ -14,7 +14,8 @@ const THRESHOLDS = ["intentAt", "useAt", "typedAt", "namedAt", "relatedAt", "rev
 
 /**
  * The plan's Task 0.2 table, with the owner's ruling of 2026-11-29 (integration part 3, item 4: 「应该默认打开」, 「对全站开放」): both switches
- * on, `onlyOwners` empty = every owner, the four measured thresholds set, `judgePerOwnerDay` 700.
+ * on, `onlyOwners` empty = every owner, the four measured thresholds set; and the daily numbers raised by the ruling of later that day:
+ * `threadsPerDay` 50, `threadsPerTargetOwnerDay` 20, `judgePerOwnerDay` 3500.
  */
 const DEFAULTS = {
   enabled: true,
@@ -23,8 +24,8 @@ const DEFAULTS = {
   turnsPerSide: 1,
   lifetimeHours: 72,
   extensions: 2,
-  threadsPerDay: 10,
-  threadsPerTargetOwnerDay: 2,
+  threadsPerDay: 50,
+  threadsPerTargetOwnerDay: 20,
   askerTurnsPerDay: 8,
   askerShare: 0.5,
   askerTurnShare: 0.85,
@@ -51,7 +52,7 @@ const DEFAULTS = {
   nameQuarantineDays: 7,
   revealsMax: 300,
   tieMaxNotes: 2,
-  judgePerOwnerDay: 700,
+  judgePerOwnerDay: 3500,
   judgeShare: 0.2,
   notesLeaseSeconds: 120,
   sweepMs: 60_000,

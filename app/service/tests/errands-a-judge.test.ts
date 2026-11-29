@@ -37,7 +37,7 @@ const JUDGE = {
   dailyLimit: 10_000,
 };
 const judge = scriptedJudge();
-// (Integration part 3, item 4: `judgePerOwnerDay` defaults to 700 now; this file's owner day is 300, set explicitly.)
+// (Integration part 3, item 4: `judgePerOwnerDay` defaults to 3500 now; this file's owner day is 300, set explicitly.)
 const { app, db } = useApp({ env: { ...SITE_ENV, ERRANDS: JSON.stringify({ judgePerOwnerDay: 300 }) }, judge, agentWorker: false, config: { judge: JUDGE } });
 
 const lines: Array<Record<string, unknown>> = [];

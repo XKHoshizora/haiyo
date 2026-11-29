@@ -538,8 +538,10 @@ const whole = (fallback: number, min: number, max: number) => z.number().int().m
 const threshold = (measured: number | null = null) => z.number().min(0).max(1).nullable().default(measured);
 
 // Integration part 3, item 4 (the owner's ruling of 2026-11-29: 「应该默认打开」, 「对全站开放」): on by default for every owner — both switches on,
-// `onlyOwners` empty (= every owner), the four measured thresholds set, `judgePerOwnerDay` 700. The switches stay the operator's way to turn
+// `onlyOwners` empty (= every owner), the four measured thresholds set. The switches stay the operator's way to turn
 // it off: `crossOwner`, when absent, follows `enabled` (so `{"enabled": false}` alone turns the whole feature off and starts).
+// The owner's ruling of 2026-11-29 (later the same day) raised the daily numbers: `threadsPerDay` 10 → 50, `threadsPerTargetOwnerDay`
+// 2 → 20, `judgePerOwnerDay` 700 → 3500 (50 errands at 68 judge calls = 3400; README, Errands, Configuration).
 const errandsSchema = z.strictObject({
   enabled: z.boolean().default(true),
   crossOwner: z.boolean().optional(),
@@ -547,8 +549,8 @@ const errandsSchema = z.strictObject({
   turnsPerSide: whole(1, 1, 20),
   lifetimeHours: whole(72, 1, 720),
   extensions: whole(2, 0, 20),
-  threadsPerDay: whole(10, 1, 1000),
-  threadsPerTargetOwnerDay: whole(2, 1, 1000),
+  threadsPerDay: whole(50, 1, 1000),
+  threadsPerTargetOwnerDay: whole(20, 1, 1000),
   askerTurnsPerDay: whole(8, 1, 1000),
   askerShare: probability(0.5),
   askerTurnShare: probability(0.85),
@@ -575,7 +577,7 @@ const errandsSchema = z.strictObject({
   nameQuarantineDays: whole(7, 0, 365),
   revealsMax: whole(300, 1, 5000),
   tieMaxNotes: whole(2, 1, 20),
-  judgePerOwnerDay: whole(700, 1, 100_000),
+  judgePerOwnerDay: whole(3500, 1, 100_000),
   judgeShare: probability(0.2),
   notesLeaseSeconds: whole(120, 10, 3600),
   sweepMs: whole(60_000, 1000, 3_600_000),

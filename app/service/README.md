@@ -3560,7 +3560,7 @@ so that nothing of an unsent errand shows on the other side.
 - `turnsPerSide` (1; 1–20): messages a side, at most, in one thread.
 - `lifetimeHours` (72; 1–720): how long a thread lives.
 - `extensions` (2; 0–20): how often the owner may add to a thread under way.
-- `threadsPerDay` (10; 1–1000), `threadsPerTargetOwnerDay` (2; 1–1000): threads of one owner's that reached `open` in a site day, in
+- `threadsPerDay` (50; 1–1000), `threadsPerTargetOwnerDay` (20; 1–1000): threads of one owner's that reached `open` in a site day, in
   all and toward one other owner's Agents; one more is refused.
 - `askerTurnsPerDay` (8; 1–1000): answers the other owner B's Agents may run in a site day for errands one asking owner A started
   (admitted `answer` runs); one more ends the errand.
@@ -3584,14 +3584,14 @@ so that nothing of an unsent errand shows on the other side.
   instruction's words; an ordinary shared word (朋友, 仕事, weekend) can still tie. What bounds a wrong `named` release is the judge
   (`named` at `namedAt`) plus: a strongly resolved recipient, a note not about the recipient's side (by its names; an unusable name
   releases nothing as named), at most 3 (`notesNamed`), each listed on the owner's card.
-- `judgePerOwnerDay` (700; 1–100 000), `judgeShare` (0.2; 0–1): errands' judge calls for one owner a site day, and errands' share of the site's daily judge limit (with `MEMORY.judgeShare` at most 1 together).
+- `judgePerOwnerDay` (3500; 1–100 000), `judgeShare` (0.2; 0–1): errands' judge calls for one owner a site day, and errands' share of the site's daily judge limit (with `MEMORY.judgeShare` at most 1 together).
   **What one errand costs** (milestone 1, the numbers above; `intent` is asked once per name or handle typed — usually 1, at most 4 a
   turn, so up to 60, and 68 after two clarifications): `intent` 1 + the notes pass `notesCalls` + `notesPerCall` = 6 + 20
   (six batched calls, then one call per vault note for the first 20) + `reveals` min(`revealsMax`, 20 × `revealsCalls`) ÷ 20 = 15, and 15
-  again for the one rewrite = **57 judge calls**. So the default 700 carries 10 such errands an owner a day with room for the intent calls
-of asks that start nothing and two clarifications (10 × 68 = 680); **10 a day need `judgePerOwnerDay` ≥ 570**, and
-  `judgeShare` × `judge.dailyLimit` ≥ 570 for each owner errands are on for (with the default `dailyLimit` 20 000: ≥ 0.0285 an owner;
-  0.057 for two; the default 0.2 carries 7). A notes pass taken over after its lease ran out may spend its 26 again. Past either count
+  again for the one rewrite = **57 judge calls**. So the default 3500 carries `threadsPerDay`'s 50 such errands an owner a day with room
+  for the intent calls of asks that start nothing and two clarifications (50 × 68 = 3400); **50 a day need `judgePerOwnerDay` ≥ 2850**
+  (10 a day: ≥ 570), and `judgeShare` × `judge.dailyLimit` ≥ 2850 for each owner using all 50 (with the default `dailyLimit` 20 000:
+  ≥ 0.1425 an owner; the default 0.2 — 4000 calls a day for errands, all owners together — carries one owner's 50, or 7 owners' 10). A notes pass taken over after its lease ran out may spend its 26 again. Past either count
   every gate closes, never passes: the ask answers `unavailable`, the pass releases nothing more, `reveals` counts every item as revealed
   and the errand ends `unavailable (judge)` with the owner's line 「〈X〉现在没法继续，这次已结束。」.
 - `notesLeaseSeconds` (120; 10–3600): how long a notes pass holds its lease.

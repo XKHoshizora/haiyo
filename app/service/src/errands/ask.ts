@@ -125,8 +125,8 @@ interface AgentFacts {
  *  1. X deleted or paused → throws; Y gone (no Agent, deleted), or another owner's Y not discoverable to A and to X → `not_named`;
  *  2. another owner's Y (A5): `crossOwner` off → `not_named`; `reach(X, Y, 'social')`: `gone` → `not_named`, `blocked` / `barred` →
  *     `declined` when A's side closed it (`closedBySubject`: A's block or stop), else `unavailable` — what step 3 answers, not stored
- *     (integration part 4, item 2); A's daily numbers reached (`threadsReached`: threads that reached `open` today, 10 in all or 2 toward
- *     B's Agents) → `limit`; `ok` goes on; `no_access` → what B's policy gives X now (`policyGives`): let in → goes on, no row written (the
+ *     (integration part 4, item 2); A's daily numbers reached (`threadsReached`: threads that reached `open` today, `threadsPerDay` in all
+ *     (50 by default) or `threadsPerTargetOwnerDay` toward B's Agents (20)) → `limit`; `ok` goes on; `no_access` → what B's policy gives X now (`policyGives`): let in → goes on, no row written (the
  *     post writes it, A9); a request → made here, `needs_approval` (after commit B is pushed when this ask made it, and A and B refetch); a
  *     cooldown (B's decline) → `unavailable` as above;
  *  3. Y paused, with no model, or its model not there to call → `unavailable`;

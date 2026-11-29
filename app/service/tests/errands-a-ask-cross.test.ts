@@ -11,7 +11,7 @@ import { SOCIAL_ON } from "./helpers/social.ts";
 /**
  * Errands, lane A, A5 (docs/design/2026-11-28-errands-plan.md; T11, T12, T33): the ask's cross-owner step 3 — what B's policy gives X
  * when X has no row on Y (let in: on, no row written; a request: made here, `needs_approval`, B told once; A's own stop: `declined`; B's
- * cooldown, B's bar, an ended row: `unavailable`, integration part 4, item 2) — and A's daily numbers (threads that reached `open` today: 10 in all, 2 to one target owner).
+ * cooldown, B's bar, an ended row: `unavailable`, integration part 4, item 2) — and A's daily numbers (threads that reached `open` today; set here to 10 in all, 2 to one target owner — the defaults are 50 and 20).
  */
 const { app, db } = useApp({ env: SITE_ENV, config: SOCIAL_ON, agentWorker: false });
 const log = { info: () => {}, debug: () => {}, warn: () => {}, error: () => {} } as unknown as FastifyBaseLogger;
@@ -19,7 +19,8 @@ const log = { info: () => {}, debug: () => {}, warn: () => {}, error: () => {} }
 const config = (errands: Partial<Config["errands"]> = {}): Config => ({
   ...app.deps.config,
   social: { ...app.deps.config.social, enabled: true },
-  errands: { ...app.deps.config.errands, enabled: true, crossOwner: true, ...errands },
+  // The daily numbers this file tests are set here, small and explicit (10 in all, 2 to one target owner), not taken from the defaults.
+  errands: { ...app.deps.config.errands, enabled: true, crossOwner: true, threadsPerDay: 10, threadsPerTargetOwnerDay: 2, ...errands },
 });
 
 let pushed: Array<Record<string, string>> = [];
