@@ -99,6 +99,31 @@ describe("search_own_words", () => {
     expect((await search(e, "REALWORD")).texts).toEqual(["REALWORD 是我自己的话"]);
   });
 
+  // Fix round 2, review finding 8: the pages come newest first by when a message was sent; the cursor was by position. A real hit whose
+  // position is after 50 newer-sent quoted ones (two sends committed out of order) was passed over.
+  it("a real hit sent before 50 quoted ones but numbered after them is found (the cursor follows the pages' order)", async () => {
+    const e = await drafting("Cu");
+    for (let i = 0; i < 50; i++) await say(e.own, e.errand.ownerId, { text: `第${i}次：「CURWORD」` });
+    const real = await say(e.own, e.errand.ownerId, { text: "CURWORD 是我自己的话" });
+    await db.query("update messages set created_at = now() - interval '1 day' where conversation_id = $1 and seq = $2", [e.own, real]);
+    expect((await search(e, "CURWORD")).texts).toEqual(["CURWORD 是我自己的话"]);
+  });
+
+  it("past the pages it may read with no real hit, it says there is more — never that there is nothing", async () => {
+    const e = await drafting("Cx");
+    await say(e.own, e.errand.ownerId, { text: "CAPWORD 是我自己的话" });
+    await db.query(
+      `with next as (update conversations set seq = seq + 2600 where id = $1 returning seq)
+       insert into messages (conversation_id, seq, sender_id, kind, body, created_at)
+       select $1, next.seq - 2600 + s, $2, 'text', jsonb_build_object('text', '「CAPWORD」 第' || s || '次'), now() + s * interval '1 millisecond'
+         from next, generate_series(1, 2600) as s`,
+      [e.own, e.errand.ownerId],
+    );
+    const out = await search(e, "CAPWORD");
+    expect(out.texts).toEqual([]);
+    expect(out.more).toBe(true);
+  });
+
   it("offered alone on attempt 1; the 4th call is answered with the cap's sentence; not offered on attempt 2", async () => {
     const r = rig();
     const e = await drafting("Cp");

@@ -24,7 +24,10 @@ export const SEARCH_OWN_WORDS = "search_own_words";
 
 /** Rows read a page, newest first. */
 export const OWN_WORDS_PAGE = 50;
-/** At most this many pages a call (2 500 of the owner's messages): past it `more` says the rest was not read. */
+/**
+ * At most this many pages a call (at least 2 500 of the owner's matching messages; a full page also reads every match between its
+ * lowest position and the cursor): past it `more` says the rest was not read, with or without a hit.
+ */
 export const OWN_WORDS_PAGES = 50;
 
 export const ownWordsSpec: ToolSpec = {
@@ -59,29 +62,43 @@ export async function searchOwnWords(deps: ToolDeps, scope: RunScope, input: { q
     signal.throwIfAborted();
     found = await inSearchBudget(deps.db, deps.config.searchStatementTimeoutMs, async (t) => {
       const hits: Array<{ row: SearchRow; text: string }> = [];
-      let upTo = scope.heardTo;
-      for (let page = 0; page < OWN_WORDS_PAGES; page++) {
-        const rows = await searchRows(t, scope.agentId, {
+      /** The owner's matching messages in (`after`, `upTo`], newest sent first, at most `limit`. */
+      const rowsIn = (after: number, upTo: number, limit: number) =>
+        searchRows(t, scope.agentId, {
           conversationIds: [scope.conversationId],
           term,
           from: null,
           before: null,
           after: null,
           timeZone: deps.config.siteTimezone,
-          window: { conversationId: scope.conversationId, after: 0, upTo },
+          window: { conversationId: scope.conversationId, after, upTo },
           withoutReports: true,
           sentBy: scope.ownerId,
-          limit: OWN_WORDS_PAGE,
+          limit,
         });
+      let upTo = scope.heardTo;
+      for (let page = 0; page < OWN_WORDS_PAGES; page++) {
+        // A page is the newest SENT; the cursor is a position (fix round 2, review finding 8): two sends committed out of order put a
+        // message after a page's lowest position though it was sent before the page's oldest. So a full page reads again every match
+        // between its lowest position and the cursor, whenever sent, and the cursor moves below that position: nothing is passed over.
+        const top = await rowsIn(0, upTo, OWN_WORDS_PAGE);
+        let rows = top;
+        let next = 0;
+        if (top.length === OWN_WORDS_PAGE) {
+          const low = Math.min(...top.map((r) => Number(r.seq)));
+          rows = [...(await rowsIn(low, upTo, upTo - low)), ...top.filter((r) => Number(r.seq) === low)];
+          rows.sort((a, b) => b.created_at.getTime() - a.created_at.getTime() || Number(b.seq) - Number(a.seq));
+          next = low - 1;
+        }
         for (const row of rows) {
-          upTo = Math.min(upTo, Number(row.seq) - 1);
           if (row.attachment !== null) continue;
           const text = withoutQuoted(row.text ?? "");
           if (matchAt(text, term) < 0) continue;
           hits.push({ row, text });
           if (hits.length > SEARCH_RESULTS_MAX) return { hits, more: true };
         }
-        if (rows.length < OWN_WORDS_PAGE) return { hits, more: false };
+        if (next <= 0) return { hits, more: false };
+        upTo = next;
       }
       return { hits, more: true };
     });
@@ -91,7 +108,8 @@ export async function searchOwnWords(deps: ToolDeps, scope: RunScope, input: { q
   } finally {
     deps.searches.release(scope.agentId);
   }
-  if (found.hits.length === 0) return { output: { results: [], note: NOT_FOUND } };
+  // Nothing found in what it read: "nothing" only when it read everything; past its pages, that there is more (finding 8).
+  if (found.hits.length === 0) return { output: found.more ? { about: TOOL_MATERIAL, more: true, results: [] } : { results: [], note: NOT_FOUND } };
   const results = found.hits.slice(0, SEARCH_RESULTS_MAX).map(({ row, text }) => {
     const { date, time } = siteDateTime(row.created_at, deps.config.siteTimezone);
     return { when: `${date} ${time} ${siteWeekday(row.created_at, deps.config.siteTimezone)}`, text: excerpt(text, term) };
