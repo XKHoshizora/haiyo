@@ -2,13 +2,18 @@ import type { FastifyBaseLogger } from "fastify";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { Config } from "../src/config.ts";
 import type { Tx } from "../src/db.ts";
-import { deliver } from "../src/errands/deliver.ts";
+import { ensureSocial } from "../src/conversations/store.ts";
+import { renderNotice } from "../src/conversations/system.ts";
+import { askAgent, type AskDeps } from "../src/errands/ask.ts";
+import { deliver, noticeWithAskNames } from "../src/errands/deliver.ts";
 import { acceptOpening, postOpening, type OpeningDeps, type PostDeps } from "../src/errands/opening.ts";
 import type { AfterCommit } from "../src/errands/seams.ts";
-import { addDelivery } from "../src/errands/store.ts";
+import { addDelivery, endErrand } from "../src/errands/store.ts";
 import { exactTs } from "../src/memory/write.ts";
+import { MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage } from "../src/messages/model.ts";
+import { toWireForReaders } from "../src/messages/read.ts";
 import { befriend, signUp, type Actor } from "./helpers/actors.ts";
-import { SITE_ENV } from "./helpers/agents.ts";
+import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
@@ -312,5 +317,113 @@ describe("A10: with errands off the acceptance does nothing", () => {
     expect(held).toEqual([]);
     expect(after).toEqual([]);
     expect(judge.calls).toHaveLength(0);
+  });
+});
+
+// ---------- A7
+
+interface AgentOf {
+  id: string;
+  own: string;
+}
+async function agentOf(owner: Actor, part: string): Promise<AgentOf> {
+  const created = await mustCreateAgent(app, owner, { handle: part, name: part, model: { source: "site", id: "fast" } });
+  return { id: created.id as string, own: created.conversationId as string };
+}
+/** A's message in X's own conversation and the run answering it: the asking reply. */
+async function askingRun(owner: Actor, x: AgentOf): Promise<{ runId: string; seq: number }> {
+  await db.query("update agent_runs set status = 'done', finished_at = now() where agent_id = $1 and status in ('queued', 'running')", [x.id]);
+  const seq = Number((await db.query<{ seq: string }>("update conversations set seq = seq + 1 where id = $1 returning seq::text", [x.own])).rows[0]!.seq);
+  await db.query("insert into messages (conversation_id, seq, sender_id, kind, body) values ($1, $2, $3, 'text', jsonb_build_object('text', '去问问'::text))", [x.own, seq, owner.id]);
+  const run = await db.query<{ id: string }>(
+    `insert into agent_runs (purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, covers_seq, call_seqs, started_at)
+     values ('reply', 'running', $1, $2, $3, $3, 'own', 'human', $4, array[$4::bigint], now()) returning id`,
+    [x.own, x.id, owner.id, seq],
+  );
+  return { runId: run.rows[0]!.id, seq };
+}
+const askDeps = (): AskDeps => ({ db, config: config(), log });
+async function ask(owner: Actor, x: AgentOf, y: AgentOf) {
+  const r = await askingRun(owner, x);
+  return askAgent(askDeps(), { ownerId: owner.id, agentId: x.id, targetId: y.id, ownConversationId: x.own, runId: r.runId, maxSeq: r.seq, callSeqs: [r.seq], strong: true });
+}
+const rename = (id: string, name: string) => db.query("update principals set display_name = $2 where id = $1", [id, name]);
+async function systemMessages(conversationId: string): Promise<StoredMessage[]> {
+  return (await db.query<MessageRow>(`select ${MESSAGE_COLUMNS} from messages m where m.conversation_id = $1 and m.kind = 'system' order by m.seq`, [conversationId])).rows.map(toStored);
+}
+type NoticeEvent = Parameters<typeof noticeWithAskNames>[1];
+
+describe("A7: names stored with the errand; a reciprocal ask before the post", () => {
+  test("a line delivered after renames, and B's card at the post, name everyone as they were at the ask; askedBy too", async () => {
+    await befriend(app, a, b);
+    const x = await agentOf(a, "amo");
+    const y = await agentOf(b, "lin");
+    await db.query("update agents set contact_policy = 'contacts' where principal_id = $1", [y.id]);
+    await rename(a.id, "Alice");
+    await rename(b.id, "Bob");
+    const out = await ask(a, x, y);
+    expect(out.state).toBe("started");
+    const errandId = out.errandId!;
+    // Everyone renamed after the ask.
+    await rename(a.id, "Alice2");
+    await rename(b.id, "Bob2");
+    await rename(x.id, "amo2");
+    await rename(y.id, "lin2");
+    await db.tx(async (t) => {
+      await addDelivery(t, { errandId, ownerId: b.id, agentId: y.id, kind: "received" });
+      await endErrand(t, errandId, "unavailable", { cause: "paused", side: "target" });
+    });
+    await deliver({ db, log }, errandId);
+    const aTexts = (await systemMessages(x.own)).map((m) => m.body.text);
+    expect(aTexts).toContain("lin 现在回复不了，这次已结束。");
+    expect(aTexts.join("\n")).not.toContain("lin2");
+    const bMsgs = await systemMessages(y.own);
+    const received = bMsgs.find((m) => m.body.event === "errand_received")!;
+    expect(received.body.text).toBe("Alice 的 amo 替 Alice 来找 lin 谈一件事");
+    const wire = (await toWireForReaders(db, [b.id], bMsgs, config())).get(b.id)!;
+    expect(wire.find((m) => m.system?.event === "errand_received")!.system!.card).toMatchObject({ askedBy: { owner: "Alice", agent: "amo" } });
+  });
+
+  test("with the names unchanged, the stored-names text is system.ts's, for every event and line code (and 某人 for a deleted Agent)", async () => {
+    await befriend(app, a, b);
+    const x = await agentOf(a, "amo");
+    const y = await agentOf(b, "lin");
+    await db.query("update agents set contact_policy = 'contacts' where principal_id = $1", [y.id]);
+    const errandId = (await ask(a, x, y)).errandId!;
+    const codes = ["done", "withdrawn", "ended_self", "ended_other", "private", "expired", "declined", "needs_approval", "unavailable_other", "unavailable_self", "said", "asks_you", "something_else"];
+    const events = [
+      { event: "errand", actorId: x.id, errandId },
+      { event: "errand_received", actorId: y.id, errandId },
+      { event: "errand_vault", actorId: x.id, errandId, revision: 0 },
+      ...codes.map((code) => ({ event: "errand_line", actorId: x.id, errandId, code, n: 0 })),
+    ] as NoticeEvent[];
+    for (const e of events) expect(await noticeWithAskNames(db, e)).toBe(await renderNotice(db, x.own, e));
+    await db.query("update agents set deleted_at = now() where principal_id = $1", [y.id]);
+    const line = { event: "errand_line", actorId: x.id, errandId, code: "unavailable_other", n: 0 } as NoticeEvent;
+    expect(await noticeWithAskNames(db, line)).toBe(await renderNotice(db, x.own, line));
+  });
+
+  test("B's reciprocal ask (Y → X) while A's errand X → Y is drafting or holding answers unavailable, as for a Y that cannot be asked now; once open, busy", async () => {
+    await befriend(app, a, b);
+    const x = await agentOf(a, "amo");
+    const y = await agentOf(b, "lin");
+    await db.query("update agents set contact_policy = 'contacts' where principal_id = any($1::uuid[])", [[x.id, y.id]]);
+    const out = await ask(a, x, y);
+    expect(out.state).toBe("started");
+    expect(await ask(b, y, x)).toEqual({ state: "unavailable" });
+    await db.query("update errands set state = 'holding', opening_text = 'x', hold_until = now() where id = $1", [out.errandId]);
+    expect(await ask(b, y, x)).toEqual({ state: "unavailable" });
+    // A pair with no errand whose Y cannot be asked now (paused): the same answer.
+    const z = await agentOf(a, "zed");
+    await db.query("update agents set contact_policy = 'contacts', paused = true where principal_id = $1", [z.id]);
+    expect(await ask(b, y, z)).toEqual({ state: "unavailable" });
+    // A's own second ask on the pair says busy: A knows of A's own errand.
+    expect(await ask(a, x, y)).toEqual({ state: "busy" });
+    // Once open the thread is there for both owners: busy.
+    await db.tx(async (t) => {
+      const { conversationId } = await ensureSocial(t, x.id, y.id);
+      await t.query("update errands set state = 'open', conversation_id = $2, opened_at = now() where id = $1", [out.errandId, conversationId]);
+    });
+    expect(await ask(b, y, x)).toEqual({ state: "busy" });
   });
 });

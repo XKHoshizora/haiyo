@@ -220,7 +220,7 @@ describe("askAgent", () => {
     expect(await count("errand_instructions")).toBe(0);
   });
 
-  test("blocked either way: declined; a live thread on the pair, either direction: busy", async () => {
+  test("blocked either way: declined; a live thread on the pair: busy to its owner, and to the other owner unavailable until it is posted (fix round 4, A7)", async () => {
     const x = await agentOf(a, "xa");
     const y = await agentOf(b, "yb");
     await liveRow(y.id, x.id, a.id);
@@ -228,7 +228,7 @@ describe("askAgent", () => {
     expect((await ask(a, x, y)).state).toBe("started");
     expect((await ask(a, x, y)).state).toBe("busy");
     const yx = await ask(b, y, x);
-    expect(yx.state).toBe("busy");
+    expect(yx.state).toBe("unavailable");
     expect(await count("errands")).toBe(1);
 
     const z = await agentOf(b, "zb");
@@ -237,7 +237,7 @@ describe("askAgent", () => {
     expect((await ask(a, x, z)).state).toBe("declined");
   });
 
-  test("two asks for (X, Y) and (Y, X) on two connections: they wait for each other, one is started, one busy, no deadlock", async () => {
+  test("two asks for (X, Y) and (Y, X) on two connections: they wait for each other, one is started, the other unavailable, no deadlock", async () => {
     const x = await agentOf(a, "xa");
     const y = await agentOf(b, "yb");
     await liveRow(y.id, x.id, a.id);
@@ -266,7 +266,8 @@ describe("askAgent", () => {
     release();
     await blocker;
     const states = (await both).map((r) => r.state).sort();
-    expect(states).toEqual(["busy", "started"]);
+    // The second learns nothing of the first's errand before its post (fix round 4, A7): unavailable.
+    expect(states).toEqual(["started", "unavailable"]);
     expect(await count("errands")).toBe(1);
   });
 

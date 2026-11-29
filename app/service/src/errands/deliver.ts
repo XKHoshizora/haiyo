@@ -105,8 +105,99 @@ async function messageOf(t: Tx, conversationId: string, d: DeliveryRow): Promise
         : d.kind === "vault"
           ? { event: "errand_vault", actorId: d.agent_id, errandId: d.errand_id, revision: d.n }
           : { event: "errand_line", actorId: d.agent_id, errandId: d.errand_id, code: d.code as LineCode, n: d.n };
-  const text = await renderNotice(t, conversationId, event);
+  const text = (await noticeWithAskNames(t, event)) ?? (await renderNotice(t, conversationId, event));
   return { message: await insertMessage(t, conversationId, d.agent_id, "system", { ...event, text }, txn, null) };
+}
+
+// ---------- the names an errand was asked with (fix round 4, A7)
+
+/**
+ * `errand_marks` keys of the four display names an errand was asked with — A (its owner), B (Y's owner), X, Y — as they were in the ask's
+ * transaction: `errand-names:<errand id>:<base64 of their JSON array>`. Every notice delivered later (a line after a rename, B's card at the
+ * post) and B's card's `askedBy` use them, never the names at delivery or read time: nobody follows the other side's renames through an
+ * errand. WHERE: these want columns (`errands.owner_name`, `target_owner_name`, `initiator_name`, `target_name`); migration 079 is Step 0's
+ * and frozen, so until they exist they are kept here, like the other stopgap records (never deleted: the cards read them for as long as the
+ * errand is kept). An errand with no such record (made before this) reads the names now, as before.
+ */
+export const namesPrefix = (errandId: string): string => `errand-names:${errandId}:`;
+
+/** Stores errand `errandId`'s four names as they are now, in the caller's transaction (the ask's, with the errand's insert). One statement. */
+export async function storeAskNames(t: Queryable, errandId: string): Promise<void> {
+  await t.query(
+    `insert into errand_marks (key)
+     select $2 || translate(encode(convert_to(json_build_array(pa.display_name, pb.display_name, px.display_name, py.display_name)::text, 'UTF8'), 'base64'), E'\\n', '')
+       from errands e
+       join principals pa on pa.id = e.owner_id
+       join principals pb on pb.id = e.target_owner_id
+       join principals px on px.id = e.initiator_id
+       join principals py on py.id = e.target_id
+      where e.id = $1
+     on conflict (key) do nothing`,
+    [errandId, namesPrefix(errandId)],
+  );
+}
+
+/** The four names of a names record's key, or null (not one, or not readable). */
+export function askNamesOf(key: string | null | undefined): { A: string; B: string; X: string; Y: string } | null {
+  if (typeof key !== "string" || !key.startsWith("errand-names:")) return null;
+  try {
+    const got = JSON.parse(Buffer.from(key.slice(key.lastIndexOf(":") + 1), "base64").toString("utf8")) as unknown;
+    if (!Array.isArray(got) || got.length !== 4 || !got.every((n) => typeof n === "string")) return null;
+    const [A, B, X, Y] = got as [string, string, string, string];
+    return { A, B, X, Y };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * An errand line's sentence by its code — conversations/system.ts's wording, word for word (`errands-a-fix4` pins the two together for
+ * every code and event): system.ts is Step 0's and frozen, and reads the names now; this renders the same sentence with the names the errand
+ * was asked with.
+ */
+const LINES: Readonly<Record<string, string>> = {
+  done: "已办完",
+  withdrawn: "已撤回，没有发出。",
+  ended_self: "已结束。",
+  ended_other: "对方结束了这次对话。",
+  private: "没有发出：内容里有保险箱里的事。想让 {Y} 知道的话，再跟 {X} 说一次，写明哪些可以说。",
+  expired: "等了 3 天没有新的回复，这次已结束。",
+  declined: "发不出去：现在不能和 {Y} 往来。",
+  needs_approval: "没有发出：已向 {B} 申请，同意后再让 {X} 说一次。",
+  unavailable_other: "{Y} 现在回复不了，这次已结束。",
+  unavailable_self: "{X} 现在没法继续，这次已结束。",
+  said: "{X} 补充了一句",
+  asks_you: "{Y} 说要先问问你。",
+};
+const LINE_OTHER = "托办有了新进展";
+
+/**
+ * The text of an errand notice with the names its errand was asked with (`namesPrefix`), an Agent deleted since named `某人` as system.ts
+ * does; null when the errand has no names record (system.ts renders it then).
+ */
+export async function noticeWithAskNames(t: Queryable, e: Extract<SystemEvent, { event: "errand" | "errand_received" | "errand_vault" | "errand_line" }>): Promise<string | null> {
+  const { rows } = await t.query<{ key: string; x_gone: boolean; y_gone: boolean }>(
+    `select k.key,
+            exists (select 1 from agents d where d.principal_id = e.initiator_id and d.deleted_at is not null) as x_gone,
+            exists (select 1 from agents d where d.principal_id = e.target_id and d.deleted_at is not null) as y_gone
+       from errands e join errand_marks k on starts_with(k.key, 'errand-names:' || e.id::text || ':')
+      where e.id = $1 limit 1`,
+    [e.errandId],
+  );
+  const names = askNamesOf(rows[0]?.key);
+  if (names === null) return null;
+  const template =
+    e.event === "errand"
+      ? "托办：{X} 去找 {Y}"
+      : e.event === "errand_received"
+        ? "{A} 的 {X} 替 {A} 来找 {Y} 谈一件事"
+        : e.event === "errand_vault"
+          ? "保险箱里有几条这次可能用得上"
+          : Object.hasOwn(LINES, e.code)
+            ? LINES[e.code]!
+            : LINE_OTHER;
+  const shown: Record<string, string> = { A: names.A, B: names.B, X: rows[0]!.x_gone ? "某人" : names.X, Y: rows[0]!.y_gone ? "某人" : names.Y };
+  return template.replace(/\{([ABXY])\}/g, (_, k: string) => shown[k]!);
 }
 
 /**
@@ -334,6 +425,7 @@ interface ErrandFacts {
   first: boolean;
   a_name: string;
   x_name: string;
+  names_key: string | null;
 }
 
 /** A report message (`body.report`): an Agent's text message the outbox wrote. */
@@ -375,6 +467,8 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
             e.ended_by, e.opening_text, e.hold_until, e.revision,
             not exists (select 1 from errands o where o.owner_id = e.owner_id and (o.created_at, o.id) < (e.created_at, e.id)) as first,
             pa.display_name as a_name, px.display_name as x_name,
+            -- The names the errand was asked with (fix round 4, A7): B's card names the asking side by them, not as it is called now.
+            (select k.key from errand_marks k where starts_with(k.key, 'errand-names:' || e.id::text || ':') limit 1) as names_key,
             -- Y's card (handle, intro, field, read live) only while A may still find Y — or Y is A's own (fix round 3, ruling 6); else null and
             -- the card's stored text names Y as it was when the card was delivered.
             case when e.target_owner_id = e.owner_id or ${discoverableSql({ agent: "e.target_id", viewer: "e.owner_id", socialOn })} then
@@ -415,7 +509,10 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
         out.set(m.id, {
           ownerId: e.target_owner_id,
           card: {
-            askedBy: { owner: e.a_name, agent: e.x_name },
+            askedBy: (() => {
+              const asked = askNamesOf(e.names_key);
+              return asked === null ? { owner: e.a_name, agent: e.x_name } : { owner: asked.A, agent: asked.X };
+            })(),
             conversationId: e.conversation_id,
             state: e.state,
             // B is told a cause only of a failure of B's own side (Y's turn could not be made: `end_side` target, the asker's share at

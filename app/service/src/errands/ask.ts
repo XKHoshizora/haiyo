@@ -36,6 +36,7 @@ import {
   type Verdict,
 } from "./resolve.ts";
 import type { AskTool } from "./seams.ts";
+import { storeAskNames } from "./deliver.ts";
 import { addDelivery } from "./store.ts";
 import type { StoredOutcome, ToolState } from "./types.ts";
 
@@ -128,9 +129,10 @@ interface AgentFacts {
  *  4. the accounts of A and B in id order; another owner's Y: A's daily numbers read again under A's account row, drafts counted as
  *     promised (`limit`; ruling h: the day's last unit is promised once); the same owner: A's own minute (`overLaneLimit`); else A's calls a minute on others' Agents →
  *     `too_often`;
- *  5. a live thread on the pair, either direction → `busy` (A14, M2, makes X's own open one an extension);
- *  6. the errand `drafting`, `strong` as resolved, no S, the opening owed (`initiator_owed = 'opening'`); the instruction `started` at
- *     revision 0; A's card into the outbox.
+ *  5. a live thread on the pair, either direction → `busy` (A14, M2, makes X's own open one an extension) — unless every live one is
+ *     another owner's not yet posted (`drafting`, `holding`): then `unavailable`, what step 3 answers (fix round 4, A7);
+ *  6. the errand `drafting`, `strong` as resolved, no S, the opening owed (`initiator_owed = 'opening'`), its four names as they are now
+ *     (deliver.ts `storeAskNames`); the instruction `started` at revision 0; A's card into the outbox.
  * After commit, `started` → `deps.started(errandId)` (the notes pass). Only step 6 writes, and step 2's request with its instruction
  * (`needs_approval`, stored in the same transaction: finding 11 of the block 2 review).
  */
@@ -252,11 +254,16 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
       return { state: "too_often" };
     }
 
-    const live = await t.query(
-      `select 1 from errands where least(initiator_id, target_id) = $1 and greatest(initiator_id, target_id) = $2 and state in ('drafting', 'holding', 'open')`,
-      [lo, hi],
+    // A live thread on the pair, either direction → `busy`, but (fix round 4, A7) another owner's errand that has not reached its post
+    // (`drafting`, `holding`) is nothing this owner may learn of: nothing of it exists yet beyond its owner's own conversation. The answer
+    // is then exactly what a pair with no errand gets when Y cannot be asked now — `unavailable` (step 3's), not stored, tried again by 重试.
+    const live = await t.query<{ hidden: boolean }>(
+      `select bool_and(owner_id <> $3 and state in ('drafting', 'holding')) as hidden from errands
+        where least(initiator_id, target_id) = $1 and greatest(initiator_id, target_id) = $2 and state in ('drafting', 'holding', 'open')
+       having count(*) > 0`,
+      [lo, hi, ask.ownerId],
     );
-    if ((live.rowCount ?? 0) > 0) return { state: "busy" };
+    if (live.rows[0]) return { state: live.rows[0].hidden ? "unavailable" : "busy" };
 
     const inserted = await t.query<{ id: string }>(
       `insert into errands (owner_id, initiator_id, target_id, target_owner_id, own_conversation_id, strong, state, initiator_owed)
@@ -264,6 +271,8 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
       [ask.ownerId, x.id, y.id, targetOwner, ask.ownConversationId, strong],
     );
     const errandId = inserted.rows[0]!.id;
+    // The four names as they are at the ask (fix round 4, A7): every notice delivered later and B's card use these.
+    await storeAskNames(t, errandId);
     const instruction = await t.query<{ id: string }>(
       `insert into errand_instructions (own_conversation_id, max_seq, call_seqs, ask_run_id, outcome, errand_id, revision, matched_id)
        values ($1, $2, $3::bigint[], $4, 'started', $5, 0, $6) returning id`,
