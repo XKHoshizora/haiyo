@@ -107,7 +107,7 @@ import {
 import { originOnly } from "./origin.ts";
 import { lockAgent, lockAgentsOf, type AgentRow } from "./store.ts";
 import type { ErrandsDeps } from "../errands/seams.ts";
-import { oweUnread, runEnded } from "../errands/engine.ts";
+import { endCancelled, oweUnread, runEnded, type CancelledRun } from "../errands/engine.ts";
 import { addReport, endErrand, lockErrand, reportWritten, takeOwed } from "../errands/store.ts";
 import { withoutLinksAndCalls } from "../errands/text.ts";
 import type { ErrandRow, ErrandStep, QueuedTurn, ReportKind } from "../errands/types.ts";
@@ -819,9 +819,22 @@ export class DbAgentPort implements AgentPort {
       // The run rows first, then the calls waiting behind them (the lock order, as a disable takes them: T2 fix 3, S2).
       const ids = await lockActiveRuns(t, queuedSocial, []);
       const errands: ErrandNext[] = [];
+      const settled: string[] = [];
       for (const id of errandIds) {
         const ended = await endErrand(t, id, "unavailable", { cause: "switch" });
         if (ended !== null) errands.push({ errandId: id, ended });
+        else settled.push(id);
+      }
+      // Fix round 4, item 6: an errand no longer live (`done`, its thread settled) is not ended — but a queued report of it cancelled here
+      // still gets its one outcome: X's `final` the `done` line, its marker cleared (the engine's rule for a report that will not be
+      // written, `endCancelled`, as a pause gives it). Read only when such an errand is here: ordinary work pays nothing.
+      if (settled.length > 0) {
+        const cancelling = await t.query<CancelledRun>(
+          "select r.agent_id, r.errand_id, r.errand_step, r.errand_report from agent_runs r where r.id = any($1::uuid[]) and r.errand_id = any($2::uuid[]) and r.status = 'queued'",
+          [ids, settled],
+        );
+        await endCancelled(t, cancelling.rows, "switch", { withSide: false });
+        for (const id of new Set(cancelling.rows.map((c) => c.errand_id!))) errands.push({ errandId: id });
       }
       const ended = await t.query<RunRow & { owner_id: string; conversation_id: string }>(
         `update agent_runs r set status = 'cancelled', error = 'access_ended', finished_at = now() where r.id = any($1::uuid[]) and r.status = 'queued'

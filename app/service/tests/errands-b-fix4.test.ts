@@ -260,6 +260,23 @@ describe("item 4: coverage is what was actually read", () => {
   });
 });
 
+describe("item 6: a settled errand's queued final in the social switch's bulk cancellation", () => {
+  it("the social switch off cancels the queued final of a done errand → A gets the done line, exactly once; the marker cleared", async () => {
+    const off = configWith();
+    const r = rig({ config: { ...off, social: { ...off.social, enabled: false } } });
+    const e = await settled(await signUp(app, "Ka"), await signUp(app, "Kb"));
+    expect(await r.port.claimNext()).toBe(null);
+    expect(await reportRuns(e.errand.id)).toEqual([["cancelled", "access_ended", "final"]]);
+    expect(await linesOf(e.errand.id)).toEqual(["done"]);
+    const row = (await readErrand(db, e.errand.id))!;
+    expect([row.state, row.initiatorOwed]).toEqual(["done", null]);
+    // Once: a second claim (nothing queued now) adds nothing.
+    expect(await r.port.claimNext()).toBe(null);
+    expect(await linesOf(e.errand.id)).toEqual(["done"]);
+    expect(r.gateway.calls.length).toBe(0);
+  });
+});
+
 describe("item 5: an empty late run loses nothing", () => {
   it("one late report written, then a captionless file (a late run with nothing to read), then B's text → B's text still gets a late report", async () => {
     const r = rig();
