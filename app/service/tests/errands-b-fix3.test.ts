@@ -372,7 +372,8 @@ describe("ruling 5: the report run gets the whole disclosed set", () => {
     r.gateway.reply("对方说了很多。");
     expect(await r.worker.runOnce()).toBe(true);
     const data = reportData(r.gateway.calls.at(-1)!);
-    expect(said(r.gateway.calls.at(-1)!).some((t) => t.includes("我替主人"))).toBe(false);
+    // (Fix round 4, item 4: the transcript is filled from the range's old end; the long text that does not fit is left for a late report.)
+    expect(said(r.gateway.calls.at(-1)!).some((t) => t.includes("很长的一段"))).toBe(false);
     expect(data.opening).toBe(OPENING.replace("，", ","));
   });
 });

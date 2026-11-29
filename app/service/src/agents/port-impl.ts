@@ -107,7 +107,7 @@ import {
 import { originOnly } from "./origin.ts";
 import { lockAgent, lockAgentsOf, type AgentRow } from "./store.ts";
 import type { ErrandsDeps } from "../errands/seams.ts";
-import { runEnded } from "../errands/engine.ts";
+import { oweUnread, runEnded } from "../errands/engine.ts";
 import { addReport, endErrand, lockErrand, reportWritten, takeOwed } from "../errands/store.ts";
 import { withoutLinksAndCalls } from "../errands/text.ts";
 import type { ErrandRow, ErrandStep, QueuedTurn, ReportKind } from "../errands/types.ts";
@@ -581,6 +581,12 @@ async function errandAfterEnd(
       },
       wrote ? { status: "done" } : end,
     );
+    // Fix round 4, items 4 and 5: X's final or late report that did all it was for (its row, or nothing new) — what of the thread it
+    // left unread is owed as a late report, under the cap (`oweUnread`).
+    if ((wrote || end.status === "done") && state.errand_step === "report" && state.errand_report !== "interim" && side === "initiator") {
+      const more = await oweUnread(t, errand.id, run.id, config);
+      if (r.queued === null && more !== null) r.queued = more;
+    }
     return r.queued === null && r.ended === null ? null : { errandId: errand.id, ...r };
   }
   if (!owes || !config.errands.enabled) return null;
@@ -630,7 +636,7 @@ async function lockOwedHere(t: Tx, agentId: string, conversationId: string): Pro
  * thread position it read; afterwards (`$3` false) a turn must still be at that position. One row: admitted.
  */
 const ADMITTED = `
-  update agent_runs r set errand_thread_seq = case when $3::boolean then e.thread_seq else r.errand_thread_seq end
+  update agent_runs r set errand_thread_seq = case when $3::boolean and r.errand_step <> 'report' then e.thread_seq else r.errand_thread_seq end
     from errands e
    where r.id = $1 and e.id = $2 and r.errand_id = e.id
      and case r.errand_step
@@ -1731,6 +1737,10 @@ export class DbAgentPort implements AgentPort {
     // call, no row, a late one's slot unspent — e.g. a late one owed behind a final queued again after a restart, which read B's words
     // already. It ended doing all it was for. (A side's first report always holds the opening.)
     if (input.thread.length === 0) return { end: input.since !== null ? NOTHING_NEW : BUSY };
+    // Fix round 4, item 4: what this run is given — the endpoint of its range read whole (`ReportLoad.endpoint`) — is what its row will
+    // cover (loaders.ts `reportEndSql`), recorded on the run (a report holds no turn: `errand_thread_seq` is free for it). Written again by
+    // a later attempt of the same begin, from the same range.
+    await t.query("update agent_runs set errand_thread_seq = $2 where id = $1", [run.id, input.endpoint]);
     const owner = await t.query<{ display_name: string }>("select display_name from principals where id = $1", [agent.ownerId]);
     const names = input.disclosed.names;
     const system = reportSystemText(

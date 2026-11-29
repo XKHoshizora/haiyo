@@ -2,6 +2,7 @@ import type { EndedRuns } from "../agents/group-leave.ts";
 import { lockAgentsOf } from "../agents/store.ts";
 import type { RunEnd } from "../agents/runtime/port.ts";
 import type { Tx } from "../db.ts";
+import { unreadInThread } from "./loaders.ts";
 import type { RunEnded } from "./seams.ts";
 import { addDelivery, endErrand, lockErrand, queueTurn, requeueOnce, settleErrand, takeOwed } from "./store.ts";
 import type { EndCause, ErrandRow, ErrandStep, Owed, QueuedTurn, ReportKind, RunErrand, Side } from "./types.ts";
@@ -112,6 +113,13 @@ export async function lateMessage(
   // owes a late one (which then covers this message too: its run reads S as it is when queued). Under the cap the marker is set (kept when
   // it owes more: a final, queued after this message, reads it). The report run's post takes this errand's row before its row is written,
   // as this transaction holds it: the two never see each other half done.
+  if (!(await oweLate(t, e.id, config))) return { queued: null };
+  // Queued at once when X has no run in S, else left for that run's end.
+  return { queued: await takeOwed(t, { agentId: e.initiatorId, conversationId }) };
+}
+
+/** Fix round 3, ruling 2 (`lateMessage`'s statement): X's late report owed under the cap, each late report counted once. Whether it is. */
+async function oweLate(t: Tx, errandId: string, config: { errands: { lateReports: number } }): Promise<boolean> {
   const owed = await t.query(
     // (`late` ranks below every other marker in the store's `owe`: a marker there stays.)
     `update errands e set initiator_owed = coalesce(e.initiator_owed, 'late')
@@ -123,11 +131,34 @@ export async function lateMessage(
                   and not exists (select 1 from errand_reports p
                                    where p.errand_id = e.id and p.side = 'initiator' and p.kind = 'late' and p.created_at >= r.started_at))
             + (case when e.initiator_owed = 'late' then 1 else 0 end) < $2`,
-    [e.id, config.errands.lateReports],
+    [errandId, config.errands.lateReports],
   );
-  if ((owed.rowCount ?? 0) === 0) return { queued: null };
-  // Queued at once when X has no run in S, else left for that run's end.
-  return { queued: await takeOwed(t, { agentId: e.initiatorId, conversationId }) };
+  return (owed.rowCount ?? 0) > 0;
+}
+
+/**
+ * Fix round 4, items 4 and 5: at the end of X's `final` or `late` report run that did all it was for (its row written, or nothing new to
+ * read), in that end's transaction, under the errand's row: what of the `done` thread is still unread past the latest report's endpoint
+ * (loaders.ts `unreadInThread`: a part of its range the bounded transcript could not give it, or — while the thread listens — a message
+ * that came while it was queued or running and was not owed then, because this run was counted against the cap) is owed as a late
+ * report, under the cap (`oweLate`), and queued when X has no run in S. With the cap spent nothing more is written: the plan has no
+ * third late report and no line for one (B8a: "the third → none"). The run of `runId` is no longer active, so it is not counted.
+ */
+export async function oweUnread(t: Tx, errandId: string, runId: string, config: { errands: { lateReports: number } }): Promise<QueuedTurn | null> {
+  const e = await lockErrand(t, errandId);
+  if (!e || e.state !== "done" || e.conversationId === null) return null;
+  // A report already owed (the marker) or queued or running (it reads S up to its own `covers_seq`, taken as it was queued, and a message
+  // after that is `lateMessage`'s, counted against it) reads what is unread now: nothing more to owe.
+  if (e.initiatorOwed === "late" || e.initiatorOwed === "final") return null;
+  const busy = await t.query(
+    "select 1 from agent_runs where errand_id = $1 and agent_id = $2 and errand_step = 'report' and status in ('queued', 'running') limit 1",
+    [errandId, e.initiatorId],
+  );
+  if ((busy.rowCount ?? 0) > 0) return null;
+  const run = await t.query<{ covers: string | null }>("select covers_seq::text as covers from agent_runs where id = $1", [runId]);
+  if (!(await unreadInThread(t, { errandId, upTo: Number(run.rows[0]?.covers ?? 0) }))) return null;
+  if (!(await oweLate(t, errandId, config))) return null;
+  return takeOwed(t, { agentId: e.initiatorId, conversationId: e.conversationId });
 }
 
 /** A queued run a bulk path cancelled, as its cancelling statement returned it (`returning r.agent_id, r.errand_id, …`). */

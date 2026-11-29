@@ -1,6 +1,6 @@
 import { stayOf } from "../agents/summary/store.ts";
 import type { Queryable } from "../db.ts";
-import { lastToWeight, weight } from "../metering/tokens.ts";
+import { cutToWeight, lastToWeight, weight } from "../metering/tokens.ts";
 import { disclosedSet } from "./store.ts";
 import { withoutLinksAndCalls, withoutQuoted } from "./text.ts";
 import type { Disclosed } from "./types.ts";
@@ -55,10 +55,15 @@ export interface ReportTurn {
 export interface ReportLoad {
   /** The disclosed set at the run's own revision (`disclosedSet(q, id, {revision})`): the names, the opening, the instructions, the notes. */
   disclosed: Disclosed;
-  /** The thread's range this report covers, oldest first, newest kept to `maxWeight`. */
+  /** The thread's range this report is given, oldest first, from the range's old end to `maxWeight`. */
   thread: ReportTurn[];
   /** Where the previous report of this side ended (`reportEndSql`): this one covers what came after it; null for the side's first report. */
   since: number | null;
+  /**
+   * Fix round 4, item 4: the highest seq such that every message of the range up to it was given (a message with nothing to read — a file
+   * with no caption, a system line — is passed over, never withheld). The report run records it as what its row covers.
+   */
+  endpoint: number;
 }
 
 /** The largest bigint: "no such seq" in a bound below. */
@@ -88,15 +93,16 @@ const READABLE = (m: string): string => `${m}.kind in ('text', 'file') and (${m}
         and ${m}.sender_id in (e.initiator_id, e.target_id, e.owner_id, e.target_owner_id)`;
 
 /**
- * Fix round 3, ruling 3: SQL, the seq a report row `p` covered up to — its endpoint. The frozen `errand_reports` has no column for it (the
- * fix round 3 report's need 1), so it is derived from what cannot move: the report run that wrote the row — of `p`'s errand, kind and side's
+ * Fix round 3, ruling 3; fix round 4, item 4: SQL, the seq a report row `p` covered up to — its endpoint. The frozen `errand_reports` has no
+ * column for it (the fix round 3 report's need 1), so it is read from the report run that wrote the row — of `p`'s errand, kind and side's
  * Agent, begun at or before the row was made, the latest (an Agent's report runs of one errand follow one another in S, one active run
- * there: the store's `reportWritten` rule read the other way) — and that run's `covers_seq`, which is what it read (`upTo`) and never changes
- * once it has begun. A row no run wrote (written straight into the database) is taken to cover nothing (fix round 4, item 3: never a
- * comparison of `created_at`s): the next report reads the thread from its opening (B's words may be read twice; never lost). Needs `e`.
+ * there: the store's `reportWritten` rule read the other way) — which recorded, as its `errand_thread_seq` (a report holds no turn, so
+ * the column is free for it), the endpoint of what it was given (`ReportLoad.endpoint`). A row no run recorded that for (written straight
+ * into the database) is taken to cover nothing: the next report reads the thread from its opening (B's words may be read twice; never
+ * lost). Needs `e` (the errand's row) in scope.
  */
 const reportEndSql = (p: string): string => `coalesce(
-    (select r.covers_seq from agent_runs r
+    (select r.errand_thread_seq from agent_runs r
       where r.errand_id = ${p}.errand_id and r.errand_step = 'report' and r.errand_report = ${p}.kind
         and r.agent_id = case when ${p}.side = 'initiator' then e.initiator_id else e.target_id end
         and r.started_at <= ${p}.created_at
@@ -116,15 +122,16 @@ async function initiatorSince(q: Queryable, errandId: string): Promise<number | 
 }
 
 /**
- * A report's input (plan B9; v2 §3.5; fix round 3, rulings 3 and 5; fix round 4, items 2 and 3): the disclosed set at `revision` (the run's
- * own `errand_revision`) and the range of ITS OWN thread that this report covers. The thread (`IN_THREAD`) is S's messages from the errand's
+ * A report's input (plan B9; v2 §3.5; fix round 3, rulings 3 and 5; fix round 4, items 2–4): the disclosed set at `revision` (the run's own
+ * `errand_revision`) and the range of ITS OWN thread that this report covers. The thread (`IN_THREAD`) is S's messages from the errand's
  * opening message on and before the next opening message posted in S, by message sequence. The range: after the endpoint of the side's
  * previous report (`reportEndSql`; none: from the opening) up to `upTo` (what the run covers: the conversation's last seq when it was
  * queued). Read of it: text messages and file messages' captions (`caption`), written by X (`you`), Y (`them`), A (`your_owner`) or B
  * (`their_owner`; the same owner's messages are `your_owner`), each through `withoutLinksAndCalls` (no address to copy, nobody to call),
- * newest first until their weight reaches `maxWeight` (the one that crosses it keeps its newest part). System lines, fixed messages and
- * the files themselves are never read; nor is anything outside S. Only the initiator's side: the disclosed set is the asker's (fix round
- * 4, item 2).
+ * OLDEST first until their weight reaches `maxWeight`: what does not fit stays for the next report (the run's end owes it: engine.ts
+ * `oweUnread`), so that `endpoint` never passes a message the model was not given. Only a range's first message too heavy alone is given
+ * cut (its beginning, to the weight), or the range could never move. System lines, fixed messages and the files themselves are never read;
+ * nor is anything outside S. Only the initiator's side: the disclosed set is the asker's (fix round 4, item 2).
  */
 export async function loadReport(
   q: Queryable,
@@ -135,6 +142,7 @@ export async function loadReport(
   if (o.side !== "initiator") throw new Error("loadReport: only the initiator's report reads the asker's disclosed set (a target report is B9y, M2)");
   const disclosed = await disclosedSet(q, o.errandId, { revision: o.revision });
   const since = await initiatorSince(q, o.errandId);
+  const LIMIT = 500;
   const { rows } = await q.query<{ seq: string; who: ReportTurn["from"]; text: string | null; caption: boolean }>(
     `select m.seq::text as seq, m.body ->> 'text' as text, m.kind = 'file' as caption,
             case when m.sender_id = e.initiator_id then 'you' when m.sender_id = e.target_id then 'them'
@@ -144,24 +152,60 @@ export async function loadReport(
       where e.id = $1 and m.conversation_id = $2 and m.seq <= $3 and ($4::bigint is null or m.seq > $4::bigint)
         and ${READABLE("m")}
         and ${IN_THREAD("m")}
-      order by m.seq desc
-      limit 500`,
+      order by m.seq
+      limit ${LIMIT}`,
     [o.errandId, o.conversationId, o.upTo, since],
   );
   const thread: ReportTurn[] = [];
   let used = 0;
+  // Everything up to `upTo` was given unless a message is left out below (or the page was full: up to its last row).
+  let endpoint = rows.length === LIMIT ? Number(rows.at(-1)!.seq) : o.upTo;
   for (const m of rows) {
+    const seq = Number(m.seq);
     const text = withoutLinksAndCalls(m.text ?? "").trim();
     if (text === "") continue;
     const left = o.maxWeight - used;
-    const shown = weight(text) <= left ? text : lastToWeight(text, left).trim();
-    if (shown !== "") {
-      thread.push({ from: m.who, text: shown, seq: Number(m.seq), ...(m.caption ? { caption: true as const } : {}) });
-      used += weight(shown);
+    if (weight(text) <= left) {
+      thread.push({ from: m.who, text, seq, ...(m.caption ? { caption: true as const } : {}) });
+      used += weight(text);
+      continue;
     }
-    if (shown !== text) break;
+    const cut = thread.length === 0 ? cutToWeight(text, left).trim() : "";
+    if (cut !== "") {
+      thread.push({ from: m.who, text: cut, seq, ...(m.caption ? { caption: true as const } : {}) });
+      endpoint = seq;
+    } else endpoint = seq - 1;
+    break;
   }
-  return { disclosed, thread: thread.reverse(), since };
+  return { disclosed, thread, since, endpoint };
+}
+
+/**
+ * Fix round 4, item 4: whether the initiator's thread still holds something to read past its latest report's endpoint (none
+ * written: from the opening) — a message of the thread whose cleaned text is not empty, in what the run that just ended was to cover
+ * (`upTo`: a part it was not given). By the same reading as `loadReport`, so what it finds a next report is given.
+ */
+export async function unreadInThread(q: Queryable, o: { errandId: string; upTo: number }): Promise<boolean> {
+  const since = await initiatorSince(q, o.errandId);
+  let after = since;
+  for (;;) {
+    const { rows } = await q.query<{ seq: string; text: string | null }>(
+      `select m.seq::text as seq, m.body ->> 'text' as text
+         from errands e
+         join messages m on m.conversation_id = e.conversation_id
+        where e.id = $1 and ($2::bigint is null or m.seq > $2::bigint)
+          and m.seq <= $3
+          and nullif(btrim(m.body ->> 'text'), '') is not null
+          and ${READABLE("m")}
+          and ${IN_THREAD("m")}
+        order by m.seq
+        limit 100`,
+      [o.errandId, after, o.upTo],
+    );
+    if (rows.some((m) => withoutLinksAndCalls(m.text ?? "").trim() !== "")) return true;
+    if (rows.length < 100) return false;
+    after = Number(rows.at(-1)!.seq);
+  }
 }
 
 /**

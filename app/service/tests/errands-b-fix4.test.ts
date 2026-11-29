@@ -195,3 +195,59 @@ describe("item 3: a thread is bounded by message sequences, not timestamps", () 
     expect(said(r.gateway.calls.at(-1)!)).toEqual(["旧事:周日也行。"]);
   });
 });
+
+describe("item 4: coverage is what was actually read", () => {
+  const LONG = "主人贴的很长的一段。".repeat(1200);
+
+  it("B's short correction behind A-side long text: the correction is given, the long text is still owed (a second late report), nothing covered unread", async () => {
+    const r = rig();
+    const a = await signUp(app, "Ca");
+    const b = await signUp(app, "Cb");
+    const e = await settled(a, b, { final: "written" });
+    await db.tx(async (t) => {
+      await lockConversation(t, e.s!);
+      await insertMessage(t, e.s!, b.id, "text", { text: "更正：是周日，不是周六。" }, "b-fix");
+      await insertMessage(t, e.s!, a.id, "text", { text: LONG }, "a-long");
+      await t.query("update errands set initiator_owed = 'late' where id = $1", [e.errand.id]);
+    });
+    expect(await takeX(e)).not.toBe(null);
+    r.gateway.reply("对方更正说是周日。");
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(said(r.gateway.calls.at(-1)!)).toEqual(["更正:是周日,不是周六。"]);
+    // The long text was not given: it is still owed, and the next late report reads it (from its old end, as much as fits).
+    r.gateway.reply("主人贴了一段很长的话。");
+    expect(await r.worker.runOnce()).toBe(true);
+    const second = said(r.gateway.calls.at(-1)!);
+    expect([second.length, second[0]!.startsWith("主人贴的很长的一段。")]).toEqual([1, true]);
+    expect(await r.worker.runOnce()).toBe(false);
+    expect(await reportsOf(e.errand.id)).toEqual([[1, "final"], [2, "late"], [3, "late"]]);
+  });
+
+  it("with the cap spent, what was not given is not taken as covered, and nothing more is written (the plan has no third late report)", async () => {
+    const r = rig();
+    const a = await signUp(app, "Pa");
+    const b = await signUp(app, "Pb");
+    const e = await settled(a, b, { final: "written" });
+    await db.query("update errands set initiator_late = 1 where id = $1", [e.errand.id]);
+    await db.tx(async (t) => {
+      await lockConversation(t, e.s!);
+      await insertMessage(t, e.s!, b.id, "text", { text: "更正：是周日。" }, "b-fix");
+      await insertMessage(t, e.s!, a.id, "text", { text: LONG }, "a-long");
+      await t.query("update errands set initiator_owed = 'late' where id = $1", [e.errand.id]);
+    });
+    expect(await takeX(e)).not.toBe(null);
+    r.gateway.reply("对方更正说是周日。");
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(said(r.gateway.calls.at(-1)!)).toEqual(["更正:是周日。"]);
+    expect(await r.worker.runOnce()).toBe(false);
+    const row = (await readErrand(db, e.errand.id))!;
+    expect([row.initiatorLate, row.initiatorOwed]).toEqual([2, null]);
+    // The run records what it read: the correction's seq, not the long text's.
+    const end = await db.query<{ end: string; fix: string }>(
+      `select r.errand_thread_seq::text as end, (select seq::text from messages where conversation_id = $2 and client_txn = 'b-fix') as fix
+         from agent_runs r where r.errand_id = $1 and r.errand_report = 'late'`,
+      [e.errand.id, e.s],
+    );
+    expect(end.rows[0]!.end).toBe(end.rows[0]!.fix);
+  });
+});
