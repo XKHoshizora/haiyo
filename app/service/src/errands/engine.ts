@@ -234,6 +234,9 @@ export const runEnded: RunEnded = async (t: Tx, run: RunErrand, end: RunEnd): Pr
         break;
       }
       case "report": {
+        // Fix round 4, item 2: at M1 a report of the target's side is never admitted (Y's end report is B9y, M2): its end changes nothing of
+        // the errand — not X's markers, not the listening.
+        if (run.side !== "initiator") break;
         // Fix round 3, ruling 1: a report whose access ended (refused at its begin or at its post: a switch off, `reach` refused; or marked so
         // by an ending elsewhere) is not tried again. A live errand was ended where that was found; a `done` one gets its one outcome here:
         // it stops listening (no later message owes a report), no report of it stays owed, and X's final closes on A's screen (`done` line).

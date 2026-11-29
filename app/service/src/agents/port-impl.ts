@@ -641,7 +641,7 @@ const ADMITTED = `
            when 'answer' then e.state = 'open' and r.conversation_id = e.conversation_id and e.next_side = 'target'
                               and r.errand_turn = e.target_turns + 1 and r.errand_revision = e.revision
            when 'extension' then e.state = 'open' and r.conversation_id = e.conversation_id and r.errand_revision = e.revision + 1
-           when 'report' then r.conversation_id = e.conversation_id
+           when 'report' then r.conversation_id = e.conversation_id and r.agent_id = e.initiator_id
                               and (e.state = 'open' or (e.state = 'done' and r.errand_report in ('final', 'late')))
            else false
          end
@@ -655,7 +655,7 @@ const ADMITTED = `
  * - `step` (the initiator's) / `answer` (the target's): `open`, in S, the run's side the errand's `next_side`, its turn that side's
  *   count + 1;
  * - `extension`: `open`, in S, its initiator, its revision the errand's + 1;
- * - `report`: `open` or `done`, in S;
+ * - `report`: `open` or `done`, in S, its initiator (at M1 only X reports: fix round 4, item 2);
  * - always: its caller the errand's owner, its lane the one the errand gives (`own`; `others` for the target's side across owners).
  * The run's own tuple is never changed to fit: a run keeps the revision it was queued for (`takeOwed`), and what the errand must be for
  * it is ONE statement on the two locked rows (`ADMITTED`, fix round 1 ruling d), which at begin's first step (`read`) also records the
@@ -675,7 +675,9 @@ async function errandAccess(
   const side = run.agentId === e.initiatorId ? "initiator" : run.agentId === e.targetId ? "target" : null;
   if (side === null || state.caller_id !== e.ownerId) return "no_access";
   if (state.lane !== (side === "target" && e.targetOwnerId !== e.ownerId ? "others" : "own")) return "no_access";
-  const sideOf: Readonly<Record<ErrandStep, "initiator" | "target" | null>> = { opening: "initiator", extension: "initiator", step: "initiator", answer: "target", report: null };
+  // Fix round 4, item 2: at M1 only the initiator reports (Y's end report is B9y, M2) — a report ticket of the target's side is refused
+  // here, before anything is read for it.
+  const sideOf: Readonly<Record<ErrandStep, "initiator" | "target" | null>> = { opening: "initiator", extension: "initiator", step: "initiator", answer: "target", report: "initiator" };
   const step = state.errand_step;
   if (step === null || !(step in sideOf) || (sideOf[step] !== null && sideOf[step] !== side)) return "no_access";
   const admitted = await t.query(ADMITTED, [run.id, e.id, read]);
@@ -1715,11 +1717,13 @@ export class DbAgentPort implements AgentPort {
     const ratio = await readRatio(t, key);
     const planned = planRatio(ratio);
     const covers = Number(state.covers_seq ?? 0);
+    // Fix round 4, item 2: the asker's disclosed set is X's alone; a run of any other Agent is never given it (admission refused it).
+    if (run.agentId !== errand.initiatorId) return { end: ACCESS_ENDED };
     const input = await loadReport(t, {
       errandId: errand.id,
       revision: state.errand_revision ?? errand.revision,
       conversationId: run.conversationId,
-      side: run.agentId === errand.targetId ? "target" : "initiator",
+      side: "initiator",
       upTo: covers,
       maxWeight: config.errands.stepThreadWeight,
     });

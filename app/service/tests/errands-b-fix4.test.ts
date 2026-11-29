@@ -1,0 +1,146 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { createAgentPort, type DbAgentPort } from "../src/agents/port-impl.ts";
+import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
+import type { AgentPort } from "../src/agents/runtime/port.ts";
+import type { Config } from "../src/config.ts";
+import { lockConversation } from "../src/conversations/store.ts";
+import { REPORT_DATA } from "../src/agents/runtime/prompt.ts";
+import { lateMessage, runEnded } from "../src/errands/engine.ts";
+import { loadReport } from "../src/errands/loaders.ts";
+import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
+import { addReport, queueTurn, readErrand, settleErrand } from "../src/errands/store.ts";
+import { insertMessage } from "../src/messages/model.ts";
+import { api, signUp, type Actor } from "./helpers/actors.ts";
+import { SITE_ENV } from "./helpers/agents.ts";
+import { hermetic } from "./errands-b-config.ts";
+import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { useApp } from "./helpers/harness.ts";
+import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
+
+/**
+ * Errands lane B, fix round 4: the items of the re-review of fix rounds 2 and 3 on X's report run and its admission (a target-side
+ * report refused, the thread bounded by message sequences, coverage what was read, an empty late run losing nothing, a settled errand's
+ * queued final in bulk cancellation). On the real message route, port, worker and database; the outbox (lane A's) is a double.
+ */
+const { app, db } = useApp({ ...hermetic({ ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true }) }, { social: { enabled: true } }), agentWorker: false });
+
+const configWith = (): Config => ({
+  ...app.deps.config,
+  errands: { ...app.deps.config.errands, enabled: true },
+  social: { ...app.deps.config.social, enabled: true },
+});
+
+let metrics: string[] = [];
+afterEach(() => {
+  metrics = [];
+});
+const log = {
+  info: (o: unknown) => void (typeof (o as { metric?: unknown })?.metric === "string" && metrics.push((o as { metric: string }).metric)),
+  warn: () => {},
+  error: () => {},
+};
+const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, askerAdmissible: async () => "ok" };
+
+interface Rig {
+  port: DbAgentPort;
+  worker: AgentWorker;
+  gateway: ScriptedGateway;
+  config: Config;
+}
+
+function rig(o: { wrap?: (port: DbAgentPort) => AgentPort; config?: Config } = {}): Rig {
+  const config = o.config ?? configWith();
+  const gateway = scriptedGateway();
+  const { db: pool, blobs, conversations, reads } = app.deps;
+  const port = createAgentPort({ db: pool, config, blobs, realtime: app.realtime, conversations, reads, log, errands });
+  const worker = createAgentWorker({ port: o.wrap ? o.wrap(port) : port, models: gateway, runTimeoutMs: config.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: config.tools });
+  return { port, gateway, worker, config };
+}
+
+const OPENING = "你好，我替主人来问问周末的安排。";
+const ANSWER = "周六可以，下午三点以后。";
+const plain = (s: string) => s.replace("，", ",");
+
+/**
+ * A one-exchange thread of A's X with B's Y that settled an hour ago: X's opening (also the errand's `opening_text`) and Y's answer in S,
+ * `done`, listening; X's final report queued (its run's id), or written already by a report run that read the thread so far
+ * (`final: "written"`: a run recorded `done` whose endpoint is S's last seq, and its row).
+ */
+async function settled(a: Actor, b: Actor, o: { final?: "written" | "queued"; x?: string; y?: string } = {}): Promise<SeededErrand & { final: string | null }> {
+  const e = await seedErrand(app, { a, b, ...(o.x ? { x: o.x } : {}), ...(o.y ? { y: o.y } : {}), state: "open" });
+  await db.query("update agents set model_source = 'site', site_model_id = 'fast', provider_id = null, provider_model = null where principal_id = any($1::uuid[])", [[e.x, e.y]]);
+  const final = await db.tx(async (t) => {
+    await lockConversation(t, e.s!);
+    await insertMessage(t, e.s!, e.x, "text", { text: OPENING }, `errand:${e.errand.id}:opening`);
+    await insertMessage(t, e.s!, e.y, "text", { text: ANSWER }, `y-answer-${e.errand.id}`);
+    await t.query("update errands set initiator_turns = 1, target_turns = 1, thread_seq = 2, opening_text = $2, opened_at = now() - interval '1 hour' where id = $1", [e.errand.id, OPENING]);
+    await settleErrand(t, e.errand.id, 72);
+    const q = await queueTurn(t, e.errand.id, "initiator", "final");
+    if (q === "deferred") throw new Error("deferred");
+    if ((o.final ?? "queued") === "written") {
+      await t.query(
+        "update agent_runs set status = 'done', started_at = now(), finished_at = now(), errand_thread_seq = covers_seq where id = $1",
+        [q.run.id],
+      );
+      await addReport(t, { errandId: e.errand.id, side: "initiator", kind: "final", text: "对方说周六下午可以。" });
+      return null;
+    }
+    return q.run.id;
+  });
+  return { ...e, final };
+}
+
+let txn = 0;
+const says = async (who: Actor, s: string, text: string) => expect((await api(app, who, "POST", `/api/conversations/${s}/messages`, { text, clientTxn: `fix4-${++txn}` })).status).toBe(201);
+const reportsOf = async (errandId: string, side = "initiator") =>
+  (await db.query<{ n: number; kind: string }>("select n, kind from errand_reports where errand_id = $1 and side = $2 order by n", [errandId, side])).rows.map((r) => [r.n, r.kind]);
+const reportRuns = async (errandId: string) =>
+  (await db.query<{ status: string; error: string | null; errand_report: string }>(
+    "select status, error, errand_report from agent_runs where errand_id = $1 and errand_step = 'report' order by created_at, id",
+    [errandId],
+  )).rows.map((r) => [r.status, r.error, r.errand_report]);
+const linesOf = async (errandId: string) =>
+  (await db.query<{ code: string }>("select code from errand_deliveries where errand_id = $1 and kind = 'line' order by created_at, id", [errandId])).rows.map((r) => r.code);
+
+const reportData = (call: { system: string }): { thread: Array<{ from: string; text?: string; caption?: string }>; opening?: string; instructions?: string[]; notes: string[] } =>
+  JSON.parse(call.system.split(`${REPORT_DATA}\n`)[1]!.split("\n")[0]!);
+const said = (call: { system: string }) => reportData(call).thread.map((m) => m.text ?? `caption:${m.caption}`);
+
+describe("item 2: no target report at M1", () => {
+  it("a report ticket for Y (the target side) is refused at admission: no model call, no row, X's thread and markers untouched", async () => {
+    const r = rig();
+    const a = await signUp(app, "Ta");
+    const b = await signUp(app, "Tb");
+    const e = await settled(a, b, { final: "written" });
+    // A listed note of A's: the asker's disclosed set, never Y's to see.
+    await db.tx(async (t) => {
+      const note = await t.query<{ id: string }>("insert into owner_notes (owner_id, text, vault) values ($1, 'A_NOTE 主人对花生过敏', false) returning id", [a.id]);
+      await t.query(
+        `insert into errand_notes (errand_id, revision, note_kind, note_id, note_version, vault, how)
+         select $1, 0, 'owner', o.id, to_char(o.updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), false, 'use' from owner_notes o where o.id = $2`,
+        [e.errand.id, note.rows[0]!.id],
+      );
+      await t.query("update errands set initiator_owed = 'late' where id = $1", [e.errand.id]);
+    });
+    const before = (await readErrand(db, e.errand.id))!;
+    const ticket = await db.tx(async (t) => {
+      await lockConversation(t, e.s!);
+      return queueTurn(t, e.errand.id, "target", "final");
+    });
+    expect(ticket).not.toBe("deferred");
+    r.gateway.reply("A_NOTE 对方主人对花生过敏。");
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(r.gateway.calls.length).toBe(0);
+    expect(await reportsOf(e.errand.id, "target")).toEqual([]);
+    const row = (await readErrand(db, e.errand.id))!;
+    expect([row.state, row.initiatorOwed, row.listeningUntil?.getTime()]).toEqual(["done", before.initiatorOwed, before.listeningUntil?.getTime()]);
+    // (The written final's own done line only.)
+    expect(await linesOf(e.errand.id)).toEqual(["done"]);
+    expect(await reportRuns(e.errand.id)).toEqual([["done", null, "final"], ["cancelled", "access_ended", "final"]]);
+  });
+
+  it("the report builder cannot hand the asker's disclosed set to a target-side run", async () => {
+    const e = await settled(await signUp(app, "Ua"), await signUp(app, "Ub"), { final: "written" });
+    await expect(loadReport(db, { errandId: e.errand.id, revision: 0, conversationId: e.s!, side: "target" as "initiator", upTo: 99, maxWeight: 1000 })).rejects.toThrow();
+  });
+});

@@ -92,6 +92,9 @@ export async function loadReport(
   q: Queryable,
   o: { errandId: string; revision: number; conversationId: string; side: "initiator" | "target"; upTo: number; maxWeight: number },
 ): Promise<ReportLoad> {
+  // Fix round 4, item 2: the disclosed set read here is the ASKER's (A's listed notes, A's instructions). At M1 only X reports; Y's end
+  // report (B9y, M2) is given the thread and Y's persona only (v2 §3.6), never this — a target side is refused before anything is read.
+  if (o.side !== "initiator") throw new Error("loadReport: only the initiator's report reads the asker's disclosed set (a target report is B9y, M2)");
   const disclosed = await disclosedSet(q, o.errandId, { revision: o.revision });
   const prev = await q.query<{ since: string }>(
     `select ${reportEndSql("p")}::text as since
