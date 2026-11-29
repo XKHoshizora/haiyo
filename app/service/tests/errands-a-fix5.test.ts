@@ -2,7 +2,9 @@ import type { FastifyBaseLogger } from "fastify";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { Tx } from "../src/db.ts";
 import { deliver } from "../src/errands/deliver.ts";
+import { postOpening, recordAccepted, type PostDeps } from "../src/errands/opening.ts";
 import { addDelivery, endErrand } from "../src/errands/store.ts";
+import { sweep } from "../src/errands/sweep.ts";
 import type { ErrandState } from "../src/errands/types.ts";
 import type { StoredMessage } from "../src/messages/model.ts";
 import { applyPolicy, interruptOthersRuns, removeContact, setBar } from "../src/social/agent-contacts.ts";
@@ -20,6 +22,8 @@ import { SOCIAL_ON } from "./helpers/social.ts";
  *  1. The asking owner learns only `unavailable` (R2): an errand that ends because the OTHER side ended access reads, to its owner, exactly
  *     what an `unavailable` of the other side reads — the line (its text and code, on the page and as published), the card's `reason` —
  *     while the stored reason stays `declined`; the owner's own endings of access keep `declined`.
+ *  2. The post re-checks the operator's disable: X or Y disabled during the hold → nothing posted, `declined` (the outcome a disable gives an
+ *     errand, social/agent-contacts.ts `interruptOthersRuns`) — Y's the other side's (A reads `unavailable`); the sweep's post the same.
  */
 const JUDGE = {
   model: "jev-1",
@@ -190,5 +194,86 @@ describe("1. the asking owner's own endings of access keep declined", () => {
     expect(got.notice).toMatchObject({ code: "ended_other" });
     expect(got.text).toBe("对方结束了这次对话。");
     expect(got.card).toEqual({ state: "ended", reason: "cancelled" });
+  });
+});
+
+const T0 = Date.parse("2026-11-29T03:00:00.000Z");
+let clockMs = T0;
+const postDeps = (): PostDeps => ({ db, config: app.deps.config, log, now: () => clockMs, conversations: app.deps.conversations, social: app.deps.social });
+const OPENING = "阿默你好，我主人想约小林周末一起吃饭。";
+
+/** A held opening due at T0 + 10 s (cross-owner unless `same`: B's friend A let in by Y's `contacts`), its acceptance recorded, A's card delivered. */
+async function held(o: { same?: boolean } = {}): Promise<SeededErrand> {
+  const s = await seedErrand(app, { a, ...(o.same ? {} : { b }), state: "holding" });
+  await db.query("update errands set opening_text = $2, hold_until = $3, notes_revision = 0 where id = $1", [s.errand.id, OPENING, new Date(T0 + 10_000)]);
+  await db.tx((t) => recordAccepted(t, s.errand.id, new Date(T0)));
+  if (!o.same) await db.query("update agents set contact_policy = 'contacts' where principal_id = $1", [s.y]);
+  await db.tx((t) => addDelivery(t, { errandId: s.errand.id, ownerId: a.id, agentId: s.x, kind: "card" }));
+  await deliverAll(s.errand.id);
+  return s;
+}
+const nothingPosted = async (s: SeededErrand) => {
+  expect((await db.query("select count(*)::int as n from messages where client_txn = $1", [`errand:${s.errand.id}:opening`])).rows[0]!.n).toBe(0);
+  expect((await db.query("select conversation_id from errands where id = $1", [s.errand.id])).rows[0]!.conversation_id).toBeNull();
+  expect((await db.query("select count(*)::int as n from agent_runs where errand_id = $1", [s.errand.id])).rows[0]!.n).toBe(0);
+};
+const ending = async (id: string) => (await db.query("select state, end_reason, end_side from errands where id = $1", [id])).rows[0];
+const disable = (agentId: string) => db.query("update agents set disabled_at = now() where principal_id = $1", [agentId]);
+
+describe("2. the post re-checks the operator's disable under its locks", () => {
+  beforeEach(() => {
+    published = [];
+    clockMs = T0;
+  });
+  for (const same of [false, true]) {
+    const kind = same ? "same owner" : "cross-owner";
+    test(`${kind}: X disabled during the hold → nothing posted, declined (A's side: A's line declined)`, async () => {
+      const s = await held({ same });
+      await disable(s.x);
+      clockMs = T0 + 10_000;
+      expect(await postOpening(postDeps(), s.errand.id)).toBe("declined");
+      await nothingPosted(s);
+      expect(await ending(s.errand.id)).toEqual({ state: "ended", end_reason: "declined", end_side: null });
+      await deliverAll(s.errand.id);
+      expect((await ownerReads(s)).notice).toMatchObject({ code: "declined" });
+    });
+
+    test(`${kind}: Y disabled during the hold → nothing posted, declined on the other side (A reads unavailable)`, async () => {
+      const s = await held({ same });
+      await disable(s.y);
+      clockMs = T0 + 10_000;
+      expect(await postOpening(postDeps(), s.errand.id)).toBe("declined");
+      await nothingPosted(s);
+      expect(await ending(s.errand.id)).toEqual({ state: "ended", end_reason: "declined", end_side: "target" });
+      await deliverAll(s.errand.id);
+      const got = await ownerReads(s);
+      expect(got.notice).toMatchObject({ code: "unavailable_other" });
+      expect(got.card).toEqual({ state: "ended", reason: "unavailable" });
+    });
+  }
+
+  test("the sweep's post of a hold that fell due: X disabled → nothing posted, declined; Y disabled → the same, on the other side", async () => {
+    const sx = await held();
+    await disable(sx.x);
+    const c = await signUp(app, "carol");
+    await befriend(app, a, c);
+    const b0 = b;
+    b = c;
+    const sy = await held();
+    b = b0;
+    await disable(sy.y);
+    clockMs = T0 + 30_000;
+    const swept = await sweep({ db, config: app.deps.config, log, now: () => clockMs, post: (id) => postOpening(postDeps(), id), notesPass: () => {} });
+    expect(swept.posted).toBe(2);
+    await nothingPosted(sx);
+    await nothingPosted(sy);
+    expect(await ending(sx.errand.id)).toEqual({ state: "ended", end_reason: "declined", end_side: null });
+    expect(await ending(sy.errand.id)).toEqual({ state: "ended", end_reason: "declined", end_side: "target" });
+  });
+
+  test("control: nothing disabled → posted", async () => {
+    const s = await held();
+    clockMs = T0 + 10_000;
+    expect(await postOpening(postDeps(), s.errand.id)).toBe("posted");
   });
 });

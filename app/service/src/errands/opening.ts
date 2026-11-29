@@ -84,7 +84,8 @@ async function lockForPost(t: Tx, e: Pick<ErrandRow, "ownerId" | "targetOwnerId"
  *    (`basisHash`: the revision, every listed note, the set and versions of unreleased items, the memory undos) is no longer the record the
  *    acceptance made, or no record → nothing posted: attempt 1 → back to `drafting`, the opening dropped, `opening_attempt = 2`, the
  *    rewrite owed (queued after commit in A's own conversation) → `redrafted`; attempt 2 → `endErrand(private)` → `private`;
- *  - X or Y deleted → `unavailable (deleted)`, X paused → `unavailable (paused)`;
+ *  - X or Y deleted → `unavailable (deleted)`; X or Y disabled by the operator → `declined` (Y's: the other side's, fix round 5); X paused →
+ *    `unavailable (paused)`;
  *  - another owner's Y: `reach(X, Y, 'social')` — `gone`, `blocked`, `barred` → `endErrand(declined)`; `no_access` → THE add flow
  *    (`addContact(X → Y)`, which makes S when it lets X in): a request → kept, `endErrand(needs_approval)`; refused → `declined`; let in
  *    → `reach` again must be `ok`;
@@ -172,8 +173,8 @@ export async function postOpening(deps: PostDeps, errandId: string): Promise<Pos
       await end(t, "private");
       return "private";
     }
-    const agents = await t.query<{ id: string; paused: boolean; deleted: boolean }>(
-      "select principal_id as id, paused, deleted_at is not null as deleted from agents where principal_id = any($1::uuid[])",
+    const agents = await t.query<{ id: string; paused: boolean; deleted: boolean; disabled: boolean }>(
+      "select principal_id as id, paused, deleted_at is not null as deleted, disabled_at is not null as disabled from agents where principal_id = any($1::uuid[])",
       [[e.initiatorId, e.targetId]],
     );
     const x = agents.rows.find((r) => r.id === e.initiatorId);
@@ -181,6 +182,13 @@ export async function postOpening(deps: PostDeps, errandId: string): Promise<Pos
     if (!x || x.deleted || !y || y.deleted) {
       await end(t, "unavailable", { cause: "deleted", side: !x || x.deleted ? "initiator" : "target" });
       return "unavailable";
+    }
+    // The operator's disable (fix round 5, item 2), read here under both Agents' row locks (the disable writes `disabled_at` on its Agent's
+    // row): X or Y disabled during the hold → nothing posted, `declined` — the outcome a disable gives an errand (social/agent-contacts.ts
+    // `interruptOthersRuns`), same owner or not. Y's is the other side's (`end_side` target: A reads `unavailable`, deliver.ts `shownLine`).
+    if (x.disabled || y.disabled) {
+      await end(t, "declined", x.disabled ? {} : { side: "target" });
+      return "declined";
     }
     if (x.paused) {
       await end(t, "unavailable", { cause: "paused", side: "initiator" });
