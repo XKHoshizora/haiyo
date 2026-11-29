@@ -73,12 +73,11 @@ function table(rows: Row1[]): void {
 
 /** A clarification: the earlier turn, then the reply; S and a first contact as the ask-back stored them. */
 function clarified(earlier: string, reply: string, rows: Row[], asked: string[], verdicts?: Script, firstContact: string | null = null) {
-  const said = `${earlier}\n${reply}`;
-  const f = fold(said);
-  const at = f.piece.findIndex((p) => f.pieces[p]![0] >= earlier.length + 1);
-  const c: Clarify = { asked: new Set(asked), replyAt: at === -1 ? f.chars.length : at, firstContact };
-  const all = [X, ...rows];
-  return { answers: answersAskBack(read(said, all), c), got: summary(resolveText(said, all, judge(verdicts), c).decision), run: resolveText(said, all, judge(verdicts), c) };
+  const parts = [earlier, reply];
+  const c: Clarify = { asked: new Set(asked), replyAt: fold(parts).partAt[1]!, firstContact };
+  // The ask-back's mapping (R-f): S's Agents carry the keys they had when it was shown (here their keys now, unless a row says otherwise).
+  const all = [X, ...rows.map((r) => (asked.includes(r.id) && r.stored === undefined ? { ...r, stored: keysOf(r) } : r))];
+  return { answers: answersAskBack(read(parts, all), c), got: summary(resolveText(parts, all, judge(verdicts), c).decision), run: resolveText(parts, all, judge(verdicts), c) };
 }
 
 // Lin's Amo and Bea's Amo (both with history) — the design's fixture.
@@ -200,8 +199,9 @@ describe("table D and the reviews: the fold (rows 5, 17, 26, 28; b1 I-6; fix1 I-
     { name: "v4 attack D / R-k: R-d is on the folded key — \uFB01 folds to two code points and is a name", rows: [own("\uFB01")], text: "ask fi now", expected: "selected A1 by name STRONG" },
     { name: "R-k: ガ folds to two code points (カ + U+3099) and is a name", rows: [own("ガ")], text: "让ガ去问问", expected: "selected A1 by name STRONG" },
     { name: "D30 / R-d: a one-character name is handle only", rows: [agent("L1", "雪", "xue", LIN, { history: true })], text: "帮我问小林的雪几点到", expected: "none" },
-    { name: "v3 attack: a name that begins with a combining mark is never matched (a miss), a line break inserted before it or not", rows: [own("\u0301Amo")], text: "ask \u0301Amo", expected: "none" },
-    { name: "v3 attack: … with the line break", rows: [own("\u0301Amo")], text: "ask\n\u0301Amo", expected: "none" },
+    { name: "v3 attack: a name that begins with a combining mark is matched as typed (A4 on the NFC text: a mark that composes with nothing before it is a whole code point; the reviewer's two-message case), a line break inserted before it or not", rows: [own("\u0301Amo")], text: "ask \u0301Amo", expected: "selected A1 by name STRONG" },
+    { name: "v3 attack: … with the line break", rows: [own("\u0301Amo")], text: "ask\n\u0301Amo", expected: "selected A1 by name STRONG" },
+    { name: "… but never as the second half of a code point NFC composed (e + U+0301 = U+00E9)", rows: [own("\u{301}Amo")], text: "ask e\u{301}Amo", expected: "none" },
   ]);
 });
 

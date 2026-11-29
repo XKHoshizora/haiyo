@@ -1,38 +1,314 @@
 import { createHash } from "node:crypto";
 import { describe, expect, test } from "vitest";
-import {
-  type Clarify,
-  type Decision,
-  fold,
-  foldCodePoint,
-  foldKey,
-  isDefaultIgnorable,
-  isMark,
-  isUnspaced,
-  isWord,
-  JUDGED_MAX,
-  keyId,
-  keysOf,
-  type KeyRead,
-  occurrences,
-  read,
-  resolveText,
-  type Row,
-  type Verdict,
-} from "../src/errands/resolve.ts";
+// The production code under test. NOTHING below the "reference" heading uses any of it.
+import { type Clarify, type Decision, fold, foldCodePoint, isDefaultIgnorable, isMark, isUnspaced, isWord, occurrences, resolveText, type Row } from "../src/errands/resolve.ts";
 
 /**
- * Errands, lane A: the recipient resolver v4's properties B1–B7, in the scopes ruling R-j gives them, checked on a seeded generator with a
- * judge scripted per key (no network, no database: the resolver is pure). Each property was seen to fail once under a named mutation of
- * src/errands/resolve.ts (the report, errands-laneA-resolver-report.md, lists them); a failure prints the seed, the text and the circle.
+ * Errands, lane A: the recipient resolver v4's properties B1–B7 in the scopes ruling R-j gives them, checked against an INDEPENDENT
+ * REFERENCE — a second, naive implementation of the rules (errands-resolver-v4-design.md A0–A8 with rulings R-a…R-k, and the conformance
+ * rulings of errands-laneA-resolverfix-report.md), written from the text of the rules and sharing no code with src/errands/resolve.ts: its
+ * own character classes, its own fold (NFC of the whole typed text, then each code point folded), its own typed-range map (every
+ * position where NFC splits the text, found by trying them all), its own occurrence scan, keys, veto and decision. Production must agree
+ * with it on every generated case, ordinary turns and clarifications with stored key mappings alike; each property is then checked on its
+ * own, with the reference's readings as preconditions where a property needs one.
  *
- * Generator: circles of 6–10 Agents of 4 owners (A included, X itself among them) with same-named Agents, names that are substrings of
- * others, Chinese, Japanese, Korean and Latin names, names with combining marks in both orders and compatibility forms, and handles; texts
- * concatenated from keys (spelled in other but equivalent forms), owner keys, the taint rule's punctuation, `@`, white space, emoji, CJK and
- * Latin filler and invisible code points; then insertions.
+ * Generator: circles of 6–10 Agents of 4 owners (X itself among them) with same-named Agents, names inside names, Chinese, Japanese,
+ * Korean and Latin names, names whose marks are in either order or kept apart by U+034F, names that begin with a mark, compatibility forms,
+ * owners whose display name begins with `@`; texts of 1–3 messages from keys spelled in other equivalent forms, owner keys, taint
+ * punctuation, `@`, white space, emoji, filler, invisible code points; clarifications whose ask-back stored a key mapping, with Agents
+ * renamed since and newcomers carrying an old name. Insertions are tried at EVERY code point boundary of a text of at most
+ * `EXHAUSTIVE_UP_TO` code points, and at sampled boundaries of longer texts.
  */
 
-// ---------- a seeded generator
+// =====================================================================================================================================
+// THE REFERENCE — naive, slow, from the rules' text. No import from src.
+// =====================================================================================================================================
+
+type RRow = Row;
+type RVerdict = "pass" | "fail" | "unavailable";
+interface RKeys {
+  name: string | null;
+  handle: string;
+  ownerName: string | null;
+  ownerHandle: string;
+}
+
+const R_SCRIPTS = ["Han", "Hiragana", "Katakana", "Hangul", "Bopomofo", "Thai", "Lao", "Khmer", "Myanmar", "Tibetan"].map((s) => new RegExp(`^\\p{Script=${s}}$`, "u"));
+/** A2. */
+function rWord(c: string | undefined): boolean {
+  if (c === undefined) return false;
+  if (c === "_") return true;
+  const lnm = /^\p{L}$/u.test(c) || /^\p{N}$/u.test(c) || /^\p{M}$/u.test(c);
+  return lnm && !R_SCRIPTS.some((re) => re.test(c));
+}
+const rMark = (c: string | undefined): boolean => c !== undefined && /^\p{M}$/u.test(c);
+
+/** A1 on one code point. */
+function rFoldOne(cp: string): string[] {
+  let s = "";
+  for (const a of cp.normalize("NFKD")) {
+    const up = a.toUpperCase();
+    for (const b of up) s += b.toLowerCase();
+  }
+  const out: string[] = [];
+  for (const c of s.normalize("NFKD")) {
+    if (/^\p{Default_Ignorable_Code_Point}$/u.test(c)) continue;
+    if (c === "\n" || c === "\r" || c === "\v" || c === "\f" || c === "\u{85}" || /^[\p{Zl}\p{Zp}]$/u.test(c)) out.push("\n");
+    else if (/^\p{White_Space}$/u.test(c)) out.push(" ");
+    else out.push(c);
+  }
+  return out;
+}
+
+interface RChar {
+  c: string;
+  cp: number;
+  first: boolean;
+  last: boolean;
+  sep: boolean;
+}
+interface RFold {
+  typed: string;
+  chars: RChar[];
+  /** NFC code point → typed [from, to). */
+  cpTyped: Array<[number, number]>;
+  /** folded index where each message begins. */
+  partAt: number[];
+}
+
+/** The typed offsets (UTF-16) where NFC splits `t`: NFC(t[..b]) + NFC(t[b..]) = NFC(t), with the NFC code points before each. */
+function rSplits(t: string): Array<[number, number]> {
+  const whole = t.normalize("NFC");
+  const out: Array<[number, number]> = [];
+  let off = 0;
+  const cps = [...t];
+  for (let i = 0; i <= cps.length; i++) {
+    const pre = t.slice(0, off).normalize("NFC");
+    if (pre + t.slice(off).normalize("NFC") === whole) out.push([off, [...pre].length]);
+    if (i < cps.length) off += cps[i]!.length;
+  }
+  return out;
+}
+
+/** R-e: the WHOLE typed text (the messages joined by `\n`) into NFC, then each code point folded; the separators are the `\n`s between messages. */
+function rFold(messages: readonly string[]): RFold {
+  const typed = messages.join("\n");
+  const nfc = [...typed.normalize("NFC")];
+  // The separator after message m is the (newlines in messages 0..m) + m -th `\n` of the NFC text (NFC adds and removes no `\n`).
+  const sepOrdinals = new Set<number>();
+  let nl = 0;
+  for (let m = 0; m + 1 < messages.length; m++) {
+    nl += [...messages[m]!].filter((c) => c === "\n").length;
+    sepOrdinals.add(nl + m);
+  }
+  const splits = rSplits(typed);
+  const cpTyped: Array<[number, number]> = nfc.map((_, p) => {
+    const from = Math.max(...splits.filter(([, n]) => n <= p).map(([o]) => o));
+    const to = Math.min(...splits.filter(([, n]) => n >= p + 1).map(([o]) => o));
+    return [from, to];
+  });
+  const chars: RChar[] = [];
+  const partAt = [0];
+  let ordinal = -1;
+  nfc.forEach((c, p) => {
+    let sep = false;
+    if (c === "\n") {
+      ordinal++;
+      sep = sepOrdinals.has(ordinal);
+    }
+    const f = rFoldOne(c);
+    f.forEach((x, i) => chars.push({ c: x, cp: p, first: i === 0, last: i === f.length - 1, sep }));
+    if (sep) partAt.push(chars.length);
+  });
+  return { typed, chars, cpTyped, partAt };
+}
+
+const rKey = (s: string): string => rFold([s]).chars.map((x) => x.c).join("");
+function rKeysOf(r: Pick<RRow, "name" | "handle" | "ownerName" | "ownerHandle" | "stored">): RKeys {
+  if (r.stored) return r.stored;
+  const name = rKey(r.name);
+  const ownerName = rKey(r.ownerName);
+  return {
+    name: [...name].length >= 2 ? name : null,
+    handle: `@${r.handle.toLowerCase()}`,
+    ownerName: [...ownerName].length >= 2 ? ownerName : null,
+    ownerHandle: `@${r.ownerHandle.toLowerCase()}`,
+  };
+}
+
+interface ROcc {
+  at: number;
+  len: number;
+  tainted: boolean;
+}
+/** A4, scanning every position. */
+function rOcc(f: RFold, key: string): ROcc[] {
+  const k = [...key];
+  const S = f.chars;
+  const out: ROcc[] = [];
+  for (let i = 0; i + k.length <= S.length; i++) {
+    let same = k.length > 0;
+    for (let j = 0; j < k.length; j++) if (S[i + j]!.c !== k[j]) same = false;
+    if (!same) continue;
+    const end = i + k.length;
+    if (!S[i]!.first || !S[end - 1]!.last) continue;
+    let crosses = false;
+    for (let j = i; j < end; j++) if (S[j]!.sep) crosses = true;
+    if (crosses) continue;
+    const b1 = S[i - 1]?.c;
+    const b2 = S[i - 2]?.c;
+    const a1 = S[end]?.c;
+    const a2 = S[end + 1]?.c;
+    if ((rWord(k[0]) || k[0] === "@") && rWord(b1)) continue;
+    if (rWord(k[k.length - 1]) && rWord(a1)) continue;
+    if (rMark(a1)) continue;
+    let tainted = false;
+    if (b1 === "@" || b1 === "/" || b1 === "\\") tainted = true;
+    if (a1 === "@") tainted = true;
+    if ((b1 === "." || b1 === "-" || b1 === "+" || b1 === "=") && rWord(b2)) tainted = true;
+    if (a1 === "." && rWord(a2)) tainted = true;
+    out.push({ at: i, len: k.length, tainted });
+  }
+  return out;
+}
+
+interface RKey {
+  kind: "name" | "handle";
+  key: string;
+  ids: string[];
+  mapped: string[];
+  occ: ROcc[];
+  who: string;
+}
+interface RClar {
+  asked: Set<string>;
+  replyAt: number;
+  firstContact: string | null;
+}
+interface RResult {
+  summary: string;
+  judged: Array<{ kind: string; key: string; who: string; ids: string[] }>;
+  veto: boolean;
+  keys: RKey[];
+  fold: RFold;
+}
+
+const overlaps = (a: ROcc, b: ROcc): boolean => a.at < b.at + b.len && b.at < a.at + a.len;
+
+/** A0–A10 with R-a…R-k: the decision, from scratch. */
+function reference(messages: readonly string[], rows: readonly RRow[], verdictOf: (k: { kind: string; key: string }) => RVerdict, clar?: RClar): RResult {
+  const f = rFold(messages);
+  const keysOf = new Map(rows.map((r) => [r.id, rKeysOf(r)]));
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const table = new Map<string, { kind: "name" | "handle"; key: string; ids: string[]; mapped: string[] }>();
+  const enter = (kind: "name" | "handle", key: string, r: RRow) => {
+    const id = `${kind}|${key}`;
+    if (!table.has(id)) table.set(id, { kind, key, ids: [], mapped: [] });
+    const e = table.get(id)!;
+    if (!e.ids.includes(r.id)) e.ids.push(r.id);
+    if (r.stored && !e.mapped.includes(r.id)) e.mapped.push(r.id);
+  };
+  for (const r of rows) {
+    const k = keysOf.get(r.id)!;
+    enter("handle", k.handle, r);
+    if (r.circle && k.name !== null) enter("name", k.name, r);
+  }
+  const typedOf = (o: ROcc): string => f.typed.slice(f.cpTyped[f.chars[o.at]!.cp]![0], f.cpTyped[f.chars[o.at + o.len - 1]!.cp]![1]);
+  const keys: RKey[] = [];
+  for (const e of table.values()) {
+    const occ = rOcc(f, e.key);
+    if (occ.length === 0) continue;
+    const firstUntainted = occ.find((o) => !o.tainted) ?? occ[0]!;
+    keys.push({ ...e, occ, who: typedOf(clar ? occ[0]! : firstUntainted) });
+  }
+  keys.sort((p, q) => p.occ[0]!.at - q.occ[0]!.at || (p.kind === q.kind ? 0 : p.kind === "handle" ? -1 : 1) || (p.key < q.key ? -1 : 1));
+  const ownerOcc = (id: string): ROcc[] => {
+    const r = byId.get(id)!;
+    if (!r.circle) return [];
+    const k = keysOf.get(id)!;
+    return [...(k.ownerName !== null ? rOcc(f, k.ownerName) : []), ...rOcc(f, k.ownerHandle)];
+  };
+
+  // A5: owner HANDLE keys (not display names) and Agents' handle keys.
+  const starts = new Set<number>();
+  for (const r of rows) {
+    for (const o of rOcc(f, keysOf.get(r.id)!.handle)) if (!o.tainted) starts.add(o.at);
+    if (r.circle) for (const o of rOcc(f, keysOf.get(r.id)!.ownerHandle)) if (!o.tainted) starts.add(o.at);
+  }
+  let veto = false;
+  f.chars.forEach((x, i) => {
+    if (x.c === "@" && !rWord(f.chars[i - 1]?.c) && rWord(f.chars[i + 1]?.c) && !starts.has(i)) veto = true;
+  });
+
+  // K (A6, A8 with R-f).
+  let K: RKey[];
+  if (!clar) K = keys;
+  else {
+    const reply = keys.filter((k) => k.occ.some((o) => o.at >= clar.replyAt));
+    K = reply.length > 0 ? reply : keys.filter((k) => k.occ.some((o) => o.at < clar.replyAt) && k.mapped.some((id) => clar.asked.has(id))).map((k) => ({ ...k, ids: k.mapped }));
+  }
+  const firstAt = (id: string): number => Math.min(...keys.filter((k) => k.ids.includes(id)).map((k) => k.occ[0]!.at), Infinity);
+  const ordered = (ids: Iterable<string>): string[] => [...new Set(ids)].sort((p, q) => firstAt(p) - firstAt(q) || (p < q ? -1 : p > q ? 1 : 0));
+  const out = (summary: string, judged: RKey[] = []): RResult => ({
+    summary,
+    judged: judged.map((k) => ({ kind: k.kind, key: k.key, who: k.who, ids: [...k.ids].sort() })),
+    veto,
+    keys,
+    fold: f,
+  });
+
+  if (veto) return out("veto");
+  if (K.length === 0) return out("none");
+  if (K.length > 4) return out(`ambiguous cap [${ordered(K.flatMap((k) => k.ids)).join(",")}]`);
+  const v = new Map(K.map((k) => [`${k.kind}|${k.key}`, verdictOf({ kind: k.kind, key: k.key })]));
+  const vOf = (k: RKey) => v.get(`${k.kind}|${k.key}`)!;
+  if (K.some((k) => vOf(k) === "unavailable")) return out("unavailable", K);
+  const P = K.filter((k) => vOf(k) === "pass");
+  if (P.length === 0) return out("not_asked", K);
+
+  const inReplyRegion = (k: RKey): boolean => clar !== undefined && k.ids.some((id) => ownerOcc(id).some((o) => o.at >= clar.replyAt));
+  const co = (id: string, k: RKey): boolean => {
+    const region = (o: ROcc) => (clar === undefined ? true : inReplyRegion(k) ? o.at >= clar.replyAt : o.at < clar.replyAt);
+    return ownerOcc(id).some((o) => !o.tainted && region(o) && !k.occ.some((q) => overlaps(o, q)));
+  };
+  const N = new Map<RKey, string[]>();
+  for (const k of P) {
+    if (k.kind === "handle" || k.ids.length === 1) N.set(k, k.ids);
+    else {
+      const O = k.ids.filter((id) => co(id, k));
+      N.set(k, O.length === 1 ? O : k.ids);
+    }
+  }
+  const T = new Set([...N.values()].flat());
+  if (T.size > 1) return out(`ambiguous many [${ordered(T).join(",")}]`, K);
+  const y = [...T][0]!;
+  const Y = byId.get(y)!;
+  if (Y.self) return out("not_named", K);
+  const hk = K.find((k) => k.kind === "handle" && k.key === keysOf.get(y)!.handle && k.ids.includes(y));
+  if (hk && vOf(hk) === "fail") return out(`whose handle_failed [${y}]`, K);
+  const byHandle = hk !== undefined && vOf(hk) === "pass";
+  const nk = byHandle ? hk! : P.find((k) => k.kind === "name" && N.get(k)!.includes(y))!;
+  const confirmed = clar !== undefined && clar.firstContact === y;
+  // A9/A10, R-a, R-g.
+  let elig: "ok" | "not_eligible" | "first_contact";
+  if (!Y.discX || !Y.only) elig = "not_eligible";
+  else if (byHandle) elig = Y.own || Y.history || Y.friend || Y.rowLive || confirmed ? "ok" : "first_contact";
+  else if (!nk.occ.some((o) => !o.tainted)) elig = "not_eligible";
+  else if (Y.own) elig = "ok";
+  else if (Y.fresh || Y.comemberOnly) elig = "not_eligible";
+  else elig = Y.history || ((Y.friend || Y.rowLive) && co(y, nk)) ? "ok" : "not_eligible";
+  if (elig !== "ok") return out(`whose ${elig} [${y}]`, K);
+  if (clar !== undefined && !clar.asked.has(y)) return out(`ambiguous outside [${y}]`, K);
+  const strong = byHandle ? Y.own || Y.history || Y.friend : nk.ids.length === 1 && (Y.own || Y.history);
+  return out(`selected ${y} by ${byHandle ? "handle" : "name"} ${strong ? "STRONG" : "WEAK"}`, K);
+}
+
+/** Whether typed offset `at` is a place where NFC splits `t` (the reference's own test). */
+const rSplitsAt = (t: string, at: number): boolean => rSplits(t).some(([o]) => o === at);
+
+// =====================================================================================================================================
+// The generator
+// =====================================================================================================================================
 
 function mulberry32(seed: number): () => number {
   let s = seed >>> 0;
@@ -44,99 +320,51 @@ function mulberry32(seed: number): () => number {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
-
 type Rng = () => number;
 const pick = <T>(r: Rng, xs: readonly T[]): T => xs[Math.floor(r() * xs.length)]!;
 const chance = (r: Rng, p: number): boolean => r() < p;
 
-/** Agent names: each with spellings that fold alike (the first is the registered one; any may be typed). */
+/** Agent names: each with spellings that fold alike under R-e (the first is the registered one). */
 const NAMES: ReadonlyArray<readonly string[]> = [
   ["阿默"],
   ["阿默默"],
   ["默"],
-  ["Amo", "amo", "AMO", "\uFF21\uFF2D\uFF2F"],
+  ["Amo", "amo", "AMO", "\u{FF21}\u{FF2D}\u{FF2F}"],
   ["Amos"],
-  ["アモ", "\uFF71\uFF93"],
-  ["아모", "\u110B\u1161\u1106\u1169"],
+  ["アモ", "\u{FF71}\u{FF93}"],
+  ["아모", "\u{110B}\u{1161}\u{1106}\u{1169}"],
   ["아몬"],
-  ["Ma\u0323\u0301", "Ma\u0301\u0323", "\uFF2D\uFF41\u0301\u0323", "M\u1EA1\u0301"],
-  ["ガナ", "\uFF76\uFF9E\uFF85", "カ\u3099ナ"],
+  ["Ma\u{323}\u{301}", "Ma\u{301}\u{323}", "\u{FF2D}\u{FF41}\u{301}\u{323}", "M\u{1EA1}\u{301}"],
+  ["Ma\u{301}\u{34F}\u{323}"],
+  ["\u{301}名"],
+  ["ガナ", "\u{FF76}\u{FF9E}\u{FF85}", "カ\u{3099}ナ"],
   ["株式"],
   ["明天"],
-  ["Zo\u00EB", "Zoe\u0308", "ZO\u00CB"],
+  ["Zo\u{EB}", "Zoe\u{308}", "ZO\u{CB}"],
   ["Σοφος", "σοφοσ", "ΣΟΦΟΣ"],
   ["Lin.Amo"],
   ["@lin.amo"],
   ["团子"],
-  ["\uFB01x", "fix"],
+  ["\u{FB01}x", "fix"],
 ];
-/** Owners: handle, display names (spellings), and who they are. A is `ann`. */
-const OWNERS: ReadonlyArray<{
-  id: string;
-  handle: string;
-  names: readonly string[];
-}> = [
+const OWNERS: ReadonlyArray<{ id: string; handle: string; names: readonly string[] }> = [
   { id: "A", handle: "ann", names: ["安娜", "Ann"] },
-  { id: "L", handle: "lin", names: ["小林", "Lin"] },
-  { id: "B", handle: "bea", names: ["贝贝", "Bea"] },
-  { id: "K", handle: "kai", names: ["カイ", "Kai", "카이"] },
+  { id: "L", handle: "lin", names: ["小林", "Lin", "@ghost"] },
+  { id: "B", handle: "bea", names: ["贝贝", "Bea", "Amo"] },
+  { id: "K", handle: "kai", names: ["カイ", "Kai", "카이", "@kai"] },
 ];
 const PARTS = ["amo", "mo", "bot", "am", "amwww", "xa", "zz"];
 const FILLER = [
-  "请",
-  "帮我问问",
-  "跟",
-  "说一下",
-  "的",
-  "和",
-  "に聞いて",
-  "の",
-  "さん",
-  "에게",
-  " ask ",
-  " about ",
-  " and ",
-  " don't ",
-  " 不要 ",
-  "周六行吗",
-  "🙂",
-  "👍🏽",
-  "。",
-  "\uFF0C",
-  "\uFF01",
-  "\uFF1F",
-  "\n",
-  " ",
-  "  ",
-  "\uFF1A",
-  "'s ",
-  "’s ",
-  "x",
-  "ok",
-  "1",
+  "请", "帮我问问", "跟", "说一下", "的", "和", "に聞いて", "の", "さん", "에게", " ask ", " about ", " and ", " don't ", " 不要 ", "周六行吗",
+  "🙂", "👍🏽", "。", "\u{FF0C}", "\u{FF01}", "\u{FF1F}", "\n", " ", "  ", "\u{FF1A}", "'s ", "’s ", "x", "ok", "1", "e",
 ];
-const PUNCT = ["@", ".", "/", "\\", "-", "+", "=", "_", ":", "「", "」", "“", "”", '"', "'", "`", "https://", "e.test/", "\uFF20", "\uFF0E", "\uFF9E", "\uFF9F"];
-const INVISIBLE = [
-  "\u200B",
-  "\u200C",
-  "\u200D",
-  "\u2060",
-  "\uFEFF",
-  "\u00AD",
-  "\u034F",
-  "\u202E",
-  "\u2066",
-  "\u{E0041}",
-  "\uFE0F",
-  "\u180E",
-  "\u115F",
-];
+const PUNCT = ["@", ".", "/", "\\", "-", "+", "=", "_", ":", "「", "」", "“", "”", '"', "'", "`", "https://", "e.test/", "\u{FF20}", "\u{FF0E}", "\u{FF9E}", "\u{FF9F}"];
+const MARKS = ["\u{301}", "\u{323}", "\u{3099}", "\u{308}"];
+const INVISIBLE = ["\u{200B}", "\u{200C}", "\u{200D}", "\u{2060}", "\u{FEFF}", "\u{AD}", "\u{34F}", "\u{202E}", "\u{2066}", "\u{E0041}", "\u{FE0F}", "\u{180E}", "\u{115F}"];
 
 interface World {
   rows: Row[];
-  /** Typeable spellings of every key: the Agents' names (registered and equivalent), handles, owners' names and handles. */
   spellings: string[];
-  /** The owners' names and handles alone. */
   owners: string[];
 }
 
@@ -146,18 +374,17 @@ function world(r: Rng, names: ReadonlyArray<readonly string[]> = NAMES): World {
   const rows: Row[] = [];
   const used = new Set<string>();
   const spellings: string[] = [];
-  const names_ = names;
   for (let i = 0; i < n; i++) {
     const self = i === 0;
     const owner = self ? owners[0]! : pick(r, owners);
     let part = self ? "xa" : pick(r, PARTS);
     while (used.has(`${owner.handle}.${part}`)) part = `${pick(r, PARTS)}${i}`;
     used.add(`${owner.handle}.${part}`);
-    const names = self ? ["小助"] : pick(r, names_);
+    const ns = self ? ["小助"] : pick(r, names);
     const own = owner.id === "A";
-    rows.push({
+    const row: Row = {
       id: `${owner.id}${i}`,
-      name: names[0]!,
+      name: ns[0]!,
       handle: `${owner.handle}.${part}`,
       ownerId: owner.id,
       ownerName: owner.name,
@@ -172,74 +399,85 @@ function world(r: Rng, names: ReadonlyArray<readonly string[]> = NAMES): World {
       comemberOnly: false,
       discX: own || chance(r, 0.9),
       only: chance(r, 0.95),
-    });
-    const last = rows.at(-1)!;
-    last.comemberOnly = !own && !last.friend && !last.rowLive && !last.history && chance(r, 0.5);
-    spellings.push(...names, `@${last.handle}`, `@${last.handle.toUpperCase()}`);
+    };
+    row.comemberOnly = !own && !row.friend && !row.rowLive && !row.history && chance(r, 0.5);
+    rows.push(row);
+    spellings.push(...ns, `@${row.handle}`, `@${row.handle.toUpperCase()}`);
   }
   const ownerSpellings = owners.flatMap((o) => [...o.names, `@${o.handle}`]);
   spellings.push(...ownerSpellings);
   return { rows, spellings, owners: ownerSpellings };
 }
 
-/** Keys and owners alternating with short fillers (B3: owners and shared names a few characters apart, where an insertion can land between). */
+function piece(r: Rng, w: World): string {
+  const x = r();
+  if (x < 0.45) return pick(r, w.spellings);
+  if (x < 0.75) return pick(r, FILLER);
+  if (x < 0.87) return pick(r, PUNCT);
+  if (x < 0.93) return pick(r, MARKS);
+  return pick(r, INVISIBLE);
+}
+function message(r: Rng, w: World, parts = 2 + Math.floor(r() * 7)): string {
+  let out = "";
+  for (let i = 0; i < parts; i++) out += piece(r, w);
+  return out;
+}
+/** 1–3 messages; a message may begin with a mark. */
+function messages(r: Rng, w: World): string[] {
+  const n = chance(r, 0.6) ? 1 : 2 + Math.floor(r() * 2);
+  return Array.from({ length: n }, () => (chance(r, 0.15) ? pick(r, MARKS) : "") + message(r, w));
+}
+/** Owners and keys a few characters apart (where co and insertions between them matter). */
 function spaced(r: Rng, w: World): string {
   const gaps = [" ", " x ", " and ", "，", " ask ", "的", "说", " 和 ", "  ", " ok "];
   let out = "";
   for (let i = 0, n = 3 + Math.floor(r() * 5); i < n; i++) out += i % 2 === 1 ? pick(r, gaps) : chance(r, 0.5) ? pick(r, w.owners) : pick(r, w.spellings);
   return out;
 }
-
-function text(r: Rng, w: World): string {
-  let out = "";
-  const parts = 2 + Math.floor(r() * 8);
-  for (let i = 0; i < parts; i++) {
-    const x = r();
-    if (x < 0.4) out += pick(r, w.spellings);
-    else if (x < 0.7) out += pick(r, FILLER);
-    else if (x < 0.9) out += pick(r, PUNCT);
-    else out += pick(r, INVISIBLE);
-  }
-  return out;
-}
-
-/** A code point boundary of `t`, at random. */
-function boundary(r: Rng, t: string): number {
-  const cps = [...t];
-  const k = Math.floor(r() * (cps.length + 1));
-  return cps.slice(0, k).join("").length;
-}
-
-/** An insertion drawn from keys, key prefixes and suffixes, the punctuation, WORD characters, marks, invisibles and full-width forms. */
-function insertion(r: Rng, w: World): string {
-  const x = r();
-  const s = pick(r, w.spellings);
-  const cps = [...s];
-  if (x < 0.25) return s;
-  if (x < 0.35) return cps.slice(0, 1 + Math.floor(r() * cps.length)).join("");
-  if (x < 0.45) return cps.slice(Math.floor(r() * cps.length)).join("");
-  if (x < 0.65) return pick(r, PUNCT);
-  if (x < 0.75) return pick(r, ["x", "k", "s", "é", "1", "_", "o", "о"]);
-  if (x < 0.82) return pick(r, ["́", "̣", "゙"]);
-  if (x < 0.9) return pick(r, INVISIBLE);
-  return pick(r, FILLER);
-}
-
-/** Few names, so that most Agents have a twin (B3, B5: what narrowing by `co` decides). */
 const TWIN_NAMES: ReadonlyArray<readonly string[]> = [NAMES[0]!, NAMES[1]!, NAMES[3]!, NAMES[8]!];
 
-/** A judge that answers per key, fixed for a seed: the same key always gets the same verdict. */
-function judgeFor(seed: number, unavailable = 0.04): (k: { kind: string; key: string }) => Verdict {
+/** A clarification: an ask-back's S and its stored mapping (keys as shown), Agents renamed since, newcomers with an old name. */
+function clarification(r: Rng, w: World): { parts: string[]; c: Clarify; rows: Row[] } {
+  const others = w.rows.filter((x) => !x.self);
+  const asked = new Set(
+    [...others]
+      .sort(() => r() - 0.5)
+      .slice(0, 1 + Math.floor(r() * 3))
+      .map((x) => x.id),
+  );
+  const extra = chance(r, 0.4) ? pick(r, others).id : null;
+  const oldNames = new Map<string, string>();
+  let rows = w.rows.map((x) => {
+    if (!asked.has(x.id) && x.id !== extra) return x;
+    // The keys as they were when the ask-back was shown (the reference's own key function).
+    const stored = rKeysOf(x);
+    oldNames.set(x.id, x.name);
+    const renamed = chance(r, 0.3) ? pick(r, NAMES)[0]! : x.name;
+    return { ...x, name: renamed, stored };
+  });
+  if (chance(r, 0.35) && oldNames.size > 0) {
+    // A newcomer: an Agent outside the mapping now called like one of S was.
+    const name = pick(r, [...oldNames.values()]);
+    const free = rows.filter((x) => !x.self && x.stored === undefined);
+    if (free.length > 0) {
+      const id = pick(r, free).id;
+      rows = rows.map((x) => (x.id === id ? { ...x, name, circle: true } : x));
+    }
+  }
+  const earlier = messages(r, w);
+  const reply = messages(r, w);
+  const parts = [...earlier, ...reply];
+  const replyAt = rFold(parts).partAt[earlier.length]!;
+  return { parts, rows, c: { asked, replyAt, firstContact: chance(r, 0.3) ? [...asked][0]! : null } };
+}
+
+function judgeFor(seed: number, unavailable = 0.04): (k: { kind: string; key: string }) => RVerdict {
   return (k) => {
-    const h = createHash("sha256")
-      .update(`${seed}|${keyId(k as KeyRead)}`)
-      .digest();
-    const x = h.readUInt32BE(0) / 4294967296;
+    const x = createHash("sha256").update(`${seed}|${k.kind}:${k.key}`).digest().readUInt32BE(0) / 4294967296;
     return x < unavailable ? "unavailable" : x < 0.62 ? "pass" : "fail";
   };
 }
 
-/** What a decision comes to, for comparing (the selected id and strength, the asked set in order). */
 function summary(d: Decision): string {
   switch (d.outcome) {
     case "selected":
@@ -251,8 +489,9 @@ function summary(d: Decision): string {
       return d.outcome;
   }
 }
-
 const SEEDS = Number(process.env.RESOLVER_PROP_SEEDS ?? 1500);
+/** Insertions are tried at every code point boundary of a text of at most this many code points. */
+const EXHAUSTIVE_UP_TO = 10;
 const shuffle = <T>(r: Rng, xs: readonly T[]): T[] => {
   const a = [...xs];
   for (let i = a.length - 1; i > 0; i--) {
@@ -261,199 +500,237 @@ const shuffle = <T>(r: Rng, xs: readonly T[]): T[] => {
   }
   return a;
 };
-const describeCase = (seed: number, t: string, w: World): string =>
-  `seed ${seed}\ntext ${JSON.stringify(t)}\nrows ${JSON.stringify(w.rows.map((x) => [x.id, x.name, x.handle, x.ownerName]))}`;
+const why = (seed: number, parts: readonly string[], rows: readonly Row[], extra = ""): string =>
+  `seed ${seed}\nparts ${JSON.stringify(parts)}\nrows ${JSON.stringify(rows.map((x) => [x.id, x.name, x.handle, x.ownerName, x.stored?.name]))}\n${extra}`;
 
-/** A stored ask-back for a clarification: S drawn from the circle, the earlier text, the reply. */
-function clarification(r: Rng, w: World): { said: string; c: Clarify } {
-  const earlier = text(r, w);
-  const reply = text(r, w);
-  const said = `${earlier}\n${reply}`;
-  const f = fold(said);
-  const replyAt = f.piece.findIndex((p) => f.pieces[p]![0] >= earlier.length + 1);
-  const others = w.rows.filter((x) => !x.self);
-  const asked = new Set(
-    shuffle(r, others)
-      .slice(0, 1 + Math.floor(r() * 3))
-      .map((x) => x.id),
-  );
-  return {
-    said,
-    c: {
-      asked,
-      replyAt: replyAt === -1 ? f.chars.length : replyAt,
-      firstContact: chance(r, 0.3) ? [...asked][0]! : null,
-    },
-  };
+/** Every code point boundary of `t` (UTF-16 offsets) when it is short, else `n` of them at random (both ends included). */
+function boundaries(r: Rng, t: string, n = 4): number[] {
+  const cps = [...t];
+  const all: number[] = [0];
+  let off = 0;
+  for (const c of cps) all.push((off += c.length));
+  if (cps.length <= EXHAUSTIVE_UP_TO) return all;
+  return [0, off, ...shuffle(r, all.slice(1, -1)).slice(0, n)];
+}
+/** An insertion into one message: keys, key prefixes and suffixes, punctuation, WORD characters, marks, invisibles, filler. */
+function insertion(r: Rng, w: World): string {
+  const x = r();
+  const s = pick(r, w.spellings);
+  const cps = [...s];
+  if (x < 0.25) return s;
+  if (x < 0.35) return cps.slice(0, 1 + Math.floor(r() * cps.length)).join("");
+  if (x < 0.45) return cps.slice(Math.floor(r() * cps.length)).join("");
+  if (x < 0.65) return pick(r, PUNCT);
+  if (x < 0.75) return pick(r, ["x", "k", "s", "é", "1", "_", "o", "о"]);
+  if (x < 0.82) return pick(r, MARKS);
+  if (x < 0.9) return pick(r, INVISIBLE);
+  return pick(r, FILLER);
 }
 
-// ---------- the properties
+// =====================================================================================================================================
+// The properties
+// =====================================================================================================================================
+
+describe("resolver v4: production equals the independent reference", () => {
+  test("ordinary turns (1–3 messages) and clarifications with stored key mappings: the same decision, the same judged keys, the same `who`", () => {
+    let clarifications = 0;
+    let selected = 0;
+    for (let seed = 1; seed <= SEEDS * 2; seed++) {
+      const r = mulberry32(seed);
+      const w = world(r, chance(r, 0.3) ? TWIN_NAMES : NAMES);
+      const verdict = judgeFor(seed);
+      const clar = chance(r, 0.35) ? clarification(r, w) : null;
+      const parts = clar?.parts ?? (chance(r, 0.3) ? [spaced(r, w)] : messages(r, w));
+      const rows = clar?.rows ?? w.rows;
+      const ref = reference(parts, rows, verdict, clar?.c);
+      const got = resolveText(parts, rows, verdict, clar?.c);
+      const mine = got.asked.map((k) => ({ kind: k.kind, key: k.key, who: k.who, ids: [...k.ids].sort() }));
+      const sortK = (xs: typeof mine) => [...xs].sort((p, q) => (`${p.kind}|${p.key}` < `${q.kind}|${q.key}` ? -1 : 1));
+      const w1 = why(seed, parts, rows, clar ? `clarification ${JSON.stringify([...clar.c.asked])} replyAt ${clar.c.replyAt}` : "");
+      expect(summary(got.decision), w1).toBe(ref.summary);
+      expect(got.reading.veto, w1).toBe(ref.veto);
+      if (!ref.veto && ref.judged.length <= 4) expect(sortK(mine), w1).toEqual(sortK(ref.judged));
+      expect(got.reading.folded.joined, w1).toBe(ref.fold.chars.map((x) => x.c).join(""));
+      if (clar) clarifications++;
+      if (got.decision.outcome === "selected") selected++;
+    }
+    expect(clarifications).toBeGreaterThan(SEEDS / 2);
+    expect(selected).toBeGreaterThan(SEEDS / 10);
+  });
+
+  test("A4: production's occurrences of every key equal the reference's scan, in every generated text", () => {
+    for (let seed = 1; seed <= SEEDS; seed++) {
+      const r = mulberry32(seed);
+      const w = world(r);
+      const parts = messages(r, w);
+      const f = fold(parts);
+      const rf = rFold(parts);
+      for (const s of new Set(w.spellings.map(rKey))) {
+        expect(
+          occurrences(f, s).map((o) => `${o.at}:${o.tainted}`),
+          why(seed, parts, w.rows, `key ${JSON.stringify(s)}`),
+        ).toEqual(rOcc(rf, s).map((o) => `${o.at}:${o.tainted}`));
+      }
+    }
+  });
+});
 
 describe("resolver v4: properties (R-j scopes)", () => {
-  test("B1 pure: the decision is a function of (text with its code points, rows, verdict per key, stored ask-back) — the same inputs in any row order give the same decision, whatever was decided before", () => {
+  test("B1 pure: the decision is a function of (the typed messages with their code points, the rows, the verdict per key, the stored ask-back) — the same inputs, copied, in any row order, after other decisions, give the same decision", () => {
     for (let seed = 1; seed <= SEEDS; seed++) {
       const r = mulberry32(seed);
       const w = world(r);
       const other = world(mulberry32(seed + 1_000_000));
-      const t = text(r, w);
       const verdict = judgeFor(seed);
       const clar = chance(r, 0.3) ? clarification(r, w) : null;
-      const said = clar?.said ?? t;
-      // The reference: the same inputs, copied, as a text the resolver has not seen (a word joiner in front, which B2 says changes nothing).
-      const reference = summary(resolveText(`⁠${said}`, structuredClone(w.rows), verdict, clar?.c).decision);
-      // Something else decided first, on the same text: no state may carry over.
-      resolveText(said, other.rows, judgeFor(seed + 7));
-      const first = summary(resolveText(said, w.rows, verdict, clar?.c).decision);
-      resolveText(said, shuffle(r, other.rows), judgeFor(seed + 9));
-      const again = summary(resolveText(said, shuffle(r, w.rows), verdict, clar?.c).decision);
-      expect(first, describeCase(seed, said, w)).toBe(reference);
-      expect(again, describeCase(seed, said, w)).toBe(reference);
+      const parts = clar?.parts ?? messages(r, w);
+      const rows = clar?.rows ?? w.rows;
+      const reference1 = summary(resolveText(structuredClone(parts), structuredClone(rows), verdict, clar ? { ...clar.c, asked: new Set(clar.c.asked) } : undefined).decision);
+      resolveText(parts, other.rows, judgeFor(seed + 7));
+      const first = summary(resolveText(parts, rows, verdict, clar?.c).decision);
+      resolveText(parts, shuffle(r, other.rows), judgeFor(seed + 9));
+      const again = summary(resolveText(parts, shuffle(r, rows), verdict, clar?.c).decision);
+      expect(first, why(seed, parts, rows)).toBe(reference1);
+      expect(again, why(seed, parts, rows)).toBe(reference1);
     }
   });
 
-  test("B1 / A4: occurrences equal a naive reading of A4, character by character", () => {
+  test("B2, as R-e makes it true: inserting code points whose fold is empty at a place where NFC splits the text — before and after the insertion — changes no decision (verdicts fixed); every boundary of a short text tried", () => {
+    let tried = 0;
+    let notSplit = 0;
     for (let seed = 1; seed <= SEEDS; seed++) {
       const r = mulberry32(seed);
       const w = world(r);
-      const t = text(r, w);
-      const f = fold(t);
-      for (const s of new Set(w.spellings.map(foldKey))) {
-        const k = [...s];
-        const naive: string[] = [];
-        for (let i = 0; i + k.length <= f.chars.length; i++) {
-          if (!k.every((c, j) => f.chars[i + j] === c)) continue;
-          const j = i + k.length;
-          if (!f.start[i] || !f.end[j - 1]) continue;
-          if ((isWord(k[0]) || k[0] === "@") && isWord(f.chars[i - 1])) continue;
-          if (isWord(k[k.length - 1]) && isWord(f.chars[j])) continue;
-          if (f.chars[j] !== undefined && /\p{M}/u.test(f.chars[j]!)) continue;
-          const b1 = f.chars[i - 1];
-          const tainted =
-            ["@", "/", "\\"].includes(b1 ?? "") ||
-            f.chars[j] === "@" ||
-            ([".", "-", "+", "="].includes(b1 ?? "") && isWord(f.chars[i - 2])) ||
-            (f.chars[j] === "." && isWord(f.chars[j + 1]));
-          naive.push(`${i}:${tainted}`);
-        }
-        expect(
-          occurrences(f, s).map((o) => `${o.at}:${o.tainted}`),
-          describeCase(seed, t, w) + `\nkey ${JSON.stringify(s)}`,
-        ).toEqual(naive);
-      }
-    }
-  });
-
-  test("B2 invisible text: inserting code points whose fold is empty, at any code point boundary, changes no decision (verdicts fixed per key)", () => {
-    for (let seed = 1; seed <= SEEDS; seed++) {
-      const r = mulberry32(seed);
-      const w = world(r);
-      const t = text(r, w);
+      const parts = messages(r, w);
+      const m = Math.floor(r() * parts.length);
       const verdict = judgeFor(seed);
-      const before = summary(resolveText(t, w.rows, verdict).decision);
-      let u = t;
-      for (let i = 0, n = 1 + Math.floor(r() * 4); i < n; i++) {
-        const at = boundary(r, u);
-        const inv = pick(r, INVISIBLE);
-        expect(foldCodePoint(inv), JSON.stringify(inv)).toBe("");
-        u = u.slice(0, at) + inv + u.slice(at);
+      const before = summary(resolveText(parts, w.rows, verdict).decision);
+      for (const at of boundaries(r, parts[m]!)) {
+        for (const inv of [pick(r, INVISIBLE), pick(r, INVISIBLE)]) {
+          expect(foldCodePoint(inv), JSON.stringify(inv)).toBe("");
+          const t = parts[m]!;
+          const t2 = t.slice(0, at) + inv + t.slice(at);
+          // The precondition, by the reference's own test: NFC splits t at `at`, and t2 at both ends of the insertion.
+          if (!(rSplitsAt(t, at) && rSplitsAt(t2, at) && rSplitsAt(t2, at + inv.length))) {
+            notSplit++;
+            continue;
+          }
+          tried++;
+          const parts2 = parts.map((p, i) => (i === m ? t2 : p));
+          expect(summary(resolveText(parts2, w.rows, verdict).decision), why(seed, parts2, w.rows, `inserted at ${at}`)).toBe(before);
+        }
       }
-      expect(summary(resolveText(u, w.rows, verdict).decision), describeCase(seed, `${t}  →  ${u}`, w)).toBe(before);
     }
+    expect(tried).toBeGreaterThan(SEEDS * 4);
+    expect(notSplit).toBeGreaterThan(0);
   });
 
-  test("B3 insertion (an ordinary turn, verdicts fixed per key): when a+b selects A and a+I+b selects B ≠ A, a key of B or of B's owner occurs in or within two folded characters of the insertion", () => {
+  test("B2's limit under R-e: an invisible code point between a base and its marks can change the key (U+034F blocks canonical reordering before the fold drops it)", () => {
+    const row = (id: string, name: string, ownerId: string): Row => ({
+      id, name, handle: `${ownerId.toLowerCase()}.${id}`, ownerId, ownerName: ownerId === "L" ? "Lin" : "Bea", ownerHandle: ownerId === "L" ? "lin" : "bea",
+      self: false, circle: true, own: false, fresh: false, friend: false, rowLive: false, history: true, comemberOnly: false, discX: true, only: true,
+    });
+    const x: Row = { ...row("X", "小助", "A"), ownerHandle: "ann", self: true, own: true, history: false };
+    const rows = [x, row("L1", "Ma\u{301}\u{34F}\u{323}", "L"), row("B1", "Ma\u{323}\u{301}", "B")];
+    const pass = () => "pass" as const;
+    expect(summary(resolveText("ask Ma\u{301}\u{323}", rows, pass).decision)).toBe("selected B1 by name STRONG");
+    expect(summary(resolveText("ask Ma\u{301}\u{34F}\u{323}", rows, pass).decision)).toBe("selected L1 by name STRONG");
+    expect(rSplitsAt("ask Ma\u{301}\u{323}", 6)).toBe(false);
+  });
+
+  test("B3 insertion (an ordinary turn, verdicts fixed): when T selects A and T with I inserted selects B ≠ A, a key of B or of B's owner occurs in T′ within two folded characters of F(I) — every boundary of a short text tried", () => {
     let switched = 0;
     for (let seed = 1; seed <= SEEDS * 16; seed++) {
       const r = mulberry32(seed);
       const w = world(r, chance(r, 0.7) ? TWIN_NAMES : NAMES);
-      const t = chance(r, 0.5) ? spaced(r, w) : text(r, w);
+      const parts = chance(r, 0.6) ? [spaced(r, w)] : messages(r, w);
       const verdict = judgeFor(seed, 0);
-      const d0 = resolveText(t, w.rows, verdict).decision;
+      const d0 = resolveText(parts, w.rows, verdict).decision;
       if (d0.outcome !== "selected") continue;
-      for (let trial = 0; trial < 12; trial++) {
-        const at = boundary(r, t);
-        const ins = insertion(r, w);
-        const t2 = t.slice(0, at) + ins + t.slice(at);
-        const d1 = resolveText(t2, w.rows, verdict).decision;
+      const m = Math.floor(r() * parts.length);
+      for (const [at, ins] of boundaries(r, parts[m]!, 8).flatMap((b) => [0, 1, 2].map(() => [b, insertion(r, w)] as const))) {
+        const parts2 = parts.map((p, i) => (i === m ? p.slice(0, at) + ins + p.slice(at) : p));
+        const d1 = resolveText(parts2, w.rows, verdict).decision;
         if (d1.outcome !== "selected" || d1.selection.id === d0.selection.id) continue;
         switched++;
-        const f = fold(t2);
-        // F(I): the folded characters whose piece meets the inserted typed range; widened by two each side.
-        const touched = f.chars
-          .map((_, i) => i)
-          .filter((i) => {
-            const [from, to] = f.pieces[f.piece[i]!]!;
-            return from < at + ins.length && to > at;
-          });
-        const lo = touched.length > 0 ? touched[0]! : f.piece.findIndex((p) => f.pieces[p]![0] >= at);
+        // F(I) by the reference: the folded characters whose NFC code point's typed range meets the insertion.
+        const rf = rFold(parts2);
+        const from = parts2.slice(0, m).reduce((n, p) => n + p.length + 1, 0) + at;
+        const to = from + ins.length;
+        const touched = rf.chars.map((c, i) => [c, i] as const).filter(([c]) => rf.cpTyped[c.cp]![0] < to && rf.cpTyped[c.cp]![1] > from).map(([, i]) => i);
+        const lo = touched.length > 0 ? touched[0]! : rf.chars.findIndex((c) => rf.cpTyped[c.cp]![0] >= from);
         const hi = touched.length > 0 ? touched.at(-1)! : lo - 1;
         const b = w.rows.find((x) => x.id === d1.selection.id)!;
-        const keys = keysOf(b);
-        const bKeys = [keys.name, keys.handle, keys.ownerName, keys.ownerHandle].filter((k): k is string => k !== null);
-        const near = bKeys.some((k) => occurrences(f, k).some((o) => o.at - 2 <= hi && o.at + o.len - 1 + 2 >= lo));
-        expect(near, describeCase(seed, `${t}  →  ${t2}`, w) + `\n${summary(d0)} → ${summary(d1)}`).toBe(true);
+        const k = rKeysOf(b);
+        const near = [k.name, k.handle, k.ownerName, k.ownerHandle]
+          .filter((s): s is string => s !== null)
+          .some((s) => rOcc(rf, s).some((o) => o.at - 2 <= hi && o.at + o.len - 1 + 2 >= lo));
+        expect(near, why(seed, parts2, w.rows, `${JSON.stringify(parts)} → inserted ${JSON.stringify(ins)} at ${at}: ${summary(d0)} → ${summary(d1)}`)).toBe(true);
       }
     }
-    // The generator does produce switches (each one checked above).
     expect(switched).toBeGreaterThan(25);
   });
 
-  test("B4 typed (R-g): a selected Agent has a key that occurs in the judged text and passed; by name, that key has an untainted occurrence — the owner's own Agents included", () => {
-    for (let seed = 1; seed <= SEEDS; seed++) {
+  test("B4 typed (R-g): a selected Agent has a key that occurs in the judged text (by the reference's scan) and passed; by name, that key has an untainted occurrence — the owner's own Agents included", () => {
+    let checked = 0;
+    for (let seed = 1; seed <= SEEDS * 4; seed++) {
       const r = mulberry32(seed);
       const w = world(r);
-      const clar = chance(r, 0.3) ? clarification(r, w) : null;
-      const t = clar?.said ?? text(r, w);
       const verdict = judgeFor(seed);
-      const { asked, decision: d } = resolveText(t, w.rows, verdict, clar?.c);
+      const clar = chance(r, 0.3) ? clarification(r, w) : null;
+      const parts = clar?.parts ?? (chance(r, 0.5) ? [spaced(r, w)] : messages(r, w));
+      const rows = clar?.rows ?? w.rows;
+      const { decision: d } = resolveText(parts, rows, verdict, clar?.c);
       if (d.outcome !== "selected") continue;
-      const why = describeCase(seed, t, w) + `\n${summary(d)}`;
-      const k = d.selection.key;
-      expect(
-        asked.some((a) => keyId(a) === keyId(k)),
-        why,
-      ).toBe(true);
-      expect(verdict(k), why).toBe("pass");
-      expect(k.ids, why).toContain(d.selection.id);
-      const ks = keysOf(w.rows.find((x) => x.id === d.selection.id)!);
-      expect(k.kind === "handle" ? ks.handle : ks.name, why).toBe(k.key);
-      if (d.selection.by === "name")
-        expect(
-          occurrences(fold(t), k.key).some((o) => !o.tainted),
-          why,
-        ).toBe(true);
+      checked++;
+      const w1 = why(seed, parts, rows, summary(d));
+      const ref = reference(parts, rows, verdict, clar?.c);
+      const y = rows.find((x) => x.id === d.selection.id)!;
+      const ks = rKeysOf(y);
+      const key = d.selection.by === "handle" ? ks.handle : ks.name;
+      const kind = d.selection.by;
+      const judgedK = ref.judged.find((k) => k.kind === kind && k.key === key);
+      expect(judgedK, w1).toBeDefined();
+      expect(judgedK!.ids, w1).toContain(y.id);
+      expect(verdict({ kind, key: key! }), w1).toBe("pass");
+      expect(rOcc(ref.fold, key!).length, w1).toBeGreaterThan(0);
+      if (kind === "name") expect(rOcc(ref.fold, key!).some((o) => !o.tainted), w1).toBe(true);
     }
+    expect(checked).toBeGreaterThan(SEEDS / 10);
   });
 
-  test("B5 same name: a selected Agent sharing its folded name with another of the circle was picked by its handle, or by co for it alone; exchanging every flag of two same-named Agents never exchanges the selection", () => {
+  test("B5 same name: a selected Agent sharing its folded name with another of the circle was picked by its handle, or by co for it alone (the reference's co); exchanging every flag of two same-named Agents never changes which Agent is selected", () => {
+    let byCo = 0;
     let twins = 0;
-    for (let seed = 1; seed <= SEEDS * 2; seed++) {
+    for (let seed = 1; seed <= SEEDS * 3; seed++) {
       const r = mulberry32(seed);
-      const w = world(r);
-      const t = text(r, w);
+      const w = world(r, TWIN_NAMES);
+      const parts = chance(r, 0.6) ? [spaced(r, w)] : messages(r, w);
       const verdict = judgeFor(seed);
-      const { reading, decision: d } = resolveText(t, w.rows, verdict);
+      const { decision: d } = resolveText(parts, w.rows, verdict);
       const named = new Map<string, Row[]>();
       for (const x of w.rows.filter((x) => x.circle)) {
-        const k = keysOf(x).name;
+        const k = rKeysOf(x).name;
         if (k !== null) named.set(k, [...(named.get(k) ?? []), x]);
       }
-      const why = describeCase(seed, t, w) + `\n${summary(d)}`;
-      if (d.outcome === "selected") {
+      const w1 = why(seed, parts, w.rows, summary(d));
+      if (d.outcome === "selected" && d.selection.by === "name") {
         const y = w.rows.find((x) => x.id === d.selection.id)!;
-        const same = named.get(keysOf(y).name ?? "") ?? [];
+        const same = named.get(rKeysOf(y).name ?? "") ?? [];
         if (same.length > 1) {
-          if (d.selection.by === "name") {
-            const coOf = (x: Row) => {
-              const owned = (reading.owners.get(x.ownerId) ?? []).filter((o) => !o.tainted);
-              return owned.some((o) => d.selection.key.occ.some((q) => q.at + q.len <= o.at || o.at + o.len <= q.at));
-            };
-            expect(coOf(y), why).toBe(true);
-            expect(same.filter((x) => x.id !== y.id).some(coOf), why).toBe(false);
-          }
+          byCo++;
+          const rf = rFold(parts);
+          const key = rKeysOf(y).name!;
+          const kOcc = rOcc(rf, key);
+          const coOf = (x: Row) => {
+            const kx = rKeysOf(x);
+            const owned = [...(kx.ownerName !== null ? rOcc(rf, kx.ownerName) : []), ...rOcc(rf, kx.ownerHandle)].filter((o) => !o.tainted);
+            return owned.some((o) => !kOcc.some((q) => overlaps(o, q)));
+          };
+          expect(coOf(y), w1).toBe(true);
+          expect(same.filter((x) => x.id !== y.id).some(coOf), w1).toBe(false);
         }
       }
-      // The corollary: two same-named Agents exchange every flag.
       const pair = [...named.values()].find((xs) => xs.length > 1);
       if (pair === undefined) continue;
       twins++;
@@ -464,66 +741,72 @@ describe("resolver v4: properties (R-j scopes)", () => {
         const from = x.id === p!.id ? q! : p!;
         return { ...x, ...Object.fromEntries(FLAGS.map((f) => [f, from[f]])) };
       });
-      const d2 = resolveText(t, swapped, verdict).decision;
-      if (d.outcome === "selected" && d2.outcome === "selected" && d.selection.id !== d2.selection.id) {
-        expect([d.selection.id, d2.selection.id].sort(), why + `\nswapped → ${summary(d2)}`).not.toEqual([p!.id, q!.id].sort());
-      }
+      const d2 = resolveText(parts, swapped, verdict).decision;
+      if (d.outcome === "selected" && d2.outcome === "selected") expect(d2.selection.id, `${w1}\nswapped ${p!.id}/${q!.id} → ${summary(d2)}`).toBe(d.selection.id);
     }
-    expect(twins).toBeGreaterThan(100);
+    expect(twins).toBeGreaterThan(SEEDS);
+    expect(byCo).toBeGreaterThan(50);
   });
 
-  test("B6 veto absorbs (an actual veto of a fresh decision): a mention @ that starts no untainted handle or @ownerhandle occurrence gives not_named for every judge", () => {
+  test("B6 veto absorbs (an actual veto by the REFERENCE, of a fresh decision): not_named for every judge, and with content appended", () => {
     let vetoes = 0;
+    let ownerNamedAt = 0;
     for (let seed = 1; seed <= SEEDS; seed++) {
       const r = mulberry32(seed);
       const w = world(r);
-      const t = text(r, w);
-      if (!read(t, w.rows).veto) continue;
+      const parts = messages(r, w);
+      if (!reference(parts, w.rows, () => "pass").veto) continue;
       vetoes++;
+      if (w.rows.some((x) => x.ownerName.startsWith("@") && parts.join("\n").includes(x.ownerName))) ownerNamedAt++;
       for (const s of [seed, seed + 1, seed + 2]) {
-        const all: Array<(k: KeyRead) => Verdict> = [judgeFor(s), () => "pass", () => "fail", () => "unavailable"];
-        for (const v of all) expect(resolveText(t, w.rows, v).decision.outcome, describeCase(seed, t, w)).toBe("veto");
+        const all: Array<(k: { kind: string; key: string }) => RVerdict> = [judgeFor(s), () => "pass", () => "fail", () => "unavailable"];
+        for (const v of all) expect(resolveText(parts, w.rows, v).decision.outcome, why(seed, parts, w.rows)).toBe("veto");
       }
-      // Content far from the vetoing mention (appended after a line break and a space) changes nothing either.
-      const longer = `${t}\n 阿默 Amo @${w.rows[1]!.handle} 小林`;
-      if (read(longer, w.rows).veto) expect(resolveText(longer, w.rows, () => "pass").decision.outcome).toBe("veto");
+      const longer = [...parts, `阿默 Amo @${w.rows[1]!.handle} 小林`];
+      if (reference(longer, w.rows, () => "pass").veto) expect(resolveText(longer, w.rows, () => "pass").decision.outcome).toBe("veto");
     }
     expect(vetoes).toBeGreaterThan(100);
+    expect(ownerNamedAt).toBeGreaterThan(0);
   });
 
-  test("B7 strength (R-b, R-c): STRONG only by a passed handle of an own, history or friend's Agent, or by a name that denotes it alone in the circle when it is own or has history; a fresh or co-member-only Agent of another owner only by handle", () => {
-    for (let seed = 1; seed <= SEEDS * 2; seed++) {
+  test("B7 strength (R-b, R-c): a selection is STRONG exactly when it is by a passed handle of an own, history or friend's Agent, or by a name that denotes it alone in the circle (in a clarification's earlier turns: by the stored mapping) when it is own or has history; a fresh or co-member-only Agent of another owner only by handle", () => {
+    let strong = 0;
+    let weak = 0;
+    for (let seed = 1; seed <= SEEDS * 4; seed++) {
       const r = mulberry32(seed);
       const w = world(r);
       const clar = chance(r, 0.3) ? clarification(r, w) : null;
-      const t = clar?.said ?? text(r, w);
-      const { decision: d } = resolveText(t, w.rows, judgeFor(seed), clar?.c);
+      const parts = clar?.parts ?? (chance(r, 0.5) ? [spaced(r, w)] : messages(r, w));
+      const rows = clar?.rows ?? w.rows;
+      const verdict = judgeFor(seed);
+      const { decision: d } = resolveText(parts, rows, verdict, clar?.c);
       if (d.outcome !== "selected") continue;
-      const y = w.rows.find((x) => x.id === d.selection.id)!;
-      const why = describeCase(seed, t, w) + `\n${summary(d)}`;
-      if (d.strong) {
-        if (d.selection.by === "handle") expect(y.own || y.history || y.friend, why).toBe(true);
-        else {
-          const k = keysOf(y).name;
-          expect(
-            w.rows.filter((x) => x.circle && keysOf(x).name === k).map((x) => x.id),
-            why,
-          ).toEqual([y.id]);
-          expect(y.own || y.history, why).toBe(true);
-        }
+      const y = rows.find((x) => x.id === d.selection.id)!;
+      const w1 = why(seed, parts, rows, summary(d));
+      let expected: boolean;
+      if (d.selection.by === "handle") expected = y.own || y.history || y.friend;
+      else {
+        const ref = reference(parts, rows, verdict, clar?.c);
+        const k = ref.judged.find((x) => x.kind === "name" && x.key === rKeysOf(y).name)!;
+        expected = k.ids.length === 1 && (y.own || y.history);
       }
-      if (!y.own && (y.fresh || y.comemberOnly)) expect(d.selection.by, why).toBe("handle");
+      expect(d.strong, w1).toBe(expected);
+      if (!y.own && (y.fresh || y.comemberOnly)) expect(d.selection.by, w1).toBe("handle");
+      if (d.strong) strong++;
+      else weak++;
     }
+    expect(strong).toBeGreaterThan(20);
+    expect(weak).toBeGreaterThan(20);
   });
 
-  test("the cap: more than JUDGED_MAX occurring keys ask back with no verdict asked", () => {
+  test("the cap: more than 4 occurring keys ask back with no verdict asked", () => {
     for (let seed = 1; seed <= SEEDS; seed++) {
       const r = mulberry32(seed);
       const w = world(r);
-      const t = text(r, w) + text(r, w);
+      const parts = [message(r, w) + message(r, w)];
       let asked = 0;
-      const { reading, decision } = resolveText(t, w.rows, () => (asked++, "pass"));
-      if (reading.veto || reading.keys.length <= JUDGED_MAX) continue;
+      const { reading, decision } = resolveText(parts, w.rows, () => (asked++, "pass"));
+      if (reading.veto || reading.keys.length <= 4) continue;
       expect(asked).toBe(0);
       expect(decision.outcome).toBe("ambiguous");
     }
@@ -542,13 +825,30 @@ describe("resolver v4: the Unicode data the fold depends on, pinned", () => {
       const nfc = c.normalize("NFC");
       const flags = (isWord(c) ? 1 : 0) | (isUnspaced(c) ? 2 : 0) | (isMark(c) ? 4 : 0) | (isDefaultIgnorable(c) ? 8 : 0);
       if (flags === 0 && f === c && nfc === c) continue;
-      h.update(`${cp.toString(16)}:${flags}:${f}:${nfc === c ? "" : nfc}\u0000`);
+      h.update(`${cp.toString(16)}:${flags}:${f}:${nfc === c ? "" : nfc}\u{0}`);
     }
     // Node's ICU and Unicode tables at the time this was written (node 25/26, Unicode 16/17). A different value means the runtime's Unicode
     // data changed: read the release's changes, re-run the resolver's tests, and only then update this value.
     expect(h.digest("hex"), `Unicode ${process.versions.unicode}, ICU ${process.versions.icu}`).toBe(PINNED);
   });
+
+  test("R-e's canonical ordering and composition: each mark's combining class (by its order against reference marks) and each canonical composite's recomposition hash to the pinned value", () => {
+    // Reference marks of known classes: 1, 7, 9, 202, 216, 220, 230, 232, 233, 234, 240.
+    const refs = [0x334, 0x93c, 0x94d, 0x327, 0x31b, 0x323, 0x301, 0x315, 0x35c, 0x35d, 0x345].map((x) => String.fromCodePoint(x));
+    const h = createHash("sha256");
+    for (let cp = 0; cp <= 0x10ffff; cp++) {
+      if (cp >= 0xd800 && cp <= 0xdfff) continue;
+      const c = String.fromCodePoint(cp);
+      const d = c.normalize("NFD");
+      let line = "";
+      if (/^\p{M}$/u.test(c) && d === c) line += refs.map((m) => `${(c + m).normalize("NFD") === c + m ? 0 : 1}${(m + c).normalize("NFD") === m + c ? 0 : 1}`).join("");
+      if (d !== c) line += `:${d.normalize("NFC") === c ? 1 : 0}`;
+      if (line !== "") h.update(`${cp.toString(16)}${line}\u{0}`);
+    }
+    expect(h.digest("hex"), `Unicode ${process.versions.unicode}, ICU ${process.versions.icu}`).toBe(PINNED_CANONICAL);
+  });
 });
 
-/** Recorded on this lane's runtime (see the test above for what an update means). */
+/** Recorded on this lane's runtime (see the tests above for what an update means). */
 const PINNED = "3e133c40d3fada6c4e615d85b33b3f59ab935eab4aa1035597f3eee249d6e4f5";
+const PINNED_CANONICAL = "b4a16b66b69b9c98246dcb002de93b962e8444f3d4e4d5130af28fd3316efded";

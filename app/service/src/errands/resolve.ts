@@ -4,23 +4,33 @@
  * typed words, WHICH Agent A wants contacted; the judge (`intent`, asked once per key) must then agree.
  *
  * The whole of it, in order:
- *  - FOLD (A1, R-e): every code point whose own fold is empty is dropped; the rest is cut into normalisation pieces (a code point with every
- *    combining mark after it, and with anything after it that composes with it); each piece is put into NFC — so the text is in NFC as a
- *    whole —, then NFKD, each code point upper-cased then each result lower-cased, NFKD again, Default_Ignorable code points dropped, vertical
- *    space → `\n`, other white space → U+0020. Every folded character keeps its piece (and so the typed code points it came from). Keys are
- *    folded the same way.
+ *  - INPUT (A0): the typed text of a turn is its messages joined by `SEPARATOR` (`\n`). The separator is a starter that composes with
+ *    nothing, so under NFC nothing of one message combines with, reorders into or attaches to another message or the separator; it is not
+ *    WORD, not a mark and not taint punctuation, so each message reads at its edges as a text does at its start and end; and no occurrence
+ *    contains a separator.
+ *  - FOLD (A1 with R-e, literally and in this order): the WHOLE typed text is put into NFC; then each code point of the result is folded
+ *    on its own — NFKD, each code point upper-cased then each result lower-cased, NFKD again, Default_Ignorable code points dropped (by the
+ *    fold, after NFC: an ignorable that blocks canonical reordering or composition has done so before it is dropped), vertical space → `\n`,
+ *    other white space → U+0020 — and the folds are concatenated. Every folded character keeps its NFC code point; every NFC code point
+ *    knows the typed range it came from (a normalisation segment of the typed text). Keys are folded the same way.
  *  - KEYS (A3, R-k): per Agent of the circle its name key (≥ 2 folded code points, R-d), per Agent of W its handle key `@owner.part`, per
- *    owner of an Agent of the circle (A included) its owner keys (name ≥ 2, `@ownerhandle`). Name, handle and owner keys are separate kinds
- *    even when their strings coincide; owner keys are never judged and never counted.
- *  - OCCURRENCE (A4): a key is a plain substring of the fold that begins and ends on piece boundaries, is not glued to a WORD character on a
- *    side where the key itself is WORD (or begins with `@`), and is not followed by a combining mark. All occurrences count. TAINT: `@` `/`
- *    `\` before, `@` after, `. - + =` before joining a word, `.` after joining a word.
- *  - VETO (A5): a mention `@` that does not start an untainted handle or `@ownerhandle` occurrence.
+ *    owner of an Agent of the circle (A included) its owner keys — the owner's NAME (≥ 2) and the owner's HANDLE `@ownerhandle`, two kinds.
+ *    Name, handle, owner-name and owner-handle keys are separate kinds even when their strings coincide; owner keys are never judged and
+ *    never counted.
+ *  - OCCURRENCE (A4): a key is a plain substring of the fold that begins at the first and ends at the last folded character of NFC code
+ *    points, is not glued to a WORD character on a side where the key itself is WORD (or begins with `@`), is not followed by a combining
+ *    mark and contains no separator. All occurrences count. TAINT: `@` `/` `\` before, `@` after, `. - + =` before joining a word, `.`
+ *    after joining a word.
+ *  - VETO (A5): a mention `@` that does not start an untainted occurrence of an Agent's handle key or of an owner's HANDLE key (an owner's
+ *    display name that begins with `@` never answers a mention).
  *  - DECIDE (A7, R-a, R-b, R-g): veto → cap (more than 4 judged keys) → a verdict per key → the Agents each passing key denotes, narrowed by
- *    `co` when a name is shared → one Agent, eligibility (by handle: discoverable, listed, a relationship or a confirmed first contact; by
- *    name: an untainted occurrence and own, or history, or a friend's or live-row Agent with its owner's name typed) → strength.
- *  - CLARIFICATION (A8, R-f, R-i): the turn after an ask-back is read with the earlier turns, the Agents of the stored set S carrying the keys
- *    stored when it was shown; the reply's keys first; a selection outside S asks back about it.
+ *    `co` when a name is shared (an untainted owner-key occurrence that is no occurrence of — overlaps none of — the name key) → one Agent,
+ *    a failed handle, eligibility (by handle: discoverable, listed, a relationship or a confirmed first contact; by name: an untainted
+ *    occurrence and own, or history, or a friend's or live-row Agent with its owner's name typed) → in a clarification, a selection
+ *    outside S asks back about it → strength.
+ *  - CLARIFICATION (A8, R-f, R-i): the turn after an ask-back is read with the earlier turns. The Agents the ask-back's mapping holds carry
+ *    the keys stored when it was shown; in the EARLIER turns a key denotes only by that mapping (never a current name, never a newcomer);
+ *    in the reply, by the keys of W (the mapped Agents with their stored keys). The reply's keys first; `who` is a key's first occurrence.
  */
 
 /** The shortest name key, in folded code points (R-d, R-k: on the folded key). */
@@ -29,6 +39,8 @@ export const KEY_MIN = 2;
 export const JUDGED_MAX = 4;
 /** The most handles an ask-back lists (A7). The whole set is stored. */
 export const SHOWN_MAX = 8;
+/** What joins the messages of a turn, and the earlier turns to a reply (A0, A8). */
+export const SEPARATOR = "\n";
 
 // ---------- characters
 
@@ -49,76 +61,156 @@ export const isUnspaced = (c: string): boolean => UNSPACED.test(c);
 export const isMark = (c: string): boolean => MARK.test(c);
 export const isDefaultIgnorable = (c: string): boolean => DEFAULT_IGNORABLE.test(c);
 
+/**
+ * Whether a code point's canonical decomposition begins with a starter (canonical combining class 0): U+0334 has class 1 and U+0345 class
+ * 240, so a class above 1 reorders before U+0334 and a class below 240 reorders after U+0345. Used only to cut the typed text into
+ * normalisation segments (what `who` maps back to); the keys and occurrences are read in the NFC text itself.
+ */
+function isStarter(c: string): boolean {
+  const d = [...c.normalize("NFD")][0];
+  if (d === undefined) return true;
+  const LOW = String.fromCodePoint(0x334);
+  const HIGH = String.fromCodePoint(0x345);
+  return (d + LOW).normalize("NFD") === d + LOW && (HIGH + d).normalize("NFD") === HIGH + d;
+}
+
 // ---------- the fold
 
-/** A1 on one piece of text (no piece boundary needed inside it): NFC, NFKD, upper then lower per code point, NFKD, ignorables dropped, spaces. */
-function foldPiece(piece: string): string[] {
+/** A1 on ONE code point (of the NFC text): NFKD, upper then lower per code point, NFKD, ignorables dropped, spaces. */
+function foldChars(c: string): string[] {
   let cased = "";
-  for (const c of piece.normalize("NFC").normalize("NFKD")) for (const u of c.toUpperCase()) cased += u.toLowerCase();
+  for (const u of c.normalize("NFKD")) for (const v of u.toUpperCase()) cased += v.toLowerCase();
   const out: string[] = [];
-  for (const c of cased.normalize("NFKD")) {
-    if (DEFAULT_IGNORABLE.test(c)) continue;
-    out.push(VERTICAL.test(c) ? "\n" : WHITE.test(c) ? " " : c);
+  for (const x of cased.normalize("NFKD")) {
+    if (DEFAULT_IGNORABLE.test(x)) continue;
+    out.push(VERTICAL.test(x) ? "\n" : WHITE.test(x) ? " " : x);
   }
   return out;
 }
 
 /** The fold of one code point alone (what the Unicode-table hash pins, and what decides that a code point is invisible here). */
-export const foldCodePoint = (c: string): string => foldPiece(c).join("");
+export const foldCodePoint = (c: string): string => foldChars(c).join("");
 
-/** A folded text: its characters, each knowing its piece, and where each piece stands in the typed text (UTF-16 offsets). */
+/** A folded text: its characters, each knowing its NFC code point, and where each NFC code point stands in the typed text. */
 export interface Folded {
   chars: string[];
   joined: string;
   /** UTF-16 offset in `joined` where a character begins → its index in `chars`. */
   index: Map<number, number>;
-  piece: number[];
-  /** The character is the first (`start`) / last (`end`) folded character of its piece. */
+  /** The NFC code point (index into `cps`) each folded character came from. */
+  cp: number[];
+  /** The character is the first (`start`) / last (`end`) folded character of its NFC code point. */
   start: boolean[];
   end: boolean[];
-  /** Each piece's typed range `[from, to)` in the typed text. */
-  pieces: Array<[number, number]>;
+  /** The character is a separator between two messages (no occurrence contains one). */
+  sep: boolean[];
+  /** Each NFC code point's typed range `[from, to)` (UTF-16 offsets): the normalisation segment it belongs to. */
+  cps: Array<[number, number]>;
+  /** The folded index where each message (part) begins. */
+  partAt: number[];
+  /** The typed text: the parts joined by `SEPARATOR`. */
+  text: string;
 }
 
-/** A1 with R-e: see the file's comment. */
-export function fold(text: string): Folded {
-  const kept: Array<{ cp: string; from: number; to: number }> = [];
-  let at = 0;
-  for (const cp of text) {
-    if (foldCodePoint(cp) !== "") kept.push({ cp, from: at, to: at + cp.length });
-    at += cp.length;
-  }
-  type Piece = { s: string; from: number; to: number };
-  let pieces: Piece[] = [];
-  for (const k of kept) {
-    const last = pieces.at(-1);
-    if (last && (MARK.test(k.cp) || (last.s + k.cp).normalize("NFC") !== last.s.normalize("NFC") + k.cp.normalize("NFC"))) {
-      last.s += k.cp;
-      last.to = k.to;
-    } else pieces.push({ s: k.cp, from: k.from, to: k.to });
-  }
-  const whole = kept.map((k) => k.cp).join("");
-  if (pieces.length > 1 && pieces.map((p) => p.s.normalize("NFC")).join("") !== whole.normalize("NFC")) {
-    // A composition the pieces cannot show: the text is one piece (every key then misses rather than matches across it).
-    pieces = [{ s: whole, from: kept[0]!.from, to: kept.at(-1)!.to }];
-  }
-  const out: Folded = { chars: [], joined: "", index: new Map(), piece: [], start: [], end: [], pieces: [] };
-  pieces.forEach((p, n) => {
-    out.pieces.push([p.from, p.to]);
-    const folded = foldPiece(p.s);
-    folded.forEach((c, i) => {
-      out.index.set(out.joined.length, out.chars.length);
-      out.joined += c;
-      out.chars.push(c);
-      out.piece.push(n);
-      out.start.push(i === 0);
-      out.end.push(i === folded.length - 1);
+/**
+ * A1 with R-e: see the file's comment. `input`: one message, or the messages of a turn (and of the earlier turns before a reply), joined
+ * by `SEPARATOR`.
+ */
+export function fold(input: string | readonly string[]): Folded {
+  const parts = typeof input === "string" ? [input] : [...input];
+  const text = parts.join(SEPARATOR);
+  const partStart: number[] = [];
+  const sepAt = new Set<number>();
+  {
+    let at = 0;
+    parts.forEach((p, n) => {
+      if (n > 0) sepAt.add(at++);
+      partStart.push(at);
+      at += p.length;
     });
+  }
+  // Normalisation segments of the typed text: NFC(text) = the concatenation of NFC(segment). A cut before a code point whose decomposition
+  // begins with a starter and that does not compose with the segment before it (nothing after a starter reorders or composes across it),
+  // and on both sides of every separator.
+  type Seg = { s: string; from: number; to: number; sep: boolean };
+  let segs: Seg[] = [];
+  {
+    let at = 0;
+    let afterSep = false;
+    for (const cp of text) {
+      const last = segs.at(-1);
+      const isSep = sepAt.has(at);
+      if (last === undefined || isSep || afterSep || (isStarter(cp) && (last.s + cp).normalize("NFC") === last.s.normalize("NFC") + cp.normalize("NFC"))) {
+        segs.push({ s: cp, from: at, to: at + cp.length, sep: isSep });
+      } else {
+        last.s += cp;
+        last.to = at + cp.length;
+      }
+      afterSep = isSep;
+      at += cp.length;
+    }
+  }
+  // Each segment cut further wherever its own NFC splits there (a mark that composes and reorders with nothing before it): a segment is
+  // independent of the others under NFC, so a split of it is a split of the whole — `who` then maps to the fewest typed code points.
+  segs = segs.flatMap((g) => {
+    const cps = [...g.s];
+    if (g.sep || cps.length < 2) return [g];
+    const out: Seg[] = [];
+    let from = 0;
+    let off = 0;
+    for (let i = 1; i < cps.length; i++) {
+      off += cps[i - 1]!.length;
+      const head = cps.slice(from, i).join("");
+      const tail = cps.slice(i).join("");
+      const whole = cps.slice(from).join("");
+      if (head.normalize("NFC") + tail.normalize("NFC") === whole.normalize("NFC")) {
+        out.push({ s: head, from: g.from + (off - head.length), to: g.from + off, sep: false });
+        from = i;
+      }
+    }
+    const rest = cps.slice(from).join("");
+    out.push({ s: rest, from: g.to - rest.length, to: g.to, sep: false });
+    return out;
   });
+  if (segs.map((g) => g.s.normalize("NFC")).join("") !== text.normalize("NFC")) {
+    // (Never seen: a segmentation the NFC of the whole does not confirm.) Each message is then one segment — only `who`'s typed range widens;
+    // the keys and occurrences are read in the NFC text either way.
+    segs = [];
+    parts.forEach((p, n) => {
+      if (n > 0) segs.push({ s: SEPARATOR, from: partStart[n]! - 1, to: partStart[n]!, sep: true });
+      if (p !== "") segs.push({ s: p, from: partStart[n]!, to: partStart[n]! + p.length, sep: false });
+    });
+  }
+  const out: Folded = { chars: [], joined: "", index: new Map(), cp: [], start: [], end: [], sep: [], cps: [], partAt: [], text };
+  let part = 0;
+  for (const g of segs) {
+    while (part < partStart.length && partStart[part]! <= g.from) {
+      out.partAt.push(out.chars.length);
+      part++;
+    }
+    for (const c of g.s.normalize("NFC")) {
+      const n = out.cps.length;
+      out.cps.push([g.from, g.to]);
+      const folded = foldChars(c);
+      folded.forEach((x, i) => {
+        out.index.set(out.joined.length, out.chars.length);
+        out.joined += x;
+        out.chars.push(x);
+        out.cp.push(n);
+        out.start.push(i === 0);
+        out.end.push(i === folded.length - 1);
+        out.sep.push(g.sep);
+      });
+    }
+  }
+  while (part < partStart.length) {
+    out.partAt.push(out.chars.length);
+    part++;
+  }
   return out;
 }
 
-/** A key's folded form. */
+/** A key's folded form (R-e: NFC, then the per-code-point fold). */
 export const foldKey = (s: string): string => fold(s).joined;
 const length = (s: string): number => [...s].length;
 
@@ -142,8 +234,10 @@ export function occurrences(f: Folded, key: string): Occurrence[] {
     const i = f.index.get(off);
     if (i === undefined) continue;
     const j = i + k.length;
-    // (1) whole pieces.
+    // (1) whole NFC code points.
     if (!f.start[i] || !f.end[j - 1]) continue;
+    // Never across a message separator.
+    if (f.sep.slice(i, j).some(Boolean)) continue;
     const b1 = f.chars[i - 1];
     const b2 = f.chars[i - 2];
     const a1 = f.chars[j];
@@ -169,14 +263,14 @@ export function mentionsOf(f: Folded): number[] {
   return out;
 }
 
-/** The typed range `[from, to)` of an occurrence: from its first piece's start to its last piece's end. */
+/** The typed range `[from, to)` of an occurrence: from its first code point's segment start to its last code point's segment end. */
 export function typedRange(f: Folded, o: Occurrence): [number, number] {
-  return [f.pieces[f.piece[o.at]!]![0], f.pieces[f.piece[o.at + o.len - 1]!]![1]];
+  return [f.cps[f.cp[o.at]!]![0], f.cps[f.cp[o.at + o.len - 1]!]![1]];
 }
 
-/** The index of the first folded character whose piece starts at or after typed offset `offset` (the fold's length if none). */
+/** (Until the service reads messages apart.) The index of the first folded character whose code point starts at or after typed `offset`. */
 export function charFrom(f: Folded, offset: number): number {
-  const i = f.piece.findIndex((p) => f.pieces[p]![0] >= offset);
+  const i = f.cp.findIndex((p) => f.cps[p]![0] >= offset);
   return i === -1 ? f.chars.length : i;
 }
 
@@ -204,11 +298,14 @@ export interface Row extends Flags {
   ownerHandle: string;
   self: boolean;
   circle: boolean;
-  /** R-f: the keys as stored when an ask-back showed this Agent; they replace the current ones in a clarification. */
+  /**
+   * R-f: the keys as stored when an ask-back was shown, for every Agent its mapping holds; in a clarification they replace the current
+   * ones, and only they denote in the earlier turns.
+   */
   stored?: RowKeys;
 }
 
-/** An Agent's keys (A3): its name key (null under `KEY_MIN`), its handle key, and its owner's keys. */
+/** An Agent's keys (A3): its name key (null under `KEY_MIN`), its handle key, and its owner's keys (name — null under `KEY_MIN` — and handle). */
 export interface RowKeys {
   name: string | null;
   handle: string;
@@ -234,13 +331,19 @@ export function keysOf(r: Pick<Row, "name" | "handle" | "ownerName" | "ownerHand
 
 export type Kind = "name" | "handle";
 
-/** A judged key as read: its kind and string, the Agents it denotes (D(k)), its occurrences, and the typed text `who` the judge is shown. */
+/**
+ * A judged key as read: its kind and string, the Agents it denotes (D(k): by their keys now, the mapped ones by their stored keys), those
+ * it denotes by an ask-back's stored mapping alone (`mapped`: what it denotes in the earlier turns of a clarification), its occurrences,
+ * and the typed text the judge is shown: `who` (A6: the first untainted occurrence, else the first) and `first` (A8: the first occurrence).
+ */
 export interface KeyRead {
   kind: Kind;
   key: string;
   ids: string[];
+  mapped: string[];
   occ: Occurrence[];
   who: string;
+  first: string;
 }
 
 /** The identity of a key for verdicts: its kind and its string (R-k: kinds are separate). */
@@ -253,34 +356,30 @@ export interface Reading {
   veto: boolean;
   /** Every name and handle key that occurs, by first occurrence. */
   keys: KeyRead[];
-  /** Each owner's keys' occurrences (owners of Agents of the circle). */
-  owners: Map<string, Occurrence[]>;
   rows: Map<string, Row>;
   keysById: Map<string, RowKeys>;
+  /** The occurrences of the owner keys (name and handle) of a row of the circle, by row id. */
+  ownerOcc: (id: string) => Occurrence[];
 }
 
-/** A0–A5: the keys of `rows` in `text`, their occurrences, the owners', and the veto. */
-export function read(text: string, rows: readonly Row[]): Reading {
-  const folded = fold(text);
-  const byKey = new Map<string, { kind: Kind; key: string; ids: string[] }>();
-  const add = (kind: Kind, key: string, id: string): void => {
+/** A0–A5: the keys of `rows` in the typed text (one message, or the messages joined), their occurrences, and the veto. */
+export function read(input: string | readonly string[], rows: readonly Row[]): Reading {
+  const folded = fold(input);
+  const text = folded.text;
+  const byKey = new Map<string, { kind: Kind; key: string; ids: string[]; mapped: string[] }>();
+  const add = (kind: Kind, key: string, id: string, mapped: boolean): void => {
     const k = keyId({ kind, key });
-    const got = byKey.get(k) ?? { kind, key, ids: [] };
+    const got = byKey.get(k) ?? { kind, key, ids: [], mapped: [] };
     if (!got.ids.includes(id)) got.ids.push(id);
+    if (mapped && !got.mapped.includes(id)) got.mapped.push(id);
     byKey.set(k, got);
   };
-  const ownerKeys = new Map<string, Set<string>>();
   const keysById = new Map<string, RowKeys>();
   for (const r of rows) {
     const k = keysOf(r);
     keysById.set(r.id, k);
-    add("handle", k.handle, r.id);
-    if (!r.circle) continue;
-    if (k.name !== null) add("name", k.name, r.id);
-    const own = ownerKeys.get(r.ownerId) ?? new Set<string>();
-    if (k.ownerName !== null) own.add(k.ownerName);
-    own.add(k.ownerHandle);
-    ownerKeys.set(r.ownerId, own);
+    add("handle", k.handle, r.id, r.stored !== undefined);
+    if (r.circle && k.name !== null) add("name", k.name, r.id, r.stored !== undefined);
   }
   const occCache = new Map<string, Occurrence[]>();
   const occ = (key: string): Occurrence[] => {
@@ -292,29 +391,32 @@ export function read(text: string, rows: readonly Row[]): Reading {
   for (const k of byKey.values()) {
     const o = occ(k.key);
     if (o.length === 0) continue;
-    const first = o.find((x) => !x.tainted) ?? o[0]!;
-    const [from, to] = typedRange(folded, first);
-    keys.push({ ...k, occ: o, who: text.slice(from, to) });
+    const slice = (x: Occurrence): string => {
+      const [from, to] = typedRange(folded, x);
+      return text.slice(from, to);
+    };
+    keys.push({ ...k, occ: o, who: slice(o.find((x) => !x.tainted) ?? o[0]!), first: slice(o[0]!) });
   }
   keys.sort((x, y) => x.occ[0]!.at - y.occ[0]!.at || (x.kind < y.kind ? -1 : x.kind > y.kind ? 1 : 0) || (x.key < y.key ? -1 : 1));
-  const owners = new Map<string, Occurrence[]>();
-  for (const [ownerId, set] of ownerKeys)
-    owners.set(
-      ownerId,
-      [...set].flatMap((k) => occ(k)),
-    );
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const ownerOcc = (id: string): Occurrence[] => {
+    const r = byId.get(id);
+    const k = keysById.get(id);
+    if (r === undefined || k === undefined || !r.circle) return [];
+    return [...(k.ownerName !== null ? occ(k.ownerName) : []), ...occ(k.ownerHandle)];
+  };
 
-  // A5: every mention starts an untainted occurrence of a handle key or an `@ownerhandle` key.
+  // A5: every mention starts an untainted occurrence of an Agent's handle key or of an owner's HANDLE key — never of an owner's display name.
   const starts = new Set<number>();
   for (const k of byKey.values()) if (k.kind === "handle") for (const o of occ(k.key)) if (!o.tainted) starts.add(o.at);
-  for (const set of ownerKeys.values()) for (const k of set) if (k.startsWith("@")) for (const o of occ(k)) if (!o.tainted) starts.add(o.at);
+  for (const r of rows) if (r.circle) for (const o of occ(keysById.get(r.id)!.ownerHandle)) if (!o.tainted) starts.add(o.at);
   const veto = mentionsOf(folded).some((i) => !starts.has(i));
-  return { text, folded, veto, keys, owners, rows: new Map(rows.map((r) => [r.id, r])), keysById };
+  return { text, folded, veto, keys, rows: byId, keysById, ownerOcc };
 }
 
 // ---------- clarification
 
-/** A8 with R-f, R-i: the stored ask-back a reply answers. `replyAt`: the folded index where the reply begins in the joined text. */
+/** A8 with R-f, R-i: the stored ask-back a reply answers. `replyAt`: the folded index where the reply begins (`fold(…).partAt`). */
 export interface Clarify {
   asked: ReadonlySet<string>;
   replyAt: number;
@@ -326,22 +428,21 @@ export interface Clarify {
 export function answersAskBack(r: Reading, c: Clarify): boolean {
   const inReply = (o: Occurrence[]): boolean => o.some((x) => x.at >= c.replyAt);
   for (const k of r.keys) if (k.ids.some((id) => c.asked.has(id)) && inReply(k.occ)) return true;
-  for (const id of c.asked) {
-    const row = r.rows.get(id);
-    if (row === undefined) continue;
-    const keys = r.keysById.get(id)!;
-    const f = r.folded;
-    if ((keys.ownerName !== null && inReply(occurrences(f, keys.ownerName))) || inReply(occurrences(f, keys.ownerHandle))) return true;
-  }
+  for (const id of c.asked) if (inReply(r.ownerOcc(id))) return true;
   return false;
 }
 
-/** K (A6; A8): the keys to judge — every occurring key; in a clarification the reply's, else the earlier text's that denote an Agent of S. */
+/**
+ * K (A6; A8): the keys to judge — every occurring key; in a clarification the reply's (what they denote in W), else the earlier text's that
+ * denote an Agent of S by the stored mapping (never a newcomer: R-f), each with `who` its first occurrence in the joined text (A8).
+ */
 export function judged(r: Reading, c?: Clarify): KeyRead[] {
   if (c === undefined) return r.keys;
-  const reply = r.keys.filter((k) => k.occ.some((o) => o.at >= c.replyAt));
+  const reply = r.keys.filter((k) => k.occ.some((o) => o.at >= c.replyAt)).map((k) => ({ ...k, who: k.first }));
   if (reply.length > 0) return reply;
-  return r.keys.filter((k) => k.ids.some((id) => c.asked.has(id)));
+  return r.keys
+    .filter((k) => k.occ.some((o) => o.at < c.replyAt) && k.mapped.some((id) => c.asked.has(id)))
+    .map((k) => ({ ...k, ids: k.mapped, who: k.first }));
 }
 
 // ---------- decide
@@ -372,10 +473,13 @@ export type Decision =
   | { outcome: "whose"; asked: [string]; reason: "handle_failed" | "not_eligible" | "first_contact" }
   | { outcome: "selected"; selection: Selection; strong: boolean };
 
-/** Whether `y`'s owner has an untainted owner-key occurrence in `region` disjoint from some occurrence of `k` (A7.6's `co`). */
+/**
+ * A7.6's `co`: an untainted occurrence, in `region`, of an owner key (name or handle) of `y`'s owner that is not itself an occurrence of
+ * `k` — it overlaps none of `k`'s occurrences (so it is disjoint from some): an owner called like the Agent is, typed once, is the name.
+ */
 function co(r: Reading, y: Row, k: KeyRead, region: (o: Occurrence) => boolean): boolean {
-  const owned = (r.owners.get(y.ownerId) ?? []).filter((o) => !o.tainted && region(o));
-  return owned.some((o) => k.occ.some((q) => q.at + q.len <= o.at || o.at + o.len <= q.at));
+  const owned = r.ownerOcc(y.id).filter((o) => !o.tainted && region(o));
+  return owned.some((o) => k.occ.every((q) => q.at + q.len <= o.at || o.at + o.len <= q.at));
 }
 
 /** A9/A10 with R-a, R-g: whether the selected Agent may be the recipient. */
@@ -422,10 +526,7 @@ export function decide(r: Reading, verdicts: ReadonlyMap<string, Verdict>, c?: C
   // A8: `co` read in the reply when an Agent the key denotes has an owner key there, else in the earlier text.
   const regionFor = (k: KeyRead): ((o: Occurrence) => boolean) => {
     if (c === undefined) return () => true;
-    const inReply = k.ids.some((id) => {
-      const row = r.rows.get(id);
-      return row !== undefined && (r.owners.get(row.ownerId) ?? []).some((o) => o.at >= c.replyAt);
-    });
+    const inReply = k.ids.some((id) => r.ownerOcc(id).some((o) => o.at >= c.replyAt));
     return inReply ? (o) => o.at >= c.replyAt : (o) => o.at < c.replyAt;
   };
   const coOf = (y: Row, k: KeyRead): boolean => co(r, y, k, regionFor(k));
@@ -443,10 +544,9 @@ export function decide(r: Reading, verdicts: ReadonlyMap<string, Verdict>, c?: C
   const id = [...t][0]!;
   const y = r.rows.get(id)!;
   if (y.self) return { outcome: "not_named" };
-  if (c !== undefined && !c.asked.has(id)) return { outcome: "ambiguous", asked: [id], reason: "outside" };
 
   const yKeys = r.keysById.get(id)!;
-  const handleKey = keys.find((k) => k.kind === "handle" && k.key === yKeys.handle);
+  const handleKey = keys.find((k) => k.kind === "handle" && k.key === yKeys.handle && k.ids.includes(id));
   if (handleKey !== undefined && verdict(handleKey) === "fail") return { outcome: "whose", asked: [id], reason: "handle_failed" };
   const by: Kind = handleKey !== undefined && verdict(handleKey) === "pass" ? "handle" : "name";
   const key = by === "handle" ? handleKey! : passed.find((k) => k.kind === "name" && denoted.get(keyId(k))!.has(id))!;
@@ -461,17 +561,19 @@ export function decide(r: Reading, verdicts: ReadonlyMap<string, Verdict>, c?: C
   };
   const e = eligibility(y, selection);
   if (e !== "ok") return { outcome: "whose", asked: [id], reason: e };
+  // A8: a SELECTED Y outside S asks back about it.
+  if (c !== undefined && !c.asked.has(id)) return { outcome: "ambiguous", asked: [id], reason: "outside" };
   return { outcome: "selected", selection, strong: strength(y, selection) };
 }
 
 /** The whole of it with verdicts given per key, synchronously (tests; the service judges between `judged` and `decide`). */
 export function resolveText(
-  text: string,
+  input: string | readonly string[],
   rows: readonly Row[],
   verdictOf: (k: KeyRead) => Verdict,
   c?: Clarify,
 ): { reading: Reading; asked: KeyRead[]; decision: Decision } {
-  const reading = read(text, rows);
+  const reading = read(input, rows);
   const keys = reading.veto ? [] : judged(reading, c);
   const asked = keys.length > JUDGED_MAX ? [] : keys;
   const verdicts = new Map(asked.map((k) => [keyId(k), verdictOf(k)]));
