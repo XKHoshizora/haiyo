@@ -17,7 +17,7 @@ import { closeAllSockets, connect } from "./helpers/ws.ts";
  * each delivery stores, that every card, line and report reaches its owner alone and says what it says now, and that a delivery happens
  * once whatever runs it.
  */
-const { app, db } = useApp({ env: SITE_ENV, config: SOCIAL_ON, agentWorker: false });
+const { app, db } = useApp({ env: { ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true, crossOwner: true }) }, config: SOCIAL_ON, agentWorker: false });
 
 let logged: Array<Record<string, unknown>> = [];
 const log = { info: (o: Record<string, unknown>) => void logged.push(o), error: (o: Record<string, unknown>) => void logged.push(o), debug: () => {}, warn: () => {} } as unknown as FastifyBaseLogger;
@@ -259,10 +259,9 @@ describe("reports", () => {
     expect((await api(app, a, "GET", `/api/conversations/${s.own}/messages/${report!.seq}`)).json.message).toMatchObject(marked);
     expect((await api(app, a, "GET", "/api/sync")).json.messages.find((m: { seq: number; conversationId: string }) => m.conversationId === s.own && m.seq === report!.seq)).toMatchObject(marked);
     expect((await api(app, a, "POST", "/api/sync/catchup", { positions: { [s.own]: 0 } })).json.messages.find((m: { seq: number }) => m.seq === report!.seq)).toMatchObject(marked);
-    // The Agent (a member) as a reader: the message, never the marks.
+    // The Agent (a member) as a reader: nothing of a report (fix round 3, ruling 8: a reader that is not its owner never receives its text).
     const per = await toWireForReaders(db, [s.x], [report!], app.deps.config);
-    expect(per.get(s.x)![0]).not.toHaveProperty("report");
-    expect(per.get(s.x)![0]).not.toHaveProperty("errand");
+    expect(per.get(s.x)).toEqual([]);
     await closeAllSockets();
   });
 

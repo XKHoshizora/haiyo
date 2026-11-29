@@ -167,6 +167,8 @@ export interface NotifierDeps {
   now?: () => number;
   /** Errands: the quiet window of a phone's errand pushes (`ERRANDS.pushQuietMinutes`), default 10 minutes. */
   errandQuietMs?: number;
+  /** Errands: `ERRANDS.enabled`. False: `errandReceived` pushes nothing (fix round 3, ruling 9). Default true. */
+  errandsEnabled?: boolean;
 }
 
 /** The key of the errands' push on a phone: one quiet window for every errand's card (a constant: it names no person and no errand). */
@@ -510,6 +512,23 @@ export function createNotifier(deps: NotifierDeps): Notifier {
   const errandsOut = new Set<string>();
   const errandQuietMs = deps.errandQuietMs ?? 10 * 60_000;
   /**
+   * A phone's errand quiet window is kept in the database (`errand_marks`, key `errand-push:<device id>:<person>`, `at` the moment its
+   * push was taken), so that two service processes, or one before and after a restart, never ring one phone twice inside it (fix round 3,
+   * finding 5). Claimed in one statement before the push (only when no window stands); let go again when no push went out.
+   */
+  const quietKey = (key: string): string => `errand-push:${key}`;
+  const claimQuiet = async (key: string, at: number): Promise<boolean> =>
+    ((
+      await db.query(
+        `insert into errand_marks (key, at) values ($1, to_timestamp($2::double precision / 1000))
+         on conflict (key) do update set at = excluded.at where errand_marks.at <= to_timestamp($3::double precision / 1000)
+         returning 1`,
+        [quietKey(key), at, at - errandQuietMs],
+      )
+    ).rowCount ?? 0) > 0;
+  const releaseQuiet = (key: string, at: number): Promise<unknown> =>
+    db.query("delete from errand_marks where key = $1 and at = to_timestamp($2::double precision / 1000)", [quietKey(key), at]);
+  /**
    * B's card's push (`errandReceived`): to each of B's phones unless that phone's errand push is out or in its quiet window (`coalesced`,
    * asked before any probe), else pushed as a message's push is (`pushOne`: present, re-checked after a probe — a phone that has read the
    * card meanwhile is not pushed); a push APNs took opens the window. Never rejects.
@@ -531,14 +550,25 @@ export function createNotifier(deps: NotifierDeps): Notifier {
           return;
         }
         errandsOut.add(key);
+        const at = now();
+        let claimed = false;
         try {
+          claimed = await claimQuiet(key, at);
+          if (!claimed) {
+            stats.coalesced++;
+            log.info({ metric: "errand_push", outcome: "coalesced" }, "push: an errand's card was coalesced");
+            return;
+          }
           if (await pushOne(client, MESSAGE_PUSH, t)) {
-            quietUntil.set(key, now() + errandQuietMs);
+            claimed = false;
+            quietUntil.set(key, at + errandQuietMs);
             log.info({ metric: "errand_push", outcome: "sent" }, "push: an errand's card was pushed");
           }
         } catch (err) {
           log.warn({ metric: "push_failed", code: (err as { code?: string }).code }, "push: a push could not be finished");
         } finally {
+          // Claimed and nothing went out (present, stale, failed): the window is let go again.
+          if (claimed) await releaseQuiet(key, at).catch(() => {});
           errandsOut.delete(key);
         }
       }),
@@ -633,7 +663,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
       start(pushRequests(apns, () => requestTargets(db, request)));
     },
     errandReceived(r) {
-      if (apns === null || closed) return;
+      if (apns === null || closed || deps.errandsEnabled === false) return;
       start(pushErrand(apns, r));
     },
     close() {

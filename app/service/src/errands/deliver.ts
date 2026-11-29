@@ -1,5 +1,6 @@
 import type { FastifyBaseLogger } from "fastify";
 import { lockAgents } from "../agents/store.ts";
+import type { Config } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
 import { lockConversation } from "../conversations/store.ts";
 import { renderNotice } from "../conversations/system.ts";
@@ -7,6 +8,7 @@ import type { Db, Queryable, Tx } from "../db.ts";
 import { exactTs } from "../memory/write.ts";
 import { insertMessage, type MessageBody, type StoredMessage, type SystemEvent } from "../messages/model.ts";
 import { AGENT_CARD_COLUMNS, agentCardOf, type AgentCard, type AgentCardRow } from "../principals/store.ts";
+import { discoverableSql } from "../social/reach.ts";
 import { guardHit } from "./guard.ts";
 import { withoutLinksAndCalls } from "./text.ts";
 import type { DeliveryKind, EndCause, EndReason, ErrandState, LineCode } from "./types.ts";
@@ -20,6 +22,8 @@ import type { DeliveryKind, EndCause, EndReason, ErrandState, LineCode } from ".
 
 export interface DeliverDeps {
   db: Db;
+  /** With `ERRANDS.enabled` false nothing is delivered and no card is pushed again (fix round 3, ruling 9). Absent: on (tests of the outbox alone). */
+  config?: Pick<Config, "errands">;
   /** After commit: the delivered messages to their conversation's sockets (and phones, as any message). */
   conversations?: Pick<ConversationEvents, "publish">;
   /**
@@ -65,8 +69,11 @@ const DELIVERY_COLUMNS = "d.id, d.errand_id, d.owner_id, d.agent_id, d.kind, d.c
 interface Delivered {
   conversationId: string;
   ownerId: string;
-  messages: Array<{ message: StoredMessage; kind: DeliveryKind; code: string }>;
+  messages: Array<{ message: StoredMessage; kind: DeliveryKind; code: string; deliveryId: string }>;
 }
+
+/** Whether errands are switched on for the outbox (absent config: on). */
+const switchedOn = (deps: Pick<DeliverDeps, "config">): boolean => deps.config?.errands.enabled !== false;
 
 /**
  * The message of one delivery row, in transaction `t` (the conversation's row and its Agent's are held): a `report` as the Agent's
@@ -119,14 +126,16 @@ async function deliverOne(db: Db, row: DeliveryRow): Promise<Delivered | null> {
     if (conversationId === undefined) return null;
     if (!(await lockConversation(t, conversationId))) return null;
     await lockAgents(t, [row.agent_id]);
+    // A line first takes the pending reports of the SAME Agent to the same owner (fix round 3, ruling 7): of a same-owner errand the other
+    // Agent's report goes to that Agent's own conversation, by that Agent, never drained into this one.
     const ids =
       row.kind === "line"
         ? (
             await t.query<{ id: string }>(
               `select d.id from errand_deliveries d
-                where d.errand_id = $1 and d.owner_id = $2 and d.kind = 'report' and d.message_id is null
+                where d.errand_id = $1 and d.owner_id = $2 and d.agent_id = $3 and d.kind = 'report' and d.message_id is null
                 order by d.created_at, d.n, d.id`,
-              [row.errand_id, row.owner_id],
+              [row.errand_id, row.owner_id, row.agent_id],
             )
           ).rows.map((r) => r.id)
         : [];
@@ -140,12 +149,51 @@ async function deliverOne(db: Db, row: DeliveryRow): Promise<Delivered | null> {
     for (const id of ids) {
       const d = byId.get(id);
       if (!d) continue;
-      const message = await messageOf(t, conversationId, d);
-      await t.query("update errand_deliveries set message_id = $2 where id = $1", [d.id, message.id]);
-      out.messages.push({ message, kind: d.kind, code: d.code });
+      out.messages.push(await storeDelivery(t, conversationId, d));
     }
     return out.messages.length === 0 ? null : out;
   });
+}
+
+/** `errand_marks` key of a delivery whose message is stored and not yet published (sockets, phone): A12's sweep publishes what a crash left. */
+export const unpublishedKey = (deliveryId: string): string => `errand-unpublished:${deliveryId}`;
+
+/**
+ * One delivery row's message stored, its `message_id` set, and its "not yet published" mark written — all in the caller's transaction (the
+ * own conversation's row and its Agent's are held). The mark is deleted once the message was published after commit (`afterDelivered`);
+ * one that stands is a delivery a crash left unpublished (fix round 3, finding 5: durable for A12).
+ */
+async function storeDelivery(t: Tx, conversationId: string, d: DeliveryRow): Promise<Delivered["messages"][number] & { deliveryId: string }> {
+  const message = await messageOf(t, conversationId, d);
+  await t.query("update errand_deliveries set message_id = $2 where id = $1", [d.id, message.id]);
+  await t.query("insert into errand_marks (key) values ($1) on conflict (key) do nothing", [unpublishedKey(d.id)]);
+  return { message, kind: d.kind, code: d.code, deliveryId: d.id };
+}
+
+/**
+ * A's card delivered in the caller's transaction when its row is still pending (fix round 3, ruling 2: the hold and A's card commit
+ * together, so no hold is ever committed with A's card nowhere to be seen). The caller holds A's own conversation's row and X's (the
+ * outbox's own lock order: the conversation, its Agent, the row). The message stored, or null when the card was delivered already (or
+ * there is none). Published by the caller after commit (`publishDelivered`).
+ */
+export async function deliverCardIn(t: Tx, errandId: string): Promise<{ message: StoredMessage; deliveryId: string; conversationId: string; ownerId: string } | null> {
+  const { rows } = await t.query<DeliveryRow & { own: string }>(
+    `select ${DELIVERY_COLUMNS}, e.own_conversation_id as own
+       from errand_deliveries d join errands e on e.id = d.errand_id
+      where d.errand_id = $1 and d.kind = 'card' and d.owner_id = e.owner_id and d.agent_id = e.initiator_id and d.message_id is null
+      for update of d`,
+    [errandId],
+  );
+  const d = rows[0];
+  if (!d) return null;
+  const stored = await storeDelivery(t, d.own, d);
+  return { message: stored.message, deliveryId: stored.deliveryId, conversationId: d.own, ownerId: d.owner_id };
+}
+
+/** A delivered message published after its commit (to its conversation's sockets), and its "not yet published" mark let go. */
+export async function publishDelivered(deps: Pick<DeliverDeps, "db" | "conversations" | "log">, messages: readonly StoredMessage[], deliveryIds: readonly string[]): Promise<void> {
+  deps.conversations?.publish({ messages: [...messages], conversations: [] }, deps.log);
+  if (deliveryIds.length > 0) await deps.db.query("delete from errand_marks where key = any($1::text[])", [deliveryIds.map(unpublishedKey)]);
 }
 
 /** After a delivery committed: the messages to their sockets, B's card to its phones, an ending counted, and the cards drawn again. */
@@ -160,6 +208,8 @@ async function afterDelivered(deps: DeliverDeps, errandId: string, done: Deliver
       await republishCards(deps, errandId);
     }
   }
+  // Published (and B's phones asked): the marks go. A crash before this line leaves them for A12's sweep.
+  await deps.db.query("delete from errand_marks where key = any($1::text[])", [done.messages.map((m) => unpublishedKey(m.deliveryId))]);
 }
 
 /**
@@ -169,6 +219,8 @@ async function afterDelivered(deps: DeliverDeps, errandId: string, done: Deliver
  * messages were stored.
  */
 export async function deliver(deps: DeliverDeps, errandId: string): Promise<number> {
+  // Errands off: nothing leaves the outbox (fix round 3, ruling 9); the rows wait, as they are.
+  if (!switchedOn(deps)) return 0;
   let stored = 0;
   const stuck: string[] = [];
   for (;;) {
@@ -195,6 +247,7 @@ export async function deliver(deps: DeliverDeps, errandId: string): Promise<numb
 
 /** What the sweep delivers (A12): every errand with a row still pending, the oldest row first. How many messages were stored. */
 export async function deliverPending(deps: DeliverDeps): Promise<number> {
+  if (!switchedOn(deps)) return 0;
   const { rows } = await deps.db.query<{ errand_id: string }>(
     `select errand_id from errand_deliveries where message_id is null group by errand_id order by min(created_at), errand_id`,
   );
@@ -207,8 +260,8 @@ export async function deliverPending(deps: DeliverDeps): Promise<number> {
  * The errand's cards that are delivered already (A's `card`, B's `received`), pushed to their owners again (`realtime.pushNoticeAgain`):
  * the card is one message through its states, whose live part is read anew at every read (X17).
  */
-export async function republishCards(deps: Pick<DeliverDeps, "db" | "realtime">, errandId: string): Promise<void> {
-  if (!deps.realtime) return;
+export async function republishCards(deps: Pick<DeliverDeps, "db" | "realtime" | "config">, errandId: string): Promise<void> {
+  if (!deps.realtime || !switchedOn(deps)) return;
   const { rows } = await deps.db.query<{ conversation_id: string; seq: string; owner_id: string }>(
     `select m.conversation_id, m.seq::text as seq, d.owner_id
        from errand_deliveries d join messages m on m.id = d.message_id
@@ -271,6 +324,7 @@ interface ErrandFacts {
   state: ErrandState;
   end_reason: EndReason | null;
   end_cause: EndCause | null;
+  end_side: "initiator" | "target" | null;
   ended_by: string | null;
   opening_text: string | null;
   hold_until: Date | null;
@@ -291,7 +345,11 @@ export const isErrandNotice = (m: StoredMessage): boolean => m.kind === "system"
  * of the Agent it was delivered for (A or B), a report to its Agent's owner. A notice whose errand is gone, or whose actor is not that
  * errand's, is nobody's (no one is sent it). A fixed number of queries however many messages.
  */
-export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[]): Promise<Map<string, ErrandWire>> {
+export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[], o: { errandsOn?: boolean; socialOn?: boolean } = {}): Promise<Map<string, ErrandWire>> {
+  // Errands off (fix round 3, ruling 9): every card stays readable to its owner as history, and none offers anything to do — no countdown
+  // (`holdUntil` null), the vault card closed (`open` false); the sync fields the web offers 撤回 / 结束 by are absent then (sync/read.ts).
+  const live = o.errandsOn !== false;
+  const socialOn = o.socialOn === true ? "true" : "false";
   const out = new Map<string, ErrandWire>();
   const notices = msgs.filter(isErrandNotice);
   const reports = msgs.filter(isReport);
@@ -311,12 +369,15 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[])
   const ids = [...new Set(notices.map((m) => String(m.body.errandId)).filter((id) => UUID.test(id)))];
   if (ids.length === 0) return out;
   const facts = await q.query<ErrandFacts & { card: AgentCardRow | null }>(
-    `select e.id, e.owner_id, e.initiator_id, e.target_id, e.target_owner_id, e.conversation_id, e.state, e.end_reason, e.end_cause, e.ended_by,
-            e.opening_text, e.hold_until, e.revision,
+    `select e.id, e.owner_id, e.initiator_id, e.target_id, e.target_owner_id, e.conversation_id, e.state, e.end_reason, e.end_cause, e.end_side,
+            e.ended_by, e.opening_text, e.hold_until, e.revision,
             not exists (select 1 from errands o where o.owner_id = e.owner_id and (o.created_at, o.id) < (e.created_at, e.id)) as first,
             pa.display_name as a_name, px.display_name as x_name,
+            -- Y's card (handle, intro, field, read live) only while A may still find Y — or Y is A's own (fix round 3, ruling 6); else null and
+            -- the card's stored text names Y as it was when the card was delivered.
+            case when e.target_owner_id = e.owner_id or ${discoverableSql({ agent: "e.target_id", viewer: "e.owner_id", socialOn })} then
             (select row_to_json(c) from (select ${AGENT_CARD_COLUMNS} from principals ag join principals o on o.id = ag.owner_id
-                                          join agents a on a.principal_id = ag.id where ag.id = e.target_id) c) as card
+                                          join agents a on a.principal_id = ag.id where ag.id = e.target_id) c) end as card
        from errands e
        join principals pa on pa.id = e.owner_id
        join principals px on px.id = e.initiator_id
@@ -340,7 +401,7 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[])
             reason: e.end_reason,
             target: e.card ? agentCardOf(e.card) : null,
             opening: e.opening_text,
-            holdUntil: e.state === "holding" && e.hold_until !== null ? e.hold_until.toISOString() : null,
+            holdUntil: live && e.state === "holding" && e.hold_until !== null ? e.hold_until.toISOString() : null,
             notes: notes.get(e.id) ?? [],
             conversationId: e.conversation_id,
             first: e.first,
@@ -355,14 +416,16 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[])
             askedBy: { owner: e.a_name, agent: e.x_name },
             conversationId: e.conversation_id,
             state: e.state,
-            cause: e.end_reason === "unavailable" ? e.end_cause : null,
+            // B is told a cause only of a failure of B's own side (Y's turn could not be made: `end_side` target, the asker's share at
+            // Y's admission included, v2 §3.6); of the asking side's (X's money, pause, model, a refusal) only that it ended (ruling 6).
+            cause: e.end_reason === "unavailable" && e.end_side === "target" ? e.end_cause : null,
             endedBy: e.end_reason === "cancelled" ? (e.ended_by === e.target_owner_id ? "you" : "other") : null,
           },
         });
         break;
       case "errand_vault":
         if (actor !== e.initiator_id) continue;
-        out.set(m.id, { ownerId: e.owner_id, card: { notes: vault.get(m.id) ?? [], open: e.state === "drafting" || e.state === "holding" || e.state === "open" } });
+        out.set(m.id, { ownerId: e.owner_id, card: { notes: vault.get(m.id) ?? [], open: live && (e.state === "drafting" || e.state === "holding" || e.state === "open") } });
         break;
       case "errand_line": {
         const owner = actor === e.initiator_id ? e.owner_id : actor === e.target_id ? e.target_owner_id : null;

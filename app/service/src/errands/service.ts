@@ -52,6 +52,7 @@ export function createErrands(deps: ErrandsServiceDeps): Errands {
   };
   const deliverDeps: DeliverDeps = {
     db: deps.db,
+    config: deps.config,
     log: deps.log,
     ...(deps.conversations ? { conversations: deps.conversations } : {}),
     ...(deps.realtime ? { realtime: deps.realtime } : {}),

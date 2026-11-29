@@ -15,7 +15,11 @@ import { principalsOf, type SyncPrincipal } from "./principals.ts";
  * What rendering a message needs of the configuration: the site models, whose labels `via` names them by when a message
  * is read (README "Wire shapes").
  */
-export type ReadConfig = Pick<Config, "siteModels">;
+/**
+ * `errands`, `social` (optional; every caller passes the app's whole config): whether an errand's card offers anything to do (with
+ * `ERRANDS.enabled` false a card is history only) and whether the Agent an errand's card names may still be found (`SOCIAL.enabled`).
+ */
+export type ReadConfig = Pick<Config, "siteModels"> & Partial<Pick<Config, "errands" | "social">>;
 
 export const QUOTE_MAX_CHARS = 200;
 
@@ -473,7 +477,13 @@ export async function toWireForReaders(
   // Errands (托办, A8a): each card and report, whose it is and what it says now — read only when the messages hold one (the module is
   // loaded then: it reaches back into modules that import this one).
   const errandMsgs = msgs.filter((m) => shownToAnyone.has(m.id) && (isErrandNotice(m) || isReport(m)));
-  const errands: Map<string, ErrandWire> = errandMsgs.length === 0 ? new Map() : await (await import("../errands/deliver.ts")).errandWireOf(q, errandMsgs);
+  const errands: Map<string, ErrandWire> =
+    errandMsgs.length === 0
+      ? new Map()
+      : await (await import("../errands/deliver.ts")).errandWireOf(q, errandMsgs, {
+          errandsOn: config.errands?.enabled === true,
+          socialOn: config.social?.enabled === true,
+        });
 
   for (const reader of readers) {
     const list = out.get(reader)!;
@@ -528,7 +538,14 @@ export async function toWireForReaders(
         list.push(wire);
         continue;
       }
-      const quote = quotes.get(`${reader}|${m.conversationId}|${m.body.replyToSeq}`) ?? null;
+      // An errand's report (转述) is its Agent's owner's alone (fix round 3, ruling 8): anyone else — the Agent itself as a reader too — is
+      // sent nothing of it.
+      const report = isReport(m) ? errands.get(m.id) : undefined;
+      if (isReport(m) && (!report || report.ownerId !== reader)) continue;
+      // A quote of a report: the quote's shape carries no report marker and no errand (README, frozen), so its words would read as a plain
+      // message of the Agent's — it is sent as a quote not shown (`visible: false`) to everyone, its owner too, until the shape carries them.
+      const quoted = quotes.get(`${reader}|${m.conversationId}|${m.body.replyToSeq}`) ?? null;
+      const quote = quoted !== null && isReport(quoted) ? null : quoted;
       const wire = toWire(m, quote, proposalFor(reader, m), reasoningFor.has(key), viaFor.get(key) ?? null, lookedFor(reader, m, key));
       // Its sender's alone: what a limit refused of its calls.
       const refused = refusedFor.get(key);
@@ -537,7 +554,6 @@ export async function toWireForReaders(
       const noted = notesFor.get(key);
       if (noted) wire.shownNotes = noted;
       // An errand's report (转述), to its Agent's owner alone: marked, with the errand and its thread S (README "Errand fields elsewhere").
-      const report = isReport(m) ? errands.get(m.id) : undefined;
       if (report && report.ownerId === reader) {
         wire.report = true;
         if (report.report?.errand) wire.errand = report.report.errand;

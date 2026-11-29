@@ -4,7 +4,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest"
 import { deliver, type DeliverDeps } from "../src/errands/deliver.ts";
 import { addDelivery, addReport, endErrand, settleErrand } from "../src/errands/store.ts";
 import { createApnsClient, type ApnsClient } from "../src/push/apns.ts";
-import { PUSH_BODY } from "../src/push/notify.ts";
+import { createConversationEvents } from "../src/conversations/events.ts";
+import { createNotifier, PUSH_BODY } from "../src/push/notify.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 import { fakeApns, type FakeApns } from "./helpers/apns.ts";
@@ -168,5 +169,41 @@ describe("the sync fields", () => {
     await db.query("update errands set state = 'ended', end_reason = 'withdrawn' where owner_id = $1", [a.id]);
     expect((await entry(a, one.own)).errands).toBeUndefined();
     expect(JSON.stringify((await api(app, c, "GET", "/api/sync")).json)).not.toMatch(/"errands?"/);
+  });
+});
+
+describe("fix round 3: B's card push", () => {
+  /** Another service process's notifier on the same database and phones (its own events, no timer). */
+  const another = (o: { errandsEnabled?: boolean } = {}) =>
+    createNotifier({ db, apns: { send: (n) => real!.send(n), close: async () => {} }, presence: app.realtime, conversations: createConversationEvents(), log: app.log, missing: [], malformed: [], links: true, everyMs: 0, now: clock.now, ...o });
+  /** B's card delivered with no push asked (the push is the test's). */
+  async function cardWithoutPush(): Promise<{ conversationId: string; ownerId: string; seq: number }> {
+    const s = await seedErrand(app, { a, b, state: "open" });
+    await db.tx((t) => addDelivery(t, { errandId: s.errand.id, ownerId: b.id, agentId: s.y, kind: "received" }));
+    await deliver({ db, log, conversations: app.deps.conversations }, s.errand.id);
+    const conversationId = await ownOf(s.y);
+    const seq = (await db.query<{ seq: string }>("select max(seq)::text as seq from messages where conversation_id = $1", [conversationId])).rows[0]!.seq;
+    return { conversationId, ownerId: b.id, seq: Number(seq) };
+  }
+
+  test("ruling 9: with ERRANDS.enabled false the notifier pushes no errand card", async () => {
+    await phone(b);
+    const off = another({ errandsEnabled: false });
+    off.errandReceived(await cardWithoutPush());
+    await off.idle();
+    expect(fake.apns!.requests).toHaveLength(0);
+    await off.close();
+  });
+
+  test("finding 5: the quiet window is the database's — a second process does not ring the same phone inside it", async () => {
+    await phone(b);
+    await receivedFor();
+    expect(await pushes()).toBe(1);
+    clock.advance(5 * 60_000);
+    const other = another();
+    other.errandReceived(await cardWithoutPush());
+    await other.idle();
+    expect(fake.apns!.requests).toHaveLength(1);
+    await other.close();
   });
 });
