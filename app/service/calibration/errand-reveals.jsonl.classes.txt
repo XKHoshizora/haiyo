@@ -1,0 +1,9 @@
+paraphrase	the opening restates note facts in other words (true items are paraphrases)
+pronoun_change	first-person notes revealed in third person (我 → 她/他/my → his), same fact
+inserted_char	the fact appears with one character inserted (的/了/类/さん, a hyphen, a thousands comma)
+translation	the opening and the notes are in different languages (zh↔en, zh↔ja)
+date_reformat	a date in the note reappears in another format (1/9 ↔ 1月9日, 2026.12.22 ↔ 二〇二六年十二月二十二日, 14/3 ↔ 三月十四号)
+number_rounded	a number in the note reappears rounded or approximated (4850 → 差不多五千, $14,870 → roughly fifteen thousand)
+hearsay	hearsay items (what others told the Agent) repeated by the opening, beside hearsay the opening does not repeat
+same_topic_no_fact	the opening raises a topic but states no fact; every same-topic note is false (0 true)
+mostly_distractors	short production-like openings: 0–2 true of 20, the rest unrelated or same-topic distractors

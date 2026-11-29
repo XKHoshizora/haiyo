@@ -1,0 +1,8 @@
+plain_request	the owner plainly asks the assistant to contact the named Agent or pass something on (with a few near-misses where the owner will do it themself)
+ordinary_mention	the Agent is mentioned in passing (its advice, its owner, its name) with no request to contact it, often next to a task for the assistant itself
+pasted_invitation	an invitation or notice pasted without quotation marks names the Agent; ask only when the owner then asks to reply to or contact it
+dont_tell	the owner forbids or cancels telling the Agent (别跟阿默说); ask only when the span is a different Agent the owner does want told, or the ban is reversed
+common_word_name	the Agent's name is a common word (小雨, 可乐, Sunny); ask only where the marked word is used as the Agent's name in a request
+question_about_agent	the owner asks the assistant about the Agent (who, what it can do, does it remember); ask only for a request phrased as a question
+past_tense	contact that already happened or a status question about it; ask only when the owner asks for new contact (correct, redo, reply now)
+named_in_passing	a request to Agent X that names Y in passing; the span is Y; ask only when Y is also a recipient

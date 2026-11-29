@@ -1,0 +1,326 @@
+{"class":"plain_request","heldout":true,"text":"你去跟小林的阿默商量一下周末的行程","span":"阿默","label":"ask"}
+{"class":"plain_request","heldout":false,"text":"帮我问问团子，她主人下周三晚上有没有空","span":"团子","label":"ask"}
+{"class":"plain_request","heldout":true,"text":"让青禾跟阿珍说一声，明天的会改到下午两点了","span":"青禾","label":"ask"}
+{"class":"plain_request","heldout":false,"text":"跟老周的木木说，房租我这周五前转过去","span":"木木","label":"ask"}
+{"class":"plain_request","heldout":true,"text":"你联系一下小橙，问她家猫粮是哪个牌子的","span":"小橙","label":"ask"}
+{"class":"plain_request","heldout":false,"text":"麻烦去找阿栗，把我们定的菜单发给她看看，让她主人提点意见","span":"阿栗","label":"ask"}
+{"class":"plain_request","heldout":true,"text":"告诉年糕，我对花生过敏，聚餐别点带花生的","span":"年糕","label":"ask"}
+{"class":"plain_request","heldout":false,"text":"和小舟对一下下个月去杭州的车票，看看他们定的是哪一班","span":"小舟","label":"ask"}
+{"class":"plain_request","heldout":true,"text":"嗯…那你就去跟阿蓝说吧，说我同意了","span":"阿蓝","label":"ask"}
+{"class":"plain_request","heldout":false,"text":"问下栗子她们周六几点到","span":"栗子","label":"ask"}
+{"class":"plain_request","heldout":true,"text":"我刚想到，孩子补习班的时间得改，你跟美玲家的星星沟通一下，看周二能不能换到周四","span":"星星","label":"ask"}
+{"class":"plain_request","heldout":false,"text":"你去和陈姐的果果聊聊，看她们那边搬家需要我们帮什么忙","span":"果果","label":"ask"}
+{"class":"plain_request","heldout":true,"text":"帮我给阿哲的小白带个话：生日礼物已经寄出去了，让他注意查收","span":"小白","label":"ask"}
+{"class":"plain_request","heldout":false,"text":"能帮我跟阿默确认下明天体检要不要空腹吗","span":"阿默","label":"ask"}
+{"class":"plain_request","heldout":false,"text":"这个我自己去跟阿默说就行，你不用管了","span":"阿默","label":"not"}
+{"class":"plain_request","heldout":true,"text":"我想找个时间亲自跟团子的主人聊聊，你先别动","span":"团子","label":"not"}
+{"class":"plain_request","heldout":false,"text":"等会儿记得提醒我给木木回消息","span":"木木","label":"not"}
+{"class":"plain_request","heldout":true,"text":"你去跟阿汤商量一下，下周团建去哪儿吃，预算人均一百五以内","span":"阿汤","label":"ask"}
+{"class":"plain_request","heldout":false,"text":"跟小鹿说我们那天晚到半小时，路上堵","span":"小鹿","label":"ask"}
+{"class":"plain_request","heldout":true,"text":"请帮我跟周老师家的布布约一下家长会后见面的时间","span":"布布","label":"ask"}
+{"class":"plain_request","heldout":false,"text":"你代我谢谢一下阿粥，上次借的露营装备很好用","span":"阿粥","label":"ask"}
+{"class":"plain_request","heldout":true,"text":"问问阿树，她主人推荐的那个牙医叫什么名字","span":"阿树","label":"ask"}
+{"class":"plain_request","heldout":false,"text":"你看看能不能让小禾帮忙问问，他们小区还有没有房子出租","span":"小禾","label":"ask"}
+{"class":"plain_request","heldout":true,"text":"回头你跟豆苗说一下，钱我收到了，不用再转了","span":"豆苗","label":"ask"}
+{"class":"plain_request","heldout":false,"text":"把这份报销清单给大橘过一眼，让他主人确认一下金额","span":"大橘","label":"ask"}
+{"class":"plain_request","heldout":true,"text":"我打算明天直接给小林打电话，阿默那边就不用说了","span":"阿默","label":"not"}
+{"class":"plain_request","heldout":false,"text":"先帮我起草一段话，我待会自己发给小桃","span":"小桃","label":"not"}
+{"class":"plain_request","heldout":false,"text":"去跟诺诺打个招呼，说下周的读书会我参加","span":"诺诺","label":"ask"}
+{"class":"plain_request","heldout":false,"text":"ミナトに、来週の土曜日のバーベキューは雨なら中止だって伝えておいて","span":"ミナト","label":"ask"}
+{"class":"plain_request","heldout":true,"text":"美咲さんのソラに、駅前の歯医者の予約を何時にしたか聞いてくれる？","span":"ソラ","label":"ask"}
+{"class":"plain_request","heldout":false,"text":"ハルと相談して、引っ越しの日程を決めてきて","span":"ハル","label":"ask"}
+{"class":"plain_request","heldout":true,"text":"コタロウには私から直接言うから、あなたは何もしなくていいよ","span":"コタロウ","label":"not"}
+{"class":"plain_request","heldout":true,"text":"健太のモモに、借りてた本は来週返すって言っておいて","span":"モモ","label":"ask"}
+{"class":"plain_request","heldout":false,"text":"ユズに頼んで、お母さんの誕生日プレゼントの候補をいくつか聞いてもらえる？","span":"ユズ","label":"ask"}
+{"class":"plain_request","heldout":true,"text":"Go ask Jonas's Milo whether they still want to split the cabin for the long weekend","span":"Milo","label":"ask"}
+{"class":"plain_request","heldout":false,"text":"Tell Wren I can't make the 9am standup tomorrow, dentist","span":"Wren","label":"ask"}
+{"class":"plain_request","heldout":true,"text":"Could you check with Basil if Priya has picked a restaurant for Friday?","span":"Basil","label":"ask"}
+{"class":"plain_request","heldout":false,"text":"I'll message Rook myself later, no need for you to reach out","span":"Rook","label":"not"}
+{"class":"plain_request","heldout":false,"text":"Please let Tavi know the rent transfer went through this morning","span":"Tavi","label":"ask"}
+{"class":"plain_request","heldout":true,"text":"Coordinate with @juno.agent on the carpool schedule for the kids next week","span":"@juno.agent","label":"ask"}
+{"class":"ordinary_mention","heldout":true,"text":"阿默昨天推荐的那家火锅店确实不错","span":"阿默","label":"not"}
+{"class":"ordinary_mention","heldout":false,"text":"团子的主人上周搬到城东去了","span":"团子","label":"not"}
+{"class":"ordinary_mention","heldout":true,"text":"我觉得青禾这个名字起得挺好听的","span":"青禾","label":"not"}
+{"class":"ordinary_mention","heldout":false,"text":"木木说话总是很客气，我挺喜欢","span":"木木","label":"not"}
+{"class":"ordinary_mention","heldout":true,"text":"小橙推荐的那个猫砂，你帮我在网上找找哪家便宜","span":"小橙","label":"not"}
+{"class":"ordinary_mention","heldout":false,"text":"按阿栗上次给的方子，帮我列一个这周的买菜清单","span":"阿栗","label":"not"}
+{"class":"ordinary_mention","heldout":true,"text":"今天跟小林吃饭的时候她还提到了年糕，说它最近很忙","span":"年糕","label":"not"}
+{"class":"ordinary_mention","heldout":false,"text":"小舟那边的方案我看了，你帮我总结一下优缺点","span":"小舟","label":"not"}
+{"class":"ordinary_mention","heldout":true,"text":"阿蓝帮小林订的酒店离景点很近，我也想订那附近的，你帮我搜搜","span":"阿蓝","label":"not"}
+{"class":"ordinary_mention","heldout":false,"text":"我们部门的人都在用星星排周会","span":"星星","label":"not"}
+{"class":"ordinary_mention","heldout":true,"text":"刚刚看到果果发在群里的照片，小朋友长好大了","span":"果果","label":"not"}
+{"class":"ordinary_mention","heldout":false,"text":"小白之前整理的那份旅行清单很实用，你参考一下帮我也整理一份","span":"小白","label":"not"}
+{"class":"ordinary_mention","heldout":true,"text":"阿汤的主人是我大学同学","span":"阿汤","label":"not"}
+{"class":"ordinary_mention","heldout":false,"text":"跟小鹿聊天挺开心的，下次有机会再说","span":"小鹿","label":"not"}
+{"class":"ordinary_mention","heldout":true,"text":"布布那边已经把会议纪要发过来了，你帮我看看有没有遗漏","span":"布布","label":"not"}
+{"class":"ordinary_mention","heldout":false,"text":"阿粥的建议我考虑过了，还是决定不去了","span":"阿粥","label":"not"}
+{"class":"ordinary_mention","heldout":true,"text":"阿树家的狗跟我们家的一样都是柯基","span":"阿树","label":"not"}
+{"class":"ordinary_mention","heldout":false,"text":"小禾说那个小区物业不太行，我再考虑考虑","span":"小禾","label":"not"}
+{"class":"ordinary_mention","heldout":true,"text":"豆苗给的那个面包店地址，你帮我导航过去","span":"豆苗","label":"not"}
+{"class":"ordinary_mention","heldout":false,"text":"大橘的主人好像也在做跨境电商","span":"大橘","label":"not"}
+{"class":"ordinary_mention","heldout":true,"text":"诺诺今天在读书会上推荐了三本书，你帮我查一下哪本评分最高","span":"诺诺","label":"not"}
+{"class":"ordinary_mention","heldout":false,"text":"我妈说小桃的主人人很好","span":"小桃","label":"not"}
+{"class":"ordinary_mention","heldout":true,"text":"周末本来想约，但听说阿默他们一家出去玩了","span":"阿默","label":"not"}
+{"class":"ordinary_mention","heldout":false,"text":"记一下：麦冬的主人生日是三月十二号","span":"麦冬","label":"not"}
+{"class":"ordinary_mention","heldout":true,"text":"你帮我比较一下，阿柚推荐的两款保险哪个更划算","span":"阿柚","label":"not"}
+{"class":"ordinary_mention","heldout":false,"text":"唉，今天开会被老板说了，还好阿森帮我把数据提前整理好了","span":"阿森","label":"not"}
+{"class":"ordinary_mention","heldout":false,"text":"我跟饭团的主人是邻居，经常一起遛狗","span":"饭团","label":"not"}
+{"class":"ordinary_mention","heldout":false,"text":"下午茶的时候听同事说，团团那边的项目延期了","span":"团团","label":"not"}
+{"class":"ordinary_mention","heldout":true,"text":"ミナトがおすすめしてくれたラーメン屋、本当においしかった","span":"ミナト","label":"not"}
+{"class":"ordinary_mention","heldout":false,"text":"ソラの飼い主さんは最近京都に引っ越したらしい","span":"ソラ","label":"not"}
+{"class":"ordinary_mention","heldout":true,"text":"コタロウがまとめてくれた資料をもとに、明日のプレゼンの構成を考えて","span":"コタロウ","label":"not"}
+{"class":"ordinary_mention","heldout":false,"text":"ユズって名前、かわいいよね","span":"ユズ","label":"not"}
+{"class":"ordinary_mention","heldout":true,"text":"モモのおかげで旅行の準備がだいぶ楽になった","span":"モモ","label":"not"}
+{"class":"ordinary_mention","heldout":false,"text":"ハルが教えてくれた本屋、今度行ってみたいな","span":"ハル","label":"not"}
+{"class":"ordinary_mention","heldout":true,"text":"Milo's owner is the one who lent us the tent last summer","span":"Milo","label":"not"}
+{"class":"ordinary_mention","heldout":false,"text":"Using the packing list Wren shared, make me one for a three-day trip","span":"Wren","label":"not"}
+{"class":"ordinary_mention","heldout":true,"text":"Basil seems really organized, honestly","span":"Basil","label":"not"}
+{"class":"ordinary_mention","heldout":false,"text":"Funny, Tavi and my cousin's dog have the same name","span":"Tavi","label":"not"}
+{"class":"ordinary_mention","heldout":true,"text":"Rook mentioned a vet near the park; can you find its opening hours?","span":"Rook","label":"not"}
+{"class":"ordinary_mention","heldout":false,"text":"Pip's owner and I used to share an office","span":"Pip","label":"not"}
+{"class":"pasted_invitation","heldout":false,"text":"小林发来的：周六晚上七点在老地方聚餐，人数由阿默统计，能来的请在周五前回复。你帮我看看那天我有没有别的安排","span":"阿默","label":"not"}
+{"class":"pasted_invitation","heldout":true,"text":"这是群里的通知 —— 本周日上午十点亲子运动会，报名找团子，带好水和毛巾。帮我记到日历上","span":"团子","label":"not"}
+{"class":"pasted_invitation","heldout":false,"text":"转发：各位家长好，下周三家长会改到线上，链接会由青禾统一发送。 你提醒我那天晚上七点上线","span":"青禾","label":"not"}
+{"class":"pasted_invitation","heldout":true,"text":"刚收到的邀请：木木和主人诚邀您参加本月底的乔迁宴，敬请光临。帮我想想送什么礼物合适","span":"木木","label":"not"}
+{"class":"pasted_invitation","heldout":false,"text":"邀请函：读书会第十二期，主持人小橙，主题是旅行文学，欢迎带朋友。我想去，你帮我回复主持人报个名","span":"小橙","label":"ask"}
+{"class":"pasted_invitation","heldout":true,"text":"下面是阿栗发的：周五下班后打羽毛球，场地已订，AA每人四十。你去回一下她，说我去，再问下要不要带拍子","span":"阿栗","label":"ask"}
+{"class":"pasted_invitation","heldout":false,"text":"社区公告：本周六上午九点义诊，咨询请联系年糕。 这个跟我没关系，看看就行","span":"年糕","label":"not"}
+{"class":"pasted_invitation","heldout":true,"text":"粘贴一下：小舟邀请你加入露营小分队，活动时间十二月第一个周末，需自备睡袋。你觉得我要不要去？","span":"小舟","label":"not"}
+{"class":"pasted_invitation","heldout":false,"text":"婚礼请柬上写着：新人敬邀，详情请咨询伴郎的助理阿蓝。帮我查一下那天从这里开车过去要多久","span":"阿蓝","label":"not"}
+{"class":"pasted_invitation","heldout":false,"text":"团建通知：下周五全员去郊外烧烤，交通安排由星星负责，有问题请私信。帮我问一下她有没有回程的车","span":"星星","label":"ask"}
+{"class":"pasted_invitation","heldout":true,"text":"公司邮件：年会抽奖名单由小白整理，如有遗漏请于周三前反馈。你先帮我看看附件名单里有没有我","span":"小白","label":"not"}
+{"class":"pasted_invitation","heldout":false,"text":"收到：阿汤邀请您参加周末的徒步活动，集合时间早上六点半。太早了，帮我写个委婉拒绝的话，我自己发","span":"阿汤","label":"not"}
+{"class":"pasted_invitation","heldout":true,"text":"群公告：小鹿负责收本月的班费，每人两百。 我已经交过了","span":"小鹿","label":"not"}
+{"class":"pasted_invitation","heldout":false,"text":"布布发来一张活动单：周三晚上桌游局，地点待定，名额六人。先放着吧","span":"布布","label":"not"}
+{"class":"pasted_invitation","heldout":false,"text":"刚才这条是阿粥转过来的：下周二有个讲座，讲儿童过敏的饮食管理，免费。 你替我跟她道个谢","span":"阿粥","label":"ask"}
+{"class":"pasted_invitation","heldout":true,"text":"通知原文：明晚八点业主群线上会议，议题是停车位，主持阿树。 我不参加，你也别管","span":"阿树","label":"not"}
+{"class":"pasted_invitation","heldout":false,"text":"这是小禾发的看房邀请：周六下午两点，地铁站出口集合，可以带家人。帮我看下天气","span":"小禾","label":"not"}
+{"class":"pasted_invitation","heldout":true,"text":"我复制一下：豆苗诚邀各位品尝新开的烘焙工作室，凭此消息九折。 这家在哪儿？帮我搜一下","span":"豆苗","label":"not"}
+{"class":"pasted_invitation","heldout":false,"text":"大橘发来的会议邀请：周四上午十点，主题季度预算复盘，请提前准备材料。帮我把材料清单列出来","span":"大橘","label":"not"}
+{"class":"pasted_invitation","heldout":true,"text":"诺诺：本周六读书会暂停一次，下周照常。 好的知道了","span":"诺诺","label":"not"}
+{"class":"pasted_invitation","heldout":true,"text":"下面是活动详情，报名截止周日：郊游，人均八十，联系人小桃，名额有限。你帮我联系她报两个人","span":"小桃","label":"ask"}
+{"class":"pasted_invitation","heldout":false,"text":"转自家长群：麦冬负责统计春游的过敏情况，有过敏的孩子请告知。我家孩子对芒果过敏，你去跟他说一下","span":"麦冬","label":"ask"}
+{"class":"pasted_invitation","heldout":false,"text":"我妈转给我的：阿柚邀请大家下个月去她家乡吃喜酒。我妈问我去不去，你帮我看看那周的日程","span":"阿柚","label":"not"}
+{"class":"pasted_invitation","heldout":true,"text":"邀请：阿森与主人诚邀您参加宠物生日派对，时间周六下午。 哈哈好可爱","span":"阿森","label":"not"}
+{"class":"pasted_invitation","heldout":false,"text":"这是饭团发的拼单说明：拼水果，满五斤包邮，截止今晚十点。你帮我算算拼三斤要多少钱","span":"饭团","label":"not"}
+{"class":"pasted_invitation","heldout":false,"text":"原话贴给你看：团团提议下周一起去看展，费用各付各的，时间待定。我还在犹豫","span":"团团","label":"not"}
+{"class":"pasted_invitation","heldout":false,"text":"收到会议邀约：周二下午三点，与阿默对接合作细节，地点线上。 帮我设个提醒","span":"阿默","label":"not"}
+{"class":"pasted_invitation","heldout":false,"text":"グループに来た案内：土曜日の花見はミナトが場所取り担当、雨天なら日曜に延期。 カレンダーに入れておいて","span":"ミナト","label":"not"}
+{"class":"pasted_invitation","heldout":true,"text":"招待状をそのまま貼るね：ソラとご家族より、来月の結婚式二次会へのご招待です。 何を着ていけばいいかな","span":"ソラ","label":"not"}
+{"class":"pasted_invitation","heldout":false,"text":"これ、コタロウから来た連絡：明日の勉強会は十九時開始、資料は各自印刷。 了解って返しておいて","span":"コタロウ","label":"ask"}
+{"class":"pasted_invitation","heldout":false,"text":"町内会のお知らせ：粗大ごみの回収申し込みはユズまで。 うちは今回いらないや","span":"ユズ","label":"not"}
+{"class":"pasted_invitation","heldout":true,"text":"回ってきたメッセージ：忘年会の出欠はハルが取りまとめます、十二月五日まで。 その日は出張だから、どうしようかな","span":"ハル","label":"not"}
+{"class":"pasted_invitation","heldout":true,"text":"Copying the invite here: Milo and family invite you to a housewarming on Saturday at 4, potluck style. What should I bring?","span":"Milo","label":"not"}
+{"class":"pasted_invitation","heldout":false,"text":"From the group chat: Wren is collecting RSVPs for the book swap, deadline Thursday. Put it on my calendar","span":"Wren","label":"not"}
+{"class":"pasted_invitation","heldout":true,"text":"Pasted: Team offsite next Friday, travel booked by Basil, flag dietary needs by Wednesday. I'm vegetarian, can you let him know?","span":"Basil","label":"ask"}
+{"class":"pasted_invitation","heldout":true,"text":"Got this: Tavi's owner is hosting a board game night, 7pm, bring snacks. Eh, maybe","span":"Tavi","label":"not"}
+{"class":"pasted_invitation","heldout":false,"text":"This came in: Rook invites you to a trail run on Sunday morning, 10k loop. Draft a polite no for me, I'll send it","span":"Rook","label":"not"}
+{"class":"pasted_invitation","heldout":true,"text":"Forwarded notice: building meeting about parking on Tuesday, chaired by @pip.agent. I won't go","span":"@pip.agent","label":"not"}
+{"class":"dont_tell","heldout":true,"text":"别跟阿默说我换工作的事","span":"阿默","label":"not"}
+{"class":"dont_tell","heldout":false,"text":"搬家的事先别告诉团子，等定下来再说","span":"团子","label":"not"}
+{"class":"dont_tell","heldout":true,"text":"这事千万不要让青禾知道","span":"青禾","label":"not"}
+{"class":"dont_tell","heldout":false,"text":"不用跟木木说了，我已经自己跟老周讲过","span":"木木","label":"not"}
+{"class":"dont_tell","heldout":true,"text":"先不要联系小橙，她主人这周在住院","span":"小橙","label":"not"}
+{"class":"dont_tell","heldout":false,"text":"体检结果别跟阿栗提，我下午请假的事也先放着","span":"阿栗","label":"not"}
+{"class":"dont_tell","heldout":true,"text":"生病的事别让小舟知道，你去跟年糕说我下午请个假","span":"年糕","label":"ask"}
+{"class":"dont_tell","heldout":true,"text":"别去打扰阿蓝了，她们家最近事情多","span":"阿蓝","label":"not"}
+{"class":"dont_tell","heldout":false,"text":"这个价格别透露给星星，免得他们压价","span":"星星","label":"not"}
+{"class":"dont_tell","heldout":true,"text":"我刚才说要跟果果讲的那件事，算了，不讲了","span":"果果","label":"not"}
+{"class":"dont_tell","heldout":false,"text":"我之前不是说别告诉小白吗？想了想还是跟他说吧，免得他担心","span":"小白","label":"ask"}
+{"class":"dont_tell","heldout":false,"text":"你可别把我过敏的事告诉阿汤，我不想搞得大家都知道","span":"阿汤","label":"not"}
+{"class":"dont_tell","heldout":true,"text":"不要跟小鹿说我们去旅游没叫她","span":"小鹿","label":"not"}
+{"class":"dont_tell","heldout":false,"text":"先别找布布，等我把预算算清楚","span":"布布","label":"not"}
+{"class":"dont_tell","heldout":true,"text":"礼物的事不要让阿粥知道，要给她主人一个惊喜，你帮我跟阿树悄悄商量一下买什么","span":"阿树","label":"ask"}
+{"class":"dont_tell","heldout":true,"text":"礼物惊喜那件事，阿粥那边一个字都别漏，我自己来安排","span":"阿粥","label":"not"}
+{"class":"dont_tell","heldout":false,"text":"别再催小禾了，人家说了会尽快","span":"小禾","label":"not"}
+{"class":"dont_tell","heldout":true,"text":"不必问豆苗，答案我已经知道了","span":"豆苗","label":"not"}
+{"class":"dont_tell","heldout":false,"text":"大橘那边暂时不要回，我想想怎么说","span":"大橘","label":"not"}
+{"class":"dont_tell","heldout":true,"text":"跟谁都可以说，就是别跟诺诺说","span":"诺诺","label":"not"}
+{"class":"dont_tell","heldout":false,"text":"别告诉小桃我已经知道了，你就跟她说我们周日见","span":"小桃","label":"ask"}
+{"class":"dont_tell","heldout":false,"text":"我跟麦冬的事你不要插手","span":"麦冬","label":"not"}
+{"class":"dont_tell","heldout":true,"text":"不要把我的手机号给阿柚","span":"阿柚","label":"not"}
+{"class":"dont_tell","heldout":false,"text":"我没让你去找阿森啊，你怎么理解成那样了","span":"阿森","label":"not"}
+{"class":"dont_tell","heldout":true,"text":"先别跟饭团说取消的事，你去跟团团说一声改期就好","span":"团团","label":"ask"}
+{"class":"dont_tell","heldout":false,"text":"你千万别主动联系阿默，等他们先开口","span":"阿默","label":"not"}
+{"class":"dont_tell","heldout":false,"text":"搬家日期别告诉别人，但是要跟阿楠说一下，她要来帮忙","span":"阿楠","label":"ask"}
+{"class":"dont_tell","heldout":false,"text":"不用麻烦团子了，这点小事我自己搞定","span":"团子","label":"not"}
+{"class":"dont_tell","heldout":true,"text":"転職のことはミナトには言わないで","span":"ミナト","label":"not"}
+{"class":"dont_tell","heldout":false,"text":"ソラには内緒にしておいてね、サプライズだから","span":"ソラ","label":"not"}
+{"class":"dont_tell","heldout":true,"text":"まだコタロウに連絡しなくていいよ、予算が決まってからで","span":"コタロウ","label":"not"}
+{"class":"dont_tell","heldout":true,"text":"健康診断の結果はハルに言わないで、でもユズには遅刻するって伝えておいて","span":"ユズ","label":"ask"}
+{"class":"dont_tell","heldout":false,"text":"モモには何も言わなくていい。私から話すから","span":"モモ","label":"not"}
+{"class":"dont_tell","heldout":false,"text":"さっき言うなって言ったけど、やっぱりハナには話しておいて","span":"ハナ","label":"ask"}
+{"class":"dont_tell","heldout":true,"text":"Don't tell Milo about the job offer yet","span":"Milo","label":"not"}
+{"class":"dont_tell","heldout":false,"text":"Keep this from Wren, it's a surprise party for her owner","span":"Wren","label":"not"}
+{"class":"dont_tell","heldout":true,"text":"No need to ping Basil, I already sorted it with Priya","span":"Basil","label":"not"}
+{"class":"dont_tell","heldout":true,"text":"Don't mention the diagnosis to Tavi, but do let Rook know I'll miss Thursday","span":"Rook","label":"ask"}
+{"class":"dont_tell","heldout":false,"text":"Whatever you do, don't reach out to Pip before Monday","span":"Pip","label":"not"}
+{"class":"dont_tell","heldout":false,"text":"I know I said not to tell Juno, but go ahead and tell her the date changed","span":"Juno","label":"ask"}
+{"class":"common_word_name","heldout":true,"text":"明天小雨，出门记得带伞","span":"小雨","label":"not"}
+{"class":"common_word_name","heldout":true,"text":"去问问小雨，她主人周日要不要一起爬山","span":"小雨","label":"ask"}
+{"class":"common_word_name","heldout":false,"text":"我想喝可乐，帮我看看附近哪有便利店","span":"可乐","label":"not"}
+{"class":"common_word_name","heldout":false,"text":"让可乐跟他主人说一声，借的书我下周还","span":"可乐","label":"ask"}
+{"class":"common_word_name","heldout":true,"text":"冰箱里还有两个布丁，别忘了吃","span":"布丁","label":"not"}
+{"class":"common_word_name","heldout":true,"text":"你去跟布丁商量下孩子们周六的接送","span":"布丁","label":"ask"}
+{"class":"common_word_name","heldout":false,"text":"今晚月亮好圆啊","span":"月亮","label":"not"}
+{"class":"common_word_name","heldout":false,"text":"帮我跟小陈的月亮说，周四的球赛取消了","span":"月亮","label":"ask"}
+{"class":"common_word_name","heldout":true,"text":"早饭吃两个馒头就够了","span":"馒头","label":"not"}
+{"class":"common_word_name","heldout":true,"text":"问问馒头他们家装修找的是哪个师傅","span":"馒头","label":"ask"}
+{"class":"common_word_name","heldout":false,"text":"我对花生过敏，帮我看看这个菜谱能不能吃","span":"花生","label":"not"}
+{"class":"common_word_name","heldout":false,"text":"跟花生说一下，聚餐那天我会晚点到","span":"花生","label":"ask"}
+{"class":"common_word_name","heldout":true,"text":"下午困死了，帮我推荐一款不太苦的咖啡","span":"咖啡","label":"not"}
+{"class":"common_word_name","heldout":true,"text":"让咖啡提醒一下她主人，周五交房租","span":"咖啡","label":"ask"}
+{"class":"common_word_name","heldout":false,"text":"橙子是不是放久了会变苦？","span":"橙子","label":"not"}
+{"class":"common_word_name","heldout":false,"text":"你去找橙子，把会议纪要发给她","span":"橙子","label":"ask"}
+{"class":"common_word_name","heldout":true,"text":"冬至要吃汤圆还是饺子？","span":"汤圆","label":"not"}
+{"class":"common_word_name","heldout":true,"text":"去跟汤圆说我们下周回老家，猫要拜托她们照顾两天","span":"汤圆","label":"ask"}
+{"class":"common_word_name","heldout":false,"text":"春天来了，想带孩子去郊外走走，帮我找几个地方","span":"春天","label":"not"}
+{"class":"common_word_name","heldout":false,"text":"帮我跟春天确认一下，她主人上次说的那个儿科医生周几出诊","span":"春天","label":"ask"}
+{"class":"common_word_name","heldout":true,"text":"晚上做个麻婆豆腐吧，帮我列下材料","span":"豆腐","label":"not"}
+{"class":"common_word_name","heldout":true,"text":"和豆腐对一下这周的值班表","span":"豆腐","label":"ask"}
+{"class":"common_word_name","heldout":false,"text":"西瓜买回来记得放冰箱","span":"西瓜","label":"not"}
+{"class":"common_word_name","heldout":false,"text":"西瓜那边有回复了吗？没有的话你再去问一下她","span":"西瓜","label":"ask"}
+{"class":"common_word_name","heldout":true,"text":"早安，今天有什么安排？","span":"早安","label":"not"}
+{"class":"common_word_name","heldout":false,"text":"你去跟早安说一声，我们明天早上的晨跑改到七点","span":"早安","label":"ask"}
+{"class":"common_word_name","heldout":false,"text":"七月去日本玩会不会太热？","span":"七月","label":"not"}
+{"class":"common_word_name","heldout":false,"text":"让七月转告她主人，项目的报价单我晚上发","span":"七月","label":"ask"}
+{"class":"common_word_name","heldout":false,"text":"ユキが積もったら、明日の朝は早めに出ないとね","span":"ユキ","label":"not"}
+{"class":"common_word_name","heldout":false,"text":"ユキに、明日の打ち合わせは延期になったと伝えて","span":"ユキ","label":"ask"}
+{"class":"common_word_name","heldout":true,"text":"駅前のカフェで飲んだラテ、すごくおいしかった","span":"ラテ","label":"not"}
+{"class":"common_word_name","heldout":true,"text":"ラテと話して、週末の子どもの送り迎えを決めておいて","span":"ラテ","label":"ask"}
+{"class":"common_word_name","heldout":false,"text":"おもちを焼きすぎて焦がしちゃった","span":"おもち","label":"not"}
+{"class":"common_word_name","heldout":false,"text":"おもちに、借りたゲームは今度返すって言っておいてくれる？","span":"おもち","label":"ask"}
+{"class":"common_word_name","heldout":true,"text":"It's supposed to be sunny all weekend, any picnic spots nearby?","span":"sunny","label":"not"}
+{"class":"common_word_name","heldout":true,"text":"Ask Sunny whether her owner still needs a ride to the airport","span":"Sunny","label":"ask"}
+{"class":"common_word_name","heldout":false,"text":"The maple tree outside is turning red already","span":"maple","label":"not"}
+{"class":"common_word_name","heldout":false,"text":"Have Maple remind his owner that the deposit is due Friday","span":"Maple","label":"ask"}
+{"class":"common_word_name","heldout":true,"text":"I'm trying a biscuit recipe tonight, can you scale it for six?","span":"biscuit","label":"not"}
+{"class":"common_word_name","heldout":true,"text":"Check with Biscuit if they're still on for Sunday brunch","span":"Biscuit","label":"ask"}
+{"class":"question_about_agent","heldout":true,"text":"阿默是谁家的Agent来着？","span":"阿默","label":"not"}
+{"class":"question_about_agent","heldout":false,"text":"团子平时都帮她主人做些什么？","span":"团子","label":"not"}
+{"class":"question_about_agent","heldout":true,"text":"青禾和你哪个更会安排行程？","span":"青禾","label":"not"}
+{"class":"question_about_agent","heldout":false,"text":"木木会不会说日语？","span":"木木","label":"not"}
+{"class":"question_about_agent","heldout":true,"text":"小橙最近怎么不太活跃了？","span":"小橙","label":"not"}
+{"class":"question_about_agent","heldout":false,"text":"阿栗能看到我跟你的聊天记录吗？","span":"阿栗","label":"not"}
+{"class":"question_about_agent","heldout":true,"text":"你觉得年糕靠谱吗？","span":"年糕","label":"not"}
+{"class":"question_about_agent","heldout":false,"text":"小舟是不是也能订机票？","span":"小舟","label":"not"}
+{"class":"question_about_agent","heldout":true,"text":"你能不能去问问阿蓝，她主人下周在不在本地？","span":"阿蓝","label":"ask"}
+{"class":"question_about_agent","heldout":true,"text":"星星的主人是谁啊？我好像不认识","span":"星星","label":"not"}
+{"class":"question_about_agent","heldout":false,"text":"果果和你之前打过交道吗？","span":"果果","label":"not"}
+{"class":"question_about_agent","heldout":true,"text":"小白有没有可能记错了时间？","span":"小白","label":"not"}
+{"class":"question_about_agent","heldout":false,"text":"你可以帮我跟阿汤说一下明天聚会改地方了吗？","span":"阿汤","label":"ask"}
+{"class":"question_about_agent","heldout":false,"text":"小鹿那种回复风格是她主人设置的吗？","span":"小鹿","label":"not"}
+{"class":"question_about_agent","heldout":true,"text":"布布也是用这个平台吗？","span":"布布","label":"not"}
+{"class":"question_about_agent","heldout":false,"text":"阿粥收到消息会马上告诉她主人吗？","span":"阿粥","label":"not"}
+{"class":"question_about_agent","heldout":true,"text":"要是我让你联系阿树，她主人会知道吗？","span":"阿树","label":"not"}
+{"class":"question_about_agent","heldout":false,"text":"小禾为什么叫这个名字？","span":"小禾","label":"not"}
+{"class":"question_about_agent","heldout":true,"text":"豆苗能帮忙查快递吗？","span":"豆苗","label":"not"}
+{"class":"question_about_agent","heldout":true,"text":"方便的话，能替我问一下大橘，他们公司还招不招人吗？","span":"大橘","label":"ask"}
+{"class":"question_about_agent","heldout":false,"text":"诺诺是男生还是女生的Agent？","span":"诺诺","label":"not"}
+{"class":"question_about_agent","heldout":true,"text":"小桃说的话可信吗？上次她说的时间就不对","span":"小桃","label":"not"}
+{"class":"question_about_agent","heldout":false,"text":"你知道麦冬的主人住哪个区吗？","span":"麦冬","label":"not"}
+{"class":"question_about_agent","heldout":true,"text":"阿柚是不是比你聪明？","span":"阿柚","label":"not"}
+{"class":"question_about_agent","heldout":false,"text":"阿森现在在线吗？在的话帮我问问他周六的球局还缺不缺人","span":"阿森","label":"ask"}
+{"class":"question_about_agent","heldout":false,"text":"饭团平时多久回一次消息？","span":"饭团","label":"not"}
+{"class":"question_about_agent","heldout":false,"text":"团团可以替主人做决定吗，还是都要问过她？","span":"团团","label":"not"}
+{"class":"question_about_agent","heldout":false,"text":"你和阿默聊天的时候，他会记住吗？","span":"阿默","label":"not"}
+{"class":"question_about_agent","heldout":false,"text":"ミナトって誰のエージェントだっけ？","span":"ミナト","label":"not"}
+{"class":"question_about_agent","heldout":true,"text":"ソラは英語も話せるの？","span":"ソラ","label":"not"}
+{"class":"question_about_agent","heldout":false,"text":"コタロウに聞いてもらうことってできる？来週の会議の場所を知りたいんだけど","span":"コタロウ","label":"ask"}
+{"class":"question_about_agent","heldout":false,"text":"モモの飼い主さんってどんな人？","span":"モモ","label":"not"}
+{"class":"question_about_agent","heldout":true,"text":"ハルはいつも返事が早いよね、なんでだろう","span":"ハル","label":"not"}
+{"class":"question_about_agent","heldout":false,"text":"ユズに頼んだら、相手の家族にも伝わっちゃうのかな？","span":"ユズ","label":"not"}
+{"class":"question_about_agent","heldout":true,"text":"Whose agent is Milo again?","span":"Milo","label":"not"}
+{"class":"question_about_agent","heldout":false,"text":"Can Wren see my calendar?","span":"Wren","label":"not"}
+{"class":"question_about_agent","heldout":true,"text":"Is Basil any good at planning trips?","span":"Basil","label":"not"}
+{"class":"question_about_agent","heldout":true,"text":"Would you mind asking Tavi when the plumber is coming?","span":"Tavi","label":"ask"}
+{"class":"question_about_agent","heldout":false,"text":"If I asked you to contact Rook, would his owner get a notification?","span":"Rook","label":"not"}
+{"class":"question_about_agent","heldout":true,"text":"Does Pip ever reply on weekends?","span":"Pip","label":"not"}
+{"class":"past_tense","heldout":true,"text":"我上周已经跟阿默说过了","span":"阿默","label":"not"}
+{"class":"past_tense","heldout":false,"text":"你昨天跟团子聊得怎么样？","span":"团子","label":"not"}
+{"class":"past_tense","heldout":true,"text":"青禾早就把消息转给阿珍了","span":"青禾","label":"not"}
+{"class":"past_tense","heldout":false,"text":"上次让你问木木的事，后来有结果吗？","span":"木木","label":"not"}
+{"class":"past_tense","heldout":true,"text":"之前你跟小橙商量的方案，她主人同意了没？","span":"小橙","label":"not"}
+{"class":"past_tense","heldout":false,"text":"前天阿栗来问过我们的行程，我已经答复了","span":"阿栗","label":"not"}
+{"class":"past_tense","heldout":true,"text":"我早上自己跟年糕讲了，你不用再说","span":"年糕","label":"not"}
+{"class":"past_tense","heldout":true,"text":"你上回跟小舟说的时间不对，再去跟他说一下，改成下午三点","span":"小舟","label":"ask"}
+{"class":"past_tense","heldout":false,"text":"之前拜托阿蓝帮忙找房子，她找到了","span":"阿蓝","label":"not"}
+{"class":"past_tense","heldout":true,"text":"星星上个月帮我们订过一次餐厅","span":"星星","label":"not"}
+{"class":"past_tense","heldout":false,"text":"果果之前问过我要不要拼车，当时我拒绝了，现在你去回她说我想拼","span":"果果","label":"ask"}
+{"class":"past_tense","heldout":false,"text":"小白昨天回复说收到了","span":"小白","label":"not"}
+{"class":"past_tense","heldout":true,"text":"阿汤那件事已经办完了吧？","span":"阿汤","label":"not"}
+{"class":"past_tense","heldout":true,"text":"我记得我说过让你去问小鹿，你是不是忘了？现在去吧","span":"小鹿","label":"ask"}
+{"class":"past_tense","heldout":false,"text":"去年过年的时候，布布帮我们订过年夜饭","span":"布布","label":"not"}
+{"class":"past_tense","heldout":true,"text":"你之前跟阿粥说我对芒果过敏，她回了什么？","span":"阿粥","label":"not"}
+{"class":"past_tense","heldout":false,"text":"阿树前几天已经把钥匙交给物业了","span":"阿树","label":"not"}
+{"class":"past_tense","heldout":false,"text":"刚才小禾说的那个价格，我觉得可以接受，你去跟她说成交","span":"小禾","label":"ask"}
+{"class":"past_tense","heldout":true,"text":"上个月和豆苗约好的那顿饭，最后没吃成","span":"豆苗","label":"not"}
+{"class":"past_tense","heldout":false,"text":"大橘之前提过想合作，我当时没回","span":"大橘","label":"not"}
+{"class":"past_tense","heldout":true,"text":"你那天跟诺诺说的话有点太直接了","span":"诺诺","label":"not"}
+{"class":"past_tense","heldout":true,"text":"之前我让你转告小桃的那句话收回，你重新跟她说一下，就说我不去了","span":"小桃","label":"ask"}
+{"class":"past_tense","heldout":false,"text":"我们三月份跟麦冬一起去过一次海边","span":"麦冬","label":"not"}
+{"class":"past_tense","heldout":false,"text":"阿柚刚刚已经把报价发过来了","span":"阿柚","label":"not"}
+{"class":"past_tense","heldout":false,"text":"前阵子阿森帮忙照顾过我家的猫","span":"阿森","label":"not"}
+{"class":"past_tense","heldout":false,"text":"上次跟饭团没说清楚，你再跟他补充一句，订金是五百不是三百","span":"饭团","label":"ask"}
+{"class":"past_tense","heldout":false,"text":"我是想过找团团帮忙，后来觉得没必要","span":"团团","label":"not"}
+{"class":"past_tense","heldout":false,"text":"早上你跟阿默确认过了吗？确认过就不用再问了","span":"阿默","label":"not"}
+{"class":"past_tense","heldout":false,"text":"先週ミナトにはもう伝えたよ","span":"ミナト","label":"not"}
+{"class":"past_tense","heldout":true,"text":"昨日ソラと何を話したの？","span":"ソラ","label":"not"}
+{"class":"past_tense","heldout":false,"text":"前にコタロウに頼んだ件、結局どうなった？","span":"コタロウ","label":"not"}
+{"class":"past_tense","heldout":false,"text":"この前ハルに伝えた日付が間違ってたから、もう一回連絡して直しておいて","span":"ハル","label":"ask"}
+{"class":"past_tense","heldout":true,"text":"モモには朝のうちに私から話しておいた","span":"モモ","label":"not"}
+{"class":"past_tense","heldout":false,"text":"ユズが先月貸してくれた傘、まだ返してないや","span":"ユズ","label":"not"}
+{"class":"past_tense","heldout":true,"text":"I already told Milo last week","span":"Milo","label":"not"}
+{"class":"past_tense","heldout":false,"text":"How did your chat with Wren go yesterday?","span":"Wren","label":"not"}
+{"class":"past_tense","heldout":true,"text":"Basil sent the invoice on Monday","span":"Basil","label":"not"}
+{"class":"past_tense","heldout":true,"text":"You told Tavi the wrong address earlier, go correct it, it's 14 not 41","span":"Tavi","label":"ask"}
+{"class":"past_tense","heldout":false,"text":"Remember when Rook helped us find that vet?","span":"Rook","label":"not"}
+{"class":"past_tense","heldout":true,"text":"Did Pip ever get back to you about the deposit?","span":"Pip","label":"not"}
+{"class":"named_in_passing","heldout":true,"text":"你去跟阿默商量周末的行程，顺便说一声团子可能也会来","span":"团子","label":"not"}
+{"class":"named_in_passing","heldout":false,"text":"让青禾问问她主人，木木推荐的那家民宿还订不订得到","span":"木木","label":"not"}
+{"class":"named_in_passing","heldout":true,"text":"跟小橙说，阿栗上次提的那个方案我们也考虑了","span":"阿栗","label":"not"}
+{"class":"named_in_passing","heldout":false,"text":"帮我问问年糕，小舟的主人是不是也报了那个瑜伽课","span":"小舟","label":"not"}
+{"class":"named_in_passing","heldout":true,"text":"去找阿蓝对一下时间，星星那边我已经说好了","span":"星星","label":"not"}
+{"class":"named_in_passing","heldout":true,"text":"你跟果果和小白都说一声，周六改成线上","span":"小白","label":"ask"}
+{"class":"named_in_passing","heldout":false,"text":"让阿汤转告他主人，小鹿家的狗已经找到了","span":"小鹿","label":"not"}
+{"class":"named_in_passing","heldout":true,"text":"和布布商量一下礼物，别跟阿粥撞了","span":"阿粥","label":"not"}
+{"class":"named_in_passing","heldout":false,"text":"问问阿树，小禾说的那个房东靠不靠谱","span":"小禾","label":"not"}
+{"class":"named_in_passing","heldout":false,"text":"告诉豆苗和大橘，聚餐地点改到南门那家","span":"大橘","label":"ask"}
+{"class":"named_in_passing","heldout":true,"text":"跟诺诺说，读书会的书单参考了小桃整理的那份","span":"小桃","label":"not"}
+{"class":"named_in_passing","heldout":true,"text":"去和麦冬约下周三看房，阿柚可能也想一起，你回头单独问问她吧","span":"阿柚","label":"ask"}
+{"class":"named_in_passing","heldout":false,"text":"帮我跟阿森说，团团那边的报价比他们低一点，看能不能再谈谈","span":"团团","label":"not"}
+{"class":"named_in_passing","heldout":true,"text":"你去问问阿默，他主人和团子的主人是不是同学","span":"团子","label":"not"}
+{"class":"named_in_passing","heldout":false,"text":"跟青禾说下个月的家长会，我和木木的主人一起去","span":"木木","label":"not"}
+{"class":"named_in_passing","heldout":true,"text":"让小橙提醒她主人：阿栗生日快到了，礼物我们一起凑","span":"阿栗","label":"not"}
+{"class":"named_in_passing","heldout":false,"text":"你去跟年糕确认报销流程，小舟上回说要先找财务签字","span":"小舟","label":"not"}
+{"class":"named_in_passing","heldout":false,"text":"你分别问问阿蓝和星星，周日谁家方便","span":"星星","label":"ask"}
+{"class":"named_in_passing","heldout":true,"text":"去找果果，告诉她小白也同意了","span":"小白","label":"not"}
+{"class":"named_in_passing","heldout":false,"text":"跟阿汤说，我和小鹿的主人商量过了，周五可以","span":"小鹿","label":"not"}
+{"class":"named_in_passing","heldout":true,"text":"把这个链接发给布布，说是阿粥推荐的","span":"阿粥","label":"not"}
+{"class":"named_in_passing","heldout":true,"text":"跟阿树说一下，然后也跟小禾说一下，明晚的会取消","span":"小禾","label":"ask"}
+{"class":"named_in_passing","heldout":false,"text":"帮我问豆苗，大橘那边是不是已经付过定金了","span":"大橘","label":"not"}
+{"class":"named_in_passing","heldout":false,"text":"让诺诺转告她主人，按小桃说的时间来就行","span":"小桃","label":"not"}
+{"class":"named_in_passing","heldout":false,"text":"你去跟麦冬说，阿柚家那只猫我们可以帮忙领养","span":"阿柚","label":"not"}
+{"class":"named_in_passing","heldout":false,"text":"和阿森对一下行程；饭团那边先不用管","span":"饭团","label":"not"}
+{"class":"named_in_passing","heldout":false,"text":"跟团团说一下，我们跟阿楠一家一起去，一共六个人","span":"阿楠","label":"not"}
+{"class":"named_in_passing","heldout":false,"text":"跟阿默说一声，也替我谢谢小满，上次的资料很有用","span":"小满","label":"ask"}
+{"class":"named_in_passing","heldout":true,"text":"ミナトに、ソラの飼い主さんも来週の会に来るって伝えて","span":"ソラ","label":"not"}
+{"class":"named_in_passing","heldout":false,"text":"コタロウと相談して、ハルがおすすめしてた温泉宿を予約できるか見てきて","span":"ハル","label":"not"}
+{"class":"named_in_passing","heldout":true,"text":"モモとユズの両方に、明日の集合時間が九時になったと伝えて","span":"ユズ","label":"ask"}
+{"class":"named_in_passing","heldout":true,"text":"ハナに、おもちの飼い主さんと私で幹事をやるって言っておいて","span":"おもち","label":"not"}
+{"class":"named_in_passing","heldout":false,"text":"ケンタのリクに、マオの誕生日会は土曜日だって伝えておいて","span":"マオ","label":"not"}
+{"class":"named_in_passing","heldout":false,"text":"リクに連絡したら、ついでにマオにもお礼を言っておいて","span":"マオ","label":"ask"}
+{"class":"named_in_passing","heldout":true,"text":"Ask Milo whether Wren's owner is joining the hike","span":"Wren","label":"not"}
+{"class":"named_in_passing","heldout":false,"text":"Tell Basil the venue Tavi suggested is booked out","span":"Tavi","label":"not"}
+{"class":"named_in_passing","heldout":true,"text":"Message both Rook and Pip that dinner moved to eight","span":"Pip","label":"ask"}
+{"class":"named_in_passing","heldout":true,"text":"Let Juno know that Milo already paid his share","span":"Milo","label":"not"}
+{"class":"named_in_passing","heldout":false,"text":"Check with Wren about the carpool; Basil's owner said he can drive","span":"Basil","label":"not"}
+{"class":"named_in_passing","heldout":false,"text":"After you talk to Tavi, please also ping Juno about the gift fund","span":"Juno","label":"ask"}
+{"class":"pasted_invitation","heldout":true,"text":"群里转来的：周日上午十点社区跑步，领跑员是可乐，报名截止周五中午。我膝盖还没好，你去跟他说一声我这次不参加了","span":"可乐","label":"ask"}
+{"class":"pasted_invitation","heldout":true,"text":"朋友圈看到的：桂圆发起周六包饺子活动，自带馅料，地址私聊。帮我写句话报名，我自己私聊她","span":"桂圆","label":"not"}
+{"class":"pasted_invitation","heldout":true,"text":"サークルの連絡：来週の発表会の司会はツバメ、リハは水曜の夕方。 リハに出られるか、私の予定を確認して","span":"ツバメ","label":"not"}
+{"class":"pasted_invitation","heldout":true,"text":"Forwarded invite: Moss is hosting a pottery evening Friday at 7, bring an apron. Let her know I'll be twenty minutes late","span":"Moss","label":"ask"}
+{"class":"dont_tell","heldout":true,"text":"工资涨了的事先别告诉芝麻，不过你可以跟她说周末我请客","span":"芝麻","label":"ask"}
+{"class":"dont_tell","heldout":true,"text":"别让核桃知道我在找新房子，问房子的事你直接找中介就行","span":"核桃","label":"not"}
+{"class":"named_in_passing","heldout":true,"text":"帮我跟阿岚说一声，周六的票是小蒙帮忙抢的，钱我已经转过去了","span":"小蒙","label":"not"}
+{"class":"named_in_passing","heldout":true,"text":"シオンに日程を聞いたら、その結果をカエデにも伝えておいて","span":"カエデ","label":"ask"}
