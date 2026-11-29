@@ -8,7 +8,7 @@ import { REPORT_DATA } from "../src/agents/runtime/prompt.ts";
 import { lateMessage, runEnded } from "../src/errands/engine.ts";
 import { loadReport } from "../src/errands/loaders.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
-import { addReport, queueTurn, readErrand, settleErrand } from "../src/errands/store.ts";
+import { addReport, queueTurn, readErrand, settleErrand, takeOwed } from "../src/errands/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
@@ -142,5 +142,56 @@ describe("item 2: no target report at M1", () => {
   it("the report builder cannot hand the asker's disclosed set to a target-side run", async () => {
     const e = await settled(await signUp(app, "Ua"), await signUp(app, "Ub"), { final: "written" });
     await expect(loadReport(db, { errandId: e.errand.id, revision: 0, conversationId: e.s!, side: "target" as "initiator", upTo: 99, maxWeight: 1000 })).rejects.toThrow();
+  });
+});
+
+/** What is owed of X in S queued now (X idle there), under S's row. */
+const takeX = (e: SeededErrand) =>
+  db.tx(async (t) => {
+    await lockConversation(t, e.s!);
+    return takeOwed(t, { agentId: e.x, conversationId: e.s! });
+  });
+
+describe("item 3: a thread is bounded by message sequences, not timestamps", () => {
+  it("B's send begun before the next opening on the pair and committed after it is not the old errand's: its owed late report never reads it", async () => {
+    const r = rig();
+    const a = await signUp(app, "Sa");
+    const b = await signUp(app, "Sb");
+    const e = await settled(a, b, { final: "written" });
+    // B's word for the old thread, owed as a late report (the marker alone: X's run comes later).
+    await db.tx(async (t) => {
+      await lockConversation(t, e.s!);
+      await insertMessage(t, e.s!, b.id, "text", { text: "旧事：周日也行。" }, "old-b");
+      await t.query("update errands set initiator_owed = 'late' where id = $1", [e.errand.id]);
+    });
+    // B's send: its transaction begins (its `created_at` is now) ...
+    let go!: () => void;
+    const opened = new Promise<void>((done) => (go = done));
+    let begun!: () => void;
+    const started = new Promise<void>((done) => (begun = done));
+    const send = db.tx(async (t) => {
+      await t.query("select 1");
+      begun();
+      await opened;
+      // ... and takes S, writing its message, only after the next thread's opening was posted and committed.
+      await lockConversation(t, e.s!);
+      return insertMessage(t, e.s!, b.id, "text", { text: "新事：带上猫。" }, "new-b-late");
+    });
+    await started;
+    const f = await seedErrand(app, { a, b, x: e.x, y: e.y, state: "open" });
+    expect(f.s).toBe(e.s);
+    const opening = await db.tx(async (t) => {
+      await lockConversation(t, e.s!);
+      return insertMessage(t, e.s!, e.x, "text", { text: "新事：下周一起吃饭吗？" }, `errand:${f.errand.id}:opening`);
+    });
+    go();
+    const late = await send;
+    // Its seq is after the opening; its created_at before it.
+    const at = await db.query<{ before: boolean }>("select (select created_at from messages where id = $1) < (select created_at from messages where id = $2) as before", [late.id, opening.id]);
+    expect([late.seq > opening.seq, at.rows[0]!.before]).toEqual([true, true]);
+    expect((await takeX(e))?.errand.errandId).toBe(e.errand.id);
+    r.gateway.reply("对方后来说周日也行。");
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(said(r.gateway.calls.at(-1)!)).toEqual(["旧事:周日也行。"]);
   });
 });

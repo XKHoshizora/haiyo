@@ -74,12 +74,14 @@ async function settled(a: Actor, b: Actor, o: { final?: "written" | "queued"; x?
     await insertMessage(t, e.s!, e.y, "text", { text: ANSWER }, `y-answer-${e.errand.id}`);
     await t.query("update errands set initiator_turns = 1, target_turns = 1, thread_seq = 2, opening_text = $2, opened_at = now() - interval '1 hour' where id = $1", [e.errand.id, OPENING]);
     await settleErrand(t, e.errand.id, 72);
+    const q = await queueTurn(t, e.errand.id, "initiator", "final");
+    if (q === "deferred") throw new Error("deferred");
     if ((o.final ?? "queued") === "written") {
+      // Written by a report run that read the thread so far (fix round 4, item 4: the run records what its row covers).
+      await t.query("update agent_runs set status = 'done', started_at = now(), finished_at = now(), errand_thread_seq = covers_seq where id = $1", [q.run.id]);
       await addReport(t, { errandId: e.errand.id, side: "initiator", kind: "final", text: "对方说周六下午可以。" });
       return null;
     }
-    const q = await queueTurn(t, e.errand.id, "initiator", "final");
-    if (q === "deferred") throw new Error("deferred");
     return q.run.id;
   });
   return { ...e, final };
@@ -225,7 +227,7 @@ describe("ruling 3: every report knows what it covers", () => {
     await db.tx(async (t) => {
       await lockConversation(t, e.s!);
       await stopListening(t, e.x, e.y);
-      await insertMessage(t, e.s!, e.x, "text", { text: "新事：下周一起吃饭吗？" }, "new-opening");
+      await insertMessage(t, e.s!, e.x, "text", { text: "新事：下周一起吃饭吗？" }, `errand:${f.errand.id}:opening`);
       await insertMessage(t, e.s!, b.id, "text", { text: "新事：好啊。" }, "new-b");
       const q = await takeOwed(t, { agentId: e.x, conversationId: e.s! });
       expect(q?.errand.errandId).toBe(e.errand.id);
@@ -428,7 +430,7 @@ describe("ruling 1: a report's post re-checks access", () => {
     held.release("对方后来说周日上午也可以。");
     expect(await running).toBe(true);
     expect(await reportsOf(e.errand.id)).toEqual([[1, "final"]]);
-    expect(await reportRuns(e.errand.id)).toEqual([["cancelled", "access_ended", "late"]]);
+    expect(await reportRuns(e.errand.id)).toEqual([["done", null, "final"], ["cancelled", "access_ended", "late"]]);
     const row = (await readErrand(db, e.errand.id))!;
     expect([row.state, row.initiatorOwed, row.listeningUntil, row.initiatorLate]).toEqual(["done", null, null, 0]);
     // The final's own done line only: nothing is added for a late report that is not written.
