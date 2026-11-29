@@ -1,0 +1,382 @@
+import type { FastifyBaseLogger } from "fastify";
+import type { EndedRuns } from "../agents/group-leave.ts";
+import { lockAgents } from "../agents/store.ts";
+import type { Config } from "../config.ts";
+import { lockConversation } from "../conversations/store.ts";
+import type { Db, Tx } from "../db.ts";
+import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../messages/model.ts";
+import { deliverPending, republishCards, type DeliverDeps } from "./deliver.ts";
+import type { AfterCommit } from "./seams.ts";
+import { addDelivery, endErrand, lockErrand, requeueOnce, takeOwed } from "./store.ts";
+import type { EndCause, EndReason, ErrandRow, Side } from "./types.ts";
+
+/**
+ * Errands (托办), lane A, A12: the sweep's row conditions (docs/design/2026-11-28-errands-plan.md, A12 and its added sentences; fix round
+ * 3's list "For A12"; the run lane's needs). Every input is a durable row or an `errand_marks` key; each condition acts on one errand (or
+ * one Agent's slot) in its own transaction with the full lock set of what it does, and reads its condition again under those locks, so
+ * a second sweep — or a second process — changes nothing. Never an idle thread. Nothing here logs a text, an id or an error object:
+ * counters only.
+ *
+ * While `ERRANDS.enabled` is false the sweep still runs, doing only the switch condition: one statement on the partial index
+ * `errands_live` when no errand is live, and nothing else (the outbox does not deliver while errands are off).
+ */
+
+export interface SweepDeps {
+  db: Db;
+  config: Pick<Config, "errands" | "social">;
+  log: Pick<FastifyBaseLogger, "info" | "error">;
+  /** After commit: the runs a condition queued or ended, and the outbox (the `AfterCommit` seam). */
+  afterCommit?: AfterCommit;
+  /** A held opening that fell due: the service's post (opening.ts `postOpening`: it reads the clock after its locks, ends `lost` past `sweepMs` + 60 s). */
+  post(errandId: string): Promise<unknown>;
+  /** A notes pass that a crash or a failure left unfinished, started again (notes.ts `startNotesPass`; it takes the lease itself). Not waited for. */
+  notesPass(errandId: string): void;
+  /** What the outbox needs: the deliveries still pending, and what was stored and never published. */
+  conversations?: DeliverDeps["conversations"];
+  realtime?: DeliverDeps["realtime"];
+  push?: DeliverDeps["push"];
+  /** The service's clock (ms): the hold window's, the thread's lifetime's. Default `Date.now`. */
+  now?: () => number;
+}
+
+/** What one sweep did, by condition (the counts its log line carries). */
+export interface Swept {
+  switched: number;
+  settled: number;
+  passes: number;
+  owed: number;
+  posted: number;
+  lost: number;
+  expired: number;
+  requeued: number;
+  listening: number;
+  delivered: number;
+  republished: number;
+}
+
+const LIVE = ["drafting", "holding", "open"] as const;
+const isLive = (state: string): boolean => (LIVE as readonly string[]).includes(state);
+
+/**
+ * One sweep. The conditions, in this order:
+ *  1. **the switches** (always): a live errand while `ERRANDS.enabled` or `SOCIAL.enabled` is off — or a cross-owner one while
+ *     `ERRANDS.crossOwner` is off — → `unavailable (switch)`; a `done` errand that still listens with a report owed while a switch is off →
+ *     the marker cleared (no run can be admitted), and for X's final never written the `done` line. Off (`ERRANDS.enabled` false): nothing
+ *     else runs.
+ *  2. **unfinished notes passes**: `drafting` with `notes_revision` behind and the lease free → the pass started again (`notesPass`);
+ *  3. **owed runs**: every marker whose Agent has no active run in that marker's conversation → that conversation's row → `takeOwed`;
+ *  4. **due holds**: `holding` with `hold_until` reached → `post`;
+ *  5. **lost drafts**: `drafting` with nothing owed and no active run → `unavailable (lost)`;
+ *  6. **expired threads**: `open` past `opened_at + lifetimeHours` → `expired`;
+ *  7. **due turns**: `open`, not idle, a side's turn due (under `turnsPerSide`), nothing owed, no active run of that side's Agent in S →
+ *     `requeueOnce` (`answer` for Y, `step` for X); `spent` → `unavailable (lost)` on that side;
+ *  8. **listening** past `listening_until` → cleared;
+ *  9. **the outbox**: pending deliveries delivered (`deliverPending`); a delivery stored and never published (its `errand-unpublished`
+ *     mark older than one sweep) published now, B's card to its phones, an ending counted;
+ * 10. **housekeeping**: the acceptance records and rewrite marks of ended errands, and phones' quiet windows that have passed.
+ * Each condition runs whatever an earlier one met; the first failure is thrown once all have run (the caller logs it once).
+ */
+export async function sweep(deps: SweepDeps): Promise<Swept> {
+  const E = deps.config.errands;
+  const on = E.enabled && deps.config.social.enabled;
+  const now = new Date((deps.now ?? Date.now)());
+  const swept: Swept = { switched: 0, settled: 0, passes: 0, owed: 0, posted: 0, lost: 0, expired: 0, requeued: 0, listening: 0, delivered: 0, republished: 0 };  let failure: { err: unknown } | null = null;
+  const step = async (work: () => Promise<void>): Promise<void> => {
+    try {
+      await work();
+    } catch (err) {
+      failure ??= { err };
+    }
+  };
+
+  await step(() => switches(deps, on, swept));
+  if (E.enabled) {
+    if (on) {
+      await step(() => notesPasses(deps, swept));
+      await step(() => owedRuns(deps, swept));
+      await step(() => dueHolds(deps, now, swept));
+      await step(() => lostDrafts(deps, swept));
+      await step(() => expiredThreads(deps, now, swept));
+      await step(() => dueTurns(deps, swept));
+      await step(() => stopListening(deps, now, swept));
+    }
+    await step(async () => void (swept.delivered += await deliverPending(deliverDeps(deps))));
+    await step(() => unpublished(deps, swept));
+    await step(() => housekeeping(deps, now));
+  }
+  if (Object.values(swept).some((n) => n > 0)) deps.log.info({ metric: "errands_swept", ...swept }, "the errands' sweep acted");
+  if (failure !== null) throw (failure as { err: unknown }).err;
+  return swept;
+}
+
+const deliverDeps = (deps: SweepDeps): DeliverDeps => ({
+  db: deps.db,
+  config: deps.config,
+  log: deps.log,
+  ...(deps.conversations ? { conversations: deps.conversations } : {}),
+  ...(deps.realtime ? { realtime: deps.realtime } : {}),
+  ...(deps.push ? { push: deps.push } : {}),
+});
+
+/**
+ * The locks an ending of errand `e` takes before the errand's row (the plan's lock order): S's row when it has one, then both Agents'
+ * rows in one statement. The errand's row, locked, after them.
+ */
+async function lockForEnding(t: Tx, e: Pick<ErrandRow, "id" | "conversationId" | "initiatorId" | "targetId">): Promise<ErrandRow | null> {
+  if (e.conversationId !== null) await lockConversation(t, e.conversationId);
+  await lockAgents(t, [e.initiatorId, e.targetId]);
+  return lockErrand(t, e.id);
+}
+
+/** After an ending committed: both cards drawn again (A's line is in the outbox; for an errand that reached `open`, B's card), the ending's runs and the outbox to `AfterCommit`. */
+async function afterEnding(deps: SweepDeps, errandId: string, ended: EndedRuns | null): Promise<void> {
+  await republishCards(deliverDeps(deps), errandId);
+  deps.afterCommit?.(errandId, { ended });
+}
+
+/** Ends errand `head` in its own transaction under `lockForEnding`, while `still` holds of its row then. Whether it ended. */
+async function endUnder(
+  deps: SweepDeps,
+  head: Pick<ErrandRow, "id" | "conversationId" | "initiatorId" | "targetId">,
+  still: (e: ErrandRow, t: Tx) => Promise<boolean> | boolean,
+  reason: EndReason,
+  o: { cause?: EndCause; side?: Side } = {},
+): Promise<boolean> {
+  let ended: EndedRuns | null = null;
+  const done = await deps.db.tx(async (t) => {
+    ended = null;
+    const e = await lockForEnding(t, head);
+    if (!e || !isLive(e.state) || !(await still(e, t))) return false;
+    ended = await endErrand(t, head.id, reason, o);
+    if (ended === null) return false;
+    await t.query("delete from errand_marks where starts_with(key, $1)", [`errand-accepted:${head.id}:`]);
+    return true;
+  });
+  if (done) await afterEnding(deps, head.id, ended);
+  return done;
+}
+
+interface Head {
+  id: string;
+  state: string;
+  ownerId: string;
+  targetOwnerId: string;
+  initiatorId: string;
+  targetId: string;
+  conversationId: string | null;
+  initiatorOwed: string | null;
+  targetOwed: string | null;
+}
+
+/** 1. The switches (the one condition that runs while errands are off): one statement on `errands_live`. */
+async function switches(deps: SweepDeps, on: boolean, swept: Swept): Promise<void> {
+  const E = deps.config.errands;
+  if (on && E.crossOwner) return;
+  const { rows } = await deps.db.query<Head>(
+    `select id, state, owner_id as "ownerId", target_owner_id as "targetOwnerId", initiator_id as "initiatorId", target_id as "targetId",
+            conversation_id as "conversationId", initiator_owed as "initiatorOwed", target_owed as "targetOwed"
+       from errands where state in ('drafting', 'holding', 'open') or listening_until is not null
+      order by created_at, id`,
+  );
+  for (const h of rows) {
+    const cross = h.targetOwnerId !== h.ownerId;
+    if (isLive(h.state)) {
+      // Errands or social off: every live errand; both on with crossOwner off: a cross-owner one only.
+      if (!on || cross) {
+        const still = () => !(deps.config.errands.enabled && deps.config.social.enabled && (!cross || deps.config.errands.crossOwner));
+        if (await endUnder(deps, h, still, "unavailable", { cause: "switch" })) swept.switched++;
+      }
+    } else if (!on && h.state === "done" && (h.initiatorOwed !== null || h.targetOwed !== null)) {
+      // A done errand's report owed while a switch is off: no run can be admitted, so nothing is owed any more; X's final never written
+      // still gets A's `done` line (the outcome a cancelled final gets).
+      const settled = await deps.db.tx(async (t) => {
+        const e = await lockForEnding(t, h);
+        if (!e || e.state !== "done" || (e.initiatorOwed === null && e.targetOwed === null)) return false;
+        await t.query("update errands set initiator_owed = null, target_owed = null where id = $1", [e.id]);
+        if (e.initiatorOwed === "final") {
+          const final = await t.query("select 1 from errand_reports where errand_id = $1 and side = 'initiator' and kind = 'final'", [e.id]);
+          if ((final.rowCount ?? 0) === 0) await addDelivery(t, { errandId: e.id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: "done" });
+        }
+        return true;
+      });
+      if (settled) {
+        swept.settled++;
+        deps.afterCommit?.(h.id);
+      }
+    }
+  }
+}
+
+/** 2. Notes passes a crash or a failure left behind: `drafting`, its revision's pass not finished, the lease free (or lapsed). */
+async function notesPasses(deps: SweepDeps, swept: Swept): Promise<void> {
+  const { rows } = await deps.db.query<{ id: string }>(
+    `select id from errands
+      where state = 'drafting' and notes_revision < revision
+        and (notes_started_at is null or notes_started_at < now() - make_interval(secs => $1))
+      order by created_at, id`,
+    [deps.config.errands.notesLeaseSeconds],
+  );
+  for (const r of rows) {
+    deps.notesPass(r.id);
+    swept.passes++;
+  }
+}
+
+/** 3. Every marker whose Agent's slot in that marker's conversation is free: that conversation's row (L3), then `takeOwed`. */
+async function owedRuns(deps: SweepDeps, swept: Swept): Promise<void> {
+  const { rows } = await deps.db.query<{ agent_id: string; conversation_id: string }>(
+    `select distinct x.agent_id, x.conversation_id from (
+       select e.initiator_id as agent_id,
+              case when e.initiator_owed in ('opening', 'rewrite') then e.own_conversation_id else e.conversation_id end as conversation_id
+         from errands e where e.initiator_owed is not null
+       union all
+       select e.target_id, e.conversation_id from errands e where e.target_owed is not null
+     ) x
+     where x.conversation_id is not null
+       and not exists (select 1 from agent_runs r where r.agent_id = x.agent_id and r.conversation_id = x.conversation_id and r.status in ('queued', 'running'))
+     order by x.conversation_id, x.agent_id`,
+  );
+  for (const r of rows) {
+    const queued = await deps.db.tx(async (t) => {
+      if (!(await lockConversation(t, r.conversation_id))) return null;
+      return takeOwed(t, { agentId: r.agent_id, conversationId: r.conversation_id });
+    });
+    if (queued === null) continue;
+    swept.owed++;
+    deps.afterCommit?.(queued.errand.errandId ?? "", { queued });
+  }
+}
+
+/** 4. Held openings that fell due while nothing posted them (a restart lost the timer): the service's post. */
+async function dueHolds(deps: SweepDeps, now: Date, swept: Swept): Promise<void> {
+  const { rows } = await deps.db.query<{ id: string }>("select id from errands where state = 'holding' and hold_until <= $1 order by hold_until, id", [now]);
+  for (const r of rows) {
+    await deps.post(r.id);
+    swept.posted++;
+  }
+}
+
+/** SQL (`errands e`): nothing owed on either side and no active run of the errand. */
+const IDLE_ERRAND = `e.initiator_owed is null and e.target_owed is null
+  and not exists (select 1 from agent_runs r where r.errand_id = e.id and r.status in ('queued', 'running'))`;
+
+/** 5. A draft nothing will ever finish: `drafting`, nothing owed, no active run → `unavailable (lost)`. */
+async function lostDrafts(deps: SweepDeps, swept: Swept): Promise<void> {
+  const { rows } = await deps.db.query<Head>(
+    `select e.id, e.conversation_id as "conversationId", e.initiator_id as "initiatorId", e.target_id as "targetId"
+       from errands e where e.state = 'drafting' and ${IDLE_ERRAND} order by e.created_at, e.id`,
+  );
+  for (const h of rows) {
+    const still = async (e: ErrandRow, t: Tx) =>
+      e.state === "drafting" && (await t.query(`select 1 from errands e where e.id = $1 and ${IDLE_ERRAND}`, [e.id])).rowCount === 1;
+    if (await endUnder(deps, h, still, "unavailable", { cause: "lost", side: "initiator" })) swept.lost++;
+  }
+}
+
+/** 6. Threads past their lifetime: `open` and `opened_at + lifetimeHours` reached → `expired`. */
+async function expiredThreads(deps: SweepDeps, now: Date, swept: Swept): Promise<void> {
+  const hours = deps.config.errands.lifetimeHours;
+  const { rows } = await deps.db.query<Head>(
+    `select id, conversation_id as "conversationId", initiator_id as "initiatorId", target_id as "targetId"
+       from errands where state = 'open' and opened_at + make_interval(hours => $2) <= $1 order by opened_at, id`,
+    [now, hours],
+  );
+  const due = (e: ErrandRow) => e.state === "open" && e.openedAt !== null && e.openedAt.getTime() + hours * 3_600_000 <= now.getTime();
+  for (const h of rows) if (await endUnder(deps, h, due, "expired")) swept.expired++;
+}
+
+/**
+ * SQL (`errands e`; `turns`, the parameter holding `turnsPerSide`): an open thread, not idle, whose side `next_side` has a turn left,
+ * nothing owed, and no active run of that side's Agent in S.
+ */
+const turnDue = (turns: string): string => `e.state = 'open' and e.idle_since is null and e.next_side is not null and e.conversation_id is not null
+  and (case when e.next_side = 'initiator' then e.initiator_turns else e.target_turns end) < ${turns}
+  and e.initiator_owed is null and e.target_owed is null
+  and not exists (select 1 from agent_runs r
+                   where r.agent_id = case when e.next_side = 'initiator' then e.initiator_id else e.target_id end
+                     and r.conversation_id = e.conversation_id and r.status in ('queued', 'running'))`;
+
+/** 7. A due turn whose run was lost (no run, nothing owed): queued again once (`requeueOnce`); spent → `unavailable (lost)` on that side. */
+async function dueTurns(deps: SweepDeps, swept: Swept): Promise<void> {
+  const turns = deps.config.errands.turnsPerSide;
+  const { rows } = await deps.db.query<Head & { nextSide: Side }>(
+    `select e.id, e.conversation_id as "conversationId", e.initiator_id as "initiatorId", e.target_id as "targetId", e.next_side as "nextSide"
+       from errands e where ${turnDue("$1")} order by e.created_at, e.id`,
+    [turns],
+  );
+  for (const h of rows) {
+    let ended: EndedRuns | null = null;
+    const out = await deps.db.tx(async (t) => {
+      ended = null;
+      const e = await lockForEnding(t, h);
+      if (!e) return null;
+      const due = await t.query<{ next_side: Side }>(`select e.next_side from errands e where e.id = $1 and ${turnDue("$2")}`, [e.id, turns]);
+      const side = due.rows[0]?.next_side;
+      if (side === undefined) return null;
+      const queued = await requeueOnce(t, e.id, side, side === "target" ? "answer" : "step");
+      if (queued !== "spent") return queued;
+      ended = await endErrand(t, e.id, "unavailable", { cause: "lost", side });
+      return "spent" as const;
+    });
+    if (out === null || out === "deferred") continue;
+    if (out === "spent") {
+      swept.lost++;
+      await afterEnding(deps, h.id, ended);
+      continue;
+    }
+    swept.requeued++;
+    deps.afterCommit?.(out.errand.errandId ?? h.id, { queued: out });
+  }
+}
+
+/** 8. A done thread's listening that ran out: cleared (one statement; nothing else is read or locked). */
+async function stopListening(deps: SweepDeps, now: Date, swept: Swept): Promise<void> {
+  const { rowCount } = await deps.db.query("update errands set listening_until = null where listening_until is not null and listening_until <= $1", [now]);
+  swept.listening += rowCount ?? 0;
+}
+
+/** The line codes that say an errand ended (each counted `errand_ended {reason}` once published), as the outbox counts them. */
+const ENDING = new Set(["done", "withdrawn", "ended_self", "ended_other", "private", "expired", "declined", "needs_approval", "unavailable_other", "unavailable_self"]);
+
+/**
+ * 9b. Deliveries a crash left stored and unpublished (their `errand-unpublished:<delivery id>` mark older than one sweep, so a publish
+ * under way is not doubled): the message published to its conversation's sockets (its first publication), B's card to B's phones (the
+ * database's quiet window coalesces a push already made), an ending line counted; then the mark let go. A mark whose delivery or message
+ * is gone is let go.
+ */
+async function unpublished(deps: SweepDeps, swept: Swept): Promise<void> {
+  // (On the database's clock: the mark's `at` is the database's `now()` of the delivery's transaction.)
+  const { rows } = await deps.db.query<MessageRow & { key: string; d_kind: string; d_code: string; d_owner: string; end_reason: EndReason | null; delivered: boolean }>(
+    `select k.key, d.kind as d_kind, d.code as d_code, d.owner_id as d_owner, e.end_reason, m.id is not null as delivered, ${MESSAGE_COLUMNS}
+       from errand_marks k
+       left join errand_deliveries d on k.key = 'errand-unpublished:' || d.id::text
+       left join errands e on e.id = d.errand_id
+       left join messages m on m.id = d.message_id
+      where starts_with(k.key, 'errand-unpublished:') and k.at < now() - make_interval(secs => $1::double precision / 1000)
+      order by k.at, k.key`,
+    [deps.config.errands.sweepMs],
+  );
+  for (const r of rows) {
+    if (r.delivered) {
+      const message = toStored(r);
+      deps.conversations?.publish({ messages: [message], conversations: [] }, deps.log);
+      if (r.d_kind === "received") deps.push?.errandReceived({ conversationId: message.conversationId, ownerId: r.d_owner, seq: message.seq });
+      if (r.d_kind === "line" && ENDING.has(r.d_code)) deps.log.info({ metric: "errand_ended", reason: r.d_code === "done" ? "done" : (r.end_reason ?? "unknown") }, "an errand ended");
+      swept.republished++;
+    }
+    await deps.db.query("delete from errand_marks where key = $1", [r.key]);
+  }
+}
+
+/** 10. Records nothing reads any more: the acceptance records and rewrite marks of ended errands; phones' errand quiet windows past. */
+async function housekeeping(deps: SweepDeps, now: Date): Promise<void> {
+  await deps.db.query(
+    `delete from errand_marks k
+      where (starts_with(k.key, 'errand-accepted:')
+             and not exists (select 1 from errands e where e.id::text = split_part(k.key, ':', 2) and e.state <> 'ended'))
+         or (starts_with(k.key, 'errand-rewritten:')
+             and not exists (select 1 from agent_runs r join errands e on e.id = r.errand_id
+                              where r.id::text = split_part(k.key, ':', 2) and e.state <> 'ended'))`,
+  );
+  await deps.db.query("delete from errand_marks where starts_with(key, 'errand-push:') and at < $1", [new Date(now.getTime() - deps.config.errands.pushQuietMinutes * 60_000)]);
+}

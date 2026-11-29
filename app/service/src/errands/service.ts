@@ -8,13 +8,14 @@ import { askerAdmissible } from "./limits.ts";
 import { startNotesPass } from "./notes.ts";
 import { acceptOpening, postOpening, withdraw, type PostDeps, type PostOutcome } from "./opening.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "./seams.ts";
+import { sweep } from "./sweep.ts";
 import type { QueuedTurn } from "./types.ts";
 
 /**
  * Errands (托办), lane A: the cross-lane functions as lane A builds them (`ErrandsDeps`, src/errands/seams.ts). Each task fills its seam
  * here; what is not built yet keeps Step 0's value (`errandsNotBuilt`: it rejects "errands: not built"), and `runEnded` is lane B's.
- * NOT wired into `app.deps.errands` yet: Step 0's wiring test pins `errandsNotBuilt` there until the sweep (A12) takes the wiring over,
- * and with `ERRANDS.enabled` false nothing may reach any of it (D26 of block 1).
+ * Wired into `app.deps.errands` by app.ts (A12). With `ERRANDS.enabled` false nothing of it is reachable (the ask answers `unavailable`,
+ * the routes 404, nothing leaves the outbox) except the sweep's switch condition, which ends what is still live (D26 of block 1).
  */
 
 export type ErrandsServiceDeps = Omit<AskToolDeps, "started" | "push"> & {
@@ -109,5 +110,22 @@ export function createErrands(deps: ErrandsServiceDeps): Errands {
     );
   };
   errands.ask = createAskTool({ ...deps, started });
+  // The sweep (A12): what a crash, a restart or a lost timer left — passes started again (tracked, not waited for), owed runs queued,
+  // due holds posted, lost drafts and turns ended or queued again once, expired threads ended, the outbox healed; with either switch off,
+  // only the switch condition (errands off: nothing else).
+  errands.sweep = async () => {
+    await sweep({
+      db: deps.db,
+      config: deps.config,
+      log: deps.log,
+      afterCommit,
+      post: (errandId) => postOpening(postDeps, errandId),
+      notesPass: started,
+      now,
+      ...(deps.conversations ? { conversations: deps.conversations } : {}),
+      ...(deps.realtime ? { realtime: deps.realtime } : {}),
+      ...(deps.push ? { push: deps.push } : {}),
+    });
+  };
   return errands;
 }

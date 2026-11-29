@@ -23,7 +23,7 @@ import { registerAttachmentRoutes } from "./attachments/routes.ts";
 import { createUploadSlots, type UploadSlots } from "./attachments/slots.ts";
 import { registerOthersRoutes } from "./accounts/others-routes.ts";
 import { registerAccountRoutes } from "./accounts/routes.ts";
-import { leaveGroupsOfDeleted } from "./agents/group-leave.ts";
+import { announceEnded, leaveGroupsOfDeleted } from "./agents/group-leave.ts";
 import { endMemoryCalls } from "./memory/call.ts";
 import { startNoteJudge, type NoteJudge } from "./memory/judge.ts";
 import { runSummary } from "./agents/summary/job.ts";
@@ -57,6 +57,7 @@ import { createSocialEvents, type SocialEvents } from "./social/events.ts";
 import { registerAgentContactRoutes } from "./social/agent-contact-routes.ts";
 import { registerErrandRoutes } from "./errands/routes.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "./errands/seams.ts";
+import { createErrands } from "./errands/service.ts";
 import { registerSocialRoutes } from "./social/routes.ts";
 import { createConversationEvents, type ConversationEvents } from "./conversations/events.ts";
 import { registerConversationRoutes } from "./conversations/routes.ts";
@@ -156,9 +157,10 @@ declare module "fastify" {
     /** The stale-run sweep (src/agents/port-impl.ts `sweepStaleRuns`): `run()` sweeps now; the timer does it every minute. */
     staleRunSweep: { run(): Promise<number> };
     /**
-     * The errands' sweep (`deps.errands.sweep`): `run()` sweeps now, or joins the sweep under way; its timer runs every
-     * `ERRANDS.sweepMs` only while `ERRANDS.enabled` (and once after start; neither with `errandsSweepTimer: false`), and closing the
-     * app waits for a sweep under way.
+     * The errands' sweep (`deps.errands.sweep`): `run()` sweeps now, or joins the sweep under way (it resolves: a failure is logged
+     * once); its timer runs every `ERRANDS.sweepMs` whatever the switches say (and once after start; neither with
+     * `errandsSweepTimer: false`) — with a switch off the sweep does only its switch condition —, and closing the app waits for a
+     * sweep under way.
      */
     errandsSweep: { run(): Promise<void> };
     /** Delivers queued mail in `resend` mode (src/auth/mail-sender.ts); in `outbox` mode `runOnce()` does nothing. */
@@ -512,6 +514,27 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   app.decorate("push", push);
   app.addHook("onClose", () => push.close());
 
+  // Errands (托办, lane A; src/errands/service.ts): built here, once the hub and the pushes exist, unless a test gave its own. What its
+  // `AfterCommit` hands on goes to the reply worker below (bound when called: both exist before any errand can queue a run): a queued run
+  // wakes the worker, and is pushed to its owner only when it is not in an own conversation; an ending's runs as `endGrants`' callers
+  // announce them. With `ERRANDS.enabled` false nothing of it is reachable but the sweep's switch condition.
+  if (overrides.errands === undefined) {
+    deps.errands = createErrands({
+      db: deps.db,
+      config,
+      log: app.log,
+      judge: deps.judge,
+      conversations: deps.conversations,
+      realtime: app.realtime,
+      push,
+      social: deps.social,
+      announce: (queued) => (queued.errand.own ? agentWorker.wake() : agentPort.announce(queued)),
+      ended: (ended) => {
+        announceEnded(agentPort, ended).catch((err: unknown) => app.log.error({ metric: "errand_ended_announce_failed", code: (err as { code?: string }).code }, "an errand's ended runs could not be announced"));
+      },
+    });
+  }
+
   // The reply worker runs in this process (one instance, like the hub). Once the app is ready, the runs the previous
   // process left running are recovered and then the worker starts. It stops when the app starts closing, before the hub
   // and the database: calls in flight are abandoned and their runs ended here as recovery would end them, within
@@ -633,28 +656,35 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     run: (): Promise<number> => sweepStaleRuns(agentPort, deps.db, config, app.log, (id) => agentWorker.isWorking(id) || draftRuns.has(id) || memoryRuns.has(id)),
   };
   app.decorate("staleRunSweep", staleRunSweep);
-  // The errands' sweep (lane A builds `deps.errands.sweep`): one at a time — a run while one is under way joins it — and closing the app
-  // waits for the one under way. Its timer and its first run after start only while `ERRANDS.enabled` (and not `errandsSweepTimer: false`):
-  // off, nothing of it runs by itself.
-  const errandsSweepsItself = config.errands.enabled && options.errandsSweepTimer !== false;
+  // The errands' sweep (lane A builds `deps.errands.sweep`, src/errands/sweep.ts): one at a time — a run while one is under way joins it —
+  // and closing the app waits for the one under way. Its timer and its first run after start whatever the switches say (not with
+  // `errandsSweepTimer: false`): with either switch off it does only the switch condition, so that what is still live, or owed with no run
+  // left, gets its outcome (A12; with no errand live that is one indexed statement). A failure is logged once, here where the shared
+  // promise is made — its code, never the error — and the next sweep tries again.
+  const errandsSweepsItself = options.errandsSweepTimer !== false;
   let errandsSweeping: Promise<void> | null = null;
   const errandsSweep = {
     run: (): Promise<void> => {
-      errandsSweeping ??= deps.errands.sweep().finally(() => {
-        errandsSweeping = null;
-      });
+      errandsSweeping ??= deps.errands
+        .sweep()
+        .catch((err: unknown) => {
+          app.log.error({ metric: "errands_sweep_failed", code: (err as { code?: string } | null)?.code ?? null }, "the errands' sweep failed; the next one tries again");
+        })
+        .finally(() => {
+          errandsSweeping = null;
+        });
       return errandsSweeping;
     },
   };
   app.decorate("errandsSweep", errandsSweep);
-  const sweepErrands = () => {
-    errandsSweep.run().catch((err: unknown) => app.log.error({ err, metric: "errands_sweep_failed" }, "the errands' sweep failed; the next one tries again"));
-  };
+  const sweepErrands = () => void errandsSweep.run();
   let errandsTimer: ReturnType<typeof setInterval> | undefined;
   app.addHook("onClose", async () => {
     if (errandsTimer !== undefined) clearInterval(errandsTimer);
     errandsTimer = undefined;
     await errandsSweeping?.catch(() => {});
+    // And the errands' work under way (notes passes, posts, deliveries), before the database closes.
+    await deps.errands.idle();
   });
   let staleTimer: { stop(): Promise<void> } | undefined;
   app.addHook("onReady", async () => {
