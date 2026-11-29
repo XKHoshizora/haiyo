@@ -388,7 +388,9 @@ describe("finding I7 (ruling 6): who learns what", () => {
 });
 
 describe("finding I8 (ruling 8): a quote of a report", () => {
-  test("never carries the report's words unmarked: to its owner the quote is not shown; the Agent as a reader gets nothing of either", async () => {
+  // (Integration part 2, seam 5: the quote's shape now carries the markers, so its owner is shown it MARKED — `report` and its `errand` —
+  // never unmarked; before, with no marker on the shape, it was not shown at all.)
+  test("never carries the report's words unmarked: to its owner the quote is shown marked (report, errand); the Agent as a reader gets nothing of either", async () => {
     const s = await seedErrand(app, { a, b, state: "open" });
     await db.tx((t) => addReport(t, { errandId: s.errand.id, side: "initiator", kind: "interim", text: "小林说周末有空" }));
     await deliver({ db, log }, s.errand.id);
@@ -396,8 +398,8 @@ describe("finding I8 (ruling 8): a quote of a report", () => {
     const reply = await db.tx((t) => insertMessage(t, s.own, a.id, "text", { text: "那就周六", replyToSeq: report.seq }, null, null));
     const page = (await api(app, a, "GET", `/api/conversations/${s.own}/messages?limit=100`)).json.messages;
     const quoting = page.find((m: { seq: number }) => m.seq === reply.seq);
-    expect(quoting.replyTo).toEqual({ seq: report.seq, visible: false });
-    expect(JSON.stringify(quoting)).not.toContain("周末有空");
+    expect(quoting.replyTo).toMatchObject({ seq: report.seq, visible: true, report: true, errand: { id: s.errand.id, conversationId: s.s } });
+    expect(quoting.replyTo.mentions).toBeUndefined();
     const forAgent = (await toWireForReaders(db, [s.x], [report], app.deps.config)).get(s.x)!;
     expect(forAgent).toEqual([]);
   });

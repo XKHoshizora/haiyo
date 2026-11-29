@@ -152,7 +152,9 @@ describe("the instruction is never truncated, reordered or merged (ruling 3)", (
     expect(r.gateway.calls.length).toBe(0);
     expect(accepted).toEqual([]);
     const row = (await readErrand(db, e.errand.id))!;
-    expect([row.state, row.endReason, row.endCause, row.endSide]).toEqual(["ended", "unavailable", "model", "initiator"]);
+    // (Integration part 2, seam 5: its own cause, `too_long`, and A's own line for it — no longer `model`.)
+    expect([row.state, row.endReason, row.endCause, row.endSide]).toEqual(["ended", "unavailable", "too_long", "initiator"]);
+    expect((await db.query("select code from errand_deliveries where errand_id = $1 and kind = 'line'", [e.errand.id])).rows).toEqual([{ code: "too_long" }]);
   });
 
   it("an instruction that fits only without the history: the call is made with the instruction whole and no history", async () => {
