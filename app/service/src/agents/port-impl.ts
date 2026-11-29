@@ -109,6 +109,7 @@ import { lockAgent, lockAgentsOf, type AgentRow } from "./store.ts";
 import type { ErrandsDeps } from "../errands/seams.ts";
 import { endCancelled, oweUnread, runEnded, type CancelledRun } from "../errands/engine.ts";
 import { addReport, endClosed, endErrand, lockErrand, reportWritten, takeOwed } from "../errands/store.ts";
+import { ownerMayErrand } from "../errands/owners.ts";
 import { withoutLinksAndCalls } from "../errands/text.ts";
 import type { ErrandRow, ErrandStep, QueuedTurn, ReportKind } from "../errands/types.ts";
 import type { EndedRuns } from "./group-leave.ts";
@@ -706,7 +707,7 @@ function mayAsk(
   state: Pick<RunState, "lane" | "triggered_by" | "call_seqs" | "greets" | "errand_id">,
 ): boolean {
   if (!config.errands.enabled || !config.social.enabled) return false;
-  if (config.errands.onlyOwners.length > 0 && !config.errands.onlyOwners.includes(agent.ownerId)) return false;
+  if (!ownerMayErrand(config.errands.onlyOwners, agent.ownerId)) return false;
   return place === "own" && state.lane === "own" && state.triggered_by === "human" && (state.call_seqs?.length ?? 0) > 0 && !state.greets && state.errand_id === null;
 }
 

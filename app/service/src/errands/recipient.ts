@@ -2,6 +2,7 @@ import type { Config } from "../config.ts";
 import type { Queryable } from "../db.ts";
 import { handleOf } from "../principals/store.ts";
 import { discoverableSql } from "../social/reach.ts";
+import { ownerMayErrand } from "./owners.ts";
 import { fold, type Flags, type Row, type RowKeys } from "./resolve.ts";
 
 /**
@@ -92,7 +93,7 @@ const CIRCLE = (socialOn: string): string => `
 
 /** A circle row's flags (A0): `comemberOnly` is a group co-member and nothing more; `only`: the owner within a non-empty `onlyOwners`. */
 function flagsOf(r: CircleRow, onlyOwners: readonly string[]): Flags {
-  const listed = onlyOwners.length === 0 || onlyOwners.some((id) => id.toLowerCase() === r.owner_id.toLowerCase());
+  const listed = ownerMayErrand(onlyOwners, r.owner_id);
   return {
     own: r.own,
     fresh: !r.own && r.fresh,

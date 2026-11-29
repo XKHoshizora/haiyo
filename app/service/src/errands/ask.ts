@@ -15,6 +15,7 @@ import { closedBySubject, discoverable, discoverableSql, reach } from "../social
 import { type AskedAgent, type AskRecord, type KeyVerdict, readRecord, saidSha256, storeRecord } from "./askback.ts";
 import { intentScored, reserveIntent } from "./judge.ts";
 import { threadsReached } from "./limits.ts";
+import { ownerMayErrand } from "./owners.ts";
 import { circleOf, flagsNow } from "./recipient.ts";
 import {
   answersAskBack,
@@ -587,10 +588,9 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
     return row.won ? answer : storedAnswer(deps, run, row.row);
   };
 
-  const listed = config.errands.onlyOwners;
   parts = await typedBy(deps, run.conversationId, run.ownerId, seqs);
   said = parts.join(SEPARATOR);
-  if (listed.length > 0 && !listed.some((id) => id.toLowerCase() === run.ownerId.toLowerCase())) {
+  if (!ownerMayErrand(config.errands.onlyOwners, run.ownerId)) {
     return keep({ state: "not_named" }, { reason: "none", strong: null, asked: [], mapped: [], keys: [] });
   }
 
