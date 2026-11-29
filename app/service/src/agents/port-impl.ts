@@ -2018,6 +2018,9 @@ export class DbAgentPort implements AgentPort {
     // one reply that is posted: "refused" is the answer that leaves the worker's stream alone (it restarts it on anything else) and sets
     // no stop flag (only the catch below does). If nothing follows the tool round, that text is the reply.
     // Nor does a run that serves an errand (PA2-N1): what it writes before a tool is never a message, its owner's own conversation included.
+    // An opening's is not even kept (fix round 2, review finding 6): its text goes out to the other side, so only its answer's text — one
+    // call's output at most — reaches `acceptOpening`; "empty" is the answer on which the worker starts the reply's text again.
+    if (as === "ack" && flags?.errand === "opening") return "empty";
     if (as === "ack" && (flags?.place === "social" || (flags?.errand ?? null) !== null)) return "refused";
     // An errand's opening posts no message: its text goes to `acceptOpening` (B4a).
     if (flags?.errand === "opening") return this.postOpening(run, said);

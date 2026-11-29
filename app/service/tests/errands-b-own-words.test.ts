@@ -121,4 +121,25 @@ describe("search_own_words", () => {
     expect(await r.worker.runOnce()).toBe(true);
     expect(r.gateway.calls.at(-1)!.tools ?? []).toEqual([]);
   });
+
+  // Fix round 2, review finding 6: what the opening writes before a search is never part of what goes out — only its answer's text,
+  // bounded by one call's output, reaches `acceptOpening`.
+  it("what the opening writes before its searches is not in the text handed to acceptOpening", async () => {
+    const texts: string[] = [];
+    const c = config();
+    const { db: pool, blobs, conversations, reads } = app.deps;
+    const holding: ErrandsDeps = { ...errands, acceptOpening: async (_runId, text) => (texts.push(text), "held") };
+    const port = createAgentPort({ db: pool, config: c, blobs, realtime: app.realtime, conversations, reads, log: app.log, errands: holding, toolbox: toolbox() });
+    const gateway = scriptedGateway();
+    const worker = createAgentWorker({ port, models: gateway, runTimeoutMs: c.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: c.tools });
+    const e = await drafting("Nr");
+    await say(e.own, e.errand.ownerId, { text: "我们说好周六 NARWORD 见" });
+    await instruct(e, "告诉对方周六见。");
+    gateway
+      .callTools([{ name: SEARCH_OWN_WORDS, input: { query: "NARWORD" } }], { text: "NARRATION_ONE 我先查一下主人说过什么。" })
+      .callTools([{ name: SEARCH_OWN_WORDS, input: { query: "周六" } }], { text: "NARRATION_TWO 再确认一下。" })
+      .reply("你好，主人让我跟你说周六见。");
+    expect(await worker.runOnce()).toBe(true);
+    expect(texts).toEqual(["你好，主人让我跟你说周六见。"]);
+  });
 });

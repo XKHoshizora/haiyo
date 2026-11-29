@@ -238,7 +238,8 @@ describe("the opening run is hidden from its owner", () => {
     const ticket = (await r.port.claimNext())!;
     expect(ticket.id).toBe(second);
     expect("status" in (await r.port.begin(ticket))).toBe(false);
-    expect(await r.port.acknowledge(ticket, { text: "我先查一下。", reasoning: "" })).toBe("refused");
+    // ("empty": not posted, and not kept with the reply either — fix round 2, finding 6.)
+    expect(await r.port.acknowledge(ticket, { text: "我先查一下。", reasoning: "" })).toBe("empty");
     expect((await db.query("select 1 from messages where conversation_id = $1 and client_txn like 'ack:%'", [e2.own])).rowCount).toBe(0);
   });
 
