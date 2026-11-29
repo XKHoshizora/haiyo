@@ -181,7 +181,7 @@ interface RKey {
   who: string;
 }
 interface RClar {
-  asked: Set<string>;
+  asked: ReadonlySet<string>;
   replyAt: number;
   firstContact: string | null;
 }
@@ -544,7 +544,7 @@ describe("resolver v4: production equals the independent reference", () => {
       const rows = clar?.rows ?? w.rows;
       const ref = reference(parts, rows, verdict, clar?.c);
       const got = resolveText(parts, rows, verdict, clar?.c);
-      const mine = got.asked.map((k) => ({ kind: k.kind, key: k.key, who: k.who, ids: [...k.ids].sort() }));
+      const mine = got.asked.map((k) => ({ kind: k.kind as string, key: k.key, who: k.who, ids: [...k.ids].sort() }));
       const sortK = (xs: typeof mine) => [...xs].sort((p, q) => (`${p.kind}|${p.key}` < `${q.kind}|${q.key}` ? -1 : 1));
       const w1 = why(seed, parts, rows, clar ? `clarification ${JSON.stringify([...clar.c.asked])} replyAt ${clar.c.replyAt}` : "");
       expect(summary(got.decision), w1).toBe(ref.summary);
