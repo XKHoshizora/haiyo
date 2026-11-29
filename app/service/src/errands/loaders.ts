@@ -181,9 +181,11 @@ export async function loadReport(
 }
 
 /**
- * Fix round 4, item 4: whether the initiator's thread still holds something to read past its latest report's endpoint (none
+ * Fix round 4, items 4 and 5: whether the initiator's thread still holds something to read past its latest report's endpoint (none
  * written: from the opening) — a message of the thread whose cleaned text is not empty, in what the run that just ended was to cover
- * (`upTo`: a part it was not given). By the same reading as `loadReport`, so what it finds a next report is given.
+ * (`upTo`: a part it was not given) or, while the thread still listens, after it (a message that came while that run was queued or
+ * running and was not owed then: e.g. behind an empty late run that was counted against the cap). By the same reading as `loadReport`, so
+ * what it finds a next report is given.
  */
 export async function unreadInThread(q: Queryable, o: { errandId: string; upTo: number }): Promise<boolean> {
   const since = await initiatorSince(q, o.errandId);
@@ -194,7 +196,7 @@ export async function unreadInThread(q: Queryable, o: { errandId: string; upTo: 
          from errands e
          join messages m on m.conversation_id = e.conversation_id
         where e.id = $1 and ($2::bigint is null or m.seq > $2::bigint)
-          and m.seq <= $3
+          and (m.seq <= $3 or coalesce(e.listening_until > now(), false))
           and nullif(btrim(m.body ->> 'text'), '') is not null
           and ${READABLE("m")}
           and ${IN_THREAD("m")}

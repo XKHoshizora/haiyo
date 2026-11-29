@@ -145,6 +145,14 @@ describe("item 2: no target report at M1", () => {
   });
 });
 
+/** A file message of B's in S with no caption (nothing anyone said), and the late message it is (`lateMessage`). */
+const captionless = (e: SeededErrand, b: Actor, cfg: Config) =>
+  db.tx(async (t) => {
+    await lockConversation(t, e.s!);
+    await insertMessage(t, e.s!, b.id, "file", { attachment: { id: "00000000-0000-0000-0000-000000000002", name: "map.png", mime: "image/png", size: 10, inline: true } }, `b-file-${++txn}`);
+    return lateMessage(t, e.s!, b.id, cfg);
+  });
+
 /** What is owed of X in S queued now (X idle there), under S's row. */
 const takeX = (e: SeededErrand) =>
   db.tx(async (t) => {
@@ -249,5 +257,30 @@ describe("item 4: coverage is what was actually read", () => {
       [e.errand.id, e.s],
     );
     expect(end.rows[0]!.end).toBe(end.rows[0]!.fix);
+  });
+});
+
+describe("item 5: an empty late run loses nothing", () => {
+  it("one late report written, then a captionless file (a late run with nothing to read), then B's text → B's text still gets a late report", async () => {
+    const r = rig();
+    const a = await signUp(app, "Ea");
+    const b = await signUp(app, "Eb");
+    const e = await settled(a, b, { final: "written" });
+    await says(b, e.s!, "周日上午也可以。");
+    r.gateway.reply("对方后来说周日上午也可以。");
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(await reportsOf(e.errand.id)).toEqual([[1, "final"], [2, "late"]]);
+    // The captionless file owes a late report (slot two), queued at once ...
+    expect((await captionless(e, b, r.config))?.queued).not.toBe(null);
+    // ... and B's text arrives while that run is queued.
+    await says(b, e.s!, "其实周日全天都行。");
+    const calls = r.gateway.calls.length;
+    r.gateway.reply("对方又说周日全天都行。");
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(r.gateway.calls.length).toBe(calls);
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(said(r.gateway.calls.at(-1)!)).toEqual(["其实周日全天都行。"]);
+    expect(await r.worker.runOnce()).toBe(false);
+    expect(await reportsOf(e.errand.id)).toEqual([[1, "final"], [2, "late"], [3, "late"]]);
   });
 });
