@@ -1,11 +1,14 @@
 import type { FastifyBaseLogger } from "fastify";
 import { beforeEach, describe, expect, test } from "vitest";
+import type { Config } from "../src/config.ts";
 import type { Tx } from "../src/db.ts";
 import { deliver } from "../src/errands/deliver.ts";
+import { startNotesPass, notesPass, type NotesDeps } from "../src/errands/notes.ts";
 import { postOpening, recordAccepted, type PostDeps } from "../src/errands/opening.ts";
-import { addDelivery, endErrand } from "../src/errands/store.ts";
+import { addDelivery, endErrand, readErrand } from "../src/errands/store.ts";
 import { sweep } from "../src/errands/sweep.ts";
 import type { ErrandState } from "../src/errands/types.ts";
+import type { Judge } from "../src/judge/client.ts";
 import type { StoredMessage } from "../src/messages/model.ts";
 import { applyPolicy, interruptOthersRuns, removeContact, setBar } from "../src/social/agent-contacts.ts";
 import { blockPrincipal } from "../src/social/blocks.ts";
@@ -14,7 +17,7 @@ import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
-import { scriptedJudge } from "./helpers/judge.ts";
+import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
 
 /**
@@ -275,5 +278,99 @@ describe("2. the post re-checks the operator's disable under its locks", () => {
     const s = await held();
     clockMs = T0 + 10_000;
     expect(await postOpening(postDeps(), s.errand.id)).toBe("posted");
+  });
+});
+
+const notesConfig = (): Config => ({
+  ...app.deps.config,
+  judge: JUDGE,
+  errands: { ...app.deps.config.errands, enabled: true, useAt: 0.5, typedAt: 0.5, namedAt: 0.5, relatedAt: 0.5 },
+});
+/** Every batched question answered 0.9 (`use` of an ordinary note, `related` of a vault note); the vault note question left unanswered. */
+const allYes = (state: string, questions: readonly { key: string }[]): ScriptedAnswers =>
+  state.startsWith("{") ? Object.fromEntries(questions.map((q) => [q.key, 0.9])) : {};
+/** A judge that waits at its first call until `release()`; `entered` resolves once a call is waiting. */
+function gatedJudge() {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  let entered!: () => void;
+  const inside = new Promise<void>((r) => (entered = r));
+  const j: Judge = {
+    async ask(state, questions, signal) {
+      entered();
+      await gate;
+      return judge.answer(allYes).ask(state, questions, signal);
+    },
+  };
+  return { j, release, inside };
+}
+let queuedTold: unknown[] = [];
+const notesDeps = (j: Judge): NotesDeps => ({ db, judge: j, config: notesConfig(), log, afterCommit: (_id, o) => void queuedTold.push(o?.queued) });
+
+/** A drafting errand with the opening owed, an ordinary note and a vault note of A's (each would be listed: `use`, `related` with a vault card). */
+async function drafting(): Promise<SeededErrand> {
+  const s = await seedErrand(app, { a, b });
+  await db.query("update errands set initiator_owed = 'opening' where id = $1", [s.errand.id]);
+  await db.query("insert into owner_notes (owner_id, text, vault, updated_at) values ($1, '周六有空', false, now() - interval '1 day')", [a.id]);
+  await db.query("insert into owner_notes (owner_id, text, vault, updated_at) values ($1, '第一件事', true, now() - interval '1 day')", [a.id]);
+  return s;
+}
+const wroteNothing = async (s: SeededErrand) => {
+  expect((await db.query("select count(*)::int as n from errand_notes where errand_id = $1", [s.errand.id])).rows[0]!.n).toBe(0);
+  expect((await db.query("select kind from errand_deliveries where errand_id = $1 and kind = 'vault'", [s.errand.id])).rows).toEqual([]);
+  const e = (await readErrand(db, s.errand.id))!;
+  expect(e.notesRevision).toBe(-1);
+  expect([e.initiatorOwed, e.targetOwed]).toEqual([null, null]);
+  expect((await db.query("select count(*)::int as n from agent_runs where errand_id = $1", [s.errand.id])).rows[0]!.n).toBe(0);
+  expect(queuedTold).toEqual([]);
+};
+
+describe("3. a notes pass that finishes after the errand ended writes nothing", () => {
+  beforeEach(() => {
+    queuedTold = [];
+    clockMs = T0;
+  });
+
+  test("control: the same pass on a live errand lists both notes, offers the vault card and queues the opening", async () => {
+    const s = await drafting();
+    expect(await notesPass(notesDeps(judge.answer(allYes)), s.errand.id, 0, { full: "让阿默去商量一下" })).toBe("done");
+    expect((await db.query("select how from errand_notes where errand_id = $1 order by how", [s.errand.id])).rows).toEqual([{ how: "related" }, { how: "use" }]);
+    expect((await db.query("select count(*)::int as n from errand_deliveries where errand_id = $1 and kind = 'vault'", [s.errand.id])).rows[0]!.n).toBe(1);
+    expect(queuedTold).toHaveLength(1);
+  });
+
+  test("withdrawn while the pass waits on the judge → the pass is lost: no note listed, no vault card, nothing owed or queued", async () => {
+    const s = await drafting();
+    const { j, release, inside } = gatedJudge();
+    const pass = notesPass(notesDeps(j), s.errand.id, 0, { full: "让阿默去商量一下" });
+    await inside;
+    await db.tx((t) => endErrand(t, s.errand.id, "withdrawn", { by: a.id }));
+    release();
+    expect(await pass).toBe("lost");
+    await wroteNothing(s);
+  });
+
+  test("a pass the sweep started, the errand ended (lost) meanwhile → nothing written", async () => {
+    const s = await drafting();
+    const { j, release, inside } = gatedJudge();
+    const started: Array<Promise<unknown>> = [];
+    await sweep({ db, config: notesConfig(), log, now: () => clockMs, post: async () => {}, notesPass: (id) => void started.push(startNotesPass(notesDeps(j), id)) });
+    expect(started).toHaveLength(1);
+    await inside;
+    await db.tx((t) => endErrand(t, s.errand.id, "unavailable", { cause: "lost", side: "initiator" }));
+    release();
+    expect(await started[0]).toBe("lost");
+    await wroteNothing(s);
+  });
+
+  test("the sweep: an open thread past its lifetime with Y's answer owed and Y idle → expired, and no run is ever made for it", async () => {
+    const s = await seedErrand(app, { a, b, state: "open", nextSide: "target" });
+    await db.query("update errands set target_owed = 'answer', opened_at = $2 where id = $1", [s.errand.id, new Date(T0 - 72 * 3_600_000)]);
+    const told: unknown[] = [];
+    const swept = await sweep({ db, config: notesConfig(), log, now: () => clockMs, post: async () => {}, notesPass: () => {}, afterCommit: (_id, o) => void told.push(o?.queued) });
+    expect(swept).toMatchObject({ expired: 1, owed: 0 });
+    expect(await ending(s.errand.id)).toMatchObject({ state: "ended", end_reason: "expired" });
+    expect((await db.query("select count(*)::int as n from agent_runs where errand_id = $1", [s.errand.id])).rows[0]!.n).toBe(0);
+    expect(told.filter((q) => q !== undefined && q !== null)).toEqual([]);
   });
 });

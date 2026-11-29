@@ -421,6 +421,9 @@ export async function notesPass(
     await lockConversation(t, e.ownConversationId);
     const now = await lockErrand(t, errandId);
     if (!now || now.notesRevision >= revision) return false;
+    // The errand as it stands under its lock (fix round 5, item 3): still live and still at this pass's revision — withdrawn, ended (lost,
+    // declined, switched off…) or moved to another revision while the judge was asked → lost: no note listed, no vault card, nothing owed.
+    if (!(now.state === "drafting" || now.state === "holding" || now.state === "open") || now.revision !== revision) return false;
     // Still this pass's lease (the row is held): another worker took over after this one's ran out → lost, nothing written or cleared.
     const holder = await t.query<{ token: string | null }>(`select ${exactTs("notes_started_at")} as token from errands where id = $1`, [errandId]);
     if (holder.rows[0]?.token !== lease) return false;

@@ -58,16 +58,17 @@ const LIVE = ["drafting", "holding", "open"] as const;
 const isLive = (state: string): boolean => (LIVE as readonly string[]).includes(state);
 
 /**
- * One sweep. The conditions, in this order:
+ * One sweep. The conditions, in this order (numbered as below; expiry runs right after the switches):
  *  1. **the switches** (always): a live errand while `ERRANDS.enabled` or `SOCIAL.enabled` is off — or a cross-owner one while
  *     `ERRANDS.crossOwner` is off — → `unavailable (switch)`; a `done` errand that still listens with a report owed while a switch is off →
  *     the marker cleared (no run can be admitted), and for X's final never written the `done` line. Off (`ERRANDS.enabled` false): nothing
  *     else runs.
- *  2. **unfinished notes passes**: `drafting` with `notes_revision` behind and the lease free → the pass started again (`notesPass`);
+ *  6. **expired threads**: `open` past `opened_at + lifetimeHours` → `expired` — before any owed work is admitted (fix round 5, item 3);
+ *  2. **unfinished notes passes**: `drafting` with `notes_revision` behind and the lease free → the pass started again (`notesPass`; its
+ *     last transaction writes nothing once the errand is no longer live at that revision);
  *  3. **owed runs**: every marker whose Agent has no active run in that marker's conversation → that conversation's row → `takeOwed`;
  *  4. **due holds**: `holding` with `hold_until` reached → `post`;
  *  5. **lost drafts**: `drafting` with nothing owed and no active run → `unavailable (lost)`;
- *  6. **expired threads**: `open` past `opened_at + lifetimeHours` → `expired`;
  *  7. **due turns**: `open`, not idle, a side's turn due (under `turnsPerSide`), nothing owed, no active run of that side's Agent in S →
  *     `requeueOnce` (`answer` for Y, `step` for X); `spent` → `unavailable (lost)` on that side;
  *  8. **listening** past `listening_until` → cleared;
@@ -92,11 +93,12 @@ export async function sweep(deps: SweepDeps): Promise<Swept> {
   await step(() => switches(deps, on, swept));
   if (E.enabled) {
     if (on) {
+      // Expiry first (fix round 5, item 3): a thread past its lifetime is ended before any work owed on it could be admitted below.
+      await step(() => expiredThreads(deps, now, swept));
       await step(() => notesPasses(deps, swept));
       await step(() => owedRuns(deps, swept));
       await step(() => dueHolds(deps, now, swept));
       await step(() => lostDrafts(deps, swept));
-      await step(() => expiredThreads(deps, now, swept));
       await step(() => dueTurns(deps, swept));
       await step(() => stopListening(deps, now, swept));
     }
