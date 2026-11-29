@@ -9,6 +9,7 @@ import { lateMessage, runEnded } from "../src/errands/engine.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
 import { addReport, queueTurn, readErrand, settleErrand, stopListening, takeOwed } from "../src/errands/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
+import { exactTs } from "../src/memory/write.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 import { hermetic } from "./errands-b-config.ts";
@@ -275,6 +276,81 @@ describe("ruling 3: every report knows what it covers", () => {
       ["done", null, "late"],
     ]);
     expect((await readErrand(db, e.errand.id))!.initiatorLate).toBe(0);
+  });
+});
+
+describe("ruling 5: the report run gets the whole disclosed set", () => {
+  /** A's first instruction (revision 0) and a later one (revision 1) in A's own conversation; a listed note; a note listed but edited since. */
+  async function disclose(a: Actor, e: SeededErrand & { final: string | null }) {
+    const runId = e.final!;
+    await db.tx(async (t) => {
+      await lockConversation(t, e.own);
+      const first = await insertMessage(t, e.own, a.id, "text", { text: "去问问小林周末的安排" }, "own-i1");
+      const later = await insertMessage(t, e.own, a.id, "text", { text: "顺便问问能不能带狗" }, "own-i2");
+      for (const [m, rev, outcome] of [[first, 0, "started"], [later, 1, "extended"]] as const) {
+        await t.query(
+          "insert into errand_instructions (own_conversation_id, max_seq, call_seqs, ask_run_id, outcome, errand_id, revision) values ($1, $2, array[$2::bigint], $3, $4, $5, $6)",
+          [e.own, m.seq, runId, outcome, e.errand.id, rev],
+        );
+      }
+      await t.query("update errands set revision = 1, notes_revision = 1 where id = $1", [e.errand.id]);
+      await t.query("update agent_runs set errand_revision = 1 where id = $1", [runId]);
+      for (const [text, edited] of [["笔记：小林不吃辣", false], ["笔记：后来改过的", true]] as const) {
+        const note = await t.query<{ id: string }>("insert into owner_notes (owner_id, text, vault) values ($1, $2, false) returning id", [a.id, text]);
+        await t.query(
+          `insert into errand_notes (errand_id, revision, note_kind, note_id, note_version, vault, how)
+           select $1, 0, 'owner', o.id, ${exactTs("o.updated_at")}, false, 'use' from owner_notes o where o.id = $2`,
+          [e.errand.id, note.rows[0]!.id],
+        );
+        if (edited) await t.query("update owner_notes set text = '笔记：改过以后的', updated_at = now() + interval '1 second' where id = $1", [note.rows[0]!.id]);
+      }
+    });
+  }
+
+  it("the final: the approved opening as its own item, the owner's later instructions, the listed notes at their recorded versions, and the thread", async () => {
+    const r = rig();
+    const a = await signUp(app, "Ka");
+    const e = await settled(a, await signUp(app, "Kb"));
+    await disclose(a, e);
+    r.gateway.reply("对方说周六下午可以。");
+    expect(await r.worker.runOnce()).toBe(true);
+    const data = reportData(r.gateway.calls.at(-1)!);
+    expect(data.opening).toBe(OPENING.replace("，", ","));
+    expect(data.instructions).toEqual(["顺便问问能不能带狗"]);
+    // (The edited note is no longer at its recorded version: not in the set.)
+    expect(data.notes).toEqual(["笔记：小林不吃辣"]);
+    expect(said(r.gateway.calls.at(-1)!)).toEqual([OPENING.replace("，", ","), ANSWER.replace("，", ",")]);
+  });
+
+  it("a late report, whose range holds only B's new words, still has the opening and the instructions: never dependent on the bounded transcript", async () => {
+    const r = rig();
+    const a = await signUp(app, "La");
+    const b = await signUp(app, "Lb");
+    const e = await settled(a, b);
+    await disclose(a, e);
+    r.gateway.reply("对方说周六下午可以。");
+    expect(await r.worker.runOnce()).toBe(true);
+    await says(b, e.s!, "带狗没问题。");
+    r.gateway.reply("对方说带狗没问题。");
+    expect(await r.worker.runOnce()).toBe(true);
+    const data = reportData(r.gateway.calls.at(-1)!);
+    expect([data.opening, data.instructions, said(r.gateway.calls.at(-1)!)]).toEqual([OPENING.replace("，", ","), ["顺便问问能不能带狗"], ["带狗没问题。"]]);
+  });
+
+  it("a thread too long for the transcript's weight keeps the opening as its own item", async () => {
+    const r = rig();
+    const a = await signUp(app, "Ta");
+    const e = await settled(a, await signUp(app, "Tb"));
+    await db.tx(async (t) => {
+      await lockConversation(t, e.s!);
+      await insertMessage(t, e.s!, e.y, "text", { text: "很长的一段。".repeat(1500) }, "long-y");
+    });
+    await db.query("update agent_runs set covers_seq = (select max(seq) from messages where conversation_id = $2) where id = $1", [e.final, e.s]);
+    r.gateway.reply("对方说了很多。");
+    expect(await r.worker.runOnce()).toBe(true);
+    const data = reportData(r.gateway.calls.at(-1)!);
+    expect(said(r.gateway.calls.at(-1)!).some((t) => t.includes("我替主人"))).toBe(false);
+    expect(data.opening).toBe(OPENING.replace("，", ","));
   });
 });
 

@@ -109,6 +109,7 @@ import { lockAgent, lockAgentsOf, type AgentRow } from "./store.ts";
 import type { ErrandsDeps } from "../errands/seams.ts";
 import { runEnded } from "../errands/engine.ts";
 import { addReport, endErrand, lockErrand, reportWritten, takeOwed } from "../errands/store.ts";
+import { withoutLinksAndCalls } from "../errands/text.ts";
 import type { ErrandRow, ErrandStep, QueuedTurn, ReportKind } from "../errands/types.ts";
 import type { EndedRuns } from "./group-leave.ts";
 
@@ -1731,7 +1732,18 @@ export class DbAgentPort implements AgentPort {
     const system = reportSystemText(
       agent,
       { displayName: owner.rows[0]!.display_name },
-      { kind: state.errand_report ?? "final", to: { name: names.y, handle: names.yHandle }, notes: input.disclosed.notes.map((n) => n.text), thread: input.thread },
+      {
+        kind: state.errand_report ?? "final",
+        to: { name: names.y, handle: names.yHandle },
+        // Fix round 3, ruling 5: the whole disclosed set at the run's revision — the approved opening as its own item (never dependent on
+        // what of the thread fits), the owner's later instructions for this thread (an errand's first instruction is revision 0's, the one
+        // the opening carries out: `disclosedSet` orders them by revision), the listed notes that still hold at their recorded versions —
+        // and the thread's range (ruling 3). The opening is a message of S: through `withoutLinksAndCalls` as the thread is.
+        opening: input.disclosed.opening === null ? null : withoutLinksAndCalls(input.disclosed.opening).trim(),
+        instructions: input.disclosed.instructions.slice(1),
+        notes: input.disclosed.notes.map((n) => n.text),
+        thread: input.thread,
+      },
       now,
       config.siteTimezone,
     );
