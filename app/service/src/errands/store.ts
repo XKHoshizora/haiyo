@@ -511,7 +511,8 @@ export async function setNotesRevision(t: Tx, id: string, revision: number): Pro
 /**
  * The disclosed set: the opening shown whole, the owner's instructions (the text of A's messages at each instruction's `call_seqs`, joined
  * by a line break, in revision order), the listed notes that still hold (the note exists, is A's or X's, is at the stored version and is not
- * now in the vault unless A typed, named or said it), the four display names now and the two Agents' handles.
+ * now in the vault unless A typed, named or said it, and X may still read it NOW — X's memory on, and for A's notes X's shared notes on:
+ * integration part 3, item 3), the four display names now and the two Agents' handles.
  *
  * ONE revision R for every read: `o.revision`, else the errand's `revision` now; the result's `revision` is R. An instruction or a listed
  * note above R (or an instruction with no revision) is staged and is not in the set: an extension's instruction or note before
@@ -546,6 +547,7 @@ export async function disclosedSet(q: Queryable, id: string, o: { revision?: num
     `select en.note_kind as kind, en.note_id as id, en.note_version as version, n.vault, en.how, n.text
        from errand_notes en
        join errands e on e.id = en.errand_id
+       join agents xa on xa.principal_id = e.initiator_id
        join lateral (
          select o.vault, o.text, ${exactTs("o.updated_at")} as version from owner_notes o
           where en.note_kind = 'owner' and o.id = en.note_id and o.owner_id = e.owner_id
@@ -556,6 +558,9 @@ export async function disclosedSet(q: Queryable, id: string, o: { revision?: num
       where en.errand_id = $1 and en.revision <= $2 and en.how in ('use', 'typed', 'named', 'said')
         and n.version = en.note_version
         and (not n.vault or en.how in ('typed', 'named', 'said'))
+        -- Integration part 3, item 3: only while X may still read it (notes.ts candidatesOf's rule): its memory on, and for A's notes
+        -- its shared notes on.
+        and xa.memory and (en.note_kind = 'self' or xa.shared_notes)
       order by en.revision, en.note_kind, en.note_id`,
     [id, revision],
   );

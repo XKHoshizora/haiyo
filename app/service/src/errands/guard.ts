@@ -74,6 +74,12 @@ export interface GuardState {
    * errand, so the same state reads the same ids at the acceptance and at the post.
    */
   undone: string;
+  /**
+   * X's memory permission now (integration part 3, item 3): `memory:shared_notes`, e.g. `true:false`. What the disclosed set supplies of the
+   * listed notes depends on it (store.ts `disclosedSet`), so it is part of the recorded basis: a change between the acceptance and the post
+   * → nothing posted, redrafted once.
+   */
+  access: string;
 }
 
 /**
@@ -104,6 +110,7 @@ export async function guardState(q: Pick<Db, "query">, errandId: string, revisio
     `with e as (
        select e.id, e.owner_id, e.initiator_id, coalesce($2::int, e.revision) as revision, e.revision as now_revision, e.state, e.opening_attempt,
               coalesce((select new_notes from accounts where principal_id = e.owner_id), 'auto') as new_notes,
+              (select coalesce(a.memory, false)::text || ':' || coalesce(a.shared_notes, false)::text from agents a where a.principal_id = e.initiator_id) as access,
               (select coalesce(string_agg(c.id::text, ',' order by c.id), '') from memory_changes c
                 where c.owner_id = e.owner_id and c.status = 'undone' and c.resolved_at >= e.created_at - interval '1 day'
                   and (c.agent_id = e.initiator_id or c.ops @> '[{"kind": "owner"}]'::jsonb)) as undone
@@ -133,8 +140,8 @@ export async function guardState(q: Pick<Db, "query">, errandId: string, revisio
          select g.vault, ${exactTs("g.updated_at")} from agent_notes g where en.note_kind = 'self' and g.id = en.note_id and g.agent_id = e.initiator_id
        ) n on true
      union all
-     -- The errand's own row; its \`text\` carries \`undone\`.
-     select 'errand', e.id::text, e.undone, false, false, now(), null, null, null, e.state, e.now_revision, e.opening_attempt from e`,
+     -- The errand's own row; its \`text\` carries \`undone\`, its \`how\` X's memory permission (\`access\`).
+     select 'errand', e.id::text, e.undone, false, false, now(), null, e.access, null, e.state, e.now_revision, e.opening_attempt from e`,
     [errandId, revision ?? null],
   );
   const head = rows.find((r) => r.kind === "errand");
@@ -151,7 +158,7 @@ export async function guardState(q: Pick<Db, "query">, errandId: string, revisio
     items.push({ kind: r.kind, id: r.id, text: r.text, vault: r.vault === true, unjudged: r.unjudged, updatedAt: r.updated_at, version: r.version ?? "" });
   }
   listed.sort((x, y) => `${x.kind}:${x.id}`.localeCompare(`${y.kind}:${y.id}`));
-  return { items, listed, state: head.state!, revision: head.revision!, attempt: head.attempt!, undone: head.text };
+  return { items, listed, state: head.state!, revision: head.revision!, attempt: head.attempt!, undone: head.text, access: head.how ?? "" };
 }
 
 /** The shortest number of a vault note or hearsay item the guard holds a text to (a date is held whatever its digits). */

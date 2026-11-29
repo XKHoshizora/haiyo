@@ -430,9 +430,10 @@ const spentKey = (runId: string): string => `errand-rewritten:${runId}`;
  * (`undone`, which only grows: an undo that puts an old version back is a change). Equal records: nothing the checks read has moved, in
  * any way, since — an item added, gone, edited, released, moved into or out of the vault, a note listed differently, the revision, an undo.
  */
-function basisHash(s: Pick<GuardState, "revision" | "listed" | "items" | "undone">): string {
+function basisHash(s: Pick<GuardState, "revision" | "listed" | "items" | "undone" | "access">): string {
   const items = s.items.map((i) => [i.kind, i.id, i.version, i.unjudged] as const).sort((x, y) => (`${x[0]}:${x[1]}` < `${y[0]}:${y[1]}` ? -1 : 1));
-  const body = JSON.stringify([s.revision, s.listed.map((l) => [l.kind, l.id, l.how, l.listedVersion, l.version, l.vault]), items, s.undone]);
+  // (Integration part 3, item 3: X's memory permission, `access`, which decides what of the listed notes the disclosed set supplies.)
+  const body = JSON.stringify([s.revision, s.listed.map((l) => [l.kind, l.id, l.how, l.listedVersion, l.version, l.vault]), items, s.undone, s.access]);
   return createHash("sha256").update(body, "utf8").digest("hex");
 }
 
