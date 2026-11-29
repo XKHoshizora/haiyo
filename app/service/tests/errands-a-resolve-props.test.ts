@@ -585,8 +585,11 @@ describe("resolver v4: properties (R-j scopes)", () => {
       const clar = chance(r, 0.3) ? clarification(r, w) : null;
       const parts = clar?.parts ?? messages(r, w);
       const rows = clar?.rows ?? w.rows;
-      const reference1 = summary(resolveText(structuredClone(parts), structuredClone(rows), verdict, clar ? { ...clar.c, asked: new Set(clar.c.asked) } : undefined).decision);
+      // Something else decided first on the same text (other rows, other verdicts): no state may carry over. The expected decision is
+      // the independent reference's.
       resolveText(parts, other.rows, judgeFor(seed + 7));
+      const reference1 = reference(parts, rows, verdict, clar?.c).summary;
+      expect(summary(resolveText(structuredClone(parts), structuredClone(rows), verdict, clar ? { ...clar.c, asked: new Set(clar.c.asked) } : undefined).decision), why(seed, parts, rows)).toBe(reference1);
       const first = summary(resolveText(parts, rows, verdict, clar?.c).decision);
       resolveText(parts, shuffle(r, other.rows), judgeFor(seed + 9));
       const again = summary(resolveText(parts, shuffle(r, rows), verdict, clar?.c).decision);
