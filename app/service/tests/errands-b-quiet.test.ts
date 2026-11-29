@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { appendFileSync, existsSync } from "node:fs";
 import pg from "pg";
 import { describe, expect, it } from "vitest";
@@ -33,6 +34,20 @@ interface Counted {
   locks: number;
 }
 
+/**
+ * A statement's shape: its text with every literal made `?` (quoted strings, numbers not a parameter's) and its white space collapsed —
+ * what is the same statement whatever values it was sent with (fix round 2, ruling 10).
+ */
+const shapeOf = (text: string): string =>
+  text
+    .replace(/'(?:[^']|'')*'/g, "?")
+    .replace(/(?<![$\w])\d+(?:\.\d+)?\b/g, "?")
+    .replace(/\s+/g, " ")
+    .trim();
+
+/** The set of statement shapes the last `counted` saw, sorted. */
+let lastShapes: string[] = [];
+
 /** Everything sent to the database while `fn` runs and until the app is quiet again: how many statements, how many take row locks. */
 async function counted(fn: () => Promise<unknown>): Promise<Counted> {
   const texts: string[] = [];
@@ -54,6 +69,7 @@ async function counted(fn: () => Promise<unknown>): Promise<Counted> {
   // (To see which statements differ: QUIET_DUMP=<file> appends every statement's first 160 characters to that file.)
   const DUMP = import.meta.url.includes("/.work/base/") ? ".work/base.txt" : ".work/head.txt";
   if (existsSync(".work/quiet-dump.on")) appendFileSync(DUMP,`${texts.map((t) => t.replace(/\s+/g, " ").slice(0, 160)).join("\n")}\n----\n`);
+  lastShapes = [...new Set(texts.map(shapeOf))].sort();
   return { statements: texts.length, locks: texts.filter((t) => LOCK.test(t)).length };
 }
 
@@ -85,9 +101,53 @@ const BEFORE: Record<string, Counted> = {
   interjection: { statements: 19, locks: 4 },
 };
 
+/**
+ * Fix round 2, ruling 10: besides the totals, the SET of statement shapes (`shapeOf`) of each scenario equals 070c83b's — so that no
+ * statement replaced by another can hide behind an equal count. Measured the same way as the counts: this file run against 070c83b's copy
+ * dumped each scenario's sorted set; its sha256 (first 16 hex digits) is below. The feature changed some statements' TEXT without adding,
+ * removing or replacing any; each such change is one entry of `KNOWN`, which turns the statement's shape now back into its shape on
+ * 070c83b (a column it also returns, a predicate it also holds). Anything else — a statement more, one fewer, another in its place, another
+ * change of text — changes the set.
+ */
+const BEFORE_SHAPES: Record<string, string> = {
+  own: "8512131c71fca0d9",
+  ownTool: "1998e5607361f537",
+  group: "eb73efba527c8d9a",
+  social: "9b2527d13646e57a",
+  pause: "3f614528c090573a",
+  interjection: "7e77e9dc027f274d",
+};
+const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> = [
+  ["case when $11::boolean and m.sender_id = $1 then r.id::text end as run_id, ", "", "B11: the context's page read also returns the posting run's id"],
+  [" and ((m.body -> ?) is distinct from ?::jsonb)", "", "B3: the page, the calls seen and the Agent's search leave out reports (`notReport`)"],
+  [" and r.errand_id is null) as foldable", ") as foldable", "B4a: an errand run is never folded into"],
+  ["errand_id, errand_step, errand_report, errand_turn, errand_revision, errand_thread_seq::text as errand_thread_seq, ", "", "B2a: the run's state read also returns its errand columns"],
+  [", errand_id, errand_step, errand_turn, errand_revision, errand_thread_seq::text as errand_thread_seq from agent_runs where id = $1", " from agent_runs where id = $1", "B2b: the post's run read also returns its errand columns"],
+  ["r.auto_attempt, r.errand_id, ", "r.auto_attempt, ", "fix round 1, ruling a: the claim returns the run's errand id (no read of it later)"],
+  [
+    " and r.agent_id = $3 returning r.id, r.status, r.error, r.resets_at, r.dismissed_at, r.conversation_id, r.agent_id, r.errand_id, r.errand_step, r.errand_report",
+    " returning r.id, r.status, r.error, r.resets_at, r.dismissed_at, r.conversation_id",
+    "fix round 1 ruling e and fix round 2 ruling 5: a pause cancels only its Agent's runs, and says which served an errand",
+  ],
+  ["and status = ? and agent_id = $3 returning id", "and status = ? returning id", "fix round 1, ruling e: a pause marks only its Agent's runs"],
+  [", r.owner_id, r.agent_id, r.errand_id, r.errand_step, r.errand_report", ", r.owner_id", "B2b: an interjection says which cancelled runs served an errand"],
+];
+const asBefore = (shape: string): string => KNOWN.reduce((s, [now, before]) => s.split(now).join(before), shape);
+const setHash = (shapes: readonly string[]): string => createHash("sha256").update([...new Set(shapes)].sort().join("\n")).digest("hex").slice(0, 16);
+
 const check = (name: string, now: Counted) => {
   console.log(`QUIET ${name} ${JSON.stringify(now)}`);
+  // (Measuring: while `.work/quiet-shapes.on` exists, each scenario's shapes are appended as one JSON line to `.work/shapes-base.jsonl`
+  // when this file runs from the baseline's copy, else to `.work/shapes-head.jsonl`.)
+  if (existsSync(".work/quiet-shapes.on")) {
+    appendFileSync(import.meta.url.includes("/.work/base/") ? ".work/shapes-base.jsonl" : ".work/shapes-head.jsonl", `${JSON.stringify({ name, shapes: lastShapes })}\n`);
+  }
   expect([name, now]).toEqual([name, BEFORE[name]]);
+  // (On the baseline's own copy the shapes are what was measured; `asBefore` changes none of them.)
+  const shapes = lastShapes.map(asBefore);
+  const hash = setHash(shapes);
+  if (hash !== BEFORE_SHAPES[name]) console.log(`QUIET ${name} shapes (as before):\n${shapes.join("\n")}`);
+  expect([name, hash]).toEqual([name, BEFORE_SHAPES[name]]);
 };
 
 describe("with errands off, ordinary work makes the statements it made before the feature", () => {
