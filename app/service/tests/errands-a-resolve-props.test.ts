@@ -732,7 +732,8 @@ describe("resolver v4: properties (R-j scopes)", () => {
       }
     }
     expect(switched).toBeGreaterThan(25);
-  });
+    // (24 000 seeds, every boundary of a short text: 14–25 s on this machine under the suite's load — its own limit, not the default 15 s.)
+  }, 120_000);
 
   test("B4 typed (R-g): a selected Agent has a key that occurs in the judged text (by the reference's scan) and passed; by name, that key has an untainted occurrence — the owner's own Agents included", () => {
     let checked = 0;
