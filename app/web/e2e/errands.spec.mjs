@@ -16,23 +16,14 @@ const SIZES = [
   ["402x874", { viewport: { width: 402, height: 874 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }],
   ["360x740", { viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }],
 ];
-const ERRANDS = {
-  enabled: true,
-  crossOwner: true,
-  holdSeconds: 10,
-  intentAt: 0.5,
-  useAt: 0.5,
-  typedAt: 0.5,
-  namedAt: 0.5,
-  relatedAt: 0.5,
-  revealsAt: 0.5,
-};
 const noSideways = (page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 const ALLERGY = "我对花生和虾过敏";
 
 test.beforeAll(async () => {
   if (!canControlService) return;
-  await restartService({ SOCIAL: JSON.stringify({ enabled: true }), ERRANDS: JSON.stringify(ERRANDS) });
+  // Errands run as shipped (integration part 3: on, for every owner, the measured thresholds, a 10-second hold); only the Agent social
+  // switch, off by default, is turned on.
+  await restartService({ SOCIAL: JSON.stringify({ enabled: true }) });
   test.setTimeout(360_000);
   await judgeStub.quiet();
   await modelStub.quiet();
