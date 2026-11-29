@@ -1,7 +1,7 @@
 import type { Config } from "../config.ts";
 import { VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Queryable } from "../db.ts";
-import { notAcknowledgement } from "../messages/model.ts";
+import { notAcknowledgement, notReport } from "../messages/model.ts";
 import { cleanText } from "./clean.ts";
 import { languageRule, type MemoryLanguage } from "./language.ts";
 import { getMemoryLanguage, listAgentNotes, listOwnerNotes, notesFor, roomOf, type Note, type NoteKind } from "./store.ts";
@@ -30,9 +30,11 @@ export const EXPLICIT = new RegExp([REMEMBER, ASKS_TO_FORGET, ASKS_TO_LOCK].map(
 
 /**
  * What a message row (`m`) must be to be read at all: it has text, and is not a greeting the server wrote, nor an Agent's
- * acknowledgement (`我先查一下。`: it says nothing worth remembering; the answer after it is read as any reply).
+ * acknowledgement (`我先查一下。`: it says nothing worth remembering; the answer after it is read as any reply), nor an errand's report
+ * (`notReport`, errands A10: a report is inert, never the Agent's own words, and in no memory review; hearsay.ts reads groups, where no
+ * report is ever delivered, so it reads exactly what it read).
  */
-export const UNSPOKEN = `coalesce(m.body ->> 'text', '') <> '' and (m.body -> 'fixed') is distinct from 'true'::jsonb and ${notAcknowledgement("m")}`;
+export const UNSPOKEN = `coalesce(m.body ->> 'text', '') <> '' and (m.body -> 'fixed') is distinct from 'true'::jsonb and ${notAcknowledgement("m")} and ${notReport("m")}`;
 
 /** A note the review model can name (`n1`…): where it is, what it says and whether it is in the vault. */
 export interface RefNote {

@@ -11,7 +11,7 @@ import { AGENT_CARD_COLUMNS, agentCardOf, type AgentCard, type AgentCardRow } fr
 import { discoverableSql } from "../social/reach.ts";
 import { guardHit } from "./guard.ts";
 import { withoutLinksAndCalls } from "./text.ts";
-import type { DeliveryKind, EndCause, EndReason, ErrandState, LineCode } from "./types.ts";
+import type { DeliveryKind, EndCause, EndReason, ErrandState, LineCode, ReportKind } from "./types.ts";
 
 /**
  * Errands (托办), lane A, A8a: the outbox and the cards' wire (docs/design/2026-11-28-errands-plan.md, A8a; v2 §3.4–§3.6; T9–T11; X17,
@@ -69,7 +69,7 @@ const DELIVERY_COLUMNS = "d.id, d.errand_id, d.owner_id, d.agent_id, d.kind, d.c
 interface Delivered {
   conversationId: string;
   ownerId: string;
-  messages: Array<{ message: StoredMessage; kind: DeliveryKind; code: string; deliveryId: string }>;
+  messages: Array<{ message: StoredMessage; kind: DeliveryKind; code: string; deliveryId: string; reportKind?: ReportKind }>;
 }
 
 /** Whether errands are switched on for the outbox (absent config: on). */
@@ -81,11 +81,11 @@ const switchedOn = (deps: Pick<DeliverDeps, "config">): boolean => deps.config?.
  * mentions stored; the rest as system notices, whose stored body is only `event`, `actorId`, `errandId`, `text` and, for the vault card
  * `revision`, for a line `code` and `n`.
  */
-async function messageOf(t: Tx, conversationId: string, d: DeliveryRow): Promise<StoredMessage> {
+async function messageOf(t: Tx, conversationId: string, d: DeliveryRow): Promise<{ message: StoredMessage; reportKind?: ReportKind }> {
   const txn = deliveryTxn({ errandId: d.errand_id, kind: d.kind, code: d.code, n: d.n });
   if (d.kind === "report") {
-    const { rows } = await t.query<{ text: string; conversation_id: string | null }>(
-      "select r.text, e.conversation_id from errand_reports r join errands e on e.id = r.errand_id where r.id = $1",
+    const { rows } = await t.query<{ text: string; kind: ReportKind; conversation_id: string | null }>(
+      "select r.text, r.kind, e.conversation_id from errand_reports r join errands e on e.id = r.errand_id where r.id = $1",
       [d.report_id],
     );
     const r = rows[0];
@@ -95,7 +95,7 @@ async function messageOf(t: Tx, conversationId: string, d: DeliveryRow): Promise
       ...(r.conversation_id === null ? {} : { errand: { id: d.errand_id, conversationId: r.conversation_id } }),
       report: true,
     };
-    return insertMessage(t, conversationId, d.agent_id, "text", body, txn, null);
+    return { message: await insertMessage(t, conversationId, d.agent_id, "text", body, txn, null), reportKind: r.kind };
   }
   const event: SystemEvent =
     d.kind === "card"
@@ -106,7 +106,7 @@ async function messageOf(t: Tx, conversationId: string, d: DeliveryRow): Promise
           ? { event: "errand_vault", actorId: d.agent_id, errandId: d.errand_id, revision: d.n }
           : { event: "errand_line", actorId: d.agent_id, errandId: d.errand_id, code: d.code as LineCode, n: d.n };
   const text = await renderNotice(t, conversationId, event);
-  return insertMessage(t, conversationId, d.agent_id, "system", { ...event, text }, txn, null);
+  return { message: await insertMessage(t, conversationId, d.agent_id, "system", { ...event, text }, txn, null) };
 }
 
 /**
@@ -164,10 +164,10 @@ export const unpublishedKey = (deliveryId: string): string => `errand-unpublishe
  * one that stands is a delivery a crash left unpublished (fix round 3, finding 5: durable for A12).
  */
 async function storeDelivery(t: Tx, conversationId: string, d: DeliveryRow): Promise<Delivered["messages"][number] & { deliveryId: string }> {
-  const message = await messageOf(t, conversationId, d);
+  const { message, reportKind } = await messageOf(t, conversationId, d);
   await t.query("update errand_deliveries set message_id = $2 where id = $1", [d.id, message.id]);
   await t.query("insert into errand_marks (key) values ($1) on conflict (key) do nothing", [unpublishedKey(d.id)]);
-  return { message, kind: d.kind, code: d.code, deliveryId: d.id };
+  return { message, kind: d.kind, code: d.code, deliveryId: d.id, ...(reportKind ? { reportKind } : {}) };
 }
 
 /**
@@ -199,7 +199,9 @@ export async function publishDelivered(deps: Pick<DeliverDeps, "db" | "conversat
 /** After a delivery committed: the messages to their sockets, B's card to its phones, an ending counted, and the cards drawn again. */
 async function afterDelivered(deps: DeliverDeps, errandId: string, done: Delivered): Promise<void> {
   deps.conversations?.publish({ messages: done.messages.map((m) => m.message), conversations: [] }, deps.log);
-  for (const { message, kind, code } of done.messages) {
+  for (const { message, kind, code, reportKind } of done.messages) {
+    // A report delivered (A10): its kind and side (`code`), never an id or a word of it.
+    if (kind === "report") deps.log.info({ metric: "errand_report", kind: reportKind ?? "unknown", side: code }, "an errand's report was delivered");
     if (kind === "received") deps.push?.errandReceived({ conversationId: done.conversationId, ownerId: done.ownerId, seq: message.seq });
     if (kind === "line" && ENDING.has(code)) {
       const reason = code === "done" ? "done" : ((await deps.db.query<{ end_reason: EndReason | null }>("select end_reason from errands where id = $1", [errandId])).rows[0]?.end_reason ?? "unknown");

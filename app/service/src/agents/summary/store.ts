@@ -1,6 +1,6 @@
 import { VISIBLE_JOIN } from "../../conversations/store.ts";
 import type { Queryable } from "../../db.ts";
-import { notAcknowledgement, type AttachmentRef } from "../../messages/model.ts";
+import { notAcknowledgement, notReport, type AttachmentRef } from "../../messages/model.ts";
 import { postingRun } from "../../messages/read.ts";
 import { handleOf } from "../../principals/store.ts";
 import { DISPLAY_NAME_MAX } from "../../schemas.ts";
@@ -24,7 +24,8 @@ import { fitted, hasItems, SECTIONS, shownForm, whoIn, type Item, type Passage, 
 /**
  * Whose messages are read for Agent `agentId`'s summary of `conversationId` (`group`: a group's), with the Agent as reader
  * (`VISIBLE_JOIN`: nothing from before it joined): in its own conversation its owner's (`ownerId`) and its own, in a group
- * everyone's; text and file messages only, never a notice nor the fixed greeting.
+ * everyone's; text and file messages only, never a notice nor the fixed greeting, nor an errand's report (`notReport`: a report is
+ * inert and in no summary, errands A10; a reply's context leaves it out alike — lane B's agents/context.ts — so the places agree).
  */
 export interface PlacedReader {
   agentId: string;
@@ -37,7 +38,7 @@ export interface PlacedReader {
 const PLACED_FROM = `from messages m ${VISIBLE_JOIN}
   left join agent_runs r on m.sender_id = $1 and ${postingRun("m", "r")}`;
 const PLACED_WHERE = `where m.conversation_id = $2 and m.kind in ('text', 'file') and (m.body -> 'fixed') is distinct from 'true'::jsonb
-    and ${notAcknowledgement("m")}
+    and ${notAcknowledgement("m")} and ${notReport("m")}
     and m.seq > $3 and coalesce(r.covers_seq, m.seq) > $3 and coalesce(r.covers_seq, m.seq) <= $4
     and ($5::boolean or m.sender_id in ($1, $6))`;
 
