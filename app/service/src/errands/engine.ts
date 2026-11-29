@@ -21,11 +21,13 @@ export type RunEndedResult = Awaited<ReturnType<RunEnded>>;
 
 /**
  * Why a run that ended `end` ends its errand at once (never tried again: plan T34, T37): its owner's money (`no_quota`), its Agent
- * paused or deleted, its model gone. Null for anything else.
+ * paused or deleted, its model gone — or its model's context unable to hold what the run must be given whole (`context_too_small`: no
+ * call was made, and a second try would find the same; fix round 2, ruling 3: an opening whose instruction does not fit whole). The plan
+ * names no state for that; it is `unavailable` with the cause `model`. Null for anything else.
  */
 export function causeOf(end: RunEnd): EndCause | null {
   if (end.status === "failed" && end.error === "no_quota") return "money";
-  if (end.status === "failed" && end.error === "model_gone") return "model";
+  if (end.status === "failed" && (end.error === "model_gone" || end.error === "context_too_small")) return "model";
   if (end.status === "cancelled" && end.error === "agent_paused") return "paused";
   if (end.status === "cancelled" && end.error === "agent_deleted") return "deleted";
   return null;
@@ -89,8 +91,8 @@ export async function lateMessage(
   senderId: string,
   config: { errands: { lateReports: number } },
 ): Promise<{ queued: QueuedTurn | null } | null> {
-  const listening = await t.query<{ id: string; at: Date }>(
-    "select id, now() as at from errands where conversation_id = $1 and state = 'done' and listening_until > now() order by created_at desc, id desc limit 1",
+  const listening = await t.query<{ id: string }>(
+    "select id from errands where conversation_id = $1 and state = 'done' and listening_until > now() order by created_at desc, id desc limit 1",
     [conversationId],
   );
   const found = listening.rows[0];
@@ -98,7 +100,9 @@ export async function lateMessage(
   const id = found.id;
   await lockAgentsOf(t, conversationId);
   const e = await lockErrand(t, id);
-  if (!e || e.state !== "done" || e.conversationId !== conversationId || e.listeningUntil === null || e.listeningUntil.getTime() <= found.at.getTime()) return { queued: null };
+  // Still listening, compared in PostgreSQL at full precision (fix round 2, ruling 4: never through a millisecond `Date`).
+  const still = e ? (await t.query<{ on: boolean }>("select coalesce(listening_until > now(), false) as on from errands where id = $1", [id])).rows[0]?.on === true : false;
+  if (!e || e.state !== "done" || e.conversationId !== conversationId || !still) return { queued: null };
   const writer: Side | null = e.ownerId === e.targetOwnerId ? null : senderId === e.ownerId ? "initiator" : senderId === e.targetOwnerId ? "target" : null;
   // At M1 only the initiator writes reports: only a message of the target's side owes one.
   if (writer !== "target") return { queued: null };

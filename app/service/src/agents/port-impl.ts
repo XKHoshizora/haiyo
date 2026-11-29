@@ -47,8 +47,8 @@ import {
   type Speaker,
 } from "./context.ts";
 import { maxCallsOf } from "./replay.ts";
-import { contextBudget, holdsNewest, partText, type ContextEntry } from "./runtime/context.ts";
-import { loadOpening, loadReport } from "../errands/loaders.ts";
+import { contextBudget, holdsNewest, minimalTokens, partText, type ContextEntry } from "./runtime/context.ts";
+import { loadOpening, loadReport, type OpeningLoad } from "../errands/loaders.ts";
 import { FINAL_LINE, RESULT_FRAMING_BYTES } from "./runtime/loop.ts";
 import { openingText, postAsAgent, standingAcknowledgement, type AgentReply } from "./conversation.ts";
 import { namePartCalls } from "./mentions.ts";
@@ -1627,23 +1627,27 @@ export class DbAgentPort implements AgentPort {
     if (input.instruction === "") return { end: BUSY };
     const owner = await t.query<{ display_name: string }>("select display_name from principals where id = $1", [agent.ownerId]);
     const names = input.disclosed.names;
-    const about = { to: { name: names.y, handle: names.yHandle }, notes: input.disclosed.notes.map((n) => n.text) };
-    const systemWith = (tools: string | null) => openingSystemText(agent, { displayName: owner.rows[0]!.display_name }, about, now, config.siteTimezone, tools);
-    const entries: ContextEntry[] = [...input.history.map((h) => ({ role: h.role, text: h.text, attachment: null })), { role: "user", text: input.instruction, attachment: null }];
+    // Fix round 2, ruling 3: the instruction is the request's one turn, whole (never cut, never merged with an earlier message of A's);
+    // the earlier conversation is data in the system text (`openingSystemText`'s `history`).
+    const instruction: ContextEntry = { role: "user", text: input.instruction, attachment: null };
+    const systemWith = (tools: string | null, history: OpeningLoad["history"]) =>
+      openingSystemText(agent, { displayName: owner.rows[0]!.display_name }, { to: { name: names.y, handle: names.yHandle }, notes: input.disclosed.notes.map((n) => n.text), history }, now, config.siteTimezone, tools);
     const loadedWith = (system: SystemText, reserved: number): LoadedContext => ({
       system,
       speakers: [],
       mark: null,
       budget: contextBudget(resolved.contextTokens, resolved.call.maxOutputTokens, system, planned, reserved),
       planRatio: planned,
-      entries,
-      places: [...input.history.map((h) => h.seq), input.instructionSeq],
+      entries: [instruction],
+      places: [input.instructionSeq],
       attachments: new Map(),
       topicStart: 0,
       leftOut: null,
       summary: null,
       refs: null,
     });
+    /** Whether the instruction fits WHOLE in what `loaded` leaves it (`minimalTokens`: never `holdsNewest`'s minimum, which cuts it). */
+    const whole = (loaded: LoadedContext): boolean => minimalTokens(instruction, loaded.planRatio) <= loaded.budget;
     const covers = Number(state.covers_seq ?? 0);
     const basis = basisOf(state, agent, levelOf(agent, state.lane, false));
     const plain = { basis, resolved, key, ratio, covers, told: false, forOthers: false, social: null };
@@ -1651,20 +1655,24 @@ export class DbAgentPort implements AgentPort {
     // that can use them, a toolbox), reserved in the plan as any reply's tools are; when they do not fit, none.
     let offer: Offer | null = errand.openingAttempt === 1 && config.tools.enabled && resolved.tools && this.deps.toolbox ? this.deps.toolbox.offer(run, { place: "own", errand: "opening" }) : null;
     if (offer !== null && offer.tools.length === 0) offer = null;
-    if (offer !== null) {
-      const system = systemWith(OWN_WORDS_RULES);
-      const definitions = estimateTokens(JSON.stringify(offer.tools), planned * TOOL_TEXT_FACTOR) + TOOL_PREAMBLE_TOKENS;
-      const first = loadedWith(system, definitions);
-      const reserved = definitions + estimateTokens(`\n\n${FINAL_LINE}`, planned) + resultReserve(config.tools.resultMaxWeight, planned, first.budget);
-      const loaded = loadedWith(system, reserved);
-      if (holdsNewest(loaded.entries, loaded.budget, loaded.planRatio)) {
-        const refs = new RunRefs({}, false);
-        return { ...plain, loaded, offer, reserved, withoutTools: systemWith(null).text, tools: { refs, heardTo: covers } };
+    // What fits, in this order: the history with the tool, the history alone, then (when there was a history) the same without it. The
+    // first that leaves the instruction whole is made; none → no call, and the errand ends (engine.ts `causeOf`: `context_too_small`).
+    for (const history of input.history.length > 0 ? [input.history, []] : [input.history]) {
+      if (offer !== null) {
+        const system = systemWith(OWN_WORDS_RULES, history);
+        const definitions = estimateTokens(JSON.stringify(offer.tools), planned * TOOL_TEXT_FACTOR) + TOOL_PREAMBLE_TOKENS;
+        const first = loadedWith(system, definitions);
+        const reserved = definitions + estimateTokens(`\n\n${FINAL_LINE}`, planned) + resultReserve(config.tools.resultMaxWeight, planned, first.budget);
+        const loaded = loadedWith(system, reserved);
+        if (whole(loaded)) {
+          // Ruling 2: what it may search ends where its history does — at the instruction (never what the run covers: A's later words).
+          return { ...plain, loaded, offer, reserved, withoutTools: systemWith(null, history).text, tools: { refs: new RunRefs({}, false), heardTo: input.instructionSeq } };
+        }
       }
+      const loaded = loadedWith(systemWith(null, history), 0);
+      if (whole(loaded)) return { ...plain, loaded, offer: null, reserved: 0, withoutTools: null, tools: null };
     }
-    const loaded = loadedWith(systemWith(null), 0);
-    if (!holdsNewest(loaded.entries, loaded.budget, loaded.planRatio)) return { end: TOO_SMALL };
-    return { ...plain, loaded, offer: null, reserved: 0, withoutTools: null, tools: null };
+    return { end: TOO_SMALL };
   }
 
   /**

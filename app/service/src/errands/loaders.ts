@@ -123,8 +123,6 @@ export async function loadOpening(
   const none = { disclosed, instruction, instructionSeq, history: [], replies: { read: 0, skipped: 0 } };
   if (o.attempt === 2 || instructionSeq === 0) return none;
   const topic = (await stayOf(q, o.agentId, o.ownConversationId))?.topic ?? 0;
-  const mark = await q.query<{ at: Date }>("select at from errand_marks where key = 'material_since'");
-  const since = mark.rows[0]?.at ?? null;
   const history: OpeningTurn[] = [];
   let read = 0;
   let skipped = 0;
@@ -135,20 +133,21 @@ export async function loadOpening(
     const page = await q.query<{ seq: string; sender_id: string; text: string | null; clean: boolean; after_mark: boolean }>(
       `select m.seq::text as seq, m.sender_id, m.body ->> 'text' as text,
               not (m.body ?| $6::text[]) as clean,
-              coalesce(m.created_at > $7::timestamptz, false) as after_mark
+              coalesce(m.created_at > (select k.at from errand_marks k where k.key = 'material_since'), false) as after_mark
          from messages m
         where m.conversation_id = $1 and m.seq < $2 and m.seq > $3 and m.kind = 'text'
           and m.sender_id in ($4, $5) and (m.body -> 'fixed') is distinct from 'true'::jsonb
-          and not (m.seq = any($8::bigint[]))
+          and not (m.seq = any($7::bigint[]))
         order by m.seq desc
         limit 100`,
-      [o.ownConversationId, before, topic, o.ownerId, o.agentId, NOT_MATERIAL_FREE, since, instructionSeqs],
+      [o.ownConversationId, before, topic, o.ownerId, o.agentId, NOT_MATERIAL_FREE, instructionSeqs],
     );
     for (const m of page.rows) {
       const seq = Number(m.seq);
       before = seq;
       const fromA = m.sender_id === o.ownerId;
-      if (!fromA && !(since !== null && m.clean && m.after_mark)) {
+      // `after_mark` is false when the mark is missing (PA2-N15), and compared in PostgreSQL at full precision (fix round 2, ruling 4).
+      if (!fromA && !(m.clean && m.after_mark)) {
         skipped++;
         continue;
       }

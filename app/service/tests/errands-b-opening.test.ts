@@ -201,8 +201,9 @@ describe("the opening's request", () => {
     const call = await runOpening(r);
     const all = sent(call);
     expect([all.includes("NEWHEAD"), all.includes("NEWTAIL"), all.includes("OLDTAIL"), all.includes("OLDHEAD")]).toEqual([true, true, true, false]);
-    // The newer whole (3 000), the older's last 1 000: its last 3 000 of 3 003 characters ("OLD" gone, "HEAD…" kept).
-    const turns = JSON.stringify(call.messages);
+    // The newer whole (3 000), the older's last 1 000: its last 3 000 of 3 003 characters ("OLD" gone, "HEAD…" kept). (The history is
+    // data in the system text since fix round 2, ruling 3: the instruction is the one turn.)
+    const turns = call.system;
     expect([[...turns].filter((c) => c === "z").length, [...turns].filter((c) => c === "q").length, turns.includes(`"HEAD${"q".repeat(5)}`)]).toEqual([8986, 2989, true]);
   });
 
