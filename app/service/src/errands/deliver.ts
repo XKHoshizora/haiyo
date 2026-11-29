@@ -104,10 +104,30 @@ async function messageOf(t: Tx, conversationId: string, d: DeliveryRow): Promise
         ? { event: "errand_received", actorId: d.agent_id, errandId: d.errand_id }
         : d.kind === "vault"
           ? { event: "errand_vault", actorId: d.agent_id, errandId: d.errand_id, revision: d.n }
-          : { event: "errand_line", actorId: d.agent_id, errandId: d.errand_id, code: d.code as LineCode, n: d.n };
+          : { event: "errand_line", actorId: d.agent_id, errandId: d.errand_id, code: await shownLine(t, d), n: d.n };
   const text = (await noticeWithAskNames(t, event)) ?? (await renderNotice(t, conversationId, event));
   return { message: await insertMessage(t, conversationId, d.agent_id, "system", { ...event, text }, txn, null) };
 }
+
+// ---------- what the asking owner reads of an ending of access (fix round 5, item 1)
+
+/**
+ * The code a line is delivered with — what its owner reads (the stored body's `code` and `text`, so every wire that carries the message:
+ * the conversation's page, sync, the hub's publication, the line's `card`). An errand ended `declined` because the OTHER side ended access
+ * (`end_side` `target`: a stop, block, unfriend, removal or narrowing by the other owner, an operator's disable of the other side's Agent;
+ * social/agent-contacts.ts `endErrandsOf`, errands/opening.ts) is delivered as `unavailable_other`, exactly the line of an `unavailable`
+ * of the other side (design R2: the asking owner learns only `unavailable`). The stored reason, its delivery row and its counter stay
+ * `declined`. Every other line as stored. One statement, for a `declined` line only.
+ */
+async function shownLine(t: Tx, d: Pick<DeliveryRow, "errand_id" | "code">): Promise<LineCode> {
+  if (d.code !== "declined") return d.code as LineCode;
+  const { rows } = await t.query<{ other: boolean }>("select end_reason = 'declined' and end_side = 'target' as other from errands where id = $1", [d.errand_id]);
+  return rows[0]?.other === true ? "unavailable_other" : "declined";
+}
+
+/** A's card's `reason` (fix round 5, item 1): a `declined` of the other side's ending of access reads `unavailable`, as `shownLine` does. */
+const shownReason = (e: Pick<ErrandFacts, "end_reason" | "end_side">): EndReason | null =>
+  e.end_reason === "declined" && e.end_side === "target" ? "unavailable" : e.end_reason;
 
 // ---------- the names an errand was asked with (fix round 4, A7)
 
@@ -494,7 +514,7 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
           ownerId: e.owner_id,
           card: {
             state: e.state,
-            reason: e.end_reason,
+            reason: shownReason(e),
             target: e.card ? agentCardOf(e.card) : null,
             opening: e.opening_text,
             holdUntil: live && e.state === "holding" && e.hold_until !== null ? e.hold_until.toISOString() : null,

@@ -1,0 +1,194 @@
+import type { FastifyBaseLogger } from "fastify";
+import { beforeEach, describe, expect, test } from "vitest";
+import type { Tx } from "../src/db.ts";
+import { deliver } from "../src/errands/deliver.ts";
+import { addDelivery, endErrand } from "../src/errands/store.ts";
+import type { ErrandState } from "../src/errands/types.ts";
+import type { StoredMessage } from "../src/messages/model.ts";
+import { applyPolicy, interruptOthersRuns, removeContact, setBar } from "../src/social/agent-contacts.ts";
+import { blockPrincipal } from "../src/social/blocks.ts";
+import { unfriend } from "../src/social/friends.ts";
+import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
+import { SITE_ENV } from "./helpers/agents.ts";
+import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { useApp } from "./helpers/harness.ts";
+import { scriptedJudge } from "./helpers/judge.ts";
+import { SOCIAL_ON } from "./helpers/social.ts";
+
+/**
+ * Errands, lane A, fix round 5 (the review of block 4, findings 1, 4, 5, 8).
+ *  1. The asking owner learns only `unavailable` (R2): an errand that ends because the OTHER side ended access reads, to its owner, exactly
+ *     what an `unavailable` of the other side reads — the line (its text and code, on the page and as published), the card's `reason` —
+ *     while the stored reason stays `declined`; the owner's own endings of access keep `declined`.
+ */
+const JUDGE = {
+  model: "jev-1",
+  channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }],
+  timeoutMs: 500,
+  dailyLimit: 100_000,
+};
+const judge = scriptedJudge();
+const { app, db } = useApp({
+  env: { ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true, crossOwner: true }) },
+  judge,
+  agentWorker: false,
+  config: { ...SOCIAL_ON, judge: JUDGE },
+});
+const log = { info: () => {}, debug: () => {}, warn: () => {}, error: () => {} } as unknown as FastifyBaseLogger;
+
+let a: Actor;
+let b: Actor;
+beforeEach(async () => {
+  judge.calls.splice(0);
+  judge.answer(() => ({}));
+  a = await signUp(app, "alice");
+  b = await signUp(app, "bob");
+  await befriend(app, a, b);
+});
+
+/** What `deliver` published (the hub's input: the stored messages as they go to the sockets). */
+let published: StoredMessage[] = [];
+const deliverAll = (id: string) => deliver({ db, log, conversations: { publish: (p) => void published.push(...p.messages) } }, id);
+
+/**
+ * X's errand toward Y in `state` with A's card delivered, X's row on Y live (`basis`), and — open — Y's answer queued in S (lane `others`,
+ * what an operator's disable of Y cancels).
+ */
+async function errandIn(state: ErrandState, o: { basis?: "approved" | "contacts"; x?: string; y?: string; owner?: Actor; other?: Actor } = {}): Promise<SeededErrand> {
+  const owner = o.owner ?? a;
+  const other = o.other ?? b;
+  const s = await seedErrand(app, { a: owner, b: other, state, ...(o.x ? { x: o.x } : {}), ...(o.y ? { y: o.y } : {}), ...(state === "open" ? { nextSide: "target" as const } : {}) });
+  await db.query(
+    `insert into agent_contacts (agent_id, subject_id, person_id, state, basis) values ($1, $2, $3, 'live', $4)
+     on conflict (agent_id, subject_id) do update set state = 'live', basis = excluded.basis, end_reason = null`,
+    [s.y, s.x, owner.id, o.basis ?? "approved"],
+  );
+  if (state === "holding") await db.query("update errands set opening_text = '你好', hold_until = now() + interval '10 seconds' where id = $1", [s.errand.id]);
+  if (state === "open") {
+    await db.query(
+      `insert into agent_runs (purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, covers_seq, call_seqs, errand_id, errand_step, errand_turn, errand_revision)
+       values ('reply', 'queued', $1, $2, $3, $4, 'others', 'agent', 0, '{}', $5, 'answer', 1, 0)`,
+      [s.s, s.y, other.id, owner.id, s.errand.id],
+    );
+  }
+  await db.tx((t) => addDelivery(t, { errandId: s.errand.id, ownerId: owner.id, agentId: s.x, kind: "card" }));
+  await deliverAll(s.errand.id);
+  return s;
+}
+
+/** What the errand's owner reads of its ending: the line (text, and its notice without the errand's id) as the page serves it, and the card's state and reason. */
+async function ownerReads(s: SeededErrand, owner: Actor = a) {
+  const page = (await api(app, owner, "GET", `/api/conversations/${s.own}/messages?limit=100`)).json.messages as Array<{ text: string; system?: Record<string, unknown> & { card?: Record<string, unknown> } }>;
+  const mine = page.filter((m) => m.system?.errandId === s.errand.id);
+  const line = mine.filter((m) => m.system!.event === "errand_line");
+  expect(line).toHaveLength(1);
+  const card = mine.find((m) => m.system!.event === "errand")!.system!.card!;
+  const { errandId: _id, ...notice } = line[0]!.system!;
+  const sent = published.filter((m) => m.body.errandId === s.errand.id && m.body.event === "errand_line").map((m) => ({ code: m.body.code, text: m.body.text }));
+  return { text: line[0]!.text, notice, card: { state: card.state, reason: card.reason }, published: sent };
+}
+
+/** What the owner reads of an errand of the same pair that ended `unavailable` on the other side (Y could not answer): the reference. */
+async function unavailableReads(s: SeededErrand, owner: Actor = a, other: Actor = b) {
+  const ref = await seedErrand(app, { a: owner, b: other, x: s.x, y: s.y, state: "drafting" });
+  await db.tx((t) => addDelivery(t, { errandId: ref.errand.id, ownerId: owner.id, agentId: s.x, kind: "card" }));
+  await deliverAll(ref.errand.id);
+  await db.tx((t) => endErrand(t, ref.errand.id, "unavailable", { cause: "paused", side: "target" }));
+  await deliverAll(ref.errand.id);
+  return ownerReads(ref, owner);
+}
+
+const stored = async (id: string) => (await db.query("select state, end_reason from errands where id = $1", [id])).rows[0];
+
+type Ending = (t: Tx, s: SeededErrand) => Promise<unknown>;
+/** Endings of access by the OTHER side (B, or the operator on B's Agent), each with the errand states it ends. */
+const OTHER_SIDE: Record<string, { end: Ending; states: readonly ErrandState[]; basis?: "contacts" }> = {
+  "B stops A (停止往来)": { end: (t) => setBar(t, b.id, a.id, "stop"), states: ["drafting", "holding", "open"] },
+  "B blocks A": { end: (t) => blockPrincipal(t, b.id, a.id), states: ["drafting", "holding", "open"] },
+  "B blocks X": { end: (t, s) => blockPrincipal(t, b.id, s.x), states: ["drafting", "holding", "open"] },
+  "B removes X": { end: (t, s) => removeContact(t, b.id, s.y, s.x), states: ["drafting", "holding", "open"] },
+  "B narrows Y's policy": { end: (t, s) => applyPolicy(t, b.id, s.y, { policy: "ask", picked: false, picks: [] }, { dryRun: false }), states: ["drafting", "holding", "open"], basis: "contacts" },
+  "B unfriends A": { end: (t) => unfriend(t, b.id, a.id), states: ["drafting", "holding", "open"], basis: "contacts" },
+  "the operator disables Y": {
+    end: async (t, s) => {
+      await t.query("update agents set disabled_at = now() where principal_id = $1", [s.y]);
+      return interruptOthersRuns(t, s.y);
+    },
+    states: ["open"],
+  },
+};
+
+describe("1. an ending of access by the other side reads, to the asking owner, exactly as unavailable", () => {
+  beforeEach(() => {
+    published = [];
+  });
+  for (const [name, { end, states, basis }] of Object.entries(OTHER_SIDE)) {
+    for (const state of states) {
+      test(`${name}, ${state} → stored declined; A's line, its published copy and A's card read as unavailable`, async () => {
+        const s = await errandIn(state, basis ? { basis } : {});
+        await db.tx((t) => end(t, s));
+        expect(await stored(s.errand.id)).toEqual({ state: "ended", end_reason: "declined" });
+        await deliverAll(s.errand.id);
+        const got = await ownerReads(s);
+        expect(got.notice).toMatchObject({ event: "errand_line", code: "unavailable_other", card: { code: "unavailable_other" } });
+        expect(got.card).toEqual({ state: "ended", reason: "unavailable" });
+        expect(got).toEqual(await unavailableReads(s));
+      });
+    }
+  }
+
+  test("B's errand toward A's Agent, A stops B: B reads unavailable (the other side for B)", async () => {
+    const s = await errandIn("drafting", { owner: b, other: a });
+    await db.tx((t) => setBar(t, a.id, b.id, "stop"));
+    await deliverAll(s.errand.id);
+    const got = await ownerReads(s, b);
+    expect(got.card.reason).toBe("unavailable");
+    expect(got).toEqual(await unavailableReads(s, b, a));
+  });
+
+  test("B's card is as before: ended, no cause, no endedBy", async () => {
+    const s = await errandIn("open");
+    await db.tx((t) => addDelivery(t, { errandId: s.errand.id, ownerId: b.id, agentId: s.y, kind: "received" }));
+    await deliverAll(s.errand.id);
+    await db.tx((t) => setBar(t, b.id, a.id, "stop"));
+    await deliverAll(s.errand.id);
+    const yOwn = (await db.query<{ c: string }>("select conversation_id as c from agent_conversations where agent_id = $1", [s.y])).rows[0]!.c;
+    const card = (await api(app, b, "GET", `/api/conversations/${yOwn}/messages?limit=100`)).json.messages.find((m: { system?: { event: string } }) => m.system?.event === "errand_received");
+    expect(card.system.card).toEqual({ askedBy: expect.any(Object), conversationId: s.s, state: "ended", cause: null, endedBy: null });
+  });
+});
+
+/** A's own endings of access: what the design gives them, `declined` (「发不出去：现在不能和〈Y〉往来。」). */
+const OWN: Record<string, Ending> = {
+  "A stops B": (t) => setBar(t, a.id, b.id, "stop"),
+  "A blocks B": (t) => blockPrincipal(t, a.id, b.id),
+  "A blocks Y": (t, s) => blockPrincipal(t, a.id, s.y),
+};
+
+describe("1. the asking owner's own endings of access keep declined", () => {
+  beforeEach(() => {
+    published = [];
+  });
+  for (const [name, end] of Object.entries(OWN)) {
+    test(`${name} → A's line declined, A's card reason declined`, async () => {
+      const s = await errandIn("holding");
+      await db.tx((t) => end(t, s));
+      await deliverAll(s.errand.id);
+      const got = await ownerReads(s);
+      expect(got.notice).toMatchObject({ code: "declined", card: { code: "declined" } });
+      expect(got.text).toMatch(/^发不出去：现在不能和 .+ 往来。$/);
+      expect(got.card).toEqual({ state: "ended", reason: "declined" });
+      expect(got.published).toEqual([{ code: "declined", text: got.text }]);
+    });
+  }
+
+  test("B's 结束 of an open thread keeps ended_other", async () => {
+    const s = await errandIn("open");
+    await db.tx((t) => endErrand(t, s.errand.id, "cancelled", { by: b.id }));
+    await deliverAll(s.errand.id);
+    const got = await ownerReads(s);
+    expect(got.notice).toMatchObject({ code: "ended_other" });
+    expect(got.text).toBe("对方结束了这次对话。");
+    expect(got.card).toEqual({ state: "ended", reason: "cancelled" });
+  });
+});

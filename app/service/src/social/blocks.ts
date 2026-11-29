@@ -57,9 +57,10 @@ export async function blockPrincipal(t: Tx, blocker: string, blocked: string): P
   let ended: BlockResult["ended"] = { cancelled: [], running: [] };
   if (created) {
     const kind = (await t.query<{ kind: "human" | "agent" }>("select kind from principals where id = $1", [blocked])).rows[0]?.kind;
-    // (Errands A13a: the blocker's live errands toward that Agent end `declined` with it, whichever of the blocker's Agents asked; the
-    // rows of the blocker's Agents on it are left as they were — see the lane report on D22.)
-    if (kind === "agent") ended = await endGrants(t, { agentId: blocked, subjectIds: [blocker] }, "left", { errandsOf: blocker });
+    // (Errands A13a: the blocker's live errands toward that Agent end `declined` with it, whichever of the blocker's Agents asked, and so
+    // do that Agent's live errands toward the blocker's Agents (fix round 5); the rows of the blocker's Agents on it are left as they were —
+    // see the lane report on D22. The blocker is the actor: for the other errands' owners it is the other side's ending, fix round 5 item 1.)
+    if (kind === "agent") ended = await endGrants(t, { agentId: blocked, subjectIds: [blocker] }, "left", { errandsOf: blocker, actor: blocker });
     else if (kind === "human") ended = await setBar(t, blocker, blocked, "block");
   }
   return { created, cancelledRequestIds: cancelled.rows.map((r) => r.id), notices: notice ? [notice] : [], ended };

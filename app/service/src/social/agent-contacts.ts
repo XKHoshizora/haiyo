@@ -64,21 +64,30 @@ export function endGrants(
   t: Tx,
   scope: GrantScope,
   reason: "left" | "narrowed" | "removed" | "barred",
-  opts: { groups?: boolean; errandsOf?: string } = {},
+  opts: { groups?: boolean; errandsOf?: string; actor?: string } = {},
 ): Promise<GrantsEnded> {
-  return endGrantsIn(t, scope, reason, { eager: true, groups: opts.groups !== false, ...(opts.errandsOf ? { errandsOf: opts.errandsOf } : {}) });
+  return endGrantsIn(t, scope, reason, {
+    eager: true,
+    groups: opts.groups !== false,
+    ...(opts.errandsOf ? { errandsOf: opts.errandsOf } : {}),
+    ...(opts.actor ? { actor: opts.actor } : {}),
+  });
 }
 
 /**
  * `by`: whose bar ends the rows (`barred` only: a row records it, `agent_contacts.barred_by`, so that lifting a bar relabels only its own
  * rows). `errandsOf` (a person; errands A13a, a person's block of an Agent): that person's live errands toward the scope's Agents end too,
- * whichever of their Agents asked — and nothing else of theirs (no row of their Agents is ended by it).
+ * whichever of their Agents asked, and the scope's Agents' live errands toward that person's Agents (errands fix round 5: B's block of X
+ * ends X's errand toward Y) — and nothing else of theirs (no row of their Agents is ended by it). `actor` (errands fix round 5, item 1): the
+ * person whose act this ending is (`by` when absent). An errand it ends whose owner is someone else ended because the OTHER side ended
+ * access: recorded `end_side` `target`, its owner then reads exactly what `unavailable` reads (errands/deliver.ts). Unknown (neither given:
+ * an unfriend, social/friends.ts) counts as the other side's, the reading that tells nobody more.
  */
 async function endGrantsIn(
   t: Tx,
   scope: GrantScope,
   reason: "left" | "narrowed" | "removed" | "barred",
-  o: { eager: boolean; by?: string; groups?: boolean; errandsOf?: string },
+  o: { eager: boolean; by?: string; groups?: boolean; errandsOf?: string; actor?: string },
 ): Promise<GrantsEnded> {
   const barredBy = reason === "barred" ? (o.by ?? null) : null;
   // An Agent's grants, or several Agents' (`grants`): as pairs (Agent, subject), one per subject.
@@ -145,7 +154,10 @@ async function endGrantsIn(
   // S and the opening run in A's own conversation alike — locked in the ONE set below. A queued errand run of an errand not locked here
   // (queued meanwhile) is left to its begin's own check. The ids go back to the caller for `AfterCommit`.
   const owner = `$${runsIn.params.length + 1}::uuid`;
-  const ofPerson = o.errandsOf === undefined || "between" in scope ? "" : ` or (e.owner_id = ${owner} and e.target_id = any($1::uuid[]))`;
+  const ofPerson =
+    o.errandsOf === undefined || "between" in scope
+      ? ""
+      : ` or (e.owner_id = ${owner} and e.target_id = any($1::uuid[])) or (e.target_owner_id = ${owner} and e.initiator_id = any($1::uuid[]))`;
   const errandsHit = (
     await t.query<{ id: string }>(
       `select e.id from errands e
@@ -170,7 +182,8 @@ async function endGrantsIn(
       ? await lockActiveRuns(t, `r.purpose = 'reply' and ${inScope}`, runsIn.params)
       : await lockActiveRuns(t, `r.purpose = 'reply' and (${inScope} or r.errand_id = any($${runsIn.params.length + 1}::uuid[]))`, [...runsIn.params, errandsHit]);
   // The errands ended (their runs among those just locked: `endErrand` cancels the queued ones, `errand_ended`, and marks the running).
-  const errandEnded = await endErrandsOf(t, errandsHit);
+  const actor = o.actor ?? o.by ?? null;
+  const errandEnded = await endErrandsOf(t, errandsHit, (e) => actor === null || actor !== e.owner_id);
   const mine = `r.id = any($${runsIn.params.length + 1}::uuid[])`;
   const queued = await t.query<RunRow & { conversation_id: string; owner_id: string; errand_id: string | null }>(
     `update agent_runs r set status = 'cancelled', error = 'access_ended', finished_at = now()
@@ -207,13 +220,31 @@ async function endGrantsIn(
 
 /**
  * Errands `ids` (the caller locked each before the run rows, and their active runs with its own), each ended `declined` in the same
- * transaction (`endErrand`: its line into the outbox, its active runs ended): the plan's A13a reason for an ending of access. What those
- * endings cancelled and stopped, for the caller's `announceEnded`, and the ids of those that ended (for `AfterCommit`).
+ * transaction (`endErrand`: its line into the outbox, its active runs ended): the plan's A13a reason for an ending of access. `otherSide`
+ * (errands fix round 5, item 1): whether the ending is the other side's act for that errand's owner — then recorded `end_side` `target`
+ * (the stored reason stays `declined`), and its owner reads exactly what an `unavailable` of the other side reads (errands/deliver.ts
+ * `shownLine`, `errandWireOf`). What those endings cancelled and stopped, for the caller's `announceEnded`, and the ids of those that ended
+ * (for `AfterCommit`).
  */
-async function endErrandsOf(t: Tx, ids: readonly string[]): Promise<EndedRuns & { ids: string[] }> {
+async function endErrandsOf(
+  t: Tx,
+  ids: readonly string[],
+  otherSide: (e: { owner_id: string; initiator_id: string; target_id: string }) => boolean,
+): Promise<EndedRuns & { ids: string[] }> {
   const out: EndedRuns & { ids: string[] } = { cancelled: [], running: [], idle: [], ids: [] };
+  if (ids.length === 0) return out;
+  // (Locked by the caller already: who each errand is, to tell whose act this ending is for its owner.)
+  const of = new Map(
+    (
+      await t.query<{ id: string; owner_id: string; initiator_id: string; target_id: string }>(
+        "select id, owner_id, initiator_id, target_id from errands where id = any($1::uuid[])",
+        [[...new Set(ids)]],
+      )
+    ).rows.map((r) => [r.id, r]),
+  );
   for (const id of [...new Set(ids)].sort()) {
-    const e = await endErrand(t, id, "declined");
+    const row = of.get(id);
+    const e = await endErrand(t, id, "declined", row !== undefined && otherSide(row) ? { side: "target" } : {});
     if (!e) continue;
     out.ids.push(id);
     out.cancelled.push(...e.cancelled);
@@ -223,9 +254,16 @@ async function endErrandsOf(t: Tx, ids: readonly string[]): Promise<EndedRuns & 
   return out;
 }
 
-/** The errands whose queued run an ending just cancelled (each locked by the caller before the run rows), ended as `endErrandsOf` ends them. */
-async function endErrandsOfCancelled(t: Tx, cancelled: ReadonlyArray<{ errand_id: string | null }>): Promise<EndedRuns & { ids: string[] }> {
-  return endErrandsOf(t, cancelled.map((r) => r.errand_id).filter((x): x is string => x !== null));
+/**
+ * The errands whose queued run an operator's disable of Agent `agentId` just cancelled (each locked by the caller before the run rows), ended
+ * as `endErrandsOf` ends them — for an errand whose target that Agent is, the other side's (errands fix round 5, item 1).
+ */
+async function endErrandsOfCancelled(t: Tx, agentId: string, cancelled: ReadonlyArray<{ errand_id: string | null }>): Promise<EndedRuns & { ids: string[] }> {
+  return endErrandsOf(
+    t,
+    cancelled.map((r) => r.errand_id).filter((x): x is string => x !== null),
+    (e) => e.target_id === agentId,
+  );
 }
 
 /**
@@ -324,7 +362,7 @@ export async function interruptOthersRuns(t: Tx, agentId: string): Promise<Ended
       returning ${RUN_COLUMNS}, r.conversation_id, r.owner_id, r.errand_id`,
     [ids, errandsHit],
   );
-  const errandEnded = await endErrandsOfCancelled(t, queued.rows);
+  const errandEnded = await endErrandsOfCancelled(t, agentId, queued.rows);
   const running = await t.query<{ id: string }>(
     "update agent_runs r set interrupted = coalesce(r.interrupted, 'access_ended') where r.id = any($1::uuid[]) and r.status = 'running' returning r.id",
     [ids],
@@ -474,7 +512,7 @@ export async function applyPolicy(
   await t.query("delete from agent_contact_picks where agent_id = $1", [agentId]);
   if (picks.length > 0) await t.query("insert into agent_contact_picks (agent_id, person_id) select $1, unnest($2::uuid[])", [agentId, picks]);
   if (subjects.length === 0) return { ends: 0, ended: { cancelled: [], running: [] }, subjects: [] };
-  const done = await endGrants(t, { agentId, subjectIds: subjects }, "narrowed");
+  const done = await endGrants(t, { agentId, subjectIds: subjects }, "narrowed", { actor: ownerId });
   return { ends: done.ended, ended: { cancelled: done.cancelled, running: done.running }, subjects, ...(done.errands?.length ? { errands: done.errands } : {}) };
 }
 
@@ -708,7 +746,7 @@ export async function removeContact(t: Tx, actorId: string, agentId: string, sub
         )
       ).rows.map((r) => r.subject_id)
     : [subjectId];
-  return endGrants(t, { agentId, subjectIds }, byOwner ? "removed" : "left");
+  return endGrants(t, { agentId, subjectIds }, byOwner ? "removed" : "left", { actor: actorId });
 }
 
 /** Whether `ownerId` owns the live Agent `agentId`: read before any lock (an Agent's owner is its owner for good). */
