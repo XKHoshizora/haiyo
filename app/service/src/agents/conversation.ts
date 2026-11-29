@@ -4,7 +4,7 @@ import type { Config } from "../config.ts";
 import type { Change } from "../conversations/events.ts";
 import { currentMembership, lockConversation, VISIBLE_JOIN } from "../conversations/store.ts";
 import { postTurn, type TurnPosted } from "../errands/engine.ts";
-import { claimTurn, endErrand, lockErrand } from "../errands/store.ts";
+import { claimTurn, endClosed, endErrand, lockErrand } from "../errands/store.ts";
 import type { ErrandStep } from "../errands/types.ts";
 import type { EndedRuns } from "./group-leave.ts";
 import { appendSystem } from "../conversations/system.ts";
@@ -644,7 +644,8 @@ async function errandRefusal(
   }
   if ((await reach(t, e.initiatorId, e.targetId, "social", config)) !== "ok") {
     await mark("access_ended");
-    return { refused: "access_ended", ended: { errandId: e.id, ended: await endErrand(t, e.id, "declined") } };
+    // Integration part 3, item 2: the side by whose setting closed the way (`endClosed`).
+    return { refused: "access_ended", ended: { errandId: e.id, ended: await endClosed(t, e) } };
   }
   // Y's answer (B6b, the vault recheck): a note it was shown (`shown_notes`, written at its admission) put in the vault or edited since →
   // nothing is posted; the run is marked `notes_changed`, and its end queues the turn again once (errands/engine.ts: the second time it is

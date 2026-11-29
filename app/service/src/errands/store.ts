@@ -3,6 +3,7 @@ import { lockActiveRuns, RUN_COLUMNS, toWireRun, type RunRow } from "../agents/r
 import type { Queryable, Tx } from "../db.ts";
 import { exactTs } from "../memory/write.ts";
 import { handleOf } from "../principals/store.ts";
+import { closedBySubject } from "../social/reach.ts";
 import type {
   DeliveryKind,
   Disclosed,
@@ -372,6 +373,17 @@ function endLine(e: ErrandRow, reason: EndReason, o: { by?: string; cause?: EndC
     default:
       return reason;
   }
+}
+
+/**
+ * Integration part 3, item 2: an errand found with its way closed — `reach(X, Y)` or the add flow refused at a post or a begin — ended
+ * `declined`, its side decided by WHOSE setting closed the way (social/reach.ts `closedBySubject`): the asking side's own block or stop → no
+ * side (A reads `declined`); anything else (B's policy, stop, block, decline, an ended row, Y gone) → `target` (A reads exactly what an
+ * `unavailable` of the other side reads, deliver.ts `shownLine` / `shownReason`, context.ts `askedOf`).
+ */
+export async function endClosed(t: Tx, e: Pick<ErrandRow, "id" | "initiatorId" | "targetId">): Promise<EndedRuns | null> {
+  const own = await closedBySubject(t, e.initiatorId, e.targetId);
+  return endErrand(t, e.id, "declined", own ? {} : { side: "target" });
 }
 
 /**

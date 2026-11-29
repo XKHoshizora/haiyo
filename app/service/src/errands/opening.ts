@@ -12,7 +12,7 @@ import type { Notifier } from "../push/notify.ts";
 import { addContact } from "../social/agent-contacts.ts";
 import type { SocialEvents } from "../social/events.ts";
 import { lockPairs, orderedPair } from "../social/pair.ts";
-import { reach } from "../social/reach.ts";
+import { closedBySubject, reach } from "../social/reach.ts";
 import { deliverCardIn, publishDelivered, republishCards, type DeliverDeps } from "./deliver.ts";
 import { guardHit, guardState, reveals, type GuardDeps, type GuardItem, type GuardState } from "./guard.ts";
 import type { AfterCommit } from "./seams.ts";
@@ -204,7 +204,9 @@ export async function postOpening(deps: PostDeps, errandId: string): Promise<Pos
         const added = await addContact(t, deps.config, e.initiatorId, e.targetId);
         if ("refused" in added) {
           await t.query("rollback to savepoint errand_post_add");
-          await end(t, "declined");
+          // Integration part 3, item 2: whose setting refused decides the side (B's policy none before any grant, B's stop, block or
+          // decline → the other side's; A's own block or stop → A's).
+          await end(t, "declined", (await closedBySubject(t, e.initiatorId, e.targetId)) ? {} : { side: "target" });
           return "declined";
         }
         if (added.state === "requested") {
@@ -217,7 +219,7 @@ export async function postOpening(deps: PostDeps, errandId: string): Promise<Pos
         await t.query(r === "ok" ? "release savepoint errand_post_add" : "rollback to savepoint errand_post_add");
       }
       if (r !== "ok") {
-        await end(t, "declined");
+        await end(t, "declined", (await closedBySubject(t, e.initiatorId, e.targetId)) ? {} : { side: "target" });
         return "declined";
       }
     }

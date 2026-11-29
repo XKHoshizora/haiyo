@@ -183,7 +183,7 @@ async function endGrantsIn(
       : await lockActiveRuns(t, `r.purpose = 'reply' and (${inScope} or r.errand_id = any($${runsIn.params.length + 1}::uuid[]))`, [...runsIn.params, errandsHit]);
   // The errands ended (their runs among those just locked: `endErrand` cancels the queued ones, `errand_ended`, and marks the running).
   const actor = o.actor ?? o.by ?? null;
-  const errandEnded = await endErrandsOf(t, errandsHit, (e) => actor === null || actor !== e.owner_id);
+  const errandEnded = await endErrandsOf(t, errandsHit, (e) => (actor === null || actor !== e.owner_id ? "target" : null));
   const mine = `r.id = any($${runsIn.params.length + 1}::uuid[])`;
   const queued = await t.query<RunRow & { conversation_id: string; owner_id: string; errand_id: string | null }>(
     `update agent_runs r set status = 'cancelled', error = 'access_ended', finished_at = now()
@@ -229,7 +229,7 @@ async function endGrantsIn(
 async function endErrandsOf(
   t: Tx,
   ids: readonly string[],
-  otherSide: (e: { owner_id: string; initiator_id: string; target_id: string }) => boolean,
+  sideOf: (e: { owner_id: string; initiator_id: string; target_id: string }) => "target" | "initiator" | null,
 ): Promise<EndedRuns & { ids: string[] }> {
   const out: EndedRuns & { ids: string[] } = { cancelled: [], running: [], idle: [], ids: [] };
   if (ids.length === 0) return out;
@@ -244,7 +244,8 @@ async function endErrandsOf(
   );
   for (const id of [...new Set(ids)].sort()) {
     const row = of.get(id);
-    const e = await endErrand(t, id, "declined", row !== undefined && otherSide(row) ? { side: "target" } : {});
+    const side = row === undefined ? null : sideOf(row);
+    const e = await endErrand(t, id, "declined", side === null ? {} : { side });
     if (!e) continue;
     out.ids.push(id);
     out.cancelled.push(...e.cancelled);
@@ -262,7 +263,9 @@ async function endErrandsOfCancelled(t: Tx, agentId: string, cancelled: Readonly
   return endErrandsOf(
     t,
     cancelled.map((r) => r.errand_id).filter((x): x is string => x !== null),
-    (e) => e.target_id === agentId,
+    // (Only runs of the `others` and `proactive` lanes are cancelled here: the asking Agent X's errand runs are its owner's own lane, so the
+    // disabled Agent is always the errand's target — the other side's. Integration part 3, item 2: checked, nothing side-less here.)
+    (e) => (e.target_id === agentId ? "target" : null),
   );
 }
 

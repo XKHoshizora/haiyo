@@ -108,7 +108,7 @@ import { originOnly } from "./origin.ts";
 import { lockAgent, lockAgentsOf, type AgentRow } from "./store.ts";
 import type { ErrandsDeps } from "../errands/seams.ts";
 import { endCancelled, oweUnread, runEnded, type CancelledRun } from "../errands/engine.ts";
-import { addReport, endErrand, lockErrand, reportWritten, takeOwed } from "../errands/store.ts";
+import { addReport, endClosed, endErrand, lockErrand, reportWritten, takeOwed } from "../errands/store.ts";
 import { withoutLinksAndCalls } from "../errands/text.ts";
 import type { ErrandRow, ErrandStep, QueuedTurn, ReportKind } from "../errands/types.ts";
 import type { EndedRuns } from "./group-leave.ts";
@@ -986,7 +986,8 @@ export class DbAgentPort implements AgentPort {
     if (access === "ok") return null;
     if (access === "no_access" || errand === null) return { end: ACCESS_ENDED, ended: null };
     await t.query("update agent_runs set interrupted = coalesce(interrupted, 'access_ended') where id = $1", [run.id]);
-    const ended = await endErrand(t, errand.id, access === "switch" ? "unavailable" : "declined", access === "switch" ? { cause: "switch" } : {});
+    // (A refusal by `reach`: the side by whose setting closed the way, integration part 3 item 2, `endClosed`.)
+    const ended = access === "switch" ? await endErrand(t, errand.id, "unavailable", { cause: "switch" }) : await endClosed(t, errand);
     this.deps.log.info({ metric: "errand_access_ended", at: "begin", why: access }, "errand run: refused at its begin; the errand ended");
     return { end: ACCESS_ENDED, ended: { errandId: errand.id, ended } };
   }
@@ -1834,7 +1835,7 @@ export class DbAgentPort implements AgentPort {
       const access = !config.errands.enabled || !config.social.enabled ? "switch" : (await reach(t, e.initiatorId, e.targetId, "social", config)) !== "ok" ? "reach" : null;
       if (access !== null) {
         await t.query("update agent_runs set interrupted = coalesce(interrupted, 'access_ended') where id = $1", [run.id]);
-        const ended = e.state === "done" ? null : await endErrand(t, e.id, access === "switch" ? "unavailable" : "declined", access === "switch" ? { cause: "switch" } : {});
+        const ended = e.state === "done" ? null : access === "switch" ? await endErrand(t, e.id, "unavailable", { cause: "switch" }) : await endClosed(t, e);
         this.deps.log.info({ metric: "errand_access_ended", at: "report", why: access }, "errand report: refused at its post; nothing written");
         return { refused: { errandId: e.id, ended } };
       }

@@ -89,6 +89,24 @@ export async function reach(q: Queryable, subjectId: string, agentId: string, wh
 }
 
 /**
+ * Errands (integration part 3, item 2): whether the way from `subjectId` to `agentId` is closed by the SUBJECT'S OWN side — a block
+ * whose blocker is the subject or the person behind it (P) against the Agent or its owner (O), or a stop P set on O. Everything else that
+ * makes `reach` or the add flow refuse is the other side's setting or act (a block or a stop by O, O's policy, O's decline, an ended row
+ * O narrowed or removed, the Agent disabled or deleted): the caller records that ending as the other side's. A block or a stop both ways
+ * counts as the subject's own (its own act is among the causes).
+ */
+export async function closedBySubject(q: Queryable, subjectId: string, agentId: string): Promise<boolean> {
+  const { rows } = await q.query<{ own: boolean }>(
+    `select exists (select 1 from blocks b where b.blocker_id in (p.id, $1::uuid) and b.blocked_id in (o.id, $2::uuid))
+         or exists (select 1 from access_bars ab where ab.setter_id = p.id and ab.other_id = o.id and ab.kind = 'stop') as own
+       from (select coalesce((select owner_id from principals where id = $1::uuid), $1::uuid) as id) p,
+            (select owner_id as id from principals where id = $2::uuid) o`,
+    [subjectId, agentId],
+  );
+  return rows[0]?.own ?? false;
+}
+
+/**
  * SQL boolean: the Agent `agent` may be found by `viewer` (a lookup, an avatar): it is not deleted or disabled, it takes contacts
  * (`contact_policy` is not `none`), no block lies either way between the viewer and its owner or between the viewer and the Agent,
  * the switch is on, and the viewer is not its owner. Never a word of why not: every caller answers a "no" as it answers an
