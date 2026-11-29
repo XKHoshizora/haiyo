@@ -1144,6 +1144,22 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     // Errands (托办, Step 0): thin, as the social ones are. Each route answers 404 until errands are built; nothing calls these yet.
     withdrawErrand: (errandId) => call(() => api.withdrawErrand(errandId)),
     endErrand: (errandId) => call(() => api.endErrand(errandId)),
+    /**
+     * 立即发送 on A's held card (`seq` in `conversationId`; `version` the card version it shows): the answer's card (A's card now) is put in
+     * place of the copy held at once (`applyMessageUpdate`: never over a newer copy), before the service's re-publish arrives. Resolves
+     * the answer ({ outcome, card }).
+     */
+    sendErrandNow: (conversationId, seq, errandId, version) =>
+      call(
+        () => api.sendErrandNow(errandId, version),
+        (res) => {
+          if (!res?.card || typeof res.card !== "object") return;
+          const model = getModel();
+          const held = [...(model.windows[conversationId]?.messages ?? []), ...(model.messages[conversationId] ?? [])].find((m) => m.seq === seq);
+          if (held?.system?.event !== "errand" || held.system.errandId !== errandId) return;
+          setModel(applyMessageUpdate(model, { ...held, system: { ...held.system, card: res.card } }));
+        },
+      ),
     sayErrandNotes: (errandId, say) => call(() => api.sayErrandNotes(errandId, say)),
     sayErrandNote: (errandId, kind, noteId, say) => call(() => api.sayErrandNote(errandId, kind, noteId, say)),
     /**

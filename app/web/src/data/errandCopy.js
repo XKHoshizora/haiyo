@@ -61,6 +61,8 @@ export const notesCountText = (count) => `${notesChipText(count)} ›`;
 /** The countdown before the opening is sent. */
 export const holdingLine = (seconds) => `${seconds} 秒后发出`;
 export const WITHDRAW = "撤回";
+/** Beside 撤回 while held: the opening leaves now instead of at the end of the window. */
+export const SEND_NOW = "立即发送";
 /** Once sent (beside it, `VIEW_THREAD`). */
 export const sentLine = (y) => `已发给 ${y}`;
 export const VIEW_THREAD = "查看对话";

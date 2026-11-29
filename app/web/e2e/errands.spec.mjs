@@ -1,7 +1,7 @@
 // Errands (托办), milestone 1, in a real browser against the real service (plan "Integration", I2): two accounts, the model and the
 // judgement model being the local stubs (support/model-stub.mjs; support/judge-stub.mjs answers the errand questions as a calibrated
 // judge would: `errandAnswer`). Walk 2 on screen: A tells the Agent to pass on what A is allergic to; the card shows the opening whole with
-// its countdown; 撤回 once (nothing reaches B); then a second run through — the window runs out, B gets B's card, Y's answer is in S, X's
+// its countdown; 撤回 once (nothing reaches B); then a second run through — 立即发送 (the footer's three on one line), B gets B's card, Y's answer is in S, X's
 // report reaches A as 转述, and the ending line 已办完. At 402×874 and at 360×740, touch. Written to the plan; the integration part 2
 // round did not run the browser suite (as instructed): its first run is the controller's. Integration part 5 (its first run timed out
 // typing into a conversation it had never opened): every conversation is opened from the list (`openChat`), as on a phone one pane shows
@@ -87,7 +87,7 @@ for (const [size, contextOptions] of SIZES) {
     const bChat = await openChat(bo.page, "阿默");
     await expect(messageList(bChat)).not.toContainText("替");
 
-    // ── Second run: the window runs out; posted.
+    // ── Second run: 立即发送 instead of waiting out the window; posted at once.
     await modelStub.callTools([{ name: "ask_agent", input: {} }]);
     await modelStub.reply("好，这次直接发。");
     await modelStub.reply(`阿默你好, 我主人${ALLERGY}. 麻烦转告小林.`);
@@ -95,8 +95,18 @@ for (const [size, contextOptions] of SIZES) {
     await modelStub.reply("阿默说会转告小林, 买菜时会避开花生和虾.");
     await sendText(ann.page, "小记", "再让阿默告诉小林我对什么过敏");
     const second = messageList(chat).locator(".errand-card").last();
-    await expect(second).toContainText(/秒后发出/, { timeout: 30_000 });
-    await expect(second).toContainText("已发给 阿默", { timeout: 40_000 });
+    await expect(second).toContainText(/\d+ 秒后发出/, { timeout: 30_000 });
+    // The held footer on one line: the countdown, 撤回 and 立即发送 share a row (their vertical centres within 2px), measured here.
+    const centres = await second.locator(".errand-foot").evaluate((foot) =>
+      [foot.querySelector(".errand-countdown"), ...foot.querySelectorAll("button")].map((el) => {
+        const r = el.getBoundingClientRect();
+        return r.top + r.height / 2;
+      }),
+    );
+    expect(centres).toHaveLength(3);
+    expect(Math.max(...centres) - Math.min(...centres)).toBeLessThanOrEqual(2);
+    await second.getByRole("button", { name: "立即发送" }).click();
+    await expect(second).toContainText("已发给 阿默", { timeout: 5_000 });
     // B's card in B's own conversation with Y. (B's page shows that conversation since the first run — on a phone without the list or the
     // tab bar —, so the list is loaded again and the conversation opened from it.)
     await bo.page.goto("/");

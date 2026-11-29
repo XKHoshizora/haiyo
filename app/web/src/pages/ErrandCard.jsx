@@ -4,7 +4,7 @@
 // leaves. The note list says what travels with it, by id and version: a note changed since reads text-free.
 // Design A (the owner's choice, 2026-11-30): "like a message waiting to be sent" — in the Agent's bubble column, a head (the recipient's
 // avatar, 发给 {Y}, whose Agent), the words at a message's size, the note chips, while held a draining bar and the footer (the countdown,
-// 撤回), once sent 已发给 {Y} and 查看对话; the one-time hint under the first held card instead of a sentence on every card's face.
+// 撤回, 立即发送), once sent 已发给 {Y} and 查看对话; the one-time hint under the first held card instead of a sentence on every card's face.
 import React, { useEffect, useId, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { socialErrorText } from "../data/errorTexts.js";
@@ -15,6 +15,7 @@ import {
   NEVER_SAY,
   NOTE_GROUPS,
   NOT_THIS_TIME,
+  SEND_NOW,
   VAULT_NOT_SAID,
   VIEW_THREAD,
   WITHDRAW,
@@ -361,6 +362,8 @@ export function ErrandCard({ msg, conv }) {
   // No button whose route answers 404 while the site's Agent social switch is off.
   const offered = socialOn(state);
   const withdrawOffered = holding && offered && pressed !== "withdraw";
+  // 立即发送 (the owner's request of 2026-11-30): beside 撤回, the row's one primary action; it names the card version shown.
+  const sendOffered = holding && offered && pressed !== "withdraw" && Number.isSafeInteger(card.version);
   const endOffered = sentTo !== null && card.state === "open" && !ended && offered && pressed !== "end";
   // The service keeps the window and settles a race (two tabs): a press made past the window by its clock sends nothing, and a refused one
   // — whatever the reason — fetches the card's true state, so no stale control is left (fix round 1, finding 4).
@@ -378,6 +381,25 @@ export function ErrandCard({ msg, conv }) {
         () => {
           setPressed(key);
           // Its button is gone: focus stays on the card rather than falling to the page (fix round 1, finding 9).
+          cardRef.current?.focus();
+          return { ok: true };
+        },
+        (err) => {
+          refresh();
+          return { ok: false, text: socialErrorText(err) };
+        },
+      ),
+    );
+  };
+  // 立即发送: the answer carries A's card now (posted: sent; redrafting: being written again; ended: how it ended), put in place of this
+  // copy by the action before the re-publish arrives; with no card in it, or on a refusal, the card's true state is fetched.
+  const sendNow = () => {
+    setTried("send");
+    return decide(
+      "send",
+      actions.sendErrandNow(conv.id, msg.seq, errandId, card.version).then(
+        (res) => {
+          if (!res?.card) refresh();
           cardRef.current?.focus();
           return { ok: true };
         },
@@ -417,10 +439,19 @@ export function ErrandCard({ msg, conv }) {
     </span>
   ) : null;
   const footActions = holding ? (
-    withdrawOffered && (
-      <Btn disabled={busy !== null} onClick={() => act("withdraw", () => actions.withdrawErrand(errandId))}>
-        {busy === "withdraw" ? "处理中…" : WITHDRAW}
-      </Btn>
+    (withdrawOffered || sendOffered) && (
+      <>
+        {withdrawOffered && (
+          <Btn disabled={busy !== null} onClick={() => act("withdraw", () => actions.withdrawErrand(errandId))}>
+            {busy === "withdraw" ? "处理中…" : WITHDRAW}
+          </Btn>
+        )}
+        {sendOffered && (
+          <Btn variant="primary" disabled={busy !== null} aria-busy={busy === "send" ? "true" : undefined} onClick={sendNow}>
+            {busy === "send" ? "处理中…" : SEND_NOW}
+          </Btn>
+        )}
+      </>
     )
   ) : sentTo ? (
     <>
@@ -470,7 +501,7 @@ export function ErrandCard({ msg, conv }) {
             {footActions && <div className="errand-foot-actions">{footActions}</div>}
           </div>
         )}
-        {refusal && ((tried === "withdraw" && withdrawOffered) || (tried === "end" && endOffered)) && (
+        {refusal && ((tried === "withdraw" && withdrawOffered) || (tried === "send" && sendOffered) || (tried === "end" && endOffered)) && (
           <p className="field-msg" role="alert">
             {refusal}
           </p>

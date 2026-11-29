@@ -3,7 +3,7 @@
 // "Errands", `errand` `system.card`). System wording only: the opening is X's, drawn whole and as plain text; every other word is the plan's.
 import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, screen, within } from "@testing-library/react";
+import { act, cleanup, screen, within } from "@testing-library/react";
 import { A1, A2, AG1, AG2, BO, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, notice, syncOf, wire } from "./fixtures.js";
 import { NOW, click, elapse, installBrowser, openApp, push } from "./harness.jsx";
 import * as M from "../src/data/model.js";
@@ -53,6 +53,7 @@ function errandApi(over = {}) {
   return {
     withdrawErrand: vi.fn(async () => ({ ok: true })),
     endErrand: vi.fn(async () => ({ ok: true })),
+    sendErrandNow: vi.fn(async () => ({ outcome: "posted", card: null })),
     sayErrandNote: vi.fn(async () => ({ applied: true })),
     patchMemoryNote: vi.fn(async (id) => ({ id, text: "x", vault: true })),
     patchAgentMemoryNote: vi.fn(async (_agent, id) => ({ id, text: "x", vault: true })),
@@ -91,8 +92,8 @@ describe("A's card, each state", () => {
     expect(buttons(3)).toEqual([]);
   });
 
-  it("holding: 「小助手 要说：」, the opening whole, the two counters, 「10 秒后发出」 counting down, and 撤回", async () => {
-    const { api } = await openChat([...BASE, errand(3)]);
+  it("holding: 「小助手 要说：」, the opening whole, the two counters, 「10 秒后发出」 counting down, 撤回 and 立即发送", async () => {
+    const { api } = await openChat([...BASE, errand(3, cardOf({ version: 5 }))]);
     expect(inLi(3).getByText("小助手 要说：")).toBeTruthy();
     expect(inLi(3).getByText(OPENING)).toBeTruthy();
     expect(li(3).querySelector(".errand-opening").parentElement.classList.contains("errand-body")).toBe(true);
@@ -101,10 +102,12 @@ describe("A's card, each state", () => {
     // The vault chip carries the lock.
     expect(inLi(3).getByRole("button", { name: "用到了保险箱里的 1 条" }).querySelector("svg")).toBeTruthy();
     expect(inLi(3).getByText("10 秒后发出")).toBeTruthy();
-    // The footer row: the countdown at the left, 撤回 at the right, nothing else; the draining bar above it.
+    // The footer row: the countdown at the left, 撤回 then 立即发送 (the row's one primary button) at the right, nothing else; the
+    // draining bar above it.
     const foot = li(3).querySelector(".errand-foot");
     expect(foot.querySelector(".errand-countdown").textContent).toBe("10 秒后发出");
-    expect([...foot.querySelectorAll("button, a")].map((b) => b.textContent)).toEqual(["撤回"]);
+    expect([...foot.querySelectorAll("button, a")].map((b) => b.textContent)).toEqual(["撤回", "立即发送"]);
+    expect([...foot.querySelectorAll(".btn")].map((b) => b.classList.contains("btn-primary"))).toEqual([false, true]);
     // The bar: the share of the window left, from the countdown's deadline and clock (it drains from full over 10 s).
     const bar = () => li(3).querySelector(".errand-hold-bar > i").style;
     expect(bar().getPropertyValue("--errand-left")).toBe("1");
@@ -289,6 +292,108 @@ describe("the countdown", () => {
     await push(transport, { type: "message", message: errand(3, cardOf({ state: "open", conversationId: S1 })) });
     expect(li(3).textContent).not.toMatch(/秒后发出/);
     expect(inLi(3).getByRole("link", { name: "查看对话" })).toBeTruthy();
+  });
+});
+
+describe("立即发送 (send now; the owner's request of 2026-11-30)", () => {
+  const V = 1_764_460_800_000_123;
+  const held = () => errand(3, cardOf({ version: V }));
+  const sendButton = () => inLi(3).queryByRole("button", { name: "立即发送" });
+  /** The card's own controls (not its chips; the one-time hint under the card is not the card). */
+  const controls = () => [...card(3).querySelectorAll("button:not(.errand-chip)")].map((b) => b.textContent.trim());
+
+  it("offered only while the window runs: not drafting, sent, done, ended, past the window, nor with the social switch off", async () => {
+    for (const fields of [
+      { state: "drafting", opening: null, holdUntil: null, notes: [] },
+      { state: "open", conversationId: S1, holdUntil: null },
+      { state: "done", conversationId: S1, holdUntil: null },
+      { state: "ended", reason: "withdrawn", holdUntil: null },
+    ]) {
+      await openChat([...BASE, errand(3, cardOf({ ...fields, version: V }))]);
+      expect([fields.state, sendButton()]).toEqual([fields.state, null]);
+      cleanup();
+    }
+    await openChat([...BASE, held()], { social: { enabled: false } });
+    expect(sendButton()).toBeNull();
+    cleanup();
+    await openChat([...BASE, errand(3, cardOf({ version: V, holdUntil: new Date(NOW + 2000).toISOString() }))]);
+    expect(sendButton()).toBeTruthy();
+    await elapse(2000);
+    expect(sendButton()).toBeNull();
+  });
+
+  it("a press asks with the card's version; while it is answered both buttons are inert and 立即发送 says 处理中…; posted → the sent footer at once", async () => {
+    let answer;
+    const sendErrandNow = vi.fn(() => new Promise((resolve) => (answer = resolve)));
+    await openChat([...BASE, held()], { api: { sendErrandNow } });
+    await click(sendButton());
+    expect(sendErrandNow).toHaveBeenCalledWith(E1, V);
+    const foot = li(3).querySelector(".errand-foot");
+    expect([...foot.querySelectorAll("button")].map((b) => [b.textContent, b.disabled])).toEqual([
+      ["撤回", true],
+      ["处理中…", true],
+    ]);
+    expect(foot.querySelector(".btn-primary").getAttribute("aria-busy")).toBe("true");
+    await click(foot.querySelector("button")); // 撤回, inert
+    await act(async () => answer({ outcome: "posted", card: cardOf({ state: "open", holdUntil: null, conversationId: S1, version: V + 1 }) }));
+    expect(li(3).textContent).not.toMatch(/秒后发出/);
+    expect(inLi(3).getByText("已发给 小米")).toBeTruthy();
+    expect(inLi(3).getByRole("link", { name: "查看对话" })).toBeTruthy();
+    expect(inLi(3).getByRole("button", { name: "结束" })).toBeTruthy();
+    expect(sendButton()).toBeNull();
+    expect(inLi(3).queryByRole("button", { name: "撤回" })).toBeNull();
+    expect(li(3).querySelector(".errand-hold-bar")).toBeNull();
+  });
+
+  it("redrafting → the card is being written again (the typing dots), nothing to press", async () => {
+    const sendErrandNow = vi.fn(async () => ({ outcome: "redrafting", card: cardOf({ state: "drafting", opening: null, holdUntil: null, notes: [], version: V + 1 }) }));
+    await openChat([...BASE, held()], { api: { sendErrandNow } });
+    await click(sendButton());
+    expect(inLi(3).getByText("小助手 正在写要说的话…")).toBeTruthy();
+    expect(controls()).toEqual([]);
+  });
+
+  it("ended → the ending's sentence in the footer, the words quiet, nothing to press", async () => {
+    const sendErrandNow = vi.fn(async () => ({ outcome: "ended", card: cardOf({ state: "ended", reason: "needs_approval", holdUntil: null, version: V + 1 }) }));
+    await openChat([...BASE, held()], { api: { sendErrandNow } });
+    await click(sendButton());
+    expect(li(3).querySelector(".errand-ending")).toBeTruthy();
+    expect(li(3).querySelector(".errand-opening-unsent")).toBeTruthy();
+    expect(controls()).toEqual([]);
+  });
+
+  it("an answer without a card fetches the card's true state", async () => {
+    const sendErrandNow = vi.fn(async () => ({ outcome: "posted", card: null }));
+    const getMessage = vi.fn(async () => ({ message: errand(3, cardOf({ state: "open", conversationId: S1, holdUntil: null, version: V + 1 })), principals: [] }));
+    await openChat([...BASE, held()], { api: { sendErrandNow, getMessage } });
+    await click(sendButton());
+    expect(getMessage).toHaveBeenCalledWith(A1, 3);
+    expect(inLi(3).getByText("已发给 小米")).toBeTruthy();
+  });
+
+  it("a refusal is said on the card (the app's inline error) and the card is as the service says: still held → both offered again", async () => {
+    const sendErrandNow = vi.fn(async () => {
+      throw apiError(429, "rate_limited");
+    });
+    const getMessage = vi.fn(async () => ({ message: held(), principals: [] }));
+    await openChat([...BASE, held()], { api: { sendErrandNow, getMessage } });
+    await click(sendButton());
+    expect(getMessage).toHaveBeenCalledWith(A1, 3);
+    expect(inLi(3).getByRole("alert").textContent).toBe("操作太频繁了，请稍等一分钟再试。");
+    expect(sendButton()).toBeTruthy();
+    expect(inLi(3).getByRole("button", { name: "撤回" })).toBeTruthy();
+  });
+
+  it("a refusal after the timer posted it (404): the fetched card is sent; no control and no error left", async () => {
+    const sendErrandNow = vi.fn(async () => {
+      throw apiError(404, "not_found");
+    });
+    const getMessage = vi.fn(async () => ({ message: errand(3, cardOf({ state: "open", conversationId: S1, holdUntil: null, version: V + 1 })), principals: [] }));
+    await openChat([...BASE, held()], { api: { sendErrandNow, getMessage } });
+    await click(sendButton());
+    expect(inLi(3).getByText("已发给 小米")).toBeTruthy();
+    expect(sendButton()).toBeNull();
+    expect(inLi(3).queryByRole("alert")).toBeNull();
   });
 });
 

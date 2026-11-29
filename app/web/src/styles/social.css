@@ -147,6 +147,9 @@
 /* The footer row: the state at the left (it gives way: a name ends in an ellipsis, a sentence wraps), the controls at the right. */
 .errand-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; min-width: 0; }
 .errand-hold-bar + .errand-foot { margin-top: 6px; }
+/* While held the row is {n} 秒后发出 | 撤回 立即发送 (2026-11-30): at 360 CSS px the card's inner width is ≈ 245px (the list's 12px sides,
+   the row's 54px, 82%, the card's 14px padding and hairline) and the three take ≈ 226 (≈ 70 + 12 + 54 + 8 + 82 at these sizes), so they
+   stay on one line with the full countdown; narrower, the countdown ends in an ellipsis rather than the row wrapping. */
 /* Its controls are drawn compact — a button at `.btn-sm`'s 30px (at the card's 14px type), 查看对话 at its text's own height — and take
    no room for their 44px touch target (below: an invisible box over each, as the chips do). */
 .errand-foot .btn { position: relative; height: 30px; padding: 0 12px; border-radius: 8px; }

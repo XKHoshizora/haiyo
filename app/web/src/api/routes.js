@@ -234,6 +234,8 @@ export const seenOthersNotice = () => request("POST", "/api/me/others-limits/see
 // ───────── Errands (托办; app/service/README.md "Agent social", Errands): 404 until errands are built and while either switch is off
 export const withdrawErrand = (errandId) => request("POST", `/api/errands/${seg(errandId)}/withdraw`, {});
 export const endErrand = (errandId) => request("POST", `/api/errands/${seg(errandId)}/end`, {});
+/** 立即发送: version, the card version the held card shows → { outcome: "posted" | "redrafting" | "ended", card } (A's card now, or null) */
+export const sendErrandNow = (errandId, version) => request("POST", `/api/errands/${seg(errandId)}/send`, { version });
 /** say: whether the notes the errand's card lists may be said → (lane A) */
 export const sayErrandNotes = (errandId, say) => request("POST", `/api/errands/${seg(errandId)}/notes`, { say });
 /** kind: "owner" | "self"; say: whether this one note may be said → (lane A) */
