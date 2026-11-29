@@ -24,8 +24,8 @@
  *  - VETO (A5): a mention `@` that does not start an untainted occurrence of an Agent's handle key or of an owner's HANDLE key (an owner's
  *    display name that begins with `@` never answers a mention).
  *  - DECIDE (A7, R-a, R-b, R-g): veto → cap (more than 4 judged keys) → a verdict per key → the Agents each passing key denotes, narrowed by
- *    `co` when a name is shared (an untainted owner-key occurrence that is not the name itself — inside no occurrence of the name key; every
- *    owner so typed counts, two or more ask back) → one Agent,
+ *    `co` when a name is shared (an untainted owner-key occurrence disjoint from some occurrence of the name key; every owner so
+ *    typed counts, two or more ask back; an owner key equal to the shared name asks back) → one Agent,
  *    a failed handle, eligibility (by handle: discoverable, listed, a relationship or a confirmed first contact; by name: an untainted
  *    occurrence and own, or history, or a friend's or live-row Agent with its owner's name typed) → in a clarification, a selection
  *    outside S asks back about it → strength.
@@ -494,14 +494,26 @@ export type Decision =
   | { outcome: "selected"; selection: Selection; strong: boolean };
 
 /**
- * A7.6's `co` (fix round 4, B-i): an untainted occurrence, in `region`, of an owner key (name or handle) of `y`'s owner that is not the name
- * itself typed — it lies inside none of `k`'s occurrences. An owner called like the Agent, typed once, is the name (`Ask Amo`); an owner key
- * that only CONTAINS or crosses an occurrence of the name is the owner typed (「阿默家的阿默」: 阿默家 counts). With same-named Agents every owner
- * so typed is counted: two or more → ask back (A7.6: |O| > 1 → D(k)).
+ * A7.6's `co`, as written (integration part 3, item 1): some untainted occurrence, in `region`, of an owner key (name or handle) of `y`'s
+ * owner is DISJOINT from some occurrence of `k` — the occurrence-pair rule. An owner called like the Agent, typed once, is the name and
+ * nothing more (`Ask Amo`: the one owner occurrence is the one name occurrence); typed as owner and Agent (`Ask Amo's Amo`) the pair is
+ * disjoint. With same-named Agents every owner so typed is counted: two or more → ask back (A7.6: |O| > 1 → D(k)); and an owner key EQUAL
+ * to the shared name makes the narrowing undecidable (`undecidable`).
  */
 function co(r: Reading, y: Row, k: KeyRead, region: (o: Occurrence) => boolean): boolean {
   const owned = r.ownerOcc(y.id).filter((o) => !o.tainted && region(o));
-  return owned.some((o) => !k.occ.some((q) => q.at <= o.at && o.at + o.len <= q.at + q.len));
+  return owned.some((o) => k.occ.some((q) => o.at + o.len <= q.at || q.at + q.len <= o.at));
+}
+
+/**
+ * Integration part 3, item 1: whether an owner of the same-named Agents `k` denotes has a key (name or handle) that equals `k` after the
+ * fold. Every occurrence of the name is then also an occurrence of that owner: which Agent the owner meant cannot be read — ask back.
+ */
+function undecidable(r: Reading, k: KeyRead): boolean {
+  return k.ids.some((id) => {
+    const keys = r.keysById.get(id);
+    return keys !== undefined && (keys.ownerName === k.key || keys.ownerHandle === k.key);
+  });
 }
 
 /** A9/A10 with R-a, R-g: whether the selected Agent may be the recipient. */
@@ -555,7 +567,7 @@ export function decide(r: Reading, verdicts: ReadonlyMap<string, Verdict>, c?: C
   const denoted = new Map<string, Set<string>>();
   for (const k of passed) {
     let n = k.ids;
-    if (k.kind === "name" && k.ids.length > 1) {
+    if (k.kind === "name" && k.ids.length > 1 && !undecidable(r, k)) {
       const narrowed = k.ids.filter((id) => coOf(r.rows.get(id)!, k));
       if (narrowed.length === 1) n = narrowed;
     }

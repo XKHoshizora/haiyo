@@ -193,8 +193,8 @@ interface RResult {
   fold: RFold;
 }
 
-/** `o` lies inside `q` (fix round 4, B-i: an owner-key occurrence inside an occurrence of the name is the name typed, not the owner). */
-const inside = (o: ROcc, q: ROcc): boolean => q.at <= o.at && o.at + o.len <= q.at + q.len;
+/** `o` and `q` share no folded character (A7.6 as written, integration part 3 item 1: the occurrence-pair rule). */
+const disjoint = (o: ROcc, q: ROcc): boolean => o.at + o.len <= q.at || q.at + q.len <= o.at;
 
 /** A0–A10 with R-a…R-k: the decision, from scratch. */
 function reference(messages: readonly string[], rows: readonly RRow[], verdictOf: (k: { kind: string; key: string }) => RVerdict, clar?: RClar): RResult {
@@ -270,11 +270,13 @@ function reference(messages: readonly string[], rows: readonly RRow[], verdictOf
   const inReplyRegion = (k: RKey): boolean => clar !== undefined && k.ids.some((id) => ownerOcc(id).some((o) => o.at >= clar.replyAt));
   const co = (id: string, k: RKey): boolean => {
     const region = (o: ROcc) => (clar === undefined ? true : inReplyRegion(k) ? o.at >= clar.replyAt : o.at < clar.replyAt);
-    return ownerOcc(id).some((o) => !o.tainted && region(o) && !k.occ.some((q) => inside(o, q)));
+    return ownerOcc(id).some((o) => !o.tainted && region(o) && k.occ.some((q) => disjoint(o, q)));
   };
+  // An owner (of an Agent the key denotes) whose name or handle key IS the shared name: the narrowing cannot be read.
+  const ownerIsName = (k: RKey): boolean => k.ids.some((id) => keysOf.get(id)!.ownerName === k.key || keysOf.get(id)!.ownerHandle === k.key);
   const N = new Map<RKey, string[]>();
   for (const k of P) {
-    if (k.kind === "handle" || k.ids.length === 1) N.set(k, k.ids);
+    if (k.kind === "handle" || k.ids.length === 1 || ownerIsName(k)) N.set(k, k.ids);
     else {
       const O = k.ids.filter((id) => co(id, k));
       N.set(k, O.length === 1 ? O : k.ids);
@@ -438,6 +440,40 @@ function spaced(r: Rng, w: World): string {
 }
 const TWIN_NAMES: ReadonlyArray<readonly string[]> = [NAMES[0]!, NAMES[1]!, NAMES[3]!, NAMES[8]!];
 
+/**
+ * Integration part 3, item 1 (final review B-i): same-named Agents one of which is owned by a person called like them — "Ask Amo's Amo to
+ * meet Bea". Two Agents of the circle of different owners get one name; one of those owners is given that name (in another equivalent
+ * spelling, sometimes); the texts put the name as owner and as Agent beside the other owners.
+ */
+function homonym(r: Rng): { w: World; parts: string[] } {
+  const w = world(r, TWIN_NAMES);
+  const ns = pick(r, [NAMES[0]!, NAMES[3]!, NAMES[8]!, NAMES[11]!]);
+  const others = w.rows.filter((x) => !x.self);
+  const p = pick(r, others);
+  const elsewhere = others.filter((x) => x.ownerId !== p.ownerId);
+  const q = elsewhere.length > 0 ? pick(r, elsewhere) : undefined;
+  const ownerName = pick(r, ns);
+  const rows = w.rows.map((x) => {
+    let y = x;
+    if (x.id === p.id || (q !== undefined && x.id === q.id)) y = { ...y, name: ns[0]!, circle: true };
+    if (x.ownerId === p.ownerId) y = { ...y, ownerName };
+    return y;
+  });
+  const other = rows.find((x) => q !== undefined && x.id === q.id) ?? pick(r, rows);
+  const spell = () => pick(r, ns);
+  const templates = [
+    () => `Ask ${spell()}'s ${spell()} to meet ${other.ownerName}`,
+    () => `Ask ${other.ownerName}'s ${spell()}`,
+    () => `问${spell()}的${spell()}，也提到${other.ownerName}`,
+    () => `让${spell()}告诉${other.ownerName}`,
+    () => `ask ${spell()}`,
+    () => `${spell()}の${spell()}に聞いて`,
+    () => `ask @${p.ownerHandle}'s ${spell()}`,
+    () => spaced(r, { ...w, rows, spellings: [...w.spellings, ...ns], owners: [...w.owners, ownerName] }),
+  ];
+  return { w: { ...w, rows, spellings: [...w.spellings, ...ns], owners: [...w.owners, ownerName] }, parts: [pick(r, templates)()] };
+}
+
 /** A clarification: an ask-back's S and its stored mapping (keys as shown), Agents renamed since, newcomers with an old name. */
 function clarification(r: Rng, w: World): { parts: string[]; c: Clarify; rows: Row[] } {
   const others = w.rows.filter((x) => !x.self);
@@ -539,10 +575,11 @@ describe("resolver v4: production equals the independent reference", () => {
     let selected = 0;
     for (let seed = 1; seed <= SEEDS * 2; seed++) {
       const r = mulberry32(seed);
-      const w = world(r, chance(r, 0.3) ? TWIN_NAMES : NAMES);
+      const h = chance(r, 0.1) ? homonym(r) : null;
+      const w = h?.w ?? world(r, chance(r, 0.3) ? TWIN_NAMES : NAMES);
       const verdict = judgeFor(seed);
       const clar = chance(r, 0.35) ? clarification(r, w) : null;
-      const parts = clar?.parts ?? (chance(r, 0.3) ? [spaced(r, w)] : messages(r, w));
+      const parts = clar?.parts ?? h?.parts ?? (chance(r, 0.3) ? [spaced(r, w)] : messages(r, w));
       const rows = clar?.rows ?? w.rows;
       const ref = reference(parts, rows, verdict, clar?.c);
       const got = resolveText(parts, rows, verdict, clar?.c);
@@ -558,6 +595,26 @@ describe("resolver v4: production equals the independent reference", () => {
     }
     expect(clarifications).toBeGreaterThan(SEEDS / 2);
     expect(selected).toBeGreaterThan(SEEDS / 10);
+  });
+
+  test("same-named Agents one of whose owners is called like them (integration part 3, item 1): the same decision as the reference, and never a selection by that shared name", () => {
+    let asked = 0;
+    for (let seed = 1; seed <= SEEDS; seed++) {
+      const r = mulberry32(seed + 5_000_000);
+      const { w, parts } = homonym(r);
+      const verdict = chance(r, 0.5) ? () => "pass" as const : judgeFor(seed);
+      const ref = reference(parts, w.rows, verdict);
+      const got = resolveText(parts, w.rows, verdict).decision;
+      const w1 = why(seed, parts, w.rows);
+      expect(summary(got), w1).toBe(ref.summary);
+      if (got.outcome === "ambiguous" && got.reason === "many") asked++;
+      if (got.outcome === "selected" && got.selection.by === "name") {
+        const key = rKeysOf(w.rows.find((x) => x.id === got.selection.id)!).name;
+        const same = w.rows.filter((x) => x.circle && rKeysOf(x).name === key);
+        if (same.length > 1) expect(same.some((x) => rKeysOf(x).ownerName === key), w1).toBe(false);
+      }
+    }
+    expect(asked).toBeGreaterThan(SEEDS / 10);
   });
 
   test("A4: production's occurrences of every key equal the reference's scan, in every generated text", () => {
@@ -647,8 +704,9 @@ describe("resolver v4: properties (R-j scopes)", () => {
     let switched = 0;
     for (let seed = 1; seed <= SEEDS * 16; seed++) {
       const r = mulberry32(seed);
-      const w = world(r, chance(r, 0.7) ? TWIN_NAMES : NAMES);
-      const parts = chance(r, 0.6) ? [spaced(r, w)] : messages(r, w);
+      const h = chance(r, 0.15) ? homonym(r) : null;
+      const w = h?.w ?? world(r, chance(r, 0.7) ? TWIN_NAMES : NAMES);
+      const parts = h?.parts ?? (chance(r, 0.6) ? [spaced(r, w)] : messages(r, w));
       const verdict = judgeFor(seed, 0);
       const d0 = resolveText(parts, w.rows, verdict).decision;
       if (d0.outcome !== "selected") continue;
@@ -709,8 +767,10 @@ describe("resolver v4: properties (R-j scopes)", () => {
     let twins = 0;
     for (let seed = 1; seed <= SEEDS * 3; seed++) {
       const r = mulberry32(seed);
-      const w = world(r, TWIN_NAMES);
-      const parts = chance(r, 0.6) ? [spaced(r, w)] : messages(r, w);
+      // A quarter of the seeds: same-named Agents one of whose owners is called like them (integration part 3, item 1).
+      const h = chance(r, 0.25) ? homonym(r) : null;
+      const w = h?.w ?? world(r, TWIN_NAMES);
+      const parts = h?.parts ?? (chance(r, 0.6) ? [spaced(r, w)] : messages(r, w));
       const verdict = judgeFor(seed);
       const { decision: d } = resolveText(parts, w.rows, verdict);
       const named = new Map<string, Row[]>();
@@ -730,8 +790,10 @@ describe("resolver v4: properties (R-j scopes)", () => {
           const coOf = (x: Row) => {
             const kx = rKeysOf(x);
             const owned = [...(kx.ownerName !== null ? rOcc(rf, kx.ownerName) : []), ...rOcc(rf, kx.ownerHandle)].filter((o) => !o.tainted);
-            return owned.some((o) => !kOcc.some((q) => inside(o, q)));
+            return owned.some((o) => kOcc.some((q) => disjoint(o, q)));
           };
+          // No owner of the same-named Agents is called by the name itself (that narrowing is undecidable, it asks back).
+          expect(same.some((x) => rKeysOf(x).ownerName === key || rKeysOf(x).ownerHandle === key), w1).toBe(false);
           expect(coOf(y), w1).toBe(true);
           expect(same.filter((x) => x.id !== y.id).some(coOf), w1).toBe(false);
         }

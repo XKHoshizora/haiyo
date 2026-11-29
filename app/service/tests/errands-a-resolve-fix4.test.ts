@@ -59,13 +59,17 @@ describe("B-i: every owner whose key occurs is counted", () => {
     expect(summary(resolveText("问Bea的阿默", [X, j, b], pass).decision)).toBe("selected B1 by name WEAK");
   });
 
-  test("an owner key that is only the name typed (inside an occurrence of the name) is not counted: discrepancy 4 stands", () => {
+  test("an owner whose key equals the twins' name makes the narrowing undecidable (integration part 3, item 1): every such sentence asks back", () => {
     const named: Owner = { ownerId: "L", ownerName: "Amo", ownerHandle: "lin" };
     const l = agent("L1", "Amo", "amo", named, { history: true });
     const bea = agent("B2", "Amo", "amo", BEA, { history: true });
     expect(summary(resolveText("Ask Amo", [X, l, bea], pass).decision)).toBe("ambiguous many [B2,L1]");
-    // Bea's name narrows; the other owner's key "Amo" occurs only as the name itself: not counted.
-    expect(summary(resolveText("Ask Bea's Amo", [X, l, bea], pass).decision)).toBe("selected B2 by name WEAK");
+    // Was "selected B2" (the owner key "Amo" read as the name only): every "Amo" is also the owner Amo typed — which was meant cannot be read.
+    expect(summary(resolveText("Ask Bea's Amo", [X, l, bea], pass).decision)).toBe("ambiguous many [B2,L1]");
+    // The handle decides when the shared name's own key is not passed (`amo` inside `@bea.amo` is a judged name key too).
+    const handleOnly = (k: { kind: string }): Verdict => (k.kind === "handle" ? "pass" : "fail");
+    expect(summary(resolveText("Ask @bea.amo", [X, l, bea], handleOnly).decision)).toBe("selected B2 by handle STRONG");
+    expect(summary(resolveText("Ask @bea.amo", [X, l, bea], pass).decision)).toBe("ambiguous many [B2,L1]");
   });
 });
 

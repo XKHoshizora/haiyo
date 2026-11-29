@@ -136,8 +136,12 @@ describe("A7.6 co: the owner-key occurrence must not be an occurrence of the nam
     expect(summary(clarified(["Ask Amo"], ["Amo"], [lin, bea], ["L1", "B1"]).decision)).toBe("ambiguous many [B1,L1]");
     // The same in one turn: the owner typed once is the name.
     expect(summary(resolveText("Ask Amo", [X, lin, bea], judge()).decision)).toBe("ambiguous many [B1,L1]");
-    // An owner key apart from the name still narrows.
-    expect(summary(clarified(["Ask Amo"], ["Bea's"], [lin, bea], ["L1", "B1"]).decision)).toBe("selected B1 by name WEAK");
+    // Integration part 3, item 1: an owner whose key IS the shared name makes the narrowing undecidable — Bea's key apart from the name no
+    // longer narrows while Lin's owner is called Amo (was "selected B1").
+    expect(summary(clarified(["Ask Amo"], ["Bea's"], [lin, bea], ["L1", "B1"]).decision)).toBe("ambiguous many [B1,L1]");
+    // With no owner called like the twins, an owner key apart from the name still narrows.
+    const lin2 = agent("L1", "Amo", "amo", { ownerId: "L", ownerName: "Lin", ownerHandle: "lin" }, { history: true });
+    expect(summary(clarified(["Ask Amo"], ["Bea's"], [lin2, bea], ["L1", "B1"]).decision)).toBe("selected B1 by name WEAK");
   });
 });
 
