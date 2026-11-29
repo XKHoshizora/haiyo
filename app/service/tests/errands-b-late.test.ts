@@ -244,25 +244,32 @@ describe("B8a: late reports while a done thread listens", () => {
     ]);
   });
 
-  it("a restart that lost the final (no row) with a late one owed behind it → the final runs again once and reads B's words; no late one besides", async () => {
+  // Fix round 2, ruling 9a: the final is outside the report cap and B's later message is reported — both are kept. The final is queued
+  // again (it reads B's words too: nothing of them is lost whatever happens next), and the late one stays owed behind it, taken at its end.
+  it("a restart that lost the final (no row) with a late one owed behind it → the final runs again once and reads B's words, and the late one follows", async () => {
     const { port, worker, gateway } = rig();
     const b = await signUp(app, "Qb");
     const e = await settled(await signUp(app, "Qa"), b, { final: "queued" });
     const ticket = (await port.claimNext())!;
     expect("status" in (await port.begin(ticket))).toBe(false);
     await says(b, e.s!, "我再说一句：周日也行");
-    // Recovery queues the final again (its one requeue); one marker a side, and the final outranks the late (Step 0's `owe`): the final
-    // run queued now covers B's words, which is what the late one was owed for.
+    expect((await readErrand(db, e.errand.id))!.initiatorOwed).toBe("late");
     expect(await recoverRuns(db, configWith(), log)).toBe(1);
     expect((await reportRuns(e.errand.id)).map((r) => [r.status, r.errand_report])).toEqual([
       ["failed", "final"],
       ["queued", "final"],
     ]);
+    expect((await readErrand(db, e.errand.id))!.initiatorOwed).toBe("late");
     gateway.reply("对方说周六下午可以，周日也行。");
     expect(await worker.runOnce()).toBe(true);
     expect(JSON.stringify(gateway.calls.at(-1)!.system)).toContain("周日也行");
+    gateway.reply("对方又补了一句：周日也行。");
+    expect(await worker.runOnce()).toBe(true);
     expect(await worker.runOnce()).toBe(false);
-    expect(await reportsOf(e.errand.id)).toEqual([["initiator", 1, "final"]]);
+    expect(await reportsOf(e.errand.id)).toEqual([
+      ["initiator", 1, "final"],
+      ["initiator", 2, "late"],
+    ]);
     expect((await readErrand(db, e.errand.id))!.initiatorOwed).toBe(null);
   });
 });

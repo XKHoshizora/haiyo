@@ -224,10 +224,20 @@ export const runEnded: RunEnded = async (t: Tx, run: RunErrand, end: RunEnd): Pr
       case "report": {
         const admits = run.report === "interim" ? e.state === "open" : e.state === "open" || e.state === "done";
         if (!admits) break;
+        // A late report owed behind this final (B's message while it ran: `lateMessage`). One marker a side, and the final outranks the
+        // late (Step 0's `owe`): queuing the final again would drop it. Both are owed — the final is outside the report cap, B's message is
+        // reported (fix round 2, ruling 9a) — so once the final is queued again (its marker cleared as its run is queued), the late is
+        // owed again behind it, taken at its end. Should the final stay owed instead (`deferred`: no run could be queued), its marker
+        // holds it alone: that final, queued after B's message, reads B's words, so nothing of them is lost; the late report itself then
+        // needs a second marker (a need for the frozen store, fix round 2 report).
+        const lateBehind = finalOfInitiator && e.initiatorOwed === "late";
         const r = await again();
         if (r === "spent") {
           if (finalOfInitiator) await doneLine();
-        } else if (r !== "deferred") queued = r;
+        } else if (r !== "deferred") {
+          queued = r;
+          if (lateBehind) await queueTurn(t, e.id, "initiator", "late");
+        }
         break;
       }
       default:
