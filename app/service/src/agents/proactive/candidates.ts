@@ -2,7 +2,7 @@ import type { Config, ProactiveConfig } from "../../config.ts";
 import type { Queryable } from "../../db.ts";
 import { MAX_CHOICE_OPTIONS, type Question } from "../../judge/client.ts";
 import { modelsUsable } from "../../models/resolve.ts";
-import { notAcknowledgement, type Mention } from "../../messages/model.ts";
+import { notAcknowledgement, notReport, type Mention } from "../../messages/model.ts";
 import { handleOf } from "../../principals/store.ts";
 import { refusedInGroup } from "../refusal.ts";
 import { agentModelOf } from "../store.ts";
@@ -213,7 +213,7 @@ export async function requestFor(
     `select m.seq::text as seq, m.sender_id, p.kind as sender_kind, p.display_name as name, ${handleOf("p")} as handle, m.kind,
             m.body ->> 'text' as text, m.body -> 'attachment' ->> 'name' as file
        from messages m join principals p on p.id = m.sender_id
-      where m.conversation_id = $1 and m.seq > $2 and m.seq <= $3 and m.kind in ('text', 'file') and (not $5::boolean or ${notAcknowledgement("m")})
+      where m.conversation_id = $1 and m.seq > $2 and m.seq <= $3 and m.kind in ('text', 'file') and (not $5::boolean or ${notAcknowledgement("m")}) and ${notReport("m")}
       order by m.seq desc
       limit $4`,
     [conversationId, after, seq, P.transcriptMessages, window !== undefined],
