@@ -622,7 +622,9 @@ async function loadPage(
       else if (r.attachment) quotedFiles.set(Number(r.seq), r.attachment);
     }
   }
-  const asks = run.replay === undefined ? new Map<string, AskRow>() : await askFacts(q, run, rows);
+  // Fix round 3, ruling 6: only a request offered `ask_agent` reads what its asks did. One not offered it (errands off, `onlyOwners`) shows
+  // an asking reply as its text alone (replay.ts `replayOf`: a call to a tool not offered) and pays nothing for it.
+  const asks = run.replay === undefined || !run.replay.tools.has(ASK_AGENT) ? new Map<string, AskRow>() : await askFacts(q, run, rows);
   const loaded = rows.flatMap((r): Loaded[] => {
     const role = r.sender_id === run.agentId ? "assistant" : group || r.sender_id === run.ownerId ? "user" : null;
     if (role === null) return [];

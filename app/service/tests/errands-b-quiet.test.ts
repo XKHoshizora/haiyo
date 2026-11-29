@@ -95,6 +95,8 @@ async function owned(tag: string) {
 const BEFORE: Record<string, Counted> = {
   own: { statements: 90, locks: 24 },
   ownTool: { statements: 109, locks: 28 },
+  // (Fix round 3, measured on 070c83b's copy twice, 2026-11-29.)
+  ownAsk: { statements: 90, locks: 24 },
   group: { statements: 121, locks: 28 },
   social: { statements: 116, locks: 29 },
   pause: { statements: 8, locks: 4 },
@@ -112,6 +114,7 @@ const BEFORE: Record<string, Counted> = {
 const BEFORE_SHAPES: Record<string, string> = {
   own: "8512131c71fca0d9",
   ownTool: "1998e5607361f537",
+  ownAsk: "8512131c71fca0d9",
   group: "eb73efba527c8d9a",
   social: "9b2527d13646e57a",
   pause: "3f614528c090573a",
@@ -165,6 +168,26 @@ describe("with errands off, ordinary work makes the statements it made before th
     gateway.callTools([{ name: "search_messages", input: { query: "川菜馆" } }]).reply("没找到。");
     check("ownTool", await counted(async () => {
       await say(owner, own, "上次说的川菜馆叫什么？");
+      expect(await app.agentWorker.runOnce()).toBe(true);
+    }));
+  });
+
+  // Fix round 3, ruling 6: also with history. A page holding an earlier `ask_agent` call (stored in the reply's body as B11 stores it;
+  // written straight into the body here, so that this file runs unchanged on 070c83b, which never stores one): with errands off the call
+  // is not offered and the asking reply returns as its text alone — no statement more.
+  it("one own-conversation reply whose page holds an earlier ask_agent call", async () => {
+    const { owner, agent, own } = await owned("ask");
+    gateway.reply("好的，我去问问。");
+    await say(owner, own, "去跟小林说周六的事");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    await db.query(
+      `update messages set body = body || '{"toolCalls":[{"name":"ask_agent","round":1,"outcome":"ok","input":{}}]}'::jsonb
+        where conversation_id = $1 and sender_id = $2`,
+      [own, agent.id],
+    );
+    gateway.reply("还在等。");
+    check("ownAsk", await counted(async () => {
+      await say(owner, own, "后来呢？");
       expect(await app.agentWorker.runOnce()).toBe(true);
     }));
   });

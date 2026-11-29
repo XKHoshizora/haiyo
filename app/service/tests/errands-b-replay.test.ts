@@ -1,3 +1,4 @@
+import pg from "pg";
 import { afterEach, describe, expect, it } from "vitest";
 import { createAgentPort } from "../src/agents/port-impl.ts";
 import { TOOL_MATERIAL } from "../src/agents/runtime/prompt.ts";
@@ -215,6 +216,52 @@ describe("B11: ask_agent in the replay", () => {
       expect([name, askCalls(call).length, JSON.stringify(call).includes("报告甲乙丙")]).toEqual([name, 0, false]);
       expect([name, JSON.stringify(call.messages)]).toEqual([name, expect.stringContaining("好的，我去问问。")]);
     }
+  });
+
+  // Fix round 3, ruling 6: ordinary replies pay nothing, also with history. Errands off: a page holding an earlier ask makes no errand query
+  // (the stored call is not offered, so the asking reply returns as its text alone, its other calls too). On: a page with no ask makes none.
+  it("errands off with an ask in the page, or on with none: the reply sends no statement about errands", async () => {
+    const { owner, own } = await owned("rpq");
+    planned = [{ kind: "new", b: await signUp(app, "Rpq2") }];
+    await say(owner, own, "去跟小林说");
+    const first = rig();
+    first.gateway.callTools([{ name: ASK_AGENT, input: {} }]).reply("好的，我去问问。");
+    expect(await first.worker.runOnce()).toBe(true);
+    await settleWith(made[0]!, ["报告甲"]);
+    const errandStatements = async (config: Config, conv: string, who: Actor) => {
+      const texts: string[] = [];
+      const original = pg.Client.prototype.query;
+      pg.Client.prototype.query = function (this: pg.Client, ...args: unknown[]) {
+        const q = args[0] as string | { text?: string } | undefined;
+        const text = typeof q === "string" ? q : q?.text;
+        if (typeof text === "string") texts.push(text);
+        return (original as (...a: unknown[]) => unknown).apply(this, args);
+      } as typeof original;
+      const other = rig(config);
+      try {
+        await say(who, conv, "后来呢？");
+        other.gateway.reply("还在等。");
+        expect(await other.worker.runOnce()).toBe(true);
+      } finally {
+        pg.Client.prototype.query = original;
+      }
+      // (A statement about errands reads or writes one of their tables; an ordinary run's columns `errand_id` … are not that. Nor is the
+      // column the run's end returns from the statement it makes anyway while errands are on — whether an opening is owed here, fix round 2
+      // ruling 5 — which is no statement more.)
+      const forErrands = (t: string) => /\b(from|join|update|into)\s+errand(s|_\w+)\b/i.test(t) && !/^\s*update agent_runs as r set status = \$2/.test(t);
+      return { texts: texts.filter(forErrands), call: other.gateway.calls.at(-1)! };
+    };
+    const off = await errandStatements(configWith({ errands: false }), own, owner);
+    expect(off.texts).toEqual([]);
+    // What the model sees then: the asking reply as its text alone — no call, no result.
+    expect([askCalls(off.call).length, JSON.stringify(off.call.messages).includes("好的，我去问问。")]).toEqual([0, true]);
+    // On, in a conversation whose page holds no ask: nothing about errands either.
+    const plain = await owned("rpq3");
+    await say(plain.owner, plain.own, "你好");
+    const hello = rig();
+    hello.gateway.reply("你好。");
+    expect(await hello.worker.runOnce()).toBe(true);
+    expect((await errandStatements(configWith(), plain.own, plain.owner)).texts).toEqual([]);
   });
 
   it("a reply that searched and asked in one round keeps both and returns with both", async () => {
