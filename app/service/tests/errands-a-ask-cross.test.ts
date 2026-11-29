@@ -10,8 +10,8 @@ import { SOCIAL_ON } from "./helpers/social.ts";
 
 /**
  * Errands, lane A, A5 (docs/design/2026-11-28-errands-plan.md; T11, T12, T33): the ask's cross-owner step 3 — what B's policy gives X
- * when X has no row on Y (let in: on, no row written; a request: made here, `needs_approval`, B told once; a cooldown, a bar, a block:
- * `declined`) — and A's daily numbers (threads that reached `open` today: 10 in all, 2 to one target owner).
+ * when X has no row on Y (let in: on, no row written; a request: made here, `needs_approval`, B told once; A's own stop: `declined`; B's
+ * cooldown, B's bar, an ended row: `unavailable`, integration part 4, item 2) — and A's daily numbers (threads that reached `open` today: 10 in all, 2 to one target owner).
  */
 const { app, db } = useApp({ env: SITE_ENV, config: SOCIAL_ON, agentWorker: false });
 const log = { info: () => {}, debug: () => {}, warn: () => {}, error: () => {} } as unknown as FastifyBaseLogger;
@@ -163,11 +163,11 @@ describe("step 3: what B's policy gives X", () => {
     expect(await count("agent_contacts where state = 'requested'")).toBe(1);
   });
 
-  test("a stop either way, an ended removed row, a decline 29 days ago: declined, and no request", async () => {
+  test("A's own stop: declined; B's stop, an ended removed row, a decline 29 days ago: unavailable (part 4, item 2); no request", async () => {
     const x = await agentOf(a, "xa");
     const y = await agentOf(b, "yb");
     await db.query("insert into access_bars (setter_id, other_id, kind) values ($1, $2, 'stop')", [b.id, a.id]);
-    expect((await ask(a, x, y)).state).toBe("declined");
+    expect((await ask(a, x, y)).state).toBe("unavailable");
     await db.query("delete from access_bars");
     await db.query("insert into access_bars (setter_id, other_id, kind) values ($1, $2, 'stop')", [a.id, b.id]);
     expect((await ask(a, x, y)).state).toBe("declined");
@@ -175,22 +175,22 @@ describe("step 3: what B's policy gives X", () => {
     expect(await count("agent_contacts")).toBe(0);
 
     await db.query("insert into agent_contacts (agent_id, subject_id, person_id, state, end_reason) values ($1, $2, $3, 'ended', 'removed')", [y.id, x.id, a.id]);
-    expect((await ask(a, x, y)).state).toBe("declined");
+    expect((await ask(a, x, y)).state).toBe("unavailable");
     await db.query(
       "update agent_contacts set end_reason = 'declined', since = now() - interval '29 days', until = now() - interval '29 days' + make_interval(days => $1)",
       [app.deps.config.others.cooldownDays],
     );
-    expect((await ask(a, x, y)).state).toBe("declined");
+    expect((await ask(a, x, y)).state).toBe("unavailable");
     expect(await count("agent_contacts where state = 'requested'")).toBe(0);
     expect(pushed).toEqual([]);
     expect(await count("errands")).toBe(0);
   });
 
-  test("a block: declined; Y deleted since: not_named", async () => {
+  test("a block by B: never declined (Y is hidden from A: not_named); Y deleted since: not_named", async () => {
     const x = await agentOf(a, "xa");
     const y = await agentOf(b, "yb");
     await db.query("insert into blocks (blocker_id, blocked_id) values ($1, $2)", [b.id, a.id]);
-    expect(["declined", "not_named"]).toContain((await ask(a, x, y)).state);
+    expect(["unavailable", "not_named"]).toContain((await ask(a, x, y)).state);
     expect(await count("agent_contacts")).toBe(0);
   });
 });

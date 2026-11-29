@@ -378,8 +378,12 @@ describe("the ask tool", () => {
     expect((await turn("让小白去问问")).got.state).toBe("started");
     expect((await turn("让小白再去问问")).got.state).toBe("busy");
     expect(await count("errand_instructions")).toBe(1);
+    // B's stop is the other side's: unavailable, not stored (integration part 4, item 2); A's own stop is terminal: declined, stored.
     await db.query("insert into access_bars (setter_id, other_id, kind) values ($1, $2, 'stop')", [b.id, a.id]);
-    expect((await turn(`让 @${y.handle} 帮我问问`)).got.state).toBe("declined");
+    expect((await turn(`让 @${y.handle} 帮我问问`)).got.state).toBe("unavailable");
+    expect(await count("errand_instructions")).toBe(1);
+    await db.query("update access_bars set setter_id = $1, other_id = $2", [a.id, b.id]);
+    expect((await turn(`让 @${y.handle} 帮我问一下`)).got.state).toBe("declined");
     expect(await count("errand_instructions where outcome = 'declined'")).toBe(1);
     expect(z.id).toBeTruthy();
   });

@@ -11,7 +11,7 @@ import type { SocialEvents } from "../social/events.ts";
 import { orderedPair, lockPairs } from "../social/pair.ts";
 import type { Judge } from "../judge/client.ts";
 import { handleOf } from "../principals/store.ts";
-import { discoverable, discoverableSql, reach } from "../social/reach.ts";
+import { closedBySubject, discoverable, discoverableSql, reach } from "../social/reach.ts";
 import { type AskedAgent, type AskRecord, type KeyVerdict, readRecord, saidSha256, storeRecord } from "./askback.ts";
 import { intentScored, reserveIntent } from "./judge.ts";
 import { threadsReached } from "./limits.ts";
@@ -123,10 +123,11 @@ interface AgentFacts {
  *  0. an instruction stored already for (A's own conversation, `maxSeq`) → its outcome, nothing written (two copies of one ask);
  *  1. X deleted or paused → throws; Y gone (no Agent, deleted), or another owner's Y not discoverable to A and to X → `not_named`;
  *  2. another owner's Y (A5): `crossOwner` off → `not_named`; `reach(X, Y, 'social')`: `gone` → `not_named`, `blocked` / `barred` →
- *     `declined`; A's daily numbers reached (`threadsReached`: threads that reached `open` today, 10 in all or 2 toward B's Agents) →
- *     `limit`; `ok` goes on; `no_access` → what B's policy gives X now (`policyGives`): let in → goes on, no row written (the post writes
- *     it, A9); a request → made here, `needs_approval` (after commit B is pushed when this ask made it, and A and B refetch); a cooldown →
- *     `declined`;
+ *     `declined` when A's side closed it (`closedBySubject`: A's block or stop), else `unavailable` — what step 3 answers, not stored
+ *     (integration part 4, item 2); A's daily numbers reached (`threadsReached`: threads that reached `open` today, 10 in all or 2 toward
+ *     B's Agents) → `limit`; `ok` goes on; `no_access` → what B's policy gives X now (`policyGives`): let in → goes on, no row written (the
+ *     post writes it, A9); a request → made here, `needs_approval` (after commit B is pushed when this ask made it, and A and B refetch); a
+ *     cooldown (B's decline) → `unavailable` as above;
  *  3. Y paused, with no model, or its model not there to call → `unavailable`;
  *  4. the accounts of A and B in id order; another owner's Y: A's daily numbers read again under A's account row, drafts counted as
  *     promised (`limit`; ruling h: the day's last unit is promised once); the same owner: A's own minute (`overLaneLimit`); else A's calls a minute on others' Agents →
@@ -232,11 +233,17 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
       if (!config.errands.crossOwner) return { state: "not_named" };
       const r = await reach(t, x.id, y.id, "social", config);
       if (r === "gone") return { state: "not_named" };
-      if (r === "blocked" || r === "barred") return { state: "declined" };
+      // Integration part 4, item 2 (as part 3 made the stored endings, store.ts `endClosed`): the way closed is `declined` only when the
+      // asking side closed it itself (social/reach.ts `closedBySubject`: A's block or stop); the other side's block, stop, ended row or
+      // decline answers exactly what an Agent that cannot be reached answers — `unavailable` (step 3's, not stored) — so A never learns
+      // from the ask what B's settings are.
+      const closed = async (): Promise<AskOutcome> => ((await closedBySubject(t, x.id, y.id)) ? { state: "declined" } : { state: "unavailable" });
+      if (r === "blocked" || r === "barred") return closed();
       if (await threadsReached(t, config, ask.ownerId, targetOwner, new Date())) return { state: "limit" };
       if (r === "no_access") {
         const given = await policyGives(t, config, x.id, y.id);
-        if (given === "not_named" || given === "declined") return { state: given };
+        if (given === "not_named") return { state: given };
+        if (given === "declined") return closed();
         if (given !== "let_in") {
           requestMade = given.created;
           return { state: "needs_approval" };
@@ -298,7 +305,8 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
  * locks this transaction holds already: the pair locks, S's row, Y's row) so that the ask and the opening's post (A9) never decide it two
  * ways. Inside a savepoint: let in → everything the add wrote (the live row, S, `social_opened`) is rolled back and `let_in` answered — the
  * row is the post's to write (K4: 撤回 leaves no relationship behind); a request → kept (`created`: this call made it; false: one was
- * waiting already, nothing changed); a cooldown → `declined`, rolled back; anything else (`not_found`, `is_yours`) → `not_named`.
+ * waiting already, nothing changed); a cooldown → `declined`, rolled back (B's decline: the ask answers it as the other side's closure,
+ * `unavailable`, unless A's own block or stop also stands); anything else (`not_found`, `is_yours`) → `not_named`.
  */
 async function policyGives(t: Tx, config: AskDeps["config"], x: string, y: string): Promise<"let_in" | "declined" | "not_named" | { created: boolean }> {
   await t.query("savepoint errand_policy");

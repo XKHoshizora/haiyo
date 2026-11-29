@@ -233,7 +233,10 @@ describe("askAgent", () => {
 
     const z = await agentOf(b, "zb");
     await liveRow(z.id, x.id, a.id);
+    // B's stop: the other side's (unavailable, integration part 4, item 2); A's own: declined.
     await db.query("insert into access_bars (setter_id, other_id, kind) values ($1, $2, 'stop')", [b.id, a.id]);
+    expect((await ask(a, x, z)).state).toBe("unavailable");
+    await db.query("update access_bars set setter_id = $1, other_id = $2", [a.id, b.id]);
     expect((await ask(a, x, z)).state).toBe("declined");
   });
 
