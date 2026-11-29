@@ -49,6 +49,14 @@ export function registerAgentContactRoutes(app: FastifyInstance): void {
   };
 
   /**
+   * After commit: the errands an ending of access ended `declined` (errands A13a) to `AfterCommit` — A's line delivered from the outbox,
+   * both cards drawn again. None when the ending touched no errand (always so while errands are dark: nothing is called).
+   */
+  const errandsEnded = (ids: readonly string[] | undefined): void => {
+    for (const id of ids ?? []) app.deps.errands.afterCommit(id);
+  };
+
+  /**
    * After commit: both sides refetch their lists, and the pair's conversation, if it has one, changed state for its humans (a new
    * one, or one that opened or shut): they are told, so that a client shows it, or its `canSend`, without waiting for a refetch.
    */
@@ -157,6 +165,7 @@ export function registerAgentContactRoutes(app: FastifyInstance): void {
       const done = await db.tx((t) => applyPolicy(t, me.id, req.params.id, next, { dryRun: dryRun === true }));
       if (dryRun !== true) {
         await announceEnded(app.agentPort, done.ended);
+        errandsEnded(done.errands);
         await announceNarrowed(req, req.params.id, me.id, done.subjects);
       }
       return { ends: done.ends };
@@ -177,6 +186,7 @@ export function registerAgentContactRoutes(app: FastifyInstance): void {
       if (kind !== "human") throw notFound();
       const ended = await db.tx((t) => setBar(t, me.id, other, "stop"));
       await announceEnded(app.agentPort, ended);
+      errandsEnded(ended.errands);
       await announceBar(req, me.id, other, ended.ended > 0);
       return { ok: true as const, ended: ended.ended };
     },
@@ -296,6 +306,7 @@ export function registerAgentContactRoutes(app: FastifyInstance): void {
       const ended = await db.tx((t) => removeContact(t, me.id, agentId, subjectId));
       if (!ended) throw notFound();
       await announceEnded(app.agentPort, ended);
+      errandsEnded(ended.errands);
       await announce(req, agentId, subjectId);
       return { ok: true as const };
     },
