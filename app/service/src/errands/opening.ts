@@ -256,6 +256,113 @@ export async function withdraw(deps: PostDeps, errandId: string, byId: string): 
   return outcome;
 }
 
+/**
+ * 结束 (A11): A or B ends their open thread — S's row → both Agents' rows (one statement) → the errand → `endErrand(cancelled, by)` (its
+ * runs: a queued answer cancelled, a running one marked). A's line says who ended it (`ended_self` / `ended_other`); B's card says it by
+ * `endedBy`. Anyone else, any other state (before the post, done, ended), an unknown errand → `not_found`, nothing changed. After commit
+ * both cards drawn again and the ending's runs and line to `AfterCommit`.
+ */
+export async function endThread(deps: PostDeps, errandId: string, byId: string): Promise<"ended" | "not_found"> {
+  const head = await readErrand(deps.db, errandId);
+  if (!head || (byId !== head.ownerId && byId !== head.targetOwnerId) || head.conversationId === null) return "not_found";
+  const s = head.conversationId;
+  let ended: EndedRuns | null = null;
+  const outcome = await deps.db.tx(async (t): Promise<"ended" | "not_found"> => {
+    await lockConversation(t, s);
+    await lockAgents(t, [head.initiatorId, head.targetId]);
+    const e = await lockErrand(t, errandId);
+    if (!e || e.state !== "open" || e.conversationId !== s) return "not_found";
+    ended = await endErrand(t, errandId, "cancelled", { by: byId });
+    return "ended";
+  });
+  if (outcome === "ended") {
+    await republishCards(deps, errandId);
+    deps.afterCommit?.(errandId, { ended });
+  }
+  return outcome;
+}
+
+/** What a 说 / 不说 answers (A11): the route's 404, or whether the disclosed set of the current exchange changed (`applied`). */
+export type VaultAnswer = { applied: boolean } | "not_found";
+
+/**
+ * A vault note's 说 / 这次别说 (A11; `note` one note, or `"all"`: every note of the errand's vault cards), by the errand's owner A alone,
+ * while the errand is live — under `lockForPost`'s locks and then the errand's (so a post, an acceptance and 撤回 are never interleaved):
+ *  - 说 (`say`) of a vault note not released (`related`, or `unsaid`) → `said` at the errand's revision + 1: staged, not in the disclosed
+ *    set (at milestone 1 the thread is one exchange: `{applied: false}`; it joins at the next revision, A14);
+ *  - 不说 of a `related` note, or of a staged 说 → `unsaid` at the errand's revision (it was never in the set: `{applied: false}`);
+ *  - 这次别说 of a RELEASED vault note (`typed`, `named`, or a released `said`; one note only) while the opening is held (`holding`) → `unsaid`
+ *    at the revision: it leaves the disclosed set, so the held opening may not leave — back to `drafting`, the opening and its window
+ *    dropped, `opening_attempt` unchanged (no rung of the ladder spent), the acceptance's record deleted (the rewrite's acceptance records
+ *    its own basis, and no post re-validates a basis this answer changed), the rewrite owed and, after commit, queued in A's own
+ *    conversation (its row, then `takeOwed`; L1) → `{applied: true}`; the window restarts at the rewrite's acceptance.
+ * Nothing to change (answered already, a released note outside `holding`, not a vault note of this errand, a `use` note), another person,
+ * an unknown errand → `not_found`. A press on an errand that is no longer live is counted `errand_vault_card {lapsed}`; an answer
+ * `errand_vault_card {said | unsaid}` with how many notes it changed.
+ */
+export async function answerVault(deps: PostDeps, errandId: string, byId: string, note: { kind: "owner" | "self"; id: string } | "all", say: boolean): Promise<VaultAnswer> {
+  const head = await readErrand(deps.db, errandId);
+  if (!head || head.ownerId !== byId) return "not_found";
+  const lapsed = (): "not_found" => {
+    deps.log.info({ metric: "errand_vault_card", answer: "lapsed", n: 1 }, "a vault card was answered after its errand ended");
+    return "not_found";
+  };
+  if (!(head.state === "drafting" || head.state === "holding" || head.state === "open")) return lapsed();
+  let changed = 0;
+  let redrafted = false;
+  const outcome = await deps.db.tx(async (t): Promise<VaultAnswer | "lapsed"> => {
+    changed = 0;
+    redrafted = false;
+    await lockForPost(t, head);
+    const e = await lockErrand(t, errandId);
+    if (!e) return "not_found";
+    if (!(e.state === "drafting" || e.state === "holding" || e.state === "open")) return "lapsed";
+    const { rows } = await t.query<{ kind: "owner" | "self"; id: string; how: string; revision: number }>(
+      `select note_kind as kind, note_id::text as id, how, revision from errand_notes
+        where errand_id = $1 and vault and ($2::text is null or (note_kind = $2 and note_id = $3::uuid))
+        order by note_kind, note_id for update`,
+      [errandId, note === "all" ? null : note.kind, note === "all" ? null : note.id],
+    );
+    const released = (r: { how: string; revision: number }) => (r.how === "typed" || r.how === "named" || r.how === "said") && r.revision <= e.revision;
+    // What this answer changes, note by note (`all`: the vault cards' notes — related, unsaid, said — never a typed or named one).
+    const targets = rows.filter((r) => {
+      if (note === "all" && !(r.how === "related" || r.how === "unsaid" || r.how === "said")) return false;
+      if (say) return r.how === "related" || r.how === "unsaid";
+      if (released(r)) return note !== "all" && e.state === "holding";
+      return r.how === "related" || r.how === "said";
+    });
+    if (targets.length === 0) return "not_found";
+    redrafted = !say && targets.some(released);
+    await t.query(
+      `update errand_notes en set how = $4, revision = $5 from unnest($2::text[], $3::uuid[]) as x (kind, id)
+        where en.errand_id = $1 and en.note_kind = x.kind and en.note_id = x.id`,
+      [errandId, targets.map((r) => r.kind), targets.map((r) => r.id), say ? "said" : "unsaid", say ? e.revision + 1 : e.revision],
+    );
+    changed = targets.length;
+    if (redrafted) {
+      await t.query("update errands set state = 'drafting', opening_text = null, hold_until = null, requeued = false where id = $1 and state = 'holding'", [errandId]);
+      await t.query("delete from errand_marks where starts_with(key, $1)", [acceptedPrefix(errandId)]);
+      await owe(t, errandId, "initiator", "rewrite");
+    }
+    return { applied: redrafted };
+  });
+  if (outcome === "lapsed") return lapsed();
+  if (outcome === "not_found") return outcome;
+  deps.log.info({ metric: "errand_vault_card", answer: say ? "said" : "unsaid", n: changed }, "a vault card was answered");
+  if (redrafted) {
+    // The rewrite owed, queued in A's own conversation in a transaction of its own (L1: never under S's row). A crash before leaves the
+    // marker for the next run end there or the sweep (A12).
+    const again = await deps.db.tx(async (t) => {
+      await lockConversation(t, head.ownConversationId);
+      return takeOwed(t, { agentId: head.initiatorId, conversationId: head.ownConversationId });
+    });
+    deps.conversations?.publish({ messages: [], conversations: [{ conversationId: head.ownConversationId, principalIds: [head.ownerId] }] }, deps.log);
+    deps.afterCommit?.(errandId, again === null ? undefined : { queued: again });
+  }
+  await republishCards(deps, errandId);
+  return outcome;
+}
+
 /** Of the guard's items, those `text` hits verbatim (each item alone): what the ladder's second hit offers on the vault card. */
 const guardHits = (text: string, items: readonly GuardItem[]): GuardItem[] => items.filter((i) => guardHit(text, [i]));
 
