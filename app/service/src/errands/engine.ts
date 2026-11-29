@@ -4,7 +4,7 @@ import type { RunEnd } from "../agents/runtime/port.ts";
 import type { Tx } from "../db.ts";
 import type { RunEnded } from "./seams.ts";
 import { addDelivery, endErrand, lockErrand, queueTurn, requeueOnce, settleErrand, takeOwed } from "./store.ts";
-import type { EndCause, ErrandRow, Owed, QueuedTurn, RunErrand, Side } from "./types.ts";
+import type { EndCause, ErrandRow, ErrandStep, Owed, QueuedTurn, ReportKind, RunErrand, Side } from "./types.ts";
 
 /**
  * Errands (托办), lane B: the thread engine (docs/design/2026-11-28-errands-plan.md, B2b; v2 §3.3). Every function takes the caller's
@@ -116,6 +116,51 @@ export async function lateMessage(
   if (e.initiatorLate + Number(rows[0]!.n) + owedLate >= config.errands.lateReports) return { queued: null };
   const queued = await queueTurn(t, e.id, side, "late");
   return { queued: queued === "deferred" ? null : queued };
+}
+
+/** A queued run a bulk path cancelled, as its cancelling statement returned it (`returning r.agent_id, r.errand_id, …`). */
+export interface CancelledRun {
+  agent_id: string;
+  errand_id: string | null;
+  errand_step: ErrandStep | null;
+  errand_report: ReportKind | null;
+}
+
+/**
+ * Fix round 2, ruling 5: the errands of queued runs that a bulk path cancelled in this transaction WITHOUT having read the errands first
+ * (errands off: a pause's `interruptRuns`, an owner's interjection; fix round 1 ruling a — an ordinary pause or interjection reads no
+ * errand) — each gets its one outcome here: a live one (`drafting`, `holding`, `open`) ends `unavailable` with `cause` (and, for a
+ * pause's, the cancelled run's side); a `done` one whose initiator's `final` report was cancelled gets the `done` line (the engine's rule
+ * for a report that will not be written), its marker cleared. A run whose Agent is no party to the errand it names changes nothing.
+ * Nothing is read when no cancelled run names an errand, so an ordinary pause or interjection makes no statement more.
+ *
+ * The caller holds the run rows already (taken before any errand: it did not know of one). The errands are taken `for update skip
+ * locked`, in id order, so this never waits on a transaction that holds an errand and waits for one of those runs (every path that
+ * takes an errand and then runs of an Agent takes that Agent's row, or the conversation's, first — rows the caller holds — but a path
+ * that does not, a sweep, is never waited on): an errand held elsewhere is that holder's to end, or the sweep's.
+ */
+export async function endCancelled(t: Tx, runs: readonly CancelledRun[], cause: EndCause, o: { withSide: boolean }): Promise<Array<{ errandId: string; ended: EndedRuns | null }>> {
+  const named = runs.filter((r): r is CancelledRun & { errand_id: string } => r.errand_id !== null);
+  if (named.length === 0) return [];
+  const { rows } = await t.query<{ id: string }>("select id from errands where id = any($1::uuid[]) order by id for update skip locked", [[...new Set(named.map((r) => r.errand_id))]]);
+  const out: Array<{ errandId: string; ended: EndedRuns | null }> = [];
+  for (const { id } of rows) {
+    const e = await lockErrand(t, id);
+    if (!e) continue;
+    const mine = named.filter((r) => r.errand_id === id && (r.agent_id === e.initiatorId || r.agent_id === e.targetId));
+    if (mine.length === 0) continue;
+    if (e.state === "done") {
+      if (mine.some((r) => r.agent_id === e.initiatorId && r.errand_step === "report" && r.errand_report === "final")) {
+        await t.query("update errands set initiator_owed = null where id = $1 and initiator_owed in ('final', 'late')", [id]);
+        await addDelivery(t, { errandId: id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: "done" });
+      }
+      continue;
+    }
+    const side: Side = mine[0]!.agent_id === e.initiatorId ? "initiator" : "target";
+    const ended = await endErrand(t, id, "unavailable", o.withSide ? { cause, side } : { cause });
+    if (ended !== null) out.push({ errandId: id, ended });
+  }
+  return out;
 }
 
 /**

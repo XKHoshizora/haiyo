@@ -9,7 +9,8 @@ import { addReport, queueTurn, readErrand } from "../src/errands/store.ts";
 import type { Owed, Side } from "../src/errands/types.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
-import { SITE_ENV } from "./helpers/agents.ts";
+import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
+import { seedSocial } from "./helpers/social.ts";
 import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -73,6 +74,42 @@ describe("every ending of an errand run makes one outcome", () => {
     expect([e.state, e.endReason, e.endCause]).toEqual(["ended", "unavailable", "switch"]);
     expect((await runsOf(due.errand.id)).map((r) => [r.status, r.error])).toEqual([["cancelled", "errand_ended"]]);
     expect(await linesOf(due.errand.id)).toEqual(["unavailable_self"]);
+  });
+
+  // Fix round 2, ruling 5 (the review's I2, "fixed with a new problem"): the switch's bulk ending trusted a queued run's errand_id alone.
+  it("the social switch off trusts no errand_id alone: a queued social run of an Agent no party to the errand leaves that errand open", async () => {
+    const victim = await answerDue(await signUp(app, "Fv"));
+    await db.query("update agent_runs set status = 'cancelled', finished_at = now() where id = $1", [victim.run]);
+    const owner = await signUp(app, "Fo");
+    const z = (await mustCreateAgent(app, owner, { handle: "fz_bot", name: "小z", model: { source: "site", id: "fast" } })) as { id: string };
+    const visitor = await signUp(app, "Fx");
+    const s = (await seedSocial(app, { owner, agentId: z.id, visitor })).conversationId;
+    expect((await api(app, visitor, "POST", `/api/conversations/${s}/messages`, { text: "你好", clientTxn: "fx1" })).status).toBe(201);
+    const foreign = (await db.query<{ id: string }>("select id from agent_runs where conversation_id = $1 and status = 'queued'", [s])).rows[0]!.id;
+    await db.query("update agent_runs set errand_id = $2, errand_step = 'answer', errand_turn = 1, errand_revision = 0 where id = $1", [foreign, victim.errand.id]);
+    expect(await port(configWith({ social: false })).claimNext()).toBeNull();
+    expect((await db.query("select status, error from agent_runs where id = $1", [foreign])).rows).toEqual([{ status: "cancelled", error: "access_ended" }]);
+    const e = (await readErrand(db, victim.errand.id))!;
+    expect([e.state, e.endReason]).toEqual(["open", null]);
+  });
+
+  // Fix round 2, ruling 5 (the review's I5): the notes pass finished while a LATER ordinary reply — one that did not ask — held X's slot
+  // in A's own conversation: that reply's end queues the opening (before anything that waits), not the sweep.
+  it("the opening owed while a later ordinary reply holds the slot is queued at that reply's end, though it called no ask_agent", async () => {
+    const a = await signUp(app, "Lr");
+    const e = await seedErrand(app, { a });
+    await withModel([e.x]);
+    await db.query("update errands set initiator_owed = 'opening', notes_revision = -1 where id = $1", [e.errand.id]);
+    expect((await api(app, a, "POST", `/api/conversations/${e.own}/messages`, { text: "顺便问一下明天天气", clientTxn: "lr1" })).status).toBe(201);
+    const p = port();
+    const ticket = (await p.claimNext())!;
+    expect(ticket.conversationId).toBe(e.own);
+    expect("status" in (await p.begin(ticket))).toBe(false);
+    // The notes pass is done now (its own `takeOwed` found the slot taken).
+    await db.query("update errands set notes_revision = 0 where id = $1", [e.errand.id]);
+    await p.finish(ticket, { status: "cancelled" }, null, NOTHING);
+    expect((await runsOf(e.errand.id)).map((r) => [r.status, r.errand_step])).toEqual([["queued", "opening"]]);
+    expect((await readErrand(db, e.errand.id))!.initiatorOwed).toBeNull();
   });
 
   it("X paused while its final report is queued on a done errand: the report is left unwritten, the done line delivered once", async () => {

@@ -542,8 +542,9 @@ interface ErrandNext {
  * conversation's row, its Agent's and its errand's: a run that serves an errand goes to the engine (`runEnded`: requeued once, the
  * errand ended at once for money, a pause, a delete or a missing model, then what is owed); any other run, while errands are on, gives
  * way to what an errand owes of its Agent there (`takeOwed`) — BEFORE what waited behind it (`takeDeferred`, T32): the owner asked for
- * it — but only when its caller locked what is owed there first (`owes`: the asking reply, `lockOwedHere`; recovery): no other
- * ordinary run's end makes a statement for errands (fix round 1, ruling a). A run whose row names an errand it is no party to (neither
+ * it — but only when its caller found something owed there (`owes`: the asking reply, `lockOwedHere`; recovery; any other reply whose
+ * end's own statement said an opening is owed here, `OWED_HERE`, fix round 2 ruling 5 — `takeOwed` takes it `skip locked`, never
+ * waiting): no other ordinary run's end makes a statement for errands (fix round 1, ruling a). A run whose row names an errand it is no party to (neither
  * its initiator nor its target) is no errand's run here: it can change no errand (ruling e). Null when nothing was done.
  */
 async function errandAfterEnd(
@@ -596,6 +597,13 @@ async function lockErrandOf(t: Tx, runId: string, errandId?: string | null): Pro
  * the errand before the run, L2, and before the account settlement takes), so that `takeOwed` at the end finds them held by this
  * transaction, never skipped as locked by another nor taken after the account. Whether there is any.
  */
+/**
+ * Errands (fix round 2, ruling 5): a column of the end's own `update agent_runs as r … returning` — whether an opening (or its rewrite) is
+ * owed of the run's Agent in the run's conversation, A's own (the partial index `errands_own`). Read only while errands are on.
+ */
+const OWED_HERE =
+  "exists (select 1 from errands e where e.own_conversation_id = r.conversation_id and e.initiator_id = r.agent_id and e.initiator_owed in ('opening', 'rewrite')) as owes_here";
+
 async function lockOwedHere(t: Tx, agentId: string, conversationId: string): Promise<boolean> {
   const { rowCount } = await t.query(
     `select e.id from errands e
@@ -783,14 +791,17 @@ export class DbAgentPort implements AgentPort {
     const { rows, errands } = await this.deps.db.tx(async (t) => {
       // Errands (fix round 1, ruling f): an errand whose run is queued here cannot go on with the switch off — it ends `unavailable`
       // (`switch`) in this transaction, its rows locked before any run row (L2), so the run's cancelling is that ending's one outcome.
-      // (With errands off nothing of them is read: the sweep ends every open thread while a switch is off.)
-      const errandIds = this.deps.config.errands.enabled
-        ? (
-            await t.query<{ id: string }>(
-              `select e.id from errands e where e.id in (select r.errand_id from agent_runs r where ${queuedSocial} and r.errand_id is not null) order by e.id for update of e`,
-            )
-          ).rows.map((e) => e.id)
-        : [];
+      // Fix round 2, ruling 5: with errands off too (this runs only while the social switch is off and something is queued: no ordinary
+      // work pays for it), and only an errand that a queued run of one of ITS Agents names — a run's `errand_id` alone is trusted by
+      // nothing (a run of an errand its Agent is no party to changes nothing).
+      const errandIds = (
+        await t.query<{ id: string }>(
+          `select e.id from errands e
+            where e.id in (select r.errand_id from agent_runs r join errands x on x.id = r.errand_id
+                            where ${queuedSocial} and r.agent_id in (x.initiator_id, x.target_id))
+            order by e.id for update of e`,
+        )
+      ).rows.map((e) => e.id);
       // The run rows first, then the calls waiting behind them (the lock order, as a disable takes them: T2 fix 3, S2).
       const ids = await lockActiveRuns(t, queuedSocial, []);
       const errands: ErrandNext[] = [];
@@ -2207,7 +2218,8 @@ export class DbAgentPort implements AgentPort {
       // A run that serves an errand: the errand's row before the run's (L2). The reply that asked (`ask_agent`): what an errand owes of
       // its Agent here, before the run's (and the account's, which settlement takes), taken at its end below. Any other run: nothing.
       const errand = await this.errandOf(t, run);
-      const owes = errand === null && this.flags.get(run.id)?.asked === true && config.errands.enabled ? await lockOwedHere(t, run.agentId, run.conversationId) : false;
+      // (Fix round 2, ruling 5: an errand run's end locks them too, before its run and the account, for the engine's `takeOwed`.)
+      const owes = (errand !== null || this.flags.get(run.id)?.asked === true) && config.errands.enabled ? await lockOwedHere(t, run.agentId, run.conversationId) : false;
       const state = await t.query<RunState>(`select ${RUN_STATE} from agent_runs where id = $1 for update`, [run.id]);
       if (state.rows[0]) this.sameErrand(run, state.rows[0]);
       if (state.rows[0]?.status !== "running") {
@@ -2241,10 +2253,15 @@ export class DbAgentPort implements AgentPort {
       const kept = quietGreeting(final, state.rows[0]);
       const error = kept.status === "failed" || kept.status === "cancelled" ? (kept.error ?? null) : null;
       const resetsAt = kept.status === "failed" && kept.resetsAt !== undefined ? kept.resetsAt : null;
-      const updated = await t.query<RunRow>(
-        `update agent_runs as r set status = $2, error = $3, resets_at = $4, finished_at = now() where r.id = $1 returning ${RUN_COLUMNS}`,
+      // Fix round 2, ruling 5: any other reply's end, while errands are on, learns in this statement it makes anyway whether its
+      // Agent's opening (or rewrite) is owed in this conversation — the notes pass finished while this reply held the slot — and then
+      // takes it (`errandAfterEnd`), before what waited. Nothing owed: no statement more; errands off: the statement is as it was.
+      const askOwed = config.errands.enabled && errand === null && !owes;
+      const updated = await t.query<RunRow & { owes_here?: boolean }>(
+        `update agent_runs as r set status = $2, error = $3, resets_at = $4, finished_at = now() where r.id = $1 returning ${RUN_COLUMNS}${askOwed ? `, ${OWED_HERE}` : ""}`,
         [run.id, kept.status, error, resetsAt],
       );
+      const owedHere = owes || updated.rows[0]?.owes_here === true;
       await withTellable(t, updated.rows, config.whispers.elsewhereTtlHours);
       const ended: Announced = { ownerId: run.ownerId, conversationId: run.conversationId, run: toWireRun(updated.rows[0]!) };
       // Failed for a passing reason: the system tries it again by itself (runs.ts `scheduleAutoRetry`), the retry keeping its
@@ -2252,7 +2269,7 @@ export class DbAgentPort implements AgentPort {
       // consumption takes what waited (runs.ts `takeDeferred`), in this same transaction.
       const retried = transientFailure(final) && !state.rows[0].stop_asked ? await scheduleAutoRetry(t, run.id, agent, run.conversationId, now, config) : null;
       // Errands (B2b): the engine for a run that serves one; for any run, what an errand owes of the Agent here, before what waited.
-      const errandNext = retried !== null && "retry" in retried ? null : await errandAfterEnd(t, config, run, state.rows[0], errand, final, owes);
+      const errandNext = retried !== null && "retry" in retried ? null : await errandAfterEnd(t, config, run, state.rows[0], errand, final, owedHere);
       const next = retried !== null && "retry" in retried ? nextOf(null) : await takeDeferred(t, agent, run.conversationId, Number(state.rows[0].covers_seq ?? 0), config);
       return {
         ended,

@@ -17,7 +17,7 @@ import { modelsUsable, modelUsable } from "../models/resolve.ts";
 import type { RunEnd } from "./runtime/port.ts";
 import { agentModelOf, lockAgent, type AgentRow } from "./store.ts";
 import { mayTell, tellableRuns } from "../whispers/store.ts";
-import { lateMessage, owedOf } from "../errands/engine.ts";
+import { endCancelled, lateMessage, owedOf, type CancelledRun } from "../errands/engine.ts";
 import { addDelivery, endErrand, lockErrand, requeueOnce } from "../errands/store.ts";
 import type { ErrandStep, ReportKind } from "../errands/types.ts";
 
@@ -532,11 +532,22 @@ export async function interruptRuns(
     ended.push(...done.cancelled);
     endedRunning.push(...done.running);
   }
-  const queued = await t.query<RunRow & { conversation_id: string }>(
+  // With errands off (nothing read above), the cancelling says which queued runs served an errand: those errands get their one outcome
+  // here (fix round 2, ruling 5; errands/engine.ts `endCancelled`) — a statement more only when there is one. With errands on the
+  // statement's text is as it was.
+  const off = config !== undefined && !config.errands.enabled;
+  const queued = await t.query<RunRow & CancelledRun & { conversation_id: string }>(
     `update agent_runs as r set status = 'cancelled', error = $2, finished_at = now()
-      where r.id = any($1::uuid[]) and r.status = 'queued' and r.agent_id = $3 returning ${RUN_COLUMNS}, r.conversation_id`,
+      where r.id = any($1::uuid[]) and r.status = 'queued' and r.agent_id = $3 returning ${RUN_COLUMNS}, r.conversation_id${off ? ", r.agent_id, r.errand_id, r.errand_step, r.errand_report" : ""}`,
     [ids, reason, agent.id],
   );
+  if (off) {
+    for (const done of await endCancelled(t, queued.rows, reason === "agent_paused" ? "paused" : "deleted", { withSide: true })) {
+      if (done.ended === null) continue;
+      ended.push(...done.ended.cancelled);
+      endedRunning.push(...done.ended.running);
+    }
+  }
   const running = await t.query<{ id: string }>("update agent_runs set interrupted = $2 where id = any($1::uuid[]) and status = 'running' and agent_id = $3 returning id", [ids, reason, agent.id]);
   await dropDeferred(t, { agentId: agent.id });
   const mine = new Set(running.rows.map((r) => r.id));
@@ -1927,6 +1938,17 @@ async function interjection(t: Tx, conversationId: string, agentIds: readonly st
   // try (plan B2b, T37). It reads the conversation, the owner's words with it, when it begins. A running one is owed again at its end
   // (errands/engine.ts). Only what the errand's state still admits.
   const requeued: Announced[] = [];
+  // With errands off (nothing read above) a queued errand run its owner's words cancelled cannot be owed again — no errand run is
+  // admitted while the switch is off — so its errand ends `unavailable` (`switch`) here, its one outcome (fix round 2, ruling 5;
+  // errands/engine.ts `endCancelled`: nothing is read unless a cancelled run names an errand).
+  const stoppedToo: string[] = [];
+  if (!config.errands.enabled) {
+    for (const done of await endCancelled(t, queued.rows, "switch", { withSide: false })) {
+      if (done.ended === null) continue;
+      requeued.push(...done.ended.cancelled);
+      stoppedToo.push(...done.ended.running);
+    }
+  }
   if ((errands.rowCount ?? 0) > 0) {
     for (const r of queued.rows) {
       if (r.errand_id === null || r.errand_step === null) continue;
@@ -1940,7 +1962,7 @@ async function interjection(t: Tx, conversationId: string, agentIds: readonly st
   return {
     ...noneTriggered(),
     runs: [...queued.rows.map((r) => ({ ownerId: r.owner_id, conversationId, run: toWireRun(r) })), ...requeued],
-    stopped: running.rows.map((r) => r.id),
+    stopped: [...running.rows.map((r) => r.id), ...stoppedToo.filter((id) => !running.rows.some((r) => r.id === id))],
   };
 }
 
