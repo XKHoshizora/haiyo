@@ -476,6 +476,7 @@ interface AskRow {
   outcome: string;
   state: string | null;
   end_reason: string | null;
+  end_side: string | null;
   to_handle: string | null;
   latest: boolean;
   reports: Array<{ kind: string; text: string }>;
@@ -499,7 +500,7 @@ async function askFacts(q: Queryable, run: ContextRun, rows: readonly MessageRow
   // the calls the reply answered: its posting run's `call_seqs`), unique in `errand_instructions` — never by which run asked: a reply
   // retried (重试, a new run for the same calls) after its ask succeeded is posted under another run's id and is the same instruction.
   const { rows: found } = await q.query<AskRow>(
-    `select r.id::text as run_id, i.outcome, e.state, e.end_reason, ${handleOf("tp")} as to_handle,
+    `select r.id::text as run_id, i.outcome, e.state, e.end_reason, e.end_side, ${handleOf("tp")} as to_handle,
             e.id is not null and not exists (select 1 from errand_instructions j
                                              where j.errand_id = e.id and (j.created_at, j.id) > (i.created_at, i.id)) as latest,
             coalesce((select json_agg(json_build_object('kind', p.kind, 'text', p.text) order by p.n)
@@ -523,7 +524,10 @@ async function askFacts(q: Queryable, run: ContextRun, rows: readonly MessageRow
  * thread's latest, the reports — each through `withoutLinksAndCalls` (no address to follow, nobody to call).
  */
 function askedOf(f: AskRow, asked: boolean): AskedFacts {
-  const status = f.state === null ? f.outcome : f.state === "ended" ? (f.end_reason ?? "ended") : f.state;
+  // How it ended is read as its owner reads it (errands/deliver.ts `shownReason`): a `declined` with an end side — the other side ended
+  // access, or the operator disabled this Agent itself — is `unavailable`, so the Agent cannot tell its owner what the line hides.
+  const ending = f.end_reason === "declined" && f.end_side !== null ? "unavailable" : f.end_reason;
+  const status = f.state === null ? f.outcome : f.state === "ended" ? (ending ?? "ended") : f.state;
   const reports = asked && f.latest ? f.reports.map((r) => ({ kind: r.kind, text: withoutLinksAndCalls(r.text) })).filter((r) => r.text.trim() !== "") : [];
   return { to: f.state === null ? null : f.to_handle, status, ...(reports.length > 0 ? { reports } : {}) };
 }

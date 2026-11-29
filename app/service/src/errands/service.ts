@@ -3,6 +3,7 @@ import type { ConversationEvents } from "../conversations/events.ts";
 import type { Notifier } from "../push/notify.ts";
 import { createAskTool, type AskToolDeps } from "./ask.ts";
 import { deliver, type DeliverDeps } from "./deliver.ts";
+import { runEnded } from "./engine.ts";
 import { createGuardText } from "./guard.ts";
 import { askerAdmissible } from "./limits.ts";
 import { startNotesPass } from "./notes.ts";
@@ -91,6 +92,8 @@ export function createErrands(deps: ErrandsServiceDeps): Errands {
   };
   const errands: Errands = {
     ...errandsNotBuilt,
+    // Lane B's (the port reaches it directly too): the app's one `ErrandsDeps` carries every seam that is built.
+    runEnded,
     // (Assigned whole: the seam's `o` — an answer, or B9y's report — reaches it.)
     askerAdmissible,
     guardText: createGuardText(deps),

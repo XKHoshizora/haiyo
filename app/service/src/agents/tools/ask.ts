@@ -50,6 +50,12 @@ export const ASK_NOTES: Readonly<Record<ToolState, string>> = {
 };
 
 /**
+ * `ambiguous` with no handle to list (integration seam 1: lane A answers so when the ask-back it would answer can no longer be read, or
+ * when none of the candidates is one the owner may see now): nothing to point at, so the Agent asks in its own words.
+ */
+export const ASK_AMBIGUOUS_UNLISTED = "没能确定主人说的是哪一个 Agent。请主人说清楚：对方 Agent 的 @账号，或者对方 Agent 的名字加上对方主人的名字。";
+
+/**
  * One call of `ask_agent` for `scope`'s reply: `not_now` without asking the service when an earlier round of the reply had a tool
  * result; else the service's answer (`ErrandsDeps.ask`, given the run and nothing the model wrote), as `{about, state, note,
  * handles?, peer?}`. With no errands (none built into the toolbox) the call cannot be run.
@@ -62,11 +68,13 @@ export async function askAgentTool(errands: ErrandsDeps | undefined, scope: RunS
 }
 
 function shown(answer: { state: ToolState; handles?: string[]; peer?: string }): Record<string, unknown> {
+  const listed = answer.handles !== undefined && answer.handles.length > 0;
   return {
     about: ASK_MATERIAL,
     state: answer.state,
-    note: ASK_NOTES[answer.state],
-    ...(answer.handles !== undefined && answer.handles.length > 0 ? { handles: [...answer.handles] } : {}),
+    // (Only the answer's fields the seam names are shown: anything else the service adds — lane A's `reason` — is not read.)
+    note: answer.state === "ambiguous" && !listed ? ASK_AMBIGUOUS_UNLISTED : ASK_NOTES[answer.state],
+    ...(listed ? { handles: [...answer.handles!] } : {}),
     ...(answer.peer !== undefined ? { peer: answer.peer } : {}),
   };
 }
