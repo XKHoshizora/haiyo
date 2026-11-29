@@ -1,6 +1,7 @@
 import type { EndedRuns } from "../agents/group-leave.ts";
 import { dropRefusedCalls, dropWaiting, lockActiveRuns, RUN_COLUMNS, standingCalls, toWireRun, type Announced, type RunRow } from "../agents/runs.ts";
 import { refusedInGroup } from "../agents/refusal.ts";
+import { endErrand } from "../errands/store.ts";
 import type { Config } from "../config.ts";
 import { ensureSocial, lockConversation } from "../conversations/store.ts";
 import type { Queryable, Tx } from "../db.ts";
@@ -117,19 +118,35 @@ async function endGrantsIn(t: Tx, scope: GrantScope, reason: "left" | "narrowed"
   }
   const ended = await t.query(endRows.sql, endRows.params);
 
+  // 3. (errands, fix round 3 ruling 10) The live errands whose QUEUED run in scope this ending cancels, locked after the contacts and
+  // before any run row (v2 §3.7: Agents → contacts → errands → runs); each is ended `declined` below, in this transaction, so that none is
+  // left with a turn due and no run. A queued errand run of an errand not locked here (queued meanwhile) is left to its begin's own check.
+  const errandsHit = (
+    await t.query<{ id: string }>(
+      `select e.id from errands e
+        where e.state in ('drafting', 'holding', 'open')
+          and exists (select 1 from agent_runs r join principals ag on ag.id = r.agent_id
+                       where r.errand_id = e.id and r.purpose = 'reply' and r.status = 'queued' and ${runsIn.sql})
+        order by e.id for update of e`,
+      runsIn.params,
+    )
+  ).rows.map((r) => r.id);
+
   // Every run row it may write, social and (unless `groups` is false) in groups, locked first as ONE set in ascending run id (runs.ts
   // `lockActiveRuns`: the one order of every write of several active runs). `groupAgents` names its parameters as `runsIn` does.
   // It writes those rows only: a run made active after this statement is held to the access decision at its own begin (T2 fix 3, S2).
   const inGroup = o.groups === false ? "false" : `${groupAgents.sql} and exists (select 1 from conversations rc where rc.id = r.conversation_id and rc.type = 'group')`;
   const locked = await lockActiveRuns(t, `r.purpose = 'reply' and exists (select 1 from principals ag where ag.id = r.agent_id and ((${runsIn.sql}) or (${inGroup})))`, runsIn.params);
   const mine = `r.id = any($${runsIn.params.length + 1}::uuid[])`;
-  const queued = await t.query<RunRow & { conversation_id: string; owner_id: string }>(
+  const queued = await t.query<RunRow & { conversation_id: string; owner_id: string; errand_id: string | null }>(
     `update agent_runs r set status = 'cancelled', error = 'access_ended', finished_at = now()
        from principals ag
       where ag.id = r.agent_id and ${mine} and r.status = 'queued' and ${runsIn.sql}
-      returning ${RUN_COLUMNS}, r.conversation_id, r.owner_id`,
-    [...runsIn.params, locked],
+        and (r.errand_id is null or r.errand_id = any($${runsIn.params.length + 2}::uuid[]))
+      returning ${RUN_COLUMNS}, r.conversation_id, r.owner_id, r.errand_id`,
+    [...runsIn.params, locked, errandsHit],
   );
+  const errandEnded = await endErrandsOfCancelled(t, queued.rows);
   const running = await t.query<{ id: string }>(
     `update agent_runs r set interrupted = coalesce(r.interrupted, 'access_ended')
        from principals ag
@@ -144,8 +161,30 @@ async function endGrantsIn(t: Tx, scope: GrantScope, reason: "left" | "narrowed"
   const stopped = running.rows.map((r) => r.id);
   // (`groups: false`, an unfriend: in a group anyone may @ the Agent, friend or not, so no call of anyone is taken out of a group reply.)
   const inGroups: EndedRuns = o.groups === false ? { cancelled: [], running: [] } : await endGroupCalls(t, groupAgents, o.eager, locked);
-  const idle = inGroups.idle ?? [];
-  return { cancelled: [...cancelled, ...inGroups.cancelled], running: [...stopped, ...inGroups.running], ...(idle.length > 0 ? { idle } : {}), ended: ended.rowCount ?? 0 };
+  const idle = [...(inGroups.idle ?? []), ...(errandEnded.idle ?? [])];
+  return {
+    cancelled: [...cancelled, ...inGroups.cancelled, ...errandEnded.cancelled],
+    running: [...stopped, ...inGroups.running, ...errandEnded.running],
+    ...(idle.length > 0 ? { idle } : {}),
+    ended: ended.rowCount ?? 0,
+  };
+}
+
+/**
+ * The errands whose queued run an ending just cancelled (the caller locked each errand before the run rows), each ended `declined` in the
+ * same transaction (`endErrand`: its line into the outbox, its other active runs ended): the plan's A13a reason for an ending of access.
+ * What those endings cancelled besides, for the caller's `announceEnded`.
+ */
+async function endErrandsOfCancelled(t: Tx, cancelled: ReadonlyArray<{ errand_id: string | null }>): Promise<EndedRuns> {
+  const out: EndedRuns = { cancelled: [], running: [], idle: [] };
+  for (const id of [...new Set(cancelled.map((r) => r.errand_id).filter((x): x is string => x !== null))].sort()) {
+    const e = await endErrand(t, id, "declined");
+    if (!e) continue;
+    out.cancelled.push(...e.cancelled);
+    out.running.push(...e.running);
+    out.idle!.push(...(e.idle ?? []));
+  }
+  return out;
 }
 
 /**
@@ -223,28 +262,40 @@ async function endGroupCalls(t: Tx, agents: { sql: string; params: unknown[] }, 
  */
 export async function interruptOthersRuns(t: Tx, agentId: string): Promise<EndedRuns> {
   await t.query("select 1 from agents where principal_id = $1 for update", [agentId]);
+  // The live errands whose queued run of others' this cancels, locked before the run rows (fix round 3, ruling 10), ended below.
+  const errandsHit = (
+    await t.query<{ id: string }>(
+      `select e.id from errands e
+        where e.state in ('drafting', 'holding', 'open')
+          and exists (select 1 from agent_runs r where r.errand_id = e.id and r.agent_id = $1 and r.purpose = 'reply' and r.status = 'queued'
+                                                   and r.lane in ('others', 'proactive'))
+        order by e.id for update of e`,
+      [agentId],
+    )
+  ).rows.map((r) => r.id);
   // Those rows only: a run made active after the lock meets the disable at its begin (`refusedInGroup`, `runAccess`; T2 fix 3, S2).
   const ids = await lockActiveRuns(t, "r.agent_id = $1 and r.purpose = 'reply' and r.lane in ('others', 'proactive')", [agentId]);
-  const queued = await t.query<RunRow & { conversation_id: string; owner_id: string }>(
+  const queued = await t.query<RunRow & { conversation_id: string; owner_id: string; errand_id: string | null }>(
     `update agent_runs r set status = 'cancelled', finished_at = now(),
             -- (a group reply ends quietly, with no error; access_ended is a social run's reason)
             error = case when exists (select 1 from conversations rc where rc.id = r.conversation_id and rc.type = 'agent_social') then 'access_ended' end
-      where r.id = any($1::uuid[]) and r.status = 'queued'
-      returning ${RUN_COLUMNS}, r.conversation_id, r.owner_id`,
-    [ids],
+      where r.id = any($1::uuid[]) and r.status = 'queued' and (r.errand_id is null or r.errand_id = any($2::uuid[]))
+      returning ${RUN_COLUMNS}, r.conversation_id, r.owner_id, r.errand_id`,
+    [ids, errandsHit],
   );
+  const errandEnded = await endErrandsOfCancelled(t, queued.rows);
   const running = await t.query<{ id: string }>(
     "update agent_runs r set interrupted = coalesce(r.interrupted, 'access_ended') where r.id = any($1::uuid[]) and r.status = 'running' returning r.id",
     [ids],
   );
   // Someone else's calls waiting for it go (A-4 review m2); the owner's own wait on. After the run rows, in their key's order.
   await dropWaiting(t, "r.agent_id = $1 and r.lane <> 'own'", [agentId]);
+  const idle = [...queued.rows.map((r) => ({ agentId, conversationId: r.conversation_id })), ...(errandEnded.idle ?? [])];
   return {
-    cancelled: queued.rows.map((r) => ({ ownerId: r.owner_id, conversationId: r.conversation_id, run: toWireRun(r) })),
-    running: running.rows.map((r) => r.id),
-    ...(queued.rows.length > 0 ? { idle: queued.rows.map((r) => ({ agentId, conversationId: r.conversation_id })) } : {}),
+    cancelled: [...queued.rows.map((r) => ({ ownerId: r.owner_id, conversationId: r.conversation_id, run: toWireRun(r) })), ...errandEnded.cancelled],
+    running: [...running.rows.map((r) => r.id), ...errandEnded.running],
+    ...(idle.length > 0 ? { idle } : {}),
   };
-
 }
 
 /** The one writer of bars: see `setBar`. */
