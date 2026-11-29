@@ -27,7 +27,9 @@ const JUDGE = {
 const gateway = scriptedGateway();
 const judge = scriptedJudge();
 const lines: string[] = [];
-const { app, db } = useApp({ env: SITE_ENV, config: { ...SOCIAL_ON, judge: JUDGE }, models: gateway, judge, agentWorker: false, logStream: { write: (l) => void lines.push(l) } });
+// (Errands integration part 3, item 4: errands are on by default now; the limit statements pinned here are those with errands off, set
+// explicitly.)
+const { app, db } = useApp({ env: { ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: false }) }, config: { ...SOCIAL_ON, judge: JUDGE }, models: gateway, judge, agentWorker: false, logStream: { write: (l) => void lines.push(l) } });
 const FAST = { source: "site", id: "fast" } as const;
 
 /** The question, word for word as calibrated (docs/acceptance/memory/calibration.md, 2026-11-28). */

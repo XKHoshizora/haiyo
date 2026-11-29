@@ -25,7 +25,8 @@ import { seedSocial } from "./helpers/social.ts";
  * both commits unchanged.
  */
 const gateway = scriptedGateway();
-const { app, db } = useApp({ ...hermetic(SITE_ENV, { social: { enabled: true } }), models: gateway, agentWorker: false, tools: true });
+// (Integration part 3, item 4: errands are on by default now; this file's world — errands off — is the operator's switch, set explicitly.)
+const { app, db } = useApp({ ...hermetic({ ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: false }) }, { social: { enabled: true } }), models: gateway, agentWorker: false, tools: true });
 
 const FAST = { source: "site", id: "fast" } as const;
 const LOCK = /\bfor\s+(no\s+key\s+update|update|key\s+share|share)\b/i;

@@ -12,10 +12,13 @@ const errands = (v: unknown) => loadConfig({ ...base, ERRANDS: JSON.stringify(v)
 
 const THRESHOLDS = ["intentAt", "useAt", "typedAt", "namedAt", "relatedAt", "revealsAt", "waitsYesAt", "waitsNoAt", "settledYesAt"] as const;
 
-/** The plan's Task 0.2 table, exactly. */
+/**
+ * The plan's Task 0.2 table, with the owner's ruling of 2026-11-29 (integration part 3, item 4: 「应该默认打开」, 「对全站开放」): both switches
+ * on, `onlyOwners` empty = every owner, the four measured thresholds set, `judgePerOwnerDay` 700.
+ */
 const DEFAULTS = {
-  enabled: false,
-  crossOwner: false,
+  enabled: true,
+  crossOwner: true,
   onlyOwners: [],
   turnsPerSide: 1,
   lifetimeHours: 72,
@@ -48,18 +51,18 @@ const DEFAULTS = {
   nameQuarantineDays: 7,
   revealsMax: 300,
   tieMaxNotes: 2,
-  judgePerOwnerDay: 300,
+  judgePerOwnerDay: 700,
   judgeShare: 0.2,
   notesLeaseSeconds: 120,
   sweepMs: 60_000,
   vaultNamed: "release",
   unjudgedVault: "send",
-  intentAt: null,
+  intentAt: 0.4,
   useAt: null,
-  typedAt: null,
-  namedAt: null,
+  typedAt: 0.7,
+  namedAt: 0.75,
   relatedAt: null,
-  revealsAt: null,
+  revealsAt: 0.5,
   waitsYesAt: null,
   waitsNoAt: null,
   settledYesAt: null,
@@ -115,11 +118,20 @@ describe("ERRANDS", () => {
     expect(Object.keys(RANGES).length + 5).toBe(Object.keys(DEFAULTS).length);
   });
 
-  test("every threshold reads null by default (a closed gate), and takes a number from 0 to 1", () => {
+  test("the four measured thresholds default to their measured values, the others read null (a closed gate); each takes null or a number from 0 to 1", () => {
     const c = loadConfig({ ...base }).errands;
-    for (const k of THRESHOLDS) expect(c[k], k).toBeNull();
+    const MEASURED = { intentAt: 0.4, typedAt: 0.7, namedAt: 0.75, revealsAt: 0.5 } as const;
+    for (const k of THRESHOLDS) expect(c[k], k).toBe(k in MEASURED ? MEASURED[k as keyof typeof MEASURED] : null);
     expect(errands({ intentAt: 0.7, waitsNoAt: 0.2, waitsYesAt: 0.6 })).toMatchObject({ intentAt: 0.7, waitsNoAt: 0.2, waitsYesAt: 0.6 });
     expect(errands({ useAt: null }).useAt).toBeNull();
+    // An operator may still close a measured one.
+    expect(errands({ intentAt: null, typedAt: null, namedAt: null, revealsAt: null })).toMatchObject({ intentAt: null, typedAt: null, namedAt: null, revealsAt: null });
+  });
+
+  test("the switches: on by default; the operator's {enabled: false} turns the feature off (crossOwner then follows it off) and starts", () => {
+    expect(errands({ enabled: false })).toMatchObject({ enabled: false, crossOwner: false });
+    expect(errands({ crossOwner: false })).toMatchObject({ enabled: true, crossOwner: false });
+    expect(errands({ enabled: true })).toMatchObject({ enabled: true, crossOwner: true });
   });
 
   test.each(Object.entries(RANGES))("%s: its bounds are taken; below its minimum and above its maximum stop the start naming ERRANDS", (key, [min, max, whole]) => {
@@ -152,7 +164,8 @@ describe("ERRANDS", () => {
   });
 
   test("the three cross-checks stop the start naming ERRANDS", () => {
-    expect(() => errands({ crossOwner: true })).toThrow(/ERRANDS/);
+    // (Integration part 3, item 4: `enabled` defaults to true, so `crossOwner: true` alone is taken; only an explicit `enabled: false` with it stops.)
+    expect(errands({ crossOwner: true }).crossOwner).toBe(true);
     expect(() => errands({ enabled: false, crossOwner: true })).toThrow(/ERRANDS.*crossOwner|crossOwner.*ERRANDS/);
     // Memory's share at its default (0.5) and errands' at 0.9: over 1.
     expect(() => errands({ judgeShare: 0.9 })).toThrow(/ERRANDS/);

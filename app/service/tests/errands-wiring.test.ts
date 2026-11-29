@@ -19,8 +19,11 @@ vi.mock("../src/agents/port-impl.ts", async (original) => {
   return { ...real, createAgentPort: (deps: Parameters<typeof real.createAgentPort>[0]) => (seen.port.push(deps), real.createAgentPort(deps)) };
 });
 
-/** Errands Step 0, Task 0.4: the wiring, the four route stubs and the sweep's handle, with `ERRANDS` unset. */
-const { app, db } = useApp({ agentWorker: false, tools: true });
+/**
+ * Errands Step 0, Task 0.4: the wiring, the four route stubs and the sweep's handle, with errands OFF. (Integration part 3, item 4: errands
+ * are on by default now; this file's world is the operator's off switch, set explicitly — `{"enabled": false}`.)
+ */
+const { app, db } = useApp({ agentWorker: false, tools: true, env: { ERRANDS: JSON.stringify({ enabled: false }) } });
 
 const ROUTES: Array<{ path: (id: string) => string; body: unknown }> = [
   { path: (id) => `/api/errands/${id}/withdraw`, body: {} },
@@ -74,7 +77,7 @@ describe("app.deps.errands", () => {
     expect(seen.port.some((d) => (d as { errands?: unknown }).errands === app.deps.errands)).toBe(true);
   });
 
-  test("with ERRANDS unset (off) the sweep ends a live errand unavailable (switch), and delivers nothing", async () => {
+  test("with ERRANDS off ({enabled: false}) the sweep ends a live errand unavailable (switch), and delivers nothing", async () => {
     const a = await signUp(app, "Ada");
     const x = await api<{ id: string; conversationId: string }>(app, a, "POST", "/api/agents", { namePart: "xu", name: "小许" });
     const y = await api<{ id: string }>(app, a, "POST", "/api/agents", { namePart: "yu", name: "小于" });

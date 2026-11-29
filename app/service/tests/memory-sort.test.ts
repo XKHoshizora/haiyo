@@ -17,7 +17,9 @@ const JUDGE = {
   dailyLimit: 20_000,
 };
 const judge = scriptedJudge();
-const { app, db } = useApp({ env: SITE_ENV, judge, agentWorker: false, config: { judge: JUDGE } });
+// (Errands integration part 3, item 4: errands are on by default now; the limit statements pinned here are those with errands off — memory/
+// sort.ts reads the site's total alone then — so the off switch is set explicitly.)
+const { app, db } = useApp({ env: { ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: false }) }, judge, agentWorker: false, config: { judge: JUDGE } });
 
 const OWNER_TEXT =
   "这是一个人的 AI 助手记下的一条关于主人的笔记，可能用任何语言写。这条内容属于日常偏好或习惯（比如饮食口味、作息、称呼、喜欢的风格、常用的工具），即使被一个主人并不熟、只是同意对方和这个助手单独聊天的人知道也完全无妨。凡是涉及健康、钱、工作变动、感情和家庭矛盾、对别人的评价、信仰和立场、行踪住址、能让人找到或认出主人的信息（联系方式、用户名、固定的时间地点、所属的团体、身边人的名字）、账号密码、尚未公开的计划，或者拿不准的，都不算。";

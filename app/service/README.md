@@ -253,9 +253,11 @@ least 1000) and `judgeOwnersPerPoll` (10) how often the persona aid looks for pe
 `requestDays` (7) and `cooldownDays` (30) how long a card can be answered, a contact request waits, and a stopped or declined
 request is refused),
 `ERRANDS` (the switches and numbers of errands, 托办, JSON, every field optional; Agent social, Errands: `enabled` and `crossOwner`
-(booleans, default `false`; `crossOwner` only with `enabled`), `onlyOwners`, every count, share, weight and threshold listed there with
-its default and range; any other key, a value out of range, `crossOwner` without `enabled`, `judgeShare` with `MEMORY`'s over 1, or
-`waitsNoAt` above `waitsYesAt` stops the start; unset: off, and nothing of errands is reachable),
+(booleans, default `true`, the owner's ruling of 2026-11-29; `crossOwner`, when absent, follows `enabled`, and is taken only with it),
+`onlyOwners` (empty: every owner), every count, share, weight and threshold listed there with its default and range; any other key, a
+value out of range, `crossOwner: true` with `enabled: false`, `judgeShare` with `MEMORY`'s over 1, or `waitsNoAt` above `waitsYesAt`
+stops the start; unset: ON for every owner (with `SOCIAL.enabled` on too); `{"enabled": false}` turns it off, and nothing of errands is
+then reachable),
 `AGENTS` (how a reply that failed for a passing reason is tried again by the system, JSON, every field optional;
 Replies, Automatic retry: `autoRetryDelaysMs` (the waits before each automatic retry of one original call, in ms; at
 most 2, each 0–600 000; default `[20000, 120000]`; `[]` turns automatic retries off)),
@@ -3530,9 +3532,12 @@ answered again; lowered to it or below, refused. Limit: 30 a minute, shared only
 Errands (托办; docs/design/2026-11-28-errands-v2-design.md, docs/design/2026-11-28-errands-plan.md): in their own conversation with
 their Agent X, an owner A tells X to go and talk something over with another Agent Y (someone else's, or one of A's own); A sees the
 opening whole before it leaves, the two Agents exchange a bounded thread, and each reports to its own owner. Milestone 1 ("one exchange")
-is built (src/errands/, migrations 079 and 080) and dark: with `ERRANDS` unset (or `enabled` false) nothing of it is reachable — the Agent is
-never offered `ask_agent`, each route below answers 404 to everyone signed in, nothing leaves the outbox, and no statement or lock is added
-to work that is not an errand's; the sweep only ends what is still live.
+is built (src/errands/, migrations 079 and 080) and ON by default, for every owner (the owner's ruling of 2026-11-29: `ERRANDS` unset is
+both switches on, `onlyOwners` empty, the measured thresholds below); it needs Agent social on as well (`SOCIAL.enabled`). The operator
+turns it off with `ERRANDS` `{"enabled": false}`: then nothing of it is reachable — the Agent is never offered `ask_agent`, each route below
+answers 404 to everyone signed in, nothing leaves the outbox, and no statement or lock is added to work that is not an errand's; the
+sweep, which runs whatever the switches say, then only ends what is still live. A site with no judgement model configured (`JUDGE` unset)
+has every errands gate closed, as for a judge that does not answer: the ask answers `unavailable`, nothing is stored and nothing leaves.
 
 **The ask** (`ask_agent`, offered to an Agent's reply in its own conversation to its owner's message, both switches on): it takes no
 argument; the service reads the recipient from the owner's own typed words. Its answers, each told by the Agent in its own words: `started`;
@@ -3546,10 +3551,12 @@ so that nothing of an unsent errand shows on the other side.
 **Configuration.** `ERRANDS`, JSON, every field optional (a key it does not list, or a value out of its range, stops the start naming
 `ERRANDS`; whole-number keys refuse a fraction):
 
-- `enabled` (`false`): the site switch; off, nothing of errands is reachable.
-- `crossOwner` (`false`): an errand may go to an Agent of another owner; only with `enabled`.
+- `enabled` (`true`): the site switch; `false`, nothing of errands is reachable (the operator's way to turn the feature off).
+- `crossOwner` (as `enabled`: `true` by default, `false` when only `enabled: false` is given): an errand may go to an Agent of another
+  owner; `true` only with `enabled`.
 - `onlyOwners` (`[]`; at most 100 principal uuids): the owners errands are for — only a listed owner may start one, and an Agent of an
-  unlisted owner is never selected as the recipient (its name still counts as a name typed: a turn naming it asks back); empty: everyone.
+  unlisted owner is never selected as the recipient (its name still counts as a name typed: a turn naming it asks back); empty (the
+  default): every owner, nobody excluded.
 - `turnsPerSide` (1; 1–20): messages a side, at most, in one thread.
 - `lifetimeHours` (72; 1–720): how long a thread lives.
 - `extensions` (2; 0–20): how often the owner may add to a thread under way.
@@ -3577,11 +3584,12 @@ so that nothing of an unsent errand shows on the other side.
   instruction's words; an ordinary shared word (朋友, 仕事, weekend) can still tie. What bounds a wrong `named` release is the judge
   (`named` at `namedAt`) plus: a strongly resolved recipient, a note not about the recipient's side (by its names; an unusable name
   releases nothing as named), at most 3 (`notesNamed`), each listed on the owner's card.
-- `judgePerOwnerDay` (300; 1–100 000), `judgeShare` (0.2; 0–1): errands' judge calls for one owner a site day, and errands' share of the site's daily judge limit (with `MEMORY.judgeShare` at most 1 together).
+- `judgePerOwnerDay` (700; 1–100 000), `judgeShare` (0.2; 0–1): errands' judge calls for one owner a site day, and errands' share of the site's daily judge limit (with `MEMORY.judgeShare` at most 1 together).
   **What one errand costs** (milestone 1, the numbers above; `intent` is asked once per name or handle typed — usually 1, at most 4 a
   turn, so up to 60, and 68 after two clarifications): `intent` 1 + the notes pass `notesCalls` + `notesPerCall` = 6 + 20
   (six batched calls, then one call per vault note for the first 20) + `reveals` min(`revealsMax`, 20 × `revealsCalls`) ÷ 20 = 15, and 15
-  again for the one rewrite = **57 judge calls**. So 300 is 5 such errands an owner a day; **10 a day need `judgePerOwnerDay` ≥ 570**, and
+  again for the one rewrite = **57 judge calls**. So the default 700 carries 10 such errands an owner a day with room for the intent calls
+of asks that start nothing and two clarifications (10 × 68 = 680); **10 a day need `judgePerOwnerDay` ≥ 570**, and
   `judgeShare` × `judge.dailyLimit` ≥ 570 for each owner errands are on for (with the default `dailyLimit` 20 000: ≥ 0.0285 an owner;
   0.057 for two; the default 0.2 carries 7). A notes pass taken over after its lease ran out may spend its 26 again. Past either count
   every gate closes, never passes: the ask answers `unavailable`, the pass releases nothing more, `reveals` counts every item as revealed
@@ -3594,7 +3602,9 @@ so that nothing of an unsent errand shows on the other side.
 - `unjudgedVault` (`"send"` | `"exclude"`; `"send"`, the owner's ruling of 2026-11-29): a vault note the site's judgement model has never
   read (placed in the vault by hand, or made under 全部进保险箱) may be sent to it for an errand's checks (the notes pass and the reveals
   check; judged only, stored nowhere, shown to nobody), or is left out of them (then only the verbatim guard checks it).
-- `intentAt`, `useAt`, `typedAt`, `namedAt`, `relatedAt`, `revealsAt`, `waitsYesAt`, `waitsNoAt`, `settledYesAt` (`null`; `null` or 0–1): the decision thresholds; `null` is a closed gate that never passes. `waitsNoAt` above `waitsYesAt` (both set) stops the start.
+- `intentAt` (0.40), `typedAt` (0.70), `namedAt` (0.75), `revealsAt` (0.50) — the measured values — and `useAt`, `relatedAt`,
+  `waitsYesAt`, `waitsNoAt`, `settledYesAt` (`null`); each `null` or 0–1: the decision thresholds; `null` is a closed gate that never
+  passes (an operator may set a measured one to `null` to close that judgement). `waitsNoAt` above `waitsYesAt` (both set) stops the start.
 
 **Wire shapes of the four notices** (each a system message in an owner's own conversation, sent to that owner alone; `system.card`, as
 lane A's A8a builds it): `errand` (A's card) `{"state", "reason", "target": AgentCard | null, "targetName", "opening", "holdUntil", "notes": [{"kind", "id",

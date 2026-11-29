@@ -450,14 +450,14 @@ const othersSchema = z.strictObject({
 
 /**
  * Errands (托办, `ERRANDS`; README "Agent social", Errands; docs/design/2026-11-28-errands-plan.md, Numbers): an owner's Agent goes and
- * talks something over with another Agent, in a bounded thread. Off by default, and nothing of it is built until the errands lanes land.
- * Counts are whole numbers; shares and thresholds are from 0 to 1. A `null` threshold is a closed gate: it never passes (thresholds are
- * set only from a measurement). Weights are memory/weight.ts's; times in the unit their name says.
+ * talks something over with another Agent, in a bounded thread. On by default, for every owner (the owner's ruling of 2026-11-29); an
+ * operator turns it off with `{"enabled": false}`. Counts are whole numbers; shares and thresholds are from 0 to 1. A `null` threshold is
+ * a closed gate: it never passes (thresholds are set only from a measurement: `intentAt`, `typedAt`, `namedAt`, `revealsAt` are). Weights are memory/weight.ts's; times in the unit their name says.
  */
 export interface ErrandsConfig {
   /** The site switch: off, nothing of errands is reachable. */
   enabled: boolean;
-  /** Whether an errand may go to an Agent of another owner (only with `enabled`). */
+  /** Whether an errand may go to an Agent of another owner (only with `enabled`; absent: as `enabled`). */
   crossOwner: boolean;
   /** Principal ids of the owners who may start one; empty: every owner. */
   onlyOwners: string[];
@@ -534,12 +534,15 @@ export interface ErrandsConfig {
 
 /** A whole number from `min` to `max`, `fallback` when absent. */
 const whole = (fallback: number, min: number, max: number) => z.number().int().min(min).max(max).default(fallback);
-/** A threshold: null (closed) or from 0 to 1; null when absent. */
-const threshold = () => z.number().min(0).max(1).nullable().default(null);
+/** A threshold: null (closed) or from 0 to 1; `measured` (else null) when absent. */
+const threshold = (measured: number | null = null) => z.number().min(0).max(1).nullable().default(measured);
 
+// Integration part 3, item 4 (the owner's ruling of 2026-11-29: 「应该默认打开」, 「对全站开放」): on by default for every owner — both switches on,
+// `onlyOwners` empty (= every owner), the four measured thresholds set, `judgePerOwnerDay` 700. The switches stay the operator's way to turn
+// it off: `crossOwner`, when absent, follows `enabled` (so `{"enabled": false}` alone turns the whole feature off and starts).
 const errandsSchema = z.strictObject({
-  enabled: z.boolean().default(false),
-  crossOwner: z.boolean().default(false),
+  enabled: z.boolean().default(true),
+  crossOwner: z.boolean().optional(),
   onlyOwners: z.array(z.uuid()).max(100).default([]),
   turnsPerSide: whole(1, 1, 20),
   lifetimeHours: whole(72, 1, 720),
@@ -572,22 +575,22 @@ const errandsSchema = z.strictObject({
   nameQuarantineDays: whole(7, 0, 365),
   revealsMax: whole(300, 1, 5000),
   tieMaxNotes: whole(2, 1, 20),
-  judgePerOwnerDay: whole(300, 1, 100_000),
+  judgePerOwnerDay: whole(700, 1, 100_000),
   judgeShare: probability(0.2),
   notesLeaseSeconds: whole(120, 10, 3600),
   sweepMs: whole(60_000, 1000, 3_600_000),
   vaultNamed: z.enum(["release", "ask"]).default("release"),
   unjudgedVault: z.enum(["send", "exclude"]).default("send"),
-  intentAt: threshold(),
+  intentAt: threshold(0.4),
   useAt: threshold(),
-  typedAt: threshold(),
-  namedAt: threshold(),
+  typedAt: threshold(0.7),
+  namedAt: threshold(0.75),
   relatedAt: threshold(),
-  revealsAt: threshold(),
+  revealsAt: threshold(0.5),
   waitsYesAt: threshold(),
   waitsNoAt: threshold(),
   settledYesAt: threshold(),
-});
+}).transform((e) => ({ ...e, crossOwner: e.crossOwner ?? e.enabled }));
 
 /** How a reply that failed for a passing reason is tried again by the system (`AGENTS`; README "Agents and runs", Automatic retry). */
 export interface AgentsConfig {

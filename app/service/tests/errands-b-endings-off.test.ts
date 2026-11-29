@@ -21,7 +21,8 @@ import { seedSocial } from "./helpers/social.ts";
  * ONE outcome on its errand, made in that path's own transaction; and the social switch's bulk ending never trusts a run's `errand_id`
  * alone (a run of an errand its Agent is no party to changes nothing). This file's app runs with errands OFF.
  */
-const { app, db } = useApp({ ...hermetic(SITE_ENV, { social: { enabled: true } }), agentWorker: false });
+// (Integration part 3, item 4: errands are on by default now; OFF is set explicitly, the operator's switch.)
+const { app, db } = useApp({ ...hermetic({ ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: false }) }, { social: { enabled: true } }), agentWorker: false });
 
 const configWith = (o: { social?: boolean } = {}): Config => ({ ...app.deps.config, social: { ...app.deps.config.social, enabled: o.social ?? true } });
 const log = { info: () => {}, warn: () => {}, error: () => {} };

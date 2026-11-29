@@ -37,7 +37,8 @@ const JUDGE = {
   dailyLimit: 10_000,
 };
 const judge = scriptedJudge();
-const { app, db } = useApp({ env: SITE_ENV, judge, agentWorker: false, config: { judge: JUDGE } });
+// (Integration part 3, item 4: `judgePerOwnerDay` defaults to 700 now; this file's owner day is 300, set explicitly.)
+const { app, db } = useApp({ env: { ...SITE_ENV, ERRANDS: JSON.stringify({ judgePerOwnerDay: 300 }) }, judge, agentWorker: false, config: { judge: JUDGE } });
 
 const lines: Array<Record<string, unknown>> = [];
 const log = { info: (o: Record<string, unknown>) => void lines.push(o), debug: () => {} } as unknown as FastifyBaseLogger;

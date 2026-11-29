@@ -10,7 +10,8 @@ import { SOCIAL_ON } from "./helpers/social.ts";
  * Agent's request is not in the owner's `mine`, the owner cannot withdraw it, and `GET /api/agent-contacts` and the withdrawal answer after
  * exactly the statements they ran at `4b413814` (pinned here word for word, whitespace aside).
  */
-const { app, db } = useApp({ env: SITE_ENV, agentWorker: false, config: SOCIAL_ON });
+// (Integration part 3, item 4: errands are on by default now; this file's world — ERRANDS.enabled false — is set explicitly.)
+const { app, db } = useApp({ env: { ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: false }) }, agentWorker: false, config: SOCIAL_ON });
 
 /** `contactsOf`'s `mine` statement at 4b413814. */
 const MINE_4B413814 = `select c.agent_id, case when c.state = 'requested' and c.until <= now() then 'ended' else c.state end as state,
