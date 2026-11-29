@@ -6,7 +6,7 @@ import type { Config } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
 import { ensureSocial, lockConversation } from "../conversations/store.ts";
 import type { Db, Tx } from "../db.ts";
-import { exactTs } from "../memory/write.ts";
+import { exactTs, lockHearsay, lockRoom } from "../memory/write.ts";
 import { insertMessage, MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage } from "../messages/model.ts";
 import type { Notifier } from "../push/notify.ts";
 import { addContact } from "../social/agent-contacts.ts";
@@ -14,7 +14,7 @@ import type { SocialEvents } from "../social/events.ts";
 import { lockPairs, orderedPair } from "../social/pair.ts";
 import { reach } from "../social/reach.ts";
 import { deliverCardIn, publishDelivered, republishCards, type DeliverDeps } from "./deliver.ts";
-import { guardHit, guardState, reveals, type GuardDeps, type GuardItem, type ListedNow } from "./guard.ts";
+import { guardHit, guardState, reveals, type GuardDeps, type GuardItem, type GuardState } from "./guard.ts";
 import type { AfterCommit } from "./seams.ts";
 import { addDelivery, countMessage, endErrand, errandOfRun, lockErrand, owe, queueTurn, readErrand, stopListening, takeOwed } from "./store.ts";
 import type { EndCause, EndReason, ErrandRow, QueuedTurn, Side } from "./types.ts";
@@ -80,8 +80,9 @@ async function lockForPost(t: Tx, e: Pick<ErrandRow, "ownerId" | "targetOwnerId"
  * service's clock (read after every lock) — `holding` and due (`hold_until` ≤ now; not due → `early`, anything else → `not_holding`) →
  *  - held past `sweepMs` + 60 s (a post the timer and the sweep both missed) → `endErrand(unavailable, lost)`;
  *  - `ERRANDS.enabled` or `SOCIAL.enabled` off, or `ERRANDS.crossOwner` off for a cross-owner errand → `endErrand(unavailable, switch)`;
- *  - what the opening rests on (`basisNow`: the revision, every listed note's version, vault state and listing) no longer the basis the
- *    acceptance recorded, or no record → nothing posted: attempt 1 → back to `drafting`, the opening dropped, `opening_attempt = 2`, the
+ *  - under the asking side's memory locks: the verbatim guard hits the opening on the current unreleased items, or what the checks read
+ *    (`basisHash`: the revision, every listed note, the set and versions of unreleased items, the memory undos) is no longer the record the
+ *    acceptance made, or no record → nothing posted: attempt 1 → back to `drafting`, the opening dropped, `opening_attempt = 2`, the
  *    rewrite owed (queued after commit in A's own conversation) → `redrafted`; attempt 2 → `endErrand(private)` → `private`;
  *  - X or Y deleted → `unavailable (deleted)`, X paused → `unavailable (paused)`;
  *  - another owner's Y: `reach(X, Y, 'social')` — `gone`, `blocked`, `barred` → `endErrand(declined)`; `no_access` → THE add flow
@@ -93,6 +94,24 @@ async function lockForPost(t: Tx, e: Pick<ErrandRow, "ownerId" | "targetOwnerId"
  *    into the outbox (not for the same owner) → `posted`.
  * After commit (PA2-N14): S's members and messages published, A and B told to refetch their lists, A's card drawn again, and
  * `AfterCommit` with the queued turn or the ending's runs (it delivers the outbox). Nothing of S, no membership and no row exists before.
+ *
+ * THE POST'S LOCK ORDER (fix round 4, A1 a), all held to the commit:
+ *   1. the pair advisory locks of (A, B) and (X, Y) (social/pair.ts `lockPairs`, in their own order);
+ *   2. S's row `for update`, when the pair has one;
+ *   3. X's and Y's `agents` rows `for update`, in id order, one statement;
+ *   4. cross-owner: Y's `agent_contacts` rows for X and for A `for update`, by subject id;
+ *   5. the errand's row `for update`;
+ *   6. the asking side's memory: `memory-room:owner:<A>` → `memory-room:self:<X>` → `memory-hearsay:<X>` (advisory, memory/write.ts);
+ *   then the clock; and after these only rows this post writes or makes (the contact the add flow writes, S, its memberships and messages,
+ *   other errands of the pair, runs, deliveries, marks).
+ * Why it cannot deadlock with the memory write path: every writer of A's or X's notes or X's hearsay takes, in this order, [the
+ * conversations its rows point at, `for key share`] → [A's account] → [X's own conversation and X's row] → A's room → X's room → X's
+ * hearsay (memory/apply.ts `loadState`, `applyHearsay`, `undoChange`; memory/pipeline.ts `inLockedAgent`; memory/routes.ts; persona-aid.ts
+ * takes X's row before A's room) and, once it holds a room or the hearsay lock, only note rows, hearsay rows, `memory_changes` rows, `for key
+ * share` of `principals` (their foreign keys) and X's own conversation's notices — nothing of 1–5 and nothing the post takes after 6. The
+ * one place the two orders meet is the rooms themselves, taken in the same order by both. So a writer that holds a room never waits for
+ * the post, and the post, holding 1–5, waits for that writer only, which can finish: no cycle. (The same holds for the run lane's answer
+ * recheck, agents/conversation.ts, which takes S → both Agents → the errand → Y's side's rooms.)
  */
 export async function postOpening(deps: PostDeps, errandId: string): Promise<PostOutcome> {
   const head = await readErrand(deps.db, errandId);
@@ -120,6 +139,9 @@ export async function postOpening(deps: PostDeps, errandId: string): Promise<Pos
       ]);
     }
     const e = await lockErrand(t, errandId);
+    // The asking side's memory (fix round 4, A1 a): A's room → X's room → X's hearsay, the memory write path's locks in its order, held to
+    // the commit — no note or hearsay item the post re-reads below changes between that read and the opening's message.
+    if (e) await lockMemoryOf(t, e);
     // The clock read AFTER every lock is held (ruling 4): a wait for a lock never lets an early or a lost post through.
     const now = new Date((deps.now ?? Date.now)());
     if (!e || e.state !== "holding" || e.holdUntil === null || e.openingText === null) return "not_holding";
@@ -132,11 +154,14 @@ export async function postOpening(deps: PostDeps, errandId: string): Promise<Pos
       await end(t, "unavailable", { cause: "switch" });
       return "unavailable";
     }
-    // What the opening rests on, read again under the locks in one statement (ruling 1): the revision and every listed note's version,
-    // vault state and listing as the acceptance recorded them. Anything moved (an edit, a deletion, a move into the vault, the revision),
-    // or no record at all → nothing is posted: the opening is drafted again once (the ladder's one rewrite), else the errand is private.
-    const basis = await t.query("select 1 from errand_marks where key = $1", [acceptedPrefix(errandId) + (await basisNow(t, errandId))]);
-    if ((basis.rowCount ?? 0) === 0) {
+    // The whole guard input read again under the memory locks, in one statement (ruling 1; fix round 4, A1 b–d): the verbatim guard run on
+    // the opening against the CURRENT unreleased vault notes and hearsay of the asking side, and the record of this state compared with the
+    // record the acceptance made of the snapshot its checks were taken against (`basisHash`: the revision, the listed notes, the set of
+    // unreleased items with their versions and judge eligibility, the memory undos). A guard hit, any difference, or no record at all →
+    // nothing is posted: the opening is drafted again once (the ladder's one rewrite), else the errand is private.
+    const nowState = await guardState(t, errandId);
+    const basis = await t.query("select 1 from errand_marks where key = $1", [acceptedPrefix(errandId) + basisHash(nowState)]);
+    if ((basis.rowCount ?? 0) === 0 || guardHit(e.openingText, nowState.items)) {
       deps.log.info({ metric: "errand_opening_moved", at: "post" }, "what an errand's held opening rests on changed before its post");
       await t.query("delete from errand_marks where starts_with(key, $1)", [acceptedPrefix(errandId)]);
       if (e.openingAttempt === 1) {
@@ -375,47 +400,51 @@ const guardHits = (text: string, items: readonly GuardItem[]): GuardItem[] => it
  * transaction that records `holding` and read by the post under its locks.
  */
 const acceptedPrefix = (errandId: string): string => `errand-accepted:${errandId}:`;
-/** `errand_marks` key: run `runId`'s first attempt was refused and its rewrite owed — the same run can never consume the rewrite again. */
-const rewrittenKey = (runId: string): string => `errand-rewritten:${runId}`;
+/**
+ * `errand_marks` key: run `runId` has had its one answer (fix round 4, A3) — its first attempt refused and the rewrite owed, OR its opening
+ * accepted and held. Either way the run is spent: no second call of it is ever accepted, whatever the errand's state comes back to (a post
+ * that finds the basis moved returns the errand to `drafting` at attempt 2 while this run may still be running).
+ */
+const spentKey = (runId: string): string => `errand-rewritten:${runId}`;
 
 /**
- * The basis of an opening: the disclosure revision and, for every note the errand lists at it (`use`, `typed`, `named`, `said`), its kind,
- * id, how, listed version, version now and vault state now (null when gone) — hashed. Equal basis: nothing the opening may rest on moved.
+ * The record of one snapshot of what an opening's checks are taken against (`guardState`; fix round 4, A1 b–d), hashed (sha-256): the
+ * disclosure revision; every note the errand lists at it (`use`, `typed`, `named`, `said`) with its kind, id, how, listed version, version
+ * now and vault state now (null when gone); the SET of unreleased items (A's and X's unreleased vault notes, X's hearsay) each with its
+ * version and whether the site judge reads it (`unjudged`, which the account's `new_notes` moves); and the asking side's memory undos
+ * (`undone`, which only grows: an undo that puts an old version back is a change). Equal records: nothing the checks read has moved, in
+ * any way, since — an item added, gone, edited, released, moved into or out of the vault, a note listed differently, the revision, an undo.
  */
-function basisHash(revision: number, listed: readonly ListedNow[]): string {
-  const body = JSON.stringify([revision, listed.map((l) => [l.kind, l.id, l.how, l.listedVersion, l.version, l.vault])]);
+function basisHash(s: Pick<GuardState, "revision" | "listed" | "items" | "undone">): string {
+  const items = s.items.map((i) => [i.kind, i.id, i.version, i.unjudged] as const).sort((x, y) => (`${x[0]}:${x[1]}` < `${y[0]}:${y[1]}` ? -1 : 1));
+  const body = JSON.stringify([s.revision, s.listed.map((l) => [l.kind, l.id, l.how, l.listedVersion, l.version, l.vault]), items, s.undone]);
   return createHash("sha256").update(body, "utf8").digest("hex");
 }
 
-/** The basis of errand `errandId` now (its revision now, its listed notes at it), read in one statement (`guardState`). */
-async function basisNow(q: Pick<Db, "query">, errandId: string): Promise<string> {
-  const s = await guardState(q, errandId);
-  return basisHash(s.revision, s.listed);
-}
-
 /**
- * Records the basis of errand `errandId` as it stands now (any older record replaced), in the caller's transaction: what `acceptOpening`
- * writes with `holding` (from the snapshot it read under its locks), and what a test that seeds a held opening writes for it.
+ * Records the basis of errand `errandId` (any older record replaced), in the caller's transaction: what `acceptOpening` writes with
+ * `holding` — the record of the very snapshot its checks were taken against (`basis`) — and, with no `basis`, the state as it stands now
+ * (what a test that seeds a held opening writes for it).
  */
 export async function recordAccepted(t: Pick<Db, "query">, errandId: string, at: Date, basis?: string): Promise<void> {
   await t.query("delete from errand_marks where starts_with(key, $1)", [acceptedPrefix(errandId)]);
-  await t.query("insert into errand_marks (key, at) values ($1, $2)", [acceptedPrefix(errandId) + (basis ?? (await basisNow(t, errandId))), at]);
+  await t.query("insert into errand_marks (key, at) values ($1, $2)", [acceptedPrefix(errandId) + (basis ?? basisHash(await guardState(t, errandId))), at]);
 }
 
 /**
- * Of two snapshots of the checks' state (`guardState`), whether the later one moved in a way the checks could have missed: the revision,
- * a listed note (version, vault state, listing), or an item ADDED or CHANGED (a note moved into the vault, edited in it, new hearsay). An
- * item only gone since (released, deleted, out of the vault) is no risk.
+ * The memory locks of the asking side, in the memory write path's own order (memory/apply.ts `loadState`, memory/routes.ts): A's room →
+ * X's room → X's hearsay. Every writer of a note or hearsay item the post re-reads holds one of them while it writes (memory/write.ts
+ * `lockRoom`, `lockHearsay`), so under them nothing the post reads can change until it commits.
  */
-function movedSince(was: Awaited<ReturnType<typeof guardState>>, now: Awaited<ReturnType<typeof guardState>>): boolean {
-  if (was.revision !== now.revision || basisHash(was.revision, was.listed) !== basisHash(now.revision, now.listed)) return true;
-  const seen = new Map(was.items.map((i) => [`${i.kind}:${i.id}`, i.version]));
-  return now.items.some((i) => seen.get(`${i.kind}:${i.id}`) !== i.version);
+async function lockMemoryOf(t: Tx, e: Pick<ErrandRow, "ownerId" | "initiatorId">): Promise<void> {
+  await lockRoom(t, { kind: "owner", ownerId: e.ownerId });
+  await lockRoom(t, { kind: "self", agentId: e.initiatorId });
+  await lockHearsay(t, e.initiatorId);
 }
 
 /**
  * SQL (`errands e`): the complete tuple an opening run's acceptance is conditioned on (ruling 3), in the statement that writes — this run
- * ($2: running, an `opening` run of this errand, queued for the errand's revision now, never refused once already: `rewrittenKey`), this
+ * ($2: running, an `opening` run of this errand, queued for the errand's revision now, never answered once already: `spentKey`), this
  * attempt ($3), this revision ($4), state `drafting`.
  */
 const TUPLE = `e.state = 'drafting' and e.opening_attempt = $3 and e.revision = $4
@@ -424,20 +453,22 @@ const TUPLE = `e.state = 'drafting' and e.opening_attempt = $3 and e.revision = 
   and not exists (select 1 from errand_marks k where k.key = 'errand-rewritten:' || $2::text)`;
 
 /**
- * `acceptOpening(runId, cleanedText)` (the `AcceptOpening` seam; A7b; fix round 3, rulings 1–4): the opening run's "post", which writes
- * no message.
+ * `acceptOpening(runId, cleanedText)` (the `AcceptOpening` seam; A7b; fix round 3, rulings 1–4; fix round 4, A1, A3, A4, A10): the opening
+ * run's "post", which writes no message. With `ERRANDS.enabled` false it does nothing at all → `ended`.
  *  1. ONE snapshot (`guardState`, one statement at the run's revision): the guard's items, the listed notes, the errand's state, revision
  *     and attempt. The run must be an `opening` run of a `drafting` errand at the errand's revision (else `ended`: nothing more for it).
  *  2. The verbatim guard on the snapshot's items (counted `errand_guard {at: "opening"}`), then — only when it passed — `reveals` STARTING
  *     FROM THE SAME ITEMS (each batch re-read before its send drops what left and asks what changed as it is now).
- *  3. One transaction: A's own conversation's row → X's → the errand's; then the clock (read AFTER the locks: ruling 4) and the snapshot
- *     read again (one statement). Whatever moved during the checks that they could have missed (`movedSince`) counts as a hit: the checks
+ *  3. One transaction: A's own conversation's row → X's → the errand's → A's pending card row (fix round 4, A4: the last lock); then the
+ *     clock (read AFTER every lock: ruling 4) and the snapshot read again (one statement). Its record must be the snapshot's (`basisHash`,
+ *     fix round 4, A1 d): anything that moved since the checks read it — however it moved, an undo included — counts as a hit: the checks
  *     were not taken against the state that holds. Every write is conditioned on the complete tuple (`TUPLE`: this run, this attempt, this
  *     revision, `drafting`) in its one statement; the tuple not holding → `ended`, nothing written.
- *     - clean → `opening_text`, `drafting → holding`, `hold_until` = now + `holdSeconds` (the same owner: now), `requeued = false`; the
- *       basis recorded (`acceptedPrefix`); A's card delivered in this transaction if its row is still pending (ruling 2) → after commit the
- *       card published (or drawn again), A told its own conversation changed, THEN the hold timed (`held`) → `held`;
- *     - a hit on attempt 1 → `opening_attempt = 2`, `requeued = false`, the run marked (`rewrittenKey`: a second call of the same run is
+ *     - clean → `opening_text`, `drafting → holding`, `hold_until` = now + `holdSeconds` (the same owner: now), `requeued = false`; the run
+ *       marked spent (`spentKey`, A3); the snapshot's record kept for the post (`acceptedPrefix`); A's card delivered in this transaction if
+ *       its row is still pending (ruling 2) → after commit the card published (or drawn again), A told its own conversation changed, THEN
+ *       the hold timed (`held`) → `held`;
+ *     - a hit on attempt 1 → `opening_attempt = 2`, `requeued = false`, the run marked spent (`spentKey`: a second call of the same run is
  *       stale), `owe(initiator, 'rewrite')` → `rewrite`; on attempt 2 → `endErrand(private)`, the vault notes hit (a guard hit: those the
  *       text holds verbatim; else those `reveals` named) listed `related` with a vault-card delivery → `private`.
  *  `reveals` refused for the judge count (`no_count`) → `endErrand(unavailable, judge)` under the same locks, only while the tuple holds
@@ -446,6 +477,8 @@ const TUPLE = `e.state = 'drafting' and e.opening_attempt = $3 and e.revision = 
  */
 export async function acceptOpening(deps: OpeningDeps, runId: string, cleanedText: string): Promise<"held" | "rewrite" | "private" | "ended"> {
   const E = deps.config.errands;
+  // Errands switched off (fix round 4, A10): nothing at all — nothing read, stored, delivered or published; the run ends with nothing more.
+  if (!E.enabled) return "ended";
   const run = await errandOfRun(deps.db, runId);
   if (!run || run.step !== "opening") throw new Error("errands: not an opening run");
   const errandId = run.errandId;
@@ -486,9 +519,19 @@ export async function acceptOpening(deps: OpeningDeps, runId: string, cleanedTex
   let holdUntil: Date | null = null;
   const delivered: { card: Awaited<ReturnType<typeof deliverCardIn>> } = { card: null };
   const outcome = await locked(async (t, e): Promise<"held" | "rewrite" | "private" | "ended"> => {
+    // The LAST lock (fix round 4, A4): A's pending card row (the outbox's lock after the conversation and its Agent), which `deliverCardIn`
+    // writes below — taken before the clock, so a wait on it never eats into the window.
+    await t.query(
+      "select 1 from errand_deliveries where errand_id = $1 and kind = 'card' and owner_id = $2 and agent_id = $3 and message_id is null order by id for update",
+      [errandId, e.ownerId, e.initiatorId],
+    );
     const now = new Date((deps.now ?? Date.now)());
+    // The snapshot's record (fix round 4, A1 d): the SAME record the guard and `reveals` started from (`snap`), required to be what holds now
+    // (`fin`, read under the locks): anything that moved since — even and back again, an undo — counts as a hit. What is recorded for the
+    // post is that one record.
+    const basis = basisHash(snap);
     const fin = await guardState(t, errandId, revision);
-    const moved = movedSince(snap, fin);
+    const moved = basisHash(fin) !== basis;
     if (moved) deps.log.info({ metric: "errand_opening_moved", at: "accept" }, "what an errand's opening was checked against changed during the checks");
     if (hits.length === 0 && !moved) {
       holdUntil = e.targetOwnerId === e.ownerId ? now : new Date(now.getTime() + E.holdSeconds * 1000);
@@ -497,14 +540,16 @@ export async function acceptOpening(deps: OpeningDeps, runId: string, cleanedTex
         [...tuple, cleanedText, holdUntil],
       );
       if ((held.rowCount ?? 0) === 0) return "ended";
-      await recordAccepted(t, errandId, now, basisHash(fin.revision, fin.listed));
+      // This run is spent (A3): accepted once, never again, whatever the errand comes back to.
+      await t.query("insert into errand_marks (key) values ($1) on conflict (key) do nothing", [spentKey(runId)]);
+      await recordAccepted(t, errandId, now, basis);
       delivered.card = await deliverCardIn(t, errandId);
       return "held";
     }
     if (attempt === 1) {
       const again = await t.query(`update errands e set opening_attempt = 2, requeued = false where e.id = $1 and ${TUPLE}`, tuple);
       if ((again.rowCount ?? 0) === 0) return "ended";
-      await t.query("insert into errand_marks (key) values ($1) on conflict (key) do nothing", [rewrittenKey(runId)]);
+      await t.query("insert into errand_marks (key) values ($1) on conflict (key) do nothing", [spentKey(runId)]);
       await owe(t, errandId, "initiator", "rewrite");
       return "rewrite";
     }

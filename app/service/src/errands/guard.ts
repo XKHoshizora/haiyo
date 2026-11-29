@@ -59,19 +59,34 @@ export interface ListedNow {
   vault: boolean | null;
 }
 
+/** What `guardState` reads: one snapshot of everything the checks of an opening are taken against. */
+export interface GuardState {
+  items: Array<GuardItem & { version: string }>;
+  listed: ListedNow[];
+  state: string;
+  revision: number;
+  attempt: number;
+  /**
+   * The memory undos that could have put a note of the asking side back as it was (fix round 4, A1 c): the ids, in order, of the owner's
+   * `memory_changes` UNDONE since the day before the errand was made that touched A's notes or X's (X's own notes or hearsay). An undo writes
+   * a note's old `updated_at` back (memory/write.ts `updateNote` with `updatedAt`, `restoreNote`), so a version alone does not move forward;
+   * this does: an undo adds an id (it is never taken back: the changes are kept `CHANGE_KEEP_DAYS`), and the window's start is fixed per
+   * errand, so the same state reads the same ids at the acceptance and at the post.
+   */
+  undone: string;
+}
+
 /**
- * The state every check of an opening is taken against (fix round 3, ruling 1), read in ONE statement (one snapshot):
- *  - `items`: `guardItems`' items (each with `version`, its exact `updated_at`, or a hearsay item's `created_at`);
+ * The state every check of an opening is taken against (fix round 3, ruling 1; fix round 4, A1), read in ONE statement (one snapshot):
+ *  - `items`: `guardItems`' items (each with `version`, its exact `updated_at`, or a hearsay item's `created_at`, and `unjudged`, which the
+ *    account's `new_notes` setting moves);
  *  - `listed`: the notes the opening may rest on — the errand's `errand_notes` rows at R or below that travel — each with its version and
  *    vault state NOW (null when the note is gone);
- *  - the errand's `state`, `revision` (its revision now, whatever R is), and `attempt` (`opening_attempt`).
+ *  - the errand's `state`, `revision` (its revision now, whatever R is), and `attempt` (`opening_attempt`);
+ *  - `undone`: the memory undos of the asking side since the errand's day before (above).
  * R is `revision` when given, else the errand's revision now (read in the same statement). A missing errand throws.
  */
-export async function guardState(
-  q: Pick<Db, "query">,
-  errandId: string,
-  revision?: number,
-): Promise<{ items: Array<GuardItem & { version: string }>; listed: ListedNow[]; state: string; revision: number; attempt: number }> {
+export async function guardState(q: Pick<Db, "query">, errandId: string, revision?: number): Promise<GuardState> {
   const { rows } = await q.query<{
     kind: GuardItem["kind"] | "errand" | "listed";
     id: string;
@@ -88,7 +103,10 @@ export async function guardState(
   }>(
     `with e as (
        select e.id, e.owner_id, e.initiator_id, coalesce($2::int, e.revision) as revision, e.revision as now_revision, e.state, e.opening_attempt,
-              coalesce((select new_notes from accounts where principal_id = e.owner_id), 'auto') as new_notes
+              coalesce((select new_notes from accounts where principal_id = e.owner_id), 'auto') as new_notes,
+              (select coalesce(string_agg(c.id::text, ',' order by c.id), '') from memory_changes c
+                where c.owner_id = e.owner_id and c.status = 'undone' and c.resolved_at >= e.created_at - interval '1 day'
+                  and (c.agent_id = e.initiator_id or c.ops @> '[{"kind": "owner"}]'::jsonb)) as undone
          from errands e where e.id = $1),
      notes as (
        select 'owner' as kind, o.id, o.text, o.vault_by, ${exactTs("o.updated_at")} as version, o.updated_at
@@ -115,7 +133,8 @@ export async function guardState(
          select g.vault, ${exactTs("g.updated_at")} from agent_notes g where en.note_kind = 'self' and g.id = en.note_id and g.agent_id = e.initiator_id
        ) n on true
      union all
-     select 'errand', e.id::text, '', false, false, now(), null, null, null, e.state, e.now_revision, e.opening_attempt from e`,
+     -- The errand's own row; its \`text\` carries \`undone\`.
+     select 'errand', e.id::text, e.undone, false, false, now(), null, null, null, e.state, e.now_revision, e.opening_attempt from e`,
     [errandId, revision ?? null],
   );
   const head = rows.find((r) => r.kind === "errand");
@@ -132,7 +151,7 @@ export async function guardState(
     items.push({ kind: r.kind, id: r.id, text: r.text, vault: r.vault === true, unjudged: r.unjudged, updatedAt: r.updated_at, version: r.version ?? "" });
   }
   listed.sort((x, y) => `${x.kind}:${x.id}`.localeCompare(`${y.kind}:${y.id}`));
-  return { items, listed, state: head.state!, revision: head.revision!, attempt: head.attempt! };
+  return { items, listed, state: head.state!, revision: head.revision!, attempt: head.attempt!, undone: head.text };
 }
 
 /** The shortest number of a vault note or hearsay item the guard holds a text to (a date is held whatever its digits). */
