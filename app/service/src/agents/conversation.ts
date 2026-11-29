@@ -14,6 +14,7 @@ import { foundOf, lookupsOf, queriesOf, type Cite, type LookupFields, type Messa
 import { acknowledgementTxn, postingRun } from "../messages/read.ts";
 import { insertMessage, MESSAGE_COLUMNS, toStored, type MessageBody, type MessageRow, type StoredMessage } from "../messages/model.ts";
 import { MESSAGE_TEXT_MAX } from "../messages/send.ts";
+import { exactTs, lockRoom } from "../memory/write.ts";
 import { placeOf } from "../social/place.ts";
 import { reach } from "../social/reach.ts";
 import { cleanModelText, hasVisibleText } from "../schemas.ts";
@@ -569,20 +570,41 @@ export function openingText(reply: Pick<AgentReply, "text">, refs: RunRefs | nul
 }
 
 /**
- * Whether a note run `runId` was shown (`agent_runs.shown_notes`: `{kind, id, version}` each) is in the vault now — the owner's
- * (`owner_notes`) or the Agent's own (`agent_notes`). A note deleted since is not (it reveals nothing more than it did).
+ * Whether a note run `runId` was shown (`agent_runs.shown_notes`: `{kind, id, version}` each) is in the vault now, or is no longer the
+ * version it was shown (its exact `updated_at`, memory/write.ts `exactTs`: an edit of its text) — the owner's (`owner_notes`, of the
+ * Agent's owner `ownerId`) or the Agent's own (`agent_notes`, of `agentId`). A note deleted since is neither (it reveals nothing more
+ * than it did).
+ *
+ * Fix round 2, ruling 1: read under the lock every writer of those notes takes (`lockRoom`, the advisory lock of memory/write.ts — the
+ * owner's room, then the Agent's, the order of memory/apply.ts `loadState`), held until the post's transaction ends, so a vault change or
+ * an edit either committed before this read (and is seen) or waits until the message is in and committed. Taken last in the post's lock
+ * order (S → both Agents → the errand → the rooms): the memory write path takes a room after the conversations it points at, the account
+ * and an Agent's row, and nothing of S, the Agents' rows, the errand or the runs after a room, so neither order can wait on the other.
+ * Only the rooms the shown notes are in are locked; a run shown none takes nothing.
  */
-async function shownNoteVaulted(t: Tx, runId: string): Promise<boolean> {
-  const { rows } = await t.query<{ vaulted: boolean }>(
-    `select exists (
-       select 1 from agent_runs r, jsonb_array_elements(coalesce(r.shown_notes, '[]'::jsonb)) s
-        where r.id = $1
-          and ((s ->> 'kind' = 'owner' and exists (select 1 from owner_notes o where o.id::text = s ->> 'id' and o.vault))
-            or (s ->> 'kind' = 'self' and exists (select 1 from agent_notes g where g.id::text = s ->> 'id' and g.vault)))
-     ) as vaulted`,
+async function shownNoteChanged(t: Tx, runId: string, ownerId: string, agentId: string): Promise<boolean> {
+  const kinds = await t.query<{ owner: boolean; self: boolean }>(
+    `select coalesce(bool_or(s ->> 'kind' = 'owner'), false) as owner, coalesce(bool_or(s ->> 'kind' = 'self'), false) as self
+       from agent_runs r, jsonb_array_elements(case when jsonb_typeof(r.shown_notes) = 'array' then r.shown_notes else '[]'::jsonb end) s
+      where r.id = $1`,
     [runId],
   );
-  return rows[0]?.vaulted === true;
+  const { owner, self } = kinds.rows[0] ?? { owner: false, self: false };
+  if (!owner && !self) return false;
+  if (owner) await lockRoom(t, { kind: "owner", ownerId });
+  if (self) await lockRoom(t, { kind: "self", agentId });
+  const { rows } = await t.query<{ changed: boolean }>(
+    `select exists (
+       select 1 from agent_runs r, jsonb_array_elements(r.shown_notes) s
+        where r.id = $1
+          and ((s ->> 'kind' = 'owner' and exists (select 1 from owner_notes o where o.id::text = s ->> 'id' and o.owner_id = $2
+                                                     and (o.vault or ${exactTs("o.updated_at")} is distinct from s ->> 'version')))
+            or (s ->> 'kind' = 'self' and exists (select 1 from agent_notes g where g.id::text = s ->> 'id' and g.agent_id = $3
+                                                    and (g.vault or ${exactTs("g.updated_at")} is distinct from s ->> 'version'))))
+     ) as changed`,
+    [runId, ownerId, agentId],
+  );
+  return rows[0]?.changed === true;
 }
 
 /** The claim an errand's turn makes with its message (errands/store.ts `claimTurn`). */
@@ -623,9 +645,10 @@ async function errandRefusal(
     await mark("access_ended");
     return { refused: "access_ended", ended: { errandId: e.id, ended: await endErrand(t, e.id, "declined") } };
   }
-  // Y's answer (B6b, the vault recheck): a note it was shown (`shown_notes`, written at its admission) put in the vault since → nothing
-  // is posted; the run is marked `notes_changed`, and its end queues the turn again once (errands/engine.ts: the second time it is lost).
-  if (run.errand_step === "answer" && (await shownNoteVaulted(t, runId))) {
+  // Y's answer (B6b, the vault recheck): a note it was shown (`shown_notes`, written at its admission) put in the vault or edited since →
+  // nothing is posted; the run is marked `notes_changed`, and its end queues the turn again once (errands/engine.ts: the second time it is
+  // lost). The rooms' locks it takes are held until the message is in (fix round 2, ruling 1).
+  if (run.errand_step === "answer" && (await shownNoteChanged(t, runId, e.targetOwnerId, e.targetId))) {
     await t.query("update agent_runs set interrupted = coalesce(interrupted, 'notes_changed') where id = $1", [runId]);
     return { refused: "errand_ended" };
   }

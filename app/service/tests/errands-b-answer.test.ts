@@ -1,3 +1,4 @@
+import pg from "pg";
 import { describe, expect, it } from "vitest";
 import { createAgentPort } from "../src/agents/port-impl.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
@@ -123,6 +124,73 @@ describe("Y's answer", () => {
     expect(await yMessages(e)).toBe(0);
     row = (await readErrand(db, e.errand.id))!;
     expect([row.state, row.endReason, row.endCause, row.endSide]).toEqual(["ended", "unavailable", "lost", "target"]);
+  });
+
+  // Fix round 2, ruling 1 (the review's Critical): the recheck and the message's insert are atomic with respect to a vault change. The
+  // post is held AFTER its recheck, at its message's insert; B vaults the shown note through the real route on another connection then.
+  // Either the vault change waits for the post (the answer goes out with the note as it was when it went: allowed) — or, as before the
+  // fix, it commits between the recheck and the insert and the answer is posted holding a note already in the vault (never allowed).
+  it("a shown note vaulted between the post's recheck and its insert (two connections) waits for the post: never in an answer posted after it", async () => {
+    const r = rig();
+    const b = await signUp(app, "Rb");
+    const e = await answerDue(await signUp(app, "Ra"), b);
+    const note = await yNote(e, "Y_RACE 主人周末在家", false);
+    let release!: () => void;
+    const gate = new Promise<void>((done) => (release = done));
+    let reached!: () => void;
+    const atInsert = new Promise<void>((done) => (reached = done));
+    const original = pg.Client.prototype.query;
+    let armed = true;
+    pg.Client.prototype.query = function (this: pg.Client, ...args: unknown[]) {
+      const q = args[0] as string | { text?: string } | undefined;
+      const text = typeof q === "string" ? q : q?.text;
+      if (armed && typeof text === "string" && text.includes("insert into messages as m")) {
+        armed = false;
+        reached();
+        return gate.then(() => (original as (...a: unknown[]) => unknown).apply(this, args));
+      }
+      return (original as (...a: unknown[]) => unknown).apply(this, args);
+    } as typeof original;
+    try {
+      const held = r.gateway.hang();
+      const running = r.worker.runOnce();
+      await held.reached;
+      held.release("周六可以。");
+      await atInsert;
+      let committed = false;
+      const vault = api(app, b, "PATCH", `/api/agents/${e.y}/memory/notes/${note}`, { vault: true }).then((res) => ((committed = true), res));
+      // Until the vault change has committed, or is seen waiting for a lock.
+      for (let i = 0; i < 200 && !committed; i++) {
+        const waiting = await db.query("select 1 from pg_locks where not granted");
+        if (waiting.rowCount !== 0) break;
+        await new Promise((done) => setTimeout(done, 10));
+      }
+      const vaultedFirst = committed;
+      release();
+      expect(await running).toBe(true);
+      expect((await vault).status).toBe(200);
+      expect({ vaultedFirst, posted: await yMessages(e) }).toEqual({ vaultedFirst: false, posted: 1 });
+      expect((await db.query<{ vault: boolean }>("select vault from agent_notes where id = $1", [note])).rows[0]!.vault).toBe(true);
+    } finally {
+      pg.Client.prototype.query = original;
+      release();
+    }
+  });
+
+  it("a shown note EDITED (its text, its version) before the post's recheck → nothing posted, requeued once (ruling 1: vault state or content)", async () => {
+    const r = rig();
+    const e = await answerDue(await signUp(app, "Ea"), await signUp(app, "Eb"));
+    const note = await yNote(e, "Y_EDIT 主人周末在家", false);
+    const held = r.gateway.hang();
+    const running = r.worker.runOnce();
+    await held.reached;
+    await db.query("update agent_notes set text = 'Y_EDIT 主人周末出差', updated_at = clock_timestamp() where id = $1", [note]);
+    held.release("周六可以。");
+    expect(await running).toBe(true);
+    expect(await yMessages(e)).toBe(0);
+    const row = (await readErrand(db, e.errand.id))!;
+    expect([row.state, row.requeued]).toEqual(["open", true]);
+    expect((await db.query<{ error: string | null }>("select error from agent_runs where errand_id = $1 and status <> 'queued'", [e.errand.id])).rows).toEqual([{ error: "notes_changed" }]);
   });
 
   it("its output bound is the social reply's own", async () => {
