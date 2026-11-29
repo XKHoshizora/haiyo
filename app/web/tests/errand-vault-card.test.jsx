@@ -276,7 +276,10 @@ describe("the vault card", () => {
     expect(li(4).querySelector(".errand-face.errand-vault-card")).toBeTruthy();
     expect(li(4).classList.contains("errand-row")).toBe(true);
     const rules = parseCss(read("src/styles/social.css"));
-    expect(rulesFor(rules, ".errand-face .btn", "(pointer: coarse), (max-width: 480px)").some((r) => r.decl["min-height"] === "44px")).toBe(true);
+    // 说 / 不说 are 44px; 都不说 / 都说 keep a compact face with a 44px box over it.
+    for (const selector of [".errand-note .btn", ".errand-foot .btn::after"]) {
+      expect(rulesFor(rules, selector, "(pointer: coarse), (max-width: 480px)").some((r) => r.decl["min-height"] === "44px"), selector).toBe(true);
+    }
     expect(rulesFor(rules, ".errand-face", null).some((r) => r.decl["overflow-wrap"] === "anywhere")).toBe(true);
     expect(rulesFor(rules, ".errand-row > .errand-face", null).some((r) => r.decl["max-width"] === "100%")).toBe(true);
   });

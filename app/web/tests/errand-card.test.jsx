@@ -557,10 +557,23 @@ describe("its controls", () => {
   it("each is a 44px target on a coarse pointer or a narrow screen, and the card fits a 360px column", () => {
     const rules = [...stylesheet(), ...parseCss(read("src/styles/social.css"))];
     const coarse = "(pointer: coarse), (max-width: 480px)";
-    for (const selector of [".errand-face .btn", ".errand-counter::before", ".errand-note .btn"]) {
+    // A note's button is 44px itself; a chip, the footer's buttons and 查看对话 (and the line's) keep a compact face and a 44px box over it
+    // that takes no room.
+    for (const selector of [".errand-note .btn", ".errand-counter::before", ".errand-foot .btn::after", ".errand-foot .text-link::after", ".errand-line .text-link::after"]) {
       expect(rulesFor(rules, selector, coarse).some((r) => r.decl["min-height"] === "44px"), selector).toBe(true);
     }
-    // (查看对话 is the app's text link: 44px on the same condition.)
+    for (const selector of [".errand-counter::before", ".errand-foot .btn::after", ".errand-foot .text-link::after", ".errand-line .text-link::after"]) {
+      expect(rulesFor(rules, selector, coarse).some((r) => r.decl.position === "absolute" && r.decl.content === '""'), selector).toBe(true);
+    }
+    expect(rulesFor(rules, ".errand-foot .btn", null).some((r) => r.decl.position === "relative")).toBe(true);
+    expect(rulesFor(rules, ".errand-foot .text-link", null).some((r) => r.decl.position === "relative")).toBe(true);
+    // The hint's ×: 24px drawn, 44 × 44 to the finger.
+    expect(rulesFor(rules, ".errand-hint-close", null).some((r) => r.decl.width === "24px" && r.decl.position === "relative")).toBe(true);
+    expect(rulesFor(rules, ".errand-hint-close::after", coarse).some((r) => r.decl.inset === "-10px" && r.decl.position === "absolute")).toBe(true);
+    // On touch, the message just above a card or a line gives up a foot that draws nothing (only the clipped 回复): no dead room above it.
+    const deadFoot = ".msg:has(+ .errand-row, + .errand-line) > .msg-main > .msg-foot:not(:has(> :not(.msg-action)))";
+    expect(rulesFor(rules, deadFoot, "(pointer: coarse)").some((r) => r.decl.display === "contents")).toBe(true);
+    // (A text link elsewhere is the app's: 44px on the same condition.)
     expect(rulesFor(rules, ".text-link", coarse).some((r) => r.decl["min-height"] === "44px")).toBe(true);
     const face = rulesFor(rules, ".errand-face", null).map((r) => r.decl);
     expect(face.some((d) => d["overflow-wrap"] === "anywhere")).toBe(true);

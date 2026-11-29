@@ -98,8 +98,17 @@
 .msg-memory.errand-row { align-self: stretch; align-items: flex-start; max-width: 100%; padding-left: 54px; min-width: 0; }
 .errand-row > .errand-face, .errand-row > .errand-hint { width: min(calc((100% + 54px) * 0.72), 760px); max-width: 100%; }
 @media (max-width: 860px) { .errand-row > .errand-face, .errand-row > .errand-hint { width: min(calc((100% + 54px) * 0.82), 760px); } }
+/* The message just above a card or an errand's line (the Agent's bubble before its card, the report before 已办完): on touch its foot holds
+   nothing drawn when it holds only the clipped 回复 control (styles.css `.msg-action`), yet it kept its 18px and the column's 5px gap —
+   dead room between the model line and the card. Such a foot gives up its box (the control, still focusable, shows when focused), so the
+   card or line follows at the list's own gap (12px). */
+@media (pointer: coarse) {
+  .msg:has(+ .errand-row, + .errand-line) > .msg-main > .msg-foot:not(:has(> :not(.msg-action))) { display: contents; }
+}
+/* Its rhythm (2026-11-30, tightened): 12px over the head, 14px at the sides, head → body 6, body → chips 8, chips → bar or footer 10,
+   bar → footer 6, and the footer the card's last row with 10px under it. */
 .errand-face {
-  box-sizing: border-box; min-width: 0; padding: 10px 15px 12px; border-radius: 12px; text-align: left; overflow-wrap: anywhere; font-size: 14px;
+  box-sizing: border-box; min-width: 0; padding: 12px 14px 10px; border-radius: 12px; text-align: left; overflow-wrap: anywhere; font-size: 14px;
   background: rgba(255, 255, 255, 0.78); border: 1px solid var(--line); box-shadow: 0 1px 2px rgba(60, 50, 120, 0.05);
 }
 .errand-face:focus-visible { outline-offset: 2px; }
@@ -113,14 +122,14 @@
 .errand-head:not(.errand-head-wrap) .errand-who-1, .errand-head:not(.errand-head-wrap) .errand-who-2 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .errand-head-wrap { align-items: flex-start; }
 /* The body: the words at a bubble's size and colour, no box of their own; never sent, they are quiet. */
-.errand-body { margin: 10px 0 0; }
+.errand-body { margin: 6px 0 0; }
 .errand-opening { margin: 0; font-size: 16px; line-height: 1.55; color: var(--ink); white-space: pre-wrap; }
 .errand-opening-unsent { color: var(--ink-3); }
 .errand-received-body { font-size: 16px; line-height: 1.55; color: var(--ink); }
-.errand-drafting { display: flex; align-items: center; gap: 8px; margin: 10px 0 0; color: var(--ink-3); font-size: 14px; }
+.errand-drafting { display: flex; align-items: center; gap: 8px; margin: 6px 0 0; color: var(--ink-3); font-size: 14px; }
 .errand-drafting .dots { flex: none; }
 /* The chips: one a kind of note, only when there is any; each opens the note list. */
-.errand-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.errand-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .errand-chip {
   position: relative; display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 10px; border: 0; border-radius: 10px;
   background: var(--purple-tint); color: var(--ink-2); font: inherit; font-size: 12.5px; cursor: pointer;
@@ -129,7 +138,7 @@
 .errand-chip[aria-expanded="true"] { background: var(--purple-soft); color: var(--purple-dark); }
 @media (hover: hover) { .errand-chip:hover { color: var(--purple-dark); } }
 /* While held: the bar drains across the whole card (edge to edge, over the padding) from the share left to empty at the deadline. */
-.errand-hold-bar { height: 3px; margin: 12px -15px 0; background: var(--line); overflow: hidden; }
+.errand-hold-bar { height: 3px; margin: 10px -14px 0; background: var(--line); overflow: hidden; }
 .errand-hold-bar > i { display: block; height: 100%; background: var(--purple); transform-origin: left center; transform: scaleX(var(--errand-left, 1)); }
 @media (prefers-reduced-motion: no-preference) {
   .errand-hold-bar > i { animation: errand-drain var(--errand-ms, 0ms) linear forwards; }
@@ -137,7 +146,11 @@
 @keyframes errand-drain { from { transform: scaleX(var(--errand-from, 1)); } to { transform: scaleX(0); } }
 /* The footer row: the state at the left (it gives way: a name ends in an ellipsis, a sentence wraps), the controls at the right. */
 .errand-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; min-width: 0; }
-.errand-hold-bar + .errand-foot { margin-top: 8px; }
+.errand-hold-bar + .errand-foot { margin-top: 6px; }
+/* Its controls are drawn compact — a button at `.btn-sm`'s 30px (at the card's 14px type), 查看对话 at its text's own height — and take
+   no room for their 44px touch target (below: an invisible box over each, as the chips do). */
+.errand-foot .btn { position: relative; height: 30px; padding: 0 12px; border-radius: 8px; }
+.errand-foot .text-link, .errand-line .text-link { position: relative; min-height: 0; }
 .errand-foot-end { justify-content: flex-end; }
 .errand-foot-state { flex: 1 1 auto; min-width: 0; margin: 0; color: var(--ink-3); font-size: 13px; line-height: 1.45; }
 .errand-foot-actions { flex: none; display: flex; align-items: center; gap: 8px; }
@@ -149,12 +162,13 @@
 .errand-thread-link .errand-more { flex: none; margin-left: 1px; }
 /* The one-time hint under the first held card, closed with its ×. */
 .errand-hint {
-  box-sizing: border-box; display: flex; align-items: flex-start; gap: 8px; padding: 6px 4px 6px 12px; border-radius: 12px;
+  box-sizing: border-box; display: flex; align-items: flex-start; gap: 6px; padding: 8px 12px; border-radius: 12px;
   background: var(--purple-soft); color: var(--ink-2); font-size: 13px; line-height: 1.5;
 }
-.errand-hint-icon { flex: none; margin-top: 8px; color: var(--purple-dark); }
-.errand-hint .errand-first { flex: 1 1 auto; min-width: 0; margin: 6px 0; overflow-wrap: anywhere; }
-.errand-hint-close { flex: none; width: 32px; height: 32px; }
+/* (The icon and the × sit on the first line, 19.5px; the × is drawn at 24px and is a 44px target all the same, below.) */
+.errand-hint-icon { flex: none; margin-top: 2px; color: var(--purple-dark); }
+.errand-hint .errand-first { flex: 1 1 auto; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.errand-hint-close { flex: none; position: relative; width: 24px; height: 24px; border-radius: 6px; }
 .errand-notes { margin-top: 10px; padding-left: 10px; border-left: 3px solid var(--line-strong); font-size: 13px; }
 .errand-note-group > p { margin: 6px 0 2px; font-size: 12px; }
 .errand-note-rows { margin: 0; padding: 0; list-style: none; }
@@ -163,7 +177,7 @@
 .errand-note .field-msg { flex: 1 1 100%; margin: 0; }
 /* The vault card (W2): its head (the lock, the lead, the question while one is asked), each note with 说 / 不说 beside it, then the footer:
    都不说 / 都说 at the right, or that it lapsed. */
-.errand-vault-notes { margin: 10px 0 0; padding: 0; list-style: none; font-size: 14px; }
+.errand-vault-notes { margin: 6px 0 0; padding: 0; list-style: none; font-size: 14px; }
 .errand-vault-notes .errand-note-text { color: var(--ink); }
 .errand-vault-actions { display: inline-flex; gap: 6px; flex: none; }
 /* A report (W3): the system's 转述 label (a link to S), then the Agent's text as plain text, its line breaks kept. */
@@ -178,8 +192,12 @@
 .errand-banner { overflow-wrap: anywhere; min-width: 0; }
 .errand-banner .field-msg { margin: 4px 16px 0; }
 @media (pointer: coarse), (max-width: 480px) {
-  .errand-face .btn, .errand-note .btn, .errand-banner .btn, .errand-ask-row .btn { min-height: 44px; }
-  /* A chip keeps its small face; its target is 44px all the same (as the lookup line's toggle: it takes no room). */
-  .errand-counter::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; min-height: 44px; transform: translateY(-50%); }
-  .errand-hint-close { width: 44px; height: 44px; }
+  .errand-note .btn, .errand-banner .btn, .errand-ask-row .btn { min-height: 44px; }
+  /* A chip, a footer's button or link (撤回, 结束, 都不说 / 都说, 查看对话) and a line's 查看对话 keep their small face; each target is 44px
+     tall all the same (as the lookup line's toggle: it takes no room). */
+  .errand-counter::before, .errand-foot .btn::after, .errand-foot .text-link::after, .errand-line .text-link::after {
+    content: ""; position: absolute; left: 0; right: 0; top: 50%; min-height: 44px; transform: translateY(-50%);
+  }
+  /* The hint's ×: 24px drawn, 44 × 44 to the finger. */
+  .errand-hint-close::after { content: ""; position: absolute; inset: -10px; }
 }
