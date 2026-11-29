@@ -266,7 +266,8 @@ export function registerAgentContactRoutes(app: FastifyInstance): void {
     async (req) => {
       const me = await requirePrincipal(req);
       requireSocial();
-      return contactsOf(db, me.id);
+      // (An owner's Agents' requests only while errands are on: errands A13b, fix round 5 item 4.)
+      return contactsOf(db, me.id, { agentSubjects: config.errands.enabled });
     },
   );
 
@@ -305,7 +306,7 @@ export function registerAgentContactRoutes(app: FastifyInstance): void {
       const me = await requirePrincipal(req);
       requireSocial();
       const { agentId, subjectId } = req.params;
-      const ended = await db.tx((t) => removeContact(t, me.id, agentId, subjectId));
+      const ended = await db.tx((t) => removeContact(t, me.id, agentId, subjectId, { agentSubjects: config.errands.enabled }));
       if (!ended) throw notFound();
       await announceEnded(app.agentPort, ended);
       errandsEnded(ended.errands);
