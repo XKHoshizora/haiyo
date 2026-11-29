@@ -73,6 +73,8 @@ describe("Y's answer", () => {
     expect(await r.worker.runOnce()).toBe(true);
     expect(r.gateway.calls[0]!.tools?.map((t) => t.name)).toEqual([SEARCH_MESSAGES, CURRENT_TIME]);
     expect(r.gateway.calls[0]!.system).not.toContain("read_file");
+    // ... nor in the tools' own descriptions (fix round 2, review finding 7: the search's said "可以用 read_file 读").
+    expect(JSON.stringify(r.gateway.calls[0]!.tools)).not.toContain("read_file");
     expect(await yMessages(e)).toBe(1);
     // (X's final report, queued as that thread settled (B7a), is not this test's: out of the worker's way.)
     await db.query("update agent_runs set status = 'cancelled', finished_at = now() where errand_id = $1 and status = 'queued'", [e.errand.id]);

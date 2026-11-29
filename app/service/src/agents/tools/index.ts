@@ -112,7 +112,21 @@ export interface ElsewhereAsk {
  * and, last, `ask_agent` when it is (`ask`: errands, ask.ts).
  */
 export function toolSpecs(where: { place: Place; web?: boolean; ask?: boolean; file?: false }): ToolSpec[] {
-  return [searchSpec(where.place), clockSpec, ...(where.file === false ? [] : [fileSpec]), ...(where.web === true ? [webSpec] : []), ...(where.ask === true ? [askSpec] : [])];
+  const search = where.file === false ? withoutFileTool(searchSpec(where.place)) : searchSpec(where.place);
+  return [search, clockSpec, ...(where.file === false ? [] : [fileSpec]), ...(where.web === true ? [webSpec] : []), ...(where.ask === true ? [askSpec] : [])];
+}
+
+/** The search's own pointer to `read_file`, in every place's description (search.ts `searchSpec`). */
+const FILE_POINTER = "，可以用 read_file 读";
+
+/**
+ * The search as a reply offered no `read_file` is told of it (errands B6b, Y's answer; fix round 2, review finding 7): its description
+ * without the pointer to a tool it does not have. A description that still names it would be a broken promise: throws.
+ */
+function withoutFileTool(spec: ToolSpec): ToolSpec {
+  const description = spec.description.replace(FILE_POINTER, "");
+  if (description.includes(READ_FILE)) throw new Error("toolSpecs: the search's description names read_file where it is not offered");
+  return { ...spec, description };
 }
 
 /** What each tool's work is (its status while it runs, what it is counted under). */
