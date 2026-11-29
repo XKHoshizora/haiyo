@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { REASONING_LEVELS } from "../config.ts";
 import type { Tx } from "../db.ts";
+import type { LineCode } from "../errands/types.ts";
 
 export type MessageKind = "text" | "file" | "system";
 
@@ -72,6 +73,14 @@ export type SystemEvent =
    * about the owner or someone else; the owner may move it to what the Agent knows about them. Answerable until `expiresAt`.
    */
   | { event: "persona_fact"; actorId: string; agentId: string; sentence: string; personaVersion: number; expiresAt: string }
+  /** Errands (托办; nothing posts these until the errands lanes land): in A's own conversation, A's card of errand `errandId` (actor X). */
+  | { event: "errand"; actorId: string; errandId: string }
+  /** In B's own conversation with Y, B's card of errand `errandId` (actor Y). */
+  | { event: "errand_received"; actorId: string; errandId: string }
+  /** In A's own conversation: vault notes that may serve revision `revision` of errand `errandId` (actor X). */
+  | { event: "errand_vault"; actorId: string; errandId: string; revision: number }
+  /** In an owner's own conversation: a line of errand `errandId` (`code`, `n`: errands/types.ts `LineCode`; actor: that conversation's Agent). */
+  | { event: "errand_line"; actorId: string; errandId: string; code: LineCode; n: number }
   | PairEvent;
 
 /** Notices in a pair's direct conversation: `actorId` acted on `principalId`. */
@@ -114,9 +123,11 @@ export type MessageBody = {
  * Body keys only the context of the same Agent's later replies may read (agents/context.ts `loadPage`; harness design
  * §3, attack R3-m1): never rendered (`toWire` picks its keys one by one), searched, summarised or reviewed, and any new
  * reader of raw bodies — an export, an admin view — must leave them out. `toolCalls`: an Agent's reply's calls in its own
- * conversation (agents/replay.ts).
+ * conversation (agents/replay.ts). `material` (errands): read by the opening's loader alone, never rendered, searched, summarised or
+ * reviewed. The errands' `errand` and `report` keys are NOT here: they are sent to the conversation's owner (the errands lanes add
+ * them to the wire) so that the page can draw the 转述 label.
  */
-export const CONTEXT_ONLY_KEYS: readonly string[] = ["toolCalls"];
+export const CONTEXT_ONLY_KEYS: readonly string[] = ["toolCalls", "material"];
 
 /**
  * One mention of a message (`messages.mentions`, migration 049; Task M): who it means — a member of the conversation when
@@ -169,6 +180,12 @@ export const MESSAGE_COLUMNS = "m.id, m.conversation_id, m.seq, m.sender_id, m.k
  * every reader of those leaves it out with this.
  */
 export const notAcknowledgement = (m: string): string => `(${m}.body -> 'ack') is distinct from 'true'::jsonb`;
+
+/**
+ * SQL: message `m` (a `messages` alias, spliced in) is not an errand's report (`body.report`, 转述): a report is inert — never X's own
+ * words to a later run, and in no memory review, summary or Agent search (errands design v2). Its readers leave it out with this.
+ */
+export const notReport = (m: string): string => `((${m}.body -> 'report') is distinct from 'true'::jsonb)`;
 
 export interface MessageRow {
   id: string;
@@ -337,6 +354,10 @@ export const wireMessageSchema = z.object({
   found: z.array(z.object({ conversationId: z.string(), seq: z.number() })).optional(),
   /** The words its searches were for: to the Agent's owner, in the Agent's own conversation only. */
   queries: z.array(z.string()).optional(),
+  /** Errands (托办): an Agent's report of an errand, in its owner's own conversation, to that owner only. Never false. */
+  report: z.literal(true).optional(),
+  /** Errands: of a report, the errand it is of and that errand's thread S (the 转述 link), to the report's owner only. */
+  errand: z.object({ id: z.string(), conversationId: z.string() }).optional(),
   /**
    * An Agent's reply in a social conversation, to the Agent's owner only (absent for everyone else, and when it was shown no note): the
    * notes its run could refer to (`agent_runs.shown_notes`, ring 1b), in that order — each a note about the owner (`owner`) or one of the

@@ -15,6 +15,7 @@ import { SEARCH_MESSAGES, searchMessages, searchSpec } from "./search.ts";
 import type { WebEngine } from "./web/engine.ts";
 import type { HeldSearch } from "./web/hold.ts";
 import { SEARCH_WEB, searchWebTool, webSpec } from "./web/tool.ts";
+import type { ErrandsDeps } from "../../errands/seams.ts";
 
 export { CURRENT_TIME } from "./clock.ts";
 export { READ_FILE } from "./file.ts";
@@ -83,6 +84,8 @@ export interface ToolDeps {
    * app.ts); none (the default): no run is offered it, and nothing a run is offered or told differs from before it.
    */
   webEngine?: WebEngine | null;
+  /** Errands (app `Deps.errands`, src/errands/seams.ts): unread in Step 0; lane B's from then on. */
+  errands?: ErrandsDeps;
 }
 
 /** What a search was asked, as it ran: the words (cleaned) and the filters (null: none). */

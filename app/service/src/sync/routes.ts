@@ -18,7 +18,7 @@ const empty = z.object({});
 const role = z.enum(["speaker", "observer"]);
 
 /** One conversation as the caller sees it: an element of `/api/sync`'s `conversations`, and `GET /api/conversations/:id`. */
-const conversationEntry = z.object({
+export const conversationEntrySchema = z.object({
   id: z.string(),
   type: z.enum(["direct", "group", "agent", "agent_social"]),
   title: z.string().nullable(),
@@ -40,13 +40,28 @@ const conversationEntry = z.object({
   peerReadSeq: z.number().optional(),
   // The caller's own open whispers there, when there are any (src/whispers/).
   whispers: z.number().optional(),
+  // Errands (托办; lane A's A8b fills these): of an errand's thread S, to an owner who observes it, the errand and where it stands —
+  // whose turn is next, idle, and whether a done errand still listens.
+  errand: z
+    .object({
+      id: z.string(),
+      state: z.enum(["drafting", "holding", "open", "done", "ended"]),
+      initiatorId: z.string(),
+      targetId: z.string(),
+      nextSide: z.enum(["initiator", "target"]).nullable(),
+      idle: z.boolean(),
+      listening: z.boolean(),
+    })
+    .optional(),
+  // Of an own conversation, to its owner: the errands of that Agent still live.
+  errands: z.array(z.object({ id: z.string(), targetId: z.string(), state: z.enum(["drafting", "holding", "open"]) })).optional(),
 });
 
 const syncResponse = z.object({
   me: z.object({ id: z.string(), handle: z.string(), displayName: z.string(), avatarVersion: z.number(), email: z.string() }),
   // The site's Agent social switch.
   social: z.object({ enabled: z.boolean() }),
-  conversations: z.array(conversationEntry),
+  conversations: z.array(conversationEntrySchema),
   principals: z.array(syncPrincipalSchema),
   messages: z.array(wireMessageSchema),
   whispers: z.array(wireWhisperSchema).optional(),
@@ -84,7 +99,7 @@ function registerSyncRoutes(app: FastifyInstance, tickets: TicketStore): void {
   // an id that does not exist.
   api.get(
     "/api/conversations/:id",
-    { schema: { params: z.object({ id: uuidParam }), querystring: empty, response: { 200: conversationEntry } } },
+    { schema: { params: z.object({ id: uuidParam }), querystring: empty, response: { 200: conversationEntrySchema } } },
     async (req) => {
       const me = await requirePrincipal(req);
       await conversationLimit(req, me.id);

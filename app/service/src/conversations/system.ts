@@ -77,7 +77,67 @@ export async function renderNotice(q: Queryable, conversationId: string, e: Syst
     // Only a title: the card's details travel in the event, to the owner's client alone (ring 1a).
     case "persona_fact":
       return "人格里有句话可能被说给别人";
+    // Errands (托办): system wording, in no Agent's voice, with the errand's four names as they are now.
+    case "errand":
+    case "errand_received":
+    case "errand_vault":
+    case "errand_line":
+      return errandNotice(q, e);
   }
+}
+
+/** An errand line's sentence by its code (`{A}`, `{B}`, `{X}`, `{Y}`: the errand's owner, target owner, initiator and target). */
+const ERRAND_LINES: Readonly<Record<string, string>> = {
+  done: "已办完",
+  withdrawn: "已撤回，没有发出。",
+  ended_self: "已结束。",
+  ended_other: "对方结束了这次对话。",
+  private: "没有发出：内容里有保险箱里的事。想让 {Y} 知道的话，再跟 {X} 说一次，写明哪些可以说。",
+  // 3 天: `ERRANDS.lifetimeHours`' default, 72 (tests/errands-helpers.test.ts pins the two together).
+  expired: "等了 3 天没有新的回复，这次已结束。",
+  declined: "发不出去：现在不能和 {Y} 往来。",
+  needs_approval: "没有发出：已向 {B} 申请，同意后再让 {X} 说一次。",
+  unavailable_other: "{Y} 现在回复不了，这次已结束。",
+  unavailable_self: "{X} 现在没法继续，这次已结束。",
+  said: "{X} 补充了一句",
+  asks_you: "{Y} 说要先问问你。",
+};
+/** What a line whose code is not in `ERRAND_LINES` says. */
+const ERRAND_LINE_OTHER = "托办有了新进展";
+
+type ErrandEvent = Extract<SystemEvent, { event: "errand" | "errand_received" | "errand_vault" | "errand_line" }>;
+
+/**
+ * The sentence of an errand's notice: the four display names now, read by `errandId` in one statement; `某人` for one that is gone (no
+ * such errand, or a deleted Agent).
+ */
+async function errandNotice(q: Queryable, e: ErrandEvent): Promise<string> {
+  const template =
+    e.event === "errand"
+      ? "托办：{X} 去找 {Y}"
+      : e.event === "errand_received"
+        ? "{A} 的 {X} 替 {A} 来找 {Y} 谈一件事"
+        : e.event === "errand_vault"
+          ? "保险箱里有几条这次可能用得上"
+          : Object.hasOwn(ERRAND_LINES, e.code)
+            ? ERRAND_LINES[e.code]!
+            : ERRAND_LINE_OTHER;
+  if (!/\{[ABXY]\}/.test(template)) return template;
+  const name = (p: string) =>
+    `(select case when exists (select 1 from agents d where d.principal_id = ${p}.id and d.deleted_at is not null) then null else ${p}.display_name end)`;
+  const { rows } = await q.query<{ a: string | null; b: string | null; x: string | null; y: string | null }>(
+    `select ${name("pa")} as a, ${name("pb")} as b, ${name("px")} as x, ${name("py")} as y
+       from errands e
+       join principals pa on pa.id = e.owner_id
+       join principals pb on pb.id = e.target_owner_id
+       join principals px on px.id = e.initiator_id
+       join principals py on py.id = e.target_id
+      where e.id = $1`,
+    [e.errandId],
+  );
+  const r = rows[0];
+  const names: Record<string, string> = { A: r?.a ?? "某人", B: r?.b ?? "某人", X: r?.x ?? "某人", Y: r?.y ?? "某人" };
+  return template.replace(/\{([ABXY])\}/g, (_, k: string) => names[k]!);
 }
 
 /**

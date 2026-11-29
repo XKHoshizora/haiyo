@@ -82,7 +82,7 @@ export interface ToolRun {
 }
 
 /** The status a tool's work shows while a reply runs tools (`web`: the web search, only for a run offered it). */
-export type Activity = "search" | "file" | "time" | "web";
+export type Activity = "search" | "file" | "time" | "web" | "ask";
 
 /**
  * What a tool call gave: its output (JSON-serialisable), for the model; and, for what the reply keeps of it
@@ -278,6 +278,12 @@ export interface Reply extends LookupFields {
    * stop, a time-out, `extend` ending it, a reply offered no tools.
    */
   toolCalls?: readonly ToolTrace[];
+  /**
+   * Errands (fix round 3): false when none of the requests that were answered reached the model with the earlier replies' replayed
+   * tool use — the gateway lowered it (`replay_lowered`), or it was the plain call, which sends none. Absent: as the request was
+   * prepared. The port marks the message material only for what the answered requests carried.
+   */
+  replayed?: boolean;
 }
 
 export interface Usage {
@@ -323,9 +329,10 @@ export interface AgentPort {
    * and reasoning are kept as a reply's are (in a group without the run's mark), it calls nobody (its mentions are not
    * read), and it ends nothing: the run goes on. "refused" and "empty" as `post` says them. In a SOCIAL conversation there is no
    * acknowledgement message: the port posts nothing and answers "refused", which tells the worker to leave the stream alone, so that what
-   * the reply said stays the beginning of the one reply that is posted (it restarts the stream on any other answer).
+   * the reply said stays the beginning of the one reply that is posted (it restarts the stream on any other answer). `replayed` as
+   * `Reply.replayed` says it (errands, fix round 3).
    */
-  acknowledge(run: RunTicket, said: { text: string; reasoning: string }): Promise<"posted" | "refused" | "empty">;
+  acknowledge(run: RunTicket, said: { text: string; reasoning: string; replayed?: boolean }): Promise<"posted" | "refused" | "empty">;
   /**
    * Settles the call and records how the run ended (one transaction, one usage record), then queues the reply for the calls
    * that waited behind it (runs.ts `takeDeferred`). `usage` is what the upstream reported; with none, `fallback` is what settlement counts,
