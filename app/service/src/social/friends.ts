@@ -151,7 +151,7 @@ export async function unfriend(
   t: Tx,
   actor: string,
   other: string,
-): Promise<Outcome<{ conversationId: string | null; notices: StoredMessage[]; ended: EndedRuns }>> {
+): Promise<Outcome<{ conversationId: string | null; notices: StoredMessage[]; ended: EndedRuns & { errands?: string[] } }>> {
   await lockPair(t, actor, other);
   const [lo, hi] = orderedPair(actor, other);
   const del = await t.query("delete from friendships where a_id = $1 and b_id = $2", [lo, hi]);
@@ -172,9 +172,15 @@ export async function unfriend(
   const byAgent = new Map<string, string[]>();
   for (const r of friendRows.rows) byAgent.set(r.agent_id, [...(byAgent.get(r.agent_id) ?? []), r.subject_id]);
   const grants = [...byAgent].map(([agentId, subjectIds]) => ({ agentId, subjectIds }));
-  // No group run is touched (A-5 review m8).
-  const done = grants.length === 0 ? null : await endGrants(t, { grants }, "left", { groups: false });
-  const ended: EndedRuns = { cancelled: done?.cancelled ?? [], running: done?.running ?? [] };
+  // No group run is touched (A-5 review m8). The unfriend is the actor's act (errands: for the other owner's errands the ending is the
+  // other side's — they read `unavailable`; the actor's own read `declined`), and the errands it ended go back for `AfterCommit`.
+  const done = grants.length === 0 ? null : await endGrants(t, { grants }, "left", { groups: false, actor });
+  const ended: EndedRuns & { errands?: string[] } = {
+    cancelled: done?.cancelled ?? [],
+    running: done?.running ?? [],
+    ...(done?.idle?.length ? { idle: done.idle } : {}),
+    ...(done?.errands?.length ? { errands: done.errands } : {}),
+  };
   return { ok: true, conversationId: notice?.conversationId ?? null, notices: notice ? [notice] : [], ended };
 }
 

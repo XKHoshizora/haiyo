@@ -188,6 +188,8 @@ export function registerSocialRoutes(app: FastifyInstance): void {
       const other = req.params.principalId;
       const r = await run(req, (t) => unfriend(t, me.id, other), () => [me.id, other]);
       await announceEnded(app.agentPort, r.ended);
+      // Errands it ended (their lines in the outbox): delivered now, not at the sweep's next pass.
+      for (const id of r.ended.errands ?? []) app.deps.errands.afterCommit(id);
       await publishSocial(req, me.id, other);
       return { ok: true as const };
     },
@@ -221,6 +223,8 @@ export function registerSocialRoutes(app: FastifyInstance): void {
       // Blocking again is idempotent: the same 200, and no event when nothing changed.
       if (blockChanged(result)) announce(req, [me.id, other], result);
       await announceEnded(app.agentPort, result.ended);
+      // Errands it ended (their lines in the outbox): delivered now, not at the sweep's next pass.
+      for (const id of result.ended.errands ?? []) app.deps.errands.afterCommit(id);
       if (blockChanged(result)) await publishSocial(req, me.id, other);
       return { ok: true as const };
     },
