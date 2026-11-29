@@ -145,6 +145,14 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
   ],
   [" and r.status = ? and ($2::boolean or r.errand_id is null) returning", " and r.status = ? returning", "fix round 4, item 7: an errand run the cleanup did not look for is left queued"],
 ];
+// Integration part 2, seam 7 (measured on the integrated tree, both lanes merged, 2026-11-29): the eight scenarios make exactly 070c83b's
+// statements, locks and shapes with no entry more — lane A's rewordings (A10's `notReport`, A13a's endings select, A13b's `mine`, fix round
+// 4/5's statements) are not on these paths with errands off, or are covered above. Statement TEXT changed off these paths, each a predicate
+// more on a statement that was already made, no statement or lock added (decided by reading, no entry needed here as none runs below):
+// whispers/store.ts `HIT_READABLE` and memory/catchup.ts `LINES` and proactive/candidates.ts `requestFor` (`notReport`, seam 2); agents/
+// context.ts `askFacts` (`e.end_side`, seam 1: only when a replayed page holds an `ask_agent` call, errands on); errands/deliver.ts
+// `errandWireOf` (the version and Y's name, seams 4 and 5: only for a page holding an errand's card); messages/read.ts (quoted reports
+// join the errand read, which already ran only for pages holding an errand message or a quote of a report).
 const asBefore = (shape: string): string => KNOWN.reduce((s, [now, before]) => s.split(now).join(before), shape);
 const setHash = (shapes: readonly string[]): string => createHash("sha256").update([...new Set(shapes)].sort().join("\n")).digest("hex").slice(0, 16);
 
