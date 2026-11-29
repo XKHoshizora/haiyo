@@ -677,23 +677,26 @@ export async function declineContact(t: Tx, ownerId: string, agentId: string, su
 
 /**
  * Ends an access: by the Agent's owner the person's live row is `removed`, and so are the rows of the person's Agents on this
- * Agent, live or waiting (design §1.2); by the subject a live or waiting row is `left`, its own only. Null for anyone else and
+ * Agent, live or waiting (design §1.2); by the subject a live or waiting row is `left`, its own only — for a subject that is an Agent,
+ * by that Agent's owner (errands A13b, D24). Null for anyone else and
  * for a row that is not there or is ended already, and for the owner a row that only waits (they decline it): one answer for
  * all, the route's 404. `endGrants` ends the rows and stops what the person called on this Agent.
  */
 export async function removeContact(t: Tx, actorId: string, agentId: string, subjectId: string): Promise<GrantsEnded | null> {
   // One statement before any lock tells whether there is anything to end for this caller: an id that is no Agent, an Agent hidden
   // from the caller and a row that is not there are all answered after it, none costing more than another (A-3 review m5).
-  const pre = await t.query<{ by_owner: boolean; has_row: boolean }>(
+  // (Errands A13b, D24: a subject that is an Agent is acted for by its owner — they withdraw what their Agent asked for, `left`.)
+  const pre = await t.query<{ by_owner: boolean; has_row: boolean; for_subject: boolean }>(
     `select (a.owner_id = $3) as by_owner,
-            exists (select 1 from agent_contacts c where c.agent_id = a.id and c.subject_id = $2 and c.state in ('live', 'requested')) as has_row
+            exists (select 1 from agent_contacts c where c.agent_id = a.id and c.subject_id = $2 and c.state in ('live', 'requested')) as has_row,
+            ($2 = $3 or exists (select 1 from principals s where s.id = $2 and s.kind = 'agent' and s.owner_id = $3)) as for_subject
        from principals a where a.id = $1 and a.kind = 'agent'`,
     [agentId, subjectId, actorId],
   );
   const seen = pre.rows[0];
   if (!seen || !seen.has_row) return null;
   const byOwner = seen.by_owner;
-  if (!byOwner && actorId !== subjectId) return null;
+  if (!byOwner && !seen.for_subject) return null;
   const locked = await lockRow(t, agentId, subjectId);
   const state = locked?.row?.state;
   if (!locked || !(state === "live" || (state === "requested" && !byOwner))) return null;
@@ -797,6 +800,8 @@ export async function contactsOfAgent(q: Queryable, ownerId: string, agentId: st
 
 export interface MineRow {
   agentId: string;
+  /** Only for a row whose subject is one of the caller's Agents (errands A13b, D24: the request that Agent sent); a person's own rows have none. */
+  subjectId?: string;
   state: ContactState;
   conversationId: string | null;
   since: string;
@@ -813,18 +818,22 @@ export interface WaitingRow {
 
 /**
  * The caller's rows as a subject (`mine`, newest first: a request that ran out reads as ended, as a decision would leave it, and
- * nothing says why a row ended) and the requests waiting on the Agents they own (`waiting`, newest first; the subject as a
- * person, or as an Agent with its owner). Every row, no page.
+ * nothing says why a row ended) — their own, and those of their live Agents as subjects (errands A13b, D24: what an Agent of theirs
+ * asked for, each with its `subjectId`; such rows are made only by errands) — and the requests waiting on the Agents they own
+ * (`waiting`, newest first; the subject as a person, or as an Agent with its owner). Every row, no page.
  */
 export async function contactsOf(q: Queryable, me: string): Promise<{ mine: MineRow[]; waiting: WaitingRow[] }> {
-  const mine = await q.query<{ agent_id: string; state: ContactState; end_reason: EndReason | null; conversation_id: string | null; since: Date; until: Date | null }>(
-    `select c.agent_id, case when c.state = 'requested' and c.until <= now() then 'ended' else c.state end as state,
+  const mine = await q.query<{ agent_id: string; subject_id: string; state: ContactState; end_reason: EndReason | null; conversation_id: string | null; since: Date; until: Date | null }>(
+    `select c.agent_id, c.subject_id, case when c.state = 'requested' and c.until <= now() then 'ended' else c.state end as state,
             case when c.state = 'requested' and c.until <= now() then 'expired' else c.end_reason end as end_reason,
             (select sp.conversation_id from social_pairs sp where sp.a_id = least(c.subject_id, c.agent_id) and sp.b_id = greatest(c.subject_id, c.agent_id)) as conversation_id,
             c.since, c.until
        from agent_contacts c join agents a on a.principal_id = c.agent_id and a.deleted_at is null
-      where c.subject_id = $1 and c.person_id = $1
-      order by c.since desc, c.agent_id`,
+      where c.person_id = $1
+        and (c.subject_id = $1
+             or exists (select 1 from principals sp join agents sa on sa.principal_id = sp.id and sa.deleted_at is null
+                         where sp.id = c.subject_id and sp.kind = 'agent' and sp.owner_id = $1))
+      order by c.since desc, c.agent_id, c.subject_id`,
     [me],
   );
   const waiting = await q.query<{
@@ -853,6 +862,7 @@ export async function contactsOf(q: Queryable, me: string): Promise<{ mine: Mine
   return {
     mine: mine.rows.map((r) => ({
       agentId: r.agent_id,
+      ...(r.subject_id === me ? {} : { subjectId: r.subject_id }),
       state: r.state,
       conversationId: r.conversation_id,
       since: r.since.toISOString(),

@@ -249,6 +249,8 @@ export function registerAgentContactRoutes(app: FastifyInstance): void {
             mine: z.array(
               z.object({
                 agentId: z.string(),
+                // Errands A13b (D24): only on a row whose subject is one of the caller's Agents (what it asked for); absent on their own.
+                subjectId: z.string().optional(),
                 state: z.enum(["requested", "live", "ended"]),
                 conversationId: z.string().nullable(),
                 since: z.string(),
