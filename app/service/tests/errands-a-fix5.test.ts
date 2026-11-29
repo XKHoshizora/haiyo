@@ -161,7 +161,7 @@ describe("1. an ending of access by the other side reads, to the asking owner, e
     await deliverAll(s.errand.id);
     const yOwn = (await db.query<{ c: string }>("select conversation_id as c from agent_conversations where agent_id = $1", [s.y])).rows[0]!.c;
     const card = (await api(app, b, "GET", `/api/conversations/${yOwn}/messages?limit=100`)).json.messages.find((m: { system?: { event: string } }) => m.system?.event === "errand_received");
-    expect(card.system.card).toEqual({ askedBy: expect.any(Object), conversationId: s.s, state: "ended", cause: null, endedBy: null });
+    expect(card.system.card).toEqual({ askedBy: expect.any(Object), conversationId: s.s, state: "ended", cause: null, endedBy: null, version: expect.any(Number) });
   });
 });
 
@@ -230,15 +230,19 @@ describe("2. the post re-checks the operator's disable under its locks", () => {
   });
   for (const same of [false, true]) {
     const kind = same ? "same owner" : "cross-owner";
-    test(`${kind}: X disabled during the hold → nothing posted, declined (A's side: A's line declined)`, async () => {
+    // (Integration part 2, seam 5: the operator's disable of X itself is X's side — A reads 「〈X〉现在没法继续」, `unavailable_self`, and the
+    // card's reason `unavailable` — never `declined`, which would tell A that the other side refused.)
+    test(`${kind}: X disabled during the hold → nothing posted, declined on X's side (A reads unavailable_self)`, async () => {
       const s = await held({ same });
       await disable(s.x);
       clockMs = T0 + 10_000;
       expect(await postOpening(postDeps(), s.errand.id)).toBe("declined");
       await nothingPosted(s);
-      expect(await ending(s.errand.id)).toEqual({ state: "ended", end_reason: "declined", end_side: null });
+      expect(await ending(s.errand.id)).toEqual({ state: "ended", end_reason: "declined", end_side: "initiator" });
       await deliverAll(s.errand.id);
-      expect((await ownerReads(s)).notice).toMatchObject({ code: "declined" });
+      const got = await ownerReads(s);
+      expect(got.notice).toMatchObject({ code: "unavailable_self" });
+      expect(got.card).toEqual({ state: "ended", reason: "unavailable" });
     });
 
     test(`${kind}: Y disabled during the hold → nothing posted, declined on the other side (A reads unavailable)`, async () => {
@@ -270,7 +274,7 @@ describe("2. the post re-checks the operator's disable under its locks", () => {
     expect(swept.posted).toBe(2);
     await nothingPosted(sx);
     await nothingPosted(sy);
-    expect(await ending(sx.errand.id)).toEqual({ state: "ended", end_reason: "declined", end_side: null });
+    expect(await ending(sx.errand.id)).toEqual({ state: "ended", end_reason: "declined", end_side: "initiator" });
     expect(await ending(sy.errand.id)).toEqual({ state: "ended", end_reason: "declined", end_side: "target" });
   });
 

@@ -23,11 +23,13 @@ export type RunEndedResult = Awaited<ReturnType<RunEnded>>;
 /**
  * Why a run that ended `end` ends its errand at once (never tried again: plan T34, T37): its owner's money (`no_quota`), its Agent
  * paused or deleted, its model gone — or its model's context unable to hold what the run must be given whole (`context_too_small`: no
- * call was made, and a second try would find the same; fix round 2, ruling 3: an opening whose instruction does not fit whole). The plan
- * names no state for that; it is `unavailable` with the cause `model`. Null for anything else.
+ * call was made, and a second try would find the same; fix round 2, ruling 3: an opening whose instruction does not fit whole). For an
+ * opening (or an extension: the instruction is what must be given whole) that is `too_long`, its own cause and A's own line (integration
+ * part 2, seam 5); for any other run it is the model's (`model`). Null for anything else.
  */
-export function causeOf(end: RunEnd): EndCause | null {
+export function causeOf(end: RunEnd, step?: ErrandStep): EndCause | null {
   if (end.status === "failed" && end.error === "no_quota") return "money";
+  if (end.status === "failed" && end.error === "context_too_small" && (step === "opening" || step === "extension")) return "too_long";
   if (end.status === "failed" && (end.error === "model_gone" || end.error === "context_too_small")) return "model";
   if (end.status === "cancelled" && end.error === "agent_paused") return "paused";
   if (end.status === "cancelled" && end.error === "agent_deleted") return "deleted";
@@ -231,7 +233,7 @@ export const runEnded: RunEnded = async (t: Tx, run: RunErrand, end: RunEnd): Pr
   // `errandAfterEnd`). A `stopped` one may have stopped before any output (fix round 1, ruling f): it goes by the rules below, whose
   // checks of the errand (a turn still due, an opening not yet stored) leave alone whatever a stopped run did write.
   const wrote = end.status === "done";
-  const cause = wrote ? null : causeOf(end);
+  const cause = wrote ? null : causeOf(end, run.step);
   const finalOfInitiator = run.step === "report" && run.report === "final" && run.side === "initiator";
   const doneLine = () => addDelivery(t, { errandId: e.id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: "done" });
   const lost = async () => {

@@ -4,6 +4,7 @@ import { ME } from "../data/identities.js";
 import { drawnTextOf, isAgent, isMyAgent, nameOf, ownerOf, publishBlock, senderName } from "../state/selectors.js";
 import { supervisorLabel } from "../state/social.js";
 import { formatSize, namesAgent, replyPoints } from "../data/viewmodel.js";
+import { REPORT_QUOTE } from "../data/errandCopy.js";
 import { useShowReplyPoints } from "../data/prefs.js";
 import { failureText, retryHopeless } from "../data/uploadErrors.js";
 import { Avatar, Btn, Tag, TextLink } from "../ui/primitives.jsx";
@@ -40,7 +41,7 @@ function Quote({ quote }) {
   const words = quote.kind === "file" ? quote.attachmentName : drawnTextOf(state, { text: quote.text, mentions: quote.mentions ?? [], from: quote.from });
   return (
     <blockquote>
-      <strong>{quote.from ? senderName(state, quote.from) : ""}</strong>
+      <strong>{quote.from ? senderName(state, quote.from) : ""}{quote.report ? ` · ${REPORT_QUOTE}` : ""}</strong>
       {words}
     </blockquote>
   );

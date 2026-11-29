@@ -366,6 +366,8 @@ function endLine(e: ErrandRow, reason: EndReason, o: { by?: string; cause?: EndC
     case "cancelled":
       return o.by === e.ownerId ? "ended_self" : "ended_other";
     case "unavailable":
+      // An instruction too long to be given whole (integration part 2, seam 5): its own line.
+      if (o.cause === "too_long") return "too_long";
       return o.side === "target" || o.cause === "asker_share" || o.cause === "asker_turns" || o.cause === "others_limit" ? "unavailable_other" : "unavailable_self";
     default:
       return reason;

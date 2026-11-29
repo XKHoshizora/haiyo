@@ -8,7 +8,8 @@ import type { Announced } from "../agents/runs.ts";
 export type Side = "initiator" | "target";
 export type ErrandState = "drafting" | "holding" | "open" | "done" | "ended";
 export type EndReason = "cancelled" | "withdrawn" | "private" | "expired" | "declined" | "unavailable" | "needs_approval";
-export type EndCause = "asker_share" | "asker_turns" | "others_limit" | "paused" | "deleted" | "model" | "money" | "lost" | "switch" | "judge";
+/** `too_long` (integration part 2): an opening's instruction the model's context could not hold whole. */
+export type EndCause = "asker_share" | "asker_turns" | "others_limit" | "paused" | "deleted" | "model" | "money" | "lost" | "switch" | "judge" | "too_long";
 export type StoredOutcome = "started" | "extended" | "not_named" | "ambiguous" | "whose" | "not_asked" | "in_thread" | "needs_approval" | "declined" | "limit";
 export type ToolState = StoredOutcome | "unavailable" | "too_often" | "busy" | "not_now";
 export type Owed = "opening" | "rewrite" | "extension" | "step" | "answer" | "interim" | "final" | "late";
@@ -16,7 +17,7 @@ export type ErrandStep = "opening" | "extension" | "step" | "answer" | "report";
 export type ReportKind = "interim" | "final" | "late";
 export type DeliveryKind = "card" | "received" | "vault" | "line" | "report";
 export type LineCode = "done" | "withdrawn" | "ended_self" | "ended_other" | "private" | "expired" | "declined" | "needs_approval"
-  | "unavailable_other" | "unavailable_self" | "said" | "asks_you";
+  | "unavailable_other" | "unavailable_self" | "too_long" | "said" | "asks_you";
 
 /** The row, camel-cased column for column (ids as strings, timestamps as Date, bigints as number). */
 export interface ErrandRow { id: string; ownerId: string; initiatorId: string; targetId: string; targetOwnerId: string;

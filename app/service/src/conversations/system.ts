@@ -99,6 +99,8 @@ const ERRAND_LINES: Readonly<Record<string, string>> = {
   needs_approval: "没有发出：已向 {B} 申请，同意后再让 {X} 说一次。",
   unavailable_other: "{Y} 现在回复不了，这次已结束。",
   unavailable_self: "{X} 现在没法继续，这次已结束。",
+  // An instruction too long to be given to the model whole (integration part 2, seam 5).
+  too_long: "要转达的话太长，{X} 没法完整带过去，这次已结束。",
   said: "{X} 补充了一句",
   asks_you: "{Y} 说要先问问你。",
 };

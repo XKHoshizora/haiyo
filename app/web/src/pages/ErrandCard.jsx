@@ -30,10 +30,13 @@ import { Btn, TextLink } from "../ui/primitives.jsx";
 import { VAULTED } from "./ShownNotes.jsx";
 import { useDecision } from "./AgentChatBits.jsx";
 
-/** The names a sentence of an errand takes, from its card (`card.target` is Y's AgentCard) and the conversation's Agent X. */
+/**
+ * The names a sentence of an errand takes, from its card (`card.target` is Y's AgentCard while A may still find Y; else `targetName`, Y's
+ * name as stored with the errand) and the conversation's Agent X.
+ */
 export const cardNames = (state, conv, card) => ({
   x: nameOf(state, conv.agentId) ?? "",
-  y: card?.target?.displayName ?? "",
+  y: card?.target?.displayName ?? (typeof card?.targetName === "string" ? card.targetName : ""),
   b: card?.target?.ownerName ?? "",
   yHandle: card?.target?.handle ?? "",
 });
@@ -56,7 +59,7 @@ export function errandCardOf(conv, errandId) {
 }
 
 /** The line codes that end an errand (every one but `done`, after which the thread still listens, and the M2 lines that end nothing). */
-const ENDING_LINES = new Set(["withdrawn", "ended_self", "ended_other", "private", "expired", "declined", "needs_approval", "unavailable_other", "unavailable_self"]);
+const ENDING_LINES = new Set(["withdrawn", "ended_self", "ended_other", "private", "expired", "declined", "needs_approval", "unavailable_other", "unavailable_self", "too_long"]);
 
 /**
  * Whether errand `errandId` has ended as far as `conv` holds it: its card says `ended`, or one of its ending lines is held (its card's own
@@ -236,7 +239,8 @@ export function ErrandCard({ msg, conv }) {
   const card = msg.system.card;
   const errandId = msg.system.errandId;
   const left = useSecondsLeft(card.state === "holding" ? card.holdUntil : null);
-  if (!card.target || typeof card.target !== "object") return null;
+  // Y as A may find Y now, or else by the name stored with the errand (`targetName`); with neither, nothing to name: not drawn.
+  if ((!card.target || typeof card.target !== "object") && typeof card.targetName !== "string") return null;
   const names = cardNames(state, conv, card);
   const notes = notesOf(card);
   const vaultCount = notes.filter((n) => n.vault).length;

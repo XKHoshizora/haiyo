@@ -60,6 +60,10 @@ export const PROPOSAL_ONLY = "[设定提议]";
 function quoteView(replyTo, alias, proposalAt = () => false) {
   if (!replyTo) return null;
   if (!replyTo.visible) return { seq: replyTo.seq, visible: false };
+  // A quote of an errand's report (`report`, sent to its owner alone): drawn as 转述, its words plain — no mention chip (they are relayed).
+  if (replyTo.report === true) {
+    return { seq: replyTo.seq, visible: true, report: true, from: alias(replyTo.senderId), text: replyTo.text ?? "", kind: "text", attachmentName: null, mentions: [] };
+  }
   return {
     seq: replyTo.seq,
     visible: true,

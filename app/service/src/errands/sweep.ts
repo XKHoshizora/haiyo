@@ -338,7 +338,7 @@ async function stopListening(deps: SweepDeps, now: Date, swept: Swept): Promise<
 }
 
 /** The line codes that say an errand ended (each counted `errand_ended {reason}` once published), as the outbox counts them. */
-const ENDING = new Set(["done", "withdrawn", "ended_self", "ended_other", "private", "expired", "declined", "needs_approval", "unavailable_other", "unavailable_self"]);
+const ENDING = new Set(["done", "withdrawn", "ended_self", "ended_other", "private", "expired", "declined", "needs_approval", "unavailable_other", "unavailable_self", "too_long"]);
 
 /**
  * 9b. Deliveries a crash left stored and unpublished (their `errand-unpublished:<delivery id>` mark older than one sweep, so a publish

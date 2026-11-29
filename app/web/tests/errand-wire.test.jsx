@@ -31,16 +31,25 @@ const fieldsIn = (shape) => [...shape.matchAll(/"(\w+)"(?=\s*[:,}\]|])/g)].filte
 // ── The README's text, copied (app/service/README.md, "Errands").
 
 /** "Wire shapes of the four notices": `errand` (A's card). */
-const README_ERRAND = `{"state", "reason", "target": AgentCard, "opening", "holdUntil", "notes": [{"kind", "id", "version", "vault", "how", "text" | null}], "conversationId", "first"}`;
+const README_ERRAND = `{"state", "reason", "target": AgentCard | null, "targetName", "opening", "holdUntil", "notes": [{"kind", "id", "version", "vault", "how", "text" | null}], "conversationId", "first", "version"}`;
 /** "Wire shapes of the four notices": `errand_received` (B's card). */
-const README_RECEIVED = `{"askedBy": {"owner", "agent"}, "conversationId", "state", "cause" | null, "endedBy": "you" | "other" | null}`;
+const README_RECEIVED = `{"askedBy": {"owner", "agent"}, "conversationId", "state", "cause" | null, "endedBy": "you" | "other" | null, "version"}`;
 /** "Wire shapes of the four notices": `errand_vault`. */
-const README_VAULT = `{"notes": [{"kind", "id", "text", "answer"}], "open"}`;
+const README_VAULT = `{"notes": [{"kind", "id", "text", "answer"}], "open", "version"}`;
 const README_VAULT_KIND = "(`kind` `owner` | `self`, as in the per-note route)";
 /** "Wire shapes of the four notices": `errand_line`. */
 const README_LINE = '`errand_line` `{"code"}`';
+/** The line codes (integration part 2, seam 5: `too_long`). */
+const README_LINE_CODES =
+  "`code` `done` | `withdrawn` | `ended_self` | `ended_other` | `private` | `expired` | `declined` | `needs_approval` | `unavailable_other` | `unavailable_self` | `too_long` | `said` | `asks_you`";
+/** The card's `version` (integration part 2, seam 4). */
+const README_VERSION = "`version` the errand's card version, a whole number that only rises";
+/** The names as stored with the errand (integration part 2, seam 5). */
+const README_NAMES = "`targetName` Y's display name as stored with the errand";
 /** "Errand fields elsewhere": a report message. */
 const README_REPORT = `"report": true, "errand": {"id", "conversationId"}`;
+/** "Errand fields elsewhere": a quote of a report (integration part 2, seam 5). */
+const README_QUOTE = 'a quote of a report (`replyTo`) carries `"report": true` and `"errand": {"id", "conversationId"}` beside its text';
 /** "Errand fields elsewhere": S, to an owner observing it. */
 const README_S = `"errand": {"id", "state", "initiatorId", "targetId", "nextSide": "initiator" | "target" | null, "idle", "listening"}`;
 const README_S_STATES = "(`state` `drafting` | `holding` | `open` | `done` | `ended`; `listening`: a done errand still listens)";
@@ -57,7 +66,11 @@ describe("the README still says what this web reads", () => {
     ["errand_vault", README_VAULT],
     ["errand_vault kind", README_VAULT_KIND],
     ["errand_line", README_LINE],
+    ["line codes", README_LINE_CODES],
+    ["version", README_VERSION],
+    ["names", README_NAMES],
     ["report", README_REPORT],
+    ["quote of a report", README_QUOTE],
     ["S", README_S],
     ["S states", README_S_STATES],
     ["own errands", README_OWN],
@@ -72,6 +85,8 @@ describe("the README still says what this web reads", () => {
     expect(SYNC_SCHEMA).toContain('errands: z.array(z.object({ id: z.string(), targetId: z.string(), state: z.enum(["drafting", "holding", "open"]) })).optional(),');
     expect(MESSAGE_SCHEMA).toContain("report: z.literal(true).optional(),");
     expect(MESSAGE_SCHEMA).toContain("errand: z.object({ id: z.string(), conversationId: z.string() }).optional(),");
+    // The quote of a report (seam 5): the same two markers on the visible quote.
+    expect(MESSAGE_SCHEMA).toContain("/** A quote of a report, to the report's owner: marked (README \"Errand fields elsewhere\"). */ report: z.literal(true).optional(), errand: z.object({ id: z.string(), conversationId: z.string() }).optional(),");
   });
 });
 
@@ -102,12 +117,14 @@ const ERRAND_HOLDING = {
   ],
   conversationId: null,
   first: true,
+  targetName: "小米",
+  version: 7,
 };
 /** The same errand's card once sent (README_ERRAND), at another errand so that both are drawn. */
 const ERRAND_OPEN = { ...ERRAND_HOLDING, state: "open", holdUntil: new Date(NOW - 1000).toISOString(), conversationId: S1, first: false };
 /** B's card (README_RECEIVED). */
-const RECEIVED_ENDED = { askedBy: { owner: "阿波", agent: "小米" }, conversationId: S2, state: "ended", cause: null, endedBy: "other" };
-const RECEIVED_DONE = { askedBy: { owner: { displayName: "阿波" }, agent: { displayName: "小米" } }, conversationId: S2, state: "done", cause: null, endedBy: null };
+const RECEIVED_ENDED = { askedBy: { owner: "阿波", agent: "小米" }, conversationId: S2, state: "ended", cause: null, endedBy: "other", version: 9 };
+const RECEIVED_DONE = { askedBy: { owner: { displayName: "阿波" }, agent: { displayName: "小米" } }, conversationId: S2, state: "done", cause: null, endedBy: null, version: 8 };
 /** The vault card (README_VAULT). */
 const VAULT = {
   notes: [
@@ -115,6 +132,7 @@ const VAULT = {
     { kind: "self", id: "v2", text: "主人不想让别人知道的病史", answer: "told" },
   ],
   open: true,
+  version: 7,
 };
 /** A line (README_LINE). */
 const LINE = { code: "done" };
@@ -127,11 +145,11 @@ const OWN_ERRANDS = [{ id: E1, targetId: Y, state: "holding" }];
 
 describe("each fixture has exactly the README's fields", () => {
   it.each([
-    ["errand", ERRAND_HOLDING, README_ERRAND, ["state", "reason", "target", "opening", "holdUntil", "notes", "conversationId", "first"]],
+    ["errand", ERRAND_HOLDING, README_ERRAND, ["state", "reason", "target", "targetName", "opening", "holdUntil", "notes", "conversationId", "first", "version"]],
     ["errand note", ERRAND_HOLDING.notes[0], README_ERRAND, ["kind", "id", "version", "vault", "how", "text"]],
-    ["errand_received", RECEIVED_ENDED, README_RECEIVED, ["askedBy", "conversationId", "state", "cause", "endedBy"]],
+    ["errand_received", RECEIVED_ENDED, README_RECEIVED, ["askedBy", "conversationId", "state", "cause", "endedBy", "version"]],
     ["askedBy", RECEIVED_ENDED.askedBy, README_RECEIVED, ["owner", "agent"]],
-    ["errand_vault", VAULT, README_VAULT, ["notes", "open"]],
+    ["errand_vault", VAULT, README_VAULT, ["notes", "open", "version"]],
     ["errand_vault note", VAULT.notes[0], README_VAULT, ["kind", "id", "text", "answer"]],
     ["errand_line", LINE, README_LINE, ["code"]],
     ["report", REPORT, README_REPORT, ["report", "errand"]],
@@ -145,9 +163,9 @@ describe("each fixture has exactly the README's fields", () => {
   });
 
   it("the field lists above are the README's, whole", () => {
-    expect(fieldsIn(README_ERRAND)).toEqual(["state", "reason", "target", "opening", "holdUntil", "notes", "kind", "id", "version", "vault", "how", "text", "conversationId", "first"]);
-    expect(fieldsIn(README_RECEIVED)).toEqual(["askedBy", "owner", "agent", "conversationId", "state", "cause", "endedBy"]);
-    expect(fieldsIn(README_VAULT)).toEqual(["notes", "kind", "id", "text", "answer", "open"]);
+    expect(fieldsIn(README_ERRAND)).toEqual(["state", "reason", "target", "targetName", "opening", "holdUntil", "notes", "kind", "id", "version", "vault", "how", "text", "conversationId", "first", "version"]);
+    expect(fieldsIn(README_RECEIVED)).toEqual(["askedBy", "owner", "agent", "conversationId", "state", "cause", "endedBy", "version"]);
+    expect(fieldsIn(README_VAULT)).toEqual(["notes", "kind", "id", "text", "answer", "open", "version"]);
     expect(fieldsIn(README_REPORT)).toEqual(["report", "errand", "id", "conversationId"]);
     expect(fieldsIn(README_S)).toEqual(["errand", "id", "state", "initiatorId", "targetId", "nextSide", "idle", "listening"]);
     expect(fieldsIn(README_OWN)).toEqual(["errands", "id", "targetId", "state"]);
@@ -237,6 +255,27 @@ describe("A's own conversation reads every field it uses", () => {
     expect(inLi(4).getByRole("link", { name: "转述 · 和 小米 的对话 ›" }).getAttribute("href")).toBe(`/chat/${S1}`);
     expect(li(4).querySelector(".errand-report-text").textContent).toBe(text);
     expect([...li(4).querySelectorAll(".bubble a")]).toHaveLength(1);
+  });
+
+  it("`targetName`: with Y no longer to be found by A (`target` null), the card is still drawn and names Y as the errand was asked", async () => {
+    await openOwn([...BASE, card(3, "errand", E2, { ...ERRAND_OPEN, target: null, targetName: "小米" })]);
+    expect(inLi(3).getByText("托办 · 小米")).toBeTruthy();
+    expect(li(3).textContent).toContain("已发给 小米");
+  });
+
+  it("`too_long`: the line of an instruction too long to be given whole", async () => {
+    const line = notice(A1, 4, "x", { event: "errand_line", actorId: AG1, errandId: E2, code: "too_long", n: 0, card: { code: "too_long" } });
+    await openOwn([...BASE, card(3, "errand", E2, { ...ERRAND_OPEN, state: "ended", reason: "unavailable" }), line]);
+    expect(li(4).textContent).toBe("要转达的话太长，小助手 没法完整带过去，这次已结束。");
+  });
+
+  it("a quote of a report: marked 转述, its words plain (no mention chip)", async () => {
+    const said = "小米说 @阿波 周六可以";
+    const replyTo = { seq: 4, visible: true, senderId: AG1, text: said, kind: "text", mentions: [{ id: BO, start: 4, length: 3 }], report: true, errand: { id: E2, conversationId: S1 } };
+    await openOwn([...BASE, card(3, "errand", E2, ERRAND_OPEN), wire(A1, 4, AG1, said, REPORT), { ...wire(A1, 5, ME_ID, "那就周六"), replyTo }]);
+    const quote = li(5).querySelector("blockquote");
+    expect(quote.textContent).toBe(`小助手 · 转述${said}`);
+    expect(quote.querySelector(".mention")).toBeNull();
   });
 
   it("the model keeps a report's fields as sent", () => {

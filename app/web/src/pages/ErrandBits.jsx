@@ -10,6 +10,8 @@ import { ThreadLink, cardNames, errandCardOf } from "./ErrandCard.jsx";
 const REPORT_WORD = "转述";
 /** A line that names nobody (its sentence needs no card). */
 const NAMELESS = new Set(["done", "withdrawn", "ended_self", "ended_other", "expired"]);
+/** Whether the errand's card held here can name Y: Y's card now, or Y's name as stored with the errand (`targetName`). */
+const namesY = (card) => Boolean(card?.target) || typeof card?.targetName === "string";
 
 /**
  * The 转述 label of a report: with Y's name from the errand's card held here, else the word alone; a link to S, the thread the report itself
@@ -18,7 +20,7 @@ const NAMELESS = new Set(["done", "withdrawn", "ended_self", "ended_other", "exp
 function ReportLabel({ conv, errandId, thread }) {
   const { state } = useStore();
   const card = errandCardOf(conv, errandId);
-  const text = card?.target ? reportLabel(cardNames(state, conv, card)) : REPORT_WORD;
+  const text = namesY(card) ? reportLabel(cardNames(state, conv, card)) : REPORT_WORD;
   const s = thread ?? (typeof card?.conversationId === "string" && card.conversationId !== "" ? card.conversationId : null);
   return <p className="errand-report-label">{s ? <ThreadLink conversationId={s}>{text}</ThreadLink> : text}</p>;
 }
@@ -44,7 +46,7 @@ export function ErrandLine({ msg, conv }) {
   const { state } = useStore();
   const code = msg.system.card.code;
   const card = errandCardOf(conv, msg.system.errandId);
-  const text = card?.target || NAMELESS.has(code) ? lineText(code, cardNames(state, conv, card)) : msg.text;
+  const text = namesY(card) || NAMELESS.has(code) ? lineText(code, cardNames(state, conv, card)) : msg.text;
   const s = code === "done" && typeof card?.conversationId === "string" ? card.conversationId : null;
   return (
     <li className="msg-system errand-line" data-msg={msg.id}>

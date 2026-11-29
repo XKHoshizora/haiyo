@@ -15,6 +15,7 @@ export const LINE_CODES = Object.freeze([
   "needs_approval",
   "unavailable_other",
   "unavailable_self",
+  "too_long",
   "said",
   "asks_you",
 ]);
@@ -31,6 +32,7 @@ const LINES = Object.freeze({
   needs_approval: (n) => `没有发出：已向 ${n.b} 申请，同意后再让 ${n.x} 说一次。`,
   unavailable_other: (n) => `${n.y} 现在回复不了，这次已结束。`,
   unavailable_self: (n) => `${n.x} 现在没法继续，这次已结束。`,
+  too_long: (n) => `要转达的话太长，${n.x} 没法完整带过去，这次已结束。`,
   said: (n) => `${n.x} 补充了一句`,
   asks_you: (n) => `${n.y} 说要先问问你。`,
 });
@@ -43,7 +45,7 @@ export const lineText = (code, names) => (Object.hasOwn(LINES, code) ? LINES[cod
 /** The activity line while X is working on an errand (`activity` `ask`). */
 export const ACTIVITY_ASK = "正在准备托办…";
 /** The card's title. */
-export const cardTitle = (n) => `托办 · ${n.b} 的 ${n.y} @${n.yHandle}`;
+export const cardTitle = (n) => (n.yHandle ? `托办 · ${n.b} 的 ${n.y} @${n.yHandle}` : `托办 · ${n.y}`);
 /** The card while drafting. */
 export const draftingLine = (n) => `${n.x} 正在写要说的话…`;
 /** Above the opening shown whole, while holding. */
@@ -115,6 +117,8 @@ export const bannerTurn = (name) => `${name} 正在回复…`;
 export const BANNER_DONE_LISTENING = "已办完。之后在这里说的话，会转告对方的主人。";
 export const BANNER_DONE = "已办完。";
 export const BANNER_ENDED = "这次已结束。";
+/** Beside the sender of a quoted report (a quote of an errand's 转述). */
+export const REPORT_QUOTE = "转述";
 /** An open thread with no turn due that is not idle: still open, and 结束 is offered. */
 export const BANNER_OPEN = "对话进行中。";
 export const BANNER_IDLE = "在等主人回话。你可以直接在这里说。";

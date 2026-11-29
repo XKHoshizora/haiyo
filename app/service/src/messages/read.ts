@@ -476,7 +476,9 @@ export async function toWireForReaders(
   const personaCards = await personaCardsOf(q, msgs.filter((m) => shownToAnyone.has(m.id)));
   // Errands (托办, A8a): each card and report, whose it is and what it says now — read only when the messages hold one (the module is
   // loaded then: it reaches back into modules that import this one).
-  const errandMsgs = msgs.filter((m) => shownToAnyone.has(m.id) && (isErrandNotice(m) || isReport(m)));
+  // (And the reports quoted by them: a quote of a report is marked to the report's owner, seam 5 of the integration.)
+  const quotedReports = [...new Map([...quotes.values()].filter(isReport).map((m) => [m.id, m])).values()];
+  const errandMsgs = [...msgs.filter((m) => shownToAnyone.has(m.id) && (isErrandNotice(m) || isReport(m))), ...quotedReports.filter((q) => !msgs.some((m) => m.id === q.id))];
   const errands: Map<string, ErrandWire> =
     errandMsgs.length === 0
       ? new Map()
@@ -542,11 +544,17 @@ export async function toWireForReaders(
       // sent nothing of it.
       const report = isReport(m) ? errands.get(m.id) : undefined;
       if (isReport(m) && (!report || report.ownerId !== reader)) continue;
-      // A quote of a report: the quote's shape carries no report marker and no errand (README, frozen), so its words would read as a plain
-      // message of the Agent's — it is sent as a quote not shown (`visible: false`) to everyone, its owner too, until the shape carries them.
+      // A quote of a report (integration part 2, seam 5): to the report's owner it is shown, marked `report` with its errand, so that it
+      // reads as 转述, never as the Agent's own words; to anyone else it is a quote not shown (`visible: false`).
       const quoted = quotes.get(`${reader}|${m.conversationId}|${m.body.replyToSeq}`) ?? null;
-      const quote = quoted !== null && isReport(quoted) ? null : quoted;
+      const quotedReport = quoted !== null && isReport(quoted) ? errands.get(quoted.id) : undefined;
+      const quote = quoted !== null && isReport(quoted) && quotedReport?.ownerId !== reader ? null : quoted;
       const wire = toWire(m, quote, proposalFor(reader, m), reasoningFor.has(key), viaFor.get(key) ?? null, lookedFor(reader, m, key));
+      if (quote !== null && quotedReport !== undefined && wire.replyTo?.visible === true) {
+        // Its words plain: no mention of the quoted report travels with it (a report is stored with none).
+        const { mentions: _m, ...marked } = wire.replyTo;
+        wire.replyTo = { ...marked, report: true, ...(quotedReport.report?.errand ? { errand: quotedReport.report.errand } : {}) };
+      }
       // Its sender's alone: what a limit refused of its calls.
       const refused = refusedFor.get(key);
       if (refused) wire.refused = refused;

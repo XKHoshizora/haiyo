@@ -3582,20 +3582,30 @@ below answers 404 to everyone signed in.
 - `intentAt`, `useAt`, `typedAt`, `namedAt`, `relatedAt`, `revealsAt`, `waitsYesAt`, `waitsNoAt`, `settledYesAt` (`null`; `null` or 0–1): the decision thresholds; `null` is a closed gate that never passes. `waitsNoAt` above `waitsYesAt` (both set) stops the start.
 
 **Wire shapes of the four notices** (each a system message in an owner's own conversation, sent to that owner alone; `system.card`, as
-lane A's A8a builds it): `errand` (A's card) `{"state", "reason", "target": AgentCard, "opening", "holdUntil", "notes": [{"kind", "id",
-"version", "vault", "how", "text" | null}], "conversationId", "first"}`; `errand_received` (B's card) `{"askedBy": {"owner", "agent"},
-"conversationId", "state", "cause" | null, "endedBy": "you" | "other" | null}` (`endedBy` relative to the reader, B; `cause` is B's
-alone); `errand_vault` `{"notes": [{"kind", "id", "text", "answer"}], "open"}` (`kind` `owner` | `self`, as in the per-note route);
-`errand_line` `{"code"}`. The stored text is system wording (`renderNotice`, conversations/system.ts), with the names as they are now.
+lane A's A8a builds it): `errand` (A's card) `{"state", "reason", "target": AgentCard | null, "targetName", "opening", "holdUntil", "notes": [{"kind", "id",
+"version", "vault", "how", "text" | null}], "conversationId", "first", "version"}`; `errand_received` (B's card) `{"askedBy": {"owner", "agent"},
+"conversationId", "state", "cause" | null, "endedBy": "you" | "other" | null, "version"}` (`endedBy` relative to the reader, B; `cause` is B's
+alone); `errand_vault` `{"notes": [{"kind", "id", "text", "answer"}], "open", "version"}` (`kind` `owner` | `self`, as in the per-note route);
+`errand_line` `{"code"}`, `code` `done` | `withdrawn` | `ended_self` | `ended_other` | `private` | `expired` | `declined` | `needs_approval` | `unavailable_other` | `unavailable_self` | `too_long` | `said` | `asks_you`.
+The stored text is system wording (`renderNotice`, conversations/system.ts), with the names as stored with the errand (the four display
+names the errand was asked with; an Agent deleted since reads 某人), never the names now. `version` the errand's card version, a whole number that only rises:
+every change of what a card shows raises it (all three cards of an errand carry the same one), and a client applies a copy of a card only
+when its `version` is not below the one it holds; a card drawn again after a change is pushed again to its owner's open pages (a `message`
+push of the same seq), and A's own conversation is announced changed (`conversation`), after which the cards that still offer something are
+fetched again. `targetName` Y's display name as stored with the errand (某人 once Y is deleted): what names Y when `target` is null.
 Each card is built when it is read (src/errands/deliver.ts `errandWireOf`) and sent to the owner it was delivered to alone (A's card,
 the vault card and A's lines to A; B's card to B), on every read path; anyone else is sent nothing of the message. Its values:
 `state` `drafting` | `holding` | `open` | `done` | `ended`; `reason` null, or once ended `cancelled` | `withdrawn` | `private` |
-`expired` | `declined` | `unavailable` | `needs_approval`; `opening` X's text as stored (null until it passed the checks); `holdUntil`
+`expired` | `declined` | `unavailable` | `needs_approval` — an ending of access by the other side (their block, 停止往来, unfriend, removal
+or narrowing, or the operator's disable of Y) reads `unavailable`, and A's line `unavailable_other` (「〈Y〉现在回复不了，这次已结束。」),
+never `declined`, which is kept for A's own act; the operator's disable of A's own Agent X reads `unavailable` too, with the self-side line
+`unavailable_self` (「〈X〉现在没法继续，这次已结束。」); an opening whose instruction cannot be given to the model whole ends `unavailable`
+with the line `too_long` (「要转达的话太长，〈X〉没法完整带过去，这次已结束。」); `opening` X's text as stored (null until it passed the checks); `holdUntil`
 an ISO-8601 time on the service's clock while `holding`, else null; `notes` the notes the errand lists at its revision that travel
 (`how` `use` | `typed` | `named` | `said`; a row staged above the revision, a `related` and an `unsaid` one are not listed), `version`
 as listed, `vault` whether the note is in the vault now, `text` the note's text now, or null once it was edited, deleted or (for `use`)
 moved into the vault since; `conversationId` S, null until the opening is posted and on every ending before that; `first` true on the
-owner's first errand. B's card: `askedBy` the display names now of A and of X (strings); `cause` (`EndCause`) only when the thread
+owner's first errand. B's card: `askedBy` the display names of A and of X as stored with the errand (strings); `cause` (`EndCause`) only when the thread
 ended `unavailable`. The vault card: `notes` the errand's vault notes offered at that revision (`related`) and those answered from it;
 `text` null once the note changed; `answer` `null` (not answered) | `"unsaid"` (不说) | `"said"` (说 recorded, not told) | `"told"`.
 **`"told"` is sent only when** the note is in the disclosed set (its 说 at the errand's revision or below — never a 说 recorded with
@@ -3604,7 +3614,8 @@ text message of X's in S posted by a run of this errand that read that revision 
 verbatim guard reads it. At milestone 1 every 说 is staged, so `"told"` is never sent. `open`: the errand is still live.
 
 **Errand fields elsewhere** (all optional, absent when not given): an Agent's report message carries, to its owner only,
-`"report": true, "errand": {"id", "conversationId"}` (the errand and its thread S, for the 转述 link). In `GET /api/sync`'s
+`"report": true, "errand": {"id", "conversationId"}` (the errand and its thread S, for the 转述 link); a quote of a report (`replyTo`) carries `"report": true` and `"errand": {"id", "conversationId"}` beside its text,
+to the report's owner only (anyone else is sent it as a quote not shown, `"visible": false`). In `GET /api/sync`'s
 `conversations` and `GET /api/conversations/:id`: S, to an owner observing it, `"errand": {"id", "state", "initiatorId", "targetId",
 "nextSide": "initiator" | "target" | null, "idle", "listening"}` (`state` `drafting` | `holding` | `open` | `done` | `ended`; `listening`:
 a done errand still listens); an own conversation, to its owner, `"errands": [{"id", "targetId", "state"}]` (its Agent's live errands,

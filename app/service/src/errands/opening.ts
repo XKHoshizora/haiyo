@@ -187,8 +187,9 @@ export async function postOpening(deps: PostDeps, errandId: string): Promise<Pos
     // The operator's disable (fix round 5, item 2), read here under both Agents' row locks (the disable writes `disabled_at` on its Agent's
     // row): X or Y disabled during the hold → nothing posted, `declined` — the outcome a disable gives an errand (social/agent-contacts.ts
     // `interruptOthersRuns`), same owner or not. Y's is the other side's (`end_side` target: A reads `unavailable`, deliver.ts `shownLine`).
+    // (Integration part 2, seam 5: X's own disable is X's side — `end_side` initiator, A reads `unavailable_self` — never a refusal.)
     if (x.disabled || y.disabled) {
-      await end(t, "declined", x.disabled ? {} : { side: "target" });
+      await end(t, "declined", x.disabled ? { side: "initiator" } : { side: "target" });
       return "declined";
     }
     if (x.paused) {

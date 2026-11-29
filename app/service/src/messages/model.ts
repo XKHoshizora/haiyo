@@ -272,6 +272,7 @@ export const wireMessageSchema = z.object({
         attachmentName: z.string().optional(),
         /** The quoted message's mentions (as `mentions` below), those still inside the preview `text` (cut at 200 characters); absent when none. */
         mentions: z.array(z.object({ id: z.string(), start: z.number(), length: z.number() })).optional(),
+        /** A quote of a report, to the report's owner: marked (README "Errand fields elsewhere"). */ report: z.literal(true).optional(), errand: z.object({ id: z.string(), conversationId: z.string() }).optional(),
       }),
       z.object({ seq: z.number(), visible: z.literal(false) }),
     ])

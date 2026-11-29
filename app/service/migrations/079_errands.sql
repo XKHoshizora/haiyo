@@ -13,7 +13,7 @@ create table errands (
   strong boolean not null,                                  -- how the recipient was resolved
   state text not null check (state in ('drafting', 'holding', 'open', 'done', 'ended')),
   end_reason text check (end_reason in ('cancelled', 'withdrawn', 'private', 'expired', 'declined', 'unavailable', 'needs_approval')),
-  end_cause text check (end_cause in ('asker_share', 'asker_turns', 'others_limit', 'paused', 'deleted', 'model', 'money', 'lost', 'switch', 'judge')),
+  end_cause text check (end_cause in ('asker_share', 'asker_turns', 'others_limit', 'paused', 'deleted', 'model', 'money', 'lost', 'switch', 'judge', 'too_long')),
   end_side text check (end_side in ('initiator', 'target')),         -- whose turn could not be made (of unavailable)
   ended_by uuid references principals(id),
   check ((state = 'ended') = (end_reason is not null)),

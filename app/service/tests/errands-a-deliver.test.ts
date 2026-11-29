@@ -134,8 +134,9 @@ describe("A's card says what the errand is now, to A alone", () => {
       notes: expect.any(Array),
       conversationId: null,
       first: true,
-      // (Integration part 2, seam 4: the card's version.)
+      // (Integration part 2, seam 4: the card's version; seam 5: Y's name as stored with the errand.)
       version: expect.any(Number),
+      targetName: expect.any(String),
     });
     const notes = card.system.card.notes as Array<{ id: string; how: string; text: string | null; vault: boolean; version: string; kind: string }>;
     expect(notes.map((n) => n.id).sort()).toEqual([used.id, typed.id, named.id, edited.id].sort());

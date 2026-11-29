@@ -117,17 +117,20 @@ async function messageOf(t: Tx, conversationId: string, d: DeliveryRow): Promise
  * (`end_side` `target`: a stop, block, unfriend, removal or narrowing by the other owner, an operator's disable of the other side's Agent;
  * social/agent-contacts.ts `endErrandsOf`, errands/opening.ts) is delivered as `unavailable_other`, exactly the line of an `unavailable`
  * of the other side (design R2: the asking owner learns only `unavailable`). The stored reason, its delivery row and its counter stay
- * `declined`. Every other line as stored. One statement, for a `declined` line only.
+ * `declined`. Integration part 2, seam 5: one ended `declined` because the operator disabled the asking Agent X itself (`end_side`
+ * `initiator`, errands/opening.ts) is delivered as `unavailable_self` (「〈X〉现在没法继续」): nothing of the other side refused. Every other
+ * line as stored. One statement, for a `declined` line only.
  */
 async function shownLine(t: Tx, d: Pick<DeliveryRow, "errand_id" | "code">): Promise<LineCode> {
   if (d.code !== "declined") return d.code as LineCode;
-  const { rows } = await t.query<{ other: boolean }>("select end_reason = 'declined' and end_side = 'target' as other from errands where id = $1", [d.errand_id]);
-  return rows[0]?.other === true ? "unavailable_other" : "declined";
+  const { rows } = await t.query<{ side: string | null }>("select case when end_reason = 'declined' then end_side end as side from errands where id = $1", [d.errand_id]);
+  const side = rows[0]?.side ?? null;
+  return side === "target" ? "unavailable_other" : side === "initiator" ? "unavailable_self" : "declined";
 }
 
-/** A's card's `reason` (fix round 5, item 1): a `declined` of the other side's ending of access reads `unavailable`, as `shownLine` does. */
+/** A's card's `reason` (fix round 5, item 1; seam 5): a `declined` with an end side — the other side's ending of access, or X disabled — reads `unavailable`, as `shownLine` does. */
 const shownReason = (e: Pick<ErrandFacts, "end_reason" | "end_side">): EndReason | null =>
-  e.end_reason === "declined" && e.end_side === "target" ? "unavailable" : e.end_reason;
+  e.end_reason === "declined" && e.end_side !== null ? "unavailable" : e.end_reason;
 
 // ---------- the names an errand was asked with (fix round 4, A7)
 
@@ -186,6 +189,7 @@ const LINES: Readonly<Record<string, string>> = {
   needs_approval: "没有发出：已向 {B} 申请，同意后再让 {X} 说一次。",
   unavailable_other: "{Y} 现在回复不了，这次已结束。",
   unavailable_self: "{X} 现在没法继续，这次已结束。",
+  too_long: "要转达的话太长，{X} 没法完整带过去，这次已结束。",
   said: "{X} 补充了一句",
   asks_you: "{Y} 说要先问问你。",
 };
@@ -394,6 +398,8 @@ export interface ErrandCardWire {
   state: ErrandState;
   reason: EndReason | null;
   target: AgentCard | null;
+  /** Y's display name as stored with the errand (`storeAskNames`; the name now for an errand with no record; 某人 once Y is deleted). */
+  targetName: string;
   opening: string | null;
   holdUntil: string | null;
   notes: Array<{ kind: "owner" | "self"; id: string; version: string; vault: boolean; how: "use" | "typed" | "named" | "said"; text: string | null }>;
@@ -450,6 +456,8 @@ interface ErrandFacts {
   version: string;
   a_name: string;
   x_name: string;
+  y_name: string;
+  y_gone: boolean;
   names_key: string | null;
 }
 
@@ -493,7 +501,8 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
             not exists (select 1 from errands o where o.owner_id = e.owner_id and (o.created_at, o.id) < (e.created_at, e.id)) as first,
             -- The card version (seam 4): the stopgap record's moment in microseconds, 0 before the errand's first change.
             coalesce((select (extract(epoch from k.at) * 1000000)::bigint from errand_marks k where k.key = 'errand-version:' || e.id::text), 0)::text as version,
-            pa.display_name as a_name, px.display_name as x_name,
+            pa.display_name as a_name, px.display_name as x_name, py.display_name as y_name,
+            exists (select 1 from agents yd where yd.principal_id = e.target_id and yd.deleted_at is not null) as y_gone,
             -- The names the errand was asked with (fix round 4, A7): B's card names the asking side by them, not as it is called now.
             (select k.key from errand_marks k where starts_with(k.key, 'errand-names:' || e.id::text || ':') limit 1) as names_key,
             -- Y's card (handle, intro, field, read live) only while A may still find Y — or Y is A's own (fix round 3, ruling 6); else null and
@@ -504,6 +513,7 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
        from errands e
        join principals pa on pa.id = e.owner_id
        join principals px on px.id = e.initiator_id
+       join principals py on py.id = e.target_id
       where e.id = any($1::uuid[])`,
     [ids],
   );
@@ -523,6 +533,8 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
             state: e.state,
             reason: shownReason(e),
             target: e.card ? agentCardOf(e.card) : null,
+            // Y's name as stored with the errand (seam 5; 某人 once Y is deleted): what names Y where `target` is null.
+            targetName: e.y_gone ? "某人" : (askNamesOf(e.names_key)?.Y ?? e.y_name),
             opening: e.opening_text,
             holdUntil: live && e.state === "holding" && e.hold_until !== null ? e.hold_until.toISOString() : null,
             notes: notes.get(e.id) ?? [],
