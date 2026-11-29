@@ -452,10 +452,11 @@ export function registerAgentRoutes(
           if (current.deleted && !("deleted" in change)) throw deletedError();
           const changed = await setAgentState(t, current, change);
           // Pausing or deleting ends the Agent's active reply for good, in this transaction (runs.ts); resuming a paused
-          // Agent first ends what its pause could not see (`endWhatPauseMissed`).
+          // Agent first ends what its pause could not see (`endWhatPauseMissed`). Given the configuration, a pause with errands off
+          // reads no errand (runs.ts `interruptRuns`; tests/errands-b-quiet.test.ts counts this route's statements).
           const stopping = "deleted" in change || change.paused;
           const interrupted = stopping
-            ? await interruptRuns(t, current, "deleted" in change ? "agent_deleted" : "agent_paused")
+            ? await interruptRuns(t, current, "deleted" in change ? "agent_deleted" : "agent_paused", app.deps.config)
             : changed
               ? await endWhatPauseMissed(t, current)
               : null;

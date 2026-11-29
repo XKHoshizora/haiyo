@@ -231,10 +231,10 @@ describe("with errands off, ordinary work makes the statements it made before th
     check("pause", await counted(() => db.tx(async (t) => interruptRuns(t, await lockAgent(t, agent.id, own), "agent_paused", app.deps.config))));
   });
 
-  // Fix round 2, ruling 6: the REAL pause route. `agents/routes.ts:458` (not lane B's) calls `interruptRuns` without the configuration, so
-  // a pause through it still reads the errands (one statement and one lock more than 070c83b's 15 / 4: measured there by this case).
-  // Expected to fail until that line passes `app.deps.config` (the fix round 2 report's need); then this becomes a plain `it`.
-  it.fails("a pause through its route, a reply queued: the statements of 070c83b (fails until agents/routes.ts:458 passes the configuration)", async () => {
+  // Fix round 2, ruling 6: the REAL pause route. `agents/routes.ts` passes `app.deps.config` to `interruptRuns` (integration part 1), so
+  // with errands off a pause through it reads no errand: 070c83b's 15 / 4, measured there by this case (without the configuration it was
+  // 16 / 5, one `errands … for update` more).
+  it("a pause through its route, a reply queued: the statements of 070c83b", async () => {
     const { owner, agent, own } = await owned("rte");
     await say(owner, own, "你好");
     const now = await counted(async () => {
