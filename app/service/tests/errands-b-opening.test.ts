@@ -308,6 +308,33 @@ describe("the opening run is hidden from its owner", () => {
     expect(rows.map((x) => x.status)).toEqual(["failed", "queued"]);
   });
 
+  // Fix round 2, ruling 8: lane A's guard seam now throws for a missing errand (its resolver report, need 4), and `acceptOpening` runs it.
+  // A throw there is "not posted" (the run ends `busy`, never charged), and its errand gets exactly one outcome a time: queued again once,
+  // then `unavailable (lost)` — the worker goes on.
+  it("acceptOpening throwing (the guard's missing errand): not posted, one outcome each time — requeued once, then unavailable (lost)", async () => {
+    const throwing: ErrandsDeps = { ...errands, acceptOpening: async () => Promise.reject(new Error("guardText: no such errand")) };
+    const config = configWith();
+    const { db: pool, blobs, conversations, reads } = app.deps;
+    const port = createAgentPort({ db: pool, config, blobs, realtime: app.realtime, conversations, reads, log, errands: throwing });
+    const gateway = scriptedGateway();
+    const worker = createAgentWorker({ port, models: gateway, runTimeoutMs: config.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: config.tools });
+    const e = await drafting(await signUp(app, "Gt"));
+    await instruct(e, "告诉对方周六见。");
+    gateway.reply("你好，周六见。");
+    expect(await worker.runOnce()).toBe(true);
+    const row = (await db.query<{ state: string; requeued: boolean }>("select state, requeued from errands where id = $1", [e.errand.id])).rows[0]!;
+    expect(row).toEqual({ state: "drafting", requeued: true });
+    expect((await db.query<{ status: string; error: string | null }>("select status, error from agent_runs where errand_id = $1 order by created_at, id", [e.errand.id])).rows).toEqual([
+      { status: "failed", error: "busy" },
+      { status: "queued", error: null },
+    ]);
+    gateway.reply("你好，周六见。");
+    expect(await worker.runOnce()).toBe(true);
+    const ended = (await db.query<{ state: string; end_reason: string; end_cause: string }>("select state, end_reason, end_cause from errands where id = $1", [e.errand.id])).rows[0]!;
+    expect(ended).toEqual({ state: "ended", end_reason: "unavailable", end_cause: "lost" });
+    expect((await db.query("select 1 from agent_runs where errand_id = $1 and status in ('queued', 'running')", [e.errand.id])).rowCount).toBe(0);
+  });
+
   // Fix round 2, review finding 5: `acceptOpening` committed a first hit (attempt 2, the rewrite owed: plan A7a) and the process died
   // before the run's end. That run did what it was for: the rewrite is queued from the marker, and its own one second try is untouched.
   it("a restart after acceptOpening owed the rewrite and before the run's end queues the rewrite without spending its retry", async () => {
