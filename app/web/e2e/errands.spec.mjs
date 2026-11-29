@@ -1,0 +1,108 @@
+// Errands (托办), milestone 1, in a real browser against the real service (plan "Integration", I2): two accounts, the model and the
+// judgement model being the local stubs (support/model-stub.mjs; support/judge-stub.mjs answers the errand questions as a calibrated
+// judge would: `errandAnswer`). Walk 2 on screen: A tells the Agent to pass on what A is allergic to; the card shows the opening whole with
+// its countdown; 撤回 once (nothing reaches B); then a second run through — the window runs out, B gets B's card, Y's answer is in S, X's
+// report reaches A as 转述, and the ending line 已办完. At 402×874 and at 360×740, touch. Written to the plan; the integration part 2
+// round did not run the browser suite (as instructed): its first run is the controller's.
+import { test, expect } from "./support/fixtures.mjs";
+import { befriend, sendApi } from "./support/accounts.mjs";
+import { chatPane, composer, listRow, messageList, sendText } from "./support/app.mjs";
+import { canControlService, restartService } from "./support/control.mjs";
+import { judgeStub } from "./support/judge-stub.mjs";
+import { modelStub } from "./support/model-stub.mjs";
+import { agentApi } from "./support/tools.mjs";
+
+const SIZES = [
+  ["402x874", { viewport: { width: 402, height: 874 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }],
+  ["360x740", { viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }],
+];
+const ERRANDS = {
+  enabled: true,
+  crossOwner: true,
+  holdSeconds: 10,
+  intentAt: 0.5,
+  useAt: 0.5,
+  typedAt: 0.5,
+  namedAt: 0.5,
+  relatedAt: 0.5,
+  revealsAt: 0.5,
+};
+const noSideways = (page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+const ALLERGY = "我对花生和虾过敏";
+
+test.beforeAll(async () => {
+  if (!canControlService) return;
+  await restartService({ SOCIAL: JSON.stringify({ enabled: true }), ERRANDS: JSON.stringify(ERRANDS) });
+  test.setTimeout(360_000);
+  await judgeStub.quiet();
+  await modelStub.quiet();
+});
+test.afterAll(async () => {
+  if (canControlService) await restartService({});
+});
+test.beforeEach(async () => {
+  test.skip(!canControlService, "needs the local suite's service control (the switches)");
+  await modelStub.reset();
+  await judgeStub.reset();
+});
+
+for (const [size, contextOptions] of SIZES) {
+  test(`walk 2 on screen, ${size}: the card whole, the countdown, 撤回, then posted — B's card, Y's answer, X's report, 已办完`, async ({ people }) => {
+    test.setTimeout(180_000);
+    const ann = await people.member("errA", { displayName: "阿夏", contextOptions });
+    const bo = await people.member("errB", { displayName: "小林", contextOptions });
+    await befriend(ann, bo);
+    const x = await agentApi(ann, { name: "小记" });
+    const y = await agentApi(bo, { name: "阿默" });
+    expect((await bo.request.put(`/api/agents/${y.id}/contact-policy`, { data: { policy: "contacts", picked: false, picks: [] } })).status()).toBe(200);
+    // History on the pair (resolver ruling R-c): A has written in A's own social conversation with Y, so 阿默 by name is strong.
+    const added = await ann.request.post("/api/agent-contacts", { data: { agentId: y.id } });
+    expect(added.status()).toBe(201);
+    await sendApi(ann, (await added.json()).conversationId, "你好");
+    // Y's ordinary reply there takes the stub's default answer; nothing is scripted until it is over.
+    await modelStub.quiet(4_000);
+    expect((await ann.request.post("/api/memory/notes", { data: { text: ALLERGY, vault: true } })).status()).toBe(201);
+
+    // ── First run: the opening shown whole, the countdown, 撤回. Nothing reaches B.
+    await modelStub.callTools([{ name: "ask_agent", input: {} }]);
+    await modelStub.reply("好，我去跟阿默说。");
+    await modelStub.reply(`阿默你好, 我主人${ALLERGY}. 麻烦转告小林, 买食物的时候留意一下.`);
+    await ann.page.reload();
+    await sendText(ann.page, "小记", "让阿默告诉小林我对什么过敏，买食物的时候要注意一下");
+    const chat = chatPane(ann.page, "小记");
+    const card = messageList(chat).locator(".errand-card").last();
+    await expect(card).toContainText(ALLERGY, { timeout: 30_000 });
+    await expect(card).toContainText(/\d+ 秒后发出/);
+    await expect(card).toContainText("用到了保险箱里的 1 条");
+    expect(await noSideways(ann.page)).toBe(true);
+    await card.getByRole("button", { name: "撤回" }).click();
+    await expect(messageList(chat)).toContainText("已撤回，没有发出。");
+    await bo.page.reload();
+    await expect(listRow(bo.page, "阿默").first()).toBeVisible();
+    await listRow(bo.page, "阿默").first().click();
+    await expect(messageList(chatPane(bo.page, "阿默"))).not.toContainText("替");
+
+    // ── Second run: the window runs out; posted.
+    await modelStub.callTools([{ name: "ask_agent", input: {} }]);
+    await modelStub.reply("好，这次直接发。");
+    await modelStub.reply(`阿默你好, 我主人${ALLERGY}. 麻烦转告小林.`);
+    await modelStub.reply("好的, 我会转告小林, 买菜时避开花生和虾.");
+    await modelStub.reply("阿默说会转告小林, 买菜时会避开花生和虾.");
+    await sendText(ann.page, "小记", "再让阿默告诉小林我对什么过敏");
+    const second = messageList(chat).locator(".errand-card").last();
+    await expect(second).toContainText(/秒后发出/, { timeout: 30_000 });
+    await expect(second).toContainText("已发给 阿默", { timeout: 40_000 });
+    // B's card in B's own conversation with Y, and Y's answer in S.
+    await bo.page.reload();
+    await listRow(bo.page, "阿默").first().click();
+    const bChat = chatPane(bo.page, "阿默");
+    await expect(messageList(bChat)).toContainText("阿夏 的 小记 替 阿夏 来找 阿默 谈一件事", { timeout: 30_000 });
+    // X's report to A (转述) and the ending line.
+    await expect(messageList(chat)).toContainText("转述", { timeout: 60_000 });
+    await expect(messageList(chat)).toContainText("阿默说会转告小林", { timeout: 60_000 });
+    await expect(messageList(chat)).toContainText("已办完");
+    await expect(composer(chat)).toBeVisible();
+    expect(await noSideways(ann.page)).toBe(true);
+    expect(await noSideways(bo.page)).toBe(true);
+  });
+}

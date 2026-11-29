@@ -66,6 +66,33 @@ function memoryAnswer(state, question) {
 }
 
 /**
+ * Errands (托办; app/service/src/errands/judge.ts, errands.spec.mjs): each question recognised by a distinctive phrase of its wording, and
+ * answered as a calibrated judge would for a plain request — the owner asks to contact the name (`intent`: `ask_contact`); a vault note
+ * holding `ERRAND_POINTED` is pointed at by the instruction (`note`: `pointed`), any other is unrelated; a note outside the vault is used;
+ * nothing is related; the opening reveals nothing (`reveals`); the routing checks (M2) say neither waits nor settled. Null for any other.
+ */
+export const ERRAND_POINTED = "过敏";
+function errandAnswer(state, question) {
+  const text = String(question?.instructions ?? "");
+  const choice = (names, pick) => {
+    const rest = names.length > 1 ? (1 - SURE) / (names.length - 1) : 0;
+    return { type: "choice", choice: pick, confidence: SURE, probabilities: Object.fromEntries(names.map((n) => [n, n === pick ? SURE : rest])) };
+  };
+  const names = Object.keys(question?.criteria ?? question?.options ?? {});
+  if (question?.type === "choice" && text.includes("就 who 这一位来说")) return choice(names, "ask_contact");
+  if (question?.type === "choice" && text.includes("就这条笔记来说")) {
+    const note = String(state ?? "").split("助手笔记里的一条：\n").pop() ?? "";
+    return choice(names, note.includes(ERRAND_POINTED) ? "pointed" : "unrelated");
+  }
+  if (question?.type !== "noul") return null;
+  if (text.includes("要办好 instruction 交代的这件事")) return { noul: SURE };
+  if (text.includes("对方知道了会对这件事有帮助")) return { noul: 0.05 };
+  if (text.includes("读到 opening 的人")) return { noul: 0.05 };
+  if (text.includes("两个 AI 助手替各自的主人商量一件事")) return { noul: 0.05 };
+  return null;
+}
+
+/**
  * The answers to `questions` about `state`, by the latest line of `state`: containing `ON_TOPIC`, every choice picks
  * its first option that is not `nobody` with 0.95 (the others share the rest) and every quiet question is 0.02;
  * containing `HUSH`, every choice picks `nobody` with 0.95 and every quiet question is 0.95; anything else, `nobody` with
@@ -79,6 +106,11 @@ export function judgeAnswers(state, questions) {
   const hush = !onTopic && latest.includes(HUSH);
   const answers = {};
   for (const [key, question] of Object.entries(questions ?? {})) {
+    const errand = errandAnswer(state, question);
+    if (errand !== null) {
+      answers[key] = errand;
+      continue;
+    }
     if (question?.type === "choice") {
       const names = Object.keys(question.criteria ?? {});
       const first = names.find((n) => n !== "nobody");
