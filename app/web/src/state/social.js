@@ -2,7 +2,7 @@
 import { isPast } from "../data/deadline.js";
 import { ME } from "../data/identities.js";
 import { nameOf } from "./selectors.js";
-import { BANNER_DONE, BANNER_DONE_LISTENING, BANNER_ENDED, bannerTurn, headerMine, headerTwoOwners } from "../data/errandCopy.js";
+import { BANNER_DONE, BANNER_DONE_LISTENING, BANNER_ENDED, BANNER_OPEN, bannerTurn, headerMine, headerTwoOwners } from "../data/errandCopy.js";
 
 const FROM_ME = `${ME}|`;
 const TO_ME = `|${ME}`;
@@ -165,7 +165,9 @@ export function errandBanner(state, conv) {
   const errand = errandOfConv(conv);
   if (!errand) return null;
   if (errand.state === "open") {
-    if (errand.idle || !errand.nextSide) return null;
+    if (errand.idle) return null;
+    // No turn due and not idle (between a post and what follows it): still open, and 结束 ends it (re-review M2, second half).
+    if (!errand.nextSide) return { text: BANNER_OPEN, end: true };
     const agentId = errand.nextSide === "initiator" ? errand.initiatorId : errand.targetId;
     return agentId ? { text: bannerTurn(nameOf(state, agentId)), end: true } : null;
   }

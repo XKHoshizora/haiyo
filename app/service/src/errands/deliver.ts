@@ -399,6 +399,8 @@ export interface ErrandCardWire {
   notes: Array<{ kind: "owner" | "self"; id: string; version: string; vault: boolean; how: "use" | "typed" | "named" | "said"; text: string | null }>;
   conversationId: string | null;
   first: boolean;
+  /** The errand's card version (store.ts `versionKey`): monotonic; a client applies only a copy not older than the one it holds. */
+  version: number;
 }
 
 /** B's card (`errand_received`). */
@@ -408,12 +410,14 @@ export interface ReceivedCardWire {
   state: ErrandState;
   cause: EndCause | null;
   endedBy: "you" | "other" | null;
+  version: number;
 }
 
 /** The vault card (`errand_vault`). `answer`: README "Errands" — `null` (not answered), `"unsaid"`, `"said"`, `"told"`. */
 export interface VaultCardWire {
   notes: Array<{ kind: "owner" | "self"; id: string; text: string | null; answer: null | "unsaid" | "said" | "told" }>;
   open: boolean;
+  version: number;
 }
 
 export type CardWire = ErrandCardWire | ReceivedCardWire | VaultCardWire | { code: string };
@@ -443,6 +447,7 @@ interface ErrandFacts {
   hold_until: Date | null;
   revision: number;
   first: boolean;
+  version: string;
   a_name: string;
   x_name: string;
   names_key: string | null;
@@ -486,6 +491,8 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
     `select e.id, e.owner_id, e.initiator_id, e.target_id, e.target_owner_id, e.conversation_id, e.state, e.end_reason, e.end_cause, e.end_side,
             e.ended_by, e.opening_text, e.hold_until, e.revision,
             not exists (select 1 from errands o where o.owner_id = e.owner_id and (o.created_at, o.id) < (e.created_at, e.id)) as first,
+            -- The card version (seam 4): the stopgap record's moment in microseconds, 0 before the errand's first change.
+            coalesce((select (extract(epoch from k.at) * 1000000)::bigint from errand_marks k where k.key = 'errand-version:' || e.id::text), 0)::text as version,
             pa.display_name as a_name, px.display_name as x_name,
             -- The names the errand was asked with (fix round 4, A7): B's card names the asking side by them, not as it is called now.
             (select k.key from errand_marks k where starts_with(k.key, 'errand-names:' || e.id::text || ':') limit 1) as names_key,
@@ -521,6 +528,7 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
             notes: notes.get(e.id) ?? [],
             conversationId: e.conversation_id,
             first: e.first,
+            version: Number(e.version),
           },
         });
         break;
@@ -539,12 +547,13 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
             // Y's admission included, v2 §3.6); of the asking side's (X's money, pause, model, a refusal) only that it ended (ruling 6).
             cause: e.end_reason === "unavailable" && e.end_side === "target" ? e.end_cause : null,
             endedBy: e.end_reason === "cancelled" ? (e.ended_by === e.target_owner_id ? "you" : "other") : null,
+            version: Number(e.version),
           },
         });
         break;
       case "errand_vault":
         if (actor !== e.initiator_id) continue;
-        out.set(m.id, { ownerId: e.owner_id, card: { notes: vault.get(m.id) ?? [], open: live && (e.state === "drafting" || e.state === "holding" || e.state === "open") } });
+        out.set(m.id, { ownerId: e.owner_id, card: { notes: vault.get(m.id) ?? [], open: live && (e.state === "drafting" || e.state === "holding" || e.state === "open"), version: Number(e.version) } });
         break;
       case "errand_line": {
         const owner = actor === e.initiator_id ? e.owner_id : actor === e.target_id ? e.target_owner_id : null;

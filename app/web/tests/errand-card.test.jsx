@@ -304,6 +304,44 @@ describe("an ended errand never regains controls (fix round 1, finding 5)", () =
   });
 });
 
+describe("the card's version (integration part 2, seam 4; re-review M3)", () => {
+  const loaded = (card) => M.applySync(M.initial(), syncOf([agentConv(A1, AG1, { lastSeq: 3, readSeq: 3 })], [...BASE, errand(3, card)], [...PRINCIPALS, agentPrincipal()]));
+  const cardAt = (s) => s.messages[A1].find((m) => m.seq === 3).system.card;
+
+  it("M3: a late holding copy (an older version) never overwrites the newer drafting one; a newer copy of either always applies", () => {
+    const drafting = cardOf({ state: "drafting", opening: null, holdUntil: null, version: 6 });
+    expect(cardAt(M.applyMessageUpdate(loaded(drafting), errand(3, cardOf({ version: 5 })))).state).toBe("drafting");
+    expect(cardAt(M.applyMessageUpdate(loaded(cardOf({ version: 5 })), errand(3, drafting))).state).toBe("drafting");
+    // The same version again (a refetch of what is held): applied, as any copy of the same seq.
+    expect(cardAt(M.applyMessageUpdate(loaded(cardOf({ version: 5 })), errand(3, cardOf({ version: 5, opening: "又一版" })))).opening).toBe("又一版");
+  });
+
+  it("a newer version of the vault card and of B's card applies; an older one does not", () => {
+    const vault = (version, notes) => notice(A1, 3, "保险箱", { event: "errand_vault", actorId: AG1, errandId: E1, card: { notes, open: true, version } });
+    const one = [{ kind: "owner", id: "n1", text: "体检", answer: null }];
+    const said = [{ kind: "owner", id: "n1", text: "体检", answer: "said" }];
+    const s = M.applySync(M.initial(), syncOf([agentConv(A1, AG1, { lastSeq: 3, readSeq: 3 })], [...BASE, vault(8, said)], [...PRINCIPALS, agentPrincipal()]));
+    expect(cardAt(M.applyMessageUpdate(s, vault(7, one))).notes[0].answer).toBe("said");
+    expect(cardAt(M.applyMessageUpdate(s, vault(9, one))).notes[0].answer).toBe(null);
+  });
+
+  it("a conversation push for the own conversation fetches again the errand cards that still offer something", async () => {
+    const message = vi.fn(async (conv, seq) => ({ message: errand(seq, cardOf({ state: "drafting", opening: null, holdUntil: null, version: 9 })), principals: [] }));
+    const conversation = vi.fn(async () => agentConv(A1, AG1, { lastSeq: 3, readSeq: 3, agent: { paused: false, deleted: false }, canSend: { ok: true } }));
+    const record = agentOf(AG1, { model: SITE_FREE });
+    const { transport } = await openApp({
+      sync: () => ({ ...syncOf([agentConv(A1, AG1, { lastSeq: 3, readSeq: 3, agent: { paused: false, deleted: false }, canSend: { ok: true } })], [...BASE, errand(3, cardOf({ version: 5 }))], [...PRINCIPALS, agentPrincipal()]), social: { enabled: true } }),
+      api: errandApi(),
+      handlers: { agents: () => ({ agents: [record] }), agent: () => record, run: () => ({ run: null }), models: () => MODELS, message, conversation },
+    });
+    await click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
+    message.mockClear();
+    await push(transport, { type: "conversation", id: A1 });
+    await vi.waitFor(() => expect(message).toHaveBeenCalledWith(A1, 3));
+    await vi.waitFor(() => expect(inLi(3).getByText("小助手 正在写要说的话…")).toBeTruthy());
+  });
+});
+
 describe("the note list", () => {
   const open = async () => click(inLi(3).getByRole("button", { name: "参考了 3 条记忆 ›" }));
 

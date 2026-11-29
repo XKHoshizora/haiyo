@@ -339,6 +339,27 @@ export async function requeueOnce(t: Tx, errandId: string, side: Side, what: Owe
   return queueTurn(t, errandId, side, what);
 }
 
+/**
+ * `errand_marks` key of the errand's card version (integration part 2, seam 4): its `at`, in microseconds since the epoch, is the `version`
+ * every card of the errand carries (A's `errand`, B's `errand_received`, the vault card; deliver.ts `errandWireOf`), so that a client
+ * applies only a copy newer than the one it holds. WHERE: this wants a column (`errands.version`); migration 079 adds none, and the
+ * stopgap records stay in `errand_marks` for milestone 1 by ruling, like the others (never deleted: read for as long as the errand is kept).
+ */
+export const versionKey = (errandId: string): string => `errand-version:${errandId}`;
+
+/**
+ * The errand's card version raised, in the caller's transaction, which holds the errand's row (so two raises never interleave): strictly
+ * above the one before even when the clock does not move (`greatest`). Called by every change of what a card shows — a state, the opening
+ * and its window, an ending, a vault note's answer. One statement; never for anything that is not an errand's.
+ */
+export async function touchErrand(t: Tx, errandId: string): Promise<void> {
+  await t.query(
+    `insert into errand_marks (key, at) values ($1, clock_timestamp())
+     on conflict (key) do update set at = greatest(clock_timestamp(), errand_marks.at + interval '1 microsecond')`,
+    [versionKey(errandId)],
+  );
+}
+
 /** A's line for an ending (the plan's table, Task 0.2 `endErrand`). */
 function endLine(e: ErrandRow, reason: EndReason, o: { by?: string; cause?: EndCause; side?: Side }): LineCode {
   switch (reason) {
@@ -365,6 +386,7 @@ export async function endErrand(t: Tx, id: string, reason: EndReason, o: { by?: 
       where id = $1`,
     [id, reason, o.cause ?? null, o.side ?? null, o.by ?? null],
   );
+  await touchErrand(t, id);
   const ids = await lockActiveRuns(t, "r.errand_id = $1", [id]);
   const queued = await t.query<RunRow & { owner_id: string; agent_id: string; conversation_id: string }>(
     `update agent_runs as r set status = 'cancelled', error = 'errand_ended', finished_at = now()
@@ -394,6 +416,7 @@ export async function settleErrand(t: Tx, id: string, lifetimeHours: number): Pr
       where id = $1 and state = 'open'`,
     [id, lifetimeHours],
   );
+  if ((rowCount ?? 0) > 0) await touchErrand(t, id);
   return (rowCount ?? 0) > 0;
 }
 

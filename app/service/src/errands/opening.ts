@@ -16,7 +16,7 @@ import { reach } from "../social/reach.ts";
 import { deliverCardIn, publishDelivered, republishCards, type DeliverDeps } from "./deliver.ts";
 import { guardHit, guardState, reveals, type GuardDeps, type GuardItem, type GuardState } from "./guard.ts";
 import type { AfterCommit } from "./seams.ts";
-import { addDelivery, countMessage, endErrand, errandOfRun, lockErrand, owe, queueTurn, readErrand, stopListening, takeOwed } from "./store.ts";
+import { addDelivery, countMessage, endErrand, errandOfRun, lockErrand, owe, queueTurn, readErrand, stopListening, takeOwed, touchErrand } from "./store.ts";
 import type { EndCause, EndReason, ErrandRow, QueuedTurn, Side } from "./types.ts";
 
 /**
@@ -167,6 +167,7 @@ export async function postOpening(deps: PostDeps, errandId: string): Promise<Pos
       await t.query("delete from errand_marks where starts_with(key, $1)", [acceptedPrefix(errandId)]);
       if (e.openingAttempt === 1) {
         await t.query("update errands set state = 'drafting', opening_text = null, hold_until = null, opening_attempt = 2, requeued = false where id = $1", [errandId]);
+        await touchErrand(t, errandId);
         await owe(t, errandId, "initiator", "rewrite");
         return "redrafted";
       }
@@ -223,6 +224,7 @@ export async function postOpening(deps: PostDeps, errandId: string): Promise<Pos
     const s = social.conversationId;
     await t.query("delete from errand_marks where starts_with(key, $1)", [acceptedPrefix(errandId)]);
     await t.query("update errands set conversation_id = $2, state = 'open', opened_at = now() where id = $1", [errandId, s]);
+    await touchErrand(t, errandId);
     await stopListening(t, e.initiatorId, e.targetId);
     const opening = await insertMessage(t, s, e.initiatorId, "text", { text: e.openingText }, `errand:${errandId}:opening`, null);
     await countMessage(t, errandId, "initiator", "target");
@@ -372,6 +374,8 @@ export async function answerVault(deps: PostDeps, errandId: string, byId: string
       [errandId, targets.map((r) => r.kind), targets.map((r) => r.id), say ? "said" : "unsaid", say ? e.revision + 1 : e.revision],
     );
     changed = targets.length;
+    // What the cards show changed (a vault note's answer; with a redraft, A's card too): their version rises.
+    await touchErrand(t, errandId);
     if (redrafted) {
       await t.query("update errands set state = 'drafting', opening_text = null, hold_until = null, requeued = false where id = $1 and state = 'holding'", [errandId]);
       await t.query("delete from errand_marks where starts_with(key, $1)", [acceptedPrefix(errandId)]);
@@ -548,6 +552,7 @@ export async function acceptOpening(deps: OpeningDeps, runId: string, cleanedTex
         [...tuple, cleanedText, holdUntil],
       );
       if ((held.rowCount ?? 0) === 0) return "ended";
+      await touchErrand(t, errandId);
       // This run is spent (A3): accepted once, never again, whatever the errand comes back to.
       await t.query("insert into errand_marks (key) values ($1) on conflict (key) do nothing", [spentKey(runId)]);
       await recordAccepted(t, errandId, now, basis);

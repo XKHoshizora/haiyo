@@ -37,6 +37,7 @@ import {
   applyRun,
   applyAgentContacts,
   holdsGroupRuns,
+  holdsLiveErrandCard,
   applySocial,
   applySync,
   applyWhisper,
@@ -360,6 +361,10 @@ export function start(
     }
     setModel(applyConversation(getModel(), entry));
     if (unknownMembers(getModel(), id).length > 0) need.sync = true;
+    // Errands (integration part 2, seam 4): a conversation announced changed that holds an errand card still offering something has its
+    // cards fetched again (the card itself may not have been pushed: a state change announces the conversation). Nothing for any other.
+    const agentId = getModel().conversations[id]?.agentId;
+    if (agentId && holdsLiveErrandCard(getModel(), id)) agentNeed.cards.add(agentId);
   }
 
   async function social(my) {

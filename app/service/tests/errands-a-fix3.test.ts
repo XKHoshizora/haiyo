@@ -248,10 +248,12 @@ describe("finding C2 (ruling 2): the owner can see the window before anything le
   });
 
   // Needs lane B (src/sync/hub.ts `pushCharged`): an errand card pushed again is dropped there today. Flips to passing when it lands.
-  test.fails("A's card delivered before is pushed again at holding on A's socket (needs hub.ts to forward an errand card)", async () => {
+  // (Integration part 2, seam 4: lane B's hub forwards a card pushed again (`pushNoticeAgain` → `pushCharged`), and the acceptance is given
+  // the hub as the app gives it (`createErrands`' `realtime`): a plain test now.)
+  test("A's card delivered before is pushed again at holding on A's socket (hub.ts forwards an errand card)", async () => {
     const s = await drafting({ card: true });
     const sa = await connect(app, a);
-    expect(await acceptOpening(acceptDeps(), s.runId, OPENING)).toBe("held");
+    expect(await acceptOpening({ ...acceptDeps(), realtime: app.realtime }, s.runId, OPENING)).toBe("held");
     await sa.waitFor((e) => e.type === "message" && e.message.system?.event === "errand" && e.message.system.card?.state === "holding", { timeoutMs: 1500 });
   });
 

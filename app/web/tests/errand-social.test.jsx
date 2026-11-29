@@ -189,6 +189,15 @@ describe("the banner", () => {
     expect(within(banner()).getByText("小助手 正在回复…")).toBeTruthy();
   });
 
+  // Integration part 2 (re-review M2, second half): an open thread with no turn due that is not idle (between a post and what follows it)
+  // is still open, and 结束 ends it there as anywhere in `open` (design §3.7: 结束 stops the turn under way; nothing is under way here).
+  it("open with no turn due and not idle: 对话进行中。, with 结束", async () => {
+    const { api } = await openS([twoOwners({ errand: errandOf({ nextSide: null }) })], [wire(S1, 1, AG1, "你好")]);
+    expect(within(banner()).getByText("对话进行中。")).toBeTruthy();
+    await click(within(banner()).getByRole("button", { name: "结束" }));
+    expect(api.endErrand).toHaveBeenCalledWith(E1);
+  });
+
   it("done while it listens (`listening: true`): 已办完 and what is said here goes to the other owner; no 结束", async () => {
     await openS([twoOwners({ errand: errandOf({ state: "done", nextSide: null, listening: true }) })], [wire(S1, 1, AG1, "你好")]);
     expect(banner().textContent).toBe("已办完。之后在这里说的话，会转告对方的主人。");

@@ -212,11 +212,21 @@ function refusedOf(held, incoming) {
  */
 const ERRAND_ORDER = Object.freeze({ drafting: 0, holding: 0, open: 1, done: 2, ended: 3 });
 const ERRAND_CARDS = new Set(["errand", "errand_received"]);
-/** Whether `incoming` (the same seq as `held`) is an earlier copy of an errand's card than the one held: then the held one stays. A lapsed vault card (`open: false`) stays lapsed. */
+/** The cards that carry the errand's `version` (README "Errands"). */
+const ERRAND_VERSIONED = new Set(["errand", "errand_received", "errand_vault"]);
+/**
+ * Whether `incoming` (the same seq as `held`) is an earlier copy of an errand's card than the one held: then the held one stays. When both
+ * carry the service's card `version` (integration part 2: monotonic, the errand's), it alone decides — an older version never replaces a
+ * newer one, the same version or a newer one always does (re-review M3: a late `holding` copy no longer overwrites a newer `drafting`).
+ * Without it, by the states' order; a lapsed vault card (`open: false`) stays lapsed.
+ */
 export function staleErrandCopy(held, incoming) {
   const was = held?.system;
   const now = incoming?.system;
   if (!was?.card || !now || was.event !== now.event) return false;
+  const heldVersion = was.card.version;
+  const newVersion = now.card?.version;
+  if (ERRAND_VERSIONED.has(was.event) && Number.isSafeInteger(heldVersion) && Number.isSafeInteger(newVersion)) return newVersion < heldVersion;
   if (ERRAND_CARDS.has(was.event)) {
     const before = ERRAND_ORDER[was.card.state];
     const after = ERRAND_ORDER[now.card?.state];
@@ -1125,6 +1135,16 @@ const liveErrandCard = (m) =>
   (m.system?.event === "errand" && ["drafting", "holding", "open"].includes(m.system.card?.state)) ||
   (m.system?.event === "errand_vault" && m.system.card?.open === true) ||
   (m.system?.event === "errand_received" && m.system.card?.state === "open");
+
+/**
+ * Whether conversation `conversationId` holds an errand's card that still offers something (`liveErrandCard`, held or in a window): a
+ * `conversation` push for it then fetches its cards again (integration part 2, seam 4 — the service announces A's own conversation
+ * changed when an errand's state there did). False for every conversation without one: nothing more is fetched for other work.
+ */
+export function holdsLiveErrandCard(state, conversationId) {
+  const shown = [...(state.messages[conversationId] ?? []), ...(state.windows[conversationId]?.messages ?? [])];
+  return shown.some(liveErrandCard);
+}
 
 /**
  * The conversation of `agentId` (held) and the seqs of its messages, held or in a window, whose proposal is still open

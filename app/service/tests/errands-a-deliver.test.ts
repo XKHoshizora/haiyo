@@ -134,6 +134,8 @@ describe("A's card says what the errand is now, to A alone", () => {
       notes: expect.any(Array),
       conversationId: null,
       first: true,
+      // (Integration part 2, seam 4: the card's version.)
+      version: expect.any(Number),
     });
     const notes = card.system.card.notes as Array<{ id: string; how: string; text: string | null; vault: boolean; version: string; kind: string }>;
     expect(notes.map((n) => n.id).sort()).toEqual([used.id, typed.id, named.id, edited.id].sort());
@@ -206,7 +208,7 @@ describe("B's card", () => {
     expect(receivedPushes).toEqual([{ conversationId: bOwn, ownerId: b.id, seq: stored[0]!.seq }]);
     const names = (await db.query<{ a: string; x: string }>("select pa.display_name as a, px.display_name as x from principals pa, principals px where pa.id = $1 and px.id = $2", [a.id, s.x])).rows[0]!;
     const card = () => pageOf(b, bOwn).then((p) => p.messages.find((m: { system?: { event: string } }) => m.system?.event === "errand_received").system.card);
-    expect(await card()).toEqual({ askedBy: { owner: names.a, agent: names.x }, conversationId: s.s, state: "open", cause: null, endedBy: null });
+    expect(await card()).toEqual({ askedBy: { owner: names.a, agent: names.x }, conversationId: s.s, state: "open", cause: null, endedBy: null, version: expect.any(Number) });
     // Nothing of B's card for A (A is no member of B's conversation; the reader rule would refuse A anyway).
     const per = await toWireForReaders(db, [a.id, s.y], stored, app.deps.config);
     expect(per.get(a.id)).toEqual([]);

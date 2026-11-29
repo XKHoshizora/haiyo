@@ -115,6 +115,8 @@ export const bannerTurn = (name) => `${name} 正在回复…`;
 export const BANNER_DONE_LISTENING = "已办完。之后在这里说的话，会转告对方的主人。";
 export const BANNER_DONE = "已办完。";
 export const BANNER_ENDED = "这次已结束。";
+/** An open thread with no turn due that is not idle: still open, and 结束 is offered. */
+export const BANNER_OPEN = "对话进行中。";
 export const BANNER_IDLE = "在等主人回话。你可以直接在这里说。";
 /** Under Y's messages, for B only (as built: 「以后别说」 on each note). */
 export const underReplyNotes = (y, count) => `${y} 这次能参考 ${count} 条记忆`;
