@@ -1,0 +1,203 @@
+import { describe, expect, it } from "vitest";
+import { createAgentPort } from "../src/agents/port-impl.ts";
+import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
+import { createToolbox } from "../src/agents/tools/index.ts";
+import { SEARCH_OWN_WORDS } from "../src/agents/tools/own-words.ts";
+import type { Config } from "../src/config.ts";
+import { lockConversation } from "../src/conversations/store.ts";
+import { lateMessage, runEnded } from "../src/errands/engine.ts";
+import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
+import { queueTurn, readErrand } from "../src/errands/store.ts";
+import { insertMessage, type MessageBody } from "../src/messages/model.ts";
+import type { ModelCall } from "../src/models/gateway.ts";
+import { signUp } from "./helpers/actors.ts";
+import { SITE_ENV } from "./helpers/agents.ts";
+import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { hermetic } from "./errands-b-config.ts";
+import { useApp } from "./helpers/harness.ts";
+import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
+
+/**
+ * Errands lane B, fix round 2 (controller rulings 2, 3, 4): THE OPENING'S WORLD ENDS AT THE INSTRUCTION — neither its history nor its
+ * `search_own_words` reaches a message A wrote after the instruction; THE INSTRUCTION IS NEVER TRUNCATED, REORDERED OR MERGED — it is the
+ * opening's one turn, whole, and when it does not fit whole no call is made and the errand ends; timestamps are compared inside
+ * PostgreSQL (the `material_since` cutoff, the listening window of a done thread).
+ */
+const TINY = {
+  id: "tiny",
+  label: "Tiny",
+  tier: "free",
+  protocol: "openai_chat",
+  baseUrl: "https://api.example.test/v1",
+  apiKeyEnv: "UPSTREAM_TEST_KEY",
+  model: "tiny-1",
+  inputMicroPerToken: 1,
+  outputMicroPerToken: 2,
+  maxOutputTokens: 800,
+  contextTokens: 3000,
+  vision: false,
+  pdf: false,
+  reasoning: [],
+};
+const ENV = { ...SITE_ENV, SITE_MODELS: JSON.stringify([...(JSON.parse(SITE_ENV.SITE_MODELS) as unknown[]), TINY]) };
+const { app, db } = useApp({ ...hermetic(ENV, { social: { enabled: true } }), agentWorker: false });
+
+const config = (): Config => ({
+  ...app.deps.config,
+  errands: { ...app.deps.config.errands, enabled: true },
+  social: { ...app.deps.config.social, enabled: true },
+  tools: { ...app.deps.config.tools, enabled: true },
+});
+let accepted: string[] = [];
+const errands: ErrandsDeps = {
+  ...errandsNotBuilt,
+  runEnded,
+  acceptOpening: async (_runId, text) => {
+    accepted.push(text);
+    return "held";
+  },
+};
+
+function rig(gateway: ScriptedGateway = scriptedGateway()): { worker: AgentWorker; gateway: ScriptedGateway } {
+  accepted = [];
+  const c = config();
+  const { db: pool, blobs, conversations, reads, searches } = app.deps;
+  const toolbox = createToolbox({ db: pool, blobs, searches, config: c, log: app.log, errands });
+  const port = createAgentPort({ db: pool, config: c, blobs, realtime: app.realtime, conversations, reads, log: app.log, errands, toolbox });
+  return { worker: createAgentWorker({ port, models: gateway, runTimeoutMs: c.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: c.tools }), gateway };
+}
+
+async function say(conv: string, sender: string, body: MessageBody): Promise<number> {
+  return db.tx(async (t) => {
+    await lockConversation(t, conv);
+    return (await insertMessage(t, conv, sender, "text", body, null)).seq;
+  });
+}
+
+/** A drafting errand whose notes pass is done; X on site model `model`. */
+async function drafting(name: string, model = "fast"): Promise<SeededErrand> {
+  const e = await seedErrand(app, { a: await signUp(app, name) });
+  await db.query("update agents set model_source = 'site', site_model_id = $2, provider_id = null, provider_model = null where principal_id = $1", [e.x, model]);
+  await db.query("update errands set notes_revision = 0 where id = $1", [e.errand.id]);
+  return e;
+}
+
+/** A's instruction `text` sent now and recorded at revision 0 — the opening NOT queued yet; its seq. */
+async function instruction(e: SeededErrand, text: string): Promise<number> {
+  const seq = await say(e.own, e.errand.ownerId, { text });
+  const asked = await db.query<{ id: string }>(
+    `insert into agent_runs (purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, covers_seq, call_seqs, finished_at)
+     values ('reply', 'done', $1, $2, $3, $3, 'own', 'human', $4, array[$4::bigint], now()) returning id`,
+    [e.own, e.x, e.errand.ownerId, seq],
+  );
+  await db.query(
+    "insert into errand_instructions (own_conversation_id, max_seq, call_seqs, ask_run_id, outcome, errand_id, revision) values ($1, $2, array[$2::bigint], $3, 'started', $4, 0)",
+    [e.own, seq, asked.rows[0]!.id, e.errand.id],
+  );
+  return seq;
+}
+
+/** The opening queued (its run covers the conversation as it is now). */
+async function queueOpening(e: SeededErrand): Promise<void> {
+  const q = await db.tx((t) => queueTurn(t, e.errand.id, "initiator", "opening"));
+  if (q === "deferred") throw new Error("queueOpening: owed");
+}
+
+const sent = (call: ModelCall): string => `${call.system}\n${JSON.stringify(call.messages)}`;
+const markSince = (at: string) => db.query("insert into errand_marks (key, at) values ('material_since', $1::timestamptz) on conflict (key) do update set at = excluded.at", [at]);
+
+describe("the opening's world ends at the instruction (ruling 2)", () => {
+  it("a message A wrote after the instruction, before the opening was queued, is in neither its history nor what search_own_words finds", async () => {
+    const r = rig();
+    const e = await drafting("Wl");
+    await markSince("2000-01-01T00:00:00Z");
+    await say(e.own, e.errand.ownerId, { text: "EARLIER_WORD 我们周六见" });
+    await instruction(e, "去跟对方说一声，我们周六见。");
+    await say(e.own, e.errand.ownerId, { text: "LATER_WORD 我住院了，别告诉别人" });
+    await queueOpening(e);
+    r.gateway.callTools([{ name: SEARCH_OWN_WORDS, input: { query: "LATER_WORD" } }, { name: SEARCH_OWN_WORDS, input: { query: "EARLIER_WORD" } }]).reply("你好，周六见。");
+    expect(await r.worker.runOnce()).toBe(true);
+    const [first, second] = r.gateway.calls;
+    expect(first!.tools?.map((t) => t.name)).toEqual([SEARCH_OWN_WORDS]);
+    expect(sent(first!)).not.toContain("我住院了");
+    const results = JSON.stringify(second!.steps);
+    // The search does run (an earlier word is found), and finds nothing after the instruction.
+    expect([results.includes("EARLIER_WORD 我们周六见"), results.includes("我住院了")]).toEqual([true, false]);
+  });
+});
+
+describe("the instruction is never truncated, reordered or merged (ruling 3)", () => {
+  it("is the opening's one turn, whole and alone, even right after an earlier message of A's; the history is data in the system text", async () => {
+    const r = rig();
+    const e = await drafting("Al");
+    await markSince("2000-01-01T00:00:00Z");
+    await say(e.own, e.errand.ownerId, { text: "EARLIER_A 先说一句" });
+    const text = "去跟对方说一声，我们周六见。别提我生病的事。";
+    await instruction(e, text);
+    await queueOpening(e);
+    r.gateway.reply("你好，周六见。");
+    expect(await r.worker.runOnce()).toBe(true);
+    const call = r.gateway.calls.at(-1)!;
+    expect(call.messages).toEqual([{ role: "user", parts: [{ type: "text", text }] }]);
+    expect(call.system).toContain("EARLIER_A 先说一句");
+  });
+
+  it("an instruction that does not fit whole in the opening's budget: no model call, the errand ends unavailable (X's side)", async () => {
+    const r = rig();
+    const e = await drafting("Tl", "tiny");
+    // The restriction at the END: a cut from the front would keep it, a cut from the end would lose it — neither may happen.
+    await instruction(e, `${"去跟对方说一声周六见。".repeat(300)}别提我生病的事。`);
+    await queueOpening(e);
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(r.gateway.calls.length).toBe(0);
+    expect(accepted).toEqual([]);
+    const row = (await readErrand(db, e.errand.id))!;
+    expect([row.state, row.endReason, row.endCause, row.endSide]).toEqual(["ended", "unavailable", "model", "initiator"]);
+  });
+
+  it("an instruction that fits only without the history: the call is made with the instruction whole and no history", async () => {
+    const r = rig();
+    const e = await drafting("Hl", "tiny");
+    await markSince("2000-01-01T00:00:00Z");
+    await say(e.own, e.errand.ownerId, { text: `${"长".repeat(3000)}HISTORY_TAIL` });
+    const text = `${"去跟对方说一声周六见。".repeat(30)}别提我生病的事。`;
+    await instruction(e, text);
+    await queueOpening(e);
+    r.gateway.reply("你好，周六见。");
+    expect(await r.worker.runOnce()).toBe(true);
+    const call = r.gateway.calls.at(-1)!;
+    expect(call.messages).toEqual([{ role: "user", parts: [{ type: "text", text }] }]);
+    expect(sent(call)).not.toContain("HISTORY_TAIL");
+  });
+});
+
+describe("timestamps are compared inside PostgreSQL (ruling 4)", () => {
+  it("a reply of X's earlier than material_since within the same millisecond is not read; one later in it is", async () => {
+    const r = rig();
+    const e = await drafting("Ts");
+    await say(e.own, e.errand.ownerId, { text: "A_FIRST 周末的事" });
+    const before = await say(e.own, e.x, { text: "X_BEFORE_MARK 好的" });
+    const after = await say(e.own, e.x, { text: "X_AFTER_MARK 记下了" });
+    await db.query("update messages set created_at = '2026-01-01T12:00:00.000200Z' where conversation_id = $1 and seq = $2", [e.own, before]);
+    await db.query("update messages set created_at = '2026-01-01T12:00:00.000800Z' where conversation_id = $1 and seq = $2", [e.own, after]);
+    await markSince("2026-01-01T12:00:00.000500Z");
+    await instruction(e, "告诉对方周六见。");
+    await queueOpening(e);
+    r.gateway.reply("你好，周六见。");
+    expect(await r.worker.runOnce()).toBe(true);
+    const all = sent(r.gateway.calls.at(-1)!);
+    expect([all.includes("X_BEFORE_MARK"), all.includes("X_AFTER_MARK"), all.includes("A_FIRST")]).toEqual([false, true, true]);
+  });
+
+  it("a done thread listening for one more microsecond still owes the late report (listening_until > now(), not milliseconds)", async () => {
+    const a = await signUp(app, "Li");
+    const b = await signUp(app, "Lb");
+    const e = await seedErrand(app, { a, b, state: "done" });
+    const out = await db.tx(async (t) => {
+      await lockConversation(t, e.s!);
+      await t.query("update errands set listening_until = now() + interval '1 microsecond' where id = $1", [e.errand.id]);
+      return lateMessage(t, e.s!, b.id, { errands: { lateReports: 2 } });
+    });
+    expect(out?.queued).not.toBeNull();
+  });
+});

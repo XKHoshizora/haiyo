@@ -17,6 +17,9 @@ import { modelsUsable, modelUsable } from "../models/resolve.ts";
 import type { RunEnd } from "./runtime/port.ts";
 import { agentModelOf, lockAgent, type AgentRow } from "./store.ts";
 import { mayTell, tellableRuns } from "../whispers/store.ts";
+import { endCancelled, lateMessage, owedOf, type CancelledRun } from "../errands/engine.ts";
+import { addDelivery, endErrand, lockErrand, requeueOnce } from "../errands/store.ts";
+import type { ErrandStep, ReportKind } from "../errands/types.ts";
 
 /**
  * Reply runs (`agent_runs` rows of purpose `reply`) as the routes and the send path see them: the trigger, retry, stop,
@@ -182,6 +185,7 @@ type StayAlias = "m" | "am";
 const latestInStay = (m: StayAlias): string =>
   `lateral (select x.id, x.status, x.error, x.resets_at, x.dismissed_at, x.lane from agent_runs x
              where x.agent_id = ${m}.principal_id and x.conversation_id = ${m}.conversation_id and x.purpose = 'reply'
+               and x.errand_report is null
                and x.covers_seq > ${m}.joined_seq
              order by x.created_at desc, x.id desc limit 1)`;
 
@@ -238,6 +242,10 @@ export interface RunAudience {
   state: GroupRunState;
   /** The whisper the run tells (`告诉他们`'s told reply, `agent_runs.whisper_id`), its owner's: pushed to them after the run. */
   whisperId: string | null;
+  /** The run serves an errand (`agent_runs.errand_id`): in the Agent's own conversation (an opening) nothing of it is pushed (B4a). */
+  errand: boolean;
+  /** The run is an Agent's report of an errand (`errand_report`): it posts nothing where it runs, and nothing of it is pushed anywhere (B9). */
+  report: boolean;
 }
 
 /**
@@ -257,8 +265,10 @@ export async function runAudience(q: Queryable, conversationId: string, runId: s
     dismissed_at: Date | null;
     lane: Lane | null;
     whisper_id: string | null;
+    errand: boolean;
+    report: boolean;
   }>(
-    `select c.type, a.agent_id, a.owner_id, a.whisper_id,
+    `select c.type, a.agent_id, a.owner_id, a.whisper_id, a.errand_id is not null as errand, a.errand_report is not null as report,
             case when ${groupPlaceSql("c")} or ${socialPlaceSql("c")}
                  then array(select ms.principal_id from memberships ms where ms.conversation_id = c.id and ms.left_seq is null) end as members,
             r.status, r.dismissed_at, r.lane,
@@ -273,7 +283,7 @@ export async function runAudience(q: Queryable, conversationId: string, runId: s
   const row = rows[0];
   if (!row) return null;
   const latest = row.status === null || row.lane === null ? null : { status: row.status, dismissed_at: row.dismissed_at, lane: row.lane };
-  return { place: placeOfType(row.type, conversationId, { conversationId: row.own_conversation ?? "" }), agentId: row.agent_id, ownerId: row.owner_id, memberIds: row.members ?? [], state: groupRunState(latest, "member"), whisperId: row.whisper_id };
+  return { place: placeOfType(row.type, conversationId, { conversationId: row.own_conversation ?? "" }), agentId: row.agent_id, ownerId: row.owner_id, memberIds: row.members ?? [], state: groupRunState(latest, "member"), whisperId: row.whisper_id, errand: row.errand, report: row.report };
 }
 
 /** A run to push to its owner after the transaction that changed it commits. */
@@ -302,10 +312,13 @@ export async function ownedAgentOf(q: Queryable, ownerId: string, conversationId
   return rows[0]?.agent_id ?? null;
 }
 
-/** The conversation's newest run (there is at most one active, and it is the newest). */
+/**
+ * The conversation's newest run (there is at most one active, and it is the newest) that serves no errand: an errand's opening in an
+ * Agent's own conversation is never shown to its owner (`GET …/run`, errands B4a).
+ */
 export async function latestRun(q: Queryable, conversationId: string): Promise<RunRow | null> {
   const { rows } = await q.query<RunRow>(
-    `select ${RUN_COLUMNS} from agent_runs r where r.conversation_id = $1 order by r.created_at desc, r.id desc limit 1`,
+    `select ${RUN_COLUMNS} from agent_runs r where r.conversation_id = $1 and r.errand_id is null order by r.created_at desc, r.id desc limit 1`,
     [conversationId],
   );
   return rows[0] ?? null;
@@ -318,7 +331,7 @@ export async function latestRun(q: Queryable, conversationId: string): Promise<R
  */
 export type RunLimits = Pick<
   Config,
-  "agentRunsPerMinute" | "agentOthersRunsPerMinute" | "agentCallerRunsPerMinute" | "siteTimezone" | "siteModels" | "others" | "social"
+  "agentRunsPerMinute" | "agentOthersRunsPerMinute" | "agentCallerRunsPerMinute" | "siteTimezone" | "siteModels" | "others" | "social" | "errands"
 >;
 
 /**
@@ -398,8 +411,9 @@ export async function calledLastMinute(t: Tx, callerId: string): Promise<number>
  * Agent left the run's conversation (`agent_removed`), or because a member of the group halted Agents calling each
  * other and an Agent's message had called for it (`halted`, `haltAgents`). Agent social adds four: the owner wrote in the
  * social conversation the reply was for (`owner_spoke`), the access the reply was for ended (`access_ended`), an errand it served
- * ended (`errand_ended`; the errands plan's), and `notes_changed`, which nothing writes any more (ring 1b, option A, has no post-time
- * note check) and is kept so a row that holds it still reads.
+ * ended (`errand_ended`; the errands plan's), and `notes_changed`, which no social reply writes any more (ring 1b, option A, has no
+ * post-time note check) — only an errand's answer whose shown note went into the vault before its post (errands B6b,
+ * conversation.ts `errandRefusal`).
  */
 export type Interruption = "agent_paused" | "agent_deleted" | "agent_removed" | "halted" | "owner_spoke" | "access_ended" | "notes_changed" | "errand_ended";
 
@@ -472,19 +486,74 @@ export async function interruptRuns(
   t: Tx,
   agent: AgentRow,
   reason: "agent_paused" | "agent_deleted",
+  config?: Pick<Config, "errands">,
 ): Promise<{ cancelled: Announced[]; running: string[] }> {
+  // Errands (B2b; plan T37): a live errand whose turn waits on this Agent — owed on its side, or a run of it active now — cannot be made:
+  // it ends `unavailable` with this cause in this transaction, not at the sweep. A `done` errand whose report waits on it (owed, or a
+  // report run of it active) leaves that report unwritten, its marker cleared, and for the initiator's `final` the `done` line is
+  // delivered so the thread still closes on its owner's screen (fix round 1, ruling f: the engine's rule for a report its Agent's pause
+  // ends). Its rows are locked before any run row (L2). With errands off (`config` says so) the errands table is not read at all: an
+  // ordinary pause makes the statements it made before errands (ruling a); what is left of an errand then is the sweep's (it ends every
+  // open thread while the switch is off). A caller that passes no `config` is taken to have errands on.
+  const errands =
+    config !== undefined && !config.errands.enabled
+      ? { rows: [] as Array<{ id: string; side: "initiator" | "target"; state: string; final_due: boolean }> }
+      : await t.query<{ id: string; side: "initiator" | "target"; state: string; final_due: boolean }>(
+          `select e.id, case when e.initiator_id = $1 then 'initiator' else 'target' end as side, e.state,
+                  (e.initiator_id = $1 and (e.initiator_owed = 'final'
+                     or exists (select 1 from agent_runs x where x.errand_id = e.id and x.agent_id = $1 and x.status in ('queued', 'running') and x.errand_report = 'final'))) as final_due
+             from errands e
+            where (e.initiator_id = $1 or e.target_id = $1)
+              and ((e.state in ('drafting', 'holding', 'open')
+                    and ((e.initiator_id = $1 and e.initiator_owed is not null) or (e.target_id = $1 and e.target_owed is not null)
+                         or exists (select 1 from agent_runs x where x.errand_id = e.id and x.agent_id = $1 and x.status in ('queued', 'running'))))
+                or (e.state = 'done'
+                    and ((e.initiator_id = $1 and e.initiator_owed in ('final', 'late')) or (e.target_id = $1 and e.target_owed in ('final', 'late'))
+                         or exists (select 1 from agent_runs x where x.errand_id = e.id and x.agent_id = $1 and x.status in ('queued', 'running')))))
+            order by e.id for update of e`,
+          [agent.id],
+        );
   // Nothing follows these: an Agent paused or deleted answers nothing. (A run made active after the lock is ended by its `begin`.)
-  const ids = await lockActiveRuns(t, "r.agent_id = $1", [agent.id]);
-  const queued = await t.query<RunRow & { conversation_id: string }>(
+  const ids =
+    errands.rows.length === 0
+      ? await lockActiveRuns(t, "r.agent_id = $1", [agent.id])
+      : await lockActiveRuns(t, "r.agent_id = $1 or r.errand_id = any($2::uuid[])", [agent.id, errands.rows.map((e) => e.id)]);
+  const ended: Announced[] = [];
+  const endedRunning: string[] = [];
+  for (const e of errands.rows) {
+    if (e.state === "done") {
+      // Its report runs are the Agent's: cancelled below with the pause's reason. Nothing of this side is owed any more.
+      await t.query(`update errands set ${e.side}_owed = null where id = $1`, [e.id]);
+      if (e.final_due) await addDelivery(t, { errandId: e.id, ownerId: agent.ownerId, agentId: agent.id, kind: "line", code: "done" });
+      continue;
+    }
+    const done = await endErrand(t, e.id, "unavailable", { cause: reason === "agent_paused" ? "paused" : "deleted", side: e.side });
+    if (done === null) continue;
+    ended.push(...done.cancelled);
+    endedRunning.push(...done.running);
+  }
+  // With errands off (nothing read above), the cancelling says which queued runs served an errand: those errands get their one outcome
+  // here (fix round 2, ruling 5; errands/engine.ts `endCancelled`) — a statement more only when there is one. With errands on the
+  // statement's text is as it was.
+  const off = config !== undefined && !config.errands.enabled;
+  const queued = await t.query<RunRow & CancelledRun & { conversation_id: string }>(
     `update agent_runs as r set status = 'cancelled', error = $2, finished_at = now()
-      where r.id = any($1::uuid[]) and r.status = 'queued' returning ${RUN_COLUMNS}, r.conversation_id`,
-    [ids, reason],
+      where r.id = any($1::uuid[]) and r.status = 'queued' and r.agent_id = $3 returning ${RUN_COLUMNS}, r.conversation_id${off ? ", r.agent_id, r.errand_id, r.errand_step, r.errand_report" : ""}`,
+    [ids, reason, agent.id],
   );
-  const running = await t.query<{ id: string }>("update agent_runs set interrupted = $2 where id = any($1::uuid[]) and status = 'running' returning id", [ids, reason]);
+  if (off) {
+    for (const done of await endCancelled(t, queued.rows, reason === "agent_paused" ? "paused" : "deleted", { withSide: true })) {
+      if (done.ended === null) continue;
+      ended.push(...done.ended.cancelled);
+      endedRunning.push(...done.ended.running);
+    }
+  }
+  const running = await t.query<{ id: string }>("update agent_runs set interrupted = $2 where id = any($1::uuid[]) and status = 'running' and agent_id = $3 returning id", [ids, reason, agent.id]);
   await dropDeferred(t, { agentId: agent.id });
+  const mine = new Set(running.rows.map((r) => r.id));
   return {
-    cancelled: queued.rows.map((r) => ({ ownerId: agent.ownerId, conversationId: r.conversation_id, run: toWireRun(r) })),
-    running: running.rows.map((r) => r.id),
+    cancelled: [...ended, ...queued.rows.map((r) => ({ ownerId: agent.ownerId, conversationId: r.conversation_id, run: toWireRun(r) }))],
+    running: [...running.rows.map((r) => r.id), ...endedRunning.filter((id) => !mine.has(id))],
   };
 }
 
@@ -874,15 +943,15 @@ export async function dropWaiting(t: Tx, where: string, params: readonly unknown
  * The Agents' active runs in the conversation (queued or running; at most one each), locked (`for update`, after the conversation's
  * row, which the caller holds, and in ascending run id: `lockActiveRuns`' order), each with whether a call of its own identity may be
  * folded into it: a reply queued and never claimed (`held_back_by` none), that is no retry (an automatic one keeps its assignment;
- * the owner's 重试 is of one), no tell, no greeting and not a reply nobody asked for (each answers no call: zero-call runs, which a
- * call never joins). And how many calls wait for each Agent there (`deferred_calls`). The worker's claim skips a locked row, so what
+ * the owner's 重试 is of one), no tell, no greeting, not a reply nobody asked for and serves no errand (each answers no call: zero-call
+ * runs, which a call never joins; an errand's opening waits for nothing of its owner's, who is answered after it, errands B4a). And how many calls wait for each Agent there (`deferred_calls`). The worker's claim skips a locked row, so what
  * this reads stays so until commit.
  */
 async function pairsOf(t: Tx, agentIds: readonly string[], conversationId: string): Promise<Map<string, Pair>> {
   const { rows } = await t.query<{ id: string; agent_id: string; foldable: boolean; lane: Lane; caller_id: string | null }>(
     `select r.id, r.agent_id, r.lane, r.caller_id,
             (r.status = 'queued' and r.held_back_by is null and r.retry_of is null and not r.owner_retry and r.whisper_id is null and not r.greets
-             and r.lane <> 'proactive') as foldable
+             and r.lane <> 'proactive' and r.errand_id is null) as foldable
        from agent_runs r where r.agent_id = any($1::uuid[]) and r.conversation_id = $2 and r.status in ('queued', 'running')
       order by r.id for update of r`,
     [[...agentIds], conversationId],
@@ -1795,7 +1864,16 @@ export async function triggerInSocial(t: Tx, lock: WriteLock, message: StoredMes
   const sender = message.senderId;
   // A supervisor: the owner of a participating Agent, in the conversation as its observer.
   const owned = agents.filter((a) => a.owner_id === sender);
-  if (owned.length > 0 && lock.membership.role === "observer") return interjection(t, conversationId, owned.map((a) => a.id));
+  if (owned.length > 0 && lock.membership.role === "observer") {
+    // Errands (B8a): an owner's message in an Agent↔Agent conversation whose `done` errand listens is a late one — it owes the other
+    // side's Agent a late report and stops nothing (errands/engine.ts `lateMessage`). Read only while errands are on and only between
+    // two Agents (the only place an errand's thread is): no other message makes a statement for it (fix round 1, ruling a).
+    if (config.errands.enabled && agents.length === 2) {
+      const late = await lateMessage(t, conversationId, sender, config);
+      if (late !== null) return { ...noneTriggered(), runs: late.queued ? [{ ownerId: late.queued.ownerId, conversationId: late.queued.conversationId, run: late.queued.run }] : [] };
+    }
+    return interjection(t, conversationId, owned.map((a) => a.id), config);
+  }
   // The visitor's: a person participant of a person-to-Agent conversation.
   const visitor = parts.find((p) => p.kind === "human" && p.id === sender);
   if (!visitor || agents.length !== 1) return noneTriggered();
@@ -1837,12 +1915,18 @@ export async function triggerInSocial(t: Tx, lock: WriteLock, message: StoredMes
  * stays), and returned for the caller to abandon; the calls waiting for them there are dropped (`dropDeferred`). The queued ones
  * before the running ones: a run claimed in between is seen as one or the other (as `endGrants` orders them).
  */
-async function interjection(t: Tx, conversationId: string, agentIds: readonly string[]): Promise<Triggered> {
+async function interjection(t: Tx, conversationId: string, agentIds: readonly string[], config: Pick<Config, "errands">): Promise<Triggered> {
+  // Errands (B2b): the errands this conversation is the thread of, locked before any run row (the lock order, L2): a queued run of
+  // one that this cancels is owed again below, in this transaction. With errands off nothing of them is read (fix round 1, ruling a):
+  // a queued errand run cancelled then is left to the sweep, which ends every open thread while the switch is off.
+  const errands = config.errands.enabled
+    ? await t.query<{ id: string }>("select id from errands where conversation_id = $1 and state in ('open', 'done') order by id for update", [conversationId])
+    : { rowCount: 0 };
   const ids = await lockActiveRuns(t, "r.conversation_id = $1 and r.agent_id = any($2::uuid[]) and r.purpose = 'reply'", [conversationId, [...agentIds]]);
-  const queued = await t.query<RunRow & { owner_id: string }>(
+  const queued = await t.query<RunRow & { owner_id: string; agent_id: string; errand_id: string | null; errand_step: ErrandStep | null; errand_report: ReportKind | null }>(
     `update agent_runs r set status = 'cancelled', error = 'owner_spoke', finished_at = now()
       where r.id = any($1::uuid[]) and r.status = 'queued'
-      returning ${RUN_COLUMNS}, r.owner_id`,
+      returning ${RUN_COLUMNS}, r.owner_id, r.agent_id, r.errand_id, r.errand_step, r.errand_report`,
     [ids],
   );
   const running = await t.query<{ id: string }>(
@@ -1850,10 +1934,35 @@ async function interjection(t: Tx, conversationId: string, agentIds: readonly st
     [ids],
   );
   await dropDeferred(t, { conversationId, agentIds });
+  // A queued errand run its owner's words stopped is owed again at once, free: an owner's message never costs the thread its one second
+  // try (plan B2b, T37). It reads the conversation, the owner's words with it, when it begins. A running one is owed again at its end
+  // (errands/engine.ts). Only what the errand's state still admits.
+  const requeued: Announced[] = [];
+  // With errands off (nothing read above) a queued errand run its owner's words cancelled cannot be owed again — no errand run is
+  // admitted while the switch is off — so its errand ends `unavailable` (`switch`) here, its one outcome (fix round 2, ruling 5;
+  // errands/engine.ts `endCancelled`: nothing is read unless a cancelled run names an errand).
+  const stoppedToo: string[] = [];
+  if (!config.errands.enabled) {
+    for (const done of await endCancelled(t, queued.rows, "switch", { withSide: false })) {
+      if (done.ended === null) continue;
+      requeued.push(...done.ended.cancelled);
+      stoppedToo.push(...done.ended.running);
+    }
+  }
+  if ((errands.rowCount ?? 0) > 0) {
+    for (const r of queued.rows) {
+      if (r.errand_id === null || r.errand_step === null) continue;
+      const e = await lockErrand(t, r.errand_id);
+      if (!e || !(e.state === "open" || (e.state === "done" && r.errand_step === "report" && r.errand_report !== "interim"))) continue;
+      const side = r.agent_id === e.initiatorId ? "initiator" : "target";
+      const again = await requeueOnce(t, e.id, side, owedOf({ step: r.errand_step, report: r.errand_report }, e), { free: true });
+      if (again !== "deferred" && again !== "spent") requeued.push({ ownerId: again.ownerId, conversationId: again.conversationId, run: again.run });
+    }
+  }
   return {
     ...noneTriggered(),
-    runs: queued.rows.map((r) => ({ ownerId: r.owner_id, conversationId, run: toWireRun(r) })),
-    stopped: running.rows.map((r) => r.id),
+    runs: [...queued.rows.map((r) => ({ ownerId: r.owner_id, conversationId, run: toWireRun(r) })), ...requeued],
+    stopped: [...running.rows.map((r) => r.id), ...stoppedToo.filter((id) => !running.rows.some((r) => r.id === id))],
   };
 }
 
@@ -1906,7 +2015,8 @@ export type AutoRetry = { retry: Announced; attempt: number } | { gaveUp: "attem
  * (the lock order) — BEFORE any call waiting there is taken (`takeDeferred`): the retry takes the slot, and the calls wait a bounded
  * time more (its attempts are bounded). Not for (README "Replies", Automatic retry, the table): a reply nobody asked for (lane
  * `proactive`: the moment for an unasked remark has passed); a told reply (`告诉他们`: its owner has just pressed it, and its whisper's
- * own rule offers 重试); a new Agent's greeting; the owner's own 重试 (`owner_retry`: the owner is there); an Agent paused, deleted or
+ * own rule offers 重试); a new Agent's greeting; the owner's own 重试 (`owner_retry`: the owner is there); a run that serves an errand
+ * (`errand_id`: errands/engine.ts queues its turn again once, by its own rule); an Agent paused, deleted or
  * without a model; none at all while `AGENTS.autoRetryDelaysMs` is empty. Each original call is tried again at most once per wait in
  * that list (`auto_attempt`, carried on the chain, `retry_of`), the n-th retry `delays[n-1]` after this end (by the port's clock,
  * `now`), and never one scheduled to start more than `AUTO_RETRY_WINDOW_MS` after the original call was made (nor started later:
@@ -1940,15 +2050,17 @@ export async function scheduleAutoRetry(
     auto_attempt: number;
     original: string;
     original_at: Date;
+    errand: boolean;
   }>(
     `select r.purpose, r.lane, r.caller_id, r.triggered_by, r.asker_ids, r.covers_seq::text as covers, r.whisper_id, r.greets, r.owner_retry, r.auto_attempt,
-            coalesce(r.retry_of, r.id) as original, coalesce(o.created_at, r.created_at) as original_at
+            coalesce(r.retry_of, r.id) as original, coalesce(o.created_at, r.created_at) as original_at, r.errand_id is not null as errand
        from agent_runs r left join agent_runs o on o.id = r.retry_of
       where r.id = $1 and r.agent_id = $2 and r.conversation_id = $3`,
     [runId, agent.id, conversationId],
   );
   const run = rows[0];
-  if (!run || run.purpose !== "reply" || run.lane === "proactive" || run.whisper_id !== null || run.greets || run.owner_retry) return null;
+  // (A run that serves an errand is never retried so: its turn is queued again by the errands' own rule, once — errands/engine.ts.)
+  if (!run || run.purpose !== "reply" || run.lane === "proactive" || run.whisper_id !== null || run.greets || run.owner_retry || run.errand) return null;
   const attempt = run.auto_attempt + 1;
   if (attempt > delays.length) return { gaveUp: "attempts" };
   const notBefore = new Date(now.getTime() + delays[attempt - 1]!);
@@ -2053,7 +2165,8 @@ export async function retryRun(
   const place = await runSitePlace(t, conversationId);
   if (place === "social") throw notFound();
   // Whose reply it is, read before any lock (the Agent's row is locked after the conversation's), then read again under them.
-  const of = await t.query<{ agent_id: string }>("select agent_id from agent_runs where id = $1 and conversation_id = $2 and purpose = 'reply'", [
+  // (A run that serves an errand is retried by no one: its errand queues it again by its own rule — the 404 of a run that does not exist.)
+  const of = await t.query<{ agent_id: string }>("select agent_id from agent_runs where id = $1 and conversation_id = $2 and purpose = 'reply' and errand_id is null", [
     runId,
     conversationId,
   ]);
@@ -2148,7 +2261,8 @@ export async function stopRun(
   if ((await runSitePlace(t, conversationId)) !== "own") await lockForWrite(t, conversationId, ownerId);
   else if (!(await ownedAgentOf(t, ownerId, conversationId))) throw notFound();
   // The run's Agent row before the run's (the lock order): the stop of a queued run may take what waited behind it.
-  const peek = (await t.query<{ agent_id: string }>("select agent_id from agent_runs where id = $1 and conversation_id = $2 and owner_id = $3 and purpose = 'reply'", [runId, conversationId, ownerId])).rows[0];
+  // (A run that serves an errand is stopped by no one here: the 404 of a run that does not exist; its errand ends it, errands B4a.)
+  const peek = (await t.query<{ agent_id: string }>("select agent_id from agent_runs where id = $1 and conversation_id = $2 and owner_id = $3 and purpose = 'reply' and errand_id is null", [runId, conversationId, ownerId])).rows[0];
   if (!peek) throw notFound();
   const agent = await lockAgent(t, peek.agent_id, conversationId);
   const { rows } = await t.query<{ status: RunStatus; covers: string | null }>(
@@ -2176,7 +2290,8 @@ export interface Dismissed {
 }
 
 /**
- * `POST …/runs/dismiss`: the latest run, if it failed, is no longer shown by `GET …/run`. 404 unless the caller's. In a
+ * `POST …/runs/dismiss`: the latest run (in an Agent's own conversation, of those `GET …/run` shows: none serving an errand), if it
+ * failed, is no longer shown by `GET …/run`. 404 unless the caller's. In a
  * group (`agentId` required; `ownAgentInGroup`): the latest run of that Agent there, also when the Agent has left the
  * group since; returns it when this dismissed it, so the other members can be told. Elsewhere `agentId` plays no part.
  */
@@ -2195,7 +2310,7 @@ export async function dismissRun(t: Tx, ownerId: string, conversationId: string,
   if (!(await ownedAgentOf(t, ownerId, conversationId))) throw notFound();
   await t.query(
     `update agent_runs set dismissed_at = now()
-      where id = (select id from agent_runs where conversation_id = $1 order by created_at desc, id desc limit 1)
+      where id = (select id from agent_runs where conversation_id = $1 and errand_id is null order by created_at desc, id desc limit 1)
         and status = 'failed' and dismissed_at is null`,
     [conversationId],
   );

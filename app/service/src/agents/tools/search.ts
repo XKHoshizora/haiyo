@@ -250,7 +250,8 @@ async function look(t: Tx, deps: ToolDeps, scope: RunScope, o: { term: string; f
   // conversation the owner's messages its call shows, from `shownFrom`): its model has them already, and a question would
   // match itself (item E). Left out in the same statement, so the page and `more` count what is left.
   const answering = { runId: scope.id, conversationId: scope.conversationId, shownFrom: scope.shownFrom ?? null };
-  const rows = await searchRows(t, scope.agentId, { conversationIds, ...o, timeZone: deps.config.siteTimezone, window, answering, limit: SEARCH_RESULTS_MAX + 1 });
+  // Never an errand's report (`withoutReports`): a report is inert and in no Agent search (errands B3, T9).
+  const rows = await searchRows(t, scope.agentId, { conversationIds, ...o, timeZone: deps.config.siteTimezone, window, answering, withoutReports: true, limit: SEARCH_RESULTS_MAX + 1 });
   let ownerAsked = false;
   if (scope.place === "group" && rows.length === 0) {
     const asked = await t.query<{ only: boolean | null }>("select coalesce(asker_ids, '{}') = array[$2::uuid] as only from agent_runs where id = $1", [scope.id, scope.ownerId]);

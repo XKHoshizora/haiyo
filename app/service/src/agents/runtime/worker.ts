@@ -155,7 +155,15 @@ interface Round {
   opened: boolean;
   /** Whether any text or thinking came in this round (what decides whether a failure without a status is passing). */
   said: boolean;
+  /** The gateway made this round's request again without an earlier reply's replayed tool use (`replay_lowered`). */
+  lowered?: boolean;
 }
+
+/**
+ * Errands (fix round 1, ruling i): what the worker tells the port, in a reply or an acknowledgement, of the requests that were answered —
+ * `Reply.replayed` (Step 0 fix round 3), false when none of them reached the model with the earlier replies' replayed tool use.
+ */
+type Answered = Pick<Reply, "replayed">;
 
 /** A reply that can make no further call: what it wrote stands, as cut. */
 const CUT_SHORT: Finished = { usage: null, truncated: true, toolCalls: [], assistant: [], toolsRefused: false };
@@ -355,6 +363,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     let status: number | undefined;
     let opened = false;
     let spoke = false;
+    let lowered = false;
     try {
       if (why === null) {
         opened = true;
@@ -372,6 +381,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
           if (event.type === "replay_lowered") {
             const site = request.upstreamId?.startsWith("site:") ? { model: request.upstreamId.slice("site:".length) } : {};
             log.info({ metric: "replay_lowered", protocol: request.protocol, ...site }, "agent run: a request carrying earlier tool calls was refused; it was made again without them");
+            lowered = true;
             continue;
           }
           if (event.delta !== "") spoke = true;
@@ -399,7 +409,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       clearTimeout(deadline);
       shutdown.removeEventListener("abort", onShutdown);
     }
-    return { finished, failure, ...(status === undefined ? {} : { status }), why: why as Interruption | null, opened, said: spoke };
+    return { finished, failure, ...(status === undefined ? {} : { status }), why: why as Interruption | null, opened, said: spoke, ...(lowered ? { lowered } : {}) };
   }
 
   /**
@@ -451,10 +461,11 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
    * reply starts again (its text and reasoning are that message's, or nothing); refused, or failing (only the log hears
    * of a failure), what it said stays the reply's. Whether it was posted.
    */
-  async function acknowledge(run: RunTicket, out: ReplyStream): Promise<boolean> {
+  async function acknowledge(run: RunTicket, out: ReplyStream, answered: Answered = {}): Promise<boolean> {
     out.flushNow();
     try {
-      const posted = await port.acknowledge(run, { text: cleanModelText(out.text), reasoning: cleanModelText(out.reasoning) });
+      const said: Parameters<AgentPort["acknowledge"]>[1] = { text: cleanModelText(out.text), reasoning: cleanModelText(out.reasoning), ...answered };
+      const posted = await port.acknowledge(run, said);
       if (posted !== "refused") out.restart();
       return posted === "posted";
     } catch (err) {
@@ -498,6 +509,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     noAnswer: RunEnd = UNAVAILABLE,
     looked: LookupFields = {},
     trace: readonly ToolTrace[] = [],
+    answered: Answered = {},
   ): Promise<void> {
     const { finished, failure, why } = last;
     // The service is closing: nothing is posted, and the run is ended here as recovery would end it (no charge).
@@ -528,7 +540,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     if (finished === null && why === "stop") {
       // Stopped by its owner (or by a pause or delete, which `post` and `finish` find out): what was said so far.
       if (!said) return finish(run, { status: "stopped" }, usage, fallback);
-      const posted = await post(run, { text, reasoning, stopped: true, truncated: false, ...looked });
+      const posted = await post(run, { text, reasoning, stopped: true, truncated: false, ...looked, ...answered });
       // All it said was inside a persona block it never finished (in a group, also: it only thought, or said only the
       // mark and labels): as a stop with nothing said.
       if (posted === "empty") return finish(run, { status: "stopped" }, usage, fallback);
@@ -545,7 +557,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
           : failedEnd("provider_unavailable", { kind: "nothing" });
     if (!said) return failed(nothing());
     const toolCalls = finished !== null && trace.length > 0 ? { toolCalls: trace } : {};
-    const posted = await post(run, { text, reasoning, stopped: false, truncated: finished === null || finished.truncated, ...looked, ...toolCalls });
+    const posted = await post(run, { text, reasoning, stopped: false, truncated: finished === null || finished.truncated, ...looked, ...toolCalls, ...answered });
     // All it said was inside a persona block that a limit cut off (in a group, also: it only thought, or said only the
     // mark and labels): as an answer that said nothing — it had produced something, so it is never passing.
     if (posted === "empty") return failed(finished === null && noAnswer === UNAVAILABLE ? failedEnd("took_too_long", { kind: "timeout", progress: true }) : noAnswer);
@@ -677,6 +689,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     let final = false;
     /** The upstream refused a later round: the reply is asked for once more as one without tools (`prepared.call`). */
     let plain = false;
+    /** A round so far was answered with the earlier replies' replayed tool use reaching the model (`Answered`, ruling i). */
+    let replayed = false;
     let unusable = false;
     /** `toolsWorked` was told of this reply. */
     let worked = false;
@@ -748,6 +762,9 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       if (patient) deadline += Date.now() - calledAt;
       const { finished } = round;
       if (round.said) progress = true;
+      // A round answered with the earlier replies' replayed tool use as the request carried it: not the plain call (it sends none),
+      // not one the gateway made again without it (`lowered`), not one whose upstream refused the tools (answered without them).
+      if (round.opened && (round.said || finished !== null) && !plain && round.lowered !== true && finished?.toolsRefused !== true) replayed = true;
       const input = plain
         ? prepared.inputChars
         : prepared.inputChars + estimateTokens(toolsText + (steps.length > 0 ? JSON.stringify(steps) : "") + (final ? `\n\n${FINAL_LINE}` : ""), bounds.ratio);
@@ -795,7 +812,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       }
       // Work follows: what the reply said before it, when it shows anything, is posted at once as its acknowledgement —
       // one per reply — and the answer is what it says after it.
-      if (!acknowledged && hasVisibleText(cleanModelText(out.text))) acknowledged = await acknowledge(run, out);
+      if (!acknowledged && hasVisibleText(cleanModelText(out.text))) acknowledged = await acknowledge(run, out, replayed ? {} : { replayed });
       if (acknowledged) progress = true;
 
       guard.roundDone();
@@ -912,7 +929,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     quiet();
     log.info({ metric: "tool_rounds", runId: run.id, ...tally, final }, "agent run: its tool rounds");
     const estimate = meter.estimated();
-    return conclude(run, out, { ...ending.last, progress }, meter.usage(), estimate, estimate, ending.noAnswer, looked.fields(), trace);
+    return conclude(run, out, { ...ending.last, progress }, meter.usage(), estimate, estimate, ending.noAnswer, looked.fields(), trace, replayed ? {} : { replayed });
   }
 
   function track(run: RunTicket): Promise<void> {

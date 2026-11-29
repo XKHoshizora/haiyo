@@ -5,7 +5,7 @@ import { findDownloadable, type Downloadable } from "../attachments/store.ts";
 import { currentMembership, VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Queryable } from "../db.ts";
 import { IMAGE_TOKENS, pdfTokens } from "../metering/prices.ts";
-import { notAcknowledgement, type AttachmentRef } from "../messages/model.ts";
+import { notAcknowledgement, notReport, type AttachmentRef } from "../messages/model.ts";
 import { postingRun } from "../messages/read.ts";
 import type { ModelCall } from "../models/gateway.ts";
 import type { Resolved } from "../models/resolve.ts";
@@ -31,7 +31,9 @@ import { originOnlySql } from "./origin.ts";
 import type { AgentRow } from "./store.ts";
 import type { RunRefs } from "./tools/refs.ts";
 import { baseOf, countPlaced, readSummary, shownSummary, stayOf, type PlacedReader, type Summary } from "./summary/store.ts";
-import { hasExcerpt, mostRecent, withReplay, type ReplayFacts, type ReplayScope } from "./replay.ts";
+import { hasExcerpt, mostRecent, toolCallsOf, withReplay, type AskedFacts, type ReplayFacts, type ReplayScope } from "./replay.ts";
+import { ASK_AGENT } from "./tools/ask.ts";
+import { withoutLinksAndCalls } from "../errands/text.ts";
 import { siteDateTime } from "./tools/clock.ts";
 import { hasVisibleText } from "../schemas.ts";
 import {
@@ -343,7 +345,8 @@ export async function askerLine(q: Queryable, runId: string): Promise<number> {
  * `covers_seq` alone when not known — a call `runs.ts dropRefusedCalls` dropped is in neither), those that are text or
  * file messages the Agent can see (`VISIBLE_JOIN`) — one at or before the run's line
  * `line` (`askerLine`) only when it has text: it is shown even there, but as its text only (fix round 3: not its file).
- * What it was asked is answered, whoever spoke since. None: nothing is left to answer.
+ * Never an errand's report (`notReport`: a report is inert, and no run reads it as what it is asked). What it was asked is
+ * answered, whoever spoke since. None: nothing is left to answer.
  */
 export async function callsSeen(q: Queryable, agentId: string, runId: string, line: number): Promise<number[]> {
   const { rows } = await q.query<{ seq: string }>(
@@ -352,7 +355,7 @@ export async function callsSeen(q: Queryable, agentId: string, runId: string, li
        join messages m on m.conversation_id = r.conversation_id
         and m.seq = any(case when ${originOnlySql("r")} then array[r.origin_seq] else coalesce(r.call_seqs, array[r.covers_seq]) end)
        ${VISIBLE_JOIN}
-      where r.id = $2 and m.kind in ('text', 'file') and (m.body -> 'fixed') is distinct from 'true'::jsonb
+      where r.id = $2 and m.kind in ('text', 'file') and (m.body -> 'fixed') is distinct from 'true'::jsonb and ${notReport("m")}
         and (m.seq > $3 or coalesce(m.body ->> 'text', '') <> '')
       order by m.seq`,
     [agentId, runId, line],
@@ -380,13 +383,19 @@ interface Loaded {
    * Its entry with the attachment labels numbered by `refs` (its quote's file, then its own), or without numbers (null);
    * `real`: with its web results' stored excerpt (replay.ts `REAL_REPLIES`).
    */
-  build: (refs: RunRefs | null, real?: boolean) => ContextEntry;
+  build: (refs: RunRefs | null, real?: boolean, asked?: boolean) => ContextEntry;
   /**
    * It returns with its calls (`ContextRun.replay`) and stored a web excerpt (replay.ts `hasExcerpt`);
    * `real`: it is among the most recent such (`mostRecent`, `loadContext`), and is built showing that excerpt.
    */
   excerpt: boolean;
   real: boolean;
+  /**
+   * Errands (B11): it returns with an `ask_agent` call (replay.ts); `asked`: it is among the 2 newest such (`mostRecent`, `loadContext`),
+   * and is built with its errand's reports when its call is the thread's latest.
+   */
+  ask: boolean;
+  asked: boolean;
   seq: number;
   /** The owner's message: its seq. The Agent's reply: the seq its run had covered when it began. */
   answers: number;
@@ -431,6 +440,8 @@ interface MessageRow {
    * message's id, when it was posted, and its body's `toolCalls`, `webSources` and `webCites` as stored. Null otherwise.
    */
   message_id: string | null;
+  /** Errands (B11): the run that posted it (`postingRun`), read with `message_id`: an `ask_agent` call's errand is found by it. */
+  run_id: string | null;
   created_at: Date | null;
   tool_calls: unknown;
   web_sources: unknown;
@@ -459,6 +470,64 @@ export const toAttachment = (a: AttachmentRef, seq: number, conversationId: stri
 const inGroupNow = (ms: string): string =>
   `${ms}.left_seq is null and not exists (select 1 from agents gone where gone.principal_id = ${ms}.principal_id and gone.deleted_at is not null)`;
 
+/** Errands (B11): what is read of a reply's `ask_agent` call (`askFacts`). */
+interface AskRow {
+  run_id: string;
+  outcome: string;
+  state: string | null;
+  end_reason: string | null;
+  to_handle: string | null;
+  latest: boolean;
+  reports: Array<{ kind: string; text: string }>;
+}
+
+/** A stored body holds an `ask_agent` call (replay.ts `toolCallsOf`). */
+const holdsAsk = (toolCalls: unknown): boolean => (toolCallsOf(toolCalls) ?? []).some((c) => c.name === ASK_AGENT);
+
+/**
+ * Errands (B11; v2 §3.5): the facts of the `ask_agent` calls of the replies `rows` holds, by the run that posted each — ONE statement, made
+ * only when one of them returns with such a call (no other request pays anything). The run's instruction (`errand_instructions` at the
+ * own conversation and the highest seq of the run's calls: the service's idempotency key, fix round 3 ruling 4), its errand when it made one of this Agent's from this conversation (whom it went to,
+ * its state or how it ended), whether that instruction is its thread's latest, and that Agent's own reports to its owner (the initiator's
+ * side), the newest `3`. Nothing of S is read: no message, no note, nothing of the other side's.
+ */
+async function askFacts(q: Queryable, run: ContextRun, rows: readonly MessageRow[]): Promise<Map<string, AskRow>> {
+  const runIds = [...new Set(rows.flatMap((r) => (r.run_id !== null && r.sender_id === run.agentId && holdsAsk(r.tool_calls) ? [r.run_id] : [])))];
+  const out = new Map<string, AskRow>();
+  if (runIds.length === 0) return out;
+  // Fix round 3, ruling 4: the instruction is found by what it was — the service's idempotency key, (own conversation, the highest seq of
+  // the calls the reply answered: its posting run's `call_seqs`), unique in `errand_instructions` — never by which run asked: a reply
+  // retried (重试, a new run for the same calls) after its ask succeeded is posted under another run's id and is the same instruction.
+  const { rows: found } = await q.query<AskRow>(
+    `select r.id::text as run_id, i.outcome, e.state, e.end_reason, ${handleOf("tp")} as to_handle,
+            e.id is not null and not exists (select 1 from errand_instructions j
+                                             where j.errand_id = e.id and (j.created_at, j.id) > (i.created_at, i.id)) as latest,
+            coalesce((select json_agg(json_build_object('kind', p.kind, 'text', p.text) order by p.n)
+                        from (select p.kind, p.text, p.n from errand_reports p where p.errand_id = e.id and p.side = 'initiator'
+                               order by p.n desc limit 3) p), '[]'::json) as reports
+       from agent_runs r
+       join errand_instructions i on i.own_conversation_id = r.conversation_id
+                                 and i.max_seq = (select max(s) from unnest(r.call_seqs) as s)
+       left join errands e on e.id = i.errand_id and e.initiator_id = $2 and e.own_conversation_id = $3
+       left join principals tp on tp.id = e.target_id
+      where r.id = any($1::uuid[]) and r.agent_id = $2 and r.conversation_id = $3`,
+    [runIds, run.agentId, run.conversationId],
+  );
+  for (const f of found) out.set(f.run_id, f);
+  return out;
+}
+
+/**
+ * An `ask_agent` call's facts for its replay (replay.ts `AskedFacts`): whom its errand went to, its status (the state; how it ended,
+ * once ended; the call's outcome when it made none) and, when `asked` (one of the 2 newest replies that hold one) and its call is its
+ * thread's latest, the reports — each through `withoutLinksAndCalls` (no address to follow, nobody to call).
+ */
+function askedOf(f: AskRow, asked: boolean): AskedFacts {
+  const status = f.state === null ? f.outcome : f.state === "ended" ? (f.end_reason ?? "ended") : f.state;
+  const reports = asked && f.latest ? f.reports.map((r) => ({ kind: r.kind, text: withoutLinksAndCalls(r.text) })).filter((r) => r.text.trim() !== "") : [];
+  return { to: f.state === null ? null : f.to_handle, status, ...(reports.length > 0 ? { reports } : {}) };
+}
+
 /**
  * Up to `limit` messages the Agent can see with seq before `before`, newest first: text and file messages (not notices,
  * not the fixed greeting) that belong after the topic start `from` — in its own conversation the owner's, in a group
@@ -480,6 +549,9 @@ const inGroupNow = (ms: string): string =>
  * With `run.replay` (its own conversation, a reply offered tools), a reply of the Agent's that kept its calls returns
  * with them (agents/replay.ts `replayOf`: each call and a placeholder of stored facts, never what was found) when this
  * request offers every tool they call; anything else of a body — or a body read for anyone else — is never read here.
+ * An errand's report (`notReport`) is never read here at all — neither as a message nor as the quote of one (an owner's reply to a
+ * report shows its own text only, as a quote the Agent cannot see does): a report is inert, never the Agent's own words to a later
+ * run (errands; it returns only inside a replayed `ask_agent` call, B11).
  * `more`: as many as `limit` (there may be older ones).
  */
 async function loadPage(
@@ -502,6 +574,7 @@ async function loadPage(
             m.body -> 'replyToSeq' as reply_to, r.covers_seq::text as answers, ${notAcknowledgement("m")} as placed,
             pp.persona as proposal_persona, pp.intro as proposal_intro, pp.field as proposal_field,
             case when $11::boolean and m.sender_id = $1 then m.id::text end as message_id,
+            case when $11::boolean and m.sender_id = $1 then r.id::text end as run_id,
             case when $11::boolean and m.sender_id = $1 then m.created_at end as created_at,
             case when $11::boolean and m.sender_id = $1 then m.body -> 'toolCalls' end as tool_calls,
             case when $11::boolean and m.sender_id = $1 then m.body -> 'webSources' end as web_sources,
@@ -511,7 +584,7 @@ async function loadPage(
        left join agent_runs r on m.sender_id = $1 and ${postingRun("m", "r")}
        left join persona_proposals pp on pp.message_id = m.id and pp.agent_id = $1 and m.sender_id = $1 and not $8::boolean
       where m.conversation_id = $2 and ($4::bigint is null or m.seq < $4::bigint)
-        and m.kind in ('text', 'file') and (m.body -> 'fixed') is distinct from 'true'::jsonb
+        and m.kind in ('text', 'file') and (m.body -> 'fixed') is distinct from 'true'::jsonb and ${notReport("m")}
         and ((m.seq > $3 and coalesce(r.covers_seq, m.seq) > $3) or m.seq = any($9::bigint[]))
         and (m.sender_id = $6 or ($8::boolean and m.sender_id <> $1) or coalesce(r.covers_seq, m.seq) <= $5)
         and ($10::bigint is null or m.seq <= $10::bigint or (m.sender_id = $1 and r.covers_seq is not null and r.covers_seq <= $10::bigint))
@@ -541,7 +614,7 @@ async function loadPage(
     const quoted = await q.query<{ seq: string; text: string | null; attachment: AttachmentRef | null }>(
       `select m.seq::text as seq, m.body ->> 'text' as text, m.body -> 'attachment' as attachment
          from messages m ${VISIBLE_JOIN}
-        where m.conversation_id = $2 and m.seq = any($3::bigint[]) and m.seq > $4`,
+        where m.conversation_id = $2 and m.seq = any($3::bigint[]) and m.seq > $4 and ${notReport("m")}`,
       [run.agentId, run.conversationId, quotedSeqs, run.group?.after ?? 0],
     );
     for (const r of quoted.rows) {
@@ -549,6 +622,9 @@ async function loadPage(
       else if (r.attachment) quotedFiles.set(Number(r.seq), r.attachment);
     }
   }
+  // Fix round 3, ruling 6: only a request offered `ask_agent` reads what its asks did. One not offered it (errands off, `onlyOwners`) shows
+  // an asking reply as its text alone (replay.ts `replayOf`: a call to a tool not offered) and pays nothing for it.
+  const asks = run.replay === undefined || !run.replay.tools.has(ASK_AGENT) ? new Map<string, AskRow>() : await askFacts(q, run, rows);
   const loaded = rows.flatMap((r): Loaded[] => {
     const role = r.sender_id === run.agentId ? "assistant" : group || r.sender_id === run.ownerId ? "user" : null;
     if (role === null) return [];
@@ -565,7 +641,8 @@ async function loadPage(
         ? { messageId: r.message_id, day: siteDateTime(r.created_at, scope.timeZone).date, webSources: r.web_sources, webCites: r.web_cites }
         : null;
     const ack = scope !== undefined && role === "assistant" && !r.placed;
-    const build = (refs: RunRefs | null, real = false): ContextEntry => {
+    const askRow = r.run_id === null ? undefined : asks.get(r.run_id);
+    const build = (refs: RunRefs | null, real = false, asked = false): ContextEntry => {
       const quote = quotedText ?? (quotedFile && replyTo !== null ? attachmentLabel(toAttachment(quotedFile, replyTo, run.conversationId, refs)) : null);
       const text = entryText(r.text ?? "", quote);
       const plain: ContextEntry = {
@@ -574,10 +651,12 @@ async function loadPage(
         attachment: r.attachment ? toAttachment(r.attachment, seq, run.conversationId, refs) : null,
         ...(ack ? { ack: true as const } : {}),
       };
-      const entry = scope === undefined || facts === null ? plain : withReplay(plain, r.tool_calls, facts, scope, real);
+      const withAsk = facts === null || askRow === undefined ? facts : { ...facts, asked: askedOf(askRow, asked) };
+      const entry = scope === undefined || withAsk === null ? plain : withReplay(plain, r.tool_calls, withAsk, scope, real);
       return calls?.has(seq) ? { ...entry, pinned: true as const } : entry;
     };
     const excerpt = facts !== null && hasExcerpt(r.tool_calls);
+    const ask = facts !== null && holdsAsk(r.tool_calls);
     const quoted = quotedText !== undefined || quotedFile !== undefined;
     const speaker =
       group && role === "user"
@@ -591,7 +670,7 @@ async function loadPage(
             called: calls?.has(seq) ?? false,
           }
         : null;
-    return [{ entry: build(null), build, excerpt, real: false, seq, answers: r.answers === null ? seq : Number(r.answers), reply: r.answers !== null, placed: r.placed, speaker }];
+    return [{ entry: build(null), build, excerpt, real: false, ask, asked: false, seq, answers: r.answers === null ? seq : Number(r.answers), reply: r.answers !== null, placed: r.placed, speaker }];
   });
   return { loaded, oldest: rows.length > 0 ? Number(rows[rows.length - 1]!.seq) : null, more: rows.length === limit };
 }
@@ -736,6 +815,12 @@ export async function loadContext(
     l.real = true;
     l.entry = l.build(null, true);
   }
+  // Errands (B11): of the replies that return with an `ask_agent` call, the 2 newest show their thread's reports (when theirs is its
+  // latest call); the older show whom it went to, its status and the day only.
+  for (const l of mostRecent(ordered, (l) => l.ask)) {
+    l.asked = true;
+    l.entry = l.build(null, l.real, true);
+  }
   let entries = ordered.map((l) => shown(l, mark));
   // The summary's passage goes first when, with it, the newest message would not fit whole (the mark, drawn with it there,
   // is in no part of what is left).
@@ -760,7 +845,7 @@ export async function loadContext(
     for (const l of kept) for (const said of [l.entry.text, l.entry.attachment?.name ?? "", l.speaker?.name ?? "", l.speaker?.handle ?? ""]) run.refs.plant(said);
     // An earlier reply's replayed calls and results too: their inputs and sentences are text it is shown (R2-m3).
     for (const l of kept) for (const round of l.entry.replay ?? []) for (const p of [...round.calls, ...round.results]) run.refs.plant(partText(p)!);
-    for (const at of could.shownAt()) ordered[at]!.entry = ordered[at]!.build(run.refs, ordered[at]!.real);
+    for (const at of could.shownAt()) ordered[at]!.entry = ordered[at]!.build(run.refs, ordered[at]!.real, ordered[at]!.asked);
     entries = ordered.map((l) => shown(l, mark));
     could = new ContextPlan(entries, budget, ratio);
     could.keepOlder();
@@ -907,6 +992,20 @@ export async function loadSocialScene(q: Queryable, agent: Pick<AgentRow, "id" |
     other: { id: other.id, name: other.name, handle: other.handle, kind: other.kind },
     owners: owners.rows.map((o) => ({ id: o.id, displayName: o.display_name })),
   };
+}
+
+/**
+ * Errands (B6b; plan D28): whose Agent asks for whom in errand `errandId`'s conversation, for Y's answer (`socialSystemText`'s
+ * `askedBy`): the initiating Agent's display name and its owner's, as they are now. A plain read.
+ */
+export async function askedByOf(q: Queryable, errandId: string): Promise<{ agent: string; onBehalfOf: string } | null> {
+  const { rows } = await q.query<{ agent: string; owner: string }>(
+    `select px.display_name as agent, pa.display_name as owner
+       from errands e join principals px on px.id = e.initiator_id join principals pa on pa.id = e.owner_id
+      where e.id = $1`,
+    [errandId],
+  );
+  return rows[0] ? { agent: rows[0].agent, onBehalfOf: rows[0].owner } : null;
 }
 
 /**

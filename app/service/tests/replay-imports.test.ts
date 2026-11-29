@@ -1,7 +1,10 @@
 // The search tool first: it starts the chain search.ts → agents/context.ts → agents/replay.ts that once closed a cycle.
 import { SEARCH_MESSAGES } from "../src/agents/tools/search.ts";
 import { describe, expect, it } from "vitest";
-import { REFUSAL_SENTENCES, REPLAY_TOOLS } from "../src/agents/replay.ts";
+import { REFUSAL_SENTENCES, REPLAY_TOOLS, storedToolCalls } from "../src/agents/replay.ts";
+import { OVER_CAP, UNUSABLE } from "../src/agents/runtime/loop.ts";
+import type { ToolTrace } from "../src/agents/runtime/port.ts";
+import { ASK_AGENT } from "../src/agents/tools/ask.ts";
 import { QUERY_TOO_SHORT, SEARCH_TIMEOUT } from "../src/agents/tools/search-words.ts";
 import { SEARCH_WEB } from "../src/agents/tools/web/tool.ts";
 
@@ -13,9 +16,15 @@ import { SEARCH_WEB } from "../src/agents/tools/web/tool.ts";
  */
 describe("replay.ts's tables, whatever is loaded first", () => {
   it("name every step-1 tool and hold every refusal sentence: nothing an import cycle left unset", () => {
-    expect(REPLAY_TOOLS).toEqual([SEARCH_WEB, SEARCH_MESSAGES, "current_time"]);
+    // Errands B11 (v2 §3.5): `ask_agent` joins the tools whose calls return. It counts against none of the step-1 caps (one a reply);
+    // its name comes from tools/ask.ts, a leaf (types and runtime/loop.ts only). A refused call of it (no errands built, its cap, a
+    // repeat) keeps `UNUSABLE`, 「这个请求无法执行。」, and replays as that with `REFUSAL_NOTE`: no sentence of its own is kept.
+    expect(REPLAY_TOOLS).toEqual([SEARCH_WEB, SEARCH_MESSAGES, "current_time", ASK_AGENT]);
+    expect(ASK_AGENT).toBe("ask_agent");
     expect(REPLAY_TOOLS.every((name) => typeof name === "string")).toBe(true);
     expect([...REFUSAL_SENTENCES].every((s) => typeof s === "string" && s !== "")).toBe(true);
-    expect([REFUSAL_SENTENCES.has(SEARCH_TIMEOUT), REFUSAL_SENTENCES.has(QUERY_TOO_SHORT)]).toEqual([true, true]);
+    expect([REFUSAL_SENTENCES.has(SEARCH_TIMEOUT), REFUSAL_SENTENCES.has(QUERY_TOO_SHORT), REFUSAL_SENTENCES.has(UNUSABLE)]).toEqual([true, true, true]);
+    const refusedAsk = storedToolCalls([{ name: ASK_AGENT, round: 1, outcome: "refused", said: OVER_CAP } as ToolTrace], null, 10);
+    expect(refusedAsk).toEqual([{ name: ASK_AGENT, round: 1, outcome: "refused", error: UNUSABLE }]);
   });
 });

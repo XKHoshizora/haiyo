@@ -245,6 +245,12 @@ export async function admitRun(
    */
   now: Date | (() => Date),
   lastCallMicro = 0n,
+  /**
+   * Errands (B6a; plan X9): what else the run is held to at admission, asked with the moment of admission once the owner's account is
+   * locked and before anything is admitted — an errand's answer meets its asker's numbers (`askerAdmissible`). It throws to refuse,
+   * and then nothing is written. Absent: nothing more is asked (every other run, exactly as before).
+   */
+  hook?: (at: Date) => Promise<void>,
 ): Promise<Admission> {
   const { rows } = await t.query<{
     owner_id: string;
@@ -263,6 +269,7 @@ export async function admitRun(
   // A reply somebody other than the Agent's owner caused meets the owner's one number (`othersAdmissible`).
   const others: OthersLane | null = run.lane !== "own" && run.agent_id !== null ? run.lane : null;
   const at = typeof now === "function" ? (await lockAccount(t, ownerId), now()) : now;
+  if (hook) await hook(at);
   const admission = await admit(t, config, ownerId, resolved, inputTokensEstimate, at, run.purpose, lastCallMicro, runId, others);
   await t.query(
     `update agent_runs set source = $2, model = $3, charge_to = $4, hold_micro = $5, hold_over_micro = $6, money_rule = 1, reasoning = $7,

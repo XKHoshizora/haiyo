@@ -6,6 +6,7 @@ import type { ContextEntry, ReplayRound } from "./runtime/context.ts";
 import { UNUSABLE } from "./runtime/loop.ts";
 import type { ToolTrace } from "./runtime/port.ts";
 import { cleanText, TOOL_MATERIAL } from "./runtime/prompt.ts";
+import { ASK_AGENT } from "./tools/ask.ts";
 import { CURRENT_TIME } from "./tools/clock.ts";
 import { takeCites, type RunRefs } from "./tools/refs.ts";
 import { BAD_DATE, QUERY_TOO_LONG, QUERY_TOO_SHORT, SEARCH_BUSY, SEARCH_MESSAGES, SEARCH_TIMEOUT } from "./tools/search-words.ts";
@@ -49,8 +50,23 @@ export const EXCERPTS_MAX = 3;
 export const EXCERPT_TITLE_MAX_WEIGHT = 20;
 export const EXCERPT_SNIPPET_MAX_WEIGHT = 40;
 
-/** The tools whose calls return (step 1): a reply that called any other returns as its text alone. */
-export const REPLAY_TOOLS: readonly string[] = [SEARCH_WEB, SEARCH_MESSAGES, CURRENT_TIME];
+/**
+ * The tools whose calls return (step 1; errands B11: `ask_agent`, v2 §3.5): a reply that called any other returns as its text alone. An
+ * `ask_agent` call is kept with no input (it takes none) and counted apart from the step-1 caps: at most one a reply (its own cap).
+ */
+export const REPLAY_TOOLS: readonly string[] = [SEARCH_WEB, SEARCH_MESSAGES, CURRENT_TIME, ASK_AGENT];
+
+/**
+ * Errands (B11; v2 §3.5): what a replayed `ask_agent` result holds. Of the thread's latest call in the 2 newest replies that hold one
+ * (the context's choice, agents/context.ts), its Agent's own reports — at most `ASK_REPORTS_MAX`, the newest, each cut to
+ * `ASK_REPORT_MAX_WEIGHT` as JSON text — under the material sentence; whom it went to (`to`, a handle, cut to `ASK_TO_MAX_WEIGHT`).
+ * The whole result weighs at most `ASK_REAL_RESULT_MAX_WEIGHT` (with reports) or `RESULT_MAX_WEIGHT` (without), by construction.
+ */
+export const ASK_REPORTS_MAX = 3;
+export const ASK_REPORT_MAX_WEIGHT = 200;
+export const ASK_TO_MAX_WEIGHT = 40;
+/** A status this module says for a call nothing is known of (no instruction row: the call was refused before the service, `not_now`, …). */
+export const ASK_NOT_STARTED = "not_started";
 
 /** A stored call's input, as JSON text, weighs at most this (metering/tokens.ts `weight`, escaping counted). */
 export const INPUT_MAX_WEIGHT = 60;
@@ -62,6 +78,8 @@ const FROM_MAX_WEIGHT = 20;
  */
 export const RESULT_MAX_WEIGHT = 100;
 export const REAL_RESULT_MAX_WEIGHT = 340;
+/** An `ask_agent` result with its reports (`ASK_REPORTS_MAX` × (`ASK_REPORT_MAX_WEIGHT` + its kind) + the sentence and the rest). */
+export const ASK_REAL_RESULT_MAX_WEIGHT = 800;
 /** The most sites a web search's placeholder names, and the longest a site is (whole labels from the right). */
 export const SITES_MAX = 3;
 export const SITE_MAX_CHARS = 30;
@@ -141,7 +159,11 @@ export const REFUSAL_SENTENCES: ReadonlySet<string> = new Set([
 ]);
 
 /** The input keys each tool's stored input keeps, in order (string values only). */
-const INPUT_KEYS: Readonly<Record<string, readonly string[]>> = { [SEARCH_WEB]: ["query"], [SEARCH_MESSAGES]: ["query", "from", "before", "after"], [CURRENT_TIME]: [] };
+const INPUT_KEYS: Readonly<Record<string, readonly string[]>> = { [SEARCH_WEB]: ["query"], [SEARCH_MESSAGES]: ["query", "from", "before", "after"], [CURRENT_TIME]: [], [ASK_AGENT]: [] };
+/** The tools whose calls take no input (a refused one replays as `{}`, not as a redacted query). */
+const NO_INPUT: ReadonlySet<string> = new Set([CURRENT_TIME, ASK_AGENT]);
+/** Of a list of calls, how many are `ask_agent`'s and how many count against the step-1 caps. */
+const asksIn = (calls: ReadonlyArray<{ name: string }>): number => calls.filter((c) => c.name === ASK_AGENT).length;
 const inputKeys = (name: string): readonly string[] => (Object.hasOwn(INPUT_KEYS, name) ? INPUT_KEYS[name]! : []);
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -186,7 +208,8 @@ function keptInput(name: string, input: unknown, refs: RunRefs | null): Record<s
  * web searches: the excerpts add at most 3 × 3 × (20 + 40) = 540 weight (≤ 1 620 bytes of JSON text) to the body.
  */
 export function storedToolCalls(trace: readonly ToolTrace[], refs: RunRefs | null, maxCalls: number): StoredToolCall[] | null {
-  if (trace.length === 0 || trace.length > Math.min(maxCalls, CALLS_MAX) || !trace.every((c) => REPLAY_TOOLS.includes(c.name))) return null;
+  const asks = asksIn(trace);
+  if (trace.length === 0 || asks > 1 || trace.length - asks > Math.min(maxCalls, CALLS_MAX) || !trace.every((c) => REPLAY_TOOLS.includes(c.name))) return null;
   if (!trace.every((c, i) => Number.isSafeInteger(c.round) && c.round >= 1 && c.round <= ROUNDS_MAX && (i === 0 || c.round >= trace[i - 1]!.round))) return null;
   return trace.map((c): StoredToolCall => {
     if (c.outcome !== "ok") return { name: c.name, round: c.round, outcome: "refused", error: c.said !== undefined && REFUSAL_SENTENCES.has(c.said) ? c.said : UNUSABLE };
@@ -213,7 +236,7 @@ function storedCall(v: unknown): StoredToolCall | null {
     if (!keys.includes(key) || typeof value !== "string") return null;
     input[key] = value;
   }
-  if ((name !== CURRENT_TIME && typeof input.query !== "string") || weight(JSON.stringify(input)) > INPUT_MAX_WEIGHT) return null;
+  if ((!NO_INPUT.has(name) && typeof input.query !== "string") || weight(JSON.stringify(input)) > INPUT_MAX_WEIGHT) return null;
   if (name === SEARCH_MESSAGES) return isCount(v.found, FOUND_MAX) ? { name, round, outcome: "ok", input, found: v.found } : null;
   if (name === SEARCH_WEB) {
     const pages = v.pages ?? [];
@@ -232,14 +255,15 @@ export const maxCallsOf = (tools: { searchPerReply: number; timePerReply: number
 
 /** The calls a stored body's `toolCalls` holds, as `storedToolCalls` wrote them, rounds in order; null when it is anything else. */
 export function toolCallsOf(value: unknown): StoredToolCall[] | null {
-  if (!Array.isArray(value) || value.length === 0 || value.length > CALLS_MAX) return null;
+  if (!Array.isArray(value) || value.length === 0 || value.length > CALLS_MAX + 1) return null;
   const calls: StoredToolCall[] = [];
   for (const v of value) {
     const c = storedCall(v);
     if (c === null || (calls.length > 0 && c.round < calls[calls.length - 1]!.round)) return null;
     calls.push(c);
   }
-  return calls;
+  const asks = asksIn(calls);
+  return asks > 1 || calls.length - asks > CALLS_MAX ? null : calls;
 }
 
 /**
@@ -280,6 +304,29 @@ export interface ReplayFacts {
   /** The body's `webSources` and `webCites`, as stored (checked here: lookups.ts). */
   webSources: unknown;
   webCites: unknown;
+  /** Errands (B11): what is known of the reply's `ask_agent` call (agents/context.ts reads it); absent or null: nothing. */
+  asked?: AskedFacts | null;
+}
+
+/**
+ * Errands (B11): an `ask_agent` call's facts, read by the context from the service's rows — never from S: whom the errand went to (the
+ * target's handle; null when the call made none), its status (the errand's state, or how it ended; the call's outcome when it made no
+ * errand), and, only for the thread's latest call among the 2 newest replies that hold one, that Agent's own reports to its owner, oldest
+ * first, their links and calls already taken out.
+ */
+export interface AskedFacts {
+  to: string | null;
+  status: string;
+  reports?: ReadonlyArray<{ kind: string; text: string }>;
+}
+
+/** An `ask_agent` call's result (`resultOf`): `{to, status, date}`; with reports, those under the material sentence first. */
+function askResultOf(asked: AskedFacts | null | undefined, day: string): unknown {
+  if (!asked) return { status: ASK_NOT_STARTED, date: day };
+  const to = asked.to === null ? {} : { to: keptText(asked.to, null, ASK_TO_MAX_WEIGHT) };
+  const status = keptText(asked.status, null, 30);
+  const reports = (asked.reports ?? []).slice(-ASK_REPORTS_MAX).map((r) => ({ kind: keptText(r.kind, null, 12), text: keptText(r.text, null, ASK_REPORT_MAX_WEIGHT) }));
+  return reports.length > 0 ? { about: TOOL_MATERIAL, ...to, status, date: day, reports } : { ...to, status, date: day };
 }
 
 /** A web search's sites: of its pages, those the reply cites first, then the rest, in order — each site once, at most `SITES_MAX`. */
@@ -321,6 +368,7 @@ function resultOf(c: StoredToolCall, facts: ReplayFacts, real: boolean): unknown
     return { results_returned_then: returned, text_kept_here: false, note: WEB_NOTE, sites: sitesOf(c.pages ?? [], facts), date: facts.day };
   }
   if (c.name === SEARCH_MESSAGES) return { messages_found_then: c.found ?? 0, text_kept_here: false, note: MESSAGES_NOTE, date: facts.day };
+  if (c.name === ASK_AGENT) return askResultOf(facts.asked, facts.day);
   return { note: TIME_NOTE, date: facts.day };
 }
 
@@ -333,7 +381,7 @@ function resultOf(c: StoredToolCall, facts: ReplayFacts, real: boolean): unknown
  */
 export function replayOf(toolCalls: unknown, facts: ReplayFacts, offered: ReadonlySet<string>, maxCalls: number, real = false): ReplayRound[] | null {
   const calls = toolCallsOf(toolCalls);
-  if (calls === null || calls.length > maxCalls || !calls.every((c) => offered.has(c.name))) return null;
+  if (calls === null || calls.length - asksIn(calls) > maxCalls || !calls.every((c) => offered.has(c.name))) return null;
   const rounds: ReplayRound[] = [];
   let round = 0;
   for (const [index, c] of calls.entries()) {
@@ -342,7 +390,7 @@ export function replayOf(toolCalls: unknown, facts: ReplayFacts, offered: Readon
       round = c.round;
     }
     const id = replayId(facts.messageId, index);
-    const input = c.outcome === "ok" ? c.input : c.name === CURRENT_TIME ? {} : { query: "" };
+    const input = c.outcome === "ok" ? c.input : NO_INPUT.has(c.name) ? {} : { query: "" };
     const call: ReplayCall = { type: "tool-call", id, name: c.name, input };
     const result: ReplayResult = { type: "tool-result", id, name: c.name, output: resultOf(c, facts, real) };
     rounds[rounds.length - 1]!.calls.push(call);
