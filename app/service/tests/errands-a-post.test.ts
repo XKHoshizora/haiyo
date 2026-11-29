@@ -199,8 +199,10 @@ describe("the hold and the post", () => {
     await befriend(app, a, b);
     const s = await holding();
     expect((await api(app, b, "PUT", `/api/bars/${a.id}`)).status).toBe(200);
+    // A13a: the stop's own transaction ends the held errand `declined` (endGrants step 3); the post then finds nothing to post.
+    expect(await errandRow(s.errand.id)).toMatchObject({ state: "ended", end_reason: "declined", conversation_id: null });
     at(10_000);
-    expect(await postOpening(deps(), s.errand.id)).toBe("declined");
+    expect(await postOpening(deps(), s.errand.id)).toBe("not_holding");
     expect(await errandRow(s.errand.id)).toMatchObject({ state: "ended", end_reason: "declined", conversation_id: null });
     expect(await count("social_pairs")).toBe(0);
     expect(await count("agent_contacts where state = 'live'")).toBe(0);
