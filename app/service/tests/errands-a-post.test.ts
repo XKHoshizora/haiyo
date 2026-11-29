@@ -2,7 +2,7 @@ import type { FastifyBaseLogger } from "fastify";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { Config } from "../src/config.ts";
 import { deliver } from "../src/errands/deliver.ts";
-import { postOpening, withdraw, type PostDeps } from "../src/errands/opening.ts";
+import { postOpening, recordAccepted, withdraw, type PostDeps } from "../src/errands/opening.ts";
 import type { AfterCommit } from "../src/errands/seams.ts";
 import { createErrands } from "../src/errands/service.ts";
 import { addDelivery } from "../src/errands/store.ts";
@@ -22,7 +22,7 @@ import { closeAllSockets, connect } from "./helpers/ws.ts";
  * answers `not_found` and changes nothing.
  */
 const judge = scriptedJudge();
-const { app, db } = useApp({ env: SITE_ENV, judge, agentWorker: false, config: SOCIAL_ON });
+const { app, db } = useApp({ env: { ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true, crossOwner: true }) }, judge, agentWorker: false, config: SOCIAL_ON });
 const log = { info: () => {}, debug: () => {}, warn: () => {}, error: () => {} } as unknown as FastifyBaseLogger;
 const config = (o: { errands?: Partial<Config["errands"]>; social?: boolean } = {}): Config => ({
   ...app.deps.config,
@@ -64,6 +64,8 @@ const OPENING = "阿默你好，我主人想约小林周末一起吃饭。";
 async function holding(o: { same?: boolean; policy?: "ask" | "contacts"; x?: string; y?: string } = {}): Promise<SeededErrand> {
   const s = await seedErrand(app, { a, ...(o.same ? {} : { b }), state: "holding", ...(o.x ? { x: o.x } : {}), ...(o.y ? { y: o.y } : {}) });
   await db.query("update errands set opening_text = $2, hold_until = $3, notes_revision = 0 where id = $1", [s.errand.id, OPENING, new Date(T0 + 10_000)]);
+  // What acceptOpening records with `holding`: the basis the post checks again (fix round 3, ruling 1).
+  await db.tx((t) => recordAccepted(t, s.errand.id, new Date(T0)));
   if (!o.same) {
     await db.query("update agents set contact_policy = $2 where principal_id = $1", [s.y, o.policy ?? "contacts"]);
   }

@@ -20,7 +20,7 @@ import { SOCIAL_ON } from "./helpers/social.ts";
  */
 const JUDGE = { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 500, dailyLimit: 100_000 };
 const judge = scriptedJudge();
-const { app, db } = useApp({ env: SITE_ENV, judge, agentWorker: false, config: { ...SOCIAL_ON, judge: JUDGE } });
+const { app, db } = useApp({ env: { ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true, crossOwner: true }) }, judge, agentWorker: false, config: { ...SOCIAL_ON, judge: JUDGE } });
 const lines: Array<Record<string, unknown>> = [];
 const log = { info: (o: Record<string, unknown>) => void lines.push(o), debug: () => {}, warn: () => {}, error: () => {} } as unknown as FastifyBaseLogger;
 const config = (errands: Partial<Config["errands"]> = {}): Config => ({

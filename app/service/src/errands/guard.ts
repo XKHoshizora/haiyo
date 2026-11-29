@@ -46,9 +46,48 @@ export interface GuardItem {
  * "no such errand" is never an empty set of items, which every check would read as clean.
  */
 export async function guardItems(q: Db, errandId: string, revision?: number): Promise<GuardItem[]> {
-  const { rows } = await q.query<{ kind: GuardItem["kind"] | "errand"; id: string; text: string; vault: boolean; unjudged: boolean; updated_at: Date }>(
+  return (await guardState(q, errandId, revision)).items;
+}
+
+/** A note the errand lists (its card's list: `use`, `typed`, `named`, `said` at revision R or below) as it is now: null version when gone. */
+export interface ListedNow {
+  kind: "owner" | "self";
+  id: string;
+  how: "use" | "typed" | "named" | "said";
+  listedVersion: string;
+  version: string | null;
+  vault: boolean | null;
+}
+
+/**
+ * The state every check of an opening is taken against (fix round 3, ruling 1), read in ONE statement (one snapshot):
+ *  - `items`: `guardItems`' items (each with `version`, its exact `updated_at`, or a hearsay item's `created_at`);
+ *  - `listed`: the notes the opening may rest on — the errand's `errand_notes` rows at R or below that travel — each with its version and
+ *    vault state NOW (null when the note is gone);
+ *  - the errand's `state`, `revision` (its revision now, whatever R is), and `attempt` (`opening_attempt`).
+ * R is `revision` when given, else the errand's revision now (read in the same statement). A missing errand throws.
+ */
+export async function guardState(
+  q: Pick<Db, "query">,
+  errandId: string,
+  revision?: number,
+): Promise<{ items: Array<GuardItem & { version: string }>; listed: ListedNow[]; state: string; revision: number; attempt: number }> {
+  const { rows } = await q.query<{
+    kind: GuardItem["kind"] | "errand" | "listed";
+    id: string;
+    text: string;
+    vault: boolean | null;
+    unjudged: boolean;
+    updated_at: Date;
+    version: string | null;
+    how: string | null;
+    listed_version: string | null;
+    state: string | null;
+    revision: number | null;
+    attempt: number | null;
+  }>(
     `with e as (
-       select e.id, e.owner_id, e.initiator_id, coalesce($2::int, e.revision) as revision,
+       select e.id, e.owner_id, e.initiator_id, coalesce($2::int, e.revision) as revision, e.revision as now_revision, e.state, e.opening_attempt,
               coalesce((select new_notes from accounts where principal_id = e.owner_id), 'auto') as new_notes
          from errands e where e.id = $1),
      notes as (
@@ -57,22 +96,43 @@ export async function guardItems(q: Db, errandId: string, revision?: number): Pr
        union all
        select 'self', g.id, g.text, g.vault_by, ${exactTs("g.updated_at")}, g.updated_at
          from agent_notes g join e on g.agent_id = e.initiator_id where g.vault)
-     select n.kind, n.id, n.text, true as vault, (n.vault_by = 'owner' or e.new_notes <> 'auto') as unjudged, n.updated_at
+     select n.kind, n.id::text, n.text, true as vault, (n.vault_by = 'owner' or e.new_notes <> 'auto') as unjudged, n.updated_at, n.version,
+            null as how, null as listed_version, null as state, null::int as revision, null::int as attempt
        from notes n cross join e
       where not exists (
         select 1 from errand_notes en
          where en.errand_id = e.id and en.revision <= e.revision and en.note_kind = n.kind and en.note_id = n.id
            and en.note_version = n.version and en.how in ('typed', 'named', 'said'))
      union all
-     select 'hearsay', h.id, h.text, false, false, h.created_at from agent_hearsay h join e on h.agent_id = e.initiator_id
+     select 'hearsay', h.id::text, h.text, false, false, h.created_at, ${exactTs("h.created_at")}, null, null, null, null, null
+       from agent_hearsay h join e on h.agent_id = e.initiator_id
      union all
-     select 'errand', e.id, '', false, false, now() from e`,
+     select 'listed', en.note_kind || ':' || en.note_id, '', n.vault, false, now(), n.version, en.how, en.note_version, null, null, null
+       from e join errand_notes en on en.errand_id = e.id and en.revision <= e.revision and en.how in ('use', 'typed', 'named', 'said')
+       left join lateral (
+         select o.vault, ${exactTs("o.updated_at")} as version from owner_notes o where en.note_kind = 'owner' and o.id = en.note_id and o.owner_id = e.owner_id
+         union all
+         select g.vault, ${exactTs("g.updated_at")} from agent_notes g where en.note_kind = 'self' and g.id = en.note_id and g.agent_id = e.initiator_id
+       ) n on true
+     union all
+     select 'errand', e.id::text, '', false, false, now(), null, null, null, e.state, e.now_revision, e.opening_attempt from e`,
     [errandId, revision ?? null],
   );
-  if (!rows.some((r) => r.kind === "errand")) throw new Error("errands: no errand to guard");
-  return rows.flatMap((r): GuardItem[] =>
-    r.kind === "errand" ? [] : [{ kind: r.kind, id: r.id, text: r.text, vault: r.vault, unjudged: r.unjudged, updatedAt: r.updated_at }],
-  );
+  const head = rows.find((r) => r.kind === "errand");
+  if (!head) throw new Error("errands: no errand to guard");
+  const items: Array<GuardItem & { version: string }> = [];
+  const listed: ListedNow[] = [];
+  for (const r of rows) {
+    if (r.kind === "errand") continue;
+    if (r.kind === "listed") {
+      const [kind, id] = r.id.split(":") as ["owner" | "self", string];
+      listed.push({ kind, id, how: r.how as ListedNow["how"], listedVersion: r.listed_version!, version: r.version, vault: r.vault });
+      continue;
+    }
+    items.push({ kind: r.kind, id: r.id, text: r.text, vault: r.vault === true, unjudged: r.unjudged, updatedAt: r.updated_at, version: r.version ?? "" });
+  }
+  listed.sort((x, y) => `${x.kind}:${x.id}`.localeCompare(`${y.kind}:${y.id}`));
+  return { items, listed, state: head.state!, revision: head.revision!, attempt: head.attempt! };
 }
 
 /** The shortest number of a vault note or hearsay item the guard holds a text to (a date is held whatever its digits). */
@@ -202,7 +262,7 @@ export function createGuardText(deps: Pick<GuardDeps, "db" | "log">): GuardText 
 
 /**
  * `reveals` (v2 §3.2; R3-C1): whether `text` reveals any item of errand `errand` to the site judge, on `errand.ownerId`'s count. The items
- * are `guardItems` less, under `unjudgedVault = exclude`, the unjudged notes; ranked (`ranked`: overlap with `text`, then newest); the first
+ * are `o.items` (the guard's snapshot) or else `guardItems`, less, under `unjudgedVault = exclude`, the unjudged notes; ranked (`ranked`: overlap with `text`, then newest); the first
  * `min(revealsMax, 20 × revealsCalls)` asked, 20 a call (`askReveals`), each call's count reserved before its items are read again and
  * sent (fix round 2 leftover c); the rest are not asked and are no hits (counted
  * `errand_reveals_capped`, once a check). `hit` when any item asked is revealed — an answer at `revealsAt` or more, a key not answered, a
@@ -214,10 +274,12 @@ export async function reveals(
   errand: Pick<ErrandRow, "id" | "ownerId">,
   text: string,
   revision?: number,
+  o: { items?: readonly GuardItem[] } = {},
 ): Promise<{ verdict: "clean" | "hit" | "no_count"; hits: GuardItem[] }> {
   const E = deps.config.errands;
   const eligible = (i: GuardItem): boolean => !(E.unjudgedVault === "exclude" && i.unjudged);
-  const all = (await guardItems(deps.db, errand.id, revision)).filter(eligible);
+  // `items`: the snapshot the guard was run on (acceptOpening, fix round 3 ruling 1), so both checks start from ONE state.
+  const all = (o.items ?? (await guardItems(deps.db, errand.id, revision))).filter(eligible);
   if (all.length === 0) return { verdict: "clean", hits: [] };
   const cap = Math.min(E.revealsMax, REVEALS_PER_CALL * E.revealsCalls);
   if (all.length > cap) deps.log.info({ metric: "errand_reveals_capped" }, "an errand's reveals check left items unasked");
