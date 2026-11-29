@@ -14,6 +14,8 @@ import {
   iBlocked,
   incomingRequests,
   matchesPerson,
+  myAgentsAsks,
+  myOwnAgentRows,
   outgoingRequests,
   requestWith,
   relationOf,
@@ -58,8 +60,10 @@ export function ContactsList() {
   const allAgents = myAgents(state).filter((a) => !a.deleted);
   const agents = allAgents.filter((a) => matchesPerson(a, query));
   // Agent social: the Agents I let in or asked, and the requests waiting on my own Agents (nothing while the site's switch is off).
-  const social = socialOn(state) ? agentContactsOf(state) : { mine: [], waiting: [] };
-  const socialRows = social.mine.filter((r) => r.state !== "ended").length + social.waiting.length;
+  // (My Agents' requests, 托办, are rows of their own: 「我的 Agent 发出的申请」; their other rows are not drawn here.)
+  const on = socialOn(state);
+  const social = on ? agentContactsOf(state) : { mine: [], waiting: [] };
+  const socialRows = (on ? myOwnAgentRows(state) : []).filter((r) => r.state !== "ended").length + social.waiting.length + (on ? myAgentsAsks(state).length : 0);
   const nothing = allFriends.length === 0 && incoming.length === 0 && outgoing.length === 0 && allAgents.length === 0 && socialRows === 0;
 
   return (

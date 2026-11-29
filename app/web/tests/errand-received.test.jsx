@@ -1,0 +1,225 @@
+// @vitest-environment jsdom
+// Errands (托办), W5: B's side and my Agents' requests (plan "The web: every screen state, final copy", B's own conversation with Y, and
+// Contacts). Here I am B: someone's Agent came to talk with my Agent Y. B's card (`errand_received`, to me alone) says who came and on whose
+// behalf, and 查看对话 opens S; once it is over it says how. On the contacts page, 「我的 Agent 发出的申请」 lists my Agents' requests to someone
+// else's Agent (the one trace of an unsent errand, made under 需要我同意), each with 撤回申请; one that ran out is handled as my own asks are.
+import "./markdown-ready.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, screen, within } from "@testing-library/react";
+import { A1, AG1, AG2, BO, MODELS, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, emptySocial, notice, syncOf, wire } from "./fixtures.js";
+import { NOW, click, flush, goContacts, installBrowser, openApp, push } from "./harness.jsx";
+import { lapsedRequests } from "../src/state/social.js";
+import { parseCss, read, rulesFor, stylesheet } from "./css-rules.js";
+
+beforeEach(installBrowser);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+const SITE_FREE = { source: "site", id: "free-1" };
+const E1 = "00000000-0000-4000-8000-00000000e201";
+const XB = "00000000-0000-4000-8000-0000000000b8"; // BO's Agent 小米, who came to talk with my 小助手
+const YC = "00000000-0000-4000-8000-0000000000b9"; // BO's Agent 小黑, whom my Agents asked
+const S1 = "00000000-0000-4000-8000-0000000000c8";
+const PEOPLE = [...PRINCIPALS, { ...agentPrincipal(XB, "bo.mi", "小米"), ownerId: BO }, { ...agentPrincipal(AG1), ownerId: ME_ID }];
+const received = (seq, card) =>
+  notice(A1, seq, "阿波 的 小米 替 阿波 来找 小助手 谈一件事", {
+    event: "errand_received",
+    actorId: AG1,
+    errandId: E1,
+    // Every field of the frozen shape (app/service/README.md "Wire shapes of the four notices", `errand_received`).
+    card: { askedBy: { owner: "阿波", agent: "小米" }, conversationId: S1, state: "open", cause: null, endedBy: null, ...card },
+  });
+
+async function openOwn(messages, { readSeq } = {}) {
+  const record = agentOf(AG1, { model: SITE_FREE });
+  const lastSeq = messages.reduce((max, m) => Math.max(max, m.seq), 0);
+  const conversation = agentConv(A1, AG1, { lastSeq, readSeq: readSeq ?? lastSeq, agent: { paused: false, deleted: false }, canSend: { ok: true } });
+  const app = await openApp({
+    sync: () => ({ ...syncOf([conversation], messages, PEOPLE), social: { enabled: true } }),
+    api: { listProviders: vi.fn(async () => ({ providers: [] })) },
+    handlers: { agents: () => ({ agents: [record] }), agent: () => record, run: () => ({ run: null }), models: () => MODELS },
+  });
+  await click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
+  return app;
+}
+const li = (seq) => document.querySelector(`ol.messages li[data-msg="m${seq}"]`);
+const BASE = [wire(A1, 1, ME_ID, "早"), wire(A1, 2, AG1, "早上好。")];
+
+describe("B's card", () => {
+  it("once the opening is posted: who came on whose behalf, and 查看对话 opening S", async () => {
+    await openOwn([...BASE, received(3)]);
+    const card = within(li(3));
+    expect(card.getByText("阿波 的 小米 替 阿波 来找 小助手 谈一件事。你可以直接在那段对话里说。")).toBeTruthy();
+    expect(card.getByRole("link", { name: "查看对话" }).getAttribute("href")).toBe(`/chat/${S1}`);
+  });
+
+  it("done: 已谈完 · 查看对话", async () => {
+    await openOwn([...BASE, received(3, { state: "done" })]);
+    expect(li(3).querySelector(".errand-received-state").textContent).toBe("已谈完 · 查看对话");
+    expect(within(li(3)).getByRole("link", { name: "查看对话" })).toBeTruthy();
+  });
+
+  it("ended by me (`endedBy: \"you\"`): 已结束。; by the other side (`\"other\"`): 对方结束了这次对话。; an end the card does not say whose (null): 已结束。", async () => {
+    await openOwn([...BASE, received(3, { state: "ended", endedBy: "you" }), received(4, { state: "ended", endedBy: "other" }), received(5, { state: "ended", endedBy: null })]);
+    expect(li(3).querySelector(".errand-received-state").textContent).toBe("已结束。");
+    expect(li(4).querySelector(".errand-received-state").textContent).toBe("对方结束了这次对话。");
+    expect(li(5).querySelector(".errand-received-state").textContent).toBe("已结束。");
+  });
+
+  it("the old proposed `by` is no field of the frozen shape: `by: \"other\"` without `endedBy` is not taken for the other side", async () => {
+    await openOwn([...BASE, received(3, { state: "ended", endedBy: null, by: "other" })]);
+    expect(li(3).querySelector(".errand-received-state").textContent).toBe("已结束。");
+  });
+
+  it.each([
+    ["asker_share", "阿波 今天托办能用的份额用完了"],
+    ["asker_turns", "阿波 今天托办能用的份额用完了"],
+    ["others_limit", "今天别人能用的额度用完了"],
+    ["paused", "小助手 已暂停"],
+    ["model", "模型用不了"],
+  ])("Y could not answer (%s): 「{Y} 没能继续回复：」 and the cause", async (cause, text) => {
+    await openOwn([...BASE, received(3, { state: "ended", cause })]);
+    expect(li(3).querySelector(".errand-received-state").textContent).toBe(`小助手 没能继续回复：${text}`);
+  });
+
+  it.each(["deleted", "money", "lost", "switch", "judge", "surprise"])("a cause the card does not name (%s) reads 已结束。", async (cause) => {
+    await openOwn([...BASE, received(3, { state: "ended", cause })]);
+    expect(li(3).querySelector(".errand-received-state").textContent).toBe("已结束。");
+  });
+
+  it("the card copies nothing of the thread: the names are system wording, its one link is S", async () => {
+    await openOwn([...BASE, received(3, { askedBy: { owner: "<b>阿波</b>", agent: "[小米](https://x.example)" } })]);
+    expect(li(3).querySelector("b")).toBeNull();
+    expect([...li(3).querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual([`/chat/${S1}`]);
+  });
+
+  it("re-published with the same seq (its state changed), the card changes on screen", async () => {
+    const { transport } = await openOwn([...BASE, received(3)]);
+    await push(transport, { type: "message", message: received(3, { state: "done" }) });
+    expect(li(3).querySelector(".errand-received-state").textContent).toBe("已谈完 · 查看对话");
+  });
+
+  it("is drawn only with its card (sent to me alone): without it, nothing", async () => {
+    await openOwn([...BASE, received(3), { ...received(4), system: { event: "errand_received", actorId: AG1, errandId: E1 } }]);
+    expect(li(3).textContent).toContain("查看对话");
+    expect(li(4)?.textContent ?? "").toBe("");
+  });
+
+  it("counts as unread when it is pushed, as the service counts it (plan A8b); a card without its `card` does not", async () => {
+    const record = agentOf(AG1, { model: SITE_FREE });
+    const conversation = agentConv(A1, AG1, { lastSeq: 2, readSeq: 2, agent: { paused: false, deleted: false }, canSend: { ok: true } });
+    const { transport } = await openApp({
+      sync: () => ({ ...syncOf([conversation], BASE, PEOPLE), social: { enabled: true } }),
+      api: { listProviders: vi.fn(async () => ({ providers: [] })) },
+      handlers: { agents: () => ({ agents: [record] }), agent: () => record, run: () => ({ run: null }), models: () => MODELS },
+    });
+    const badge = () => document.querySelector(".list-col .badge.inline")?.textContent ?? null;
+    expect(badge()).toBeNull();
+    await push(transport, { type: "message", message: { ...received(3), system: { event: "errand_received", actorId: AG1, errandId: E1 } } });
+    expect(badge()).toBeNull();
+    await push(transport, { type: "message", message: received(4) });
+    expect(badge()).toBe("1");
+  });
+});
+
+// ── 「我的 Agent 发出的申请」
+const myAsk = (fields = {}) => ({ agentId: YC, subjectId: AG1, state: "requested", conversationId: null, since: new Date(NOW - 60_000).toISOString(), until: new Date(NOW + 6 * 86_400_000).toISOString(), ended: null, ...fields });
+const contactsPeople = [...PRINCIPALS, { ...agentPrincipal(YC, "bo.hei", "小黑"), ownerId: BO }, { ...agentPrincipal(XB, "bo.mi", "小米"), ownerId: BO }, { ...agentPrincipal(AG1), ownerId: ME_ID }, { ...agentPrincipal(AG2, "me_one.two", "小二"), ownerId: ME_ID }];
+
+async function openContacts(contacts, api = {}) {
+  const env = { contacts };
+  const app = await openApp({
+    sync: () => ({ ...syncOf([agentConv(A1, AG1)], [], contactsPeople), social: { enabled: true } }),
+    social: emptySocial(),
+    api: { listProviders: vi.fn(async () => ({ providers: [] })), removeAgentContact: vi.fn(async () => ({ ok: true })), ...api },
+    handlers: { agentContacts: () => env.contacts, agents: () => ({ agents: [agentOf(AG1, { model: SITE_FREE }), agentOf(AG2, { name: "小二", model: SITE_FREE })] }), models: () => MODELS },
+  });
+  await goContacts();
+  return { ...app, env };
+}
+const section = () => {
+  const label = [...document.querySelectorAll(".list-col .rows-label")].find((x) => x.textContent === "我的 Agent 发出的申请");
+  return label ?? null;
+};
+const askRows = () => [...document.querySelectorAll(".list-col .errand-ask-row")];
+
+describe("我的 Agent 发出的申请", () => {
+  it("lists my Agent's request: 「{X} 想和 {B} 的 {Y} 对话 · 等待同意」 with 撤回申请, which withdraws it as the Agent", async () => {
+    const { api } = await openContacts({ mine: [myAsk()], waiting: [] });
+    expect(section()).toBeTruthy();
+    expect(askRows()).toHaveLength(1);
+    expect(askRows()[0].querySelector(".row-name").textContent).toBe("小助手 想和 阿波 的 小黑 对话 · 等待同意");
+    await click(within(askRows()[0]).getByRole("button", { name: "撤回申请" }));
+    expect(api.removeAgentContact).toHaveBeenCalledWith(YC, AG1);
+  });
+
+  it("an Agent asked whom this page does not hold is named with no guess: 「Agent」, its owner 「某人」", async () => {
+    await openContacts({ mine: [myAsk({ agentId: "00000000-0000-4000-8000-0000000000bf" })], waiting: [] });
+    expect(askRows()[0].querySelector(".row-name").textContent).toBe("小助手 想和 某人 的 Agent 对话 · 等待同意");
+  });
+
+  it("is not listed among the Agents I added, and my own asks read exactly as before", async () => {
+    await openContacts({ mine: [myAsk(), { agentId: XB, state: "requested", conversationId: null, since: null, until: new Date(NOW + 86_400_000).toISOString(), ended: null }], waiting: [] });
+    const labels = [...document.querySelectorAll(".list-col .rows-label")].map((x) => x.textContent);
+    expect(labels).toEqual(expect.arrayContaining(["我添加的 Agent", "我的 Agent 发出的申请"]));
+    const mineRows = [...document.querySelectorAll(".list-col .social-row:not(.errand-ask-row) .row-name")].map((x) => x.textContent);
+    expect(mineRows).toEqual(["小米"]);
+  });
+
+  it("appears as soon as the ask answered needs_approval: the `social` push brings it without a reload", async () => {
+    const { env, transport } = await openContacts({ mine: [], waiting: [] });
+    expect(section()).toBeNull();
+    env.contacts = { mine: [myAsk()], waiting: [] };
+    await push(transport, { type: "social" });
+    await flush();
+    expect(askRows()).toHaveLength(1);
+  });
+
+  it("one that ran out reads 已过期 and offers nothing, and is asked about as my own asks are; it counts nothing on the badge", async () => {
+    await openContacts({ mine: [myAsk({ until: new Date(NOW - 1000).toISOString() })], waiting: [] });
+    expect(askRows()[0].textContent).toContain("已过期");
+    expect(within(askRows()[0]).queryByRole("button")).toBeNull();
+    const badge = within(screen.getByRole("navigation", { name: "主导航" })).getByRole("button", { name: /^通讯录/ }).querySelector(".badge");
+    expect(badge).toBeNull();
+  });
+
+  it("lapsedRequests names my Agents' lapsed requests by Agent and requester; my own as before", () => {
+    const past = new Date(NOW - 1).toISOString();
+    const state = { relations: {}, social: { enabled: true }, agentContacts: { waiting: [], mine: [myAsk({ until: past }), myAsk({ subjectId: AG2, until: past }), { agentId: XB, state: "requested", until: past }] } };
+    expect(lapsedRequests(state, NOW)).toEqual([`asked:${YC}:${AG1}:${past}`, `asked:${YC}:${AG2}:${past}`, `asked:${XB}:${past}`]);
+  });
+
+  it("a refusal of 撤回申请 is said on the row and the button is there again", async () => {
+    const removeAgentContact = vi.fn(async () => {
+      throw apiError(429, "rate_limited");
+    });
+    await openContacts({ mine: [myAsk()], waiting: [] }, { removeAgentContact });
+    await click(within(askRows()[0]).getByRole("button", { name: "撤回申请" }));
+    expect(within(askRows()[0]).getByRole("alert").textContent).toBe("操作太频繁了，请稍等一分钟再试。");
+    expect(within(askRows()[0]).getByRole("button", { name: "撤回申请" })).toBeTruthy();
+  });
+
+  it("nothing while the site's Agent social switch is off", async () => {
+    const app = await openApp({
+      sync: () => ({ ...syncOf([agentConv(A1, AG1)], [], contactsPeople), social: { enabled: false } }),
+      handlers: { agentContacts: () => ({ mine: [myAsk()], waiting: [] }), agents: () => ({ agents: [agentOf(AG1, { model: SITE_FREE })] }), models: () => MODELS },
+    });
+    await goContacts();
+    expect(app).toBeTruthy();
+    expect(section()).toBeNull();
+    expect(askRows()).toHaveLength(0);
+  });
+});
+
+describe("styles", () => {
+  it("the card fits a 360px column and its link wraps; 撤回申请 is a 44px target on a coarse pointer or a narrow screen", () => {
+    const rules = [...stylesheet(), ...parseCss(read("src/styles/social.css"))];
+    const card = rulesFor(rules, ".errand-received-card", null).map((r) => r.decl);
+    expect(card.some((d) => d.width === "min(420px, 100%)")).toBe(true);
+    expect(card.some((d) => d["overflow-wrap"] === "anywhere")).toBe(true);
+    expect(rulesFor(rules, ".errand-ask-row .btn", "(pointer: coarse), (max-width: 480px)").some((r) => r.decl["min-height"] === "44px")).toBe(true);
+  });
+});

@@ -61,6 +61,11 @@ describe("the documents' versions", () => {
     expect(found, "app/service/src/legal.ts names LEGAL_VERSIONS").not.toBeNull();
     expect(LEGAL_VERSIONS).toEqual({ terms: found[1], privacy: found[2] });
   });
+
+  it("the privacy policy's version was raised for the errands' check (plan W7, T35): everyone agrees again; the terms' stays", () => {
+    expect(LEGAL_VERSIONS.privacy).toBe("2026-11-29.1");
+    expect(LEGAL_VERSIONS.terms).toBe("2026-11-23.2");
+  });
 });
 
 describe("the texts", () => {
@@ -128,6 +133,48 @@ describe("the texts", () => {
       { type: "h3", parts: [{ type: "text", text: "Small" }] },
       { type: "p", parts: [{ type: "text", text: "Last" }] },
     ]);
+  });
+
+  // Errands (托办, plan W7; owner ruling 2026-11-29 「可以送去核对」): before anything is sent, the site's judgement model checks what is about to
+  // be sent and the owner's notes, the vault's included (also those never sent to a model before); a check only, shown to nobody; of the
+  // notes, only those the card showed the owner are used; the other Agent's owner can read the two Agents' conversation. Each language
+  // names it in its own words, the vault by its name in the app (保险箱).
+  const ERRAND_TERMS = {
+    zh: ["托办", "保险箱", "站点的判断模型", "在发出任何内容之前", "全部进保险箱", "不会把你的笔记拿给别人看", "卡片上给你看过的", "对方 Agent 的主人能看到两个 Agent 之间的对话"],
+    en: ["托办", "vault (保险箱)", "the site's judgement model", "before anything is sent", "全部进保险箱", "shows your notes to nobody", "the card in your conversation has shown you", "The other Agent's owner can read the conversation between the two Agents"],
+    ja: ["托办", "保管庫", "本サービスの判定モデル", "何かを送る前に", "全部进保险箱", "メモを誰かに見せることはありません", "カードで利用者に示した", "相手の Agent のオーナーは、2 つの Agent の間の会話を読むことができます"],
+  };
+  const privacyText = (lang) => readFileSync(path.join(TEXTS, `privacy.${lang}.md`), "utf8");
+
+  it.each(LANGS)("the privacy policy (%s) says what an errand sends to the judgement model, and before what", (lang) => {
+    const text = privacyText(lang);
+    for (const term of ERRAND_TERMS[lang]) expect([lang, term, text.includes(term)]).toEqual([lang, term, true]);
+    // The use is listed among what content is used for, and the judgement among what the site's models do.
+    const uses = parseLegal(text).blocks.filter((b) => b.type === "ul").map((b) => b.items.map((parts) => parts.map((p) => p.text).join("")));
+    expect([lang, uses.some((items) => items.length === 6 && items.some((item) => item.includes("托办")))]).toEqual([lang, true]);
+    const siteModels = { zh: "站点提供的模型", en: "The site's models", ja: "本サービスのモデル" }[lang];
+    expect([lang, uses.flat().some((item) => item.startsWith(siteModels) && item.includes("托办"))]).toEqual([lang, true]);
+  });
+
+  it("the policy's page fits a 360px column: its text wraps", () => {
+    const css = readFileSync(path.join(import.meta.dirname, "..", "src", "styles.css"), "utf8");
+    const rule = /\.legal-doc \{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(rule).toMatch(/overflow-wrap: (break-word|anywhere)/);
+    // (No fixed width: the card takes the column it is in.)
+    expect(rule).not.toMatch(/(^|[^-])width:/);
+  });
+
+  it("the terms say nothing of the vault or of the judgement model", () => {
+    for (const lang of LANGS) {
+      const terms = readFileSync(path.join(TEXTS, `terms.${lang}.md`), "utf8");
+      expect([lang, /保险箱|保管庫|vault|判断模型|判定モデル|judgement model/i.test(terms)]).toEqual([lang, false]);
+    }
+  });
+
+  it("the Chinese privacy policy never calls an Agent 「它」: no sentence that names an Agent holds a 它 (它们, the providers, aside)", () => {
+    const sentences = privacyText("zh").split(/[。；\n]/);
+    const bad = sentences.filter((s) => s.includes("Agent") && /它(?!们)/.test(s));
+    expect(bad).toEqual([]);
   });
 
   it("picks the language: ?lang= first, then the browser's languages, English for any other", () => {

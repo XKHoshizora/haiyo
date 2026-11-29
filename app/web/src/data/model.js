@@ -206,8 +206,29 @@ function refusedOf(held, incoming) {
 }
 
 /**
+ * The order of an errand card's states (托办; A's card `errand`, B's card `errand_received`), defined once: a copy of an earlier state never
+ * replaces a later one held at the same seq, whether it comes as a push, a snapshot or a refetch (fix round 1, finding 5). `drafting` and
+ * `holding` are one step: a rewrite (这次别说) takes a held opening back to drafting.
+ */
+const ERRAND_ORDER = Object.freeze({ drafting: 0, holding: 0, open: 1, done: 2, ended: 3 });
+const ERRAND_CARDS = new Set(["errand", "errand_received"]);
+/** Whether `incoming` (the same seq as `held`) is an earlier copy of an errand's card than the one held: then the held one stays. A lapsed vault card (`open: false`) stays lapsed. */
+export function staleErrandCopy(held, incoming) {
+  const was = held?.system;
+  const now = incoming?.system;
+  if (!was?.card || !now || was.event !== now.event) return false;
+  if (ERRAND_CARDS.has(was.event)) {
+    const before = ERRAND_ORDER[was.card.state];
+    const after = ERRAND_ORDER[now.card?.state];
+    return before !== undefined && (after === undefined || after < before);
+  }
+  if (was.event === "errand_vault") return was.card.open === false && now.card?.open !== false;
+  return false;
+}
+
+/**
  * Merges ascending, seq-unique lists; on equal seqs the incoming copy wins but keeps what this page knows (`LOCAL_KEYS`) and the
- * refusals held (`refusedOf`).
+ * refusals held (`refusedOf`) — unless it is an earlier copy of an errand's card (`staleErrandCopy`).
  */
 function mergeBySeq(held, incoming) {
   if (incoming.length === 0) return held;
@@ -215,6 +236,7 @@ function mergeBySeq(held, incoming) {
   const bySeq = new Map(held.map((m) => [m.seq, m]));
   for (const m of incoming) {
     const old = bySeq.get(m.seq);
+    if (old && staleErrandCopy(old, m)) continue;
     const kept = old ? LOCAL_KEYS.filter((key) => m[key] == null && old[key] != null) : [];
     const merged = old ? refusedOf(old, m) : m;
     bySeq.set(m.seq, kept.length > 0 ? { ...merged, ...Object.fromEntries(kept.map((key) => [key, old[key]])) } : merged);
@@ -254,11 +276,13 @@ function advance(list, seq) {
  * Counts towards unread: a visible message from someone else that is not a system notice, nor an Agent's acknowledgement
  * (`ack`: what its reply said before it looked something up — the answer after it counts). One notice counts too: the persona aid's card
  * (`persona_fact` with the `card` only its Agent's owner is sent), a question that waits for me, while the site's Agent social switch is on
- * (`social`; off, the card is not drawn). The service counts by the same rule (sync/read.ts).
+ * (`social`; off, the card is not drawn); and an errand's notices for their owner (托办: B's card, an errand's line, the vault card, each
+ * with the `card` only its owner is sent; plan A8b). The service counts by the same rule (sync/read.ts).
  */
+const ERRAND_UNREAD = new Set(["errand_received", "errand_line", "errand_vault"]);
 const countsAsUnread = (m, meId, social) =>
   m.kind === "system"
-    ? social === true && m.system?.event === "persona_fact" && Boolean(m.system.card)
+    ? (social === true && m.system?.event === "persona_fact" && Boolean(m.system.card)) || (ERRAND_UNREAD.has(m.system?.event) && Boolean(m.system.card))
     : m.ack !== true && m.senderId !== null && m.senderId !== meId;
 
 function unreadAfterReading(conv, list, meId, oldRead, newRead, social) {
@@ -288,7 +312,28 @@ function metadata(entry) {
     members: entry.members ?? [],
     createdAt: entry.createdAt ?? null,
     // A social conversation: its participants and their Agents (`agent_social` only; nothing owner-only).
-    ...(entry.type === "agent_social" ? { social: entry.social ?? null } : {}),
+    // Its errand (托办; plan A8b, for an observing owner only): what the page reads of the thread, or null for one that is no errand's.
+    ...(entry.type === "agent_social" ? { social: entry.social ?? null, errand: errandField(entry.errand) } : {}),
+  };
+}
+
+const ERRAND_STATES = new Set(["drafting", "holding", "open", "done", "ended"]);
+/**
+ * S's `errand` as the service sends it (app/service/README.md "Errand fields elsewhere", sync/routes.ts `conversationEntrySchema`, frozen:
+ * `{id, state, initiatorId, targetId, nextSide: "initiator" | "target" | null, idle, listening}`), or null. A field out of its shape reads
+ * as its safe value: no id, no turn, not idle, not listening.
+ */
+function errandField(errand) {
+  if (!errand || typeof errand !== "object" || typeof errand.id !== "string" || !ERRAND_STATES.has(errand.state)) return null;
+  return {
+    id: errand.id,
+    state: errand.state,
+    initiatorId: typeof errand.initiatorId === "string" ? errand.initiatorId : null,
+    targetId: typeof errand.targetId === "string" ? errand.targetId : null,
+    nextSide: errand.nextSide === "initiator" || errand.nextSide === "target" ? errand.nextSide : null,
+    idle: errand.idle === true,
+    // A done errand still listens: what is written in S now is passed on (the service's word; never guessed from a time).
+    listening: errand.listening === true,
   };
 }
 
@@ -349,8 +394,12 @@ export function setAvatarVersion(state, principalId, version) {
 
 // ───────── a reply in progress (runs and their streams)
 
-/** Whether `m` is a message of the conversation's Agent (its reply), not a notice. */
-const fromAgent = (conv, m) => conv.type === "agent" && Boolean(conv.agentId) && m.senderId === conv.agentId && m.kind !== "system";
+/**
+ * Whether `m` is a message of the conversation's Agent (its reply), not a notice. An errand's report (`report`, 托办) is never a reply:
+ * it is delivered by the outbox, not posted by a run the owner is shown, so it neither ends nor hides a reply being written (fix round 1,
+ * finding 3).
+ */
+const fromAgent = (conv, m) => conv.type === "agent" && Boolean(conv.agentId) && m.senderId === conv.agentId && m.kind !== "system" && m.report !== true;
 
 /**
  * Messages arrived while the conversation's run is running; is one of them its reply (one run at a time, posted before
@@ -1068,9 +1117,14 @@ export const memorySettingsOf = (me) => ({
 /** Whether `m` is a memory-change notice (`memory_changed`) still waiting for the owner's decision. */
 const pendingMemoryChange = (m) => m.system?.event === "memory_changed" && m.system.status === "pending";
 
+/** Whether `m` is an errand's card that still offers something (A's card before its end, an open vault card): its end may have been missed. */
+const liveErrandCard = (m) =>
+  (m.system?.event === "errand" && ["drafting", "holding", "open"].includes(m.system.card?.state)) || (m.system?.event === "errand_vault" && m.system.card?.open === true);
+
 /**
  * The conversation of `agentId` (held) and the seqs of its messages, held or in a window, whose proposal is still open
- * or whose memory-change card still waits for a decision (both are cards that may be decided elsewhere).
+ * or whose memory-change card still waits for a decision (both are cards that may be decided elsewhere), and an errand's card that still
+ * offers something (托办: its re-publish may have been missed while the connection was down; fix round 1, finding 5).
  */
 export function openProposals(state, agentId) {
   const conversationId =
@@ -1078,14 +1132,14 @@ export function openProposals(state, agentId) {
   if (!conversationId || !state.conversations[conversationId]) return { conversationId: null, seqs: [] };
   const seqs = new Set();
   const shown = [...(state.messages[conversationId] ?? []), ...(state.windows[conversationId]?.messages ?? [])];
-  for (const m of shown) if (m.proposal?.status === "open" || pendingMemoryChange(m)) seqs.add(m.seq);
+  for (const m of shown) if (m.proposal?.status === "open" || pendingMemoryChange(m) || liveErrandCard(m)) seqs.add(m.seq);
   return { conversationId, seqs: [...seqs].sort((a, b) => a - b) };
 }
 
 /** Replaces `list`'s message with `wire`'s seq (keeping a known clientTxn); the same list when there is none. */
 function replaceBySeq(list, wire) {
   const at = list.findIndex((m) => m.seq === wire.seq);
-  if (at < 0) return list;
+  if (at < 0 || staleErrandCopy(list[at], wire)) return list;
   const next = [...list];
   const merged = refusedOf(list[at], wire);
   next[at] = list[at].clientTxn ? { ...merged, clientTxn: list[at].clientTxn } : merged;
@@ -1097,13 +1151,17 @@ function replaceBySeq(list, wire) {
  * run is charged; someone else's Agent's loses it first) it replaces the copy held and a window's (`applyMessageUpdate`);
  * otherwise nothing changes.
  */
+/** The notices the service pushes again, the same seq, when what they show changed. */
+const REPUBLISHED = new Set(["memory_changed", "errand", "errand_vault", "errand_received"]);
+
 function chargedCopy(state, conv, wire) {
   const [kept] = withoutOthersPrivate(state, conv.type, [wire]);
   // (A memory-change notice is pushed again when its status changes: undone, confirmed, discarded. A message whose call a limit
   // refused after it was sent is pushed again to the one reader the refusal is for — its sender, or the person behind an Agent's
   // relay — carrying `refused`: the service decided who that is, so the copy is applied as sent, whatever this client knows of the
   // sender yet (T2 fix 2, R5).)
-  const again = kept?.via !== undefined || kept?.system?.event === "memory_changed" || Array.isArray(kept?.refused);
+  // (An errand's card, its vault card and B's card are pushed again at every change of their state, plan X17.)
+  const again = kept?.via !== undefined || REPUBLISHED.has(kept?.system?.event) || Array.isArray(kept?.refused);
   return again ? applyMessageUpdate(state, kept) : state;
 }
 
@@ -1267,8 +1325,8 @@ function wireRun(run) {
 
 const isActive = (status) => status === "queued" || status === "running";
 
-/** The kinds of a tool's work a running reply's status may say (a `run` push's `activity`); anything else is none. */
-const ACTIVITIES = new Set(["search", "file", "time", "web"]);
+/** The kinds of a tool's work a running reply's status may say (a `run` push's `activity`; `ask`: an errand, 托办); anything else is none. */
+const ACTIVITIES = new Set(["search", "file", "time", "web", "ask"]);
 const isActivity = (value) => typeof value === "string" && ACTIVITIES.has(value);
 
 /** Whether a message of the conversation's Agent after `since` is held (or shown in a detached window). */

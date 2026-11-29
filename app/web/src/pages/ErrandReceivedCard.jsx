@@ -1,0 +1,65 @@
+// Errands (托办), W5: B's card in B's own conversation with Y — someone's Agent X came, on its owner A's behalf, to talk with Y (wire:
+// app/service/README.md "Errands", the `errand_received` event's `system.card`, sent to B alone; re-published at every change of its state).
+// It refers to S and copies nothing of it (design §3.6): system wording only (data/errandCopy.js), A's and X's names as the service sends
+// them, drawn as text; its one link is 查看对话.
+import React from "react";
+import { useStore } from "../data/store.jsx";
+import { RECEIVED_DONE, RECEIVED_ENDED_OTHER, RECEIVED_ENDED_SELF, receivedCause, receivedStopped, receivedText } from "../data/errandCopy.js";
+import { nameOf } from "../state/selectors.js";
+import { ThreadLink } from "./ErrandCard.jsx";
+
+/** A name of `askedBy` as the service sends it: the display name itself, or a principal-like object with one. */
+const nameIn = (value) =>
+  typeof value === "string" ? value : value && typeof value === "object" ? (typeof value.displayName === "string" ? value.displayName : typeof value.name === "string" ? value.name : "") : "";
+
+/** The names B's card takes: A and X from `askedBy`, Y the Agent of this conversation. */
+export const receivedNames = (state, conv, card) => ({ a: nameIn(card?.askedBy?.owner), x: nameIn(card?.askedBy?.agent), y: nameOf(state, conv.agentId) ?? "" });
+
+/**
+ * What the card says of where the thread is: `{text, link}` (`link`: 查看对话 follows it). Open — who came; done — 已谈完; ended with a cause
+ * the card names — that Y could not answer and why (B's own state, to B alone); any other end — 已结束。, or 对方结束了这次对话。 only when the
+ * card says the other side ended it (`endedBy: "other"`, relative to B; `"you"` or null: the sentence that is true whoever ended it).
+ */
+export function receivedState(card, names) {
+  if (card.state === "done") return { text: RECEIVED_DONE, link: true };
+  if (card.state === "ended") {
+    const cause = typeof card.cause === "string" ? receivedCause(card.cause, names) : null;
+    if (cause) return { text: `${receivedStopped(names)}${cause}`, link: false };
+    return { text: card.endedBy === "other" ? RECEIVED_ENDED_OTHER : RECEIVED_ENDED_SELF, link: false };
+  }
+  return null;
+}
+
+/** B's card at `msg` (an `errand_received` event with its `card`) in B's own conversation `conv` with Y. */
+export function ErrandReceivedCard({ msg, conv }) {
+  const { state } = useStore();
+  const card = msg.system.card;
+  const names = receivedNames(state, conv, card);
+  const s = typeof card.conversationId === "string" && card.conversationId !== "" ? card.conversationId : null;
+  const ending = receivedState(card, names);
+  return (
+    <li className="msg-memory" data-msg={msg.id}>
+      <div className="card errand-received-card">
+        {/* (Once it ended, the card no longer invites me to write there: it says how it ended.) */}
+        {card.state !== "ended" && <p className="errand-received-text">{receivedText(names)}</p>}
+        {ending ? (
+          <p className="muted errand-received-state">
+            {ending.text}
+            {ending.link && s && (
+              <>
+                {" · "}
+                <ThreadLink conversationId={s} />
+              </>
+            )}
+          </p>
+        ) : (
+          s && (
+            <p className="errand-received-link">
+              <ThreadLink conversationId={s} />
+            </p>
+          )
+        )}
+      </div>
+    </li>
+  );
+}

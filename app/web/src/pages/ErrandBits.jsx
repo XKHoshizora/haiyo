@@ -1,0 +1,62 @@
+// Errands (托办), W3: what A's own conversation shows of an errand besides its cards — X's reports under the system's 转述 label, and the
+// errand's lines (`errand_line`). System wording only (data/errandCopy.js); a report's text is X's, drawn inert (design §3.5: no link
+// opens, no mention chip), so that nothing Y wrote can act or pass for X's own words. The activity line is AgentChatBits.jsx's `activityLine`.
+import React from "react";
+import { useStore } from "../data/store.jsx";
+import { LINE_CODES, lineText, reportLabel } from "../data/errandCopy.js";
+import { ThreadLink, cardNames, errandCardOf } from "./ErrandCard.jsx";
+
+/** The label's word alone, for a report whose errand's card is not held here (Y's name is not known: the report carries none). */
+const REPORT_WORD = "转述";
+/** A line that names nobody (its sentence needs no card). */
+const NAMELESS = new Set(["done", "withdrawn", "ended_self", "ended_other", "expired"]);
+
+/**
+ * The 转述 label of a report: with Y's name from the errand's card held here, else the word alone; a link to S, the thread the report itself
+ * names (`errand.conversationId`, viewmodel's `reportThread`) or else its card's, and no link when neither says.
+ */
+function ReportLabel({ conv, errandId, thread }) {
+  const { state } = useStore();
+  const card = errandCardOf(conv, errandId);
+  const text = card?.target ? reportLabel(cardNames(state, conv, card)) : REPORT_WORD;
+  const s = thread ?? (typeof card?.conversationId === "string" && card.conversationId !== "" ? card.conversationId : null);
+  return <p className="errand-report-label">{s ? <ThreadLink conversationId={s}>{text}</ThreadLink> : text}</p>;
+}
+
+/** The body of a report (`msg.report`): the label, then X's text as plain text — its links, Markdown and @names stay text. */
+export function ErrandReportBody({ msg, conv }) {
+  return (
+    <div className="bubble errand-report">
+      <ReportLabel conv={conv} errandId={msg.errand} thread={msg.reportThread ?? null} />
+      <p className="errand-report-text">{msg.text}</p>
+    </div>
+  );
+}
+
+/** Whether an `errand_line` event is one this page draws: a known code, sent with its card (to the owner alone). */
+export const drawnLine = (system) => Boolean(system?.card) && LINE_CODES.includes(system.card.code);
+
+/**
+ * An errand's line at `msg` in A's own conversation: its sentence with the names now, from the errand's card held here (the service's
+ * own sentence, names of its moment, when the card is not held and the line names someone); 已办完 with 查看对话 to S.
+ */
+export function ErrandLine({ msg, conv }) {
+  const { state } = useStore();
+  const code = msg.system.card.code;
+  const card = errandCardOf(conv, msg.system.errandId);
+  const text = card?.target || NAMELESS.has(code) ? lineText(code, cardNames(state, conv, card)) : msg.text;
+  const s = code === "done" && typeof card?.conversationId === "string" ? card.conversationId : null;
+  return (
+    <li className="msg-system errand-line" data-msg={msg.id}>
+      <span>
+        {text}
+        {s && (
+          <>
+            {" · "}
+            <ThreadLink conversationId={s} />
+          </>
+        )}
+      </span>
+    </li>
+  );
+}

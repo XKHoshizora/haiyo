@@ -13,6 +13,7 @@ import { useAction, useNow } from "./useAction.js";
 import { MemoryDisclosure } from "./ShownNotes.jsx";
 import { groupMentionsQuestion } from "./AgentForm.jsx";
 import { copyText } from "./messageActions.js";
+import { LIST_TAG } from "../data/errandCopy.js";
 
 /** The share link of an Agent (find-agent D2): its card on this site, by its id (`/a/<id>`, state/location.js `shareLinkOf`). */
 export const shareLinkFor = (agentId) => `${globalThis.location.origin}/a/${agentId}`;
@@ -227,6 +228,8 @@ export function AgentOthersTab({ agent }) {
                     <span className="row-top">
                       <span className="row-name">{nameOf(state, other)}</span>
                       {other && state.agents[other] ? <Tag>Agent</Tag> : null}
+                      {/* An errand's thread (托办, W4): the service's `errand` field of S says so. */}
+                      {c.errand ? <Tag>{LIST_TAG}</Tag> : null}
                       <time>{c.at}</time>
                     </span>
                     <span className="row-sub">

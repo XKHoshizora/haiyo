@@ -6,8 +6,9 @@ import { useStore } from "../data/store.jsx";
 import { isPast } from "../data/deadline.js";
 import { socialErrorText } from "../data/errorTexts.js";
 import { untilText } from "./untilText.js";
-import { nameOf, convTitle } from "../state/selectors.js";
-import { agentContactsOf, socialOn } from "../state/social.js";
+import { entity, nameOf, convTitle } from "../state/selectors.js";
+import { agentContactsOf, myAgentsAsks, myOwnAgentRows, socialOn } from "../state/social.js";
+import { CONTACTS_SENT_TITLE, WITHDRAW_REQUEST, contactRow } from "../data/errandCopy.js";
 import { Avatar, Btn, Tag } from "../ui/primitives.jsx";
 import { useAction, useNow } from "./useAction.js";
 import { openAgentChat } from "./AgentForm.jsx";
@@ -16,6 +17,72 @@ import { MemoryDisclosure } from "./ShownNotes.jsx";
 
 const matches = (text, q) => !q.trim() || text.toLowerCase().includes(q.trim().toLowerCase().replace(/^@/, ""));
 
+/** A principal's name when this page holds it, else `fallback` (never 未知 in a sentence). */
+const heldName = (state, id, fallback) => (typeof id === "string" && entity(state, id)?.name) || fallback;
+
+/**
+ * 「{X} 想和 {B} 的 {Y} 对话 · 等待同意」 for one of my Agents' requests: X my Agent (`subjectId`), Y the Agent asked (`agentId`), B its owner as
+ * this page knows them (an Agent's `ownerId`); a name not held here reads as the service's word for one it cannot name.
+ */
+export function askText(state, row) {
+  const y = state.agents[row.agentId];
+  return contactRow({
+    x: heldName(state, row.subjectId, "Agent"),
+    y: heldName(state, row.agentId, "Agent"),
+    b: heldName(state, y?.ownerId ?? null, UNNAMED),
+  });
+}
+const UNNAMED = "某人";
+
+/** One of my Agents' requests (托办 under 需要我同意): its sentence, the time left, and 撤回申请 (as the Agent: it ends the request `left`). */
+function AgentsAskRow({ row, now }) {
+  const { state, dispatch, actions } = useStore();
+  const [busy, setBusy] = useState(false);
+  const [refusal, setRefusal] = useState(null);
+  const lapsed = isPast(row.until, now);
+  const withdraw = async () => {
+    setBusy(true);
+    setRefusal(null);
+    try {
+      await actions.removeAgentContact(row.agentId, row.subjectId);
+      dispatch({ type: "toast", text: "已撤回申请" });
+    } catch (err) {
+      setRefusal(socialErrorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <li className="social-row errand-ask-row">
+      <Avatar id={row.subjectId} size={48} />
+      <span className="row-body">
+        <span className="row-top">
+          <span className="row-name">{askText(state, row)}</span>
+          {lapsed && <Tag tone="muted">已过期</Tag>}
+        </span>
+        {row.until && (
+          <span className="row-sub">
+            <span className="row-preview">{untilText(row.until, now)}</span>
+          </span>
+        )}
+        {refusal && (
+          <span className="field-msg" role="alert">
+            {refusal}
+          </span>
+        )}
+      </span>
+      {/* (One past its deadline is still held until the next fetch drops it: it reads 已过期 and has nothing to withdraw.) */}
+      {!lapsed && (
+        <span className="social-row-actions">
+          <Btn small disabled={busy} onClick={withdraw}>
+            {busy ? "处理中…" : WITHDRAW_REQUEST}
+          </Btn>
+        </span>
+      )}
+    </li>
+  );
+}
+
 /** @param {{query: string}} props The contacts page's search text: a row shows when its name or account name has it. */
 export function AgentContactRows({ query }) {
   const { state, dispatch, actions } = useStore();
@@ -23,7 +90,9 @@ export function AgentContactRows({ query }) {
   const now = useNow();
   const [leaving, setLeaving] = useState(null);
   if (!socialOn(state)) return null;
-  const { mine, waiting } = agentContactsOf(state);
+  const { waiting } = agentContactsOf(state);
+  const mine = myOwnAgentRows(state);
+  const agentsAsks = myAgentsAsks(state).filter((r) => matches(askText(state, r), query));
 
   const nameFor = (row) => {
     const conv = row.conversationId ? state.convs[row.conversationId] : null;
@@ -69,6 +138,10 @@ export function AgentContactRows({ query }) {
             </span>
           </span>
         </li>
+      ))}
+      {agentsAsks.length > 0 && <li className="rows-label">{CONTACTS_SENT_TITLE}</li>}
+      {agentsAsks.map((r) => (
+        <AgentsAskRow key={`agents-ask:${r.agentId}:${r.subjectId}`} row={r} now={now} />
       ))}
       {incoming.length > 0 && <li className="rows-label">别人想添加我的 Agent</li>}
       {/* Before I let anyone in (ring 1b): what each of those Agents may use of my notes when it talks with them, once per Agent. */}

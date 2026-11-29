@@ -2,6 +2,7 @@
 import { isPast } from "../data/deadline.js";
 import { ME } from "../data/identities.js";
 import { nameOf } from "./selectors.js";
+import { BANNER_DONE, BANNER_DONE_LISTENING, BANNER_ENDED, bannerTurn, headerMine, headerTwoOwners } from "../data/errandCopy.js";
 
 const FROM_ME = `${ME}|`;
 const TO_ME = `|${ME}`;
@@ -66,9 +67,25 @@ export function lapsedRequests(state, now) {
   }
   const { mine, waiting } = agentContactsOf(state);
   for (const w of waiting) if (isPast(w.until, now)) keys.push(`waiting:${w.agentId}:${w.subject?.id}:${w.until}`);
-  for (const m of mine) if (m.state === "requested" && isPast(m.until, now)) keys.push(`asked:${m.agentId}:${m.until}`);
+  for (const m of mine) {
+    if (m.state !== "requested" || !isPast(m.until, now)) continue;
+    // (My Agents' requests, 托办: by the Agent asked and the Agent of mine that asked; my own asks as before.)
+    keys.push(isAgentsRow(state, m) ? `asked:${m.agentId}:${m.subjectId}:${m.until}` : `asked:${m.agentId}:${m.until}`);
+  }
   return keys;
 }
+
+/** A row of `mine` that is one of my Agents' (plan A13b: it names the Agent, `subjectId`), not my own. */
+const isAgentsRow = (state, row) => typeof row.subjectId === "string" && row.subjectId !== state.account?.id && row.subjectId !== ME;
+
+/** My own rows of `mine` (the Agents I let in or asked), exactly as before my Agents' requests were listed there too. */
+export const myOwnAgentRows = (state) => agentContactsOf(state).mine.filter((r) => !isAgentsRow(state, r));
+
+/**
+ * My Agents' requests to someone else's Agent, waiting for its owner (托办 under 需要我同意: the one trace of an unsent errand; plan W5,
+ * D24): `mine`'s rows that name one of my Agents (`subjectId`) and are `requested`. A lapsed one stays until the next fetch, as mine do.
+ */
+export const myAgentsAsks = (state) => agentContactsOf(state).mine.filter((r) => isAgentsRow(state, r) && r.state === "requested");
 
 /** A conversation of the social kind (an Agent and one other person, or two Agents), whoever is looking. */
 export const isSocialConv = (conv) => conv?.type === "social";
@@ -106,10 +123,55 @@ export function socialEnds(state, conv) {
   return { agentId: agents.has(otherId) ? otherId : [...agents][0] ?? null, otherId };
 }
 
-/** The line an observing owner reads in the header (plan "A12a"). */
+/** The line an observing owner reads in the header (plan "A12a"); in an errand's thread, the errand's header (`errandHeaderText`). */
 export function supervisionText(state, conv) {
+  const errandHeader = errandHeaderText(state, conv);
+  if (errandHeader) return errandHeader;
   const { agentId, otherId } = socialEnds(state, conv);
   return `你在旁观${nameOf(state, agentId)}和${nameOf(state, otherId)}的对话。你发言时，对方会看到你是主人。`;
+}
+
+// ── Errands (托办): S, the conversation of two Agents an errand made, as an observing owner reads it (plan "The web: every screen state", S).
+// Everything below reads the service's `errand` field of S (plan A8b; data/model.js `errandField`): without it, nothing changes.
+
+/** S's errand as held (`{id, state, initiatorId, targetId, nextSide, idle, listening}`), for an observing owner only; else null. */
+export const errandOfConv = (conv) => (isObserved(conv) && conv.errand ? conv.errand : null);
+
+/**
+ * The header of an errand's thread, or "": both Agents mine — 「这是 {X} 和 {Y} 的对话，只有你能看到。」 (X the asking Agent); two owners —
+ * 「这是 {X} 和 {B} 的 {Y} 的对话，{B} 也能看到。…」 where X is MY Agent, Y the other and B its owner (each owner reads it from their side).
+ */
+export function errandHeaderText(state, conv) {
+  const errand = errandOfConv(conv);
+  if (!errand) return "";
+  const agents = conv.social?.agents ?? [];
+  const mine = agents.filter((a) => aliasOf(state, a.ownerId) === ME);
+  if (mine.length === 0) return "";
+  if (mine.length === agents.length) {
+    const x = errand.initiatorId ?? agents[0]?.id;
+    const y = errand.targetId ?? agents.find((a) => a.id !== x)?.id;
+    return headerMine({ x: nameOf(state, x), y: nameOf(state, y) });
+  }
+  const other = agents.find((a) => aliasOf(state, a.ownerId) !== ME);
+  return headerTwoOwners({ x: nameOf(state, mine[0].id), y: nameOf(state, other.id), b: nameOf(state, aliasOf(state, other.ownerId)) });
+}
+
+/**
+ * The banner of an errand's thread, or null: `{text, end}` — `end`: 结束 is offered (the thread is open). A turn due names the Agent whose
+ * turn it is; done says that what is written here is passed on only while the service says the thread listens (`listening: true`, sent with
+ * every change of S); an idle thread (M2) has no banner here.
+ */
+export function errandBanner(state, conv) {
+  const errand = errandOfConv(conv);
+  if (!errand) return null;
+  if (errand.state === "open") {
+    if (errand.idle || !errand.nextSide) return null;
+    const agentId = errand.nextSide === "initiator" ? errand.initiatorId : errand.targetId;
+    return agentId ? { text: bannerTurn(nameOf(state, agentId)), end: true } : null;
+  }
+  if (errand.state === "done") return { text: errand.listening === true ? BANNER_DONE_LISTENING : BANNER_DONE, end: false };
+  if (errand.state === "ended") return { text: BANNER_ENDED, end: false };
+  return null;
 }
 
 /** The label of a speaker who is a supervising owner here (decided by the membership role alone), or null: 「主人」, with two owners 「{A}的主人」. */

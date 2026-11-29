@@ -23,6 +23,7 @@ import {
   applyOlder,
   applyOlderInWindow,
   applyPosted,
+  applyMessageUpdate,
   applyPrincipals,
   applyProvider,
   applyProviders,
@@ -1145,6 +1146,23 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     endErrand: (errandId) => call(() => api.endErrand(errandId)),
     sayErrandNotes: (errandId, say) => call(() => api.sayErrandNotes(errandId, say)),
     sayErrandNote: (errandId, kind, noteId, say) => call(() => api.sayErrandNote(errandId, kind, noteId, say)),
+    /**
+     * One held message fetched again (`GET /api/conversations/:id/messages/:seq`) and put in place of the copy held (`applyMessageUpdate`,
+     * which never takes an earlier copy of an errand's card): an errand's card after a press the service refused, or one made past its
+     * window, shows the true state instead of a stale control. Resolves whether it was fetched; a failure leaves what is shown.
+     */
+    refreshMessage: async (conversationId, seq) => {
+      const token = epoch();
+      try {
+        const res = await api.getMessage(conversationId, seq);
+        if (token !== epoch() || res?.message?.conversationId !== conversationId) return false;
+        setModel(applyMessageUpdate(applyPrincipals(getModel(), res.principals), res.message));
+        return true;
+      } catch (err) {
+        if (token === epoch() && err?.status === 401) signedOut();
+        return false;
+      }
+    },
     /** Asks for a full refresh (a conversation the screen expects is not held yet). */
     syncNow: () => request({ sync: true }),
     /** Asks for /api/social again, and with it the requests on my Agents (what a `social` push asks for): a held request ran out. */

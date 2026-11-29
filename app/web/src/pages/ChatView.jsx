@@ -3,7 +3,9 @@ import { useUp } from "../state/appHistory.js";
 import { useStore } from "../data/store.jsx";
 import { ME } from "../data/identities.js";
 import { convTitle, convSubtitle, drawnTextOf, groupCounts, isAgent, nameOf, publishBlock } from "../state/selectors.js";
-import { disclosureOf, isObserved, isSocialConv, pictureConv, supervisionText } from "../state/social.js";
+import { disclosureOf, errandBanner, isObserved, isSocialConv, pictureConv, socialOn, supervisionText } from "../state/social.js";
+import { END } from "../data/errandCopy.js";
+import { socialErrorText } from "../data/errorTexts.js";
 import { ConvAvatar, Btn, HeadCounts, IconBtn, Notice, Tag } from "../ui/primitives.jsx";
 import { isEscape } from "../ui/keys.js";
 import { AgentModelSwitch } from "./ModelPicker.jsx";
@@ -24,6 +26,7 @@ import {
   isReplying,
   seesImages,
   thinkingLeftOpen,
+  useDecision,
 } from "./AgentChatBits.jsx";
 import { forgetSourcesChoices } from "./WebSources.jsx";
 import { ChatHitRow, SearchFooter } from "./SearchHits.jsx";
@@ -83,6 +86,53 @@ function AgentModel({ agentId, deleted = false }) {
       {" · "}
       <AgentModelSwitch agentId={agentId} />
     </>
+  );
+}
+
+/**
+ * An errand's thread (托办, W4), as an observing owner reads it: whose turn it is, or that it is done or ended (state/social.js
+ * `errandBanner`), with 结束 while it is open. Nothing in a social conversation that is no errand's; no button while the site's Agent social
+ * switch is off (the route answers 404 then). A press is answered by the service's next word on S (a `conversation` push); its refusal is
+ * said here.
+ */
+function ErrandBanner({ conv }) {
+  const { state, actions } = useStore();
+  const { busy, refusal, decide } = useDecision();
+  const [pressed, setPressed] = useState(false);
+  const banner = errandBanner(state, conv);
+  if (!banner) return null;
+  const errandId = conv.errand.id;
+  const end = () =>
+    decide(
+      "end",
+      actions.endErrand(errandId).then(
+        () => {
+          setPressed(true);
+          return { ok: true };
+        },
+        (err) => ({ ok: false, text: socialErrorText(err) }),
+      ),
+    );
+  return (
+    <div className="errand-banner" data-testid="errand-banner">
+      <Notice
+        tone="info"
+        action={
+          banner.end && socialOn(state) && !pressed ? (
+            <Btn small disabled={busy !== null} onClick={end}>
+              {busy === "end" ? "处理中…" : END}
+            </Btn>
+          ) : null
+        }
+      >
+        {banner.text}
+      </Notice>
+      {refusal && (
+        <p className="field-msg" role="alert">
+          {refusal}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -268,7 +318,9 @@ export function ChatView({ conv }) {
       setAnnouncement("");
     } else if (seq > announced.current.seq) {
       announced.current.seq = seq;
-      setAnnouncement(`${nameOf(state, conv.agentId)}：${drawnTextOf(state, newestReply)}`);
+      // An errand's report is read as what it is, a 转述 (relayed), never as the Agent's own words (fix round 1, finding 9).
+      const name = nameOf(state, conv.agentId);
+      setAnnouncement(newestReply.report ? `${name} 转述：${newestReply.text}` : `${name}：${drawnTextOf(state, newestReply)}`);
     }
   }, [conv.id, newestReply?.seq]);
 
@@ -615,6 +667,7 @@ export function ChatView({ conv }) {
        </GrowContext.Provider>
       </ImageViewerProvider>
 
+      {isObserved(conv) && <ErrandBanner key={conv.id} conv={conv} />}
       {paused && <Notice tone="pause">{AGENT_PAUSED_TEXT}</Notice>}
       {group && conv.agentsTalking && <HaltBar key={conv.id} conv={conv} />}
       <Composer conv={conv} block={block} replyTo={replyTo} setReplyTo={setReplyTo} sendFiles={sendAndNote} note={imageHint} />
