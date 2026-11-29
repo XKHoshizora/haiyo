@@ -570,10 +570,11 @@ export function openingText(reply: Pick<AgentReply, "text">, refs: RunRefs | nul
 }
 
 /**
- * Whether a note run `runId` was shown (`agent_runs.shown_notes`: `{kind, id, version}` each) is in the vault now, or is no longer the
- * version it was shown (its exact `updated_at`, memory/write.ts `exactTs`: an edit of its text) — the owner's (`owner_notes`, of the
- * Agent's owner `ownerId`) or the Agent's own (`agent_notes`, of `agentId`). A note deleted since is neither (it reveals nothing more
- * than it did).
+ * Whether a note run `runId` was shown (`agent_runs.shown_notes`: `{kind, id, version}` each) no longer stands as it was shown: every
+ * shown note must still exist, out of the vault, at the version it was shown (its exact `updated_at`, memory/write.ts `exactTs`) — the
+ * owner's (`owner_notes`, of the Agent's owner `ownerId`) or the Agent's own (`agent_notes`, of `agentId`). Vaulted, edited or deleted
+ * since (fix round 4, item 1: a note vaulted and then deleted, or deleted outright, is its owner taking it back as surely as the vault) —
+ * changed.
  *
  * Fix round 2, ruling 1: read under the lock every writer of those notes takes (`lockRoom`, the advisory lock of memory/write.ts — the
  * owner's room, then the Agent's, the order of memory/apply.ts `loadState`), held until the post's transaction ends, so a vault change or
@@ -597,10 +598,10 @@ async function shownNoteChanged(t: Tx, runId: string, ownerId: string, agentId: 
     `select exists (
        select 1 from agent_runs r, jsonb_array_elements(r.shown_notes) s
         where r.id = $1
-          and ((s ->> 'kind' = 'owner' and exists (select 1 from owner_notes o where o.id::text = s ->> 'id' and o.owner_id = $2
-                                                     and (o.vault or ${exactTs("o.updated_at")} is distinct from s ->> 'version')))
-            or (s ->> 'kind' = 'self' and exists (select 1 from agent_notes g where g.id::text = s ->> 'id' and g.agent_id = $3
-                                                    and (g.vault or ${exactTs("g.updated_at")} is distinct from s ->> 'version'))))
+          and not ((s ->> 'kind' = 'owner' and exists (select 1 from owner_notes o where o.id::text = s ->> 'id' and o.owner_id = $2
+                                                         and not o.vault and ${exactTs("o.updated_at")} = s ->> 'version'))
+                or (s ->> 'kind' = 'self' and exists (select 1 from agent_notes g where g.id::text = s ->> 'id' and g.agent_id = $3
+                                                        and not g.vault and ${exactTs("g.updated_at")} = s ->> 'version')))
      ) as changed`,
     [runId, ownerId, agentId],
   );

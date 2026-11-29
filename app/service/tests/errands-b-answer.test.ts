@@ -195,6 +195,32 @@ describe("Y's answer", () => {
     expect((await db.query<{ error: string | null }>("select error from agent_runs where errand_id = $1 and status <> 'queued'", [e.errand.id])).rows).toEqual([{ error: "notes_changed" }]);
   });
 
+  // Fix round 4, item 1: every note shown to the run must exist at the version it was shown at. A note B vaulted and then deleted (or
+  // deleted outright) since Y read it refuses the answer exactly as a vaulted or edited one does.
+  for (const [name, change] of [
+    ["deleted", (note: string) => db.query("delete from agent_notes where id = $1", [note])],
+    ["vaulted, then deleted", async (note: string) => {
+      await db.query("update agent_notes set vault = true where id = $1", [note]);
+      await db.query("delete from agent_notes where id = $1", [note]);
+    }],
+  ] as const) {
+    it(`a shown note ${name} before the post's recheck → nothing posted, requeued once (fix round 4, item 1)`, async () => {
+      const r = rig();
+      const e = await answerDue(await signUp(app, "Da"), await signUp(app, "Db"));
+      const note = await yNote(e, "Y_GONE 主人下周住院", false);
+      const held = r.gateway.hang();
+      const running = r.worker.runOnce();
+      await held.reached;
+      await change(note);
+      held.release("周六可以，不过主人下周住院。");
+      expect(await running).toBe(true);
+      expect(await yMessages(e)).toBe(0);
+      const row = (await readErrand(db, e.errand.id))!;
+      expect([row.state, row.requeued]).toEqual(["open", true]);
+      expect((await db.query<{ error: string | null }>("select error from agent_runs where errand_id = $1 and status <> 'queued'", [e.errand.id])).rows).toEqual([{ error: "notes_changed" }]);
+    });
+  }
+
   it("its output bound is the social reply's own", async () => {
     const r = rig();
     const due = await answerDue(await signUp(app, "Ma"), await signUp(app, "Mb"));
