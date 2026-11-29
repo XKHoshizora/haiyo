@@ -125,7 +125,8 @@ export function ErrandVaultCard({ msg, conv }) {
                   </Btn>
                 </div>
               )}
-              {names.y && <p className="muted errand-vault-ask">{vaultAsk(names)}</p>}
+              {/* (The question only beside its answers: with the site's Agent social switch off nothing can be answered.) */}
+              {offered && names.y && <p className="muted errand-vault-ask">{vaultAsk(names)}</p>}
             </>
           )
         )}

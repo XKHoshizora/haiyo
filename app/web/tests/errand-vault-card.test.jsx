@@ -242,6 +242,8 @@ describe("the vault card", () => {
     });
     expect(inLi(4).getByText("体检报告：花生过敏")).toBeTruthy();
     expect(buttons(4)).toEqual([]);
+    // (Nor a question it offers no way to answer: re-review, the darkness nit.)
+    expect(li(4).textContent).not.toContain("要告诉");
     expect(li(5)?.textContent ?? "").toBe("");
   });
 
