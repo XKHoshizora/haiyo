@@ -5,7 +5,7 @@ import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
 import { runEnded } from "../src/errands/engine.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
-import { queueTurn } from "../src/errands/store.ts";
+import { endErrand, queueTurn } from "../src/errands/store.ts";
 import { insertMessage, type MessageBody } from "../src/messages/model.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
@@ -333,6 +333,52 @@ describe("the opening run is hidden from its owner", () => {
     const ended = (await db.query<{ state: string; end_reason: string; end_cause: string }>("select state, end_reason, end_cause from errands where id = $1", [e.errand.id])).rows[0]!;
     expect(ended).toEqual({ state: "ended", end_reason: "unavailable", end_cause: "lost" });
     expect((await db.query("select 1 from agent_runs where errand_id = $1 and status in ('queued', 'running')", [e.errand.id])).rowCount).toBe(0);
+  });
+
+  // Fix round 3, ruling 7 (lane A's fix round 3, need 5): a stale call of `acceptOpening` — the same run again, a run no longer running, a
+  // moved tuple — answers `ended` and writes nothing; one whose errand ended in its own transaction answers `ended` too. Either way the run
+  // ends with nothing more (`done`: it is not tried again) and the errand has exactly the one outcome it had.
+  it("acceptOpening answering ended (a stale call, or the errand ended in its transaction): the run ends with nothing more, one outcome on the errand", async () => {
+    // (An ending in acceptOpening's transaction marks the running run `errand_ended`, as every ending does: recorded so, not tried again.)
+    const cases: Array<[string, (errandId: string) => Promise<void>, { state: string; lines: string[]; run: { status: string; error: string | null } }]> = [
+      [
+        "stale: the errand moved to holding meanwhile",
+        async (id) => void (await db.query("update errands set state = 'holding', opening_text = '别的那一版', hold_until = now() + interval '1 minute' where id = $1", [id])),
+        { state: "holding", lines: [], run: { status: "done", error: null } },
+      ],
+      [
+        "ended in acceptOpening's own transaction (unavailable, judge)",
+        async (id) => void (await db.tx((t) => endErrand(t, id, "unavailable", { cause: "judge" }))),
+        { state: "ended", lines: ["unavailable_self"], run: { status: "cancelled", error: "errand_ended" } },
+      ],
+    ];
+    let n = 0;
+    for (const [name, change, want] of cases) {
+      const stale: ErrandsDeps = {
+        ...errands,
+        acceptOpening: async (runId) => {
+          const id = (await db.query<{ errand_id: string }>("select errand_id from agent_runs where id = $1", [runId])).rows[0]!.errand_id;
+          await change(id);
+          return "ended";
+        },
+      };
+      const config = configWith();
+      const { db: pool, blobs, conversations, reads } = app.deps;
+      const port = createAgentPort({ db: pool, config, blobs, realtime: app.realtime, conversations, reads, log, errands: stale });
+      const gateway = scriptedGateway();
+      const worker = createAgentWorker({ port, models: gateway, runTimeoutMs: config.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: config.tools });
+      const e = await drafting(await signUp(app, `St${++n}`));
+      const run = await instruct(e, "告诉对方周六见。");
+      gateway.reply("你好，周六见。");
+      expect(await worker.runOnce()).toBe(true);
+      expect(await worker.runOnce()).toBe(false);
+      const runs = (await db.query<{ id: string; status: string; error: string | null }>("select id, status, error from agent_runs where errand_id = $1 order by created_at, id", [e.errand.id])).rows;
+      expect([name, runs]).toEqual([name, [{ id: run, ...want.run }]]);
+      const row = (await db.query<{ state: string; requeued: boolean; owed: string | null }>("select state, requeued, initiator_owed as owed from errands where id = $1", [e.errand.id])).rows[0]!;
+      expect([name, row]).toEqual([name, { state: want.state, requeued: false, owed: null }]);
+      const lines = (await db.query<{ code: string }>("select code from errand_deliveries where errand_id = $1 and kind = 'line'", [e.errand.id])).rows.map((x) => x.code);
+      expect([name, lines]).toEqual([name, want.lines]);
+    }
   });
 
   // Fix round 2, review finding 5: `acceptOpening` committed a first hit (attempt 2, the rewrite owed: plan A7a) and the process died
