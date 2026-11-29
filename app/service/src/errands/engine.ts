@@ -222,6 +222,22 @@ export const runEnded: RunEnded = async (t: Tx, run: RunErrand, end: RunEnd): Pr
         break;
       }
       case "report": {
+        // Fix round 3, ruling 1: a report whose access ended (refused at its begin or at its post: a switch off, `reach` refused; or marked so
+        // by an ending elsewhere) is not tried again. A live errand was ended where that was found; a `done` one gets its one outcome here:
+        // it stops listening (no later message owes a report), no report of it stays owed, and X's final closes on A's screen (`done` line).
+        if (end.status === "cancelled" && end.error === "access_ended") {
+          if (e.state === "done") {
+            await t.query(
+              `update errands set listening_until = null,
+                      initiator_owed = case when initiator_owed in ('final', 'late') then null else initiator_owed end,
+                      target_owed = case when target_owed in ('final', 'late') then null else target_owed end
+                where id = $1`,
+              [e.id],
+            );
+            if (finalOfInitiator) await doneLine();
+          }
+          break;
+        }
         const admits = run.report === "interim" ? e.state === "open" : e.state === "open" || e.state === "done";
         if (!admits) break;
         // A late report owed behind this final (B's message while it ran: `lateMessage`). One marker a side, and the final outranks the

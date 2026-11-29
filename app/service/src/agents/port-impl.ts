@@ -1755,7 +1755,8 @@ export class DbAgentPort implements AgentPort {
   private async postReport(run: RunTicket, said: Reply): Promise<"posted" | "refused" | "empty"> {
     const text = openingText(said, null);
     if (text === null) return "empty";
-    const written = await this.deps.db.tx(async (t): Promise<{ errandId: string; late: boolean } | null> => {
+    const { config } = this.deps;
+    const written = await this.deps.db.tx(async (t): Promise<{ errandId: string; late: boolean } | { refused: ErrandNext } | null> => {
       if (!(await lockConversation(t, run.conversationId))) return null;
       await lockAgentsOf(t, run.conversationId);
       const row = await t.query<{ status: string; interrupted: string | null; errand_id: string | null; errand_report: ReportKind | null }>(
@@ -1769,10 +1770,26 @@ export class DbAgentPort implements AgentPort {
       const side = run.agentId === e.initiatorId ? "initiator" : run.agentId === e.targetId ? "target" : null;
       const runs = r.errand_report === "interim" ? e.state === "open" : e.state === "open" || e.state === "done";
       if (side === null || !runs) return null;
+      // Fix round 3, ruling 1: what Y's answer re-reads at its post (conversation.ts `errandRefusal`) — both switches, and `reach` for the
+      // pair through the errand (X's own row with Y) — under the same locks, before the row is written. Either gone: no report; the run is
+      // marked `access_ended` and the errand gets the one outcome of an access ending — a live one ends (`unavailable (switch)` or
+      // `declined`) here; a `done` one stops listening and, for X's final, closes on A's screen with the done line at the run's end
+      // (errands/engine.ts `runEnded`). A report written and delivered before is history and stays.
+      const access = !config.errands.enabled || !config.social.enabled ? "switch" : (await reach(t, e.initiatorId, e.targetId, "social", config)) !== "ok" ? "reach" : null;
+      if (access !== null) {
+        await t.query("update agent_runs set interrupted = coalesce(interrupted, 'access_ended') where id = $1", [run.id]);
+        const ended = e.state === "done" ? null : await endErrand(t, e.id, access === "switch" ? "unavailable" : "declined", access === "switch" ? { cause: "switch" } : {});
+        this.deps.log.info({ metric: "errand_access_ended", at: "report", why: access }, "errand report: refused at its post; nothing written");
+        return { refused: { errandId: e.id, ended } };
+      }
       const added = await addReport(t, { errandId: e.id, side, kind: r.errand_report, text });
       return { errandId: e.id, late: added !== null && r.errand_report === "late" };
     });
     if (written === null) return "refused";
+    if ("refused" in written) {
+      await this.afterErrand(written.refused);
+      return "refused";
+    }
     // A late report written (B8a): counted, no more (no errand, no principal, no text).
     if (written.late) this.deps.log.info({ metric: "errand_late_report" }, "errand: a late report was written");
     await this.afterErrand({ errandId: written.errandId });
