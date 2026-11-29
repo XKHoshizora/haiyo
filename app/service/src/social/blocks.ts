@@ -15,8 +15,11 @@ export interface BlockResult {
   cancelledRequestIds: string[];
   /** The "blocked" notice in the pair's direct conversation, when the block is new and they have one. */
   notices: StoredMessage[];
-  /** The replies a new block stopped (a block of an Agent ends its blocker's row on it, `left`): the caller runs `announceEnded`. */
-  ended: EndedRuns;
+  /**
+   * The replies a new block stopped (a block of an Agent ends its blocker's row on it, `left`): the caller runs `announceEnded`. With
+   * `errands`, the errands it ended (`declined`, errands A13a): for `AfterCommit` (else the sweep delivers their lines).
+   */
+  ended: EndedRuns & { errands?: string[] };
 }
 
 const SAME_PAIR =
@@ -51,10 +54,13 @@ export async function blockPrincipal(t: Tx, blocker: string, blocked: string): P
   // After the notice (the lock order). Blocking a person writes the bar, through the one writer, in this transaction, and it ends
   // every row between the two sides. Blocking an Agent ends the blocker's own row on it, `left`, and stops what they called on it;
   // it writes no bar (a bar is between two people).
-  let ended: EndedRuns = { cancelled: [], running: [] };
+  let ended: BlockResult["ended"] = { cancelled: [], running: [] };
   if (created) {
     const kind = (await t.query<{ kind: "human" | "agent" }>("select kind from principals where id = $1", [blocked])).rows[0]?.kind;
-    if (kind === "agent") ended = await endGrants(t, { agentId: blocked, subjectIds: [blocker] }, "left");
+    // (Errands A13a: the blocker's live errands toward that Agent end `declined` with it, whichever of the blocker's Agents asked, and so
+    // do that Agent's live errands toward the blocker's Agents (fix round 5); the rows of the blocker's Agents on it are left as they were —
+    // see the lane report on D22. The blocker is the actor: for the other errands' owners it is the other side's ending, fix round 5 item 1.)
+    if (kind === "agent") ended = await endGrants(t, { agentId: blocked, subjectIds: [blocker] }, "left", { errandsOf: blocker, actor: blocker });
     else if (kind === "human") ended = await setBar(t, blocker, blocked, "block");
   }
   return { created, cancelledRequestIds: cancelled.rows.map((r) => r.id), notices: notice ? [notice] : [], ended };

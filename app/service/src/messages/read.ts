@@ -3,6 +3,7 @@ import { formatPoints } from "../accounts/store.ts";
 import type { Config, ReasoningLevel } from "../config.ts";
 import { VISIBLE_JOIN, visibleJoin, type ConversationType } from "../conversations/store.ts";
 import type { Queryable } from "../db.ts";
+import type { ErrandWire } from "../errands/deliver.ts";
 import type { StoredOp } from "../memory/apply.ts";
 import { dreamLines, linesOf } from "../memory/lines.ts";
 import { exactTs } from "../memory/write.ts";
@@ -14,7 +15,11 @@ import { principalsOf, type SyncPrincipal } from "./principals.ts";
  * What rendering a message needs of the configuration: the site models, whose labels `via` names them by when a message
  * is read (README "Wire shapes").
  */
-export type ReadConfig = Pick<Config, "siteModels">;
+/**
+ * `errands`, `social` (optional; every caller passes the app's whole config): whether an errand's card offers anything to do (with
+ * `ERRANDS.enabled` false a card is history only) and whether the Agent an errand's card names may still be found (`SOCIAL.enabled`).
+ */
+export type ReadConfig = Pick<Config, "siteModels"> & Partial<Pick<Config, "errands" | "social">>;
 
 export const QUOTE_MAX_CHARS = 200;
 
@@ -136,6 +141,13 @@ export const acknowledgementTxn = (runId: string): string => `ack:${runId}`;
 export const postingRun = (message: string, run: string): string =>
   `${run}.id = case when ${message}.client_txn ~ '${RUN_TXN_TEXT}' then right(${message}.client_txn, 36)::uuid end
    and ${run}.agent_id = ${message}.sender_id and ${run}.conversation_id = ${message}.conversation_id and ${run}.purpose = 'reply'`;
+
+/** An errand's notice (errands/deliver.ts `ERRAND_EVENTS`: its card, B's card, the vault card, a line): for the owner it went to alone. */
+const isErrandNotice = (m: StoredMessage): boolean =>
+  m.kind === "system" && (m.body.event === "errand" || m.body.event === "errand_received" || m.body.event === "errand_vault" || m.body.event === "errand_line");
+
+/** An errand's report (`body.report`, 转述: errands/deliver.ts writes it): marked for its Agent's owner alone. */
+const isReport = (m: StoredMessage): boolean => m.kind === "text" && m.body.report === true;
 
 /** A memory-change notice (`memory_changed`, written by the reviewer): for its owner alone. */
 const isMemoryNotice = (m: StoredMessage): boolean => m.kind === "system" && m.body.event === "memory_changed";
@@ -462,12 +474,31 @@ export async function toWireForReaders(
 
   const { changes, owners } = await memoryChangesOf(q, msgs.filter((m) => shownToAnyone.has(m.id)));
   const personaCards = await personaCardsOf(q, msgs.filter((m) => shownToAnyone.has(m.id)));
+  // Errands (托办, A8a): each card and report, whose it is and what it says now — read only when the messages hold one (the module is
+  // loaded then: it reaches back into modules that import this one).
+  const errandMsgs = msgs.filter((m) => shownToAnyone.has(m.id) && (isErrandNotice(m) || isReport(m)));
+  const errands: Map<string, ErrandWire> =
+    errandMsgs.length === 0
+      ? new Map()
+      : await (await import("../errands/deliver.ts")).errandWireOf(q, errandMsgs, {
+          errandsOn: config.errands?.enabled === true,
+          socialOn: config.social?.enabled === true,
+        });
 
   for (const reader of readers) {
     const list = out.get(reader)!;
     for (const m of msgs) {
       if (!visible.has(`${reader}|${m.id}`)) continue;
       const key = `${reader}|${m.id}`;
+      if (isErrandNotice(m)) {
+        // Only the owner it was delivered to is sent an errand's card or line, with what it says now; no one else, whatever their access.
+        const e = errands.get(m.id);
+        if (!e || e.ownerId !== reader || e.card === undefined) continue;
+        const wire = toWire(m, null, null, false, null);
+        wire.system = { ...wire.system!, card: e.card };
+        list.push(wire);
+        continue;
+      }
       if (isMemoryNotice(m)) {
         // Only the owner whose change it is is sent it (with the change's state now); no one else, whatever their access.
         const change = changes.get(String(m.body.changeId));
@@ -507,7 +538,14 @@ export async function toWireForReaders(
         list.push(wire);
         continue;
       }
-      const quote = quotes.get(`${reader}|${m.conversationId}|${m.body.replyToSeq}`) ?? null;
+      // An errand's report (转述) is its Agent's owner's alone (fix round 3, ruling 8): anyone else — the Agent itself as a reader too — is
+      // sent nothing of it.
+      const report = isReport(m) ? errands.get(m.id) : undefined;
+      if (isReport(m) && (!report || report.ownerId !== reader)) continue;
+      // A quote of a report: the quote's shape carries no report marker and no errand (README, frozen), so its words would read as a plain
+      // message of the Agent's — it is sent as a quote not shown (`visible: false`) to everyone, its owner too, until the shape carries them.
+      const quoted = quotes.get(`${reader}|${m.conversationId}|${m.body.replyToSeq}`) ?? null;
+      const quote = quoted !== null && isReport(quoted) ? null : quoted;
       const wire = toWire(m, quote, proposalFor(reader, m), reasoningFor.has(key), viaFor.get(key) ?? null, lookedFor(reader, m, key));
       // Its sender's alone: what a limit refused of its calls.
       const refused = refusedFor.get(key);
@@ -515,6 +553,11 @@ export async function toWireForReaders(
       // The sending Agent's owner's alone: what a social reply could refer to of their notes.
       const noted = notesFor.get(key);
       if (noted) wire.shownNotes = noted;
+      // An errand's report (转述), to its Agent's owner alone: marked, with the errand and its thread S (README "Errand fields elsewhere").
+      if (report && report.ownerId === reader) {
+        wire.report = true;
+        if (report.report?.errand) wire.errand = report.report.errand;
+      }
       list.push(wire);
     }
   }

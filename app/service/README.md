@@ -3536,7 +3536,7 @@ below answers 404 to everyone signed in.
 - `enabled` (`false`): the site switch; off, nothing of errands is reachable.
 - `crossOwner` (`false`): an errand may go to an Agent of another owner; only with `enabled`.
 - `onlyOwners` (`[]`; at most 100 principal uuids): the owners errands are for — only a listed owner may start one, and an Agent of an
-  unlisted owner is never a candidate recipient (dropped before ambiguity is counted); empty: everyone.
+  unlisted owner is never selected as the recipient (its name still counts as a name typed: a turn naming it asks back); empty: everyone.
 - `turnsPerSide` (1; 1–20): messages a side, at most, in one thread.
 - `lifetimeHours` (72; 1–720): how long a thread lives.
 - `extensions` (2; 0–20): how often the owner may add to a thread under way.
@@ -3556,9 +3556,23 @@ below answers 404 to everyone signed in.
 - `interimReports` (3; 0–20), `lateReports` (2; 0–20): interim and late reports a side, at most.
 - `holdSeconds` (10; 0–600): how long the opening is held on the owner's card before it is sent.
 - `pushQuietMinutes` (10; 0–1440): the quiet window of a phone's errand pushes.
-- `nameQuarantineDays` (7; 0–365): a name given or changed within this many days (`principals.name_changed_at`) is held back from matching a recipient.
-- `revealsMax` (300; 1–5000), `tieMaxNotes` (2; 1–20): the most the reveals check reads; the most notes a tie may name.
+- `nameQuarantineDays` (7; 0–365): another owner's Agent whose name (or its owner's) was given or changed within this many days
+  (`principals.name_changed_at`) is never selected by that name — only by its handle (the recipient resolver, src/errands/resolve.ts).
+- `revealsMax` (300; 1–5000), `tieMaxNotes` (2; 1–20): the most the reveals check reads; the most of the owner's notes (every version the
+  notes pass saw of each counted) a tie word may occur in. The tie — a word the instruction and a vault note share, rare among the owner's
+  notes, not a name — is a **coarse filter, not a guarantee**: it stops a vague pointer (「那件事」) and a note unrelated to the
+  instruction's words; an ordinary shared word (朋友, 仕事, weekend) can still tie. What bounds a wrong `named` release is the judge
+  (`named` at `namedAt`) plus: a strongly resolved recipient, a note not about the recipient's side (by its names; an unusable name
+  releases nothing as named), at most 3 (`notesNamed`), each listed on the owner's card.
 - `judgePerOwnerDay` (300; 1–100 000), `judgeShare` (0.2; 0–1): errands' judge calls for one owner a site day, and errands' share of the site's daily judge limit (with `MEMORY.judgeShare` at most 1 together).
+  **What one errand costs** (milestone 1, the numbers above; `intent` is asked once per name or handle typed — usually 1, at most 4 a
+  turn, so up to 60, and 68 after two clarifications): `intent` 1 + the notes pass `notesCalls` + `notesPerCall` = 6 + 20
+  (six batched calls, then one call per vault note for the first 20) + `reveals` min(`revealsMax`, 20 × `revealsCalls`) ÷ 20 = 15, and 15
+  again for the one rewrite = **57 judge calls**. So 300 is 5 such errands an owner a day; **10 a day need `judgePerOwnerDay` ≥ 570**, and
+  `judgeShare` × `judge.dailyLimit` ≥ 570 for each owner errands are on for (with the default `dailyLimit` 20 000: ≥ 0.0285 an owner;
+  0.057 for two; the default 0.2 carries 7). A notes pass taken over after its lease ran out may spend its 26 again. Past either count
+  every gate closes, never passes: the ask answers `unavailable`, the pass releases nothing more, `reveals` counts every item as revealed
+  and the errand ends `unavailable (judge)` with the owner's line 「〈X〉现在没法继续，这次已结束。」.
 - `notesLeaseSeconds` (120; 10–3600): how long a notes pass holds its lease.
 - `sweepMs` (60 000; 1000–3 600 000): how often the errands' sweep runs (only while `enabled`).
 - `vaultNamed` (`"release"` | `"ask"`; `"release"`): a vault note the owner named is released, or asked about.
@@ -3573,6 +3587,21 @@ lane A's A8a builds it): `errand` (A's card) `{"state", "reason", "target": Agen
 "conversationId", "state", "cause" | null, "endedBy": "you" | "other" | null}` (`endedBy` relative to the reader, B; `cause` is B's
 alone); `errand_vault` `{"notes": [{"kind", "id", "text", "answer"}], "open"}` (`kind` `owner` | `self`, as in the per-note route);
 `errand_line` `{"code"}`. The stored text is system wording (`renderNotice`, conversations/system.ts), with the names as they are now.
+Each card is built when it is read (src/errands/deliver.ts `errandWireOf`) and sent to the owner it was delivered to alone (A's card,
+the vault card and A's lines to A; B's card to B), on every read path; anyone else is sent nothing of the message. Its values:
+`state` `drafting` | `holding` | `open` | `done` | `ended`; `reason` null, or once ended `cancelled` | `withdrawn` | `private` |
+`expired` | `declined` | `unavailable` | `needs_approval`; `opening` X's text as stored (null until it passed the checks); `holdUntil`
+an ISO-8601 time on the service's clock while `holding`, else null; `notes` the notes the errand lists at its revision that travel
+(`how` `use` | `typed` | `named` | `said`; a row staged above the revision, a `related` and an `unsaid` one are not listed), `version`
+as listed, `vault` whether the note is in the vault now, `text` the note's text now, or null once it was edited, deleted or (for `use`)
+moved into the vault since; `conversationId` S, null until the opening is posted and on every ending before that; `first` true on the
+owner's first errand. B's card: `askedBy` the display names now of A and of X (strings); `cause` (`EndCause`) only when the thread
+ended `unavailable`. The vault card: `notes` the errand's vault notes offered at that revision (`related`) and those answered from it;
+`text` null once the note changed; `answer` `null` (not answered) | `"unsaid"` (不说) | `"said"` (说 recorded, not told) | `"told"`.
+**`"told"` is sent only when** the note is in the disclosed set (its 说 at the errand's revision or below — never a 说 recorded with
+`applied: false`, which is staged above it) **and** its content was part of a message posted to the other side in this exchange: a
+text message of X's in S posted by a run of this errand that read that revision or a later one, holding the note's text as the
+verbatim guard reads it. At milestone 1 every 说 is staged, so `"told"` is never sent. `open`: the errand is still live.
 
 **Errand fields elsewhere** (all optional, absent when not given): an Agent's report message carries, to its owner only,
 `"report": true, "errand": {"id", "conversationId"}` (the errand and its thread S, for the 转述 link). In `GET /api/sync`'s

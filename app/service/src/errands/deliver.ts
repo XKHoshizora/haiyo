@@ -1,0 +1,646 @@
+import type { FastifyBaseLogger } from "fastify";
+import { lockAgents } from "../agents/store.ts";
+import type { Config } from "../config.ts";
+import type { ConversationEvents } from "../conversations/events.ts";
+import { lockConversation } from "../conversations/store.ts";
+import { renderNotice } from "../conversations/system.ts";
+import type { Db, Queryable, Tx } from "../db.ts";
+import { exactTs } from "../memory/write.ts";
+import { insertMessage, type MessageBody, type StoredMessage, type SystemEvent } from "../messages/model.ts";
+import { AGENT_CARD_COLUMNS, agentCardOf, type AgentCard, type AgentCardRow } from "../principals/store.ts";
+import { discoverableSql } from "../social/reach.ts";
+import { guardHit } from "./guard.ts";
+import { withoutLinksAndCalls } from "./text.ts";
+import type { DeliveryKind, EndCause, EndReason, ErrandState, LineCode, ReportKind } from "./types.ts";
+
+/**
+ * Errands (托办), lane A, A8a: the outbox and the cards' wire (docs/design/2026-11-28-errands-plan.md, A8a; v2 §3.4–§3.6; T9–T11; X17,
+ * X20). Every card, line and report reaches an owner's own conversation through a row of `errand_deliveries`, delivered here after the
+ * commit that wrote it (and by the sweep, A12, for what a crash left behind), each in its own transaction. What a card says live (its
+ * state, the opening, the notes) is built when it is read (`errandWireOf`), for its owner alone. Nothing here logs a text: counters only.
+ */
+
+export interface DeliverDeps {
+  db: Db;
+  /** With `ERRANDS.enabled` false nothing is delivered and no card is pushed again (fix round 3, ruling 9). Absent: on (tests of the outbox alone). */
+  config?: Pick<Config, "errands">;
+  /** After commit: the delivered messages to their conversation's sockets (and phones, as any message). */
+  conversations?: Pick<ConversationEvents, "publish">;
+  /**
+   * A card that is already delivered, pushed to its owner again so that its live part (state, opening, notes) is drawn anew (X17):
+   * `Hub.pushNoticeAgain`.
+   */
+  realtime?: { pushNoticeAgain(conversationId: string, ownerId: string, seq: number): void };
+  /** After commit: B's card was delivered, its push of its own kind (push/notify.ts `errandReceived`). */
+  push?: { errandReceived(r: { conversationId: string; ownerId: string; seq: number }): void };
+  log: Pick<FastifyBaseLogger, "info" | "error">;
+}
+
+/** The line codes that say an errand ended (each counted `errand_ended {reason}` once delivered). */
+const ENDING: ReadonlySet<string> = new Set<LineCode>([
+  "done",
+  "withdrawn",
+  "ended_self",
+  "ended_other",
+  "private",
+  "expired",
+  "declined",
+  "needs_approval",
+  "unavailable_other",
+  "unavailable_self",
+]);
+
+/** A delivery's `client_txn`: `errand:<id>:<kind>:<code>:<n>` (v2 §3.5), unique per sender and conversation. */
+export const deliveryTxn = (d: { errandId: string; kind: DeliveryKind; code: string; n: number }): string => `errand:${d.errandId}:${d.kind}:${d.code}:${d.n}`;
+
+interface DeliveryRow {
+  id: string;
+  errand_id: string;
+  owner_id: string;
+  agent_id: string;
+  kind: DeliveryKind;
+  code: string;
+  n: number;
+  report_id: string | null;
+}
+const DELIVERY_COLUMNS = "d.id, d.errand_id, d.owner_id, d.agent_id, d.kind, d.code, d.n, d.report_id";
+
+/** What one delivery transaction stored: the messages (in order) and, for counters and pushes after commit, what each was. */
+interface Delivered {
+  conversationId: string;
+  ownerId: string;
+  messages: Array<{ message: StoredMessage; kind: DeliveryKind; code: string; deliveryId: string; reportKind?: ReportKind }>;
+}
+
+/** Whether errands are switched on for the outbox (absent config: on). */
+const switchedOn = (deps: Pick<DeliverDeps, "config">): boolean => deps.config?.errands.enabled !== false;
+
+/**
+ * The message of one delivery row, in transaction `t` (the conversation's row and its Agent's are held): a `report` as the Agent's
+ * message, body `{text, errand: {id, conversationId}, report: true}` — the text with links and calls stripped (`withoutLinksAndCalls`), no
+ * mentions stored; the rest as system notices, whose stored body is only `event`, `actorId`, `errandId`, `text` and, for the vault card
+ * `revision`, for a line `code` and `n`.
+ */
+async function messageOf(t: Tx, conversationId: string, d: DeliveryRow): Promise<{ message: StoredMessage; reportKind?: ReportKind }> {
+  const txn = deliveryTxn({ errandId: d.errand_id, kind: d.kind, code: d.code, n: d.n });
+  if (d.kind === "report") {
+    const { rows } = await t.query<{ text: string; kind: ReportKind; conversation_id: string | null }>(
+      "select r.text, r.kind, e.conversation_id from errand_reports r join errands e on e.id = r.errand_id where r.id = $1",
+      [d.report_id],
+    );
+    const r = rows[0];
+    if (!r) throw new Error("errands: a report delivery without its report");
+    const body: MessageBody = {
+      text: withoutLinksAndCalls(r.text),
+      ...(r.conversation_id === null ? {} : { errand: { id: d.errand_id, conversationId: r.conversation_id } }),
+      report: true,
+    };
+    return { message: await insertMessage(t, conversationId, d.agent_id, "text", body, txn, null), reportKind: r.kind };
+  }
+  const event: SystemEvent =
+    d.kind === "card"
+      ? { event: "errand", actorId: d.agent_id, errandId: d.errand_id }
+      : d.kind === "received"
+        ? { event: "errand_received", actorId: d.agent_id, errandId: d.errand_id }
+        : d.kind === "vault"
+          ? { event: "errand_vault", actorId: d.agent_id, errandId: d.errand_id, revision: d.n }
+          : { event: "errand_line", actorId: d.agent_id, errandId: d.errand_id, code: await shownLine(t, d), n: d.n };
+  const text = (await noticeWithAskNames(t, event)) ?? (await renderNotice(t, conversationId, event));
+  return { message: await insertMessage(t, conversationId, d.agent_id, "system", { ...event, text }, txn, null) };
+}
+
+// ---------- what the asking owner reads of an ending of access (fix round 5, item 1)
+
+/**
+ * The code a line is delivered with — what its owner reads (the stored body's `code` and `text`, so every wire that carries the message:
+ * the conversation's page, sync, the hub's publication, the line's `card`). An errand ended `declined` because the OTHER side ended access
+ * (`end_side` `target`: a stop, block, unfriend, removal or narrowing by the other owner, an operator's disable of the other side's Agent;
+ * social/agent-contacts.ts `endErrandsOf`, errands/opening.ts) is delivered as `unavailable_other`, exactly the line of an `unavailable`
+ * of the other side (design R2: the asking owner learns only `unavailable`). The stored reason, its delivery row and its counter stay
+ * `declined`. Every other line as stored. One statement, for a `declined` line only.
+ */
+async function shownLine(t: Tx, d: Pick<DeliveryRow, "errand_id" | "code">): Promise<LineCode> {
+  if (d.code !== "declined") return d.code as LineCode;
+  const { rows } = await t.query<{ other: boolean }>("select end_reason = 'declined' and end_side = 'target' as other from errands where id = $1", [d.errand_id]);
+  return rows[0]?.other === true ? "unavailable_other" : "declined";
+}
+
+/** A's card's `reason` (fix round 5, item 1): a `declined` of the other side's ending of access reads `unavailable`, as `shownLine` does. */
+const shownReason = (e: Pick<ErrandFacts, "end_reason" | "end_side">): EndReason | null =>
+  e.end_reason === "declined" && e.end_side === "target" ? "unavailable" : e.end_reason;
+
+// ---------- the names an errand was asked with (fix round 4, A7)
+
+/**
+ * `errand_marks` keys of the four display names an errand was asked with — A (its owner), B (Y's owner), X, Y — as they were in the ask's
+ * transaction: `errand-names:<errand id>:<base64 of their JSON array>`. Every notice delivered later (a line after a rename, B's card at the
+ * post) and B's card's `askedBy` use them, never the names at delivery or read time: nobody follows the other side's renames through an
+ * errand. WHERE: these want columns (`errands.owner_name`, `target_owner_name`, `initiator_name`, `target_name`); migration 079 is Step 0's
+ * and frozen, so until they exist they are kept here, like the other stopgap records (never deleted: the cards read them for as long as the
+ * errand is kept). An errand with no such record (made before this) reads the names now, as before.
+ */
+export const namesPrefix = (errandId: string): string => `errand-names:${errandId}:`;
+
+/** Stores errand `errandId`'s four names as they are now, in the caller's transaction (the ask's, with the errand's insert). One statement. */
+export async function storeAskNames(t: Queryable, errandId: string): Promise<void> {
+  await t.query(
+    `insert into errand_marks (key)
+     select $2 || translate(encode(convert_to(json_build_array(pa.display_name, pb.display_name, px.display_name, py.display_name)::text, 'UTF8'), 'base64'), E'\\n', '')
+       from errands e
+       join principals pa on pa.id = e.owner_id
+       join principals pb on pb.id = e.target_owner_id
+       join principals px on px.id = e.initiator_id
+       join principals py on py.id = e.target_id
+      where e.id = $1
+     on conflict (key) do nothing`,
+    [errandId, namesPrefix(errandId)],
+  );
+}
+
+/** The four names of a names record's key, or null (not one, or not readable). */
+export function askNamesOf(key: string | null | undefined): { A: string; B: string; X: string; Y: string } | null {
+  if (typeof key !== "string" || !key.startsWith("errand-names:")) return null;
+  try {
+    const got = JSON.parse(Buffer.from(key.slice(key.lastIndexOf(":") + 1), "base64").toString("utf8")) as unknown;
+    if (!Array.isArray(got) || got.length !== 4 || !got.every((n) => typeof n === "string")) return null;
+    const [A, B, X, Y] = got as [string, string, string, string];
+    return { A, B, X, Y };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * An errand line's sentence by its code — conversations/system.ts's wording, word for word (`errands-a-fix4` pins the two together for
+ * every code and event): system.ts is Step 0's and frozen, and reads the names now; this renders the same sentence with the names the errand
+ * was asked with.
+ */
+const LINES: Readonly<Record<string, string>> = {
+  done: "已办完",
+  withdrawn: "已撤回，没有发出。",
+  ended_self: "已结束。",
+  ended_other: "对方结束了这次对话。",
+  private: "没有发出：内容里有保险箱里的事。想让 {Y} 知道的话，再跟 {X} 说一次，写明哪些可以说。",
+  expired: "等了 3 天没有新的回复，这次已结束。",
+  declined: "发不出去：现在不能和 {Y} 往来。",
+  needs_approval: "没有发出：已向 {B} 申请，同意后再让 {X} 说一次。",
+  unavailable_other: "{Y} 现在回复不了，这次已结束。",
+  unavailable_self: "{X} 现在没法继续，这次已结束。",
+  said: "{X} 补充了一句",
+  asks_you: "{Y} 说要先问问你。",
+};
+const LINE_OTHER = "托办有了新进展";
+
+/**
+ * The text of an errand notice with the names its errand was asked with (`namesPrefix`), an Agent deleted since named `某人` as system.ts
+ * does; null when the errand has no names record (system.ts renders it then).
+ */
+export async function noticeWithAskNames(t: Queryable, e: Extract<SystemEvent, { event: "errand" | "errand_received" | "errand_vault" | "errand_line" }>): Promise<string | null> {
+  const { rows } = await t.query<{ key: string; x_gone: boolean; y_gone: boolean }>(
+    `select k.key,
+            exists (select 1 from agents d where d.principal_id = e.initiator_id and d.deleted_at is not null) as x_gone,
+            exists (select 1 from agents d where d.principal_id = e.target_id and d.deleted_at is not null) as y_gone
+       from errands e join errand_marks k on starts_with(k.key, 'errand-names:' || e.id::text || ':')
+      where e.id = $1 limit 1`,
+    [e.errandId],
+  );
+  const names = askNamesOf(rows[0]?.key);
+  if (names === null) return null;
+  const template =
+    e.event === "errand"
+      ? "托办：{X} 去找 {Y}"
+      : e.event === "errand_received"
+        ? "{A} 的 {X} 替 {A} 来找 {Y} 谈一件事"
+        : e.event === "errand_vault"
+          ? "保险箱里有几条这次可能用得上"
+          : Object.hasOwn(LINES, e.code)
+            ? LINES[e.code]!
+            : LINE_OTHER;
+  const shown: Record<string, string> = { A: names.A, B: names.B, X: rows[0]!.x_gone ? "某人" : names.X, Y: rows[0]!.y_gone ? "某人" : names.Y };
+  return template.replace(/\{([ABXY])\}/g, (_, k: string) => shown[k]!);
+}
+
+/**
+ * One delivery, in its own transaction: that owner's own conversation of the row's Agent → that Agent → the row `for update` (and, for a
+ * `line`, first that errand's and owner's pending `report` rows, delivered before it in the same transaction: a line never overtakes a
+ * report) → the messages → `message_id`. Null when there is nothing to do (delivered meanwhile by another connection) or nowhere to put
+ * it (the Agent or its own conversation is gone: left to the sweep, which finds it in the same state).
+ */
+async function deliverOne(db: Db, row: DeliveryRow): Promise<Delivered | null> {
+  return db.tx(async (t) => {
+    const own = await t.query<{ conversation_id: string }>(
+      `select ac.conversation_id from agent_conversations ac join principals p on p.id = ac.agent_id
+        where ac.agent_id = $1 and p.owner_id = $2`,
+      [row.agent_id, row.owner_id],
+    );
+    const conversationId = own.rows[0]?.conversation_id;
+    if (conversationId === undefined) return null;
+    if (!(await lockConversation(t, conversationId))) return null;
+    await lockAgents(t, [row.agent_id]);
+    // A line first takes the pending reports of the SAME Agent to the same owner (fix round 3, ruling 7): of a same-owner errand the other
+    // Agent's report goes to that Agent's own conversation, by that Agent, never drained into this one.
+    const ids =
+      row.kind === "line"
+        ? (
+            await t.query<{ id: string }>(
+              `select d.id from errand_deliveries d
+                where d.errand_id = $1 and d.owner_id = $2 and d.agent_id = $3 and d.kind = 'report' and d.message_id is null
+                order by d.created_at, d.n, d.id`,
+              [row.errand_id, row.owner_id, row.agent_id],
+            )
+          ).rows.map((r) => r.id)
+        : [];
+    ids.push(row.id);
+    const locked = await t.query<DeliveryRow>(
+      `select ${DELIVERY_COLUMNS} from errand_deliveries d where d.id = any($1::uuid[]) and d.message_id is null order by d.id for update`,
+      [ids],
+    );
+    const byId = new Map(locked.rows.map((r) => [r.id, r]));
+    const out: Delivered = { conversationId, ownerId: row.owner_id, messages: [] };
+    for (const id of ids) {
+      const d = byId.get(id);
+      if (!d) continue;
+      out.messages.push(await storeDelivery(t, conversationId, d));
+    }
+    return out.messages.length === 0 ? null : out;
+  });
+}
+
+/** `errand_marks` key of a delivery whose message is stored and not yet published (sockets, phone): A12's sweep publishes what a crash left. */
+export const unpublishedKey = (deliveryId: string): string => `errand-unpublished:${deliveryId}`;
+
+/**
+ * One delivery row's message stored, its `message_id` set, and its "not yet published" mark written — all in the caller's transaction (the
+ * own conversation's row and its Agent's are held). The mark is deleted once the message was published after commit (`afterDelivered`);
+ * one that stands is a delivery a crash left unpublished (fix round 3, finding 5: durable for A12).
+ */
+async function storeDelivery(t: Tx, conversationId: string, d: DeliveryRow): Promise<Delivered["messages"][number] & { deliveryId: string }> {
+  const { message, reportKind } = await messageOf(t, conversationId, d);
+  await t.query("update errand_deliveries set message_id = $2 where id = $1", [d.id, message.id]);
+  await t.query("insert into errand_marks (key) values ($1) on conflict (key) do nothing", [unpublishedKey(d.id)]);
+  return { message, kind: d.kind, code: d.code, deliveryId: d.id, ...(reportKind ? { reportKind } : {}) };
+}
+
+/**
+ * A's card delivered in the caller's transaction when its row is still pending (fix round 3, ruling 2: the hold and A's card commit
+ * together, so no hold is ever committed with A's card nowhere to be seen). The caller holds A's own conversation's row and X's (the
+ * outbox's own lock order: the conversation, its Agent, the row). The message stored, or null when the card was delivered already (or
+ * there is none). Published by the caller after commit (`publishDelivered`).
+ */
+export async function deliverCardIn(t: Tx, errandId: string): Promise<{ message: StoredMessage; deliveryId: string; conversationId: string; ownerId: string } | null> {
+  const { rows } = await t.query<DeliveryRow & { own: string }>(
+    `select ${DELIVERY_COLUMNS}, e.own_conversation_id as own
+       from errand_deliveries d join errands e on e.id = d.errand_id
+      where d.errand_id = $1 and d.kind = 'card' and d.owner_id = e.owner_id and d.agent_id = e.initiator_id and d.message_id is null
+      for update of d`,
+    [errandId],
+  );
+  const d = rows[0];
+  if (!d) return null;
+  const stored = await storeDelivery(t, d.own, d);
+  return { message: stored.message, deliveryId: stored.deliveryId, conversationId: d.own, ownerId: d.owner_id };
+}
+
+/** A delivered message published after its commit (to its conversation's sockets), and its "not yet published" mark let go. */
+export async function publishDelivered(deps: Pick<DeliverDeps, "db" | "conversations" | "log">, messages: readonly StoredMessage[], deliveryIds: readonly string[]): Promise<void> {
+  deps.conversations?.publish({ messages: [...messages], conversations: [] }, deps.log);
+  if (deliveryIds.length > 0) await deps.db.query("delete from errand_marks where key = any($1::text[])", [deliveryIds.map(unpublishedKey)]);
+}
+
+/** After a delivery committed: the messages to their sockets, B's card to its phones, an ending counted, and the cards drawn again. */
+async function afterDelivered(deps: DeliverDeps, errandId: string, done: Delivered): Promise<void> {
+  deps.conversations?.publish({ messages: done.messages.map((m) => m.message), conversations: [] }, deps.log);
+  for (const { message, kind, code, reportKind } of done.messages) {
+    // A report delivered (A10): its kind and side (`code`), never an id or a word of it.
+    if (kind === "report") deps.log.info({ metric: "errand_report", kind: reportKind ?? "unknown", side: code }, "an errand's report was delivered");
+    if (kind === "received") deps.push?.errandReceived({ conversationId: done.conversationId, ownerId: done.ownerId, seq: message.seq });
+    if (kind === "line" && ENDING.has(code)) {
+      const reason = code === "done" ? "done" : ((await deps.db.query<{ end_reason: EndReason | null }>("select end_reason from errands where id = $1", [errandId])).rows[0]?.end_reason ?? "unknown");
+      deps.log.info({ metric: "errand_ended", reason }, "an errand ended");
+      // Its state changed: both cards are drawn again (X17).
+      await republishCards(deps, errandId);
+    }
+  }
+  // Published (and B's phones asked): the marks go. A crash before this line leaves them for A12's sweep.
+  await deps.db.query("delete from errand_marks where key = any($1::text[])", [done.messages.map((m) => unpublishedKey(m.deliveryId))]);
+}
+
+/**
+ * `deliver(errandId)`: every `errand_deliveries` row of the errand with no `message_id`, oldest first (`created_at`, a `line` after the
+ * rest of its moment, `n`), each in its own transaction (`deliverOne`), each told after its commit (`afterDelivered`). Two connections
+ * delivering at once deliver each row once (the conversation's row, then the row `for update`, then `message_id` read again). How many
+ * messages were stored.
+ */
+export async function deliver(deps: DeliverDeps, errandId: string): Promise<number> {
+  // Errands off: nothing leaves the outbox (fix round 3, ruling 9); the rows wait, as they are.
+  if (!switchedOn(deps)) return 0;
+  let stored = 0;
+  const stuck: string[] = [];
+  for (;;) {
+    const { rows } = await deps.db.query<DeliveryRow>(
+      `select ${DELIVERY_COLUMNS} from errand_deliveries d
+        where d.errand_id = $1 and d.message_id is null and not (d.id = any($2::uuid[]))
+        order by d.created_at, d.kind = 'line', d.n, d.id
+        limit 1`,
+      [errandId, stuck],
+    );
+    const row = rows[0];
+    if (!row) return stored;
+    const done = await deliverOne(deps.db, row);
+    if (done === null) {
+      // Delivered meanwhile (the next look skips it), or nowhere to go: not looked at again in this call.
+      const still = await deps.db.query("select 1 from errand_deliveries where id = $1 and message_id is null", [row.id]);
+      if ((still.rowCount ?? 0) > 0) stuck.push(row.id);
+      continue;
+    }
+    stored += done.messages.length;
+    await afterDelivered(deps, errandId, done);
+  }
+}
+
+/** What the sweep delivers (A12): every errand with a row still pending, the oldest row first. How many messages were stored. */
+export async function deliverPending(deps: DeliverDeps): Promise<number> {
+  if (!switchedOn(deps)) return 0;
+  const { rows } = await deps.db.query<{ errand_id: string }>(
+    `select errand_id from errand_deliveries where message_id is null group by errand_id order by min(created_at), errand_id`,
+  );
+  let stored = 0;
+  for (const r of rows) stored += await deliver(deps, r.errand_id);
+  return stored;
+}
+
+/**
+ * The errand's cards that are delivered already (A's `card`, B's `received`), pushed to their owners again (`realtime.pushNoticeAgain`):
+ * the card is one message through its states, whose live part is read anew at every read (X17).
+ */
+export async function republishCards(deps: Pick<DeliverDeps, "db" | "realtime" | "config">, errandId: string): Promise<void> {
+  if (!deps.realtime || !switchedOn(deps)) return;
+  const { rows } = await deps.db.query<{ conversation_id: string; seq: string; owner_id: string }>(
+    `select m.conversation_id, m.seq::text as seq, d.owner_id
+       from errand_deliveries d join messages m on m.id = d.message_id
+      where d.errand_id = $1 and d.kind in ('card', 'received', 'vault')`,
+    [errandId],
+  );
+  for (const r of rows) deps.realtime.pushNoticeAgain(r.conversation_id, r.owner_id, Number(r.seq));
+}
+
+// ---------- the wire: what a card says, built when it is read, for its owner alone.
+
+/** The four notices of errands (messages/model.ts `SystemEvent`). */
+export const ERRAND_EVENTS: ReadonlySet<string> = new Set(["errand", "errand_received", "errand_vault", "errand_line"]);
+
+/** A's card (`errand`): README "Errands", Wire shapes of the four notices. */
+export interface ErrandCardWire {
+  state: ErrandState;
+  reason: EndReason | null;
+  target: AgentCard | null;
+  opening: string | null;
+  holdUntil: string | null;
+  notes: Array<{ kind: "owner" | "self"; id: string; version: string; vault: boolean; how: "use" | "typed" | "named" | "said"; text: string | null }>;
+  conversationId: string | null;
+  first: boolean;
+}
+
+/** B's card (`errand_received`). */
+export interface ReceivedCardWire {
+  askedBy: { owner: string; agent: string };
+  conversationId: string | null;
+  state: ErrandState;
+  cause: EndCause | null;
+  endedBy: "you" | "other" | null;
+}
+
+/** The vault card (`errand_vault`). `answer`: README "Errands" — `null` (not answered), `"unsaid"`, `"said"`, `"told"`. */
+export interface VaultCardWire {
+  notes: Array<{ kind: "owner" | "self"; id: string; text: string | null; answer: null | "unsaid" | "said" | "told" }>;
+  open: boolean;
+}
+
+export type CardWire = ErrandCardWire | ReceivedCardWire | VaultCardWire | { code: string };
+
+/** What `errandWireOf` gives a reader of a message: whose it is, and its card (a notice) or its report fields (a report). */
+export interface ErrandWire {
+  ownerId: string;
+  card?: CardWire;
+  report?: { errand: { id: string; conversationId: string } | null };
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+interface ErrandFacts {
+  id: string;
+  owner_id: string;
+  initiator_id: string;
+  target_id: string;
+  target_owner_id: string;
+  conversation_id: string | null;
+  state: ErrandState;
+  end_reason: EndReason | null;
+  end_cause: EndCause | null;
+  end_side: "initiator" | "target" | null;
+  ended_by: string | null;
+  opening_text: string | null;
+  hold_until: Date | null;
+  revision: number;
+  first: boolean;
+  a_name: string;
+  x_name: string;
+  names_key: string | null;
+}
+
+/** A report message (`body.report`): an Agent's text message the outbox wrote. */
+export const isReport = (m: StoredMessage): boolean => m.kind === "text" && m.body.report === true;
+/** One of the four errand notices. */
+export const isErrandNotice = (m: StoredMessage): boolean => m.kind === "system" && typeof m.body.event === "string" && ERRAND_EVENTS.has(m.body.event);
+
+/**
+ * For the errand notices and reports among `msgs`, by message id: whose each is (the owner it went to — the only reader ever sent it) and
+ * what it says now. A's card (`errand`) and the vault card go to the errand's owner A, B's card to its target owner B, a line to the owner
+ * of the Agent it was delivered for (A or B), a report to its Agent's owner. A notice whose errand is gone, or whose actor is not that
+ * errand's, is nobody's (no one is sent it). A fixed number of queries however many messages.
+ */
+export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[], o: { errandsOn?: boolean; socialOn?: boolean } = {}): Promise<Map<string, ErrandWire>> {
+  // Errands off (fix round 3, ruling 9): every card stays readable to its owner as history, and none offers anything to do — no countdown
+  // (`holdUntil` null), the vault card closed (`open` false); the sync fields the web offers 撤回 / 结束 by are absent then (sync/read.ts).
+  const live = o.errandsOn !== false;
+  const socialOn = o.socialOn === true ? "true" : "false";
+  const out = new Map<string, ErrandWire>();
+  const notices = msgs.filter(isErrandNotice);
+  const reports = msgs.filter(isReport);
+  if (reports.length > 0) {
+    const senders = [...new Set(reports.map((m) => m.senderId))];
+    const owned = await q.query<{ id: string; owner_id: string }>("select id, owner_id from principals where id = any($1::uuid[]) and owner_id is not null", [senders]);
+    const ownerOf = new Map(owned.rows.map((r) => [r.id, r.owner_id]));
+    for (const m of reports) {
+      const owner = ownerOf.get(m.senderId);
+      if (owner === undefined) continue;
+      const e = m.body.errand as { id?: unknown; conversationId?: unknown } | undefined;
+      const ref = e && typeof e.id === "string" && UUID.test(e.id) && typeof e.conversationId === "string" && UUID.test(e.conversationId) ? { id: e.id, conversationId: e.conversationId } : null;
+      out.set(m.id, { ownerId: owner, report: { errand: ref } });
+    }
+  }
+  if (notices.length === 0) return out;
+  const ids = [...new Set(notices.map((m) => String(m.body.errandId)).filter((id) => UUID.test(id)))];
+  if (ids.length === 0) return out;
+  const facts = await q.query<ErrandFacts & { card: AgentCardRow | null }>(
+    `select e.id, e.owner_id, e.initiator_id, e.target_id, e.target_owner_id, e.conversation_id, e.state, e.end_reason, e.end_cause, e.end_side,
+            e.ended_by, e.opening_text, e.hold_until, e.revision,
+            not exists (select 1 from errands o where o.owner_id = e.owner_id and (o.created_at, o.id) < (e.created_at, e.id)) as first,
+            pa.display_name as a_name, px.display_name as x_name,
+            -- The names the errand was asked with (fix round 4, A7): B's card names the asking side by them, not as it is called now.
+            (select k.key from errand_marks k where starts_with(k.key, 'errand-names:' || e.id::text || ':') limit 1) as names_key,
+            -- Y's card (handle, intro, field, read live) only while A may still find Y — or Y is A's own (fix round 3, ruling 6); else null and
+            -- the card's stored text names Y as it was when the card was delivered.
+            case when e.target_owner_id = e.owner_id or ${discoverableSql({ agent: "e.target_id", viewer: "e.owner_id", socialOn })} then
+            (select row_to_json(c) from (select ${AGENT_CARD_COLUMNS} from principals ag join principals o on o.id = ag.owner_id
+                                          join agents a on a.principal_id = ag.id where ag.id = e.target_id) c) end as card
+       from errands e
+       join principals pa on pa.id = e.owner_id
+       join principals px on px.id = e.initiator_id
+      where e.id = any($1::uuid[])`,
+    [ids],
+  );
+  const errands = new Map(facts.rows.map((r) => [r.id, r]));
+  const notes = await cardNotesOf(q, ids);
+  const vault = await vaultNotesOf(q, notices.filter((m) => m.body.event === "errand_vault"));
+  for (const m of notices) {
+    const e = errands.get(String(m.body.errandId));
+    if (!e) continue;
+    const actor = String(m.body.actorId);
+    switch (m.body.event) {
+      case "errand":
+        if (actor !== e.initiator_id) continue;
+        out.set(m.id, {
+          ownerId: e.owner_id,
+          card: {
+            state: e.state,
+            reason: shownReason(e),
+            target: e.card ? agentCardOf(e.card) : null,
+            opening: e.opening_text,
+            holdUntil: live && e.state === "holding" && e.hold_until !== null ? e.hold_until.toISOString() : null,
+            notes: notes.get(e.id) ?? [],
+            conversationId: e.conversation_id,
+            first: e.first,
+          },
+        });
+        break;
+      case "errand_received":
+        if (actor !== e.target_id) continue;
+        out.set(m.id, {
+          ownerId: e.target_owner_id,
+          card: {
+            askedBy: (() => {
+              const asked = askNamesOf(e.names_key);
+              return asked === null ? { owner: e.a_name, agent: e.x_name } : { owner: asked.A, agent: asked.X };
+            })(),
+            conversationId: e.conversation_id,
+            state: e.state,
+            // B is told a cause only of a failure of B's own side (Y's turn could not be made: `end_side` target, the asker's share at
+            // Y's admission included, v2 §3.6); of the asking side's (X's money, pause, model, a refusal) only that it ended (ruling 6).
+            cause: e.end_reason === "unavailable" && e.end_side === "target" ? e.end_cause : null,
+            endedBy: e.end_reason === "cancelled" ? (e.ended_by === e.target_owner_id ? "you" : "other") : null,
+          },
+        });
+        break;
+      case "errand_vault":
+        if (actor !== e.initiator_id) continue;
+        out.set(m.id, { ownerId: e.owner_id, card: { notes: vault.get(m.id) ?? [], open: live && (e.state === "drafting" || e.state === "holding" || e.state === "open") } });
+        break;
+      case "errand_line": {
+        const owner = actor === e.initiator_id ? e.owner_id : actor === e.target_id ? e.target_owner_id : null;
+        if (owner === null) continue;
+        out.set(m.id, { ownerId: owner, card: { code: String(m.body.code) } });
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * The notes A's card lists, by errand: the `errand_notes` rows at the errand's revision or below (a row staged above it is not listed)
+ * that travel — `use`, `typed`, `named`, `said` — each with its version as listed, whether it is in the vault now, and its text now when it
+ * still is that version and travels (a `use` note moved into the vault since does not), else null.
+ */
+async function cardNotesOf(q: Queryable, ids: readonly string[]): Promise<Map<string, ErrandCardWire["notes"]>> {
+  const { rows } = await q.query<{ errand_id: string; kind: "owner" | "self"; id: string; version: string; vault: boolean | null; listed_vault: boolean; how: "use" | "typed" | "named" | "said"; text: string | null }>(
+    `select en.errand_id, en.note_kind as kind, en.note_id as id, en.note_version as version, n.vault, en.vault as listed_vault, en.how,
+            case when n.version = en.note_version and (not n.vault or en.how in ('typed', 'named', 'said')) then n.text end as text
+       from errand_notes en
+       join errands e on e.id = en.errand_id
+       left join lateral (
+         select o.vault, o.text, ${exactTs("o.updated_at")} as version from owner_notes o where en.note_kind = 'owner' and o.id = en.note_id and o.owner_id = e.owner_id
+         union all
+         select g.vault, g.text, ${exactTs("g.updated_at")} as version from agent_notes g where en.note_kind = 'self' and g.id = en.note_id and g.agent_id = e.initiator_id
+       ) n on true
+      where en.errand_id = any($1::uuid[]) and en.revision <= e.revision and en.how in ('use', 'typed', 'named', 'said')
+      order by en.errand_id, en.revision, en.note_kind, en.note_id`,
+    [ids],
+  );
+  const out = new Map<string, ErrandCardWire["notes"]>();
+  for (const r of rows) {
+    const list = out.get(r.errand_id) ?? [];
+    list.push({ kind: r.kind, id: r.id, version: r.version, vault: r.vault ?? r.listed_vault, how: r.how, text: r.text });
+    out.set(r.errand_id, list);
+  }
+  return out;
+}
+
+/**
+ * The notes of each vault card (`errand_vault` of revision R), by message id: the errand's vault notes listed `related` at R, and those
+ * answered from it since — `said` (written at R or R + 1: at milestone 1 a 说 is staged above the revision, A11) and `unsaid` at R —, each
+ * with its text now when it is still the version listed (else null) and its answer:
+ *  - `null`: not answered (`related`);
+ *  - `"unsaid"`: 不说 (or 这次别说);
+ *  - `"told"`: a 说 whose note is in the disclosed set (its row at the errand's revision or below) AND whose content was part of a message
+ *    X posted in the errand's thread S in this exchange: a text message of X's in S posted by a run of this errand that read that revision
+ *    or a later one (`errand_revision`), holding the note's text as the verbatim guard reads it (`guardHit`);
+ *  - `"said"`: any other 说 — recorded, not (yet) told; at milestone 1 always (a 说 recorded with `applied: false` is never told).
+ */
+async function vaultNotesOf(q: Queryable, cards: readonly StoredMessage[]): Promise<Map<string, VaultCardWire["notes"]>> {
+  const out = new Map<string, VaultCardWire["notes"]>();
+  if (cards.length === 0) return out;
+  const { rows } = await q.query<{ i: string; kind: "owner" | "self"; id: string; how: "related" | "said" | "unsaid"; text: string | null; released: boolean; listed: number; errand_id: string }>(
+    `select x.i::text, en.note_kind as kind, en.note_id as id, en.how, case when n.version = en.note_version then n.text end as text,
+            (en.revision <= e.revision) as released, en.revision as listed, e.id as errand_id
+       from unnest($1::uuid[], $2::int[]) with ordinality as x (errand_id, revision, i)
+       join errands e on e.id = x.errand_id
+       join errand_notes en on en.errand_id = e.id and en.vault
+                           and ((en.how in ('related', 'unsaid') and en.revision = x.revision) or (en.how = 'said' and en.revision in (x.revision, x.revision + 1)))
+       left join lateral (
+         select o.text, ${exactTs("o.updated_at")} as version from owner_notes o where en.note_kind = 'owner' and o.id = en.note_id and o.owner_id = e.owner_id
+         union all
+         select g.text, ${exactTs("g.updated_at")} as version from agent_notes g where en.note_kind = 'self' and g.id = en.note_id and g.agent_id = e.initiator_id
+       ) n on true
+      order by x.i, en.note_kind, en.note_id`,
+    [cards.map((m) => String(m.body.errandId)), cards.map((m) => Number(m.body.revision ?? 0))],
+  );
+  // What X posted in S of each errand with a released 说 (none at milestone 1): the texts the told test reads.
+  const told = [...new Set(rows.filter((r) => r.how === "said" && r.released && r.text !== null).map((r) => r.errand_id))];
+  const posted = new Map<string, Array<{ text: string; revision: number }>>();
+  if (told.length > 0) {
+    const sent = await q.query<{ errand_id: string; text: string; revision: number }>(
+      `select e.id as errand_id, m.body ->> 'text' as text, r.errand_revision as revision
+         from errands e
+         join messages m on m.conversation_id = e.conversation_id and m.sender_id = e.initiator_id and m.kind = 'text'
+         join agent_runs r on r.id::text = m.client_txn and r.agent_id = m.sender_id and r.conversation_id = m.conversation_id
+                          and r.errand_id = e.id and r.errand_revision is not null
+        where e.id = any($1::uuid[])`,
+      [told],
+    );
+    for (const s of sent.rows) posted.set(s.errand_id, [...(posted.get(s.errand_id) ?? []), { text: s.text ?? "", revision: s.revision }]);
+  }
+  const byIndex = new Map(cards.map((m, i) => [String(i + 1), m.id]));
+  for (const r of rows) {
+    const id = byIndex.get(r.i);
+    if (id === undefined) continue;
+    let answer: VaultCardWire["notes"][number]["answer"] = r.how === "related" ? null : r.how === "unsaid" ? "unsaid" : "said";
+    if (r.how === "said" && r.released && r.text !== null) {
+      const text = r.text;
+      if ((posted.get(r.errand_id) ?? []).some((p) => p.revision >= r.listed && guardHit(p.text, [{ text, vault: true }]))) answer = "told";
+    }
+    out.set(id, [...(out.get(id) ?? []), { kind: r.kind, id: r.id, text: r.text, answer }]);
+  }
+  for (const m of cards) if (!out.has(m.id)) out.set(m.id, []);
+  return out;
+}

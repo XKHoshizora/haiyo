@@ -1,0 +1,602 @@
+import { createHash } from "node:crypto";
+import type { FastifyBaseLogger } from "fastify";
+import type { EndedRuns } from "../agents/group-leave.ts";
+import { lockAgents } from "../agents/store.ts";
+import type { Config } from "../config.ts";
+import type { ConversationEvents } from "../conversations/events.ts";
+import { ensureSocial, lockConversation } from "../conversations/store.ts";
+import type { Db, Tx } from "../db.ts";
+import { exactTs, lockHearsay, lockRoom } from "../memory/write.ts";
+import { insertMessage, MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage } from "../messages/model.ts";
+import type { Notifier } from "../push/notify.ts";
+import { addContact } from "../social/agent-contacts.ts";
+import type { SocialEvents } from "../social/events.ts";
+import { lockPairs, orderedPair } from "../social/pair.ts";
+import { reach } from "../social/reach.ts";
+import { deliverCardIn, publishDelivered, republishCards, type DeliverDeps } from "./deliver.ts";
+import { guardHit, guardState, reveals, type GuardDeps, type GuardItem, type GuardState } from "./guard.ts";
+import type { AfterCommit } from "./seams.ts";
+import { addDelivery, countMessage, endErrand, errandOfRun, lockErrand, owe, queueTurn, readErrand, stopListening, takeOwed } from "./store.ts";
+import type { EndCause, EndReason, ErrandRow, QueuedTurn, Side } from "./types.ts";
+
+/**
+ * Errands (托办), lane A: the opening — accepted (A7b), held, withdrawn or posted (A9) (docs/design/2026-11-28-errands-plan.md, "The opening
+ * run in A's own conversation"; v2 §3.2 "Checks before anything leaves"). Nothing here logs a text: counters only.
+ */
+
+export interface OpeningDeps extends GuardDeps {
+  config: GuardDeps["config"] & Pick<Config, "social">;
+  log: Pick<FastifyBaseLogger, "info" | "error">;
+  /** After commit: an ending's runs, and what the errand's state change owes (the outbox): the `AfterCommit` seam. */
+  afterCommit?: AfterCommit;
+  /** A delivered card pushed to its owner again (X17). */
+  realtime?: DeliverDeps["realtime"];
+  /** After commit: A's card delivered by the acceptance, and A's own conversation announced changed. */
+  conversations?: Pick<ConversationEvents, "publish">;
+  /** After an opening was held (committed): its post is due at `holdUntil` (the service's timer, A9). */
+  held?: (errandId: string, holdUntil: Date) => void;
+  /** The service's clock (ms): the hold window is on it, and so is the `Date` of every answer. Default `Date.now`. */
+  now?: () => number;
+}
+
+/** What the post and 撤回 need (A9). */
+export interface PostDeps {
+  db: Db;
+  config: Pick<Config, "errands" | "social" | "others">;
+  log: Pick<FastifyBaseLogger, "info" | "error">;
+  /** After commit: S, its members and its messages to their sockets. */
+  conversations?: Pick<ConversationEvents, "publish">;
+  /** After commit: A and B refetch their contact lists (the new row; a request made). */
+  social?: Pick<SocialEvents, "emit">;
+  /** After commit: a request this post made to B (its phones are told someone waits). */
+  push?: Pick<Notifier, "requestWaiting">;
+  afterCommit?: AfterCommit;
+  realtime?: DeliverDeps["realtime"];
+  /** The service's clock (ms), the hold window's. Default `Date.now`. */
+  now?: () => number;
+}
+
+export type PostOutcome = "posted" | "early" | "not_holding" | "needs_approval" | "declined" | "unavailable" | "redrafted" | "private";
+
+/**
+ * The locks the post and 撤回 begin with (X18, PA-I1): the pair locks of (A, B) and (X, Y) → S's row when the pair has one → both Agents'
+ * rows in one statement (then contacts, the errand, runs). The pair's S as it stands, or null.
+ */
+async function lockForPost(t: Tx, e: Pick<ErrandRow, "ownerId" | "targetOwnerId" | "initiatorId" | "targetId">): Promise<string | null> {
+  await lockPairs(t, [
+    [e.ownerId, e.targetOwnerId],
+    [e.initiatorId, e.targetId],
+  ]);
+  const [lo, hi] = orderedPair(e.initiatorId, e.targetId);
+  const s = (await t.query<{ conversation_id: string }>("select conversation_id from social_pairs where a_id = $1 and b_id = $2", [lo, hi])).rows[0]?.conversation_id ?? null;
+  if (s !== null) await lockConversation(t, s);
+  await lockAgents(t, [e.initiatorId, e.targetId]);
+  return s;
+}
+
+/**
+ * `postOpening(errandId)` (A9; "The opening run", 4; fix round 3, rulings 1, 4, 5): the service's own post of a held opening, one
+ * transaction — `lockForPost` (pair locks → S → both Agents) → the contacts (cross-owner: Y's rows for X and for A) → the errand; THEN the
+ * service's clock (read after every lock) — `holding` and due (`hold_until` ≤ now; not due → `early`, anything else → `not_holding`) →
+ *  - held past `sweepMs` + 60 s (a post the timer and the sweep both missed) → `endErrand(unavailable, lost)`;
+ *  - `ERRANDS.enabled` or `SOCIAL.enabled` off, or `ERRANDS.crossOwner` off for a cross-owner errand → `endErrand(unavailable, switch)`;
+ *  - under the asking side's memory locks: the verbatim guard hits the opening on the current unreleased items, or what the checks read
+ *    (`basisHash`: the revision, every listed note, the set and versions of unreleased items, the memory undos) is no longer the record the
+ *    acceptance made, or no record → nothing posted: attempt 1 → back to `drafting`, the opening dropped, `opening_attempt = 2`, the
+ *    rewrite owed (queued after commit in A's own conversation) → `redrafted`; attempt 2 → `endErrand(private)` → `private`;
+ *  - X or Y deleted → `unavailable (deleted)`; X or Y disabled by the operator → `declined` (Y's: the other side's, fix round 5); X paused →
+ *    `unavailable (paused)`;
+ *  - another owner's Y: `reach(X, Y, 'social')` — `gone`, `blocked`, `barred` → `endErrand(declined)`; `no_access` → THE add flow
+ *    (`addContact(X → Y)`, which makes S when it lets X in): a request → kept, `endErrand(needs_approval)`; refused → `declined`; let in
+ *    → `reach` again must be `ok`;
+ *  - `ensureSocial(X, Y)` (S as it stands, or new: members and `social_opened`) → `conversation_id`, `open`, `opened_at` →
+ *    `stopListening(X, Y)` (an older `done` thread of the pair stops listening now, PA2-N10) → the opening as X's message
+ *    (`client_txn` `errand:<id>:opening`, no mentions) → `countMessage(initiator, next: target)` → `queueTurn(target, answer)` → B's card
+ *    into the outbox (not for the same owner) → `posted`.
+ * After commit (PA2-N14): S's members and messages published, A and B told to refetch their lists, A's card drawn again, and
+ * `AfterCommit` with the queued turn or the ending's runs (it delivers the outbox). Nothing of S, no membership and no row exists before.
+ *
+ * THE POST'S LOCK ORDER (fix round 4, A1 a), all held to the commit:
+ *   1. the pair advisory locks of (A, B) and (X, Y) (social/pair.ts `lockPairs`, in their own order);
+ *   2. S's row `for update`, when the pair has one;
+ *   3. X's and Y's `agents` rows `for update`, in id order, one statement;
+ *   4. cross-owner: Y's `agent_contacts` rows for X and for A `for update`, by subject id;
+ *   5. the errand's row `for update`;
+ *   6. the asking side's memory: `memory-room:owner:<A>` → `memory-room:self:<X>` → `memory-hearsay:<X>` (advisory, memory/write.ts);
+ *   then the clock; and after these only rows this post writes or makes (the contact the add flow writes, S, its memberships and messages,
+ *   other errands of the pair, runs, deliveries, marks).
+ * Why it cannot deadlock with the memory write path: every writer of A's or X's notes or X's hearsay takes, in this order, [the
+ * conversations its rows point at, `for key share`] → [A's account] → [X's own conversation and X's row] → A's room → X's room → X's
+ * hearsay (memory/apply.ts `loadState`, `applyHearsay`, `undoChange`; memory/pipeline.ts `inLockedAgent`; memory/routes.ts; persona-aid.ts
+ * takes X's row before A's room) and, once it holds a room or the hearsay lock, only note rows, hearsay rows, `memory_changes` rows, `for key
+ * share` of `principals` (their foreign keys) and X's own conversation's notices — nothing of 1–5 and nothing the post takes after 6. The
+ * one place the two orders meet is the rooms themselves, taken in the same order by both. So a writer that holds a room never waits for
+ * the post, and the post, holding 1–5, waits for that writer only, which can finish: no cycle. (The same holds for the run lane's answer
+ * recheck, agents/conversation.ts, which takes S → both Agents → the errand → Y's side's rooms.)
+ */
+export async function postOpening(deps: PostDeps, errandId: string): Promise<PostOutcome> {
+  const head = await readErrand(deps.db, errandId);
+  if (!head) return "not_holding";
+  const E = deps.config.errands;
+  const cross = head.targetOwnerId !== head.ownerId;
+  let ended: EndedRuns | null = null;
+  let queued: QueuedTurn | null = null;
+  let requestMade = false as boolean;
+  let published: { s: string; messages: StoredMessage[] } | null = null;
+  const end = async (t: Tx, reason: EndReason, o: { cause?: EndCause; side?: Side } = {}): Promise<void> => {
+    ended = await endErrand(t, errandId, reason, o);
+    await t.query("delete from errand_marks where starts_with(key, $1)", [acceptedPrefix(errandId)]);
+  };
+  const outcome = await deps.db.tx(async (t): Promise<PostOutcome> => {
+    requestMade = false;
+    published = null;
+    ended = null;
+    const existing = await lockForPost(t, head);
+    // The contacts before the errand (the plan's lock order, ruling 5): the row for X on Y and Y's row for A, as the add flow locks them.
+    if (cross) {
+      await t.query("select 1 from agent_contacts where agent_id = $1 and subject_id = any($2::uuid[]) order by subject_id for update", [
+        head.targetId,
+        [head.initiatorId, head.ownerId],
+      ]);
+    }
+    const e = await lockErrand(t, errandId);
+    // The asking side's memory (fix round 4, A1 a): A's room → X's room → X's hearsay, the memory write path's locks in its order, held to
+    // the commit — no note or hearsay item the post re-reads below changes between that read and the opening's message.
+    if (e) await lockMemoryOf(t, e);
+    // The clock read AFTER every lock is held (ruling 4): a wait for a lock never lets an early or a lost post through.
+    const now = new Date((deps.now ?? Date.now)());
+    if (!e || e.state !== "holding" || e.holdUntil === null || e.openingText === null) return "not_holding";
+    if (e.holdUntil.getTime() > now.getTime()) return "early";
+    if (now.getTime() - e.holdUntil.getTime() > E.sweepMs + 60_000) {
+      await end(t, "unavailable", { cause: "lost" });
+      return "unavailable";
+    }
+    if (!E.enabled || !deps.config.social.enabled || (cross && !E.crossOwner)) {
+      await end(t, "unavailable", { cause: "switch" });
+      return "unavailable";
+    }
+    // The whole guard input read again under the memory locks, in one statement (ruling 1; fix round 4, A1 b–d): the verbatim guard run on
+    // the opening against the CURRENT unreleased vault notes and hearsay of the asking side, and the record of this state compared with the
+    // record the acceptance made of the snapshot its checks were taken against (`basisHash`: the revision, the listed notes, the set of
+    // unreleased items with their versions and judge eligibility, the memory undos). A guard hit, any difference, or no record at all →
+    // nothing is posted: the opening is drafted again once (the ladder's one rewrite), else the errand is private.
+    const nowState = await guardState(t, errandId);
+    const basis = await t.query("select 1 from errand_marks where key = $1", [acceptedPrefix(errandId) + basisHash(nowState)]);
+    if ((basis.rowCount ?? 0) === 0 || guardHit(e.openingText, nowState.items)) {
+      deps.log.info({ metric: "errand_opening_moved", at: "post" }, "what an errand's held opening rests on changed before its post");
+      await t.query("delete from errand_marks where starts_with(key, $1)", [acceptedPrefix(errandId)]);
+      if (e.openingAttempt === 1) {
+        await t.query("update errands set state = 'drafting', opening_text = null, hold_until = null, opening_attempt = 2, requeued = false where id = $1", [errandId]);
+        await owe(t, errandId, "initiator", "rewrite");
+        return "redrafted";
+      }
+      await end(t, "private");
+      return "private";
+    }
+    const agents = await t.query<{ id: string; paused: boolean; deleted: boolean; disabled: boolean }>(
+      "select principal_id as id, paused, deleted_at is not null as deleted, disabled_at is not null as disabled from agents where principal_id = any($1::uuid[])",
+      [[e.initiatorId, e.targetId]],
+    );
+    const x = agents.rows.find((r) => r.id === e.initiatorId);
+    const y = agents.rows.find((r) => r.id === e.targetId);
+    if (!x || x.deleted || !y || y.deleted) {
+      await end(t, "unavailable", { cause: "deleted", side: !x || x.deleted ? "initiator" : "target" });
+      return "unavailable";
+    }
+    // The operator's disable (fix round 5, item 2), read here under both Agents' row locks (the disable writes `disabled_at` on its Agent's
+    // row): X or Y disabled during the hold → nothing posted, `declined` — the outcome a disable gives an errand (social/agent-contacts.ts
+    // `interruptOthersRuns`), same owner or not. Y's is the other side's (`end_side` target: A reads `unavailable`, deliver.ts `shownLine`).
+    if (x.disabled || y.disabled) {
+      await end(t, "declined", x.disabled ? {} : { side: "target" });
+      return "declined";
+    }
+    if (x.paused) {
+      await end(t, "unavailable", { cause: "paused", side: "initiator" });
+      return "unavailable";
+    }
+    if (e.targetOwnerId !== e.ownerId) {
+      let r = await reach(t, e.initiatorId, e.targetId, "social", deps.config);
+      if (r === "no_access") {
+        // In a savepoint: a let-in that `reach` then refuses leaves nothing behind (no S, no row); a request is kept.
+        await t.query("savepoint errand_post_add");
+        const added = await addContact(t, deps.config, e.initiatorId, e.targetId);
+        if ("refused" in added) {
+          await t.query("rollback to savepoint errand_post_add");
+          await end(t, "declined");
+          return "declined";
+        }
+        if (added.state === "requested") {
+          await t.query("release savepoint errand_post_add");
+          requestMade = added.created;
+          await end(t, "needs_approval");
+          return "needs_approval";
+        }
+        r = await reach(t, e.initiatorId, e.targetId, "social", deps.config);
+        await t.query(r === "ok" ? "release savepoint errand_post_add" : "rollback to savepoint errand_post_add");
+      }
+      if (r !== "ok") {
+        await end(t, "declined");
+        return "declined";
+      }
+    }
+    const social = await ensureSocial(t, e.initiatorId, e.targetId);
+    const s = social.conversationId;
+    await t.query("delete from errand_marks where starts_with(key, $1)", [acceptedPrefix(errandId)]);
+    await t.query("update errands set conversation_id = $2, state = 'open', opened_at = now() where id = $1", [errandId, s]);
+    await stopListening(t, e.initiatorId, e.targetId);
+    const opening = await insertMessage(t, s, e.initiatorId, "text", { text: e.openingText }, `errand:${errandId}:opening`, null);
+    await countMessage(t, errandId, "initiator", "target");
+    const turn = await queueTurn(t, errandId, "target", "answer");
+    queued = turn === "deferred" ? null : turn;
+    if (e.targetOwnerId !== e.ownerId) await addDelivery(t, { errandId, ownerId: e.targetOwnerId, agentId: e.targetId, kind: "received" });
+    // A conversation made here (by this post, or by the add flow above) is published whole: `social_opened`, then the opening.
+    const made = existing === null;
+    const messages = made
+      ? (await t.query<MessageRow>(`select ${MESSAGE_COLUMNS} from messages m where m.conversation_id = $1 order by m.seq`, [s])).rows.map(toStored)
+      : [opening];
+    published = { s, messages };
+    return "posted";
+  });
+  const owners = [...new Set([head.ownerId, head.targetOwnerId])];
+  if (outcome === "posted" && published !== null) {
+    const p: { s: string; messages: StoredMessage[] } = published;
+    deps.conversations?.publish({ messages: p.messages, conversations: [{ conversationId: p.s, principalIds: [...owners, head.initiatorId, head.targetId] }] }, deps.log);
+    deps.social?.emit(owners, deps.log);
+    await republishCards(deps, errandId);
+    deps.afterCommit?.(errandId, { queued });
+  } else if (outcome === "redrafted") {
+    // The rewrite owed is queued in A's own conversation, in a transaction of its own (L1: never under S's row): its row, then `takeOwed`.
+    // A crash before leaves the marker for the next run end there or the sweep (A12).
+    const again = await deps.db.tx(async (t) => {
+      await lockConversation(t, head.ownConversationId);
+      return takeOwed(t, { agentId: head.initiatorId, conversationId: head.ownConversationId });
+    });
+    await republishCards(deps, errandId);
+    deps.afterCommit?.(errandId, again === null ? undefined : { queued: again });
+  } else if (ended !== null || outcome === "needs_approval" || outcome === "declined" || outcome === "unavailable" || outcome === "private") {
+    if (requestMade) {
+      deps.push?.requestWaiting({ agentId: head.targetId, subjectId: head.initiatorId });
+      deps.social?.emit(owners, deps.log);
+    }
+    await republishCards(deps, errandId);
+    deps.afterCommit?.(errandId, { ended });
+  }
+  return outcome;
+}
+
+/**
+ * 撤回 (A9): A ends their errand while it is `drafting` or `holding` — the post's first locks (`lockForPost`), then
+ * `endErrand(withdrawn, by A)`: no S, no membership, no row and no message were ever made, so B's every answer stays as it was. Any other
+ * state (posted already, ended), another person, an unknown errand → `not_found`, nothing changed (the route's 404, A11). After commit
+ * the ending's runs and line to `AfterCommit`, A's card drawn again.
+ */
+export async function withdraw(deps: PostDeps, errandId: string, byId: string): Promise<"withdrawn" | "not_found"> {
+  const head = await readErrand(deps.db, errandId);
+  if (!head || head.ownerId !== byId) return "not_found";
+  let ended: EndedRuns | null = null;
+  const outcome = await deps.db.tx(async (t): Promise<"withdrawn" | "not_found"> => {
+    await lockForPost(t, head);
+    const e = await lockErrand(t, errandId);
+    if (!e || !(e.state === "drafting" || e.state === "holding")) return "not_found";
+    ended = await endErrand(t, errandId, "withdrawn", { by: byId });
+    await t.query("delete from errand_marks where starts_with(key, $1)", [acceptedPrefix(errandId)]);
+    return "withdrawn";
+  });
+  if (outcome === "withdrawn") {
+    await republishCards(deps, errandId);
+    deps.afterCommit?.(errandId, { ended });
+  }
+  return outcome;
+}
+
+/**
+ * 结束 (A11): A or B ends their open thread — S's row → both Agents' rows (one statement) → the errand → `endErrand(cancelled, by)` (its
+ * runs: a queued answer cancelled, a running one marked). A's line says who ended it (`ended_self` / `ended_other`); B's card says it by
+ * `endedBy`. Anyone else, any other state (before the post, done, ended), an unknown errand → `not_found`, nothing changed. After commit
+ * both cards drawn again and the ending's runs and line to `AfterCommit`.
+ */
+export async function endThread(deps: PostDeps, errandId: string, byId: string): Promise<"ended" | "not_found"> {
+  const head = await readErrand(deps.db, errandId);
+  if (!head || (byId !== head.ownerId && byId !== head.targetOwnerId) || head.conversationId === null) return "not_found";
+  const s = head.conversationId;
+  let ended: EndedRuns | null = null;
+  const outcome = await deps.db.tx(async (t): Promise<"ended" | "not_found"> => {
+    await lockConversation(t, s);
+    await lockAgents(t, [head.initiatorId, head.targetId]);
+    const e = await lockErrand(t, errandId);
+    if (!e || e.state !== "open" || e.conversationId !== s) return "not_found";
+    ended = await endErrand(t, errandId, "cancelled", { by: byId });
+    return "ended";
+  });
+  if (outcome === "ended") {
+    await republishCards(deps, errandId);
+    deps.afterCommit?.(errandId, { ended });
+  }
+  return outcome;
+}
+
+/** What a 说 / 不说 answers (A11): the route's 404, or whether the disclosed set of the current exchange changed (`applied`). */
+export type VaultAnswer = { applied: boolean } | "not_found";
+
+/**
+ * A vault note's 说 / 这次别说 (A11; `note` one note, or `"all"`: every note of the errand's vault cards), by the errand's owner A alone,
+ * while the errand is live — under `lockForPost`'s locks and then the errand's (so a post, an acceptance and 撤回 are never interleaved):
+ *  - 说 (`say`) of a vault note not released (`related`, or `unsaid`) → `said` at the errand's revision + 1: staged, not in the disclosed
+ *    set (at milestone 1 the thread is one exchange: `{applied: false}`; it joins at the next revision, A14);
+ *  - 不说 of a `related` note, or of a staged 说 → `unsaid` at the errand's revision (it was never in the set: `{applied: false}`);
+ *  - 这次别说 of a RELEASED vault note (`typed`, `named`, or a released `said`; one note only) while the opening is held (`holding`) → `unsaid`
+ *    at the revision: it leaves the disclosed set, so the held opening may not leave — back to `drafting`, the opening and its window
+ *    dropped, `opening_attempt` unchanged (no rung of the ladder spent), the acceptance's record deleted (the rewrite's acceptance records
+ *    its own basis, and no post re-validates a basis this answer changed), the rewrite owed and, after commit, queued in A's own
+ *    conversation (its row, then `takeOwed`; L1) → `{applied: true}`; the window restarts at the rewrite's acceptance.
+ * Nothing to change (answered already, a released note outside `holding`, not a vault note of this errand, a `use` note), another person,
+ * an unknown errand → `not_found`. A press on an errand that is no longer live is counted `errand_vault_card {lapsed}`; an answer
+ * `errand_vault_card {said | unsaid}` with how many notes it changed.
+ */
+export async function answerVault(deps: PostDeps, errandId: string, byId: string, note: { kind: "owner" | "self"; id: string } | "all", say: boolean): Promise<VaultAnswer> {
+  const head = await readErrand(deps.db, errandId);
+  if (!head || head.ownerId !== byId) return "not_found";
+  const lapsed = (): "not_found" => {
+    deps.log.info({ metric: "errand_vault_card", answer: "lapsed", n: 1 }, "a vault card was answered after its errand ended");
+    return "not_found";
+  };
+  if (!(head.state === "drafting" || head.state === "holding" || head.state === "open")) return lapsed();
+  let changed = 0;
+  let redrafted = false;
+  const outcome = await deps.db.tx(async (t): Promise<VaultAnswer | "lapsed"> => {
+    changed = 0;
+    redrafted = false;
+    await lockForPost(t, head);
+    const e = await lockErrand(t, errandId);
+    if (!e) return "not_found";
+    if (!(e.state === "drafting" || e.state === "holding" || e.state === "open")) return "lapsed";
+    const { rows } = await t.query<{ kind: "owner" | "self"; id: string; how: string; revision: number }>(
+      `select note_kind as kind, note_id::text as id, how, revision from errand_notes
+        where errand_id = $1 and vault and ($2::text is null or (note_kind = $2 and note_id = $3::uuid))
+        order by note_kind, note_id for update`,
+      [errandId, note === "all" ? null : note.kind, note === "all" ? null : note.id],
+    );
+    const released = (r: { how: string; revision: number }) => (r.how === "typed" || r.how === "named" || r.how === "said") && r.revision <= e.revision;
+    // What this answer changes, note by note (`all`: the vault cards' notes — related, unsaid, said — never a typed or named one).
+    const targets = rows.filter((r) => {
+      if (note === "all" && !(r.how === "related" || r.how === "unsaid" || r.how === "said")) return false;
+      if (say) return r.how === "related" || r.how === "unsaid";
+      if (released(r)) return note !== "all" && e.state === "holding";
+      return r.how === "related" || r.how === "said";
+    });
+    if (targets.length === 0) return "not_found";
+    redrafted = !say && targets.some(released);
+    await t.query(
+      `update errand_notes en set how = $4, revision = $5 from unnest($2::text[], $3::uuid[]) as x (kind, id)
+        where en.errand_id = $1 and en.note_kind = x.kind and en.note_id = x.id`,
+      [errandId, targets.map((r) => r.kind), targets.map((r) => r.id), say ? "said" : "unsaid", say ? e.revision + 1 : e.revision],
+    );
+    changed = targets.length;
+    if (redrafted) {
+      await t.query("update errands set state = 'drafting', opening_text = null, hold_until = null, requeued = false where id = $1 and state = 'holding'", [errandId]);
+      await t.query("delete from errand_marks where starts_with(key, $1)", [acceptedPrefix(errandId)]);
+      await owe(t, errandId, "initiator", "rewrite");
+    }
+    return { applied: redrafted };
+  });
+  if (outcome === "lapsed") return lapsed();
+  if (outcome === "not_found") return outcome;
+  deps.log.info({ metric: "errand_vault_card", answer: say ? "said" : "unsaid", n: changed }, "a vault card was answered");
+  if (redrafted) {
+    // The rewrite owed, queued in A's own conversation in a transaction of its own (L1: never under S's row). A crash before leaves the
+    // marker for the next run end there or the sweep (A12).
+    const again = await deps.db.tx(async (t) => {
+      await lockConversation(t, head.ownConversationId);
+      return takeOwed(t, { agentId: head.initiatorId, conversationId: head.ownConversationId });
+    });
+    deps.conversations?.publish({ messages: [], conversations: [{ conversationId: head.ownConversationId, principalIds: [head.ownerId] }] }, deps.log);
+    deps.afterCommit?.(errandId, again === null ? undefined : { queued: again });
+  }
+  await republishCards(deps, errandId);
+  return outcome;
+}
+
+/** Of the guard's items, those `text` hits verbatim (each item alone): what the ladder's second hit offers on the vault card. */
+const guardHits = (text: string, items: readonly GuardItem[]): GuardItem[] => items.filter((i) => guardHit(text, [i]));
+
+// ---------- what an accepted opening rests on (fix round 3, ruling 1)
+
+/**
+ * `errand_marks` keys of an accepted opening's basis: `errand-accepted:<errand id>:<sha-256 of the basis>`. WHERE: these want columns
+ * (`errands.accepted_revision`, and per listed note `errand_notes.accepted_version`, `accepted_vault`); migration 079 is Step 0's and
+ * frozen, so until they exist the record is kept in `errand_marks` (079's free key table, as askback.ts keeps its record), written in the
+ * transaction that records `holding` and read by the post under its locks.
+ */
+const acceptedPrefix = (errandId: string): string => `errand-accepted:${errandId}:`;
+/**
+ * `errand_marks` key: run `runId` has had its one answer (fix round 4, A3) — its first attempt refused and the rewrite owed, OR its opening
+ * accepted and held. Either way the run is spent: no second call of it is ever accepted, whatever the errand's state comes back to (a post
+ * that finds the basis moved returns the errand to `drafting` at attempt 2 while this run may still be running).
+ */
+const spentKey = (runId: string): string => `errand-rewritten:${runId}`;
+
+/**
+ * The record of one snapshot of what an opening's checks are taken against (`guardState`; fix round 4, A1 b–d), hashed (sha-256): the
+ * disclosure revision; every note the errand lists at it (`use`, `typed`, `named`, `said`) with its kind, id, how, listed version, version
+ * now and vault state now (null when gone); the SET of unreleased items (A's and X's unreleased vault notes, X's hearsay) each with its
+ * version and whether the site judge reads it (`unjudged`, which the account's `new_notes` moves); and the asking side's memory undos
+ * (`undone`, which only grows: an undo that puts an old version back is a change). Equal records: nothing the checks read has moved, in
+ * any way, since — an item added, gone, edited, released, moved into or out of the vault, a note listed differently, the revision, an undo.
+ */
+function basisHash(s: Pick<GuardState, "revision" | "listed" | "items" | "undone">): string {
+  const items = s.items.map((i) => [i.kind, i.id, i.version, i.unjudged] as const).sort((x, y) => (`${x[0]}:${x[1]}` < `${y[0]}:${y[1]}` ? -1 : 1));
+  const body = JSON.stringify([s.revision, s.listed.map((l) => [l.kind, l.id, l.how, l.listedVersion, l.version, l.vault]), items, s.undone]);
+  return createHash("sha256").update(body, "utf8").digest("hex");
+}
+
+/**
+ * Records the basis of errand `errandId` (any older record replaced), in the caller's transaction: what `acceptOpening` writes with
+ * `holding` — the record of the very snapshot its checks were taken against (`basis`) — and, with no `basis`, the state as it stands now
+ * (what a test that seeds a held opening writes for it).
+ */
+export async function recordAccepted(t: Pick<Db, "query">, errandId: string, at: Date, basis?: string): Promise<void> {
+  await t.query("delete from errand_marks where starts_with(key, $1)", [acceptedPrefix(errandId)]);
+  await t.query("insert into errand_marks (key, at) values ($1, $2)", [acceptedPrefix(errandId) + (basis ?? basisHash(await guardState(t, errandId))), at]);
+}
+
+/**
+ * The memory locks of the asking side, in the memory write path's own order (memory/apply.ts `loadState`, memory/routes.ts): A's room →
+ * X's room → X's hearsay. Every writer of a note or hearsay item the post re-reads holds one of them while it writes (memory/write.ts
+ * `lockRoom`, `lockHearsay`), so under them nothing the post reads can change until it commits.
+ */
+async function lockMemoryOf(t: Tx, e: Pick<ErrandRow, "ownerId" | "initiatorId">): Promise<void> {
+  await lockRoom(t, { kind: "owner", ownerId: e.ownerId });
+  await lockRoom(t, { kind: "self", agentId: e.initiatorId });
+  await lockHearsay(t, e.initiatorId);
+}
+
+/**
+ * SQL (`errands e`): the complete tuple an opening run's acceptance is conditioned on (ruling 3), in the statement that writes — this run
+ * ($2: running, an `opening` run of this errand, queued for the errand's revision now, never answered once already: `spentKey`), this
+ * attempt ($3), this revision ($4), state `drafting`.
+ */
+const TUPLE = `e.state = 'drafting' and e.opening_attempt = $3 and e.revision = $4
+  and exists (select 1 from agent_runs r where r.id = $2 and r.errand_id = e.id and r.errand_step = 'opening' and r.status = 'running'
+                                         and coalesce(r.errand_revision, e.revision) = e.revision)
+  and not exists (select 1 from errand_marks k where k.key = 'errand-rewritten:' || $2::text)`;
+
+/**
+ * `acceptOpening(runId, cleanedText)` (the `AcceptOpening` seam; A7b; fix round 3, rulings 1–4; fix round 4, A1, A3, A4, A10): the opening
+ * run's "post", which writes no message. With `ERRANDS.enabled` false it does nothing at all → `ended`.
+ *  1. ONE snapshot (`guardState`, one statement at the run's revision): the guard's items, the listed notes, the errand's state, revision
+ *     and attempt. The run must be an `opening` run of a `drafting` errand at the errand's revision (else `ended`: nothing more for it).
+ *  2. The verbatim guard on the snapshot's items (counted `errand_guard {at: "opening"}`), then — only when it passed — `reveals` STARTING
+ *     FROM THE SAME ITEMS (each batch re-read before its send drops what left and asks what changed as it is now).
+ *  3. One transaction: A's own conversation's row → X's → the errand's → A's pending card row (fix round 4, A4: the last lock); then the
+ *     clock (read AFTER every lock: ruling 4) and the snapshot read again (one statement). Its record must be the snapshot's (`basisHash`,
+ *     fix round 4, A1 d): anything that moved since the checks read it — however it moved, an undo included — counts as a hit: the checks
+ *     were not taken against the state that holds. Every write is conditioned on the complete tuple (`TUPLE`: this run, this attempt, this
+ *     revision, `drafting`) in its one statement; the tuple not holding → `ended`, nothing written.
+ *     - clean → `opening_text`, `drafting → holding`, `hold_until` = now + `holdSeconds` (the same owner: now), `requeued = false`; the run
+ *       marked spent (`spentKey`, A3); the snapshot's record kept for the post (`acceptedPrefix`); A's card delivered in this transaction if
+ *       its row is still pending (ruling 2) → after commit the card published (or drawn again), A told its own conversation changed, THEN
+ *       the hold timed (`held`) → `held`;
+ *     - a hit on attempt 1 → `opening_attempt = 2`, `requeued = false`, the run marked spent (`spentKey`: a second call of the same run is
+ *       stale), `owe(initiator, 'rewrite')` → `rewrite`; on attempt 2 → `endErrand(private)`, the vault notes hit (a guard hit: those the
+ *       text holds verbatim; else those `reveals` named) listed `related` with a vault-card delivery → `private`.
+ *  `reveals` refused for the judge count (`no_count`) → `endErrand(unavailable, judge)` under the same locks, only while the tuple holds
+ *  (the errand it was read for, still in the state it was read in) → `ended`.
+ * Every ending hands its `EndedRuns` to `AfterCommit` after commit.
+ */
+export async function acceptOpening(deps: OpeningDeps, runId: string, cleanedText: string): Promise<"held" | "rewrite" | "private" | "ended"> {
+  const E = deps.config.errands;
+  // Errands switched off (fix round 4, A10): nothing at all — nothing read, stored, delivered or published; the run ends with nothing more.
+  if (!E.enabled) return "ended";
+  const run = await errandOfRun(deps.db, runId);
+  if (!run || run.step !== "opening") throw new Error("errands: not an opening run");
+  const errandId = run.errandId;
+  const head = await readErrand(deps.db, errandId);
+  if (!head) return "ended";
+  const snap = await guardState(deps.db, errandId, run.revision ?? undefined);
+  if (snap.state !== "drafting" || (run.revision !== null && run.revision !== snap.revision)) return "ended";
+  const revision = run.revision ?? snap.revision;
+  const attempt = snap.attempt;
+  const tuple = [errandId, runId, attempt, revision];
+
+  /** The transaction every write here runs in: A's own conversation → X → the errand; null when the errand is gone. */
+  const locked = <T>(work: (t: Tx, e: ErrandRow) => Promise<T>): Promise<T | null> =>
+    deps.db.tx(async (t) => {
+      await lockConversation(t, head.ownConversationId);
+      await lockAgents(t, [head.initiatorId]);
+      const e = await lockErrand(t, errandId);
+      return e === null ? null : work(t, e);
+    });
+
+  let hits: GuardItem[] = guardHits(cleanedText, snap.items);
+  if (hits.length > 0) {
+    deps.log.info({ metric: "errand_guard", at: "opening" }, "an errand's text met the verbatim guard");
+  } else {
+    const judged = await reveals(deps, { id: errandId, ownerId: head.ownerId }, cleanedText, revision, { items: snap.items });
+    if (judged.verdict === "no_count") {
+      const ended = await locked(async (t) => {
+        const still = await t.query(`select 1 from errands e where e.id = $1 and ${TUPLE}`, tuple);
+        return (still.rowCount ?? 0) === 0 ? null : endErrand(t, errandId, "unavailable", { cause: "judge" });
+      });
+      if (ended) deps.afterCommit?.(errandId, { ended });
+      return "ended";
+    }
+    hits = judged.hits;
+  }
+
+  let ended: EndedRuns | null = null;
+  let holdUntil: Date | null = null;
+  const delivered: { card: Awaited<ReturnType<typeof deliverCardIn>> } = { card: null };
+  const outcome = await locked(async (t, e): Promise<"held" | "rewrite" | "private" | "ended"> => {
+    // The LAST lock (fix round 4, A4): A's pending card row (the outbox's lock after the conversation and its Agent), which `deliverCardIn`
+    // writes below — taken before the clock, so a wait on it never eats into the window.
+    await t.query(
+      "select 1 from errand_deliveries where errand_id = $1 and kind = 'card' and owner_id = $2 and agent_id = $3 and message_id is null order by id for update",
+      [errandId, e.ownerId, e.initiatorId],
+    );
+    const now = new Date((deps.now ?? Date.now)());
+    // The snapshot's record (fix round 4, A1 d): the SAME record the guard and `reveals` started from (`snap`), required to be what holds now
+    // (`fin`, read under the locks): anything that moved since — even and back again, an undo — counts as a hit. What is recorded for the
+    // post is that one record.
+    const basis = basisHash(snap);
+    const fin = await guardState(t, errandId, revision);
+    const moved = basisHash(fin) !== basis;
+    if (moved) deps.log.info({ metric: "errand_opening_moved", at: "accept" }, "what an errand's opening was checked against changed during the checks");
+    if (hits.length === 0 && !moved) {
+      holdUntil = e.targetOwnerId === e.ownerId ? now : new Date(now.getTime() + E.holdSeconds * 1000);
+      const held = await t.query(
+        `update errands e set opening_text = $5, state = 'holding', hold_until = $6, requeued = false where e.id = $1 and ${TUPLE}`,
+        [...tuple, cleanedText, holdUntil],
+      );
+      if ((held.rowCount ?? 0) === 0) return "ended";
+      // This run is spent (A3): accepted once, never again, whatever the errand comes back to.
+      await t.query("insert into errand_marks (key) values ($1) on conflict (key) do nothing", [spentKey(runId)]);
+      await recordAccepted(t, errandId, now, basis);
+      delivered.card = await deliverCardIn(t, errandId);
+      return "held";
+    }
+    if (attempt === 1) {
+      const again = await t.query(`update errands e set opening_attempt = 2, requeued = false where e.id = $1 and ${TUPLE}`, tuple);
+      if ((again.rowCount ?? 0) === 0) return "ended";
+      await t.query("insert into errand_marks (key) values ($1) on conflict (key) do nothing", [spentKey(runId)]);
+      await owe(t, errandId, "initiator", "rewrite");
+      return "rewrite";
+    }
+    const still = await t.query(`select 1 from errands e where e.id = $1 and ${TUPLE}`, tuple);
+    if ((still.rowCount ?? 0) === 0) return "ended";
+    ended = await endErrand(t, errandId, "private");
+    const notes = hits.filter((i) => i.kind !== "hearsay");
+    if (notes.length > 0) {
+      await t.query(
+        `insert into errand_notes (errand_id, revision, note_kind, note_id, note_version, vault, how)
+         select $1, $2, x.kind, x.id, n.version, true, 'related'
+           from unnest($3::text[], $4::uuid[]) as x (kind, id)
+           join lateral (
+             select ${exactTs("o.updated_at")} as version from owner_notes o where x.kind = 'owner' and o.id = x.id and o.owner_id = $5
+             union all
+             select ${exactTs("g.updated_at")} from agent_notes g where x.kind = 'self' and g.id = x.id and g.agent_id = $6
+           ) n on true
+         on conflict (errand_id, note_kind, note_id) do update set how = 'related', note_version = excluded.note_version, vault = true, revision = excluded.revision
+           where errand_notes.how <> 'unsaid'`,
+        [errandId, e.revision, notes.map((i) => i.kind), notes.map((i) => i.id), e.ownerId, e.initiatorId],
+      );
+      await addDelivery(t, { errandId, ownerId: e.ownerId, agentId: e.initiatorId, kind: "vault", n: e.revision });
+    }
+    return "private";
+  });
+  if (outcome === null) return "ended";
+  if (outcome === "held") {
+    // A's card at `holding` reaches A's sockets BEFORE the hold is timed (ruling 2): a card delivered by this acceptance is published (its
+    // first delivery, drawn as it is now); one delivered before is pushed again; and A's own conversation is announced changed (its
+    // `errands` field now says `holding`), the one signal the socket carries today for a card already delivered (see the report's needs).
+    const c = delivered.card;
+    if (c !== null) await publishDelivered(deps, [c.message], [c.deliveryId]);
+    else await republishCards(deps, errandId);
+    deps.conversations?.publish({ messages: [], conversations: [{ conversationId: head.ownConversationId, principalIds: [head.ownerId] }] }, deps.log);
+    deps.held?.(errandId, holdUntil!);
+  } else if (outcome === "rewrite") {
+    await republishCards(deps, errandId);
+  } else if (outcome === "private") {
+    deps.afterCommit?.(errandId, { ended });
+  }
+  return outcome;
+}

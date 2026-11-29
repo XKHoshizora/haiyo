@@ -1,6 +1,7 @@
 import type { EndedRuns } from "../agents/group-leave.ts";
 import { dropRefusedCalls, dropWaiting, lockActiveRuns, RUN_COLUMNS, standingCalls, toWireRun, type Announced, type RunRow } from "../agents/runs.ts";
 import { refusedInGroup } from "../agents/refusal.ts";
+import { endErrand } from "../errands/store.ts";
 import type { Config } from "../config.ts";
 import { ensureSocial, lockConversation } from "../conversations/store.ts";
 import type { Queryable, Tx } from "../db.ts";
@@ -28,6 +29,12 @@ export type AgentGrants = { agentId: string; subjectIds: readonly string[] };
 export type GrantScope = { between: readonly [string, string] } | AgentGrants | { grants: readonly AgentGrants[] };
 
 /**
+ * What an ending of access ended: the runs (for `announceEnded`), how many rows, and the errands it ended `declined` (A13a; absent or empty
+ * when none) — for `AfterCommit` once committed (their lines are in the outbox; the sweep delivers whatever a caller does not).
+ */
+export type GrantsEnded = EndedRuns & { ended: number; errands?: string[] };
+
+/**
  * The only way access stops (design §1.2; plan A5a). In the caller's transaction, after its pair locks and any direct chat's
  * notice (`endGrants` takes no conversation row):
  *   1. the Agents' rows `for update`, in id order, in one statement (`between`: every Agent of both people, deleted ones too;
@@ -35,7 +42,7 @@ export type GrantScope = { between: readonly [string, string] } | AgentGrants | 
  *   2. the rows in scope that are `live` or `requested` end with `reason` (`between [A, B]`: the rows on A's Agents whose person
  *      is B and on B's Agents whose person is A, an Agent of the other's included; `agentId`, `grants`: each Agent's rows for its
  *      listed subjects);
- *   3. (the errands plan adds its one statement here);
+ *   3. the live errands in scope (errands A13a) locked and ended `declined`, their runs in the one set of step 4;
  *   4. the Agents' replies that the ending touches stop (below), every run row it may write — in the social conversations and, unless
  *      `groups` is false, in groups — locked first as ONE set in ascending run id (runs.ts `lockActiveRuns`; T2 fix 2, R3).
  * The queued runs are taken before the running ones, each in a statement of its own: a run being claimed at that moment is
@@ -57,13 +64,31 @@ export function endGrants(
   t: Tx,
   scope: GrantScope,
   reason: "left" | "narrowed" | "removed" | "barred",
-  opts: { groups?: boolean } = {},
-): Promise<EndedRuns & { ended: number }> {
-  return endGrantsIn(t, scope, reason, { eager: true, groups: opts.groups !== false });
+  opts: { groups?: boolean; errandsOf?: string; actor?: string } = {},
+): Promise<GrantsEnded> {
+  return endGrantsIn(t, scope, reason, {
+    eager: true,
+    groups: opts.groups !== false,
+    ...(opts.errandsOf ? { errandsOf: opts.errandsOf } : {}),
+    ...(opts.actor ? { actor: opts.actor } : {}),
+  });
 }
 
-/** `by`: whose bar ends the rows (`barred` only: a row records it, `agent_contacts.barred_by`, so that lifting a bar relabels only its own rows). */
-async function endGrantsIn(t: Tx, scope: GrantScope, reason: "left" | "narrowed" | "removed" | "barred", o: { eager: boolean; by?: string; groups?: boolean }): Promise<EndedRuns & { ended: number }> {
+/**
+ * `by`: whose bar ends the rows (`barred` only: a row records it, `agent_contacts.barred_by`, so that lifting a bar relabels only its own
+ * rows). `errandsOf` (a person; errands A13a, a person's block of an Agent): that person's live errands toward the scope's Agents end too,
+ * whichever of their Agents asked, and the scope's Agents' live errands toward that person's Agents (errands fix round 5: B's block of X
+ * ends X's errand toward Y) — and nothing else of theirs (no row of their Agents is ended by it). `actor` (errands fix round 5, item 1): the
+ * person whose act this ending is (`by` when absent). An errand it ends whose owner is someone else ended because the OTHER side ended
+ * access: recorded `end_side` `target`, its owner then reads exactly what `unavailable` reads (errands/deliver.ts). Unknown (neither given:
+ * an unfriend, social/friends.ts) counts as the other side's, the reading that tells nobody more.
+ */
+async function endGrantsIn(
+  t: Tx,
+  scope: GrantScope,
+  reason: "left" | "narrowed" | "removed" | "barred",
+  o: { eager: boolean; by?: string; groups?: boolean; errandsOf?: string; actor?: string },
+): Promise<GrantsEnded> {
   const barredBy = reason === "barred" ? (o.by ?? null) : null;
   // An Agent's grants, or several Agents' (`grants`): as pairs (Agent, subject), one per subject.
   const grants = "between" in scope ? [] : "grants" in scope ? scope.grants : [scope];
@@ -86,6 +111,8 @@ async function endGrantsIn(t: Tx, scope: GrantScope, reason: "left" | "narrowed"
   let endRows: { sql: string; params: unknown[] };
   let runsIn: { sql: string; params: unknown[] };
   let groupAgents: { sql: string; params: unknown[] };
+  /** The errands (`e`) this ending is about, as SQL over `runsIn`'s parameters (A13a): between two people, or each grant's (Y, X). */
+  let errandsIn: string;
   if ("between" in scope) {
     const [a, b] = scope.between;
     const concerned = "(case when ag.owner_id = $1::uuid then $2::uuid else $1::uuid end)";
@@ -102,6 +129,7 @@ async function endGrantsIn(t: Tx, scope: GrantScope, reason: "left" | "narrowed"
       params: [a, b],
     };
     groupAgents = { sql: "ag.owner_id in ($1::uuid, $2::uuid)", params: [a, b] };
+    errandsIn = "(e.owner_id, e.target_owner_id) in (($1::uuid, $2::uuid), ($2::uuid, $1::uuid))";
   } else {
     endRows = {
       sql: `update agent_contacts c set state = 'ended', end_reason = $3::text, barred_by = $4::uuid, basis = null, until = null
@@ -114,21 +142,56 @@ async function endGrantsIn(t: Tx, scope: GrantScope, reason: "left" | "narrowed"
       params: [pairAgents, pairSubjects],
     };
     groupAgents = { sql: "r.agent_id = any($1::uuid[])", params: [pairAgents] };
+    errandsIn = "(e.target_id, e.initiator_id) in (select * from unnest($1::uuid[], $2::uuid[]))";
   }
   const ended = await t.query(endRows.sql, endRows.params);
 
-  // Every run row it may write, social and (unless `groups` is false) in groups, locked first as ONE set in ascending run id (runs.ts
-  // `lockActiveRuns`: the one order of every write of several active runs). `groupAgents` names its parameters as `runsIn` does.
-  // It writes those rows only: a run made active after this statement is held to the access decision at its own begin (T2 fix 3, S2).
+  // 3. (errands, A13a; fix round 3 ruling 10) The live errands (`drafting`, `holding`, `open`) this ending is about — between the two
+  // people (`between [a, b]`: A's errands toward B's Agents and B's toward A's), or of each grant's pair (Agent Y, subject X: X's errands
+  // toward Y) — and any live errand whose QUEUED run in scope it cancels, locked after the contacts and before any run row (v2 §3.7:
+  // Agents → contacts → errands → runs). Each is ended `declined` in this transaction (`endErrand`: markers and listening cleared, A's line
+  // into the outbox; B is told nothing before `open`, and after it by the card drawn again once the line is delivered), its runs — those in
+  // S and the opening run in A's own conversation alike — locked in the ONE set below. A queued errand run of an errand not locked here
+  // (queued meanwhile) is left to its begin's own check. The ids go back to the caller for `AfterCommit`.
+  const owner = `$${runsIn.params.length + 1}::uuid`;
+  const ofPerson =
+    o.errandsOf === undefined || "between" in scope
+      ? ""
+      : ` or (e.owner_id = ${owner} and e.target_id = any($1::uuid[])) or (e.target_owner_id = ${owner} and e.initiator_id = any($1::uuid[]))`;
+  const errandsHit = (
+    await t.query<{ id: string }>(
+      `select e.id from errands e
+        where e.state in ('drafting', 'holding', 'open')
+          and (${errandsIn}${ofPerson}
+               or exists (select 1 from agent_runs r join principals ag on ag.id = r.agent_id
+                           where r.errand_id = e.id and r.purpose = 'reply' and r.status = 'queued' and ${runsIn.sql}))
+        order by e.id for update of e`,
+      ofPerson === "" ? runsIn.params : [...runsIn.params, o.errandsOf],
+    )
+  ).rows.map((r) => r.id);
+
+  // Every run row it may write, social and (unless `groups` is false) in groups, and every active run of the errands above, locked first
+  // as ONE set in ascending run id (runs.ts `lockActiveRuns`: the one order of every write of several active runs). `groupAgents` names its
+  // parameters as `runsIn` does. It writes those rows only: a run made active after this statement is held to the access decision at its
+  // own begin (T2 fix 3, S2).
   const inGroup = o.groups === false ? "false" : `${groupAgents.sql} and exists (select 1 from conversations rc where rc.id = r.conversation_id and rc.type = 'group')`;
-  const locked = await lockActiveRuns(t, `r.purpose = 'reply' and exists (select 1 from principals ag where ag.id = r.agent_id and ((${runsIn.sql}) or (${inGroup})))`, runsIn.params);
+  // (With no errand in scope the statement is the one it always was: an ending that is no errand's takes exactly the locks it took.)
+  const inScope = `exists (select 1 from principals ag where ag.id = r.agent_id and ((${runsIn.sql}) or (${inGroup})))`;
+  const locked =
+    errandsHit.length === 0
+      ? await lockActiveRuns(t, `r.purpose = 'reply' and ${inScope}`, runsIn.params)
+      : await lockActiveRuns(t, `r.purpose = 'reply' and (${inScope} or r.errand_id = any($${runsIn.params.length + 1}::uuid[]))`, [...runsIn.params, errandsHit]);
+  // The errands ended (their runs among those just locked: `endErrand` cancels the queued ones, `errand_ended`, and marks the running).
+  const actor = o.actor ?? o.by ?? null;
+  const errandEnded = await endErrandsOf(t, errandsHit, (e) => actor === null || actor !== e.owner_id);
   const mine = `r.id = any($${runsIn.params.length + 1}::uuid[])`;
-  const queued = await t.query<RunRow & { conversation_id: string; owner_id: string }>(
+  const queued = await t.query<RunRow & { conversation_id: string; owner_id: string; errand_id: string | null }>(
     `update agent_runs r set status = 'cancelled', error = 'access_ended', finished_at = now()
        from principals ag
       where ag.id = r.agent_id and ${mine} and r.status = 'queued' and ${runsIn.sql}
-      returning ${RUN_COLUMNS}, r.conversation_id, r.owner_id`,
-    [...runsIn.params, locked],
+        and (r.errand_id is null or r.errand_id = any($${runsIn.params.length + 2}::uuid[]))
+      returning ${RUN_COLUMNS}, r.conversation_id, r.owner_id, r.errand_id`,
+    [...runsIn.params, locked, errandsHit],
   );
   const running = await t.query<{ id: string }>(
     `update agent_runs r set interrupted = coalesce(r.interrupted, 'access_ended')
@@ -144,8 +207,63 @@ async function endGrantsIn(t: Tx, scope: GrantScope, reason: "left" | "narrowed"
   const stopped = running.rows.map((r) => r.id);
   // (`groups: false`, an unfriend: in a group anyone may @ the Agent, friend or not, so no call of anyone is taken out of a group reply.)
   const inGroups: EndedRuns = o.groups === false ? { cancelled: [], running: [] } : await endGroupCalls(t, groupAgents, o.eager, locked);
-  const idle = inGroups.idle ?? [];
-  return { cancelled: [...cancelled, ...inGroups.cancelled], running: [...stopped, ...inGroups.running], ...(idle.length > 0 ? { idle } : {}), ended: ended.rowCount ?? 0 };
+  const idle = [...(inGroups.idle ?? []), ...(errandEnded.idle ?? [])];
+  return {
+    cancelled: [...cancelled, ...inGroups.cancelled, ...errandEnded.cancelled],
+    running: [...stopped, ...inGroups.running, ...errandEnded.running],
+    ...(idle.length > 0 ? { idle } : {}),
+    ended: ended.rowCount ?? 0,
+    // (Only when it ended any: an ending that is no errand's answers exactly what it answered.)
+    ...(errandEnded.ids.length > 0 ? { errands: errandEnded.ids } : {}),
+  };
+}
+
+/**
+ * Errands `ids` (the caller locked each before the run rows, and their active runs with its own), each ended `declined` in the same
+ * transaction (`endErrand`: its line into the outbox, its active runs ended): the plan's A13a reason for an ending of access. `otherSide`
+ * (errands fix round 5, item 1): whether the ending is the other side's act for that errand's owner — then recorded `end_side` `target`
+ * (the stored reason stays `declined`), and its owner reads exactly what an `unavailable` of the other side reads (errands/deliver.ts
+ * `shownLine`, `errandWireOf`). What those endings cancelled and stopped, for the caller's `announceEnded`, and the ids of those that ended
+ * (for `AfterCommit`).
+ */
+async function endErrandsOf(
+  t: Tx,
+  ids: readonly string[],
+  otherSide: (e: { owner_id: string; initiator_id: string; target_id: string }) => boolean,
+): Promise<EndedRuns & { ids: string[] }> {
+  const out: EndedRuns & { ids: string[] } = { cancelled: [], running: [], idle: [], ids: [] };
+  if (ids.length === 0) return out;
+  // (Locked by the caller already: who each errand is, to tell whose act this ending is for its owner.)
+  const of = new Map(
+    (
+      await t.query<{ id: string; owner_id: string; initiator_id: string; target_id: string }>(
+        "select id, owner_id, initiator_id, target_id from errands where id = any($1::uuid[])",
+        [[...new Set(ids)]],
+      )
+    ).rows.map((r) => [r.id, r]),
+  );
+  for (const id of [...new Set(ids)].sort()) {
+    const row = of.get(id);
+    const e = await endErrand(t, id, "declined", row !== undefined && otherSide(row) ? { side: "target" } : {});
+    if (!e) continue;
+    out.ids.push(id);
+    out.cancelled.push(...e.cancelled);
+    out.running.push(...e.running);
+    out.idle!.push(...(e.idle ?? []));
+  }
+  return out;
+}
+
+/**
+ * The errands whose queued run an operator's disable of Agent `agentId` just cancelled (each locked by the caller before the run rows), ended
+ * as `endErrandsOf` ends them — for an errand whose target that Agent is, the other side's (errands fix round 5, item 1).
+ */
+async function endErrandsOfCancelled(t: Tx, agentId: string, cancelled: ReadonlyArray<{ errand_id: string | null }>): Promise<EndedRuns & { ids: string[] }> {
+  return endErrandsOf(
+    t,
+    cancelled.map((r) => r.errand_id).filter((x): x is string => x !== null),
+    (e) => e.target_id === agentId,
+  );
 }
 
 /**
@@ -223,28 +341,40 @@ async function endGroupCalls(t: Tx, agents: { sql: string; params: unknown[] }, 
  */
 export async function interruptOthersRuns(t: Tx, agentId: string): Promise<EndedRuns> {
   await t.query("select 1 from agents where principal_id = $1 for update", [agentId]);
+  // The live errands whose queued run of others' this cancels, locked before the run rows (fix round 3, ruling 10), ended below.
+  const errandsHit = (
+    await t.query<{ id: string }>(
+      `select e.id from errands e
+        where e.state in ('drafting', 'holding', 'open')
+          and exists (select 1 from agent_runs r where r.errand_id = e.id and r.agent_id = $1 and r.purpose = 'reply' and r.status = 'queued'
+                                                   and r.lane in ('others', 'proactive'))
+        order by e.id for update of e`,
+      [agentId],
+    )
+  ).rows.map((r) => r.id);
   // Those rows only: a run made active after the lock meets the disable at its begin (`refusedInGroup`, `runAccess`; T2 fix 3, S2).
   const ids = await lockActiveRuns(t, "r.agent_id = $1 and r.purpose = 'reply' and r.lane in ('others', 'proactive')", [agentId]);
-  const queued = await t.query<RunRow & { conversation_id: string; owner_id: string }>(
+  const queued = await t.query<RunRow & { conversation_id: string; owner_id: string; errand_id: string | null }>(
     `update agent_runs r set status = 'cancelled', finished_at = now(),
             -- (a group reply ends quietly, with no error; access_ended is a social run's reason)
             error = case when exists (select 1 from conversations rc where rc.id = r.conversation_id and rc.type = 'agent_social') then 'access_ended' end
-      where r.id = any($1::uuid[]) and r.status = 'queued'
-      returning ${RUN_COLUMNS}, r.conversation_id, r.owner_id`,
-    [ids],
+      where r.id = any($1::uuid[]) and r.status = 'queued' and (r.errand_id is null or r.errand_id = any($2::uuid[]))
+      returning ${RUN_COLUMNS}, r.conversation_id, r.owner_id, r.errand_id`,
+    [ids, errandsHit],
   );
+  const errandEnded = await endErrandsOfCancelled(t, agentId, queued.rows);
   const running = await t.query<{ id: string }>(
     "update agent_runs r set interrupted = coalesce(r.interrupted, 'access_ended') where r.id = any($1::uuid[]) and r.status = 'running' returning r.id",
     [ids],
   );
   // Someone else's calls waiting for it go (A-4 review m2); the owner's own wait on. After the run rows, in their key's order.
   await dropWaiting(t, "r.agent_id = $1 and r.lane <> 'own'", [agentId]);
+  const idle = [...queued.rows.map((r) => ({ agentId, conversationId: r.conversation_id })), ...(errandEnded.idle ?? [])];
   return {
-    cancelled: queued.rows.map((r) => ({ ownerId: r.owner_id, conversationId: r.conversation_id, run: toWireRun(r) })),
-    running: running.rows.map((r) => r.id),
-    ...(queued.rows.length > 0 ? { idle: queued.rows.map((r) => ({ agentId, conversationId: r.conversation_id })) } : {}),
+    cancelled: [...queued.rows.map((r) => ({ ownerId: r.owner_id, conversationId: r.conversation_id, run: toWireRun(r) })), ...errandEnded.cancelled],
+    running: [...running.rows.map((r) => r.id), ...errandEnded.running],
+    ...(idle.length > 0 ? { idle } : {}),
   };
-
 }
 
 /** The one writer of bars: see `setBar`. */
@@ -260,7 +390,7 @@ type BarKind = "stop" | "block";
  * row between the two sides, `barred` (a block: see `endGrants` for what it leaves to `begin`). Lifting a bar brings no row
  * back. Run it after the pair's direct chat's notice (the lock order); the caller announces the ended runs after commit.
  */
-export async function setBar(t: Tx, setterId: string, otherId: string, kind: BarKind): Promise<EndedRuns & { ended: number }> {
+export async function setBar(t: Tx, setterId: string, otherId: string, kind: BarKind): Promise<GrantsEnded> {
   await lockPair(t, setterId, otherId);
   await t.query(
     // A stop that stands keeps its `since` (pressing 停止往来 again must not restart the other person's wait); a block's is renewed as before.
@@ -353,7 +483,7 @@ export async function applyPolicy(
   agentId: string,
   next: PolicyChange,
   opts: { dryRun: boolean },
-): Promise<{ ends: number; ended: EndedRuns; subjects: string[] }> {
+): Promise<{ ends: number; ended: EndedRuns; subjects: string[]; errands?: string[] }> {
   // Their own deleted Agent is refused as any Agent that is not there (A-3 review m7).
   if ((await lockOwnedAgent(t, ownerId, agentId)).deleted) throw notFound();
   const picks = [...new Set(next.picks)];
@@ -382,8 +512,8 @@ export async function applyPolicy(
   await t.query("delete from agent_contact_picks where agent_id = $1", [agentId]);
   if (picks.length > 0) await t.query("insert into agent_contact_picks (agent_id, person_id) select $1, unnest($2::uuid[])", [agentId, picks]);
   if (subjects.length === 0) return { ends: 0, ended: { cancelled: [], running: [] }, subjects: [] };
-  const done = await endGrants(t, { agentId, subjectIds: subjects }, "narrowed");
-  return { ends: done.ended, ended: { cancelled: done.cancelled, running: done.running }, subjects };
+  const done = await endGrants(t, { agentId, subjectIds: subjects }, "narrowed", { actor: ownerId });
+  return { ends: done.ended, ended: { cancelled: done.cancelled, running: done.running }, subjects, ...(done.errands?.length ? { errands: done.errands } : {}) };
 }
 
 export type AddOutcome =
@@ -585,23 +715,34 @@ export async function declineContact(t: Tx, ownerId: string, agentId: string, su
 
 /**
  * Ends an access: by the Agent's owner the person's live row is `removed`, and so are the rows of the person's Agents on this
- * Agent, live or waiting (design §1.2); by the subject a live or waiting row is `left`, its own only. Null for anyone else and
+ * Agent, live or waiting (design §1.2); by the subject a live or waiting row is `left`, its own only — for a subject that is an Agent,
+ * by that Agent's owner (errands A13b, D24; only with `agentSubjects`, i.e. `ERRANDS.enabled`). Null for anyone else and
  * for a row that is not there or is ended already, and for the owner a row that only waits (they decline it): one answer for
  * all, the route's 404. `endGrants` ends the rows and stops what the person called on this Agent.
  */
-export async function removeContact(t: Tx, actorId: string, agentId: string, subjectId: string): Promise<(EndedRuns & { ended: number }) | null> {
+export async function removeContact(t: Tx, actorId: string, agentId: string, subjectId: string, o: { agentSubjects?: boolean } = {}): Promise<GrantsEnded | null> {
   // One statement before any lock tells whether there is anything to end for this caller: an id that is no Agent, an Agent hidden
   // from the caller and a row that is not there are all answered after it, none costing more than another (A-3 review m5).
-  const pre = await t.query<{ by_owner: boolean; has_row: boolean }>(
-    `select (a.owner_id = $3) as by_owner,
+  // (Errands A13b, D24: a subject that is an Agent is acted for by its owner — they withdraw what their Agent asked for, `left`. Only with
+  // errands on (fix round 5, item 4): off, the statement and the authority are exactly those before errands.)
+  const pre = o.agentSubjects
+    ? await t.query<{ by_owner: boolean; has_row: boolean; for_subject: boolean }>(
+        `select (a.owner_id = $3) as by_owner,
+                exists (select 1 from agent_contacts c where c.agent_id = a.id and c.subject_id = $2 and c.state in ('live', 'requested')) as has_row,
+                ($2 = $3 or exists (select 1 from principals s where s.id = $2 and s.kind = 'agent' and s.owner_id = $3)) as for_subject
+           from principals a where a.id = $1 and a.kind = 'agent'`,
+        [agentId, subjectId, actorId],
+      )
+    : await t.query<{ by_owner: boolean; has_row: boolean; for_subject?: undefined }>(
+        `select (a.owner_id = $3) as by_owner,
             exists (select 1 from agent_contacts c where c.agent_id = a.id and c.subject_id = $2 and c.state in ('live', 'requested')) as has_row
        from principals a where a.id = $1 and a.kind = 'agent'`,
-    [agentId, subjectId, actorId],
-  );
+        [agentId, subjectId, actorId],
+      );
   const seen = pre.rows[0];
   if (!seen || !seen.has_row) return null;
   const byOwner = seen.by_owner;
-  if (!byOwner && actorId !== subjectId) return null;
+  if (!byOwner && !(o.agentSubjects ? seen.for_subject === true : actorId === subjectId)) return null;
   const locked = await lockRow(t, agentId, subjectId);
   const state = locked?.row?.state;
   if (!locked || !(state === "live" || (state === "requested" && !byOwner))) return null;
@@ -613,7 +754,7 @@ export async function removeContact(t: Tx, actorId: string, agentId: string, sub
         )
       ).rows.map((r) => r.subject_id)
     : [subjectId];
-  return endGrants(t, { agentId, subjectIds }, byOwner ? "removed" : "left");
+  return endGrants(t, { agentId, subjectIds }, byOwner ? "removed" : "left", { actor: actorId });
 }
 
 /** Whether `ownerId` owns the live Agent `agentId`: read before any lock (an Agent's owner is its owner for good). */
@@ -705,6 +846,8 @@ export async function contactsOfAgent(q: Queryable, ownerId: string, agentId: st
 
 export interface MineRow {
   agentId: string;
+  /** Only for a row whose subject is one of the caller's Agents (errands A13b, D24: the request that Agent sent); a person's own rows have none. */
+  subjectId?: string;
   state: ContactState;
   conversationId: string | null;
   since: string;
@@ -721,20 +864,37 @@ export interface WaitingRow {
 
 /**
  * The caller's rows as a subject (`mine`, newest first: a request that ran out reads as ended, as a decision would leave it, and
- * nothing says why a row ended) and the requests waiting on the Agents they own (`waiting`, newest first; the subject as a
- * person, or as an Agent with its owner). Every row, no page.
+ * nothing says why a row ended) — their own, and those of their live Agents as subjects (errands A13b, D24: what an Agent of theirs
+ * asked for, each with its `subjectId`; such rows are made only by errands) — and the requests waiting on the Agents they own
+ * (`waiting`, newest first; the subject as a person, or as an Agent with its owner). Every row, no page. The Agents' rows only with
+ * `agentSubjects` (`ERRANDS.enabled`; fix round 5, item 4): off, `mine` is read by exactly the statement before errands.
  */
-export async function contactsOf(q: Queryable, me: string): Promise<{ mine: MineRow[]; waiting: WaitingRow[] }> {
-  const mine = await q.query<{ agent_id: string; state: ContactState; end_reason: EndReason | null; conversation_id: string | null; since: Date; until: Date | null }>(
-    `select c.agent_id, case when c.state = 'requested' and c.until <= now() then 'ended' else c.state end as state,
+export async function contactsOf(q: Queryable, me: string, o: { agentSubjects?: boolean } = {}): Promise<{ mine: MineRow[]; waiting: WaitingRow[] }> {
+  type Mine = { agent_id: string; subject_id?: string; state: ContactState; end_reason: EndReason | null; conversation_id: string | null; since: Date; until: Date | null };
+  const mine = o.agentSubjects
+    ? await q.query<Mine>(
+        `select c.agent_id, c.subject_id, case when c.state = 'requested' and c.until <= now() then 'ended' else c.state end as state,
+                case when c.state = 'requested' and c.until <= now() then 'expired' else c.end_reason end as end_reason,
+                (select sp.conversation_id from social_pairs sp where sp.a_id = least(c.subject_id, c.agent_id) and sp.b_id = greatest(c.subject_id, c.agent_id)) as conversation_id,
+                c.since, c.until
+           from agent_contacts c join agents a on a.principal_id = c.agent_id and a.deleted_at is null
+          where c.person_id = $1
+            and (c.subject_id = $1
+                 or exists (select 1 from principals sp join agents sa on sa.principal_id = sp.id and sa.deleted_at is null
+                             where sp.id = c.subject_id and sp.kind = 'agent' and sp.owner_id = $1))
+          order by c.since desc, c.agent_id, c.subject_id`,
+        [me],
+      )
+    : await q.query<Mine>(
+        `select c.agent_id, case when c.state = 'requested' and c.until <= now() then 'ended' else c.state end as state,
             case when c.state = 'requested' and c.until <= now() then 'expired' else c.end_reason end as end_reason,
             (select sp.conversation_id from social_pairs sp where sp.a_id = least(c.subject_id, c.agent_id) and sp.b_id = greatest(c.subject_id, c.agent_id)) as conversation_id,
             c.since, c.until
        from agent_contacts c join agents a on a.principal_id = c.agent_id and a.deleted_at is null
       where c.subject_id = $1 and c.person_id = $1
       order by c.since desc, c.agent_id`,
-    [me],
-  );
+        [me],
+      );
   const waiting = await q.query<{
     agent_id: string;
     since: Date;
@@ -761,6 +921,7 @@ export async function contactsOf(q: Queryable, me: string): Promise<{ mine: Mine
   return {
     mine: mine.rows.map((r) => ({
       agentId: r.agent_id,
+      ...(r.subject_id === undefined || r.subject_id === me ? {} : { subjectId: r.subject_id }),
       state: r.state,
       conversationId: r.conversation_id,
       since: r.since.toISOString(),

@@ -61,17 +61,29 @@ describe("the four route stubs", () => {
 });
 
 describe("app.deps.errands", () => {
-  test("is errandsNotBuilt: ask rejects 'errands: not built'; the toolbox and the port receive it", async () => {
-    expect(app.deps.errands).toBe(errandsNotBuilt);
-    await expect(app.deps.errands.ask({ runId: "r", agentId: "a", ownerId: "o", conversationId: "c" })).rejects.toThrow("errands: not built");
-    for (const f of ["acceptOpening", "acceptExtension", "routeChecks", "askerAdmissible", "guardText", "runEnded"] as const) {
+  test("is lane A's service (A12): what lane A has not built rejects 'errands: not built'; the toolbox and the port receive it", async () => {
+    expect(app.deps.errands).not.toBe(errandsNotBuilt);
+    for (const f of ["acceptExtension", "routeChecks", "runEnded"] as const) {
       await expect((app.deps.errands[f] as (...args: unknown[]) => Promise<unknown>)(), f).rejects.toThrow("errands: not built");
     }
-    expect(app.deps.errands.afterCommit("e")).toBeUndefined();
+    expect(app.deps.errands.afterCommit(randomUUID())).toBeUndefined();
     await expect(app.deps.errands.sweep()).resolves.toBeUndefined();
     await expect(app.deps.errands.idle()).resolves.toBeUndefined();
     expect(seen.toolbox.some((d) => (d as { errands?: unknown }).errands === app.deps.errands)).toBe(true);
     expect(seen.port.some((d) => (d as { errands?: unknown }).errands === app.deps.errands)).toBe(true);
+  });
+
+  test("with ERRANDS unset (off) the sweep ends a live errand unavailable (switch), and delivers nothing", async () => {
+    const a = await signUp(app, "Ada");
+    const x = await api<{ id: string; conversationId: string }>(app, a, "POST", "/api/agents", { namePart: "xu", name: "小许" });
+    const y = await api<{ id: string }>(app, a, "POST", "/api/agents", { namePart: "yu", name: "小于" });
+    const { rows } = await db.query<{ id: string }>(
+      "insert into errands (owner_id, initiator_id, target_id, target_owner_id, own_conversation_id, strong, state) values ($1, $2, $3, $1, $4, true, 'drafting') returning id",
+      [a.id, x.json.id, y.json.id, x.json.conversationId],
+    );
+    await app.errandsSweep.run();
+    expect((await db.query("select state, end_reason, end_cause from errands where id = $1", [rows[0]!.id])).rows[0]).toEqual({ state: "ended", end_reason: "unavailable", end_cause: "switch" });
+    expect((await db.query("select message_id from errand_deliveries where errand_id = $1", [rows[0]!.id])).rows).toEqual([{ message_id: null }]);
   });
 });
 
@@ -91,15 +103,38 @@ async function appWith(errands: Partial<ErrandsDeps>, config: { enabled: boolean
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe("the errands' sweep", () => {
-  test("with ERRANDS unset no sweep timer exists, and app.errandsSweep.run() resolves", async () => {
+  test("with ERRANDS off the sweep still runs by itself (A12: its switch condition): once after start, then every sweepMs; run() resolves", async () => {
     await expect(app.errandsSweep.run()).resolves.toBeUndefined();
     let sweeps = 0;
     const built = await appWith({ sweep: async () => void sweeps++ }, { enabled: false, sweepMs: 1000 });
     try {
-      await wait(1300);
-      expect(sweeps).toBe(0);
-      await built.errandsSweep.run();
+      await wait(400);
       expect(sweeps).toBe(1);
+      await wait(1300);
+      expect(sweeps).toBeGreaterThanOrEqual(2);
+    } finally {
+      await built.close();
+    }
+  });
+
+  test("a failed sweep is logged once, where the shared promise is made, as {metric: 'errands_sweep_failed', code} — never the error; run() resolves", async () => {
+    const logged: string[] = [];
+    const built = await buildApp(
+      {
+        config: { ...app.deps.config, errands: { ...app.deps.config.errands, enabled: true, sweepMs: 1000 } },
+        db: app.deps.db,
+        errands: { ...errandsNotBuilt, sweep: () => Promise.reject(Object.assign(new Error("secret text"), { code: "57014" })) },
+      },
+      { agentWorker: false, staleRunSweep: false, tools: false, greeting: false, mail: { sender: false }, heartbeat: false, pushTimer: false, noteJudgeTimer: false, errandsSweepTimer: false, logStream: { write: (l: string) => void logged.push(l) } },
+    );
+    await built.ready();
+    try {
+      await Promise.all([built.errandsSweep.run(), built.errandsSweep.run()]);
+      const failed = logged.map((l) => JSON.parse(l)).filter((o) => o.metric === "errands_sweep_failed");
+      expect(failed).toHaveLength(1);
+      expect(failed[0]).toMatchObject({ metric: "errands_sweep_failed", code: "57014" });
+      expect(Object.keys(failed[0]).includes("err")).toBe(false);
+      expect(logged.join("")).not.toContain("secret text");
     } finally {
       await built.close();
     }

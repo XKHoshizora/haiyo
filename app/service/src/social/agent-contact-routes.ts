@@ -49,6 +49,14 @@ export function registerAgentContactRoutes(app: FastifyInstance): void {
   };
 
   /**
+   * After commit: the errands an ending of access ended `declined` (errands A13a) to `AfterCommit` — A's line delivered from the outbox,
+   * both cards drawn again. None when the ending touched no errand (always so while errands are dark: nothing is called).
+   */
+  const errandsEnded = (ids: readonly string[] | undefined): void => {
+    for (const id of ids ?? []) app.deps.errands.afterCommit(id);
+  };
+
+  /**
    * After commit: both sides refetch their lists, and the pair's conversation, if it has one, changed state for its humans (a new
    * one, or one that opened or shut): they are told, so that a client shows it, or its `canSend`, without waiting for a refetch.
    */
@@ -157,6 +165,7 @@ export function registerAgentContactRoutes(app: FastifyInstance): void {
       const done = await db.tx((t) => applyPolicy(t, me.id, req.params.id, next, { dryRun: dryRun === true }));
       if (dryRun !== true) {
         await announceEnded(app.agentPort, done.ended);
+        errandsEnded(done.errands);
         await announceNarrowed(req, req.params.id, me.id, done.subjects);
       }
       return { ends: done.ends };
@@ -177,6 +186,7 @@ export function registerAgentContactRoutes(app: FastifyInstance): void {
       if (kind !== "human") throw notFound();
       const ended = await db.tx((t) => setBar(t, me.id, other, "stop"));
       await announceEnded(app.agentPort, ended);
+      errandsEnded(ended.errands);
       await announceBar(req, me.id, other, ended.ended > 0);
       return { ok: true as const, ended: ended.ended };
     },
@@ -239,6 +249,8 @@ export function registerAgentContactRoutes(app: FastifyInstance): void {
             mine: z.array(
               z.object({
                 agentId: z.string(),
+                // Errands A13b (D24): only on a row whose subject is one of the caller's Agents (what it asked for); absent on their own.
+                subjectId: z.string().optional(),
                 state: z.enum(["requested", "live", "ended"]),
                 conversationId: z.string().nullable(),
                 since: z.string(),
@@ -254,7 +266,8 @@ export function registerAgentContactRoutes(app: FastifyInstance): void {
     async (req) => {
       const me = await requirePrincipal(req);
       requireSocial();
-      return contactsOf(db, me.id);
+      // (An owner's Agents' requests only while errands are on: errands A13b, fix round 5 item 4.)
+      return contactsOf(db, me.id, { agentSubjects: config.errands.enabled });
     },
   );
 
@@ -293,9 +306,10 @@ export function registerAgentContactRoutes(app: FastifyInstance): void {
       const me = await requirePrincipal(req);
       requireSocial();
       const { agentId, subjectId } = req.params;
-      const ended = await db.tx((t) => removeContact(t, me.id, agentId, subjectId));
+      const ended = await db.tx((t) => removeContact(t, me.id, agentId, subjectId, { agentSubjects: config.errands.enabled }));
       if (!ended) throw notFound();
       await announceEnded(app.agentPort, ended);
+      errandsEnded(ended.errands);
       await announce(req, agentId, subjectId);
       return { ok: true as const };
     },

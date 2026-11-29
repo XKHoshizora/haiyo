@@ -1,0 +1,142 @@
+import { createHash } from "node:crypto";
+import type { Queryable } from "../db.ts";
+import type { Kind, RowKeys } from "./resolve.ts";
+
+/**
+ * Errands (托办), lane A: what an instruction's decision stores besides its `errand_instructions` row (resolver v4, A9 with R-f, R-i): the
+ * reason, the strength, a hash of `said`, how many turns it joined, the stored set S — each Agent with the keys it had when the ask-back was
+ * shown —, the other Agents the shown keys denoted then (`mapped`: S and they are the key-to-id mapping R-f keeps; a clarification resolves
+ * the earlier keys by it, never by current names), and each judged key with `who` as the judge was shown it, its verdict, its score and ids.
+ *
+ * WHERE: A9 wants these as columns of `errand_instructions` (`strong`, `asked_ids uuid[]`, `said_sha256`, `keys jsonb`, `reason`, and the
+ * turn count); migration 079 is Step 0's and frozen, so until those columns exist the record is kept in `errand_marks` (079's free key
+ * table): base64url of its JSON, cut into chunks, under keys `errand-ask:<instruction id>:<n>:<chunk>` (n = 0, 1, 2, … in decimal, read
+ * back numerically: no limit on the number of chunks), written in the transaction that inserts the instruction (only by the copy whose
+ * insert won). The lane report lists the migration this stands in for.
+ */
+
+export interface AskedAgent {
+  id: string;
+  keys: RowKeys;
+}
+
+export interface KeyVerdict {
+  kind: Kind;
+  key: string;
+  /** The typed text the judge was shown for this key (A6, A8). */
+  who: string;
+  verdict: "pass" | "fail" | null;
+  /** P(ask_contact) as the judge answered it (A9's score), when it answered. */
+  score: number | null;
+  ids: string[];
+}
+
+/** Why the instruction ended as it did: a veto, a first contact, the cap, several Agents, one outside S, a failed handle, not eligible, a judge's no. */
+export type RecordReason =
+  | "veto"
+  | "first_contact"
+  | "cap"
+  | "many"
+  | "outside"
+  | "handle_failed"
+  | "not_eligible"
+  | "not_asked"
+  | "none"
+  | "self"
+  // Fix round 4: a clarification naming a candidate no longer readable (B-iii); an ask-back whose record could not be read (B-ii).
+  | "gone"
+  | "unreadable"
+  | null;
+
+export interface AskRecord {
+  v: 2;
+  reason: RecordReason;
+  strong: boolean | null;
+  saidSha256: string;
+  /** How many of A's turns the instruction joins (1, or 2–3 after clarifications). */
+  turns: number;
+  /** S, whole, in the order shown (first occurrence). */
+  asked: AskedAgent[];
+  /** The other Agents the judged keys denoted when this was decided, with their keys then (R-f's mapping, with S). */
+  mapped: AskedAgent[];
+  keys: KeyVerdict[];
+}
+
+export const saidSha256 = (said: string): string => createHash("sha256").update(said, "utf8").digest("hex");
+
+const PREFIX = "errand-ask:";
+/** Characters of base64url a mark's key holds (well under a b-tree entry's limit). */
+export const RECORD_CHUNK = 1500;
+
+/** The `errand_marks` keys that hold `record` for instruction `instructionId`. */
+export function recordKeys(instructionId: string, record: AskRecord): string[] {
+  const encoded = Buffer.from(JSON.stringify(record), "utf8").toString("base64url");
+  const keys: string[] = [];
+  for (let i = 0, n = 0; i < encoded.length || n === 0; i += RECORD_CHUNK, n++) keys.push(`${PREFIX}${instructionId}:${n}:${encoded.slice(i, i + RECORD_CHUNK)}`);
+  return keys;
+}
+
+const isRowKeys = (k: unknown): boolean => {
+  const r = k as Record<string, unknown> | null;
+  return (
+    typeof r === "object" && r !== null && (r.name === null || typeof r.name === "string") && typeof r.handle === "string" &&
+    (r.ownerName === null || typeof r.ownerName === "string") && typeof r.ownerHandle === "string"
+  );
+};
+const isAgents = (xs: unknown): xs is AskedAgent[] => Array.isArray(xs) && xs.every((a) => typeof a?.id === "string" && isRowKeys(a.keys));
+
+/**
+ * A decoded record of ANY version this branch ever stored, as version 2 (fix round 4, B-ii), or null when it is not one of them or not well
+ * formed — never a guess:
+ *  - v2 (6acd2491 on): as is;
+ *  - v1 (123d53e1, the first stored record): chunk numbers zero-padded (read numerically, as v2's), no `mapped` — its mapping was S alone
+ *    (the v1 record's text: "the stored set S — each Agent with the keys it had when the ask-back was shown"), so `mapped: []`; its keys
+ *    had no `who` and no `score`: `""` and null (neither is read to decide anything).
+ * S's keys are folded strings as they were stored; a clarification reads the earlier turns by them alone (R-f).
+ */
+function upgraded(got: unknown): AskRecord | null {
+  const r = got as Record<string, unknown> | null;
+  if (typeof r !== "object" || r === null || !isAgents(r.asked) || !Array.isArray(r.keys) || typeof r.turns !== "number") return null;
+  if (r.v === 2) return isAgents(r.mapped) ? (r as unknown as AskRecord) : null;
+  if (r.v === 1) {
+    const keys = (r.keys as Array<Record<string, unknown>>).map((k) => ({ kind: k.kind, key: k.key, who: "", verdict: k.verdict, score: null, ids: k.ids }));
+    return { v: 2, reason: r.reason as RecordReason, strong: r.strong as boolean | null, saidSha256: r.saidSha256 as string, turns: r.turns, asked: r.asked, mapped: [], keys: keys as KeyVerdict[] };
+  }
+  return null;
+}
+
+/** The record held by `keys` (any order), or null: none, a gap in the chunks, or not readable (no version this branch stored, B-ii). */
+export function recordOf(instructionId: string, keys: readonly string[]): AskRecord | null {
+  if (keys.length === 0) return null;
+  const head = `${PREFIX}${instructionId}:`;
+  const chunks: Array<[number, string]> = [];
+  for (const key of keys) {
+    if (!key.startsWith(head)) return null;
+    const rest = key.slice(head.length);
+    const colon = rest.indexOf(":");
+    const n = Number(rest.slice(0, colon));
+    if (colon < 1 || !Number.isSafeInteger(n) || n < 0) return null;
+    chunks.push([n, rest.slice(colon + 1)]);
+  }
+  chunks.sort((p, q) => p[0] - q[0]);
+  if (chunks.some(([n], i) => n !== i)) return null;
+  try {
+    return upgraded(JSON.parse(Buffer.from(chunks.map(([, c]) => c).join(""), "base64url").toString("utf8")));
+  } catch {
+    return null;
+  }
+}
+
+/** Stores `record` for instruction `instructionId`, in the caller's transaction. */
+export async function storeRecord(q: Queryable, instructionId: string, record: AskRecord): Promise<void> {
+  await q.query("insert into errand_marks (key) select unnest($1::text[]) on conflict (key) do nothing", [recordKeys(instructionId, record)]);
+}
+
+/** The record of instruction `instructionId`, or null (none, or not readable: a stored set that cannot be read is no stored set). */
+export async function readRecord(q: Queryable, instructionId: string): Promise<AskRecord | null> {
+  const { rows } = await q.query<{ key: string }>("select key from errand_marks where key like $1", [`${PREFIX}${instructionId}:%`]);
+  return recordOf(
+    instructionId,
+    rows.map((r) => r.key),
+  );
+}
