@@ -487,7 +487,9 @@ export async function interruptRuns(
   agent: AgentRow,
   reason: "agent_paused" | "agent_deleted",
   config?: Pick<Config, "errands">,
-): Promise<{ cancelled: Announced[]; running: string[] }> {
+): Promise<{ cancelled: Announced[]; running: string[]; errands?: string[] }> {
+  // (`errands`, integration part 2: the errands whose ending or `done` line this wrote — present only when there is one — for the caller's
+  // `AfterCommit`, so that their owners' lines are delivered now and not at the sweep's next pass.)
   // Errands (B2b; plan T37): a live errand whose turn waits on this Agent — owed on its side, or a run of it active now — cannot be made:
   // it ends `unavailable` with this cause in this transaction, not at the sweep. A `done` errand whose report waits on it (owed, or a
   // report run of it active) leaves that report unwritten, its marker cleared, and for the initiator's `final` the `done` line is
@@ -520,15 +522,20 @@ export async function interruptRuns(
       : await lockActiveRuns(t, "r.agent_id = $1 or r.errand_id = any($2::uuid[])", [agent.id, errands.rows.map((e) => e.id)]);
   const ended: Announced[] = [];
   const endedRunning: string[] = [];
+  const touched: string[] = [];
   for (const e of errands.rows) {
     if (e.state === "done") {
       // Its report runs are the Agent's: cancelled below with the pause's reason. Nothing of this side is owed any more.
       await t.query(`update errands set ${e.side}_owed = null where id = $1`, [e.id]);
-      if (e.final_due) await addDelivery(t, { errandId: e.id, ownerId: agent.ownerId, agentId: agent.id, kind: "line", code: "done" });
+      if (e.final_due) {
+        await addDelivery(t, { errandId: e.id, ownerId: agent.ownerId, agentId: agent.id, kind: "line", code: "done" });
+        touched.push(e.id);
+      }
       continue;
     }
     const done = await endErrand(t, e.id, "unavailable", { cause: reason === "agent_paused" ? "paused" : "deleted", side: e.side });
     if (done === null) continue;
+    touched.push(e.id);
     ended.push(...done.cancelled);
     endedRunning.push(...done.running);
   }
@@ -554,6 +561,7 @@ export async function interruptRuns(
   return {
     cancelled: [...ended, ...queued.rows.map((r) => ({ ownerId: agent.ownerId, conversationId: r.conversation_id, run: toWireRun(r) }))],
     running: [...running.rows.map((r) => r.id), ...endedRunning.filter((id) => !mine.has(id))],
+    ...(touched.length > 0 ? { errands: touched } : {}),
   };
 }
 

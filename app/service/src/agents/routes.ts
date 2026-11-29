@@ -475,6 +475,8 @@ export function registerAgentRoutes(
           // brings its owner the whisper as it is now (sync/hub.ts).
           app.agentPort.interruptRuns(interrupted.running);
           for (const cancelled of interrupted.cancelled) app.agentPort.announce(cancelled);
+          // Errands this pause or delete ended (their lines in the outbox): delivered now, not at the sweep's next pass.
+          for (const id of (interrupted as { errands?: string[] }).errands ?? []) app.deps.errands.afterCommit(id);
         }
         if (changed) {
           conversations.publish({ messages: [], conversations: [{ conversationId: agent.conversationId, principalIds: [me.id] }] }, req.log);
