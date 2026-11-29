@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { recordKeys, recordOf } from "../src/errands/askback.ts";
-import { type Decision, resolveText, type Row, type Verdict } from "../src/errands/resolve.ts";
+import { type Decision, fold, keysOf, namedByStoredKeys, read, resolveText, type Row, unreadableNamed, type Verdict } from "../src/errands/resolve.ts";
 
 /**
  * Errands, lane A, fix round 4 (the re-review of the resolver fix): B-i, co-occurrence as the rulings say — with same-named Agents EVERY
@@ -66,6 +66,32 @@ describe("B-i: every owner whose key occurs is counted", () => {
     expect(summary(resolveText("Ask Amo", [X, l, bea], pass).decision)).toBe("ambiguous many [B2,L1]");
     // Bea's name narrows; the other owner's key "Amo" occurs only as the name itself: not counted.
     expect(summary(resolveText("Ask Bea's Amo", [X, l, bea], pass).decision)).toBe("selected B2 by name WEAK");
+  });
+});
+
+describe("B-iii: what a clarification names by the ask-back's stored keys, and whether the decision can read it", () => {
+  const LIN: Owner = { ownerId: "L", ownerName: "Lin", ownerHandle: "lin" };
+  const north = agent("N", "North", "n", LIN);
+  const south = agent("S", "South", "s", BEA);
+  const stored = [
+    { id: "N", keys: keysOf(north) },
+    { id: "S", keys: keysOf(south) },
+  ];
+  const parts = ["Ask North and South", "Ask North"];
+  const replyAt = fold(parts).partAt[1]!;
+  const rowsWith = (...rows: Row[]) => read(parts, [X, ...rows.map((r) => ({ ...r, stored: keysOf(r) }))]);
+
+  test("named by the stored keys whether or not the Agent is in the rows; by an owner key too", () => {
+    expect(namedByStoredKeys(rowsWith(south), replyAt, stored)).toEqual(["N"]);
+    expect(namedByStoredKeys(read(["Ask North and South", "Lin's one"], [X]), fold(["Ask North and South", "Lin's one"]).partAt[1]!, stored)).toEqual(["N"]);
+  });
+
+  test("unreadable: gone from the rows, or out of the circle with no handle of its typed in the reply; readable otherwise", () => {
+    expect(unreadableNamed(rowsWith(south), replyAt, ["N"])).toEqual(["N"]);
+    expect(unreadableNamed(rowsWith(north, south), replyAt, ["N"])).toEqual([]);
+    expect(unreadableNamed(rowsWith({ ...north, circle: false }, south), replyAt, ["N"])).toEqual(["N"]);
+    const byHandle = ["Ask North and South", "Ask @lin.n"];
+    expect(unreadableNamed(read(byHandle, [X, { ...north, circle: false, stored: keysOf(north) }, south]), fold(byHandle).partAt[1]!, ["N"])).toEqual([]);
   });
 });
 

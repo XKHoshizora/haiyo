@@ -26,6 +26,7 @@ import {
   judged,
   JUDGED_MAX,
   keyId,
+  namedByStoredKeys,
   read,
   type Reading,
   type RowKeys,
@@ -33,6 +34,7 @@ import {
   SEPARATOR,
   SHOWN_MAX,
   strength,
+  unreadableNamed,
   type Verdict,
 } from "./resolve.ts";
 import type { AskTool } from "./seams.ts";
@@ -514,7 +516,7 @@ interface AskBack {
  * or of a 重试, and a reply stored before the delivery confirms nothing. The chain holds at most two earlier turns. Else null: the turn is
  * read alone.
  */
-async function askBackFor(deps: AskToolDeps, run: Run, seqs: readonly number[]): Promise<AskBack | null> {
+async function askBackFor(deps: AskToolDeps, run: Run, seqs: readonly number[]): Promise<AskBack | "unreadable" | null> {
   const minSeq = Math.min(...seqs);
   const { rows } = await deps.db.query<{ id: string; outcome: StoredOutcome; call_seqs: string[]; between: boolean; fresh: boolean }>(
     `select i.id, i.outcome, i.call_seqs::text[] as call_seqs,
@@ -535,7 +537,10 @@ async function askBackFor(deps: AskToolDeps, run: Run, seqs: readonly number[]):
   const p = rows[0];
   if (!p || (p.outcome !== "ambiguous" && p.outcome !== "whose") || p.between || !p.fresh) return null;
   const record = await readRecord(deps.db, p.id);
-  if (record === null || record.asked.length === 0 || record.reason === "veto" || record.turns > EARLIER_TURNS_MAX) return null;
+  // Fix round 4, B-ii: an ask-back within its 30 minutes whose record cannot be read (none, or of no version this branch stored) is never
+  // answered by a fresh resolution of the reply: the caller asks back again.
+  if (record === null) return "unreadable";
+  if (record.asked.length === 0 || record.reason === "veto" || record.turns > EARLIER_TURNS_MAX) return null;
   return { seqs: p.call_seqs.map(Number), record, firstContact: record.reason === "first_contact" ? record.asked[0]!.id : null };
 }
 
@@ -586,14 +591,31 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
   // words. Otherwise the turn is read alone.
   const circle = (q: Queryable, text: string, stored?: ReadonlyMap<string, RowKeys>) => circleOf(q, config, { ownerId: run.ownerId, agentId: run.agentId, text, ...(stored ? { stored } : {}) });
   const back = await askBackFor(deps, run, seqs);
+  if (back === "unreadable") {
+    // B-ii: the ask-back's record was discarded — nothing is selected from it, and the reply is not read as a fresh instruction: asked back.
+    return keep({ state: "ambiguous", handles: [], reason: "unreadable" }, { reason: "unreadable", strong: null, asked: [], mapped: [], keys: [] });
+  }
   reading = read(parts, await circle(deps.db, said));
+  /** B-iii: the ids of the ask-back's mapping the reply names by their stored keys (read without the rows). */
+  let named: string[] = [];
   if (back !== null) {
     const earlier = await typedBy(deps, run.conversationId, run.ownerId, back.seqs);
     const joined = [...earlier, ...parts];
     const stored = new Map([...back.record.asked, ...back.record.mapped].map((a) => [a.id, a.keys]));
     const both = read(joined, await circle(deps.db, joined.join(SEPARATOR), stored));
     const c: Clarify = { asked: new Set(back.record.asked.map((a) => a.id)), replyAt: fold(joined).partAt[earlier.length]!, firstContact: back.firstContact };
-    if (answersAskBack(both, c)) {
+    // B-iii: the reply answers the ask-back when it names an Agent of S by the keys stored with it — whether or not that Agent is still in the
+    // rows (hidden, deleted, out of the circle since): within the 30 minutes such a reply is NEVER read as a fresh instruction.
+    named = namedByStoredKeys(both, c.replyAt, [...back.record.asked, ...back.record.mapped]);
+    if (answersAskBack(both, c) || named.some((id) => c.asked.has(id))) {
+      // A candidate the reply names that the decision cannot read now: nothing is decided over the others (they could be selected by an
+      // earlier key in its place) — `not_named`, stored.
+      if (unreadableNamed(both, c.replyAt, named).length > 0) {
+        instruction = [...new Set([...back.seqs, ...seqs])].sort((p1, p2) => p1 - p2);
+        turns = back.record.turns + 1;
+        said = joined.join(SEPARATOR);
+        return keep({ state: "not_named", reason: "gone" }, { reason: "gone", strong: null, asked: [], mapped: [], keys: [] });
+      }
       reading = both;
       clarify = c;
       parts = joined;
@@ -635,8 +657,14 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
    * same typed text, the same verdicts and the same ask-back.
    */
   let reread: Reading | null = null;
+  /** B-iii: the re-read found a candidate the reply names no longer readable (the decision below becomes `not_named`, reason `gone`). */
+  let gone = false;
   const redecide = async (t: Tx): Promise<Decision> => {
     reread = read(parts, await circle(t, said, clarify ? mapping : undefined));
+    if (clarify !== undefined && unreadableNamed(reread, clarify.replyAt, named).length > 0) {
+      gone = true;
+      return { outcome: "not_named" };
+    }
     return decide(reread, verdicts, clarify);
   };
   let d = decide(reading, verdicts, clarify);
@@ -659,6 +687,7 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
     case "not_asked":
       return keep({ state: "not_asked", reason: "not_asked" }, { reason: "not_asked", strong: null, asked: [], mapped: [], keys: keyRecord() });
     case "not_named":
+      if (gone) return keep({ state: "not_named", reason: "gone" }, { reason: "gone", strong: null, asked: [], mapped: [], keys: keyRecord() });
       return keep({ state: "not_named", reason: "self" }, { reason: "self", strong: null, asked: [], mapped: [], keys: keyRecord() });
     case "ambiguous":
     case "whose": {

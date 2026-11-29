@@ -32,7 +32,21 @@ export interface KeyVerdict {
 }
 
 /** Why the instruction ended as it did: a veto, a first contact, the cap, several Agents, one outside S, a failed handle, not eligible, a judge's no. */
-export type RecordReason = "veto" | "first_contact" | "cap" | "many" | "outside" | "handle_failed" | "not_eligible" | "not_asked" | "none" | "self" | null;
+export type RecordReason =
+  | "veto"
+  | "first_contact"
+  | "cap"
+  | "many"
+  | "outside"
+  | "handle_failed"
+  | "not_eligible"
+  | "not_asked"
+  | "none"
+  | "self"
+  // Fix round 4: a clarification naming a candidate no longer readable (B-iii); an ask-back whose record could not be read (B-ii).
+  | "gone"
+  | "unreadable"
+  | null;
 
 export interface AskRecord {
   v: 2;

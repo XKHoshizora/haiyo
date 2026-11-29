@@ -7,7 +7,7 @@ import { type AskRecord, readRecord, RECORD_CHUNK, recordKeys, recordOf, storeRe
 import { INTENT_QUESTION } from "../src/errands/judge.ts";
 import type { Judge } from "../src/judge/client.ts";
 import { JudgeError } from "../src/judge/client.ts";
-import { signUp, type Actor } from "./helpers/actors.ts";
+import { befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
@@ -326,5 +326,70 @@ describe("no judge count is reserved for calls that cannot be made", () => {
     expect((await turn("让阿默去问问", { c: config({ intentAt: null }) })).got.state).toBe("unavailable");
     expect(judge.calls).toHaveLength(0);
     expect(await count("errand_judge_usage where calls > 0")).toBe(0);
+  });
+});
+
+describe("fix round 4, B-ii and B-iii: within the ask-back's 30 minutes a reply that answers it is never resolved afresh", () => {
+  /** The instruction's record rewritten exactly as 123d53e1 stored a v1 record (padded chunk numbers, no `mapped`, keys without who/score). */
+  async function asV1(instructionId: string): Promise<void> {
+    const v2 = (await readRecord(db, instructionId))!;
+    const v1 = { v: 1, reason: v2.reason, strong: v2.strong, saidSha256: v2.saidSha256, turns: v2.turns, asked: v2.asked, keys: v2.keys.map((k) => ({ kind: k.kind, key: k.key, verdict: k.verdict, ids: k.ids })) };
+    const encoded = Buffer.from(JSON.stringify(v1), "utf8").toString("base64url");
+    const keys: string[] = [];
+    for (let i = 0, n = 0; i < encoded.length || n === 0; i += 1500, n++) keys.push(`errand-ask:${instructionId}:${String(n).padStart(3, "0")}:${encoded.slice(i, i + 1500)}`);
+    await db.query("delete from errand_marks where key like $1", [`errand-ask:${instructionId}:%`]);
+    await db.query("insert into errand_marks (key) select unnest($1::text[])", [keys]);
+  }
+  const lastInstruction = async () => (await db.query<{ id: string }>("select id from errand_instructions order by max_seq desc limit 1")).rows[0]!.id;
+
+  test("B-ii: the re-review's case with a v1 ask-back — names exchanged after it, `Ask North` → the ORIGINAL North starts (the v1 mapping is read, not discarded)", async () => {
+    const north = await agentOf(a, "nn", "North");
+    const south = await agentOf(a, "ss", "South");
+    await settle();
+    const first = await turn("Ask North and South about noon.", { minutesAgo: 10 });
+    expect(first.got.state).toBe("ambiguous");
+    await asV1(await lastInstruction());
+    await reply(first.runId, 9);
+    await db.query("update principals set display_name = 'South' where id = $1", [north.id]);
+    await db.query("update principals set display_name = 'North' where id = $1", [south.id]);
+    await settle();
+    passOnly("North");
+    expect((await turn("Ask North", { minutesAgo: 2 })).got.state).toBe("started");
+    expect(await targets()).toEqual([north.id]);
+  });
+
+  test("B-ii: an ask-back whose record cannot be read is asked again — nothing is selected and the reply is not resolved afresh", async () => {
+    await agentOf(a, "nn", "North");
+    await agentOf(a, "ss", "South");
+    await settle();
+    const first = await turn("Ask North and South about noon.", { minutesAgo: 10 });
+    expect(first.got.state).toBe("ambiguous");
+    await db.query("delete from errand_marks where key like $1", [`errand-ask:${await lastInstruction()}:%`]);
+    await reply(first.runId, 9);
+    const got = (await turn("Ask North", { minutesAgo: 2 })).got;
+    expect(got).toEqual({ state: "ambiguous", handles: [] });
+    expect(await targets()).toEqual([]);
+    expect(await lastRecord()).toMatchObject({ reason: "unreadable", asked: [] });
+  });
+
+  test("B-iii, the re-review's case: `Ask North and South` shows Lin's North and Bea's South; Lin hides North; the owner renames her own June to North; a timely `Ask North` → not_named, never June", async () => {
+    const lin = await signUp(app, "lin");
+    const bea = await signUp(app, "bea");
+    await befriend(app, a, lin);
+    await befriend(app, a, bea);
+    const north = await agentOf(lin, "north", "North");
+    await agentOf(bea, "south", "South");
+    const june = await agentOf(a, "june", "June");
+    await settle();
+    const first = await turn("Ask North and South about noon.", { minutesAgo: 10 });
+    expect(first.got.state).toBe("ambiguous");
+    await reply(first.runId, 9);
+    await db.query("update agents set contact_policy = 'none' where principal_id = $1", [north.id]);
+    await db.query("update principals set display_name = 'North' where id = $1", [june.id]);
+    await settle();
+    const got = (await turn("Ask North", { minutesAgo: 2 })).got;
+    expect(got).toEqual({ state: "not_named" });
+    expect(await targets()).toEqual([]);
+    expect(await lastRecord()).toMatchObject({ reason: "gone", turns: 2 });
   });
 });

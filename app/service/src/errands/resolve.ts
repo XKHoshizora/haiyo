@@ -428,6 +428,31 @@ export function answersAskBack(r: Reading, c: Clarify): boolean {
 }
 
 /**
+ * Fix round 4, B-iii: of `agents` (an ask-back's S and mapping, each with the keys STORED when it was shown), those a key of which — its
+ * name, its handle, its owner's name or handle, as stored — occurs in the reply (at or after `replyAt` of `r`'s fold), whether or not the
+ * Agent is in the rows now. What the reply names by the ask-back's own mapping, read without the rows: a candidate hidden, deleted or out
+ * of the circle since is still named.
+ */
+export function namedByStoredKeys(r: Pick<Reading, "folded">, replyAt: number, agents: ReadonlyArray<{ id: string; keys: RowKeys }>): string[] {
+  const inReply = (key: string | null): boolean => key !== null && occurrences(r.folded, key).some((o) => o.at >= replyAt);
+  return agents.filter((a) => inReply(a.keys.name) || inReply(a.keys.handle) || inReply(a.keys.ownerName) || inReply(a.keys.ownerHandle)).map((a) => a.id);
+}
+
+/**
+ * Fix round 4, B-iii: of `named`, those the decision cannot read as a candidate now — not in the rows (hidden from A, deleted), or in them
+ * but out of the circle with no handle key of theirs in the reply (their name no longer denotes them: only a handle reaches an Agent of U).
+ * Deciding without them could select ANOTHER Agent of S by an earlier key; a clarification that names one of them must not decide.
+ */
+export function unreadableNamed(r: Reading, replyAt: number, named: readonly string[]): string[] {
+  return named.filter((id) => {
+    const row = r.rows.get(id);
+    if (row === undefined) return true;
+    if (row.circle) return false;
+    return !r.keys.some((k) => k.kind === "handle" && k.ids.includes(id) && k.occ.some((o) => o.at >= replyAt));
+  });
+}
+
+/**
  * K (A6; A8): the keys to judge — every occurring key; in a clarification the reply's (what they denote in W), else the earlier text's that
  * denote an Agent of S by the stored mapping (never a newcomer: R-f), each with `who` its first occurrence in the joined text (A8).
  */
