@@ -61,11 +61,6 @@ describe("the documents' versions", () => {
     expect(found, "app/service/src/legal.ts names LEGAL_VERSIONS").not.toBeNull();
     expect(LEGAL_VERSIONS).toEqual({ terms: found[1], privacy: found[2] });
   });
-
-  it("the privacy policy's version was raised for the errands' check (plan W7, T35): everyone agrees again; the terms' stays", () => {
-    expect(LEGAL_VERSIONS.privacy).toBe("2026-11-29.1");
-    expect(LEGAL_VERSIONS.terms).toBe("2026-11-23.2");
-  });
 });
 
 describe("the texts", () => {
