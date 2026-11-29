@@ -161,7 +161,8 @@ describe("every ending of an errand run makes one outcome", () => {
       expect(await db.tx((t) => addReport(t, { errandId: seeded.errand.id, side: "initiator", kind, text: "已经转告。" }))).toEqual({ n: 1 });
       expect(await recoverRuns(db, configWith(), log)).toBe(1);
       const runs = await runsOf(seeded.errand.id);
-      expect([name, runs.map((r) => [r.status, r.errand_report])]).toEqual([name, [["failed", kind]]]);
+      // Recorded `done` (fix round 2, ruling 9b): it wrote what it was for — never `failed` beside a report that stands.
+      expect([name, runs.map((r) => [r.status, r.error, r.errand_report])]).toEqual([name, [["done", null, kind]]]);
       expect((await db.query("select 1 from errand_reports where errand_id = $1", [seeded.errand.id])).rowCount).toBe(1);
       expect((await readErrand(db, seeded.errand.id))!.requeued).toBe(false);
     }

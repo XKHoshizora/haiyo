@@ -228,10 +228,10 @@ describe("B8a: late reports while a done thread listens", () => {
     expect((await readErrand(db, e.errand.id))!.initiatorOwed).toBe("late");
     expect(await port.post(ticket, { text: "对方说周六下午可以。", reasoning: "", stopped: false, truncated: false })).toBe("posted");
     // The process dies before the final's end: start-up recovery finds its row (`reportWritten`: to the engine it is `done`, never run
-    // again; the run's own row records the loss as any lost run's does) and takes the late marker, once.
+    // again; its own row records it `done` too — fix round 2, ruling 9b) and takes the late marker, once.
     expect(await recoverRuns(db, configWith(), log)).toBe(1);
     expect((await reportRuns(e.errand.id)).map((r) => [r.status, r.errand_report])).toEqual([
-      ["failed", "final"],
+      ["done", "final"],
       ["queued", "late"],
     ]);
     expect(await recoverRuns(db, configWith(), log)).toBe(0);

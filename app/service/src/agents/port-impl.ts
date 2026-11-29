@@ -2505,11 +2505,16 @@ async function recoverRun(t: Tx, config: Config, runId: string, log: Pick<Fastif
             [reply.conversationId, reply.agent.id, runId],
           )
         ).rows[0];
+  // An errand's report run whose report's row stands (its post wrote it, then the process died before its end) wrote what it was for:
+  // recorded `done`, as the engine takes it (fix round 2, ruling 9b; the store's `reportWritten`). Only a report run reads it.
+  const reported = !posted && errand !== null && state.errand_step === "report" && state.errand_report !== null && (await reportWritten(t, runId));
   const end: RunEnd = posted
     ? { status: posted.stopped === true ? "stopped" : "done" }
-    : state.interrupted
-      ? interruptionEnd(state)
-      : failedEnd("provider_unavailable", { kind: "lost", progress: state.progressed || progress });
+    : reported
+      ? { status: "done" }
+      : state.interrupted
+        ? interruptionEnd(state)
+        : failedEnd("provider_unavailable", { kind: "lost", progress: state.progressed || progress });
   // A run settled already had its hold released with its record.
   const settled = (await t.query("select 1 from usage_records where run_id = $1", [runId])).rowCount !== 0;
   if (!settled) await settle(t, config, runId, null, NOTHING, end.status, new Date(), { forgiveAll: true, log });
