@@ -6,8 +6,8 @@ import { useApp } from "./helpers/harness.ts";
 
 /**
  * Several attachments in one message, step 0's promise (design 2026-12-01 §3): a one-file message is BYTE-IDENTICAL on the wire.
- * A fixed fixture of legacy bodies — a file with and without `mime`, a text quoting it (visible quote) and a file quoting a message
- * this reader cannot see (hidden quote) — is read through the real routes and the real serializer, and the raw response bytes of
+ * A fixed fixture of legacy bodies — a file with and without `mime`, a text quoting it (visible quote), a file quoting a message
+ * this reader cannot see (hidden quote) and a file quoting a captionless file (visible quote on a one-file message) — is read through the real routes and the real serializer, and the raw response bytes of
  * each message are compared with bytes pinned here (what the code before albums, 7661ca19, sends). No parse, no re-serialise: a
  * changed key order, an added key (even `undefined`-valued ones are dropped, so only a real value shows) or a changed escape fails.
  * Imports only what existed before albums, so this file runs unchanged on that commit.
@@ -19,7 +19,7 @@ const PDF = { id: "0a000000-0000-4000-8000-000000000001", name: "报告 \"终稿
 const OLD = { id: "0a000000-0000-4000-8000-000000000002", name: "老文件.bin", size: 7, inline: false };
 
 describe("a one-file message on the wire: the raw bytes", () => {
-  it("with and without mime, with a visible and a hidden quote: single route and history page alike", async () => {
+  it("with and without mime, a text and a file with a visible quote, a file with a hidden quote: single route and history page alike", async () => {
     const owner = await signUp(app, "golden_owner");
     const agent = (await mustCreateAgent(app, owner)) as { conversationId: string };
     const conv = agent.conversationId;
@@ -32,6 +32,7 @@ describe("a one-file message on the wire: the raw bytes", () => {
     const s2 = await put("file", { text: "", attachment: OLD });
     const s3 = await put("text", { text: "这份？", replyToSeq: s1 });
     const s4 = await put("file", { text: "回你", attachment: OLD, replyToSeq: 999_999 });
+    const s5 = await put("file", { text: "这个呢", attachment: PDF, replyToSeq: s2 });
 
     const head = (seq: number, kind: string) => `{"conversationId":"${conv}","seq":${seq},"senderId":"${owner.id}","kind":"${kind}",`;
     const pdf = `{"id":"${PDF.id}","name":"报告 \\"终稿\\".pdf","size":123456,"inline":false,"mime":"application/pdf"}`;
@@ -44,6 +45,10 @@ describe("a one-file message on the wire: the raw bytes", () => {
         `${head(s3, "text")}"text":"这份？","replyTo":{"seq":${s1},"visible":true,"senderId":"${owner.id}","text":"说明\\n第二行","kind":"file","attachmentName":"报告 \\"终稿\\".pdf"},"createdAt":"${CREATED}"}`,
       ],
       [s4, `${head(s4, "file")}"text":"回你","attachment":${old},"replyTo":{"seq":999999,"visible":false},"createdAt":"${CREATED}"}`],
+      [
+        s5,
+        `${head(s5, "file")}"text":"这个呢","attachment":${pdf},"replyTo":{"seq":${s2},"visible":true,"senderId":"${owner.id}","text":"","kind":"file","attachmentName":"老文件.bin"},"createdAt":"${CREATED}"}`,
+      ],
     ];
 
     for (const [seq, bytes] of golden) {
@@ -58,7 +63,7 @@ describe("a one-file message on the wire: the raw bytes", () => {
     }
 
     // The history page serialises each the same, in order, as one run of bytes.
-    const page = await app.inject({ method: "GET", url: `/api/conversations/${conv}/messages?limit=4`, headers: { cookie: owner.cookie } });
+    const page = await app.inject({ method: "GET", url: `/api/conversations/${conv}/messages?limit=5`, headers: { cookie: owner.cookie } });
     expect(page.statusCode).toBe(200);
     const run = Buffer.from(golden.map(([, b]) => b).join(","), "utf8");
     expect(page.rawPayload.indexOf(run)).toBeGreaterThan(0);
