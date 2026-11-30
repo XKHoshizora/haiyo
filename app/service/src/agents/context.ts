@@ -493,6 +493,17 @@ export const toAttachment = (a: AttachmentRef, seq: number, conversationId: stri
   ...withRef(isUuid(a.id) ? (refs?.file(a.id, { conversationId, seq }) ?? null) : null),
 });
 
+/**
+ * A system text as a call is sent it (design 2026-12-01 §6.2): with `ALBUM_NOTE` after it when the call shows an album (`albums`;
+ * `loadContext`, from what it read: `hasAlbum`), else exactly as it was. Every system text of the call goes through it — the one it
+ * is planned with and the one it is sent when its tools are not (port-impl.ts `begin`, `ModelCall.systemWithoutTools`).
+ */
+export const withAlbumNote = (text: SystemText, albums: boolean): SystemText =>
+  albums ? { ...text, text: `${text.text}\n\n${ALBUM_NOTE}`, rest: `${text.rest}\n\n${ALBUM_NOTE}` } : text;
+
+/** Whether what a context shows holds an album (`withAlbumNote`). */
+export const hasAlbum = (loaded: Pick<LoadedContext, "entries">): boolean => loaded.entries.some(isAlbumEntry);
+
 /** A quoted album with no caption, as its quote shows it (design §8 S11): how many files, and the first one's name. */
 export const quotedAlbumLabel = (files: readonly Pick<AttachmentRef, "name">[]): string => `[${files.length} 个附件：${files[0]!.name} 等]`;
 
@@ -830,10 +841,7 @@ export async function loadContext(
   // Once an album is among what was read, the system text says what a file marked as not shown means (`ALBUM_NOTE`; design
   // 2026-12-01 §6.2), before the summary's passage. A call with no album is sent exactly the system text it was before albums.
   let albums = false;
-  const noted = (mark: string, speakers: readonly Speaker[]): SystemText => {
-    const text = system(mark, speakers);
-    return albums ? { ...text, text: `${text.text}\n\n${ALBUM_NOTE}`, rest: `${text.rest}\n\n${ALBUM_NOTE}` } : text;
-  };
+  const noted = (mark: string, speakers: readonly Speaker[]): SystemText => withAlbumNote(system(mark, speakers), albums);
   const carrying = (shown: ShownSummary | null) => (mark: string, speakers: readonly Speaker[]): SystemText => withSummary(noted(mark, speakers), shown);
   const withPassage = carrying(summary === null ? null : pair.shown);
   const reading = budgetWith(withPassage("", []));

@@ -36,10 +36,12 @@ import {
   callsSeen,
   readPairSummary,
   GROUP_CONTEXT_MESSAGES,
+  hasAlbum,
   hasOwnerTurn,
   loadContext,
   loadGroupScene,
   loadSocialScene,
+  withAlbumNote,
   withRoster,
   type BuiltContext,
   type LeftOut,
@@ -1381,7 +1383,8 @@ export class DbAgentPort implements AgentPort {
       // A reply offered tools also carries the text a reply offered none is sent (the same mark and roster), for whenever
       // its tools are not sent: an upstream that refuses them, or the ordinary call after a later round it refused
       // (`ModelCall.systemWithoutTools`). Its plan holds it: the tools' definitions it leaves out are larger.
-      const withoutTools = offer === null ? null : system(false)(loaded.mark ?? "", loaded.speakers).text;
+      // With the album's sentence when the call shows an album, as its own system text has it (`withAlbumNote`).
+      const withoutTools = offer === null ? null : withAlbumNote(system(false)(loaded.mark ?? "", loaded.speakers), hasAlbum(loaded)).text;
       // How far its tools reach (`RunScope.heardTo`): its assignment's last call, as what it is shown; nothing later.
       const heardTo = offer === null ? null : covers;
       // A reply offered the web search keeps what it was shown of its notes and hearsay for its query guard (tools/web).

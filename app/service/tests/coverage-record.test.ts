@@ -1,6 +1,6 @@
 import pg from "pg";
 import { afterEach, describe, expect, it } from "vitest";
-import { ContextPlan } from "../src/agents/runtime/context.ts";
+import { ALBUM_NOTE, ContextPlan } from "../src/agents/runtime/context.ts";
 import { fileSpec, READ_FILE } from "../src/agents/tools/file.ts";
 import { attachmentCoverageSchema, storedFilesProblem } from "../src/messages/model.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
@@ -231,6 +231,25 @@ describe("the coverage record", () => {
         state === "shown" ? { i: 3, id: ids[2], state: "shown" } : { i: 3, id: ids[2], state: "truncated", reason: "text_budget" },
       ]);
     }
+  });
+
+  it("a reply offered tools carries the album's sentence also in the text it is sent when its upstream refuses them", async () => {
+    const { owner, conv } = await owned("recfallback");
+    await sendAlbum(owner, conv, [["a.txt", "甲"], ["b.txt", "乙"]], "看看");
+    const before = gateway.calls.length;
+    gateway.reply("好。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const call = gateway.calls[before]!;
+    expect(call.tools?.length ?? 0).toBeGreaterThan(0);
+    expect(call.system).toContain(ALBUM_NOTE);
+    expect(call.systemWithoutTools).toContain(ALBUM_NOTE);
+    // The next reply is still shown the album (as history): both its texts carry the sentence too.
+    expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text: "还有呢", clientTxn: `cr${++txn}` })).status).toBe(201);
+    gateway.reply("没了。");
+    const next = gateway.calls.length;
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(gateway.calls[next]!.systemWithoutTools).toBeDefined();
+    expect(gateway.calls[next]!.systemWithoutTools).toContain(ALBUM_NOTE);
   });
 
   it("read_file's instructions name an album's files[].ref beside a single file's file.ref", () => {
