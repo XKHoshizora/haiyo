@@ -26,7 +26,7 @@ export async function runMigrations(databaseUrl: string, opts: { quiet?: boolean
 /**
  * What a migration's Down removes, in words an operator can weigh before running it (`migrate:down` prints it). Declared for the
  * migrations a deploy may have to take back (ring 1a's three, 074 to 076, deploy together, and 073 under them; 077 and 078, the
- * limits redesign's; 079 and 080, the errands'; and 083, the external Agents' asks); for any other the operator is told to read the
+ * limits redesign's; 079 and 080, the errands'; 083 and 084, the external Agents' asks and 留言); for any other the operator is told to read the
  * file's Down.
  */
 export const DOWN_REMOVES: Readonly<Record<string, string>> = {
@@ -48,6 +48,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "080's Down drops principals.name_changed_at: when each name was last given or changed is lost, so no name is held back from matching any more. No other row changes. It must be undone before 079 can be.",
   "083_external_run_asks":
     "083's Down drops the tables external_run_asks, external_run_asks_left and external_deferred_asks (with their guard triggers and functions): who authorised each external Agent's run, what it was asked to answer, which of its asks left it as a 留言, and the authority of each call waiting for an external Agent are lost for good. Nothing of any other table changes. It must be undone before 080 can be.",
+  "084_external_waiting":
+    "084's Down drops the tables external_waiting, external_waiting_calls, external_waiting_notices, external_releases and external_release_items, and the trigger external_run_asks_release_evidence it put on 083's external_run_asks: every 留言 kept for an external Agent (its calls, its senders' receipts, the owner's notices) and the record of every release are lost for good; those calls are never answered. Nothing of any other table changes. It must be undone before 083 can be.",
 };
 
 /**

@@ -33,11 +33,12 @@ const P = 1_000_000n;
  */
 const RING = ["074_others_step_l", "075_agent_social_access", "076_others_reasoning", "077_call_refusals", "078_deferred_calls"];
 /**
- * The errands' two migrations and the external Agents' asks (083), applied after the ring's: taken back first (083, 080, then 079)
+ * The errands' two migrations and the external Agents' asks and 留言 (083, 084), applied after the ring's: taken back first (084, 083, 080, then 079)
  * before any of the ring's can be.
  */
-const AFTER = ["079_errands", "080_name_changed_at", "083_external_run_asks"];
+const AFTER = ["079_errands", "080_name_changed_at", "083_external_run_asks", "084_external_waiting"];
 async function undoAfter(): Promise<void> {
+  await undoMigration(url, "084_external_waiting", sure);
   await undoMigration(url, "083_external_run_asks", sure);
   await undoMigration(url, "080_name_changed_at", sure);
   await undoMigration(url, "079_errands", sure);
@@ -118,11 +119,11 @@ describe("074 and 075 through the runner, on rows in production's shape", () => 
     const messagesBefore = (await db.query<{ n: number }>("select count(*)::int as n from messages")).rows[0]!.n;
 
     // ── Down for both, in reverse. The command refuses anything but the last one applied.
-    expect((await applied()).slice(-8)).toEqual([...RING, ...AFTER]);
-    await expect(undoMigration(url, "074_others_step_l", sure)).rejects.toThrow(/last migration applied is 083_external_run_asks/);
+    expect((await applied()).slice(-9)).toEqual([...RING, ...AFTER]);
+    await expect(undoMigration(url, "074_others_step_l", sure)).rejects.toThrow(/last migration applied is 084_external_waiting/);
     // Not without the operator's word that data goes: nothing is undone.
-    await expect(undoMigration(url, "075_agent_social_access", sure)).rejects.toThrow(/last migration applied is 083_external_run_asks/);
-    await expect(undoMigration(url, "078_deferred_calls", quiet)).rejects.toThrow(/last migration applied is 083_external_run_asks/);
+    await expect(undoMigration(url, "075_agent_social_access", sure)).rejects.toThrow(/last migration applied is 084_external_waiting/);
+    await expect(undoMigration(url, "078_deferred_calls", quiet)).rejects.toThrow(/last migration applied is 084_external_waiting/);
     await undoAfter();
     await expect(undoMigration(url, "078_deferred_calls", quiet)).rejects.toThrow(/--i-understand-this-deletes-data/);
     expect((await applied()).at(-1)).toBe("078_deferred_calls");
@@ -246,8 +247,8 @@ describe("074 and 075 through the runner, on rows in production's shape", () => 
     expect(await numbers()).toEqual(first);
     expect(Object.values(await numbers()).filter(([others]) => others === null)).toHaveLength(2);
     // The take-back is 075's Down and THEN 074's: the other order is refused and undoes nothing.
-    await expect(undoMigration(url, "074_others_step_l", sure)).rejects.toThrow(/last migration applied is 083_external_run_asks/);
-    expect((await applied()).slice(-8)).toEqual([...RING, ...AFTER]);
+    await expect(undoMigration(url, "074_others_step_l", sure)).rejects.toThrow(/last migration applied is 084_external_waiting/);
+    expect((await applied()).slice(-9)).toEqual([...RING, ...AFTER]);
     await undoAfter();
     await undoMigration(url, "078_deferred_calls", sure);
     await undoMigration(url, "077_call_refusals", sure);
@@ -264,7 +265,7 @@ describe("074 and 075 through the runner, on rows in production's shape", () => 
 
     // ── Fixed forward: both run again; every row is where the first Up put it.
     await runMigrations(url, quiet);
-    expect((await applied()).slice(-8)).toEqual([...RING, ...AFTER]);
+    expect((await applied()).slice(-9)).toEqual([...RING, ...AFTER]);
     expect(await numbers()).toEqual(first);
     expect((await db.query("select setter_id, other_id, kind from access_bars order by 1, 2")).rows).toEqual(pairs);
     // And the service, on what the migrations left, answers as ever.
