@@ -164,6 +164,57 @@ describe("an album in the plan", () => {
     expect(holdsNewest([one], MIN_CONVERSATION_TOKENS)).toBe(true);
   });
 
+  it("the mandatory part reserves after each label only the mark 未展示, never the longest reason: why is said where the budget leaves room", () => {
+    const two = album([doc("a", "txt"), doc("b", "txt")]);
+    const marked = (name: string) => estimateTokens(`[文件：${name}]（未展示）`);
+    const least = marked("a.txt") + marked("b.txt");
+    expect(minimalTokens(two)).toBe(least);
+    expect(holdsNewest([two], least)).toBe(true);
+    // Shown at that budget: both texts (a label, then the text) fit where their marks were reserved.
+    const shown = new ContextPlan([two], least);
+    expect(shown.offer(0, { type: "text", text: "x", chars: 1 }, 0)).toBe(true);
+    expect(shown.offer(0, { type: "text", text: "y", chars: 1 }, 1)).toBe(true);
+    expect(shown.build().tokens).toBeLessThanOrEqual(least);
+    // Neither shown at that budget: the mark alone, and the call stays within it.
+    const tight = new ContextPlan([two], least);
+    tight.omit(0, 0, "read_failed");
+    tight.omit(0, 1, "read_failed");
+    const parts = tight.build();
+    expect(parts.messages.flatMap((m) => m.parts)).toEqual([
+      { type: "text", text: "[文件：a.txt]（未展示）" },
+      { type: "text", text: "[文件：b.txt]（未展示）" },
+    ]);
+    expect(parts.tokens).toBeLessThanOrEqual(least);
+    // With room for one reason: the first file's is said, the second keeps the mark.
+    const extra = estimateTokens(`[文件：a.txt]${notShownSuffix("read_failed")}`) - marked("a.txt");
+    const one = new ContextPlan([two], least + extra);
+    one.omit(0, 0, "read_failed");
+    one.omit(0, 1, "read_failed");
+    const built = one.build();
+    expect(built.messages.flatMap((m) => m.parts)).toEqual([
+      { type: "text", text: `[文件：a.txt]${notShownSuffix("read_failed")}` },
+      { type: "text", text: "[文件：b.txt]（未展示）" },
+    ]);
+    expect(built.tokens).toBeLessThanOrEqual(least + extra);
+  });
+
+  it("an older call of the assignment that is an album and does not fit is left out whole (no caption fragment without its speaker), recorded as the budget's", () => {
+    const pinned = album([doc("a"), doc("b")], "尾巴在这里", { lead: "〔k1 甲｜群成员｜叫你〕", pinned: true, source: { seq: 1, senderId: "u1" } });
+    const newest: ContextEntry = { role: "user", text: "〔k1 乙｜群成员｜叫你〕再看看", pinned: true };
+    const budget = minimalTokens(newest) + 5;
+    expect(minimalTokens(pinned)).toBeGreaterThan(5);
+    const plan = new ContextPlan([pinned, newest], budget);
+    plan.keepOlder();
+    const texts = plan
+      .build()
+      .messages.flatMap((m) => m.parts)
+      .map((p) => (p.type === "text" ? p.text : p.type));
+    expect(texts).toEqual(["〔k1 乙｜群成员｜叫你〕再看看"]);
+    expect(plan.coverage()).toEqual([
+      { seq: 1, senderId: "u1", n: 2, items: [{ i: 1, id: "a", state: "omitted", reason: "budget" }, { i: 2, id: "b", state: "omitted", reason: "budget" }] },
+    ]);
+  });
+
   it("a current-turn message left out for the budget records every file as the budget's; only messages with files are recorded", () => {
     const old = album([doc("a"), doc("b")], "字".repeat(3000), { source: { seq: 1, senderId: "u1" } });
     const plan = new ContextPlan([old, { role: "user", text: "再看看" }], 200);
