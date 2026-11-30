@@ -245,6 +245,43 @@ describe("the coverage record", () => {
     ]);
   });
 
+  it("a late reply of the Agent's on the first page, to a message before what is kept, does not stop the second page recovering the turn's unread albums", async () => {
+    const { owner, conv } = await owned("reclate", "tiny");
+    // The Agent's reply to the owner's first line…
+    expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text: "第一句", clientTxn: `cr${++txn}` })).status).toBe(201);
+    gateway.reply("早。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const reply = (await db.query<{ id: string }>("select m.id::text as id from messages m join agents a on a.principal_id = m.sender_id where m.conversation_id = $1", [conv])).rows[0]!.id;
+    // …then the turn: 201 albums (written straight into the table), 200 heavy lines, 198 light ones…
+    const first = (await db.query<{ seq: string }>("select seq::text as seq from conversations where id = $1", [conv])).rows[0]!.seq;
+    await db.query(
+      `with c as (update conversations set seq = seq + 201 where id = $1 returning seq)
+       insert into messages (conversation_id, seq, sender_id, kind, body)
+       select $1, c.seq - 201 + k, $2, 'file',
+              jsonb_build_object('attachments', jsonb_build_array(
+                jsonb_build_object('id', gen_random_uuid()::text, 'name', 'a' || k || '.txt', 'size', 1, 'inline', false),
+                jsonb_build_object('id', gen_random_uuid()::text, 'name', 'b' || k || '.txt', 'size', 1, 'inline', false)))
+         from c, generate_series(1, 201) k`,
+      [conv, owner.id],
+    );
+    await lines(conv, owner, 200);
+    await db.query(
+      `with c as (update conversations set seq = seq + 198 where id = $1 returning seq)
+       insert into messages (conversation_id, seq, sender_id, kind, body)
+       select $1, c.seq - 198 + k, $2, 'text', jsonb_build_object('text', '嗯') from c, generate_series(1, 198) k`,
+      [conv, owner.id],
+    );
+    // …and the reply, posted late: it lands on the first page, still answering the first line, before everything kept.
+    await db.query("with c as (update conversations set seq = seq + 1 where id = $1 returning seq) update messages set seq = (select seq from c) where id = $2", [conv, reply]);
+    expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text: "好了，回答吧", clientTxn: `cr${++txn}` })).status).toBe(201);
+    gateway.reply("好。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    // Every album of the turn, none of which was read, is recorded as the budget's (zero at 6c198909, 200 at 40fd7def).
+    const record = (await recordOf(conv)) as Array<{ seq: number; n: number; items: Array<{ state: string; reason?: string }> }>;
+    expect(record.map((e) => e.seq)).toEqual(Array.from({ length: 201 }, (_, k) => Number(first) + 1 + k));
+    expect(record.every((e) => e.n === 2 && e.items.every((i) => i.state === "omitted" && i.reason === "budget"))).toBe(true);
+  });
+
   it("a long turn the budget stops reading makes the statements of 40fd7def: no statement more than a short one, with an unread album or without", async () => {
     const run = async (name: string, setup: (owner: Actor, conv: string) => Promise<void>) => {
       const { owner, conv } = await owned(name, "tiny");

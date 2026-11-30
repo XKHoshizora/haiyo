@@ -627,7 +627,8 @@ function askedOf(f: AskRow, asked: boolean): AskedFacts {
  * report shows its own text only, as a quote the Agent cannot see does): a report is inert, never the Agent's own words to a later
  * run (errands; it returns only inside a replayed `ask_agent` call, B11).
  * `more`: as many as `limit` (there may be older ones).
- * `unread` (the Agent's own conversation, a run that answers its owner, no reply of the Agent's read yet): when the page is full, the
+ * `unread` (the Agent's own conversation, a run that answers its owner, no reply of the Agent's kept yet — one read that answered a
+ * message before the oldest seq read is not kept): when the page is full, the
  * same statement gives the owner's file messages of the current turn older than it (`unreadSql`, on its oldest row) — every one,
  * however many — for the coverage record of a reading that stops here (`loadContext`). No statement more, for any turn.
  */
@@ -925,14 +926,15 @@ export async function loadContext(
   let oldest = Number.POSITIVE_INFINITY;
   let more = true;
   let before: number | null = null;
-  // In its own conversation, a reading that stops at the budget with no reply of the Agent's read may leave part of the current turn
+  // In its own conversation, a reading that stops at the budget with no reply of the Agent's kept may leave part of the current turn
   // unread: what of it carries files is recorded too, as the budget's (design 2026-12-01 §6.2) — given by the page that stops (`loadPage`
   // `unread`), so no turn, with files or without, makes a statement more. Not for a run that answers no call: it records nothing.
   let unreadTurn: AttachmentCoverage | null = null;
   while (more) {
     // A group's latest `maxMessages` are one page, read whatever the budget; what is older is not read: it counts as
-    // more left unread.
-    const asks = run.group === null && run.answersNoCall !== true && !loaded.some((l) => l.entry.role === "assistant");
+    // more left unread. The page asks for the unread turn while no reply of the Agent's falls within what is kept so far (answering at or
+    // after the oldest seq read): a late reply on an earlier page that answered a message before it is not kept, and stops nothing.
+    const asks = run.group === null && run.answersNoCall !== true && !loaded.some((l) => l.entry.role === "assistant" && l.answers >= oldest);
     const page = await loadPage(q, run, from, before, run.group === null ? PAGE : run.group.maxMessages, null, asks);
     loaded.push(...page.loaded);
     unreadTurn = page.unread;
