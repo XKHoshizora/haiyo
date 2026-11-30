@@ -115,12 +115,14 @@ describe("an album's view (W1)", () => {
     await openApp({
       sync: () =>
         syncOf(
-          [group(G1, { lastSeq: 5, readSeq: 5 })],
+          [group(G1, { lastSeq: 6, readSeq: 6 })],
           [
             ...msgs(),
             wire(G1, 3, ME_ID, "回一", { replyTo: { seq: 1, visible: true, senderId: ANN, text: "@阿波 这些都是什么文件？", kind: "file", attachmentName: "图1.png", attachmentCount: 3, mentions: [{ id: BO, start: 0, length: 3 }] } }),
             wire(G1, 4, ME_ID, "回二", { replyTo: { seq: 2, visible: true, senderId: BO, text: "", kind: "file", attachmentName: "文4.pdf", attachmentCount: 2 } }),
             wire(G1, 5, ME_ID, "回三", { replyTo: { seq: 9, visible: true, senderId: BO, text: "说明", kind: "file", attachmentName: "单个.pdf" } }),
+            // (An album I may not see, quoted: the service sends no more than that.)
+            wire(G1, 6, ANN, "回四", { replyTo: { seq: 1, visible: false } }),
           ],
         ),
     });
@@ -130,6 +132,8 @@ describe("an album's view (W1)", () => {
     expect(quote(3)).toBe("小安@阿波 这些都是什么文件？");
     expect(quote(4)).toBe("阿波2 个附件");
     expect(quote(5)).toBe("阿波单个.pdf");
+    expect(quote(6)).toBe("引用的消息不在你的可见范围内");
+    expect(document.body.textContent).not.toContain("刷新页面查看全部");
   });
 
   it("a search hit names the matched file first, then 等 N 个附件 and the caption", () => {
@@ -265,6 +269,30 @@ describe("AlbumBody", () => {
     vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((type) => (type === "video/mp4" ? "maybe" : ""));
     await openGroup([wire(G1, 1, ANN, "", { kind: "file", attachment: file(1, "片段.mp4", { mime: "video/mp4" }) })]);
     expect(item(1).querySelector("video").getAttribute("aria-label")).toBe("片段.mp4");
+  });
+
+  it("an album of two and one of ten (pictures and files mixed) in one conversation: each its grid, its cards and its caption; the list's line names the last", async () => {
+    const ten = Array.from({ length: 10 }, (_, i) => (i % 3 === 0 ? pdf(10 + i) : png(10 + i)));
+    await openGroup([album(G1, 1, ANN, [png(1), pdf(2)], "两个"), album(G1, 2, BO, ten, "十个")]);
+    const shape = (seq) => {
+      const li = item(seq);
+      return {
+        cells: [...li.querySelectorAll(".album-cell")].map((b) => b.getAttribute("aria-label")),
+        grid: li.querySelector(".album-grid")?.getAttribute("data-cells") ?? null,
+        cards: [...li.querySelectorAll(".album-files .file-card")].map((c) => c.getAttribute("download")),
+        caption: li.querySelector(".bubble").textContent,
+      };
+    };
+    expect(shape(1)).toEqual({ cells: ["图片 1/1：图1.png"], grid: "1", cards: ["文2.pdf"], caption: "两个" });
+    const pictures = ten.filter((f) => f.inline);
+    expect(shape(2)).toEqual({
+      cells: pictures.map((f, i) => `图片 ${i + 1}/6：${f.name}`),
+      grid: "6",
+      cards: ten.filter((f) => !f.inline).map((f) => f.name),
+      caption: "十个",
+    });
+    expect(document.querySelector(".list-col .row-preview").textContent).toBe("阿波：[10 个附件]十个");
+    expect(document.body.textContent).not.toContain("刷新页面查看全部");
   });
 
   it("an album of documents only has no grid", async () => {
