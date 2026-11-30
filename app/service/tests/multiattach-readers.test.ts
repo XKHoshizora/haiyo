@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { albumText, insertMessage, isAlbumFiles, type AttachmentRef, type Mention } from "../src/messages/model.ts";
+import { createToolbox, type RunScope } from "../src/agents/tools/index.ts";
+import { RunRefs } from "../src/agents/tools/refs.ts";
+import { SEARCH_MESSAGES } from "../src/agents/tools/search.ts";
 import { matchOn } from "../src/messages/search.ts";
+import { mustCreateAgent } from "./helpers/agents.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { useApp } from "./helpers/harness.ts";
 import { MULTIPART, multipart } from "./helpers/multipart.ts";
@@ -59,6 +63,41 @@ async function club(): Promise<{ mia: Actor; bob: Actor; cat: Actor; g: string }
   const [mia, bob, cat] = [await signUp(app, "mia"), await signUp(app, "bob"), await signUp(app, "cat")];
   return { mia, bob, cat, g: await group(app, mia, "读书会", [bob, cat]) };
 }
+
+describe("an Agent's search", () => {
+  const toolbox = () =>
+    createToolbox({ db: app.deps.db, blobs: app.deps.blobs, searches: app.deps.searches, config: { ...app.deps.config, tools: { ...app.deps.config.tools, enabled: true } }, log: app.log });
+  const search = async (agentId: string, ownerId: string, conversationId: string, query: string) => {
+    const scope: RunScope = { id: "00000000-0000-4000-8000-0000000000ab", agentId, ownerId, conversationId, place: "own", refs: new RunRefs({}, false), heardTo: 1_000_000, mark: null };
+    return (await toolbox().run(scope, { id: "c1", name: SEARCH_MESSAGES, input: { query } }, AbortSignal.timeout(10_000))).output as { results: any[] };
+  };
+
+  it("an album's result lists its files whose name holds the words first, at most 3, and how many more; a one-file message keeps `file`", async () => {
+    const owner = await signUp(app, "olga");
+    const agent = (await mustCreateAgent(app, owner)) as { id: string; conversationId: string };
+    const conv = agent.conversationId;
+    const names = ["a.png", "b.png", "c.png", "季度报告-zq8.pdf", "e.txt"];
+    const files: AttachmentRef[] = names.map((name, k) => ({ id: `0b000000-0000-4000-8000-00000000000${k}`, name, size: 1, inline: false }));
+    await album(owner, conv, files, "CAP-zq8 看看");
+    const single = { id: "0b000000-0000-4000-8000-000000000009", name: "single-zq8.pdf", size: 1, inline: false };
+    await db.tx((t) => insertMessage(t, conv, owner.id, "file", { text: "", attachment: single }, null));
+    const byName = (await search(agent.id, owner.id, conv, "zq8")).results;
+    expect(byName.map((r) => [r.text, r.file?.name ?? null, r.files?.map((f: any) => f.name) ?? null, r.moreFiles ?? null])).toEqual([
+      ["", "single-zq8.pdf", null, null],
+      ["CAP-zq8 看看", null, ["季度报告-zq8.pdf", "a.png", "b.png"], 2],
+    ]);
+    // Each listed file has a number of its own, the one-file message's file too; no two alike.
+    const refs = [byName[0].file.ref, ...byName[1].files.map((f: any) => f.ref)];
+    expect(new Set(refs).size).toBe(4);
+    // By the caption alone: the files in the sender's order.
+    const byCaption = (await search(agent.id, owner.id, conv, "CAP-zq8")).results;
+    expect(byCaption.map((r) => [r.files.map((f: any) => f.name), r.moreFiles])).toEqual([[["a.png", "b.png", "c.png"], 2]]);
+    // An album of two: both listed, no `moreFiles`.
+    await album(owner, conv, files.slice(0, 2), "TWO-zq8");
+    const two = (await search(agent.id, owner.id, conv, "TWO-zq8")).results;
+    expect(two.map((r) => [r.files.map((f: any) => f.name), "moreFiles" in r, "file" in r])).toEqual([[["a.png", "b.png"], false, false]]);
+  });
+});
 
 describe("an album on the wire", () => {
   it("attachments in the sender's order, the caption alone, text = caption + hint, the first file as the compatibility field, mentions inside the caption", async () => {

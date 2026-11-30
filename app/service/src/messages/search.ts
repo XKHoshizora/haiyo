@@ -1,6 +1,6 @@
 import { VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Db, Queryable, Tx } from "../db.ts";
-import { MESSAGE_COLUMNS, notReport, toStored, type MessageRow, type WireMessage } from "./model.ts";
+import { attachmentsSql, MESSAGE_COLUMNS, notReport, toStored, type MessageRow, type WireMessage } from "./model.ts";
 import { principalsOf, type SyncPrincipal } from "./principals.ts";
 import { postingRun, toWireFor, type ReadConfig } from "./read.ts";
 import { handleOf } from "../principals/store.ts";
@@ -134,18 +134,28 @@ export interface SearchRowsOptions {
   withoutReports?: boolean;
   /** Errands: only messages this principal sent (`messages.sender_id`). Absent: any sender (as `from` says). */
   sentBy?: string;
+  /**
+   * Only text messages (`and m.kind = 'text'`, in the statement, so `limit` counts what is left): never a file message's caption or a
+   * file's name (`search_own_words`, design 2026-12-01 §3). Absent or false: text and file messages, as `matchOn` says.
+   */
+  textOnly?: boolean;
   limit: number;
 }
 
-/** A message `searchRows` found: what a result is made of. Its text and its file's name only — never anything else of its body. */
+/** A message `searchRows` found: what a result is made of. Its text and its files' names only — never anything else of its body. */
 export interface SearchRow {
   conversation_id: string;
   seq: string;
   created_at: Date;
   sender_id: string;
+  /** `text` or `file` (`matchOn` finds no other). */
+  kind: "text" | "file";
   text: string | null;
-  /** A file message's attachment. */
-  attachment: { id: string; name: string } | null;
+  /**
+   * A file message's files, in the sender's order (`attachmentsSql`: an album's every file, a one-file message's one, only well-formed
+   * ones); `[]` for a text message.
+   */
+  attachments: Array<{ id: string; name: string }>;
   sender_name: string;
   /** As everyone is shown it (`handleOf`: an Agent's is `owner.name`). */
   sender_handle: string;
@@ -203,8 +213,10 @@ export async function searchRows(q: Queryable, readerId: string, o: SearchRowsOp
          from agent_runs ar
         where ar.id = $13::uuid and ar.conversation_id = $14::uuid
      )
-     select m.conversation_id, m.seq::text as seq, m.created_at, m.sender_id, m.body ->> 'text' as text,
-            case when m.kind = 'file' then m.body -> 'attachment' end as attachment,
+     select m.conversation_id, m.seq::text as seq, m.created_at, m.sender_id, m.kind, m.body ->> 'text' as text,
+            case when m.kind = 'file' then (select coalesce(jsonb_agg(jsonb_build_object('id', f ->> 'id', 'name', f ->> 'name') order by o), '[]'::jsonb)
+                                               from jsonb_array_elements(${attachmentsSql("m")}) with ordinality as af (f, o))
+                 else '[]'::jsonb end as attachments,
             sp.display_name as sender_name, ${handleOf("sp")} as sender_handle, sp.kind as sender_kind,
             c.title, c.type as conversation_type
        from messages m ${VISIBLE_JOIN}
@@ -229,7 +241,7 @@ export async function searchRows(q: Queryable, readerId: string, o: SearchRowsOp
                                 or (a.above is not null and m.sender_id <> a.agent_id and m.seq > a.above and m.seq <= a.covers_seq)))${
       // Errands' two options: absent, the statement's text is exactly what it was without them.
       o.withoutReports ? `\n        and ${notReport("m")}` : ""
-    }${o.sentBy !== undefined ? "\n        and m.sender_id = $16::uuid" : ""}
+    }${o.sentBy !== undefined ? "\n        and m.sender_id = $16::uuid" : ""}${o.textOnly ? "\n        and m.kind = 'text'" : ""}
       order by m.created_at desc, m.conversation_id desc, m.seq desc
       limit $11`,
     [

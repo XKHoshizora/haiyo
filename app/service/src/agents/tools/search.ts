@@ -52,10 +52,10 @@ export function searchSpec(place: Place): ToolSpec {
     name: SEARCH_MESSAGES,
     description:
       place === "social"
-        ? "在这段对话的聊天记录里按原文查找消息：找包含这些字的消息，不是按意思找。返回最新的几条，每条有编号 ref（引用时把它原样照抄进回复）、谁说的 who、什么时候 when、原文片段 text；文件消息还有 file（文件编号和文件名，可以用 read_file 读）。more 为 true 时还有更早的，可以换词或加日期再查。"
+        ? "在这段对话的聊天记录里按原文查找消息：找包含这些字的消息，不是按意思找。返回最新的几条，每条有编号 ref（引用时把它原样照抄进回复）、谁说的 who、什么时候 when、原文片段 text；文件消息还有 file（文件编号和文件名，可以用 read_file 读）；一条消息带了几个文件时是 files（名字里有这些字的排在前面，最多列 3 个），没列出的个数是 moreFiles。more 为 true 时还有更早的，可以换词或加日期再查。"
         : place === "group"
-      ? "在这个群的聊天记录里按原文查找消息：找包含这些字的消息，不是按意思找。返回最新的几条，每条有编号 ref（引用时把它原样照抄进回复）、谁说的 who、什么时候 when、原文片段 text；文件消息还有 file（文件编号和文件名，可以用 read_file 读）。more 为 true 时还有更早的，可以换词或加日期再查。"
-      : "在我们的对话和你所在的群里按原文查找消息：找包含这些字的消息，不是按意思找。返回最新的几条，每条有编号 ref（引用时把它原样照抄进回复）、谁说的 who、什么时候 when、原文片段 text；在群里说的有 where（群名），没有 where 的就是我们之间说的；文件消息还有 file（文件编号和文件名，可以用 read_file 读）。more 为 true 时还有更早的，可以换词或加日期再查。",
+      ? "在这个群的聊天记录里按原文查找消息：找包含这些字的消息，不是按意思找。返回最新的几条，每条有编号 ref（引用时把它原样照抄进回复）、谁说的 who、什么时候 when、原文片段 text；文件消息还有 file（文件编号和文件名，可以用 read_file 读）；一条消息带了几个文件时是 files（名字里有这些字的排在前面，最多列 3 个），没列出的个数是 moreFiles。more 为 true 时还有更早的，可以换词或加日期再查。"
+      : "在我们的对话和你所在的群里按原文查找消息：找包含这些字的消息，不是按意思找。返回最新的几条，每条有编号 ref（引用时把它原样照抄进回复）、谁说的 who、什么时候 when、原文片段 text；在群里说的有 where（群名），没有 where 的就是我们之间说的；文件消息还有 file（文件编号和文件名，可以用 read_file 读）；一条消息带了几个文件时是 files（名字里有这些字的排在前面，最多列 3 个），没列出的个数是 moreFiles。more 为 true 时还有更早的，可以换词或加日期再查。",
     parameters: {
       type: "object",
       properties: {
@@ -142,6 +142,9 @@ export function excerptWindow(text: string, at: number): { line: string; start: 
   return { line, start: at - before.length, end: at + rest.length, head, tail: at + rest.length < line.length };
 }
 
+/** At most this many of an album's files are listed in a result (`files`), those whose name holds the words first. */
+export const RESULT_FILES_MAX = 3;
+
 /** A result as the model is handed it. */
 interface Result {
   ref: string;
@@ -149,7 +152,22 @@ interface Result {
   who: string;
   when: string;
   text: string;
+  /** A one-file message's file. */
   file?: { ref: string; name: string };
+  /** An album's files (design 2026-12-01 §7.1): those whose name holds the words first, then the others in the sender's order, at most `RESULT_FILES_MAX`. */
+  files?: Array<{ ref: string; name: string }>;
+  /** How many of an album's files `files` does not list. */
+  moreFiles?: number;
+}
+
+/**
+ * An album's files as a result lists them: those whose name holds `term` first (the one a search by a file's name found leads), then the
+ * others, each group in the sender's order; at most `RESULT_FILES_MAX`, and how many are left out.
+ */
+export function listedFiles<F extends { name: string }>(files: readonly F[], term: string): { listed: F[]; more: number } {
+  const matched = files.filter((f) => matchAt(f.name, term) >= 0);
+  const listed = [...matched, ...files.filter((f) => !matched.includes(f))].slice(0, RESULT_FILES_MAX);
+  return { listed, more: files.length - listed.length };
 }
 
 /** What the search read in its transaction. */
@@ -282,7 +300,10 @@ function fit(found: Found, deps: ToolDeps, scope: RunScope, term: string): { res
     const role = row.sender_id === scope.agentId ? null : speakerRole(row.sender_id, row.sender_kind, scope.ownerId, scope.place === "social" ? "social" : "group");
     const { date, time } = siteDateTime(row.created_at, deps.config.siteTimezone);
     const elsewhere = scope.place === "own" && row.conversation_id !== scope.conversationId;
-    const file = row.attachment ? { id: row.attachment.id, name: clean(row.attachment.name) } : null;
+    // A one-file message's file (`file`, as before albums); an album's (`files`, matched first, at most RESULT_FILES_MAX, `moreFiles`).
+    const all = row.attachments.map((f) => ({ id: f.id, name: clean(f.name) }));
+    const file = all.length === 1 ? all[0]! : null;
+    const { listed, more: moreFiles } = all.length > 1 ? listedFiles(all, term) : { listed: [], more: 0 };
     const result: Result = {
       ref: scope.refs.token(WIDEST_MESSAGE),
       ...(elsewhere ? { where: oneLine(clean(cleanText(row.title ?? ""))) || NO_GROUP_TITLE } : {}),
@@ -290,8 +311,10 @@ function fit(found: Found, deps: ToolDeps, scope: RunScope, term: string): { res
       when: `${date} ${time} ${siteWeekday(row.created_at, deps.config.siteTimezone)}`,
       text: excerpt(clean(row.text ?? ""), term),
       ...(file ? { file: { ref: scope.refs.token(WIDEST_FILE), name: file.name } } : {}),
+      ...(listed.length > 0 ? { files: listed.map((f) => ({ ref: scope.refs.token(WIDEST_FILE), name: f.name })) } : {}),
+      ...(moreFiles > 0 ? { moreFiles } : {}),
     };
-    return { result, at: { conversationId: row.conversation_id, seq }, attachmentId: file?.id ?? null };
+    return { result, at: { conversationId: row.conversation_id, seq }, attachmentId: file?.id ?? null, albumIds: listed.map((f) => f.id) };
   });
   let kept = drafts.length;
   let more = found.rows.length > SEARCH_RESULTS_MAX;
@@ -310,19 +333,32 @@ function fit(found: Found, deps: ToolDeps, scope: RunScope, term: string): { res
   }
   // What anyone wrote of what is shown is read for numbers they typed before any is minted (refs.ts `RunRefs.plant`): the
   // results' numbers skip them, and one minted earlier in the run that someone typed here is never cited.
-  for (const { result } of shown) for (const said of [result.text, result.who, result.where ?? "", result.file?.name ?? ""]) scope.refs.plant(said);
+  for (const { result } of shown) for (const said of [result.text, result.who, result.where ?? "", result.file?.name ?? "", ...(result.files ?? []).map((f) => f.name)]) scope.refs.plant(said);
   // Past the largest number a token holds none is handed out (refs.ts `MAX_NUMBER`): the results stop there, `more`
-  // saying some were left out, and a file past it is shown with no number of its own.
+  // saying some were left out, and a file past it is shown with no number of its own (an album's: left out of `files`, counted in
+  // `moreFiles`).
   const results: Result[] = [];
-  for (const { result, at, attachmentId } of shown) {
+  for (const { result, at, attachmentId, albumIds } of shown) {
     const ref = scope.refs.message(at.conversationId, at.seq);
     if (ref === null) {
       more = true;
       break;
     }
     const fileRef = result.file && attachmentId !== null ? scope.refs.file(attachmentId, at) : null;
-    const { file: _file, ...rest } = result;
-    results.push({ ...rest, ref, ...(result.file && fileRef !== null ? { file: { ref: fileRef, name: result.file.name } } : {}) });
+    const { file: _file, files: _files, moreFiles: _more, ...rest } = result;
+    const files: Array<{ ref: string; name: string }> = [];
+    (result.files ?? []).forEach((f, k) => {
+      const minted = scope.refs.file(albumIds[k]!, at);
+      if (minted !== null) files.push({ ref: minted, name: f.name });
+    });
+    const moreFiles = (result.moreFiles ?? 0) + (result.files?.length ?? 0) - files.length;
+    results.push({
+      ...rest,
+      ref,
+      ...(result.file && fileRef !== null ? { file: { ref: fileRef, name: result.file.name } } : {}),
+      ...(files.length > 0 ? { files } : {}),
+      ...(moreFiles > 0 ? { moreFiles } : {}),
+    });
   }
   return { results, refs: shown.slice(0, results.length).map((d) => d.at), more };
 }
