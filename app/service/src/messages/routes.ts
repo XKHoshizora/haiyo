@@ -10,12 +10,14 @@ import { requirePrincipal } from "../session.ts";
 import { withSlot } from "../slots.ts";
 import { wireMessageSchema } from "./model.ts";
 import { principalMapSchema, principalsOf } from "./principals.ts";
-import { getMessage, listMessages, markRead, toWireFor } from "./read.ts";
+import { getMessage, getSentByTxn, listMessages, markRead, toWireFor } from "./read.ts";
 import { decodeSearchCursor, inSearchBudget, searchAll, searchConversation } from "./search.ts";
 import { MESSAGE_TEXT_MAX, sendMessage } from "./send.ts";
 
 const empty = z.object({});
 const idParams = z.object({ id: uuidParam });
+/** A send's idempotency key: the same rule the send applies (`sendBody`), for the sender's lookup by it. */
+const clientTxnParam = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 /**
  * A send's answer: the message as its sender reads it once its calls were decided (`refused`: the Agents a limit kept a call of it
  * from, theirs alone), and whether it was a repeat.
@@ -31,7 +33,7 @@ const sendBody = z
     text: messageText(0, MESSAGE_TEXT_MAX).optional(),
     attachmentId: uuidParam.optional(),
     replyToSeq: positiveInt.optional(),
-    clientTxn: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+    clientTxn: clientTxnParam,
     // Mentions picked from the @ list (Task M): ranges of `text` as stored; checked against it and the members in the
     // send (400 `bad_mentions`). More than a hundred is no list a client makes.
     mentions: z.array(z.strictObject({ id: uuidParam, start: z.number().int(), length: z.number().int() })).max(100).optional(),
@@ -136,6 +138,26 @@ export function registerMessageRoutes(app: FastifyInstance): void {
       const message = await getMessage(db, me.id, req.params.id, req.params.seq, config);
       if (!message) throw notFound();
       return { message, principals: await principalsOf(db, [message]) };
+    },
+  );
+
+  // The sender's lookup (design 2026-12-01 §4.3): what a send with this `clientTxn` stored, if it stored anything — asked by a client
+  // whose answer was lost before it gives a draft back. Only the caller's own message, which they can read now; 404 for anything else.
+  api.get(
+    "/api/conversations/:id/sent/:clientTxn",
+    {
+      schema: {
+        params: z.object({ id: uuidParam, clientTxn: clientTxnParam }),
+        querystring: empty,
+        response: { 200: z.object({ message: wireMessageSchema }) },
+      },
+    },
+    async (req) => {
+      const me = await requirePrincipal(req);
+      await oneMessageLimit(req, me.id);
+      const message = await getSentByTxn(db, me.id, req.params.id, req.params.clientTxn, config);
+      if (!message) throw notFound();
+      return { message };
     },
   );
 

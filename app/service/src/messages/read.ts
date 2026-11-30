@@ -723,6 +723,21 @@ export async function getMessage(q: Queryable, readerId: string, conversationId:
   return wire ?? null;
 }
 
+/**
+ * The sender's lookup (design 2026-12-01 §4.3): `readerId`'s own message in `conversationId` sent with `clientTxn`, as they read it now —
+ * the send's repeat check (send.ts), as a read — or null alike when there is none, it is someone else's, or they cannot read it now
+ * (left, or added again after it: VISIBLE_JOIN).
+ */
+export async function getSentByTxn(q: Queryable, readerId: string, conversationId: string, clientTxn: string, config: ReadConfig): Promise<WireMessage | null> {
+  const { rows } = await q.query<MessageRow>(
+    `select ${MESSAGE_COLUMNS} from messages m ${VISIBLE_JOIN} where m.conversation_id = $2 and m.sender_id = $1 and m.client_txn = $3`,
+    [readerId, conversationId, clientTxn],
+  );
+  if (!rows[0]) return null;
+  const [wire] = await toWireFor(q, readerId, [toStored(rows[0])], config);
+  return wire ?? null;
+}
+
 export interface ReadResult {
   readSeq: number;
   /** The marker before this call; equal to `readSeq` when nothing moved. */
