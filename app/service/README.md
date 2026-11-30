@@ -434,6 +434,22 @@ replies its Up ended stay ended. The code that comes with 078 neither reads nor 
 or `owner_call_seqs` (076's column, whose rows from before it 076 no longer fills in): both stay, unread, for a later cleanup
 migration. So the code from before 078, put back on the schema, finds them as it left them, empty.
 
+**Migration 081 (several attachments in one message, step 0): its lock window.** It runs inside the deploy's one transaction,
+so every lock it takes is held until that transaction COMMITS. In order: it builds `messages_file_names_trgm_idx` on `messages`
+WITHOUT `concurrently` (a transaction cannot hold a concurrent build), taking a `SHARE` lock on `messages` for the whole scan of
+every row — reads go on, every insert, update and delete of a message waits; it adds `agent_runs.attachment_coverage` and
+`messages.client_fingerprint`, each an `ACCESS EXCLUSIVE` lock on its table (nullable, no default: no rewrite, but from then
+even reads of `messages` and `agent_runs` wait); and it creates `attachment_expiries`, whose two foreign keys take a `SHARE ROW
+EXCLUSIVE` lock on `conversations` and on `principals` (their writes wait). So from the start of the index build until the
+commit no message can be sent, edited or deleted, and from the column additions on nothing reads a message or a run. A send
+that has read `messages` and then waits to insert while the migration waits to raise its own lock is a deadlock: PostgreSQL ends
+one of the two, and if it ends the migration the deploy fails (nothing applied, one transaction). `migrate` sets no
+`lock_timeout`. **The deploy rule, for a database of any size:** run it with the service STOPPED (stop the old container before
+the new one starts) or with every writer drained, never under live traffic; and before the deploy, time the migration on a
+copy of the production database (restore a backup, run `migrate`, measure) — the index build's time grows with the number of
+messages, and that time is the outage. (Written by T0 of the several-attachments lane; T1, which owns this README for that
+lane, keeps this paragraph.)
+
 **Rehearse before the deploy**, against the site's database, from where the take-back would be run:
 `node dist/cli.js migrate:down --name 076_others_reasoning` with NO confirmation flag must print what 076's Down removes and
 then answer "the last migration applied is 073_others_columns_and_social_skeleton, not 076_others_reasoning: nothing was
