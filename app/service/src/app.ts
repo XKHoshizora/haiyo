@@ -793,20 +793,23 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     },
   );
 
-  // What a page shown before sign-in needs of the site's setup (README "Site"): whether mail is really delivered, so the
-  // pages that would say "we sent you a mail" tell the truth. One boolean, the same for every caller; nothing else of the
-  // mail setup.
+  // What a page needs of the site's setup (README "Site"): whether mail is really delivered, so the pages that would say "we
+  // sent you a mail" tell the truth; whether registration asks for the terms; how many attachments one message may carry. The
+  // same for every caller; nothing else of the setup.
   api.get(
     "/api/site",
     {
       schema: {
         params: z.object({}),
         querystring: z.object({}),
-        response: { 200: z.object({ mailDelivered: z.boolean(), termsRequired: z.boolean() }) },
+        response: { 200: z.object({ mailDelivered: z.boolean(), termsRequired: z.boolean(), attachmentsPerMessage: z.number().int() }) },
       },
     },
     // `termsRequired`: whether registration asks for the terms, the privacy policy and the 18+ declaration (`LEGAL.required`).
-    async () => ({ mailDelivered: config.mailMode === "resend", termsRequired: config.legal.required }),
+    // `attachmentsPerMessage`: the literal 1 in step 0 of several attachments in one message (design 2026-12-01 §3) — this code has
+    // no album route and no setting to read, so a rollback to it can never advertise albums it would refuse. Step 1 reads it from
+    // `ATTACHMENTS_PER_MESSAGE`.
+    async () => ({ mailDelivered: config.mailMode === "resend", termsRequired: config.legal.required, attachmentsPerMessage: 1 }),
   );
 
   // Apple's universal-links file: its own route, so the web client's wildcard never answers it with the page.

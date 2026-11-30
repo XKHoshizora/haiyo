@@ -93,7 +93,7 @@ export type PairEvent = {
 /** A file message's attachment as stored in its body and shown on the wire (`attachments` row, frozen at send). */
 export interface AttachmentRef {
   id: string;
-  /** The sanitised display name; search matches it via `messages.body->'attachment'->>'name'`. */
+  /** The sanitised display name; search matches it via `message_file_names(messages.body)` (migration 081; 007's `body->'attachment'->>'name'` before). */
   name: string;
   size: number;
   /** The server's sniffing verdict: safe to show in the browser (PNG, JPEG, WebP, GIF). */
@@ -104,7 +104,9 @@ export interface AttachmentRef {
 
 /**
  * `messages.body`. Text messages carry `text` (and `replyToSeq` when quoting); file messages carry
- * `attachment` and an optional caption in `text`; system notices carry a `SystemEvent` plus the rendered
+ * `attachment` and an optional caption in `text` — or, for two to ten files (an album, design 2026-12-01 §2), `attachments` in the
+ * sender's order and NO `attachment` key (read every file message through `attachmentsOf` / `attachmentsSql`, never the singular
+ * field); system notices carry a `SystemEvent` plus the rendered
  * `text`. An Agent's reply (`postAsAgent`) may add `reasoning` (non-empty), `stopped: true`, `truncated: true` and
  * `proposalId` (the `persona_proposals` row it made), what its tools looked up (messages/lookups.ts: `lookups`,
  * `found`, and in its own conversation `queries` — never sent as stored: messages/read.ts) and its citations, beside its
@@ -115,9 +117,97 @@ export type MessageBody = {
   text?: string;
   replyToSeq?: number;
   attachment?: AttachmentRef;
+  /** An album's files (2 to `ATTACHMENTS_MAX`), in the sender's order; never beside `attachment`. */
+  attachments?: AttachmentRef[];
   event?: string;
   [field: string]: unknown;
 };
+
+/** The fewest files an album (`MessageBody.attachments`) holds: one file is today's `attachment`, written only by today's route. */
+export const ALBUM_MIN = 2;
+/** The most files one message carries (design 2026-12-01 §9): the album route's schema and the composer's staging stop here. */
+export const ATTACHMENTS_MAX = 10;
+
+/**
+ * A message's files, in the sender's order: an album's `attachments`, else `[attachment]`, else none. THE way any TypeScript
+ * reader reaches a message's files (`attachmentsSql` is SQL's); never read `body.attachment` alone.
+ */
+export function attachmentsOf(body: MessageBody): AttachmentRef[] {
+  if (body.attachments !== undefined) return Array.isArray(body.attachments) ? body.attachments : [];
+  return body.attachment ? [body.attachment] : [];
+}
+
+/** Whether a body is an album (two or more files, `attachments`); a one-file message is not. */
+export const isAlbum = (body: MessageBody): boolean => Array.isArray(body.attachments);
+
+/**
+ * SQL: the files of message `m` (a `messages` alias, spliced in) as a jsonb array in the sender's order — what `attachmentsOf`
+ * reads, for queries. Migration 081's `message_file_names(m.body)` reads the body alike (for search and its index).
+ */
+export const attachmentsSql = (m: string): string =>
+  `(case when ${m}.body ? 'attachments' then ${m}.body->'attachments' when ${m}.body ? 'attachment' then jsonb_build_array(${m}.body->'attachment') else '[]'::jsonb end)`;
+
+/**
+ * What a reader that knows only `attachment` is shown after an album's caption (wire `text`, design §4.4): it says how many files
+ * there are and what to do. Kept in `text` even once the compatibility `attachment` is retired.
+ */
+export const albumHint = (n: number): string => `（共 ${n} 个附件，刷新页面查看全部）`;
+/** An album's wire `text`: the caption (maybe empty), then `albumHint`. Mentions lie inside the caption, so their ranges hold. */
+export const albumText = (caption: string, n: number): string => caption + albumHint(n);
+
+/** Why a run's model was not shown (all of) an album's file (design §6.3); the model's label suffix and the asker's line come from it. */
+export const COVERAGE_REASONS = [
+  "budget",
+  "call_bytes",
+  "images_max",
+  "image_size",
+  "image_format",
+  "no_vision",
+  "pdf_size",
+  "no_pdf",
+  "text_budget",
+  "not_text",
+  "read_failed",
+] as const;
+export type CoverageReason = (typeof COVERAGE_REASONS)[number];
+/** `shown` whole; `truncated`: a text cut (`CUT_MARK`) or read in part by `read_file`; `omitted`, with its reason. */
+export type CoverageState = "shown" | "truncated" | "omitted";
+/** One file of an album in the record: `i` its number as in its label `f{i}` (1 for the first), `id` the attachment's. */
+export interface CoverageItem {
+  i: number;
+  id: string;
+  state: CoverageState;
+  /** Present when `omitted` (and on a `truncated` text cut for its budget, when one is known). */
+  reason?: CoverageReason;
+}
+/** One current-turn album of a run: its message `seq`, its sender, its number of files `n`, and every file's item. */
+export interface AlbumCoverage {
+  seq: number;
+  senderId: string;
+  n: number;
+  items: CoverageItem[];
+}
+/**
+ * `agent_runs.attachment_coverage` (migration 081; design §6.4): one entry per current-turn album, written with the run's context
+ * build and finalised when the final reply is posted. STORED ONLY, never sent as is: a reader is sent `WireCoverage`, the
+ * projection (messages/read.ts `toWireForReaders`), to the album's sender alone; ids are never sent.
+ */
+export type AttachmentCoverage = AlbumCoverage[];
+
+/**
+ * What one reader is sent of a reply's coverage (design §6.4): one entry per album of the record with a file not `shown` — its
+ * `seq`, `n` files, how many `shown` and `truncated`, and how many omitted for each reason (only reasons above 0).
+ */
+export const coverageWireSchema = z.array(
+  z.object({
+    seq: z.number(),
+    n: z.number(),
+    shown: z.number(),
+    truncated: z.number(),
+    reasons: z.partialRecord(z.enum(COVERAGE_REASONS), z.number()),
+  }),
+);
+export type WireCoverage = z.infer<typeof coverageWireSchema>;
 
 /**
  * Body keys only the context of the same Agent's later replies may read (agents/context.ts `loadPage`; harness design
@@ -248,6 +338,9 @@ export async function insertMessage(
  */
 export const PROPOSAL_STATUSES = ["open", "confirmed", "discarded", "superseded", "stale"] as const;
 
+/** An `AttachmentRef` on the wire. */
+const wireAttachmentSchema = z.object({ id: z.string(), name: z.string(), size: z.number(), inline: z.boolean(), mime: z.string().optional() });
+
 /** A message as one reader receives it. Build it with `toWireFor` (src/messages/read.ts). */
 export const wireMessageSchema = z.object({
   conversationId: z.string(),
@@ -255,9 +348,20 @@ export const wireMessageSchema = z.object({
   /** `null` for system notices. */
   senderId: z.string().nullable(),
   kind: z.enum(["text", "file", "system"]),
-  /** Message text; for system notices the server-rendered sentence. */
+  /**
+   * Message text; for system notices the server-rendered sentence. For an album: `albumText` — the caption, then the hint for a
+   * reader that knows only `attachment` (a reader that knows albums shows `caption`, never this).
+   */
   text: z.string(),
-  attachment: z.object({ id: z.string(), name: z.string(), size: z.number(), inline: z.boolean(), mime: z.string().optional() }).optional(),
+  /**
+   * A one-file message's file. On an album: the first file, a compatibility field for readers from before albums (DEPRECATED:
+   * sent until retired by a recorded decision, design 2026-12-01 §3).
+   */
+  attachment: wireAttachmentSchema.optional(),
+  /** An album's files (2 to `ATTACHMENTS_MAX`), in the sender's order. Absent on every other message. */
+  attachments: z.array(wireAttachmentSchema).optional(),
+  /** An album's caption alone (maybe empty): what `text` says before the hint. Absent on every other message. */
+  caption: z.string().optional(),
   /** Present when quoting. Text and sender only when this reader can see the quoted message. */
   replyTo: z
     .union([
@@ -268,8 +372,10 @@ export const wireMessageSchema = z.object({
         text: z.string(),
         /** What was quoted: a file message may have no caption, so `text` alone cannot say. */
         kind: z.enum(["text", "file"]),
-        /** For a quoted file message: its file name. */
+        /** For a quoted file message: its file name (an album's first; `text` is then its caption). */
         attachmentName: z.string().optional(),
+        /** For a quoted album: how many files it holds. Absent for one file. */
+        attachmentCount: z.number().optional(),
         /** The quoted message's mentions (as `mentions` below), those still inside the preview `text` (cut at 200 characters); absent when none. */
         mentions: z.array(z.object({ id: z.string(), start: z.number(), length: z.number() })).optional(),
         /** A quote of a report, to the report's owner: marked (README "Errand fields elsewhere"). */ report: z.literal(true).optional(), errand: z.object({ id: z.string(), conversationId: z.string() }).optional(),
@@ -304,6 +410,12 @@ export const wireMessageSchema = z.object({
    * (`others_limit`), or too often (`too_often`). In the order they were recorded.
    */
   refused: z.array(z.object({ agentId: z.string(), reason: z.enum(["others_limit", "too_often"]) })).optional(),
+  /**
+   * An Agent's final reply, to the sender of an album it answered only (absent for everyone else, on the `ack:` message, and when
+   * every file was shown): per album, how many of its files the model looked at (`WireCoverage`, the projection of
+   * `agent_runs.attachment_coverage`, design §6.4). Shown as a quiet line under the reply.
+   */
+  coverage: coverageWireSchema.optional(),
   /** An Agent's reply that proposed a persona (agents/persona.ts): shown to the Agent's owner only. */
   proposal: z
     .object({
@@ -369,11 +481,11 @@ export const wireMessageSchema = z.object({
   /**
    * An Agent's reply: its citations, kept beside its text (messages/lookups.ts `Cite`; the text holds none) — where each
    * stands in `text` (UTF-16 code units, ascending), whether it cites a message or a file, and the message it points to
-   * (for a file, the message it was sent in): of those, the ones whose message this reader can see now (VISIBLE_JOIN);
-   * absent when none is.
+   * (for a file, the message it was sent in, and the file's `attachmentId` when the citation stored it): of those, the ones whose
+   * message this reader can see now (VISIBLE_JOIN); absent when none is.
    */
   cites: z
-    .array(z.object({ at: z.number(), kind: z.enum(["m", "f"]), ref: z.object({ conversationId: z.string(), seq: z.number() }) }))
+    .array(z.object({ at: z.number(), kind: z.enum(["m", "f"]), ref: z.object({ conversationId: z.string(), seq: z.number(), attachmentId: z.string().optional() }) }))
     .optional(),
   createdAt: z.string(),
 });
