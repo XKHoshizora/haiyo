@@ -1389,8 +1389,10 @@ const actOf = (standing: ExternalStanding | null, authority: CallAuthority | "wa
  *   when the active run ends (`takeDeferred`).
  * - An external Agent's call (`standing`, external Agents design §2.3): first its authority (`authorityOfCall`). A call no act covers —
  *   on a subscription anyone's but the owner's own message, any relay; in a form that answers only the owner, anyone's — is a 留言
- *   (`leaveWaiting`), held to the caller's minute alone (it spends nothing). Any other runs as above, its run recording its authority and
- *   the call it is asked (`queueRunWith`); it folds only as its run's authority allows (`foldAllowed`), the call then asked too.
+ *   (`leaveWaiting`), held to the identified caller's minute alone, whatever its lane (it spends nothing; access was decided as the call
+ *   was found). Any other runs as above (an owner's call over the owner's minute recorded `rate_limited` with its act), its run recording its authority and
+ *   the call it is asked (`queueRunWith`); it folds only as its run's authority and offer allow (`foldCall`, `mayFold`), the call then
+ *   joining the act's ask, or — a relay beside the owner's message on a key or hosted — the calls resting on the standing (`standing_seqs`).
  * Whose questions a call carries is recorded only where it is accepted (a run, a fold, a waiting call: C-c). The run rows first (the
  * pairs, in id order), then the `accounts` rows of every call's owner and caller, all in ascending id (`lockAccounts`: the lock
  * order's last step), before any is counted. Returns what to announce and what to log after commit (it appends no notice).
@@ -2551,9 +2553,8 @@ interface FailedRun {
  * 409 `nothing_to_retry` (the web's quiet answer: the failure is closed) when a later run took it on since or no call of it is left; 409 `model_gone` while its model is not there to call (`retryable`'s rule); 409
  * `stale_whisper` for a told reply whose whisper reads open no more; 429 over the owner's own `agentRunsPerMinute`.
  * An external Agent's (with the external seam; external Agents design §2.3, `owner_retry`): able while bound (`canReply`, else 400 as
- * without a model; no `model_gone`); the retry keeps the failed run's caller and lane — it is the owner's act, recorded with what the
- * failed run was asked that still stands (`retryPart`), not the owner's own reply — and in a form that answers only the owner someone
- * else's is refused 409 `owner_only`.
+ * without a model; no `model_gone`); also in a social conversation, where its owner observes (by the run's frozen `producer`); the retry
+ * reproduces the failed run's recorded ask and identity and nothing else (`retryExternal`).
  */
 export async function retryRun(
   t: Tx,
