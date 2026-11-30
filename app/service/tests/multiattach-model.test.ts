@@ -90,6 +90,42 @@ describe("attachmentsSql and message_file_names, on stored rows", () => {
     const hit = await db.query<{ seq: string }>("select m.seq::text from messages m where m.conversation_id = $1 and message_file_names(m.body) ilike $2", [conv, "%file-1%"]);
     expect(hit.rows.map((r) => Number(r.seq)).sort()).toEqual([seqs[1], seqs[3]].sort());
   });
+
+  it("malformed bodies, a non-object body, a text and a notice: the three helpers agree, nothing raises, a bad container or element gives no file", async () => {
+    const owner = await signUp(app, "ma_bad");
+    const agent = (await mustCreateAgent(app, owner)) as { conversationId: string };
+    const conv = agent.conversationId;
+    const cases: Array<{ kind: "text" | "file" | "system"; body: unknown; ids: string[] }> = [
+      { kind: "text", body: { text: "纯文字" }, ids: [] },
+      { kind: "system", body: { event: "member_joined", principalId: "p", text: "某人加入了群聊" }, ids: [] },
+      { kind: "file", body: { attachments: "bad" }, ids: [] },
+      { kind: "file", body: { attachments: { 0: ref(1) } }, ids: [] },
+      { kind: "file", body: { attachments: null, attachment: ref(1) }, ids: [] },
+      { kind: "file", body: { attachment: null }, ids: [] },
+      { kind: "file", body: { attachment: "file-1.png" }, ids: [] },
+      { kind: "file", body: { attachment: [ref(1)] }, ids: [] },
+      { kind: "file", body: { attachment: { id: ref(1).id, name: 7 } }, ids: [] },
+      { kind: "file", body: { attachments: [null, ref(7), "x", 3, [ref(1)], { name: "no-id.png" }, { id: "only-id" }, ref(8)] }, ids: [ref(7).id, ref(8).id] },
+      { kind: "file", body: { attachments: [null] }, ids: [] },
+      { kind: "file", body: { attachments: [], attachment: ref(1) }, ids: [] },
+      { kind: "file", body: "a string body", ids: [] },
+      { kind: "file", body: ["attachments", "attachment"], ids: [] },
+      { kind: "file", body: 42, ids: [] },
+      { kind: "file", body: null, ids: [] },
+    ];
+    const seqs: number[] = [];
+    for (const c of cases) seqs.push((await db.tx((t) => insertMessage(t, conv, owner.id, c.kind, c.body as MessageBody, null))).seq);
+    const { rows } = await db.query<{ files: AttachmentRef[]; names: string | null }>(
+      `select ${attachmentsSql("m")} as files, message_file_names(m.body) as names
+         from messages m where m.conversation_id = $1 and m.seq = any($2::bigint[]) order by m.seq`,
+      [conv, seqs],
+    );
+    const ts = cases.map((c) => attachmentsOf(c.body as MessageBody));
+    expect(ts.map((fs) => fs.map((f) => f.id))).toEqual(cases.map((c) => c.ids));
+    expect(rows.map((r) => r.files)).toEqual(ts);
+    expect(rows.map((r) => r.names)).toEqual(ts.map((fs) => (fs.length ? fs.map((f) => f.name).join("\x1f") : null)));
+    expect(cases.map((c) => isAlbum(c.body as MessageBody))).toEqual(cases.map((c) => c.ids.length >= 2));
+  });
 });
 
 describe("the wire schema", () => {

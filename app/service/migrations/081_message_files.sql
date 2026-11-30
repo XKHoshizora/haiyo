@@ -4,21 +4,25 @@
 -- production before deploying).
 
 -- The names of a message's files, in the sender's order, joined by U+001F (never in a name: attachments/routes.ts
--- `sanitizeFileName` strips every Cc character); null when it has none. Reads the body as messages/model.ts `attachmentsSql`
--- does: an album's `attachments`, else the one `attachment`. Search (messages/search.ts) must match on exactly
--- `message_file_names(m.body)` for the planner to use the index.
+-- `sanitizeFileName` strips every Cc character); null when it has none. Reads the body by THE RULE of messages/model.ts
+-- (`attachmentsOf`, `attachmentsSql`): a body that is not an object has none; when it has the key `attachments`, that key alone
+-- decides (an array: its files; else none); else `attachment` when it is an object; else none. A file is an element that is an
+-- object whose `id` and `name` are strings; any other element is skipped. Never raises. Search (messages/search.ts) must match on
+-- exactly `message_file_names(m.body)` for the planner to use the index.
 create function message_file_names(body jsonb) returns text
   language sql immutable parallel safe
   as $$
     select string_agg(f ->> 'name', E'\x1f' order by o)
       from jsonb_array_elements(
              case
-               when jsonb_typeof(body -> 'attachments') = 'array' then body -> 'attachments'
-               when body ? 'attachments' then '[]'::jsonb
+               when jsonb_typeof(body) is distinct from 'object' then '[]'::jsonb
+               when body ? 'attachments' then
+                 case when jsonb_typeof(body -> 'attachments') = 'array' then body -> 'attachments' else '[]'::jsonb end
                when jsonb_typeof(body -> 'attachment') = 'object' then jsonb_build_array(body -> 'attachment')
                else '[]'::jsonb
              end
            ) with ordinality as t (f, o)
+     where jsonb_typeof(f) = 'object' and jsonb_typeof(f -> 'id') = 'string' and jsonb_typeof(f -> 'name') = 'string'
   $$;
 -- Plain (not partial), as 007's: the planner combines it with the text index in a BitmapOr. 007's
 -- messages_attachment_name_trgm_idx STAYS (a rollback's search matches on its expression); a later release drops it.
