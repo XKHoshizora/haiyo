@@ -224,21 +224,24 @@ describe("the wire schema", () => {
     expect([0, 1, 0.5, 11].map((n) => wireMessageSchema.safeParse(quote(n)).success)).toEqual([false, false, false, false]);
   });
 
-  it("wire coverage: integral, non-negative counts that add up to n (an album's size), reasons above 0", () => {
+  it("wire coverage: integral, non-negative counts that add up to n (1 to 10 files: a single file too, the owner's ruling), reasons above 0", () => {
     const ok = { seq: 3, n: 4, shown: 1, truncated: 1, reasons: { budget: 2 } };
     expect(coverageWireSchema.safeParse([ok]).success).toBe(true);
+    expect(coverageWireSchema.safeParse([{ ...ok, n: 1, shown: 0, truncated: 0, reasons: { budget: 1 } }]).success).toBe(true);
+    expect(coverageWireSchema.safeParse([{ ...ok, n: 1, shown: 0, truncated: 1, reasons: {} }]).success).toBe(true);
     const bad = [
       { ...ok, shown: -1, truncated: 3 },
       { ...ok, shown: 0.5, truncated: 1.5 },
       { ...ok, shown: 2 },
-      { ...ok, n: 1, shown: 0, truncated: 0, reasons: { budget: 1 } },
+      { ...ok, n: 0, shown: 0, truncated: 0, reasons: {} },
+      { ...ok, n: 11, shown: 11, truncated: 0, reasons: {} },
       { ...ok, seq: 1.5 },
       { ...ok, shown: 3, reasons: { budget: 0 } },
     ];
     expect(bad.map((c) => coverageWireSchema.safeParse([c]).success)).toEqual(bad.map(() => false));
   });
 
-  it("the stored record: an omitted item requires its reason; i is the 1-based place in the album, 1..n in order; counts integral", () => {
+  it("the stored record: an omitted item requires its reason; i is the 1-based place in the message, 1..n in order (n 1 to 10); counts integral", () => {
     const record: AttachmentCoverage = [{ seq: 3, senderId: "p", n: 2, items: [{ i: 1, id: "a", state: "shown" }, { i: 2, id: "b", state: "omitted", reason: "budget" }] }];
     expect(attachmentCoverageSchema.parse(record)).toEqual(record);
     // @ts-expect-error — an omitted item without its reason is not a CoverageItem
@@ -248,7 +251,9 @@ describe("the wire schema", () => {
     expect(at([{ i: 1, id: "a", state: "shown" }])).toBe(false);
     expect(at([{ i: 2, id: "b", state: "shown" }, { i: 1, id: "a", state: "shown" }])).toBe(false);
     expect(at([{ i: 0, id: "a", state: "shown" }, { i: 1, id: "b", state: "shown" }])).toBe(false);
-    expect(at([{ i: 1, id: "a", state: "shown" }], 1)).toBe(false);
+    expect(at([{ i: 1, id: "a", state: "omitted", reason: "budget" }], 1)).toBe(true);
+    expect(at([], 0)).toBe(false);
+    expect(at(Array.from({ length: 11 }, (_, k) => ({ i: k + 1, id: `f${k}`, state: "shown" })), 11)).toBe(false);
   });
 });
 

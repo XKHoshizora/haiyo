@@ -2524,7 +2524,7 @@ const REFUSED_METRIC: Readonly<Record<RefusedBy, string | null>> = {
 /** A run's flags as an attempt starts. */
 /**
  * What of a run's record (`BuiltContext.coverage`) is stored: each entry the stored record's schema takes (messages/model.ts
- * `albumCoverageSchema`, T0) — an album's; a single file's once that schema takes one of n = 1 — or null when none is.
+ * `albumCoverageSchema`, T0) — an album's or a single file's (n = 1, since the step-0 integration) — or null when none is.
  */
 function storedCoverage(record: AttachmentCoverage): AttachmentCoverage | null {
   const kept = record.filter((e) => albumCoverageSchema.safeParse(e).success);

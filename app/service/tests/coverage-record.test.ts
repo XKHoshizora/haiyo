@@ -157,9 +157,8 @@ describe("the coverage record", () => {
     expect(plan.coverage()).toEqual([{ seq: 3, senderId: "u", n: 1, items: [{ i: 1, id: "x", state: "omitted", reason: "no_vision" }] }]);
   });
 
-  // EXPECTED TO FAIL until T0's stored-record schema takes n = 1 (messages/model.ts `albumCoverageSchema`: `n` 2 to 10 today; the
-  // controller widens it to 1 to 10 when the lanes are merged). Then this passes as it is and `.fails` is taken off.
-  it.fails("a legacy single-file message (today's route, unchanged) that the model could not see is stored with its run", async () => {
+  // T0's stored-record schema takes n = 1 since the step-0 integration (T4): the owner's ruling, a single file's line too.
+  it("a legacy single-file message (today's route, unchanged) that the model could not see is stored with its run", async () => {
     const { owner, conv } = await owned("recone", "blind");
     const id = await upload(owner, conv, "a.png", PNG);
     const sent = await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { attachmentId: id, clientTxn: `cr${++txn}` });
@@ -242,10 +241,11 @@ describe("the coverage record", () => {
     expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text: "好了，回答吧", clientTxn: `cr${++txn}` })).status).toBe(201);
     gateway.reply("好。");
     expect(await app.agentWorker.runOnce()).toBe(true);
-    // The single files' entries (n = 1) are not stored while T0's schema refuses them; the album is.
-    expect(await recordOf(conv)).toEqual([
-      { seq, senderId: owner.id, n: 2, items: [{ i: 1, id: ids[0], state: "omitted", reason: "budget" }, { i: 2, id: ids[1], state: "omitted", reason: "budget" }] },
-    ]);
+    // The album, and (since T0's schema takes n = 1, T4) each of the 201 single files after it, every file the budget's.
+    const record = (await recordOf(conv)) as Array<{ seq: number; n: number; items: Array<{ state: string; reason?: string }> }>;
+    expect(record[0]).toEqual({ seq, senderId: owner.id, n: 2, items: [{ i: 1, id: ids[0], state: "omitted", reason: "budget" }, { i: 2, id: ids[1], state: "omitted", reason: "budget" }] });
+    expect(record.slice(1).map((e) => e.seq)).toEqual(Array.from({ length: 201 }, (_, k) => seq + 1 + k));
+    expect(record.slice(1).every((e) => e.n === 1 && e.items[0]!.state === "omitted" && e.items[0]!.reason === "budget")).toBe(true);
   });
 
   it("a late reply of the Agent's on the first page, to a message before what is kept, does not stop the second page recovering the turn's unread albums", async () => {
@@ -332,6 +332,35 @@ describe("the coverage record", () => {
       // Shown the album as before, but no line is owed to its sender.
       expect(await recordOf(g)).toBe(null);
     }
+  });
+
+  it("the same for a single file (n = 1, T4): a proactive reply and its owner's retry record nobody; a call by the file itself records its sender", async () => {
+    const [v, m, n] = [await signUp(app, "recp1v"), await signUp(app, "recp1m"), await signUp(app, "recp1n")];
+    const g = await group(app, v, "主动群一", [m, n]);
+    const agent = await mustCreateAgent(app, v, { handle: "recp1_bot", model: { source: "site", id: "eyes" }, persona: "简短。", memory: false });
+    await db.query("update agents set proactive = true where principal_id = $1", [agent.id]);
+    expect((await api(app, v, "POST", `/api/conversations/${g}/members`, { principalId: agent.id })).status).toBe(201);
+    const id = await upload(m, g, "m.bin", Buffer.from([0, 1, 2, 0xff, 0]));
+    const sent = await api(app, m, "POST", `/api/conversations/${g}/messages`, { attachmentId: id, text: "今晚吃什么", clientTxn: `cr${++txn}` });
+    expect(sent.status).toBe(201);
+    const seq = sent.json.message.seq as number;
+    expect(await app.agentWorker.runOnce()).toBe(false);
+    for (const caller of [{ id: null, lane: "proactive" as const }, { id: v.id, lane: "own" as const }]) {
+      await db.tx(async (t) => {
+        await lockConversation(t, g);
+        await queueRun(t, { id: agent.id, ownerId: v.id }, g, seq, "human", caller, [m.id], [seq], seq);
+      });
+      gateway.reply("我觉得吃面。");
+      expect(await app.agentWorker.runOnce()).toBe(true);
+      expect(await recordOf(g)).toBe(null);
+    }
+    // The control: the same kind of file, sent as a call, is recorded for its sender.
+    const id2 = await upload(n, g, "n.bin", Buffer.from([0, 1, 2, 0xff, 0]));
+    const called = await api(app, n, "POST", `/api/conversations/${g}/messages`, { attachmentId: id2, text: "@recp1_bot 这是什么", clientTxn: `cr${++txn}` });
+    expect(called.status).toBe(201);
+    gateway.reply("看不了。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(await recordOf(g)).toEqual([{ seq: called.json.message.seq, senderId: n.id, n: 1, items: [{ i: 1, id: id2, state: "omitted", reason: "not_text" }] }]);
   });
 
   it("is finalised when the reply posts: read_file of a skipped text item to its end makes it shown, part of it truncated", async () => {

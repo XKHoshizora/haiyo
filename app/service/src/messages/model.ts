@@ -244,7 +244,12 @@ export type CoverageState = "shown" | "truncated" | "omitted";
 /** An album's size: an integer from `ALBUM_MIN` to `ATTACHMENTS_MAX`. */
 const albumSize = () => z.number().int().min(ALBUM_MIN).max(ATTACHMENTS_MAX);
 /**
- * One file of an album in the record. `i` is its ONE-BASED POSITION IN THE ALBUM (1 for the sender's first file) — NOT the run-wide
+ * A file message's size in the coverage record and on the wire: 1 to `ATTACHMENTS_MAX`. The quiet line is owed for an album AND for a
+ * single file the model did not look at whole (the owner's ruling at the step-0 integration, T4; design §13 question 1).
+ */
+const coveredSize = () => z.number().int().min(1).max(ATTACHMENTS_MAX);
+/**
+ * One file of a file message (an album, or a single file) in the record. `i` is its ONE-BASED POSITION IN THE ALBUM (1 for the sender's first file) — NOT the run-wide
  * file label: `RunRefs.file` (agents/tools/refs.ts) allocates those across the whole run, so an album's first file can be `f2`, or
  * have no label at all. Never derive a label from `i`; reconcile a file with what the run did by its attachment `id`.
  * An `omitted` item always carries its `reason`; a `truncated` one may (a text cut for its budget, when one is known).
@@ -255,11 +260,11 @@ export const coverageItemSchema = z.union([
 ]);
 export type CoverageItem = z.infer<typeof coverageItemSchema>;
 /**
- * One current-turn album of a run: its message `seq`, its sender, its number of files `n` (2 to 10), and every file's item, one per
- * file in album order (`items[k].i === k + 1`).
+ * One current-turn file message of a run (an album, or a single file): its message `seq`, its sender, its number of files `n` (1 to
+ * 10), and every file's item, one per file in the sender's order (`items[k].i === k + 1`). The name says "album" for history.
  */
 export const albumCoverageSchema = z
-  .object({ seq: z.number().int().min(1), senderId: z.string(), n: albumSize(), items: z.array(coverageItemSchema) })
+  .object({ seq: z.number().int().min(1), senderId: z.string(), n: coveredSize(), items: z.array(coverageItemSchema) })
   .refine((a) => a.items.length === a.n && a.items.every((it, k) => it.i === k + 1), { message: "items: one per file, i = 1..n in order" });
 export type AlbumCoverage = z.infer<typeof albumCoverageSchema>;
 /**
@@ -282,7 +287,7 @@ export const coverageWireSchema = z.array(
   z
     .object({
       seq: z.number().int().min(1),
-      n: albumSize(),
+      n: coveredSize(),
       shown: count(),
       truncated: count(),
       reasons: z.partialRecord(z.enum(COVERAGE_REASONS), z.number().int().min(1)),

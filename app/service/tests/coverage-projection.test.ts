@@ -158,11 +158,9 @@ describe("a reply's coverage: the album's sender's alone", () => {
     expect(got).toEqual(got.map(([path]) => [path, "absent"]));
   });
 
-  // EXPECTED TO FAIL until T0's schemas admit n = 1 (src/messages/model.ts: `albumCoverageSchema.n` and `coverageWireSchema[].n` are
-  // `albumSize()`, 2 to 10, so `coverageOf` drops the entry). The owner wants the quiet line also when a SINGLE file was not looked at;
-  // the controller widens the schemas at the merge. Nothing else of the projection is album-only (the SQL asks for a file message of
-  // the reader's, of any count): then this passes as written — remove `.fails`.
-  it.fails("a single file not looked at: its sender reads the line on every path, nobody else does", async () => {
+  // The owner's ruling: the quiet line also when a SINGLE file was not looked at. T0's schemas admit n = 1 since T4 (the merge); nothing
+  // else of the projection is album-only (the SQL asks for a file message of the reader's, of any count).
+  it("a single file not looked at: its sender reads the line on every path, nobody else does", async () => {
     const w = await world();
     const ticket = await w.ask();
     const one = (await db.tx((t) => insertMessage(t, w.g, w.mia.id, "file", { text: "这个呢？", attachment: file(1) }, `one${++txn}`))).seq;
