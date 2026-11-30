@@ -1,409 +1,459 @@
-# Errands (托办), milestone 2 — the full thread: plan, refreshed against the code
+# Errands (托办), milestone 2 — the full thread: plan, revision 2
 
-Status: plan, 2026-12-01, no product code. Base: `lane/errm2` at `de3c6525` (milestone 1 merged and live: master = working branch =
-acceptance). Supersedes the M2 rows of `2026-11-28-errands-plan.md` (A14, A15, W6, B5, B5w, B7b, B8b, B9y, B10, I3, BT5) where they
-differ; design `2026-11-28-errands-v2-design.md` revision 5 ("v2") stays the reference, with the deltas of §1. `src/` is
-`app/service/src/`, `web/` is `app/web/src/`. A asks, X is A's Agent, Y the Agent asked, B Y's owner, S the thread's conversation.
+Status: plan, revision 2, 2026-12-01, no product code. Base: `lane/errm2` at `fde8ae58` (revision 1), code at `de3c6525` (milestone 1
+merged and live). Revision 2 folds in the independent attack (`.superpowers/sdd/2026-11-22-polish/errands-m2-plan-attack-codex.md`,
+verdict "READY TO BUILD: no", 8 Critical, 3 Important), each finding verified against the code first (§7), the owner's decisions of
+2026-12-01 and the controller's rulings R1–R10. It supersedes the M2 rows of `2026-11-28-errands-plan.md` where they differ; design
+`2026-11-28-errands-v2-design.md` revision 5 ("v2") stays the reference, with the deltas of §1. `src/` is `app/service/src/`, `web/` is
+`app/web/src/`. A asks, X is A's Agent, Y the Agent asked, B Y's owner, S the thread's conversation.
 
 The owner's scenario 3, which M2 must serve end to end: 「你去跟 yyy 商量一下去哪里哪里的行程，你们两个商量完之后把可行的方案分别告诉我和xxx」.
+
+## Owner decisions of 2026-12-01 (binding)
+
+- **O1. No count caps as product rules.** The owner, on a per-round cap and on a daily count: 「这里又涉及到了轮数的上限问题了，没有不设限制，也能智能开始和停止的方法吗？」;
+  on 4 turns a side: 「为什么是4轮，是否足够？」. A thread **ends by judgement**: the matter is settled, nobody has more to say, or it is
+  going in circles. The owners' existing daily points bound the spending. The turn count survives only as a **far fuse**: 20 turns a side
+  (the config's existing maximum) and 72 hours. Ordinary use never meets it, and when it trips both cards say so plainly; each Agent still
+  reports where things stand. The turn counts of every finished thread are recorded, so the controller can tune the fuse and the judgement.
+- **O2. Judgements that start and stop a conversation are on from the start** (the owner chose 「一开始就开吧」 for Agents starting chats
+  on their own; the controller extends it to routing). Routing is live from day one, with a simple rule underneath. When the judge is
+  unsure, unavailable or its daily number is spent, routing uses **bounded continuation**: a small bounded number of further exchanges,
+  then an ending with provisional reports that name what is unresolved. A thread never parks waiting for a human and never ends on
+  punctuation alone. The bench still runs, but it now *tunes* a live judgement instead of gating it. Every routing decision is logged as
+  a count by outcome (no text). The privacy checks (the guard, `reveals`, the vault checks) are **not** covered by O2: when they cannot
+  run they stay closed, with a visible reason.
+- **O3. Usable first.** No finding is answered by giving X or Y less of *the thread itself* than its owner can see.
+
+**Decided by the controller (the attack's four owner questions, R10):**
+1. An extension consumes no "turn" as a product rule. It counts only toward the far fuse.
+2. 结束 by either owner authorises **one final report a side** (one in all for a same-owner thread) and nothing later: no late reports
+   after an End.
+3. B's half of the others' points is an **admission threshold**, never a cut in the middle of an answer.
+4. A's ordinary reply in his own chat after X's interim question becomes an instruction for the thread only when the existing
+   intent/continuation judgement reads it as answering that question; the card shows it as usual (the `said` line).
 
 ---
 
 ## 0. What exists, verified in the code
 
-### 0.1 The thread and turn model as built
+### 0.1 The thread as built
+- **One row a thread** (`migrations/079_errands.sql:5–41`): `state` drafting → holding → open → done | ended. The row also holds
+  `next_side`, `*_turns`, `revision`, `thread_seq`, `idle_since`, `waits`, `extensions`, `*_searches` (never written), `*_reports`,
+  `*_late`, `initiator_owed` / `target_owed` (ONE marker a side, ranked, `store.ts:90`), `requeued` and `listening_until`. One live
+  thread a pair (:42).
+- **Runs** carry `errand_step` (`opening | extension | step | answer | report`), `errand_report`, `errand_turn`, `errand_revision` and
+  `errand_thread_seq` (079:106–115).
+- **The opening's post** (`errands/opening.ts:129–286`) takes the locks in this order: S / contacts → errand → **A's room → X's room →
+  X's hearsay** (`lockMemoryOf`, :157). Under them it re-reads the whole guard input (`guardState`, :179) and compares it with the
+  acceptance's `basisHash` (:180). On any difference it redrafts once, else the errand ends `private`. It then posts, runs
+  `countMessage`, queues Y's `answer` (:248–251) and adds B's `received` delivery, which exists only once the opening is committed (:252).
+- **Y's answer** is the social reply plus `asked_by`, admitted under B's numbers (`errands/limits.ts:78–97`), its shown notes re-checked
+  at post (`agents/conversation.ts:653`).
+- **The claim** (`store.ts:189–201`) is atomic per (side, turn, revision, thread_seq). `next` is decided by the cap alone
+  (`conversation.ts:665`, `idle: false`). The post holds S → both Agents → errand; **结束 takes the same order** (`opening.ts:325–328`),
+  so End and the claim at post are already serialised.
+- **X's reports** (`final`, `late`, `interim`): `loadReport` (`loaders.ts:136–181`) reads A's disclosed set and the thread since this
+  side's previous report. The report already drops the raw instruction (`port-impl.ts:1780`, `instructions.slice(1)`). An empty range
+  ends `NOTHING_NEW` (:1762), even for a final after an interim. The end point is guessed from the latest report run (`loaders.ts:104`).
+- **The disclosed set** (`store.ts:534–586`) returns every instruction ≤ R, **including revision 0's raw instruction** (`ask.ts:287`),
+  the opening, the listed notes still valid at their versions, and the names.
+- **Endings** (`store.ts:406–433`): every marker is cleared; queued runs are cancelled; running runs are marked `interrupted` with
+  `status` still `running`; A alone gets a line. `final` is admitted only in `open | done` (`store.ts:103`).
+- **Sweep** (`sweep.ts:61–112`): expiry ends `open` threads first and clears owed work (:279–288). Notes passes are recovered only for
+  `drafting` (:216). Due turns are found only for a non-null `next_side` (:294).
+- **Web search** (`tools/web/tool.ts:160–184`): guard, then `holdSearch`, which re-locks the run and refuses only a non-`running` run
+  (`port-impl.ts:958`, `:1908–1928`). An interrupted run can still pay and search.
+- **Numbers** (`config.ts:549–581`): `turnsPerSide` 1 (max 20), `lifetimeHours` 72, `extensions` 2, `threadsPerDay` 50,
+  `threadsPerTargetOwnerDay` 20, `askerTurnsPerDay` 8, `askerShare` 0.5, `askerTurnShare` 0.85, `stepSearches` 1,
+  `threadSearchesPerSide` 3, `interimReports` 3, `lateReports` 2, `judgePerOwnerDay` 3500, `judgeShare` 0.2 of `judge.dailyLimit`
+  20 000 (`config.ts:133`), i.e. **4 000 errand judge calls a day for the whole site**. The M1 budget test pins 57 judge calls an
+  errand at worst (`tests/errands-a-budget.test.ts:59`).
+- **Migrations**: the tip here is `080_name_changed_at`; four suites pin it (`migrate-down.test.ts:32`, `schema-errands.test.ts:166`,
+  `deferred-calls-migration.test.ts:40`, `ring1a-migrations.test.ts:36`). The runner (`migrate.ts:15`, node-pg-migrate, order checked)
+  refuses a lower number applied after a higher one.
 
-- **One row a thread** (`migrations/079_errands.sql:5–41`): `state` drafting → holding → open → done | ended; `next_side`, `initiator_turns`,
-  `target_turns`, `revision`, `thread_seq`, `idle_since`, `waits`, `extensions`, `*_searches`, `*_reports` (interim), `*_late`,
-  `initiator_owed` / `target_owed` (ONE marker a side), `requeued` (one second try), `listening_until`. One live thread a pair
-  (`errands_one_open_per_pair`, :42).
-- **Runs** carry `errand_step` (`opening | extension | step | answer | report`), `errand_report` (`interim | final | late`), `errand_turn`,
-  `errand_revision`, `errand_thread_seq` (079:106–115).
-- **The opening counts as X's turn 1**: the service's post writes S, the message, `countMessage(initiator → target)` and queues Y's
-  `answer` (`errands/opening.ts:245–251`).
-- **Y's answer** is the as-built social reply plus one `asked_by` line and no `read_file` (`agents/port-impl.ts:1251–1267`,
-  `agents/tools/index.ts:204–210`); admitted under B's number and the per-asker numbers (`errands/limits.ts:78–97`); its shown notes are
-  re-checked at post (`agents/conversation.ts:653–656`).
-- **X's report** (`final`, `late`) is its own run kind in S: `loadReport` (`errands/loaders.ts:136–181`), `reportPlan`
-  (`port-impl.ts:1745–1804`), `postReport` → `addReport` (`port-impl.ts:1813ff`, `errands/store.ts:464–489`), delivered through the outbox
-  (`errand_deliveries`, `errands/deliver.ts`).
-- **Late reports**: a message of B's side in S while a `done` thread listens owes X a `late` report, at most `lateReports` (2)
-  (`errands/engine.ts:91–139`, called from `agents/runs.ts:1879–1882`); what a report could not read is owed again (`engine.ts:149–164`).
-- **Endings, recovery, sweep**: `runEnded` (`engine.ts:227–314`), `endErrand` (`store.ts:406–433`), the sweep's ten conditions
-  (`errands/sweep.ts:61–112`).
+### 0.2 What already generalises
+The claim and turn numbering (`store.ts:189`, `:278`); `step` queued, admitted and requeued like `answer` (`store.ts:90–116`,
+`port-impl.ts:646`); due turns healed by the sweep (`sweep.ts:302–331`); the disclosed set read at a revision (`store.ts:534`); an
+extension's admission at `revision + 1` (`port-impl.ts:650`, `store.ts:255`); interim reports (`store.ts:102`); S's sync field
+(`sync/read.ts:71`); the copy for `said` / `asks_you` / the idle banner (`web/data/errandCopy.js:35–36`, `:135`); the closed-threshold
+default (`config.ts:592–594`).
 
-### 0.2 What already supports more than one turn
-
-| Piece | Where | Why it already generalises |
-|---|---|---|
-| The atomic claim per (side, turn, revision, thread_seq) | `store.ts:189–201`; at begin `port-impl.ts:640–655`; at post `conversation.ts:622–668` | `turn = <side>_turns + 1`, any count; a stale revision or position posts nothing |
-| Turn numbering when queued | `store.ts:278` (`takeOwed`) | `step` and `answer` both get `<side>_turns + 1` |
-| `turnsPerSide` | `config.ts:549` (default 1, max 20); read at `conversation.ts:665`, `engine.ts:72`, `sweep.ts:302–318` | the cap is a number, not a shape |
-| The step marker and its admission | `store.ts:90–116`, `:257`; `port-impl.ts:646–649` | `step` is queued, admitted and requeued exactly as `answer` is |
-| Due turns healed by the sweep | `sweep.ts:72`, `:302–318` | `requeueOnce(answer | step)` for whichever side is due |
-| Revisions of the disclosed set | `store.ts:534–586` (`disclosedSet(…, {revision})`) | instructions and notes are read at or below a revision: extensions fit |
-| An extension's admission | `port-impl.ts:650` (`errand_revision = e.revision + 1`); `store.ts:255–256` (notes pass done for `revision + 1`) | the claim side of B10 exists |
-| Interim reports | `store.ts:102`, `:113`, `:477`; `port-impl.ts:1829` | admitted while `open`, counted on `*_reports` |
-| The routing wordings | `errands/judge.ts:105–112` (`WAITS`, `SETTLED`); bench script `scripts/calibrate-errands.mjs:49`, `:859–863`, `:944–951` | written and wired into the script; no caller, no labels |
-| Thresholds | `config.ts:592–594` (`waitsYesAt`, `waitsNoAt`, `settledYesAt`: null = closed) | the closed default exists |
-| S's sync field | `sync/read.ts:71` (`nextSide`, `idle`, `listening`) | the web can already tell "a turn due" from "idle" |
-| Copy | `web/data/errandCopy.js:35–36` (`said`, `asks_you`), `:135` (`BANNER_IDLE`) | sentences exist; nothing emits or draws them |
-
-### 0.3 Every place that assumes exactly one exchange (31)
-
-**Routing and "settled"**
-1. `conversation.ts:665–666` — the next side is decided by the cap alone (`otherTurns < turnsPerSide ? other : null`), `idle: false` always.
-   No routing check exists anywhere.
-2. `engine.ts:68–79` (`postTurn`) — under the cap nothing is queued; the thread settles ONLY when both sides are at the cap. If
-   `turnsPerSide` were 2, X's turn would never be queued by a post (only by the sweep's `dueTurns` a minute later, spending the retry).
-3. `seams.ts:18`, `:51–52`; `service.ts:94` — `RouteChecks` and `AcceptExtension` are still `notBuilt`.
-4. `config.ts:592–594` — the routing thresholds are null and the bench (BT5) was shelved: its labels were disputed (ledger 2026-11-29:
-   175 of 240 unanimous, 40 unlabelled, "settled ill-defined").
-
-**Run kinds**
-5. **`port-impl.ts:1150–1158` — only `opening` and `report` have their own plan. A `step` run (X in S) falls into the ordinary social
-   reply: X's non-vault notes (`:1232–1236`), its social tools, no disclosed set.** At `turnsPerSide` 1 no step is ever queued; raising
-   the number today (an operator setting, max 20) would break T7. This is a hazard, not only a gap: Step 0 closes it (§3).
-6. `port-impl.ts:685`, `:1750`; `loaders.ts:142` — a report of the target's side is refused. `loadReport` reads the ASKER's disclosed
-   set, so Y's end report must get its own loader. Reusing this one would leak A's listed notes into Y's run.
-7. `engine.ts:224`, `:307` — an `extension` run's end does nothing; there is no `loadExtension`, no extension plan.
-8. `agents/tools/index.ts:195–210` — only `opening` and `answer` have errand tool rules; no `step` arm, no guarded web search.
-
-**Reports**
-9. `engine.ts:109–111` — a late message owes a report only to X (a message of A's side owes nothing).
-10. `engine.ts:124–139` (`oweLate`), `:149–164` (`oweUnread`), `loaders.ts:113–122` (`initiatorSince`) — initiator columns hard-coded.
-11. `engine.ts:76` — only X's `final` is owed at the end; Y's end report is never owed.
-12. `store.ts:487` — the `done` line is tied to X's final; nothing tells B the thread is done except the card's state.
-13. `loaders.ts:104–110`, `port-impl.ts:1766` — **stopgap**: a report's end point is stored on its run's `errand_thread_seq` and found
-    again by "the latest report run of that kind that started before the row" (with two sides, interims, finals and lates in one thread,
-    this guess gets ambiguous).
-14. `store.ts:90–92`, `engine.ts:291–304` — **stopgap**: one owed marker a side, ranked; a `final` and a `late` cannot both be owed
-    (worked around by `lateBehind`). At M2, X can owe `step`, `interim`, `final` and `late`, and Y can owe `answer`, `final` and `late`.
-    A dropped `step` is healed by the sweep only by spending the turn's second try.
-
-**Owners in S**
-15. `runs.ts:1875–1883` — an owner's message in an OPEN thread is a plain interjection: not counted, it queues nothing for the OTHER
-    Agent (B8b not built).
-16. `runs.ts:1960–1968` — the interjection re-queues the writer's OWN Agent's turn. M2 instead wants the other Agent's turn, and the side
-    there is "initiator, else target" (`:1965`; the backlog's I2: wrong for the same owner).
-17. `engine.ts:109` — the same owner's errand: nobody's other side (fine at M1, wrong once A's message must count on the initiator's side).
-
-**Cards and lines (service wire)**
-18. `deliver.ts:397–410` — A's card carries `state` only: no turn, no "whose turn", no idle reason.
-19. `deliver.ts:413–420` — B's card: no "Y is asking you" state.
-20. `deliver.ts:193–194` — `said` and `asks_you` lines are worded but never produced.
-21. `store.ts:405`, `:427` — an ending writes one line for A only ("B gets no line").
-22. `store.ts:344–374` — **stopgap**: the card version lives in `errand_marks` and every card read does a sub-select on it
-    (`deliver.ts:502–503`). At M2 every turn raises it.
-23. `deliver.ts:137–161` — **stopgap**: the four names asked with are kept in `errand_marks` as base64 JSON.
-
-**Web**
-24. `web/state/social.js:168` — an idle thread draws no banner (`BANNER_IDLE` is never shown).
-25. `web/pages/ErrandCard.jsx:322`, `:367` — after the hold the card knows only "sent" (`open`/`done`) and offers 结束.
-26. `web/pages/ErrandReceivedCard.jsx:36–48` — B's card: open / 已谈完 / ended; nothing for "Y asks you" or Y's end report.
-
-**Sweep, limits, money**
-27. `sweep.ts:66`, `:279` — expiry ends an open thread `expired` with A's line 「等了 3 天没有新的回复」 (`deliver.ts:187`) and no report.
-    It is wrong for a thread that was talking until hour 72, and silent about what was agreed.
-28. `config.ts:553–554` — `threadsPerTargetOwnerDay` 20 but `askerTurnsPerDay` 8. Already at M1 the 9th thread toward one owner in a
-    day ends `unavailable (asker_turns)` right after its opening. At 4 a side the third thread dies mid-talk.
-29. `079:30`, `config.ts:570` — `*_searches` are never written. Y's web search in its answers is not counted per thread (B pays), and
-    X has none.
-30. `config.ts:544`, `:580` — `judgePerOwnerDay` 3500 = 50 threads × 68 calls; routing and extensions are not in the sum.
-31. `ask.ts:136` (step 5) and `opening.ts:345–346` — a live thread on the pair answers `busy`; a 说 on the vault card while open is
-    staged `{applied: false}`. No continuation and no extension exist.
-
-The five that matter most: **5** (a step would run as an ordinary social reply), **1–2** (no routing, settle only at the cap), **14 + 13**
-(one marker a side, the guessed report end point), **15–16** (an owner's words in S do not move the thread), **6** (a target report would
-read A's disclosed set).
+### 0.3 What assumes one exchange (the 31 places of revision 1, grouped)
+- **Routing**: none exists (`conversation.ts:665`, `engine.ts:68–79` settles only when both sides reach the cap; `seams.ts:18` and
+  `:51` `notBuilt`).
+- **Run kinds**: a `step` has no plan of its own and would run as an ordinary social reply with X's notes (`port-impl.ts:1150–1158`,
+  `:1232`). A target report is refused (`loaders.ts:142`). An extension's end does nothing (`engine.ts:224`, `:307`). There are no tool
+  rules for `step` (`tools/index.ts:195–210`).
+- **Reports**: only X is owed reports (`engine.ts:76`, `:109–139`, `:149–164`); the end point is guessed (`loaders.ts:104`); one marker
+  a side (`store.ts:90`).
+- **Owners in S**: an owner's words are not counted and requeue the writer's own Agent; every non-initiator is mapped to the target
+  (`runs.ts:1875–1883`, `:1960–1968`).
+- **Wire**: cards carry state only (`deliver.ts:397–420`); `said` and `asks_you` are never produced (:193); B gets no line
+  (`store.ts:427`); the version and names are stopgaps in `errand_marks` (`store.ts:344–374`, `deliver.ts:137–161`); S's errand schema
+  is frozen in two places (`sync/routes.ts:45`, `web/data/model.js:336`).
+- **Web**: no idle banner (`social.js:168`); A's card knows only "sent" (`ErrandCard.jsx:322`); B's card shows open / done / ended
+  (`ErrandReceivedCard.jsx:36`).
+- **Sweep, limits, money**: expiry is silent about what was agreed (`sweep.ts:279`); `askerTurnsPerDay` 8 against 20 threads
+  (`config.ts:553–554`); searches are not counted (079:30); the judge sum leaves out routing and steps (`config.ts:544`); the vault
+  card's 说 while open is staged `{applied: false}` and an ask on a live pair answers `busy` (`opening.ts:345`, `ask.ts:276`).
 
 ---
 
-## 1. Design deltas that the built code forces (against v2 r5)
+## 1. Design deltas
 
-Engineering deltas. None changes what may leave or who pays.
+- **D1. One routing judgement, live.** After every Agent post in an open thread except the opening, the judge (J1, §2) answers
+  `next ∈ {reply, owner, done, circles}` and, separately, `consults` (yes/no). `routeMode` does not exist: the routing judgement is on
+  from the first day (O2). The old `waitsYesAt`, `waitsNoAt` and `settledYesAt` go through `removedKey` (`config.ts:288`).
+- **D2. Routing rule** (`errands/route.ts`):
+  - a confident `reply` → the other side's turn;
+  - a confident `done` or `circles` → settle, with both final reports;
+  - `owner` → the writer consults its owner (D4) and the other side still gets its turn;
+  - **anything else** (between thresholds, a failed or cut-off answer, the judge's daily number spent, a null threshold) → **bounded
+    continuation**: the other side's turn, and the row's `unsure_run` count rises.
 
-- **D1. One routing question, not two.** v2 §3.3 has two yes/no checks (`waits`, `settled`, "waits has precedence"). They become one
-  three-way choice, **`next`**: `reply | owner | done`, plus one independent yes/no, **`consults`** (§2). The two old questions could not
-  be labelled consistently; a choice with a written precedence can. `RouteChecks` (`seams.ts:18`) returns
-  `{next: "reply" | "park" | "done", consults: boolean}`; `waitsYesAt` / `waitsNoAt` / `settledYesAt` are retired with `removedKey`
-  (`config.ts:288`).
-- **D2. "Waits" no longer stops a thread whose message still asks something of the other side** (§2: precedence `reply` > `owner`).
-  Y can consult B and keep talking. Only a message with nothing for the other Agent to answer parks the thread.
-- **D3. Observe first.** `ERRANDS.routeMode` = `observe` (default) | `on`. In `observe` the judge is asked and only counted. Routing then
-  follows a structural rule: the other side answers while the last message holds a question mark (？ / ?) and turns remain, and the thread
-  settles when it holds none. `on` follows the judge (§2).
-- **D4. Stopgaps become columns (migration 081)**: the card version, the four names, a report's end point (`errand_reports.upto_seq`), and
-  the owed markers as rows (`errand_owed`, one row per (errand, side, kind)). The acceptance basis, the push quiet windows, the
-  unpublished marks, the ask-back record, the rewrite-spent marks and `material_since` stay in `errand_marks`: several turns make none of
-  them worse.
-- **D5. An ending after Y has answered at least once still owes X's final report**, and Y's end report when B's share allows. This covers
-  `unavailable` (other side), `expired`, and the cap. Today an ending writes only A's line (item 21, 27). "Nothing silently truncated":
-  the owner reads what was reached, then why it stopped.
-- **D6. A line for B** whenever the thread ends or Y consults B (`errand_deliveries` kind `line`, owner B, codes `asks_you:<n>`,
-  `done_b`, `ended_b`). v2 had B learn the end only from the card.
-- **D7. Expiry splits**: an idle thread past 72 h keeps `expired` (「等了 3 天没有新的回复，这次已结束。」). A thread still talking at
-  72 h gets a new line code `expired_active` (「谈了 3 天还没谈完，这次先到这里。」), and the final reports of D5.
+  A confident answer resets `unsure_run`. `routeGrace` (2) is the number of further *exchanges* (a post each side). When `unsure_run`
+  reaches 2 × `routeGrace` (four consecutive unsure posts), or two consecutive `owner` routes find nothing newly answered, the thread
+  settles **provisionally**: finals with the unresolved items named. Nothing parks: `idle` is only a
+  thread's state between a post and the next run. Nothing ends on punctuation alone: the rule underneath never reads `？`.
+- **D3. The far fuse** (O1): `turnsPerSide` becomes a fuse at **20 a side** (the config's existing maximum) and `lifetimeHours` stays
+  **72**. Both are checked at admission AND at post (R5). Extensions, interims and owner messages in S count on their side toward it
+  (R10.1). When the side that must act next cannot act (at the fuse, or unavailable), the thread settles with both finals and the
+  fuse's sentence (§4). Every finished thread logs `errand_thread_turns {outcome, x, y}` (numbers only, no id); the row keeps
+  `*_turns`.
+- **D4. Consulting an owner is an action, with the judge as a backstop** (R9). Errand runs get a tool, `consult_owner({about})`:
+  - **Y** calls it while it still offers provisional options. After Y's message posts, B gets a line in B–Y, 「{Y} 想先问问你」, linking
+    to that exact message of S (`asks_you`, keyed by the message's seq). B answers **as B, in S**.
+  - **X** calls it → an interim report to A (A answers in his own chat; R10.4 decides whether that becomes an instruction).
 
-PRODUCT rules that change are not here: they are the three questions of §7 (the 10-second window on later turns, the per-asker numbers,
-where B answers Y).
+  J2 `consults` fires the same line or interim when the text says so without the tool. Either way it fires once per message, and it
+  never queues or stops a turn.
+- **D5. X's step input (R1).** X's persona; the opening **as displayed** on A's card (`opening_text`); the listed notes at their
+  currently permitted versions; A's later released instructions (revisions ≥ 1; **never** revision 0's raw instruction); and this
+  errand's thread from its opening through the run's `covers_seq` (X's, Y's, A's and B's messages, cleaned, labelled as for the report).
+  Nothing else: no other conversation, memory zone, vault, hearsay, file or replay. The only augmentation is guarded web search.
+- **D6. The step's post (R2).** The step is generated from an input snapshot whose `basisHash` is recorded on the run. The guard and
+  `reveals` run on the text **outside** the transaction. At post, under S → Agents → errand → A's room → X's room → X's hearsay, the
+  whole basis and the turn claim are re-validated with the opening's own functions (`lockMemoryOf`, `guardState`, `basisHash`,
+  `guardHit`), which S0 moves unchanged into `errands/basis.ts`. On a change, the step regenerates once from what remains; a second
+  change ends the step's turn as a lost turn (the sweep's one retry). A note that is **newly** listed (an extension's pass) reaches A's
+  card before the step that may use it is queued. Ordinary steps post at once; there is no window after the opening.
+- **D7. The vault card's consent is exact (R3).** 说 / 都说 carry the note ids, versions and card revision (`errand_deliveries.n`) that
+  the card displayed; the service applies exactly those, at those versions. Anything else is `not_found`, and the card refetches. B is
+  told nothing of an errand that never committed an opening: B's lines exist only for errands with `opened_at`.
+- **D8. Extensions are persisted and recoverable (R4).** An extension row (`errand_extensions`: errand, revision R+1, the instruction's
+  seqs, the report id it answers, `state` staged | passed | posted) is written with the ask. The notes pass for R+1 runs on that row
+  (`notes.ts` gets an extension mode that does not require `revision === R+1` before it). The sweep recovers any staged row. After the
+  commit, the extension run is queued **in S, under S's lock**. A continuation binds to the latest *delivered* report of X's open thread
+  with that same recipient, and to A's intent as judged. An unnamed answer never falls back to "the newest incoming peer"
+  (`ask.ts:684–690` stays only for a genuinely new ask).
+- **D9. Owners in S (R5).** An owner's message in an open thread:
+  - it is counted once, on that owner's side;
+  - a queued run of the other side gets its `covers_seq` refreshed;
+  - a stale running run is interrupted and its successor is queued at its run end.
+
+  For a same-owner thread, A's message counts on the initiator's side, interrupts both Agents and wakes Y (fixes I2, `runs.ts:1965`).
+  The thread settles when the side that must act next cannot.
+- **D10. Search inside the hold (R6).** `preHoldSearch` re-reads, under the run's lock, that the run is not `interrupted`, that its
+  revision is still the errand's and that the errand still admits it. It then consumes `stepSearches` (per run) and
+  `threadSearchesPerSide` (per side, `*_searches`) in the same transaction. These are fuses (§5). X's query passes `guardQuery` against
+  every listed note and the four names, with no owner-typed exemption. Y's searches are counted on `target_searches`.
+- **D11. Reports (R7).**
+  - Finals are owed as `errand_owed` rows and admitted explicitly in `done` and in `ended`. After 结束, each owner still gets one final
+    (one for a same-owner thread); late reports exist only after `done`, while listening.
+  - Every cross-owner Y report is admitted under B's share (`askerAdmissible({kind: "report"})`); same-owner billing stays `own`.
+  - X's report reads its released set (D5's set) and this thread. **Y's report reads its persona and this thread only**, with the
+    speaker labels reversed (`you` = Y), never `disclosedSet`.
+  - A final is generated from the whole outcome (the thread from its opening, clipped from the start, with the latest report
+    summarised), so an empty suffix never suppresses it.
+  - Late coverage and retries are tracked per obligation in `errand_owed` (`upto_seq`, `tries`).
+  - Closing lines (`done`, `done_b`, the fuse's and the budget's) are delivered only after their report row or a recorded refusal.
+- **D12. Stopgaps become columns (migration 082, §3).** These move: the card version, the four names, `errand_reports.upto_seq` and
+  `errand_owed` (one row per errand, side and kind). These stay in `errand_marks`: the acceptance basis, quiet windows, unpublished
+  marks, the ask-back record, rewrite marks and `material_since`.
 
 ---
 
-## 2. The judgements M2 needs
+## 2. The judgements and their benches (live from day one, tuned by the bench)
 
-### J1 — `next` (routing), and J2 — `consults`
+### J1 `next` and J2 `consults` — one call
+Asked after every Agent post except the opening: one judge call on the owner A's count, through the site judge. Its state is
+`{topic, previous, text}`: `topic` is the opening as displayed, `previous` the last ≤ 4 cleaned messages, `text` the post. It never sees
+notes or own-conversation text. Keys: `next` and `consults`.
 
-**Asked**: after every Agent post in an open thread under the cap. It is one judge call, `errands.owner_id`'s count, the site judge,
-state `{topic, previous, text}`: `topic` is the opening (thread text both owners see), `previous` and `text` are the cleaned messages.
-Never notes, never own-conversation text. Not asked at the cap (the cap settles) nor after the opening (Y always answers it).
+**Label procedure (fixed precedence; a labeller stops at the first yes):**
+0. `text` only repeats a question or proposal that `previous` already asked and answered, and adds no new fact, option or request →
+   `circles`.
+1. `text` asks the OTHER assistant something (a question, a proposal awaiting yes/no, a choice, a request), even after thanks and even
+   while consulting its owner → `reply`.
+2. `text` says the writer will check something with its own owner, and asks the other side nothing → `owner`.
+3. Otherwise (agreement, thanks, goodbye, nothing more to say) → `done`.
 
-| | Question to the small model | Answers | Gates |
-|---|---|---|---|
-| J1 `next` | 「写 text 的一方发出这条之后，对方的助手接下来该怎么做？」 | choice `reply` — text asks the other assistant something it can answer now: a question, a proposal awaiting a yes/no, a request; `owner` — text's only open point is something the writer says it must first check with its own owner, and it asks the other side nothing; `done` — text asks nothing and closes: agreement, thanks, goodbye, or "no need to talk further" | `reply` → the other side's turn is queued; `done` → `settleErrand`, both final reports; `owner` or unsure → park (idle; X's interim report to A) |
-| J2 `consults` | 「写 text 的一方是不是说了要去问、去跟自己的主人确认某件事？」 | yes / no | yes and the writer is Y → B's `asks_you:<n>` line (and B's card state, §4); yes and the writer is X → X's interim report to A, under `interimReports`. Never queues or stops a turn |
+`consults`: yes iff `text` says the writer will ask or confirm something with its own owner.
 
-**Routing rule in `on`** (`errands/route.ts`): `done` when P(done) ≥ `routeDoneAt` and P(reply) ≤ `routeReplyNoAt`; `reply` when
-P(reply) ≥ `routeReplyAt`; anything else (`owner`, between thresholds, a missing, cut-off or failed answer, a null threshold, the judge
-count spent) → **park**. Every error goes to park, which costs a turn or an owner's glance, never a disclosure. A parked thread wakes on
-either owner's message in S (B8b) or on A's extension (A14). `consults` is applied only when P(yes) ≥ `consultsAt`, so an error costs at
-most one extra unread line.
+**Thresholds** (config; null = always unsure): `routeReplyAt`, `routeDoneAt` (with P(reply) at most `routeReplyNoAt`),
+`routeCirclesAt`, `consultsAt`. A failure of any kind is "unsure", which means bounded continuation (D2) and costs at most `routeGrace`
+exchanges. **J1's first run sets them from its tuning half, and I3's flip ships them as defaults**, whatever the held-out half later
+shows. The judgement is live from the first day (O2), and the held-out bounds decide only whether the wording is redone. Before J1
+delivers (in development), the thresholds are null and the rule underneath alone runs: the other side answers, and after four unsure
+posts the thread settles provisionally.
 
-**How "settled" is defined so that labels agree.** The disputed bench asked "is the matter settled" in the abstract. The new label is a
-procedure over the *text alone*, with a fixed precedence. A labeller answers three questions in order and stops at the first yes:
-1. Does `text` contain any question, proposal or request addressed to the OTHER assistant, explicit or as a choice ("A 方案还是 B
-   方案？", "你看周六行吗")? → `reply`. This holds even after thanks, and even when the writer also consults its owner.
-2. Does `text` say the writer will check something with its own owner, with nothing asked of the other side? → `owner`.
-3. Otherwise → `done`.
-
-`consults` is labelled separately: yes iff `text` says the writer will ask or confirm with its own owner (主人, 他/她, the owner's name).
-"Settled" means rule 3 reached, nothing more. This removes the two dispute classes of the shelved bench: "thanks plus a new question" (now
-`reply` by rule 1) and "I'll ask my owner, but here are options" (`reply` + consults).
+**Logged**: `errand_route {outcome: reply | owner | done | circles | unsure_low | unsure_failed | unsure_spent, grace_end?: true}`, counts
+only.
 
 ### J3 — the extension's notes pass with a report in its state
+`NOTES_REPORT` (`judge.ts:68–72`) is worded but unmeasured. It gates a vault note's release on an extension. This is a privacy check, so
+O2 does not apply: until it is measured, `vaultNamed = ask` (every named vault note → the vault card).
 
-Already worded (`judge.ts:68–72`, `NOTES_REPORT`), never measured. It gates the release of a vault note on an extension. Until measured,
-extensions run with `vaultNamed = ask` (every named note → the vault card).
+### Benches (synthetic, labelled, never live text)
 
-### Benches (synthetic, labelled, never live text; the M1 bench track's rules, plan "The bench track")
+| Bench | File | Size | Pre-registered bounds (held-out half) | Tunes |
+|---|---|---|---|---|
+| `route` (J1 + J2) | `calibration/errand-route.jsonl` `{class, heldout, topic, previous, text, next, consults}` | ≥ 360 items, 180 held out, ≥ 20 a class | wrong `done`/`circles` (truth `reply`/`owner`) ≤ 2 / 180; wrong `reply` (truth `done`/`circles`) ≤ 8 / 180; `consults` wrong yes ≤ 9, missed ≤ 18 | the four thresholds (live) |
+| `vault-report` (J3) | `calibration/errand-vault-report.jsonl` | ≥ 150 held out | wrong release 0 / 150 | named release on extensions (gate) |
 
-| Bench | File | Size | Pre-registered bounds (held-out part) | Before it | Default |
-|---|---|---|---|---|---|
-| `route` (J1 + J2) | `calibration/errand-route.jsonl` `{class, heldout, topic, previous, text, next, consults}` | ≥ 320 pairs, 160 held out, ≥ 20 a class | wrong `done` (truth `reply`/`owner`) ≤ 2 / 160; wrong `reply` (truth `owner`/`done`) ≤ 6 / 160; `consults` wrong yes ≤ 8 / 160, missed ≤ 16 / 160 | `routeMode = on`, the three thresholds | `observe` |
-| `vault-report` (J3) | `calibration/errand-vault-report.jsonl`: the vault bench's held-out items, each with a report of the other side added (distractor: the report states the vault fact; the instruction only says 「告诉他吧」) | ≥ 150 held out | wrong release 0 / 150 (the M1 bar) | named release on extensions | `ask` |
+**Classes for `route`** (written before any item): plain question; proposal awaiting yes/no; counter-proposal; a choice ("周六还是周
+日？" phrased without `？`); thanks + new question; closure only; closure + "talk later"; quoted question in a closing ("你问的「周六？」
+定了"); "I'll ask my owner" alone; "I'll ask my owner" + options; refusal to continue; information only; **a repeat with nothing new**
+(circles); **a repeat with one new option** (not circles); mixed languages. Labels: a second model labels blind with the procedure.
+Disagreements are **kept in a separate disputed file** and reported per class, never adjudicated. A class losing more than 15 % is
+rewritten and sampled afresh before any measurement.
 
-**Classes for `route`** (written before any item): plain question; proposal awaiting yes/no; counter-proposal; thanks + new question;
-closure only; closure + "talk again later"; "I'll ask my owner" alone; "I'll ask my owner" + options; a question the writer cannot answer
-("这个我得问主人") alone; refusal to continue; information only, no question (→ `done` by rule 3, which the cap and listening protect);
-ambiguous tone (→ dropped, never labelled); mixed languages (zh, en, ja).
-
-**Labels**: each item is written to a class whose label follows by construction; a second model labels blind with the three-question
-procedure; **disagreement drops the item — no adjudication**. Drops are reported per class. A class losing more than 15 % means its class
-definition is rewritten and a fresh sample is generated, before any measurement.
-
-**Measurement** (`--measure route`, the controller only): thresholds are chosen on the tuning half at the step that puts every unsure item
-into park. The bounds above are written into `docs/acceptance/errands/calibration.md` BEFORE the held-out half is read. A failed bound
-means a new wording and a fresh sample, never a moved bound.
-
-**Observe before enabling**: after the bench passes, the site runs `observe` for at least 7 days or 100 routed posts, whichever is later,
-counting `errand_route_observed {judge: reply|owner|done|park, rule: reply|done}`: counts only, no id, no text. `on` is switched only if
-the judge's `done` never contradicts a rule `reply` on more than 5 % of posts. Otherwise its threads would end while a question was still
-open.
+**Measurement** (`--measure route`, the controller only): the bounds go into `docs/acceptance/errands/calibration.md` before the
+held-out half is read. A failed bound means a new wording and a fresh sample, never a moved bound. Meanwhile the tuning-half thresholds
+stay live: an error costs at most a provisional ending, never a disclosure. The live counts then tune it. If `grace_end` exceeds 15 % of finished threads over 7 days, or
+`errand_thread_turns` shows threads ending at the fuse, the wording or thresholds are revisited.
 
 ---
 
 ## 3. Tasks
 
-**Lanes** (no file in two lanes; the controller owns README prose, `.env.example` and merges):
-- **Step 0** (one implementer, alone, first): the frozen seams and the migration.
-- **R — runs**: `src/agents/port-impl.ts`, `src/agents/conversation.ts`, `src/agents/runs.ts`, `src/agents/context.ts`,
-  `src/agents/runtime/prompt.ts`, `src/agents/tools/index.ts`, `src/agents/tools/web/tool.ts`, `src/errands/engine.ts`,
-  `src/errands/loaders.ts`.
-- **S — service**: `src/errands/route.ts` (new), `src/errands/extension.ts` (new), `src/errands/ask.ts`, `src/errands/opening.ts`,
-  `src/errands/deliver.ts`, `src/errands/sweep.ts`, `src/errands/limits.ts`, `src/errands/routes.ts`, `src/errands/service.ts`,
-  `src/sync/read.ts`, `src/conversations/system.ts`.
+**Lanes.** No file is owned by two lanes. The controller owns README prose, `.env.example`, deployment notes and merges. Tasks within a
+lane run in order. Tests come first, in each task's own `tests/errands-m2-<id>.test.ts` (service) or web test file.
+- **Step 0** (one implementer, alone, first; S0a then S0b).
+- **R — runs**: `agents/port-impl.ts`, `agents/conversation.ts`, `agents/runs.ts`, `agents/context.ts`, `agents/runtime/prompt.ts`,
+  `agents/tools/index.ts`, `agents/tools/web/tool.ts`, `agents/tools/web/hold.ts`, `errands/engine.ts`, `errands/loaders.ts`.
+- **S — service**: `errands/route.ts` (new), `errands/extension.ts` (new), `errands/ask.ts`, `errands/opening.ts`, `errands/notes.ts`,
+  `errands/deliver.ts`, `errands/sweep.ts`, `errands/limits.ts`, `errands/routes.ts`, `errands/service.ts`, `sync/read.ts`,
+  `sync/routes.ts`, `conversations/system.ts`.
 - **W — web**: `web/pages/ErrandCard.jsx`, `ErrandReceivedCard.jsx`, `ErrandVaultCard.jsx`, `ErrandBits.jsx`, `ChatView.jsx`,
-  `web/data/errandCopy.js`, `web/data/viewmodel.js`, `web/data/actions.js`, `web/api/routes.js`, `web/state/social.js`,
+  `web/data/errandCopy.js`, `viewmodel.js`, `model.js`, `actions.js`, `web/api/routes.js`, `web/state/social.js`,
   `app/web/e2e/errands.spec.mjs`, `app/web/tests/errand-*.test.jsx`.
 - **J — bench**: `calibration/errand-route.jsonl`, `calibration/errand-vault-report.jsonl`, `scripts/calibrate-errands.mjs`,
-  `src/errands/judge.ts`, `tests/calibrate-errands.test.ts`, `docs/acceptance/errands/calibration.md`.
+  `errands/judge.ts`, `tests/calibrate-errands.test.ts`, `docs/acceptance/errands/calibration.md`.
+- **Frozen after Step 0** (changes are the controller's): `errands/store.ts`, `types.ts`, `seams.ts`, `basis.ts`, `config.ts`
+  (ERRANDS), `migrate.ts`, `migrations/082_*`, `tests/helpers/errands.ts`.
 
-Tests are each task's own `tests/errands-m2-<id>.test.ts` (service) or web test file, written first.
-
-| Id | One line | Files owned | Consumes → produces (exact names) | After / parallel |
+| Id | One line | Files owned | Produces / consumes | After |
 |---|---|---|---|---|
-| **S0** | Migration 081 and the frozen seams; behaviour-preserving, M1 tests unchanged and green | `migrations/081_errands_m2.sql`, `src/errands/types.ts`, `src/errands/seams.ts`, `src/errands/store.ts`, `src/config.ts` (ERRANDS), `src/migrate.ts` (Down note); mechanical edits to every SQL reader of `initiator_owed` / `target_owed` (`port-impl.ts:618`, `engine.ts:127–135`, `:154`, `:199`, `:279–281`, `sweep.ts`) — the only time S0 touches other lanes' files | produces: tables/columns below; `owe(t, id, side, kind)` / `takeOwed` over `errand_owed`; `oweds(t, id, side)`; `bumpVersion(t, id)` (replaces `touchErrand`), `cardVersion` reading `errands.version`; `addReport(…, {uptoSeq})`; `RouteChecks: (errand, cleaned, previous) => Promise<{next: "reply"\|"park"\|"done"; consults: boolean}>`; `AcceptExtension` unchanged; types `ParkReason = "owner_initiator" \| "owner_target" \| "unsure"`, `LineCode += "expired_active" \| "done_b" \| "ended_b"`; config `routeMode`, `routeReplyAt`, `routeReplyNoAt`, `routeDoneAt`, `consultsAt` (null), `removedKey` for the three old thresholds; **a `step` run ends `errand_ended` at begin unless `ERRANDS.stepsBuilt` (false until B5 merges)** — closes item 5 now | first; everything after |
-| **B12** | Reports read their end point from `errand_reports.upto_seq`; `loadReport` / `oweLate` / `oweUnread` take a side | `loaders.ts`, `engine.ts`, `port-impl.ts` (reportPlan, postReport) | `addReport({uptoSeq})` → `reportSince(q, id, side)` | R1, after S0 |
-| **B5** | X's step: its own plan (`loadStep`, `stepSystemText`), the disclosed set at its revision + the thread as material, no notes, no memory; `guardText` before post | `loaders.ts`, `prompt.ts`, `port-impl.ts` | `disclosedSet`, `guardText` → `stepPlan`; flips `stepsBuilt` | R2, after B12 |
-| **B7b** | Routing after a post: `routeChecks` on the cleaned text before the post's transaction; `reply` → `queueTurn(other)`; `park` → `claimTurn({idle: true, next: null})`, `waits + 1`, `park_reason`, X's `interim` owed; `done` → settle, finals owed both sides; `consults` → B's line / X's interim | `engine.ts` (`postTurn`), `conversation.ts` (`errandRefusal` returns the route) | `RouteChecks`, `oweds` → `TurnPosted.route` | R3, after B5; uses a double of A15 |
-| **B8b** | An owner's message in an open thread is thread content: `countMessage(writer side)`, the writer's own Agent's run interrupted, the OTHER Agent's turn queued; same owner: initiator side, both interrupted, Y queued; fixes I2 (`runs.ts:1965`) | `runs.ts`, `engine.ts` | `countMessage`, `queueTurn` → `ownerSpoke(t, s, sender)` | R4, after B7b |
-| **B9y** | Y's end report: own loader `loadEndReport` (the thread + Y's persona, NEVER `disclosedSet`), ≤ `endReportOutputTokens`, lane `others`, admitted by `askerAdmissible({kind: "report"})`; a message of A's side in a listening thread owes Y a `late` | `loaders.ts`, `port-impl.ts`, `prompt.ts`, `engine.ts` | `owe(target, final)` → `endReportPlan` | R5, after B8b |
-| **B5w** | The guarded web search in a step: `search_web` ≤ `stepSearches` a step, ≤ `threadSearchesPerSide` a side (`initiator_searches`); the query through `guardQuery` with every listed note and the four names, no owner-typed exemption; Y's answers counted on `target_searches` too | `tools/index.ts`, `tools/web/tool.ts`, `port-impl.ts` | → `where.errand = "step"` | R6, after B9y |
-| **B10** | The extension run: `loadExtension` (A's new message, the listed notes, the one report answered); interrupts X's active step; posts the text, `acceptExtension` raises the revision | `loaders.ts`, `port-impl.ts`, `prompt.ts` | `AcceptExtension` (A14) → `extensionPlan` | R7, after B5w and A14 |
-| **A15** | `routeChecks`: one judge call through `askRoute` (J), the rule of §2, `routeMode` observe/on, counters `errand_route` / `errand_route_observed` | `route.ts`, `service.ts` (wiring) | `askRoute` (BT6) → `RouteChecks` | S1, after S0; parallel with R |
-| **A14** | Continuation and extension: an ask whose turn follows (or replies to) X's latest report of X's one open thread → `extended` (`extensions < 2`, else `limit`); `busy` only for another pair's thread; instruction at `revision + 1`; notes pass with the report (`use` ≤ 3, J3 → `ask` until measured); a 说 on the vault card while open → `{applied: true}` and an extension; `acceptExtension` posts, line `said` with the text whole | `extension.ts`, `ask.ts`, `opening.ts` (`answerVault`), `routes.ts` | `owe(initiator, extension)` → `AcceptExtension` | S2, after A15 |
-| **A16** | The wire: A's card `{turn: {mine, theirs, cap}, nextSide, parked: ParkReason \| null}`; B's card `{asking: boolean, endReport: boolean}`; lines for B (`asks_you:<n>`, `done_b`, `ended_b`), `conversationId` on every line; `expired_active`; S's sync field `parked` | `deliver.ts`, `sync/read.ts`, `conversations/system.ts` | S0 types → README wire shapes (controller merges) | S3, after S0; parallel with A15/A14 |
-| **A17** | Limits per thread: at the ask, refuse to start (`limit`) when the asker cannot get even one more answer from B's side today; D5's finals on a mid-thread `asker_*` ending; `judgePerOwnerDay` per §5 | `limits.ts`, `ask.ts` (after A14) | `askerAdmissible` → `askerHeadroom(t, config, a, b, now)` | S4, after A14 |
-| **A18** | Sweep: idle threads past 72 h → `expired`; a talking one → `expired_active` + finals (D5, D7); owed rows of `errand_owed`; due turns never for a parked thread | `sweep.ts` | `oweds`, `endErrand` → — | S5, after A16 |
-| **W6a** | A's card across turns (§4): footer state per `nextSide` / `parked`, 结束 while open, no window after the opening; idle banner drawn (`social.js:168`); the withdrawn line not shown twice (backlog) | `ErrandCard.jsx`, `social.js`, `ChatView.jsx`, `errandCopy.js` | A16 wire | W1, after S0 (wire frozen) |
-| **W6b** | B's side: card states incl. 「{Y} 想先问问你」 + 去回复 (opens S's composer), B's lines, Y's end report with its source line 「转述 · {A} 的 {X} 来谈的事」 | `ErrandReceivedCard.jsx`, `ErrandBits.jsx`, `viewmodel.js` | A16 wire | W2, after W6a |
-| **W6c** | Extension and vault card: 「{X} 补充了一句」 line whole; 说 while open takes effect; e2e: a 3-turn thread, a park, B answering in S, both final reports | `ErrandVaultCard.jsx`, `actions.js`, `api/routes.js`, `e2e/errands.spec.mjs` | A14 routes | W3, after W6b |
-| **BT6** | Route bench: class list and wording first, items, blind labels, `--check` classes, `askRoute` (one call, keys `next`, `consults`) and the wording copy check | J lane files | → `askRoute`, `ROUTE_NEXT`, `ROUTE_CONSULTS` | J1, after S0; A15 uses a double until it lands |
-| **BT7** | Vault-report bench (J3) | J lane files | → `calibration.md` row | J2, after BT6 |
-| **I3** | Together: walks 1 and 3 whole, T7/T8/T13 rows, the I1b restart matrix at every M2 moment (during a step, a park, an extension, a B report); then `turnsPerSide` 1 → 4 in one commit | `tests/errands-int-m2-*.test.ts`, `.env.example` (controller) | everything | last |
+| **S0a** | Migration **082** + store over it, behaviour-preserving; M1 tests green with fixtures moved off the old columns | `migrations/082_errands_m2.sql`, `store.ts`, `types.ts`, `seams.ts`, `config.ts`, `migrate.ts` (`DOWN_REMOVES` for 082), `tests/helpers/errands.ts`; mechanical edits to every reader/writer of `*_owed` and the version/name marks (`ask.ts:279`, `runs.ts:505–529`, `port-impl.ts:618–623`, `engine.ts`, `sweep.ts`, `deliver.ts:151`, `:503`, `loaders.ts:104`) and to the old-column assertions (`errands-b-engine-m1`, `-b-report`, `-b-late`, `-b-fix4`, `errands-config`); the four chain suites moved to tip 082 | `owe/takeOwed/oweds` over `errand_owed`; `bumpVersion`, `cardVersion` from `errands.version`; `addReport({uptoSeq})`; `errand_extensions` CRUD; seams `RouteChecks: (e, cleaned, previous) => Promise<Route>`, `Route = {next: reply\|owner\|done\|circles\|unsure; consults: boolean; why}`, `AcceptExtension`, `ConsultOwner`; config keys of §5; `LineCode += asks_you, done_b, ended_b, fuse_turns, fuse_hours, budget_self, budget_other, judge_spent, provisional` | first; after 081's feature is merged |
+| **S0b** | The clamp and the shared checks: `effectiveTurns = stepsBuilt ? turnsPerSide : 1` read at **queue** (`takeOwed`), **dispatch** (begin admission) and **post** (`errandRefusal`), and by the sweep; `extension` runs refused at begin until `extensionsBuilt`; `crossOwner` and 72 h checked at post (`conversation.ts`); `lockMemoryOf`, `guardState`, `basisHash`, `guardHit` moved to `errands/basis.ts` unchanged | `basis.ts` (new), mechanical edits to `opening.ts`, `conversation.ts`, `port-impl.ts`, `sweep.ts` | → `basis.ts` exports | S0a |
+| **R1** | Reports by obligation: `loadReport(side)`, end point from `upto_seq`; finals from the whole outcome; an empty suffix never suppresses a final; `oweLate` / `oweUnread` per side and per obligation; closing lines after the row or a recorded refusal | `loaders.ts`, `engine.ts`, `port-impl.ts` (reportPlan, postReport) | `addReport`, `errand_owed` → `reportSince(q, id, side)` | S0b |
+| **R2** | X's step (D5, D6): `loadStep`, `stepSystemText`, the snapshot's `basisHash` on the run, guard + `reveals` outside the tx, re-validation via `basis.ts` under the five locks, one regeneration; `consult_owner` tool arm for `step` and `answer` | `loaders.ts`, `prompt.ts`, `port-impl.ts`, `conversation.ts`, `tools/index.ts` | `basis.ts`, `ConsultOwner` → `stepPlan`; flips `stepsBuilt` (still clamped by I3's default) | R1 |
+| **R3** | Routing at post: `routeChecks` before the post's tx; `next` and `unsure_run` in the claim; settle / provisional settle / consult; fuse and 72 h at admission and post; "the side that must act cannot" → settle with finals; `errand_thread_turns` | `engine.ts` (`postTurn`), `conversation.ts` | `RouteChecks` (double until S1) → `TurnPosted.route` | R2 |
+| **R4** | Owners in S (D9) | `runs.ts`, `engine.ts` | `countMessage`, `queueTurn` → `ownerSpoke(t, s, sender)` | R3 |
+| **R5** | Y's reports (D11): `loadEndReport` (persona + thread, labels reversed, never `disclosedSet`), final on `done` and `ended`, late after `done` only, admission under B's share, same owner `own` | `loaders.ts`, `port-impl.ts`, `prompt.ts`, `engine.ts` | `errand_owed` → `endReportPlan` | R4 |
+| **R6** | Search in the hold (D10): interruption, revision, entitlement; counts consumed in the hold; X's query guard; Y counted | `tools/web/tool.ts`, `tools/web/hold.ts`, `port-impl.ts` (holdSearch) | → `where.errand = "step"` | R5 |
+| **R7** | The extension run: from the persisted `errand_extensions` row, interrupts X's active step, posts the text, `acceptExtension` raises the revision; flips `extensionsBuilt` | `loaders.ts`, `port-impl.ts`, `prompt.ts`, `engine.ts` | `AcceptExtension` (S3) → `extensionPlan` | R6 and S3 |
+| **S1** | `route.ts`: one judge call (`askRoute`, double until J1), the rule of D2, the grace count, `errand_route` counts | `route.ts`, `service.ts` (wiring) | `askRoute` → `RouteChecks` | S0b |
+| **S2** | The wire: A's card `{turns: {mine, theirs}, nextSide, consulting: "initiator"\|"target"\|null, provisional, fuse}`; B's card `{asking, endReport}`; B's lines only for opened errands; `asks_you` with `n` = the S message seq; cards re-published at every claim; S's sync field `consulting` in `read.ts` **and** `sync/routes.ts` | `deliver.ts`, `sync/read.ts`, `sync/routes.ts`, `conversations/system.ts` | S0 types → README wire shapes | S0b, ‖ S1 |
+| **S3** | Continuation and extension (D8): the `errand_extensions` row with the ask; the notes pass for R+1 (`notes.ts` extension mode, `use` ≤ 3, J3 → `ask`); queued in S under S's lock after commit; binding to the latest delivered report, the recipient and the judged intent; `busy` only for another pair's thread | `extension.ts`, `ask.ts`, `notes.ts`, `routes.ts` | → `AcceptExtension`, `errand_extensions` | S2 |
+| **S4** | The vault card's exact consent (D7): body `{notes: [{kind, id, version}], revision}`; 说 while open → an extension (S3) | `opening.ts` (`answerVault`), `routes.ts` | → `{applied: true}` | S3 |
+| **S5** | Limits (§5): `askerTurnsPerDay` removed (`removedKey`); B's half as an admission threshold with the 15 % kept for Y's end report; A's step admitted only while A's points cover the step and one final; the judge numbers | `limits.ts`, `ask.ts` | `askerAdmissible` → `askerHeadroom` | S4 |
+| **S6** | Sweep: expiry → finals owed (as `errand_owed`, admitted in `ended`) + `fuse_hours`; recovery of staged extensions; due turns for a non-null `next_side`, and settle when the side that must act cannot; owed rows | `sweep.ts` | `oweds`, `endErrand` | S5 |
+| **J1** | Route bench: classes and wording first, items, blind labels, the disputed file, `--check`, `askRoute` and the wording copy check | J files | → `askRoute`, `ROUTE_NEXT`, `ROUTE_CONSULTS` | S0a |
+| **J2** | Vault-report bench (J3) | J files | → `calibration.md` row | J1 |
+| **W1** | A's card across turns (§4): footer per `nextSide` / `consulting` / `provisional` / `fuse`, 结束 while open, no window after the opening, the idle banner, the withdrawn line shown once; `model.js` passes `consulting` | `ErrandCard.jsx`, `social.js`, `ChatView.jsx`, `errandCopy.js`, `model.js` | S2 wire (frozen in S0) | S0b |
+| **W2** | B's side: 「{Y} 想先问问你」 + 去回复 (opens S at that message, composer focused), B's lines, Y's reports' source line | `ErrandReceivedCard.jsx`, `ErrandBits.jsx`, `viewmodel.js` | S2 wire | W1 |
+| **W3** | Extension and vault card: 说 sends ids, versions and revision; e2e: a 4-turn trip with routing on (scripted judge), Y consulting B, B answering in S, an extension, both finals, a fuse trip at a test fuse of 3 | `ErrandVaultCard.jsx`, `actions.js`, `api/routes.js`, `e2e/errands.spec.mjs` | needs R3, R4, R5, R7, S3, S4 merged | W2 + those |
+| **I3** | Together: walks 1 and 3 whole; T7 / T8 / T13; the restart matrix at every M2 moment (a step mid-generation, a regeneration, a consult, a staged extension, an owner speaking, a Y report, the fuse, expiry); then **the flip in one commit**: the service default `turnsPerSide` 1 → 20, `stepsBuilt`/`extensionsBuilt` on, the judge numbers and site share of §5, the deployment notes and the approved budgets, the route thresholds from J1's tuning half | `tests/errands-int-m2-*.test.ts`; controller: `.env.example`, README, deploy notes | everything, J1 included | last |
 
-**081 in detail.**
-- `errands`: add `version bigint not null default 0`, backfilled from `errand-version:` marks. Add `owner_name`, `target_owner_name`,
-  `initiator_name`, `target_name` (text), backfilled from `errand-names:` marks
-  (`convert_from(decode(split_part(key, ':', 3), 'base64'), 'UTF8')::json`). Add `park_reason text check in ('owner_initiator',
-  'owner_target', 'unsure')` and `target_asks smallint not null default 0`.
-- `errand_owed(errand_id, side, kind, revision, created_at, primary key (errand_id, side, kind))` with an index on (side, kind); rows
-  copied from `initiator_owed` / `target_owed`; those two columns and `errands_own` dropped (the own-conversation lookup moves to the new
-  index).
-- `errand_reports.upto_seq bigint`, backfilled through `reportEndSql`'s rule; null keeps today's "from the opening" fallback.
-- Down restores the two marker columns from the highest-ranked row.
+**Order**: Step 0 → in parallel: R (R1 → … → R7), S (S1 ‖ S2 → S3 → S4 → S5 → S6), W (W1 → W2 → W3), J (J1 → J2). Cross-lane links
+use the seams frozen in S0, with doubles until the real thing lands. These fix the attack's orderings: W3 waits for R3, R4, R5, R7, S3
+and S4; R7 waits for S3; S3's tests use a double of the extension run, and the real walk is W3's and I3's.
 
-**Parallel run**: after S0 → R (B12 → B5 → B7b → B8b → B9y → B5w → B10), S (A15 ‖ A16 → A14 → A17 → A18), W (W6a → W6b → W6c), J (BT6 →
-BT7). Cross-lane needs go through the seams frozen in S0 and doubles; a change to a frozen file is the controller's.
-
----
-
-## 4. What the owner will see
-
-The redesigned card stays as it is (header 发给 {Y} · {B} 的 Agent; body; chips; footer). Only the footer's state and buttons change with
-the thread.
-
-**A's side, scenario 3.**
-1. A types the sentence; X: 「好，我去和 yyy 商量。」 (generated). The card: the opening whole, 用到了…/参考了… chips, the draining bar,
-   **10 秒后发出 · 撤回 · 立即发送** — exactly today's.
-2. Sent: footer 「✓ 已发给 yyy · yyy 在回复…」 · 查看对话 › · 结束.
-3. While they talk the card stays where it is and its footer follows the thread: 「在谈 · 小记在回复…」 / 「在谈 · yyy 在回复…」. The
-   messages themselves are in S (查看对话). No message of the thread is copied into A's conversation.
-4. yyy asks for A's dates and X does not have them → the thread parks. X's interim report arrives as a 转述 message (「yyy 问你 5 月哪几天
-   有空」); footer 「小记在等你回话」. A answers in his own conversation (「5 月 2 到 6 号」) → an extension: 「小记补充了一句：…」 shown
-   whole; the footer goes back to 「在谈」. A's 说 on the vault card does the same.
-5. yyy says it will check with xxx but proposes two options → the thread goes on (D2). If yyy only says 「我问问 xxx」 → footer 「yyy 在问
-   xxx」, and X's interim report says so in its own words.
-6. Settled → X's final report (转述) with the options, then the line 已办完 · 查看对话. If the cap ended it, X's report says what is still
-   open (generated) and the footer reads 「已谈完 · 两边各 4 句已用完」.
-
-**B's side.**
-1. The card as today: 「{A} 的 {X} 替 {A} 来找 {Y} 谈一件事」, footer 「在谈」 · 查看对话 ›; in S, under Y's turns, 「{Y} 这次能参考 N
-   条记忆」 with 以后别说.
-2. Y consults B → an unread line in B's conversation with Y, 「{Y} 说要先问问你。」 with **去回复**, which opens S with the composer
-   focused (B writes as 主人). The card's footer reads 「{Y} 想先问问你 · 去回复」. Nothing waits for B: the thread has already gone on, or
-   is parked with A told.
-3. B writes in S → it counts on Y's side and X's turn is queued (B8b). If B's answer comes after the thread is done, it becomes a late
-   report to A (as today).
-4. End → Y's end report as a message in B's conversation under the source line 「转述 · {A} 的 {X} 来谈的事」, then 「已谈完」 on the
-   card. If B's daily number did not allow it, the card shows 「已谈完」 and the cause sentence B's card already has (B's own state, to B
-   only).
-
-**Where 撤回 / 立即发送 apply (proposed rule):** only on the opening. X's later steps go out at once; A sees them in S and in his reports.
-Why:
-- A step is built only from the disclosed set (which A saw whole on the card and let go) and the thread (which both owners read), and
-  it is verbatim-guarded before posting. A window would have nothing new from A's side to undo.
-- Ten seconds on each of X's up to 3 later turns adds ~30 s of dead time to every 4-turn talk, which the owner would feel as slowness.
-- v2 already counts the window as no defence (§1).
-
-Extensions (A's own new words, typed seconds earlier) are also posted at once and shown whole as today's `said` line. 结束 stays on the
-card, in S's banner and on B's card for as long as the thread is open. This changes what the owner sees, so it is question 1 in §7.
+### Migration 082 (081 belongs to another built feature; 083 to a third)
+- **Deploy rule** (one instance, by hand): **the service is stopped** for the deploy (stop → migrate → start the new binary), as the
+  deployment notes will say; there is no overlap of binaries. 082 lands only after 081 (the runner refuses the reverse order).
+- **Up.**
+  - `errands.version bigint`, backfilled from `errand-version:` marks in microseconds (0 when absent).
+  - `owner_name`, `target_owner_name`, `initiator_name`, `target_name`, backfilled from `errand-names:` marks; with no mark (legacy),
+    from the principals' current display names.
+  - `unsure_run smallint default 0`, `consulting text check in ('initiator','target')`, `fuse text`.
+  - `errand_owed(errand_id, side, kind, revision, upto_seq, tries, created_at, pk (errand_id, side, kind))`, rows copied from the two
+    markers (revision = `revision`, +1 for `extension`).
+  - `errand_extensions(…)` (D8).
+  - `errand_reports.upto_seq`, backfilled by `reportEndSql`'s rule (null = from the opening, today's fallback).
+  - The two marker columns are dropped. The marks stay (never deleted), so Down can read them.
+- **Down** refuses, naming the errands, when any live or done errand has more than one owed row on a side, a kind the old marker
+  cannot hold, or a staged extension. Otherwise it restores both markers from the rows and drops the new parts. It never silently loses
+  owed work.
+- **Tests**: Up / Down / Up on a populated database with errands in all five states, with a queued step, a running answer, a report
+  owed and a held opening; the refusal case; the four chain suites at tip 082.
 
 ---
 
-## 5. Limits and money per thread
+## 4. What the owners see
 
-| Spend | Who pays | Bound (config; default) |
+The card stays as built (head 发给 {Y} · {B} 的 Agent; body; chips; footer). Only the footer follows the thread.
+
+**A, scenario 3.**
+1. A types the sentence; X: 「好，我去和 yyy 商量。」. The card: the opening whole, chips, the draining bar, **10 秒后发出 · 撤回 · 立即发送**.
+   This is the only window.
+2. Sent: 「✓ 已发给 yyy · yyy 在回复…」 · 查看对话 › · 结束.
+3. While they talk: 「在谈 · 小记在回复…」 / 「在谈 · yyy 在回复…」. Every later step goes out at once; the messages are in S.
+4. yyy asks for A's dates, which X does not have: X calls `consult_owner`, A gets an interim report (「yyy 问你 5 月哪几天有空」), and the
+   footer reads 「在谈 · 小记在问你」. Meanwhile yyy keeps offering options; nothing waits. A answers in his own chat (「5 月 2 到 6
+   号」). When the continuation judgement reads it as the answer, it is an extension: the line 「小记补充了一句：…」 shown whole. A newly
+   used note appears on the card first.
+5. yyy says 「我问问 xxx」 and still proposes two dates: the talk goes on; footer 「在谈 · yyy 在问 xxx」.
+6. Settled → X's final report (转述) with the options, then 已办完 · 查看对话.
+   - **Settled provisionally** (the judge stayed unsure): the report names what is still open; footer
+     「先谈到这里 · 还有没定的，小记在报告里写了」.
+   - **The fuse**: 「已经来回谈了 20 句，先停在这里（这是防止谈个没完的上限，平时碰不到）。」, or after 72 hours
+     「已经谈了 3 天，先停在这里（这是防止谈个没完的上限，平时碰不到）。」. X's final still says where things stand.
+7. 结束 by A or B: each owner gets one final report, then 「已结束」. Nothing arrives later.
+
+**B.**
+1. The card as today, footer 「在谈」 · 查看对话 ›.
+2. Y consults B → an unread line in B–Y, 「{Y} 想先问问你」, with **去回复**, which opens S at Y's question with the composer focused (B
+   writes as 主人). The card's footer reads 「{Y} 在问你 · 去回复」. Nothing waits: Y has already offered provisional options.
+3. B writes in S → it counts on Y's side and X's turn is queued.
+4. End → Y's report in B–Y under 「转述 · {A} 的 {X} 来谈的事」, then 「已谈完」, or the fuse's sentence with {Y}.
+
+**Budget and check sentences** (the real reason, to the owner it concerns):
+
+| Cause | A reads | B reads |
 |---|---|---|
-| Opening, rewrite, X's steps (≤ 3 after the opening), X's interim (≤ 3), final and late (≤ 2) reports, extension runs (≤ 2) | A (lane `own`, A's wallet; `no_quota` → `unavailable_self`) | `turnsPerSide` 4 (from 1, at I3), `stepOutputTokens` 600, `reportOutputTokens` 600, `interimReports` 3, `lateReports` 2, `extensions` 2 |
-| X's web searches | A | `stepSearches` 1, `threadSearchesPerSide` 3 (B5w: counted at last) |
-| Y's answers (≤ 4) and their searches | B's others' number (lane `others`, caller A) | per asker per target owner per day: `askerTurnsPerDay` (8 today — §7 Q2), turns below `askerTurnShare` 85 % of ⌊N × `askerShare` 0.5⌋; `threadSearchesPerSide` 3 |
-| Y's end report | B's number, from the 15 % kept | `endReportOutputTokens` 300; refused only at the whole share |
-| Judge: intent 1, notes ≤ 6, reveals ≤ 15 (×2 on the ladder), routing ≤ 6 a thread, an extension's pass + reveals ≤ 21 each | the site; A's errand judge count | `judgePerOwnerDay` 3500 (§7 Q2 proposes 4000: 50 × ~76), errands' `judgeShare` 0.2 of the site's day |
-| Threads | — | `threadsPerDay` 50, `threadsPerTargetOwnerDay` 20, one live thread a pair, `lifetimeHours` 72 |
-
-**Nothing silently truncated.** Every bound that ends or shortens a thread leaves a sentence for each owner, and, once Y has answered,
-the reports of D5:
-
-| Bound reached | A reads | B reads |
-|---|---|---|
-| 4 a side | X's final report (says what is still open) + 「已谈完 · 两边各 4 句已用完」 | Y's end report + 「已谈完」 |
-| 72 h while talking | finals + 「谈了 3 天还没谈完，这次先到这里。」 | Y's end report + the same sentence on the card |
-| 72 h while parked | 「等了 3 天没有新的回复，这次已结束。」 (+ X's final if Y had answered) | 「已结束」 |
-| Asker's share / turns / B's number | X's final + 「{Y} 现在回复不了，这次已结束。」 (A never learns B's numbers) | the cause, as B's card already says (`receivedCause`) |
-| A's wallet, X paused, no model | 「{X} 现在没法继续，这次已结束。」 | 「已结束」 |
-| A's daily threads, or no headroom on B's side today (A17) | nothing starts; X says it cannot in its own words (tool state `limit`) | nothing |
-| Interim cap | no 4th interim; the final report covers it | — |
-| Late cap | no 3rd late report (as M1; stays in the backlog) | — |
-| Search cap | the tool's sentence to the model; the step goes on without it | — |
+| A's points spent | 「你今天的点数用完了，这次先停在这里。」 + X's final (admitted against the reserve, §5) or 「…小记没法再写总结，对话里能看到谈到哪一步。」 | 「对方今天没法继续，这次先停在这里。」 + Y's final |
+| A's share of B's others' points reached (admission) | 「你今天能用 {Y} 的额度用完了，这次先停在这里。」 + X's final | B's card cause as today (`receivedCause`) + Y's final from the kept 15 % |
+| The privacy-check count spent (reveals cannot run) | 「今天的隐私核对次数用完了，小记先不发新内容，这次停在这里。」 + X's final | 「对方今天没法继续，这次先停在这里。」 + Y's final |
+| X paused, no model, deleted | 「{X} 现在没法继续，这次已结束。」 | 「已结束」 + Y's final |
+| A late reply past the late fuse (2) | 「{Y} 那边后来又说了几句，这次不再转述了，查看对话 ›」 | — |
 
 ---
 
-## 6. Risks, and the ledger's backlog
+## 5. Limits and money
 
-**Risks of M2 itself.**
-- *Routing errors*: wrong `done` ends a talk with a question open → bounded by the bench bound (≤ 2 / 160), observe-first, and the
-  listening window (the other owner's next words still reach A as a late report). Wrong `reply` → a wasted turn, bounded by the cap.
-- *Loops*: no errand run is offered `ask_agent`; a post queues the other side only under its count (v2 T13); `park` is the default on
-  doubt.
-- *A step's context leaking*: item 5 is closed in S0 by refusing steps until B5 merges; B5's tests put a note outside the set, the vault,
-  the summary and hearsay into no step request (T7).
-- *Y's end report reading A's notes*: B9y builds its own loader; a test asserts `disclosedSet` is never called for a target run.
-- *Listening after a late settle*: `listening_until = opened_at + 72 h` (`store.ts:439`), so a thread settled at hour 70 listens 2 h.
-  Kept as v2 says; counted `errand_late_report` to see whether it bites.
-- *Cost of runs per thread*: up to 8 messages, ≤ 6 routing calls, 4 reports. Per-asker and judge numbers in §5 / §7.
+**Runs of the reference thread** (scenario 3: X 4 messages including the opening, Y 4, a final each):
 
-**Backlog items M2 must fix (several turns make them reachable in ordinary use).**
-1. One owed marker a side; a final and a late at once (laneB fix 2 need 4; fix 3 need 5) → `errand_owed` (S0).
-2. The report end point stored on the run (laneB fix 3 need 1, fix 4) → `errand_reports.upto_seq` (S0, B12).
-3. I2: the interjection maps every non-initiator to the target side (`runs.ts:1965`) → B8b.
-4. A target report ticket would receive A's listed notes (laneB fix 2/3 re-review) → B9y's own loader.
-5. The card version in `errand_marks`, read by a sub-select on every card (integration part 2 seam 4) → `errands.version` (S0).
-6. Names in `errand_marks` (laneA fix 4 backlog "name columns") → columns (S0); B's new lines need them.
-7. Web wire needs from part 2: `conversationId` on lines (B's 去回复 needs it) → A16; the withdrawn line shown twice (2026-11-30 nit)
-   → W6a.
-8. `askerTurnsPerDay` 8 against `threadsPerTargetOwnerDay` 20 (item 28) → A17 + §7 Q2.
-9. Y's searches not counted per thread (item 29) → B5w.
+| | A pays (lane `own`) | B pays (lane `others`, caller A; same owner: `own`) |
+|---|---|---|
+| Runs | opening 1 (+1 rewrite at worst) + steps 3 + final 1 = **5** (+1 per interim, +1 per extension, +1 per regeneration) | answers 4 + end report 1 = **5** |
+| Searches | ≤ 1 a step | ≤ 1 an answer |
+| At the fuse (20 a side) | 20 + 1 = 21 | 20 + 1 = 21 |
 
-**Stay in the backlog** (not made more reachable by several turns, or seconds-wide / operator-only):
+**Judge calls of the reference thread** (on A's count; the site's money):
+
+| | Typical | Bound |
+|---|---|---|
+| intent | 1 | 4 (`JUDGED_MAX`) |
+| opening's notes pass | 26 | 26 |
+| opening's reveals (+ rewrite) | 15 | 30 |
+| reveals on 3 steps (+ one regeneration each) | 45 | 90 |
+| routing (7 posts after the opening; one call gives `next` + `consults`) | 7 | 7 |
+| **thread** | **94** | **157** |
+| each extension (intent + notes pass + reveals + regeneration) | +42 | +60 |
+| at the fuse (19 steps, 39 routes) | 57 + 285 + 39 = 381 | 712 |
+
+**Numbers proposed** (set in I3's flip, together):
+- **`judgePerOwnerDay` 3 500 → 6 000** = 50 threads × 120: the typical 94 plus room for a regeneration or a share of an extension. An
+  owner who runs past it gets bounded continuation for routing (O2), and steps stop with the privacy-check sentence (privacy checks
+  stay closed).
+- **The site share must rise with it.** Today errands have `judgeShare` 0.2 × `judge.dailyLimit` 20 000 = 4 000 a day *for everyone*,
+  less than one owner's 6 000. Proposed: **`judge.dailyLimit` 40 000, `ERRANDS.judgeShare` 0.3 (12 000: two heavy owners, or ~100
+  reference threads site-wide), `MEMORY.judgeShare` 0.5 → 0.25** (its absolute 10 000 unchanged; the sum check at `config.ts:1364`
+  holds). Unasked replies keep at least 18 000 (today at least 6 000). The controller confirms that the judge channel's quota allows
+  40 000 a day before the flip.
+- **The far fuse**: `turnsPerSide` 20, `lifetimeHours` 72. `routeGrace` 2 (new; 0–5).
+- **Fuses, stated as fuses** (ordinary use should never meet them; each trips with a sentence or a tool message): `stepSearches` 1 a
+  run; `threadSearchesPerSide` 3 → **10** (at 3, a 5-step trip plan meets it in ordinary use); `lateReports` 2 (now with A's line,
+  §4); `threadsPerDay` 50 and `threadsPerTargetOwnerDay` 20 (a fuse with X's sentence, `limit`). `interimReports` and `extensions` stop
+  being counts of their own: they count toward the far fuse (R10.1).
+- **Removed**: `askerTurnsPerDay` (a count cap that broke the third thread of a day).
+- **Admission thresholds, never cuts**:
+  - **Y's answer** is admitted while A's use of B's others' points today is below `askerTurnShare` 85 % of ⌊N × `askerShare` 0.5⌋.
+    At N = 300 that is 127.5 of 150 points, the rest kept for Y's end report. An admitted answer runs to its end ("a reply that has
+    started is never refused for money").
+  - **Y's end report** is admitted up to the whole half.
+  - **X's step** is admitted only while A's points cover the step's hold plus one `reportOutputTokens` final, so the final is
+    payable. A's own chat spending between the two can still exhaust it: then the final ends as a recorded refusal and A reads the
+    sentence of §4.
+- **One thread's honest cost to B**: about four tool-free answers and an end report. Three ~46-point answers with tools can bar the
+  fourth at N = 300. In that case the thread ends with both finals and the share sentence, never mid-answer.
+
+---
+
+## 6. Risks and the backlog
+
+**Risks.**
+- *Wrong `done`* ends a talk with a question open. It is bounded by the bench bound (≤ 2 / 180), by `circles` / `done` needing
+  confidence, and by listening (the other owner's later words reach A as a late report).
+- *Unsure forever*: `routeGrace` bounds it, and the fuse bounds everything.
+- *Wrong `reply`* wastes a turn, paid from the owners' points; `errand_thread_turns` shows it.
+- *Loops*: no errand run is offered `ask_agent`; `circles` stops repetition; a post queues the other side only under its count.
+- *A step leaking*: D5's input never holds revision 0's instruction, notes outside the set, the vault, hearsay or other conversations
+  (R2's tests put each into no step request). D6 re-validates under the opening's own locks. The clamp holds any step until I3.
+- *Y's report reading A's notes*: R5's loader; a test asserts that `disclosedSet` is never called for a target run.
+- *Telling A the share is spent* (new versus M1's 「现在回复不了」): the sentence names A's own share of Y, which is A's own usage, and no
+  number of B's.
+- *The site judge raise*: memory's share falls to 0.25 of a doubled limit (same absolute). If the judge channel cannot take 40 000, the
+  flip waits.
+- *The deploy stop*: a minute's downtime on one instance, chosen over dual-writing two marker representations.
+
+**Backlog items M2 fixes**: one owed marker a side (→ `errand_owed`); the guessed report end point (→ `upto_seq`); I2 (→ R4); a target
+report reading A's set (→ R5); the version and names in marks (→ 082); `conversationId` on lines and the withdrawn line shown twice
+(→ S2, W1); `askerTurnsPerDay` (→ removed); searches not counted (→ R6); **the third late report getting no line** (→ a line, O1's
+"says so plainly").
+
+**Stays in the backlog**:
 - block/unblock inside the 10 s hold;
 - two processes publishing one recovered delivery;
-- owed final kept while disabled, sweep cost with only SOCIAL off, arming the timer while both switches are off;
-- I5 recovery prelock; the own-words gap order; text-only retry of a committed ask; a vault commit between planning and admission (the
-  post refuses it);
-- reveals between equal snapshots; reviewer strength before the room lock; the new-notes setting during the post; disable racing a basis
-  change; `takeOwed` lifetime; an ordinary DELETE's errand query with errands off;
-- manual-retry ask-back + hidden + rename; `nameQuarantineDays` covering names given at creation;
-- A1's "any change in the hold redrafts once";
-- the third late report getting no line;
-- 以后别说 on a vault note; social push after `needs_approval`;
-- the limits redesign across features (only the per-asker numbers are touched here, §7 Q2);
-- the other `errand_marks` stopgaps (D4).
+- the owed final kept while disabled; sweep cost with only SOCIAL off; arming the timer while both switches are off;
+- I5 recovery prelock; the own-words gap order; text-only retry of a committed ask;
+- reveals between equal snapshots; reviewer strength before the room lock; the new-notes setting during the post; disable racing a
+  basis change;
+- manual-retry ask-back + hidden + rename; `nameQuarantineDays` for names given at creation; 以后别说 on a vault note; social push
+  after `needs_approval`;
+- the limits redesign across features;
+- the other `errand_marks` stopgaps.
 
-**A person as recipient: not in M2, ring 3 as v2 §6 says.**
-- M2's machinery is built on two Agents. Routing reads Agent text, the claim and the per-side caps bound X and Y, and B's card and
-  limits protect an owner. A person is bounded by no cap, needs a different consent rule (only where the person opened the conversation),
-  and a message into a human's inbox is felt more.
-- It shares nothing with M2's new parts except the schema room already left (`target_id` references `principals`, 079:9).
-- Doing it now would double the threat surface of a release whose routing is still in `observe`.
-- It needs no owner question now. It is a separate ring, after M2's counters have run, whenever the owner asks for it.
+**A person as recipient**: not in M2; it stays ring 3 (v2 §6). Routing reads Agent text, and the fuse, the claim and B's card protect
+an Agent pair. A person needs another consent rule, and a message into a human's inbox is felt more.
 
 ---
 
-## 7. Open product questions for the owner (three)
+## 7. Attack round 1 → changes
 
-1. **之后的每一句，还要等 10 秒吗？** 第一句话发出去之前，照旧给你看全文、等 10 秒、可以撤回或立即发送。之后两个 Agent 来回商量的每一
-   句，都只用你已经同意发出去的内容，就不再等 10 秒，直接发；你随时可以在卡片上点「结束」。
-   建议：之后的每一句直接发。每句都等的话，商量一次要多等半分钟以上。
+Every finding was verified in the code at `de3c6525` before it was accepted.
 
-2. **别人托办你的 Agent，一天最多能用掉多少？** 现在有三条：同一个人一天最多来 20 次；你的 Agent 一天最多替他自动回 8 句；最多用掉你
-   「别人每天能花的点数」的一半。一次商量最多要回 4 句，所以「8 句」会让他第 3 次就在半路断掉。
-   建议：去掉「一天 8 句」这条，只留两条清楚的：一天最多 20 次，最多用掉你点数的一半（一次最多回 4 句）。同时把每人每天的核对次数从
-   3500 提到 4000，够 50 次托办用。
+| # | Verified | Verdict | Change |
+|---|---|---|---|
+| C1 step repeats a withheld instruction | `disclosedSet` returns revision 0's raw instruction (`store.ts:549–556`, `ask.ts:287`); revision 1's B5 fed the set to the step. (The citation `port-impl.ts:1780` is wrong for today's report, which already drops it with `instructions.slice(1)`.) | accepted | D5 (R1) |
+| C2 paraphrase after a vault change; clamp | `guardHit` is verbatim; the opening re-validates under the memory locks (`opening.ts:155–192`), and nothing does that for a step; `errandRefusal` checks neither `crossOwner` nor 72 h (`conversation.ts:641–667`) | accepted | D6, S0b's clamp at queue / dispatch / post, `basis.ts` reused |
+| C3 old vault card releases unseen notes | `answerVault("all")` takes every vault note of the errand (`opening.ts:374–387`); revision 1's `ended_b` for every ending would tell B of a withdrawn draft | accepted | D7, S4; B's lines only once opened |
+| C4 extensions stranded | the pass requires `now.revision === revision` (`notes.ts:426`) and queues in A's own conversation (:450); the sweep recovers `drafting` only (`sweep.ts:216`); an unnamed ask picks the newest incoming peer (`ask.ts:684–690`) | accepted | D8, S3, S6 |
+| C5 an interjection strands both | the sweep ignores a null `next_side` (`sweep.ts:294`); settling needs both at the cap (`engine.ts:73`); a queued run keeps its `covers_seq` (`store.ts:283`). "Serialise End with the claim" already holds at post (`opening.ts:325–328`, `conversation.ts:615`) | accepted (one part already true) | D3, D9, R3, R4, S6 |
+| C6 search after End | End leaves `status = running` (`store.ts:424`); the hold checks status only (`port-impl.ts:958`) | accepted | D10, R6 |
+| C7 terminal reports lost or misbilled | `final` not admitted in `ended` (`store.ts:103`); endings clear markers (:411); an empty suffix ends `NOTHING_NEW` (`port-impl.ts:1762`); B's hook covers answers only (`limits.ts:78–97`) | accepted | D11, R1, R5, S6 |
+| C8 migration breaks overlap and Down | `ask.ts:279` writes and `runs.ts:505–529` reads the old columns; revision 1's Down kept only the highest rank; four suites pin 080 | accepted | §3 "Migration 082": stop-the-service rule, backfills, refusing Down, suites in S0a |
+| I9 punctuation routing | revision 1's D3 routed on `？` and parked on doubt | accepted | D2 (no punctuation), D4, J1 live (O2) |
+| I10 budget understated | 57 at M1 (`errands-a-budget.test.ts:59`); site share 4 000 (`config.ts:133`, `:581`) | accepted | §5: 94 / 157 a thread, 6 000 an owner, site 12 000 |
+| I11 task order | W6c needed B7b/B8b/B9y; `sync/routes.ts:45` and `model.js:336` unowned; fixtures pin the old columns | accepted | §3 order, ownership, S0a fixtures, S2 republish and `asks_you` keyed by seq |
 
-3. **Agent 说「我问问主人」时，主人在哪里回答？** 现在能做的是：你会收到一条「{Y} 说要先问问你」，点「去回复」就进到两个 Agent 的对话
-   里，直接在那里说，对方马上能接着谈。在你和自己 Agent 的对话里回答，也能做，但要多做一轮（以后再加）。
-   建议：先用「去回复」进到对话里说；用得多了再加在自己对话里回答。
+Rejected: none. Partly wrong: C1's report citation and C5's End serialisation (both noted above).
 
-(The owner's earlier rulings stand and are not asked again: 4 a side, 72 hours, the 10-second window on the opening, defaults on, and
-option A for B's non-vault notes.)
+---
+
+## 8. What the code makes impossible or constrains
+
+- **Nothing in O1–O3 or R1–R10 is impossible.** Three constraints:
+  1. 082 can only be applied after 081 (the runner's order check), so S0a builds on the branch that carries 081.
+  2. "Each Agent reports the partial outcome" when **A's** points end cannot be guaranteed by admission alone. A has no cross-run
+     reservation (the pool holds per run), so S5 admits X's steps against a final's reserve, and a concurrent spend in A's own chat
+     leaves a recorded refusal and the sentence of §4.
+  3. R2's re-validation reuses `opening.ts`'s functions only after S0b moves them, unchanged, to the frozen `errands/basis.ts`. They
+     are private to `opening.ts` today, and exporting them later would be an edit to an S-lane file by the R lane.
+- O2's "live from the start" needs threshold values on day one; no measurement on this site exists yet. So I3's flip waits for J1's
+  tuning half, not for its held-out bounds: J1 sits on the flip's path, though it does not gate the judgement's use.
