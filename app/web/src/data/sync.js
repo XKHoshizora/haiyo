@@ -106,7 +106,25 @@ export function httpTransport({ timers, WebSocketImpl } = {}) {
     getRun: routes.getRun,
     getGroupRuns: routes.getGroupRuns,
     getModels: routes.getModels,
+    getSite: routes.getSite,
   };
+}
+
+// ───────── the site's limits (several attachments in one message, design 2026-12-01 §3)
+//
+// `GET /api/site` says how many files one message may carry (`attachmentsPerMessage`: 1, or 10 once the operator turned albums on). It
+// is asked on every connection, the first and each reconnect, beside the connection's own work and never holding it up: turning the
+// switch on (or off, or a rollback) restarts the service, which closes every socket, so every tab reads it again. Held in
+// `model.site`; until an answer comes, and for an answer that cannot be read, it is 1. A failed ask keeps what is held.
+
+/** The most files one message may carry here now (`model.site`), 1 until the site has said otherwise. */
+export const attachmentsPerMessage = (model) => model?.site?.attachmentsPerMessage ?? 1;
+
+/** `model` with the site's answer `res` held (the same model when nothing changes). */
+function applySite(model, res) {
+  const n = res?.attachmentsPerMessage;
+  const value = Number.isInteger(n) && n >= 1 && n <= 10 ? n : 1;
+  return model.site?.attachmentsPerMessage === value ? model : { ...model, site: { attachmentsPerMessage: value } };
 }
 
 const isSignedOut = (err) => err?.status === 401 || err?.code === CLOSE_SESSION_ENDED;
@@ -252,7 +270,21 @@ export function start(
       return;
     }
     socket = s;
+    readSite(my);
     await work();
+  }
+
+  /** `GET /api/site` for connection `my` (see "the site's limits" above): its answer is held unless a newer connection began meanwhile. */
+  async function readSite(my) {
+    if (typeof transport.getSite !== "function") return;
+    try {
+      const res = await transport.getSite();
+      if (my !== conn || !alive) return;
+      const next = applySite(getModel(), res);
+      if (next !== getModel()) setModel(next);
+    } catch {
+      // (The route needs no session: a failure here is the network's or the service's. What is held stays; the next connection asks.)
+    }
   }
 
   /** Runs the repairs that are needed, then applies the buffered pushes; repeats until nothing is left. */
