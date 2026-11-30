@@ -250,12 +250,20 @@ describe("AlbumBody", () => {
     expect(li.textContent).not.toContain("刷新页面查看全部");
   });
 
-  it("a video among the files plays where it is, as one file does, with its own name and download", async () => {
+  // (§7.3, ruled: in an album every file that is not a picture is a card — a video or a sound this browser can play included; the
+  // player is a one-file message's alone.)
+  it("a video and a sound among the files are file cards too, even where they could play, each downloading under its own name", async () => {
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((type) => (type === "video/mp4" || type === "audio/mpeg" ? "maybe" : ""));
+    await openGroup([album(G1, 1, ANN, [file(1, "片段.mp4", { mime: "video/mp4" }), file(2, "录音.mp3", { mime: "audio/mpeg" }), pdf(3)])]);
+    const li = item(1);
+    expect(li.querySelector("video, audio, .attachment-media")).toBeNull();
+    expect([...li.querySelectorAll(".album-files .file-card")].map((c) => c.getAttribute("download"))).toEqual(["片段.mp4", "录音.mp3", "文3.pdf"]);
+  });
+
+  it("a one-file video still plays (the player stays for one file)", async () => {
     vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((type) => (type === "video/mp4" ? "maybe" : ""));
-    await openGroup([album(G1, 1, ANN, [file(1, "片段.mp4", { mime: "video/mp4" }), pdf(2)])]);
-    const video = item(1).querySelector(".album-files video");
-    expect(video.getAttribute("aria-label")).toBe("片段.mp4");
-    expect(within(item(1)).getByRole("link", { name: /下载 片段\.mp4/ }).getAttribute("download")).toBe("片段.mp4");
+    await openGroup([wire(G1, 1, ANN, "", { kind: "file", attachment: file(1, "片段.mp4", { mime: "video/mp4" }) })]);
+    expect(item(1).querySelector("video").getAttribute("aria-label")).toBe("片段.mp4");
   });
 
   it("an album of documents only has no grid", async () => {

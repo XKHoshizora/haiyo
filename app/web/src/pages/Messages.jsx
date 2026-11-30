@@ -10,6 +10,7 @@ import { failureText, retryHopeless } from "../data/uploadErrors.js";
 import { Avatar, Btn, Tag, TextLink } from "../ui/primitives.jsx";
 import { MentionText } from "../ui/MentionText.jsx";
 import { MediaBody } from "../ui/MediaBody.jsx";
+import { FileCard } from "../ui/FileCard.jsx";
 import { useGrowOnSize } from "../ui/useGrowOnSize.js";
 import { thumbMaxWidth, thumbSize } from "../ui/thumbSize.js";
 import { useTapToOpen } from "../ui/tapOpen.js";
@@ -126,7 +127,8 @@ function AlbumCell({ msg, item, place, of }) {
 /**
  * Several files in one message (design 2026-12-01 §7.3, styles/album.css): its pictures in a grid (2: two columns; 3: one wide over two;
  * 4: two by two; 5-10: three columns), each opening the viewer, which steps through them; its other files as cards under the grid,
- * each downloading under its own name (a video or a sound plays, as one file does). The caption is drawn under it (`Caption`).
+ * each downloading under its own name — a video or a sound too (§7.3: the player is a one-file message's alone). The caption is drawn
+ * under it (`Caption`).
  */
 function AlbumBody({ msg }) {
   const images = msg.attachments.filter((a) => a.inline);
@@ -144,7 +146,7 @@ function AlbumBody({ msg }) {
         <ul className="album-files">
           {files.map((item) => (
             <li key={item.index}>
-              <MediaBody msg={{ id: `${msg.id}:${item.index}`, text: item.name, attachment: item, upload: null }} />
+              <FileCard name={item.name} size={item.size} mime={item.mime} url={item.url} />
             </li>
           ))}
         </ul>
