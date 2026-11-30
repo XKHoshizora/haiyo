@@ -355,6 +355,17 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
         {thinking && conv.type === "social" && <ShownNotes key={`notes:${conv.id}:${msg.id}`} msg={msg} conv={conv} />}
         {ownChat && msg.proposal && <ProposalCard msg={msg} conv={conv} />}
         {thinking && msg.via && <ReplyVia via={msg.via} agentId={!ownChat && state.agents[msg.from]?.loaded ? msg.from : null} />}
+        {/* What the reply's model looked at of the files of my messages (`coverage`, sent to me alone when they were mine): one quiet
+            line a message, one under the other (styles/album.css), above the foot's row. */}
+        {agent && (msg.coverage ?? []).length > 0 && (
+          <ul className="msg-coverage-lines">
+            {msg.coverage.map((line, i) => (
+              <li key={`coverage:${i}`} className="muted msg-coverage">
+                {line}
+              </li>
+            ))}
+          </ul>
+        )}
         <div className="msg-foot">
           {agent && msg.stopped && <Tag tone="muted">已停止</Tag>}
           {agent && msg.truncated && <Tag tone="muted">已截断</Tag>}
@@ -407,12 +418,6 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
           )}
           {(mine || agent) && (msg.refused ?? []).map((line) => (
             <span key={line} className="muted msg-refused">
-              {line}
-            </span>
-          ))}
-          {/* What the reply's model looked at of the files of my messages (`coverage`, sent to me alone when they were mine): one quiet line a message. */}
-          {agent && (msg.coverage ?? []).map((line, i) => (
-            <span key={`coverage:${i}`} className="muted msg-coverage">
               {line}
             </span>
           ))}

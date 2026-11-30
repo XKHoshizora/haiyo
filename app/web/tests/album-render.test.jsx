@@ -12,6 +12,7 @@ import { HOLD_MS } from "../src/ui/BubbleMenu.jsx";
 import { A1, AG1, ANN, BO, D1, G1, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, direct, emptySocial, group, syncOf, wire } from "./fixtures.js";
 import { flush, installBrowser, openApp } from "./harness.jsx";
 import { album, albumFileId, malformedAlbum, storedFile, storedPdf, storedPng } from "./albums.js";
+import { parseCss, read, rulesFor } from "./css-rules.js";
 
 afterEach(() => {
   cleanup();
@@ -471,6 +472,35 @@ describe("the quiet line under a reply", () => {
     const line = item(2).querySelector(".msg-coverage");
     expect(line.textContent).toBe("只看了 2/3 个附件：1 个PDF 超过 10 MB");
     expect(line.classList.contains("muted")).toBe(true);
+  });
+
+  it("a reply covering two of my messages: two lines, one under the other, apart from the foot's row (time, 回复)", async () => {
+    installBrowser();
+    const two = [
+      { seq: 1, n: 3, shown: 2, truncated: 0, reasons: { pdf_size: 1 } },
+      { seq: 2, n: 2, shown: 0, truncated: 1, reasons: { no_pdf: 1 } },
+    ];
+    await openApp({
+      sync: () =>
+        syncOf(
+          [agentConv(A1, AG1, { lastSeq: 3, readSeq: 3 })],
+          [album(A1, 1, ME_ID, [png(1), png(2), pdf(3)], "这些"), album(A1, 2, ME_ID, [pdf(4), pdf(5)]), wire(A1, 3, AG1, "都看了…", { coverage: two })],
+          [...PRINCIPALS, agentPrincipal()],
+        ),
+      handlers: { agents: () => ({ agents: [agentOf()] }) },
+    });
+    fireEvent.click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
+    await flush();
+    const list = item(3).querySelector(".msg-coverage-lines");
+    expect([...list.children].map((x) => [x.tagName, x.className, x.textContent])).toEqual([
+      ["LI", "muted msg-coverage", "只看了 2/3 个附件：1 个PDF 超过 10 MB"],
+      ["LI", "muted msg-coverage", "只看了 1/2 个附件：1 个PDF 当前模型读不了，1 个只看了前一部分"],
+    ]);
+    expect(list.closest(".msg-foot")).toBeNull();
+    expect(item(3).querySelector(".msg-foot .msg-coverage")).toBeNull();
+    // The stylesheet stacks them: a column, each line a row of its own.
+    const rule = rulesFor(parseCss(read("src/styles/album.css")), ".msg-coverage-lines", null)[0];
+    expect(rule.decl).toMatchObject({ display: "flex", "flex-direction": "column" });
   });
 
   it("a reply without coverage has no line", async () => {
