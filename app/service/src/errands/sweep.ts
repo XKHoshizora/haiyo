@@ -5,6 +5,7 @@ import type { Config } from "../config.ts";
 import { lockConversation } from "../conversations/store.ts";
 import type { Db, Tx } from "../db.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../messages/model.ts";
+import { effectiveTurns, type Built, type QueueClamp } from "./basis.ts";
 import { deliverPending, republishCards, type DeliverDeps } from "./deliver.ts";
 import type { AfterCommit } from "./seams.ts";
 import { addDelivery, endErrand, lockErrand, owedSql, requeueOnce, takeOwed } from "./store.ts";
@@ -37,6 +38,8 @@ export interface SweepDeps {
   push?: DeliverDeps["push"];
   /** The service's clock (ms): the hold window's, the thread's lifetime's. Default `Date.now`. */
   now?: () => number;
+  /** Milestone 2, S0b (basis.ts): what is built — default the constants. Owed runs and due turns are queued under its clamp. */
+  built?: Built;
 }
 
 /** What one sweep did, by condition (the counts its log line carries). */
@@ -69,7 +72,7 @@ const isLive = (state: string): boolean => (LIVE as readonly string[]).includes(
  *  3. **owed runs**: every marker whose Agent has no active run in that marker's conversation → that conversation's row → `takeOwed`;
  *  4. **due holds**: `holding` with `hold_until` reached → `post`;
  *  5. **lost drafts**: `drafting` with nothing owed and no active run → `unavailable (lost)`;
- *  7. **due turns**: `open`, not idle, a side's turn due (under `turnsPerSide`), nothing owed, no active run of that side's Agent in S →
+ *  7. **due turns**: `open`, not idle, a side's turn due (under `turnsPerSide`, clamped: basis.ts `effectiveTurns`), nothing owed, no active run of that side's Agent in S →
  *     `requeueOnce` (`answer` for Y, `step` for X); `spent` → `unavailable (lost)` on that side;
  *  8. **listening** past `listening_until` → cleared;
  *  9. **the outbox**: pending deliveries delivered (`deliverPending`); a delivery stored and never published (its `errand-unpublished`
@@ -110,6 +113,9 @@ export async function sweep(deps: SweepDeps): Promise<Swept> {
   if (failure !== null) throw (failure as { err: unknown }).err;
   return swept;
 }
+
+/** The clamp the sweep queues under (S0b): its `built`, and the configured `turnsPerSide`. */
+const clampOf = (deps: SweepDeps): QueueClamp => ({ turnsPerSide: deps.config.errands.turnsPerSide, ...(deps.built ? { built: deps.built } : {}) });
 
 const deliverDeps = (deps: SweepDeps): DeliverDeps => ({
   db: deps.db,
@@ -244,7 +250,7 @@ async function owedRuns(deps: SweepDeps, swept: Swept): Promise<void> {
   for (const r of rows) {
     const queued = await deps.db.tx(async (t) => {
       if (!(await lockConversation(t, r.conversation_id))) return null;
-      return takeOwed(t, { agentId: r.agent_id, conversationId: r.conversation_id });
+      return takeOwed(t, { agentId: r.agent_id, conversationId: r.conversation_id }, clampOf(deps));
     });
     if (queued === null) continue;
     swept.owed++;
@@ -291,8 +297,8 @@ async function expiredThreads(deps: SweepDeps, now: Date, swept: Swept): Promise
 }
 
 /**
- * SQL (`errands e`; `turns`, the parameter holding `turnsPerSide`): an open thread, not idle, whose side `next_side` has a turn left,
- * nothing owed, and no active run of that side's Agent in S.
+ * SQL (`errands e`; `turns`, the parameter holding the clamp's `effectiveTurns` — `turnsPerSide` once steps are built, 1 until then, S0b):
+ * an open thread, not idle, whose side `next_side` has a turn left, nothing owed, and no active run of that side's Agent in S.
  */
 const turnDue = (turns: string): string => `e.state = 'open' and e.idle_since is null and e.next_side is not null and e.conversation_id is not null
   and (case when e.next_side = 'initiator' then e.initiator_turns else e.target_turns end) < ${turns}
@@ -303,7 +309,7 @@ const turnDue = (turns: string): string => `e.state = 'open' and e.idle_since is
 
 /** 7. A due turn whose run was lost (no run, nothing owed): queued again once (`requeueOnce`); spent → `unavailable (lost)` on that side. */
 async function dueTurns(deps: SweepDeps, swept: Swept): Promise<void> {
-  const turns = deps.config.errands.turnsPerSide;
+  const turns = effectiveTurns(deps.config.errands.turnsPerSide, deps.built);
   const { rows } = await deps.db.query<Head & { nextSide: Side }>(
     `select e.id, e.conversation_id as "conversationId", e.initiator_id as "initiatorId", e.target_id as "targetId", e.next_side as "nextSide"
        from errands e where ${turnDue("$1")} order by e.created_at, e.id`,
@@ -318,7 +324,7 @@ async function dueTurns(deps: SweepDeps, swept: Swept): Promise<void> {
       const due = await t.query<{ next_side: Side }>(`select e.next_side from errands e where e.id = $1 and ${turnDue("$2")}`, [e.id, turns]);
       const side = due.rows[0]?.next_side;
       if (side === undefined) return null;
-      const queued = await requeueOnce(t, e.id, side, side === "target" ? "answer" : "step");
+      const queued = await requeueOnce(t, e.id, side, side === "target" ? "answer" : "step", clampOf(deps));
       if (queued !== "spent") return queued;
       ended = await endErrand(t, e.id, "unavailable", { cause: "lost", side });
       return "spent" as const;

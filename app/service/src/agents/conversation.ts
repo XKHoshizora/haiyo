@@ -3,6 +3,7 @@ import { lockAccount } from "../accounts/store.ts";
 import type { Config } from "../config.ts";
 import type { Change } from "../conversations/events.ts";
 import { currentMembership, lockConversation, VISIBLE_JOIN } from "../conversations/store.ts";
+import { effectiveTurns, type Built } from "../errands/basis.ts";
 import { postTurn, type TurnPosted } from "../errands/engine.ts";
 import { claimTurn, endClosed, endErrand, lockErrand } from "../errands/store.ts";
 import type { ErrandStep } from "../errands/types.ts";
@@ -306,6 +307,8 @@ export interface AgentReply extends LookupFields {
  * `agent_runs.whisper_id`) always quotes the message that asked what its whisper found (the whisper's `askedSeq`), so it
  * makes sense however long after it comes — unless the Agent can no longer see that message (the rule a person's quote is
  * held to as it is sent, messages/send.ts): then without a quote.
+ *
+ * `built` (errands milestone 2, S0b; errands/basis.ts): what of the errands is built, for an errand's turn — default the constants.
  */
 export async function postAsAgent(
   t: Tx,
@@ -317,6 +320,7 @@ export async function postAsAgent(
   config: RunLimits & Pick<Config, "agentChainLimit" | "tools" | "errands">,
   as: "reply" | "ack" = "reply",
   known?: string | null,
+  built?: Built,
 ): Promise<PostedReply | null | ErrandRefused | { refused: "access_ended" }> {
   // A run that serves an errand (`errand_id`, written once with its row): its post takes the conversation's row, then BOTH of its
   // Agents' rows in one statement (`lockAgentsOf`: the lock order of a post in S), in place of `lockAgent`'s one, then the errand's.
@@ -371,7 +375,7 @@ export async function postAsAgent(
   let claim: ErrandClaim | null = null;
   if (errandId !== null) {
     if (ack) return null;
-    const checked = await errandRefusal(t, agentId, conversationId, runId, errandId, run.rows[0], config);
+    const checked = await errandRefusal(t, agentId, conversationId, runId, errandId, run.rows[0], config, built);
     if ("refused" in checked) return checked;
     claim = checked;
   }
@@ -542,8 +546,12 @@ export async function postAsAgent(
     ? noneTriggered()
     : await triggerFromAgent(t, conversationId, message, agent, postedBy, config, () => askersHandedDown(t, runId, covered, message.seq));
   // An errand's turn (B7a): what its post does to the thread, in this transaction, after its message — at the cap the thread settles and
-  // X's final report is queued (or owed); the caller hands what it queued to the errands' door after commit.
-  if (claim !== null) return { message, duplicate: false, triggered, errand: await postTurn(t, claim, config) };
+  // X's final report is queued (or owed); the caller hands what it queued to the errands' door after commit. The cap is the clamp's
+  // (S0b, errands/basis.ts `effectiveTurns`: 1 a side until steps are built, whatever `turnsPerSide` says).
+  if (claim !== null) {
+    const capped = { errands: { ...config.errands, turnsPerSide: effectiveTurns(config.errands.turnsPerSide, built) } };
+    return { message, duplicate: false, triggered, errand: await postTurn(t, claim, capped) };
+  }
   return { message, duplicate: false, triggered };
 }
 
@@ -618,6 +626,13 @@ type ErrandClaim = Parameters<typeof claimTurn>[1];
  * (`switch`), `reach` refused ends it `declined`, the run marked `access_ended`; anything else not a turn here is marked
  * `errand_ended`. Otherwise the claim to make with the message: its side, turn, the revision and thread position it read at begin,
  * and who is next — the other side while it is under `turnsPerSide`, else nobody.
+ *
+ * Milestone 2, S0b (errands/basis.ts; C2 of the plan's first attack): `ERRANDS.crossOwner` off for a cross-owner errand is a switch off
+ * too (ended `unavailable`, `switch`, as the opening's post and the sweep end it); a thread past `opened_at + lifetimeHours` on this clock
+ * posts nothing and is ended `expired` here (the sweep's ending, met first); and THE CLAMP: a turn past `effectiveTurns` (1 a side until
+ * steps are built, whatever `turnsPerSide` says) is marked `errand_ended` and posts nothing — so a step admitted before the clamp held
+ * never posts — and `next` and the cap the thread settles at (`postTurn`) are `effectiveTurns` too. (An `extension` posts no message here
+ * at all: it is no turn.)
  */
 async function errandRefusal(
   t: Tx,
@@ -627,6 +642,7 @@ async function errandRefusal(
   errandId: string,
   run: { errand_step: ErrandStep | null; errand_turn: number | null; errand_revision: number | null; errand_thread_seq: string | null },
   config: Pick<Config, "errands" | "social">,
+  built?: Built,
 ): Promise<ErrandClaim | ErrandRefused> {
   const e = await lockErrand(t, errandId);
   const mark = async (reason: "access_ended" | "errand_ended") => {
@@ -638,7 +654,7 @@ async function errandRefusal(
     await mark("errand_ended");
     return { refused: "errand_ended" };
   }
-  if (!config.errands.enabled || !config.social.enabled) {
+  if (!config.errands.enabled || !config.social.enabled || (e.targetOwnerId !== e.ownerId && !config.errands.crossOwner)) {
     await mark("access_ended");
     return { refused: "access_ended", ended: { errandId: e.id, ended: await endErrand(t, e.id, "unavailable", { cause: "switch" }) } };
   }
@@ -646,6 +662,17 @@ async function errandRefusal(
     await mark("access_ended");
     // Integration part 3, item 2: the side by whose setting closed the way (`endClosed`).
     return { refused: "access_ended", ended: { errandId: e.id, ended: await endClosed(t, e) } };
+  }
+  // The thread's lifetime (S0b): past it nothing more is posted; it ends `expired`, as the sweep would end it.
+  if (e.state === "open" && e.openedAt !== null && e.openedAt.getTime() + config.errands.lifetimeHours * 3_600_000 <= Date.now()) {
+    await mark("errand_ended");
+    return { refused: "errand_ended", ended: { errandId: e.id, ended: await endErrand(t, e.id, "expired") } };
+  }
+  // THE CLAMP (S0b): a turn past `effectiveTurns` is never posted.
+  const turns = effectiveTurns(config.errands.turnsPerSide, built);
+  if (run.errand_turn > turns) {
+    await mark("errand_ended");
+    return { refused: "errand_ended" };
   }
   // Y's answer (B6b, the vault recheck): a note it was shown (`shown_notes`, written at its admission) put in the vault or edited since →
   // nothing is posted; the run is marked `notes_changed`, and its end queues the turn again once (errands/engine.ts: the second time it is
@@ -662,7 +689,7 @@ async function errandRefusal(
     turn: run.errand_turn,
     revision: run.errand_revision,
     threadSeq: Number(run.errand_thread_seq),
-    next: otherTurns < config.errands.turnsPerSide ? other : null,
+    next: otherTurns < turns ? other : null,
     idle: false,
   };
 }

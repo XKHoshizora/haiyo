@@ -55,6 +55,7 @@ import { createProviderProbe, PROBE_GUARD, type ProviderProbe } from "./provider
 import { registerProviderRoutes } from "./providers/routes.ts";
 import { createSocialEvents, type SocialEvents } from "./social/events.ts";
 import { registerAgentContactRoutes } from "./social/agent-contact-routes.ts";
+import { BUILT } from "./errands/basis.ts";
 import { registerErrandRoutes } from "./errands/routes.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "./errands/seams.ts";
 import { createErrands } from "./errands/service.ts";
@@ -528,6 +529,8 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
       realtime: app.realtime,
       push,
       social: deps.social,
+      // Milestone 2, S0b (errands/basis.ts): the clamp's constants — lifted by I3's flip alone.
+      built: BUILT,
       announce: (queued) => (queued.errand.own ? agentWorker.wake() : agentPort.announce(queued)),
       ended: (ended) => {
         announceEnded(agentPort, ended).catch((err: unknown) => app.log.error({ metric: "errand_ended_announce_failed", code: (err as { code?: string }).code }, "an errand's ended runs could not be announced"));
@@ -615,6 +618,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     proactive,
     memory,
     errands: deps.errands,
+    built: BUILT,
     toolbox:
       options.tools === false
         ? null

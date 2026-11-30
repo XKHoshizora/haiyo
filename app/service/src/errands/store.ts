@@ -4,6 +4,7 @@ import type { Queryable, Tx } from "../db.ts";
 import { exactTs } from "../memory/write.ts";
 import { handleOf } from "../principals/store.ts";
 import { closedBySubject } from "../social/reach.ts";
+import { effectiveTurns, extensionsBuilt, type QueueClamp } from "./basis.ts";
 import type {
   CounterChange,
   DeliveryKind,
@@ -342,23 +343,29 @@ export async function owe(t: Tx, errandId: string, side: Side, what: Owed, o: { 
  * doing nothing, when there is none or when that Agent has an active run there. The caller holds that conversation's row (L3): it is what
  * keeps two transactions from taking runs of two different errands for one Agent there at once (`skip locked` serialises one errand).
  * The run's columns are the plan's table (Task 0.2, `takeOwed`).
+ *
+ * The clamp (milestone 2, S0b; basis.ts): a `step` or an `answer` past the side's `effectiveTurns` (its count + 1 above it), and an
+ * `extension` until extensions are built, are not runnable — never queued, and left owed (never dropped) for the build that admits them.
+ * `clamp`: what is built (default the constants, `BUILT`) and `turnsPerSide` when the caller has the configuration (without it, only the
+ * clamp itself caps the queue; the configured number is held at admission and at post).
  */
-export async function takeOwed(t: Tx, at: { agentId: string; conversationId: string }): Promise<QueuedTurn | null> {
+export async function takeOwed(t: Tx, at: { agentId: string; conversationId: string }, clamp: QueueClamp = {}): Promise<QueuedTurn | null> {
   const I = owedSql("initiator");
   const T = owedSql("target");
   const { rows } = await t.query(
     `select ${ERRAND_COLUMNS} from errands e
       where (e.initiator_id = $1 and ${I} in ('opening', 'rewrite') and e.own_conversation_id = $2
              and e.notes_revision >= e.revision and ${admittedSql(I, "initiator")})
-         or (e.initiator_id = $1 and ${I} = 'extension' and e.conversation_id = $2
+         or (e.initiator_id = $1 and ${I} = 'extension' and e.conversation_id = $2 and $4::boolean
              and e.notes_revision >= e.revision + 1 and ${admittedSql(I, "initiator")})
          or (e.initiator_id = $1 and ${I} in ('step', 'interim', 'final', 'late') and e.conversation_id = $2
-             and ${admittedSql(I, "initiator")})
-         or (e.target_id = $1 and ${T} is not null and e.conversation_id = $2 and ${admittedSql(T, "target")})
+             and (${I} <> 'step' or e.initiator_turns < $3::bigint) and ${admittedSql(I, "initiator")})
+         or (e.target_id = $1 and ${T} is not null and e.conversation_id = $2
+             and (${T} <> 'answer' or e.target_turns < $3::bigint) and ${admittedSql(T, "target")})
       order by e.created_at, e.id
       limit 1
       for update of e skip locked`,
-    [at.agentId, at.conversationId],
+    [at.agentId, at.conversationId, effectiveTurns(clamp.turnsPerSide ?? Number.MAX_SAFE_INTEGER, clamp.built), extensionsBuilt(clamp.built)],
   );
   if (!rows[0]) return null;
   const e = toErrand(rows[0]);
@@ -416,9 +423,9 @@ export async function takeOwed(t: Tx, at: { agentId: string; conversationId: str
  * `owe`, then `takeOwed` for that side's Agent in that marker's conversation: the run, or `"deferred"` while the marker stays (also when
  * the errand's state does not admit the marker: then nothing is owed at all). The run is whatever `takeOwed` queued for that Agent there:
  * an OLDER errand's turn of the same Agents when one was runnable first (`errand.errandId` names the run's errand; the requested errand's
- * marker then stays, taken at that Agent's next run end).
+ * marker then stays, taken at that Agent's next run end). `clamp`: `takeOwed`'s (a turn past the clamp stays owed: `"deferred"`).
  */
-export async function queueTurn(t: Tx, errandId: string, side: Side, what: Owed): Promise<QueuedTurn | "deferred"> {
+export async function queueTurn(t: Tx, errandId: string, side: Side, what: Owed, clamp: QueueClamp = {}): Promise<QueuedTurn | "deferred"> {
   await owe(t, errandId, side, what);
   const { rows } = await t.query<{ agent_id: string; conversation_id: string | null }>(
     `select case when $2 = 'initiator' then initiator_id else target_id end as agent_id,
@@ -428,20 +435,20 @@ export async function queueTurn(t: Tx, errandId: string, side: Side, what: Owed)
   );
   const at = rows[0];
   if (!at || at.conversation_id === null) return "deferred";
-  return (await takeOwed(t, { agentId: at.agent_id, conversationId: at.conversation_id })) ?? "deferred";
+  return (await takeOwed(t, { agentId: at.agent_id, conversationId: at.conversation_id }, clamp)) ?? "deferred";
 }
 
 /**
  * A turn queued again after its run could not be made: once per run that succeeded since (`requeued`, cleared by `claimTurn`,
  * `countMessage` and `addReport`: whenever a run's work is recorded) — the second time
- * `"spent"`, writing nothing. With `free` it is not counted (`requeued` untouched).
+ * `"spent"`, writing nothing. With `free` it is not counted (`requeued` untouched). `o`'s `built` and `turnsPerSide`: `takeOwed`'s clamp.
  */
-export async function requeueOnce(t: Tx, errandId: string, side: Side, what: Owed, o: { free?: boolean } = {}): Promise<QueuedTurn | "deferred" | "spent"> {
+export async function requeueOnce(t: Tx, errandId: string, side: Side, what: Owed, o: { free?: boolean } & QueueClamp = {}): Promise<QueuedTurn | "deferred" | "spent"> {
   if (!o.free) {
     const { rowCount } = await t.query("update errands set requeued = true where id = $1 and not requeued", [errandId]);
     if ((rowCount ?? 0) === 0) return "spent";
   }
-  return queueTurn(t, errandId, side, what);
+  return queueTurn(t, errandId, side, what, o);
 }
 
 /**

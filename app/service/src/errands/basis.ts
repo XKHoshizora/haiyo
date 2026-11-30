@@ -54,6 +54,16 @@ export function extensionsBuilt(built: Pick<Built, "extensions"> = BUILT): boole
 }
 
 /**
+ * What the store's queue (store.ts `takeOwed`, `queueTurn`, `requeueOnce`) reads the clamp from: `built` (default `BUILT`) and, when the
+ * caller has the configuration, `ERRANDS.turnsPerSide` (without it the queue is capped by the clamp alone; the configured number is held
+ * at admission and at post).
+ */
+export interface QueueClamp {
+  built?: Built;
+  turnsPerSide?: number;
+}
+
+/**
  * The locks the post and 撤回 begin with (X18, PA-I1): the pair locks of (A, B) and (X, Y) → S's row when the pair has one → both Agents'
  * rows in one statement (then contacts, the errand, runs). The pair's S as it stands, or null.
  */

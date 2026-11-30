@@ -107,6 +107,7 @@ import {
 import { originOnly } from "./origin.ts";
 import { lockAgent, lockAgentsOf, type AgentRow } from "./store.ts";
 import type { ErrandsDeps } from "../errands/seams.ts";
+import { effectiveTurns, extensionsBuilt, type Built } from "../errands/basis.ts";
 import { endCancelled, oweUnread, runEnded, type CancelledRun } from "../errands/engine.ts";
 import { addReport, endClosed, endErrand, lockErrand, owedSql, reportWritten, takeOwed } from "../errands/store.ts";
 import { ownerMayErrand } from "../errands/owners.ts";
@@ -137,6 +138,11 @@ export interface AgentPortDeps {
   toolbox?: Toolbox | null;
   /** Errands (app `Deps.errands`, src/errands/seams.ts): unread in Step 0; lane B's from then on. */
   errands?: ErrandsDeps;
+  /**
+   * Errands milestone 2 (S0b, errands/basis.ts): what is built — X's step, the extension run. Default the constants (`BUILT`: neither),
+   * which app.ts passes; read at each admission (`ADMITTED`), post (`errandRefusal`) and queue this port makes. Lane tests lift it.
+   */
+  built?: Built;
   /**
    * The clock automatic retries are scheduled and claimed by (`not_before`: runs.ts `scheduleAutoRetry`, `claimNext`);
    * default the wall clock. Tests fake it.
@@ -562,6 +568,7 @@ async function errandAfterEnd(
   errand: ErrandRow | null,
   end: RunEnd,
   owes: boolean,
+  built?: Built,
 ): Promise<ErrandNext | null> {
   const side = errand === null ? null : run.agentId === errand.initiatorId ? "initiator" : run.agentId === errand.targetId ? "target" : null;
   if (state.errand_id !== null && errand !== null && state.errand_step !== null && side !== null) {
@@ -591,7 +598,8 @@ async function errandAfterEnd(
     return r.queued === null && r.ended === null ? null : { errandId: errand.id, ...r };
   }
   if (!owes || !config.errands.enabled) return null;
-  const owed = await takeOwed(t, { agentId: run.agentId, conversationId: run.conversationId });
+  // (The clamp, S0b: a turn or an extension not built yet stays owed — `takeOwed` with this port's `built`.)
+  const owed = await takeOwed(t, { agentId: run.agentId, conversationId: run.conversationId }, { turnsPerSide: config.errands.turnsPerSide, ...(built ? { built } : {}) });
   return owed === null ? null : { errandId: null, queued: owed };
 }
 
@@ -636,6 +644,8 @@ async function lockOwedHere(t: Tx, agentId: string, conversationId: string): Pro
  * count + 1, its revision the errand's; an `extension` in S of an `open` errand, its revision the errand's + 1; a `report` in S, the
  * errand in a state its kind runs in (`interim`: open; `final`, `late`: open or done). At begin's first step (`$3` true) it records the
  * thread position it read; afterwards (`$3` false) a turn must still be at that position. One row: admitted.
+ * The clamp (milestone 2, S0b; errands/basis.ts): a `step` or `answer` only at a turn ≤ `$4` (`effectiveTurns`: 1 until steps are built),
+ * an `extension` only while `$5` (`extensionsBuilt`: false until it is built).
  */
 const ADMITTED = `
   update agent_runs r set errand_thread_seq = case when $3::boolean and r.errand_step <> 'report' then e.thread_seq else r.errand_thread_seq end
@@ -645,10 +655,10 @@ const ADMITTED = `
            when 'opening' then e.state = 'drafting' and r.conversation_id = e.own_conversation_id
                                and r.errand_revision = e.revision and e.notes_revision >= r.errand_revision
            when 'step' then e.state = 'open' and r.conversation_id = e.conversation_id and e.next_side = 'initiator'
-                            and r.errand_turn = e.initiator_turns + 1 and r.errand_revision = e.revision
+                            and r.errand_turn = e.initiator_turns + 1 and r.errand_turn <= $4::int and r.errand_revision = e.revision
            when 'answer' then e.state = 'open' and r.conversation_id = e.conversation_id and e.next_side = 'target'
-                              and r.errand_turn = e.target_turns + 1 and r.errand_revision = e.revision
-           when 'extension' then e.state = 'open' and r.conversation_id = e.conversation_id and r.errand_revision = e.revision + 1
+                              and r.errand_turn = e.target_turns + 1 and r.errand_turn <= $4::int and r.errand_revision = e.revision
+           when 'extension' then $5::boolean and e.state = 'open' and r.conversation_id = e.conversation_id and r.errand_revision = e.revision + 1
            when 'report' then r.conversation_id = e.conversation_id and r.agent_id = e.initiator_id
                               and (e.state = 'open' or (e.state = 'done' and r.errand_report in ('final', 'late')))
            else false
@@ -678,6 +688,7 @@ async function errandAccess(
   state: Pick<RunState, "caller_id" | "lane" | "errand_step">,
   e: ErrandRow | null,
   read: boolean,
+  built?: Built,
 ): Promise<"ok" | "no_access" | "switch" | "reach"> {
   if (e === null) return "no_access";
   const side = run.agentId === e.initiatorId ? "initiator" : run.agentId === e.targetId ? "target" : null;
@@ -688,7 +699,7 @@ async function errandAccess(
   const sideOf: Readonly<Record<ErrandStep, "initiator" | "target" | null>> = { opening: "initiator", extension: "initiator", step: "initiator", answer: "target", report: "initiator" };
   const step = state.errand_step;
   if (step === null || !(step in sideOf) || (sideOf[step] !== null && sideOf[step] !== side)) return "no_access";
-  const admitted = await t.query(ADMITTED, [run.id, e.id, read]);
+  const admitted = await t.query(ADMITTED, [run.id, e.id, read, effectiveTurns(config.errands.turnsPerSide, built), extensionsBuilt(built)]);
   if ((admitted.rowCount ?? 0) === 0) return "no_access";
   if (!config.errands.enabled || !config.social.enabled) return "switch";
   if (e.conversationId !== null && (await reach(t, e.initiatorId, e.targetId, "social", config)) !== "ok") return "reach";
@@ -984,7 +995,7 @@ export class DbAgentPort implements AgentPort {
    * `ended`: what that ending did, for after commit (`afterErrand`).
    */
   private async errandAdmits(t: Tx, run: RunTicket, state: RunState, errand: ErrandRow | null, read: boolean): Promise<{ end: RunEnd; ended: ErrandNext | null } | null> {
-    const access = await errandAccess(t, this.deps.config, run, state, errand, read);
+    const access = await errandAccess(t, this.deps.config, run, state, errand, read, this.deps.built);
     if (access === "ok") return null;
     if (access === "no_access" || errand === null) return { end: ACCESS_ENDED, ended: null };
     await t.query("update agent_runs set interrupted = coalesce(interrupted, 'access_ended') where id = $1", [run.id]);
@@ -2121,7 +2132,7 @@ export class DbAgentPort implements AgentPort {
       const material = flags?.toldMaterial === true || (flags?.material === true && replayed !== false);
       const posted = await this.deps.db.tx(async (t) => {
         const reply: AgentReply = { ...written, refs: flags?.tools?.refs ?? null, ...(material ? { material: true } : {}) };
-        return postAsAgent(t, run.agentId, run.conversationId, run.id, reply, mark, this.deps.config, as, flags?.errandId);
+        return postAsAgent(t, run.agentId, run.conversationId, run.id, reply, mark, this.deps.config, as, flags?.errandId, this.deps.built);
       });
       // The access ended meanwhile (a social reply), or an errand's turn was refused at its post: the run was marked in that
       // transaction, which committed.
@@ -2345,7 +2356,7 @@ export class DbAgentPort implements AgentPort {
       // consumption takes what waited (runs.ts `takeDeferred`), in this same transaction.
       const retried = transientFailure(final) && !state.rows[0].stop_asked ? await scheduleAutoRetry(t, run.id, agent, run.conversationId, now, config) : null;
       // Errands (B2b): the engine for a run that serves one; for any run, what an errand owes of the Agent here, before what waited.
-      const errandNext = retried !== null && "retry" in retried ? null : await errandAfterEnd(t, config, run, state.rows[0], errand, final, owedHere);
+      const errandNext = retried !== null && "retry" in retried ? null : await errandAfterEnd(t, config, run, state.rows[0], errand, final, owedHere, this.deps.built);
       const next = retried !== null && "retry" in retried ? nextOf(null) : await takeDeferred(t, agent, run.conversationId, Number(state.rows[0].covers_seq ?? 0), config);
       return {
         ended,

@@ -2,6 +2,7 @@ import type { EndedRuns } from "../agents/group-leave.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
 import type { Notifier } from "../push/notify.ts";
 import { createAskTool, type AskToolDeps } from "./ask.ts";
+import type { Built } from "./basis.ts";
 import { deliver, type DeliverDeps } from "./deliver.ts";
 import { runEnded } from "./engine.ts";
 import { createGuardText } from "./guard.ts";
@@ -31,6 +32,8 @@ export type ErrandsServiceDeps = Omit<AskToolDeps, "started" | "push"> & {
   ended?: (ended: EndedRuns) => void;
   /** The service's clock (ms): the hold window's. Default `Date.now`. */
   now?: () => number;
+  /** Milestone 2, S0b (basis.ts): what is built — default the constants, which app.ts passes; the sweep queues under its clamp. */
+  built?: Built;
 };
 
 /** How long a post found early (its `hold_until` not reached on this clock) waits before it is tried again. */
@@ -125,6 +128,7 @@ export function createErrands(deps: ErrandsServiceDeps): Errands {
       post: (errandId) => postOpening(postDeps, errandId),
       notesPass: started,
       now,
+      ...(deps.built ? { built: deps.built } : {}),
       ...(deps.conversations ? { conversations: deps.conversations } : {}),
       ...(deps.realtime ? { realtime: deps.realtime } : {}),
       ...(deps.push ? { push: deps.push } : {}),
