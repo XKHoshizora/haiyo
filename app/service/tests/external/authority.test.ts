@@ -4,10 +4,14 @@ import {
   ASK_KINDS,
   canReply,
   decideCall,
+  decideWaitedCall,
+  deferredAskOf,
   interjectionAsk,
+  isOwnerMessage,
   ownersOwnWords,
   parseStanding,
   partition,
+  replacementAsks,
   replyingFor,
   retryAsks,
   standingKind,
@@ -113,6 +117,49 @@ describe("decideCall: a fresh call, by THE evaluator on the row it would write",
   it("with no standing now (a subscription, a key unseen, a reduced form) it is a 留言; a reply nobody asked for is none", () => {
     for (const s of [SUBSCRIPTION, KEY_UNSEEN, KEY_ONLY]) for (const c of [othersMessage, othersRelay, ownersRelay]) expect(decideCall(s, OWNER, c, 7)).toBe("waiting");
     expect(decideCall(KEY, OWNER, call({ id: null, lane: "proactive" }, "agent"), 7)).toBe("none");
+  });
+
+  it("item 2: a person's call LABELLED own whose caller is not the Agent's owner is no owner's act — never signed by the owner", () => {
+    const labelled = call({ id: MIA, lane: "own" }, "human");
+    expect(isOwnerMessage(labelled, OWNER)).toBe(false);
+    expect(decideCall(SUBSCRIPTION, OWNER, labelled, 7)).toBe("waiting");
+    expect(decideCall(KEY, OWNER, labelled, 7)).toMatchObject({ kind: "key", authorisedBy: null });
+  });
+});
+
+describe("decideWaitedCall: a call that waited, by the kind it was ACCEPTED under (item 6)", () => {
+  it("a key call runs only under key — taken under a hosted standing it is NOT a hosted row; an owner's message stays the owner's; no kept kind: a 留言", () => {
+    const key = { kind: "key" as const, authorisedBy: null };
+    expect(decideWaitedCall(KEY, OWNER, key, othersMessage, 7)).toEqual(row({ seq: 7, kind: "key", authorisedBy: null, caller: { id: MIA, lane: "others" } }));
+    expect(decideWaitedCall(HOSTED, OWNER, key, othersMessage, 7)).toBe("waiting");
+    expect(decideWaitedCall(SUBSCRIPTION, OWNER, { kind: "owner_message", authorisedBy: OWNER }, ownersMessage, 7)).toEqual(row({ seq: 7 }));
+    expect(decideWaitedCall(HOSTED, OWNER, undefined, othersMessage, 7)).toBe("waiting");
+    expect(deferredAskOf(row({ kind: "hosted", authorisedBy: null }))).toEqual({ kind: "hosted", authorisedBy: null });
+    expect(() => deferredAskOf(row({ kind: "owner_retry" }))).toThrow();
+  });
+});
+
+describe("the interjection's replacement (item 1)", () => {
+  it("is asked every row of the cancelled answer, each copied as the owner's interjection — the standing's question too — signed by the owner who interjected", () => {
+    const keyQuestion = row({ seq: 9, kind: "key", authorisedBy: null, caller: { id: MIA, lane: "others" }, via: "agent", errand: ERRAND });
+    const act = interjectionAsk(OWNER, { caller: { id: MIA, lane: "others" }, errand: ERRAND }, 12);
+    expect(replacementAsks([keyQuestion, act])).toEqual([{ ...keyQuestion, kind: "owner_interjection", authorisedBy: OWNER }, act]);
+    expect(() => replacementAsks([keyQuestion])).toThrow();
+    // Under a subscription its whole ask still runs (the owner's act), in the full form.
+    expect(split(replacementAsks([keyQuestion, act]), SUBSCRIPTION)).toEqual({ run: [9, 12], wait: [] });
+  });
+});
+
+describe("migration 083 owns only its own objects (item 7)", () => {
+  it("its Up alters no other table, and its Down drops exactly what its Up created — never agent_runs.offered_at", () => {
+    const sql = readFileSync(new URL("../../migrations/083_external_run_asks.sql", import.meta.url), "utf8");
+    const [up, down] = sql.split("-- Down Migration");
+    const code = (s: string) => s.replace(/--.*$/gm, "");
+    expect(code(up!)).not.toMatch(/alter table/i);
+    const created = [...code(up!).matchAll(/create (table|function) (\w+)/gi)].map((m) => `${m[1]!.toLowerCase()} ${m[2]}`).sort();
+    const dropped = [...code(down!).matchAll(/drop (table|function) (\w+)/gi)].map((m) => `${m[1]!.toLowerCase()} ${m[2]}`).sort();
+    expect(dropped).toEqual(created);
+    expect(code(down!).replace(/drop (table|function) \w+(\(\))?;/gi, "").trim()).toBe("");
   });
 });
 

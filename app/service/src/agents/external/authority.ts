@@ -16,7 +16,9 @@ import type { Askers, Caller, TriggeredBy } from "../runs.ts";
  * - ONE evaluator, `partition`: which of a run's rows may run NOW, given the Agent's standing now. Nothing else decides authority: a
  *   fresh call is classified by it (`decideCall`), a 重试 is checked by it (`retryAsks`), and the offer applies it (runs.ts `offerRun`).
  * - Every path only CREATES rows (a call queued, a fold, a rate_limited record), COPIES them (a 重试, an interjection's replacement) or
- *   MOVES them (the offer: what may not run leaves the run as a 留言, what may moves to the run offered).
+ *   MOVES them (the offer: what may not run LEAVES the run as a 留言 — `external_run_asks_left`, insert-only — and the same run is
+ *   offered asking exactly what is left). A waiting call's kind is kept as it is accepted (`external_deferred_asks`) and decides it when
+ *   it is taken (`decideWaitedCall`).
  *
  * The in-site path never reaches this module's statements: runs.ts asks it only for an Agent whose standing says it is external, and the
  * standing is a VALUE handed in — on the Agent's row (`WithStanding.external`, S1's `lockAgent`), or spliced into a query runs.ts makes
@@ -140,22 +142,69 @@ export interface CallIdentity {
 }
 
 /**
- * Whether a call is the owner's own act (§2.3 Folding): a person's message whose sender is the owner — `triggered_by` `human` in the
- * owner's lane (`callerOf` makes a person's call `own` only when its sender is the owner). An Agent's relay is never one.
+ * Whether a call is the owner's own act (§2.3 Folding): a person's message (`triggered_by` `human`) whose caller, in the owner's lane, IS
+ * the Agent's owner `ownerId` (the principal's owner, read with the Agent's row) — never merely a caller labelled `own`. An Agent's relay
+ * is never one. The writer and the table bind it to the act itself too: an `owner_message` row's sequence is a message the owner sent.
  */
-export const isOwnerMessage = (call: CallIdentity): boolean => call.triggeredBy === "human" && call.by.lane === "own" && call.by.id !== null;
+export const isOwnerMessage = (call: CallIdentity, ownerId: string): boolean =>
+  call.triggeredBy === "human" && call.by.lane === "own" && call.by.id !== null && call.by.id === ownerId;
 
 /**
  * What a fresh call on an external Agent comes to (§2.3's table), decided by THE evaluator on the row it would write: the owner's own
  * message → an `owner_message` row; anyone else's call (any relay) → a row of the standing now (`standingKind`), when there is one and
- * `partition` lets it run; else `waiting` (a 留言). `none` for a reply nobody asked for (never an external Agent's, §2.7).
+ * `partition` lets it run; else `waiting` (a 留言). `none` for a reply nobody asked for (never an external Agent's, §2.7). `ownerId` is the
+ * Agent's owner as its principal says (S1's `lockAgent`, or the trigger's own read of `principals`).
  */
 export function decideCall(s: ExternalStanding, ownerId: string, call: CallIdentity, seq: number): Ask | "waiting" | "none" {
   if (call.by.lane === "proactive") return "none";
-  const kind: AskKind | null = isOwnerMessage(call) ? "owner_message" : standingKind(s);
+  const kind: AskKind | null = isOwnerMessage(call, ownerId) ? "owner_message" : standingKind(s);
   if (kind === null) return "waiting";
   const ask: Ask = { seq, rev: null, kind, authorisedBy: isStandingKind(kind) ? null : ownerId, caller: call.by, via: call.triggeredBy, errand: null };
   return partition({ ownerId, asks: [ask] }, s).run.length === 1 ? ask : "waiting";
+}
+
+/** The kind a waiting call was accepted under (`external_deferred_asks`): its kind and signer, fixed then. */
+export interface DeferredAsk {
+  kind: "owner_message" | StandingKind;
+  authorisedBy: string | null;
+}
+
+/**
+ * A call that waited (`deferred_calls`), taken now: decided by THE evaluator on the row of the kind it was ACCEPTED under (`stored`,
+ * never reconstructed now — a key call deferred and taken under a hosted standing stays a key row, which does not run there). No stored
+ * kind (a call that waited before its Agent was external): nothing authorises it — `waiting`.
+ */
+export function decideWaitedCall(s: ExternalStanding, ownerId: string, stored: DeferredAsk | undefined, call: CallIdentity, seq: number): Ask | "waiting" | "none" {
+  if (call.by.lane === "proactive") return "none";
+  if (stored === undefined) return "waiting";
+  const ask: Ask = { seq, rev: null, kind: stored.kind, authorisedBy: stored.authorisedBy, caller: call.by, via: call.triggeredBy, errand: null };
+  return partition({ ownerId, asks: [ask] }, s).run.length === 1 ? ask : "waiting";
+}
+
+/** The kind a call that will wait is accepted under (`decideCall`'s row): what `external_deferred_asks` keeps. */
+export function deferredAskOf(a: Ask): DeferredAsk {
+  if (a.kind !== "owner_message" && !isStandingKind(a.kind)) throw new Error(`external: a waiting call of kind ${a.kind}`);
+  return { kind: a.kind, authorisedBy: a.authorisedBy };
+}
+
+/** Keeps the kind of the call at `seq` waiting for `agentId` (its `deferred_calls` row, just made) — written once, read at its dequeue. */
+export async function writeDeferredAsk(t: Tx, agentId: string, conversationId: string, seq: number, d: DeferredAsk): Promise<void> {
+  await t.query("insert into external_deferred_asks (agent_id, conversation_id, message_seq, kind, authorised_by) values ($1, $2, $3, $4, $5)", [
+    agentId,
+    conversationId,
+    seq,
+    d.kind,
+    d.authorisedBy,
+  ]);
+}
+
+/** The kinds of the calls waiting for `agentId` in `conversationId`, by seq (read before their dequeue deletes them with their calls). */
+export async function deferredAsksOf(q: Queryable, agentId: string, conversationId: string): Promise<Map<number, DeferredAsk>> {
+  const { rows } = await q.query<{ seq: string; kind: DeferredAsk["kind"]; authorised_by: string | null }>(
+    "select message_seq::text as seq, kind, authorised_by from external_deferred_asks where agent_id = $1 and conversation_id = $2",
+    [agentId, conversationId],
+  );
+  return new Map(rows.map((r) => [Number(r.seq), { kind: r.kind, authorisedBy: r.authorised_by }]));
 }
 
 /**
@@ -187,19 +236,54 @@ export function interjectionAsk(ownerId: string, answer: { caller: Caller; erran
   return { seq, rev: null, kind: "owner_interjection", authorisedBy: ownerId, caller: answer.caller, via: "human", errand: answer.errand };
 }
 
+/**
+ * What the exact replacement of an answer the owner's interjection cancelled is asked (§2.3: "the replaced run's part and the owner's
+ * message"): EVERY row of the cancelled answer, each COPIED as the owner's interjection (`owner_interjection`, signed by the owner who
+ * interjected: the signer of the interjection's own row) — same seq, revision, caller, whose message and errand turn. So the question
+ * the replaced answer was asked under a standing (`key`) is covered by the owner's act and is not dropped if that standing is gone at the
+ * offer. Refused (thrown) without an interjection's row among them.
+ */
+export function replacementAsks(cancelled: readonly Ask[]): Ask[] {
+  const act = cancelled.find((a) => a.kind === "owner_interjection");
+  if (act === undefined) throw new Error("external: a replacement with no interjection it carries");
+  return cancelled.map((a) => ({ ...a, kind: "owner_interjection", authorisedBy: act.authorisedBy }));
+}
+
 /** How rows join a run (`writeAsks`): which runs may take them. */
 export type WriteMode =
   /** A run just made (queued, or recorded failed `rate_limited`): it has no rows yet. */
   | "new"
   /** A fold: a queued run never claimed nor offered (or the owner's reusable `rate_limited` record). */
   | "fold"
-  /** An interjection's row on the errand answer it cancelled (the replacement copies it as `new`: an answer of the same turn). */
-  | "interjection";
+  /** An interjection's row on the errand answer it cancelled: the owner's message, which the owner sent. */
+  | "interjection"
+  /**
+   * The exact replacement of that answer (`replacementAsks`): a queued answer with no rows yet, of the same Agent, turn, caller and lane
+   * as a cancelled (`owner_spoke`) predecessor carrying the interjection's row — the only rows an interjection's kind is written on but
+   * the act's own.
+   */
+  | "replacement";
 
-const RUN_FOR_WRITE = `select r.owner_id, r.conversation_id, r.caller_id, r.lane, r.status, r.error, r.offered_at is not null as offered, r.held_back_by is not null as held,
+/**
+ * The run as the writer checks it — one statement, the run's row LOCKED (`for update`: two writers of one run, a "new" and a fold, are
+ * one after the other, so "no rows yet" is never read by both). Its Agent's owner is the PRINCIPAL's (`principals.owner_id`), never a
+ * column the caller's path filled in; with it, the evidence of each owner's act the writer can see: which of the sequences `$2` are
+ * messages the owner sent (`owner_message`, and the interjection's own row), whether the run's errand is one the owner started with this
+ * Agent in it (`owner_errand`), whether the run is the owner's 重试 (`owner_retry`), and whether a cancelled predecessor of the same turn
+ * carries an interjection (`replacement`).
+ */
+const RUN_FOR_WRITE = `select p.owner_id, r.conversation_id, r.caller_id, r.lane, r.status, r.error, r.owner_retry, r.offered_at is not null as offered, r.held_back_by is not null as held,
          r.errand_id, r.errand_step, r.errand_report, r.errand_turn, r.errand_revision,
-         exists (select 1 from external_run_asks k where k.run_id = r.id) as has_asks
-    from agent_runs r where r.id = $1`;
+         exists (select 1 from external_run_asks k where k.run_id = r.id) as has_asks,
+         array(select m.seq::text from messages m where m.conversation_id = r.conversation_id and m.seq = any($2::bigint[]) and m.sender_id = p.owner_id) as owners_seqs,
+         exists (select 1 from errands e where e.id = r.errand_id and e.owner_id = p.owner_id and r.agent_id in (e.initiator_id, e.target_id)) as owners_errand,
+         exists (select 1 from agent_runs c join external_run_asks k on k.run_id = c.id and k.kind = 'owner_interjection'
+                  where c.agent_id = r.agent_id and c.conversation_id = r.conversation_id and c.id <> r.id
+                    and c.status = 'cancelled' and c.error = 'owner_spoke' and c.created_at <= r.created_at
+                    and c.lane = r.lane and c.caller_id is not distinct from r.caller_id
+                    and c.errand_id = r.errand_id and c.errand_step = r.errand_step and c.errand_report is not distinct from r.errand_report
+                    and c.errand_turn is not distinct from r.errand_turn and c.errand_revision is not distinct from r.errand_revision) as replaces
+    from agent_runs r join principals p on p.id = r.agent_id where r.id = $1 for update of r`;
 
 const sameErrand = (a: ErrandTuple | null, r: Record<string, unknown>): boolean =>
   a === null
@@ -207,23 +291,31 @@ const sameErrand = (a: ErrandTuple | null, r: Record<string, unknown>): boolean 
     : a.id === r.errand_id && a.step === r.errand_step && a.report === (r.errand_report ?? null) && a.turn === (r.errand_turn ?? null) && a.revision === (r.errand_revision ?? null);
 
 /**
- * THE WRITER — the only way rows join a run: `asks` on run `runId`, after checking them against the run (one statement) — its
- * conversation, caller, lane and errand turn on every row; an owner's act signed by the run's owner; a standing signed by nobody; an
- * interjection only on an errand answer it cancelled; and the run in a state `mode` allows. Anything else throws and nothing is written.
- * Then one insert (the table's trigger checks the same again: nothing reaches the table around this). Each seq once per run.
+ * THE WRITER — the only way rows join a run: `asks` on run `runId`, after checking them against the run (one statement, the run locked)
+ * — its conversation, caller, lane and errand turn on every row; an owner's act signed by the owner of the run's AGENT (the principal's)
+ * and bound to the act itself where it is on record (`owner_message`: a message the owner sent, a person's; `owner_errand`: an errand the
+ * owner started — never the target owner's signature on someone else's errand before that owner acted; `owner_retry`: the owner's 重试);
+ * a standing signed by nobody; an interjection's kind only on an errand answer — the act's own row on the answer it cancelled
+ * (`interjection`), or the copy on that answer's exact replacement (`replacement`), never elsewhere; and the run in a state `mode`
+ * allows. Anything else throws and nothing is written. Then one insert (the table's trigger checks the same again: nothing reaches the
+ * table around this). Each seq once per run.
  */
 export async function writeAsks(t: Tx, runId: string, asks: readonly Ask[], mode: WriteMode): Promise<void> {
   if (asks.length === 0) throw new Error("external: no rows to write");
-  const { rows } = await t.query<Record<string, unknown>>(RUN_FOR_WRITE, [runId]);
+  const { rows } = await t.query<Record<string, unknown>>(RUN_FOR_WRITE, [runId, asks.map((a) => a.seq)]);
   const r = rows[0];
   if (!r) throw new Error("external: rows for a run that does not exist");
+  const answer = r.errand_id !== null && r.errand_step === "answer";
   const ok =
     mode === "new"
       ? !r.has_asks && (r.status === "queued" || (r.status === "failed" && r.error === "rate_limited"))
       : mode === "fold"
         ? (r.status === "queued" && !r.offered && !r.held) || (r.status === "failed" && r.error === "rate_limited")
-        : r.status === "cancelled" && r.error === "owner_spoke" && r.errand_step === "answer";
+        : mode === "interjection"
+          ? answer && r.status === "cancelled" && r.error === "owner_spoke"
+          : answer && r.status === "queued" && !r.has_asks && r.replaces === true;
   if (!ok) throw new Error(`external: run ${runId} takes no rows (${mode})`);
+  const owners = new Set((r.owners_seqs as string[]).map(Number));
   const seqs = new Set<number>();
   for (const a of asks) {
     if (!(ASK_KINDS as readonly string[]).includes(a.kind)) throw new Error("external: not an authority");
@@ -231,8 +323,13 @@ export async function writeAsks(t: Tx, runId: string, asks: readonly Ask[], mode
     seqs.add(a.seq);
     if (a.caller.id !== r.caller_id || a.caller.lane !== r.lane) throw new Error("external: a row of another caller than its run's");
     if (!sameErrand(a.errand, r)) throw new Error("external: a row of another errand turn than its run's");
-    if (isStandingKind(a.kind) ? a.authorisedBy !== null : a.authorisedBy !== r.owner_id) throw new Error("external: an act signed by someone else than the run's owner");
-    if (a.kind === "owner_interjection" ? r.errand_step !== "answer" : mode === "interjection") throw new Error("external: an interjection's row belongs to an errand answer only");
+    if (isStandingKind(a.kind) ? a.authorisedBy !== null : a.authorisedBy !== r.owner_id) throw new Error("external: an act signed by someone else than the Agent's owner");
+    // The interjection's kind is the interjection's and the replacement's alone, and they take no other.
+    if ((a.kind === "owner_interjection") !== (mode === "interjection" || mode === "replacement")) throw new Error("external: an interjection's row belongs to an errand answer it replaces only");
+    if ((a.kind === "owner_message" || mode === "interjection") && !owners.has(a.seq)) throw new Error("external: an owner's message the owner did not send");
+    if (a.kind === "owner_message" && a.via !== "human") throw new Error("external: an owner's message is a person's");
+    if (a.kind === "owner_errand" && r.owners_errand !== true) throw new Error("external: an owner's errand the owner did not start");
+    if (a.kind === "owner_retry" && r.owner_retry !== true) throw new Error("external: an owner's 重试 on a run that is none");
   }
   await t.query(
     `insert into external_run_asks (run_id, conversation_id, seq, rev, kind, authorised_by, caller_id, lane, via, errand_id, errand_step, errand_report, errand_turn, errand_revision)
@@ -257,13 +354,27 @@ export async function writeAsks(t: Tx, runId: string, asks: readonly Ask[], mode
   );
 }
 
-/** The rows of runs `runIds` (one statement), each run's by seq; a run with none (an in-site run) is absent. */
+/**
+ * The rows that LEFT run `runId` at its offer (`seqs`: they became a 留言) — recorded, never deleted (`external_run_asks_left`): the run
+ * keeps them as history, and nothing reads them as asked any more (`asksOf`: a re-offer, a 重试, an interjection's copy).
+ */
+export async function leaveAsks(t: Tx, runId: string, seqs: readonly number[]): Promise<void> {
+  if (seqs.length === 0) return;
+  await t.query("insert into external_run_asks_left (run_id, seq) select $1, s from unnest($2::bigint[]) as x (s)", [runId, [...seqs]]);
+}
+
+/**
+ * The rows runs `runIds` are asked now (one statement), each run's by seq — less the rows that left it (`leaveAsks`); a run with none (an
+ * in-site run) is absent.
+ */
 export async function asksOf(q: Queryable, runIds: readonly string[]): Promise<Map<string, Ask[]>> {
   const out = new Map<string, Ask[]>();
   if (runIds.length === 0) return out;
   const { rows } = await q.query<Record<string, unknown>>(
-    `select run_id, seq::text as seq, rev, kind, authorised_by, caller_id, lane, via, errand_id, errand_step, errand_report, errand_turn, errand_revision
-       from external_run_asks where run_id = any($1::uuid[]) order by run_id, seq`,
+    `select k.run_id, k.seq::text as seq, k.rev, k.kind, k.authorised_by, k.caller_id, k.lane, k.via, k.errand_id, k.errand_step, k.errand_report, k.errand_turn, k.errand_revision
+       from external_run_asks k
+      where k.run_id = any($1::uuid[]) and not exists (select 1 from external_run_asks_left l where l.run_id = k.run_id and l.seq = k.seq)
+      order by k.run_id, k.seq`,
     [[...runIds]],
   );
   for (const r of rows) {

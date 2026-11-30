@@ -8,6 +8,7 @@ import {
   groupRuns,
   maybeTrigger,
   offerRun,
+  overLaneLimit,
   retryRun,
   scheduleAutoRetry,
   takeDeferred,
@@ -46,7 +47,18 @@ import { hermetic } from "../errands-b-config.ts";
  * (an expression over the temporary `ext_standing`); `setStanding` keeps the two the same.
  */
 
-const h = vi.hoisted(() => ({ standings: new Map<string, unknown>(), on: false }));
+const h = vi.hoisted(() => ({ standings: new Map<string, unknown>(), on: false, decided: 0 }));
+// THE evaluator's fresh-call entry, counted (`h.decided`): a relay is classified once (fix round 3, item 6).
+vi.mock("../../src/agents/external/authority.ts", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../src/agents/external/authority.ts")>();
+  return {
+    ...real,
+    decideCall: (...args: Parameters<typeof real.decideCall>) => {
+      h.decided++;
+      return real.decideCall(...args);
+    },
+  };
+});
 vi.mock("../../src/agents/store.ts", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../src/agents/store.ts")>();
   return {
@@ -61,9 +73,13 @@ vi.mock("../../src/agents/store.ts", async (importOriginal) => {
 const gateway = scriptedGateway();
 const { app, db } = useApp({ ...hermetic({ ...SITE_ENV }, { social: { enabled: true } }), models: gateway, agentWorker: false });
 
-/** Other features' columns a few paths read (S6's billing; `source` admitting `external`), and the two stand-in tables. */
+/**
+ * Other features' columns a few paths read (S6's billing; `source` admitting `external`; S1's `offered_at`, 081's on its branch — 083 owns
+ * no column of `agent_runs`), and the two stand-in tables.
+ */
 const DDL = `
   alter table agent_runs add column if not exists billing text;
+  alter table agent_runs add column if not exists offered_at timestamptz;
   alter table agent_runs drop constraint if exists agent_runs_source_check, drop constraint if exists agent_runs_model_with_source;
   create temp table ext_standing (agent_id uuid primary key, standing jsonb not null) on commit drop;
   create temp table ext_waiting (id uuid primary key default gen_random_uuid(), agent_id uuid not null, conversation_id uuid not null, seqs bigint[] not null,
@@ -147,7 +163,10 @@ interface RunRow {
   retryOf: string | null;
   offered: boolean;
   errand: string | null;
+  /** The rows it is asked now. */
   asks: AskRow[];
+  /** The seqs of the rows that LEFT it at an offer (`external_run_asks_left`: kept as history, a 留言 now). */
+  left: number[];
 }
 /** The Agent's reply runs in `conv` with their rows (`external_run_asks`), oldest first. */
 const runsOf = async (t: Tx, agentId: string, conv: string): Promise<RunRow[]> =>
@@ -156,7 +175,9 @@ const runsOf = async (t: Tx, agentId: string, conv: string): Promise<RunRow[]> =
       `select r.id, r.status, r.error, r.lane, r.caller_id as caller, r.covers_seq::int as covers, r.call_seqs::int[] as calls, r.retry_of as "retryOf",
               r.offered_at is not null as offered, r.errand_id as errand,
               coalesce((select json_agg(json_build_object('seq', k.seq::int, 'kind', k.kind, 'by', k.authorised_by, 'rev', k.rev, 'errand', k.errand_id) order by k.seq)
-                          from external_run_asks k where k.run_id = r.id), '[]') as asks
+                          from external_run_asks k where k.run_id = r.id
+                           and not exists (select 1 from external_run_asks_left l where l.run_id = k.run_id and l.seq = k.seq)), '[]') as asks,
+              array(select l.seq::int from external_run_asks_left l where l.run_id = r.id order by l.seq) as "left"
          from agent_runs r where r.agent_id = $1 and r.conversation_id = $2 and r.purpose = 'reply' order by r.created_at, r.covers_seq, r.id`,
       [agentId, conv],
     )
@@ -442,7 +463,7 @@ describe("folding appends rows; THE evaluator decides at the offer (review 1 #2,
     });
   });
 
-  it("key → subscription after a fold: the owner's relay folded as a KEY row; at the offer the owner's message MOVES to the run offered (history kept), the relay becomes a converted 留言 — never an owner-authorised relay — even with the owner's minute spent", async () => {
+  it("key → subscription after a fold: the owner's relay folded as a KEY row; at the offer the relay's row LEAVES the run (a converted 留言, never an owner-authorised relay) and the SAME run is offered asking only the owner's message, history kept — one run: the owner's minute counts it once, the caller's minute is not charged again", async () => {
     const w = await world();
     const p = await relayer(w, w.owner, "exp");
     const { seam } = fakeSeam();
@@ -457,17 +478,48 @@ describe("folding appends rows; THE evaluator decides at the offer (review 1 #2,
       await setStanding(t, w.x.id, standing());
       await relay(t, w, p, { id: w.owner.id, lane: "own" }, [w.owner.id], config);
       expect(await calledLastMinute(t, w.owner.id, seam)).toBe(1);
+      // One of the owner's runs this minute: a second would reach a limit of two.
+      expect(await overLaneLimit(t, w.owner.id, "own", configWith(seam, { agentRunsPerMinute: 2 }))).toBe(false);
       // The self-check now sees a subscription; S2 offers.
       const offer = await offerRun(t, run!.id, SEEN_SUBSCRIPTION, config);
-      expect(offer.cancelled?.run.id).toBe(run!.id);
-      const runs = await runsOf(t, w.x.id, w.g);
-      expect(runs.find((x) => x.id === run!.id)).toMatchObject({ status: "cancelled" });
-      expect(runs.find((x) => x.id === offer.offer?.run.id)).toMatchObject({ status: "queued", offered: true, lane: "own", caller: w.owner.id, calls: [first.seq], covers: r.seq, asks: [k(first.seq, "owner_message", w.owner.id)] });
+      expect([offer.offer?.run.id, offer.cancelled]).toEqual([run!.id, null]);
+      expect(await runsOf(t, w.x.id, w.g)).toMatchObject([
+        { id: run!.id, status: "queued", offered: true, lane: "own", caller: w.owner.id, calls: [first.seq], covers: r.seq, asks: [k(first.seq, "owner_message", w.owner.id)], left: [r.seq] },
+      ]);
       expect((await leftOf(t, w.x.id)).at(-1)).toMatchObject({ seqs: [r.seq], caller: w.owner.id, lane: "own", by: "agent", converted: true });
       expect(await refusalsOf(t, w.x.id)).toEqual([]);
       expect(await calledLastMinute(t, w.owner.id, seam)).toBe(1);
+      // Splitting a fold never makes two runs of one: the owner's count is still one.
+      expect(await overLaneLimit(t, w.owner.id, "own", configWith(seam, { agentRunsPerMinute: 2 }))).toBe(false);
       expect(offer.told.waiting).toHaveLength(1);
     });
+  });
+
+  it("item 6: a relay is classified ONCE (THE evaluator's fresh-call entry, once per external target), whether it runs or waits; the writer reads its run LOCKED", async () => {
+    for (const s of [standing(KEY), standing()]) {
+      const w = await world();
+      const q = await relayer(w, w.mia, "exq");
+      const { seam } = fakeSeam();
+      await withExt(async (t) => {
+        await setStanding(t, w.x.id, s);
+        h.decided = 0;
+        const texts: string[] = [];
+        const original = t.query.bind(t);
+        (t as { query: unknown }).query = (...args: unknown[]) => {
+          texts.push(String(args[0]).replace(/\s+/g, " "));
+          return (original as (...a: unknown[]) => unknown)(...args);
+        };
+        try {
+          await relay(t, w, q, null, [w.mia.id], configWith(seam));
+        } finally {
+          (t as { query: unknown }).query = original;
+        }
+        expect(h.decided).toBe(1);
+        // On a key it runs: its row written by THE writer, which read its run `for update` (no "new" write races another).
+        if (s.billing === "key") expect(texts.filter((x) => x.includes("exists (select 1 from external_run_asks k where k.run_id = r.id) as has_asks")).every((x) => x.endsWith("for update of r"))).toBe(true);
+        if (s.billing === "key") expect(texts.some((x) => x.includes("as has_asks"))).toBe(true);
+      });
+    }
   });
 
   it("key → hosted after a fold: a key row never runs under a hosted standing (the kind it was written under is on the row)", async () => {
@@ -481,12 +533,28 @@ describe("folding appends rows; THE evaluator decides at the offer (review 1 #2,
       const r = await relay(t, w, p, { id: w.owner.id, lane: "own" }, [w.owner.id], config);
       const [run] = await runsOf(t, w.x.id, w.g);
       const offer = await offerRun(t, run!.id, HOSTED, config);
-      expect((await runsOf(t, w.x.id, w.g)).find((x) => x.id === offer.offer!.run.id)).toMatchObject({ calls: [first.seq], asks: [k(first.seq, "owner_message", w.owner.id)] });
+      expect(offer.offer?.run.id).toBe(run!.id);
+      expect(await runsOf(t, w.x.id, w.g)).toMatchObject([{ calls: [first.seq], asks: [k(first.seq, "owner_message", w.owner.id)], left: [r.seq] }]);
       expect((await leftOf(t, w.x.id)).map((x) => x.seqs)).toEqual([[r.seq]]);
     });
   });
 
-  it("a standing's run no row of which may run at the offer is cancelled, its rows one 留言 of its caller; still covered, it is offered as it is and marked offered", async () => {
+  it("item 1: what the run is asked at its offer is EXACTLY its runnable rows — a sequence its row held that no row covers (an intervening message) is never a pin; the history is not reduced", async () => {
+    const w = await world();
+    const { seam } = fakeSeam();
+    await withExt(async (t) => {
+      await setStanding(t, w.x.id, standing(KEY));
+      const a = await send(t, w.mia, w.g, `${w.at} 第一句`, configWith(seam));
+      const between = (await insertMessage(t, w.g, w.ned.id, "text", { text: "插一句" }, null)).seq;
+      const [run] = await runsOf(t, w.x.id, w.g);
+      // The run's row holds a sequence no row covers (as `queueTurn` starts an errand turn with the conversation's latest).
+      await t.query("update agent_runs set call_seqs = array[$2::bigint, $3::bigint], covers_seq = $3 where id = $1", [run!.id, a.seq, between]);
+      await offerRun(t, run!.id, standing(KEY), configWith(seam));
+      expect(await runsOf(t, w.x.id, w.g)).toMatchObject([{ offered: true, calls: [a.seq], covers: between, asks: [k(a.seq, "key")] }]);
+    });
+  });
+
+  it("a standing's run no row of which may run at the offer is cancelled, its rows one 留言 of its caller; still covered, it is offered as it is and marked offered; item 4: an EXPIRED offer is offered again (decided again), and the run never takes a fold across attempts", async () => {
     const w = await world();
     const { seam } = fakeSeam();
     await withExt(async (t) => {
@@ -495,15 +563,26 @@ describe("folding appends rows; THE evaluator decides at the offer (review 1 #2,
       const [run] = await runsOf(t, w.x.id, w.g);
       const offer = await offerRun(t, run!.id, standing({ ...KEY, form: "owner_only" }), configWith(seam));
       expect([offer.offer, offer.cancelled?.run.id]).toEqual([null, run!.id]);
-      expect(await runsOf(t, w.x.id, w.g)).toMatchObject([{ status: "cancelled" }]);
+      expect(await runsOf(t, w.x.id, w.g)).toMatchObject([{ status: "cancelled", asks: [], left: [a.seq] }]);
       expect((await leftOf(t, w.x.id)).map((x) => [x.seqs, x.caller, x.lane, x.converted])).toEqual([[[a.seq], w.mia.id, "others", true]]);
       const b = await send(t, w.ned, w.g, `${w.at} 我也问`, configWith(seam));
       const nedRun = (await runsOf(t, w.x.id, w.g)).find((x) => x.caller === w.ned.id)!;
       const again = await offerRun(t, nedRun.id, standing(KEY), configWith(seam));
       expect([again.offer?.run.id, again.cancelled]).toEqual([nedRun.id, null]);
       expect((await runsOf(t, w.x.id, w.g)).find((x) => x.id === nedRun.id)).toMatchObject({ offered: true, asks: [k(b.seq, "key")] });
-      // Offered once: never again.
+      // While the offer holds: not offered again.
       expect((await offerRun(t, nedRun.id, standing(KEY), configWith(seam))).offer).toBeNull();
+      // Expired (60 s, not accepted): offered again — the same run.
+      await t.query("update agent_runs set offered_at = now() - interval '61 seconds' where id = $1", [nedRun.id]);
+      expect((await offerRun(t, nedRun.id, standing(KEY), configWith(seam))).offer?.run.id).toBe(nedRun.id);
+      // Across attempts no fold: ned's next call waits.
+      await t.query("update agent_runs set offered_at = now() - interval '61 seconds' where id = $1", [nedRun.id]);
+      const c = await send(t, w.ned, w.g, `${w.at} 再问`, configWith(seam));
+      expect((await runsOf(t, w.x.id, w.g)).find((x) => x.id === nedRun.id)).toMatchObject({ calls: [b.seq], asks: [k(b.seq, "key")] });
+      expect(await waitingOf(t, w.x.id, w.g)).toEqual([{ seq: c.seq, caller: w.ned.id }]);
+      // Re-offered once more, the standing gone meanwhile: decided again — its row leaves, the run ends.
+      const last = await offerRun(t, nedRun.id, SEEN_SUBSCRIPTION, configWith(seam));
+      expect([last.offer, last.cancelled?.run.id]).toEqual([null, nedRun.id]);
     });
   });
 
@@ -547,6 +626,32 @@ describe("the calls that waited are decided again when they are taken (takeDefer
       });
     }
   });
+
+  it("item 6: a waiting call keeps the KIND it was accepted under — a key call taken under a hosted standing is NOT a hosted row (never reconstructed at its dequeue): a converted 留言", async () => {
+    for (const now of ["key", "hosted"] as const) {
+      const w = await world();
+      const { seam } = fakeSeam();
+      await withExt(async (t) => {
+        await setStanding(t, w.x.id, standing(KEY));
+        const config = configWith(seam);
+        await send(t, w.mia, w.g, `${w.at} 先回我`, config);
+        await t.query("update agent_runs set status = 'running', started_at = now() where agent_id = $1 and status = 'queued'", [w.x.id]);
+        const neds = await send(t, w.ned, w.g, `${w.at} 我也问`, config);
+        expect((await t.query("select message_seq::int as seq, kind, authorised_by as by from external_deferred_asks where agent_id = $1", [w.x.id])).rows).toEqual([{ seq: neds.seq, kind: "key", by: null }]);
+        await t.query("update agent_runs set status = 'done', finished_at = now() where agent_id = $1 and status = 'running'", [w.x.id]);
+        if (now === "hosted") await setStanding(t, w.x.id, HOSTED);
+        const next = await takeDeferred(t, await lockAgent(t, w.x.id, w.g), w.g, neds.seq, config);
+        if (now === "hosted") {
+          expect(next.run).toBeNull();
+          expect((await leftOf(t, w.x.id)).map((x) => [x.seqs, x.caller, x.converted])).toEqual([[[neds.seq], w.ned.id, true]]);
+        } else {
+          expect((await runsOf(t, w.x.id, w.g)).at(-1)).toMatchObject({ status: "queued", caller: w.ned.id, asks: [k(neds.seq, "key")] });
+        }
+        // Taken with its call: the kept kind goes with it.
+        expect((await t.query("select 1 from external_deferred_asks where agent_id = $1", [w.x.id])).rowCount).toBe(0);
+      });
+    }
+  });
 });
 
 describe("the owner's 重试 copies the failed run's rows (owner_retry)", () => {
@@ -562,7 +667,7 @@ describe("the owner's 重试 copies the failed run's rows (owner_retry)", () => 
     });
   });
 
-  it("re-review #3: visible [10, 11] with only [10] runnable, retried TWICE — each 重试 asks [10] and keeps the history through 11; a later run answering 11 suppresses nothing", async () => {
+  it("re-review #3: visible [10, 11] with only [10] runnable, retried TWICE — each 重试 asks [10] and keeps the history through 11; item 5: a later run answering 11 suppresses nothing, and groupRuns SHOWS the 重试 of the failed run", async () => {
     const w = await world();
     const p = await relayer(w, w.owner, "exp");
     const { seam } = fakeSeam();
@@ -573,8 +678,8 @@ describe("the owner's 重试 copies the failed run's rows (owner_retry)", () => 
       const r = await relay(t, w, p, { id: w.owner.id, lane: "own" }, [w.owner.id], config);
       const queuedFirst = (await runsOf(t, w.x.id, w.g))[0]!.id;
       const offered = (await offerRun(t, queuedFirst, SEEN_SUBSCRIPTION, config)).offer!.run.id;
+      expect(offered).toBe(queuedFirst);
       // One transaction stands for several: each step's runs made earlier than the next's (`created_at`, as separate sends would).
-      await age(t, queuedFirst, 300);
       await age(t, offered, 240);
       await fail(t, offered);
       await setStanding(t, w.x.id, SEEN_SUBSCRIPTION);
@@ -593,9 +698,26 @@ describe("the owner's 重试 copies the failed run's rows (owner_retry)", () => 
       ).rows[0]!.id;
       await writeAsks(t, later, [{ seq: r.seq, rev: 2, kind: "owner_release", authorisedBy: w.owner.id, caller: { id: w.owner.id, lane: "own" }, via: "agent", errand: null }], "new");
       await t.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [later]);
-      expect((await groupRuns(t, w.owner.id, w.g, config)).find((e) => e.agentId === w.x.id)?.run).toBeUndefined();
+      // The latest run is `later` (done): the owner is still shown the 重试 the route takes — of the failed `one`.
+      expect((await groupRuns(t, w.owner.id, w.g, config)).find((e) => e.agentId === w.x.id)).toMatchObject({ state: "unavailable", run: { id: one!.id, retryable: true } });
+      // Members are shown what they were (the latest run, done: nothing).
+      expect((await groupRuns(t, w.mia.id, w.g, config)).find((e) => e.agentId === w.x.id)).toBeUndefined();
       await retryRun(t, w.owner.id, w.g, one!.id, config);
       expect(await queuedOf(t, w.x.id, w.g)).toMatchObject([{ calls: [first.seq], covers: r.seq, retryOf: offered, asks: [k(first.seq, "owner_retry", w.owner.id)] }]);
+    });
+  });
+
+  it("item 5: eligibility comes from the ROWS, not the run's call_seqs — a failed run whose row's sequence is not among its call_seqs is shown retryable and retried", async () => {
+    const w = await world();
+    const { seam } = fakeSeam();
+    await withExt(async (t) => {
+      await setStanding(t, w.x.id, standing(KEY));
+      const a = (await insertMessage(t, w.g, w.mia.id, "text", { text: "第一问" }, null)).seq;
+      const b = (await insertMessage(t, w.g, w.mia.id, "text", { text: "第二问" }, null)).seq;
+      const failed = await failedRun(t, w, { caller: { id: w.mia.id, lane: "others" }, asks: [{ seq: a, kind: "key" }], calls: [b] });
+      expect((await groupRuns(t, w.owner.id, w.g, configWith(seam))).find((e) => e.agentId === w.x.id)?.run).toMatchObject({ id: failed, retryable: true });
+      await retryRun(t, w.owner.id, w.g, failed, configWith(seam));
+      expect(await queuedOf(t, w.x.id, w.g)).toMatchObject([{ calls: [a], asks: [k(a, "owner_retry", w.owner.id)] }]);
     });
   });
 
@@ -771,44 +893,107 @@ describe("the owner's interjection: a row against the cancelled ANSWER's errand 
       errand: r.errand_id === null ? null : { id: r.errand_id, step: r.errand_step, report: r.errand_report, turn: r.errand_turn, revision: r.errand_revision },
     };
   }
-  /** S7's row on an errand run of Y's: `owner_errand`, signed by Y's owner. */
-  async function errandRow(t: Tx, runId: string, ownerId: string, seq: number): Promise<void> {
+  /**
+   * S7's row on Y's answer to A's errand: Y answers someone else's errand, so its row is Y's standing (`key`) — never `owner_errand`
+   * signed by B, who started nothing (item 2: an incoming errand never stamps the target owner's signature before that owner acts).
+   */
+  async function errandRow(t: Tx, runId: string, seq: number): Promise<void> {
     const id = await identity(t, runId);
-    await writeAsks(t, runId, [{ seq, rev: null, kind: "owner_errand", authorisedBy: ownerId, caller: id.caller, via: "agent", errand: id.errand }], "new");
+    await writeAsks(t, runId, [{ seq, rev: null, kind: "key", authorisedBy: null, caller: id.caller, via: "agent", errand: id.errand }], "new");
   }
 
-  it("one errand: Y's queued answer is cancelled and carries B's row against its turn; its replacement copies its rows — what it was asked and B's words — and answers them", async () => {
+  it("one errand: Y's queued answer is cancelled and carries B's row against its turn; its replacement is asked EXACTLY the answer's rows, each copied as B's interjection (the key question too), and a downgrade at the offer drops nothing of it", async () => {
     const { b, s, y, opening, due } = await errands({ older: false });
     const { seam } = fakeSeam();
     await withExt(async (t) => {
       await setStanding(t, y, standing(KEY));
-      await errandRow(t, due.run.id, b.id, opening);
+      await errandRow(t, due.run.id, opening);
       const said = await send(t, b, s, "我来说两句", configWith(seam));
       const runs = await runsOf(t, y, s);
-      expect(runs.find((r) => r.id === due.run.id)).toMatchObject({ status: "cancelled", error: "owner_spoke", asks: [k(opening, "owner_errand", b.id), k(said.seq, "owner_interjection", b.id)] });
+      expect(runs.find((r) => r.id === due.run.id)).toMatchObject({ status: "cancelled", error: "owner_spoke", asks: [k(opening, "key"), k(said.seq, "owner_interjection", b.id)] });
       const replacement = runs.filter((r) => r.status === "queued");
-      expect(replacement).toMatchObject([{ asks: [k(opening, "owner_errand", b.id), k(said.seq, "owner_interjection", b.id)] }]);
-      expect(replacement[0]!.calls).toEqual(expect.arrayContaining([opening, said.seq]));
+      expect(replacement).toMatchObject([{ asks: [k(opening, "owner_interjection", b.id), k(said.seq, "owner_interjection", b.id)] }]);
+      expect(replacement[0]!.calls).toEqual([opening, said.seq]);
+      // The self-check now sees a subscription: the interjection covers the replaced answer's question — nothing leaves.
+      const offer = await offerRun(t, replacement[0]!.id, SEEN_SUBSCRIPTION, configWith(seam));
+      expect([offer.offer?.run.id, offer.cancelled]).toEqual([replacement[0]!.id, null]);
+      expect((await runsOf(t, y, s)).find((r) => r.id === replacement[0]!.id)).toMatchObject({ offered: true, calls: [opening, said.seq], left: [] });
+      expect(await leftOf(t, y)).toEqual([]);
     });
   });
 
-  it("competing errands: requeueOnce queues an OLDER errand's owed turn — it consumes nothing; the newer answer's exact replacement consumes the act, once", async () => {
-    const { b, e, older, s, y, opening, due } = await errands({ older: true });
+  it("competing errands: requeueOnce queues an OLDER errand's owed turn — it consumes nothing; the newer answer's exact replacement consumes the act, once, and is asked exactly the copied rows — not the intervening message it was queued with", async () => {
+    const { b, e, older, s, x, y, opening, due } = await errands({ older: true });
     const { seam } = fakeSeam();
     await withExt(async (t) => {
       await setStanding(t, y, standing(KEY));
-      await errandRow(t, due.run.id, b.id, opening);
+      await errandRow(t, due.run.id, opening);
       const said = await send(t, b, s, "我来说两句", configWith(seam));
       const queued = await queuedOf(t, y, s);
       expect(queued).toMatchObject([{ errand: older!.errand.id, asks: [] }]);
       expect(await consumeInterjection(t, queued[0]!.id)).toBe(false);
       // The older errand's report ends; the errands' own queue (S7) takes E's owed answer, and hands it to S3 as it queues it.
       await t.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [queued[0]!.id]);
+      // An intervening message: `queueTurn` starts the answer asking the conversation's latest — this one.
+      const between = (await insertMessage(t, s, x, "text", { text: "我补充一下" }, null)).seq;
       const later = await queueTurn(t, e.errand.id, "target", "answer");
       if (later === "deferred") throw new Error("E's answer not queued");
+      expect((await runsOf(t, y, s)).find((r) => r.id === later.run.id)!.calls).toEqual([between]);
       expect(await consumeInterjection(t, later.run.id)).toBe(true);
-      expect((await runsOf(t, y, s)).find((r) => r.id === later.run.id)).toMatchObject({ asks: [k(opening, "owner_errand", b.id), k(said.seq, "owner_interjection", b.id)] });
+      expect((await runsOf(t, y, s)).find((r) => r.id === later.run.id)).toMatchObject({
+        calls: [opening, said.seq],
+        asks: [k(opening, "owner_interjection", b.id), k(said.seq, "owner_interjection", b.id)],
+      });
       expect(await consumeInterjection(t, later.run.id)).toBe(false);
+    });
+  });
+
+  it("item 2: an incoming errand's answer never takes owner_errand signed by the target's owner (B started nothing), by the writer nor by the table; an interjection's row needs the cancelled answer it replaces — never on a queued answer, nor on an ordinary run with no step (the table's check)", async () => {
+    const { a, b, s, x, y, opening, due } = await errands({ older: false });
+    await withExt(async (t) => {
+      const id = await identity(t, due.run.id);
+      const stamped: Ask = { seq: opening, rev: null, kind: "owner_errand", authorisedBy: b.id, caller: id.caller, via: "agent", errand: id.errand };
+      expect(await writerRefuses(t, () => writeAsks(t, due.run.id, [stamped], "new"))).toBe(true);
+      const raw = (kind: string, run: string, by: string, step: string | null, caller: string, lane: string) =>
+        t.query(
+          `insert into external_run_asks (run_id, conversation_id, seq, kind, authorised_by, caller_id, lane, via, errand_id, errand_step, errand_turn, errand_revision)
+           select $1, r.conversation_id, $2, $3, $4, $5, $6, 'agent', r.errand_id, $7, r.errand_turn, r.errand_revision from agent_runs r where r.id = $1`,
+          [run, opening, kind, by, caller, lane, step],
+        );
+      expect(await throws(t, () => raw("owner_errand", due.run.id, b.id, "answer", id.caller.id!, id.caller.lane))).toBe(true);
+      // The answer queued, never cancelled: no interjection's row, in any mode — and not in the table.
+      const act: Ask = { ...stamped, kind: "owner_interjection", via: "human" };
+      for (const mode of ["new", "replacement", "interjection"] as const) expect(await writerRefuses(t, () => writeAsks(t, due.run.id, [act], mode))).toBe(true);
+      expect(await throws(t, () => raw("owner_interjection", due.run.id, b.id, "answer", id.caller.id!, id.caller.lane))).toBe(true);
+      // A's own errand: X's opening run is A's act (owner_errand, signed by A) — written.
+      const opened = (
+        await t.query<{ id: string }>(
+          `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, covers_seq, triggered_by, caller_id, lane, call_seqs, errand_id, errand_step)
+           values ('reply', $1, $2, $3, 'queued', $4, 'human', $3, 'own', '{}', $5, 'opening') returning id`,
+          [s, x, a.id, opening, id.errand!.id],
+        )
+      ).rows[0]!.id;
+      await writeAsks(t, opened, [{ seq: opening, rev: null, kind: "owner_errand", authorisedBy: a.id, caller: { id: a.id, lane: "own" }, via: "agent", errand: { id: id.errand!.id, step: "opening", report: null, turn: null, revision: null } }], "new");
+      // An ordinary run (no errand) its owner's message cancelled: everything the trigger asks of an interjection's own row holds (the
+      // run cancelled `owner_spoke`, the message B's) — only the table's null-safe check refuses a row with no errand step.
+      const bs = (await insertMessage(t, s, b.id, "text", { text: "停一下" }, null)).seq;
+      const plain = (
+        await t.query<{ id: string }>(
+          `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, error, covers_seq, triggered_by, caller_id, lane, call_seqs)
+           values ('reply', $1, $2, $3, 'cancelled', 'owner_spoke', $4, 'human', $3, 'own', array[$4::bigint]) returning id`,
+          [s, y, b.id, bs],
+        )
+      ).rows[0]!.id;
+      const rawPlain = (kind: string) =>
+        t.query(
+          "insert into external_run_asks (run_id, conversation_id, seq, kind, authorised_by, caller_id, lane, via) values ($1, $2, $3, $4, $5, $5, 'own', 'human')",
+          [plain, s, bs, kind, b.id],
+        );
+      expect(await throws(t, () => rawPlain("owner_interjection"))).toBe(true);
+      // The same row as the owner's message is the table's to take: the refusal above is the check's alone.
+      await t.query("savepoint plain");
+      await rawPlain("owner_message");
+      await t.query("rollback to savepoint plain");
     });
   });
 
@@ -891,6 +1076,39 @@ describe("the one writer and the table's own check (review 1 #4, re-review #4)",
         expect(await writerRefuses(t, () => writeAsks(t, id, [bad], "new"))).toBe(true);
       }
       expect(await writerRefuses(t, () => writeAsks(t, id, [good, good], "new"))).toBe(true);
+      // Item 2: an owner's message is a message the owner SENT — mia's message is none, whoever signs it.
+      expect(await writerRefuses(t, () => writeAsks(t, id, [{ ...good, kind: "owner_message", rev: null }], "new"))).toBe(true);
+      // Item 2: the owner is the Agent PRINCIPAL's — a run whose `owner_id` column a path filled in with mia makes mia no signer.
+      const forged = (
+        await t.query<{ id: string }>(
+          `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, error, covers_seq, triggered_by, caller_id, lane, call_seqs)
+           values ('reply', $1, $2, $3, 'failed', 'rate_limited', $4, 'human', $3, 'own', array[$4::bigint]) returning id`,
+          [w.g, w.x.id, w.mia.id, a],
+        )
+      ).rows[0]!.id;
+      expect(await writerRefuses(t, () => writeAsks(t, forged, [{ ...good, authorisedBy: w.mia.id, caller: { id: w.mia.id, lane: "own" } }], "new"))).toBe(true);
+      expect(
+        await throws(t, () =>
+          t.query("insert into external_run_asks (run_id, conversation_id, seq, rev, kind, authorised_by, caller_id, lane, via) values ($1, $2, $3, 3, 'owner_release', $4, $4, 'own', 'human')", [
+            forged,
+            w.g,
+            a,
+            w.mia.id,
+          ]),
+        ),
+      ).toBe(true);
+      expect(
+        await throws(t, () =>
+          t.query("insert into external_run_asks (run_id, conversation_id, seq, kind, authorised_by, caller_id, lane, via) values ($1, $2, $3, 'owner_message', $4, $5, 'others', 'human')", [
+            id,
+            w.g,
+            a,
+            w.owner.id,
+            w.mia.id,
+          ]),
+        ),
+      ).toBe(true);
+      await t.query("delete from agent_runs where id = $1", [forged]);
       const raw = (by: string, conv: string, caller: string) =>
         t.query(
           "insert into external_run_asks (run_id, conversation_id, seq, rev, kind, authorised_by, caller_id, lane, via) values ($1, $2, $3, 3, 'owner_release', $4, $5, 'others', 'human')",
@@ -988,7 +1206,9 @@ describe("an in-site Agent with the external seam installed is unchanged", () =>
       }
       return texts;
     };
-    type Seen = { own: string[]; social: string[]; mention: string[]; relay: string[]; retry: string[] };
+    type Seen = { own: string[]; social: string[]; mention: string[]; relay: string[]; retry: string[]; retried: [number, string] | null };
+    // Item 3: with the seam INSTALLED, the standing table NON-EMPTY (the world's X is an external Agent, unrelated to Z) and S4's 留言
+    // read ENABLED (`appendsLastMinute` a real count).
     const run = async (seam: ExternalSeam | undefined): Promise<Seen> => {
       const w = await world();
       const z = (await mustCreateAgent(app, w.owner, { handle: `exz${w.tag}`, name: "小Z", model: { source: "site", id: "fast" } })) as { id: string; conversationId: string };
@@ -996,35 +1216,45 @@ describe("an in-site Agent with the external seam installed is unchanged", () =>
       const q = await relayer(w, w.mia, "exq");
       const visitor = await signUp(app, `exsv${w.tag}`);
       const s = await seedSocial(app, { owner: w.owner, agentId: z.id, visitor });
-      let out: Seen = { own: [], social: [], mention: [], relay: [], retry: [] };
+      let out: Seen = { own: [], social: [], mention: [], relay: [], retry: [], retried: null };
       await withExt(async (t) => {
+        await setStanding(t, w.x.id, standing(KEY));
         const config = configWith(seam);
         const own = await recorded(t, () => send(t, w.owner, z.conversationId, "你好", config));
         const social = await recorded(t, () => send(t, visitor, s.conversationId, "你好", config));
         const socialRun = (await runsOf(t, z.id, s.conversationId))[0]!.id;
         await fail(t, socialRun);
         const retry = await recorded(t, () => retryRun(t, w.owner.id, s.conversationId, socialRun, config));
+        const retried = await refusal(t, () => retryRun(t, w.owner.id, s.conversationId, socialRun, config));
         const mention = await recorded(t, () => send(t, w.mia, w.g, `@exz${w.tag} 你好`, config));
         await t.query("update agent_runs set status = 'done', finished_at = now() where agent_id = $1 and conversation_id = $2", [z.id, w.g]);
         const text = `@exz${w.tag} 接着说`;
         const msg = await insertMessage(t, w.g, q, "text", { text }, null, await mentionsAtSend(t, { id: w.g, type: "group" }, text));
         const poster = await lockAgent(t, q, w.g);
         const relay = await recorded(t, () => triggerFromAgent(t, w.g, msg, poster, null, config, [w.mia.id]));
-        out = { own, social, mention, relay, retry };
+        out = { own, social, mention, relay, retry, retried };
       });
       return out;
     };
     const without = await run(undefined);
-    const withSeam = await run(fakeSeam({ appendsSql: false }).seam);
+    const withSeam = await run(fakeSeam().seam);
     expect(withSeam.own).toEqual(without.own);
+    // The visitor's call and the member's mention: no 留言-count read for an in-site Agent.
     expect(withSeam.social).toEqual(without.social);
     expect(withSeam.mention).toEqual(without.mention);
+    expect([...withSeam.social, ...withSeam.mention, ...withSeam.relay].some((x) => x.includes("ext_waiting"))).toBe(false);
     const SPLICE = /, a\.model_source is not null as has_model, \(\(select es\.standing from ext_standing es where es\.agent_id = p\.id\)\) as external/;
     expect(withSeam.relay.map((x) => x.replace(SPLICE, "").replace(" and not a.paused and a.group_mentions", " and not a.paused and a.model_source is not null and a.group_mentions"))).toEqual(without.relay);
-    // The in-site social 重试: without the seam no statement after the place (404 at once); with it one read of the run and its Agent's
-    // standing, then the same 404 — no lock (`for update`, `lockForWrite`) before it.
+    // The in-site social 重试: the same 404 as ever. Without the seam no statement after the place; with it one read of the run and its
+    // Agent's standing (the Agent id QUALIFIED: an unrelated external Agent's standing never matches), then the 404 — no lock, no other read.
+    expect([without.retried, withSeam.retried]).toEqual([
+      [404, "not_found"],
+      [404, "not_found"],
+    ]);
     expect(withSeam.retry.slice(0, without.retry.length)).toEqual(without.retry);
-    expect(withSeam.retry.slice(without.retry.length)).toEqual([expect.stringMatching(/^select agent_id, \(\(select es\.standing .*\)\) is not null as external from agent_runs where id = \$1/)]);
+    expect(withSeam.retry.slice(without.retry.length)).toEqual([
+      expect.stringMatching(/^select r\.agent_id, \(\(select es\.standing from ext_standing es where es\.agent_id = r\.agent_id\)\) is not null as external from agent_runs r where r\.id = \$1/),
+    ]);
     expect(withSeam.retry.some((x) => /for update|for share/.test(x))).toBe(false);
   });
 });
