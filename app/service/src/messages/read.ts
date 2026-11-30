@@ -8,7 +8,23 @@ import type { StoredOp } from "../memory/apply.ts";
 import { dreamLines, linesOf } from "../memory/lines.ts";
 import { exactTs } from "../memory/write.ts";
 import { citesOf, foundOf, handedWebPages, lookupsOf, queriesOf, webCitesOf, webSourcesOf, type Cite, type MessageRef } from "./lookups.ts";
-import { MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage, type WireMessage } from "./model.ts";
+import {
+  albumCoverageSchema,
+  albumText,
+  attachmentsOf,
+  coverageWireSchema,
+  isAlbum,
+  isAlbumFiles,
+  MESSAGE_COLUMNS,
+  toStored,
+  type AlbumFiles,
+  type AttachmentRef,
+  type CoverageReason,
+  type MessageRow,
+  type StoredMessage,
+  type WireCoverage,
+  type WireMessage,
+} from "./model.ts";
 import { principalsOf, type SyncPrincipal } from "./principals.ts";
 
 /**
@@ -34,6 +50,56 @@ function truncate(text: string, max: number): string {
 }
 
 const wireText = (m: StoredMessage): string => (typeof m.body.text === "string" ? m.body.text : "");
+
+/**
+ * A file message's files by T0's one rule (`attachmentsOf`: only well-formed files; `attachments`, when present, alone decides): an
+ * album (`isAlbum`: 2 to 10) as `album`, else at most its one file as `one`. A one-file message's well-formed `attachment` is read
+ * exactly as before albums, so its bytes on the wire are unchanged; a file that is not well formed is no file (never a failed read).
+ */
+const filesOf = (m: StoredMessage): { album: AlbumFiles | null; one: AttachmentRef | null } => {
+  if (m.kind !== "file") return { album: null, one: null };
+  const files = attachmentsOf(m.body);
+  if (isAlbum(m.body) && isAlbumFiles(files)) return { album: files, one: null };
+  return { album: null, one: files.length === 1 ? files[0]! : null };
+};
+
+/** A message whose stored body is not an object (no writer makes one) is read as one with an empty body: nothing of it fails a read. */
+const withObjectBody = (m: StoredMessage): StoredMessage =>
+  typeof m.body === "object" && m.body !== null && !Array.isArray(m.body) ? m : { ...m, body: {} };
+
+/**
+ * The projection of a run's coverage record (design 2026-12-01 §6.4) for one reader: `entries` are the record's entries the visibility
+ * query kept (that reader's own albums, which they can see now), each parsed alone with `albumCoverageSchema` — one that does not parse
+ * is left out, never an error. Of each, counts only: how many files were `shown`, `truncated`, and omitted for each reason (only
+ * reasons above 0); an entry whose every file was shown is left out. Each result is checked against `coverageWireSchema` (what the
+ * response is serialised with) and left out when it does not fit, so a stored record can never fail a read. Ids, names, sizes and the
+ * sender are never in it.
+ */
+export function coverageOf(entries: unknown): WireCoverage {
+  if (!Array.isArray(entries)) return [];
+  const out: WireCoverage = [];
+  for (const raw of entries) {
+    const parsed = albumCoverageSchema.safeParse(raw);
+    if (!parsed.success) continue;
+    const { seq, n, items } = parsed.data;
+    const reasons: Partial<Record<CoverageReason, number>> = {};
+    let shownCount = 0;
+    let truncated = 0;
+    for (const item of items) {
+      if (item.state === "shown") shownCount++;
+      else if (item.state === "truncated") truncated++;
+      // (An omitted item always has its reason: `coverageItemSchema`.)
+      else if (item.reason !== undefined) reasons[item.reason] = (reasons[item.reason] ?? 0) + 1;
+    }
+    if (shownCount === n) continue;
+    const projected = { seq, n, shown: shownCount, truncated, reasons };
+    if (coverageWireSchema.safeParse([projected]).success) out.push(projected);
+  }
+  return out;
+}
+
+/** A file as the wire carries it: its five fields only, `mime` when known. */
+const wireFile = (f: AttachmentRef): AttachmentRef => ({ id: f.id, name: f.name, size: f.size, inline: f.inline, ...(f.mime ? { mime: f.mime } : {}) });
 
 type WireProposal = NonNullable<WireMessage["proposal"]>;
 
@@ -277,9 +343,15 @@ function toWire(
     text: wireText(msg),
     createdAt: msg.createdAt.toISOString(),
   };
-  const attachment = msg.body.attachment;
-  if (msg.kind === "file" && attachment) {
-    wire.attachment = { id: attachment.id, name: attachment.name, size: attachment.size, inline: attachment.inline, ...(attachment.mime ? { mime: attachment.mime } : {}) };
+  const { album, one } = filesOf(msg);
+  if (album) {
+    // An album (design 2026-12-01 §4.4): its files, its caption alone, `text` for a reader that knows only `attachment` (the caption,
+    // then how many files there are and what to do), and that reader's `attachment`: the first file.
+    const caption = wireText(msg);
+    const files = album.map(wireFile);
+    if (isAlbumFiles(files)) Object.assign(wire, { text: albumText(caption, files.length), attachment: files[0], attachments: files, caption });
+  } else if (one) {
+    wire.attachment = wireFile(one);
   }
   const replyToSeq = msg.body.replyToSeq;
   if (typeof replyToSeq === "number") {
@@ -292,7 +364,10 @@ function toWire(
         text: truncate(wireText(q), QUOTE_MAX_CHARS),
         kind: q.kind === "file" ? "file" : "text",
       };
-      if (q.kind === "file" && q.body.attachment) quote.attachmentName = q.body.attachment.name;
+      // A quoted album: its caption (`text` above), its first file's name and how many files it holds.
+      const quoted = filesOf(q);
+      if (quoted.album) Object.assign(quote, { attachmentName: quoted.album[0].name, attachmentCount: quoted.album.length });
+      else if (quoted.one) quote.attachmentName = quoted.one.name;
       // Its mentions as the quoted message stored them, kept where they still lie inside the (cut) preview: to the same reader the preview is for.
       const inQuote = q.kind === "system" || q.mentions === null ? [] : q.mentions.filter((m) => m.start + m.length <= quote.text.length);
       if (inQuote.length > 0) quote.mentions = inQuote.map(({ id, start, length }) => ({ id, start, length }));
@@ -365,19 +440,20 @@ function toWire(
 export async function toWireForReaders(
   q: Queryable,
   readerIds: string[],
-  msgs: StoredMessage[],
+  stored: StoredMessage[],
   config: ReadConfig,
 ): Promise<Map<string, WireMessage[]>> {
+  const msgs = stored.map(withObjectBody);
   const readers = [...new Set(readerIds.map((id) => id.toLowerCase()))];
   const out = new Map<string, WireMessage[]>(readers.map((r) => [r, []]));
   if (readers.length === 0 || msgs.length === 0) return out;
 
-  const shown = await q.query<{ reader_id: string; id: string; with_reasoning: boolean; with_queries: boolean; refused: WireMessage["refused"] | null; shown_notes: unknown } & ViaRow>(
+  const shown = await q.query<{ reader_id: string; id: string; with_reasoning: boolean; with_queries: boolean; refused: WireMessage["refused"] | null; shown_notes: unknown; coverage: unknown } & ViaRow>(
     `select r.reader_id, m.id,
             coalesce(c.type = 'agent' or (c.type in ('group', 'agent_social') and sender.owner_id = r.reader_id), false) as with_reasoning,
             coalesce(c.type = 'agent' and sender.owner_id = r.reader_id, false) as with_queries,
             posting.source as via_source, posting.model as via_model, posting.reasoning as via_reasoning, posting.points as via_points,
-            posting.proactive as via_proactive, posting.web as via_web, refusal.refused, posting.shown_notes
+            posting.proactive as via_proactive, posting.web as via_web, refusal.refused, posting.shown_notes, covered.coverage
        from unnest($1::uuid[]) as r (reader_id)
        cross join messages m ${visibleJoin("r.reader_id")}
        join conversations c on c.id = m.conversation_id
@@ -397,6 +473,20 @@ export async function toWireForReaders(
            from call_refusals cr
           where cr.sender_id = r.reader_id and m.kind <> 'system' and cr.conversation_id = m.conversation_id and cr.seq = m.seq
        ) refusal on true
+       left join lateral (
+         -- What the run behind a FINAL reply (never its \`ack:\`) recorded of the albums it was shown, the entries of this reader's own
+         -- albums only, and of those only the ones this reader can see now (an album of theirs, a file message, VISIBLE_JOIN: the reply is
+         -- visible already, by the join above). Shaped into counts in TypeScript (\`coverageOf\`); nothing else of the record leaves here.
+         select jsonb_agg(x.e order by x.o) as coverage
+           from agent_runs cov
+          cross join jsonb_array_elements(case when jsonb_typeof(cov.attachment_coverage) = 'array' then cov.attachment_coverage else '[]'::jsonb end)
+                with ordinality as x (e, o)
+          where m.kind = 'text' and ${postingRun("m", "cov")} and m.client_txn = cov.id::text
+            and jsonb_typeof(x.e) = 'object' and lower(x.e ->> 'senderId') = r.reader_id::text
+            and exists (select 1 from messages m ${visibleJoin("r.reader_id")}
+                         where m.conversation_id = cov.conversation_id and m.kind = 'file' and m.sender_id = r.reader_id
+                           and m.seq = case when jsonb_typeof(x.e -> 'seq') = 'number' then (x.e ->> 'seq')::numeric end)
+       ) covered on true
       where m.id = any($2::bigint[])`,
     [readers, msgs.map((m) => m.id)],
   );
@@ -410,10 +500,14 @@ export async function toWireForReaders(
   const viaFor = new Map<string, WireVia>();
   /** reader|message → what a limit refused of its calls, for its sender. */
   const refusedFor = new Map<string, NonNullable<WireMessage["refused"]>>();
+  /** reader|message → what the run behind a final reply was shown of that reader's albums, when not every file. */
+  const coverageFor = new Map<string, WireCoverage>();
   for (const r of shown.rows) {
     const via = toWireVia(r, config);
     if (via) viaFor.set(`${r.reader_id}|${r.id}`, via);
     if (r.refused && r.refused.length > 0) refusedFor.set(`${r.reader_id}|${r.id}`, r.refused);
+    const coverage = coverageOf(r.coverage);
+    if (coverage.length > 0) coverageFor.set(`${r.reader_id}|${r.id}`, coverage);
   }
   /** reader|message → what the run that posted a social reply could refer to, for the owner of the Agent that sent it. */
   const notesFor = await shownNotesOf(q, shown.rows, new Map(msgs.map((m) => [m.id, m.senderId])));
@@ -429,7 +523,7 @@ export async function toWireForReaders(
          ${visibleJoin("r.reader_id")}`,
       [readers, quoting.map((m) => m.conversationId), quoting.map((m) => m.body.replyToSeq)],
     );
-    for (const r of rows) quotes.set(`${r.reader_id}|${r.conversation_id}|${r.seq}`, toStored(r));
+    for (const r of rows) quotes.set(`${r.reader_id}|${r.conversation_id}|${r.seq}`, withObjectBody(toStored(r)));
   }
 
   // What a reply's tools found, and what its text's citations point at: each message by the same rule as the reply itself (VISIBLE_JOIN,
@@ -558,6 +652,9 @@ export async function toWireForReaders(
       // Its sender's alone: what a limit refused of its calls.
       const refused = refusedFor.get(key);
       if (refused) wire.refused = refused;
+      // The asker's alone (an album's sender): how much of their albums the reply's model looked at, when not all of it.
+      const coverage = coverageFor.get(key);
+      if (coverage) wire.coverage = coverage;
       // The sending Agent's owner's alone: what a social reply could refer to of their notes.
       const noted = notesFor.get(key);
       if (noted) wire.shownNotes = noted;
@@ -626,6 +723,21 @@ export async function getMessage(q: Queryable, readerId: string, conversationId:
   const { rows } = await q.query<MessageRow>(
     `select ${MESSAGE_COLUMNS} from messages m ${VISIBLE_JOIN} where m.conversation_id = $2 and m.seq = $3`,
     [readerId, conversationId, seq],
+  );
+  if (!rows[0]) return null;
+  const [wire] = await toWireFor(q, readerId, [toStored(rows[0])], config);
+  return wire ?? null;
+}
+
+/**
+ * The sender's lookup (design 2026-12-01 §4.3): `readerId`'s own message in `conversationId` sent with `clientTxn`, as they read it now —
+ * the send's repeat check (send.ts), as a read — or null alike when there is none, it is someone else's, or they cannot read it now
+ * (left, or added again after it: VISIBLE_JOIN).
+ */
+export async function getSentByTxn(q: Queryable, readerId: string, conversationId: string, clientTxn: string, config: ReadConfig): Promise<WireMessage | null> {
+  const { rows } = await q.query<MessageRow>(
+    `select ${MESSAGE_COLUMNS} from messages m ${VISIBLE_JOIN} where m.conversation_id = $2 and m.sender_id = $1 and m.client_txn = $3`,
+    [readerId, conversationId, clientTxn],
   );
   if (!rows[0]) return null;
   const [wire] = await toWireFor(q, readerId, [toStored(rows[0])], config);

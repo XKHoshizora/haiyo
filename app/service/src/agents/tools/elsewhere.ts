@@ -12,7 +12,7 @@ import type { Mention } from "../../messages/model.ts";
 import { lockAgent } from "../store.ts";
 import { siteDateTime } from "./clock.ts";
 import type { ElsewhereAsk, RunScope } from "./index.ts";
-import { ELLIPSIS, excerptWindow, matchAt, shownOf } from "./search.ts";
+import { ELLIPSIS, excerptWindow, findIn, matchAt, shownOf } from "./search.ts";
 
 /**
  * "Not in this group, but I have it elsewhere" (Task 8; design rules 17, 18, decision 9). A search of a reply in a group
@@ -72,6 +72,12 @@ export interface HitRef {
   conversationId: string;
   seq: number;
   at: number;
+  /**
+   * An album whose text (its caption) does not hold the words, found by a file's name (design 2026-12-01 §7.1): that file's attachment
+   * id — a reference, never the name — so that its owner is shown the file that matched, read now (`hitOf`), not the caption. Absent
+   * for any other hit (a one-file message's is kept and shown as before albums).
+   */
+  file?: string;
 }
 
 export interface ElsewhereDeps {
@@ -165,9 +171,18 @@ async function lookFor(deps: ElsewhereDeps, scope: RunScope, ask: ElsewhereAsk):
  */
 const hitLine = (text: string | null): string => text ?? "";
 
-/** What the whisper keeps of a row: where it points, and where in its text (as a hit shows it) the words are. */
-function refOf(row: SearchRow, term: string): HitRef {
-  return { conversationId: row.conversation_id, seq: Number(row.seq), at: Math.max(0, matchAt(hitLine(row.text), term)) };
+/**
+ * What the whisper keeps of a row: where it points, and where in its text (as a hit shows it) the words are; for an album whose text
+ * does not hold them, the first of its files (sender's order) whose name does (`HitRef.file`).
+ */
+export function refOf(row: Pick<SearchRow, "conversation_id" | "seq" | "text" | "attachments">, term: string): HitRef {
+  const at = matchAt(hitLine(row.text), term);
+  const ref: HitRef = { conversationId: row.conversation_id, seq: Number(row.seq), at: Math.max(0, at) };
+  // Whether the caption holds the words is decided on the text as stored, as the search matched it — never on its one-line form
+  // (`matchAt`, for the excerpt only): `spring\nbudget` does not hold `spring budget`, and then the file whose name does is the hit.
+  const captionHolds = findIn(hitLine(row.text), term) >= 0;
+  const named = !captionHolds && row.attachments.length > 1 ? row.attachments.find((f) => matchAt(f.name, term) >= 0) : undefined;
+  return named ? { ...ref, file: named.id } : ref;
 }
 
 /**
@@ -213,17 +228,22 @@ export function askedOf(detail: unknown): number | null {
  * the one rule): where (a group's title, `某个群` when it has none; `你和<Agent>的专属会话` for the Agent's own, `ownPlace`), who (the sender's name
  * as a label shows it), when (in `timeZone`, the site's), and what — on one line, cut around the words as the search cut
  * it (`excerptAt` at the kept `at`, from the same `hitLine` the place was found in), at most `QUOTE_MAX_CHARS` characters
- * (a file message without text: its name).
+ * (a file message without text: its name — an album's first file's). A hit that keeps the album file whose name matched (`HitRef.file`,
+ * read now: `HitRow.matchedName`) is that name, not the caption.
  */
 export function hitOf(row: HitRow, timeZone: string): ElsewhereHit {
   const { date, time } = siteDateTime(row.createdAt, timeZone);
+  const place = {
+    where: row.conversationType === "agent" ? ownPlace(row.agentName) : cleanText(row.title ?? "") || NO_GROUP_TITLE,
+    who: labelName(row.senderName, row.senderHandle),
+    when: `${date} ${time}`,
+  };
+  if (typeof row.matchedName === "string") return { ...place, text: Array.from(cleanText(row.matchedName)).slice(0, QUOTE_MAX_CHARS).join(""), mentions: [] };
   const source = hitLine(row.text);
   const window = excerptWindow(source, row.at);
   const said = Array.from(shownOf(window)).slice(0, QUOTE_MAX_CHARS).join("");
   return {
-    where: row.conversationType === "agent" ? ownPlace(row.agentName) : cleanText(row.title ?? "") || NO_GROUP_TITLE,
-    who: labelName(row.senderName, row.senderHandle),
-    when: `${date} ${time}`,
+    ...place,
     text: said !== "" ? said : row.attachmentName ? cleanText(row.attachmentName) : "",
     mentions: said === "" ? [] : mentionsInHit(source, window, said, row.mentions),
   };

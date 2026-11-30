@@ -3,7 +3,7 @@ import { cleanText } from "../agents/runtime/prompt.ts";
 import { DEFAULT_WHISPERS } from "../config.ts";
 import { lockConversation, visibleJoin } from "../conversations/store.ts";
 import { handleOf } from "../principals/store.ts";
-import { notReport, type Mention } from "../messages/model.ts";
+import { attachmentsSql, notReport, type Mention } from "../messages/model.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { weight } from "../metering/tokens.ts";
 import { socialPlaceSql } from "../social/place.ts";
@@ -231,8 +231,13 @@ export interface HitRow {
   text: string | null;
   /** Its mentions as stored (`Mention`: ranges of `text`), for `hitOf` to follow into the cut text. */
   mentions: Mention[] | null;
-  /** A file message's file name. */
+  /** A file message's file name (an album's first file's), by T0's one rule (`attachmentsSql`: only a well-formed file). */
   attachmentName: string | null;
+  /**
+   * The name, now, of the album file the hit keeps (`HitRef.file`: the one whose name matched while the caption did not); null when it
+   * keeps none, or that file is no longer in the message (`readableHits` always sets it; absent reads as null).
+   */
+  matchedName?: string | null;
   senderName: string;
   senderHandle: string;
   /** The conversation's title (a group's; null when it has none) and type. */
@@ -253,6 +258,7 @@ export async function readableHits(q: Queryable, ids: readonly string[]): Promis
     text: string | null;
     mentions: Mention[] | null;
     attachment_name: string | null;
+    matched_name: string | null;
     sender_name: string;
     sender_handle: string;
     title: string | null;
@@ -260,7 +266,9 @@ export async function readableHits(q: Queryable, ids: readonly string[]): Promis
     agent_name: string | null;
   }>(
     `select w.id as whisper_id, h.ord, (h.ref ->> 'at')::int as at, m.created_at, m.body ->> 'text' as text, m.mentions,
-            case when m.kind = 'file' then m.body -> 'attachment' ->> 'name' end as attachment_name,
+            case when m.kind = 'file' then ${attachmentsSql("m")} -> 0 ->> 'name' end as attachment_name,
+            case when m.kind = 'file' and jsonb_typeof(h.ref -> 'file') = 'string'
+                 then (select f ->> 'name' from jsonb_array_elements(${attachmentsSql("m")}) as hf (f) where f ->> 'id' = h.ref ->> 'file' limit 1) end as matched_name,
             sp.display_name as sender_name, ${handleOf("sp")} as sender_handle, c.title, c.type as conversation_type, ap.display_name as agent_name
        from whispers w
       cross join ${hitFrom("w")}
@@ -280,6 +288,7 @@ export async function readableHits(q: Queryable, ids: readonly string[]): Promis
     text: r.text,
     mentions: r.mentions ?? null,
     attachmentName: r.attachment_name,
+    matchedName: r.matched_name,
     senderName: r.sender_name,
     senderHandle: r.sender_handle,
     title: r.title,

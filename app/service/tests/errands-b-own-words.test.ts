@@ -4,6 +4,7 @@ import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worke
 import { OVER_CAP } from "../src/agents/runtime/loop.ts";
 import { createToolbox, type RunScope } from "../src/agents/tools/index.ts";
 import { SEARCH_OWN_WORDS } from "../src/agents/tools/own-words.ts";
+import { NOT_FOUND } from "../src/agents/tools/search.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
@@ -122,6 +123,35 @@ describe("search_own_words", () => {
     const out = await search(e, "CAPWORD");
     expect(out.texts).toEqual([]);
     expect(out.more).toBe(true);
+  });
+
+  // Several attachments in one message, step 0 (design 2026-12-01 §3, S7): the caption of a file message — an album's or a one-file
+  // message's, well formed or not — is never the owner's own words, whatever its body holds.
+  it("an album's caption, a captionless album's file names and a well-formed file's caption are never found", async () => {
+    const e = await drafting("Al");
+    const file = (n: number) => ({ id: `00000000-0000-4000-8000-00000000010${n}`, name: `ALBNAME${n}.txt`, size: 3, inline: false, mime: "text/plain" });
+    await say(e.own, e.errand.ownerId, { text: "ALBWORD 这些是什么", attachments: [file(1), file(2), file(3)] }, "file");
+    await say(e.own, e.errand.ownerId, { attachments: [file(4), file(5)] }, "file");
+    await say(e.own, e.errand.ownerId, { text: "ONEWORD 看看", attachment: file(6) }, "file");
+    for (const word of ["ALBWORD", "ALBNAME2", "ALBNAME5", "ONEWORD"]) expect([word, await search(e, word)]).toEqual([word, { texts: [], note: NOT_FOUND }]);
+  });
+
+  // The intended change of step 0 (design §3, §10): file rows are left out in the statement, before the pages, so they no longer fill
+  // them. 2 600 matching captions of the owner's legacy file messages, newer than one text hit: the hit is found (it used to say `more`).
+  it("one text hit behind 2 600 newer matching file captions is found", async () => {
+    const e = await drafting("Fc");
+    await say(e.own, e.errand.ownerId, { text: "FCWORD 是我自己的话" });
+    await db.query(
+      `with next as (update conversations set seq = seq + 2600 where id = $1 returning seq)
+       insert into messages (conversation_id, seq, sender_id, kind, body, created_at)
+       select $1, next.seq - 2600 + s, $2, 'file',
+              jsonb_build_object('text', 'FCWORD 的文件 第' || s || '个',
+                                 'attachment', jsonb_build_object('id', gen_random_uuid()::text, 'name', 'f' || s || '.txt', 'size', 1, 'inline', false)),
+              now() + s * interval '1 millisecond'
+         from next, generate_series(1, 2600) as s`,
+      [e.own, e.errand.ownerId],
+    );
+    expect(await search(e, "FCWORD")).toEqual({ texts: ["FCWORD 是我自己的话"], more: false });
   });
 
   it("offered alone on attempt 1; the 4th call is answered with the cap's sentence; not offered on attempt 2", async () => {

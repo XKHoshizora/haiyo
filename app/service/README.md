@@ -450,6 +450,16 @@ copy of the production database (restore a backup, run `migrate`, measure) — t
 messages, and that time is the outage. (Written by T0 of the several-attachments lane; T1, which owns this README for that
 lane, keeps this paragraph.)
 
+**Several attachments in one message: the rollback floor.** Step 0 (this release, with migration 081) teaches every reader the
+album — a file message whose files are in `attachments`, with no singular `attachment` (Wire shapes, Albums) — and writes none;
+step 1 adds the writers behind the switch `ATTACHMENTS_PER_MESSAGE`. **Once any album is stored, never run code older than step 0
+again — not even after the switch is set back to 1**: the albums stay, and code from before step 0 reads an album's missing
+`attachment` as "no file", so its errand opening's `search_own_words` hands an album's CAPTION to the model as the owner's own
+words (the step-0 code searches text messages only, in the statement, and checks every row's kind). No version pin enforces
+this (the service is one instance, deployed by hand): the operator keeps it. Rolling back to step 0 itself is safe —
+`/api/site` says `attachmentsPerMessage: 1`, there is no album route (404), and every reader handles the albums already
+stored. Step 0 changes nothing that exists: a one-file message is read, sent and serialised exactly as before.
+
 **Rehearse before the deploy**, against the site's database, from where the take-back would be run:
 `node dist/cli.js migrate:down --name 076_others_reasoning` with NO confirmation flag must print what 076's Down removes and
 then answer "the last migration applied is 073_others_columns_and_social_skeleton, not 076_others_reasoning: nothing was
@@ -657,7 +667,12 @@ Every error body is `{"error": "<snake_case_code>"}`, sometimes with details nex
 | 503 | `busy` | A database statement ran past its timeout (the pool's or a search's), no database connection was free in time (`DB_ACQUIRE_TIMEOUT_MS`), or the site-wide search cap is reached. Nothing was changed; try again later |
 
 Feature codes (`handle_taken`, `invalid_invite`, `already_member`, `request_not_pending`, Better Auth's
-`invalid_email_or_password`, …) are listed with their routes. Every route can also answer 400, 403 (cross-site),
+`invalid_email_or_password`, …) are listed with their routes. Three are declared for several attachments in one message and
+answered by no route of this release (step 0; the album route of step 1 answers them, design 2026-12-01 §4.4): 400
+`attachment_unavailable` with `ids: [{"id", "state": "sent" | "expired" | "not_yours"}]` (the second exception to string details),
+409 `albums_unavailable`, and 409 `client_txn_reused` for a repeated key with a different payload (today answered only for a repeat
+you can no longer read, `POST /api/conversations/:id/messages`). An album as a run's newest message (design §6.2): its speaker, every
+file's label and its whole caption must fit, or the run ends `context_too_small` as above. Every route can also answer 400, 403 (cross-site),
 503 and 500 as above; the route sections list what else it answers.
 
 ### Rate limits
@@ -2562,7 +2577,10 @@ gets. → 200 `{"siteModels": [{"id", "label", "tier": "free" | "paid", "vision"
 
 #### `GET /api/site`
 
-*Session: none.* → 200 `{"mailDelivered": boolean, "termsRequired": boolean}`. `termsRequired`: whether registration asks
+*Session: none.* → 200 `{"mailDelivered": boolean, "termsRequired": boolean, "attachmentsPerMessage": number}`.
+`attachmentsPerMessage`: how many files one message may carry on this server — this release answers `1` (a literal: it has no route
+that sends an album, so it never says more; design 2026-12-01 §3). A signed-in web reads it on every (re)connect of its sync layer
+and assumes 1 until it has an answer. `termsRequired`: whether registration asks
 for the terms, the privacy policy and the 18+ declaration (`LEGAL.required`; Accounts and sessions, Terms): the registration
 page shows its two boxes only when it is true; when this answer has not come or could not be read it shows none and lets
 the service decide (`POST /api/register` answers 400 `terms_required` when they were needed, and the page then shows them). `mailDelivered`: whether this site really delivers mail (`MAIL_MODE=resend`;
@@ -3162,6 +3180,15 @@ owner also removes their Agent.
 you joined, not a member, no such seq — identical). Limit: 120 per minute per principal (what a reply's lookups open is a
 read each), then 429 `rate_limited`.
 
+#### `GET /api/conversations/:id/sent/:clientTxn`
+
+*Session: required.* The sender's lookup (several attachments in one message, design 2026-12-01 §4.3): what a send of yours with
+this `clientTxn` stored here, if it stored anything — for a client whose answer to a send was lost (a network error, a timeout, a
+5xx) to ask before it gives the draft back. `clientTxn` as the send takes it (`^[A-Za-z0-9_-]{1,64}$`, else 400). → 200
+`{"message": WireMessage}` (as you read it now, as `GET …/messages/:seq` would send it); 404 `not_found` alike when there is no such
+send of yours there, it is someone else's, or you cannot read it now (you left, or were added again after it). The same budget as
+reading one message: 120 per minute per principal, then 429 `rate_limited`.
+
 #### `POST /api/conversations/:id/read`
 
 *Session: required.* Moves your read marker. Body: `seq` (positive integer).
@@ -3743,12 +3770,20 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
   "conversationId": "…", "seq": 43,
   "senderId": "…",                     // null for system notices
   "kind": "text" | "file" | "system",
-  "text": "…",                         // the message; a file message's caption ("" when none); a notice's sentence
+  "text": "…",                         // the message; a file message's caption ("" when none); a notice's sentence;
+                                       // an album's: its caption, then 「（共 N 个附件，刷新页面查看全部）」 (Albums, below)
   "attachment": { "id": "…", "name": "报告.pdf", "size": 1234, "inline": false,
                   "mime": "application/pdf" /* what the server decided from the bytes (the download's Content-Type); absent on a message
                                                sent before it was kept — a client decides what it can play from it, never from the name */ },   // file messages only
+                                       // (an album's: its first file, deprecated — read "attachments"; on the album
+                                       // below it would be { "id": "a1", "name": "封面.png", "size": 2048, "inline": true, "mime": "image/png" })
+  "attachments": [{ "id": "a1", "name": "封面.png", "size": 2048, "inline": true, "mime": "image/png" },
+                  { "id": "a2", "name": "报告.pdf", "size": 1234, "inline": false, "mime": "application/pdf" }],
+                                       // albums only: their 2 to 10 files, in the sender's order (Albums, below)
+  "caption": "…",                      // albums only: the caption alone ("" when none) — what a client shows, never "text"
   "replyTo": { "seq": 40, "visible": true, "senderId": "…", "text": "<first 200 characters>",
-               "kind": "text" | "file", "attachmentName": "…" /* quoted file messages only */,
+               "kind": "text" | "file", "attachmentName": "…" /* quoted file messages only (an album: its first file's) */,
+               "attachmentCount": 3 /* a quoted album only: how many files; "text" is then its caption */,
                "mentions": [{ "id": "…", "start": 0, "length": 7 }] /* the quoted message's mentions (as "mentions"
                below) that still lie inside this preview "text"; absent when none — only with a visible quote */ },
                                        // or { "seq": 7, "visible": false } when you cannot see the quoted message
@@ -3761,6 +3796,10 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
   "refused": [{ "agentId": "…", "reason": "others_limit" | "too_often" }],
                                        // a person's message whose call of an Agent a LIMIT refused, to its sender alone
                                        // (Refused calls, below); absent for every other reader and when none was
+  "coverage": [{ "seq": 41, "n": 10, "shown": 7, "truncated": 0, "reasons": { "pdf_size": 2, "read_failed": 1 } }],
+                                       // an Agent's final reply, to the sender of a file message it answered alone: per album
+                                       // (or single file) of theirs, how many of its files its model looked at (Albums, The asker's line, below);
+                                       // absent for everyone else, on the acknowledgement, and when every file was shown
   "reasoning": "…",                    // an Agent's reply: the model's reasoning, when it gave any — in its own
                                        // conversation; in a group only when you own the Agent that sent it (absent
                                        // for every other member, so their message is shaped as one without any);
@@ -3814,8 +3853,27 @@ the sender's message, the refused Agents' names before it: “「小助手」：
 (“「小助手」和另外 1 个 Agent：…”), and with none known the reason stands alone. A copy older than one that carries a refusal (the
 send's answer after a later push) never takes a line away: the lines are merged by Agent.
 
+**Albums** (several attachments in one message, design `docs/design/2026-12-01-multi-attachment-messages-design.md`; step 0 reads
+them, nothing writes one yet): a `file` message holding 2 to 10 files is stored with `attachments` (in the sender's order) and no
+`attachment` (`messages/model.ts` `attachmentsOf`, `attachmentsSql`: the only way a reader reaches a message's files). On the wire it
+carries `attachments`, `caption` (the caption alone, maybe `""`), the deprecated `attachment` (its first file, for a client from before
+albums) and `text` = the caption followed by 「（共 N 个附件，刷新页面查看全部）」, so that such a client shows the first file, the
+caption and what to do (the hint alone when there is no caption; mentions lie inside the caption, so their ranges hold). A client that
+knows albums reads `attachments` (`attachments ?? [attachment]`) and `caption`, never `text`. A one-file message is exactly what it was:
+`attachment` and `text`, no `attachments`, no `caption`, the same bytes. A quote of an album: `text` its caption, `attachmentName` its
+first file's, `attachmentCount` N. Both searches match every file's name (`message_file_names`, migration 081), and every file of an
+album downloads by its own id under the message's visibility, as a one-file message's does.
+**The asker's line** (`coverage`; `messages/read.ts` `coverageOf`): a reply's run keeps, per album of its current turn, what its model
+was shown of each file (`agent_runs.attachment_coverage`; never sent as it is) — of a one-file message too: the line is also said when
+a single file was not looked at (`n` = 1). Each reader is sent a projection of it, decided where
+visibility is (history, a single message, sync, catch-up, both searches, every push): on the run's final reply only (never its
+acknowledgement), one entry per file message (album or single file) the reader sent and can still see (sent before they left and
+were added again: none) with a file not shown — `n` files, how many `shown`, how many `truncated` (read in part), and how many were left out for each reason
+(`reasons`, only those above 0; `shown + truncated + Σ reasons = n`). Nobody else is sent the key; no id, name or size is in it. The
+web draws it as a quiet line under the reply.
+
 An Agent's reply is an ordinary `text` message from the Agent; `reasoning`, `stopped`, `ack`, `truncated`, `proposal`,
-`via`, `lookups`, `found`, `queries`, `shownNotes` and `cites` appear only on those, only when they apply. Render its text as Markdown (spec 6.6);
+`via`, `coverage`, `lookups`, `found`, `queries`, `shownNotes` and `cites` appear only on those, only when they apply. Render its text as Markdown (spec 6.6);
 people's text stays plain; a link to the message of each of its `cites` may be drawn at its `at`. Shown anywhere else (a
 preview, a quote, a search hit) its text is shown as it is: it holds no citation (a reply that wrote nothing but
 token-shaped strings keeps them as text, citing nothing: Agents and runs, Citations).
@@ -5001,8 +5059,10 @@ what looks like one is what someone wrote.
   `TOOLS.resultMaxWeight` whole (`more` when any were left out); `where` only in the Agent's own conversation, for what
   was said in a group (its title, `某个群` when it has none); `who` is the sender's name as a group's label shows it and
   who they are to the Agent by account (`你的主人`, `群成员`, `Agent`), `你自己` for the Agent; `text` at most a weight of
-  200 around what matched, `…` where it was cut; `file` for a file message. Its
-  text and its file's name are all that is read of a message: never its reasoning, never what an earlier reply looked
+  200 around what matched, `…` where it was cut; `file` for a one-file message; for an album `files` (`[{"ref", "name"}]`: the
+  files whose name holds the words first, then the others in the sender's order, at most 3, each with its own number) and
+  `moreFiles` (how many it does not list, absent at 0). Its
+  text and its files' names are all that is read of a message: never its reasoning, never what an earlier reply looked
   up. In a group the run's mark is taken out of whatever someone else wrote. Nothing found: `{"results": [], "note":
   "没找到。"}`, in a group `这个群的记录里没找到。`, followed by `只有在你和主人的专属会话里才能查所有地方。` only when everyone the
   reply answers is the Agent's owner — never another place's name; in a group nothing found also starts the elsewhere
@@ -6195,7 +6255,9 @@ every conversation you are currently in; `before` is the opaque cursor of the pr
 is 400). Each hit carries `conversationId` and `seq`, the place to jump to.
 
 `q` is 1–100 characters after trimming, one line, matched as a substring (`%`, `_` and `\` are ordinary
-characters) of a message's text (captions included) or a file message's name; system notices never match, and an
+characters) of a message's text (captions included) or of any of a file message's names (an album's every file:
+`message_file_names`, migration 081, with a trigram index of its own; 007's index on the singular name is kept for a rollback and
+unused); system notices never match, and an
 Agent's reasoning is never looked at (whoever may read it), so a word only in it finds nothing.
 Bidi overrides and isolates are removed from `q` as they are from stored text, so a term copied with them still
 matches (a term of nothing else is 400).
