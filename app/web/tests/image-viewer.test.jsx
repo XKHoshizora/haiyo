@@ -787,33 +787,35 @@ describe("an album's pictures (several files in one message, design 2026-12-01 �
     expect(document.activeElement.getAttribute("data-image")).toBe("m2:4");
   });
 
-  it("an album of two pictures and one of ten files (seven pictures among three PDFs) and a picture between them are stepped through as ten pictures, in order", async () => {
+  it("an album of two files (a picture and a PDF) and one of ten (seven pictures among three PDFs) and a picture between them are stepped through as nine pictures, in order", async () => {
     const ten = [png(10), pdf(11), png(12), png(13), pdf(14), png(15), png(16), pdf(17), png(18), png(19)];
-    await openApp(() => syncOf([direct(D1, ANN, { lastSeq: 3, readSeq: 3 })], [album(1, [png(1), png(2)], "两张"), image(D1, 2, 3), album(3, ten, "十个")]));
+    await openApp(() => syncOf([direct(D1, ANN, { lastSeq: 3, readSeq: 3 })], [album(1, [png(1), pdf(2)], "两个"), image(D1, 2, 3), album(3, ten, "十个")]));
     await openChat("小安");
-    expect(document.querySelectorAll("li[data-msg='m1'] .album-cell")).toHaveLength(2);
+    // The two-file album: its picture a cell, its PDF a card (never a step of the viewer).
+    expect(document.querySelectorAll("li[data-msg='m1'] .album-cell")).toHaveLength(1);
+    expect([...document.querySelectorAll("li[data-msg='m1'] .album-files .file-card")].map((c) => c.getAttribute("download"))).toEqual(["文件2.pdf"]);
     expect(document.querySelectorAll("li[data-msg='m3'] .album-cell")).toHaveLength(7);
     expect(document.querySelectorAll("li[data-msg='m3'] .album-files .file-card")).toHaveLength(3);
     fireEvent.click(cell(1));
     loaded();
     const seen = [];
-    for (let i = 0; i < 10; i += 1) {
+    for (let i = 0; i < 9; i += 1) {
       seen.push([shownImg().getAttribute("alt"), counter()]);
       press("ArrowRight");
       await flush();
     }
     expect(seen).toEqual([
-      ["照片1.png", "1 / 10"],
-      ["照片2.png", "2 / 10"],
-      ["照片3.png", "3 / 10"],
-      ["照片10.png", "4 / 10"],
-      ["照片12.png", "5 / 10"],
-      ["照片13.png", "6 / 10"],
-      ["照片15.png", "7 / 10"],
-      ["照片16.png", "8 / 10"],
-      ["照片18.png", "9 / 10"],
-      ["照片19.png", "10 / 10"],
+      ["照片1.png", "1 / 9"],
+      ["照片3.png", "2 / 9"],
+      ["照片10.png", "3 / 9"],
+      ["照片12.png", "4 / 9"],
+      ["照片13.png", "5 / 9"],
+      ["照片15.png", "6 / 9"],
+      ["照片16.png", "7 / 9"],
+      ["照片18.png", "8 / 9"],
+      ["照片19.png", "9 / 9"],
     ]);
+    expect(within(document.querySelector(".viewer")).queryByText(/文件2\.pdf/)).toBeNull();
     // The focus goes back to the cell it was opened from, however far the arrows went.
     press("Escape");
     await flush();
@@ -821,7 +823,7 @@ describe("an album's pictures (several files in one message, design 2026-12-01 �
     // The ten-file album's last picture is its tenth file: it opens as m3:10.
     fireEvent.click(cell(19));
     loaded();
-    expect(counter()).toBe("10 / 10");
+    expect(counter()).toBe("9 / 9");
     expect(document.querySelector("li[data-msg='m3'] [data-image='m3:10']")).toBe(cell(19));
   });
 });
