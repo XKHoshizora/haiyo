@@ -55,10 +55,9 @@ begin
     end;
   end loop;
 end $$;
--- Else the names as they are now (what the notices of such an errand read until now).
-update errands e set owner_name = pa.display_name, target_owner_name = pb.display_name, initiator_name = px.display_name, target_name = py.display_name
-  from principals pa, principals pb, principals px, principals py
- where e.owner_name is null and pa.id = e.owner_id and pb.id = e.target_owner_id and px.id = e.initiator_id and py.id = e.target_id;
+-- Else none: an errand without a (readable) names mark keeps all four null, so that its notices go on reading the names as they are now,
+-- as they did before 082 (deliver.ts `noticeWithAskNames` → null; system.ts renders with the names now) — never a snapshot taken here,
+-- which a later rename would no longer follow. Down then writes a mark only where there are names: the absence comes back as it was.
 
 -- The fuse counts every counted act of a side (D3); at milestone 1 that is its turns.
 update errands set initiator_fuse = initiator_turns, target_fuse = target_turns;
@@ -142,11 +141,15 @@ begin
   if bad is not null then
     raise exception '082 Down refused (2: two or more obligations on one side): errands %', bad;
   end if;
-  -- 3. A queued or running (not interrupted) errand run milestone 1's begin-time claim (agents/port-impl.ts `ADMITTED`) refuses: a step
-  --    or an answer past turn 1, a report of the target's side or of an ended errand, an extension.
+  -- 3. A queued or running errand run milestone 1's begin-time claim (agents/port-impl.ts `ADMITTED`) refuses: a step or an answer past
+  --    turn 1, a report of the target's side or of an ended errand, an extension. The one run not counted: one the ending itself
+  --    interrupted — marked `interrupted`, of an `ended` errand, made before it ended (store.ts `endErrand` leaves it `running`; milestone
+  --    1's normal state just after an End, ended at its own end with nothing to carry). An interrupted run of a live errand, or one made
+  --    after the ending (milestone 2's final, D12), is checked as any other.
   select string_agg(id::text, ', ' order by id) into bad from (
     select distinct e.id from agent_runs r join errands e on e.id = r.errand_id
-     where r.status in ('queued', 'running') and r.interrupted is null
+     where r.status in ('queued', 'running')
+       and not coalesce(r.interrupted is not null and e.state = 'ended' and r.created_at <= e.ended_at, false)
        and ((r.errand_step in ('step', 'answer') and r.errand_turn > 1)
             or (r.errand_step = 'report' and (r.agent_id <> e.initiator_id or e.state = 'ended'))
             or r.errand_step = 'extension')) x;
@@ -187,9 +190,19 @@ begin
   if bad is not null then
     raise exception '082 Down refused (7: a delivery number above 32767): errands %', bad;
   end if;
+  -- 8. An obligation carrying what one marker cannot (fix round 1, finding 1): a fixed endpoint (`upto_seq`: milestone 1 would cover S to
+  --    its last seq instead), a refusal or a try (`refused_at`, `tries`: milestone 1 would run a refused final by itself, and forget the
+  --    tries), or a revision other than the one milestone 1 queues it at (the errand's, + 1 for an extension).
+  select string_agg(id::text, ', ' order by id) into bad from (
+    select distinct o.errand_id as id from errand_owed o join errands e on e.id = o.errand_id
+     where o.upto_seq is not null or o.refused_at is not null or o.tries <> 0
+        or o.revision <> e.revision + case when o.kind = 'extension' then 1 else 0 end) x;
+  if bad is not null then
+    raise exception '082 Down refused (8: an obligation with a fixed endpoint, a refusal or a try, or another revision): errands %', bad;
+  end if;
 end $$;
 
--- The two markers, from the owed rows (one a side, by refusal 2), with 079's checks and index.
+-- The two markers, from the owed rows (one a side, by refusal 2; each exactly a marker, by refusal 8), with 079's checks and index.
 alter table errands
   add column initiator_owed text check (initiator_owed in ('opening', 'rewrite', 'extension', 'step', 'interim', 'final', 'late')),
   add column target_owed text check (target_owed in ('answer', 'final', 'late'));
