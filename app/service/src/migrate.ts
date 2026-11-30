@@ -47,7 +47,7 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
   "080_name_changed_at":
     "080's Down drops principals.name_changed_at: when each name was last given or changed is lost, so no name is held back from matching any more. No other row changes. It must be undone before 079 can be.",
   "083_external_run_asks":
-    "083's Down drops the table external_run_asks (with its guard trigger and function) and agent_runs.offered_at: who authorised each external Agent's run and what it was asked to answer is lost for good, and no external run reads as offered. No other row changes. It must be undone before 080 can be.",
+    "083's Down drops the tables external_run_asks, external_run_asks_left and external_deferred_asks (with their guard triggers and functions): who authorised each external Agent's run, what it was asked to answer, which of its asks left it as a 留言, and the authority of each call waiting for an external Agent are lost for good. Nothing of any other table changes. It must be undone before 080 can be.",
 };
 
 /**
