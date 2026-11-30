@@ -392,14 +392,33 @@ describe("the coverage record", () => {
     expect(gateway.calls[next]!.systemWithoutTools).toContain(ALBUM_NOTE);
   });
 
-  it("read_file's instructions name an album's files[].ref beside a single file's file.ref, and are no longer than before albums", () => {
+  it("read_file's instructions name an album's files[].ref beside a single file's file.ref, in exactly the bytes they took before albums", () => {
     expect(fileSpec.description).toContain("file 或 files 的 ref");
-    // The description before albums (40fd7def): what every reply offered tools reserved and held for it. The new one takes no more, so
-    // no request that fitted before loses its tools or its history.
+    // The description before albums (40fd7def): what every reply offered tools reserved (its weight, ceil(bytes / 3), at the plan's
+    // ratio) and held (its bytes). The same bytes: a request with no album reserves and holds exactly what it did, at every ratio.
     const BEFORE =
       "读对话里一个文本文件的内容，用文件编号（对话里文件名前面的那个，或查找结果里 file 的 ref，原样照抄；只写 f1 这样的编号也行）。图片和 PDF 读不了。一次读一部分：还有没读的时候会给出 next，用 from 接着读。";
+    expect(Buffer.byteLength(BEFORE, "utf8")).toBe(288);
+    expect(Buffer.byteLength(fileSpec.description, "utf8")).toBe(Buffer.byteLength(BEFORE, "utf8"));
+    const before = { ...fileSpec, description: BEFORE };
     const bytes = (spec: object) => Buffer.byteLength(JSON.stringify(spec), "utf8");
-    expect(bytes(fileSpec)).toBeLessThanOrEqual(bytes({ ...fileSpec, description: BEFORE }));
-    expect(estimateTokens(JSON.stringify(fileSpec), 1.5)).toBeLessThanOrEqual(estimateTokens(JSON.stringify({ ...fileSpec, description: BEFORE }), 1.5));
+    expect(bytes(fileSpec)).toBe(bytes(before));
+    for (const ratio of [1, 1.2, 1.5, 2.37]) expect(estimateTokens(JSON.stringify(fileSpec), ratio)).toBe(estimateTokens(JSON.stringify(before), ratio));
+  });
+
+  it("a reply about no album is sent tool definitions of exactly the bytes, so the reservation, they had at 40fd7def", async () => {
+    const { owner, conv } = await owned("recreserve");
+    expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text: "你好", clientTxn: `cr${++txn}` })).status).toBe(201);
+    const before = gateway.calls.length;
+    gateway.reply("你好。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const tools = gateway.calls[before]!.tools!;
+    expect(tools.map((t) => t.name)).toContain(READ_FILE);
+    // The definitions as sent, with read_file's description as it was before albums: the same bytes, so the same reservation.
+    const BEFORE =
+      "读对话里一个文本文件的内容，用文件编号（对话里文件名前面的那个，或查找结果里 file 的 ref，原样照抄；只写 f1 这样的编号也行）。图片和 PDF 读不了。一次读一部分：还有没读的时候会给出 next，用 from 接着读。";
+    const then = tools.map((t) => (t.name === READ_FILE ? { ...t, description: BEFORE } : t));
+    expect(Buffer.byteLength(JSON.stringify(tools), "utf8")).toBe(Buffer.byteLength(JSON.stringify(then), "utf8"));
+    expect(estimateTokens(JSON.stringify(tools), 1)).toBe(estimateTokens(JSON.stringify(then), 1));
   });
 });
