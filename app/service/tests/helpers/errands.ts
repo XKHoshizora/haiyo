@@ -1,12 +1,13 @@
 import type { FastifyInstance } from "fastify";
 import { ensureSocial } from "../../src/conversations/store.ts";
-import { readErrand } from "../../src/errands/store.ts";
-import type { ErrandRow, ErrandState, Side } from "../../src/errands/types.ts";
+import type { Queryable } from "../../src/db.ts";
+import { owedSql, readErrand } from "../../src/errands/store.ts";
+import type { ErrandRow, ErrandState, Owed, Side } from "../../src/errands/types.ts";
 import type { Actor } from "./actors.ts";
 import { mustCreateAgent } from "./agents.ts";
 
-// Errands fixtures (plan, Step 0, Task 0.2). FROZEN from Step 0's merge: both errands lanes seed their errands through this function, so
-// a change here is a change of what every lane's tests stand on.
+// Errands fixtures (plan, Step 0, Task 0.2; milestone 2's S0a added `owedColumn` and `setOwed`). FROZEN from Step 0's merge: both errands
+// lanes seed their errands through this function, so a change here is a change of what every lane's tests stand on.
 
 export interface SeededErrand {
   errand: ErrandRow;
@@ -60,4 +61,28 @@ export async function seedErrand(
   );
   const errand = await readErrand(db, rows[0]!.id);
   return { errand: errand!, x, y, own, s };
+}
+
+// ---------- what an errand owes (milestone 2's migration 082: `errand_owed` rows, where milestone 1 had the columns `initiator_owed` and
+// `target_owed`). Fixtures that set or read a marker go through these two, so they say what they said before.
+
+/**
+ * SQL, a select-list item of a statement on the table `errands` (unaliased; `alias` when it has one): what `side` owes, as the column
+ * `<side>_owed` (the store's rule, `owedSql`: the side's highest-ranked obligation, null for none) — the dropped marker column, read the
+ * same way.
+ */
+export const owedColumn = (side: Side, alias = "errands"): string => `${owedSql(side, alias)} as ${side}_owed`;
+
+/**
+ * Sets what `side` of errand `errandId` owes, as `update errands set <side>_owed = <kind>` did: `kind` replaces whatever that side owed
+ * (null: it owes nothing). The row's revision is the errand's (+ 1 for an `extension`). No state check (a fixture writes what it means to).
+ */
+export async function setOwed(q: Queryable, errandId: string, side: Side, kind: Owed | null): Promise<void> {
+  await q.query(
+    `with gone as (delete from errand_owed where errand_id = $1 and side = $2 and kind is distinct from $3::text)
+     insert into errand_owed (errand_id, side, kind, revision)
+     select id, $2, $3::text, revision + case when $3::text = 'extension' then 1 else 0 end from errands where id = $1 and $3::text is not null
+     on conflict do nothing`,
+    [errandId, side, kind],
+  );
 }

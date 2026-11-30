@@ -108,7 +108,7 @@ import { originOnly } from "./origin.ts";
 import { lockAgent, lockAgentsOf, type AgentRow } from "./store.ts";
 import type { ErrandsDeps } from "../errands/seams.ts";
 import { endCancelled, oweUnread, runEnded, type CancelledRun } from "../errands/engine.ts";
-import { addReport, endClosed, endErrand, lockErrand, reportWritten, takeOwed } from "../errands/store.ts";
+import { addReport, endClosed, endErrand, lockErrand, owedSql, reportWritten, takeOwed } from "../errands/store.ts";
 import { ownerMayErrand } from "../errands/owners.ts";
 import { withoutLinksAndCalls } from "../errands/text.ts";
 import type { ErrandRow, ErrandStep, QueuedTurn, ReportKind } from "../errands/types.ts";
@@ -612,16 +612,17 @@ async function lockErrandOf(t: Tx, runId: string, errandId?: string | null): Pro
  */
 /**
  * Errands (fix round 2, ruling 5): a column of the end's own `update agent_runs as r … returning` — whether an opening (or its rewrite) is
- * owed of the run's Agent in the run's conversation, A's own (the partial index `errands_own`). Read only while errands are on.
+ * owed of the run's Agent in the run's conversation, A's own (082: an `errand_owed` row; at milestone 1 an initiator owes one thing at a
+ * time, so it is what it owes). Read only while errands are on.
  */
 const OWED_HERE =
-  "exists (select 1 from errands e where e.own_conversation_id = r.conversation_id and e.initiator_id = r.agent_id and e.initiator_owed in ('opening', 'rewrite')) as owes_here";
+  "exists (select 1 from errands e join errand_owed o on o.errand_id = e.id and o.side = 'initiator' and o.kind in ('opening', 'rewrite') where e.own_conversation_id = r.conversation_id and e.initiator_id = r.agent_id) as owes_here";
 
 async function lockOwedHere(t: Tx, agentId: string, conversationId: string): Promise<boolean> {
   const { rowCount } = await t.query(
     `select e.id from errands e
-      where (e.initiator_id = $1 and e.initiator_owed is not null and (e.own_conversation_id = $2 or e.conversation_id = $2))
-         or (e.target_id = $1 and e.target_owed is not null and e.conversation_id = $2)
+      where (e.initiator_id = $1 and ${owedSql("initiator")} is not null and (e.own_conversation_id = $2 or e.conversation_id = $2))
+         or (e.target_id = $1 and ${owedSql("target")} is not null and e.conversation_id = $2)
       order by e.id for update`,
     [agentId, conversationId],
   );

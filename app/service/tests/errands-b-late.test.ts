@@ -101,7 +101,7 @@ describe("B8a: late reports while a done thread listens", () => {
     ]);
     // The late report reached the request: B's words are in it.
     expect(JSON.stringify(gateway.calls.at(-1)!.system)).toContain("周日上午也可以");
-    const delivered = await db.query<{ owner_id: string; n: number }>("select owner_id, n from errand_deliveries where errand_id = $1 and kind = 'report' order by n", [e.errand.id]);
+    const delivered = await db.query<{ owner_id: string; n: number }>("select owner_id, n::int as n from errand_deliveries where errand_id = $1 and kind = 'report' order by n", [e.errand.id]);
     expect(delivered.rows).toEqual([
       { owner_id: a.id, n: 1 },
       { owner_id: a.id, n: 2 },

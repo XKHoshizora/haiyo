@@ -11,7 +11,7 @@ import { insertMessage } from "../src/messages/model.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { seedSocial } from "./helpers/social.ts";
-import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { type SeededErrand, seedErrand, setOwed } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 
@@ -99,7 +99,8 @@ describe("every ending of an errand run makes one outcome", () => {
     const a = await signUp(app, "Lr");
     const e = await seedErrand(app, { a });
     await withModel([e.x]);
-    await db.query("update errands set initiator_owed = 'opening', notes_revision = -1 where id = $1", [e.errand.id]);
+    await db.query("update errands set notes_revision = -1 where id = $1", [e.errand.id]);
+    await setOwed(db, e.errand.id, "initiator", "opening");
     expect((await api(app, a, "POST", `/api/conversations/${e.own}/messages`, { text: "顺便问一下明天天气", clientTxn: "lr1" })).status).toBe(201);
     const p = port();
     const ticket = (await p.claimNext())!;
@@ -125,7 +126,7 @@ describe("every ending of an errand run makes one outcome", () => {
     // Owed (not yet queued) when the pause comes: the same.
     const b = await signUp(app, "Pg");
     const owed = await seedErrand(app, { a: b, state: "done" });
-    await db.query("update errands set initiator_owed = 'final' where id = $1", [owed.errand.id]);
+    await setOwed(db, owed.errand.id, "initiator", "final");
     expect((await api(app, b, "POST", `/api/agents/${owed.x}/pause`)).status).toBe(200);
     expect([(await readErrand(db, owed.errand.id))!.initiatorOwed, await linesOf(owed.errand.id)]).toEqual([null, ["done"]]);
   });

@@ -23,7 +23,7 @@ import type { EndCause, EndReason, ErrandState, LineCode, Owed, QueuedTurn, Side
 import { exactTs } from "../src/memory/write.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent } from "./helpers/agents.ts";
-import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { seedErrand, setOwed, type SeededErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 
 /** `errands/store.ts` (errands Step 0, Task 0.2): all SQL of the errand's row, against the plan's table, column by column. */
@@ -37,8 +37,32 @@ beforeEach(async () => {
   b = await signUp(app, "Bob");
 });
 
-const set = (id: string, sql: string, params: unknown[] = []) => db.query(`update errands set ${sql} where id = $1`, [id, ...params]);
-const rowJson = async (id: string) => (await db.query<{ j: unknown }>("select to_jsonb(e) as j from errands e where id = $1", [id])).rows[0]!.j;
+/**
+ * `update errands set <sql>` on errand `id`. (082: an assignment `initiator_owed = …` / `target_owed = …` is what that side owes, an
+ * `errand_owed` row now: written through `setOwed`, the rest as before.)
+ */
+async function set(id: string, sql: string, params: unknown[] = []): Promise<void> {
+  const owed: Array<[Side, Owed | null]> = [];
+  const rest = sql
+    .split(/,\s*(?=\w+\s*=)/)
+    .filter((part) => {
+      const m = /^\s*(initiator|target)_owed\s*=\s*(?:'(\w+)'|null)\s*$/.exec(part);
+      if (m) owed.push([m[1] as Side, (m[2] ?? null) as Owed | null]);
+      return !m;
+    })
+    .join(", ");
+  if (rest.trim() !== "") await db.query(`update errands set ${rest} where id = $1`, [id, ...params]);
+  for (const [side, kind] of owed) await setOwed(db, id, side, kind);
+}
+/** The errand's row as JSON, with what it owes (082: `errand_owed`, in a fixed order) — so that "nothing changed" still covers it. */
+const rowJson = async (id: string) =>
+  (
+    await db.query<{ j: unknown }>(
+      `select to_jsonb(e) || jsonb_build_object('owed', (select coalesce(jsonb_agg(to_jsonb(o) order by o.side, o.kind), '[]'::jsonb) from errand_owed o where o.errand_id = e.id)) as j
+         from errands e where id = $1`,
+      [id],
+    )
+  ).rows[0]!.j;
 const runsOfErrand = async (id: string) =>
   (await db.query<{ id: string; status: string }>("select id, status from agent_runs where errand_id = $1 order by created_at, id", [id])).rows;
 const finishRuns = (id: string) => db.query("update agent_runs set status = 'done', finished_at = now() where errand_id = $1 and status in ('queued', 'running')", [id]);
@@ -441,7 +465,7 @@ describe("endErrand", () => {
       { id: queued, status: "cancelled", error: "errand_ended", interrupted: null },
       { id: running, status: "running", error: null, interrupted: "errand_ended" },
     ]);
-    const lines = async () => (await db.query("select owner_id, agent_id, kind, code, n from errand_deliveries where errand_id = $1", [e.id])).rows;
+    const lines = async () => (await db.query("select owner_id, agent_id, kind, code, n::int as n from errand_deliveries where errand_id = $1", [e.id])).rows;
     expect(await lines()).toEqual([{ owner_id: a.id, agent_id: seeded.x, kind: "line", code: row.line, n: 0 }]);
     // A second ending: null, nothing written.
     const before = await rowJson(e.id);
@@ -491,7 +515,7 @@ describe("addReport and addDelivery", () => {
   test("interim, late, final, a second final; each side numbered on its own", async () => {
     const { errand: e, x } = await seedErrand(app, { a, b, state: "open" });
     const deliveries = async () =>
-      (await db.query("select owner_id, agent_id, kind, code, n, report_id is not null as has_report from errand_deliveries where errand_id = $1 order by created_at, kind = 'line', id", [e.id])).rows;
+      (await db.query("select owner_id, agent_id, kind, code, n::int as n, report_id is not null as has_report from errand_deliveries where errand_id = $1 order by created_at, kind = 'line', id", [e.id])).rows;
     expect(await tx((t) => addReport(t, { errandId: e.id, side: "initiator", kind: "interim", text: "进展一" }))).toEqual({ n: 1 });
     expect((await readErrand(db, e.id))!.initiatorReports).toBe(1);
     expect(await deliveries()).toEqual([{ owner_id: a.id, agent_id: x, kind: "report", code: "initiator", n: 1, has_report: true }]);
@@ -513,7 +537,7 @@ describe("addReport and addDelivery", () => {
     const { errand: e, x, y } = await seedErrand(app, { a, state: "open" });
     await tx((t) => addReport(t, { errandId: e.id, side: "initiator", kind: "interim", text: "甲" }));
     await tx((t) => addReport(t, { errandId: e.id, side: "target", kind: "interim", text: "乙" }));
-    const { rows } = await db.query("select owner_id, agent_id, code, n from errand_deliveries where errand_id = $1 order by code", [e.id]);
+    const { rows } = await db.query("select owner_id, agent_id, code, n::int as n from errand_deliveries where errand_id = $1 order by code", [e.id]);
     expect(rows).toEqual([
       { owner_id: a.id, agent_id: x, code: "initiator", n: 1 },
       { owner_id: a.id, agent_id: y, code: "target", n: 1 },

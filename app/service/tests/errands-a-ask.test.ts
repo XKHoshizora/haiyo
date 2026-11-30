@@ -118,7 +118,7 @@ describe("askAgent", () => {
     expect((await db.query("select outcome, revision, errand_id, matched_id, max_seq::int as max_seq from errand_instructions")).rows).toEqual([
       { outcome: "started", revision: 0, errand_id: e.id, matched_id: y.id, max_seq: expect.any(Number) },
     ]);
-    expect((await db.query("select owner_id, agent_id, kind, code, n from errand_deliveries")).rows).toEqual([
+    expect((await db.query("select owner_id, agent_id, kind, code, n::int as n from errand_deliveries")).rows).toEqual([
       { owner_id: a.id, agent_id: x.id, kind: "card", code: "", n: 0 },
     ]);
     expect({

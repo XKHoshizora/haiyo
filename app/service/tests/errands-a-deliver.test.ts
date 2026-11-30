@@ -316,8 +316,8 @@ describe("once, all, in order", () => {
         [s.errand.id, a.id, s.x, n],
       );
       expect(await deliver(deps(), s.errand.id)).toBe(n);
-      const order = (await db.query<{ n: number }>("select d.n from errand_deliveries d join messages m on m.id = d.message_id order by m.seq", [])).rows.map((r) => r.n);
-      const expected = (await db.query<{ n: number }>("select n from errand_deliveries order by created_at, n", [])).rows.map((r) => r.n);
+      const order = (await db.query<{ n: number }>("select d.n::int as n from errand_deliveries d join messages m on m.id = d.message_id order by m.seq", [])).rows.map((r) => r.n);
+      const expected = (await db.query<{ n: number }>("select n::int as n from errand_deliveries order by created_at, n", [])).rows.map((r) => r.n);
       expect(order).toEqual(expected);
       expect(order).toHaveLength(n);
     });

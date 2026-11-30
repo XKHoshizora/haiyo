@@ -13,7 +13,7 @@ import { insertMessage } from "../src/messages/model.ts";
 import { endGrants } from "../src/social/agent-contacts.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { type SeededErrand, seedErrand, setOwed } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 import { someoneWaits } from "./helpers/locks.ts";
@@ -225,7 +225,7 @@ describe("a run's end", () => {
     expect("status" in prepared).toBe(false);
     expect(await port.post(ticket, { text: "周六可以。", reasoning: "", stopped: false, truncated: false })).toBe("posted");
     // Owed on Y's side while its answer ran (as a post's successor is), then the process dies before `finish`.
-    await db.query("update errands set target_owed = 'final' where id = $1", [due.errand.id]);
+    await setOwed(db, due.errand.id, "target", "final");
     expect(await recoverRuns(db, configWith(), log)).toBe(1);
     // (Y's answer settled the thread, which queued X's final report in its post's transaction, B7a; Y's marker is taken by recovery.)
     const runs = (await runsOf(due.errand.id)).map((r) => r.id);
@@ -311,7 +311,7 @@ describe("a run's end", () => {
   it("X paused while the opening is owed, or while it runs → unavailable (paused) in the pause's transaction", async () => {
     const a = await signUp(app, "Pz");
     const owed = await seedErrand(app, { a });
-    await db.query("update errands set initiator_owed = 'opening' where id = $1", [owed.errand.id]);
+    await setOwed(db, owed.errand.id, "initiator", "opening");
     expect((await api(app, a, "POST", `/api/agents/${owed.x}/pause`)).status).toBe(200);
     let e = (await readErrand(db, owed.errand.id))!;
     expect([e.state, e.endReason, e.endCause, e.initiatorOwed]).toEqual(["ended", "unavailable", "paused", null]);
@@ -354,7 +354,8 @@ describe("a run's end", () => {
     const seeded = await seedErrand(app, { a });
     await withModel([seeded.x]);
     const ask: ErrandsDeps["ask"] = async () => {
-      await db.query("update errands set initiator_owed = 'opening', notes_revision = 0 where id = $1", [seeded.errand.id]);
+      await db.query("update errands set notes_revision = 0 where id = $1", [seeded.errand.id]);
+      await setOwed(db, seeded.errand.id, "initiator", "opening");
       return { state: "started" };
     };
     const { worker, gateway } = rig(configWith(), scriptedGateway(), ask);

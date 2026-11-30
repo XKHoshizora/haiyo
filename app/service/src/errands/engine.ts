@@ -123,16 +123,24 @@ export async function lateMessage(
 /** Fix round 3, ruling 2 (`lateMessage`'s statement): X's late report owed under the cap, each late report counted once. Whether it is. */
 async function oweLate(t: Tx, errandId: string, config: { errands: { lateReports: number } }): Promise<boolean> {
   const owed = await t.query(
-    // (`late` ranks below every other marker in the store's `owe`: a marker there stays.)
-    `update errands e set initiator_owed = coalesce(e.initiator_owed, 'late')
-      where e.id = $1 and e.state in ('open', 'done')
-        and e.initiator_late
-            + (select count(*) from agent_runs r
-                where r.errand_id = e.id and r.agent_id = e.initiator_id and r.errand_step = 'report' and r.errand_report = 'late'
-                  and r.status in ('queued', 'running')
-                  and not exists (select 1 from errand_reports p
-                                   where p.errand_id = e.id and p.side = 'initiator' and p.kind = 'late' and p.created_at >= r.started_at))
-            + (case when e.initiator_owed = 'late' then 1 else 0 end) < $2`,
+    // (`late` ranks below every other obligation in the store's `owe`: one owed there stays, and no `late` is added beside it. 082: the
+    // obligation is an `errand_owed` row; the errand's row is taken as the marker's `update` took it.)
+    `with e as (
+       select e.id, e.revision from errands e
+        where e.id = $1 and e.state in ('open', 'done')
+          and e.initiator_late
+              + (select count(*) from agent_runs r
+                  where r.errand_id = e.id and r.agent_id = e.initiator_id and r.errand_step = 'report' and r.errand_report = 'late'
+                    and r.status in ('queued', 'running')
+                    and not exists (select 1 from errand_reports p
+                                     where p.errand_id = e.id and p.side = 'initiator' and p.kind = 'late' and p.created_at >= r.started_at))
+              + (case when exists (select 1 from errand_owed o where o.errand_id = e.id and o.side = 'initiator' and o.kind = 'late') then 1 else 0 end) < $2
+        for update),
+     owed as (insert into errand_owed (errand_id, side, kind, revision)
+              select e.id, 'initiator', 'late', e.revision from e
+               where not exists (select 1 from errand_owed o where o.errand_id = e.id and o.side = 'initiator')
+              on conflict do nothing)
+     select 1 from e`,
     [errandId, config.errands.lateReports],
   );
   return (owed.rowCount ?? 0) > 0;
@@ -196,7 +204,7 @@ export async function endCancelled(t: Tx, runs: readonly CancelledRun[], cause: 
     if (mine.length === 0) continue;
     if (e.state === "done") {
       if (mine.some((r) => r.agent_id === e.initiatorId && r.errand_step === "report" && r.errand_report === "final")) {
-        await t.query("update errands set initiator_owed = null where id = $1 and initiator_owed in ('final', 'late')", [id]);
+        await t.query("delete from errand_owed where errand_id = $1 and side = 'initiator' and kind in ('final', 'late')", [id]);
         await addDelivery(t, { errandId: id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: "done" });
       }
       continue;
@@ -276,10 +284,8 @@ export const runEnded: RunEnded = async (t: Tx, run: RunErrand, end: RunEnd): Pr
         if (end.status === "cancelled" && end.error === "access_ended") {
           if (e.state === "done") {
             await t.query(
-              `update errands set listening_until = null,
-                      initiator_owed = case when initiator_owed in ('final', 'late') then null else initiator_owed end,
-                      target_owed = case when target_owed in ('final', 'late') then null else target_owed end
-                where id = $1`,
+              `with owed as (delete from errand_owed where errand_id = $1 and kind in ('final', 'late'))
+               update errands set listening_until = null where id = $1`,
               [e.id],
             );
             if (finalOfInitiator) await doneLine();

@@ -122,7 +122,7 @@ describe("B9: X's report run", () => {
     await app.realtime.idle();
     expect(await reportsOf(e.errand.id)).toEqual([{ side: "initiator", n: 1, kind: "final", text: "对方说周六下午三点以后可以。" }]);
     const deliveries = await db.query<{ owner_id: string; kind: string; code: string; n: number }>(
-      "select owner_id, kind, code, n from errand_deliveries where errand_id = $1 order by kind, code",
+      "select owner_id, kind, code, n::int as n from errand_deliveries where errand_id = $1 order by kind, code",
       [e.errand.id],
     );
     expect(deliveries.rows).toEqual([

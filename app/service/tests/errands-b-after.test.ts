@@ -13,7 +13,7 @@ import type { Owed, QueuedTurn, Side } from "../src/errands/types.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { type SeededErrand, seedErrand, setOwed } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
@@ -113,7 +113,8 @@ describe("after a run of an errand ended", () => {
     const seeded = await seedErrand(app, { a });
     // The reply asks (`ask_agent`): the double makes the errand owe its opening, its notes pass done.
     const { worker, gateway } = rig(scriptedGateway(), async () => {
-      await db.query("update errands set initiator_owed = 'opening', notes_revision = 0 where id = $1", [seeded.errand.id]);
+      await db.query("update errands set notes_revision = 0 where id = $1", [seeded.errand.id]);
+      await setOwed(db, seeded.errand.id, "initiator", "opening");
       return { state: "started" };
     });
     await db.query("update agents set model_source = 'site', site_model_id = 'fast', provider_id = null, provider_model = null where principal_id = $1", [seeded.x]);

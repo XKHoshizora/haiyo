@@ -8,7 +8,7 @@ import { applyPolicy, endGrants, removeContact, setBar } from "../src/social/age
 import { blockPrincipal, unblockPrincipal } from "../src/social/blocks.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { owedColumn, type SeededErrand, seedErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
 
@@ -30,7 +30,7 @@ beforeEach(async () => {
   await befriend(app, a, b);
 });
 
-const row = async (id: string) => (await db.query("select state, end_reason, initiator_owed, target_owed, listening_until from errands where id = $1", [id])).rows[0];
+const row = async (id: string) => (await db.query(`select state, end_reason, ${owedColumn("initiator")}, ${owedColumn("target")}, listening_until from errands where id = $1`, [id])).rows[0];
 const deliveries = async (id: string) =>
   (await db.query<{ owner_id: string; kind: string; code: string }>("select owner_id, kind, code from errand_deliveries where errand_id = $1 order by created_at, id", [id])).rows;
 const runStatus = async (id: string) => (await db.query<{ status: string; error: string | null }>("select status, error from agent_runs where id = $1", [id])).rows[0];

@@ -360,7 +360,7 @@ describe("the ask tool", () => {
       expect(e.map((r) => r.target_id), c.text).toEqual([c.target]);
       // The instruction stores the same id as its match.
       expect((await db.query("select matched_id from errand_instructions where errand_id = $1", [e[0]!.id])).rows).toEqual([{ matched_id: c.target }]);
-      await db.query("update errands set state = 'ended', end_reason = 'withdrawn', initiator_owed = null where id = $1", [e[0]!.id]);
+      await db.query("with gone as (delete from errand_owed where errand_id = $1 and side = 'initiator') update errands set state = 'ended', end_reason = 'withdrawn' where id = $1", [e[0]!.id]);
       await message(x.own, x.id, "好的");
     }
   });

@@ -18,7 +18,7 @@ import type { RunEnd } from "./runtime/port.ts";
 import { agentModelOf, lockAgent, type AgentRow } from "./store.ts";
 import { mayTell, tellableRuns } from "../whispers/store.ts";
 import { endCancelled, lateMessage, owedOf, type CancelledRun } from "../errands/engine.ts";
-import { addDelivery, endErrand, lockErrand, requeueOnce } from "../errands/store.ts";
+import { addDelivery, endErrand, lockErrand, owedSql, requeueOnce } from "../errands/store.ts";
 import type { ErrandStep, ReportKind } from "../errands/types.ts";
 
 /**
@@ -502,15 +502,15 @@ export async function interruptRuns(
       ? { rows: [] as Array<{ id: string; side: "initiator" | "target"; state: string; final_due: boolean }> }
       : await t.query<{ id: string; side: "initiator" | "target"; state: string; final_due: boolean }>(
           `select e.id, case when e.initiator_id = $1 then 'initiator' else 'target' end as side, e.state,
-                  (e.initiator_id = $1 and (e.initiator_owed = 'final'
+                  (e.initiator_id = $1 and (${owedSql("initiator")} = 'final'
                      or exists (select 1 from agent_runs x where x.errand_id = e.id and x.agent_id = $1 and x.status in ('queued', 'running') and x.errand_report = 'final'))) as final_due
              from errands e
             where (e.initiator_id = $1 or e.target_id = $1)
               and ((e.state in ('drafting', 'holding', 'open')
-                    and ((e.initiator_id = $1 and e.initiator_owed is not null) or (e.target_id = $1 and e.target_owed is not null)
+                    and ((e.initiator_id = $1 and ${owedSql("initiator")} is not null) or (e.target_id = $1 and ${owedSql("target")} is not null)
                          or exists (select 1 from agent_runs x where x.errand_id = e.id and x.agent_id = $1 and x.status in ('queued', 'running'))))
                 or (e.state = 'done'
-                    and ((e.initiator_id = $1 and e.initiator_owed in ('final', 'late')) or (e.target_id = $1 and e.target_owed in ('final', 'late'))
+                    and ((e.initiator_id = $1 and ${owedSql("initiator")} in ('final', 'late')) or (e.target_id = $1 and ${owedSql("target")} in ('final', 'late'))
                          or exists (select 1 from agent_runs x where x.errand_id = e.id and x.agent_id = $1 and x.status in ('queued', 'running')))))
             order by e.id for update of e`,
           [agent.id],
@@ -526,7 +526,7 @@ export async function interruptRuns(
   for (const e of errands.rows) {
     if (e.state === "done") {
       // Its report runs are the Agent's: cancelled below with the pause's reason. Nothing of this side is owed any more.
-      await t.query(`update errands set ${e.side}_owed = null where id = $1`, [e.id]);
+      await t.query("delete from errand_owed where errand_id = $1 and side = $2", [e.id, e.side]);
       if (e.final_due) {
         await addDelivery(t, { errandId: e.id, ownerId: agent.ownerId, agentId: agent.id, kind: "line", code: "done" });
         touched.push(e.id);

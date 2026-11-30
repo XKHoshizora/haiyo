@@ -86,8 +86,13 @@ export async function renderNotice(q: Queryable, conversationId: string, e: Syst
   }
 }
 
-/** An errand line's sentence by its code (`{A}`, `{B}`, `{X}`, `{Y}`: the errand's owner, target owner, initiator and target). */
-const ERRAND_LINES: Readonly<Record<string, string>> = {
+/**
+ * An errand line's sentence by its code (`{A}`, `{B}`, `{X}`, `{Y}`: the errand's owner, target owner, initiator and target) — THE table:
+ * errands/deliver.ts renders the same sentences with the names an errand was asked with, and the web's data/errandCopy.js says each one
+ * (app/web/tests/errand-copy.test.js compares them with errands/types.ts `LineCode`). Milestone 1's 13, then milestone 2's 14 (plan
+ * revision 3, §4).
+ */
+export const ERRAND_LINES: Readonly<Record<string, string>> = {
   done: "已办完",
   withdrawn: "已撤回，没有发出。",
   ended_self: "已结束。",
@@ -103,9 +108,27 @@ const ERRAND_LINES: Readonly<Record<string, string>> = {
   too_long: "要转达的话太长，{X} 没法完整带过去，这次已结束。",
   said: "{X} 补充了一句",
   asks_you: "{Y} 说要先问问你。",
+  // Milestone 2 (plan revision 3, §4). To A, settled provisionally (D2: the grace, or two unanswered consultations); to B, the same.
+  provisional: "先谈到这里，还有没定的，{X} 在总结里写了。",
+  provisional_b: "先谈到这里，还有没定的，{Y} 在总结里写了。",
+  // The far fuse (D3), to both. 20: `ERRANDS.turnsPerSide`' top, its default from I3's flip; 3 天: `lifetimeHours`' default, 72
+  // (tests/errands-m2-s0a.test.ts pins both).
+  fuse_turns: "已经来回谈了 20 轮，先停在这里（这是防止谈个没完的上限，平时碰不到）。",
+  fuse_hours: "已经谈了 3 天，先停在这里（这是防止谈个没完的上限，平时碰不到）。",
+  done_b: "已谈完",
+  ended_b: "{A} 结束了这次对话。",
+  points_self: "你今天的点数用完了，这次先停在这里。",
+  share_self: "你今天能用 {Y} 的额度用完了，这次先停在这里。",
+  privacy_spent: "今天的隐私核对次数用完了，{X} 先不发新内容，这次先停在这里。",
+  peer_stopped: "对方今天没法继续，这次先停在这里。",
+  stopped_b: "{Y} 没能继续回复，这次先停在这里。",
+  // D12: a final that could not be paid (never an Agent's text).
+  no_summary: "对话已结束，今天的额度不够 {X} 写总结了。",
+  no_summary_b: "对话已结束，今天的额度不够 {Y} 写总结了。",
+  late_spent: "{Y} 那边后来又说了几句，这次不再转述了。",
 };
 /** What a line whose code is not in `ERRAND_LINES` says. */
-const ERRAND_LINE_OTHER = "托办有了新进展";
+export const ERRAND_LINE_OTHER = "托办有了新进展";
 
 type ErrandEvent = Extract<SystemEvent, { event: "errand" | "errand_received" | "errand_vault" | "errand_line" }>;
 

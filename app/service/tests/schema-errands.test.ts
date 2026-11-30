@@ -96,10 +96,16 @@ describe("079: errands", () => {
     expect(await errand(w, { state: "ended", end_reason: "withdrawn" })).toBeTruthy();
   });
 
-  test("a side's marker takes only its side's values", async () => {
+  test("a side's obligation takes only its side's values (082: errand_owed, where 079 had a marker column a side), once per kind", async () => {
     const w = await world();
-    await expect(errand(w, { initiator_owed: "answer" })).rejects.toThrow(/errands_initiator_owed_check/);
-    await expect(errand(w, { target_owed: "opening" })).rejects.toThrow(/errands_target_owed_check/);
+    const e = await errand(w);
+    const owe = (side: string, kind: string) => db.query("insert into errand_owed (errand_id, side, kind, revision) values ($1, $2, $3, 0)", [e, side, kind]);
+    await expect(owe("initiator", "answer")).rejects.toThrow(/errand_owed_side_kind/);
+    await expect(owe("target", "opening")).rejects.toThrow(/errand_owed_side_kind/);
+    await expect(owe("initiator", "surprise")).rejects.toThrow(/errand_owed_kind_check/);
+    await owe("initiator", "opening");
+    await expect(owe("initiator", "opening")).rejects.toThrow(/errand_owed_pkey/);
+    await owe("target", "answer");
   });
 
   test("errand_instructions: one row per (own conversation, max_seq); an outcome the tool alone says is never stored", async () => {
@@ -143,8 +149,9 @@ describe("079: errands", () => {
 });
 
 const last = async () => (await db.query<{ name: string }>("select name from pgmigrations order by run_on desc, id desc limit 1")).rows[0]!.name;
-/** The last migration (several attachments, 081): applied after 080, so taken back before it each time. */
-const TIP = "081_message_files";
+/** The last migration (errands milestone 2, 082), then several attachments (081): applied after 080, so taken back before it each time. */
+const TIP = "082_errands_m2";
+const FILES = "081_message_files";
 /**
  * What `information_schema` (and the catalogue's constraints and indexes) says of the public schema. The columns in their order, but
  * not the raw `ordinal_position`: Postgres never reuses the number of a dropped column, so a Down and an Up move the numbers of the
@@ -170,6 +177,7 @@ describe("080: principals.name_changed_at", () => {
       for (const count of [12, 105]) {
         expect(await last()).toBe(TIP);
         await undoMigration(url, TIP, sure);
+        await undoMigration(url, FILES, sure);
         await undoMigration(url, "080_name_changed_at", sure);
         const base = Date.UTC(2026, 0, 1);
         for (let i = 0; i < count; i++) await human(new Date(base + i * 3_600_000 + i));
@@ -204,6 +212,7 @@ describe("080: principals.name_changed_at", () => {
       await db.query("insert into errand_judge_usage (owner_id, day) values ($1, current_date)", [w.a]);
       await db.query("insert into errand_marks (key) values ('sweep')");
       await undoMigration(url, TIP, sure);
+      await undoMigration(url, FILES, sure);
       await undoMigration(url, "080_name_changed_at", sure);
       await undoMigration(url, "079_errands", sure);
       expect(await last()).toBe("078_deferred_calls");

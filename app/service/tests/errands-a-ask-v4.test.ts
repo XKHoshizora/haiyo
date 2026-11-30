@@ -297,7 +297,7 @@ describe("askAgent re-reads eligibility and strength in its transaction (R-k)", 
     const one = await ask(y.id, { by: "handle", unique: true, co: false, untainted: true, confirmed: false });
     expect(one.state).toBe("started");
     expect((await readErrand(db, one.errandId!))!.strong).toBe(true);
-    await db.query("update errands set state = 'ended', end_reason = 'withdrawn', initiator_owed = null");
+    await db.query("with gone as (delete from errand_owed where side = 'initiator') update errands set state = 'ended', end_reason = 'withdrawn'");
     await db.query("delete from friendships");
     const two = await ask(y.id, { by: "handle", unique: true, co: false, untainted: true, confirmed: false });
     expect(two.state).toBe("started");

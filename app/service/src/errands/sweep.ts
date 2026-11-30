@@ -7,7 +7,7 @@ import type { Db, Tx } from "../db.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../messages/model.ts";
 import { deliverPending, republishCards, type DeliverDeps } from "./deliver.ts";
 import type { AfterCommit } from "./seams.ts";
-import { addDelivery, endErrand, lockErrand, requeueOnce, takeOwed } from "./store.ts";
+import { addDelivery, endErrand, lockErrand, owedSql, requeueOnce, takeOwed } from "./store.ts";
 import type { EndCause, EndReason, ErrandRow, Side } from "./types.ts";
 
 /**
@@ -176,7 +176,7 @@ async function switches(deps: SweepDeps, on: boolean, swept: Swept): Promise<voi
   if (on && E.crossOwner) return;
   const { rows } = await deps.db.query<Head>(
     `select id, state, owner_id as "ownerId", target_owner_id as "targetOwnerId", initiator_id as "initiatorId", target_id as "targetId",
-            conversation_id as "conversationId", initiator_owed as "initiatorOwed", target_owed as "targetOwed"
+            conversation_id as "conversationId", ${owedSql("initiator", "errands")} as "initiatorOwed", ${owedSql("target", "errands")} as "targetOwed"
        from errands where state in ('drafting', 'holding', 'open') or listening_until is not null
       order by created_at, id`,
   );
@@ -194,7 +194,7 @@ async function switches(deps: SweepDeps, on: boolean, swept: Swept): Promise<voi
       const settled = await deps.db.tx(async (t) => {
         const e = await lockForEnding(t, h);
         if (!e || e.state !== "done" || (e.initiatorOwed === null && e.targetOwed === null)) return false;
-        await t.query("update errands set initiator_owed = null, target_owed = null where id = $1", [e.id]);
+        await t.query("delete from errand_owed where errand_id = $1", [e.id]);
         if (e.initiatorOwed === "final") {
           const final = await t.query("select 1 from errand_reports where errand_id = $1 and side = 'initiator' and kind = 'final'", [e.id]);
           if ((final.rowCount ?? 0) === 0) await addDelivery(t, { errandId: e.id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: "done" });
@@ -224,15 +224,18 @@ async function notesPasses(deps: SweepDeps, swept: Swept): Promise<void> {
   }
 }
 
-/** 3. Every marker whose Agent's slot in that marker's conversation is free: that conversation's row (L3), then `takeOwed`. */
+/**
+ * 3. Every obligation (`errand_owed`, 082; was a marker) whose Agent's slot in that obligation's conversation is free: that conversation's
+ * row (L3), then `takeOwed`.
+ */
 async function owedRuns(deps: SweepDeps, swept: Swept): Promise<void> {
   const { rows } = await deps.db.query<{ agent_id: string; conversation_id: string }>(
     `select distinct x.agent_id, x.conversation_id from (
        select e.initiator_id as agent_id,
-              case when e.initiator_owed in ('opening', 'rewrite') then e.own_conversation_id else e.conversation_id end as conversation_id
-         from errands e where e.initiator_owed is not null
+              case when o.kind in ('opening', 'rewrite') then e.own_conversation_id else e.conversation_id end as conversation_id
+         from errand_owed o join errands e on e.id = o.errand_id where o.side = 'initiator'
        union all
-       select e.target_id, e.conversation_id from errands e where e.target_owed is not null
+       select e.target_id, e.conversation_id from errand_owed o join errands e on e.id = o.errand_id where o.side = 'target'
      ) x
      where x.conversation_id is not null
        and not exists (select 1 from agent_runs r where r.agent_id = x.agent_id and r.conversation_id = x.conversation_id and r.status in ('queued', 'running'))
@@ -259,7 +262,7 @@ async function dueHolds(deps: SweepDeps, now: Date, swept: Swept): Promise<void>
 }
 
 /** SQL (`errands e`): nothing owed on either side and no active run of the errand. */
-const IDLE_ERRAND = `e.initiator_owed is null and e.target_owed is null
+const IDLE_ERRAND = `not exists (select 1 from errand_owed o where o.errand_id = e.id)
   and not exists (select 1 from agent_runs r where r.errand_id = e.id and r.status in ('queued', 'running'))`;
 
 /** 5. A draft nothing will ever finish: `drafting`, nothing owed, no active run → `unavailable (lost)`. */
@@ -293,7 +296,7 @@ async function expiredThreads(deps: SweepDeps, now: Date, swept: Swept): Promise
  */
 const turnDue = (turns: string): string => `e.state = 'open' and e.idle_since is null and e.next_side is not null and e.conversation_id is not null
   and (case when e.next_side = 'initiator' then e.initiator_turns else e.target_turns end) < ${turns}
-  and e.initiator_owed is null and e.target_owed is null
+  and not exists (select 1 from errand_owed o where o.errand_id = e.id)
   and not exists (select 1 from agent_runs r
                    where r.agent_id = case when e.next_side = 'initiator' then e.initiator_id else e.target_id end
                      and r.conversation_id = e.conversation_id and r.status in ('queued', 'running'))`;

@@ -26,8 +26,8 @@ export async function runMigrations(databaseUrl: string, opts: { quiet?: boolean
 /**
  * What a migration's Down removes, in words an operator can weigh before running it (`migrate:down` prints it). Declared for the
  * migrations a deploy may have to take back (ring 1a's three, 074 to 076, deploy together, and 073 under them; 077 and 078, the
- * limits redesign's; 079 and 080, the errands'; and 081, several attachments in one message's); for any other the operator is told to
- * read the file's Down.
+ * limits redesign's; 079 and 080, the errands'; 081, several attachments in one message's; and 082, the errands' milestone 2, whose Down
+ * refuses while a row holds work milestone 1 cannot represent); for any other the operator is told to read the file's Down.
  */
 export const DOWN_REMOVES: Readonly<Record<string, string>> = {
   "073_others_columns_and_social_skeleton":
@@ -48,6 +48,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "080's Down drops principals.name_changed_at: when each name was last given or changed is lost, so no name is held back from matching any more. No other row changes. It must be undone before 079 can be.",
   "081_message_files":
     "081's Down drops agent_runs.attachment_coverage (every coverage line: which of an album's files a reply's model looked at, so the asker is no longer told), messages.client_fingerprint (every retry fingerprint: a repeated send key then returns the stored message whatever the retry carries, as before), the table attachment_expiries (every expiry tombstone: a send naming a swept upload is told not_yours instead of expired), and the function message_file_names with its index (search by any file of a message; 007's index for the first file stays). No message changes. Never undo it while messages with several attachments exist: the code before 081's release cannot read them (README, Deployment). It must be undone before 080 can be.",
+  "082_errands_m2":
+    "082's Down REFUSES, naming the errands, while any row holds work milestone 1 cannot represent: something owed on an ended errand or a report owed by the target's side; two obligations on one side; a queued or running errand run milestone 1 would refuse (a step or answer past turn 1, a target's or an ended errand's report, an extension); an extension not posted; an open thread past one turn a side or with routing counted; a report whose recorded endpoint differs from the one its run gives; a delivery number above 32767. Otherwise it puts the one owed marker a side back from the table errand_owed, the card version and the four names back into their errand_marks records, narrows errand_deliveries.n, and drops errand_owed, errand_extensions, errand_reports.upto_seq, agent_runs.errand_basis and the errands columns version, the four names, unsure_run, initiator_consults, target_consults, initiator_fuse, target_fuse, consulting, fuse, provisional and end_seq (each thread's counters, its fuse and its frozen endpoint are lost; a refused final is owed again). Stop the instance and its workers first. It must be undone before 081 can be.",
 };
 
 /**

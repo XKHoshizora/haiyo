@@ -3,7 +3,7 @@ import { lockAgents } from "../agents/store.ts";
 import type { Config } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
 import { lockConversation } from "../conversations/store.ts";
-import { renderNotice } from "../conversations/system.ts";
+import { ERRAND_LINE_OTHER, ERRAND_LINES, renderNotice } from "../conversations/system.ts";
 import type { Db, Queryable, Tx } from "../db.ts";
 import { exactTs } from "../memory/write.ts";
 import { insertMessage, MESSAGE_COLUMNS, toStored, type MessageBody, type MessageRow, type StoredMessage, type SystemEvent } from "../messages/model.ts";
@@ -63,7 +63,9 @@ interface DeliveryRow {
   n: number;
   report_id: string | null;
 }
-const DELIVERY_COLUMNS = "d.id, d.errand_id, d.owner_id, d.agent_id, d.kind, d.code, d.n, d.report_id";
+// (`n` is a `bigint` since 082 — an `asks_you` line's is the S message seq — which the driver gives as text: read as a JavaScript number,
+// exact below 2^53, as the `smallint` was, so that a notice's body still carries it as a number.)
+const DELIVERY_COLUMNS = "d.id, d.errand_id, d.owner_id, d.agent_id, d.kind, d.code, d.n::float8 as n, d.report_id";
 
 /** What one delivery transaction stored: the messages (in order) and, for counters and pushes after commit, what each was. */
 interface Delivered {
@@ -135,81 +137,39 @@ const shownReason = (e: Pick<ErrandFacts, "end_reason" | "end_side">): EndReason
 // ---------- the names an errand was asked with (fix round 4, A7)
 
 /**
- * `errand_marks` keys of the four display names an errand was asked with — A (its owner), B (Y's owner), X, Y — as they were in the ask's
- * transaction: `errand-names:<errand id>:<base64 of their JSON array>`. Every notice delivered later (a line after a rename, B's card at the
- * post) and B's card's `askedBy` use them, never the names at delivery or read time: nobody follows the other side's renames through an
- * errand. WHERE: these want columns (`errands.owner_name`, `target_owner_name`, `initiator_name`, `target_name`); migration 079 is Step 0's
- * and frozen, so until they exist they are kept here, like the other stopgap records (never deleted: the cards read them for as long as the
- * errand is kept). An errand with no such record (made before this) reads the names now, as before.
+ * The four display names an errand was asked with — A (its owner), B (Y's owner), X, Y — as they were in the ask's transaction: the
+ * columns `errands.owner_name`, `target_owner_name`, `initiator_name`, `target_name` (082; until then an `errand-names:` record in
+ * `errand_marks`). Every notice delivered later (a line after a rename, B's card at the post) and B's card's `askedBy` use them, never the
+ * names at delivery or read time: nobody follows the other side's renames through an errand. An errand with none (all four null: written
+ * straight into the database) reads the names now, as an errand with no record did before.
  */
-export const namesPrefix = (errandId: string): string => `errand-names:${errandId}:`;
-
-/** Stores errand `errandId`'s four names as they are now, in the caller's transaction (the ask's, with the errand's insert). One statement. */
+/** Stores errand `errandId`'s four names as they are now, in the caller's transaction (the ask's, with the errand's insert), once. One statement. */
 export async function storeAskNames(t: Queryable, errandId: string): Promise<void> {
   await t.query(
-    `insert into errand_marks (key)
-     select $2 || translate(encode(convert_to(json_build_array(pa.display_name, pb.display_name, px.display_name, py.display_name)::text, 'UTF8'), 'base64'), E'\\n', '')
-       from errands e
-       join principals pa on pa.id = e.owner_id
-       join principals pb on pb.id = e.target_owner_id
-       join principals px on px.id = e.initiator_id
-       join principals py on py.id = e.target_id
-      where e.id = $1
-     on conflict (key) do nothing`,
-    [errandId, namesPrefix(errandId)],
+    `update errands e set owner_name = pa.display_name, target_owner_name = pb.display_name, initiator_name = px.display_name, target_name = py.display_name
+       from principals pa, principals pb, principals px, principals py
+      where e.id = $1 and e.owner_name is null
+        and pa.id = e.owner_id and pb.id = e.target_owner_id and px.id = e.initiator_id and py.id = e.target_id`,
+    [errandId],
   );
 }
 
-/** The four names of a names record's key, or null (not one, or not readable). */
-export function askNamesOf(key: string | null | undefined): { A: string; B: string; X: string; Y: string } | null {
-  if (typeof key !== "string" || !key.startsWith("errand-names:")) return null;
-  try {
-    const got = JSON.parse(Buffer.from(key.slice(key.lastIndexOf(":") + 1), "base64").toString("utf8")) as unknown;
-    if (!Array.isArray(got) || got.length !== 4 || !got.every((n) => typeof n === "string")) return null;
-    const [A, B, X, Y] = got as [string, string, string, string];
-    return { A, B, X, Y };
-  } catch {
-    return null;
-  }
-}
-
 /**
- * An errand line's sentence by its code — conversations/system.ts's wording, word for word (`errands-a-fix4` pins the two together for
- * every code and event): system.ts is Step 0's and frozen, and reads the names now; this renders the same sentence with the names the errand
- * was asked with.
- */
-const LINES: Readonly<Record<string, string>> = {
-  done: "已办完",
-  withdrawn: "已撤回，没有发出。",
-  ended_self: "已结束。",
-  ended_other: "对方结束了这次对话。",
-  private: "没有发出：内容里有保险箱里的事。想让 {Y} 知道的话，再跟 {X} 说一次，写明哪些可以说。",
-  expired: "等了 3 天没有新的回复，这次已结束。",
-  declined: "发不出去：现在不能和 {Y} 往来。",
-  needs_approval: "没有发出：已向 {B} 申请，同意后再让 {X} 说一次。",
-  unavailable_other: "{Y} 现在回复不了，这次已结束。",
-  unavailable_self: "{X} 现在没法继续，这次已结束。",
-  too_long: "要转达的话太长，{X} 没法完整带过去，这次已结束。",
-  said: "{X} 补充了一句",
-  asks_you: "{Y} 说要先问问你。",
-};
-const LINE_OTHER = "托办有了新进展";
-
-/**
- * The text of an errand notice with the names its errand was asked with (`namesPrefix`), an Agent deleted since named `某人` as system.ts
- * does; null when the errand has no names record (system.ts renders it then).
+ * The text of an errand notice with the names its errand was asked with (`storeAskNames`) — conversations/system.ts's sentences
+ * (`ERRAND_LINES`, the one table), an Agent deleted since named `某人` as system.ts does; null when the errand has no names stored (system.ts
+ * renders it then, with the names now).
  */
 export async function noticeWithAskNames(t: Queryable, e: Extract<SystemEvent, { event: "errand" | "errand_received" | "errand_vault" | "errand_line" }>): Promise<string | null> {
-  const { rows } = await t.query<{ key: string; x_gone: boolean; y_gone: boolean }>(
-    `select k.key,
+  const { rows } = await t.query<{ a: string | null; b: string | null; x: string | null; y: string | null; x_gone: boolean; y_gone: boolean }>(
+    `select e.owner_name as a, e.target_owner_name as b, e.initiator_name as x, e.target_name as y,
             exists (select 1 from agents d where d.principal_id = e.initiator_id and d.deleted_at is not null) as x_gone,
             exists (select 1 from agents d where d.principal_id = e.target_id and d.deleted_at is not null) as y_gone
-       from errands e join errand_marks k on starts_with(k.key, 'errand-names:' || e.id::text || ':')
-      where e.id = $1 limit 1`,
+       from errands e
+      where e.id = $1`,
     [e.errandId],
   );
-  const names = askNamesOf(rows[0]?.key);
-  if (names === null) return null;
+  const names = rows[0];
+  if (!names || names.a === null) return null;
   const template =
     e.event === "errand"
       ? "托办：{X} 去找 {Y}"
@@ -217,10 +177,10 @@ export async function noticeWithAskNames(t: Queryable, e: Extract<SystemEvent, {
         ? "{A} 的 {X} 替 {A} 来找 {Y} 谈一件事"
         : e.event === "errand_vault"
           ? "保险箱里有几条这次可能用得上"
-          : Object.hasOwn(LINES, e.code)
-            ? LINES[e.code]!
-            : LINE_OTHER;
-  const shown: Record<string, string> = { A: names.A, B: names.B, X: rows[0]!.x_gone ? "某人" : names.X, Y: rows[0]!.y_gone ? "某人" : names.Y };
+          : Object.hasOwn(ERRAND_LINES, e.code)
+            ? ERRAND_LINES[e.code]!
+            : ERRAND_LINE_OTHER;
+  const shown: Record<string, string> = { A: names.a, B: names.b!, X: names.x_gone ? "某人" : names.x!, Y: names.y_gone ? "某人" : names.y! };
   return template.replace(/\{([ABXY])\}/g, (_, k: string) => shown[k]!);
 }
 
@@ -405,7 +365,7 @@ export interface ErrandCardWire {
   notes: Array<{ kind: "owner" | "self"; id: string; version: string; vault: boolean; how: "use" | "typed" | "named" | "said"; text: string | null }>;
   conversationId: string | null;
   first: boolean;
-  /** The errand's card version (store.ts `versionKey`): monotonic; a client applies only a copy not older than the one it holds. */
+  /** The errand's card version (`errands.version`, store.ts `bumpVersion`): monotonic; a client applies only a copy not older than the one it holds. */
   version: number;
 }
 
@@ -458,7 +418,10 @@ interface ErrandFacts {
   x_name: string;
   y_name: string;
   y_gone: boolean;
-  names_key: string | null;
+  /** The names the errand was asked with (all null for none stored). */
+  asked_a: string | null;
+  asked_x: string | null;
+  asked_y: string | null;
 }
 
 /** A report message (`body.report`): an Agent's text message the outbox wrote. */
@@ -499,12 +462,12 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
     `select e.id, e.owner_id, e.initiator_id, e.target_id, e.target_owner_id, e.conversation_id, e.state, e.end_reason, e.end_cause, e.end_side,
             e.ended_by, e.opening_text, e.hold_until, e.revision,
             not exists (select 1 from errands o where o.owner_id = e.owner_id and (o.created_at, o.id) < (e.created_at, e.id)) as first,
-            -- The card version (seam 4): the stopgap record's moment in microseconds, 0 before the errand's first change.
-            coalesce((select (extract(epoch from k.at) * 1000000)::bigint from errand_marks k where k.key = 'errand-version:' || e.id::text), 0)::text as version,
+            -- The card version (seam 4; 082's column): 0 before the errand's first change.
+            e.version::text as version,
             pa.display_name as a_name, px.display_name as x_name, py.display_name as y_name,
             exists (select 1 from agents yd where yd.principal_id = e.target_id and yd.deleted_at is not null) as y_gone,
             -- The names the errand was asked with (fix round 4, A7): B's card names the asking side by them, not as it is called now.
-            (select k.key from errand_marks k where starts_with(k.key, 'errand-names:' || e.id::text || ':') limit 1) as names_key,
+            e.owner_name as asked_a, e.initiator_name as asked_x, e.target_name as asked_y,
             -- Y's card (handle, intro, field, read live) only while A may still find Y — or Y is A's own (fix round 3, ruling 6); else null and
             -- the card's stored text names Y as it was when the card was delivered.
             case when e.target_owner_id = e.owner_id or ${discoverableSql({ agent: "e.target_id", viewer: "e.owner_id", socialOn })} then
@@ -534,7 +497,7 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
             reason: shownReason(e),
             target: e.card ? agentCardOf(e.card) : null,
             // Y's name as stored with the errand (seam 5; 某人 once Y is deleted): what names Y where `target` is null.
-            targetName: e.y_gone ? "某人" : (askNamesOf(e.names_key)?.Y ?? e.y_name),
+            targetName: e.y_gone ? "某人" : (e.asked_y ?? e.y_name),
             opening: e.opening_text,
             holdUntil: live && e.state === "holding" && e.hold_until !== null ? e.hold_until.toISOString() : null,
             notes: notes.get(e.id) ?? [],
@@ -549,10 +512,7 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
         out.set(m.id, {
           ownerId: e.target_owner_id,
           card: {
-            askedBy: (() => {
-              const asked = askNamesOf(e.names_key);
-              return asked === null ? { owner: e.a_name, agent: e.x_name } : { owner: asked.A, agent: asked.X };
-            })(),
+            askedBy: e.asked_a === null ? { owner: e.a_name, agent: e.x_name } : { owner: e.asked_a, agent: e.asked_x! },
             conversationId: e.conversation_id,
             state: e.state,
             // B is told a cause only of a failure of B's own side (Y's turn could not be made: `end_side` target, the asker's share at

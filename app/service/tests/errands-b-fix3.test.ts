@@ -13,7 +13,7 @@ import { exactTs } from "../src/memory/write.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 import { hermetic } from "./errands-b-config.ts";
-import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { type SeededErrand, seedErrand, setOwed } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
 
@@ -219,7 +219,7 @@ describe("ruling 3: every report knows what it covers", () => {
     await db.tx(async (t) => {
       await lockConversation(t, e.s!);
       await insertMessage(t, e.s!, b.id, "text", { text: "旧事：周日也行。" }, "old-b");
-      await t.query("update errands set initiator_owed = 'late' where id = $1", [e.errand.id]);
+      await setOwed(t, e.errand.id, "initiator", "late");
     });
     // A new thread on the pair opens in the same S (its own opening), and stops the old one listening.
     const f = await seedErrand(app, { a, b, x: e.x, y: e.y, state: "open" });
