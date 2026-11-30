@@ -284,12 +284,17 @@ export const WEB_ENGINE_DEFAULTS: Readonly<Record<WebEngineName, { baseUrl: stri
   deepseek_messages: { baseUrl: "https://api.deepseek.com", apiKeyEnv: "WEB_SEARCH_DEEPSEEK_API_KEY", costMicroUsdPerSearch: 2_000, pointsMicroPerSearch: 770_350 },
 };
 
-/** A key of `TOOLS.web` that is gone: refused at start, saying so and why (strict, as every setting: an operator who set a limit must not believe it still holds). */
-const removedKey = (key: string, why: string) =>
+/**
+ * A key that is gone (of `TOOLS.web` unless `where` says otherwise): refused at start, saying so and why (strict, as every setting: an
+ * operator who set a limit must not believe it still holds).
+ */
+const removedKey = (key: string, why: string, where: { by: string; from: string } = { by: "lane websearch2", from: "TOOLS" }) =>
   z
     .unknown()
     .optional()
-    .refine((v) => v === undefined, `${key} was removed (lane websearch2): ${why}; remove it from TOOLS`);
+    .refine((v) => v === undefined, `${key} was removed (${where.by}): ${why}; remove it from ${where.from}`);
+/** Where an errands key went (milestone 2). */
+const ERRANDS_REMOVED = { by: "errands milestone 2", from: "ERRANDS" } as const;
 
 const webSearchSchema = z
   .strictObject({
@@ -527,9 +532,19 @@ export interface ErrandsConfig {
   namedAt: number | null;
   relatedAt: number | null;
   revealsAt: number | null;
-  waitsYesAt: number | null;
-  waitsNoAt: number | null;
-  settledYesAt: number | null;
+  /**
+   * Milestone 2, D2: the routing thresholds of J1 (`next`: reply, its "confidently not" bound, owner, done, circles) and J2 (`consults`);
+   * null (every one until I3's flip ships J1's tuning half) makes every post's routing unsure, so bounded continuation alone runs.
+   * `routeReplyNoAt` is below `routeReplyAt` (both set). (`waitsYesAt`, `waitsNoAt`, `settledYesAt` were removed with them: refused at start.)
+   */
+  routeReplyAt: number | null;
+  routeReplyNoAt: number | null;
+  routeOwnerAt: number | null;
+  routeDoneAt: number | null;
+  routeCirclesAt: number | null;
+  consultsAt: number | null;
+  /** D2: unsure posts answered past the first before a thread settles provisionally (`routeGrace` + 2 consecutive unsure posts end it). */
+  routeGrace: number;
 }
 
 /** A whole number from `min` to `max`, `fallback` when absent. */
@@ -589,10 +604,19 @@ const errandsSchema = z.strictObject({
   namedAt: threshold(0.75),
   relatedAt: threshold(),
   revealsAt: threshold(0.5),
-  waitsYesAt: threshold(),
-  waitsNoAt: threshold(),
-  settledYesAt: threshold(),
-}).transform((e) => ({ ...e, crossOwner: e.crossOwner ?? e.enabled }));
+  // Milestone 2 (plan revision 3, D2; S0a): null until I3's flip sets J1's tuning half.
+  routeReplyAt: threshold(),
+  routeReplyNoAt: threshold(),
+  routeOwnerAt: threshold(),
+  routeDoneAt: threshold(),
+  routeCirclesAt: threshold(),
+  consultsAt: threshold(),
+  routeGrace: whole(2, 0, 5),
+  // Milestone 1's waiting / settling thresholds, read by nothing: routing (D1) replaced them.
+  waitsYesAt: removedKey("waitsYesAt", "routing replaced it (routeReplyAt, routeReplyNoAt, routeOwnerAt, routeDoneAt, routeCirclesAt, consultsAt)", ERRANDS_REMOVED),
+  waitsNoAt: removedKey("waitsNoAt", "routing replaced it (routeReplyAt, routeReplyNoAt, routeOwnerAt, routeDoneAt, routeCirclesAt, consultsAt)", ERRANDS_REMOVED),
+  settledYesAt: removedKey("settledYesAt", "routing replaced it (routeDoneAt, routeCirclesAt)", ERRANDS_REMOVED),
+}).transform(({ waitsYesAt: _y, waitsNoAt: _n, settledYesAt: _s, ...e }) => ({ ...e, crossOwner: e.crossOwner ?? e.enabled }));
 
 /** How a reply that failed for a passing reason is tried again by the system (`AGENTS`; README "Agents and runs", Automatic retry). */
 export interface AgentsConfig {
@@ -1366,8 +1390,10 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       `Invalid configuration: ERRANDS: judgeShare (${e.ERRANDS.judgeShare}) and MEMORY's judgeShare (${e.MEMORY.judgeShare}) together are more than 1`,
     );
   }
-  if (e.ERRANDS.waitsNoAt !== null && e.ERRANDS.waitsYesAt !== null && e.ERRANDS.waitsNoAt > e.ERRANDS.waitsYesAt) {
-    throw new Error(`Invalid configuration: ERRANDS: waitsNoAt (${e.ERRANDS.waitsNoAt}) is above waitsYesAt (${e.ERRANDS.waitsYesAt})`);
+  // D2: a confident `circles`, `owner` or `done` needs P(reply) ≤ routeReplyNoAt, a `reply` P(reply) ≥ routeReplyAt: strictly below, so
+  // the two never both hold.
+  if (e.ERRANDS.routeReplyNoAt !== null && e.ERRANDS.routeReplyAt !== null && e.ERRANDS.routeReplyNoAt >= e.ERRANDS.routeReplyAt) {
+    throw new Error(`Invalid configuration: ERRANDS: routeReplyNoAt (${e.ERRANDS.routeReplyNoAt}) is not below routeReplyAt (${e.ERRANDS.routeReplyAt})`);
   }
   // The per-upload deadlines govern uploads: the server-wide timeouts must never cut one off first.
   const httpRequestTimeoutMs = e.HTTP_REQUEST_TIMEOUT_MS ?? e.UPLOAD_TOTAL_TIMEOUT_MS + 60_000;

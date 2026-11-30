@@ -10,7 +10,7 @@ const base = {
 };
 const errands = (v: unknown) => loadConfig({ ...base, ERRANDS: JSON.stringify(v) }).errands;
 
-const THRESHOLDS = ["intentAt", "useAt", "typedAt", "namedAt", "relatedAt", "revealsAt", "waitsYesAt", "waitsNoAt", "settledYesAt"] as const;
+const THRESHOLDS = ["intentAt", "useAt", "typedAt", "namedAt", "relatedAt", "revealsAt", "routeReplyAt", "routeReplyNoAt", "routeOwnerAt", "routeDoneAt", "routeCirclesAt", "consultsAt"] as const;
 
 /**
  * The plan's Task 0.2 table, with the owner's ruling of 2026-11-29 (integration part 3, item 4: 「应该默认打开」, 「对全站开放」): both switches
@@ -64,9 +64,14 @@ const DEFAULTS = {
   namedAt: 0.75,
   relatedAt: null,
   revealsAt: 0.5,
-  waitsYesAt: null,
-  waitsNoAt: null,
-  settledYesAt: null,
+  // Milestone 2 (S0a): the six routing thresholds closed until I3's flip, and the grace.
+  routeReplyAt: null,
+  routeReplyNoAt: null,
+  routeOwnerAt: null,
+  routeDoneAt: null,
+  routeCirclesAt: null,
+  consultsAt: null,
+  routeGrace: 2,
 };
 
 /** Each numeric key: [min, max, whole]. */
@@ -106,6 +111,7 @@ const RANGES: Record<string, [number, number, boolean]> = {
   judgeShare: [0, 1, false],
   notesLeaseSeconds: [10, 3600, true],
   sweepMs: [1000, 3_600_000, true],
+  routeGrace: [0, 5, true],
   ...Object.fromEntries(THRESHOLDS.map((k) => [k, [0, 1, false] as [number, number, boolean]])),
 };
 
@@ -123,7 +129,7 @@ describe("ERRANDS", () => {
     const c = loadConfig({ ...base }).errands;
     const MEASURED = { intentAt: 0.4, typedAt: 0.7, namedAt: 0.75, revealsAt: 0.5 } as const;
     for (const k of THRESHOLDS) expect(c[k], k).toBe(k in MEASURED ? MEASURED[k as keyof typeof MEASURED] : null);
-    expect(errands({ intentAt: 0.7, waitsNoAt: 0.2, waitsYesAt: 0.6 })).toMatchObject({ intentAt: 0.7, waitsNoAt: 0.2, waitsYesAt: 0.6 });
+    expect(errands({ intentAt: 0.7, routeReplyNoAt: 0.2, routeReplyAt: 0.6 })).toMatchObject({ intentAt: 0.7, routeReplyNoAt: 0.2, routeReplyAt: 0.6 });
     expect(errands({ useAt: null }).useAt).toBeNull();
     // An operator may still close a measured one.
     expect(errands({ intentAt: null, typedAt: null, namedAt: null, revealsAt: null })).toMatchObject({ intentAt: null, typedAt: null, namedAt: null, revealsAt: null });
@@ -173,9 +179,20 @@ describe("ERRANDS", () => {
     expect(errands({ judgeShare: 0.5 }).judgeShare).toBe(0.5);
     expect(() => loadConfig({ ...base, MEMORY: '{"judgeShare":0.9}', ERRANDS: '{"judgeShare":0.2}' })).toThrow(/ERRANDS/);
     expect(loadConfig({ ...base, MEMORY: '{"judgeShare":0.8}', ERRANDS: '{"judgeShare":0.2}' }).errands.judgeShare).toBe(0.2);
-    // waitsNoAt above waitsYesAt, both set: refused; either unset, or equal: taken.
-    expect(() => errands({ waitsNoAt: 0.7, waitsYesAt: 0.6 })).toThrow(/ERRANDS/);
-    expect(errands({ waitsNoAt: 0.7 }).waitsNoAt).toBe(0.7);
-    expect(errands({ waitsYesAt: 0.6, waitsNoAt: 0.6 }).waitsYesAt).toBe(0.6);
+    // Milestone 2, D2: routeReplyNoAt not below routeReplyAt, both set: refused (equal too); either unset, or below: taken.
+    expect(() => errands({ routeReplyNoAt: 0.7, routeReplyAt: 0.6 })).toThrow(/ERRANDS.*routeReplyNoAt/);
+    expect(() => errands({ routeReplyNoAt: 0.6, routeReplyAt: 0.6 })).toThrow(/ERRANDS.*routeReplyNoAt/);
+    expect(errands({ routeReplyNoAt: 0.7 }).routeReplyNoAt).toBe(0.7);
+    expect(errands({ routeReplyAt: 0.6, routeReplyNoAt: 0.59 }).routeReplyAt).toBe(0.6);
+  });
+
+  test("milestone 2 removed waitsYesAt, waitsNoAt and settledYesAt: any value of one stops the start, saying so and what replaced it", () => {
+    for (const key of ["waitsYesAt", "waitsNoAt", "settledYesAt"]) {
+      for (const v of [0.5, null, 0]) {
+        expect(() => errands({ [key]: v }), key).toThrow(/^Invalid configuration: ERRANDS: /);
+        expect(() => errands({ [key]: v }), key).toThrow(`${key} was removed (errands milestone 2): routing replaced it`);
+      }
+      expect(Object.hasOwn(errands({}), key), key).toBe(false);
+    }
   });
 });
