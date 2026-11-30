@@ -236,16 +236,19 @@ describe("due turns", () => {
   });
 
   test("a turn lost after a later claim is queued again (the claim reset the retry)", async () => {
+    // (Milestone 2, S0b: a turn past 1 is X's step, which the clamp refuses until steps are built — this test of the retry's reset lifts
+    // it through the `built` dependency, as the plan's lane tests do; errands-m2-s0b shows the clamped sweep.)
     const c = config({ errands: { turnsPerSide: 4 } });
+    const lifted = (cc: Config): SweepDeps => ({ ...deps(cc), built: { steps: true, extensions: true } });
     const s = await seedErrand(app, { a, b, state: "open", nextSide: "target" });
     await db.query("update errands set initiator_turns = 1, thread_seq = 1 where id = $1", [s.errand.id]);
-    expect((await sweep(deps(c))).requeued).toBe(1);
+    expect((await sweep(lifted(c))).requeued).toBe(1);
     const [answer] = await runsOf(s.errand.id);
     // The requeued answer succeeded: its claim (Y's turn 1; next X) clears the retry.
     await db.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [answer!.id]);
     expect(await db.tx((t) => claimTurn(t, { errandId: s.errand.id, side: "target", turn: 1, revision: 0, threadSeq: 1, next: "initiator", idle: false }))).toBe(true);
     // X's step then lost (no run, nothing owed): queued again, not spent.
-    const swept = await sweep(deps(c));
+    const swept = await sweep(lifted(c));
     expect([swept.requeued, swept.lost]).toEqual([1, 0]);
     expect((await runsOf(s.errand.id)).at(-1)).toMatchObject({ status: "queued", agent_id: s.x, errand_step: "step" });
   });

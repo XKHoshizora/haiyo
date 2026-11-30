@@ -135,7 +135,13 @@ const READY: Record<Owed, { side: Side; state: ErrandState; notes: number }> = {
   late: { side: "initiator", state: "done", notes: -1 },
   answer: { side: "target", state: "open", notes: -1 },
 };
-const RUN_TABLE_COLUMNS = `purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, covers_seq::text as covers_seq,
+/**
+ * Milestone 2, S0b: the store's queue holds the clamp (a step or answer past turn 1, an extension: never queued until built). These tests
+ * of the queue's mechanics — a step at turn 5, an answer at turns 2 and 3, an extension — lift it through `built`, as the plan's lane
+ * tests do; errands-m2-s0b shows the clamped queue.
+ */
+const LIFTED = { built: { steps: true, extensions: true } };
+const RUN_TABLE_COLUMNS =`purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, covers_seq::text as covers_seq,
   call_seqs::text[] as call_seqs, asker_ids::text[] as asker_ids, errand_id, errand_step, errand_report, errand_turn, errand_revision,
   errand_thread_seq, whisper_id, retry_of, greets, origin_seq, not_before`;
 
@@ -149,7 +155,7 @@ describe("queueTurn and takeOwed", () => {
       const own = marker === "opening" || marker === "rewrite";
       const where = own ? seeded.own : seeded.s!;
       await addMessages(where, a.id, 12);
-      const queued = await tx((t) => queueTurn(t, e.id, ready.side, marker));
+      const queued = await tx((t) => queueTurn(t, e.id, ready.side, marker, LIFTED));
       expect(queued).not.toBe("deferred");
       const q = queued as QueuedTurn;
       const runs = await runsOfErrand(e.id);
@@ -257,9 +263,9 @@ describe("queueTurn and takeOwed", () => {
 
     const open = await seedErrand(app, { a, b, state: "open" });
     await set(open.errand.id, "notes_revision = 0");
-    expect(await tx((t) => queueTurn(t, open.errand.id, "initiator", "extension"))).toBe("deferred");
+    expect(await tx((t) => queueTurn(t, open.errand.id, "initiator", "extension", LIFTED))).toBe("deferred");
     await tx((t) => setNotesRevision(t, open.errand.id, 1));
-    const taken = await tx((t) => takeOwed(t, { agentId: open.x, conversationId: open.s! }));
+    const taken = await tx((t) => takeOwed(t, { agentId: open.x, conversationId: open.s! }, LIFTED));
     expect(taken?.errand.step).toBe("extension");
   });
 
@@ -408,7 +414,8 @@ describe("requeueOnce", () => {
     expect(await runsOfErrand(e.id)).toHaveLength(1);
     await set(e.id, "next_side = 'target'");
     expect(await tx((t) => claimTurn(t, { errandId: e.id, side: "target", turn: 1, revision: 0, threadSeq: 0, next: "initiator", idle: false }))).toBe(true);
-    expect(typeof (await tx((t) => requeueOnce(t, e.id, "target", "answer")))).toBe("object");
+    // (Y's turn 2 now: lifted, see `LIFTED`.)
+    expect(typeof (await tx((t) => requeueOnce(t, e.id, "target", "answer", LIFTED)))).toBe("object");
     expect(await runsOfErrand(e.id)).toHaveLength(2);
   });
 
