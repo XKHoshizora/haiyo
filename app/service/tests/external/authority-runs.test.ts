@@ -627,6 +627,35 @@ describe("the calls that waited are decided again when they are taken (takeDefer
     }
   });
 
+  it("fix round 4, item B: a deferred MIXED assignment — the owner's message, then the owner's relay — taken under a subscription: the relay becomes a 留言, the run pins only the owner's message, and its HISTORY still reaches the relay (never derived from the pins)", async () => {
+    const w = await world();
+    const p = await relayer(w, w.owner, "exp");
+    const { seam } = fakeSeam();
+    await withExt(async (t) => {
+      await setStanding(t, w.x.id, standing(KEY));
+      const config = configWith(seam);
+      await send(t, w.owner, w.g, `${w.at} 先回我`, config);
+      await t.query("update agent_runs set status = 'running', started_at = now() where agent_id = $1 and status = 'queued'", [w.x.id]);
+      const mine = await send(t, w.owner, w.g, `${w.at} 再看这个`, config);
+      const r = await relay(t, w, p, { id: w.owner.id, lane: "own" }, [w.owner.id], config);
+      expect(await waitingOf(t, w.x.id, w.g)).toEqual([
+        { seq: mine.seq, caller: w.owner.id },
+        { seq: r.seq, caller: w.owner.id },
+      ]);
+      await t.query("update agent_runs set status = 'done', finished_at = now() where agent_id = $1 and status = 'running'", [w.x.id]);
+      await setStanding(t, w.x.id, SEEN_SUBSCRIPTION);
+      const next = await takeDeferred(t, await lockAgent(t, w.x.id, w.g), w.g, mine.seq - 1, config);
+      expect(next.run).not.toBeNull();
+      expect((await runsOf(t, w.x.id, w.g)).find((x) => x.id === next.run!.run.id)).toMatchObject({
+        status: "queued",
+        calls: [mine.seq],
+        covers: r.seq,
+        asks: [k(mine.seq, "owner_message", w.owner.id)],
+      });
+      expect((await leftOf(t, w.x.id)).map((x) => [x.seqs, x.caller, x.by, x.converted])).toEqual([[[r.seq], w.owner.id, "agent", true]]);
+    });
+  });
+
   it("item 6: a waiting call keeps the KIND it was accepted under — a key call taken under a hosted standing is NOT a hosted row (never reconstructed at its dequeue): a converted 留言", async () => {
     for (const now of ["key", "hosted"] as const) {
       const w = await world();

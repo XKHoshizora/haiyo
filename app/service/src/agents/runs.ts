@@ -1906,11 +1906,13 @@ async function answerAssignment(
   const identity: Caller = { id: taken[0]!.caller_id, lane: taken[0]!.lane };
   // In its own conversation every call is its owner's, and nobody else can be refused there: an external Agent's reply is the owner's act
   // (each call by the kind it was accepted under; one with none is a 留言).
+  // An external Agent's history (`covers_seq`) is never derived from its pins (fix round 4, item B): a call that became a 留言 here is
+  // no longer asked, but the Agent still reads through it — the last call of the assignment still visible. (In-site: the same number.)
   if (place === "own") {
     const asks = standing === null ? null : (await decideWaited(t, config, agent, conversationId, standing, identity, taken, told)).asks;
     const seqs = asks === null ? taken.map((c) => c.seq) : asks.map((a) => a.seq);
     if (seqs.length === 0) return null;
-    return queueRunWith(t, asks, agent, conversationId, seqs.at(-1)!, "human", identity, [agent.ownerId], seqs);
+    return queueRunWith(t, asks, agent, conversationId, taken.at(-1)!.seq, "human", identity, [agent.ownerId], seqs);
   }
   if (place === "social") {
     // A social conversation's one visitor (`triggerInSocial`): still one who may reach the Agent.
@@ -1921,7 +1923,7 @@ async function answerAssignment(
     const seqs = decided === null ? taken.map((c) => c.seq) : decided.asks.map((a) => a.seq);
     if (seqs.length === 0) return null;
     if (await refusedByOthersLimit(t, conversationId, seqs, agent, identity.lane, told, config, identity.id)) return null;
-    return queueRunWith(t, decided?.asks ?? null, agent, conversationId, seqs.at(-1)!, "human", identity, [identity.id], seqs);
+    return queueRunWith(t, decided?.asks ?? null, agent, conversationId, taken.at(-1)!.seq, "human", identity, [identity.id], seqs);
   }
   // In a group: each call held to THE rule of whether a call stands (`callRefusedSql`: the access decision for its sender and the person
   // behind it, the call's caller; a limit's refusal; a halt since an Agent's call) — the one a run's start and its post ask too.
@@ -1943,8 +1945,11 @@ async function answerAssignment(
   // or, what no longer runs (another person's, any relay, on a subscription or a form that answers only the owner), one 留言 of their
   // identity (`decideWaited`).
   let asks: Ask[] | null = null;
+  // The last call that became a 留言 here (external only): still visible, so the history reaches it though no pin does (item B).
+  let waited = 0;
   if (standing !== null) {
     asks = (await decideWaited(t, config, agent, conversationId, standing, identity, calls, told)).asks;
+    waited = Math.max(0, ...calls.filter((c) => !asks!.some((a) => a.seq === c.seq)).map((c) => c.seq));
     calls = calls.filter((c) => asks!.some((a) => a.seq === c.seq));
   }
   if (calls.some((c) => c.triggered_by === "agent")) {
@@ -1964,7 +1969,7 @@ async function answerAssignment(
   if (await refusedByOthersLimit(t, conversationId, seqs, agent, identity.lane, told, config, identity.id)) return null;
   const heard = (await t.query<{ ids: string[] | null }>(`select ${heardIn("$1::uuid", "$2::bigint", "$3::bigint")} as ids`, [conversationId, after, last])).rows[0]!.ids;
   const askers: Askers = calls.some((c) => c.asker_ids === null) || heard === null ? null : [...new Set([...calls.flatMap((c) => c.asker_ids!), ...heard])];
-  return queueRunWith(t, asks, agent, conversationId, last, asked ? "human" : "agent", identity, askers, seqs);
+  return queueRunWith(t, asks, agent, conversationId, Math.max(last, waited), asked ? "human" : "agent", identity, askers, seqs);
 }
 
 /**
