@@ -140,11 +140,15 @@ const NOT_SHOWN: Readonly<Record<CoverageReason, string>> = {
 export const notShownSuffix = (reason: CoverageReason): string => `（未展示：${NOT_SHOWN[reason]}）`;
 
 /**
- * After an album's file the model was not shown, when the budget leaves no room to say why (`notShownSuffix`): the mark alone. It is
- * what an album's file is planned at besides its label (`nameText`), so that a file not shown is always marked within the budget;
- * the reason is said only where what is left after every content holds it (`ContextPlan.build`).
+ * After an album's file the model was not shown, when the budget leaves no room to say why (`notShownSuffix`): the mark alone. Neither
+ * is reserved: an album's file is planned at its label alone (`nameText`, what its fallback rendering costs), and once every content is
+ * placed, what is left marks each file not shown, then says why where it holds that too (`ContextPlan.build`), so the call never goes
+ * over its budget and no budget that holds the album's labels is refused.
  */
 export const NOT_SHOWN_MARK = "（未展示）";
+
+/** What follows an album's file not shown (`ContextPlan.build`): nothing, the mark (`NOT_SHOWN_MARK`), or why (`notShownSuffix`). */
+type NotShownNote = "none" | "mark" | "reason";
 
 /**
  * The one sentence a system text gains when the call shows an album (agents/context.ts `loadContext`; design §6.2): what the
@@ -152,8 +156,11 @@ export const NOT_SHOWN_MARK = "（未展示）";
  */
 export const ALBUM_NOTE = "附件后若注明“未展示”，说明你没有看到它的内容，不要猜测。";
 
-/** What an attachment of `e` is planned at by name: its label — an album's with the mark of a file not shown (`NOT_SHOWN_MARK`). */
-const nameText = (e: ContextEntry, a: ContextAttachment): string => (isAlbumEntry(e) ? attachmentLabel(a) + NOT_SHOWN_MARK : attachmentLabel(a));
+/**
+ * What an attachment is planned at by name: its label — an album's too, which is what its file costs at least, shown or not (a mark or
+ * a reason after it is added only from what is left: `ContextPlan.build`).
+ */
+const nameText = (a: ContextAttachment): string => attachmentLabel(a);
 
 /** An album's text parts besides its files: its lead, and its quote and caption (`text`); either may be empty. */
 const albumTexts = (e: ContextEntry): string[] => [e.lead ?? "", e.text];
@@ -242,24 +249,28 @@ function attachmentPart(a: ContextAttachment, content: AttachmentContent | null)
 
 /**
  * An album's file as it is shown (design §6.2): a text part with its label, then its content as a part of its own — an image, a PDF
- * or the file's text — or, not shown, the label with why (`notShownSuffix`; the budget's when nothing was
- * found out) when `said`, else with the mark alone (`NOT_SHOWN_MARK`).
+ * or the file's text — or, not shown, the label followed by `note`: why (`notShownSuffix`; the budget's when nothing was found out),
+ * the mark alone (`NOT_SHOWN_MARK`), or nothing when the budget left no room even for the mark.
  */
-function albumFileParts(a: ContextAttachment, content: AttachmentContent | null, reason: CoverageReason | null, said = false): Part[] {
+function albumFileParts(a: ContextAttachment, content: AttachmentContent | null, reason: CoverageReason | null, note: NotShownNote = "none"): Part[] {
   const label = attachmentLabel(a);
-  if (content === null) return [{ type: "text", text: label + (said ? notShownSuffix(reason ?? "budget") : NOT_SHOWN_MARK) }];
+  if (content === null) return [{ type: "text", text: label + notShownText(reason, note) }];
   return [{ type: "text", text: label }, content.type === "text" ? { type: "text", text: content.text } : attachmentPart(a, content)];
 }
 
+/** What follows the label of an album's file not shown, by `note` (`albumFileParts`). */
+const notShownText = (reason: CoverageReason | null, note: NotShownNote): string =>
+  note === "reason" ? notShownSuffix(reason ?? "budget") : note === "mark" ? NOT_SHOWN_MARK : "";
+
 /**
  * Tokens the message takes at least, planned at `ratio`: its text, its attachment's name, and its replay (one unit with it). An
- * album: its mandatory part (design §6.2) — its lead, every file's label with its number and the mark of a file not shown
- * (`NOT_SHOWN_MARK`: whether it will be is not known yet), its quote and its whole caption.
+ * album: its mandatory part (design §6.2) — its lead, every file's label with its number (`nameText`: what each file costs at least,
+ * shown or not), its quote and its whole caption.
  */
 export function minimalTokens(e: ContextEntry, ratio = 1): number {
   const files = filesOf(e);
   const own = isAlbumEntry(e)
-    ? albumTexts(e).reduce((n, s) => n + estimateTokens(s, ratio), 0) + files.reduce((n, a) => n + estimateTokens(nameText(e, a), ratio), 0)
+    ? albumTexts(e).reduce((n, s) => n + estimateTokens(s, ratio), 0) + files.reduce((n, a) => n + estimateTokens(nameText(a), ratio), 0)
     : estimateTokens(e.text, ratio) + (files[0] ? estimateTokens(attachmentLabel(files[0]), ratio) : 0);
   return own + replayParts(e).reduce((n, p) => n + partTokens(p, ratio), 0);
 }
@@ -364,8 +375,13 @@ interface Kept {
   contents: Array<AttachmentContent | null>;
   /** Why each of its files is not shown as its content, once that was found out (`offer`, `omit`); null: not known. */
   reasons: Array<CoverageReason | null>;
-  /** An album's: whether the reason of each of its files not shown is said (`ContextPlan.build`), else its mark alone. */
-  said: boolean[];
+  /** An album's: what follows each of its files not shown (`ContextPlan.build`): nothing, the mark, or why. */
+  notes: NotShownNote[];
+  /**
+   * An album's files left out of a pinned album that did not fit whole (`keepPinned`): neither label nor content is shown, and the
+   * record has each as the budget's. All false otherwise.
+   */
+  dropped: boolean[];
   /** Where it is in the entries the plan was made of (`shownAt`). */
   at: number;
 }
@@ -373,7 +389,14 @@ interface Kept {
 /** An entry as kept with none of its files' contents (yet). */
 const kept = (entry: ContextEntry, at: number): Kept => {
   const n = filesOf(entry).length;
-  return { entry, contents: new Array<null>(n).fill(null), reasons: new Array<null>(n).fill(null), said: new Array<boolean>(n).fill(false), at };
+  return {
+    entry,
+    contents: new Array<null>(n).fill(null),
+    reasons: new Array<null>(n).fill(null),
+    notes: new Array<NotShownNote>(n).fill("none"),
+    dropped: new Array<boolean>(n).fill(false),
+    at,
+  };
 };
 
 /** `e` cut to `text` alone: no lead and no file is shown of it (`keepNewest`, `keepPinned`). */
@@ -453,14 +476,30 @@ export class ContextPlan {
 
   /**
    * A call of the assignment (`ContextEntry.pinned`): kept whole when it fits, else cut from the front to what is left — but an album,
-   * which is left out whole (a cut would show its caption's end without its speaker or its files; design §6.2), its files recorded
-   * as the budget's (`coverage`).
+   * which is never cut (a cut would show its caption's end without its speaker or its files; design §6.2): its files are left out one
+   * by one, the last first, until its lead, quote, caption and the labels of the files left fit — each file left out recorded as the
+   * budget's (`coverage`); when not even its lead, quote and caption fit, it is left out whole.
    */
   private keepPinned(p: Placed): void {
-    if (this.keep(p) || isAlbumEntry(p.entry)) return;
+    if (this.keep(p)) return;
+    if (isAlbumEntry(p.entry)) return this.keepAlbumInPart(p);
     const text = CUT_FRONT + lastToWeight(wholeText(p.entry), Math.max(0, weightWithin(this.left, this.ratio) - weight(CUT_FRONT)));
     this.kept.push(kept(bare(p.entry, text), p.at));
     this.left -= estimateTokens(text, this.ratio);
+  }
+
+  /** `keepPinned` of an album that does not fit whole: item by item. */
+  private keepAlbumInPart(p: Placed): void {
+    const files = filesOf(p.entry);
+    const labels = files.map((a) => estimateTokens(nameText(a), this.ratio));
+    let cost = minimalTokens(p.entry, this.ratio);
+    let keep = files.length;
+    while (keep > 0 && cost > this.left) cost -= labels[--keep]!;
+    if (cost > this.left) return;
+    const k = kept(p.entry, p.at);
+    for (let i = keep; i < files.length; i++) k.dropped[i] = true;
+    this.kept.push(k);
+    this.left -= cost;
   }
 
   /**
@@ -512,7 +551,7 @@ export class ContextPlan {
   attachments(older: boolean): Array<[number, ContextAttachment, number]> {
     const out: Array<[number, ContextAttachment, number]> = [];
     for (const [slot, k] of this.kept.entries()) {
-      if ((slot >= this.current) === older) filesOf(k.entry).forEach((a, index) => out.push([slot, a, index]));
+      if ((slot >= this.current) === older) filesOf(k.entry).forEach((a, index) => k.dropped[index] || out.push([slot, a, index]));
     }
     return out;
   }
@@ -525,7 +564,7 @@ export class ContextPlan {
   /** Tokens an attachment's content may take at most: what is left, plus its name's, which the content replaces. */
   room(slot: number, index = 0): number {
     const e = this.kept[slot]!.entry;
-    return this.left + estimateTokens(nameText(e, filesOf(e)[index]!), this.ratio);
+    return this.left + estimateTokens(nameText(filesOf(e)[index]!), this.ratio);
   }
 
   /** Tokens `content` takes shown for file `index` of `e`: an album's with its label before it (`albumFileParts`). */
@@ -585,27 +624,32 @@ export class ContextPlan {
     return true;
   }
 
-  /** Whether `sayReasons` has run: it spends what is left once. */
-  private reasonsSaid = false;
+  /** Whether `noteNotShown` has run: it spends what is left once. */
+  private notesMade = false;
 
   /**
-   * Once every content is placed: of an album's files not shown — the newest message first, within an album first to last — each
-   * one's reason is said (`notShownSuffix`) when what is left holds it beyond the mark its name was planned with (`nameText`); the
-   * others keep the mark alone. Charged to what is left, so the call stays within the budget.
+   * Once every content is placed, what is left is spent on an album's files not shown — the newest message first, within an album
+   * first to last: first each one's mark (`NOT_SHOWN_MARK`) where it holds it, then, where it holds that too, why instead
+   * (`notShownSuffix`). Their labels were planned alone (`nameText`): each step is charged to what is left, so the call stays within
+   * the budget; a file it holds no mark for is its label alone.
    */
-  private sayReasons(): void {
-    if (this.reasonsSaid) return;
-    this.reasonsSaid = true;
-    for (const k of this.kept) {
-      if (!isAlbumEntry(k.entry)) continue;
-      filesOf(k.entry).forEach((a, at) => {
-        if (k.contents[at] !== null) return;
-        const label = attachmentLabel(a);
-        const more = estimateTokens(label + notShownSuffix(k.reasons[at] ?? "budget"), this.ratio) - estimateTokens(label + NOT_SHOWN_MARK, this.ratio);
-        if (more > this.left) return;
+  private noteNotShown(): void {
+    if (this.notesMade) return;
+    this.notesMade = true;
+    const notShown = this.kept.flatMap((k) =>
+      isAlbumEntry(k.entry) ? filesOf(k.entry).flatMap((a, at) => (k.contents[at] === null && !k.dropped[at] ? [{ k, a, at }] : [])) : [],
+    );
+    const cost = (a: ContextAttachment, reason: CoverageReason | null, note: NotShownNote): number => estimateTokens(attachmentLabel(a) + notShownText(reason, note), this.ratio);
+    for (const step of ["mark", "reason"] as const) {
+      const from: NotShownNote = step === "mark" ? "none" : "mark";
+      for (const { k, a, at } of notShown) {
+        if (k.notes[at] !== from) continue;
+        const reason = k.reasons[at] ?? null;
+        const more = cost(a, reason, step) - cost(a, reason, from);
+        if (more > this.left) continue;
         this.left -= more;
-        k.said[at] = true;
-      });
+        k.notes[at] = step;
+      }
     }
   }
 
@@ -648,7 +692,7 @@ export class ContextPlan {
    * and PDFs at their constants — never a replayed part, which is text (`partText`) wherever it is weighed.
    */
   build(): { messages: ModelCall["messages"]; tokens: number; fixed: number } {
-    this.sayReasons();
+    this.noteNotShown();
     const oldestFirst = [...this.kept].reverse();
     while (oldestFirst[0]?.entry.role === "assistant") oldestFirst.shift();
     const messages: ModelCall["messages"] = [];
@@ -666,13 +710,14 @@ export class ContextPlan {
     };
     /** An acknowledgement held back to head its answer's turn after the results (`ContextEntry.ack`). */
     let held: Part[] = [];
-    for (const [i, { entry, contents, reasons, said }] of oldestFirst.entries()) {
+    for (const [i, { entry, contents, reasons, notes, dropped }] of oldestFirst.entries()) {
       const parts: Part[] = [];
       const files = filesOf(entry);
       if (isAlbumEntry(entry)) {
-        // An album (design §6.2): its lead, each file's label and content in the sender's order, then its quote and caption.
+        // An album (design §6.2): its lead, each file's label and content in the sender's order (but those a pinned album that did
+        // not fit left out), then its quote and caption.
         if ((entry.lead ?? "") !== "") parts.push({ type: "text", text: entry.lead! });
-        files.forEach((a, at) => parts.push(...albumFileParts(a, contents[at] ?? null, reasons[at] ?? null, said[at] === true)));
+        files.forEach((a, at) => dropped[at] || parts.push(...albumFileParts(a, contents[at] ?? null, reasons[at] ?? null, notes[at])));
         if (entry.text !== "") parts.push({ type: "text", text: entry.text });
       } else {
         if (entry.text !== "") parts.push({ type: "text", text: entry.text });

@@ -165,30 +165,49 @@ describe("an album in the plan", () => {
     expect(holdsNewest([one], MIN_CONVERSATION_TOKENS)).toBe(true);
   });
 
-  it("the mandatory part reserves after each label only the mark 未展示, never the longest reason: why is said where the budget leaves room", () => {
+  it("the mandatory part is what the album costs at least, shown or not — its labels alone: two one-character texts fit the 20 tokens they take shown", () => {
+    // The reviewer's case (ratio 1): captionless a.txt and b.txt of one character each cost 14 tokens shown; the budget is 20.
     const two = album([doc("a", "txt"), doc("b", "txt")]);
-    const marked = (name: string) => estimateTokens(`[文件：${name}]（未展示）`);
-    const least = marked("a.txt") + marked("b.txt");
+    const label = (name: string) => estimateTokens(`[文件：${name}]`);
+    const least = label("a.txt") + label("b.txt");
     expect(minimalTokens(two)).toBe(least);
-    expect(holdsNewest([two], least)).toBe(true);
-    // Shown at that budget: both texts (a label, then the text) fit where their marks were reserved.
-    const shown = new ContextPlan([two], least);
-    expect(shown.offer(0, { type: "text", text: "x", chars: 1 }, 0)).toBe(true);
-    expect(shown.offer(0, { type: "text", text: "y", chars: 1 }, 1)).toBe(true);
-    expect(shown.build().tokens).toBeLessThanOrEqual(least);
-    // Neither shown at that budget: the mark alone, and the call stays within it.
-    const tight = new ContextPlan([two], least);
-    tight.omit(0, 0, "read_failed");
-    tight.omit(0, 1, "read_failed");
-    const parts = tight.build();
-    expect(parts.messages.flatMap((m) => m.parts)).toEqual([
-      { type: "text", text: "[文件：a.txt]（未展示）" },
-      { type: "text", text: "[文件：b.txt]（未展示）" },
+    expect(least).toBe(12);
+    const shownParts = (plan: ContextPlan) => {
+      expect(plan.offer(0, { type: "text", text: "x", chars: 1 }, 0)).toBe(true);
+      expect(plan.offer(0, { type: "text", text: "y", chars: 1 }, 1)).toBe(true);
+      return plan.build();
+    };
+    expect(shownParts(new ContextPlan([two], 100)).tokens).toBe(14);
+    // 20 tokens hold it (22 were reserved before: a mark after every label); shown there, both texts, within the budget.
+    expect(holdsNewest([two], 20)).toBe(true);
+    expect(shownParts(new ContextPlan([two], 20)).tokens).toBeLessThanOrEqual(20);
+    // At its least, nothing shown: the labels alone — no room for a mark — and the call stays within it.
+    const bare = new ContextPlan([two], least);
+    bare.omit(0, 0, "read_failed");
+    bare.omit(0, 1, "read_failed");
+    const atLeast = bare.build();
+    expect(atLeast.messages.flatMap((m) => m.parts)).toEqual([
+      { type: "text", text: "[文件：a.txt]" },
+      { type: "text", text: "[文件：b.txt]" },
     ]);
-    expect(parts.tokens).toBeLessThanOrEqual(least);
-    // With room for one reason: the first file's is said, the second keeps the mark.
+    expect(atLeast.tokens).toBeLessThanOrEqual(least);
+    // At 20, nothing shown: what is left marks the first file (newest message first, first to last), not the second; within 20.
+    const marked = (name: string) => estimateTokens(`[文件：${name}]（未展示）`);
+    expect(20 - least).toBeGreaterThanOrEqual(marked("a.txt") - label("a.txt"));
+    expect(20 - least).toBeLessThan(marked("a.txt") - label("a.txt") + marked("b.txt") - label("b.txt"));
+    const twenty = new ContextPlan([two], 20);
+    twenty.omit(0, 0, "read_failed");
+    twenty.omit(0, 1, "read_failed");
+    const at20 = twenty.build();
+    expect(at20.messages.flatMap((m) => m.parts)).toEqual([
+      { type: "text", text: "[文件：a.txt]（未展示）" },
+      { type: "text", text: "[文件：b.txt]" },
+    ]);
+    expect(at20.tokens).toBeLessThanOrEqual(20);
+    // Room for both marks: both marked. And for one reason besides: the first file's is said, the second keeps its mark.
+    const both = marked("a.txt") + marked("b.txt");
     const extra = estimateTokens(`[文件：a.txt]${notShownSuffix("read_failed")}`) - marked("a.txt");
-    const one = new ContextPlan([two], least + extra);
+    const one = new ContextPlan([two], both + extra);
     one.omit(0, 0, "read_failed");
     one.omit(0, 1, "read_failed");
     const built = one.build();
@@ -196,24 +215,47 @@ describe("an album in the plan", () => {
       { type: "text", text: `[文件：a.txt]${notShownSuffix("read_failed")}` },
       { type: "text", text: "[文件：b.txt]（未展示）" },
     ]);
-    expect(built.tokens).toBeLessThanOrEqual(least + extra);
+    expect(built.tokens).toBeLessThanOrEqual(both + extra);
   });
 
-  it("an older call of the assignment that is an album and does not fit is left out whole (no caption fragment without its speaker), recorded as the budget's", () => {
-    const pinned = album([doc("a"), doc("b")], "尾巴在这里", { lead: "〔k1 甲｜群成员｜叫你〕", pinned: true, source: { seq: 1, senderId: "u1" } });
+  it("an older call of the assignment that is an album and does not fit whole is left out item by item, the last file first (never a caption fragment); each file left out recorded as the budget's", () => {
+    const pinned = album([doc("a"), doc("b"), doc("c")], "尾巴在这里", { lead: "〔k1 甲｜群成员｜叫你〕", pinned: true, source: { seq: 1, senderId: "u1" } });
     const newest: ContextEntry = { role: "user", text: "〔k1 乙｜群成员｜叫你〕再看看", pinned: true };
-    const budget = minimalTokens(newest) + 5;
-    expect(minimalTokens(pinned)).toBeGreaterThan(5);
-    const plan = new ContextPlan([pinned, newest], budget);
-    plan.keepOlder();
-    const texts = plan
-      .build()
-      .messages.flatMap((m) => m.parts)
-      .map((p) => (p.type === "text" ? p.text : p.type));
-    expect(texts).toEqual(["〔k1 乙｜群成员｜叫你〕再看看"]);
-    expect(plan.coverage()).toEqual([
-      { seq: 1, senderId: "u1", n: 2, items: [{ i: 1, id: "a", state: "omitted", reason: "budget" }, { i: 2, id: "b", state: "omitted", reason: "budget" }] },
+    const fixed = estimateTokens("〔k1 甲｜群成员｜叫你〕") + estimateTokens("尾巴在这里");
+    const label = (id: string) => estimateTokens(`[文件：${id}.pdf]`);
+    expect(minimalTokens(pinned)).toBe(fixed + label("a") + label("b") + label("c"));
+    const textsOf = (plan: ContextPlan) =>
+      plan
+        .build()
+        .messages.flatMap((m) => m.parts)
+        .map((p) => (p.type === "text" ? p.text : p.type));
+    // Room for its lead, caption and one label: the first file is kept, the other two are left out.
+    const roomy = new ContextPlan([pinned, newest], minimalTokens(newest) + fixed + label("a"));
+    roomy.keepOlder();
+    expect(textsOf(roomy)).toEqual(["〔k1 甲｜群成员｜叫你〕", "[文件：a.pdf]", "尾巴在这里", "〔k1 乙｜群成员｜叫你〕再看看"]);
+    // Only the file kept is offered (both messages are the current turn's).
+    expect(roomy.attachments(false).map(([, a]) => a.id)).toEqual(["a"]);
+    expect(roomy.coverage()).toEqual([
+      {
+        seq: 1,
+        senderId: "u1",
+        n: 3,
+        items: [
+          { i: 1, id: "a", state: "omitted", reason: "budget" },
+          { i: 2, id: "b", state: "omitted", reason: "budget" },
+          { i: 3, id: "c", state: "omitted", reason: "budget" },
+        ],
+      },
     ]);
+    // Room for its lead and caption only: no file, the rest whole.
+    const files = new ContextPlan([pinned, newest], minimalTokens(newest) + fixed);
+    files.keepOlder();
+    expect(textsOf(files)).toEqual(["〔k1 甲｜群成员｜叫你〕", "尾巴在这里", "〔k1 乙｜群成员｜叫你〕再看看"]);
+    // Not even that: left out whole, never cut.
+    const none = new ContextPlan([pinned, newest], minimalTokens(newest) + fixed - 1);
+    none.keepOlder();
+    expect(textsOf(none)).toEqual(["〔k1 乙｜群成员｜叫你〕再看看"]);
+    expect(none.coverage()[0]!.items.map((it) => it.reason)).toEqual(["budget", "budget", "budget"]);
   });
 
   it("a current-turn message left out for the budget records every file as the budget's; only messages with files are recorded", () => {
