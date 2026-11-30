@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { insertMessage, type AttachmentRef } from "../src/messages/model.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { useApp } from "./helpers/harness.ts";
+import { MULTIPART, multipart } from "./helpers/multipart.ts";
 
 /**
  * The sender's lookup (design 2026-12-01 §4.3, S20): `GET /api/conversations/:id/sent/:clientTxn` answers `{message}` — the
@@ -26,6 +27,24 @@ describe("the sender's lookup by clientTxn", () => {
     expect(found.status).toBe(200);
     expect(found.json).toEqual({ message: (await api(app, mia, "GET", `/api/conversations/${g}/messages/${sent.seq}`)).json.message });
     expect(found.json.message).toEqual(sent);
+  });
+
+  it("a one-file message sent through today's route is found exactly as its send answered and as it is read", async () => {
+    const [mia, bob, cat] = [await signUp(app, "mia"), await signUp(app, "bob"), await signUp(app, "cat")];
+    const g = await group(app, mia, "读书会", [bob, cat]);
+    const up = await app.inject({
+      method: "POST",
+      url: `/api/conversations/${g}/attachments`,
+      headers: { cookie: mia.cookie, "content-type": MULTIPART },
+      payload: multipart([{ name: "file", filename: "单个.txt", type: "text/plain", data: "one" }]),
+    });
+    expect(up.statusCode).toBe(201);
+    const res = await api(app, mia, "POST", `/api/conversations/${g}/messages`, { text: "一个文件", attachmentId: up.json().id, clientTxn: "one-file-1" });
+    expect(res.status).toBe(201);
+    const found = await sentBy(mia, g, "one-file-1");
+    expect(found.json).toEqual({ message: res.json.message });
+    expect(found.json.message).toEqual((await api(app, mia, "GET", `/api/conversations/${g}/messages/${res.json.message.seq}`)).json.message);
+    expect([found.json.message.attachment.name, "attachments" in found.json.message, "caption" in found.json.message]).toEqual(["单个.txt", false, false]);
   });
 
   it("an album sent with a key is found as an album", async () => {
