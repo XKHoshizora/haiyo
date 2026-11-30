@@ -49,10 +49,10 @@ html[data-layer-open] body { overflow: hidden; }
    cover the whole window, so a wheel lands on them (checked in Chromium by an e2e), and the locked document does not scroll; a layer opened on a page whose document
    itself scrolls (none today: the public pages open none) would shift that page by its scrollbar's width. */
 @media (hover: none) and (pointer: coarse) {
-  body > [inert] :is(.pills, .rows, .model-list, .select-list, .messages, .whisper.whisper-open .whisper-hits, .md, .md pre, .md-table, .md .katex-display, .composer textarea, textarea, .emoji-grid, .mention-picker, .page-body, .side-body, .modal-body, .auth-page, .social-checklist) { overflow: hidden; }
+  body > [inert] :is(.pills, .rows, .model-list, .select-list, .messages, .whisper.whisper-open .whisper-hits, .md, .md pre, .md-table, .md .katex-display, .composer textarea, textarea, .emoji-grid, .mention-picker, .page-body, .side-body, .modal-body, .auth-page, .social-checklist, .bubble-menu) { overflow: hidden; }
 }
 @supports (-webkit-touch-callout: none) {
-  body > [inert] :is(.pills, .rows, .model-list, .select-list, .messages, .whisper.whisper-open .whisper-hits, .md, .md pre, .md-table, .md .katex-display, .composer textarea, textarea, .emoji-grid, .mention-picker, .page-body, .side-body, .modal-body, .auth-page, .social-checklist) { overflow: hidden; }
+  body > [inert] :is(.pills, .rows, .model-list, .select-list, .messages, .whisper.whisper-open .whisper-hits, .md, .md pre, .md-table, .md .katex-display, .composer textarea, textarea, .emoji-grid, .mention-picker, .page-body, .side-body, .modal-body, .auth-page, .social-checklist, .bubble-menu) { overflow: hidden; }
 }
 /* The only gesture the browser starts inside a layer is scrolling the layer's own scroller: its hosts and the parts that do not scroll take none (a drag there
    cannot pan the page behind, keyboard up or not), the scrollers take the vertical pan. A slider inside a scroller still gets its horizontal drags (pan-y does not claim
@@ -490,16 +490,20 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
   .msg-action:focus-visible { position: static; width: auto; height: 20px; padding: 0 8px; margin: 0; clip: auto; border: 1px solid var(--line); opacity: 1; }
   .bubble, .attachment-image, .attachment-media, .file-card { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 }
-/* The menu of a bubble. */
+/* The menu of a bubble. Its max-width and max-height are the message list's (ui/BubbleMenu.jsx `menuLimits`): a longer one (an album's
+   回复 and ten 下载 {name}) scrolls inside, without moving the page, and a long name wraps; every item stays at least 44 px tall. */
 .bubble-menu {
   position: fixed; z-index: 70; min-width: 148px; padding: 6px; border-radius: 12px; background: #fff; border: 1px solid var(--line);
   box-shadow: 0 12px 32px rgba(50, 40, 110, 0.22); animation: model-pop-in 0.12s ease-out;
+  box-sizing: border-box; display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
 }
 .bubble-menu[data-flipped] { animation-name: model-pop-up; }
 .bubble-menu button {
   width: 100%; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border: 0; background: none; border-radius: 8px;
-  text-align: left; font-size: 16px;
+  text-align: left; font-size: 16px; flex-shrink: 0;
 }
+.bubble-menu button svg { flex-shrink: 0; }
+.bubble-menu button span { min-width: 0; padding-block: 8px; overflow-wrap: anywhere; }
 .bubble-menu button:focus-visible { outline: 2px solid var(--purple); outline-offset: -2px; background: var(--purple-tint); }
 .bubble-menu button:disabled { color: var(--ink-3); }
 @media (hover: hover) { .bubble-menu button:hover:not(:disabled) { background: var(--purple-tint); } }
