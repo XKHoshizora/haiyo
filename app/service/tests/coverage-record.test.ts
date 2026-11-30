@@ -1,0 +1,146 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { ContextPlan } from "../src/agents/runtime/context.ts";
+import { fileSpec, READ_FILE } from "../src/agents/tools/file.ts";
+import { attachmentCoverageSchema } from "../src/messages/model.ts";
+import { api, signUp, type Actor } from "./helpers/actors.ts";
+import { latestRunId, mustCreateAgent, PNG } from "./helpers/agents.ts";
+import { useProbeBlobs } from "./helpers/blobs.ts";
+import { useApp } from "./helpers/harness.ts";
+import { scriptedGateway } from "./helpers/models.ts";
+import { MULTIPART, multipart } from "./helpers/multipart.ts";
+
+/**
+ * What a run records of the files it was asked about (design 2026-12-01 §6.3-6.4; T2): `agent_runs.attachment_coverage`, one entry
+ * per current-turn message with files — written with the run's admission, from the context build — and finalised in the
+ * transaction that posts the final reply, with what `read_file` reached in this run. Step 0: albums are made in place (no writer
+ * exists yet), as T0's shape stores them.
+ */
+
+const model = {
+  id: "eyes",
+  label: "eyes",
+  tier: "free",
+  protocol: "anthropic",
+  baseUrl: "https://api.example.test/v1",
+  apiKeyEnv: "RECORD_TEST_KEY",
+  model: "eyes-1",
+  inputMicroPerToken: 1,
+  outputMicroPerToken: 0,
+  maxOutputTokens: 4096,
+  contextTokens: 1_000_000,
+  vision: true,
+  pdf: true,
+  reasoning: [],
+};
+const ENV = { RECORD_TEST_KEY: "not-a-real-key", SITE_MODELS: JSON.stringify([model, { ...model, id: "blind", model: "blind-1", vision: false, pdf: false }]) };
+const gateway = scriptedGateway();
+const store = useProbeBlobs("af-record-");
+const { app, db } = useApp({ env: ENV, models: gateway, blobs: store.blobs, agentWorker: false, tools: true });
+
+afterEach(() => {
+  expect(gateway.pending()).toBe(0);
+});
+
+let txn = 0;
+async function owned(name: string, modelId = "eyes") {
+  const owner = await signUp(app, name);
+  const agent = await mustCreateAgent(app, owner, { handle: `${name}_bot`, model: { source: "site", id: modelId }, persona: "简短。", memory: false });
+  return { owner, agent, conv: agent.conversationId as string };
+}
+async function upload(who: Actor, conv: string, filename: string, data: Buffer | string): Promise<string> {
+  const res = await app.inject({
+    method: "POST",
+    url: `/api/conversations/${conv}/attachments`,
+    headers: { cookie: who.cookie, "content-type": MULTIPART },
+    payload: multipart([{ name: "file", filename, type: "application/octet-stream", data }]),
+  });
+  expect(res.statusCode).toBe(201);
+  return res.json().id as string;
+}
+/** An album, made as context-album.test.ts makes one: sent as its first file, then stored as T0's `attachments`, the rest linked. */
+async function sendAlbum(who: Actor, conv: string, files: Array<[string, Buffer | string]>, caption?: string) {
+  const ids: string[] = [];
+  for (const [name, data] of files) ids.push(await upload(who, conv, name, data));
+  const sent = await api(app, who, "POST", `/api/conversations/${conv}/messages`, { attachmentId: ids[0], ...(caption === undefined ? {} : { text: caption }), clientTxn: `cr${++txn}` });
+  expect(sent.status).toBe(201);
+  const seq = sent.json.message.seq as number;
+  const rows = await db.query<{ id: string; name: string; size: number; inline: boolean; mime: string }>(
+    "select id::text as id, name, size::int as size, inline, mime from attachments where id = any($1::uuid[])",
+    [ids],
+  );
+  const body = { ...(caption === undefined ? {} : { text: caption }), attachments: ids.map((id) => rows.rows.find((r) => r.id === id)!) };
+  await db.query("update messages set body = $3::jsonb where conversation_id = $1 and seq = $2", [conv, seq, JSON.stringify(body)]);
+  await db.query("update attachments set message_id = (select id from messages where conversation_id = $1 and seq = $2) where id = any($3::uuid[])", [conv, seq, ids]);
+  return { ids, seq };
+}
+const recordOf = async (conv: string) =>
+  (await db.query<{ c: unknown }>("select attachment_coverage as c from agent_runs where id = $1", [await latestRunId(db, conv)])).rows[0]!.c;
+
+describe("the coverage record", () => {
+  it("is written with the run: one entry per current-turn album, every file's state in the sender's order, a skipped one with its reason", async () => {
+    const { owner, conv } = await owned("rec");
+    const { ids, seq } = await sendAlbum(owner, conv, [["a.png", PNG], ["b.bin", Buffer.from([0, 1, 2, 0xff, 0])], ["c.txt", "丙"]], "看看");
+    gateway.reply("好。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const record = await recordOf(conv);
+    expect(record).toEqual([
+      {
+        seq,
+        senderId: owner.id,
+        n: 3,
+        items: [
+          { i: 1, id: ids[0], state: "shown" },
+          { i: 2, id: ids[1], state: "omitted", reason: "not_text" },
+          { i: 3, id: ids[2], state: "shown" },
+        ],
+      },
+    ]);
+    expect(attachmentCoverageSchema.safeParse(record).success).toBe(true);
+  });
+
+  it("a run about no file records nothing (the column stays null, as on every run before albums)", async () => {
+    const { owner, conv } = await owned("recnone");
+    expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text: "你好", clientTxn: `cr${++txn}` })).status).toBe(201);
+    gateway.reply("你好。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(await recordOf(conv)).toBe(null);
+  });
+
+  it("a single file not looked at gets its entry in the plan's record; it is stored as the stored record's schema (T0) allows", async () => {
+    const plan = new ContextPlan([{ role: "user", text: "", attachments: [{ id: "x", name: "x.png", image: true }], source: { seq: 3, senderId: "u" } }], 100_000);
+    plan.omit(0, 0, "no_vision");
+    const entry = { seq: 3, senderId: "u", n: 1, items: [{ i: 1, id: "x", state: "omitted", reason: "no_vision" }] };
+    expect(plan.coverage()).toEqual([entry]);
+
+    const { owner, conv } = await owned("recone", "blind");
+    const { ids, seq } = await sendAlbum(owner, conv, [["a.png", PNG]]);
+    gateway.reply("看不到。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const stored = [{ seq, senderId: owner.id, n: 1, items: [{ i: 1, id: ids[0], state: "omitted", reason: "no_vision" }] }];
+    expect(await recordOf(conv)).toEqual(attachmentCoverageSchema.safeParse(stored).success ? stored : null);
+  });
+
+  it("is finalised when the reply posts: read_file of a skipped text item to its end makes it shown, part of it truncated", async () => {
+    const full = (c: string) => c.repeat(100_000);
+    for (const [name, last, state] of [
+      ["recend", "短文本", "shown"],
+      ["recpart", "x".repeat(20_000), "truncated"],
+    ] as const) {
+      const { owner, conv } = await owned(name);
+      const { ids } = await sendAlbum(owner, conv, [["a.txt", full("a")], ["b.txt", full("b")], ["c.txt", last]], "汇总");
+      gateway.callTools([{ name: READ_FILE, input: { file: "f3" } }]).reply("好。");
+      expect(await app.agentWorker.runOnce()).toBe(true);
+      const record = (await recordOf(conv)) as Array<{ items: unknown[] }>;
+      expect(record[0]!.items).toEqual([
+        { i: 1, id: ids[0], state: "shown" },
+        { i: 2, id: ids[1], state: "shown" },
+        state === "shown" ? { i: 3, id: ids[2], state: "shown" } : { i: 3, id: ids[2], state: "truncated", reason: "text_budget" },
+      ]);
+    }
+  });
+
+  it("read_file's instructions name an album's files[].ref beside a single file's file.ref", () => {
+    expect(fileSpec.description).toContain("file 的 ref");
+    expect(fileSpec.description).toContain("files 里的 ref");
+  });
+});

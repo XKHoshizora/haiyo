@@ -35,7 +35,7 @@ export const READ_ON = "只读了一部分，可以用 from 接着读。";
 export const fileSpec: ToolSpec = {
   name: READ_FILE,
   description:
-    "读对话里一个文本文件的内容，用文件编号（对话里文件名前面的那个，或查找结果里 file 的 ref，原样照抄；只写 f1 这样的编号也行）。图片和 PDF 读不了。一次读一部分：还有没读的时候会给出 next，用 from 接着读。",
+    "读对话里一个文本文件的内容，用文件编号（对话里文件名前面的那个，或查找结果里 file 的 ref、files 里的 ref，原样照抄；只写 f1 这样的编号也行）。图片和 PDF 读不了。一次读一部分：还有没读的时候会给出 next，用 from 接着读。",
   parameters: {
     type: "object",
     properties: {
@@ -115,6 +115,9 @@ export async function readFile(deps: ToolDeps, scope: RunScope, input: FileInput
   }
   // What the page shows of what anyone wrote is read for numbers they typed (refs.ts `RunRefs.plant`): none is cited.
   const shownPage = page(low);
+  // What this run read of the file (design 2026-12-01 §6.4): its record is finalised by it when the reply posts (port-impl.ts
+  // `posting`) — reached the end (no `next`) once, and it stays so.
+  scope.filesRead?.set(attachmentId, scope.filesRead.get(attachmentId) === true || shownPage.next === null);
   scope.refs.plant(shownPage.name);
   scope.refs.plant(shownPage.text);
   return { output: shownPage };
