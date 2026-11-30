@@ -458,6 +458,11 @@ interface MessageRow {
   text: string | null;
   /** Its files (messages/model.ts `attachmentsSql`: an album's, or its one), in the sender's order; null when not read (an old call's). */
   attachments: AttachmentRef[] | null;
+  /**
+   * For a reply offered tools, the ids of the attachments that ARE this message's (`attachments.message_id`, `ownFilesSql`): only
+   * those of its files get a number (`toAttachment`). Null otherwise.
+   */
+  own_files: string[] | null;
   reply_to: unknown;
   answers: string | null;
   /** Not an acknowledgement (`notAcknowledgement`): a message a summary is made of. */
@@ -494,15 +499,23 @@ const isUuid = (id: string): boolean => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0
 const fileKey = (seq: number, id: string): string => `${seq}:${id}`;
 
 /**
- * An attachment of message `seq` of `conversationId` as the context shows it; with `refs` (a reply offered tools), with its
- * number — none for an id that is no uuid, which no tool could read. Without (null: the rolling summary's job,
- * agents/summary/job.ts), no number.
+ * SQL: the ids of the attachments that are message `m`'s own (claimed by it: `attachments.message_id`, attachments/store.ts
+ * `claimAttachment`), as text — what a body's file must be among to get a number (`toAttachment`). One indexed read
+ * (`attachments_message_idx`), in the statement that reads the message.
  */
-export const toAttachment = (a: AttachmentRef, seq: number, conversationId: string, refs: RunRefs | null): ContextAttachment => ({
+const ownFilesSql = (m: string): string => `(select coalesce(array_agg(fa.id::text), '{}') from attachments fa where fa.message_id = ${m}.id)`;
+
+/**
+ * An attachment of message `seq` of `conversationId` as the context shows it; with `refs` (a reply offered tools), with its
+ * number — only once it is verified as that message's own file (`own`: `ownFilesSql`), so a body naming any other file (a stale
+ * id of one the Agent may read elsewhere, an id that is no uuid) gives no tool a way to it. Without (null: the rolling summary's
+ * job, agents/summary/job.ts), no number.
+ */
+export const toAttachment = (a: AttachmentRef, seq: number, conversationId: string, refs: RunRefs | null, own: ReadonlySet<string> | null = null): ContextAttachment => ({
   id: a.id,
   name: a.name,
   image: a.inline === true,
-  ...withRef(isUuid(a.id) ? (refs?.file(a.id, { conversationId, seq }) ?? null) : null),
+  ...withRef(refs !== null && own !== null && isUuid(a.id) && own.has(a.id.toLowerCase()) ? refs.file(a.id, { conversationId, seq }) : null),
 });
 
 /**
@@ -640,6 +653,7 @@ async function loadPage(
             $8::boolean and exists (select 1 from memberships sm
                                      where sm.conversation_id = m.conversation_id and sm.principal_id = m.sender_id and ${inGroupNow("sm")}) as sender_present,
             m.body ->> 'text' as text, case when m.seq > $3 then ${attachmentsSql("m")} end as attachments,
+            case when $14::boolean and m.seq > $3 and m.kind = 'file' then ${ownFilesSql("m")} end as own_files,
             m.body -> 'replyToSeq' as reply_to, r.covers_seq::text as answers, ${notAcknowledgement("m")} as placed,
             pp.persona as proposal_persona, pp.intro as proposal_intro, pp.field as proposal_field,
             case when $11::boolean and m.sender_id = $1 then m.id::text end as message_id,
@@ -675,6 +689,7 @@ async function loadPage(
       !group && run.replay !== undefined,
       only === null ? null : [...only],
       unread,
+      run.refs !== undefined,
     ],
   );
   const quotedSeqs = [...new Set(rows.flatMap((r) => (typeof r.reply_to === "number" && Number.isSafeInteger(r.reply_to) ? [r.reply_to] : [])))];
@@ -684,16 +699,20 @@ async function loadPage(
    */
   const quotes = new Map<number, string>();
   const quotedFiles = new Map<number, AttachmentRef[]>();
+  /** A quoted file message's own attachments' ids (`ownFilesSql`): only those get a number. */
+  const quotedOwn = new Map<number, ReadonlySet<string>>();
   if (quotedSeqs.length > 0) {
-    const quoted = await q.query<{ seq: string; text: string | null; attachments: AttachmentRef[] }>(
-      `select m.seq::text as seq, m.body ->> 'text' as text, ${attachmentsSql("m")} as attachments
+    const quoted = await q.query<{ seq: string; text: string | null; attachments: AttachmentRef[]; own_files: string[] | null }>(
+      `select m.seq::text as seq, m.body ->> 'text' as text, ${attachmentsSql("m")} as attachments,
+              case when $5::boolean and m.kind = 'file' then ${ownFilesSql("m")} end as own_files
          from messages m ${VISIBLE_JOIN}
         where m.conversation_id = $2 and m.seq = any($3::bigint[]) and m.seq > $4 and ${notReport("m")}`,
-      [run.agentId, run.conversationId, quotedSeqs, run.group?.after ?? 0],
+      [run.agentId, run.conversationId, quotedSeqs, run.group?.after ?? 0, run.refs !== undefined],
     );
     for (const r of quoted.rows) {
       if (r.text) quotes.set(Number(r.seq), r.text);
       else if (r.attachments.length > 0) quotedFiles.set(Number(r.seq), r.attachments);
+      if (r.own_files !== null) quotedOwn.set(Number(r.seq), new Set(r.own_files));
     }
   }
   // Fix round 3, ruling 6: only a request offered `ask_agent` reads what its asks did. One not offered it (errands off, `onlyOwners`) shows
@@ -717,17 +736,22 @@ async function loadPage(
     const ack = scope !== undefined && role === "assistant" && !r.placed;
     const askRow = r.run_id === null ? undefined : asks.get(r.run_id);
     const files = r.attachments ?? [];
+    const own = r.own_files === null ? null : new Set(r.own_files);
     const build = (refs: RunRefs | null, real = false, asked = false): ContextEntry => {
       // A quoted file (one) is labelled, numbered with `refs`, before the message's own; a quoted album is named by its first file.
       const quote =
         quotedText ??
-        (quotedFile === undefined || replyTo === null ? null : quotedFile.length > 1 ? quotedAlbumLabel(quotedFile) : attachmentLabel(toAttachment(quotedFile[0]!, replyTo, run.conversationId, refs)));
+        (quotedFile === undefined || replyTo === null
+          ? null
+          : quotedFile.length > 1
+            ? quotedAlbumLabel(quotedFile)
+            : attachmentLabel(toAttachment(quotedFile[0]!, replyTo, run.conversationId, refs, quotedOwn.get(replyTo) ?? null)));
       const text = entryText(r.text ?? "", quote);
       const plain: ContextEntry = {
         role,
         text: block === null ? text : text === "" ? block : `${text}\n\n${block}`,
         // Its files in the sender's order, numbered with `refs` in that order; with its seq and sender for the run's record.
-        attachments: files.map((a) => toAttachment(a, seq, run.conversationId, refs)),
+        attachments: files.map((a) => toAttachment(a, seq, run.conversationId, refs, own)),
         ...(files.length > 0 ? { source: { seq, senderId: r.sender_id } } : {}),
         ...(ack ? { ack: true as const } : {}),
       };

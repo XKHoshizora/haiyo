@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { queueRun } from "../src/agents/runs.ts";
 import { ALBUM_NOTE, ContextPlan } from "../src/agents/runtime/context.ts";
 import { lockConversation } from "../src/conversations/store.ts";
-import { fileSpec, READ_FILE } from "../src/agents/tools/file.ts";
+import { fileSpec, NO_SUCH_FILE, READ_FILE } from "../src/agents/tools/file.ts";
 import { attachmentCoverageSchema, storedFilesProblem } from "../src/messages/model.ts";
 import { estimateTokens } from "../src/metering/tokens.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
@@ -339,6 +339,38 @@ describe("the coverage record", () => {
     expect(await app.agentWorker.runOnce()).toBe(true);
     const finalised = (await recordOf(again.conv)) as Array<{ items: unknown[] }>;
     expect(finalised[0]!.items[2]).toEqual({ i: 3, id: second.ids[2], state: "shown" });
+  });
+
+  it("in the owner chat, a file whose id is not its own message's (a stale reference to a file the Agent may read elsewhere) gets no number: read_file cannot reach that file through it", async () => {
+    const { owner, agent, conv } = await owned("recstale");
+    // A file in a group the Agent is in: one it may read with its own conversation's read_file.
+    const [m, n] = [await signUp(app, "recstalem"), await signUp(app, "recstalen")];
+    const g = await group(app, owner, "别处", [m, n]);
+    expect((await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: agent.id })).status).toBe(201);
+    const elsewhere = await upload(m, g, "group.txt", "群里的另一份文件");
+    expect((await api(app, m, "POST", `/api/conversations/${g}/messages`, { attachmentId: elsewhere, clientTxn: `cr${++txn}` })).status).toBe(201);
+    // The owner's file message, today's route; then its body names the group's file (valid, readable, not this message's).
+    const mine = await upload(owner, conv, "x.txt", "我自己的文件");
+    const sent = await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { attachmentId: mine, clientTxn: `cr${++txn}` });
+    expect(sent.status).toBe(201);
+    const size = (await db.query<{ size: number }>("select size::int as size from attachments where id = $1", [elsewhere])).rows[0]!.size;
+    await db.query("update messages set body = jsonb_set(body, '{attachment}', $3::jsonb) where conversation_id = $1 and seq = $2", [
+      conv,
+      sent.json.message.seq,
+      JSON.stringify({ id: elsewhere, name: "x.txt", size, inline: false, mime: "text/plain" }),
+    ]);
+    const before = gateway.calls.length;
+    gateway.callTools([{ name: READ_FILE, input: { file: "f1" } }]).reply("好。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    // What read_file f1 returned: never the other file.
+    const second = JSON.stringify(gateway.calls[before + 1]!.steps);
+    expect(second).not.toContain("群里的另一份文件");
+    expect(second).toContain(NO_SUCH_FILE);
+    // Its label: by name, with no number (and its content not shown: it is not this message's file).
+    const first = JSON.stringify(gateway.calls[before]!.messages);
+    expect(first).toContain("[文件：x.txt]");
+    expect(first).not.toContain("〔f1〕");
+    expect(first).not.toContain("群里的另一份文件");
   });
 
   it("a reply offered tools carries the album's sentence also in the text it is sent when its upstream refuses them", async () => {
