@@ -12,7 +12,7 @@ import type { Mention } from "../../messages/model.ts";
 import { lockAgent } from "../store.ts";
 import { siteDateTime } from "./clock.ts";
 import type { ElsewhereAsk, RunScope } from "./index.ts";
-import { ELLIPSIS, excerptWindow, matchAt, shownOf } from "./search.ts";
+import { ELLIPSIS, excerptWindow, findIn, matchAt, shownOf } from "./search.ts";
 
 /**
  * "Not in this group, but I have it elsewhere" (Task 8; design rules 17, 18, decision 9). A search of a reply in a group
@@ -178,7 +178,10 @@ const hitLine = (text: string | null): string => text ?? "";
 export function refOf(row: Pick<SearchRow, "conversation_id" | "seq" | "text" | "attachments">, term: string): HitRef {
   const at = matchAt(hitLine(row.text), term);
   const ref: HitRef = { conversationId: row.conversation_id, seq: Number(row.seq), at: Math.max(0, at) };
-  const named = at < 0 && row.attachments.length > 1 ? row.attachments.find((f) => matchAt(f.name, term) >= 0) : undefined;
+  // Whether the caption holds the words is decided on the text as stored, as the search matched it — never on its one-line form
+  // (`matchAt`, for the excerpt only): `spring\nbudget` does not hold `spring budget`, and then the file whose name does is the hit.
+  const captionHolds = findIn(hitLine(row.text), term) >= 0;
+  const named = !captionHolds && row.attachments.length > 1 ? row.attachments.find((f) => matchAt(f.name, term) >= 0) : undefined;
   return named ? { ...ref, file: named.id } : ref;
 }
 

@@ -6,6 +6,9 @@ import { SEARCH_MESSAGES } from "../src/agents/tools/search.ts";
 import { hitOf, refOf } from "../src/agents/tools/elsewhere.ts";
 import { matchOn, searchRows } from "../src/messages/search.ts";
 import { createWhisper, readableHits } from "../src/whispers/store.ts";
+import { findDownloadable } from "../src/attachments/store.ts";
+import { weight } from "../src/metering/tokens.ts";
+import { SOCIAL_ON, seedSocial } from "./helpers/social.ts";
 import { mustCreateAgent } from "./helpers/agents.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -16,7 +19,7 @@ import { MULTIPART, multipart } from "./helpers/multipart.ts";
  * No writer exists yet, so each album here is stored straight through `insertMessage` (T0's helper) after its files were uploaded
  * through the real route, and linked to it by SQL as step 1's `linkAttachments` will. Every read goes through the real routes.
  */
-const { app, db } = useApp({ agentWorker: false });
+const { app, db } = useApp({ agentWorker: false, config: SOCIAL_ON });
 
 let txn = 0;
 const say = async (who: Actor, conv: string, text: string, extra: Record<string, unknown> = {}): Promise<number> => {
@@ -40,6 +43,25 @@ async function upload(who: Actor, conv: string, filename: string, type: string, 
 
 /** A 1×1 PNG: sniffed as an image, shown inline. */
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+
+/** Ten files of mixed kinds uploaded by `who` to `conv`, in this order; the tenth is named `第十-zq3.txt`. */
+async function tenMixed(who: Actor, conv: string): Promise<AttachmentRef[]> {
+  const out: AttachmentRef[] = [];
+  for (const [name, type, data] of [
+    ["1.png", "image/png", PNG],
+    ["2.pdf", "application/pdf", "%PDF-1.4 a"],
+    ["3.csv", "text/csv", "a,b\n1,2"],
+    ["4.png", "image/png", PNG],
+    ["5.txt", "text/plain", "five"],
+    ["6.pdf", "application/pdf", "%PDF-1.4 b"],
+    ["7.png", "image/png", PNG],
+    ["8.csv", "text/csv", "c,d\n3,4"],
+    ["9.txt", "text/plain", "nine"],
+    ["第十-zq3.txt", "text/plain", "ten"],
+  ] as const)
+    out.push(await upload(who, conv, name, type, data));
+  return out;
+}
 
 /** Stores `files` (2 to 10) as an album of `who` in `conv` with `caption`, links their rows to it, and returns its seq. */
 async function album(who: Actor, conv: string, files: AttachmentRef[], caption: string, extra: { replyToSeq?: number; mentions?: Mention[] } = {}): Promise<number> {
@@ -67,12 +89,56 @@ async function club(): Promise<{ mia: Actor; bob: Actor; cat: Actor; g: string }
 }
 
 describe("an Agent's search", () => {
-  const toolbox = () =>
-    createToolbox({ db: app.deps.db, blobs: app.deps.blobs, searches: app.deps.searches, config: { ...app.deps.config, tools: { ...app.deps.config.tools, enabled: true } }, log: app.log });
-  const search = async (agentId: string, ownerId: string, conversationId: string, query: string) => {
+  const toolbox = (resultMaxWeight = app.deps.config.tools.resultMaxWeight) =>
+    createToolbox({ db: app.deps.db, blobs: app.deps.blobs, searches: app.deps.searches, config: { ...app.deps.config, tools: { ...app.deps.config.tools, enabled: true, resultMaxWeight } }, log: app.log });
+  const searchIn = async (agentId: string, ownerId: string, conversationId: string, query: string, resultMaxWeight?: number) => {
     const scope: RunScope = { id: "00000000-0000-4000-8000-0000000000ab", agentId, ownerId, conversationId, place: "own", refs: new RunRefs({}, false), heardTo: 1_000_000, mark: null };
-    return (await toolbox().run(scope, { id: "c1", name: SEARCH_MESSAGES, input: { query } }, AbortSignal.timeout(10_000))).output as { results: any[] };
+    const output = (await toolbox(resultMaxWeight).run(scope, { id: "c1", name: SEARCH_MESSAGES, input: { query } }, AbortSignal.timeout(10_000))).output as { results: any[] };
+    return { output, scope };
   };
+  const search = async (agentId: string, ownerId: string, conversationId: string, query: string) => (await searchIn(agentId, ownerId, conversationId, query)).output;
+
+  it("a result too heavy for the tool's budget keeps its files whole, the matched one first: trailing files are counted in `moreFiles`, never cut into a string", async () => {
+    const owner = await signUp(app, "olga");
+    const agent = (await mustCreateAgent(app, owner)) as { id: string; conversationId: string };
+    const conv = agent.conversationId;
+    const names = [`${"报".repeat(88)}01.pdf`, `${"告".repeat(88)}-zq4.pdf`, `${"书".repeat(88)}03.pdf`];
+    const files: AttachmentRef[] = names.map((name, k) => ({ id: `0b100000-0000-4000-8000-00000000000${k}`, name, size: 1, inline: false }));
+    await album(owner, conv, files, "");
+    const max = 250;
+    const { output, scope } = await searchIn(agent.id, owner.id, conv, "zq4", max);
+    expect(weight(JSON.stringify(output))).toBeLessThanOrEqual(max);
+    const [r] = output.results;
+    expect([r.files.map((f: any) => f.name), r.moreFiles]).toEqual([[names[1]], 2]);
+    expect(r.files.map((f: any) => scope.refs.fileOf(f.ref))).toEqual([files[1]!.id]);
+  });
+
+  it("an album of ten mixed files, captionless: found by its tenth file's name, which leads; each listed number reads its own file", async () => {
+    const owner = await signUp(app, "olga");
+    const agent = (await mustCreateAgent(app, owner)) as { id: string; conversationId: string };
+    const conv = agent.conversationId;
+    const files = await tenMixed(owner, conv);
+    const seq = await album(owner, conv, files, "");
+    const { output, scope } = await searchIn(agent.id, owner.id, conv, "第十-zq3");
+    expect(output.results.map((r) => [r.text, r.files.map((f: any) => f.name), r.moreFiles])).toEqual([["", [files[9]!.name, files[0]!.name, files[1]!.name], 7]]);
+    expect(output.results[0].files.map((f: any) => scope.refs.fileOf(f.ref))).toEqual([files[9]!.id, files[0]!.id, files[1]!.id]);
+    // And the person reads it whole, quoted with its count, found by both search routes by that name.
+    const wire = (await api(app, owner, "GET", `/api/conversations/${conv}/messages/${seq}`)).json.message;
+    expect([wire.caption, wire.text, wire.attachments, wire.attachment]).toEqual(["", "（共 10 个附件，刷新页面查看全部）", files, files[0]]);
+    const q = await say(owner, conv, "这些", { replyToSeq: seq });
+    expect((await api(app, owner, "GET", `/api/conversations/${conv}/messages/${q}`)).json.message.replyTo).toEqual({
+      seq,
+      visible: true,
+      senderId: owner.id,
+      text: "",
+      kind: "file",
+      attachmentName: files[0]!.name,
+      attachmentCount: 10,
+    });
+    for (const url of [`/api/conversations/${conv}/search?q=${encodeURIComponent("第十-zq3")}`, `/api/search?q=${encodeURIComponent("第十-zq3")}`]) {
+      expect([url, (await api(app, owner, "GET", url)).json.messages.map((m: any) => [m.seq, m.attachments.length])]).toEqual([url, [[seq, 10]]]);
+    }
+  });
 
   it("an album's result lists its files whose name holds the words first, at most 3, and how many more; a one-file message keeps `file`", async () => {
     const owner = await signUp(app, "olga");
@@ -126,6 +192,68 @@ describe("found elsewhere: a whisper's hit on an album", () => {
     // Nothing of a name is kept in the whisper: only references.
     const stored = JSON.stringify((await db.query("select body from whispers where id = $1", [whisper!.id])).rows[0]!.body);
     expect(stored).not.toContain("预算");
+  });
+
+  it("a caption that holds the words only across a line break (which the search did not match) does not hide the file whose name holds them", async () => {
+    const owner = await signUp(app, "olga");
+    const agent = (await mustCreateAgent(app, owner)) as { id: string; conversationId: string };
+    const conv = agent.conversationId;
+    const files: AttachmentRef[] = ["a.png", "spring budget-zq5.pdf"].map((name, k) => ({ id: `0c100000-0000-4000-8000-00000000000${k}`, name, size: 1, inline: false }));
+    const seq = await album(owner, conv, files, "spring\nbudget-zq5 看看");
+    const term = "spring budget-zq5";
+    const rows = await searchRows(db, agent.id, { conversationIds: [conv], term, from: null, before: null, after: null, timeZone: "UTC", window: null, limit: 10 });
+    expect(rows.map((r) => refOf(r, term))).toEqual([{ conversationId: conv, seq, at: 0, file: files[1]!.id }]);
+  });
+});
+
+describe("stored bodies no writer makes are read by T0's one rule (attachmentsOf / attachmentsSql), never failing a read", () => {
+  /** Sets the stored body of `seq` in `conv` (no writer makes these shapes: `insertMessage` refuses some of them). */
+  const setBody = (conv: string, seq: number, body: string) => db.query("update messages set body = $3::jsonb where conversation_id = $1 and seq = $2", [conv, seq, body]);
+  const one = (who: Actor, g: string, seq: number) => api(app, who, "GET", `/api/conversations/${g}/messages/${seq}`);
+  const page = (who: Actor, g: string) => api(app, who, "GET", `/api/conversations/${g}/messages`);
+
+  it("a one-file body whose file is not well formed ({id, name} alone): the message is read, without a file, and a quote of it names none", async () => {
+    const { mia, bob, g } = await club();
+    const seq = (await db.tx((t) => insertMessage(t, g, mia.id, "file", { text: "旧的", attachment: { id: "0a000000-0000-4000-8000-000000000001", name: "半截.pdf" } as never }, null))).seq;
+    const q = await say(bob, g, "这是什么？", { replyToSeq: seq });
+    const got = await one(bob, g, seq);
+    expect([got.status, got.json.message?.text, got.json.message && "attachment" in got.json.message]).toEqual([200, "旧的", false]);
+    expect((await page(bob, g)).status).toBe(200);
+    expect((await one(bob, g, q)).json.message.replyTo).toEqual({ seq, visible: true, senderId: mia.id, text: "旧的", kind: "file" });
+  });
+
+  it("a body that is not an object (JSON null): read as an empty message, in history and as a quote", async () => {
+    const { mia, bob, g } = await club();
+    const seq = await say(mia, g, "会被改坏");
+    const q = await say(bob, g, "引用它", { replyToSeq: seq });
+    await setBody(g, seq, "null");
+    const history = await page(bob, g);
+    expect([history.status, history.json.messages?.find((m: any) => m.seq === seq)?.text]).toEqual([200, ""]);
+    expect((await one(bob, g, q)).json.message.replyTo).toEqual({ seq, visible: true, senderId: mia.id, text: "", kind: "text" });
+  });
+
+  it("a body with both `attachments` and `attachment`: `attachments` alone decides — on the wire, in a quote and in a whisper's hit", async () => {
+    const owner = await signUp(app, "olga");
+    const agent = (await mustCreateAgent(app, owner)) as { id: string; conversationId: string };
+    const conv = agent.conversationId;
+    const files: AttachmentRef[] = ["甲-zq6.txt", "乙.txt"].map((name, k) => ({ id: `0a100000-0000-4000-8000-00000000000${k}`, name, size: 1, inline: false }));
+    const single: AttachmentRef = { id: "0a100000-0000-4000-8000-000000000009", name: "单个-zq6.txt", size: 1, inline: false };
+    const seq = await album(owner, conv, files, "");
+    const solo = await album(owner, conv, files, "");
+    await setBody(conv, seq, JSON.stringify({ attachments: files, attachment: single }));
+    // An `attachments` holding one file (not an album): that file, never the singular field.
+    await setBody(conv, solo, JSON.stringify({ attachments: [files[1]], attachment: single }));
+    const q = await say(owner, conv, "这个", { replyToSeq: seq });
+    const q2 = await say(owner, conv, "那个", { replyToSeq: solo });
+    const wire = (await one(owner, conv, seq)).json.message;
+    expect([wire.attachment.name, wire.attachments.map((f: any) => f.name)]).toEqual(["甲-zq6.txt", ["甲-zq6.txt", "乙.txt"]]);
+    expect((await one(owner, conv, solo)).json.message.attachment.name).toBe("乙.txt");
+    expect((await one(owner, conv, q)).json.message.replyTo).toMatchObject({ attachmentName: "甲-zq6.txt", attachmentCount: 2 });
+    expect((await one(owner, conv, q2)).json.message.replyTo.attachmentName).toBe("乙.txt");
+    const whisper = await db.tx((t) =>
+      createWhisper(t, { conversationId: conv, ownerId: owner.id, agentId: agent.id, kind: "found_elsewhere", body: { text: "在别处查到了", actions: ["tell", "dismiss"], detail: { hits: [{ conversationId: conv, seq: solo, at: 0 }] } } }),
+    );
+    expect((await readableHits(db, [whisper!.id])).map((r) => hitOf(r, "UTC").text)).toEqual(["乙.txt"]);
   });
 });
 
@@ -222,5 +350,35 @@ describe("an album on the wire", () => {
     expect((await get(bob, `/api/attachments/${files[1]!.id}`)).statusCode).toBe(404);
     expect((await api(app, mia, "POST", `/api/conversations/${g}/members`, { principalId: bob.id })).status).toBe(201);
     for (const f of files) expect([f.name, (await get(bob, `/api/attachments/${f.id}`)).statusCode]).toEqual([f.name, 404]);
+  });
+
+  it("a quote of an album the reader cannot see says nothing of it: no caption, no name, no count", async () => {
+    const { mia, bob, g } = await club();
+    const dan = await signUp(app, "dan");
+    const files = [await upload(mia, g, "秘-1.txt", "text/plain", "1"), await upload(mia, g, "秘-2.txt", "text/plain", "2")];
+    const seq = await album(mia, g, files, "只给早来的人");
+    await befriend(app, mia, dan);
+    expect((await api(app, mia, "POST", `/api/conversations/${g}/members`, { principalId: dan.id })).status).toBe(201);
+    const q = await say(bob, g, "回一下", { replyToSeq: seq });
+    const reply = (await api(app, dan, "GET", `/api/conversations/${g}/messages/${q}`)).json.message;
+    expect(reply.replyTo).toEqual({ seq, visible: false });
+    expect((await api(app, dan, "GET", `/api/conversations/${g}/messages/${seq}`)).status).toBe(404);
+  });
+
+  it("in a social conversation, every file of an album downloads by its scope: its members do, a stranger and the Agent's own-conversation tools do not", async () => {
+    const owner = await signUp(app, "olga");
+    const [vic, sam] = [await signUp(app, "vic"), await signUp(app, "sam")];
+    const agent = (await mustCreateAgent(app, owner)) as { id: string; conversationId: string };
+    const social = await seedSocial(app, { owner, agentId: agent.id, visitor: vic });
+    const files = [await upload(vic, social.conversationId, "s1.txt", "text/plain", "social-1"), await upload(vic, social.conversationId, "s2.txt", "text/plain", "social-2")];
+    const seq = await album(vic, social.conversationId, files, "给你看两个");
+    const get = (who: Actor, url: string) => app.inject({ method: "GET", url, headers: { cookie: who.cookie } });
+    for (const [k, f] of files.entries()) {
+      for (const who of [vic, owner]) expect([f.name, who.handle, (await get(who, `/api/attachments/${f.id}`)).body]).toEqual([f.name, who.handle, `social-${k + 1}`]);
+      expect([f.name, (await get(sam, `/api/attachments/${f.id}`)).statusCode]).toEqual([f.name, 404]);
+      // The Agent: within the social conversation (its reply there) yes; from its own conversation's tools (notSocial) no.
+      expect([f.name, (await findDownloadable(db, agent.id, f.id, { conversationId: social.conversationId, after: 0, upTo: seq }, true))?.name]).toEqual([f.name, f.name]);
+      expect([f.name, await findDownloadable(db, agent.id, f.id, null, true)]).toEqual([f.name, null]);
+    }
   });
 });

@@ -52,14 +52,20 @@ function truncate(text: string, max: number): string {
 const wireText = (m: StoredMessage): string => (typeof m.body.text === "string" ? m.body.text : "");
 
 /**
- * An album's files (`isAlbum`: `attachments` holding 2 to 10 well-formed files, in the sender's order), or null for any other message —
- * a one-file message is read from its `attachment` exactly as before albums, so its bytes on the wire are unchanged.
+ * A file message's files by T0's one rule (`attachmentsOf`: only well-formed files; `attachments`, when present, alone decides): an
+ * album (`isAlbum`: 2 to 10) as `album`, else at most its one file as `one`. A one-file message's well-formed `attachment` is read
+ * exactly as before albums, so its bytes on the wire are unchanged; a file that is not well formed is no file (never a failed read).
  */
-const albumFilesOf = (m: StoredMessage): AlbumFiles | null => {
-  if (!isAlbum(m.body)) return null;
+const filesOf = (m: StoredMessage): { album: AlbumFiles | null; one: AttachmentRef | null } => {
+  if (m.kind !== "file") return { album: null, one: null };
   const files = attachmentsOf(m.body);
-  return isAlbumFiles(files) ? files : null;
+  if (isAlbum(m.body) && isAlbumFiles(files)) return { album: files, one: null };
+  return { album: null, one: files.length === 1 ? files[0]! : null };
 };
+
+/** A message whose stored body is not an object (no writer makes one) is read as one with an empty body: nothing of it fails a read. */
+const withObjectBody = (m: StoredMessage): StoredMessage =>
+  typeof m.body === "object" && m.body !== null && !Array.isArray(m.body) ? m : { ...m, body: {} };
 
 /**
  * The projection of a run's coverage record (design 2026-12-01 §6.4) for one reader: `entries` are the record's entries the visibility
@@ -337,16 +343,15 @@ function toWire(
     text: wireText(msg),
     createdAt: msg.createdAt.toISOString(),
   };
-  const album = msg.kind === "file" ? albumFilesOf(msg) : null;
-  const attachment = msg.body.attachment;
+  const { album, one } = filesOf(msg);
   if (album) {
     // An album (design 2026-12-01 §4.4): its files, its caption alone, `text` for a reader that knows only `attachment` (the caption,
     // then how many files there are and what to do), and that reader's `attachment`: the first file.
     const caption = wireText(msg);
     const files = album.map(wireFile);
     if (isAlbumFiles(files)) Object.assign(wire, { text: albumText(caption, files.length), attachment: files[0], attachments: files, caption });
-  } else if (msg.kind === "file" && attachment) {
-    wire.attachment = wireFile(attachment);
+  } else if (one) {
+    wire.attachment = wireFile(one);
   }
   const replyToSeq = msg.body.replyToSeq;
   if (typeof replyToSeq === "number") {
@@ -360,9 +365,9 @@ function toWire(
         kind: q.kind === "file" ? "file" : "text",
       };
       // A quoted album: its caption (`text` above), its first file's name and how many files it holds.
-      const quotedAlbum = q.kind === "file" ? albumFilesOf(q) : null;
-      if (quotedAlbum) Object.assign(quote, { attachmentName: quotedAlbum[0].name, attachmentCount: quotedAlbum.length });
-      else if (q.kind === "file" && q.body.attachment) quote.attachmentName = q.body.attachment.name;
+      const quoted = filesOf(q);
+      if (quoted.album) Object.assign(quote, { attachmentName: quoted.album[0].name, attachmentCount: quoted.album.length });
+      else if (quoted.one) quote.attachmentName = quoted.one.name;
       // Its mentions as the quoted message stored them, kept where they still lie inside the (cut) preview: to the same reader the preview is for.
       const inQuote = q.kind === "system" || q.mentions === null ? [] : q.mentions.filter((m) => m.start + m.length <= quote.text.length);
       if (inQuote.length > 0) quote.mentions = inQuote.map(({ id, start, length }) => ({ id, start, length }));
@@ -435,9 +440,10 @@ function toWire(
 export async function toWireForReaders(
   q: Queryable,
   readerIds: string[],
-  msgs: StoredMessage[],
+  stored: StoredMessage[],
   config: ReadConfig,
 ): Promise<Map<string, WireMessage[]>> {
+  const msgs = stored.map(withObjectBody);
   const readers = [...new Set(readerIds.map((id) => id.toLowerCase()))];
   const out = new Map<string, WireMessage[]>(readers.map((r) => [r, []]));
   if (readers.length === 0 || msgs.length === 0) return out;
@@ -517,7 +523,7 @@ export async function toWireForReaders(
          ${visibleJoin("r.reader_id")}`,
       [readers, quoting.map((m) => m.conversationId), quoting.map((m) => m.body.replyToSeq)],
     );
-    for (const r of rows) quotes.set(`${r.reader_id}|${r.conversation_id}|${r.seq}`, toStored(r));
+    for (const r of rows) quotes.set(`${r.reader_id}|${r.conversation_id}|${r.seq}`, withObjectBody(toStored(r)));
   }
 
   // What a reply's tools found, and what its text's citations point at: each message by the same rule as the reply itself (VISIBLE_JOIN,

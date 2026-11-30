@@ -98,7 +98,7 @@ function sender(from: string | undefined): string | null {
 }
 
 /** Where `term` first is in `text`, case ignored (on `text` itself: a lower-cased copy may differ in length); -1 when nowhere. */
-function findIn(text: string, term: string): number {
+export function findIn(text: string, term: string): number {
   return text.search(new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu"));
 }
 
@@ -325,11 +325,19 @@ function fit(found: Found, deps: ToolDeps, scope: RunScope, term: string): { res
     more = true;
   }
   const shown = drafts.slice(0, kept);
-  // One result too heavy alone (a very small `resultMaxWeight`): its text cut to what is left.
+  // One result too heavy alone (a very small `resultMaxWeight`): an album's last listed files go first, whole, counted in `moreFiles`
+  // (the one whose name holds the words, listed first, stays: a file is a number the model can read, never a name cut in two); then
+  // its text is cut to what is left. A one-file message's result is cut as before albums.
   if (kept === 1 && weighs(1, more) > max) {
-    const first = shown[0]!.result;
-    const without = weight(JSON.stringify({ about: TOOL_MATERIAL, more, results: [{ ...first, text: "" }] }));
-    first.text = cutToWeight(first.text, Math.max(0, max - without - 2));
+    const draft = shown[0]!;
+    const first = draft.result;
+    const without = () => weight(JSON.stringify({ about: TOOL_MATERIAL, more, results: [{ ...first, text: "" }] }));
+    while (first.files !== undefined && first.files.length > 1 && without() > max) {
+      first.files.pop();
+      draft.albumIds.pop();
+      first.moreFiles = (first.moreFiles ?? 0) + 1;
+    }
+    first.text = cutToWeight(first.text, Math.max(0, max - without() - 2));
   }
   // What anyone wrote of what is shown is read for numbers they typed before any is minted (refs.ts `RunRefs.plant`): the
   // results' numbers skip them, and one minted earlier in the run that someone typed here is never cited.

@@ -231,7 +231,7 @@ export interface HitRow {
   text: string | null;
   /** Its mentions as stored (`Mention`: ranges of `text`), for `hitOf` to follow into the cut text. */
   mentions: Mention[] | null;
-  /** A file message's file name (an album's first file's). */
+  /** A file message's file name (an album's first file's), by T0's one rule (`attachmentsSql`: only a well-formed file). */
   attachmentName: string | null;
   /**
    * The name, now, of the album file the hit keeps (`HitRef.file`: the one whose name matched while the caption did not); null when it
@@ -266,7 +266,7 @@ export async function readableHits(q: Queryable, ids: readonly string[]): Promis
     agent_name: string | null;
   }>(
     `select w.id as whisper_id, h.ord, (h.ref ->> 'at')::int as at, m.created_at, m.body ->> 'text' as text, m.mentions,
-            case when m.kind = 'file' then coalesce(m.body -> 'attachment' ->> 'name', ${attachmentsSql("m")} -> 0 ->> 'name') end as attachment_name,
+            case when m.kind = 'file' then ${attachmentsSql("m")} -> 0 ->> 'name' end as attachment_name,
             case when m.kind = 'file' and jsonb_typeof(h.ref -> 'file') = 'string'
                  then (select f ->> 'name' from jsonb_array_elements(${attachmentsSql("m")}) as hf (f) where f ->> 'id' = h.ref ->> 'file' limit 1) end as matched_name,
             sp.display_name as sender_name, ${handleOf("sp")} as sender_handle, c.title, c.type as conversation_type, ap.display_name as agent_name
