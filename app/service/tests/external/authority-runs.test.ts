@@ -761,7 +761,7 @@ describe("the owner's interjection: a row against the cancelled ANSWER's errand 
     const due = await db.tx((t) => queueTurn(t, e.errand.id, "target", "answer"));
     if (due === "deferred" || due.errand.errandId !== e.errand.id) throw new Error("answer not queued");
     if (older) await db.query("update errands set initiator_owed = 'late' where id = $1", [older.errand.id]);
-    return { a, b, e, older, s: e.s!, y, opening, due };
+    return { a, b, e, older, s: e.s!, x, y, opening, due };
   }
   /** Run `runId`'s identity: caller and errand turn (what its rows must carry). */
   async function identity(t: Tx, runId: string): Promise<{ caller: Caller; errand: ErrandTuple | null }> {
@@ -832,7 +832,7 @@ describe("the owner's interjection: a row against the cancelled ANSWER's errand 
   });
 
   it("an errand STEP never takes an interjection's row: the writer refuses it, and so does the table itself", async () => {
-    const { a, b, e, s, y, opening } = await errands({ older: false });
+    const { a, b, e, s, x, y, opening } = await errands({ older: false });
     await withExt(async (t) => {
       const step = (
         await t.query<{ id: string }>(
@@ -846,6 +846,16 @@ describe("the owner's interjection: a row against the cancelled ANSWER's errand 
       expect(() => interjectionAsk(b.id, { caller: id.caller, errand: id.errand! }, opening)).toThrow();
       const raw: Ask = { seq: opening, rev: null, kind: "owner_interjection", authorisedBy: b.id, caller: id.caller, via: "human", errand: id.errand };
       expect(await writerRefuses(t, () => writeAsks(t, step, [raw], "interjection"))).toBe(true);
+      // A queued step of X's (a run that takes rows: mode `new`): the writer's row rule alone refuses the interjection's row.
+      const queuedStep = (
+        await t.query<{ id: string }>(
+          `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, covers_seq, triggered_by, caller_id, lane, call_seqs, errand_id, errand_step, errand_turn)
+           values ('reply', $1, $2, $3, 'queued', $4, 'agent', $3, 'own', array[$4::bigint], $5, 'step', 2) returning id`,
+          [s, x, a.id, opening, e.errand.id],
+        )
+      ).rows[0]!.id;
+      const own = await identity(t, queuedStep);
+      expect(await writerRefuses(t, () => writeAsks(t, queuedStep, [{ ...raw, authorisedBy: a.id, caller: own.caller, errand: own.errand }], "new"))).toBe(true);
       expect(
         await throws(t, () =>
           t.query(
