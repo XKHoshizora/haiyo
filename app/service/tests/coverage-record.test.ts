@@ -1,0 +1,469 @@
+import pg from "pg";
+import { afterEach, describe, expect, it } from "vitest";
+import { queueRun } from "../src/agents/runs.ts";
+import { ALBUM_NOTE, ContextPlan } from "../src/agents/runtime/context.ts";
+import { lockConversation } from "../src/conversations/store.ts";
+import { albumFileSpec, fileSpec, NO_SUCH_FILE, READ_FILE } from "../src/agents/tools/file.ts";
+import { attachmentCoverageSchema, storedFilesProblem } from "../src/messages/model.ts";
+import { estimateTokens } from "../src/metering/tokens.ts";
+import { api, group, signUp, type Actor } from "./helpers/actors.ts";
+import { latestRunId, mustCreateAgent, PNG } from "./helpers/agents.ts";
+import { useProbeBlobs } from "./helpers/blobs.ts";
+import { useApp } from "./helpers/harness.ts";
+import { scriptedGateway } from "./helpers/models.ts";
+import { MULTIPART, multipart } from "./helpers/multipart.ts";
+
+/**
+ * What a run records of the files it was asked about (design 2026-12-01 §6.3-6.4; T2): `agent_runs.attachment_coverage`, one entry
+ * per current-turn message with files — written with the run's admission, from the context build — and finalised in the
+ * transaction that posts the final reply, with what `read_file` reached in this run. Step 0: albums are made in place (no writer
+ * exists yet), as T0's shape stores them.
+ */
+
+const model = {
+  id: "eyes",
+  label: "eyes",
+  tier: "free",
+  protocol: "anthropic",
+  baseUrl: "https://api.example.test/v1",
+  apiKeyEnv: "RECORD_TEST_KEY",
+  model: "eyes-1",
+  inputMicroPerToken: 1,
+  outputMicroPerToken: 0,
+  maxOutputTokens: 4096,
+  contextTokens: 1_000_000,
+  vision: true,
+  pdf: true,
+  reasoning: [],
+};
+const ENV = {
+  RECORD_TEST_KEY: "not-a-real-key",
+  SITE_MODELS: JSON.stringify([
+    model,
+    { ...model, id: "blind", model: "blind-1", vision: false, pdf: false },
+    { ...model, id: "tiny", model: "tiny-1", contextTokens: 6000, maxOutputTokens: 200 },
+  ]),
+};
+const gateway = scriptedGateway();
+const store = useProbeBlobs("af-record-");
+const { app, db } = useApp({ env: ENV, models: gateway, blobs: store.blobs, agentWorker: false, tools: true });
+
+afterEach(() => {
+  expect(gateway.pending()).toBe(0);
+});
+
+let txn = 0;
+async function owned(name: string, modelId = "eyes") {
+  const owner = await signUp(app, name);
+  const agent = await mustCreateAgent(app, owner, { handle: `${name}_bot`, model: { source: "site", id: modelId }, persona: "简短。", memory: false });
+  return { owner, agent, conv: agent.conversationId as string };
+}
+async function upload(who: Actor, conv: string, filename: string, data: Buffer | string): Promise<string> {
+  const res = await app.inject({
+    method: "POST",
+    url: `/api/conversations/${conv}/attachments`,
+    headers: { cookie: who.cookie, "content-type": MULTIPART },
+    payload: multipart([{ name: "file", filename, type: "application/octet-stream", data }]),
+  });
+  expect(res.statusCode).toBe(201);
+  return res.json().id as string;
+}
+/** An album, made as context-album.test.ts makes one: sent as its first file, then stored as T0's `attachments`, the rest linked. */
+async function sendAlbum(who: Actor, conv: string, files: Array<[string, Buffer | string]>, caption?: string) {
+  const ids: string[] = [];
+  for (const [name, data] of files) ids.push(await upload(who, conv, name, data));
+  const sent = await api(app, who, "POST", `/api/conversations/${conv}/messages`, { attachmentId: ids[0], ...(caption === undefined ? {} : { text: caption }), clientTxn: `cr${++txn}` });
+  expect(sent.status).toBe(201);
+  const seq = sent.json.message.seq as number;
+  const rows = await db.query<{ id: string; name: string; size: number; inline: boolean; mime: string }>(
+    "select id::text as id, name, size::int as size, inline, mime from attachments where id = any($1::uuid[])",
+    [ids],
+  );
+  const body = { ...(caption === undefined ? {} : { text: caption }), attachments: ids.map((id) => rows.rows.find((r) => r.id === id)!) };
+  // Only a body T0 may store: an album of 2 to 10 well-formed files (`storedFilesProblem`).
+  expect(storedFilesProblem(body)).toBe(null);
+  await db.query("update messages set body = $3::jsonb where conversation_id = $1 and seq = $2", [conv, seq, JSON.stringify(body)]);
+  await db.query("update attachments set message_id = (select id from messages where conversation_id = $1 and seq = $2) where id = any($3::uuid[])", [conv, seq, ids]);
+  return { ids, seq };
+}
+/** read_file's description at 40fd7def, before albums. */
+const BEFORE_ALBUMS =
+  "读对话里一个文本文件的内容，用文件编号（对话里文件名前面的那个，或查找结果里 file 的 ref，原样照抄；只写 f1 这样的编号也行）。图片和 PDF 读不了。一次读一部分：还有没读的时候会给出 next，用 from 接着读。";
+const recordOf = async (conv: string) =>
+  (await db.query<{ c: unknown }>("select attachment_coverage as c from agent_runs where id = $1", [await latestRunId(db, conv)])).rows[0]!.c;
+/** Every statement `fn` makes, its white space folded. */
+async function statements(fn: () => Promise<unknown>): Promise<string[]> {
+  const texts: string[] = [];
+  const original = pg.Client.prototype.query;
+  pg.Client.prototype.query = function (this: pg.Client, ...args: unknown[]) {
+    const q = args[0] as string | { text?: string } | undefined;
+    const text = typeof q === "string" ? q : q?.text;
+    if (typeof text === "string") texts.push(text.replace(/\s+/g, " "));
+    return (original as (...a: unknown[]) => unknown).apply(this, args);
+  } as typeof original;
+  try {
+    await fn();
+  } finally {
+    pg.Client.prototype.query = original;
+  }
+  return texts;
+}
+/** `n` more lines of `who`'s in `conv`, written straight into the table (more than the send limit allows): `kind` text, or file (`file`). */
+async function lines(conv: string, who: Actor, n: number, file = false): Promise<void> {
+  await db.query(
+    `with c as (update conversations set seq = seq + $3 where id = $1 returning seq)
+     insert into messages (conversation_id, seq, sender_id, kind, body)
+     select $1, c.seq - $3 + k, $2, $4,
+            case when $4 = 'file' then jsonb_build_object('attachment', jsonb_build_object('id', gen_random_uuid()::text, 'name', 'x' || k || '.txt', 'size', 1, 'inline', false))
+                 else jsonb_build_object('text', repeat('长', 40) || k) end
+       from c, generate_series(1, $3::int) k`,
+    [conv, who.id, n, file ? "file" : "text"],
+  );
+}
+
+describe("the coverage record", () => {
+  it("is written with the run: one entry per current-turn album, every file's state in the sender's order, a skipped one with its reason", async () => {
+    const { owner, conv } = await owned("rec");
+    const { ids, seq } = await sendAlbum(owner, conv, [["a.png", PNG], ["b.bin", Buffer.from([0, 1, 2, 0xff, 0])], ["c.txt", "丙"]], "看看");
+    gateway.reply("好。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const record = await recordOf(conv);
+    expect(record).toEqual([
+      {
+        seq,
+        senderId: owner.id,
+        n: 3,
+        items: [
+          { i: 1, id: ids[0], state: "shown" },
+          { i: 2, id: ids[1], state: "omitted", reason: "not_text" },
+          { i: 3, id: ids[2], state: "shown" },
+        ],
+      },
+    ]);
+    expect(attachmentCoverageSchema.safeParse(record).success).toBe(true);
+  });
+
+  it("a run about no file records nothing (the column stays null, as on every run before albums)", async () => {
+    const { owner, conv } = await owned("recnone");
+    expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text: "你好", clientTxn: `cr${++txn}` })).status).toBe(201);
+    gateway.reply("你好。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(await recordOf(conv)).toBe(null);
+  });
+
+  it("a single file not looked at gets its entry in the plan's record", () => {
+    const plan = new ContextPlan([{ role: "user", text: "", attachments: [{ id: "x", name: "x.png", image: true }], source: { seq: 3, senderId: "u" } }], 100_000);
+    plan.omit(0, 0, "no_vision");
+    expect(plan.coverage()).toEqual([{ seq: 3, senderId: "u", n: 1, items: [{ i: 1, id: "x", state: "omitted", reason: "no_vision" }] }]);
+  });
+
+  // EXPECTED TO FAIL until T0's stored-record schema takes n = 1 (messages/model.ts `albumCoverageSchema`: `n` 2 to 10 today; the
+  // controller widens it to 1 to 10 when the lanes are merged). Then this passes as it is and `.fails` is taken off.
+  it.fails("a legacy single-file message (today's route, unchanged) that the model could not see is stored with its run", async () => {
+    const { owner, conv } = await owned("recone", "blind");
+    const id = await upload(owner, conv, "a.png", PNG);
+    const sent = await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { attachmentId: id, clientTxn: `cr${++txn}` });
+    expect(sent.status).toBe(201);
+    gateway.reply("看不到。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(await recordOf(conv)).toEqual([{ seq: sent.json.message.seq, senderId: owner.id, n: 1, items: [{ i: 1, id, state: "omitted", reason: "no_vision" }] }]);
+  });
+
+  it("is written by the admission's own statement: a run about an album makes exactly the statements a run about one file makes", async () => {
+    // A model that cannot see: no image is looked up or read, so the two runs differ only in what they record.
+    const one = await owned("recstone", "blind");
+    const id = await upload(one.owner, one.conv, "a.png", PNG);
+    expect((await api(app, one.owner, "POST", `/api/conversations/${one.conv}/messages`, { attachmentId: id, clientTxn: `cr${++txn}` })).status).toBe(201);
+    gateway.reply("看不到。");
+    const legacy = await statements(() => app.agentWorker.runOnce());
+    const two = await owned("recsttwo", "blind");
+    await sendAlbum(two.owner, two.conv, [["a.png", PNG], ["b.png", PNG]]);
+    gateway.reply("看不到。");
+    const album = await statements(() => app.agentWorker.runOnce());
+    expect(await recordOf(two.conv)).not.toBe(null);
+    expect(album.length).toBe(legacy.length);
+  });
+
+  it("in a group, records only the messages that called the Agent: an album someone posted beside the call is shown, not recorded", async () => {
+    const [v, m, n] = [await signUp(app, "recgv"), await signUp(app, "recgm"), await signUp(app, "recgn")];
+    const g = await group(app, v, "记录群", [m, n]);
+    const agent = await mustCreateAgent(app, v, { handle: "recg_bot", model: { source: "site", id: "eyes" }, persona: "简短。", memory: false });
+    expect((await api(app, v, "POST", `/api/conversations/${g}/members`, { principalId: agent.id })).status).toBe(201);
+    await sendAlbum(m, g, [["m1.txt", "米"], ["m2.txt", "面"]], "随便发发");
+    const called = await sendAlbum(n, g, [["n1.txt", "牛"], ["n2.bin", Buffer.from([0, 1, 2, 0xff, 0])]], "@recg_bot 看看这两个");
+    gateway.reply("看了。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(await recordOf(g)).toEqual([
+      {
+        seq: called.seq,
+        senderId: n.id,
+        n: 2,
+        items: [
+          { i: 1, id: called.ids[0], state: "shown" },
+          { i: 2, id: called.ids[1], state: "omitted", reason: "not_text" },
+        ],
+      },
+    ]);
+  });
+
+  it("an album of the current turn that was never read (the newer messages alone are past the budget) is recorded as the budget's", async () => {
+    const { owner, conv } = await owned("recunread", "tiny");
+    const { ids, seq } = await sendAlbum(owner, conv, [["a.txt", "甲"], ["b.txt", "乙"]], "先看这两个");
+    // Two hundred more lines of the owner's in the same turn (written straight into the table: more than the send limit allows), each
+    // heavier than the tiny model's budget leaves room for many of.
+    await db.query(
+      `with c as (update conversations set seq = seq + 200 where id = $1 returning seq)
+       insert into messages (conversation_id, seq, sender_id, kind, body)
+       select $1, c.seq - 200 + k, $2, 'text', jsonb_build_object('text', repeat('长', 40) || k) from c, generate_series(1, 200) k`,
+      [conv, owner.id],
+    );
+    expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text: "好了，回答吧", clientTxn: `cr${++txn}` })).status).toBe(201);
+    gateway.reply("好。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(await recordOf(conv)).toEqual([
+      {
+        seq,
+        senderId: owner.id,
+        n: 2,
+        items: [
+          { i: 1, id: ids[0], state: "omitted", reason: "budget" },
+          { i: 2, id: ids[1], state: "omitted", reason: "budget" },
+        ],
+      },
+    ]);
+  });
+
+  it("an unread album behind more than 200 unread file messages of the same turn is still recorded (nothing is cut at a count)", async () => {
+    const { owner, conv } = await owned("recdeep", "tiny");
+    const { ids, seq } = await sendAlbum(owner, conv, [["a.txt", "甲"], ["b.txt", "乙"]], "最早的两个");
+    // 201 single-file messages after it, then 200 heavy lines: the reading stops at the lines; every file message is older.
+    await lines(conv, owner, 201, true);
+    await lines(conv, owner, 200);
+    expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text: "好了，回答吧", clientTxn: `cr${++txn}` })).status).toBe(201);
+    gateway.reply("好。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    // The single files' entries (n = 1) are not stored while T0's schema refuses them; the album is.
+    expect(await recordOf(conv)).toEqual([
+      { seq, senderId: owner.id, n: 2, items: [{ i: 1, id: ids[0], state: "omitted", reason: "budget" }, { i: 2, id: ids[1], state: "omitted", reason: "budget" }] },
+    ]);
+  });
+
+  it("a late reply of the Agent's on the first page, to a message before what is kept, does not stop the second page recovering the turn's unread albums", async () => {
+    const { owner, conv } = await owned("reclate", "tiny");
+    // The Agent's reply to the owner's first line…
+    expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text: "第一句", clientTxn: `cr${++txn}` })).status).toBe(201);
+    gateway.reply("早。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const reply = (await db.query<{ id: string }>("select m.id::text as id from messages m join agents a on a.principal_id = m.sender_id where m.conversation_id = $1", [conv])).rows[0]!.id;
+    // …then the turn: 201 albums (written straight into the table), 200 heavy lines, 198 light ones…
+    const first = (await db.query<{ seq: string }>("select seq::text as seq from conversations where id = $1", [conv])).rows[0]!.seq;
+    await db.query(
+      `with c as (update conversations set seq = seq + 201 where id = $1 returning seq)
+       insert into messages (conversation_id, seq, sender_id, kind, body)
+       select $1, c.seq - 201 + k, $2, 'file',
+              jsonb_build_object('attachments', jsonb_build_array(
+                jsonb_build_object('id', gen_random_uuid()::text, 'name', 'a' || k || '.txt', 'size', 1, 'inline', false),
+                jsonb_build_object('id', gen_random_uuid()::text, 'name', 'b' || k || '.txt', 'size', 1, 'inline', false)))
+         from c, generate_series(1, 201) k`,
+      [conv, owner.id],
+    );
+    await lines(conv, owner, 200);
+    await db.query(
+      `with c as (update conversations set seq = seq + 198 where id = $1 returning seq)
+       insert into messages (conversation_id, seq, sender_id, kind, body)
+       select $1, c.seq - 198 + k, $2, 'text', jsonb_build_object('text', '嗯') from c, generate_series(1, 198) k`,
+      [conv, owner.id],
+    );
+    // …and the reply, posted late: it lands on the first page, still answering the first line, before everything kept.
+    await db.query("with c as (update conversations set seq = seq + 1 where id = $1 returning seq) update messages set seq = (select seq from c) where id = $2", [conv, reply]);
+    expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text: "好了，回答吧", clientTxn: `cr${++txn}` })).status).toBe(201);
+    gateway.reply("好。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    // Every album of the turn, none of which was read, is recorded as the budget's (zero at 6c198909, 200 at 40fd7def).
+    const record = (await recordOf(conv)) as Array<{ seq: number; n: number; items: Array<{ state: string; reason?: string }> }>;
+    expect(record.map((e) => e.seq)).toEqual(Array.from({ length: 201 }, (_, k) => Number(first) + 1 + k));
+    expect(record.every((e) => e.n === 2 && e.items.every((i) => i.state === "omitted" && i.reason === "budget"))).toBe(true);
+  });
+
+  it("a long turn the budget stops reading makes the statements of 40fd7def: no statement more than a short one, with an unread album or without", async () => {
+    const run = async (name: string, setup: (owner: Actor, conv: string) => Promise<void>) => {
+      const { owner, conv } = await owned(name, "tiny");
+      await setup(owner, conv);
+      expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text: "好了，回答吧", clientTxn: `cr${++txn}` })).status).toBe(201);
+      gateway.reply("好。");
+      const made = await statements(() => app.agentWorker.runOnce());
+      return { made, record: await recordOf(conv) };
+    };
+    // A short text turn: everything is read in one page, as before albums.
+    const short = await run("recshort", async (owner, conv) => lines(conv, owner, 3));
+    // A long text turn: one page of 200, then the reading stops at the budget with more left.
+    const long = await run("reclong", async (owner, conv) => lines(conv, owner, 400));
+    // The same with an album the reading never reaches.
+    const album = await run("reclongalbum", async (owner, conv) => {
+      await sendAlbum(owner, conv, [["a.txt", "甲"], ["b.txt", "乙"]]);
+      await lines(conv, owner, 400);
+    });
+    expect(short.record).toBe(null);
+    expect(long.record).toBe(null);
+    expect(album.record).not.toBe(null);
+    expect(long.made.length).toBe(short.made.length);
+    expect(album.made.length).toBe(short.made.length);
+  });
+
+  it("a reply nobody asked for, and its owner's retry of one, answer no call: the album it was decided on is recorded for nobody", async () => {
+    const [v, m, n] = [await signUp(app, "recpv"), await signUp(app, "recpm"), await signUp(app, "recpn")];
+    const g = await group(app, v, "主动群", [m, n]);
+    const agent = await mustCreateAgent(app, v, { handle: "recp_bot", model: { source: "site", id: "eyes" }, persona: "简短。", memory: false });
+    // Proactive (set in place: this suite configures no judgement model, which only decides when such a reply is made).
+    await db.query("update agents set proactive = true where principal_id = $1", [agent.id]);
+    expect((await api(app, v, "POST", `/api/conversations/${g}/members`, { principalId: agent.id })).status).toBe(201);
+    // Nobody calls the Agent: the album is posted to the group.
+    const seed = await sendAlbum(m, g, [["m1.txt", "米"], ["m2.bin", Buffer.from([0, 1, 2, 0xff, 0])]], "今晚吃什么");
+    expect(await app.agentWorker.runOnce()).toBe(false);
+    for (const caller of [{ id: null, lane: "proactive" as const }, { id: v.id, lane: "own" as const }]) {
+      await db.tx(async (t) => {
+        await lockConversation(t, g);
+        await queueRun(t, { id: agent.id, ownerId: v.id }, g, seed.seq, "human", caller, [m.id], [seed.seq], seed.seq);
+      });
+      gateway.reply("我觉得吃面。");
+      expect(await app.agentWorker.runOnce()).toBe(true);
+      const row = (await db.query<{ status: string; error: string | null; origin: string | null }>("select status, error, origin_seq::text as origin from agent_runs where id = $1", [await latestRunId(db, g)])).rows[0]!;
+      expect(row).toEqual({ status: "done", error: null, origin: String(seed.seq) });
+      // Shown the album as before, but no line is owed to its sender.
+      expect(await recordOf(g)).toBe(null);
+    }
+  });
+
+  it("is finalised when the reply posts: read_file of a skipped text item to its end makes it shown, part of it truncated", async () => {
+    const full = (c: string) => c.repeat(100_000);
+    for (const [name, last, state] of [
+      ["recend", "短文本", "shown"],
+      ["recpart", "x".repeat(20_000), "truncated"],
+    ] as const) {
+      const { owner, conv } = await owned(name);
+      const { ids } = await sendAlbum(owner, conv, [["a.txt", full("a")], ["b.txt", full("b")], ["c.txt", last]], "汇总");
+      gateway.callTools([{ name: READ_FILE, input: { file: "f3" } }]).reply("好。");
+      expect(await app.agentWorker.runOnce()).toBe(true);
+      const record = (await recordOf(conv)) as Array<{ items: unknown[] }>;
+      expect(record[0]!.items).toEqual([
+        { i: 1, id: ids[0], state: "shown" },
+        { i: 2, id: ids[1], state: "shown" },
+        state === "shown" ? { i: 3, id: ids[2], state: "shown" } : { i: 3, id: ids[2], state: "truncated", reason: "text_budget" },
+      ]);
+    }
+  });
+
+  it("only the final reply finalises it, never the acknowledgement posted after a read: with no final reply posted, the record stays as admitted", async () => {
+    const full = (c: string) => c.repeat(100_000);
+    const { owner, conv } = await owned("recack");
+    const { ids } = await sendAlbum(owner, conv, [["a.txt", full("a")], ["b.txt", full("b")], ["c.txt", "短文本"]], "汇总");
+    // Round 1 reads the skipped file to its end; round 2 says something before its call (posted at once: the acknowledgement); the
+    // answer after it is empty, so no final reply is posted.
+    gateway
+      .callTools([{ name: READ_FILE, input: { file: "f3" } }])
+      .callTools([{ name: "current_time", input: {} }], { text: "我再看一下时间。" })
+      .reply("");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const texts = (await db.query<{ text: string }>("select body ->> 'text' as text from messages where conversation_id = $1 and sender_id <> $2 order by seq", [conv, owner.id])).rows.map((r) => r.text);
+    expect(texts).toContain("我再看一下时间。");
+    const record = (await recordOf(conv)) as Array<{ items: unknown[] }>;
+    expect(record[0]!.items[2]).toEqual({ i: 3, id: ids[2], state: "omitted", reason: "text_budget" });
+
+    // The same, with a final reply: the read is folded in when it posts.
+    const again = await owned("recack2");
+    const second = await sendAlbum(again.owner, again.conv, [["a.txt", full("a")], ["b.txt", full("b")], ["c.txt", "短文本"]], "汇总");
+    gateway
+      .callTools([{ name: READ_FILE, input: { file: "f3" } }])
+      .callTools([{ name: "current_time", input: {} }], { text: "我再看一下时间。" })
+      .reply("好了。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const finalised = (await recordOf(again.conv)) as Array<{ items: unknown[] }>;
+    expect(finalised[0]!.items[2]).toEqual({ i: 3, id: second.ids[2], state: "shown" });
+  });
+
+  it("in the owner chat, a file whose id is not its own message's (a stale reference to a file the Agent may read elsewhere) gets no number: read_file cannot reach that file through it", async () => {
+    const { owner, agent, conv } = await owned("recstale");
+    // A file in a group the Agent is in: one it may read with its own conversation's read_file.
+    const [m, n] = [await signUp(app, "recstalem"), await signUp(app, "recstalen")];
+    const g = await group(app, owner, "别处", [m, n]);
+    expect((await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: agent.id })).status).toBe(201);
+    const elsewhere = await upload(m, g, "group.txt", "群里的另一份文件");
+    expect((await api(app, m, "POST", `/api/conversations/${g}/messages`, { attachmentId: elsewhere, clientTxn: `cr${++txn}` })).status).toBe(201);
+    // The owner's file message, today's route; then its body names the group's file (valid, readable, not this message's).
+    const mine = await upload(owner, conv, "x.txt", "我自己的文件");
+    const sent = await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { attachmentId: mine, clientTxn: `cr${++txn}` });
+    expect(sent.status).toBe(201);
+    const size = (await db.query<{ size: number }>("select size::int as size from attachments where id = $1", [elsewhere])).rows[0]!.size;
+    await db.query("update messages set body = jsonb_set(body, '{attachment}', $3::jsonb) where conversation_id = $1 and seq = $2", [
+      conv,
+      sent.json.message.seq,
+      JSON.stringify({ id: elsewhere, name: "x.txt", size, inline: false, mime: "text/plain" }),
+    ]);
+    const before = gateway.calls.length;
+    gateway.callTools([{ name: READ_FILE, input: { file: "f1" } }]).reply("好。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    // What read_file f1 returned: never the other file.
+    const second = JSON.stringify(gateway.calls[before + 1]!.steps);
+    expect(second).not.toContain("群里的另一份文件");
+    expect(second).toContain(NO_SUCH_FILE);
+    // Its label: by name, with no number (and its content not shown: it is not this message's file).
+    const first = JSON.stringify(gateway.calls[before]!.messages);
+    expect(first).toContain("[文件：x.txt]");
+    expect(first).not.toContain("〔f1〕");
+    expect(first).not.toContain("群里的另一份文件");
+  });
+
+  it("a reply offered tools carries the album's sentence also in the text it is sent when its upstream refuses them", async () => {
+    const { owner, conv } = await owned("recfallback");
+    await sendAlbum(owner, conv, [["a.txt", "甲"], ["b.txt", "乙"]], "看看");
+    const before = gateway.calls.length;
+    gateway.reply("好。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const call = gateway.calls[before]!;
+    expect(call.tools?.length ?? 0).toBeGreaterThan(0);
+    expect(call.system).toContain(ALBUM_NOTE);
+    expect(call.systemWithoutTools).toContain(ALBUM_NOTE);
+    // The next reply is still shown the album (as history): both its texts carry the sentence too.
+    expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text: "还有呢", clientTxn: `cr${++txn}` })).status).toBe(201);
+    gateway.reply("没了。");
+    const next = gateway.calls.length;
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(gateway.calls[next]!.systemWithoutTools).toBeDefined();
+    expect(gateway.calls[next]!.systemWithoutTools).toContain(ALBUM_NOTE);
+  });
+
+  it("read_file's description is 40fd7def's text, character for character; an album's wording (files[].ref) takes exactly its bytes", () => {
+    expect(fileSpec.description).toBe(BEFORE_ALBUMS);
+    expect(Buffer.byteLength(BEFORE_ALBUMS, "utf8")).toBe(288);
+    expect(albumFileSpec.description).toContain("file 或 files 的 ref");
+    expect({ ...albumFileSpec, description: BEFORE_ALBUMS }).toEqual(fileSpec);
+    // The same bytes: a request reserves (its weight, ceil(bytes / 3), at the plan's ratio, decided before the context is read) and holds
+    // (its bytes) exactly what it did before albums, whichever wording it is sent.
+    expect(Buffer.byteLength(albumFileSpec.description, "utf8")).toBe(288);
+    for (const ratio of [1, 1.2, 1.5, 2.37]) expect(estimateTokens(JSON.stringify(albumFileSpec), ratio)).toBe(estimateTokens(JSON.stringify(fileSpec), ratio));
+  });
+
+  it("a reply about no album is sent read_file's description as 40fd7def had it, text for text; one about an album its wording, at the same reservation", async () => {
+    const sentTools = async (name: string, send: (owner: Actor, conv: string) => Promise<unknown>) => {
+      const { owner, conv } = await owned(name);
+      await send(owner, conv);
+      const before = gateway.calls.length;
+      gateway.reply("好。");
+      expect(await app.agentWorker.runOnce()).toBe(true);
+      return gateway.calls[before]!.tools!;
+    };
+    const plain = await sentTools("recreserve", async (owner, conv) =>
+      expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text: "你好", clientTxn: `cr${++txn}` })).status).toBe(201),
+    );
+    const read = plain.find((t) => t.name === READ_FILE)!;
+    expect(read.description).toBe(BEFORE_ALBUMS);
+    const album = await sentTools("recreservealbum", (owner, conv) => sendAlbum(owner, conv, [["a.txt", "甲"], ["b.txt", "乙"]], "看看"));
+    expect(album.find((t) => t.name === READ_FILE)!.description).toBe(albumFileSpec.description);
+    // What the definitions reserve (`begin`: estimateTokens of them, at the plan's ratio) is the same for both, and 40fd7def's.
+    const then = plain.map((t) => (t.name === READ_FILE ? { ...t, description: BEFORE_ALBUMS } : t));
+    for (const ratio of [1, 1.5]) {
+      expect(estimateTokens(JSON.stringify(plain), ratio)).toBe(estimateTokens(JSON.stringify(then), ratio));
+      expect(estimateTokens(JSON.stringify(album), ratio)).toBe(estimateTokens(JSON.stringify(then), ratio));
+    }
+  });
+});

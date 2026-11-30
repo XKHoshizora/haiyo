@@ -71,6 +71,11 @@ export interface RunScope extends RunTicket {
    * `RunFlags.roundsWithResults`). Above 0, an ask is refused `not_now`. Absent: 0.
    */
   readonly roundsWithResults?: number;
+  /**
+   * A run whose record has a file not shown (port-impl.ts `RunFlags.filesRead`): every file `read_file` read in it, by attachment id,
+   * true once a read reached its end (file.ts). The port folds it into the record when the reply posts. Absent: nothing is kept.
+   */
+  readonly filesRead?: Map<string, boolean>;
 }
 
 export interface ToolDeps {

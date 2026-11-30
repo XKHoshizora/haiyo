@@ -2,7 +2,7 @@ import type { Config, ProactiveConfig } from "../../config.ts";
 import type { Queryable } from "../../db.ts";
 import { MAX_CHOICE_OPTIONS, type Question } from "../../judge/client.ts";
 import { modelsUsable } from "../../models/resolve.ts";
-import { notAcknowledgement, notReport, type Mention } from "../../messages/model.ts";
+import { attachmentsSql, notAcknowledgement, notReport, type Mention } from "../../messages/model.ts";
 import { handleOf } from "../../principals/store.ts";
 import { refusedInGroup } from "../refusal.ts";
 import { agentModelOf } from "../store.ts";
@@ -186,7 +186,7 @@ export interface JudgeRequest {
  * its own join alone) — oldest first, each `{name}：{text}`, opened with
  * `NEW_MARK` when it came after the message they were last judged up to (`judgedUpTo`; the latest always: a request to
  * be quiet that a later message covered is still asked about, and one judged already is not asked about again) (an
- * Agent's `{name}（Agent）：{text}`; a file `[文件] {caption or name}`), the name a label's (`labelName`), the text on one
+ * Agent's `{name}（Agent）：{text}`; a file `[文件] {caption or name}`, an album `[文件×N] {caption or names}`), the name a label's (`labelName`), the text on one
  * line and cut at `transcriptChars` characters — then, when there are options, one choice over them and `nobody` about
  * the latest message, and a quiet question about each option that sent one of the messages shown, asked of the new
  * messages; then, for each listener (an owner whose Agents remember), whether a new message by someone else says
@@ -209,9 +209,9 @@ export async function requestFor(
 ): Promise<JudgeRequest | null> {
   if (options.length === 0 && listeners.length === 0) return null;
   const after = Math.max(...(options.length > 0 ? options : listeners).map((o) => o.joinedSeq), window?.after ?? 0);
-  const { rows } = await q.query<{ seq: string; sender_id: string; sender_kind: string; name: string; handle: string; kind: string; text: string | null; file: string | null }>(
+  const { rows } = await q.query<{ seq: string; sender_id: string; sender_kind: string; name: string; handle: string; kind: string; text: string | null; files: string[] }>(
     `select m.seq::text as seq, m.sender_id, p.kind as sender_kind, p.display_name as name, ${handleOf("p")} as handle, m.kind,
-            m.body ->> 'text' as text, m.body -> 'attachment' ->> 'name' as file
+            m.body ->> 'text' as text, (select coalesce(array_agg(f ->> 'name' order by o), '{}') from jsonb_array_elements(${attachmentsSql("m")}) with ordinality as af (f, o)) as files
        from messages m join principals p on p.id = m.sender_id
       where m.conversation_id = $1 and m.seq > $2 and m.seq <= $3 and m.kind in ('text', 'file') and (not $5::boolean or ${notAcknowledgement("m")}) and ${notReport("m")}
       order by m.seq desc
@@ -223,7 +223,8 @@ export async function requestFor(
   const judged = window !== undefined ? window.newAfter : Math.min((await judgedUpTo(q, conversationId, judgedAgentIds(options, listeners))) ?? seq - 1, seq - 1);
   rows.reverse();
   const lines = rows.map((r) => {
-    const text = r.kind === "file" ? `[文件] ${r.text || r.file || ""}` : (r.text ?? "");
+    // One file as before albums; an album `[文件×N]` and its caption, or its names when it has none (design 2026-12-01 §8 S18).
+    const text = r.kind !== "file" ? (r.text ?? "") : r.files.length > 1 ? `[文件×${r.files.length}] ${r.text || r.files.join("、")}` : `[文件] ${r.text || r.files[0] || ""}`;
     return `${Number(r.seq) > judged ? NEW_MARK : ""}${labelName(r.name, r.handle)}${r.sender_kind === "agent" ? "（Agent）" : ""}：${cut(text, P.transcriptChars)}`;
   });
   const questions: Question[] = [];

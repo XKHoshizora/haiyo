@@ -22,6 +22,7 @@ import type { ToolCall, ToolSpec } from "../models/gateway.ts";
 import { resolveModel, type Resolved } from "../models/resolve.ts";
 import { ASK_AGENT } from "./tools/ask.ts";
 import { toldHits, toldPassage } from "./tools/elsewhere.ts";
+import { albumFileSpec, READ_FILE } from "./tools/file.ts";
 import { RunRefs } from "./tools/refs.ts";
 import type { RunScope } from "./tools/index.ts";
 import { KeyUnreadableError } from "../providers/crypto.ts";
@@ -36,10 +37,12 @@ import {
   callsSeen,
   readPairSummary,
   GROUP_CONTEXT_MESSAGES,
+  hasAlbum,
   hasOwnerTurn,
   loadContext,
   loadGroupScene,
   loadSocialScene,
+  withAlbumNote,
   withRoster,
   type BuiltContext,
   type LeftOut,
@@ -47,7 +50,8 @@ import {
   type Speaker,
 } from "./context.ts";
 import { maxCallsOf } from "./replay.ts";
-import { contextBudget, holdsNewest, minimalTokens, partText, type ContextEntry } from "./runtime/context.ts";
+import { contextBudget, holdsNewest, minimalTokens, partText, withReads, type ContextEntry } from "./runtime/context.ts";
+import { albumCoverageSchema, type AttachmentCoverage } from "../messages/model.ts";
 import { loadOpening, loadReport, type OpeningLoad } from "../errands/loaders.ts";
 import { FINAL_LINE, RESULT_FRAMING_BYTES } from "./runtime/loop.ts";
 import { openingText, postAsAgent, standingAcknowledgement, type AgentReply } from "./conversation.ts";
@@ -461,6 +465,16 @@ interface RunFlags {
    * (`takeOwed`, before what waited: T32). No other ordinary run looks at what is owed (ruling a; the sweep heals the rest).
    */
   asked: boolean;
+  /**
+   * The run's coverage record as `begin` stored it (`agent_runs.attachment_coverage`; design 2026-12-01 §6.3), from its admission;
+   * null when none was stored. Finalised with `filesRead` when the reply posts (`posting`).
+   */
+  coverage: AttachmentCoverage | null;
+  /**
+   * A run whose record has a file not shown: what its `read_file` calls reached (tools/file.ts, `RunScope.filesRead`), by attachment
+   * id; null for every other run (its tools keep nothing).
+   */
+  filesRead: Map<string, boolean> | null;
 }
 
 /**
@@ -1306,6 +1320,8 @@ export class DbAgentPort implements AgentPort {
         summary,
         // Nothing after its assignment's last call (limits redesign, Part 2): what came since is another reply's.
         upTo: covers,
+        // A reply nobody asked for and its retries answer no call (its origin is none): their coverage record names nobody.
+        ...(unasked ? { answersNoCall: true } : {}),
       };
 
       // The tools the reply is offered, decided in this order: none for a reply `告诉他们` queued (`told`); none while
@@ -1364,13 +1380,17 @@ export class DbAgentPort implements AgentPort {
         ({ loaded, refs } = await planOf(false, 0));
       }
       // A new Agent's greeting before its owner has written: the one turn it is shown is what is so (`GREETING_TURN`).
-      if (state.greets && place === "own" && !hasOwnerTurn(loaded)) loaded.entries.push({ role: "user", text: GREETING_TURN, attachment: null });
+      if (state.greets && place === "own" && !hasOwnerTurn(loaded)) loaded.entries.push({ role: "user", text: GREETING_TURN, attachments: [] });
       if (!hasOwnerTurn(loaded)) return { end: loaded.topicStart > 0 && covers <= loaded.topicStart ? STARTED_OVER : BUSY };
       if (!holdsNewest(loaded.entries, loaded.budget, loaded.planRatio)) return { end: TOO_SMALL };
       // A reply offered tools also carries the text a reply offered none is sent (the same mark and roster), for whenever
       // its tools are not sent: an upstream that refuses them, or the ordinary call after a later round it refused
       // (`ModelCall.systemWithoutTools`). Its plan holds it: the tools' definitions it leaves out are larger.
-      const withoutTools = offer === null ? null : system(false)(loaded.mark ?? "", loaded.speakers).text;
+      // With the album's sentence when the call shows an album, as its own system text has it (`withAlbumNote`).
+      const withoutTools = offer === null ? null : withAlbumNote(system(false)(loaded.mark ?? "", loaded.speakers), hasAlbum(loaded)).text;
+      // And `read_file` in its album wording (tools/file.ts `albumFileSpec`: the same bytes, so the same reservation); a call with no
+      // album is sent it as before albums, text for text.
+      if (offer !== null && hasAlbum(loaded)) offer = { ...offer, tools: offer.tools.map((tool) => (tool.name === READ_FILE ? albumFileSpec : tool)) };
       // How far its tools reach (`RunScope.heardTo`): its assignment's last call, as what it is shown; nothing later.
       const heardTo = offer === null ? null : covers;
       // A reply offered the web search keeps what it was shown of its notes and hearsay for its query guard (tools/web).
@@ -1409,7 +1429,7 @@ export class DbAgentPort implements AgentPort {
     ): Promise<
       | { end: RunEnd; told?: Told; queued?: Announced; recordedEnd?: Recorded | null; errandEnded?: ErrandNext | null }
       | { stale: true }
-      | { prepared: Prepared; read: number | null; money: RunMoney; wasMarked: boolean }
+      | { prepared: Prepared; read: number | null; money: RunMoney; wasMarked: boolean; coverage: AttachmentCoverage | null }
     > => {
       const { agent, state, errand } = await this.lockRun(t, run);
       const halted = this.halted(run, agent, state);
@@ -1540,10 +1560,15 @@ export class DbAgentPort implements AgentPort {
       // What settlement learns the ratio from: the estimate at ratio 1 of a call that showed text only (an image's or a
       // PDF's real tokens are not text's), and the ratio's key. A reply that offers tools teaches nothing: its rounds send
       // the tools and the steps, which the estimate does not count, and settle on their summed usage.
-      await t.query("update agent_runs set input_estimate = $2, ratio_key = $3 where id = $1", [
+      // In the same statement, the run's coverage record (design 2026-12-01 §6.3), from the context it built: of each current-turn
+      // message with files, what of it the stored record's schema takes (`storedCoverage`); null for a run about no such file (also
+      // over an earlier attempt's). No statement more for any run, one about files or not.
+      const coverage = storedCoverage(context.coverage);
+      await t.query("update agent_runs set input_estimate = $2, ratio_key = $3, attachment_coverage = $4::jsonb where id = $1", [
         run.id,
         context.fixedTokens === 0 && tools.length === 0 ? context.inputTokensEstimate : null,
         key,
+        coverage === null ? null : JSON.stringify(coverage),
       ]);
       // An automatic retry is counted as run once it is admitted: its call is made now (not at its claim).
       if (state.auto_attempt > 0) log.info({ metric: "auto_retry_ran", attempt: state.auto_attempt }, "agent run: an automatic retry was admitted");
@@ -1590,6 +1615,7 @@ export class DbAgentPort implements AgentPort {
         read: marked && marked.readSeq > marked.previous ? marked.readSeq : null,
         money: { price: resolved.price ?? null, maxOutputTokens: resolved.call.maxOutputTokens, reserveMicro: admission.reserveMicro ?? 0n, roomCapTokens, growthTokens },
         wasMarked: state.marked,
+        coverage,
       };
     });
     if ("stale" in result) return STALE_PLAN;
@@ -1616,6 +1642,9 @@ export class DbAgentPort implements AgentPort {
     flags.money = result.money;
     flags.leftOut = first.loaded.leftOut;
     flags.shownNotes = first.social?.shown.length ?? 0;
+    // Its record, and — when a file of it was not shown — what its `read_file` calls reach, to finalise it at the post.
+    flags.coverage = result.coverage;
+    flags.filesRead = result.coverage?.some((e) => e.items.some((it) => it.state !== "shown")) ? new Map() : null;
     // Errands (B3): what the request carried — a replayed web excerpt, reports, a told passage — marks the message it posts (the replayed
     // part only when it reaches the model: `posting`).
     flags.material = carriedMaterial(false, result.prepared.call.messages);
@@ -1677,7 +1706,7 @@ export class DbAgentPort implements AgentPort {
     const names = input.disclosed.names;
     // Fix round 2, ruling 3: the instruction is the request's one turn, whole (never cut, never merged with an earlier message of A's);
     // the earlier conversation is data in the system text (`openingSystemText`'s `history`).
-    const instruction: ContextEntry = { role: "user", text: input.instruction, attachment: null };
+    const instruction: ContextEntry = { role: "user", text: input.instruction, attachments: [] };
     const systemWith = (tools: string | null, history: OpeningLoad["history"]) =>
       openingSystemText(agent, { displayName: owner.rows[0]!.display_name }, { to: { name: names.y, handle: names.yHandle }, notes: input.disclosed.notes.map((n) => n.text), history }, now, config.siteTimezone, tools);
     const loadedWith = (system: SystemText, reserved: number): LoadedContext => ({
@@ -1790,7 +1819,7 @@ export class DbAgentPort implements AgentPort {
       mark: null,
       budget: contextBudget(resolved.contextTokens, resolved.call.maxOutputTokens, system, planned, 0),
       planRatio: planned,
-      entries: [{ role: "user", text: REPORT_TURN, attachment: null }],
+      entries: [{ role: "user", text: REPORT_TURN, attachments: [] }],
       places: [covers],
       attachments: new Map(),
       topicStart: 0,
@@ -1894,7 +1923,7 @@ export class DbAgentPort implements AgentPort {
     const rounds = flags.roundsWithResults;
     // An ask may make an errand that owes its opening here: this reply's end takes it (`recordIn`), before what waited.
     if (call.name === ASK_AGENT) flags.asked = true;
-    const scope: RunScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, mark: flags.mark, shownFrom: flags.tools.shownFrom, ...web, ...(rounds > 0 ? { roundsWithResults: rounds } : {}) };
+    const scope: RunScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, mark: flags.mark, shownFrom: flags.tools.shownFrom, ...web, ...(rounds > 0 ? { roundsWithResults: rounds } : {}), ...(flags.filesRead ? { filesRead: flags.filesRead } : {}) };
     return box.run(scope, call, signal);
   }
 
@@ -2120,7 +2149,13 @@ export class DbAgentPort implements AgentPort {
       const material = flags?.toldMaterial === true || (flags?.material === true && replayed !== false);
       const posted = await this.deps.db.tx(async (t) => {
         const reply: AgentReply = { ...written, refs: flags?.tools?.refs ?? null, ...(material ? { material: true } : {}) };
-        return postAsAgent(t, run.agentId, run.conversationId, run.id, reply, mark, this.deps.config, as, flags?.errandId);
+        const done = await postAsAgent(t, run.agentId, run.conversationId, run.id, reply, mark, this.deps.config, as, flags?.errandId);
+        // The final reply (never the acknowledgement) finalises the run's record in its own transaction (design 2026-12-01 §6.4): what
+        // `read_file` reached in this run folded in (`withReads`). Only a run that read a file of it pays the statement.
+        if (as === "reply" && done !== null && !("refused" in done) && flags?.coverage && flags.filesRead && flags.filesRead.size > 0) {
+          await t.query("update agent_runs set attachment_coverage = $2::jsonb where id = $1", [run.id, JSON.stringify(withReads(flags.coverage, flags.filesRead))]);
+        }
+        return done;
       });
       // The access ended meanwhile (a social reply), or an errand's turn was refused at its post: the run was marked in that
       // transaction, which committed.
@@ -2487,7 +2522,16 @@ const REFUSED_METRIC: Readonly<Record<RefusedBy, string | null>> = {
 };
 
 /** A run's flags as an attempt starts. */
-const freshFlags = (): RunFlags => ({ stop: false, silenced: false, place: "own", mark: null, money: null, model: null, leftOut: null, tools: null, shownNotes: 0, roundsWithResults: 0, material: false, toldMaterial: false, errand: null, asked: false });
+/**
+ * What of a run's record (`BuiltContext.coverage`) is stored: each entry the stored record's schema takes (messages/model.ts
+ * `albumCoverageSchema`, T0) — an album's; a single file's once that schema takes one of n = 1 — or null when none is.
+ */
+function storedCoverage(record: AttachmentCoverage): AttachmentCoverage | null {
+  const kept = record.filter((e) => albumCoverageSchema.safeParse(e).success);
+  return kept.length > 0 ? kept : null;
+}
+
+const freshFlags = (): RunFlags => ({ stop: false, silenced: false, place: "own", mark: null, money: null, model: null, leftOut: null, tools: null, shownNotes: 0, roundsWithResults: 0, material: false, toldMaterial: false, errand: null, asked: false, coverage: null, filesRead: null });
 
 export function createAgentPort(deps: AgentPortDeps): DbAgentPort {
   return new DbAgentPort(deps);

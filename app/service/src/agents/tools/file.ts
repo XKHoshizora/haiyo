@@ -32,6 +32,10 @@ export const BAD_FROM = "from 要写 0 或更大的整数。";
 export const FROM_TOO_FAR = "这个文件太长了，只能读前 100 万个字。";
 export const READ_ON = "只读了一部分，可以用 from 接着读。";
 
+/**
+ * `read_file` as every request is offered it: its text as before albums (40fd7def), character for character. A request whose context
+ * shows an album is sent `albumFileSpec` instead (port-impl.ts `begin`).
+ */
 export const fileSpec: ToolSpec = {
   name: READ_FILE,
   description:
@@ -45,6 +49,17 @@ export const fileSpec: ToolSpec = {
     required: ["file"],
     additionalProperties: false,
   },
+};
+
+/**
+ * `read_file` as a request whose context shows an album is sent it: an album's `files[].ref` named beside a single file's `file.ref`.
+ * Exactly `fileSpec`'s utf-8 bytes (288): what the definitions reserve is decided before the context is read, and holds whichever
+ * wording is sent (its weight, ceil(bytes / 3); its hold, its bytes) — coverage-record.test.ts.
+ */
+export const albumFileSpec: ToolSpec = {
+  ...fileSpec,
+  description:
+    "读对话里一个文本文件的内容，用文件编号（对话里文件名前面的那个，或查找结果里 file 或 files 的 ref，原样照抄；只写 f1、f2 也行）。图片和 PDF 读不了。一次读一部分：还有没读的时候会给出 next，用 from 接着读。",
 };
 
 interface FileInput {
@@ -115,6 +130,9 @@ export async function readFile(deps: ToolDeps, scope: RunScope, input: FileInput
   }
   // What the page shows of what anyone wrote is read for numbers they typed (refs.ts `RunRefs.plant`): none is cited.
   const shownPage = page(low);
+  // What this run read of the file (design 2026-12-01 §6.4): its record is finalised by it when the reply posts (port-impl.ts
+  // `posting`) — reached the end (no `next`) once, and it stays so.
+  scope.filesRead?.set(attachmentId, scope.filesRead.get(attachmentId) === true || shownPage.next === null);
   scope.refs.plant(shownPage.name);
   scope.refs.plant(shownPage.text);
   return { output: shownPage };
