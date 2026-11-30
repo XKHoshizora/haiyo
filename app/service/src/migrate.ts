@@ -26,7 +26,8 @@ export async function runMigrations(databaseUrl: string, opts: { quiet?: boolean
 /**
  * What a migration's Down removes, in words an operator can weigh before running it (`migrate:down` prints it). Declared for the
  * migrations a deploy may have to take back (ring 1a's three, 074 to 076, deploy together, and 073 under them; 077 and 078, the
- * limits redesign's; and 079 and 080, the errands'); for any other the operator is told to read the file's Down.
+ * limits redesign's; 079 and 080, the errands'; and 083, the external Agents' asks); for any other the operator is told to read the
+ * file's Down.
  */
 export const DOWN_REMOVES: Readonly<Record<string, string>> = {
   "073_others_columns_and_social_skeleton":
@@ -45,6 +46,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "079's Down drops the seven tables errands, errand_instructions, errand_notes, errand_reports, errand_deliveries, errand_judge_usage and errand_marks, and the six columns agent_runs.errand_id, errand_step, errand_report, errand_turn, errand_revision and errand_thread_seq: every errand, the notes it listed, its reports and what was still to be delivered are deleted for good, and runs keep no trace of which errand they served. It must be undone before 078 can be.",
   "080_name_changed_at":
     "080's Down drops principals.name_changed_at: when each name was last given or changed is lost, so no name is held back from matching any more. No other row changes. It must be undone before 079 can be.",
+  "083_external_run_asks":
+    "083's Down drops the table external_run_asks (with its guard trigger and function) and agent_runs.offered_at: who authorised each external Agent's run and what it was asked to answer is lost for good, and no external run reads as offered. No other row changes. It must be undone before 080 can be.",
 };
 
 /**
