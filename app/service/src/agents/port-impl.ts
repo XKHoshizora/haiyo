@@ -22,6 +22,7 @@ import type { ToolCall, ToolSpec } from "../models/gateway.ts";
 import { resolveModel, type Resolved } from "../models/resolve.ts";
 import { ASK_AGENT } from "./tools/ask.ts";
 import { toldHits, toldPassage } from "./tools/elsewhere.ts";
+import { albumFileSpec, READ_FILE } from "./tools/file.ts";
 import { RunRefs } from "./tools/refs.ts";
 import type { RunScope } from "./tools/index.ts";
 import { KeyUnreadableError } from "../providers/crypto.ts";
@@ -1387,6 +1388,9 @@ export class DbAgentPort implements AgentPort {
       // (`ModelCall.systemWithoutTools`). Its plan holds it: the tools' definitions it leaves out are larger.
       // With the album's sentence when the call shows an album, as its own system text has it (`withAlbumNote`).
       const withoutTools = offer === null ? null : withAlbumNote(system(false)(loaded.mark ?? "", loaded.speakers), hasAlbum(loaded)).text;
+      // And `read_file` in its album wording (tools/file.ts `albumFileSpec`: the same bytes, so the same reservation); a call with no
+      // album is sent it as before albums, text for text.
+      if (offer !== null && hasAlbum(loaded)) offer = { ...offer, tools: offer.tools.map((tool) => (tool.name === READ_FILE ? albumFileSpec : tool)) };
       // How far its tools reach (`RunScope.heardTo`): its assignment's last call, as what it is shown; nothing later.
       const heardTo = offer === null ? null : covers;
       // A reply offered the web search keeps what it was shown of its notes and hearsay for its query guard (tools/web).

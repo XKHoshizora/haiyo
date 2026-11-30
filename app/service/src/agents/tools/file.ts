@@ -32,12 +32,14 @@ export const BAD_FROM = "from 要写 0 或更大的整数。";
 export const FROM_TOO_FAR = "这个文件太长了，只能读前 100 万个字。";
 export const READ_ON = "只读了一部分，可以用 from 接着读。";
 
+/**
+ * `read_file` as every request is offered it: its text as before albums (40fd7def), character for character. A request whose context
+ * shows an album is sent `albumFileSpec` instead (port-impl.ts `begin`).
+ */
 export const fileSpec: ToolSpec = {
   name: READ_FILE,
   description:
-    // (Exactly as many utf-8 bytes as before albums, 40fd7def — 288: every reply offered tools reserves its weight, ceil(bytes / 3),
-    // and holds its bytes, so no request reserves or holds a token more or less than it did — coverage-record.test.ts.)
-    "读对话里一个文本文件的内容，用文件编号（对话里文件名前面的那个，或查找结果里 file 或 files 的 ref，原样照抄；只写 f1、f2 也行）。图片和 PDF 读不了。一次读一部分：还有没读的时候会给出 next，用 from 接着读。",
+    "读对话里一个文本文件的内容，用文件编号（对话里文件名前面的那个，或查找结果里 file 的 ref，原样照抄；只写 f1 这样的编号也行）。图片和 PDF 读不了。一次读一部分：还有没读的时候会给出 next，用 from 接着读。",
   parameters: {
     type: "object",
     properties: {
@@ -47,6 +49,17 @@ export const fileSpec: ToolSpec = {
     required: ["file"],
     additionalProperties: false,
   },
+};
+
+/**
+ * `read_file` as a request whose context shows an album is sent it: an album's `files[].ref` named beside a single file's `file.ref`.
+ * Exactly `fileSpec`'s utf-8 bytes (288): what the definitions reserve is decided before the context is read, and holds whichever
+ * wording is sent (its weight, ceil(bytes / 3); its hold, its bytes) — coverage-record.test.ts.
+ */
+export const albumFileSpec: ToolSpec = {
+  ...fileSpec,
+  description:
+    "读对话里一个文本文件的内容，用文件编号（对话里文件名前面的那个，或查找结果里 file 或 files 的 ref，原样照抄；只写 f1、f2 也行）。图片和 PDF 读不了。一次读一部分：还有没读的时候会给出 next，用 from 接着读。",
 };
 
 interface FileInput {

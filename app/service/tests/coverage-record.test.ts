@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { queueRun } from "../src/agents/runs.ts";
 import { ALBUM_NOTE, ContextPlan } from "../src/agents/runtime/context.ts";
 import { lockConversation } from "../src/conversations/store.ts";
-import { fileSpec, NO_SUCH_FILE, READ_FILE } from "../src/agents/tools/file.ts";
+import { albumFileSpec, fileSpec, NO_SUCH_FILE, READ_FILE } from "../src/agents/tools/file.ts";
 import { attachmentCoverageSchema, storedFilesProblem } from "../src/messages/model.ts";
 import { estimateTokens } from "../src/metering/tokens.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
@@ -86,6 +86,9 @@ async function sendAlbum(who: Actor, conv: string, files: Array<[string, Buffer 
   await db.query("update attachments set message_id = (select id from messages where conversation_id = $1 and seq = $2) where id = any($3::uuid[])", [conv, seq, ids]);
   return { ids, seq };
 }
+/** read_file's description at 40fd7def, before albums. */
+const BEFORE_ALBUMS =
+  "读对话里一个文本文件的内容，用文件编号（对话里文件名前面的那个，或查找结果里 file 的 ref，原样照抄；只写 f1 这样的编号也行）。图片和 PDF 读不了。一次读一部分：还有没读的时候会给出 next，用 from 接着读。";
 const recordOf = async (conv: string) =>
   (await db.query<{ c: unknown }>("select attachment_coverage as c from agent_runs where id = $1", [await latestRunId(db, conv)])).rows[0]!.c;
 /** Every statement `fn` makes, its white space folded. */
@@ -429,33 +432,38 @@ describe("the coverage record", () => {
     expect(gateway.calls[next]!.systemWithoutTools).toContain(ALBUM_NOTE);
   });
 
-  it("read_file's instructions name an album's files[].ref beside a single file's file.ref, in exactly the bytes they took before albums", () => {
-    expect(fileSpec.description).toContain("file 或 files 的 ref");
-    // The description before albums (40fd7def): what every reply offered tools reserved (its weight, ceil(bytes / 3), at the plan's
-    // ratio) and held (its bytes). The same bytes: a request with no album reserves and holds exactly what it did, at every ratio.
-    const BEFORE =
-      "读对话里一个文本文件的内容，用文件编号（对话里文件名前面的那个，或查找结果里 file 的 ref，原样照抄；只写 f1 这样的编号也行）。图片和 PDF 读不了。一次读一部分：还有没读的时候会给出 next，用 from 接着读。";
-    expect(Buffer.byteLength(BEFORE, "utf8")).toBe(288);
-    expect(Buffer.byteLength(fileSpec.description, "utf8")).toBe(Buffer.byteLength(BEFORE, "utf8"));
-    const before = { ...fileSpec, description: BEFORE };
-    const bytes = (spec: object) => Buffer.byteLength(JSON.stringify(spec), "utf8");
-    expect(bytes(fileSpec)).toBe(bytes(before));
-    for (const ratio of [1, 1.2, 1.5, 2.37]) expect(estimateTokens(JSON.stringify(fileSpec), ratio)).toBe(estimateTokens(JSON.stringify(before), ratio));
+  it("read_file's description is 40fd7def's text, character for character; an album's wording (files[].ref) takes exactly its bytes", () => {
+    expect(fileSpec.description).toBe(BEFORE_ALBUMS);
+    expect(Buffer.byteLength(BEFORE_ALBUMS, "utf8")).toBe(288);
+    expect(albumFileSpec.description).toContain("file 或 files 的 ref");
+    expect({ ...albumFileSpec, description: BEFORE_ALBUMS }).toEqual(fileSpec);
+    // The same bytes: a request reserves (its weight, ceil(bytes / 3), at the plan's ratio, decided before the context is read) and holds
+    // (its bytes) exactly what it did before albums, whichever wording it is sent.
+    expect(Buffer.byteLength(albumFileSpec.description, "utf8")).toBe(288);
+    for (const ratio of [1, 1.2, 1.5, 2.37]) expect(estimateTokens(JSON.stringify(albumFileSpec), ratio)).toBe(estimateTokens(JSON.stringify(fileSpec), ratio));
   });
 
-  it("a reply about no album is sent tool definitions of exactly the bytes, so the reservation, they had at 40fd7def", async () => {
-    const { owner, conv } = await owned("recreserve");
-    expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text: "你好", clientTxn: `cr${++txn}` })).status).toBe(201);
-    const before = gateway.calls.length;
-    gateway.reply("你好。");
-    expect(await app.agentWorker.runOnce()).toBe(true);
-    const tools = gateway.calls[before]!.tools!;
-    expect(tools.map((t) => t.name)).toContain(READ_FILE);
-    // The definitions as sent, with read_file's description as it was before albums: the same bytes, so the same reservation.
-    const BEFORE =
-      "读对话里一个文本文件的内容，用文件编号（对话里文件名前面的那个，或查找结果里 file 的 ref，原样照抄；只写 f1 这样的编号也行）。图片和 PDF 读不了。一次读一部分：还有没读的时候会给出 next，用 from 接着读。";
-    const then = tools.map((t) => (t.name === READ_FILE ? { ...t, description: BEFORE } : t));
-    expect(Buffer.byteLength(JSON.stringify(tools), "utf8")).toBe(Buffer.byteLength(JSON.stringify(then), "utf8"));
-    expect(estimateTokens(JSON.stringify(tools), 1)).toBe(estimateTokens(JSON.stringify(then), 1));
+  it("a reply about no album is sent read_file's description as 40fd7def had it, text for text; one about an album its wording, at the same reservation", async () => {
+    const sentTools = async (name: string, send: (owner: Actor, conv: string) => Promise<unknown>) => {
+      const { owner, conv } = await owned(name);
+      await send(owner, conv);
+      const before = gateway.calls.length;
+      gateway.reply("好。");
+      expect(await app.agentWorker.runOnce()).toBe(true);
+      return gateway.calls[before]!.tools!;
+    };
+    const plain = await sentTools("recreserve", async (owner, conv) =>
+      expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text: "你好", clientTxn: `cr${++txn}` })).status).toBe(201),
+    );
+    const read = plain.find((t) => t.name === READ_FILE)!;
+    expect(read.description).toBe(BEFORE_ALBUMS);
+    const album = await sentTools("recreservealbum", (owner, conv) => sendAlbum(owner, conv, [["a.txt", "甲"], ["b.txt", "乙"]], "看看"));
+    expect(album.find((t) => t.name === READ_FILE)!.description).toBe(albumFileSpec.description);
+    // What the definitions reserve (`begin`: estimateTokens of them, at the plan's ratio) is the same for both, and 40fd7def's.
+    const then = plain.map((t) => (t.name === READ_FILE ? { ...t, description: BEFORE_ALBUMS } : t));
+    for (const ratio of [1, 1.5]) {
+      expect(estimateTokens(JSON.stringify(plain), ratio)).toBe(estimateTokens(JSON.stringify(then), ratio));
+      expect(estimateTokens(JSON.stringify(album), ratio)).toBe(estimateTokens(JSON.stringify(then), ratio));
+    }
   });
 });
