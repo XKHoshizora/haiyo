@@ -1,3 +1,5 @@
+import Fastify from "fastify";
+import { serializerCompiler, validatorCompiler, type ZodTypeProvider } from "fastify-type-provider-zod";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { AppError, ATTACHMENT_STATES, albumsUnavailable, attachmentUnavailable, clientTxnReused } from "../src/errors.ts";
@@ -18,7 +20,9 @@ import {
   type AttachmentRef,
   type CoverageItem,
   type MessageBody,
+  type WireAlbum,
 } from "../src/messages/model.ts";
+import { principalMapSchema } from "../src/messages/principals.ts";
 import { signUp } from "./helpers/actors.ts";
 import { mustCreateAgent } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -113,8 +117,16 @@ describe("attachmentsSql and message_file_names, on stored rows", () => {
       { kind: "file", body: 42, ids: [] },
       { kind: "file", body: null, ids: [] },
     ];
+    // Stored with SQL, not insertMessage: it refuses some of these shapes (an older row, or a bug elsewhere, could still hold one).
     const seqs: number[] = [];
-    for (const c of cases) seqs.push((await db.tx((t) => insertMessage(t, conv, owner.id, c.kind, c.body as MessageBody, null))).seq);
+    for (const c of cases) {
+      const { rows } = await db.query<{ seq: string }>(
+        `with next as (update conversations set seq = seq + 1 where id = $1 returning seq)
+         insert into messages (conversation_id, seq, sender_id, kind, body) select $1, next.seq, $2, $3, $4::jsonb from next returning seq::text`,
+        [conv, owner.id, c.kind, JSON.stringify(c.body)],
+      );
+      seqs.push(Number(rows[0]!.seq));
+    }
     const { rows } = await db.query<{ files: AttachmentRef[]; names: string | null }>(
       `select ${attachmentsSql("m")} as files, message_file_names(m.body) as names
          from messages m where m.conversation_id = $1 and m.seq = any($2::bigint[]) order by m.seq`,
@@ -225,15 +237,108 @@ describe("the wire schema", () => {
   });
 });
 
-describe("the stored body (types)", () => {
-  it("holds either the one attachment or an album of two or more, never both", () => {
+describe("the album's compatibility first file is compared by value", () => {
+  /** `ref(1)` with the same fields in another order. */
+  const reordered = (): AttachmentRef => {
+    const r = ref(1);
+    return { mime: r.mime, inline: r.inline, size: r.size, name: r.name, id: r.id };
+  };
+  const albumOf = (attachment: AttachmentRef) => ({
+    conversationId: "c",
+    seq: 5,
+    senderId: "p",
+    kind: "file" as const,
+    text: albumText("看", 2),
+    caption: "看",
+    attachments: [ref(1), ref(2)],
+    attachment,
+    createdAt: "2026-12-01T00:00:00.000Z",
+  });
+
+  it("equal fields in another key order parse; a field that differs, or a mime on one side only, does not", () => {
+    expect(JSON.stringify(reordered())).not.toBe(JSON.stringify(ref(1)));
+    expect(wireMessageSchema.safeParse(albumOf(reordered())).success).toBe(true);
+    const { mime: _m, ...noMime } = ref(1);
+    for (const a of [ref(1, { size: 101 }), ref(1, { inline: false }), ref(1, { name: "x.png" }), ref(1, { mime: "image/jpeg" }), noMime as AttachmentRef]) {
+      expect(wireMessageSchema.safeParse(albumOf(a)).success, JSON.stringify(a)).toBe(false);
+    }
+  });
+
+  it("through Fastify's response schemas of the single message and of the history page: 200, not 500", async () => {
+    const fastify = Fastify();
+    fastify.setValidatorCompiler(validatorCompiler);
+    fastify.setSerializerCompiler(serializerCompiler);
+    const api = fastify.withTypeProvider<ZodTypeProvider>();
+    const wire = albumOf(reordered());
+    // The response schemas of GET /api/conversations/:id/messages/:seq and GET /api/conversations/:id/messages (messages/routes.ts).
+    api.get("/one", { schema: { response: { 200: z.object({ message: wireMessageSchema, principals: principalMapSchema }) } } }, async () => ({ message: wire, principals: {} }));
+    api.get(
+      "/page",
+      { schema: { response: { 200: z.object({ messages: z.array(wireMessageSchema), nextBefore: z.number().nullable(), principals: principalMapSchema }) } } },
+      async () => ({ messages: [wire], nextBefore: null, principals: {} }),
+    );
+    try {
+      const one = await fastify.inject({ method: "GET", url: "/one" });
+      expect(one.statusCode, one.body).toBe(200);
+      expect((one.json() as { message: unknown }).message).toEqual(wire);
+      const page = await fastify.inject({ method: "GET", url: "/page" });
+      expect(page.statusCode, page.body).toBe(200);
+      expect((page.json() as { messages: unknown[] }).messages).toEqual([wire]);
+    } finally {
+      await fastify.close();
+    }
+  });
+});
+
+describe("the stored body: exclusive and bounded", () => {
+  it("by type: the one attachment or an album of 2 to 10, never both; a WireAlbum has 2 to 10 files", () => {
     // @ts-expect-error — both fields at once
     const both: MessageBody = { attachment: ref(1), attachments: [ref(2), ref(3)] };
     // @ts-expect-error — an album of one
     const single: MessageBody = { attachments: [ref(2)] };
-    void [both, single];
-    const fine: MessageBody[] = [{ attachment: ref(1) }, { attachments: [ref(2), ref(3)] }, { text: "x" }];
-    expect(fine.map(isAlbum)).toEqual([false, true, false]);
+    // @ts-expect-error — an album of none
+    const none: MessageBody = { attachments: [] };
+    // @ts-expect-error — an album of eleven
+    const eleven: MessageBody = { attachments: [ref(1), ref(2), ref(3), ref(4), ref(5), ref(6), ref(7), ref(8), ref(9), ref(1), ref(2)] };
+    const ten: MessageBody = { attachments: [ref(1), ref(2), ref(3), ref(4), ref(5), ref(6), ref(7), ref(8), ref(9), ref(1)] };
+    const wire = { conversationId: "c", seq: 1, senderId: "p", kind: "file" as const, text: albumText("", 2), caption: "", attachment: ref(1), createdAt: "x" };
+    // @ts-expect-error — an album on the wire with no file
+    const emptyWire: WireAlbum = { ...wire, attachments: [] };
+    // @ts-expect-error — an album on the wire with one file
+    const oneWire: WireAlbum = { ...wire, attachments: [ref(1)] };
+    const twoWire: WireAlbum = { ...wire, attachments: [ref(1), ref(2)] };
+    void [both, single, none, eleven, emptyWire, oneWire, twoWire];
+    const fine: MessageBody[] = [{ attachment: ref(1) }, { attachments: [ref(2), ref(3)] }, ten, { text: "x" }];
+    expect(fine.map(isAlbum)).toEqual([false, true, true, false]);
+  });
+
+  it("at run time: insertMessage refuses both fields, an album of 0, 1 or 11 files, or one holding a malformed file, before the INSERT", async () => {
+    const owner = await signUp(app, "ma_refuse");
+    const agent = (await mustCreateAgent(app, owner)) as { conversationId: string };
+    const conv = agent.conversationId;
+    const seqNow = async () => (await db.query<{ seq: string }>("select seq::text from conversations where id = $1", [conv])).rows[0]!.seq;
+    const rows = async () => (await db.query<{ n: string }>("select count(*)::text as n from messages where conversation_id = $1", [conv])).rows[0]!.n;
+    const before = [await seqNow(), await rows()];
+    const eleven = Array.from({ length: 11 }, (_, k) => ref(k % 10));
+    const refused: unknown[] = [
+      { attachment: ref(1), attachments: [ref(2), ref(3)] },
+      { attachment: ref(1), attachments: [] },
+      { attachments: [] },
+      { attachments: [ref(1)] },
+      { attachments: eleven },
+      { attachments: "two" },
+      { attachments: [ref(1), null] },
+    ];
+    for (const body of refused) {
+      await expect(db.tx((t) => insertMessage(t, conv, owner.id, "file", body as MessageBody, null)), JSON.stringify(body).slice(0, 80)).rejects.toThrow(/insertMessage/);
+    }
+    expect([await seqNow(), await rows()]).toEqual(before);
+    // The shapes it stores: a text, one file, albums of 2 and of 10.
+    const ten = Array.from({ length: 10 }, (_, k) => ref(k));
+    for (const body of [{ text: "x" }, one, album, { attachments: ten }] as MessageBody[]) {
+      await db.tx((t) => insertMessage(t, conv, owner.id, attachmentsOf(body).length ? "file" : "text", body, null));
+    }
+    expect(Number(await rows())).toBe(Number(before[1]) + 4);
   });
 });
 

@@ -123,10 +123,14 @@ type MessageBodyFields = {
 };
 /** A text message, a notice, or today's one-file message: maybe `attachment`, never `attachments`. */
 type OneFileBody = { attachment?: AttachmentRef; attachments?: never };
-/** An album: `attachments` (2 to `ATTACHMENTS_MAX`, the upper bound kept by the album route's schema), never `attachment`. */
+/** An album: `attachments` (`ALBUM_MIN` to `ATTACHMENTS_MAX` files), never `attachment`. */
 type AlbumBody = { attachments: AlbumFiles; attachment?: never };
-/** An album's files in the sender's order: at least `ALBUM_MIN` (2) by type. */
-export type AlbumFiles = [AttachmentRef, AttachmentRef, ...AttachmentRef[]];
+type R = AttachmentRef;
+/**
+ * An album's files in the sender's order: 2 to 10 (`ALBUM_MIN`, `ATTACHMENTS_MAX`) BY TYPE — no other length compiles. Narrow a
+ * list built at run time with `isAlbumFiles`; `insertMessage` checks it again before storing (`storedFilesProblem`).
+ */
+export type AlbumFiles = [R, R] | [R, R, R] | [R, R, R, R] | [R, R, R, R, R] | [R, R, R, R, R, R] | [R, R, R, R, R, R, R] | [R, R, R, R, R, R, R, R] | [R, R, R, R, R, R, R, R, R] | [R, R, R, R, R, R, R, R, R, R];
 
 /** The fewest files an album (`MessageBody.attachments`) holds: one file is today's `attachment`, written only by today's route. */
 export const ALBUM_MIN = 2;
@@ -164,6 +168,25 @@ export function isAlbum(body: MessageBody): boolean {
   if (typeof b !== "object" || b === null || Array.isArray(b) || (b as { attachments?: unknown }).attachments === undefined) return false;
   const n = attachmentsOf(body).length;
   return n >= ALBUM_MIN && n <= ATTACHMENTS_MAX;
+}
+
+/** Whether `files` may be stored as an album: `ALBUM_MIN` to `ATTACHMENTS_MAX` elements, every one a FILE (the rule above). */
+export function isAlbumFiles(files: readonly unknown[]): files is AlbumFiles {
+  return files.length >= ALBUM_MIN && files.length <= ATTACHMENTS_MAX && files.every(isFile);
+}
+
+/**
+ * Why `body` may not be stored, or null when it may (`insertMessage` refuses it before the INSERT): the RUN-TIME half of
+ * `MessageBody`'s two shapes, for a value the type did not hold (a cast, `unknown`, JSON). Both `attachment` and `attachments`; an
+ * `attachments` that is not an album (`isAlbumFiles`: 2 to 10 files). Today's `attachment` is stored as it was before albums, unchecked.
+ */
+export function storedFilesProblem(body: unknown): string | null {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return null;
+  const { attachment, attachments } = body as { attachment?: unknown; attachments?: unknown };
+  if (attachments === undefined) return null;
+  if (attachment !== undefined) return "a body holds attachment or attachments, never both";
+  if (!Array.isArray(attachments) || !isAlbumFiles(attachments)) return `attachments must be ${ALBUM_MIN} to ${ATTACHMENTS_MAX} files`;
+  return null;
 }
 
 /**
@@ -354,7 +377,8 @@ export function toStored(r: MessageRow): StoredMessage {
 
 /**
  * Appends a message with the next sequence number (`conversations.seq + 1`, gapless and unique). The
- * caller must already hold the conversation row lock and have checked permission in the same transaction. `read`: who
+ * caller must already hold the conversation row lock and have checked permission in the same transaction. Throws, storing nothing,
+ * on a body `storedFilesProblem` refuses (both file fields, or an album outside 2 to 10 files). `read`: who
  * its mentions mean and whether it asked an Agent it could not name, decided by the caller now (agents/mentions.ts
  * `mentionsAtSend`; null: nobody, as for a notice).
  */
@@ -367,6 +391,8 @@ export async function insertMessage(
   clientTxn: string | null,
   read: MentionsRead | null = null,
 ): Promise<StoredMessage> {
+  const problem = storedFilesProblem(body);
+  if (problem !== null) throw new Error(`insertMessage: ${problem}`);
   const mentions = read?.mentions ?? null;
   const { rows } = await t.query<MessageRow>(
     `with next as (update conversations set seq = seq + 1 where id = $1 returning seq)
@@ -387,6 +413,9 @@ export const PROPOSAL_STATUSES = ["open", "confirmed", "discarded", "superseded"
 
 /** An `AttachmentRef` on the wire. */
 const wireAttachmentSchema = z.object({ id: z.string(), name: z.string(), size: z.number(), inline: z.boolean(), mime: z.string().optional() });
+
+/** Two files are the same file: equal field by field (BY VALUE — the order their keys were written in does not matter). */
+const sameFile = (a: AttachmentRef, b: AttachmentRef): boolean => a.id === b.id && a.name === b.name && a.size === b.size && a.inline === b.inline && a.mime === b.mime;
 
 /**
  * The fields of a message as one reader receives it, in the order they are serialised (both variants of `wireMessageSchema` keep
@@ -564,7 +593,7 @@ export const wireAlbumSchema = z
   })
   .superRefine((m, ctx) => {
     const first = m.attachments[0];
-    if (!first || JSON.stringify(m.attachment) !== JSON.stringify(first)) ctx.addIssue({ code: "custom", path: ["attachment"], message: "must be the album's first file" });
+    if (!first || !sameFile(m.attachment, first)) ctx.addIssue({ code: "custom", path: ["attachment"], message: "must be the album's first file" });
     if (m.text !== albumText(m.caption, m.attachments.length)) ctx.addIssue({ code: "custom", path: ["text"], message: "must be albumText(caption, n)" });
   });
 
@@ -574,5 +603,11 @@ export const wireAlbumSchema = z
  */
 export const wireMessageSchema = z.union([wireOneSchema, wireAlbumSchema]);
 
-export type WireMessage = z.infer<typeof wireMessageSchema>;
-export type WireAlbum = z.infer<typeof wireAlbumSchema>;
+/**
+ * An album as built for one reader: `wireAlbumSchema`'s fields, `attachments` 2 to 10 BY TYPE (`AlbumFiles`; the schema's
+ * `z.array().min().max()` alone would type it as any length). That the compatibility `attachment` is the first file and `text` is
+ * `albumText(caption, n)` is checked at run time only, by the schema when the response is serialised.
+ */
+export type WireAlbum = Omit<z.infer<typeof wireAlbumSchema>, "attachments"> & { attachments: AlbumFiles };
+/** A message as one reader receives it: one of `wireMessageSchema`'s two variants, an album typed as `WireAlbum`. */
+export type WireMessage = z.infer<typeof wireOneSchema> | WireAlbum;
