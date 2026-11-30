@@ -1730,24 +1730,30 @@ export async function triggerFromAgent(
   const behind = behindAgentMessage(poster.ownerId, postedBy);
   // The access decision (`refusedInGroup`) refuses the target for the poster Agent (a block, a bar, an ended row between its owner
   // and the target's owner, or against the target) or for the person behind the message (none to match when nobody is: `$4` null).
-  // With the external seam an Agent without a model is read too (`has_model`), and each target's standing in the same statement
-  // (`standingSql`, S1's: no statement of its own): an external one is called while it is bound (`canReply`).
+  // The in-site targets: the statement as it always was (fix round 4, item C: its TEXT unchanged, seam or not — an in-site Agent pays
+  // nothing for the external status). An external Agent has no model of its own (S1), so this never finds one.
   const seam = config.external;
-  const { rows } = await t.query<{ id: string; owner_id: string; budget: string; blocked: boolean; has_model?: boolean; external?: unknown }>(
-    `select p.id, p.owner_id, a.chain_budget_micro::text as budget,
-            (${refusedInGroup("$3::uuid", "p.id")} or ($4::uuid is not null and ${refusedInGroup("$4::uuid", "p.id")})) as blocked${seam ? `,\n            a.model_source is not null as has_model, (${seam.standingSql("p.id")}) as external` : ""}
+  const targetsSql = (external: boolean) => `select p.id, p.owner_id, a.chain_budget_micro::text as budget,
+            (${refusedInGroup("$3::uuid", "p.id")} or ($4::uuid is not null and ${refusedInGroup("$4::uuid", "p.id")})) as blocked${external ? `, (${seam!.standingSql("p.id")}) as external` : ""}
        from memberships m
        join principals p on p.id = m.principal_id
        join agents a on a.principal_id = p.id
       where m.conversation_id = $1 and m.left_seq is null and p.kind = 'agent' and p.id = any($2::uuid[]) and p.id <> $3
-        and a.deleted_at is null and not a.paused${seam ? "" : " and a.model_source is not null"} and a.group_mentions = 'members'
-      order by p.id`,
-    [conversationId, called, poster.id, behind],
-  );
-  const standings = new Map(rows.map((r) => [r.id, seam ? parseStanding(r.external) : null]));
+        and a.deleted_at is null and not a.paused and a.model_source is ${external ? `null and (${seam!.standingSql("p.id")}) is not null` : "not null"} and a.group_mentions = 'members'
+      order by p.id`;
+  type Target = { id: string; owner_id: string; budget: string; blocked: boolean; external?: unknown };
+  let rows = (await t.query<Target>(targetsSql(false), [conversationId, called, poster.id, behind])).rows;
+  // With the external seam, and only for a called Agent that read did not find (no in-site Agent that is called): the external ones
+  // among them, each with its standing (S1's expression) — called while bound (`canReply`).
+  const unfound = seam ? called.filter((id) => !rows.some((r) => r.id === id)) : [];
+  if (unfound.length > 0) {
+    const ext = (await t.query<Target>(targetsSql(true), [conversationId, unfound, poster.id, behind])).rows;
+    rows = [...rows, ...ext].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  }
+  const standings = new Map(rows.map((r) => [r.id, r.external === undefined ? null : parseStanding(r.external)]));
   // A target refused for a block is not called (nor below for the halt, the chain limit, a chain budget or the owner's one number); nor
-  // one that cannot reply (`canReply`: a model, or an external Agent bound).
-  const targets = rows.filter((r) => !r.blocked && canReply({ model: r.has_model === false ? null : true, external: standings.get(r.id) }));
+  // an external one that cannot reply (`canReply`: bound). An in-site one was read with its model.
+  const targets = rows.filter((r) => !r.blocked && canReply({ model: true, external: standings.get(r.id) }));
   if (targets.length === 0) return noneTriggered();
 
   const human = await latestHumanSeq(t, conversationId);
@@ -2663,28 +2669,30 @@ export async function retryRun(
   conversationId: string,
   runId: string,
   config: RunLimits & Pick<Config, "siteModels" | "whispers">,
+  social: { externalAgentId?: string } = {},
 ): Promise<Announced> {
   const place = await runSitePlace(t, conversationId);
   const seam = config.external;
-  // A social conversation's run is retried by no one — but an external Agent's failed reply there (its standing, spliced into the read
-  // below: only with the external seam) is its owner's to retry (external Agents design §2.4: 重试 for the owner), the owner being there as
-  // its observer (`lockForWrite`). An in-site Agent's run there is the 404 it always was, before any lock.
-  if (place === "social" && seam === undefined) throw notFound();
+  // A social conversation's run is retried by no one: the 404 it always was, at once — no statement more, seam or not (fix round 4,
+  // item C: the external status never costs an in-site Agent a statement). An external Agent's failed reply there is its owner's to
+  // retry (external Agents design §2.4: 重试 for the owner), the owner being there as its observer: S8's route names that Agent
+  // (`social.externalAgentId`, from the owner's view of it), and only then is anything read.
+  if (place === "social" && (seam === undefined || social.externalAgentId === undefined)) throw notFound();
   // Whose reply it is, read before any lock (the Agent's row is locked after the conversation's), then read again under them.
   // (A run that serves an errand is retried by no one here: its errand queues it again by its own rule — the 404 of a run that does not
   // exist; an external Agent's errand run is re-made by the errands' own operation, S7's.)
-  // In a social conversation the standing is spliced over the run's Agent id QUALIFIED (`r.agent_id`): a bare name would bind inside
-  // the standing's own subquery (any external Agent's row would match) and take an in-site run for an external one.
-  const of = await t.query<{ agent_id: string; external?: boolean }>(
-    place === "social"
-      ? `select r.agent_id, (${seam!.standingSql("r.agent_id")}) is not null as external from agent_runs r where r.id = $1 and r.conversation_id = $2 and r.purpose = 'reply' and r.errand_id is null`
-      : "select agent_id from agent_runs where id = $1 and conversation_id = $2 and purpose = 'reply' and errand_id is null",
-    [runId, conversationId],
-  );
+  const of = await t.query<{ agent_id: string }>("select agent_id from agent_runs where id = $1 and conversation_id = $2 and purpose = 'reply' and errand_id is null", [
+    runId,
+    conversationId,
+  ]);
   const agentId = of.rows[0]?.agent_id;
   let joinedSeq: number | null = null;
   if (place === "social") {
-    if (agentId === undefined || of.rows[0]!.external !== true) throw notFound();
+    // The run is the named Agent's: only now its standing is asked (S1's expression; S1's `lockAgent` carries it again below), before
+    // any lock — an in-site Agent's run named so is the same 404.
+    if (agentId === undefined || agentId !== social.externalAgentId) throw notFound();
+    const ext = await t.query<{ external: boolean }>(`select (${seam!.standingSql("$1::uuid")}) is not null as external`, [agentId]);
+    if (ext.rows[0]?.external !== true) throw notFound();
     await lockForWrite(t, conversationId, ownerId);
     const owns = await t.query("select 1 from principals where id = $1 and owner_id = $2 and kind = 'agent'", [agentId, ownerId]);
     if (owns.rowCount === 0) throw notFound();

@@ -845,9 +845,13 @@ describe("the owner's 重试 copies the failed run's rows (owner_retry)", () => 
       const [run] = await runsOf(t, x.id, s.conversationId);
       expect(run).toMatchObject({ caller: visitor.id, asks: [k(said.seq, "key")] });
       await fail(t, run!.id);
-      await retryRun(t, owner.id, s.conversationId, run!.id, configWith(seam));
+      // Fix round 4, item C: not named as its external Agent's (today's route), it is the in-site 404 — nothing read.
+      expect(await refusal(t, () => retryRun(t, owner.id, s.conversationId, run!.id, configWith(seam)))).toEqual([404, "not_found"]);
+      // Named another Agent's: the same 404.
+      expect(await refusal(t, () => retryRun(t, owner.id, s.conversationId, run!.id, configWith(seam), { externalAgentId: visitor.id }))).toEqual([404, "not_found"]);
+      await retryRun(t, owner.id, s.conversationId, run!.id, configWith(seam), { externalAgentId: x.id });
       expect(await queuedOf(t, x.id, s.conversationId)).toMatchObject([{ lane: "others", caller: visitor.id, retryOf: run!.id, asks: [k(said.seq, "owner_retry", owner.id)] }]);
-      expect(await refusal(t, () => retryRun(t, visitor.id, s.conversationId, run!.id, configWith(seam)))).toEqual([404, "not_found"]);
+      expect(await refusal(t, () => retryRun(t, visitor.id, s.conversationId, run!.id, configWith(seam), { externalAgentId: x.id }))).toEqual([404, "not_found"]);
     });
   });
 });
@@ -1268,7 +1272,7 @@ describe("an in-site Agent with the external seam installed is unchanged", () =>
     });
   });
 
-  it("the ORDERED statements of an in-site Agent's calls — own conversation, social, group mention, relay — and of its social 重试 are those without the seam: the relay's target query differs only by the spliced standing, the social 重试 by one read and NO lock before its 404", async () => {
+  it("the ORDERED statements of an in-site Agent's calls — own conversation, social, group mention, relay — and of its social 重试 are those without the seam, text for text (fix round 4, item C: the relay's target query unchanged; the social 重试 one statement, no lock, its 404)", async () => {
     /** Every statement `fn` sends on `t`, in order, whitespace folded. */
     const recorded = async (t: Tx, fn: () => Promise<unknown>): Promise<string[]> => {
       const texts: string[] = [];
@@ -1322,18 +1326,16 @@ describe("an in-site Agent with the external seam installed is unchanged", () =>
     expect(withSeam.social).toEqual(without.social);
     expect(withSeam.mention).toEqual(without.mention);
     expect([...withSeam.social, ...withSeam.mention, ...withSeam.relay].some((x) => x.includes("ext_waiting"))).toBe(false);
-    const SPLICE = /, a\.model_source is not null as has_model, \(\(select es\.standing from ext_standing es where es\.agent_id = p\.id\)\) as external/;
-    expect(withSeam.relay.map((x) => x.replace(SPLICE, "").replace(" and not a.paused and a.group_mentions", " and not a.paused and a.model_source is not null and a.group_mentions"))).toEqual(without.relay);
-    // The in-site social 重试: the same 404 as ever. Without the seam no statement after the place; with it one read of the run and its
-    // Agent's standing (the Agent id QUALIFIED: an unrelated external Agent's standing never matches), then the 404 — no lock, no other read.
+    // Fix round 4, item C: the relay's statements are those without the seam, TEXT for text — its target query unchanged.
+    expect(withSeam.relay).toEqual(without.relay);
+    expect(withSeam.relay.some((x) => x.includes("ext_standing"))).toBe(false);
+    // The in-site social 重试: the same 404 as ever, and EXACTLY the statements without the seam — the place's one read, nothing after.
     expect([without.retried, withSeam.retried]).toEqual([
       [404, "not_found"],
       [404, "not_found"],
     ]);
-    expect(withSeam.retry.slice(0, without.retry.length)).toEqual(without.retry);
-    expect(withSeam.retry.slice(without.retry.length)).toEqual([
-      expect.stringMatching(/^select r\.agent_id, \(\(select es\.standing from ext_standing es where es\.agent_id = r\.agent_id\)\) is not null as external from agent_runs r where r\.id = \$1/),
-    ]);
+    expect(withSeam.retry).toEqual(without.retry);
+    expect(withSeam.retry).toHaveLength(1);
     expect(withSeam.retry.some((x) => /for update|for share/.test(x))).toBe(false);
   });
 });
