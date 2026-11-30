@@ -450,6 +450,19 @@ copy of the production database (restore a backup, run `migrate`, measure) — t
 messages, and that time is the outage. (Written by T0 of the several-attachments lane; T1, which owns this README for that
 lane, keeps this paragraph.)
 
+**Migration 082 (errands, milestone 2, step 0): stop, migrate, start; and its take-back.** Stop the single instance AND its
+workers before it (stop → migrate → start the new binary): the code before 082 reads and writes the two owed markers it drops,
+so no two binaries ever run on one schema. Its Down is the take-back, and it REFUSES unless the rollback can lose or change no
+owed work: it goes through only when every errand is in a state milestone 1 could have produced AND no errand work is in flight.
+It refuses, saying how many errands (never a row's contents), while ANY errand run is queued or under way — admitted or not,
+interrupted or not (a final frozen at a settling's endpoint, or one queued with an End, would be run otherwise by the old code)
+— and while any errand holds what the old shape cannot represent exactly: an obligation milestone 1 never runs, two on one side,
+or one with a fixed endpoint, a refusal, a try or another revision; an extension not posted; a report whose recorded endpoint
+differs from the one its run gives; an open thread past one turn a side; consulting, a fuse's or a provisional settling, or
+routing counted; a delivery number above 32767 (`DOWN_REMOVES`, `migrate:down` prints it). **To roll back: finish or end the
+in-flight errands, stop the instance, then roll back** (`node dist/cli.js migrate:down --name 082_errands_m2
+--i-understand-this-deletes-data --in-production`), and start the old binary. A refused Down changes nothing.
+
 **Rehearse before the deploy**, against the site's database, from where the take-back would be run:
 `node dist/cli.js migrate:down --name 076_others_reasoning` with NO confirmation flag must print what 076's Down removes and
 then answer "the last migration applied is 073_others_columns_and_social_skeleton, not 076_others_reasoning: nothing was

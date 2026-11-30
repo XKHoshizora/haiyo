@@ -120,85 +120,81 @@ alter table agent_runs add column errand_basis text;
 alter table errand_deliveries alter column n type bigint;
 
 -- Down Migration
--- REFUSES, naming the errands, when any row holds work milestone 1's shape cannot represent (nothing is changed then); otherwise it
--- restores both markers from the owed rows, the version and the names into their marks, and drops what Up added. Stop the instance and
--- its workers first, as for Up.
+-- REFUSES, naming how many errands (never a row's contents), unless every errand is in a state milestone 1 could have produced AND no
+-- errand work is in flight (nothing is changed then); otherwise it restores both markers from the owed rows, the version and the names
+-- into their marks, and drops what Up added. Finish or end the in-flight errands, stop the instance and its workers, then roll back.
 do $$
 declare
-  bad text;
+  bad bigint;
 begin
+  -- 3. Fix round 2 (checked first): ANY errand run queued or under way (admitted or not, interrupted or not). A run carries what milestone 1 cannot read
+  --    back from its own columns — a final frozen at the ending's endpoint whose obligation `takeOwed` already took (milestone 1 would
+  --    requeue it through S's last seq), a final queued with the End in one transaction (its `created_at` = `ended_at`), a run the
+  --    ending interrupted — and none of it is worth reasoning about one case at a time: the rule that is certainly safe is that nothing
+  --    is in flight. Every errand run must have ended first.
+  select count(distinct r.errand_id) into bad from agent_runs r
+   where r.errand_id is not null and r.status in ('queued', 'running');
+  if bad > 0 then
+    raise exception '082 Down refused (3: an errand run queued or under way; finish or end the in-flight errands, stop the instance, then roll back): % errand(s)', bad;
+  end if;
   -- 1. An obligation milestone 1 never runs: anything owed on an ended errand (store.ts admitted nothing there), or a report of the
   --    target's side (only the initiator reported).
-  select string_agg(id::text, ', ' order by id) into bad from (
-    select distinct o.errand_id as id from errand_owed o join errands e on e.id = o.errand_id
-     where e.state = 'ended' or (o.side = 'target' and o.kind in ('final', 'late'))) x;
-  if bad is not null then
-    raise exception '082 Down refused (1: owed work on an ended errand, or a report owed by the target''s side): errands %', bad;
+  select count(distinct o.errand_id) into bad from errand_owed o join errands e on e.id = o.errand_id
+   where e.state = 'ended' or (o.side = 'target' and o.kind in ('final', 'late'));
+  if bad > 0 then
+    raise exception '082 Down refused (1: owed work on an ended errand, or a report owed by the target''s side): % errand(s)', bad;
   end if;
   -- 2. More than one obligation on one side (milestone 1 holds one marker a side).
-  select string_agg(id::text, ', ' order by id) into bad from (
-    select distinct errand_id as id from errand_owed group by errand_id, side having count(*) > 1) x;
-  if bad is not null then
-    raise exception '082 Down refused (2: two or more obligations on one side): errands %', bad;
+  select count(distinct errand_id) into bad from (select errand_id from errand_owed group by errand_id, side having count(*) > 1) x;
+  if bad > 0 then
+    raise exception '082 Down refused (2: two or more obligations on one side): % errand(s)', bad;
   end if;
-  -- 3. A queued or running errand run milestone 1's begin-time claim (agents/port-impl.ts `ADMITTED`) refuses: a step or an answer past
-  --    turn 1, a report of the target's side or of an ended errand, an extension. The one run not counted: one the ending itself
-  --    interrupted — marked `interrupted`, of an `ended` errand, made before it ended (store.ts `endErrand` leaves it `running`; milestone
-  --    1's normal state just after an End, ended at its own end with nothing to carry). An interrupted run of a live errand, or one made
-  --    after the ending (milestone 2's final, D12), is checked as any other.
-  select string_agg(id::text, ', ' order by id) into bad from (
-    select distinct e.id from agent_runs r join errands e on e.id = r.errand_id
-     where r.status in ('queued', 'running')
-       and not coalesce(r.interrupted is not null and e.state = 'ended' and r.created_at <= e.ended_at, false)
-       and ((r.errand_step in ('step', 'answer') and r.errand_turn > 1)
-            or (r.errand_step = 'report' and (r.agent_id <> e.initiator_id or e.state = 'ended'))
-            or r.errand_step = 'extension')) x;
-  if bad is not null then
-    raise exception '082 Down refused (3: a queued or running run milestone 1 would refuse): errands %', bad;
-  end if;
+  -- (3, the runs in flight, is checked first, above.)
   -- 4. An extension not posted yet.
-  select string_agg(id::text, ', ' order by id) into bad from (
-    select distinct errand_id as id from errand_extensions where state <> 'posted') x;
-  if bad is not null then
-    raise exception '082 Down refused (4: an extension not posted): errands %', bad;
+  select count(distinct errand_id) into bad from errand_extensions where state <> 'posted';
+  if bad > 0 then
+    raise exception '082 Down refused (4: an extension not posted): % errand(s)', bad;
   end if;
   -- 5. An open thread milestone 1's one turn a side cannot continue: past turn 1 on a side, or routing counted.
-  select string_agg(id::text, ', ' order by id) into bad from (
-    select id from errands
-     where state = 'open' and (initiator_turns > 1 or target_turns > 1 or unsure_run <> 0 or initiator_consults <> 0 or target_consults <> 0)) x;
-  if bad is not null then
-    raise exception '082 Down refused (5: an open thread past one turn a side, or with routing counted): errands %', bad;
+  select count(*) into bad from errands
+   where state = 'open' and (initiator_turns > 1 or target_turns > 1 or unsure_run <> 0 or initiator_consults <> 0 or target_consults <> 0);
+  if bad > 0 then
+    raise exception '082 Down refused (5: an open thread past one turn a side, or with routing counted): % errand(s)', bad;
   end if;
   -- 6. A report whose recorded endpoint is not the one milestone 1 reads from its run (loaders.ts `reportEndSql`).
-  select string_agg(id::text, ', ' order by id) into bad from (
-    select distinct e.id from errand_reports p join errands e on e.id = p.errand_id
-     where p.upto_seq is not null and p.upto_seq is distinct from coalesce(
-         (select r.errand_thread_seq from agent_runs r
-           where r.errand_id = p.errand_id and r.errand_step = 'report' and r.errand_report = p.kind
-             and r.agent_id = case when p.side = 'initiator' then e.initiator_id else e.target_id end
-             and r.started_at <= p.created_at
-           order by r.started_at desc, r.id desc limit 1),
-         (select o.seq from messages o where o.conversation_id = e.conversation_id and o.sender_id = e.initiator_id
-             and o.client_txn = 'errand:' || e.id::text || ':opening') - 1,
-         0)) x;
-  if bad is not null then
-    raise exception '082 Down refused (6: a report whose endpoint milestone 1 would read otherwise): errands %', bad;
+  select count(distinct e.id) into bad from errand_reports p join errands e on e.id = p.errand_id
+   where p.upto_seq is not null and p.upto_seq is distinct from coalesce(
+       (select r.errand_thread_seq from agent_runs r
+         where r.errand_id = p.errand_id and r.errand_step = 'report' and r.errand_report = p.kind
+           and r.agent_id = case when p.side = 'initiator' then e.initiator_id else e.target_id end
+           and r.started_at <= p.created_at
+         order by r.started_at desc, r.id desc limit 1),
+       (select o.seq from messages o where o.conversation_id = e.conversation_id and o.sender_id = e.initiator_id
+           and o.client_txn = 'errand:' || e.id::text || ':opening') - 1,
+       0);
+  if bad > 0 then
+    raise exception '082 Down refused (6: a report whose endpoint milestone 1 would read otherwise): % errand(s)', bad;
   end if;
   -- 7. A delivery number above smallint.
-  select string_agg(id::text, ', ' order by id) into bad from (
-    select distinct errand_id as id from errand_deliveries where n > 32767) x;
-  if bad is not null then
-    raise exception '082 Down refused (7: a delivery number above 32767): errands %', bad;
+  select count(distinct errand_id) into bad from errand_deliveries where n > 32767;
+  if bad > 0 then
+    raise exception '082 Down refused (7: a delivery number above 32767): % errand(s)', bad;
   end if;
   -- 8. An obligation carrying what one marker cannot (fix round 1, finding 1): a fixed endpoint (`upto_seq`: milestone 1 would cover S to
   --    its last seq instead), a refusal or a try (`refused_at`, `tries`: milestone 1 would run a refused final by itself, and forget the
   --    tries), or a revision other than the one milestone 1 queues it at (the errand's, + 1 for an extension).
-  select string_agg(id::text, ', ' order by id) into bad from (
-    select distinct o.errand_id as id from errand_owed o join errands e on e.id = o.errand_id
-     where o.upto_seq is not null or o.refused_at is not null or o.tries <> 0
-        or o.revision <> e.revision + case when o.kind = 'extension' then 1 else 0 end) x;
-  if bad is not null then
-    raise exception '082 Down refused (8: an obligation with a fixed endpoint, a refusal or a try, or another revision): errands %', bad;
+  select count(distinct o.errand_id) into bad from errand_owed o join errands e on e.id = o.errand_id
+   where o.upto_seq is not null or o.refused_at is not null or o.tries <> 0
+      or o.revision <> e.revision + case when o.kind = 'extension' then 1 else 0 end;
+  if bad > 0 then
+    raise exception '082 Down refused (8: an obligation with a fixed endpoint, a refusal or a try, or another revision): % errand(s)', bad;
+  end if;
+  -- 9. Fix round 2: milestone 2's own state on any errand, which milestone 1 never writes and cannot keep: an owner being consulted, a
+  --    settling by a fuse or a provisional one, routing counted (on any state; 5 is an open thread's).
+  select count(*) into bad from errands
+   where consulting is not null or fuse is not null or provisional or unsure_run <> 0 or initiator_consults <> 0 or target_consults <> 0;
+  if bad > 0 then
+    raise exception '082 Down refused (9: an errand being consulted on, settled by a fuse or provisionally, or with routing counted): % errand(s)', bad;
   end if;
 end $$;
 

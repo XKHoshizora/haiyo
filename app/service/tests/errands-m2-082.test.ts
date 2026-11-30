@@ -204,8 +204,15 @@ describe("082 on milestone 1's data", () => {
       await startUp();
       expect(await active()).toEqual(after);
 
-      // ---- Down: milestone 1's shape, with what is owed now as its markers — a late report of E.early (its Agent free), and one of
-      // E.final behind its active final run — and the marks back.
+      // ---- Down is refused while errand work is in flight (fix round 2): the four errands with a run queued.
+      await expect(undoMigration(url, NAME, sure)).rejects.toThrow(/082 Down refused \(3:[^)]*\): 4 errand\(s\)/);
+      expect(await last()).toBe(NAME);
+      // The deploy note's order: finish or end the in-flight errands, stop the instance, then roll back. Here every run is ended.
+      await db.query("update agent_runs set status = 'cancelled', finished_at = now() where errand_id is not null and status in ('queued', 'running')");
+      expect(await active()).toEqual({});
+
+      // ---- Down: milestone 1's shape, with what is owed now as its markers — a late report of E.early and one of E.final (their
+      // Agents free) — and the marks back.
       await setOwed(db, E.early, "initiator", "late");
       await setOwed(db, E.final, "initiator", "late");
       // A rename after Up: E.hold and E.step still read the names now (finding 7), E.draft its mark's.
@@ -229,30 +236,28 @@ describe("082 on milestone 1's data", () => {
       expect(await column("errand_reports", "upto_seq")).toBeNull();
       expect((await db.query<{ t: string | null }>("select to_regclass('public.errand_owed')::text as t")).rows[0]!.t).toBeNull();
 
-      // ---- Milestone 1's own start-up on the database Down left (finding 8), twice: E.final's active final run is kept (same id), its late
-      // waits behind it; E.early's late is queued once; nothing more the second time — the same runs, the same deliveries.
+      // ---- Milestone 1's own start-up on the database Down left (finding 8), twice: each late marker is queued once; nothing more the
+      // second time — the same runs, the same deliveries.
       const m1 = await m1StartUp();
       const runIds = async () => (await db.query<{ id: string }>("select id from agent_runs where errand_id is not null and status in ('queued', 'running') order by id")).rows.map((r) => r.id);
       const deliveries = async () => (await db.query("select errand_id, owner_id, kind, code, n from errand_deliveries order by 1, 2, 3, 4, 5")).rows;
-      const finalRun = (await db.query<{ id: string }>("select id from agent_runs where errand_id = $1 and status in ('queued', 'running')", [E.final])).rows.map((r) => r.id);
-      expect(finalRun).toHaveLength(1);
       await m1();
       const m1After = await active();
-      expect(m1After).toEqual({ ...after, [E.early]: ["report:late:queued"] });
-      expect((await db.query<{ id: string }>("select id from agent_runs where errand_id = $1 and status in ('queued', 'running')", [E.final])).rows.map((r) => r.id)).toEqual(finalRun);
-      expect(await markers()).toEqual([{ id: E.final, initiator_owed: "late", target_owed: null }]);
+      expect(m1After).toMatchObject({ [E.early]: ["report:late:queued"], [E.final]: ["report:late:queued"] });
+      expect(await markers()).toEqual([]);
       const ids1 = await runIds();
       const deliveries1 = await deliveries();
       await m1();
       expect(await active()).toEqual(m1After);
       expect(await runIds()).toEqual(ids1);
       expect(await deliveries()).toEqual(deliveries1);
-      expect(await markers()).toEqual([{ id: E.final, initiator_owed: "late", target_owed: null }]);
+      expect(await markers()).toEqual([]);
 
-      // ---- Up again: the marker left is an obligation again; nothing is queued twice; the schema is the first Up's.
+      // ---- Up again (the runs milestone 1 queued are left as they are: Up has no rule on runs); nothing is owed, nothing queued twice;
+      // the schema is the first Up's.
       await runMigrations(url, { quiet: true });
       expect(await schemaNow()).toEqual(schema082);
-      expect((await db.query("select errand_id, side, kind from errand_owed")).rows).toEqual([{ errand_id: E.final, side: "initiator", kind: "late" }]);
+      expect((await db.query("select errand_id, side, kind from errand_owed")).rows).toEqual([]);
       expect((await readErrand(db, E.draft))!.names).toEqual({ a: "老A", b: "老B", x: "小X", y: "小Y" });
       expect((await readErrand(db, E.hold))!.names).toBeNull();
       await startUp();
@@ -267,59 +272,91 @@ describe("082 on milestone 1's data", () => {
   }, 240_000);
 });
 
-describe("082's Down refuses, naming the errand, while a row holds work milestone 1 cannot represent (each alone; nothing undone)", () => {
-  const refused = async (n: number, errandId: string) => {
-    await expect(undoMigration(url, NAME, sure)).rejects.toThrow(new RegExp(`082 Down refused \\(${n}:[^)]*\\): errands .*${errandId}`));
+describe("082's Down refuses, saying how many errands, while errand work is in flight or a row holds a state milestone 1 cannot represent (each alone; nothing undone)", () => {
+  /** Refused by refusal `n`, counting `count` errands — a count, never a row's contents (fix round 2). */
+  const refused = async (n: number, count = 1) => {
+    await expect(undoMigration(url, NAME, sure)).rejects.toThrow(new RegExp(`082 Down refused \\(${n}:[^)]*\\): ${count} errand\\(s\\)`));
     expect(await last()).toBe(NAME);
     expect((await db.query<{ t: string | null }>("select to_regclass('public.errand_owed')::text as t")).rows[0]!.t).not.toBeNull();
   };
-  const runOf = async (s: { x: string; y: string; s: string | null; errand: { id: string } }, c: { step: string; turn?: number; report?: string; target?: boolean; status?: string }) =>
-    db.query(
+  const runOf = async (
+    s: { x: string; y: string; s: string | null; errand: { id: string } },
+    c: { step: string; turn?: number; report?: string; target?: boolean; status?: string; covers?: number },
+    q: { query: (sql: string, params: unknown[]) => Promise<unknown> } = db,
+  ) =>
+    q.query(
       `insert into agent_runs (purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, covers_seq, call_seqs, errand_id, errand_step, errand_report, errand_turn, errand_revision, started_at)
-       values ('reply', $9, $1, $2, $3, $4, 'own', 'human', 0, '{}', $5, $6, $7, $8, 0, case when $9 = 'running' then now() end)`,
-      [s.s, c.target ? s.y : s.x, c.target ? b.id : a.id, a.id, s.errand.id, c.step, c.report ?? null, c.turn ?? null, c.status ?? "queued"],
+       values ('reply', $9, $1, $2, $3, $4, 'own', 'human', $10, '{}', $5, $6, $7, $8, 0, case when $9 = 'running' then now() end)`,
+      [s.s, c.target ? s.y : s.x, c.target ? b.id : a.id, a.id, s.errand.id, c.step, c.report ?? null, c.turn ?? null, c.status ?? "queued", c.covers ?? 0],
     );
+  const endAllRuns = () => db.query("update agent_runs set status = 'cancelled', finished_at = now() where errand_id is not null and status in ('queued', 'running')");
 
   test("1: an obligation on an ended errand; a final or late owed by the target's side", async () => {
     const ended = await seedErrand(app, { a, b, state: "ended" });
     await db.query("insert into errand_owed (errand_id, side, kind, revision) values ($1, 'initiator', 'final', 0)", [ended.errand.id]);
-    await refused(1, ended.errand.id);
+    await refused(1);
     await db.query("delete from errand_owed");
     const done = await seedErrand(app, { a, b, state: "done" });
     await setOwed(db, done.errand.id, "target", "final");
-    await refused(1, done.errand.id);
+    await refused(1);
   }, 120_000);
 
   test("2: two obligations on one side", async () => {
     const done = await seedErrand(app, { a, b, state: "done" });
     await db.query("insert into errand_owed (errand_id, side, kind, revision) values ($1, 'initiator', 'final', 0), ($1, 'initiator', 'late', 0)", [done.errand.id]);
-    await refused(2, done.errand.id);
+    await refused(2);
   }, 120_000);
 
-  test("3: a queued step past turn 1, a target's report, a report of an ended errand, an extension; an interrupted one does not count", async () => {
-    for (const c of [{ step: "step", turn: 2 }, { step: "answer", turn: 2, target: true }, { step: "report", report: "final", target: true }, { step: "extension" }]) {
+  test("3: ANY errand run queued or under way — even one milestone 1 would admit, even an interrupted one", async () => {
+    // Fix round 2: no case-by-case exemption. A turn-1 step milestone 1 would run, and every kind milestone 1 would refuse.
+    for (const c of [{ step: "step", turn: 1 }, { step: "step", turn: 2 }, { step: "answer", turn: 2, target: true }, { step: "report", report: "final", target: true }, { step: "extension" }]) {
       const s = await seedErrand(app, { a, b, state: "open" });
       await runOf(s, c);
-      await refused(3, s.errand.id);
-      await db.query("update agent_runs set status = 'cancelled', finished_at = now() where errand_id = $1", [s.errand.id]);
+      await refused(3);
+      await endAllRuns();
     }
-    const ended = await seedErrand(app, { a, b, state: "ended", opened: true });
-    await runOf(ended, { step: "report", report: "final", status: "running" });
-    // A report run made after the ending (milestone 2's final, D12), even marked interrupted since: refused.
-    await refused(3, ended.errand.id);
-    await db.query("update agent_runs set interrupted = 'agent_paused' where errand_id = $1", [ended.errand.id]);
-    await refused(3, ended.errand.id);
-    // Fix round 1, finding 1: an interrupted run of a live state is checked as any other — Y's final on a done errand, interrupted.
+    // The reviewer's case (a): X's final on a `done` errand, frozen at the settling's endpoint (seq 10) and running, its obligation
+    // already taken by `takeOwed` (no errand_owed row), while S may have gone on past 10: milestone 1's recovery would requeue it through S's last seq.
     const done = await seedErrand(app, { a, b, state: "done", opened: true });
-    await runOf(done, { step: "report", report: "final", target: true, status: "running" });
-    await db.query("update agent_runs set interrupted = 'agent_paused' where errand_id = $1", [done.errand.id]);
-    await refused(3, done.errand.id);
-    await db.query("update agent_runs set status = 'cancelled', finished_at = now() where errand_id = $1", [done.errand.id]);
-    // The one exemption: a run the ending itself interrupted (it was there when the errand ended; store.ts endErrand) — milestone 1's
-    // normal state just after an End, ended at its own end with nothing to carry over.
-    await db.query("update errands set ended_at = now() where id = $1", [ended.errand.id]);
+    await db.query("update errands set end_seq = 10 where id = $1", [done.errand.id]);
+    await runOf(done, { step: "report", report: "final", status: "running", covers: 10 });
+    expect((await db.query("select 1 from errand_owed where errand_id = $1", [done.errand.id])).rowCount).toBe(0);
+    await refused(3);
+    await endAllRuns();
+    // The reviewer's case (b): an `ended` errand whose final was queued in the End's own transaction (`created_at` = `ended_at`, one
+    // `now()`), interrupted later. Round 1's exemption (`created_at <= ended_at`) let it through; milestone 1 cannot complete it.
+    const ended = await seedErrand(app, { a, b, state: "done", opened: true });
+    await db.tx(async (t) => {
+      await t.query("update errands set state = 'ended', end_reason = 'withdrawn', ended_at = now(), end_seq = 0 where id = $1", [ended.errand.id]);
+      await runOf(ended, { step: "report", report: "final", status: "running" }, t);
+    });
+    expect((await db.query<{ same: boolean }>("select r.created_at = e.ended_at as same from agent_runs r join errands e on e.id = r.errand_id where e.id = $1", [ended.errand.id])).rows).toEqual([{ same: true }]);
+    await refused(3);
+    await db.query("update agent_runs set interrupted = 'agent_paused' where errand_id = $1", [ended.errand.id]);
+    await refused(3);
+    // Milestone 1's own state just after an End — a run the ending interrupted, still `running` — is refused too (round 1 exempted it):
+    // it is work in flight. Two errands at once are counted as two.
+    const before = await seedErrand(app, { a, b, state: "open" });
+    await runOf(before, { step: "step", turn: 1, status: "running" });
+    await db.query("update errands set state = 'ended', end_reason = 'withdrawn', ended_at = now() where id = $1", [before.errand.id]);
+    await db.query("update agent_runs set interrupted = 'agent_paused' where errand_id = $1", [before.errand.id]);
+    await refused(3, 2);
+    // The clean case: once every run has ended (finished or ended, the instance stopped), Down goes through, and Up again.
+    await endAllRuns();
     await undoMigration(url, NAME, sure);
+    expect(await last()).toBe("081_message_files");
+    expect(await column("errands", "initiator_owed")).toBe("text");
     await runMigrations(url, { quiet: true });
+    expect(await last()).toBe(NAME);
+  }, 120_000);
+
+  test("9: milestone 2's own state on any errand — consulting, a fuse's or a provisional settling, routing counted", async () => {
+    for (const set of ["consulting = 'initiator'", "fuse = 'turns'", "provisional = true", "unsure_run = 1", "initiator_consults = 1", "target_consults = 1"]) {
+      const s = await seedErrand(app, { a, b, state: "done", opened: true });
+      await db.query(`update errands set ${set} where id = $1`, [s.errand.id]);
+      await refused(9);
+      await db.query("update errands set consulting = null, fuse = null, provisional = false, unsure_run = 0, initiator_consults = 0, target_consults = 0 where id = $1", [s.errand.id]);
+    }
   }, 120_000);
 
   test("8: an obligation carrying what one marker cannot — a fixed endpoint, a refusal or a try, or a revision milestone 1 would not queue it at", async () => {
@@ -327,14 +364,14 @@ describe("082's Down refuses, naming the errand, while a row holds work mileston
       const done = await seedErrand(app, { a, b, state: "done", opened: true });
       await setOwed(db, done.errand.id, "initiator", "final");
       await db.query(`update errand_owed set ${set} where errand_id = $1`, [done.errand.id]);
-      await refused(8, done.errand.id);
+      await refused(8);
       await db.query("delete from errand_owed");
     }
     // An extension's row at the errand's revision + 1 is what milestone 1 queued: not refused for that.
     const open = await seedErrand(app, { a, b, state: "open" });
     await setOwed(db, open.errand.id, "initiator", "extension");
     await db.query("update errand_owed set revision = revision + 1 where errand_id = $1", [open.errand.id]);
-    await refused(8, open.errand.id);
+    await refused(8);
     await setOwed(db, open.errand.id, "initiator", null);
     await setOwed(db, open.errand.id, "initiator", "extension");
     await undoMigration(url, NAME, sure);
@@ -344,16 +381,16 @@ describe("082's Down refuses, naming the errand, while a row holds work mileston
   test("4: an extension not posted", async () => {
     const s = await seedErrand(app, { a, b, state: "open" });
     await db.query("insert into errand_extensions (errand_id, revision, call_seqs) values ($1, 1, '{3}')", [s.errand.id]);
-    await refused(4, s.errand.id);
+    await refused(4);
     await db.query("update errand_extensions set state = 'passed'");
-    await refused(4, s.errand.id);
+    await refused(4);
   }, 120_000);
 
   test("5: an open thread past one turn a side, or with routing counted", async () => {
     for (const set of ["initiator_turns = 2", "target_turns = 2", "unsure_run = 1", "initiator_consults = 1", "target_consults = 1"]) {
       const s = await seedErrand(app, { a, b, state: "open" });
       await db.query(`update errands set ${set} where id = $1`, [s.errand.id]);
-      await refused(5, s.errand.id);
+      await refused(5);
       await db.query("update errands set state = 'done' where id = $1", [s.errand.id]);
     }
   }, 120_000);
@@ -361,12 +398,12 @@ describe("082's Down refuses, naming the errand, while a row holds work mileston
   test("6: a report whose recorded endpoint is not what its run gives", async () => {
     const s = await seedErrand(app, { a, b, state: "open" });
     await db.query("insert into errand_reports (errand_id, side, n, kind, text, upto_seq) values ($1, 'initiator', 1, 'interim', 'x', 99)", [s.errand.id]);
-    await refused(6, s.errand.id);
+    await refused(6);
   }, 120_000);
 
   test("7: a delivery number above 32767", async () => {
     const s = await seedErrand(app, { a, b, state: "open" });
     await db.query("insert into errand_deliveries (errand_id, owner_id, agent_id, kind, code, n) values ($1, $2, $3, 'line', 'asks_you', 32768)", [s.errand.id, b.id, s.y]);
-    await refused(7, s.errand.id);
+    await refused(7);
   }, 120_000);
 });
