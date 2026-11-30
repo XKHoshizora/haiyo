@@ -42,6 +42,7 @@ import { decideProactive } from "./agents/proactive/decide.ts";
 import { createProactiveScheduler, type ProactiveScheduler } from "./agents/proactive/scheduler.ts";
 import { actOnTriggered } from "./agents/runs.ts";
 import { registerRunRoutes } from "./agents/run-routes.ts";
+import { registerExternalRoutes } from "./agents/external/routes.ts";
 import { registerAgentRoutes } from "./agents/routes.ts";
 import { registerMemoryRoutes } from "./memory/routes.ts";
 import { createAgentWorker, SHUTDOWN_GRACE_MS, within, type AgentWorker } from "./agents/runtime/worker.ts";
@@ -772,6 +773,8 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     ]);
   });
   registerRunRoutes(app, { readLimit: ownReads });
+  // External Agents' 留言 (task S4): without the external seam (`config.external`, S1) every Agent is in-site and has none.
+  registerExternalRoutes(app);
   registerPushRoutes(app);
   registerProviderRoutes(app, { allowInsecureLocal: options.allowInsecureLocal === true, readLimit: ownReads });
   registerModelRoutes(app);
