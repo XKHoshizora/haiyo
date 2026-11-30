@@ -1,50 +1,39 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
-  alignItems,
-  AUTHORITIES,
-  authorityOfCall,
-  callPart,
+  ASK_KINDS,
   canReply,
-  interjectionPart,
-  mayFold,
-  othersRunAutomatically,
-  ownerPart,
+  decideCall,
+  interjectionAsk,
+  ownersOwnWords,
   parseStanding,
-  releasePart,
+  partition,
   replyingFor,
-  retryPart,
-  retryRefusedByForm,
+  retryAsks,
+  standingKind,
   standingOf,
-  standingPart,
-  testPart,
-  validAsk,
-  type Authority,
+  type Ask,
+  type ErrandTuple,
   type ExternalSeam,
   type ExternalStanding,
-  type RecordedAsk,
 } from "../../src/agents/external/authority.ts";
 import { groupRunState, type Caller, type TriggeredBy } from "../../src/agents/runs.ts";
 
 /**
- * External Agents, task S3 (design 2026-12-01 revision 4, §2.3, ruling C; fix round 1): the rules of authority as pure functions — which
- * act or standing a call on an external Agent comes to, the fold rule and what a fold rests on, the frozen part each act makes and its
- * constructors, the 重试's and the interjection's part, the form's refusal, `canReply`, the standing handed in, and the `replying` state
- * (§2.5). The integration file (authority-runs.test.ts) holds runs.ts to them through the database.
+ * External Agents, task S3, fix round 2 (the root shape: one row per asked sequence, migration 083): THE evaluator (`partition`) and what
+ * is decided through it — a fresh call (`decideCall`), a 重试 (`retryAsks`) — as pure functions; the interjection's row; `canReply`, the
+ * standing handed in, the `replying` state (§2.5). Each rule here has a one-line mutation named in the S3 report that turns a test of this
+ * file or of authority-runs.test.ts red. The integration file holds runs.ts and the writer to them through the database.
  */
 
 const OWNER = "00000000-0000-4000-8000-0000000000aa";
 const MIA = "00000000-0000-4000-8000-0000000000bb";
 
-const standing = (over: Partial<ExternalStanding> = {}): ExternalStanding => ({
-  hosted: false,
-  billing: "subscription",
-  billingSeen: "subscription",
-  form: "full",
-  bound: true,
-  ...over,
-});
+const standing = (over: Partial<ExternalStanding> = {}): ExternalStanding => ({ hosted: false, billing: "subscription", billingSeen: "subscription", form: "full", bound: true, ...over });
 const SUBSCRIPTION = standing();
 const KEY = standing({ billing: "key", billingSeen: "key" });
+const KEY_UNSEEN = standing({ billing: "key", billingSeen: "unknown" });
+const KEY_ONLY = standing({ billing: "key", billingSeen: "key", form: "owner_only" });
 const HOSTED = standing({ hosted: true, billing: "vendor", billingSeen: "unknown" });
 
 const call = (by: Caller, triggeredBy: TriggeredBy) => ({ by, triggeredBy });
@@ -52,192 +41,136 @@ const ownersMessage = call({ id: OWNER, lane: "own" }, "human");
 const ownersRelay = call({ id: OWNER, lane: "own" }, "agent");
 const othersMessage = call({ id: MIA, lane: "others" }, "human");
 const othersRelay = call({ id: MIA, lane: "others" }, "agent");
-const nobodysRelay = call({ id: null, lane: "others" }, "agent");
-const queued = (authority: Authority | null, offered = false) => ({ authority, offered });
 
-const ask = (over: Partial<RecordedAsk> = {}): RecordedAsk => ({
-  id: "r",
-  producer: "external",
-  authority: "key_standing",
-  authorisedBy: null,
-  items: [],
-  standing: [],
-  releaseId: null,
-  conversationId: "c",
-  ownerId: OWNER,
-  caller: { id: MIA, lane: "others" },
-  callSeqs: null,
-  errandId: null,
-  offered: false,
-  ...over,
-});
+const ERRAND: ErrandTuple = { id: "00000000-0000-4000-8000-0000000000ee", step: "answer", report: null, turn: 2, revision: 1 };
+const row = (over: Partial<Ask> = {}): Ask => ({ seq: 10, rev: null, kind: "owner_message", authorisedBy: OWNER, caller: { id: OWNER, lane: "own" }, via: "human", errand: null, ...over });
+const ownerMsg = row();
+const ownerRelayOnKey = row({ seq: 11, kind: "key", authorisedBy: null, via: "agent" });
+const miaOnKey = row({ seq: 12, kind: "key", authorisedBy: null, caller: { id: MIA, lane: "others" } });
+const miaOnHosted = row({ seq: 13, kind: "hosted", authorisedBy: null, caller: { id: MIA, lane: "others" } });
+const seqsOf = (asks: readonly Ask[]) => asks.map((a) => a.seq);
+const split = (asks: Ask[], s: ExternalStanding) => {
+  const p = partition({ ownerId: OWNER, asks }, s);
+  return { run: seqsOf(p.run), wait: seqsOf(p.wait) };
+};
 
-describe("authorityOfCall: what a call on an external Agent comes to (§2.3's table)", () => {
-  it("the owner's own message is the owner's act, whatever the billing, the form or the family", () => {
-    for (const s of [SUBSCRIPTION, KEY, HOSTED, standing({ form: "owner_only" }), standing({ form: "unconfined" })]) {
-      expect(authorityOfCall(s, ownersMessage)).toBe("owner_message");
-    }
-  });
-
-  it("on a subscription anything else is a 留言: another person, any relay — the owner's own Agent relaying for the owner too", () => {
-    for (const c of [othersMessage, othersRelay, nobodysRelay, ownersRelay]) expect(authorityOfCall(SUBSCRIPTION, c)).toBe("waiting");
-  });
-
-  it("on a key, others' calls and relays run by the key's standing only while the self-check saw a key and the form is full", () => {
-    for (const c of [othersMessage, othersRelay, nobodysRelay, ownersRelay]) expect(authorityOfCall(KEY, c)).toBe("key_standing");
-    for (const s of [
-      standing({ billing: "key", billingSeen: "unknown" }),
-      standing({ billing: "key", billingSeen: "subscription" }),
-      standing({ billing: "subscription", billingSeen: "key" }),
-      standing({ billing: "key", billingSeen: "key", form: "owner_only" }),
-      standing({ billing: "key", billingSeen: "key", form: "unconfined" }),
-    ]) {
-      expect(othersRunAutomatically(s)).toBe(false);
-      expect(authorityOfCall(s, othersMessage)).toBe("waiting");
-    }
-  });
-
-  it("a hosted assistant answers anyone who may reach it by its standing; a reply nobody asked for is never an external Agent's", () => {
-    for (const c of [othersMessage, othersRelay, ownersRelay]) expect(authorityOfCall(HOSTED, c)).toBe("hosted_standing");
-    expect(authorityOfCall(KEY, call({ id: null, lane: "proactive" }, "human"))).toBe("none");
+describe("the kinds: one per row, the same list as migration 083's check", () => {
+  it("ASK_KINDS is exactly the kinds external_run_asks admits", () => {
+    const sql = readFileSync(new URL("../../migrations/083_external_run_asks.sql", import.meta.url), "utf8");
+    const listed = /kind text not null check \(kind in \(([^)]*)\)\)/.exec(sql)![1]!.split(",").map((k) => k.trim().replace(/'/g, ""));
+    expect([...ASK_KINDS].sort()).toEqual(listed.sort());
   });
 });
 
-describe("mayFold: what may fold into a queued external run, and what the fold rests on (§2.3 Folding)", () => {
-  it("into the owner's message run: the owner's own message as the act; on a subscription nothing else", () => {
-    expect(mayFold(SUBSCRIPTION, queued("owner_message"), ownersMessage)).toBe("act");
-    for (const c of [ownersRelay, othersMessage, othersRelay]) expect(mayFold(SUBSCRIPTION, queued("owner_message"), c)).toBeNull();
-  });
-
-  it("on a key or hosted, the owner's own relay folds into the owner's run only as RESTING ON THE STANDING, never as the owner's act", () => {
-    expect(mayFold(KEY, queued("owner_message"), ownersRelay)).toBe("standing");
-    expect(mayFold(HOSTED, queued("owner_message"), ownersRelay)).toBe("standing");
-  });
-
-  it("into a standing's run: a call the SAME standing covers now; a key's never satisfies a hosted one's, nor the other way, nor a lost one", () => {
-    expect(mayFold(KEY, queued("key_standing"), othersMessage)).toBe("act");
-    expect(mayFold(HOSTED, queued("hosted_standing"), othersMessage)).toBe("act");
-    expect(mayFold(HOSTED, queued("key_standing"), othersMessage)).toBeNull();
-    expect(mayFold(KEY, queued("hosted_standing"), othersMessage)).toBeNull();
-    expect(mayFold(standing({ billing: "key", billingSeen: "subscription" }), queued("key_standing"), othersMessage)).toBeNull();
-  });
-
-  it("an offered run takes nothing more, whatever its authority", () => {
-    for (const a of ["owner_message", "key_standing", "hosted_standing"] as const) {
-      expect(mayFold(KEY, queued(a, true), ownersMessage)).toBeNull();
-      expect(mayFold(HOSTED, queued(a, true), othersMessage)).toBeNull();
-    }
-  });
-
-  it("a run of any other act — an errand, a release, a 重试, a schedule, an interjection, the test turn — or none recorded is not foldable", () => {
-    const others = AUTHORITIES.filter((a) => a !== "owner_message" && a !== "key_standing" && a !== "hosted_standing");
-    expect(others).toEqual(["owner_errand", "owner_release", "owner_retry", "owner_schedule", "owner_interjection", "test"]);
-    for (const a of [...others, null] as Array<Authority | null>) {
-      for (const s of [SUBSCRIPTION, KEY, HOSTED]) expect(mayFold(s, queued(a), ownersMessage)).toBeNull();
-    }
+describe("standingKind: the standing others' calls run under now — key ≠ hosted ≠ subscription", () => {
+  it("hosted for a hosted assistant; key only declared key, SEEN key, in the full form; none otherwise", () => {
+    expect([HOSTED, KEY, KEY_UNSEEN, KEY_ONLY, SUBSCRIPTION, standing({ billing: "subscription", billingSeen: "key" })].map(standingKind)).toEqual([
+      "hosted",
+      "key",
+      null,
+      null,
+      null,
+      null,
+    ]);
   });
 });
 
-describe("the frozen ask (ruling C): what each act authorises, and only what its constructor allows", () => {
-  it("a call's run: the owner's act names the owner, a standing nobody; the relays beside the owner's message rest on the standing", () => {
-    expect(callPart("owner_message", OWNER, [17], [18])).toEqual({ authority: "owner_message", authorisedBy: OWNER, items: [{ seq: 17, rev: null }], standing: [18], releaseId: null });
-    expect(callPart("key_standing", OWNER, [17, 120])).toMatchObject({ authority: "key_standing", authorisedBy: null, standing: [] });
-    expect(callPart("hosted_standing", OWNER, [9])).toMatchObject({ authorisedBy: null });
+describe("partition — THE evaluator: which rows may run now", () => {
+  it("an owner's act always runs in the full form, whatever the billing", () => {
+    for (const s of [SUBSCRIPTION, KEY, HOSTED, KEY_UNSEEN]) expect(split([ownerMsg, row({ seq: 20, kind: "owner_release", rev: 3, caller: { id: MIA, lane: "others" } })], s)).toEqual({ run: [10, 20], wait: [] });
   });
 
-  it("each constructor takes only its own authorities: no ownerless release, no standing named an owner's act, no release id missing", () => {
-    expect(() => standingPart("owner_message" as never, [1])).toThrow();
-    expect(() => ownerPart("owner_release" as never, OWNER, [{ seq: 1, rev: 1 }])).toThrow();
-    expect(() => ownerPart("key_standing" as never, OWNER, [{ seq: 1, rev: null }])).toThrow();
-    expect(() => ownerPart("owner_message", "", [{ seq: 1, rev: null }])).toThrow();
-    expect(() => ownerPart("owner_retry", OWNER, [{ seq: 1, rev: null }], [2])).toThrow();
-    expect(() => releasePart("", "rel", [{ seq: 1, rev: 1 }])).toThrow();
-    expect(() => releasePart(OWNER, "", [{ seq: 1, rev: 1 }])).toThrow();
-    expect(releasePart(OWNER, "rel", [{ seq: 1, rev: 4 }])).toMatchObject({ authority: "owner_release", authorisedBy: OWNER, releaseId: "rel" });
-    expect(testPart(OWNER, [3])).toMatchObject({ authority: "test", authorisedBy: OWNER });
+  it("a standing's row runs only under the SAME standing now: key under key; never under hosted or a subscription — and hosted only under hosted", () => {
+    expect(split([ownerRelayOnKey, miaOnKey, miaOnHosted], KEY)).toEqual({ run: [11, 12], wait: [13] });
+    expect(split([ownerRelayOnKey, miaOnKey, miaOnHosted], HOSTED)).toEqual({ run: [13], wait: [11, 12] });
+    expect(split([ownerRelayOnKey, miaOnKey, miaOnHosted], SUBSCRIPTION)).toEqual({ run: [], wait: [11, 12, 13] });
+    expect(split([ownerRelayOnKey, miaOnKey], KEY_UNSEEN)).toEqual({ run: [], wait: [11, 12] });
   });
 
-  it("items keep their own revisions when sorted; one seq at two revisions is refused", () => {
-    expect(alignItems([{ seq: 12, rev: 3 }, { seq: 9, rev: 5 }, { seq: 12, rev: 3 }])).toEqual({ seqs: [9, 12], revs: [5, 3] });
-    expect(alignItems([{ seq: 4, rev: null }, { seq: 2, rev: null }])).toEqual({ seqs: [2, 4], revs: null });
-    expect(alignItems([{ seq: 4, rev: null }, { seq: 2, rev: 7 }])).toEqual({ seqs: [2, 4], revs: [7, null] });
-    expect(() => alignItems([{ seq: 4, rev: 1 }, { seq: 4, rev: 2 }])).toThrow();
-  });
-
-  it("重试: exactly what the failed run was asked of the calls that still stand, each at its revision; nothing left, no part", () => {
-    const failed = ask({ items: [{ seq: 9, rev: 1 }, { seq: 12, rev: 3 }, { seq: 101, rev: null }], standing: [130] });
-    expect(retryPart(OWNER, failed, [12, 101, 130, 140])).toEqual({
-      authority: "owner_retry",
-      authorisedBy: OWNER,
-      items: [
-        { seq: 12, rev: 3 },
-        { seq: 101, rev: null },
-        { seq: 130, rev: null },
-      ],
-      standing: [],
-      releaseId: null,
-    });
-    expect(retryPart(OWNER, failed, [140])).toBeNull();
-  });
-
-  it("a recorded ask a retry may reproduce: an external run's with an authority and something asked", () => {
-    expect(validAsk(ask({ items: [{ seq: 1, rev: null }] }))).toBe(true);
-    expect(validAsk(ask({ items: [] }))).toBe(false);
-    expect(validAsk(ask({ authority: null, items: [{ seq: 1, rev: null }] }))).toBe(false);
-    expect(validAsk(ask({ producer: "site", items: [{ seq: 1, rev: null }] }))).toBe(false);
-    expect(validAsk(null)).toBe(false);
-  });
-
-  it("an interjection: the replaced run's part (its revisions kept) and the owner's message", () => {
-    expect(interjectionPart(OWNER, ask({ items: [{ seq: 1, rev: 2 }, { seq: 11, rev: 2 }] }), 105)).toEqual({
-      authority: "owner_interjection",
-      authorisedBy: OWNER,
-      items: [
-        { seq: 1, rev: 2 },
-        { seq: 11, rev: 2 },
-        { seq: 105, rev: null },
-      ],
-      standing: [],
-      releaseId: null,
-    });
-    expect(interjectionPart(OWNER, null, 105)).toMatchObject({ items: [{ seq: 105, rev: null }] });
-  });
-
-  it("仅主人 binds every release: in owner_only and unconfined only the owner's own words are re-asked — never by lane alone", () => {
+  it("in a reduced form an owner's act runs only for the owner's own words — never someone else's call, never the owner's own Agent's relay (lane own too)", () => {
+    const retriedMia = row({ seq: 30, kind: "owner_retry", caller: { id: MIA, lane: "others" } });
+    const retriedRelay = row({ seq: 31, kind: "owner_retry", via: "agent" });
+    const retriedWords = row({ seq: 32, kind: "owner_retry" });
+    const ownErrand = row({ seq: 33, kind: "owner_errand", via: "agent", errand: ERRAND });
     for (const form of ["owner_only", "unconfined"] as const) {
-      expect(retryRefusedByForm(standing({ form }), false)).toBe(true);
-      expect(retryRefusedByForm(standing({ form }), true)).toBe(false);
+      expect(split([ownerMsg, retriedMia, retriedRelay, retriedWords, ownErrand], standing({ ...KEY, form }))).toEqual({ run: [10, 32, 33], wait: [30, 31] });
     }
-    expect(retryRefusedByForm(KEY, false)).toBe(false);
+    expect([ownerMsg, retriedMia, retriedRelay, ownErrand].map((a) => ownersOwnWords(a, OWNER))).toEqual([true, false, false, true]);
+  });
+});
+
+describe("decideCall: a fresh call, by THE evaluator on the row it would write", () => {
+  it("the owner's own message is an owner_message row signed by the owner, whatever the billing, the form or the family", () => {
+    for (const s of [SUBSCRIPTION, KEY, HOSTED, KEY_ONLY]) expect(decideCall(s, OWNER, ownersMessage, 7)).toEqual(row({ seq: 7 }));
+  });
+
+  it("anyone else's call and any relay — the owner's own Agent relaying for the owner too — is a row of the standing now, nobody's act", () => {
+    expect(decideCall(KEY, OWNER, othersMessage, 7)).toEqual(row({ seq: 7, kind: "key", authorisedBy: null, caller: { id: MIA, lane: "others" } }));
+    expect(decideCall(KEY, OWNER, ownersRelay, 7)).toEqual(row({ seq: 7, kind: "key", authorisedBy: null, via: "agent" }));
+    expect(decideCall(HOSTED, OWNER, othersRelay, 7)).toMatchObject({ kind: "hosted", authorisedBy: null, via: "agent" });
+  });
+
+  it("with no standing now (a subscription, a key unseen, a reduced form) it is a 留言; a reply nobody asked for is none", () => {
+    for (const s of [SUBSCRIPTION, KEY_UNSEEN, KEY_ONLY]) for (const c of [othersMessage, othersRelay, ownersRelay]) expect(decideCall(s, OWNER, c, 7)).toBe("waiting");
+    expect(decideCall(KEY, OWNER, call({ id: null, lane: "proactive" }, "agent"), 7)).toBe("none");
+  });
+});
+
+describe("retryAsks: the owner's 重试 copies the failed run's rows as the owner's act, checked by THE evaluator", () => {
+  const failed = [row({ seq: 10, rev: 4, kind: "key", authorisedBy: null, caller: { id: MIA, lane: "others" } }), row({ seq: 11, kind: "key", authorisedBy: null, caller: { id: MIA, lane: "others" } })];
+
+  it("copies the rows still standing — seq, revision, caller, whose message and errand kept — as owner_retry signed by the owner", () => {
+    expect(retryAsks(OWNER, failed, new Set([10, 11]), false, SUBSCRIPTION)).toEqual({
+      asks: [row({ seq: 10, rev: 4, kind: "owner_retry", caller: { id: MIA, lane: "others" } }), row({ seq: 11, kind: "owner_retry", caller: { id: MIA, lane: "others" } })],
+    });
+    expect(retryAsks(OWNER, failed, new Set([11]), false, KEY)).toEqual({ asks: [row({ seq: 11, kind: "owner_retry", caller: { id: MIA, lane: "others" } })] });
+  });
+
+  it("a 重试 of a 重试 copies the same rows again — never fewer", () => {
+    const first = retryAsks(OWNER, failed, new Set([10, 11]), false, KEY);
+    if (!("asks" in first)) throw new Error("refused");
+    expect(retryAsks(OWNER, first.asks, new Set([10, 11]), false, KEY)).toEqual(first);
+  });
+
+  it("nothing standing, or a later run answered one of them: nothing_to_retry; a reduced form and someone else's call: owner_only", () => {
+    expect(retryAsks(OWNER, failed, new Set([]), false, KEY)).toEqual({ refused: "nothing_to_retry" });
+    expect(retryAsks(OWNER, [], new Set([10]), false, KEY)).toEqual({ refused: "nothing_to_retry" });
+    expect(retryAsks(OWNER, failed, new Set([10, 11]), true, KEY)).toEqual({ refused: "nothing_to_retry" });
+    expect(retryAsks(OWNER, failed, new Set([10, 11]), false, KEY_ONLY)).toEqual({ refused: "owner_only" });
+    expect(retryAsks(OWNER, [ownerMsg], new Set([10]), false, KEY_ONLY)).toEqual({ asks: [row({ kind: "owner_retry" })] });
+  });
+});
+
+describe("the interjection's row", () => {
+  it("is the owner's message against the cancelled ANSWER's caller and errand turn; any other step is refused", () => {
+    expect(interjectionAsk(OWNER, { caller: { id: MIA, lane: "own" }, errand: ERRAND }, 40)).toEqual(
+      row({ seq: 40, kind: "owner_interjection", caller: { id: MIA, lane: "own" }, errand: ERRAND }),
+    );
+    for (const step of ["opening", "extension", "step", "report"] as const) {
+      expect(() => interjectionAsk(OWNER, { caller: { id: MIA, lane: "own" }, errand: { ...ERRAND, step } }, 40)).toThrow();
+    }
   });
 });
 
 describe("canReply, the standing handed in, and the replying state", () => {
   it("canReply(agent) — one signature: an in-site Agent while it has a model; an external one while it is bound, whatever its model", () => {
-    expect(canReply({ model: { source: "site" } })).toBe(true);
-    expect(canReply({ model: null })).toBe(false);
-    expect(canReply({ model: null, external: null })).toBe(false);
-    expect(canReply({ model: null, external: standing({ bound: true }) })).toBe(true);
-    expect(canReply({ model: { source: "site" }, external: standing({ bound: false }) })).toBe(false);
+    expect([canReply({ model: "m" }), canReply({ model: null }), canReply({ model: "m", external: null })]).toEqual([true, false, true]);
+    expect([canReply({ model: null, external: KEY }), canReply({ model: "m", external: standing({ bound: false }) })]).toEqual([true, false]);
   });
 
   it("the standing is a value on the Agent's row: none without a seam (no lookup); with a seam a row that carries none is a wiring error", () => {
     const seam = {} as ExternalSeam;
-    expect(standingOf({ id: "a" }, undefined)).toBeNull();
     expect(standingOf({ id: "a", external: KEY }, undefined)).toBeNull();
-    expect(standingOf({ id: "a", external: KEY }, seam)).toBe(KEY);
+    expect(standingOf({ id: "a", external: KEY }, seam)).toEqual(KEY);
     expect(standingOf({ id: "a", external: null }, seam)).toBeNull();
     expect(() => standingOf({ id: "a" }, seam)).toThrow();
-    expect(parseStanding({ ...KEY })).toEqual(KEY);
-    expect(parseStanding(null)).toBeNull();
-    expect(() => parseStanding({ ...KEY, form: "half" })).toThrow();
+    expect(parseStanding(JSON.parse(JSON.stringify(HOSTED)))).toEqual(HOSTED);
+    expect(() => parseStanding({ ...KEY, billing: "free" })).toThrow();
   });
 
   it("members see an external Agent replying only once its run is running (§2.5); an in-site run's state is unchanged", () => {
-    expect([replyingFor("queued", "external"), replyingFor("running", "external")]).toEqual([false, true]);
-    expect([replyingFor("queued", "site"), replyingFor("queued", undefined), replyingFor("running", null)]).toEqual([true, true, true]);
-    const row = (status: "queued" | "running", producer?: string) => ({ status, dismissed_at: null, lane: "others" as const, producer });
-    expect([groupRunState(row("queued", "external"), "member"), groupRunState(row("running", "external"), "member")]).toEqual([null, "replying"]);
-    expect([groupRunState(row("queued"), "member"), groupRunState(row("queued", "site"), "owner")]).toEqual(["replying", "replying"]);
+    expect([replyingFor("queued", true), replyingFor("running", true), replyingFor("queued", false)]).toEqual([false, true, true]);
+    const r = { status: "queued" as const, dismissed_at: null, lane: "others" as const };
+    expect([groupRunState({ ...r, external: true }, "member"), groupRunState(r, "member")]).toEqual([null, "replying"]);
   });
 });
