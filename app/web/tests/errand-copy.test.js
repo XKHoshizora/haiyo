@@ -53,8 +53,11 @@ describe("errandCopy", () => {
 
   test("lineText says the service's sentence for every LineCode (the two lists compared)", () => {
     const { lines, codes } = serviceLines();
-    // (13 since integration part 2, seam 5: `too_long`.)
-    expect(codes.length).toBe(13);
+    // (13 since integration part 2, seam 5: `too_long`; 27 since milestone 2's S0a, its 14 new lines.)
+    expect(codes.length).toBe(27);
+    for (const code of ["provisional", "provisional_b", "fuse_turns", "fuse_hours", "done_b", "ended_b", "points_self", "share_self", "privacy_spent", "peer_stopped", "stopped_b", "no_summary", "no_summary_b", "late_spent"]) {
+      expect([code, codes.includes(code)]).toEqual([code, true]);
+    }
     expect(Object.keys(lines).sort()).toEqual([...codes].sort());
     expect([...copy.LINE_CODES].sort()).toEqual([...codes].sort());
     const fill = (t) => t.replace(/\{([ABXY])\}/g, (_, k) => NAMES[k.toLowerCase()]);
