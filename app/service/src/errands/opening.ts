@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import type { FastifyBaseLogger } from "fastify";
 import type { EndedRuns } from "../agents/group-leave.ts";
 import { lockAgents } from "../agents/store.ts";
@@ -6,15 +5,15 @@ import type { Config } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
 import { ensureSocial, lockConversation } from "../conversations/store.ts";
 import type { Db, Tx } from "../db.ts";
-import { exactTs, lockHearsay, lockRoom } from "../memory/write.ts";
+import { exactTs } from "../memory/write.ts";
 import { insertMessage, MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage } from "../messages/model.ts";
 import type { Notifier } from "../push/notify.ts";
 import { addContact } from "../social/agent-contacts.ts";
 import type { SocialEvents } from "../social/events.ts";
-import { lockPairs, orderedPair } from "../social/pair.ts";
 import { closedBySubject, reach } from "../social/reach.ts";
+import { acceptedPrefix, basisHash, lockContacts, lockForPost, lockMemoryOf } from "./basis.ts";
 import { deliverCardIn, publishDelivered, republishCards, type DeliverDeps } from "./deliver.ts";
-import { guardHit, guardState, reveals, type GuardDeps, type GuardItem, type GuardState } from "./guard.ts";
+import { guardHit, guardState, reveals, type GuardDeps, type GuardItem } from "./guard.ts";
 import type { AfterCommit } from "./seams.ts";
 import { addDelivery, cardVersion, countMessage, endErrand, errandOfRun, lockErrand, owe, queueTurn, readErrand, stopListening, takeOwed, touchErrand } from "./store.ts";
 import type { EndCause, EndReason, ErrandRow, QueuedTurn, Side } from "./types.ts";
@@ -66,22 +65,6 @@ export interface SendNow {
 }
 
 export type PostOutcome = "posted" | "early" | "not_holding" | "needs_approval" | "declined" | "unavailable" | "redrafted" | "private";
-
-/**
- * The locks the post and 撤回 begin with (X18, PA-I1): the pair locks of (A, B) and (X, Y) → S's row when the pair has one → both Agents'
- * rows in one statement (then contacts, the errand, runs). The pair's S as it stands, or null.
- */
-async function lockForPost(t: Tx, e: Pick<ErrandRow, "ownerId" | "targetOwnerId" | "initiatorId" | "targetId">): Promise<string | null> {
-  await lockPairs(t, [
-    [e.ownerId, e.targetOwnerId],
-    [e.initiatorId, e.targetId],
-  ]);
-  const [lo, hi] = orderedPair(e.initiatorId, e.targetId);
-  const s = (await t.query<{ conversation_id: string }>("select conversation_id from social_pairs where a_id = $1 and b_id = $2", [lo, hi])).rows[0]?.conversation_id ?? null;
-  if (s !== null) await lockConversation(t, s);
-  await lockAgents(t, [e.initiatorId, e.targetId]);
-  return s;
-}
 
 /**
  * `postOpening(errandId, press?)` (A9; "The opening run", 4; fix round 3, rulings 1, 4, 5): the service's own post of a held opening, one
@@ -144,13 +127,9 @@ export async function postOpening(deps: PostDeps, errandId: string, press?: Send
     published = null;
     ended = null;
     const existing = await lockForPost(t, head);
-    // The contacts before the errand (the plan's lock order, ruling 5): the row for X on Y and Y's row for A, as the add flow locks them.
-    if (cross) {
-      await t.query("select 1 from agent_contacts where agent_id = $1 and subject_id = any($2::uuid[]) order by subject_id for update", [
-        head.targetId,
-        [head.initiatorId, head.ownerId],
-      ]);
-    }
+    // The contacts before the errand (the plan's lock order, ruling 5): the row for X on Y and Y's row for A, as the add flow locks them
+    // (a cross-owner errand's only: basis.ts `lockContacts`).
+    await lockContacts(t, head);
     const e = await lockErrand(t, errandId);
     // The asking side's memory (fix round 4, A1 a): A's room → X's room → X's hearsay, the memory write path's locks in its order, held to
     // the commit — no note or hearsay item the post re-reads below changes between that read and the opening's message.
@@ -422,36 +401,14 @@ export async function answerVault(deps: PostDeps, errandId: string, byId: string
 /** Of the guard's items, those `text` hits verbatim (each item alone): what the ladder's second hit offers on the vault card. */
 const guardHits = (text: string, items: readonly GuardItem[]): GuardItem[] => items.filter((i) => guardHit(text, [i]));
 
-// ---------- what an accepted opening rests on (fix round 3, ruling 1)
+// ---------- what an accepted opening rests on (fix round 3, ruling 1; its record's key and hash are basis.ts's `acceptedPrefix`, `basisHash`)
 
-/**
- * `errand_marks` keys of an accepted opening's basis: `errand-accepted:<errand id>:<sha-256 of the basis>`. WHERE: these want columns
- * (`errands.accepted_revision`, and per listed note `errand_notes.accepted_version`, `accepted_vault`); migration 079 is Step 0's and
- * frozen, so until they exist the record is kept in `errand_marks` (079's free key table, as askback.ts keeps its record), written in the
- * transaction that records `holding` and read by the post under its locks.
- */
-const acceptedPrefix = (errandId: string): string => `errand-accepted:${errandId}:`;
 /**
  * `errand_marks` key: run `runId` has had its one answer (fix round 4, A3) — its first attempt refused and the rewrite owed, OR its opening
  * accepted and held. Either way the run is spent: no second call of it is ever accepted, whatever the errand's state comes back to (a post
  * that finds the basis moved returns the errand to `drafting` at attempt 2 while this run may still be running).
  */
 const spentKey = (runId: string): string => `errand-rewritten:${runId}`;
-
-/**
- * The record of one snapshot of what an opening's checks are taken against (`guardState`; fix round 4, A1 b–d), hashed (sha-256): the
- * disclosure revision; every note the errand lists at it (`use`, `typed`, `named`, `said`) with its kind, id, how, listed version, version
- * now and vault state now (null when gone); the SET of unreleased items (A's and X's unreleased vault notes, X's hearsay) each with its
- * version and whether the site judge reads it (`unjudged`, which the account's `new_notes` moves); and the asking side's memory undos
- * (`undone`, which only grows: an undo that puts an old version back is a change). Equal records: nothing the checks read has moved, in
- * any way, since — an item added, gone, edited, released, moved into or out of the vault, a note listed differently, the revision, an undo.
- */
-function basisHash(s: Pick<GuardState, "revision" | "listed" | "items" | "undone" | "access">): string {
-  const items = s.items.map((i) => [i.kind, i.id, i.version, i.unjudged] as const).sort((x, y) => (`${x[0]}:${x[1]}` < `${y[0]}:${y[1]}` ? -1 : 1));
-  // (Integration part 3, item 3: X's memory permission, `access`, which decides what of the listed notes the disclosed set supplies.)
-  const body = JSON.stringify([s.revision, s.listed.map((l) => [l.kind, l.id, l.how, l.listedVersion, l.version, l.vault]), items, s.undone, s.access]);
-  return createHash("sha256").update(body, "utf8").digest("hex");
-}
 
 /**
  * Records the basis of errand `errandId` (any older record replaced), in the caller's transaction: what `acceptOpening` writes with
@@ -461,17 +418,6 @@ function basisHash(s: Pick<GuardState, "revision" | "listed" | "items" | "undone
 export async function recordAccepted(t: Pick<Db, "query">, errandId: string, at: Date, basis?: string): Promise<void> {
   await t.query("delete from errand_marks where starts_with(key, $1)", [acceptedPrefix(errandId)]);
   await t.query("insert into errand_marks (key, at) values ($1, $2)", [acceptedPrefix(errandId) + (basis ?? basisHash(await guardState(t, errandId))), at]);
-}
-
-/**
- * The memory locks of the asking side, in the memory write path's own order (memory/apply.ts `loadState`, memory/routes.ts): A's room →
- * X's room → X's hearsay. Every writer of a note or hearsay item the post re-reads holds one of them while it writes (memory/write.ts
- * `lockRoom`, `lockHearsay`), so under them nothing the post reads can change until it commits.
- */
-async function lockMemoryOf(t: Tx, e: Pick<ErrandRow, "ownerId" | "initiatorId">): Promise<void> {
-  await lockRoom(t, { kind: "owner", ownerId: e.ownerId });
-  await lockRoom(t, { kind: "self", agentId: e.initiatorId });
-  await lockHearsay(t, e.initiatorId);
 }
 
 /**
