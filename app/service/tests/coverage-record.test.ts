@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ALBUM_NOTE, ContextPlan } from "../src/agents/runtime/context.ts";
 import { fileSpec, READ_FILE } from "../src/agents/tools/file.ts";
 import { attachmentCoverageSchema, storedFilesProblem } from "../src/messages/model.ts";
+import { estimateTokens } from "../src/metering/tokens.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { latestRunId, mustCreateAgent, PNG } from "./helpers/agents.ts";
 import { useProbeBlobs } from "./helpers/blobs.ts";
@@ -252,8 +253,14 @@ describe("the coverage record", () => {
     expect(gateway.calls[next]!.systemWithoutTools).toContain(ALBUM_NOTE);
   });
 
-  it("read_file's instructions name an album's files[].ref beside a single file's file.ref", () => {
-    expect(fileSpec.description).toContain("file 的 ref");
-    expect(fileSpec.description).toContain("files 里的 ref");
+  it("read_file's instructions name an album's files[].ref beside a single file's file.ref, and are no longer than before albums", () => {
+    expect(fileSpec.description).toContain("file 或 files 的 ref");
+    // The description before albums (40fd7def): what every reply offered tools reserved and held for it. The new one takes no more, so
+    // no request that fitted before loses its tools or its history.
+    const BEFORE =
+      "读对话里一个文本文件的内容，用文件编号（对话里文件名前面的那个，或查找结果里 file 的 ref，原样照抄；只写 f1 这样的编号也行）。图片和 PDF 读不了。一次读一部分：还有没读的时候会给出 next，用 from 接着读。";
+    const bytes = (spec: object) => Buffer.byteLength(JSON.stringify(spec), "utf8");
+    expect(bytes(fileSpec)).toBeLessThanOrEqual(bytes({ ...fileSpec, description: BEFORE }));
+    expect(estimateTokens(JSON.stringify(fileSpec), 1.5)).toBeLessThanOrEqual(estimateTokens(JSON.stringify({ ...fileSpec, description: BEFORE }), 1.5));
   });
 });

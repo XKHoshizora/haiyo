@@ -35,7 +35,8 @@ export const READ_ON = "只读了一部分，可以用 from 接着读。";
 export const fileSpec: ToolSpec = {
   name: READ_FILE,
   description:
-    "读对话里一个文本文件的内容，用文件编号（对话里文件名前面的那个，或查找结果里 file 的 ref、files 里的 ref，原样照抄；只写 f1 这样的编号也行）。图片和 PDF 读不了。一次读一部分：还有没读的时候会给出 next，用 from 接着读。",
+    // (No longer than before albums, 40fd7def: every reply offered tools reserves and holds it — coverage-record.test.ts.)
+    "读对话里一个文本文件的内容，用文件编号（对话里文件名前面的那个，或查找结果里 file 或 files 的 ref，原样照抄；只写 f1 也行）。图片和 PDF 读不了。一次读一部分：还有没读的时候会给出 next，用 from 接着读。",
   parameters: {
     type: "object",
     properties: {
