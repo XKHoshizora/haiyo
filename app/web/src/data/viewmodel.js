@@ -72,6 +72,8 @@ function quoteView(replyTo, alias, proposalAt = () => false) {
     text: replyTo.text || ((replyTo.kind ?? "text") === "text" && proposalAt(replyTo.seq) ? PROPOSAL_ONLY : replyTo.text ?? ""),
     kind: replyTo.kind ?? "text",
     attachmentName: replyTo.attachmentName ?? null,
+    // A quote of an album (2-10 files): how many it has (its `text` is then the caption alone); absent for one file.
+    ...(albumCount(replyTo.attachmentCount) ? { attachmentCount: replyTo.attachmentCount } : {}),
     // The quoted message's mentions that lie inside the preview (the wire sends them, to whoever may see the quote), for the one drawn-text function.
     mentions: mentionsIn(replyTo.text ?? "", replyTo.mentions).map((x) => ({ ...x, id: alias(x.id) })),
   };
@@ -80,6 +82,28 @@ function quoteView(replyTo, alias, proposalAt = () => false) {
 function attachmentView(a) {
   return a ? { id: a.id, name: a.name, size: a.size, inline: Boolean(a.inline), url: attachmentUrl(a.id), mime: typeof a.mime === "string" ? a.mime : null } : null;
 }
+
+// ───────── several files in one message (an album: design 2026-12-01 §4.4)
+//
+// The wire of an album: `attachments` (2-10 files, the sender's order), `caption` (the words alone, maybe empty), `text` = caption + a
+// hint for readers older than albums (「（共 N 个附件，刷新页面查看全部）」) and `attachment` = the first file, for those readers too. This
+// client reads `attachments` and `caption` — never `text` — and draws every file. A message of one file is read as before.
+
+/** How many files one message may carry (the service's ATTACHMENTS_MAX), and the fewest that make an album. */
+const ALBUM_MAX = 10;
+const ALBUM_MIN = 2;
+const albumCount = (n) => Number.isInteger(n) && n >= ALBUM_MIN && n <= ALBUM_MAX;
+const isFileRef = (a) => a !== null && typeof a === "object" && typeof a.id === "string" && typeof a.name === "string";
+
+/** An album's files as the wire lists them (`attachments`, at least two that are files), else null: a message of one file or none. */
+function albumFiles(m) {
+  if (m.kind !== "file" || !Array.isArray(m.attachments)) return null;
+  const files = m.attachments.filter(isFileRef).slice(0, ALBUM_MAX);
+  return files.length >= ALBUM_MIN ? files : null;
+}
+
+/** What an album reads as where its words are shown outside its bubble (the reply chip): its caption, or how many files it has. */
+const albumWords = (caption, n) => caption || `${n} 个附件`;
 
 function systemView(system, alias) {
   if (!system) return null;
@@ -520,6 +544,57 @@ function refusedLines(refused, nameOf) {
   });
 }
 
+/** Why a reply's model did not look at a file (`coverage[].reasons`, the service's), as the asker's line says it — in this order. */
+const COVERAGE_PHRASES = {
+  budget: "放不下（这次对话内容太多）",
+  call_bytes: "超出一次能看的总量（20 MB）",
+  images_max: "超出一次能看的 10 张图片",
+  image_size: "图片超过 5 MB",
+  image_format: "图片格式看不了",
+  no_vision: "图片当前模型看不了",
+  pdf_size: "PDF 超过 10 MB",
+  no_pdf: "PDF 当前模型读不了",
+  text_budget: "文字超出一次能读的总量",
+  not_text: "内容不是文字，看不了",
+  read_failed: "暂时读不出来",
+};
+const TRUNCATED_PHRASE = "只看了前一部分";
+const count = (n, min = 0) => Number.isInteger(n) && n >= min;
+
+/** One entry of `coverage` as `{n, looked, truncated, omitted, groups}`, or null when it is not one (its counts must add up to `n`). */
+function coverageEntry(c) {
+  if (!c || typeof c !== "object" || !Number.isInteger(c.n) || c.n < 1 || c.n > ALBUM_MAX || !count(c.shown) || !count(c.truncated)) return null;
+  if (!c.reasons || typeof c.reasons !== "object" || Array.isArray(c.reasons)) return null;
+  const counts = Object.values(c.reasons);
+  if (!counts.every((k) => count(k, 1))) return null;
+  const omitted = counts.reduce((a, b) => a + b, 0);
+  if (c.shown + c.truncated + omitted !== c.n) return null;
+  const groups = Object.entries(COVERAGE_PHRASES).flatMap(([reason, phrase]) => (count(c.reasons[reason], 1) ? [`${c.reasons[reason]} 个${phrase}`] : []));
+  return { n: c.n, looked: c.shown + c.truncated, truncated: c.truncated, omitted, groups, reasons: c.reasons };
+}
+
+/**
+ * The asker's quiet lines under a reply (`coverage`: what its model looked at of the files of their messages; the service sends it to
+ * the sender of those messages alone, design §6.4), one a message: 「只看了 k/N 个附件：2 个PDF 超过 10 MB，1 个暂时读不出来」, or
+ * 「N 个附件都看了，其中 t 个只看了前一部分」; for a single file 「这个附件没看：…」 / 「这个附件只看了前一部分」. A message all of whose files
+ * were looked at says nothing, nor does an entry whose counts do not add up; a reason this client does not know is counted, not named.
+ */
+export function coverageLines(coverage) {
+  if (!Array.isArray(coverage)) return [];
+  return coverage.flatMap((raw) => {
+    const c = coverageEntry(raw);
+    if (!c || (c.omitted === 0 && c.truncated === 0)) return [];
+    if (c.n === 1) {
+      if (c.truncated === 1) return [`这个附件${TRUNCATED_PHRASE}`];
+      const [reason] = Object.keys(c.reasons);
+      return [Object.hasOwn(COVERAGE_PHRASES, reason) ? `这个附件没看：${COVERAGE_PHRASES[reason]}` : "这个附件没看"];
+    }
+    if (c.omitted === 0) return [`${c.n} 个附件都看了，其中 ${c.truncated} 个${TRUNCATED_PHRASE}`];
+    const groups = c.truncated > 0 ? [...c.groups, `${c.truncated} 个${TRUNCATED_PHRASE}`] : c.groups;
+    return [`只看了 ${c.looked}/${c.n} 个附件${groups.length > 0 ? `：${groups.join("，")}` : ""}`];
+  });
+}
+
 /**
  * The ids of the errands' threads (S) my own conversations' cards name (A's card `errand`, B's card `errand_received`, their
  * `conversationId`): a thread is known as one by them even when its own `errand` field has not come (fix round 1, finding 2).
@@ -540,6 +615,8 @@ function errandThreads(model) {
 }
 
 function messageView(m, { alias, meId, pair, peerReadSeq, now, nameOf, agentId, keepsOwners, proposalAt, social, socialChat = false, errandThread = false }) {
+  const files = albumFiles(m);
+  if (files) return albumView(m, files, { alias, meId, pair, peerReadSeq, now, nameOf, proposalAt, errandThread });
   const attachment = m.kind === "file" ? attachmentView(m.attachment) : null;
   const kind = kindOf(m.kind, attachment);
   const system = systemView(m.system, alias);
@@ -600,6 +677,9 @@ function messageView(m, { alias, meId, pair, peerReadSeq, now, nameOf, agentId, 
     // What a social reply of my own Agent could refer to of my notes (ring 1b): only there, only mine, whatever a message carries.
     shownNotes: m.kind === "text" && socialChat && keepsOwners(m.senderId) ? shownNotesView(m.shownNotes) : [],
   };
+  // What a reply's model looked at of the files of my messages (`coverage`: the service sends it to the asker alone, §6.4): the quiet
+  // lines under it (pages/Messages.jsx draws them under an Agent's reply). No key on any other message, so an old view is unchanged.
+  if (m.kind === "text" && Array.isArray(m.coverage)) view.coverage = coverageLines(m.coverage);
   view.webCites = m.kind === "text" ? webCitesView(m.webCites, view.webSources, m.text ?? "") : [];
   if (hidden) view.hidden = true;
   // An errand's report (托办): an Agent's message the service marks `report: true`, to its owner alone, with `errand: {id, conversationId}`
@@ -628,6 +708,50 @@ function messageView(m, { alias, meId, pair, peerReadSeq, now, nameOf, agentId, 
   // An Agent's acknowledgement: shown as any message, but never the chat list's preview (state/selectors.js).
   if (m.ack === true) view.ack = true;
   if (kind === "image") view.src = attachment.url;
+  return view;
+}
+
+/**
+ * An album's view (kind `album`): `attachments` its files in the sender's order (each as a one-file message's `attachment`, with its
+ * place `index`, 1-based), `caption` its words (the wire's `caption`, never its `text`), and `text` what it reads as outside its bubble
+ * (the caption, or 「N 个附件」). Its mentions lie inside the caption. It carries what any person's message carries, nothing of a reply's.
+ */
+function albumView(m, files, { alias, meId, pair, peerReadSeq, now, nameOf, proposalAt, errandThread }) {
+  const caption = typeof m.caption === "string" ? m.caption : "";
+  const view = {
+    id: `m${m.seq}`,
+    seq: m.seq,
+    from: m.senderId === null || m.senderId === undefined ? null : alias(m.senderId),
+    kind: "album",
+    text: albumWords(caption, files.length),
+    caption,
+    at: formatMessageAt(timeOf(m.createdAt), now),
+    atTitle: formatMessageTitle(timeOf(m.createdAt)),
+    createdAt: m.createdAt,
+    status: m.senderId === meId && pair && peerReadSeq !== null && m.seq <= peerReadSeq ? "read" : "sent",
+    replyTo: m.replyTo ? `m${m.replyTo.seq}` : null,
+    quote: quoteView(m.replyTo, alias, proposalAt),
+    attachment: null,
+    attachments: files.map((a, i) => ({ ...attachmentView(a), index: i + 1 })),
+    system: null,
+    reasoning: null,
+    via: null,
+    stopped: false,
+    truncated: false,
+    proposal: null,
+    lookups: null,
+    found: [],
+    // (A file or picture from the other side in an errand's thread S: its caption as plain text, no mention chip — as for one file.)
+    mentions: errandThread && m.senderId !== meId ? [] : mentionsIn(caption, m.mentions).map((x) => ({ ...x, id: alias(x.id) })),
+    cites: [],
+    webSources: [],
+    plainLinks: false,
+    queries: [],
+    refused: Array.isArray(m.refused) ? refusedLines(m.refused, nameOf) : [],
+    shownNotes: [],
+    webCites: [],
+  };
+  if (m.ack === true) view.ack = true;
   return view;
 }
 
@@ -711,6 +835,8 @@ function pendingView(p, { held, alias, now }) {
   const file = p.attachment ?? p.file ?? null;
   const attachment = file ? { id: p.attachment?.id ?? null, name: file.name, size: file.size, inline: false, url: null, mime: file.type || null } : null;
   const quoted = p.replyToSeq !== null && p.replyToSeq !== undefined ? held.find((m) => m.seq === p.replyToSeq) : null;
+  // (A quoted album: its caption and how many files, as the service's quote of it says — never its wire `text`.)
+  const quotedAlbum = quoted ? albumFiles(quoted) : null;
   return {
     id: `tx:${p.clientTxn}`,
     seq: null,
@@ -732,9 +858,10 @@ function pendingView(p, { held, alias, now }) {
           seq: quoted.seq,
           visible: true,
           from: alias(quoted.senderId),
-          text: quoted.text ?? "",
+          text: quotedAlbum ? (typeof quoted.caption === "string" ? quoted.caption : "") : quoted.text ?? "",
           kind: quoted.kind === "file" ? "file" : "text",
-          attachmentName: quoted.attachment?.name ?? null,
+          attachmentName: quotedAlbum ? quotedAlbum[0].name : quoted.attachment?.name ?? null,
+          ...(quotedAlbum ? { attachmentCount: quotedAlbum.length } : {}),
         }
       : null,
     attachment,
@@ -1160,6 +1287,24 @@ export function placeWhispers(messages, whispers, { complete, toEnd, bubble = nu
  * `text` what the match is looked for in (a file message: its name, then its caption).
  */
 export function searchHitView(m, { meId, now }) {
+  const files = albumFiles(m);
+  if (files) {
+    const caption = typeof m.caption === "string" ? m.caption : "";
+    const names = files.map((f) => f.name);
+    return {
+      key: `${m.conversationId}:${m.seq}`,
+      conversationId: m.conversationId,
+      seq: m.seq,
+      from: m.senderId === null || m.senderId === undefined ? null : m.senderId === meId ? ME : m.senderId,
+      file: true,
+      // An album (W6): its files' names and its caption; `hitText` puts the names the search matched first.
+      files: names,
+      caption,
+      text: albumHitText(names, caption, names.slice(0, 1)),
+      mentions: [],
+      at: formatAt(timeOf(m.createdAt), now),
+    };
+  }
   const attachment = m.kind === "file" ? m.attachment : null;
   const text = attachment ? [attachment.name, m.text].filter(Boolean).join(" · ") : m.text ?? "";
   return {
@@ -1173,6 +1318,19 @@ export function searchHitView(m, { meId, now }) {
     mentions: attachment ? [] : mentionsIn(m.text ?? "", m.mentions).map((x) => ({ ...x, id: x.id === meId ? ME : x.id })),
     at: formatAt(timeOf(m.createdAt), now),
   };
+}
+
+const albumHitText = (names, caption, first) => [`${first.join("、")} 等 ${names.length} 个附件`, caption].filter(Boolean).join(" · ");
+
+/**
+ * What a hit's line says for the term `q`: an album's the names that contain it first (ignoring case; the first file's when none
+ * does — its caption matched), then 「等 N 个附件」 and its caption; any other hit its `text`.
+ */
+export function hitText(hit, q) {
+  if (!Array.isArray(hit.files)) return hit.text;
+  const term = q.trim().toLowerCase();
+  const matched = term ? hit.files.filter((name) => name.toLowerCase().includes(term)) : [];
+  return albumHitText(hit.files, hit.caption, matched.length > 0 ? matched : hit.files.slice(0, 1));
 }
 
 const MINUTE_MS = 60 * 1000;

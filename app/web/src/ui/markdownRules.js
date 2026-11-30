@@ -100,8 +100,8 @@ export const KATEX_CLASS = /^[A-Za-z][\w-]{0,40}$/;
 export const isKatexRootClass = (name) => name === "katex" || name === "katex-display" || name === "katex-error";
 
 /**
- * The classes the app's own stylesheet (styles.css) styles: one in KaTeX's output would take the app's look (KaTeX's
- * `\tag` made a `tag`). Dropped there. tests/markdown.test.jsx checks this list against styles.css.
+ * The classes the app's own stylesheets (styles.css, styles/album.css) style: one in KaTeX's output would take the app's look (KaTeX's
+ * `\tag` made a `tag`). Dropped there. tests/markdown.test.jsx checks this list against those stylesheets.
  */
 export const APP_CLASSES = new Set(
   `active app appellation-rows apply-box approvals attachment-image auth-card auth-foot auth-form auth-head auth-page auth-submit avatar
@@ -137,5 +137,6 @@ export const APP_CLASSES = new Set(
   viewer-nav viewer-prev viewer-next viewer-who btn-save bubble-menu
   composer-field composer-field-off composer-mirror mention mention-agent mention-self mention-gone mention-card mention-card-body mention-card-name mention-card-handle mention-chip
   cite-web cite-link web-sources web-source-n web-source-title web-source-host web-sources-more sources-toggle sources-block proposal-card md-link-plain quiet row-chevron row-more danger-row auth-stack chat-sub head-counts head-count head-counts-sep attachment-media attachment-audio attachment-video media-frame media-meta media-name media-save file-card-meta
-  auth-legal check-field legal-page legal-top legal-brand legal-lang legal-doc legal-version legal-todo legal-nav`.split(/\s+/),
+  auth-legal check-field legal-page legal-top legal-brand legal-lang legal-doc legal-version legal-todo legal-nav
+  album album-grid album-cell album-files`.split(/\s+/),
 );

@@ -32,11 +32,27 @@ const sizeOf = (stage, img) => ({ stage: { w: stage?.clientWidth ?? 0, h: stage?
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
 /**
+ * The pictures among `messages`, in message order, as the viewer steps through them: a picture message itself, and each picture of
+ * an album (kind `album`) as an entry of its own, `m{seq}:{i}` (`i` its place in the album), named by its file and its message's sender
+ * and time.
+ */
+export function viewerImages(messages) {
+  return messages.flatMap((m) => {
+    if (m.hidden) return [];
+    if (m.kind === "image") return m.src ? [m] : [];
+    if (m.kind !== "album") return [];
+    return m.attachments
+      .filter((a) => a.inline && a.url)
+      .map((a) => ({ id: `${m.id}:${a.index}`, kind: "image", from: m.from, at: m.at, atTitle: m.atTitle, createdAt: m.createdAt, src: a.url, text: a.name }));
+  });
+}
+
+/**
  * Wraps the part of the page that shows a conversation's messages: the pictures among `messages` (those loaded, in
- * message order) are what the viewer steps through. The viewer is drawn in `document.body`, outside any scroll box.
+ * message order; an album's each) are what the viewer steps through. The viewer is drawn in `document.body`, outside any scroll box.
  */
 export function ImageViewerProvider({ messages, children }) {
-  const images = useMemo(() => messages.filter((m) => m.kind === "image" && m.src && !m.hidden), [messages]);
+  const images = useMemo(() => viewerImages(messages), [messages]);
   // The open viewer is a key of the conversation's history entry (and one entry pushed with it): drawn from the entry, so Back
   // closes it and nothing else (state/appHistory.js). The opener node is only for the focus's return.
   const viewerId = useViewerId();

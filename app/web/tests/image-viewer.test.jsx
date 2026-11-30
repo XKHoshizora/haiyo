@@ -44,8 +44,8 @@ const flush = () =>
     for (let i = 0; i < 6; i += 1) await vi.advanceTimersByTimeAsync(0);
   });
 
-async function openApp() {
-  const transport = fakeTransport({ sync: baseSync, social: emptySocial });
+async function openApp(sync = baseSync) {
+  const transport = fakeTransport({ sync, social: emptySocial });
   const api = { sendMessage: vi.fn(() => new Promise(() => {})), markRead: vi.fn(async (_id, seq) => ({ readSeq: seq })), listMessages: vi.fn(async () => ({ messages: [], nextBefore: null })) };
   let n = 0;
   const layer = createDataLayer({ transport, api, timers: fakeTimers(), now: () => NOW, random: () => 0.5, uuid: () => `tx-${++n}` });
@@ -727,5 +727,61 @@ describe("the viewer is a key of the conversation's entry (and one entry pushed 
     press("ArrowRight");
     expect(window.history.state.index).toBe(index);
     expect(window.history.state.viewer).not.toBe(first);
+  });
+});
+
+describe("an album's pictures (several files in one message, design 2026-12-01 §7.3)", () => {
+  const png = (n) => ({ id: idOf(n), name: `照片${n}.png`, size: 1000, inline: true, mime: "image/png" });
+  const pdf = (n) => ({ id: idOf(n), name: `文件${n}.pdf`, size: 1000, inline: false, mime: "application/pdf" });
+  const album = (seq, files, caption = "") =>
+    wire(D1, seq, ANN, `${caption}（共 ${files.length} 个附件，刷新页面查看全部）`, { kind: "file", attachments: files, caption, attachment: files[0] });
+  // A picture, then an album of a picture, a PDF and two pictures, then a picture.
+  const albumSync = () => syncOf([direct(D1, ANN, { lastSeq: 3, readSeq: 3 })], [image(D1, 1, 1), album(2, [png(2), pdf(3), png(4), png(5)], "这几张"), image(D1, 3, 6)]);
+  const cell = (n) => within(document.querySelector("ol.messages")).getByRole("button", { name: new RegExp(`照片${n}\\.png$`) });
+
+  it("a cell opens the viewer at that picture: its name, its sender, its file", async () => {
+    await openApp(albumSync);
+    await openChat("小安");
+    fireEvent.click(cell(4));
+    loaded();
+    const dialog = document.querySelector(".viewer");
+    expect(document.getElementById(dialog.getAttribute("aria-labelledby")).textContent).toBe("照片4.png");
+    expect(within(dialog).getByText("小安")).toBeTruthy();
+    expect(shownImg().getAttribute("src")).toBe(`/api/attachments/${idOf(4)}`);
+    expect(within(dialog).getByRole("link", { name: "下载 照片4.png" }).getAttribute("download")).toBe("照片4.png");
+    // Each picture of the album is a step of its own, among the conversation's pictures (the PDF is not one).
+    expect(counter()).toBe("3 / 5");
+  });
+
+  it("the arrows step through the album's pictures in its order, and on to the pictures around it", async () => {
+    await openApp(albumSync);
+    await openChat("小安");
+    fireEvent.click(cell(2));
+    loaded();
+    const names = [];
+    for (let i = 0; i < 4; i += 1) {
+      names.push(shownImg().getAttribute("alt"));
+      press("ArrowRight");
+      await flush();
+    }
+    names.push(shownImg().getAttribute("alt"));
+    expect(names).toEqual(["照片2.png", "照片4.png", "照片5.png", "照片6.png", "照片6.png"]);
+    for (let i = 0; i < 4; i += 1) {
+      press("ArrowLeft");
+      await flush();
+    }
+    expect(shownImg().getAttribute("alt")).toBe("照片1.png");
+  });
+
+  it("closing gives the focus back to the cell that opened it", async () => {
+    await openApp(albumSync);
+    await openChat("小安");
+    const opener = cell(5);
+    opener.focus();
+    fireEvent.click(opener);
+    loaded();
+    press("Escape");
+    await flush();
+    expect(document.activeElement.getAttribute("data-image")).toBe("m2:4");
   });
 });

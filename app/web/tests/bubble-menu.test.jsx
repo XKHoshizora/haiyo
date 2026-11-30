@@ -388,14 +388,29 @@ describe("a message's menu in a conversation", () => {
     expect(button.hasAttribute("aria-haspopup")).toBe(false);
   });
 
-  it("a file's menu is 下载 (its link), no 回复, no 复制", async () => {
+  // (Intended change, several attachments in one message: a file can be replied to — design 2026-12-01 §7.1, §10. It was 下载 alone.)
+  it("a file's menu is 回复 and 下载 (its link), no 复制", async () => {
     await openGroup();
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     const card = document.querySelector(".file-card");
     await hold(card);
-    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["下载"]);
+    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["回复", "下载"]);
     fireEvent.click(screen.getByRole("menuitem", { name: "下载" }));
     expect(click).toHaveBeenCalledTimes(1);
+    await hold(card);
+    fireEvent.click(screen.getByRole("menuitem", { name: "回复" }));
+    await flush();
+    expect(document.querySelector(".reply-chip").textContent).toBe("回复 小安：报告.pdf");
+  });
+
+  it("a press on a picture of an album opens its menu", async () => {
+    installBrowser();
+    const files = [1, 2].map((n) => ({ id: `00000000-0000-4000-8000-00000000f10${n}`, name: `图${n}.png`, size: 10, inline: true }));
+    await openApp({ sync: () => syncOf([group(G1, { lastSeq: 1, readSeq: 1 })], [wire(G1, 1, ANN, "（共 2 个附件，刷新页面查看全部）", { kind: "file", attachments: files, caption: "", attachment: files[0] })]) });
+    fireEvent.click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
+    await flush();
+    await hold(document.querySelector(".album-cell"));
+    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["回复", "下载 图1.png", "下载 图2.png"]);
   });
 
   it("right-click on desktop opens the same menu; the hover 回复 button is still there", async () => {

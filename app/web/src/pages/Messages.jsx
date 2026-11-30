@@ -14,7 +14,8 @@ import { useGrowOnSize } from "../ui/useGrowOnSize.js";
 import { thumbMaxWidth, thumbSize } from "../ui/thumbSize.js";
 import { useTapToOpen } from "../ui/tapOpen.js";
 import { useBubbleMenu } from "../ui/BubbleMenu.jsx";
-import { messageActions } from "./messageActions.js";
+import { canReply, messageActions, replyTarget } from "./messageActions.js";
+import "../styles/album.css";
 import { GrowContext, useImageViewer } from "../ui/ImageViewer.jsx";
 import { LabLogo, labOfModel } from "../ui/LabLogo.jsx";
 import { AgentModelSwitch, everywhereNote, levelLabel } from "./ModelPicker.jsx";
@@ -38,7 +39,9 @@ function Quote({ quote }) {
   if (!quote) return null;
   if (!quote.visible) return <blockquote>引用的消息不在你的可见范围内</blockquote>;
   // The quoted words as the bubble draws them (a mention is @name): the wire sends the quoted message's mentions with its preview.
-  const words = quote.kind === "file" ? quote.attachmentName : drawnTextOf(state, { text: quote.text, mentions: quote.mentions ?? [], from: quote.from });
+  // A file: its name; several files (`attachmentCount`): the caption, or how many files when there is none.
+  const drawn = () => drawnTextOf(state, { text: quote.text, mentions: quote.mentions ?? [], from: quote.from });
+  const words = quote.kind !== "file" ? drawn() : quote.attachmentCount ? (quote.text ? drawn() : `${quote.attachmentCount} 个附件`) : quote.attachmentName;
   return (
     <blockquote>
       <strong>{quote.from ? senderName(state, quote.from) : ""}{quote.report ? ` · ${REPORT_QUOTE}` : ""}</strong>
@@ -106,6 +109,50 @@ function ImageBody({ msg }) {
   );
 }
 
+/** One picture of an album: a square cell of the grid (cropped from the middle), a button that opens the viewer at it. */
+function AlbumCell({ msg, item, place, of }) {
+  const [broken, setBroken] = useState(false);
+  const viewer = useImageViewer();
+  const id = `${msg.id}:${item.index}`;
+  const tap = useTapToOpen((node) => viewer.open(id, node));
+  if (broken) return <UnavailableCard name={item.name} />;
+  return (
+    <button type="button" className="album-cell" aria-haspopup="dialog" aria-label={`图片 ${place}/${of}：${item.name}`} data-image={id} {...tap}>
+      <img src={item.url} alt="" loading="lazy" onError={() => setBroken(true)} />
+    </button>
+  );
+}
+
+/**
+ * Several files in one message (design 2026-12-01 §7.3, styles/album.css): its pictures in a grid (2: two columns; 3: one wide over two;
+ * 4: two by two; 5-10: three columns), each opening the viewer, which steps through them; its other files as cards under the grid,
+ * each downloading under its own name (a video or a sound plays, as one file does). The caption is drawn under it (`Caption`).
+ */
+function AlbumBody({ msg }) {
+  const images = msg.attachments.filter((a) => a.inline);
+  const files = msg.attachments.filter((a) => !a.inline);
+  return (
+    <div className="album" data-count={msg.attachments.length}>
+      {images.length > 0 && (
+        <div className="album-grid" data-cells={images.length}>
+          {images.map((item, i) => (
+            <AlbumCell key={item.index} msg={msg} item={item} place={i + 1} of={images.length} />
+          ))}
+        </div>
+      )}
+      {files.length > 0 && (
+        <ul className="album-files">
+          {files.map((item) => (
+            <li key={item.index}>
+              <MediaBody msg={{ id: `${msg.id}:${item.index}`, text: item.name, attachment: item, upload: null }} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 /**
  * An Agent's text, with its citations (`msg.cites`, beside its text) as links that jump to their messages (`onJump`), and
  * the chips of the web pages it cites (`msg.webCites`), which open them. A reply whose run was handed web pages
@@ -135,6 +182,13 @@ function Body({ msg, conv, agent, onJump }) {
     return (
       <>
         {msg.kind === "image" ? <ImageBody msg={msg} /> : <MediaBody msg={msg} />}
+        <Caption msg={msg} />
+      </>
+    );
+  if (msg.kind === "album")
+    return (
+      <>
+        <AlbumBody msg={msg} />
         <Caption msg={msg} />
       </>
     );
@@ -354,8 +408,14 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
               {line}
             </span>
           ))}
-          {(msg.kind === "text" || msg.kind === "image") && msg.seq !== null && msg.status !== "failed" && msg.status !== "sending" && (
-            <button type="button" className="msg-action" aria-keyshortcuts="Shift+F10" onClick={() => onReply(msg)}>
+          {/* What the reply's model looked at of the files of my messages (`coverage`, sent to me alone when they were mine): one quiet line a message. */}
+          {agent && (msg.coverage ?? []).map((line, i) => (
+            <span key={`coverage:${i}`} className="muted msg-coverage">
+              {line}
+            </span>
+          ))}
+          {canReply(msg) && (
+            <button type="button" className="msg-action" aria-keyshortcuts="Shift+F10" onClick={() => onReply(replyTarget(msg))}>
               <Reply size={15} aria-hidden="true" /> 回复
             </button>
           )}

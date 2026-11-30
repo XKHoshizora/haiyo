@@ -1,0 +1,359 @@
+// @vitest-environment jsdom
+// Several attachments in one message, step 0 (design 2026-12-01 §4.4, §7.1, §7.3, §6.4; W1-W6): the web READS albums — `attachments`
+// and `caption` (never the wire's `text`, which carries the old readers' hint) — and draws them; every old shape is drawn exactly as
+// before (the snapshots were recorded on the code before albums). No album can be sent from this web yet.
+import React from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
+import * as M from "../src/data/model.js";
+import { coverageLines, hitText, searchHitView, toView } from "../src/data/viewmodel.js";
+import { lastPreview } from "../src/state/selectors.js";
+import { HOLD_MS } from "../src/ui/BubbleMenu.jsx";
+import { A1, AG1, ANN, BO, D1, G1, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, direct, emptySocial, group, syncOf, wire } from "./fixtures.js";
+import { flush, installBrowser, openApp } from "./harness.jsx";
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+const NOW = new Date(2026, 10, 16, 12, 0).getTime();
+const fid = (n) => `00000000-0000-4000-8000-0000000f${String(n).padStart(4, "0")}`;
+const file = (n, name, extra = {}) => ({ id: fid(n), name, size: 1000 * n, inline: false, ...extra });
+const png = (n, name = `图${n}.png`) => file(n, name, { inline: true, mime: "image/png" });
+const pdf = (n, name = `文${n}.pdf`) => file(n, name, { mime: "application/pdf" });
+const hint = (n) => `（共 ${n} 个附件，刷新页面查看全部）`;
+
+/** An album as the service's step-0 `toWire` sends it (§4.4): `attachments`, `caption`, `text` = caption + hint, `attachment` = the first. */
+function album(conv, seq, sender, files, caption = "", extra = {}) {
+  return wire(conv, seq, sender, caption + hint(files.length), { kind: "file", attachments: files, caption, attachment: files[0], ...extra });
+}
+
+const model = (conversations, messages, principals = PRINCIPALS) => M.applySocial(M.applySync(M.initial(), syncOf(conversations, messages, principals)), emptySocial());
+const viewOf = (conversations, messages, convId, principals) => toView(model(conversations, messages, principals), { now: NOW });
+const messagesOf = (conversations, messages, convId, principals) => viewOf(conversations, messages, convId, principals).convs[convId].messages;
+
+// ───────── old shapes: exactly as before (recorded before albums)
+
+describe("old shapes are read as before", () => {
+  const quoted = { seq: 2, visible: true, senderId: ANN, text: "", kind: "file", attachmentName: "老文件.bin" };
+  const OLD = () => [
+    wire(G1, 1, ANN, "早 @阿波", { mentions: [{ id: BO, start: 2, length: 3 }] }),
+    wire(G1, 2, ANN, "", { kind: "file", attachment: { id: fid(1), name: "老文件.bin", size: 12, inline: false } }),
+    wire(G1, 3, ANN, "", { kind: "file", attachment: { id: fid(2), name: "照片.png", size: 2048, inline: true, mime: "image/png" } }),
+    wire(G1, 4, ME_ID, "@阿波 看这个", { kind: "file", attachment: { id: fid(3), name: "报告.pdf", size: 4096, inline: false, mime: "application/pdf" }, mentions: [{ id: BO, start: 0, length: 3 }] }),
+    wire(G1, 5, BO, "这个呢", { kind: "file", attachment: { id: fid(4), name: "a.csv", size: 9, inline: false, mime: "text/csv" }, replyTo: quoted }),
+    wire(G1, 6, ME_ID, "回它", { replyTo: quoted }),
+    wire(G1, 7, ANN, "看图", { replyTo: { seq: 3, visible: true, senderId: ANN, text: "", kind: "file", attachmentName: "照片.png" } }),
+    wire(G1, 8, ANN, "看不到", { replyTo: { seq: 1, visible: false } }),
+  ];
+
+  it("the view of a text, a file, a picture, a captioned file, a quoted file and the quotes is the one recorded before albums", () => {
+    const view = viewOf([group(G1, { lastSeq: 8, readSeq: 8 })], OLD(), G1);
+    // (`createdAt` is the wire's own, an ISO string written from local time: checked to be passed through, not pinned in a time zone.)
+    const wireAt = new Map(OLD().map((m) => [`m${m.seq}`, m.createdAt]));
+    const shown = view.convs[G1].messages.map((m) => ({ ...m, createdAt: m.createdAt === wireAt.get(m.id) ? "(the wire's)" : m.createdAt }));
+    expect(shown).toMatchSnapshot();
+  });
+
+  it("the chat list's line of a file and of a picture is as before", () => {
+    const one = (m) => {
+      const v = viewOf([direct(D1, ANN, { lastSeq: m.seq, readSeq: m.seq })], [{ ...m, conversationId: D1 }], D1);
+      return lastPreview(v, v.convs[D1]);
+    };
+    expect(one(OLD()[1])).toBe("[文件]");
+    expect(one(OLD()[2])).toBe("[图片]");
+    expect(one(OLD()[3])).toBe("[文件]");
+  });
+
+  it("a search hit of a file is its name, then its caption, as before", () => {
+    const hit = searchHitView(OLD()[3], { meId: ME_ID, now: NOW });
+    expect(hit).toMatchSnapshot();
+    expect(hitText(hit, "报告")).toBe("报告.pdf · @阿波 看这个");
+  });
+});
+
+// ───────── an album's view
+
+describe("an album's view (W1)", () => {
+  const files = [png(1), pdf(2), png(3)];
+  const msgs = () => [album(G1, 1, ANN, files, "@阿波 这些都是什么文件？", { mentions: [{ id: BO, start: 0, length: 3 }] }), album(G1, 2, BO, [pdf(4), pdf(5)])];
+
+  it("reads attachments and caption, never the wire's text with its hint", () => {
+    const [m] = messagesOf([group(G1, { lastSeq: 2, readSeq: 2 })], msgs(), G1);
+    expect(m.kind).toBe("album");
+    expect(m.caption).toBe("@阿波 这些都是什么文件？");
+    expect(m.text).toBe("@阿波 这些都是什么文件？");
+    expect(JSON.stringify(m)).not.toContain("刷新页面查看全部");
+    expect(m.attachments.map((a) => [a.index, a.name, a.inline, a.url])).toEqual([
+      [1, "图1.png", true, `/api/attachments/${fid(1)}`],
+      [2, "文2.pdf", false, `/api/attachments/${fid(2)}`],
+      [3, "图3.png", true, `/api/attachments/${fid(3)}`],
+    ]);
+    // Its mentions lie inside the caption.
+    expect(m.mentions).toEqual([{ id: BO, start: 0, length: 3 }]);
+  });
+
+  it("a captionless album: no caption, and what it reads as elsewhere (the reply chip) is how many files it has", () => {
+    const [, m] = messagesOf([group(G1, { lastSeq: 2, readSeq: 2 })], msgs(), G1);
+    expect(m.caption).toBe("");
+    expect(m.text).toBe("2 个附件");
+  });
+
+  it("the chat list's line: [N 张图片], [N 个文件] or [N 个附件], then the caption", () => {
+    const line = (list) => {
+      const v = viewOf([group(G1, { lastSeq: list.length, readSeq: list.length })], list, G1);
+      return lastPreview(v, v.convs[G1]);
+    };
+    expect(line([album(G1, 1, ANN, [png(1), png(2), png(3)], "看")])).toBe("小安：[3 张图片]看");
+    expect(line([album(G1, 1, ANN, [pdf(1), pdf(2)])])).toBe("小安：[2 个文件]");
+    expect(line([album(G1, 1, ME_ID, [png(1), pdf(2)], "@阿波 这些", { mentions: [{ id: BO, start: 0, length: 3 }] })])).toBe("你：[2 个附件]@阿波 这些");
+  });
+
+  it("a quote of an album shows its caption, or how many files when it has none; a quote of one file its name, as before", async () => {
+    installBrowser();
+    await openApp({
+      sync: () =>
+        syncOf(
+          [group(G1, { lastSeq: 5, readSeq: 5 })],
+          [
+            ...msgs(),
+            wire(G1, 3, ME_ID, "回一", { replyTo: { seq: 1, visible: true, senderId: ANN, text: "@阿波 这些都是什么文件？", kind: "file", attachmentName: "图1.png", attachmentCount: 3, mentions: [{ id: BO, start: 0, length: 3 }] } }),
+            wire(G1, 4, ME_ID, "回二", { replyTo: { seq: 2, visible: true, senderId: BO, text: "", kind: "file", attachmentName: "文4.pdf", attachmentCount: 2 } }),
+            wire(G1, 5, ME_ID, "回三", { replyTo: { seq: 9, visible: true, senderId: BO, text: "说明", kind: "file", attachmentName: "单个.pdf" } }),
+          ],
+        ),
+    });
+    fireEvent.click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
+    await flush();
+    const quote = (seq) => document.querySelector(`li[data-msg="m${seq}"] blockquote`).textContent;
+    expect(quote(3)).toBe("小安@阿波 这些都是什么文件？");
+    expect(quote(4)).toBe("阿波2 个附件");
+    expect(quote(5)).toBe("阿波单个.pdf");
+  });
+
+  it("a search hit names the matched file first, then 等 N 个附件 and the caption", () => {
+    const hit = searchHitView(album(G1, 1, ANN, [pdf(1, "合同.pdf"), png(2, "Photo.PNG"), pdf(3, "报价.pdf")], "看看"), { meId: ME_ID, now: NOW });
+    expect(hit.file).toBe(true);
+    expect(hitText(hit, "photo")).toBe("Photo.PNG 等 3 个附件 · 看看");
+    expect(hitText(hit, "报")).toBe("报价.pdf 等 3 个附件 · 看看");
+    // The caption matched (no name does): the first file stands for them.
+    expect(hitText(hit, "看")).toBe("合同.pdf 等 3 个附件 · 看看");
+    expect(hitText(searchHitView(album(G1, 1, ANN, [pdf(1, "a.pdf"), pdf(2, "b.pdf")]), { meId: ME_ID, now: NOW }), "b")).toBe("b.pdf 等 2 个附件");
+    expect(JSON.stringify(hit)).not.toContain("刷新页面查看全部");
+  });
+});
+
+// ───────── an album drawn (W3-W5)
+
+const IN_CHAT = (list, lastSeq = list.length) => () => syncOf([group(G1, { lastSeq, readSeq: lastSeq })], list);
+
+async function openGroup(list, lastSeq) {
+  installBrowser();
+  const app = await openApp({ sync: IN_CHAT(list, lastSeq) });
+  fireEvent.click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
+  await flush();
+  return app;
+}
+const item = (seq) => document.querySelector(`li[data-msg="m${seq}"]`);
+const hold = async (el) => {
+  fireEvent.pointerDown(el, { pointerId: 1, pointerType: "touch", clientX: 5, clientY: 5, isPrimary: true });
+  await act(async () => vi.advanceTimersByTimeAsync(HOLD_MS));
+};
+
+describe("AlbumBody", () => {
+  it.each([2, 3, 4, 5, 10])("%i pictures: a grid of that many cells, each a button 图片 i/N：name, and the caption under it", async (n) => {
+    const files = Array.from({ length: n }, (_, i) => png(i + 1));
+    await openGroup([album(G1, 1, ANN, files, "看看这些")]);
+    const li = item(1);
+    const grid = li.querySelector(".album-grid");
+    expect(grid.getAttribute("data-cells")).toBe(String(n));
+    const cells = within(grid).getAllByRole("button");
+    expect(cells.map((b) => b.getAttribute("aria-label"))).toEqual(files.map((f, i) => `图片 ${i + 1}/${n}：${f.name}`));
+    expect(cells.map((b) => b.querySelector("img").getAttribute("src"))).toEqual(files.map((f) => `/api/attachments/${f.id}`));
+    expect(li.querySelector(".bubble").textContent).toBe("看看这些");
+    expect(li.textContent).not.toContain("刷新页面查看全部");
+  });
+
+  it("other files are cards under the grid, each downloading under its own name; no caption, no bubble", async () => {
+    await openGroup([album(G1, 1, ANN, [png(1), pdf(2, "价目.pdf"), file(3, "表.xlsx"), png(4)])]);
+    const li = item(1);
+    expect(li.querySelectorAll(".album-grid button")).toHaveLength(2);
+    expect(within(li.querySelector(".album-grid")).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["图片 1/2：图1.png", "图片 2/2：图4.png"]);
+    const cards = [...li.querySelectorAll(".album-files .file-card")];
+    expect(cards.map((c) => c.getAttribute("download"))).toEqual(["价目.pdf", "表.xlsx"]);
+    expect(cards.map((c) => c.getAttribute("href"))).toEqual([`/api/attachments/${fid(2)}`, `/api/attachments/${fid(3)}`]);
+    // The grid comes first, the cards under it.
+    expect(li.querySelector(".album-grid").compareDocumentPosition(li.querySelector(".album-files")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(li.querySelector(".bubble")).toBeNull();
+    expect(li.textContent).not.toContain("刷新页面查看全部");
+  });
+
+  it("a video among the files plays where it is, as one file does, with its own name and download", async () => {
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((type) => (type === "video/mp4" ? "maybe" : ""));
+    await openGroup([album(G1, 1, ANN, [file(1, "片段.mp4", { mime: "video/mp4" }), pdf(2)])]);
+    const video = item(1).querySelector(".album-files video");
+    expect(video.getAttribute("aria-label")).toBe("片段.mp4");
+    expect(within(item(1)).getByRole("link", { name: /下载 片段\.mp4/ }).getAttribute("download")).toBe("片段.mp4");
+  });
+
+  it("an album of documents only has no grid", async () => {
+    await openGroup([album(G1, 1, ANN, [pdf(1), pdf(2)], "两份")]);
+    expect(item(1).querySelector(".album-grid")).toBeNull();
+    expect(item(1).querySelectorAll(".album-files .file-card")).toHaveLength(2);
+    expect(item(1).querySelector(".bubble").textContent).toBe("两份");
+  });
+
+  it("a picture that cannot be fetched is the unavailable card in its cell's place", async () => {
+    await openGroup([album(G1, 1, ANN, [png(1), png(2)])]);
+    fireEvent.error(item(1).querySelectorAll(".album-grid img")[1]);
+    await flush();
+    expect(item(1).querySelectorAll(".album-grid img")).toHaveLength(1);
+    expect(item(1).textContent).toContain("文件不可用");
+  });
+
+  it("a one-file message is drawn as before: no album", async () => {
+    await openGroup([wire(G1, 1, ANN, "说明", { kind: "file", attachment: pdf(1, "单个.pdf") })]);
+    expect(item(1).querySelector(".album-grid, .album-files")).toBeNull();
+    expect(item(1).querySelector(".file-card").getAttribute("download")).toBe("单个.pdf");
+  });
+});
+
+describe("回复 and 下载 on files (W3)", () => {
+  const LIST = () => [
+    wire(G1, 1, ANN, "@阿波 说明", { kind: "file", attachment: pdf(1, "单个.pdf"), mentions: [{ id: BO, start: 0, length: 3 }] }),
+    album(G1, 2, ANN, [png(2), pdf(3, "价目.pdf")], "@阿波 这些", { mentions: [{ id: BO, start: 0, length: 3 }] }),
+    album(G1, 3, BO, [pdf(4, "一.pdf"), pdf(5, "二.pdf")]),
+  ];
+
+  it("a stored file and an album have the 回复 button; the chip shows a file's name, an album's caption, or how many files", async () => {
+    await openGroup(LIST());
+    for (const seq of [1, 2, 3]) expect(within(item(seq)).getByRole("button", { name: /回复/ })).toBeTruthy();
+    const chipOf = async (seq) => {
+      fireEvent.click(within(item(seq).querySelector(".msg-foot")).getByRole("button", { name: /回复/ }));
+      await flush();
+      return document.querySelector(".reply-chip").textContent;
+    };
+    // (A file's name is drawn as it is: its caption's mentions are not ranges of the name.)
+    expect(await chipOf(1)).toBe("回复 小安：单个.pdf");
+    expect(await chipOf(2)).toBe("回复 小安：@阿波 这些");
+    expect(await chipOf(3)).toBe("回复 阿波：2 个附件");
+  });
+
+  it("an album's menu: 回复, then 下载 of each file under its own name", async () => {
+    await openGroup(LIST());
+    const saved = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function () {
+      saved.push([this.getAttribute("href"), this.getAttribute("download")]);
+    });
+    await hold(item(2).querySelector(".album-grid button"));
+    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["回复", "下载 图2.png", "下载 价目.pdf"]);
+    fireEvent.click(screen.getByRole("menuitem", { name: "下载 价目.pdf" }));
+    expect(saved).toEqual([[`/api/attachments/${fid(3)}`, "价目.pdf"]]);
+  });
+
+  it("a one-file message's menu: 回复, 下载 under its name", async () => {
+    await openGroup(LIST());
+    const saved = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function () {
+      saved.push(this.getAttribute("download"));
+    });
+    await hold(item(1).querySelector(".file-card"));
+    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["回复", "下载"]);
+    fireEvent.click(screen.getByRole("menuitem", { name: "下载" }));
+    expect(saved).toEqual(["单个.pdf"]);
+  });
+});
+
+// ───────── the asker's quiet line (§6.4)
+
+describe("coverageLines", () => {
+  it("only some looked at: 只看了 k/N 个附件 and the groups by reason, in the table's order", () => {
+    expect(coverageLines([{ seq: 4, n: 10, shown: 7, truncated: 0, reasons: { read_failed: 1, pdf_size: 2 } }])).toEqual(["只看了 7/10 个附件：2 个PDF 超过 10 MB，1 个暂时读不出来"]);
+    expect(coverageLines([{ seq: 4, n: 10, shown: 3, truncated: 1, reasons: { budget: 3, images_max: 2, no_vision: 1 } }])).toEqual([
+      "只看了 4/10 个附件：3 个放不下（这次对话内容太多），2 个超出一次能看的 10 张图片，1 个图片当前模型看不了，1 个只看了前一部分",
+    ]);
+  });
+
+  it("every phrase of the table", () => {
+    const phrases = {
+      budget: "放不下（这次对话内容太多）",
+      call_bytes: "超出一次能看的总量（20 MB）",
+      images_max: "超出一次能看的 10 张图片",
+      image_size: "图片超过 5 MB",
+      image_format: "图片格式看不了",
+      no_vision: "图片当前模型看不了",
+      pdf_size: "PDF 超过 10 MB",
+      no_pdf: "PDF 当前模型读不了",
+      text_budget: "文字超出一次能读的总量",
+      not_text: "内容不是文字，看不了",
+      read_failed: "暂时读不出来",
+    };
+    for (const [reason, phrase] of Object.entries(phrases)) expect(coverageLines([{ seq: 1, n: 2, shown: 1, truncated: 0, reasons: { [reason]: 1 } }])).toEqual([`只看了 1/2 个附件：1 个${phrase}`]);
+  });
+
+  it("all looked at, some only in part", () => {
+    expect(coverageLines([{ seq: 4, n: 3, shown: 1, truncated: 2, reasons: {} }])).toEqual(["3 个附件都看了，其中 2 个只看了前一部分"]);
+  });
+
+  it("a single file not looked at, or only in part", () => {
+    expect(coverageLines([{ seq: 4, n: 1, shown: 0, truncated: 0, reasons: { pdf_size: 1 } }])).toEqual(["这个附件没看：PDF 超过 10 MB"]);
+    expect(coverageLines([{ seq: 4, n: 1, shown: 0, truncated: 1, reasons: {} }])).toEqual(["这个附件只看了前一部分"]);
+  });
+
+  it("one line per album; an entry that does not add up, or is all shown, says nothing; anything else is none", () => {
+    expect(
+      coverageLines([
+        { seq: 1, n: 2, shown: 1, truncated: 0, reasons: { no_pdf: 1 } },
+        { seq: 2, n: 3, shown: 1, truncated: 0, reasons: { no_pdf: 1 } },
+        { seq: 3, n: 2, shown: 2, truncated: 0, reasons: {} },
+        { seq: 5, n: 3, shown: 0, truncated: 0, reasons: { not_text: 3 } },
+      ]),
+    ).toEqual(["只看了 1/2 个附件：1 个PDF 当前模型读不了", "只看了 0/3 个附件：3 个内容不是文字，看不了"]);
+    expect(coverageLines(undefined)).toEqual([]);
+    expect(coverageLines("x")).toEqual([]);
+    expect(coverageLines([null, { seq: 1, n: 2, shown: -1, truncated: 3, reasons: {} }, { seq: 1, n: 2, shown: 1, truncated: 0, reasons: { budget: 1.5 } }])).toEqual([]);
+  });
+
+  it("a reason this client does not know is counted, not named", () => {
+    expect(coverageLines([{ seq: 1, n: 3, shown: 1, truncated: 0, reasons: { budget: 1, later_reason: 1 } }])).toEqual(["只看了 1/3 个附件：1 个放不下（这次对话内容太多）"]);
+    expect(coverageLines([{ seq: 1, n: 2, shown: 1, truncated: 0, reasons: { later_reason: 1 } }])).toEqual(["只看了 1/2 个附件"]);
+  });
+});
+
+describe("the quiet line under a reply", () => {
+  const coverage = [{ seq: 1, n: 3, shown: 2, truncated: 0, reasons: { pdf_size: 1 } }];
+  const agentSync = (reply) => () =>
+    syncOf(
+      [agentConv(A1, AG1, { lastSeq: 2, readSeq: 2 })],
+      [album(A1, 1, ME_ID, [png(1), png(2), pdf(3)], "这些都是什么文件？"), wire(A1, 2, AG1, "第一张是…", reply)],
+      [...PRINCIPALS, agentPrincipal()],
+    );
+  const open = async (reply) => {
+    installBrowser();
+    await openApp({ sync: agentSync(reply), handlers: { agents: () => ({ agents: [agentOf()] }) } });
+    fireEvent.click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
+    await flush();
+  };
+
+  it("the reply that carries coverage (the service sends it to the asker alone) has the muted line", async () => {
+    await open({ coverage });
+    const line = item(2).querySelector(".msg-coverage");
+    expect(line.textContent).toBe("只看了 2/3 个附件：1 个PDF 超过 10 MB");
+    expect(line.classList.contains("muted")).toBe(true);
+  });
+
+  it("a reply without coverage has no line", async () => {
+    await open({});
+    expect(item(2).querySelector(".msg-coverage")).toBeNull();
+  });
+
+  it("a person's message is never given one, whatever it carries", async () => {
+    installBrowser();
+    await openApp({ sync: IN_CHAT([wire(G1, 1, ANN, "嗯", { coverage })]) });
+    fireEvent.click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
+    await flush();
+    expect(item(1).querySelector(".msg-coverage")).toBeNull();
+  });
+});

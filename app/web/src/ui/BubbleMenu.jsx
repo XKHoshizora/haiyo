@@ -8,9 +8,9 @@ import { isEscape } from "./keys.js";
 /** How long a finger rests on a bubble before the menu opens (ms), and how far it may wander (px) before it is a scroll. */
 export const HOLD_MS = 450;
 export const SLOP = 10;
-/** What a press may start on: the bubble of a text, a picture, a file card. */
+/** What a press may start on: the bubble of a text, a picture, a file card, a picture of an album. */
 /** (A media bubble starts a hold only on its name line: the player's own controls — scrubber, volume — are the player's.) */
-const TARGETS = ".bubble, .attachment-image, .attachment-media .media-meta, .file-card";
+const TARGETS = ".bubble, .attachment-image, .attachment-media .media-meta, .file-card, .album-cell";
 const GAP = 6;
 const MARGIN = 8;
 

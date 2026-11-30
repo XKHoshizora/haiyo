@@ -2,6 +2,7 @@ import React from "react";
 import { searchErrorText } from "../data/errorTexts.js";
 import { convTitle, drawnTextOf, senderName } from "../state/selectors.js";
 import { useStore } from "../data/store.jsx";
+import { hitText } from "../data/viewmodel.js";
 import { Avatar, Btn, ConvAvatar } from "../ui/primitives.jsx";
 
 const escapePattern = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -66,7 +67,7 @@ export function SearchFooter({ search, emptyText }) {
   );
 }
 
-/** A hit of the global search: the conversation, the sender and the text with the match emphasised. */
+/** A hit of the global search: the conversation, the sender and the text with the match emphasised (an album's: the files it matched first). */
 export function GlobalHitRow({ hit, q, onPick }) {
   const { state } = useStore();
   const conv = state.convs[hit.conversationId];
@@ -83,7 +84,7 @@ export function GlobalHitRow({ hit, q, onPick }) {
           <span className="row-sub">
             <span className="row-preview">
               {hit.from ? `${senderName(state, hit.from)}：` : ""}
-              <Highlight text={excerpt(drawnTextOf(state, { text: hit.text, mentions: hit.mentions, from: hit.from }), q)} q={q} />
+              <Highlight text={excerpt(drawnTextOf(state, { text: hitText(hit, q), mentions: hit.mentions, from: hit.from }), q)} q={q} />
             </span>
           </span>
         </span>
@@ -106,7 +107,7 @@ export function ChatHitRow({ hit, q, onPick }) {
           </span>
           <span className="row-sub">
             <span className="row-preview">
-              <Highlight text={excerpt(drawnTextOf(state, { text: hit.text, mentions: hit.mentions, from: hit.from }), q)} q={q} />
+              <Highlight text={excerpt(drawnTextOf(state, { text: hitText(hit, q), mentions: hit.mentions, from: hit.from }), q)} q={q} />
             </span>
           </span>
         </span>
