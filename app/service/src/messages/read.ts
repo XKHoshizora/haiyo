@@ -8,7 +8,19 @@ import type { StoredOp } from "../memory/apply.ts";
 import { dreamLines, linesOf } from "../memory/lines.ts";
 import { exactTs } from "../memory/write.ts";
 import { citesOf, foundOf, handedWebPages, lookupsOf, queriesOf, webCitesOf, webSourcesOf, type Cite, type MessageRef } from "./lookups.ts";
-import { MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage, type WireMessage } from "./model.ts";
+import {
+  albumText,
+  attachmentsOf,
+  isAlbum,
+  isAlbumFiles,
+  MESSAGE_COLUMNS,
+  toStored,
+  type AlbumFiles,
+  type AttachmentRef,
+  type MessageRow,
+  type StoredMessage,
+  type WireMessage,
+} from "./model.ts";
 import { principalsOf, type SyncPrincipal } from "./principals.ts";
 
 /**
@@ -34,6 +46,19 @@ function truncate(text: string, max: number): string {
 }
 
 const wireText = (m: StoredMessage): string => (typeof m.body.text === "string" ? m.body.text : "");
+
+/**
+ * An album's files (`isAlbum`: `attachments` holding 2 to 10 well-formed files, in the sender's order), or null for any other message —
+ * a one-file message is read from its `attachment` exactly as before albums, so its bytes on the wire are unchanged.
+ */
+const albumFilesOf = (m: StoredMessage): AlbumFiles | null => {
+  if (!isAlbum(m.body)) return null;
+  const files = attachmentsOf(m.body);
+  return isAlbumFiles(files) ? files : null;
+};
+
+/** A file as the wire carries it: its five fields only, `mime` when known. */
+const wireFile = (f: AttachmentRef): AttachmentRef => ({ id: f.id, name: f.name, size: f.size, inline: f.inline, ...(f.mime ? { mime: f.mime } : {}) });
 
 type WireProposal = NonNullable<WireMessage["proposal"]>;
 
@@ -277,9 +302,16 @@ function toWire(
     text: wireText(msg),
     createdAt: msg.createdAt.toISOString(),
   };
+  const album = msg.kind === "file" ? albumFilesOf(msg) : null;
   const attachment = msg.body.attachment;
-  if (msg.kind === "file" && attachment) {
-    wire.attachment = { id: attachment.id, name: attachment.name, size: attachment.size, inline: attachment.inline, ...(attachment.mime ? { mime: attachment.mime } : {}) };
+  if (album) {
+    // An album (design 2026-12-01 §4.4): its files, its caption alone, `text` for a reader that knows only `attachment` (the caption,
+    // then how many files there are and what to do), and that reader's `attachment`: the first file.
+    const caption = wireText(msg);
+    const files = album.map(wireFile);
+    if (isAlbumFiles(files)) Object.assign(wire, { text: albumText(caption, files.length), attachment: files[0], attachments: files, caption });
+  } else if (msg.kind === "file" && attachment) {
+    wire.attachment = wireFile(attachment);
   }
   const replyToSeq = msg.body.replyToSeq;
   if (typeof replyToSeq === "number") {
@@ -292,7 +324,10 @@ function toWire(
         text: truncate(wireText(q), QUOTE_MAX_CHARS),
         kind: q.kind === "file" ? "file" : "text",
       };
-      if (q.kind === "file" && q.body.attachment) quote.attachmentName = q.body.attachment.name;
+      // A quoted album: its caption (`text` above), its first file's name and how many files it holds.
+      const quotedAlbum = q.kind === "file" ? albumFilesOf(q) : null;
+      if (quotedAlbum) Object.assign(quote, { attachmentName: quotedAlbum[0].name, attachmentCount: quotedAlbum.length });
+      else if (q.kind === "file" && q.body.attachment) quote.attachmentName = q.body.attachment.name;
       // Its mentions as the quoted message stored them, kept where they still lie inside the (cut) preview: to the same reader the preview is for.
       const inQuote = q.kind === "system" || q.mentions === null ? [] : q.mentions.filter((m) => m.start + m.length <= quote.text.length);
       if (inQuote.length > 0) quote.mentions = inQuote.map(({ id, start, length }) => ({ id, start, length }));

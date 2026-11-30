@@ -27,11 +27,12 @@ export function inSearchBudget<T>(db: Db, timeoutMs: number, search: (t: Tx) => 
 }
 
 /**
- * What is searched: the message text (captions included) and a file message's attachment name; system
- * notices never. These expressions are the ones indexed by migrations/007_search.sql.
+ * What is searched: the message text (captions included) and the names of a message's files — an album's every file, a one-file
+ * message's one (`message_file_names`, migration 081: the names joined by U+001F, which no sanitised name holds); system notices
+ * never. These expressions are the ones indexed (the text by migrations/007_search.sql, the names by 081).
  */
 export const matchOn = (param: number): string =>
-  `(m.kind in ('text', 'file') and ((m.body ->> 'text') ilike $${param} escape '\\' or ((m.body -> 'attachment') ->> 'name') ilike $${param} escape '\\'))`;
+  `(m.kind in ('text', 'file') and ((m.body ->> 'text') ilike $${param} escape '\\' or message_file_names(m.body) ilike $${param} escape '\\'))`;
 
 /** `%q%` for ILIKE with `%`, `_` and the escape character itself taken literally. */
 export function containsPattern(q: string): string {
