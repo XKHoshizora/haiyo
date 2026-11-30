@@ -241,15 +241,14 @@ function attachmentPart(a: ContextAttachment, content: AttachmentContent | null)
 }
 
 /**
- * An album's file as it is shown (design §6.2): a text part with its label, then its content — an image or a PDF as its own part,
- * a text after the label in the same part — or, not shown, the label with why (`notShownSuffix`; the budget's when nothing was
+ * An album's file as it is shown (design §6.2): a text part with its label, then its content as a part of its own — an image, a PDF
+ * or the file's text — or, not shown, the label with why (`notShownSuffix`; the budget's when nothing was
  * found out) when `said`, else with the mark alone (`NOT_SHOWN_MARK`).
  */
 function albumFileParts(a: ContextAttachment, content: AttachmentContent | null, reason: CoverageReason | null, said = false): Part[] {
   const label = attachmentLabel(a);
   if (content === null) return [{ type: "text", text: label + (said ? notShownSuffix(reason ?? "budget") : NOT_SHOWN_MARK) }];
-  if (content.type === "text") return [{ type: "text", text: `${label}\n${content.text}` }];
-  return [{ type: "text", text: label }, attachmentPart(a, content)];
+  return [{ type: "text", text: label }, content.type === "text" ? { type: "text", text: content.text } : attachmentPart(a, content)];
 }
 
 /**

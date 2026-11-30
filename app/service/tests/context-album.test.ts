@@ -67,7 +67,8 @@ describe("an album in the plan", () => {
       { type: "text", text: "[文件 f2：b.pdf]" },
       { type: "file", mime: "application/pdf", name: "b.pdf", data: PDF_BYTES.data },
       { type: "text", text: `[文件 f3：c.bin]${notShownSuffix("not_text")}` },
-      { type: "text", text: "[文件 f4：d.txt]\n第一行" },
+      { type: "text", text: "[文件 f4：d.txt]" },
+      { type: "text", text: "第一行" },
       { type: "text", text: "> 旧话\n这些是什么？" },
     ]);
     expect(notShownSuffix("not_text")).toContain("未展示");
@@ -399,7 +400,8 @@ describe("an album, on the real port", () => {
           { type: "image", mime: "image/png", data: PNG },
           { type: "text", text: "[文件：b.pdf]" },
           { type: "file", mime: "application/pdf", name: "b.pdf", data: PDF },
-          { type: "text", text: "[文件：c.txt]\n第一行\n第二行" },
+          { type: "text", text: "[文件：c.txt]" },
+          { type: "text", text: "第一行\n第二行" },
           { type: "text", text: `[文件：d.bin]${notShownSuffix("not_text")}` },
           { type: "text", text: "这些都是什么文件？" },
         ],
@@ -468,7 +470,8 @@ describe("an album, on the real port", () => {
       expect.stringMatching(new RegExp(`^〔${mark} [^〕]*albgm[^〕]*〕$`)),
       "[图片：m1.png]",
       "image",
-      "[文件：m2.txt]\n米",
+      "[文件：m2.txt]",
+      "米",
       "我的两个",
       expect.stringMatching(new RegExp(`^〔${mark} [^〕]*albgn[^〕]*〕@albg_bot 看看上面的$`)),
     ]);
