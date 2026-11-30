@@ -43,10 +43,12 @@ const RANK_TEXT = OWED_RANK.join(",");
 /**
  * SQL (082): what `side` of errand row `e` owes — its highest-ranked `errand_owed` row's kind (`OWED_RANK`), null when it owes nothing. At
  * milestone 1 a side owes one thing at a time (`owe` replaces a lower obligation), so this is that side's one obligation, read where the
- * marker column `<side>_owed` was read until 082.
+ * marker column `<side>_owed` was read until 082. A REFUSED obligation (`refused_at`, D12: a final its owner's points could not pay) is not
+ * counted: it runs only when its owner asks (`queueSummary`), never by `takeOwed` or the sweep (fix round 1, finding 4). At milestone 1
+ * nothing is ever refused, so this is the marker exactly.
  */
 export const owedSql = (side: Side, e = "e"): string =>
-  `(select o.kind from errand_owed o where o.errand_id = ${e}.id and o.side = '${prefix(side)}' order by strpos('${RANK_TEXT}', o.kind) limit 1)`;
+  `(select o.kind from errand_owed o where o.errand_id = ${e}.id and o.side = '${prefix(side)}' and o.refused_at is null order by strpos('${RANK_TEXT}', o.kind) limit 1)`;
 
 /**
  * Columns of `errands e` as `ErrandRow` reads them (`toErrand` turns the bigints, read as text, into numbers). Kept SHORT on purpose: a
@@ -289,11 +291,17 @@ export async function countRoute(
     : null;
 }
 
-/** SQL: the states of `errands e` that admit marker column `col`'s value (the one rule of `owe` and `takeOwed`, `ADMITS`). */
-const admittedSql = (col: string): string =>
+/**
+ * SQL: the states of `errands e` that admit `side`'s marker `col` (the one rule of `owe` and `takeOwed`, `ADMITS`) — and, for `takeOwed`,
+ * milestone 2's final owed after an ending (D12, `oweFinal`: its `upto_seq` fixed at the frozen endpoint), admitted on an `ended` errand too.
+ * At milestone 1 no such row is ever written (`owe` writes no final on an ended errand, and no endpoint), so this is `ADMITS` exactly.
+ */
+const admittedSql = (col: string, side: Side): string =>
   `(case when ${col} in ('opening', 'rewrite') then e.state = 'drafting'
          when ${col} in ('extension', 'step', 'answer', 'interim') then e.state = 'open'
          when ${col} in ('final', 'late') then e.state in ('open', 'done')
+           or (${col} = 'final' and e.state = 'ended' and exists (select 1 from errand_owed f where f.errand_id = e.id and f.side = '${prefix(side)}'
+                 and f.kind = 'final' and f.upto_seq is not null and f.refused_at is null))
          else false end)`;
 
 /**
@@ -302,13 +310,15 @@ const admittedSql = (col: string): string =>
  * `extension`, `step`, `answer`, `interim`: open; `final`, `late`: open or done); otherwise nothing is written, so nothing an errand can
  * never run is left owed. The row's revision is the errand's (+ 1 for an `extension`). With `o.keep` (milestone 2: one row per
  * obligation) it is owed BESIDE what the side owes already, replacing nothing (once per kind). The target's side takes `answer`, `final`
- * and `late` only, the initiator's never `answer`: anything else throws. One statement, which takes the errand's row (`for update`) as
- * the marker's `update` did.
+ * and `late` only, the initiator's never `answer`: anything else throws. Two statements: the errand's row is taken first (`for update`,
+ * as the marker's `update` took it), and only then are the side's rows ranked and written — a statement that waited for the row would
+ * rank on rows read before the wait (fix round 1, finding 2: a `late` owed while a `final` was being owed would have been owed beside it).
  */
 export async function owe(t: Tx, errandId: string, side: Side, what: Owed, o: { keep?: boolean } = {}): Promise<void> {
   const s = prefix(side);
   if (!OWED_RANK.includes(what)) throw new Error("errands: not a marker");
   if (s === "target" ? !TARGET_OWED.has(what) : what === "answer") throw new Error(`errands: the ${s}'s side is never owed ${what}`);
+  await t.query("select 1 from errands where id = $1 for update", [errandId]);
   await t.query(
     `with e as (select id, revision from errands where id = $1 and state = any($4::text[]) for update),
           higher as (select 1 from errand_owed o join e on o.errand_id = e.id
@@ -339,12 +349,12 @@ export async function takeOwed(t: Tx, at: { agentId: string; conversationId: str
   const { rows } = await t.query(
     `select ${ERRAND_COLUMNS} from errands e
       where (e.initiator_id = $1 and ${I} in ('opening', 'rewrite') and e.own_conversation_id = $2
-             and e.notes_revision >= e.revision and ${admittedSql(I)})
+             and e.notes_revision >= e.revision and ${admittedSql(I, "initiator")})
          or (e.initiator_id = $1 and ${I} = 'extension' and e.conversation_id = $2
-             and e.notes_revision >= e.revision + 1 and ${admittedSql(I)})
+             and e.notes_revision >= e.revision + 1 and ${admittedSql(I, "initiator")})
          or (e.initiator_id = $1 and ${I} in ('step', 'interim', 'final', 'late') and e.conversation_id = $2
-             and ${admittedSql(I)})
-         or (e.target_id = $1 and ${T} is not null and e.conversation_id = $2 and ${admittedSql(T)})
+             and ${admittedSql(I, "initiator")})
+         or (e.target_id = $1 and ${T} is not null and e.conversation_id = $2 and ${admittedSql(T, "target")})
       order by e.created_at, e.id
       limit 1
       for update of e skip locked`,
@@ -365,14 +375,15 @@ export async function takeOwed(t: Tx, at: { agentId: string; conversationId: str
   const initiator = side === "initiator";
   const turn = marker === "step" || marker === "answer" ? (initiator ? e.initiatorTurns : e.targetTurns) + 1 : null;
   // What the run covers: how far the obligation is fixed to (`upto_seq`, milestone 2's finals: never set at milestone 1), else the
-  // conversation's last seq now.
+  // conversation's last seq now. Its revision: the obligation's own (fix round 1, finding 3), else the errand's (+ 1 for an extension) —
+  // the same number at milestone 1, where an errand's revision never moves while something is owed.
   const inserted = await t.query<RunRow>(
-    `with c as (select coalesce((select o.upto_seq from errand_owed o where o.errand_id = $8 and o.side = $13 and o.kind = $14),
-                                (select coalesce(max(m.seq), 0) from messages m where m.conversation_id = $1)) as seq)
+    `with o as (select o.upto_seq, o.revision from errand_owed o where o.errand_id = $8 and o.side = $13 and o.kind = $14),
+          c as (select coalesce((select upto_seq from o), (select coalesce(max(m.seq), 0) from messages m where m.conversation_id = $1)) as seq)
      insert into agent_runs as r (purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, covers_seq, call_seqs,
                                   asker_ids, errand_id, errand_step, errand_report, errand_turn, errand_revision, errand_thread_seq)
      select 'reply', 'queued', $1, $2, $3, $4, $5, $6, c.seq, case when $7::boolean then array[c.seq] else '{}'::bigint[] end,
-            array[$4::uuid], $8, $9, $10, $11, $12, null
+            array[$4::uuid], $8, $9, $10, $11, coalesce((select revision from o), $12), null
        from c
      returning ${RUN_COLUMNS}`,
     [
@@ -589,7 +600,10 @@ export async function addReport(t: Tx, r: { errandId: string; side: Side; kind: 
     [r.errandId, s, n, r.kind, r.text, r.uptoSeq ?? null],
   );
   const count = r.kind === "interim" ? `${s}_reports = ${s}_reports + 1, ${s}_fuse = ${s}_fuse + 1, ` : r.kind === "late" ? `${s}_late = ${s}_late + 1, ` : "";
-  await t.query(`update errands set ${count}requeued = false where id = $1`, [r.errandId]);
+  // A final written: that side's refused final, kept for its owner's press (`queueSummary`), is owed no more (fix round 1, finding 4) —
+  // in the same statement. At milestone 1 nothing is refused: it deletes nothing.
+  const gone = r.kind === "final" ? `with gone as (delete from errand_owed where errand_id = $1 and side = '${s}' and kind = 'final' and refused_at is not null) ` : "";
+  await t.query(`${gone}update errands set ${count}requeued = false where id = $1`, [r.errandId]);
   const who = await t.query<{ owner_id: string; agent_id: string }>(
     s === "initiator"
       ? "select owner_id, initiator_id as agent_id from errands where id = $1"
@@ -628,13 +642,46 @@ export async function oweds(q: Queryable, errandId: string): Promise<OwedRow[]> 
 }
 
 /**
- * D12: a paid report could not be admitted — recorded on its obligation (`refused_at` now, one try more), which stays owed: the owner's
- * card says so and offers 「让 {Agent} 总结一下」 (`queueSummary`). True iff that obligation exists. The caller holds the errand's row.
+ * D12 (fix round 1, finding 3): `side`'s final owed after its errand's ending or settling — the milestone-2 path beside milestone 1's `owe`:
+ * fixed to the frozen endpoint (`upto_seq` = `end_seq`) at the errand's revision, beside whatever else that side owes, admitted by
+ * `takeOwed` on a `done` AND an `ended` errand. True iff owed now; false, writing nothing, while the errand has no frozen endpoint (not
+ * `done` or `ended`, or never had an S), once that side owes a final already, or once that side's final is written (one final per owner).
+ * Takes the errand's row first.
  */
-export async function refuseOwed(t: Tx, errandId: string, side: Side, kind: Owed): Promise<boolean> {
+export async function oweFinal(t: Tx, errandId: string, side: Side): Promise<boolean> {
+  const s = prefix(side);
+  await t.query("select 1 from errands where id = $1 for update", [errandId]);
   const { rowCount } = await t.query(
-    "update errand_owed set refused_at = now(), tries = tries + 1 where errand_id = $1 and side = $2 and kind = $3",
-    [errandId, prefix(side), kind],
+    `insert into errand_owed (errand_id, side, kind, revision, upto_seq)
+     select e.id, $2, 'final', e.revision, e.end_seq from errands e
+      where e.id = $1 and e.state in ('done', 'ended') and e.end_seq is not null
+        and not exists (select 1 from errand_reports p where p.errand_id = e.id and p.side = $2 and p.kind = 'final')
+     on conflict do nothing`,
+    [errandId, s],
+  );
+  return (rowCount ?? 0) > 0;
+}
+
+/**
+ * D12: report run `runId`'s paid report could not be admitted (R1/R5 call this where the admission refuses it) — recorded on its
+ * obligation: `refused_at` now and one try more. The run took the obligation when it was queued (`takeOwed`), so it is written back from the
+ * run itself — its side, its kind, its revision and what it covers (`covers_seq` as `upto_seq`) — or, when it still stands (a run of the
+ * owner's press, `queueSummary`, which leaves it), updated in place, its endpoint and revision kept (fix round 1, finding 4). It stays owed
+ * and refused: the sweep never runs it (`owedSql`), the owner's card offers 「让 {Agent} 总结一下」. True iff recorded; false for a run that
+ * is no report of a party to its errand, or a final once that side's final is written. One statement after the errand's row (`for update`).
+ */
+export async function refuseOwed(t: Tx, runId: string): Promise<boolean> {
+  await t.query("select 1 from errands e join agent_runs r on r.errand_id = e.id where r.id = $1 for update of e", [runId]);
+  const { rowCount } = await t.query(
+    `insert into errand_owed as o (errand_id, side, kind, revision, upto_seq, tries, refused_at)
+     select e.id, case when r.agent_id = e.initiator_id then 'initiator' else 'target' end, r.errand_report, r.errand_revision, r.covers_seq,
+            1, now()
+       from agent_runs r join errands e on e.id = r.errand_id
+      where r.id = $1 and r.errand_step = 'report' and r.errand_report is not null and r.agent_id in (e.initiator_id, e.target_id)
+        and not (r.errand_report = 'final' and exists (select 1 from errand_reports p where p.errand_id = e.id and p.kind = 'final'
+                   and p.side = case when r.agent_id = e.initiator_id then 'initiator' else 'target' end))
+     on conflict (errand_id, side, kind) do update set refused_at = now(), tries = o.tries + 1, upto_seq = coalesce(o.upto_seq, excluded.upto_seq)`,
+    [runId],
   );
   return (rowCount ?? 0) > 0;
 }
@@ -642,8 +689,10 @@ export async function refuseOwed(t: Tx, errandId: string, side: Side, kind: Owed
 /**
  * D12: the owner of `side` pressed 「让 {Agent} 总结一下」 — that side's refused `final` queued as THE OWNER'S OWN run (lane `own`, caller and
  * owner that side's owner: on the owner's own points, never the others' share), covering what the obligation was fixed to (`upto_seq`,
- * else the frozen `end_seq`, else S's last seq), its obligation taken. Null, doing nothing, when the side owes no refused final, the
- * errand has no S, or that side's Agent has an active run in S (pressed again later). The caller holds S's row (L3), as for `takeOwed`.
+ * else the frozen `end_seq`, else S's last seq), at the obligation's revision. The obligation is NOT taken (fix round 1, finding 4): it
+ * stays, refused, so that a second refusal of this run counts on it (`refuseOwed`) and a run that ends otherwise leaves the button; it goes
+ * when that side's final is written (`addReport`). Null, doing nothing, when the side owes no refused final, the errand has no S, or that
+ * side's Agent has an active run in S (pressed again while it runs). The caller holds S's row (L3), as for `takeOwed`.
  */
 export async function queueSummary(t: Tx, errandId: string, side: Side): Promise<QueuedTurn | null> {
   const s = prefix(side);
@@ -656,17 +705,17 @@ export async function queueSummary(t: Tx, errandId: string, side: Side): Promise
   const active = await t.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running') limit 1", [agentId, e.conversationId]);
   if ((active.rowCount ?? 0) > 0) return null;
   const inserted = await t.query<RunRow>(
-    `with c as (select coalesce((select o.upto_seq from errand_owed o where o.errand_id = $4 and o.side = $6 and o.kind = 'final'),
-                                (select end_seq from errands where id = $4),
+    `with o as (select o.upto_seq, o.revision from errand_owed o where o.errand_id = $4 and o.side = $6 and o.kind = 'final'),
+          c as (select coalesce((select upto_seq from o), (select end_seq from errands where id = $4),
                                 (select coalesce(max(m.seq), 0) from messages m where m.conversation_id = $1)) as seq)
      insert into agent_runs as r (purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, covers_seq, call_seqs,
                                   asker_ids, errand_id, errand_step, errand_report, errand_turn, errand_revision, errand_thread_seq)
-     select 'reply', 'queued', $1, $2, $3, $3, 'own', 'human', c.seq, '{}'::bigint[], array[$3::uuid], $4, 'report', 'final', null, $5, null
+     select 'reply', 'queued', $1, $2, $3, $3, 'own', 'human', c.seq, '{}'::bigint[], array[$3::uuid], $4, 'report', 'final', null,
+            coalesce((select revision from o), $5), null
        from c
      returning ${RUN_COLUMNS}`,
     [e.conversationId, agentId, ownerId, e.id, e.revision, s],
   );
-  await t.query("delete from errand_owed where errand_id = $1 and side = $2 and kind = 'final'", [e.id, s]);
   return { ownerId, conversationId: e.conversationId, run: toWireRun(inserted.rows[0]!), errand: { step: "final", own: false, errandId: e.id } };
 }
 
@@ -697,15 +746,30 @@ export async function unpostedExtensions(q: Queryable): Promise<ExtensionRow[]> 
 }
 
 /**
+ * The errand's row taken (`for update`) and whether it is `open` at revision `revision` − 1 — what an extension at `revision` needs to pass
+ * or post. Its own statement, BEFORE the extension's: a statement that waited for the row would read the rest from before the wait.
+ */
+async function openBefore(t: Tx, errandId: string, revision: number): Promise<boolean> {
+  const { rows } = await t.query<{ ok: boolean }>("select state = 'open' and revision = $2::int - 1 as ok from errands where id = $1 for update", [errandId, revision]);
+  return rows[0]?.ok === true;
+}
+
+/**
  * D9: the notes pass of a `staged` extension finished — the row `passed` and, in the SAME statement, the initiator's `extension` owed at
- * the row's revision (while the errand is open; beside whatever else it owes), so that a crash before the run is queued leaves an
- * obligation the sweep's owed-run pass queues. True iff the row moved to `passed`.
+ * the row's revision (beside whatever else it owes), so that a crash before the run is queued leaves an obligation the sweep's owed-run
+ * pass queues. Only while its errand is `open` at the revision before the extension's, and while no other revision's extension is owed
+ * (one `extension` obligation at a time, `errand_owed`'s key): otherwise false, the row left `staged`, nothing owed (fix round 1, finding
+ * 6). True iff the row moved to `passed` with its obligation. Takes the errand's row first.
  */
 export async function passExtension(t: Tx, errandId: string, revision: number): Promise<boolean> {
+  if (!(await openBefore(t, errandId, revision))) return false;
   const { rows } = await t.query(
-    `with x as (update errand_extensions set state = 'passed' where errand_id = $1 and revision = $2 and state = 'staged' returning errand_id, revision),
+    `with x as (update errand_extensions set state = 'passed'
+                 where errand_id = $1 and revision = $2 and state = 'staged'
+                   and not exists (select 1 from errand_owed o where o.errand_id = $1 and o.side = 'initiator' and o.kind = 'extension' and o.revision <> $2)
+                 returning errand_id, revision),
           owed as (insert into errand_owed (errand_id, side, kind, revision)
-                   select x.errand_id, 'initiator', 'extension', x.revision from x join errands e on e.id = x.errand_id and e.state = 'open'
+                   select x.errand_id, 'initiator', 'extension', x.revision from x
                    on conflict do nothing)
      select 1 from x`,
     [errandId, revision],
@@ -714,16 +778,17 @@ export async function passExtension(t: Tx, errandId: string, revision: number): 
 }
 
 /**
- * D7: the extension's post — in the post's transaction, which holds the errand's row: the row `posted`, the errand's revision raised to
- * the row's (R + 1, so A's card lists its notes from this commit: deliver.ts lists `revision ≤ e.revision`), its count and the initiator's
- * fuse raised (D3), the unsure run and the initiator's unanswered consultations reset (D2: A answered), and the card version bumped. True
- * iff it posted (the row `passed` at the errand's revision + 1).
+ * D7: the extension's post — in the post's transaction: the row `posted`, the errand's revision raised to the row's (R + 1, so A's card
+ * lists its notes from this commit: deliver.ts lists `revision ≤ e.revision`), its count and the initiator's fuse raised (D3), the unsure
+ * run and the initiator's unanswered consultations reset (D2: A answered), and the card version bumped. True iff it posted: the row
+ * `passed`, its errand `open` at revision R (fix round 1, finding 6: an errand ended or settled since publishes nothing). Takes the errand's
+ * row first (a no-op when the post holds it).
  */
 export async function postExtension(t: Tx, errandId: string, revision: number): Promise<boolean> {
+  if (!(await openBefore(t, errandId, revision))) return false;
   const { rows } = await t.query(
     `with x as (update errand_extensions set state = 'posted'
                  where errand_id = $1 and revision = $2 and state = 'passed'
-                   and exists (select 1 from errands e where e.id = $1 and e.revision = $2 - 1)
                  returning revision)
      update errands set revision = x.revision, extensions = extensions + 1, initiator_fuse = initiator_fuse + 1, unsure_run = 0,
             initiator_consults = 0
