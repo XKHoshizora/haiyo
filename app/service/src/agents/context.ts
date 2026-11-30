@@ -5,7 +5,7 @@ import { findDownloadable, type Downloadable } from "../attachments/store.ts";
 import { currentMembership, VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Queryable } from "../db.ts";
 import { IMAGE_TOKENS, pdfTokens } from "../metering/prices.ts";
-import { notAcknowledgement, notReport, type AttachmentRef } from "../messages/model.ts";
+import { attachmentsSql, notAcknowledgement, notReport, type AttachmentCoverage, type AttachmentRef, type CoverageReason } from "../messages/model.ts";
 import { postingRun } from "../messages/read.ts";
 import type { ModelCall } from "../models/gateway.ts";
 import type { Resolved } from "../models/resolve.ts";
@@ -37,14 +37,17 @@ import { withoutLinksAndCalls } from "../errands/text.ts";
 import { siteDateTime } from "./tools/clock.ts";
 import { hasVisibleText } from "../schemas.ts";
 import {
+  ALBUM_NOTE,
   attachmentLabel,
   partText,
   ContextPlan,
   contextBudget,
   entryText,
   FILE_MAX_CHARS,
+  filesOf,
   fileText,
   IMAGE_MAX_BYTES,
+  isAlbumEntry,
   minimalTokens,
   MODEL_IMAGE_MIMES,
   pastBudget,
@@ -231,6 +234,12 @@ export interface BuiltContext {
    * at or before a group's asker's line). Null when it shows no message that has a place.
    */
   shownFrom: number | null;
+  /**
+   * What became of each file of the current turn's messages (runtime/context.ts `ContextPlan.coverage`; design 2026-12-01 §6.3):
+   * one entry per message with files, oldest first; none when the turn holds no file. The port stores what of it the stored
+   * record's schema takes (port-impl.ts `begin`) and finalises it when the reply posts.
+   */
+  coverage: AttachmentCoverage;
 }
 
 /**
@@ -426,7 +435,8 @@ interface MessageRow {
   sender_kind: "human" | "agent";
   sender_present: boolean;
   text: string | null;
-  attachment: AttachmentRef | null;
+  /** Its files (messages/model.ts `attachmentsSql`: an album's, or its one), in the sender's order; null when not read (an old call's). */
+  attachments: AttachmentRef[] | null;
   reply_to: unknown;
   answers: string | null;
   /** Not an acknowledgement (`notAcknowledgement`): a message a summary is made of. */
@@ -461,6 +471,9 @@ export const toAttachment = (a: AttachmentRef, seq: number, conversationId: stri
   image: a.inline === true,
   ...withRef(refs?.file(a.id, { conversationId, seq }) ?? null),
 });
+
+/** A quoted album with no caption, as its quote shows it (design §8 S11): how many files, and the first one's name. */
+export const quotedAlbumLabel = (files: readonly Pick<AttachmentRef, "name">[]): string => `[${files.length} 个附件：${files[0]!.name} 等]`;
 
 
 /**
@@ -574,7 +587,7 @@ async function loadPage(
     `select m.seq::text as seq, m.sender_id, sp.display_name as sender_name, ${handleOf("sp")} as sender_handle, sp.kind as sender_kind,
             $8::boolean and exists (select 1 from memberships sm
                                      where sm.conversation_id = m.conversation_id and sm.principal_id = m.sender_id and ${inGroupNow("sm")}) as sender_present,
-            m.body ->> 'text' as text, case when m.seq > $3 then m.body -> 'attachment' end as attachment,
+            m.body ->> 'text' as text, case when m.seq > $3 then ${attachmentsSql("m")} end as attachments,
             m.body -> 'replyToSeq' as reply_to, r.covers_seq::text as answers, ${notAcknowledgement("m")} as placed,
             pp.persona as proposal_persona, pp.intro as proposal_intro, pp.field as proposal_field,
             case when $11::boolean and m.sender_id = $1 then m.id::text end as message_id,
@@ -611,19 +624,22 @@ async function loadPage(
     ],
   );
   const quotedSeqs = [...new Set(rows.flatMap((r) => (typeof r.reply_to === "number" && Number.isSafeInteger(r.reply_to) ? [r.reply_to] : [])))];
-  /** A quoted message as it is shown: its text, or (when it has none) its attachment, labelled once numbers are known. */
+  /**
+   * A quoted message as it is shown: its text, or (when it has none) its attachment, labelled once numbers are known — an album's
+   * as how many files and the first one's name (`quotedAlbumLabel`).
+   */
   const quotes = new Map<number, string>();
-  const quotedFiles = new Map<number, AttachmentRef>();
+  const quotedFiles = new Map<number, AttachmentRef[]>();
   if (quotedSeqs.length > 0) {
-    const quoted = await q.query<{ seq: string; text: string | null; attachment: AttachmentRef | null }>(
-      `select m.seq::text as seq, m.body ->> 'text' as text, m.body -> 'attachment' as attachment
+    const quoted = await q.query<{ seq: string; text: string | null; attachments: AttachmentRef[] }>(
+      `select m.seq::text as seq, m.body ->> 'text' as text, ${attachmentsSql("m")} as attachments
          from messages m ${VISIBLE_JOIN}
         where m.conversation_id = $2 and m.seq = any($3::bigint[]) and m.seq > $4 and ${notReport("m")}`,
       [run.agentId, run.conversationId, quotedSeqs, run.group?.after ?? 0],
     );
     for (const r of quoted.rows) {
       if (r.text) quotes.set(Number(r.seq), r.text);
-      else if (r.attachment) quotedFiles.set(Number(r.seq), r.attachment);
+      else if (r.attachments.length > 0) quotedFiles.set(Number(r.seq), r.attachments);
     }
   }
   // Fix round 3, ruling 6: only a request offered `ask_agent` reads what its asks did. One not offered it (errands off, `onlyOwners`) shows
@@ -646,13 +662,19 @@ async function loadPage(
         : null;
     const ack = scope !== undefined && role === "assistant" && !r.placed;
     const askRow = r.run_id === null ? undefined : asks.get(r.run_id);
+    const files = r.attachments ?? [];
     const build = (refs: RunRefs | null, real = false, asked = false): ContextEntry => {
-      const quote = quotedText ?? (quotedFile && replyTo !== null ? attachmentLabel(toAttachment(quotedFile, replyTo, run.conversationId, refs)) : null);
+      // A quoted file (one) is labelled, numbered with `refs`, before the message's own; a quoted album is named by its first file.
+      const quote =
+        quotedText ??
+        (quotedFile === undefined || replyTo === null ? null : quotedFile.length > 1 ? quotedAlbumLabel(quotedFile) : attachmentLabel(toAttachment(quotedFile[0]!, replyTo, run.conversationId, refs)));
       const text = entryText(r.text ?? "", quote);
       const plain: ContextEntry = {
         role,
         text: block === null ? text : text === "" ? block : `${text}\n\n${block}`,
-        attachment: r.attachment ? toAttachment(r.attachment, seq, run.conversationId, refs) : null,
+        // Its files in the sender's order, numbered with `refs` in that order; with its seq and sender for the run's record.
+        attachments: files.map((a) => toAttachment(a, seq, run.conversationId, refs)),
+        ...(files.length > 0 ? { source: { seq, senderId: r.sender_id } } : {}),
         ...(ack ? { ack: true as const } : {}),
       };
       const withAsk = facts === null || askRow === undefined ? facts : { ...facts, asked: askedOf(askRow, asked) };
@@ -681,7 +703,8 @@ async function loadPage(
 
 /**
  * A message as a reply's model is shown it: in a group, one of someone else's (`speaker`) starts with its label carrying
- * the run's `mark` (`speakerLabel`; a quote goes on the next line); with no speaker or no mark, `entry` as it is. The one
+ * the run's `mark` (`speakerLabel`; a quote goes on the next line) — an album's label is its `lead` instead, shown before its
+ * files (design 2026-12-01 §6.2); with no speaker or no mark, `entry` as it is. The one
  * rule of it: what a reply is shown (`shown`) and what the rolling summary weighs a message it replaces as
  * (agents/summary/job.ts) are both this.
  */
@@ -692,15 +715,17 @@ export function labelledEntry(
 ): ContextEntry {
   if (speaker === null || mark === null) return entry;
   const { name, handle, role, quoted, called } = speaker;
-  return { ...entry, text: `${speakerLabel(mark, labelName(name, handle), role, called === true)}${quoted ? "\n" : ""}${entry.text}` };
+  const label = speakerLabel(mark, labelName(name, handle), role, called === true);
+  if (isAlbumEntry(entry)) return { ...entry, lead: label };
+  return { ...entry, text: `${label}${quoted ? "\n" : ""}${entry.text}` };
 }
 
 /** A loaded message as the model is shown it (`labelledEntry`, with the run's `mark`; with no mark, as loaded). */
 const shown = (l: Loaded, mark: string | null): ContextEntry => labelledEntry(l.entry, l.speaker, mark);
 
-/** Whether `mark` occurs in anything of a loaded message the model is shown: its text, its attachment's name, who said it. */
+/** Whether `mark` occurs in anything of a loaded message the model is shown: its text, its files' names, who said it. */
 const shows = (l: Loaded, mark: string): boolean =>
-  [l.entry.text, l.entry.attachment?.name ?? "", l.speaker === null ? "" : labelName(l.speaker.name, l.speaker.handle)].some((s) => s.includes(mark));
+  [l.entry.text, ...filesOf(l.entry).map((a) => a.name), l.speaker === null ? "" : labelName(l.speaker.name, l.speaker.handle)].some((s) => s.includes(mark));
 
 /**
  * Who said what is loaded and is in the group now (`Loaded.speaker.present`), the latest to speak first, each once: the
@@ -781,7 +806,14 @@ export async function loadContext(
   const owned = stored !== null && base !== null && stored.fromSeq > base ? stored : null;
   const summary = owned !== null && pair.shown !== null && owned.fromSeq > line && owned.uptoSeq < run.coversSeq ? owned : null;
   const reader: PlacedReader = { agentId: run.agentId, ownerId: run.ownerId, conversationId: run.conversationId, group: run.group !== null };
-  const carrying = (shown: ShownSummary | null) => (mark: string, speakers: readonly Speaker[]): SystemText => withSummary(system(mark, speakers), shown);
+  // Once an album is among what was read, the system text says what a file marked as not shown means (`ALBUM_NOTE`; design
+  // 2026-12-01 §6.2), before the summary's passage. A call with no album is sent exactly the system text it was before albums.
+  let albums = false;
+  const noted = (mark: string, speakers: readonly Speaker[]): SystemText => {
+    const text = system(mark, speakers);
+    return albums ? { ...text, text: `${text.text}\n\n${ALBUM_NOTE}`, rest: `${text.rest}\n\n${ALBUM_NOTE}` } : text;
+  };
+  const carrying = (shown: ShownSummary | null) => (mark: string, speakers: readonly Speaker[]): SystemText => withSummary(noted(mark, speakers), shown);
   const withPassage = carrying(summary === null ? null : pair.shown);
   const reading = budgetWith(withPassage("", []));
   // In a group, nothing at or before the asker's line either (`askerLine`): what is read starts after the later of the two;
@@ -807,6 +839,7 @@ export async function loadContext(
   // Every call of its assignment is shown, also one older than the group's page (`maxMessages`): read by its seq (T2 fix 1, F11).
   const unread = (run.group?.calls ?? []).filter((seq) => !kept.some((l) => l.seq === seq));
   if (unread.length > 0) kept.push(...(await loadPage(q, run, from, null, unread.length, unread)).loaded);
+  albums = kept.some((l) => isAlbumEntry(l.entry));
   const speakers = speakersOf(kept);
   const unmarked = withPassage("", speakers);
   const mark = run.group === null ? null : newMark((m) => unmarked.text.includes(m) || kept.some((l) => shows(l, m)), draw);
@@ -846,7 +879,7 @@ export async function loadContext(
     // order they are shown, the oldest first, so that a later file leaves every label before it as it was, wherever the
     // reading stopped. (The plan is made again with the labels as they are now: they are a little longer.)
     run.refs.plant(text.text);
-    for (const l of kept) for (const said of [l.entry.text, l.entry.attachment?.name ?? "", l.speaker?.name ?? "", l.speaker?.handle ?? ""]) run.refs.plant(said);
+    for (const l of kept) for (const said of [l.entry.text, ...filesOf(l.entry).map((a) => a.name), l.speaker?.name ?? "", l.speaker?.handle ?? ""]) run.refs.plant(said);
     // An earlier reply's replayed calls and results too: their inputs and sentences are text it is shown (R2-m3).
     for (const l of kept) for (const round of l.entry.replay ?? []) for (const p of [...round.calls, ...round.results]) run.refs.plant(partText(p)!);
     for (const at of could.shownAt()) ordered[at]!.entry = ordered[at]!.build(run.refs, ordered[at]!.real, ordered[at]!.asked);
@@ -867,6 +900,7 @@ export async function loadContext(
     if (messages > 0) leftOut = { to, messages };
   }
   const attachments = new Map<string, Downloadable>();
+  // Every file of each such message, an album's each (an image not when the model cannot see: `buildContext` records why).
   for (const [, a] of [...could.attachments(false), ...could.attachments(true)]) {
     if (a.image && !resolved.vision) continue;
     const found = await findDownloadable(q, run.agentId, a.id);
@@ -1075,41 +1109,61 @@ export async function buildContext(
     if (!got) log.error({ attachmentId: attachment.id }, "the blob of a sent attachment is missing");
     return got;
   }
-  async function show(slot: number, attachment: ContextAttachment): Promise<void> {
-    if (stop()) return;
-    const room = plan.room(slot);
+  /**
+   * File `index` of the message at `slot`: its content offered when it may be shown, else why not kept (`ContextPlan.omit`: an
+   * album's label says it, and the run's record has it; design 2026-12-01 §6.3). The checks, and what is read, are as before albums.
+   */
+  async function show(slot: number, index: number, attachment: ContextAttachment): Promise<void> {
+    const omit = (reason: CoverageReason): void => plan.omit(slot, index, reason);
+    if (stop()) return omit("read_failed");
+    const room = plan.room(slot, index);
     // Nothing could take its name's place: the budget is used up.
-    if (room <= plan.textTokens(attachmentLabel(attachment))) return;
+    if (room <= plan.textTokens(attachmentLabel(attachment))) return omit("budget");
     const found = loaded.attachments.get(attachment.id);
-    if (!found) return;
+    // Not looked up: an image for a model that cannot see (`loadContext`); else one the Agent may not read.
+    if (!found) return omit(attachment.image && !resolved.vision ? "no_vision" : "read_failed");
     if (found.inline) {
-      if (!MODEL_IMAGE_MIMES.has(found.mime) || !resolved.vision || !plan.canShowImage()) return;
-      if (found.size > Math.min(IMAGE_MAX_BYTES, plan.bytesLeft) || room < IMAGE_TOKENS) return;
+      if (!resolved.vision) return omit("no_vision");
+      if (!MODEL_IMAGE_MIMES.has(found.mime)) return omit("image_format");
+      if (!plan.canShowImage()) return omit("images_max");
+      if (found.size > IMAGE_MAX_BYTES) return omit("image_size");
+      if (found.size > plan.bytesLeft) return omit("call_bytes");
+      if (room < IMAGE_TOKENS) return omit("budget");
       const got = await read(attachment, found.blobKey, found.size);
-      if (got?.complete) plan.offer(slot, { type: "image", mime: found.mime, data: got.data });
+      if (got?.complete) plan.offer(slot, { type: "image", mime: found.mime, data: got.data }, index);
+      else omit("read_failed");
     } else if (found.mime === "application/pdf") {
-      if (!resolved.pdf || found.size > Math.min(PDF_MAX_BYTES, plan.bytesLeft) || room < pdfTokens(found.size)) return;
+      if (!resolved.pdf) return omit("no_pdf");
+      if (found.size > PDF_MAX_BYTES) return omit("pdf_size");
+      if (found.size > plan.bytesLeft) return omit("call_bytes");
+      if (room < pdfTokens(found.size)) return omit("budget");
       const got = await read(attachment, found.blobKey, found.size);
-      if (got?.complete) plan.offer(slot, { type: "pdf", data: got.data });
+      if (got?.complete) plan.offer(slot, { type: "pdf", data: got.data }, index);
+      else omit("read_failed");
     } else {
       const maxChars = Math.min(FILE_MAX_CHARS, plan.fileCharsLeft);
+      if (maxChars === 0) return omit("text_budget");
+      if (plan.bytesLeft === 0) return omit("call_bytes");
       // A text costs at least its name, a line break and one character.
-      if (maxChars === 0 || plan.bytesLeft === 0 || room < plan.textTokens(attachmentLabel(attachment)) + 2) return;
+      if (room < plan.textTokens(attachmentLabel(attachment)) + 2) return omit("budget");
       const max = Math.min(found.size, maxChars * UTF8_MAX_BYTES_PER_CHAR, plan.bytesLeft);
       const got = await read(attachment, found.blobKey, max, startsLikeText);
-      const text = got ? fileText(got.data, got.complete, maxChars) : null;
-      if (!text) return;
+      if (!got) return omit("read_failed");
+      const text = fileText(got.data, got.complete, maxChars);
+      if (!text) return omit("not_text");
+      // `fileText` marks a text it cut (or whose bytes were cut) after the characters it shows: the record says `truncated`.
+      const cut = Array.from(text.text).length > text.chars;
       // What it shows of what anyone wrote is read for numbers they typed (refs.ts `RunRefs.plant`): none is cited.
       const shownText = withoutMark(text.text, loaded.mark);
-      if (plan.offer(slot, { type: "text", text: shownText, chars: text.chars })) loaded.refs?.plant(shownText);
+      if (plan.offer(slot, { type: "text", text: shownText, chars: text.chars, ...(cut ? { cut } : {}) }, index)) loaded.refs?.plant(shownText);
     }
   }
 
-  for (const [slot, attachment] of plan.attachments(false)) await show(slot, attachment);
+  for (const [slot, attachment, index] of plan.attachments(false)) await show(slot, index, attachment);
   plan.keepOlder();
-  for (const [slot, attachment] of plan.attachments(true)) await show(slot, attachment);
+  for (const [slot, attachment, index] of plan.attachments(true)) await show(slot, index, attachment);
   const { messages, tokens, fixed } = plan.build();
   const oldest = plan.shownAt()[0];
   const shownFrom = oldest === undefined ? null : (loaded.places[oldest] ?? null);
-  return { messages, inputTokensEstimate: systemTokens(loaded.system) + tokens, fixedTokens: fixed, shownFrom };
+  return { messages, inputTokensEstimate: systemTokens(loaded.system) + tokens, fixedTokens: fixed, shownFrom, coverage: plan.coverage() };
 }

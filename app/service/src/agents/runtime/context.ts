@@ -1,5 +1,6 @@
 import { IMAGE_TOKENS, pdfTokens } from "../../metering/prices.ts";
 import { CONTEXT_HEADROOM, estimateTokens, lastToWeight, TOOL_TEXT_FACTOR, weight, weightWithin } from "../../metering/tokens.ts";
+import type { AttachmentCoverage, CoverageItem, CoverageReason } from "../../messages/model.ts";
 import type { ModelCall, Part, ReplayCall, ReplayResult, TurnPart } from "../../models/gateway.ts";
 import { characters as countCharacters, stripUnsafeText } from "../../schemas.ts";
 import { systemTokens, type SystemText } from "./prompt.ts";
@@ -66,9 +67,22 @@ export interface ReplayRound {
 /** One message as it may be shown: the owner's as `user`, the Agent's as `assistant`. */
 export interface ContextEntry {
   role: "user" | "assistant";
+  /**
+   * An album (two files or more) in a group: the speaker's label (agents/context.ts `labelledEntry`), shown first, before its
+   * files (design 2026-12-01 §6.2). A message with one file or none carries its label at the start of `text`, as before albums.
+   */
+  lead?: string;
   /** The quote (`> ` lines) and the message's own text or caption; may be empty when there is an attachment. */
   text: string;
-  attachment: ContextAttachment | null;
+  /**
+   * The message's files in the sender's order (messages/model.ts `attachmentsOf`): two or more make an album. Absent: `attachment`
+   * (`filesOf`).
+   */
+  attachments?: readonly ContextAttachment[];
+  /** Its one file, as entries were written before albums (read only when `attachments` is absent: `filesOf`). */
+  attachment?: ContextAttachment | null;
+  /** A message with files: its seq and sender, which the run's coverage record names (`ContextPlan.coverage`). */
+  source?: { seq: number; senderId: string };
   /**
    * An Agent's reply that looked something up, in a plan offered the tools it called (agents/context.ts `loadPage`): its
    * rounds, returned before its text (`ContextPlan.build`), kept or left out with it. Absent: none (every other entry).
@@ -92,7 +106,7 @@ export interface ContextEntry {
 export type AttachmentContent =
   | { type: "image"; mime: string; data: Uint8Array }
   | { type: "pdf"; data: Uint8Array }
-  | { type: "text"; text: string; chars: number };
+  | { type: "text"; text: string; chars: number; cut?: boolean };
 
 /**
  * `[图片：name]` or `[文件：name]`: an attachment shown by its name; with its number in a reply offered tools,
@@ -100,6 +114,47 @@ export type AttachmentContent =
  */
 export const attachmentLabel = (a: Pick<ContextAttachment, "name" | "image" | "ref">): string =>
   `[${a.image ? "图片" : "文件"}${a.ref === undefined ? "" : ` ${a.ref}`}：${a.name}]`;
+
+/** An entry's files (`ContextEntry.attachments`, else its one `attachment`), in the sender's order. */
+export const filesOf = (e: Pick<ContextEntry, "attachments" | "attachment">): readonly ContextAttachment[] => e.attachments ?? (e.attachment ? [e.attachment] : []);
+
+/** Whether an entry is an album: two files or more (design 2026-12-01 §2). One file or none is shown as before albums. */
+export const isAlbumEntry = (e: Pick<ContextEntry, "attachments" | "attachment">): boolean => filesOf(e).length > 1;
+
+/** What the model is told after an album's file it was not shown, by why (design §6.3): the label's suffix (`notShownSuffix`). */
+const NOT_SHOWN: Readonly<Record<CoverageReason, string>> = {
+  budget: "这次放不下",
+  call_bytes: "超出一次能看的总量",
+  images_max: "超出一次能看的图片张数",
+  image_size: "图片超过 5 MB",
+  image_format: "这种图片格式看不了",
+  no_vision: "当前模型看不了图片",
+  pdf_size: "PDF 超过 10 MB",
+  no_pdf: "当前模型读不了 PDF",
+  text_budget: "文字超出一次能读的总量",
+  not_text: "内容不是文字",
+  read_failed: "暂时读不出来",
+};
+
+/** After an album's file the model was not shown: `（未展示：why）` (`ALBUM_NOTE` says what it means). */
+export const notShownSuffix = (reason: CoverageReason): string => `（未展示：${NOT_SHOWN[reason]}）`;
+
+/** The heaviest suffix: what an album's file is planned at by name (`nameText`), so that whichever reason it gets fits. */
+const LONGEST_SUFFIX = Object.keys(NOT_SHOWN)
+  .map((r) => notShownSuffix(r as CoverageReason))
+  .reduce((a, b) => (weight(b) > weight(a) ? b : a));
+
+/**
+ * The one sentence a system text gains when the call shows an album (agents/context.ts `loadContext`; design §6.2): what the
+ * suffix after a file means. A call without an album is sent exactly the system text it was before albums.
+ */
+export const ALBUM_NOTE = "附件后若注明“未展示”，说明你没有看到它的内容，不要猜测。";
+
+/** What an attachment of `e` is planned at by name: its label — an album's with room for the heaviest suffix. */
+const nameText = (e: ContextEntry, a: ContextAttachment): string => (isAlbumEntry(e) ? attachmentLabel(a) + LONGEST_SUFFIX : attachmentLabel(a));
+
+/** An album's text parts besides its files: its lead, and its quote and caption (`text`); either may be empty. */
+const albumTexts = (e: ContextEntry): string[] => [e.lead ?? "", e.text];
 
 /**
  * Tokens the conversation may take: of what the model's context leaves beside its output limit, the system text (as
@@ -183,22 +238,41 @@ function attachmentPart(a: ContextAttachment, content: AttachmentContent | null)
   }
 }
 
-/** Tokens the message takes at least, planned at `ratio`: its text, its attachment's name, and its replay (one unit with it). */
+/**
+ * An album's file as it is shown (design §6.2): a text part with its label, then its content — an image or a PDF as its own part,
+ * a text after the label in the same part — or, not shown, the label with why (`notShownSuffix`; the budget's when nothing was
+ * found out).
+ */
+function albumFileParts(a: ContextAttachment, content: AttachmentContent | null, reason: CoverageReason | null): Part[] {
+  const label = attachmentLabel(a);
+  if (content === null) return [{ type: "text", text: label + notShownSuffix(reason ?? "budget") }];
+  if (content.type === "text") return [{ type: "text", text: `${label}\n${content.text}` }];
+  return [{ type: "text", text: label }, attachmentPart(a, content)];
+}
+
+/**
+ * Tokens the message takes at least, planned at `ratio`: its text, its attachment's name, and its replay (one unit with it). An
+ * album: its mandatory part (design §6.2) — its lead, every file's label with its number and room for why it is not shown, its
+ * quote and its whole caption.
+ */
 export function minimalTokens(e: ContextEntry, ratio = 1): number {
-  return (
-    estimateTokens(e.text, ratio) +
-    (e.attachment ? estimateTokens(attachmentLabel(e.attachment), ratio) : 0) +
-    replayParts(e).reduce((n, p) => n + partTokens(p, ratio), 0)
-  );
+  const files = filesOf(e);
+  const own = isAlbumEntry(e)
+    ? albumTexts(e).reduce((n, s) => n + estimateTokens(s, ratio), 0) + files.reduce((n, a) => n + estimateTokens(nameText(e, a), ratio), 0)
+    : estimateTokens(e.text, ratio) + (files[0] ? estimateTokens(attachmentLabel(files[0]), ratio) : 0);
+  return own + replayParts(e).reduce((n, p) => n + partTokens(p, ratio), 0);
 }
 
 /**
  * Whether `budget` holds what a call needs at least (`MIN_CONVERSATION_TOKENS`), planned at `ratio`; false when there is
- * no owner's message.
+ * no owner's message. When the newest is an album, all of its mandatory part (`minimalTokens`) and nothing less: no file's
+ * label and no word of its caption is cut (design §6.2; else the run ends `context_too_small`).
  */
 export function holdsNewest(entries: readonly ContextEntry[], budget: number, ratio = 1): boolean {
   const newest = [...entries].reverse().find((e) => e.role === "user");
-  return newest !== undefined && budget >= Math.min(MIN_CONVERSATION_TOKENS, minimalTokens(newest, ratio));
+  if (newest === undefined) return false;
+  const least = minimalTokens(newest, ratio);
+  return budget >= (isAlbumEntry(newest) ? least : Math.min(MIN_CONVERSATION_TOKENS, least));
 }
 
 /**
@@ -214,6 +288,23 @@ export function pastBudget(newestFirst: readonly ContextEntry[], budget: number,
     if (total > budget) return true;
   }
   return false;
+}
+
+/**
+ * A run's record (`ContextPlan.coverage`) with what its `read_file` calls reached (tools/file.ts `RunScope.filesRead`: attachment
+ * id → a read reached the end), as the final reply posts it (design 2026-12-01 §6.4): a file read to its end is `shown`; any other
+ * read turns an `omitted` file `truncated` (keeping why it was not shown). Nothing else changes.
+ */
+export function withReads(record: AttachmentCoverage, filesRead: ReadonlyMap<string, boolean>): AttachmentCoverage {
+  return record.map((entry) => ({
+    ...entry,
+    items: entry.items.map((it): CoverageItem => {
+      const read = filesRead.get(it.id);
+      if (read === undefined || it.state === "shown") return it;
+      if (read) return { i: it.i, id: it.id, state: "shown" };
+      return it.state === "omitted" ? { ...it, state: "truncated" } : it;
+    }),
+  }));
 }
 
 // --- files ------------------------------------------------------------------------------------------------------------
@@ -268,11 +359,30 @@ export const startsLikeText = (head: Uint8Array): boolean => fileText(head, fals
 
 interface Kept {
   entry: ContextEntry;
-  /** What its attachment is shown as; null: its name. */
-  content: AttachmentContent | null;
+  /** What each of its files (`filesOf`, index for index) is shown as; null: its name. */
+  contents: Array<AttachmentContent | null>;
+  /** Why each of its files is not shown as its content, once that was found out (`offer`, `omit`); null: not known. */
+  reasons: Array<CoverageReason | null>;
   /** Where it is in the entries the plan was made of (`shownAt`). */
   at: number;
 }
+
+/** An entry as kept with none of its files' contents (yet). */
+const kept = (entry: ContextEntry, at: number): Kept => {
+  const n = filesOf(entry).length;
+  return { entry, contents: new Array<null>(n).fill(null), reasons: new Array<null>(n).fill(null), at };
+};
+
+/** `e` cut to `text` alone: no lead and no file is shown of it (`keepNewest`, `keepPinned`). */
+function bare(e: ContextEntry, text: string): ContextEntry {
+  const out: ContextEntry = { ...e, text, attachments: [] };
+  delete out.lead;
+  return out;
+}
+
+/** All of `e` as one text, to be cut from the front: an album's lead, labels and text; else its text and its file's label. */
+const wholeText = (e: ContextEntry): string =>
+  (isAlbumEntry(e) ? [e.lead ?? "", ...filesOf(e).map(attachmentLabel), e.text] : [e.text, ...filesOf(e).slice(0, 1).map(attachmentLabel)]).filter((s) => s !== "").join("\n");
 
 /** An entry with where it is in the entries the plan was made of. */
 interface Placed {
@@ -290,21 +400,24 @@ interface Placed {
  * 1. The current turn — the owner's messages after the Agent's last — by name only, newest first, while they fit.
  *    The owner's newest message is always shown: when it alone is over the budget, it is cut from the front
  *    (`CUT_FRONT`, then its end).
- * 2. Its attachments' contents, newest first, each if it fits (`offer`).
+ * 2. Its attachments' contents, newest first and, within an album, first to last, each if it fits (`offer`).
  * 3. Older messages by name only, newest first, while they fit (`keepOlder`): no gaps, nothing older than one that did
  *    not fit.
- * 4. Their attachments' contents, newest first, each if it fits.
+ * 4. Their attachments' contents, in the same order, each if it fits.
  *
  * So when the budget runs short, older messages' attachment contents go (leaving the name) before older messages do,
  * and the newest attachments are the last to go. At most `IMAGES_PER_CALL` images, `CALL_FILE_MAX_CHARS` characters
  * of files and `CALL_ATTACHMENT_MAX_BYTES` bytes of attachments in all are shown in one call, the newest first; the
- * caller reads nothing larger than `bytesLeft`, and files with `fileCharsLeft` as their limit.
+ * caller reads nothing larger than `bytesLeft`, and files with `fileCharsLeft` as their limit. What became of each file
+ * of the current turn is its record (`coverage`; design 2026-12-01 §6.3).
  */
 export class ContextPlan {
   /** Newest first: the current turn's (`current` of them), then older ones. */
   private readonly kept: Kept[] = [];
   private readonly current: number;
   private readonly older: Placed[];
+  /** The current turn, newest first, every message of it whether kept or not (`coverage`). */
+  private readonly turn: Placed[];
   private left: number;
   private imagesLeft = IMAGES_PER_CALL;
   /** Characters of files a text may still take in this call. */
@@ -318,11 +431,12 @@ export class ContextPlan {
     private readonly ratio = 1,
   ) {
     this.left = budget;
-    const newestFirst = entries.flatMap((entry, at): Placed[] => (entry.text !== "" || entry.attachment !== null ? [{ entry, at }] : [])).reverse();
+    const newestFirst = entries.flatMap((entry, at): Placed[] => (entry.text !== "" || filesOf(entry).length > 0 || (entry.lead ?? "") !== "" ? [{ entry, at }] : [])).reverse();
     const newestOwn = newestFirst.findIndex((p) => p.entry.role === "user");
     const shown = newestOwn < 0 ? [] : newestFirst.slice(newestOwn);
     const agentAt = shown.findIndex((p) => p.entry.role === "assistant");
     const turn = agentAt < 0 ? shown : shown.slice(0, agentAt);
+    this.turn = turn;
     let fits = true;
     for (const [i, p] of turn.entries()) {
       if (i === 0) this.keepNewest(p);
@@ -337,20 +451,19 @@ export class ContextPlan {
   /** A call of the assignment (`ContextEntry.pinned`): kept whole when it fits, else cut from the front to what is left. */
   private keepPinned(p: Placed): void {
     if (this.keep(p)) return;
-    const e = p.entry;
-    const whole = [e.text, e.attachment ? attachmentLabel(e.attachment) : ""].filter((s) => s !== "").join("\n");
-    const text = CUT_FRONT + lastToWeight(whole, Math.max(0, weightWithin(this.left, this.ratio) - weight(CUT_FRONT)));
-    this.kept.push({ entry: { ...e, text, attachment: null }, content: null, at: p.at });
+    const text = CUT_FRONT + lastToWeight(wholeText(p.entry), Math.max(0, weightWithin(this.left, this.ratio) - weight(CUT_FRONT)));
+    this.kept.push(kept(bare(p.entry, text), p.at));
     this.left -= estimateTokens(text, this.ratio);
   }
 
-  /** The owner's newest message: as it is when it fits, else cut from the front to what the budget holds (its end, in weight). */
+  /**
+   * The owner's newest message: as it is when it fits, else cut from the front to what the budget holds (its end, in weight).
+   * (An album that does not fit never reaches a call: `holdsNewest` ends its run first.)
+   */
   private keepNewest(p: Placed): void {
     if (this.keep(p)) return;
-    const e = p.entry;
-    const whole = [e.text, e.attachment ? attachmentLabel(e.attachment) : ""].filter((s) => s !== "").join("\n");
-    const text = CUT_FRONT + lastToWeight(whole, weightWithin(this.left, this.ratio) - weight(CUT_FRONT));
-    this.kept.push({ entry: { ...e, text, attachment: null }, content: null, at: p.at });
+    const text = CUT_FRONT + lastToWeight(wholeText(p.entry), weightWithin(this.left, this.ratio) - weight(CUT_FRONT));
+    this.kept.push(kept(bare(p.entry, text), p.at));
     this.left -= estimateTokens(text, this.ratio);
   }
 
@@ -358,7 +471,7 @@ export class ContextPlan {
   private keep(p: Placed): boolean {
     const cost = minimalTokens(p.entry, this.ratio);
     if (cost > this.left) return false;
-    this.kept.push({ entry: p.entry, content: null, at: p.at });
+    this.kept.push(kept(p.entry, p.at));
     this.left -= cost;
     return true;
   }
@@ -385,20 +498,38 @@ export class ContextPlan {
   }
 
   /**
-   * The attachments whose contents may still be offered, newest first: the current turn's (`older` false), or those of
-   * the older messages kept by `keepOlder` (`older` true). Each is `[slot, attachment]`; pass the slot to `offer`.
+   * The attachments whose contents may still be offered: the current turn's (`older` false), or those of the older messages
+   * kept by `keepOlder` (`older` true) — messages newest first, an album's files first to last (design §6.2). Each is
+   * `[slot, attachment, index]`: pass the slot and the index (its place among its message's files) to `offer`.
    */
-  attachments(older: boolean): Array<[number, ContextAttachment]> {
-    const out: Array<[number, ContextAttachment]> = [];
+  attachments(older: boolean): Array<[number, ContextAttachment, number]> {
+    const out: Array<[number, ContextAttachment, number]> = [];
     for (const [slot, k] of this.kept.entries()) {
-      if ((slot >= this.current) === older && k.entry.attachment) out.push([slot, k.entry.attachment]);
+      if ((slot >= this.current) === older) filesOf(k.entry).forEach((a, index) => out.push([slot, a, index]));
     }
     return out;
   }
 
   /** Tokens an attachment's content may take at most: what is left, plus its name's, which the content replaces. */
-  room(slot: number): number {
-    return this.left + estimateTokens(attachmentLabel(this.kept[slot]!.entry.attachment!), this.ratio);
+  room(slot: number, index = 0): number {
+    const e = this.kept[slot]!.entry;
+    return this.left + estimateTokens(nameText(e, filesOf(e)[index]!), this.ratio);
+  }
+
+  /** Tokens `content` takes shown for file `index` of `e`: an album's with its label before it (`albumFileParts`). */
+  private contentTokens(e: ContextEntry, index: number, content: AttachmentContent): number {
+    const a = filesOf(e)[index]!;
+    const parts = isAlbumEntry(e) ? albumFileParts(a, content, null) : [attachmentPart(a, content)];
+    return parts.reduce((n, p) => n + partTokens(p, this.ratio), 0);
+  }
+
+  /**
+   * File `index` of the message at `slot` is not shown, and why (agents/context.ts `buildContext`, before anything is offered or
+   * read): what its label says (an album's) and the run's record (`coverage`). One shown already is left as it is.
+   */
+  omit(slot: number, index: number, reason: CoverageReason): void {
+    const k = this.kept[slot]!;
+    if (k.contents[index] === null) k.reasons[index] = reason;
   }
 
   /** Tokens `text` is planned at (its weight at the plan's ratio): what the caller compares with `room`. */
@@ -411,20 +542,59 @@ export class ContextPlan {
     return this.imagesLeft > 0;
   }
 
-  /** Shows `content` instead of the attachment's name when it fits (and is within the per-call limits); true if so. */
-  offer(slot: number, content: AttachmentContent): boolean {
+  /**
+   * Shows `content` instead of file `index`'s name (of the message at `slot`) when it fits (and is within the per-call limits);
+   * true if so. Refused, why is kept (`coverage`, an album's label): the budget, the call's bytes, its images, its text.
+   */
+  offer(slot: number, content: AttachmentContent, index = 0): boolean {
     const k = this.kept[slot]!;
-    const cost = partTokens(attachmentPart(k.entry.attachment!, content), this.ratio);
+    const cost = this.contentTokens(k.entry, index, content);
     const bytes = content.type === "text" ? Buffer.byteLength(content.text, "utf8") : content.data.length;
-    if (cost > this.room(slot) || bytes > this.bytesLeft) return false;
-    if (content.type === "image" && this.imagesLeft === 0) return false;
-    if (content.type === "text" && content.chars > this.fileCharsLeft) return false;
-    this.left = this.room(slot) - cost;
+    const refused: CoverageReason | null =
+      cost > this.room(slot, index)
+        ? "budget"
+        : bytes > this.bytesLeft
+          ? "call_bytes"
+          : content.type === "image" && this.imagesLeft === 0
+            ? "images_max"
+            : content.type === "text" && content.chars > this.fileCharsLeft
+              ? "text_budget"
+              : null;
+    if (refused !== null) {
+      this.omit(slot, index, refused);
+      return false;
+    }
+    this.left = this.room(slot, index) - cost;
     this.bytesLeft -= bytes;
-    k.content = content;
+    k.contents[index] = content;
+    k.reasons[index] = null;
     if (content.type === "image") this.imagesLeft--;
     if (content.type === "text") this.fileCharsLeft -= content.chars;
     return true;
+  }
+
+  /**
+   * The run's record of the current turn's files (design 2026-12-01 §6.3; messages/model.ts `AttachmentCoverage`): one entry per
+   * message of it with files and a `source` — an album, and one file too — oldest first, each file `shown`, `truncated` (a text
+   * cut to fit, `AttachmentContent.cut`) or `omitted` with why (the budget's when nothing else was found out, also for a message
+   * left out or cut to its text). The caller decides what of it is stored (agents/port-impl.ts).
+   */
+  coverage(): AttachmentCoverage {
+    const out: AttachmentCoverage = [];
+    for (const p of [...this.turn].reverse()) {
+      const files = filesOf(p.entry);
+      if (p.entry.source === undefined || p.entry.role !== "user" || files.length === 0) continue;
+      const k = this.kept.find((x) => x.at === p.at);
+      const whole = k !== undefined && filesOf(k.entry).length === files.length;
+      const items = files.map((a, at): CoverageItem => {
+        const i = at + 1;
+        const content = whole ? k.contents[at] : null;
+        if (content) return content.type === "text" && content.cut === true ? { i, id: a.id, state: "truncated" } : { i, id: a.id, state: "shown" };
+        return { i, id: a.id, state: "omitted", reason: (whole ? k.reasons[at] : null) ?? "budget" };
+      });
+      out.push({ seq: p.entry.source.seq, senderId: p.entry.source.senderId, n: files.length, items });
+    }
+    return out;
   }
 
   /**
@@ -459,10 +629,18 @@ export class ContextPlan {
     };
     /** An acknowledgement held back to head its answer's turn after the results (`ContextEntry.ack`). */
     let held: Part[] = [];
-    for (const [i, { entry, content }] of oldestFirst.entries()) {
+    for (const [i, { entry, contents, reasons }] of oldestFirst.entries()) {
       const parts: Part[] = [];
-      if (entry.text !== "") parts.push({ type: "text", text: entry.text });
-      if (entry.attachment) parts.push(attachmentPart(entry.attachment, content));
+      const files = filesOf(entry);
+      if (isAlbumEntry(entry)) {
+        // An album (design §6.2): its lead, each file's label and content in the sender's order, then its quote and caption.
+        if ((entry.lead ?? "") !== "") parts.push({ type: "text", text: entry.lead! });
+        files.forEach((a, at) => parts.push(...albumFileParts(a, contents[at] ?? null, reasons[at] ?? null)));
+        if (entry.text !== "") parts.push({ type: "text", text: entry.text });
+      } else {
+        if (entry.text !== "") parts.push({ type: "text", text: entry.text });
+        if (files[0]) parts.push(attachmentPart(files[0], contents[0] ?? null));
+      }
       if (entry.ack && oldestFirst[i + 1]?.entry.replay) {
         held = parts;
         continue;
