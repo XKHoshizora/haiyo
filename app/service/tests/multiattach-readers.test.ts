@@ -3,7 +3,9 @@ import { albumText, insertMessage, isAlbumFiles, type AttachmentRef, type Mentio
 import { createToolbox, type RunScope } from "../src/agents/tools/index.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
 import { SEARCH_MESSAGES } from "../src/agents/tools/search.ts";
-import { matchOn } from "../src/messages/search.ts";
+import { hitOf, refOf } from "../src/agents/tools/elsewhere.ts";
+import { matchOn, searchRows } from "../src/messages/search.ts";
+import { createWhisper, readableHits } from "../src/whispers/store.ts";
 import { mustCreateAgent } from "./helpers/agents.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -96,6 +98,34 @@ describe("an Agent's search", () => {
     await album(owner, conv, files.slice(0, 2), "TWO-zq8");
     const two = (await search(agent.id, owner.id, conv, "TWO-zq8")).results;
     expect(two.map((r) => [r.files.map((f: any) => f.name), "moreFiles" in r, "file" in r])).toEqual([[["a.png", "b.png"], false, false]]);
+  });
+});
+
+describe("found elsewhere: a whisper's hit on an album", () => {
+  it("a hit found by an album file's name keeps that file (by id, never its name) and its owner is shown the name, not the caption; a one-file message's hit is kept and shown as before", async () => {
+    const owner = await signUp(app, "olga");
+    const agent = (await mustCreateAgent(app, owner)) as { id: string; conversationId: string };
+    const conv = agent.conversationId;
+    const files: AttachmentRef[] = ["a.png", "预算-zq9.xlsx", "c.txt"].map((name, k) => ({ id: `0c000000-0000-4000-8000-00000000000${k}`, name, size: 1, inline: false }));
+    const byName = await album(owner, conv, files, "这几个你看看");
+    const byCaption = await album(owner, conv, files.slice(0, 2), "预算-zq9 的说明");
+    const single = { id: "0c000000-0000-4000-8000-000000000009", name: "预算-zq9.pdf", size: 1, inline: false };
+    const one = (await db.tx((t) => insertMessage(t, conv, owner.id, "file", { text: "老的一个文件", attachment: single }, null))).seq;
+    const rows = await searchRows(db, agent.id, { conversationIds: [conv], term: "预算-zq9", from: null, before: null, after: null, timeZone: "UTC", window: null, limit: 10 });
+    const refs = new Map(rows.map((r) => [Number(r.seq), refOf(r, "预算-zq9")]));
+    expect([refs.get(byName), refs.get(byCaption), refs.get(one)]).toEqual([
+      { conversationId: conv, seq: byName, at: 0, file: files[1]!.id },
+      { conversationId: conv, seq: byCaption, at: 0 },
+      { conversationId: conv, seq: one, at: 0 },
+    ]);
+    const whisper = await db.tx((t) =>
+      createWhisper(t, { conversationId: conv, ownerId: owner.id, agentId: agent.id, kind: "found_elsewhere", body: { text: "在别处查到了", actions: ["tell", "dismiss"], detail: { hits: [byName, byCaption, one].map((s) => refs.get(s)) } } }),
+    );
+    const shown = (await readableHits(db, [whisper!.id])).map((r) => hitOf(r, "UTC"));
+    expect(shown.map((h) => h.text)).toEqual(["预算-zq9.xlsx", "预算-zq9 的说明", "老的一个文件"]);
+    // Nothing of a name is kept in the whisper: only references.
+    const stored = JSON.stringify((await db.query("select body from whispers where id = $1", [whisper!.id])).rows[0]!.body);
+    expect(stored).not.toContain("预算");
   });
 });
 
