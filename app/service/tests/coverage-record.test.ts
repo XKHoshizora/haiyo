@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ContextPlan } from "../src/agents/runtime/context.ts";
 import { fileSpec, READ_FILE } from "../src/agents/tools/file.ts";
 import { attachmentCoverageSchema, storedFilesProblem } from "../src/messages/model.ts";
-import { api, signUp, type Actor } from "./helpers/actors.ts";
+import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { latestRunId, mustCreateAgent, PNG } from "./helpers/agents.ts";
 import { useProbeBlobs } from "./helpers/blobs.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -33,7 +33,14 @@ const model = {
   pdf: true,
   reasoning: [],
 };
-const ENV = { RECORD_TEST_KEY: "not-a-real-key", SITE_MODELS: JSON.stringify([model, { ...model, id: "blind", model: "blind-1", vision: false, pdf: false }]) };
+const ENV = {
+  RECORD_TEST_KEY: "not-a-real-key",
+  SITE_MODELS: JSON.stringify([
+    model,
+    { ...model, id: "blind", model: "blind-1", vision: false, pdf: false },
+    { ...model, id: "tiny", model: "tiny-1", contextTokens: 6000, maxOutputTokens: 200 },
+  ]),
+};
 const gateway = scriptedGateway();
 const store = useProbeBlobs("af-record-");
 const { app, db } = useApp({ env: ENV, models: gateway, blobs: store.blobs, agentWorker: false, tools: true });
@@ -156,6 +163,55 @@ describe("the coverage record", () => {
     const album = await statements(() => app.agentWorker.runOnce());
     expect(await recordOf(two.conv)).not.toBe(null);
     expect(album.length).toBe(legacy.length);
+  });
+
+  it("in a group, records only the messages that called the Agent: an album someone posted beside the call is shown, not recorded", async () => {
+    const [v, m, n] = [await signUp(app, "recgv"), await signUp(app, "recgm"), await signUp(app, "recgn")];
+    const g = await group(app, v, "记录群", [m, n]);
+    const agent = await mustCreateAgent(app, v, { handle: "recg_bot", model: { source: "site", id: "eyes" }, persona: "简短。", memory: false });
+    expect((await api(app, v, "POST", `/api/conversations/${g}/members`, { principalId: agent.id })).status).toBe(201);
+    await sendAlbum(m, g, [["m1.txt", "米"], ["m2.txt", "面"]], "随便发发");
+    const called = await sendAlbum(n, g, [["n1.txt", "牛"], ["n2.bin", Buffer.from([0, 1, 2, 0xff, 0])]], "@recg_bot 看看这两个");
+    gateway.reply("看了。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(await recordOf(g)).toEqual([
+      {
+        seq: called.seq,
+        senderId: n.id,
+        n: 2,
+        items: [
+          { i: 1, id: called.ids[0], state: "shown" },
+          { i: 2, id: called.ids[1], state: "omitted", reason: "not_text" },
+        ],
+      },
+    ]);
+  });
+
+  it("an album of the current turn that was never read (the newer messages alone are past the budget) is recorded as the budget's", async () => {
+    const { owner, conv } = await owned("recunread", "tiny");
+    const { ids, seq } = await sendAlbum(owner, conv, [["a.txt", "甲"], ["b.txt", "乙"]], "先看这两个");
+    // Two hundred more lines of the owner's in the same turn (written straight into the table: more than the send limit allows), each
+    // heavier than the tiny model's budget leaves room for many of.
+    await db.query(
+      `with c as (update conversations set seq = seq + 200 where id = $1 returning seq)
+       insert into messages (conversation_id, seq, sender_id, kind, body)
+       select $1, c.seq - 200 + k, $2, 'text', jsonb_build_object('text', repeat('长', 40) || k) from c, generate_series(1, 200) k`,
+      [conv, owner.id],
+    );
+    expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text: "好了，回答吧", clientTxn: `cr${++txn}` })).status).toBe(201);
+    gateway.reply("好。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(await recordOf(conv)).toEqual([
+      {
+        seq,
+        senderId: owner.id,
+        n: 2,
+        items: [
+          { i: 1, id: ids[0], state: "omitted", reason: "budget" },
+          { i: 2, id: ids[1], state: "omitted", reason: "budget" },
+        ],
+      },
+    ]);
   });
 
   it("is finalised when the reply posts: read_file of a skipped text item to its end makes it shown, part of it truncated", async () => {

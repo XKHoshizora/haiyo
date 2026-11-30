@@ -210,6 +210,17 @@ export interface LoadedContext {
   summary: Summary | null;
   /** A reply offered tools: its numbers (`ContextRun.refs`), which a file's text is read into as `buildContext` shows it. */
   refs: RunRefs | null;
+  /**
+   * The messages the run's coverage record may name (`BuiltContext.coverage`), by seq: in a group (or a social conversation) the calls
+   * the run answers — the messages addressed to it, not one somebody posted beside them. Absent: every message of the current turn
+   * (the Agent's own conversation, where every one of its owner's is addressed to it).
+   */
+  recorded?: readonly number[];
+  /**
+   * Of the current turn, the owner's messages with files that were never read — the reading stopped at the budget before reaching
+   * them (`loadContext`) — oldest first, every file `omitted` for the budget. Absent: none.
+   */
+  unread?: AttachmentCoverage;
 }
 
 /** What a conversation part left out (`LoadedContext.leftOut`). */
@@ -921,7 +932,52 @@ export async function loadContext(
     if (found) attachments.set(fileKey(seq, a.id), found);
   }
   const places = ordered.map((l) => l.answers);
-  return { system: text, speakers, mark, budget, planRatio: ratio, entries, places, attachments, topicStart: start, leftOut, summary: carried, refs: run.refs ?? null };
+  // In its own conversation, a reading that stopped at the budget with no reply of the Agent's read (`more`) may have left part of the
+  // current turn unread: what of it carries files is recorded too, as the budget's (design 2026-12-01 §6.2). Read only then.
+  const unreadTurn = run.group === null && more && !kept.some((l) => l.entry.role === "assistant") ? await unreadFiles(q, run, from, oldest) : [];
+  return {
+    system: text,
+    speakers,
+    mark,
+    budget,
+    planRatio: ratio,
+    entries,
+    places,
+    attachments,
+    topicStart: start,
+    leftOut,
+    summary: carried,
+    refs: run.refs ?? null,
+    ...(run.group !== null ? { recorded: run.group.calls } : {}),
+    ...(unreadTurn.length > 0 ? { unread: unreadTurn } : {}),
+  };
+}
+
+/**
+ * The owner's messages with files in `run`'s current turn that a reading which stopped at `before` (the oldest seq it read) left
+ * unread, after `from` — those after every reply of the Agent's there (each placed at what its run covered, as `ContextPlan` ends a
+ * turn at the Agent's latest) — oldest first, at most `PAGE`, as the coverage record has them: each file `omitted` for the budget.
+ */
+async function unreadFiles(q: Queryable, run: ContextRun, from: number, before: number): Promise<AttachmentCoverage> {
+  const { rows } = await q.query<{ seq: string; attachments: AttachmentRef[] }>(
+    `select m.seq::text as seq, ${attachmentsSql("m")} as attachments
+       from messages m ${VISIBLE_JOIN}
+      where m.conversation_id = $2 and m.sender_id = $3 and m.kind = 'file' and m.seq > $4 and m.seq < $5 and ${notReport("m")}
+        and m.seq > coalesce((select max(coalesce(r.covers_seq, a.seq)) from messages a left join agent_runs r on ${postingRun("a", "r")}
+                               where a.conversation_id = $2 and a.sender_id = $1), 0)
+      order by m.seq desc
+      limit $6`,
+    [run.agentId, run.conversationId, run.ownerId, from, before, PAGE],
+  );
+  return rows
+    .filter((r) => r.attachments.length > 0)
+    .reverse()
+    .map((r) => ({
+      seq: Number(r.seq),
+      senderId: run.ownerId,
+      n: r.attachments.length,
+      items: r.attachments.map((a, k) => ({ i: k + 1, id: a.id, state: "omitted" as const, reason: "budget" as const })),
+    }));
 }
 
 /**
@@ -1180,5 +1236,8 @@ export async function buildContext(
   const { messages, tokens, fixed } = plan.build();
   const oldest = plan.shownAt()[0];
   const shownFrom = oldest === undefined ? null : (loaded.places[oldest] ?? null);
-  return { messages, inputTokensEstimate: systemTokens(loaded.system) + tokens, fixedTokens: fixed, shownFrom, coverage: plan.coverage() };
+  // The record: what the turn left unread, then the plan's — of the messages addressed to the run alone (`LoadedContext.recorded`).
+  const recorded = loaded.recorded;
+  const coverage = [...(loaded.unread ?? []), ...plan.coverage()].filter((e) => recorded === undefined || recorded.includes(e.seq));
+  return { messages, inputTokensEstimate: systemTokens(loaded.system) + tokens, fixedTokens: fixed, shownFrom, coverage };
 }
