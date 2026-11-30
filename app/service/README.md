@@ -3775,8 +3775,10 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
   "attachment": { "id": "…", "name": "报告.pdf", "size": 1234, "inline": false,
                   "mime": "application/pdf" /* what the server decided from the bytes (the download's Content-Type); absent on a message
                                                sent before it was kept — a client decides what it can play from it, never from the name */ },   // file messages only
-                                       // (an album's: its first file, deprecated — read "attachments")
-  "attachments": [{ "id": "…", "name": "…", "size": 1, "inline": true, "mime": "image/png" }],
+                                       // (an album's: its first file, deprecated — read "attachments"; on the album
+                                       // below it would be { "id": "a1", "name": "封面.png", "size": 2048, "inline": true, "mime": "image/png" })
+  "attachments": [{ "id": "a1", "name": "封面.png", "size": 2048, "inline": true, "mime": "image/png" },
+                  { "id": "a2", "name": "报告.pdf", "size": 1234, "inline": false, "mime": "application/pdf" }],
                                        // albums only: their 2 to 10 files, in the sender's order (Albums, below)
   "caption": "…",                      // albums only: the caption alone ("" when none) — what a client shows, never "text"
   "replyTo": { "seq": 40, "visible": true, "senderId": "…", "text": "<first 200 characters>",
@@ -3795,8 +3797,8 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
                                        // a person's message whose call of an Agent a LIMIT refused, to its sender alone
                                        // (Refused calls, below); absent for every other reader and when none was
   "coverage": [{ "seq": 41, "n": 10, "shown": 7, "truncated": 0, "reasons": { "pdf_size": 2, "read_failed": 1 } }],
-                                       // an Agent's final reply, to the sender of an album it answered alone: per album of
-                                       // theirs, how many of its files its model looked at (Albums, The asker's line, below);
+                                       // an Agent's final reply, to the sender of a file message it answered alone: per album
+                                       // (or single file) of theirs, how many of its files its model looked at (Albums, The asker's line, below);
                                        // absent for everyone else, on the acknowledgement, and when every file was shown
   "reasoning": "…",                    // an Agent's reply: the model's reasoning, when it gave any — in its own
                                        // conversation; in a group only when you own the Agent that sent it (absent
@@ -3862,10 +3864,11 @@ knows albums reads `attachments` (`attachments ?? [attachment]`) and `caption`, 
 first file's, `attachmentCount` N. Both searches match every file's name (`message_file_names`, migration 081), and every file of an
 album downloads by its own id under the message's visibility, as a one-file message's does.
 **The asker's line** (`coverage`; `messages/read.ts` `coverageOf`): a reply's run keeps, per album of its current turn, what its model
-was shown of each file (`agent_runs.attachment_coverage`; never sent as it is). Each reader is sent a projection of it, decided where
+was shown of each file (`agent_runs.attachment_coverage`; never sent as it is) — of a one-file message too: the line is also said when
+a single file was not looked at (`n` = 1). Each reader is sent a projection of it, decided where
 visibility is (history, a single message, sync, catch-up, both searches, every push): on the run's final reply only (never its
-acknowledgement), one entry per album the reader sent and can still see (sent before they left and were added again: none) with a
-file not shown — `n` files, how many `shown`, how many `truncated` (read in part), and how many were left out for each reason
+acknowledgement), one entry per file message (album or single file) the reader sent and can still see (sent before they left and
+were added again: none) with a file not shown — `n` files, how many `shown`, how many `truncated` (read in part), and how many were left out for each reason
 (`reasons`, only those above 0; `shown + truncated + Σ reasons = n`). Nobody else is sent the key; no id, name or size is in it. The
 web draws it as a quiet line under the reply.
 
