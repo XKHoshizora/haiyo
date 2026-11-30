@@ -9,6 +9,7 @@ import { plainText } from "../src/pages/messageActions.js";
 import { ANN, BO, D1, G1, ME_ID, direct, group, syncOf, wire } from "./fixtures.js";
 import { flush, installBrowser, openApp } from "./harness.jsx";
 import { readFileSync } from "node:fs";
+import { parseCss, read, rulesFor } from "./css-rules.js";
 
 afterEach(() => {
   cleanup();
@@ -334,6 +335,42 @@ describe("BubbleMenu as a component", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "甲" }));
     expect(run).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("menuitem", { name: "乙" }).disabled).toBe(true);
+  });
+
+  // (An album's menu on a phone: 回复 and ten 下载 {name} need more than the list's height at 360 px, and a name can be long.)
+  const PHONE_LIST = { left: 0, top: 56, right: 360, bottom: 560 };
+  const many = () => [{ id: "reply", label: "回复", run: vi.fn() }, ...Array.from({ length: 10 }, (_, i) => ({ id: `d${i}`, label: `下载 ${"很长的文件名".repeat(8)}${i}.pdf`, run: vi.fn() }))];
+
+  it("is bounded to the message list's rectangle (less its margins): wider or taller, it scrolls inside", () => {
+    render(<BubbleMenu anchor={{ left: 20, top: 300, right: 200, bottom: 340 }} bounds={PHONE_LIST} onClose={() => {}} actions={many()} />);
+    const menu = screen.getByRole("menu");
+    expect(menu.style.maxWidth).toBe(`${360 - 16}px`);
+    expect(menu.style.maxHeight).toBe(`${560 - 56 - 16}px`);
+    expect(within(menu).getAllByRole("menuitem")).toHaveLength(11);
+  });
+
+  it("a finger scrolling inside it, or the wheel there, does not close it; outside it still does", () => {
+    const onClose = vi.fn();
+    render(<BubbleMenu anchor={{ left: 20, top: 300, right: 200, bottom: 340 }} bounds={PHONE_LIST} onClose={onClose} actions={many()} />);
+    const inside = screen.getAllByRole("menuitem")[5];
+    fireEvent.touchMove(inside);
+    fireEvent.wheel(screen.getByRole("menu"));
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.touchMove(document.body);
+    expect(onClose).toHaveBeenCalledWith({ restore: false });
+  });
+
+  it("the stylesheet: it scrolls inside (contained), a long name wraps, and every item stays at least 44 px tall", () => {
+    const rules = parseCss(read("src/styles.css"));
+    const menu = rulesFor(rules, ".bubble-menu", null)[0].decl;
+    expect(menu["overflow-y"]).toBe("auto");
+    expect(menu["overscroll-behavior"]).toBe("contain");
+    expect(menu["box-sizing"]).toBe("border-box");
+    const label = rulesFor(rules, ".bubble-menu button span", null)[0].decl;
+    expect(label["overflow-wrap"]).toBe("anywhere");
+    expect(label["min-width"]).toBe("0");
+    expect(rulesFor(rules, ".bubble-menu button", null)[0].decl["min-height"]).toBe("44px");
+    expect(rulesFor(rules, ".bubble-menu button", null)[0].decl["flex-shrink"]).toBe("0");
   });
 });
 
