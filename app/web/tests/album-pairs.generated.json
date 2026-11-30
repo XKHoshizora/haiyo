@@ -1,0 +1,479 @@
+{
+  "_about": "Produced by T0's projection (app/service/src/messages/model.ts: a stored body refused or kept as storedFilesProblem/isAlbum decide, then its files by attachmentsOf, text = albumText(caption, n), attachment = the first file, each full wire accepted by wireAlbumSchema). REGENERATE when T0's projection changes. Each pair: a stored album body (messages.body) and the album fields of its wire; refused: bodies insertMessage refuses, with storedFilesProblem's reason. The web's tests never import app/service: tests/albums.js projects and checks locally, and tests/album-pairs.test.js holds it to these pairs.",
+  "pairs": [
+    {
+      "stored": {
+        "text": "",
+        "attachments": [
+          {
+            "id": "00000000-0000-4000-8000-a1b000000001",
+            "name": "图1.png",
+            "size": 1000,
+            "inline": true,
+            "mime": "image/png"
+          },
+          {
+            "id": "00000000-0000-4000-8000-a1b000000002",
+            "name": "文2.pdf",
+            "size": 2000,
+            "inline": false,
+            "mime": "application/pdf"
+          }
+        ]
+      },
+      "wire": {
+        "kind": "file",
+        "text": "（共 2 个附件，刷新页面查看全部）",
+        "attachment": {
+          "id": "00000000-0000-4000-8000-a1b000000001",
+          "name": "图1.png",
+          "size": 1000,
+          "inline": true,
+          "mime": "image/png"
+        },
+        "attachments": [
+          {
+            "id": "00000000-0000-4000-8000-a1b000000001",
+            "name": "图1.png",
+            "size": 1000,
+            "inline": true,
+            "mime": "image/png"
+          },
+          {
+            "id": "00000000-0000-4000-8000-a1b000000002",
+            "name": "文2.pdf",
+            "size": 2000,
+            "inline": false,
+            "mime": "application/pdf"
+          }
+        ],
+        "caption": ""
+      }
+    },
+    {
+      "stored": {
+        "text": "@bo 这些都是什么文件？",
+        "attachments": [
+          {
+            "id": "00000000-0000-4000-8000-a1b000000001",
+            "name": "文1.pdf",
+            "size": 1000,
+            "inline": false,
+            "mime": "application/pdf"
+          },
+          {
+            "id": "00000000-0000-4000-8000-a1b000000002",
+            "name": "图2.png",
+            "size": 2000,
+            "inline": true,
+            "mime": "image/png"
+          },
+          {
+            "id": "00000000-0000-4000-8000-a1b000000003",
+            "name": "表.xlsx",
+            "size": 3000,
+            "inline": false
+          }
+        ],
+        "replyToSeq": 4
+      },
+      "wire": {
+        "kind": "file",
+        "text": "@bo 这些都是什么文件？（共 3 个附件，刷新页面查看全部）",
+        "attachment": {
+          "id": "00000000-0000-4000-8000-a1b000000001",
+          "name": "文1.pdf",
+          "size": 1000,
+          "inline": false,
+          "mime": "application/pdf"
+        },
+        "attachments": [
+          {
+            "id": "00000000-0000-4000-8000-a1b000000001",
+            "name": "文1.pdf",
+            "size": 1000,
+            "inline": false,
+            "mime": "application/pdf"
+          },
+          {
+            "id": "00000000-0000-4000-8000-a1b000000002",
+            "name": "图2.png",
+            "size": 2000,
+            "inline": true,
+            "mime": "image/png"
+          },
+          {
+            "id": "00000000-0000-4000-8000-a1b000000003",
+            "name": "表.xlsx",
+            "size": 3000,
+            "inline": false
+          }
+        ],
+        "caption": "@bo 这些都是什么文件？"
+      }
+    },
+    {
+      "stored": {
+        "attachments": [
+          {
+            "id": "00000000-0000-4000-8000-a1b000000001",
+            "name": "无类型.bin",
+            "size": 1000,
+            "inline": false
+          },
+          {
+            "id": "00000000-0000-4000-8000-a1b000000002",
+            "name": "片段.mp4",
+            "size": 2000,
+            "inline": false,
+            "mime": "video/mp4"
+          }
+        ]
+      },
+      "wire": {
+        "kind": "file",
+        "text": "（共 2 个附件，刷新页面查看全部）",
+        "attachment": {
+          "id": "00000000-0000-4000-8000-a1b000000001",
+          "name": "无类型.bin",
+          "size": 1000,
+          "inline": false
+        },
+        "attachments": [
+          {
+            "id": "00000000-0000-4000-8000-a1b000000001",
+            "name": "无类型.bin",
+            "size": 1000,
+            "inline": false
+          },
+          {
+            "id": "00000000-0000-4000-8000-a1b000000002",
+            "name": "片段.mp4",
+            "size": 2000,
+            "inline": false,
+            "mime": "video/mp4"
+          }
+        ],
+        "caption": ""
+      }
+    },
+    {
+      "stored": {
+        "text": "十个",
+        "attachments": [
+          {
+            "id": "00000000-0000-4000-8000-a1b00000000a",
+            "name": "文10.pdf",
+            "size": 10000,
+            "inline": false,
+            "mime": "application/pdf"
+          },
+          {
+            "id": "00000000-0000-4000-8000-a1b00000000b",
+            "name": "图11.png",
+            "size": 11000,
+            "inline": true,
+            "mime": "image/png"
+          },
+          {
+            "id": "00000000-0000-4000-8000-a1b00000000c",
+            "name": "图12.png",
+            "size": 12000,
+            "inline": true,
+            "mime": "image/png"
+          },
+          {
+            "id": "00000000-0000-4000-8000-a1b00000000d",
+            "name": "文13.pdf",
+            "size": 13000,
+            "inline": false,
+            "mime": "application/pdf"
+          },
+          {
+            "id": "00000000-0000-4000-8000-a1b00000000e",
+            "name": "图14.png",
+            "size": 14000,
+            "inline": true,
+            "mime": "image/png"
+          },
+          {
+            "id": "00000000-0000-4000-8000-a1b00000000f",
+            "name": "图15.png",
+            "size": 15000,
+            "inline": true,
+            "mime": "image/png"
+          },
+          {
+            "id": "00000000-0000-4000-8000-a1b000000010",
+            "name": "文16.pdf",
+            "size": 16000,
+            "inline": false,
+            "mime": "application/pdf"
+          },
+          {
+            "id": "00000000-0000-4000-8000-a1b000000011",
+            "name": "图17.png",
+            "size": 17000,
+            "inline": true,
+            "mime": "image/png"
+          },
+          {
+            "id": "00000000-0000-4000-8000-a1b000000012",
+            "name": "图18.png",
+            "size": 18000,
+            "inline": true,
+            "mime": "image/png"
+          },
+          {
+            "id": "00000000-0000-4000-8000-a1b000000013",
+            "name": "文19.pdf",
+            "size": 19000,
+            "inline": false,
+            "mime": "application/pdf"
+          }
+        ]
+      },
+      "wire": {
+        "kind": "file",
+        "text": "十个（共 10 个附件，刷新页面查看全部）",
+        "attachment": {
+          "id": "00000000-0000-4000-8000-a1b00000000a",
+          "name": "文10.pdf",
+          "size": 10000,
+          "inline": false,
+          "mime": "application/pdf"
+        },
+        "attachments": [
+          {
+            "id": "00000000-0000-4000-8000-a1b00000000a",
+            "name": "文10.pdf",
+            "size": 10000,
+            "inline": false,
+            "mime": "application/pdf"
+          },
+          {
+            "id": "00000000-0000-4000-8000-a1b00000000b",
+            "name": "图11.png",
+            "size": 11000,
+            "inline": true,
+            "mime": "image/png"
+          },
+          {
+            "id": "00000000-0000-4000-8000-a1b00000000c",
+            "name": "图12.png",
+            "size": 12000,
+            "inline": true,
+            "mime": "image/png"
+          },
+          {
+            "id": "00000000-0000-4000-8000-a1b00000000d",
+            "name": "文13.pdf",
+            "size": 13000,
+            "inline": false,
+            "mime": "application/pdf"
+          },
+          {
+            "id": "00000000-0000-4000-8000-a1b00000000e",
+            "name": "图14.png",
+            "size": 14000,
+            "inline": true,
+            "mime": "image/png"
+          },
+          {
+            "id": "00000000-0000-4000-8000-a1b00000000f",
+            "name": "图15.png",
+            "size": 15000,
+            "inline": true,
+            "mime": "image/png"
+          },
+          {
+            "id": "00000000-0000-4000-8000-a1b000000010",
+            "name": "文16.pdf",
+            "size": 16000,
+            "inline": false,
+            "mime": "application/pdf"
+          },
+          {
+            "id": "00000000-0000-4000-8000-a1b000000011",
+            "name": "图17.png",
+            "size": 17000,
+            "inline": true,
+            "mime": "image/png"
+          },
+          {
+            "id": "00000000-0000-4000-8000-a1b000000012",
+            "name": "图18.png",
+            "size": 18000,
+            "inline": true,
+            "mime": "image/png"
+          },
+          {
+            "id": "00000000-0000-4000-8000-a1b000000013",
+            "name": "文19.pdf",
+            "size": 19000,
+            "inline": false,
+            "mime": "application/pdf"
+          }
+        ],
+        "caption": "十个"
+      }
+    }
+  ],
+  "refused": [
+    {
+      "stored": {
+        "text": "一个",
+        "attachments": [
+          {
+            "id": "00000000-0000-4000-8000-a1b000000001",
+            "name": "图1.png",
+            "size": 1000,
+            "inline": true,
+            "mime": "image/png"
+          }
+        ]
+      },
+      "problem": "attachments must be 2 to 10 files"
+    },
+    {
+      "stored": {
+        "text": "十一个",
+        "attachments": [
+          {
+            "id": "00000000-0000-4000-8000-a1b000000001",
+            "name": "图1.png",
+            "size": 1000,
+            "inline": true,
+            "mime": "image/png"
+          },
+          {
+            "id": "00000000-0000-4000-8000-a1b000000002",
+            "name": "图2.png",
+            "size": 2000,
+            "inline": true,
+            "mime": "image/png"
+          },
+          {
+            "id": "00000000-0000-4000-8000-a1b000000003",
+            "name": "图3.png",
+            "size": 3000,
+            "inline": true,
+            "mime": "image/png"
+          },
+          {
+            "id": "00000000-0000-4000-8000-a1b000000004",
+            "name": "图4.png",
+            "size": 4000,
+            "inline": true,
+            "mime": "image/png"
+          },
+          {
+            "id": "00000000-0000-4000-8000-a1b000000005",
+            "name": "图5.png",
+            "size": 5000,
+            "inline": true,
+            "mime": "image/png"
+          },
+          {
+            "id": "00000000-0000-4000-8000-a1b000000006",
+            "name": "图6.png",
+            "size": 6000,
+            "inline": true,
+            "mime": "image/png"
+          },
+          {
+            "id": "00000000-0000-4000-8000-a1b000000007",
+            "name": "图7.png",
+            "size": 7000,
+            "inline": true,
+            "mime": "image/png"
+          },
+          {
+            "id": "00000000-0000-4000-8000-a1b000000008",
+            "name": "图8.png",
+            "size": 8000,
+            "inline": true,
+            "mime": "image/png"
+          },
+          {
+            "id": "00000000-0000-4000-8000-a1b000000009",
+            "name": "图9.png",
+            "size": 9000,
+            "inline": true,
+            "mime": "image/png"
+          },
+          {
+            "id": "00000000-0000-4000-8000-a1b00000000a",
+            "name": "图10.png",
+            "size": 10000,
+            "inline": true,
+            "mime": "image/png"
+          },
+          {
+            "id": "00000000-0000-4000-8000-a1b00000000b",
+            "name": "图11.png",
+            "size": 11000,
+            "inline": true,
+            "mime": "image/png"
+          }
+        ]
+      },
+      "problem": "attachments must be 2 to 10 files"
+    },
+    {
+      "stored": {
+        "text": "两种",
+        "attachment": {
+          "id": "00000000-0000-4000-8000-a1b000000001",
+          "name": "图1.png",
+          "size": 1000,
+          "inline": true,
+          "mime": "image/png"
+        },
+        "attachments": [
+          {
+            "id": "00000000-0000-4000-8000-a1b000000001",
+            "name": "图1.png",
+            "size": 1000,
+            "inline": true,
+            "mime": "image/png"
+          },
+          {
+            "id": "00000000-0000-4000-8000-a1b000000002",
+            "name": "图2.png",
+            "size": 2000,
+            "inline": true,
+            "mime": "image/png"
+          }
+        ]
+      },
+      "problem": "a body holds attachment or attachments, never both"
+    },
+    {
+      "stored": {
+        "text": "坏的",
+        "attachments": [
+          {
+            "id": "00000000-0000-4000-8000-a1b000000001",
+            "name": "图1.png",
+            "size": 1000,
+            "inline": true,
+            "mime": "image/png"
+          },
+          {
+            "id": "00000000-0000-4000-8000-a1b000000002",
+            "name": "缺字段.png"
+          }
+        ]
+      },
+      "problem": "attachments must be 2 to 10 files"
+    },
+    {
+      "stored": {
+        "text": "非数组",
+        "attachments": "x"
+      },
+      "problem": "attachments must be 2 to 10 files"
+    }
+  ]
+}
