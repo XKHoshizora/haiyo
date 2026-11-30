@@ -32,17 +32,26 @@ const P = 1_000_000n;
  * refusal lines (077, the limits redesign's Part 1) and the deferred calls (078, its Part 2), the last two taken back first.
  */
 const RING = ["074_others_step_l", "075_agent_social_access", "076_others_reasoning", "077_call_refusals", "078_deferred_calls"];
-/** The errands' two migrations, applied after the ring's: taken back first (080, then 079) before any of the ring's can be. */
-const AFTER = ["079_errands", "080_name_changed_at"];
+/**
+ * The migrations applied after the ring's — the errands' two (079, 080) and several attachments (081): taken back first (081, then
+ * 080, then 079) before any of the ring's can be.
+ */
+const AFTER = ["079_errands", "080_name_changed_at", "081_message_files"];
+/** The last migration applied: the end of `AFTER`. */
+const TIP = AFTER.at(-1)!;
+/** The chain this file checks, from the ring's first to the tip: its length is the tail of `applied()` compared. */
+const CHAIN = [...RING, ...AFTER];
 async function undoAfter(): Promise<void> {
-  await undoMigration(url, "080_name_changed_at", sure);
-  await undoMigration(url, "079_errands", sure);
+  for (const name of [...AFTER].reverse()) await undoMigration(url, name, sure);
 }
-/** Whether 079's table and 080's column are there: [errands, principals.name_changed_at]. */
+/** Whether 079's table, 080's column and 081's table are there: [errands, principals.name_changed_at, attachment_expiries]. */
 const afterThere = async () => [
   (await db.query<{ t: string | null }>("select to_regclass('public.errands')::text as t")).rows[0]!.t !== null,
   (await db.query("select 1 from information_schema.columns where table_name = 'principals' and column_name = 'name_changed_at'")).rowCount === 1,
+  (await db.query<{ t: string | null }>("select to_regclass('public.attachment_expiries')::text as t")).rows[0]!.t !== null,
 ];
+/** The runner's refusal to undo anything but the tip. */
+const notTheTip = new RegExp(`last migration applied is ${TIP}`);
 /** Whether 077's table is there. */
 const refusalsTable = async () => (await db.query<{ t: string | null }>("select to_regclass('public.call_refusals')::text as t")).rows[0]!.t !== null;
 const levelColumns = async () =>
@@ -114,11 +123,11 @@ describe("074 and 075 through the runner, on rows in production's shape", () => 
     const messagesBefore = (await db.query<{ n: number }>("select count(*)::int as n from messages")).rows[0]!.n;
 
     // ── Down for both, in reverse. The command refuses anything but the last one applied.
-    expect((await applied()).slice(-7)).toEqual([...RING, ...AFTER]);
-    await expect(undoMigration(url, "074_others_step_l", sure)).rejects.toThrow(/last migration applied is 080_name_changed_at/);
+    expect((await applied()).slice(-CHAIN.length)).toEqual(CHAIN);
+    await expect(undoMigration(url, "074_others_step_l", sure)).rejects.toThrow(notTheTip);
     // Not without the operator's word that data goes: nothing is undone.
-    await expect(undoMigration(url, "075_agent_social_access", sure)).rejects.toThrow(/last migration applied is 080_name_changed_at/);
-    await expect(undoMigration(url, "078_deferred_calls", quiet)).rejects.toThrow(/last migration applied is 080_name_changed_at/);
+    await expect(undoMigration(url, "075_agent_social_access", sure)).rejects.toThrow(notTheTip);
+    await expect(undoMigration(url, "078_deferred_calls", quiet)).rejects.toThrow(notTheTip);
     await undoAfter();
     await expect(undoMigration(url, "078_deferred_calls", quiet)).rejects.toThrow(/--i-understand-this-deletes-data/);
     expect((await applied()).at(-1)).toBe("078_deferred_calls");
@@ -217,7 +226,7 @@ describe("074 and 075 through the runner, on rows in production's shape", () => 
     await db.query("create table access_bars (in_the_way int)");
     await expect(runMigrations(url, quiet)).rejects.toThrow();
     expect((await applied()).at(-1)).toBe("073_others_columns_and_social_skeleton");
-    expect(await afterThere()).toEqual([false, false]);
+    expect(await afterThere()).toEqual([false, false, false]);
     expect(await numbers()).toEqual(before);
     expect(await defaults()).toEqual({ others_budget_micro: "20000000", proactive_budget_micro: "20000000" });
     await db.query("alter table access_bars rename to access_bars_in_the_way");
@@ -233,7 +242,7 @@ describe("074 and 075 through the runner, on rows in production's shape", () => 
     expect(await levelColumns()).toEqual([]);
     expect(await refusalsTable()).toBe(false);
     expect(await deferredTable()).toBe(false);
-    expect(await afterThere()).toEqual([false, false]);
+    expect(await afterThere()).toEqual([false, false, false]);
     await db.query("drop table agent_reports_one_open_idx");
 
     // ── Second way: both applied, and the new container never serves; the old code is what answers, on the new schema. It reads the
@@ -242,8 +251,8 @@ describe("074 and 075 through the runner, on rows in production's shape", () => 
     expect(await numbers()).toEqual(first);
     expect(Object.values(await numbers()).filter(([others]) => others === null)).toHaveLength(2);
     // The take-back is 075's Down and THEN 074's: the other order is refused and undoes nothing.
-    await expect(undoMigration(url, "074_others_step_l", sure)).rejects.toThrow(/last migration applied is 080_name_changed_at/);
-    expect((await applied()).slice(-7)).toEqual([...RING, ...AFTER]);
+    await expect(undoMigration(url, "074_others_step_l", sure)).rejects.toThrow(notTheTip);
+    expect((await applied()).slice(-CHAIN.length)).toEqual(CHAIN);
     await undoAfter();
     await undoMigration(url, "078_deferred_calls", sure);
     await undoMigration(url, "077_call_refusals", sure);
@@ -260,7 +269,7 @@ describe("074 and 075 through the runner, on rows in production's shape", () => 
 
     // ── Fixed forward: both run again; every row is where the first Up put it.
     await runMigrations(url, quiet);
-    expect((await applied()).slice(-7)).toEqual([...RING, ...AFTER]);
+    expect((await applied()).slice(-CHAIN.length)).toEqual(CHAIN);
     expect(await numbers()).toEqual(first);
     expect((await db.query("select setter_id, other_id, kind from access_bars order by 1, 2")).rows).toEqual(pairs);
     // And the service, on what the migrations left, answers as ever.
