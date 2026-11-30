@@ -1551,16 +1551,16 @@ export class DbAgentPort implements AgentPort {
       // What settlement learns the ratio from: the estimate at ratio 1 of a call that showed text only (an image's or a
       // PDF's real tokens are not text's), and the ratio's key. A reply that offers tools teaches nothing: its rounds send
       // the tools and the steps, which the estimate does not count, and settle on their summed usage.
-      await t.query("update agent_runs set input_estimate = $2, ratio_key = $3 where id = $1", [
+      // In the same statement, the run's coverage record (design 2026-12-01 §6.3), from the context it built: of each current-turn
+      // message with files, what of it the stored record's schema takes (`storedCoverage`); null for a run about no such file (also
+      // over an earlier attempt's). No statement more for any run, one about files or not.
+      const coverage = storedCoverage(context.coverage);
+      await t.query("update agent_runs set input_estimate = $2, ratio_key = $3, attachment_coverage = $4::jsonb where id = $1", [
         run.id,
         context.fixedTokens === 0 && tools.length === 0 ? context.inputTokensEstimate : null,
         key,
+        coverage === null ? null : JSON.stringify(coverage),
       ]);
-      // The run's coverage record (design 2026-12-01 §6.3), written with the admission, from the context it built: of each current-turn
-      // message with files, what of it the stored record's schema takes (`storedCoverage`). A run about no such file writes nothing:
-      // no statement, the column stays null.
-      const coverage = storedCoverage(context.coverage);
-      if (coverage !== null) await t.query("update agent_runs set attachment_coverage = $2::jsonb where id = $1", [run.id, JSON.stringify(coverage)]);
       // An automatic retry is counted as run once it is admitted: its call is made now (not at its claim).
       if (state.auto_attempt > 0) log.info({ metric: "auto_retry_ran", attempt: state.auto_attempt }, "agent run: an automatic retry was admitted");
       // (An errand's opening moves no read marker: nothing of it is shown to its owner, B4a; nor does a report, which leaves no trace in S, B9.)

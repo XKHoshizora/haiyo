@@ -1,7 +1,8 @@
+import pg from "pg";
 import { afterEach, describe, expect, it } from "vitest";
 import { ContextPlan } from "../src/agents/runtime/context.ts";
 import { fileSpec, READ_FILE } from "../src/agents/tools/file.ts";
-import { attachmentCoverageSchema } from "../src/messages/model.ts";
+import { attachmentCoverageSchema, storedFilesProblem } from "../src/messages/model.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { latestRunId, mustCreateAgent, PNG } from "./helpers/agents.ts";
 import { useProbeBlobs } from "./helpers/blobs.ts";
@@ -69,6 +70,8 @@ async function sendAlbum(who: Actor, conv: string, files: Array<[string, Buffer 
     [ids],
   );
   const body = { ...(caption === undefined ? {} : { text: caption }), attachments: ids.map((id) => rows.rows.find((r) => r.id === id)!) };
+  // Only a body T0 may store: an album of 2 to 10 well-formed files (`storedFilesProblem`).
+  expect(storedFilesProblem(body)).toBe(null);
   await db.query("update messages set body = $3::jsonb where conversation_id = $1 and seq = $2", [conv, seq, JSON.stringify(body)]);
   await db.query("update attachments set message_id = (select id from messages where conversation_id = $1 and seq = $2) where id = any($3::uuid[])", [conv, seq, ids]);
   return { ids, seq };
@@ -106,18 +109,53 @@ describe("the coverage record", () => {
     expect(await recordOf(conv)).toBe(null);
   });
 
-  it("a single file not looked at gets its entry in the plan's record; it is stored as the stored record's schema (T0) allows", async () => {
+  it("a single file not looked at gets its entry in the plan's record", () => {
     const plan = new ContextPlan([{ role: "user", text: "", attachments: [{ id: "x", name: "x.png", image: true }], source: { seq: 3, senderId: "u" } }], 100_000);
     plan.omit(0, 0, "no_vision");
-    const entry = { seq: 3, senderId: "u", n: 1, items: [{ i: 1, id: "x", state: "omitted", reason: "no_vision" }] };
-    expect(plan.coverage()).toEqual([entry]);
+    expect(plan.coverage()).toEqual([{ seq: 3, senderId: "u", n: 1, items: [{ i: 1, id: "x", state: "omitted", reason: "no_vision" }] }]);
+  });
 
+  // EXPECTED TO FAIL until T0's stored-record schema takes n = 1 (messages/model.ts `albumCoverageSchema`: `n` 2 to 10 today; the
+  // controller widens it to 1 to 10 when the lanes are merged). Then this passes as it is and `.fails` is taken off.
+  it.fails("a legacy single-file message (today's route, unchanged) that the model could not see is stored with its run", async () => {
     const { owner, conv } = await owned("recone", "blind");
-    const { ids, seq } = await sendAlbum(owner, conv, [["a.png", PNG]]);
+    const id = await upload(owner, conv, "a.png", PNG);
+    const sent = await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { attachmentId: id, clientTxn: `cr${++txn}` });
+    expect(sent.status).toBe(201);
     gateway.reply("看不到。");
     expect(await app.agentWorker.runOnce()).toBe(true);
-    const stored = [{ seq, senderId: owner.id, n: 1, items: [{ i: 1, id: ids[0], state: "omitted", reason: "no_vision" }] }];
-    expect(await recordOf(conv)).toEqual(attachmentCoverageSchema.safeParse(stored).success ? stored : null);
+    expect(await recordOf(conv)).toEqual([{ seq: sent.json.message.seq, senderId: owner.id, n: 1, items: [{ i: 1, id, state: "omitted", reason: "no_vision" }] }]);
+  });
+
+  it("is written by the admission's own statement: a run about an album makes exactly the statements a run about one file makes", async () => {
+    const statements = async (fn: () => Promise<unknown>): Promise<string[]> => {
+      const texts: string[] = [];
+      const original = pg.Client.prototype.query;
+      pg.Client.prototype.query = function (this: pg.Client, ...args: unknown[]) {
+        const q = args[0] as string | { text?: string } | undefined;
+        const text = typeof q === "string" ? q : q?.text;
+        if (typeof text === "string") texts.push(text.replace(/\s+/g, " "));
+        return (original as (...a: unknown[]) => unknown).apply(this, args);
+      } as typeof original;
+      try {
+        await fn();
+      } finally {
+        pg.Client.prototype.query = original;
+      }
+      return texts;
+    };
+    // A model that cannot see: no image is looked up or read, so the two runs differ only in what they record.
+    const one = await owned("recstone", "blind");
+    const id = await upload(one.owner, one.conv, "a.png", PNG);
+    expect((await api(app, one.owner, "POST", `/api/conversations/${one.conv}/messages`, { attachmentId: id, clientTxn: `cr${++txn}` })).status).toBe(201);
+    gateway.reply("看不到。");
+    const legacy = await statements(() => app.agentWorker.runOnce());
+    const two = await owned("recsttwo", "blind");
+    await sendAlbum(two.owner, two.conv, [["a.png", PNG], ["b.png", PNG]]);
+    gateway.reply("看不到。");
+    const album = await statements(() => app.agentWorker.runOnce());
+    expect(await recordOf(two.conv)).not.toBe(null);
+    expect(album.length).toBe(legacy.length);
   });
 
   it("is finalised when the reply posts: read_file of a skipped text item to its end makes it shown, part of it truncated", async () => {
