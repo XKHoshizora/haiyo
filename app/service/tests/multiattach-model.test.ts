@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import { AppError, ATTACHMENT_STATES, albumsUnavailable, attachmentUnavailable, clientTxnReused } from "../src/errors.ts";
 import {
   ALBUM_MIN,
@@ -6,13 +7,16 @@ import {
   COVERAGE_REASONS,
   albumHint,
   albumText,
+  attachmentCoverageSchema,
   attachmentsOf,
   attachmentsSql,
+  coverageWireSchema,
   insertMessage,
   isAlbum,
   wireMessageSchema,
   type AttachmentCoverage,
   type AttachmentRef,
+  type CoverageItem,
   type MessageBody,
 } from "../src/messages/model.ts";
 import { signUp } from "./helpers/actors.ts";
@@ -58,8 +62,8 @@ describe("attachmentsOf", () => {
   });
 
   it("the list wins over a singular field (as in attachmentsSql); a list that is not one, or a null file, gives none (no reader meets either)", () => {
-    expect(attachmentsOf({ attachments: [ref(2), ref(3)], attachment: ref(1) }).map((a) => a.id)).toEqual([ref(2).id, ref(3).id]);
-    expect(attachmentsOf({ attachments: "nonsense" as unknown as AttachmentRef[] })).toEqual([]);
+    expect(attachmentsOf({ attachments: [ref(2), ref(3)], attachment: ref(1) } as unknown as MessageBody).map((a) => a.id)).toEqual([ref(2).id, ref(3).id]);
+    expect(attachmentsOf({ attachments: "nonsense" } as unknown as MessageBody)).toEqual([]);
     expect(attachmentsOf({ attachment: null as unknown as AttachmentRef })).toEqual([]);
   });
 });
@@ -116,8 +120,84 @@ describe("the wire schema", () => {
 
   it("the stored record's reasons are the eleven of §6.3", () => {
     expect([...COVERAGE_REASONS]).toEqual(["budget", "call_bytes", "images_max", "image_size", "image_format", "no_vision", "pdf_size", "no_pdf", "text_budget", "not_text", "read_failed"]);
+  });
+
+  /** A valid album wire, the one every refusal below changes in one place. */
+  const albumWire = () => ({ ...base, text: albumText("看", 2), caption: "看", attachments: [ref(1), ref(2)], attachment: ref(1) });
+
+  it("an album wire requires its caption and its compatibility first file, holds 2 to 10 files, and its text is the caption and the hint", () => {
+    expect(wireMessageSchema.parse(albumWire())).toEqual(albumWire());
+    const ten = Array.from({ length: 10 }, (_, k) => ref(k));
+    expect(wireMessageSchema.parse({ ...albumWire(), attachments: ten, attachment: ten[0], text: albumText("看", 10) })).toBeTruthy();
+    const { caption: _c, ...noCaption } = albumWire();
+    const { attachment: _a, ...noFirst } = albumWire();
+    const bad: unknown[] = [
+      noCaption,
+      noFirst,
+      { ...albumWire(), attachments: [ref(1)], text: albumText("看", 1) },
+      { ...albumWire(), attachments: [], text: albumText("看", 0) },
+      { ...albumWire(), attachments: [...ten, ref(9)], text: albumText("看", 11) },
+      { ...albumWire(), attachment: ref(2) },
+      { ...albumWire(), text: "看" },
+      { ...albumWire(), kind: "text" },
+    ];
+    for (const b of bad) expect(wireMessageSchema.safeParse(b).success, JSON.stringify(b).slice(0, 120)).toBe(false);
+  });
+
+  it("a message that is not an album carries neither attachments nor caption", () => {
+    expect(wireMessageSchema.safeParse({ ...base, text: "看看", attachment: ref(1), caption: "看看" }).success).toBe(false);
+    expect(wireMessageSchema.safeParse({ ...base, text: "", attachments: [ref(1), ref(2)] }).success).toBe(false);
+  });
+
+  it("the album variant's attachment is marked deprecated in the schema; the one-file attachment is not", () => {
+    const json = JSON.stringify(z.toJSONSchema(wireMessageSchema, { io: "input", unrepresentable: "any" }));
+    const variants = (JSON.parse(json) as { anyOf: Array<{ properties: { attachment: { deprecated?: boolean } } }> }).anyOf;
+    expect(variants.map((v) => v.properties.attachment.deprecated ?? false)).toEqual([false, true]);
+  });
+
+  it("a quote's attachmentCount is an album's size: an integer from 2 to 10", () => {
+    const quote = (attachmentCount: number) => ({ ...base, text: "x", replyTo: { seq: 3, visible: true as const, senderId: "p", text: "", kind: "file" as const, attachmentName: "a", attachmentCount } });
+    expect([2, 10].map((n) => wireMessageSchema.safeParse(quote(n)).success)).toEqual([true, true]);
+    expect([0, 1, 0.5, 11].map((n) => wireMessageSchema.safeParse(quote(n)).success)).toEqual([false, false, false, false]);
+  });
+
+  it("wire coverage: integral, non-negative counts that add up to n (an album's size), reasons above 0", () => {
+    const ok = { seq: 3, n: 4, shown: 1, truncated: 1, reasons: { budget: 2 } };
+    expect(coverageWireSchema.safeParse([ok]).success).toBe(true);
+    const bad = [
+      { ...ok, shown: -1, truncated: 3 },
+      { ...ok, shown: 0.5, truncated: 1.5 },
+      { ...ok, shown: 2 },
+      { ...ok, n: 1, shown: 0, truncated: 0, reasons: { budget: 1 } },
+      { ...ok, seq: 1.5 },
+      { ...ok, shown: 3, reasons: { budget: 0 } },
+    ];
+    expect(bad.map((c) => coverageWireSchema.safeParse([c]).success)).toEqual(bad.map(() => false));
+  });
+
+  it("the stored record: an omitted item requires its reason; i is the 1-based place in the album, 1..n in order; counts integral", () => {
     const record: AttachmentCoverage = [{ seq: 3, senderId: "p", n: 2, items: [{ i: 1, id: "a", state: "shown" }, { i: 2, id: "b", state: "omitted", reason: "budget" }] }];
-    expect(record[0]!.items).toHaveLength(2);
+    expect(attachmentCoverageSchema.parse(record)).toEqual(record);
+    // @ts-expect-error — an omitted item without its reason is not a CoverageItem
+    const noReason: CoverageItem = { i: 2, id: "b", state: "omitted" };
+    const at = (items: unknown[], n = 2) => attachmentCoverageSchema.safeParse([{ seq: 3, senderId: "p", n, items }]).success;
+    expect(at([{ i: 1, id: "a", state: "shown" }, noReason])).toBe(false);
+    expect(at([{ i: 1, id: "a", state: "shown" }])).toBe(false);
+    expect(at([{ i: 2, id: "b", state: "shown" }, { i: 1, id: "a", state: "shown" }])).toBe(false);
+    expect(at([{ i: 0, id: "a", state: "shown" }, { i: 1, id: "b", state: "shown" }])).toBe(false);
+    expect(at([{ i: 1, id: "a", state: "shown" }], 1)).toBe(false);
+  });
+});
+
+describe("the stored body (types)", () => {
+  it("holds either the one attachment or an album of two or more, never both", () => {
+    // @ts-expect-error — both fields at once
+    const both: MessageBody = { attachment: ref(1), attachments: [ref(2), ref(3)] };
+    // @ts-expect-error — an album of one
+    const single: MessageBody = { attachments: [ref(2)] };
+    void [both, single];
+    const fine: MessageBody[] = [{ attachment: ref(1) }, { attachments: [ref(2), ref(3)] }, { text: "x" }];
+    expect(fine.map(isAlbum)).toEqual([false, true, false]);
   });
 });
 
