@@ -891,6 +891,8 @@ function pendingView(p, { held, alias, now }) {
           kind: quoted.kind === "file" ? "file" : "text",
           attachmentName: quotedAlbum ? quotedAlbum[0].name : quoted.attachment?.name ?? null,
           ...(quotedAlbum ? { attachmentCount: quotedAlbum.length } : {}),
+          // Its mentions inside the quoted words (an album's: its caption's), so the quote reads as its bubble does (@name).
+          mentions: mentionsIn(quoted.text ?? "", quoted.mentions).map((x) => ({ ...x, id: alias(x.id) })),
         }
       : null,
     attachment,
@@ -1330,7 +1332,8 @@ export function searchHitView(wireMessage, { meId, now }) {
       files: names,
       caption,
       text: albumHitText(names, caption, names.slice(0, 1)),
-      mentions: [],
+      // Its caption's mentions, ranges of `caption` (not of `text`): the list draws the caption first, then puts the names before it.
+      mentions: mentionsIn(caption, m.mentions).map((x) => ({ ...x, id: x.id === meId ? ME : x.id })),
       at: formatAt(timeOf(m.createdAt), now),
     };
   }
@@ -1353,13 +1356,14 @@ const albumHitText = (names, caption, first) => [`${first.join("、")} 等 ${nam
 
 /**
  * What a hit's line says for the term `q`: an album's the names that contain it first (ignoring case; the first file's when none
- * does — its caption matched), then 「等 N 个附件」 and its caption; any other hit its `text`.
+ * does — its caption matched), then 「等 N 个附件」 and its caption; any other hit its `text`. `caption` the caption as the list
+ * draws it (its mentions as @name: drawn BEFORE the names are put in front, as `hit.mentions` are ranges of the caption alone).
  */
-export function hitText(hit, q) {
+export function hitText(hit, q, caption = hit.caption) {
   if (!Array.isArray(hit.files)) return hit.text;
   const term = q.trim().toLowerCase();
   const matched = term ? hit.files.filter((name) => name.toLowerCase().includes(term)) : [];
-  return albumHitText(hit.files, hit.caption, matched.length > 0 ? matched : hit.files.slice(0, 1));
+  return albumHitText(hit.files, caption, matched.length > 0 ? matched : hit.files.slice(0, 1));
 }
 
 const MINUTE_MS = 60 * 1000;

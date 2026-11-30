@@ -280,6 +280,67 @@ describe("AlbumBody", () => {
   });
 });
 
+// ───────── a caption's mentions outside its bubble: drawn as the bubble draws them (@阿波, not the handle typed)
+
+describe("a caption's mentions in a pending reply's quote and in search hits", () => {
+  const typed = "@bo 这些";
+  const mention = [{ id: BO, start: 0, length: 3 }];
+  const files = [pdf(1, "合同.pdf"), png(2, "Photo.PNG"), pdf(3, "报价.pdf")];
+
+  it("the quote of an album in my reply, while it is sent, reads as the album's bubble", async () => {
+    installBrowser();
+    const sendMessage = vi.fn(() => new Promise(() => {}));
+    await openApp({ sync: IN_CHAT([album(G1, 1, ANN, files, typed, { mentions: mention })]), api: { sendMessage } });
+    fireEvent.click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
+    await flush();
+    expect(item(1).querySelector(".bubble").textContent).not.toContain("@bo");
+    fireEvent.click(within(item(1).querySelector(".msg-foot")).getByRole("button", { name: /回复/ }));
+    await flush();
+    const input = screen.getByLabelText("消息内容");
+    fireEvent.change(input, { target: { value: "收到" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await flush();
+    expect(sendMessage).toHaveBeenCalledWith(G1, expect.objectContaining({ text: "收到", replyToSeq: 1 }));
+    const quote = document.querySelector('li[data-msg^="tx:"] blockquote');
+    expect(quote.textContent).toBe("小安@阿波 这些");
+  });
+
+  const hitOf = () => album(G1, 7, ANN, files, typed, { mentions: mention });
+
+  it("the global search's row: the matched file first, then the caption with its mention as @name", async () => {
+    installBrowser();
+    await openApp({ sync: IN_CHAT([]), api: { searchAll: vi.fn(async () => ({ messages: [hitOf()], nextBefore: null, principals: {} })) } });
+    fireEvent.change(screen.getByLabelText("搜索联系人、群聊"), { target: { value: "photo" } });
+    await act(async () => vi.advanceTimersByTimeAsync(300));
+    await flush();
+    const row = document.querySelector(".list-col .row-preview mark").closest("button");
+    expect(row.querySelector(".row-preview").textContent).toBe("小安：Photo.PNG 等 3 个附件 · @阿波 这些");
+    expect(row.querySelector("mark").textContent).toBe("Photo");
+  });
+
+  it("the search inside a chat's row: the same", async () => {
+    installBrowser();
+    await openApp({ sync: IN_CHAT([]), api: { searchConversation: vi.fn(async () => ({ messages: [hitOf()], nextBefore: null, principals: {} })) } });
+    fireEvent.click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "搜索本会话" }));
+    await flush();
+    fireEvent.change(screen.getByLabelText("在本会话中搜索"), { target: { value: "报价" } });
+    await act(async () => vi.advanceTimersByTimeAsync(300));
+    await flush();
+    expect(document.querySelector(".search-hits .row-preview").textContent).toBe("报价.pdf 等 3 个附件 · @阿波 这些");
+  });
+
+  it("a hit whose caption matched: the first file stands for the files", async () => {
+    installBrowser();
+    await openApp({ sync: IN_CHAT([]), api: { searchAll: vi.fn(async () => ({ messages: [hitOf()], nextBefore: null, principals: {} })) } });
+    fireEvent.change(screen.getByLabelText("搜索联系人、群聊"), { target: { value: "这些" } });
+    await act(async () => vi.advanceTimersByTimeAsync(300));
+    await flush();
+    expect(document.querySelector(".list-col .row-preview mark").closest(".row-preview").textContent).toBe("小安：合同.pdf 等 3 个附件 · @阿波 这些");
+  });
+});
+
 describe("回复 and 下载 on files (W3)", () => {
   const LIST = () => [
     wire(G1, 1, ANN, "@阿波 说明", { kind: "file", attachment: pdf(1, "单个.pdf"), mentions: [{ id: BO, start: 0, length: 3 }] }),
