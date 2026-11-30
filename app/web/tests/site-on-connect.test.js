@@ -2,10 +2,11 @@
 // sync layer — the first and each reconnect, as a service restart (the switch-on) closes every socket — and keeps how many files one
 // message may carry in `model.site`. Until it has an answer it assumes 1; an answer it cannot read is 1.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initial } from "../src/data/model.js";
+import { applySocial, initial } from "../src/data/model.js";
 import { attachmentsPerMessage, httpTransport, start } from "../src/data/sync.js";
+import { toView } from "../src/data/viewmodel.js";
 import * as routes from "../src/api/routes.js";
-import { deferred, fakeTimers, fakeTransport, settle } from "./fixtures.js";
+import { ANN, D1, deferred, direct, emptySocial, fakeTimers, fakeTransport, settle, syncOf, wire } from "./fixtures.js";
 
 let engines = [];
 afterEach(() => {
@@ -58,8 +59,9 @@ describe("/api/site on each connection", () => {
     expect(attachmentsPerMessage(box.model)).toBe(1);
   });
 
-  it("an answer without the field (a service before albums), or with one it cannot read, is 1", async () => {
-    for (const answer of [{ mailDelivered: true, termsRequired: true }, { attachmentsPerMessage: 0 }, { attachmentsPerMessage: 11 }, { attachmentsPerMessage: "10" }, { attachmentsPerMessage: 2.5 }, null]) {
+  it("an answer without the field (a service before albums), or with any value but 10, is 1", async () => {
+    const others = [2, 3, 4, 5, 6, 7, 8, 9].map((n) => ({ attachmentsPerMessage: n }));
+    for (const answer of [{ mailDelivered: true, termsRequired: true }, { attachmentsPerMessage: 0 }, { attachmentsPerMessage: 11 }, { attachmentsPerMessage: "10" }, { attachmentsPerMessage: 2.5 }, null, ...others]) {
       const t = withSite([{ attachmentsPerMessage: 10 }, answer]);
       const { box, timers } = run(t);
       await settle();
@@ -70,7 +72,71 @@ describe("/api/site on each connection", () => {
     }
   });
 
-  it("a failed ask leaves the connection as it is and changes nothing held; the next connection asks again", async () => {
+  // (After a rollback the service says 1, or nothing: a 10 held from the connection before must never outlive that connection.)
+  describe("a 10 held from the connection before is gone as soon as the next one starts", () => {
+    const reconnectAfterTen = async (next) => {
+      const t = withSite([{ attachmentsPerMessage: 10 }, next]);
+      const { box, timers } = run(t);
+      await settle();
+      expect(attachmentsPerMessage(box.model)).toBe(10);
+      t.socket.drop(1006);
+      timers.advance(60_000);
+      await settle();
+      expect(t.log.filter((x) => x === "connect")).toHaveLength(2);
+      return box;
+    };
+
+    it("while the new connection's ask is still pending", async () => {
+      const box = await reconnectAfterTen(() => deferred().promise);
+      expect(attachmentsPerMessage(box.model)).toBe(1);
+    });
+
+    it("when the new connection's ask fails", async () => {
+      const box = await reconnectAfterTen(() => Promise.reject(Object.assign(new Error("down"), { status: 503 })));
+      expect(attachmentsPerMessage(box.model)).toBe(1);
+    });
+
+    it("when the new connection's answer is 2", async () => {
+      const box = await reconnectAfterTen({ attachmentsPerMessage: 2 });
+      expect(attachmentsPerMessage(box.model)).toBe(1);
+    });
+
+    it("already before the new socket opens", async () => {
+      const t = withSite([{ attachmentsPerMessage: 10 }]);
+      const { box, timers } = run(t);
+      await settle();
+      t.autoOpen = false;
+      t.socket.drop(1006);
+      timers.advance(60_000);
+      await settle();
+      expect(attachmentsPerMessage(box.model)).toBe(1);
+    });
+  });
+
+  it("across a reconnect that turns albums on, today's texts and files (first sync, then catch-up) are read and drawn as before", async () => {
+    const t = withSite([{ attachmentsPerMessage: 1 }, { attachmentsPerMessage: 10 }]);
+    const pdf = { id: "00000000-0000-4000-8000-00000000f001", name: "报告.pdf", size: 4096, inline: false, mime: "application/pdf" };
+    const pic = { id: "00000000-0000-4000-8000-00000000f002", name: "照片.png", size: 2048, inline: true, mime: "image/png" };
+    t.handlers.sync = () => syncOf([direct(D1, ANN, { lastSeq: 2, readSeq: 2 })], [wire(D1, 1, ANN, "早"), wire(D1, 2, ANN, "看这个", { kind: "file", attachment: pdf })]);
+    const { box, timers } = run(t);
+    await settle();
+    expect(attachmentsPerMessage(box.model)).toBe(1);
+    t.handlers.catchUp = () => ({ messages: [wire(D1, 3, ANN, "", { kind: "file", attachment: pic }), wire(D1, 4, ANN, "好")], gone: [], more: false });
+    t.socket.drop(1006);
+    timers.advance(60_000);
+    await settle();
+    expect(t.log.filter((x) => x === "connect")).toHaveLength(2);
+    expect(attachmentsPerMessage(box.model)).toBe(10);
+    const view = toView(applySocial(box.model, emptySocial()), { now: Date.now() }).convs[D1].messages;
+    expect(view.map((m) => [m.id, m.kind, m.text, m.caption, m.attachment?.name ?? null, m.attachments ?? null])).toEqual([
+      ["m1", "text", "早", null, null, null],
+      ["m2", "file", "报告.pdf", "看这个", "报告.pdf", null],
+      ["m3", "image", "照片.png", "", "照片.png", null],
+      ["m4", "text", "好", null, null, null],
+    ]);
+  });
+
+  it("a failed ask leaves the connection as it is and the limit 1; the next connection asks again", async () => {
     const t = withSite([() => Promise.reject(Object.assign(new Error("down"), { status: 503 })), { attachmentsPerMessage: 10 }]);
     const { box, timers } = run(t);
     await settle();
