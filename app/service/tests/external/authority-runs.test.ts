@@ -922,6 +922,56 @@ describe("the owner's interjection: a row against the cancelled ANSWER's errand 
     });
   });
 
+  it("fix round 4, item A: an interjection authorises ONLY the rows it replaces — a replacement's row is accepted for a (seq, revision) pair the cancelled answer carried, never for a message written in between nor at another revision: refused by the writer AND by the table", async () => {
+    const { b, s, x, y, opening, due } = await errands({ older: false });
+    const { seam } = fakeSeam();
+    await withExt(async (t) => {
+      await setStanding(t, y, standing(KEY));
+      await errandRow(t, due.run.id, opening);
+      const said = await send(t, b, s, "我来说两句", configWith(seam));
+      // An intervening message the cancelled answer never carried — B's own, so nothing but the pair rule can refuse it.
+      const between = (await insertMessage(t, s, b.id, "text", { text: "顺便再问一句" }, null)).seq;
+      const between2 = (await insertMessage(t, s, x, "text", { text: "我补充一下" }, null)).seq;
+      // Another exact replacement of the same turn, with no rows yet (as S7's queue would make one), once the first has ended.
+      await t.query("update agent_runs set status = 'done', finished_at = now() where agent_id = $1 and conversation_id = $2 and status = 'queued'", [y, s]);
+      const fresh = (
+        await t.query<{ id: string }>(
+          `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, covers_seq, triggered_by, caller_id, lane, call_seqs,
+                                   errand_id, errand_step, errand_report, errand_turn, errand_revision)
+           select purpose, conversation_id, agent_id, owner_id, 'queued', $2, triggered_by, caller_id, lane, array[$2::bigint],
+                  errand_id, errand_step, errand_report, errand_turn, errand_revision
+             from agent_runs where id = $1 returning id`,
+          [due.run.id, between2],
+        )
+      ).rows[0]!.id;
+      const id = await identity(t, fresh);
+      const copy = (seq: number, rev: number | null = null, via: "human" | "agent" = "agent"): Ask => ({ seq, rev, kind: "owner_interjection", authorisedBy: b.id, caller: id.caller, via, errand: id.errand });
+      // The writer: the question and the act are the predecessor's; an intervening message (B's, X's) and another revision are not.
+      expect(await writerRefuses(t, () => writeAsks(t, fresh, [copy(opening), copy(said.seq, null, "human"), copy(between, null, "human")], "replacement"))).toBe(true);
+      expect(await writerRefuses(t, () => writeAsks(t, fresh, [copy(between2)], "replacement"))).toBe(true);
+      expect(await writerRefuses(t, () => writeAsks(t, fresh, [copy(opening, 3)], "replacement"))).toBe(true);
+      // The table, pair by pair, with no writer involved.
+      const raw = (seq: number, rev: number | null) =>
+        t.query(
+          `insert into external_run_asks (run_id, conversation_id, seq, rev, kind, authorised_by, caller_id, lane, via, errand_id, errand_step, errand_report, errand_turn, errand_revision)
+           select r.id, r.conversation_id, $2, $3, 'owner_interjection', $4, r.caller_id, r.lane, 'human', r.errand_id, r.errand_step, r.errand_report, r.errand_turn, r.errand_revision
+             from agent_runs r where r.id = $1`,
+          [fresh, seq, rev, b.id],
+        );
+      expect(await throws(t, () => raw(between, null))).toBe(true);
+      expect(await throws(t, () => raw(between2, null))).toBe(true);
+      expect(await throws(t, () => raw(opening, 3))).toBe(true);
+      // The predecessor's own pairs: the table takes them (the refusals above are the pair rule's alone).
+      await t.query("savepoint pairs");
+      await raw(opening, null);
+      await raw(said.seq, null);
+      await t.query("rollback to savepoint pairs");
+      // And the writer writes exactly the predecessor's rows.
+      await writeAsks(t, fresh, [copy(opening), copy(said.seq, null, "human")], "replacement");
+      expect((await runsOf(t, y, s)).find((r) => r.id === fresh)!.asks).toMatchObject([k(opening, "owner_interjection", b.id), k(said.seq, "owner_interjection", b.id)]);
+    });
+  });
+
   it("competing errands: requeueOnce queues an OLDER errand's owed turn — it consumes nothing; the newer answer's exact replacement consumes the act, once, and is asked exactly the copied rows — not the intervening message it was queued with", async () => {
     const { b, e, older, s, x, y, opening, due } = await errands({ older: true });
     const { seam } = fakeSeam();

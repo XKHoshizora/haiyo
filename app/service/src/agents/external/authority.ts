@@ -260,7 +260,8 @@ export type WriteMode =
   /**
    * The exact replacement of that answer (`replacementAsks`): a queued answer with no rows yet, of the same Agent, turn, caller and lane
    * as a cancelled (`owner_spoke`) predecessor carrying the interjection's row — the only rows an interjection's kind is written on but
-   * the act's own.
+   * the act's own. Each row only for a (seq, revision) pair that predecessor was asked (fix round 4, item A): a message it did not carry
+   * (one written in between) gets no owner's row here — it is a call like any other, a 留言 on a subscription.
    */
   | "replacement";
 
@@ -269,21 +270,29 @@ export type WriteMode =
  * one after the other, so "no rows yet" is never read by both). Its Agent's owner is the PRINCIPAL's (`principals.owner_id`), never a
  * column the caller's path filled in; with it, the evidence of each owner's act the writer can see: which of the sequences `$2` are
  * messages the owner sent (`owner_message`, and the interjection's own row), whether the run's errand is one the owner started with this
- * Agent in it (`owner_errand`), whether the run is the owner's 重试 (`owner_retry`), and whether a cancelled predecessor of the same turn
- * carries an interjection (`replacement`).
+ * Agent in it (`owner_errand`), whether the run is the owner's 重试 (`owner_retry`), and — for a replacement — the (seq, revision) PAIRS
+ * a cancelled predecessor of the same turn that carries an interjection is asked (its own rows, less those that left it: `replaced`, each
+ * `seq:rev`, `rev` empty for none). A replacement's row is accepted only for one of those pairs (fix round 4, item A): the act authorises
+ * exactly what it replaces, never every row written for the replacement.
  */
 const RUN_FOR_WRITE = `select p.owner_id, r.conversation_id, r.caller_id, r.lane, r.status, r.error, r.owner_retry, r.offered_at is not null as offered, r.held_back_by is not null as held,
          r.errand_id, r.errand_step, r.errand_report, r.errand_turn, r.errand_revision,
          exists (select 1 from external_run_asks k where k.run_id = r.id) as has_asks,
          array(select m.seq::text from messages m where m.conversation_id = r.conversation_id and m.seq = any($2::bigint[]) and m.sender_id = p.owner_id) as owners_seqs,
          exists (select 1 from errands e where e.id = r.errand_id and e.owner_id = p.owner_id and r.agent_id in (e.initiator_id, e.target_id)) as owners_errand,
-         exists (select 1 from agent_runs c join external_run_asks k on k.run_id = c.id and k.kind = 'owner_interjection'
-                  where c.agent_id = r.agent_id and c.conversation_id = r.conversation_id and c.id <> r.id
-                    and c.status = 'cancelled' and c.error = 'owner_spoke' and c.created_at <= r.created_at
-                    and c.lane = r.lane and c.caller_id is not distinct from r.caller_id
-                    and c.errand_id = r.errand_id and c.errand_step = r.errand_step and c.errand_report is not distinct from r.errand_report
-                    and c.errand_turn is not distinct from r.errand_turn and c.errand_revision is not distinct from r.errand_revision) as replaces
+         array(select q.seq::text || ':' || coalesce(q.rev::text, '')
+                 from agent_runs c join external_run_asks q on q.run_id = c.id
+                where c.agent_id = r.agent_id and c.conversation_id = r.conversation_id and c.id <> r.id
+                  and c.status = 'cancelled' and c.error = 'owner_spoke' and c.created_at <= r.created_at
+                  and c.lane = r.lane and c.caller_id is not distinct from r.caller_id
+                  and c.errand_id = r.errand_id and c.errand_step = r.errand_step and c.errand_report is not distinct from r.errand_report
+                  and c.errand_turn is not distinct from r.errand_turn and c.errand_revision is not distinct from r.errand_revision
+                  and exists (select 1 from external_run_asks k where k.run_id = c.id and k.kind = 'owner_interjection')
+                  and not exists (select 1 from external_run_asks_left l where l.run_id = q.run_id and l.seq = q.seq)) as replaced
     from agent_runs r join principals p on p.id = r.agent_id where r.id = $1 for update of r`;
+
+/** A row's (seq, revision) pair as `RUN_FOR_WRITE`'s `replaced` spells it. */
+const pairOf = (a: { seq: number; rev: number | null }): string => `${a.seq}:${a.rev ?? ""}`;
 
 const sameErrand = (a: ErrandTuple | null, r: Record<string, unknown>): boolean =>
   a === null
@@ -306,6 +315,7 @@ export async function writeAsks(t: Tx, runId: string, asks: readonly Ask[], mode
   const r = rows[0];
   if (!r) throw new Error("external: rows for a run that does not exist");
   const answer = r.errand_id !== null && r.errand_step === "answer";
+  const replaced = new Set(r.replaced as string[]);
   const ok =
     mode === "new"
       ? !r.has_asks && (r.status === "queued" || (r.status === "failed" && r.error === "rate_limited"))
@@ -313,7 +323,7 @@ export async function writeAsks(t: Tx, runId: string, asks: readonly Ask[], mode
         ? (r.status === "queued" && !r.offered && !r.held) || (r.status === "failed" && r.error === "rate_limited")
         : mode === "interjection"
           ? answer && r.status === "cancelled" && r.error === "owner_spoke"
-          : answer && r.status === "queued" && !r.has_asks && r.replaces === true;
+          : answer && r.status === "queued" && !r.has_asks && replaced.size > 0;
   if (!ok) throw new Error(`external: run ${runId} takes no rows (${mode})`);
   const owners = new Set((r.owners_seqs as string[]).map(Number));
   const seqs = new Set<number>();
@@ -327,6 +337,8 @@ export async function writeAsks(t: Tx, runId: string, asks: readonly Ask[], mode
     // The interjection's kind is the interjection's and the replacement's alone, and they take no other.
     if ((a.kind === "owner_interjection") !== (mode === "interjection" || mode === "replacement")) throw new Error("external: an interjection's row belongs to an errand answer it replaces only");
     if ((a.kind === "owner_message" || mode === "interjection") && !owners.has(a.seq)) throw new Error("external: an owner's message the owner did not send");
+    // A replacement's row: only a (seq, revision) pair the cancelled predecessor carried — the act's own row among them.
+    if (mode === "replacement" && !replaced.has(pairOf(a))) throw new Error("external: an interjection's copy of a row the answer it replaces was not asked");
     if (a.kind === "owner_message" && a.via !== "human") throw new Error("external: an owner's message is a person's");
     if (a.kind === "owner_errand" && r.owners_errand !== true) throw new Error("external: an owner's errand the owner did not start");
     if (a.kind === "owner_retry" && r.owner_retry !== true) throw new Error("external: an owner's 重试 on a run that is none");

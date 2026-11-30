@@ -117,13 +117,17 @@ begin
        -- The act itself, on the answer it cancelled: the owner's message.
        (r.status = 'cancelled' and r.error = 'owner_spoke'
         and exists (select 1 from messages m where m.conversation_id = new.conversation_id and m.seq = new.seq and m.sender_id = owner))
-       -- Its replacement's copy: a cancelled predecessor of the same Agent and turn carries the act.
-       or exists (select 1 from agent_runs c join external_run_asks k on k.run_id = c.id and k.kind = 'owner_interjection'
+       -- Its replacement's copy: a cancelled predecessor of the same Agent and turn carries the act, AND was itself asked this very
+       -- (seq, revision) pair (a row of it that did not leave it): the act authorises exactly what it replaces, pair by pair — never a
+       -- message written in between.
+       or exists (select 1 from agent_runs c join external_run_asks q on q.run_id = c.id and q.seq = new.seq and q.rev is not distinct from new.rev
                    where c.agent_id = r.agent_id and c.conversation_id = r.conversation_id and c.id <> r.id
                      and c.status = 'cancelled' and c.error = 'owner_spoke' and c.created_at <= r.created_at
                      and c.lane = r.lane and c.caller_id is not distinct from r.caller_id
                      and c.errand_id = r.errand_id and c.errand_step = r.errand_step and c.errand_report is not distinct from r.errand_report
-                     and c.errand_turn is not distinct from r.errand_turn and c.errand_revision is not distinct from r.errand_revision)) then
+                     and c.errand_turn is not distinct from r.errand_turn and c.errand_revision is not distinct from r.errand_revision
+                     and exists (select 1 from external_run_asks k where k.run_id = c.id and k.kind = 'owner_interjection')
+                     and not exists (select 1 from external_run_asks_left l where l.run_id = q.run_id and l.seq = q.seq))) then
     raise exception 'external_run_asks: an interjection''s row with no act it replaces' using errcode = 'check_violation';
   end if;
   return new;
