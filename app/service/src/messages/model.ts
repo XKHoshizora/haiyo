@@ -141,11 +141,23 @@ export const ATTACHMENTS_MAX = 10;
  * THE RULE all three readers of a body's files share — `attachmentsOf` here, `attachmentsSql` (SQL) and migration 081's
  * `message_file_names` (search and its index): a body that is not an object has no file; when it has the key `attachments`, that
  * key alone decides (an array: its files; anything else: none); else `attachment` when it is an object is its one file; else none.
- * A FILE is an element that is an object whose `id` and `name` are strings; any other element is skipped. Nothing raises on a
- * malformed body: it gives fewer files (or none), the same in all three.
+ * A FILE is a well-formed `AttachmentRef`: an object whose `id` and `name` are strings, `size` a number, `inline` a boolean, and
+ * `mime` absent or a string (what the wire schema requires); any other element (`{id, name}` alone included) is skipped. Nothing
+ * raises on a malformed body: it gives fewer files (or none), the same in all three.
  */
-const isFile = (v: unknown): v is AttachmentRef =>
-  typeof v === "object" && v !== null && !Array.isArray(v) && typeof (v as { id?: unknown }).id === "string" && typeof (v as { name?: unknown }).name === "string";
+const isFile = (v: unknown): v is AttachmentRef => {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return false;
+  const f = v as Record<string, unknown>;
+  return (
+    typeof f.id === "string" &&
+    typeof f.name === "string" &&
+    // Finite: jsonb holds no NaN or Infinity (JSON.stringify writes null), so SQL could never see one as a number.
+    typeof f.size === "number" &&
+    Number.isFinite(f.size) &&
+    typeof f.inline === "boolean" &&
+    (f.mime === undefined || typeof f.mime === "string")
+  );
+};
 
 /**
  * A message's files, in the sender's order: an album's `attachments`, else `[attachment]`, else none (the rule above). THE way any
@@ -200,7 +212,9 @@ export const attachmentsSql = (m: string): string =>
   ` when ${m}.body ? 'attachments' then (case when jsonb_typeof(${m}.body->'attachments') = 'array' then ${m}.body->'attachments' else '[]'::jsonb end)` +
   ` when jsonb_typeof(${m}.body->'attachment') = 'object' then jsonb_build_array(${m}.body->'attachment')` +
   ` else '[]'::jsonb end) with ordinality as _af (_af_f, _af_o)` +
-  ` where jsonb_typeof(_af_f) = 'object' and jsonb_typeof(_af_f->'id') = 'string' and jsonb_typeof(_af_f->'name') = 'string')`;
+  ` where jsonb_typeof(_af_f) = 'object' and jsonb_typeof(_af_f->'id') = 'string' and jsonb_typeof(_af_f->'name') = 'string'` +
+  ` and jsonb_typeof(_af_f->'size') = 'number' and jsonb_typeof(_af_f->'inline') = 'boolean'` +
+  ` and (not (_af_f ? 'mime') or jsonb_typeof(_af_f->'mime') = 'string'))`;
 
 /**
  * What a reader that knows only `attachment` is shown after an album's caption (wire `text`, design §4.4): it says how many files

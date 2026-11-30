@@ -99,7 +99,22 @@ describe("attachmentsSql and message_file_names, on stored rows", () => {
     const owner = await signUp(app, "ma_bad");
     const agent = (await mustCreateAgent(app, owner)) as { conversationId: string };
     const conv = agent.conversationId;
+    const { id: id1, name: name1, size: size1, inline: inline1 } = ref(1);
     const cases: Array<{ kind: "text" | "file" | "system"; body: unknown; ids: string[] }> = [
+      // A file is well formed: string id and name, numeric size, boolean inline, mime absent or a string.
+      { kind: "file", body: { attachment: { id: id1, name: name1 } }, ids: [] },
+      { kind: "file", body: { attachment: { id: id1, name: name1, size: size1, inline: inline1 } }, ids: [id1] },
+      { kind: "file", body: { attachment: { id: id1, name: name1, inline: inline1 } }, ids: [] },
+      { kind: "file", body: { attachment: { id: id1, name: name1, size: "100", inline: inline1 } }, ids: [] },
+      { kind: "file", body: { attachment: { id: id1, name: name1, size: null, inline: inline1 } }, ids: [] },
+      { kind: "file", body: { attachment: { id: id1, name: name1, size: size1 } }, ids: [] },
+      { kind: "file", body: { attachment: { id: id1, name: name1, size: size1, inline: "true" } }, ids: [] },
+      { kind: "file", body: { attachment: { id: id1, name: name1, size: size1, inline: 1 } }, ids: [] },
+      { kind: "file", body: { attachment: ref(1, { mime: null as unknown as string }) }, ids: [] },
+      { kind: "file", body: { attachment: ref(1, { mime: 7 as unknown as string }) }, ids: [] },
+      { kind: "file", body: { attachment: { id: 1, name: name1, size: size1, inline: inline1 } }, ids: [] },
+      { kind: "file", body: { attachments: [{ id: id1, name: name1 }, ref(7), { ...ref(2), size: "2" }, ref(8), { ...ref(3), inline: null }] }, ids: [ref(7).id, ref(8).id] },
+      { kind: "file", body: { attachments: [{ id: id1, name: name1 }, { id: ref(2).id, name: "b.png" }] }, ids: [] },
       { kind: "text", body: { text: "纯文字" }, ids: [] },
       { kind: "system", body: { event: "member_joined", principalId: "p", text: "某人加入了群聊" }, ids: [] },
       { kind: "file", body: { attachments: "bad" }, ids: [] },
@@ -328,6 +343,7 @@ describe("the stored body: exclusive and bounded", () => {
       { attachments: eleven },
       { attachments: "two" },
       { attachments: [ref(1), null] },
+      { attachments: [ref(1), { id: ref(2).id, name: "no-size.png" }] },
     ];
     for (const body of refused) {
       await expect(db.tx((t) => insertMessage(t, conv, owner.id, "file", body as MessageBody, null)), JSON.stringify(body).slice(0, 80)).rejects.toThrow(/insertMessage/);

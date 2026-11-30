@@ -6,9 +6,10 @@
 -- The names of a message's files, in the sender's order, joined by U+001F (never in a name: attachments/routes.ts
 -- `sanitizeFileName` strips every Cc character); null when it has none. Reads the body by THE RULE of messages/model.ts
 -- (`attachmentsOf`, `attachmentsSql`): a body that is not an object has none; when it has the key `attachments`, that key alone
--- decides (an array: its files; else none); else `attachment` when it is an object; else none. A file is an element that is an
--- object whose `id` and `name` are strings; any other element is skipped. Never raises. Search (messages/search.ts) must match on
--- exactly `message_file_names(m.body)` for the planner to use the index.
+-- decides (an array: its files; else none); else `attachment` when it is an object; else none. A file is a well-formed reference:
+-- an object whose `id` and `name` are strings, `size` a number, `inline` a boolean and `mime` absent or a string; any other element
+-- is skipped. Never raises. Search (messages/search.ts) must match on exactly `message_file_names(m.body)` for the planner to use
+-- the index.
 create function message_file_names(body jsonb) returns text
   language sql immutable parallel safe
   as $$
@@ -23,6 +24,8 @@ create function message_file_names(body jsonb) returns text
              end
            ) with ordinality as t (f, o)
      where jsonb_typeof(f) = 'object' and jsonb_typeof(f -> 'id') = 'string' and jsonb_typeof(f -> 'name') = 'string'
+       and jsonb_typeof(f -> 'size') = 'number' and jsonb_typeof(f -> 'inline') = 'boolean'
+       and (not (f ? 'mime') or jsonb_typeof(f -> 'mime') = 'string')
   $$;
 -- Plain (not partial), as 007's: the planner combines it with the text index in a BitmapOr. 007's
 -- messages_attachment_name_trgm_idx STAYS (a rollback's search matches on its expression); a later release drops it.
