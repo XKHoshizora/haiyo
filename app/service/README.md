@@ -3772,13 +3772,13 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
   "kind": "text" | "file" | "system",
   "text": "…",                         // the message; a file message's caption ("" when none); a notice's sentence;
                                        // an album's: its caption, then 「（共 N 个附件，刷新页面查看全部）」 (Albums, below)
-  "attachment": { "id": "…", "name": "报告.pdf", "size": 1234, "inline": false,
+  "attachment": { "id": "a1", "name": "报告.pdf", "size": 1234, "inline": false,
                   "mime": "application/pdf" /* what the server decided from the bytes (the download's Content-Type); absent on a message
                                                sent before it was kept — a client decides what it can play from it, never from the name */ },   // file messages only
                                        // (an album's: its first file, deprecated — read "attachments"; on the album
-                                       // below it would be { "id": "a1", "name": "封面.png", "size": 2048, "inline": true, "mime": "image/png" })
-  "attachments": [{ "id": "a1", "name": "封面.png", "size": 2048, "inline": true, "mime": "image/png" },
-                  { "id": "a2", "name": "报告.pdf", "size": 1234, "inline": false, "mime": "application/pdf" }],
+                                       // below it is that list's first file, the same five fields: "attachments"[0])
+  "attachments": [{ "id": "a1", "name": "报告.pdf", "size": 1234, "inline": false, "mime": "application/pdf" },
+                  { "id": "a2", "name": "封面.png", "size": 2048, "inline": true, "mime": "image/png" }],
                                        // albums only: their 2 to 10 files, in the sender's order (Albums, below)
   "caption": "…",                      // albums only: the caption alone ("" when none) — what a client shows, never "text"
   "replyTo": { "seq": 40, "visible": true, "senderId": "…", "text": "<first 200 characters>",

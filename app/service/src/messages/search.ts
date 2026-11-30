@@ -139,6 +139,12 @@ export interface SearchRowsOptions {
    * file's name (`search_own_words`, design 2026-12-01 §3). Absent or false: text and file messages, as `matchOn` says.
    */
   textOnly?: boolean;
+  /**
+   * Also say what of each row the statement matched (`SearchRow.text_matched`, `SearchRow.matched_files`), by the same `ilike` as
+   * `matchOn` — so a caller never decides it again in JavaScript, whose case folding differs (agents/tools/elsewhere.ts `refOf`).
+   * Absent or false: the statement's text is exactly what it is without it.
+   */
+  matched?: boolean;
   limit: number;
 }
 
@@ -163,6 +169,14 @@ export interface SearchRow {
   /** The conversation's title (a group's; null when it has none). */
   title: string | null;
   conversation_type: string;
+}
+
+/** A row of `searchRows` asked with `matched`: also what of it the statement matched. */
+export interface MatchedSearchRow extends SearchRow {
+  /** Whether the text matched the words, as the statement matched it. */
+  text_matched: boolean;
+  /** The ids of the files whose own name matched the words, in the sender's order. */
+  matched_files: string[];
 }
 
 /** SQL, inside `senderNamed`: whether principal `p` (an alias) is a current member of conversation `c` that is no deleted Agent. */
@@ -192,6 +206,8 @@ export const senderNamed = (sp: string, m: string, from: string): string =>
  * but the fixed greeting, by the filters and the window, the newest first (by when they were sent), at most `limit`.
  * Rows, not wire messages: what an Agent's search tool turns into its results. Run it inside `inSearchBudget`.
  */
+export async function searchRows(q: Queryable, readerId: string, o: SearchRowsOptions & { matched: true }): Promise<MatchedSearchRow[]>;
+export async function searchRows(q: Queryable, readerId: string, o: SearchRowsOptions): Promise<SearchRow[]>;
 export async function searchRows(q: Queryable, readerId: string, o: SearchRowsOptions): Promise<SearchRow[]> {
   const { rows } = await q.query<SearchRow>(
     // What reply run $13 answers in its conversation $14, read once (none without $13): what it covers and the calls it
@@ -218,7 +234,15 @@ export async function searchRows(q: Queryable, readerId: string, o: SearchRowsOp
                                                from jsonb_array_elements(${attachmentsSql("m")}) with ordinality as af (f, o))
                  else '[]'::jsonb end as attachments,
             sp.display_name as sender_name, ${handleOf("sp")} as sender_handle, sp.kind as sender_kind,
-            c.title, c.type as conversation_type
+            c.title, c.type as conversation_type${
+      o.matched
+        ? `,
+            coalesce((m.body ->> 'text') ilike $3 escape '\\', false) as text_matched,
+            (select coalesce(jsonb_agg(f ->> 'id' order by o), '[]'::jsonb)
+               from jsonb_array_elements(${attachmentsSql("m")}) with ordinality as af (f, o)
+              where (f ->> 'name') ilike $3 escape '\\') as matched_files`
+        : ""
+    }
        from messages m ${VISIBLE_JOIN}
        join principals sp on sp.id = m.sender_id
        join conversations c on c.id = m.conversation_id

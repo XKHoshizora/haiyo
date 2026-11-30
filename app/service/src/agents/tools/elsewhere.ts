@@ -1,7 +1,7 @@
 import type { FastifyBaseLogger } from "fastify";
 import type { Config } from "../../config.ts";
 import type { Db, Queryable, Tx } from "../../db.ts";
-import { inSearchBudget, searchRows, type SearchRow } from "../../messages/search.ts";
+import { inSearchBudget, searchRows, type MatchedSearchRow } from "../../messages/search.ts";
 import type { Hub } from "../../sync/hub.ts";
 import { createWhisper, foundElsewhereAbout, mayTell, readableHits, roomForFoundElsewhere, whisperOfRun, type HitRow, type Whisper } from "../../whispers/store.ts";
 import { ownOrGroupPlaceSql } from "../../social/memory-places.ts";
@@ -12,7 +12,7 @@ import type { Mention } from "../../messages/model.ts";
 import { lockAgent } from "../store.ts";
 import { siteDateTime } from "./clock.ts";
 import type { ElsewhereAsk, RunScope } from "./index.ts";
-import { ELLIPSIS, excerptWindow, findIn, matchAt, shownOf } from "./search.ts";
+import { ELLIPSIS, excerptWindow, matchAt, shownOf } from "./search.ts";
 
 /**
  * "Not in this group, but I have it elsewhere" (Task 8; design rules 17, 18, decision 9). A search of a reply in a group
@@ -154,6 +154,8 @@ async function lookFor(deps: ElsewhereDeps, scope: RunScope, ask: ElsewhereAsk):
       alsoVisibleTo: scope.ownerId,
       // Never an errand's report: a report is in no Agent search, nor in what one finds elsewhere (errands B3, T9).
       withoutReports: true,
+      // What the statement matched decides which album file is the hit (`refOf`).
+      matched: true,
       limit: ELSEWHERE_HITS_MAX,
     });
   });
@@ -175,13 +177,16 @@ const hitLine = (text: string | null): string => text ?? "";
  * What the whisper keeps of a row: where it points, and where in its text (as a hit shows it) the words are; for an album whose text
  * does not hold them, the first of its files (sender's order) whose name does (`HitRef.file`).
  */
-export function refOf(row: Pick<SearchRow, "conversation_id" | "seq" | "text" | "attachments">, term: string): HitRef {
+export function refOf(
+  row: Pick<MatchedSearchRow, "conversation_id" | "seq" | "text" | "attachments" | "text_matched" | "matched_files">,
+  term: string,
+): HitRef {
   const at = matchAt(hitLine(row.text), term);
   const ref: HitRef = { conversationId: row.conversation_id, seq: Number(row.seq), at: Math.max(0, at) };
-  // Whether the caption holds the words is decided on the text as stored, as the search matched it — never on its one-line form
-  // (`matchAt`, for the excerpt only): `spring\nbudget` does not hold `spring budget`, and then the file whose name does is the hit.
-  const captionHolds = findIn(hitLine(row.text), term) >= 0;
-  const named = !captionHolds && row.attachments.length > 1 ? row.attachments.find((f) => matchAt(f.name, term) >= 0) : undefined;
+  // Whether the caption holds the words, and which file's name does, is what the search itself matched (`searchRows` `matched`: the
+  // statement's own `ilike`) — never decided again here: neither on the text's one-line form (`matchAt`, for the excerpt only:
+  // `spring\nbudget` does not hold `spring budget`) nor by JavaScript's case folding (ſ is s to it, not to PostgreSQL).
+  const named = !row.text_matched && row.attachments.length > 1 ? row.attachments.find((f) => row.matched_files.includes(f.id)) : undefined;
   return named ? { ...ref, file: named.id } : ref;
 }
 

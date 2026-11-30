@@ -177,7 +177,7 @@ describe("found elsewhere: a whisper's hit on an album", () => {
     const byCaption = await album(owner, conv, files.slice(0, 2), "预算-zq9 的说明");
     const single = { id: "0c000000-0000-4000-8000-000000000009", name: "预算-zq9.pdf", size: 1, inline: false };
     const one = (await db.tx((t) => insertMessage(t, conv, owner.id, "file", { text: "老的一个文件", attachment: single }, null))).seq;
-    const rows = await searchRows(db, agent.id, { conversationIds: [conv], term: "预算-zq9", from: null, before: null, after: null, timeZone: "UTC", window: null, limit: 10 });
+    const rows = await searchRows(db, agent.id, { conversationIds: [conv], term: "预算-zq9", from: null, before: null, after: null, timeZone: "UTC", window: null, limit: 10, matched: true });
     const refs = new Map(rows.map((r) => [Number(r.seq), refOf(r, "预算-zq9")]));
     expect([refs.get(byName), refs.get(byCaption), refs.get(one)]).toEqual([
       { conversationId: conv, seq: byName, at: 0, file: files[1]!.id },
@@ -201,8 +201,25 @@ describe("found elsewhere: a whisper's hit on an album", () => {
     const files: AttachmentRef[] = ["a.png", "spring budget-zq5.pdf"].map((name, k) => ({ id: `0c100000-0000-4000-8000-00000000000${k}`, name, size: 1, inline: false }));
     const seq = await album(owner, conv, files, "spring\nbudget-zq5 看看");
     const term = "spring budget-zq5";
-    const rows = await searchRows(db, agent.id, { conversationIds: [conv], term, from: null, before: null, after: null, timeZone: "UTC", window: null, limit: 10 });
+    const rows = await searchRows(db, agent.id, { conversationIds: [conv], term, from: null, before: null, after: null, timeZone: "UTC", window: null, limit: 10, matched: true });
     expect(rows.map((r) => refOf(r, term))).toEqual([{ conversationId: conv, seq, at: 0, file: files[1]!.id }]);
+  });
+
+  it("what the search matched decides, never JavaScript's case folding: a caption that only looks like the words to JavaScript (ſ for s) does not hide the file the search matched (T4, T1 parked item 3)", async () => {
+    const owner = await signUp(app, "olga");
+    const agent = (await mustCreateAgent(app, owner)) as { id: string; conversationId: string };
+    const conv = agent.conversationId;
+    const files: AttachmentRef[] = ["a.png", "sales-zq4.pdf"].map((name, k) => ({ id: `0c200000-0000-4000-8000-00000000000${k}`, name, size: 1, inline: false }));
+    const seq = await album(owner, conv, files, "ſales-zq4 看看");
+    const term = "sales-zq4";
+    // JavaScript's case-insensitive match folds ſ (U+017F) to s; PostgreSQL's ilike does not, so only the file's name matched.
+    expect(/sales-zq4/iu.test("ſales-zq4")).toBe(true);
+    const rows = await searchRows(db, agent.id, { conversationIds: [conv], term, from: null, before: null, after: null, timeZone: "UTC", window: null, limit: 10, matched: true });
+    expect(rows.map((r) => [r.text_matched, r.matched_files])).toEqual([[false, [files[1]!.id]]]);
+    expect(rows.map((r) => refOf(r, term))).toEqual([{ conversationId: conv, seq, at: 0, file: files[1]!.id }]);
+    // Without `matched` the statement is the one every other search makes: no such columns.
+    const plain = await searchRows(db, agent.id, { conversationIds: [conv], term, from: null, before: null, after: null, timeZone: "UTC", window: null, limit: 10 });
+    expect(plain.map((r) => ["text_matched" in r, "matched_files" in r])).toEqual([[false, false]]);
   });
 });
 
