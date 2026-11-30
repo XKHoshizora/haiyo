@@ -11,6 +11,7 @@ import { lastPreview } from "../src/state/selectors.js";
 import { HOLD_MS } from "../src/ui/BubbleMenu.jsx";
 import { A1, AG1, ANN, BO, D1, G1, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, direct, emptySocial, group, syncOf, wire } from "./fixtures.js";
 import { flush, installBrowser, openApp } from "./harness.jsx";
+import { album, albumFileId, malformedAlbum, storedFile, storedPdf, storedPng } from "./albums.js";
 
 afterEach(() => {
   cleanup();
@@ -19,16 +20,13 @@ afterEach(() => {
 });
 
 const NOW = new Date(2026, 10, 16, 12, 0).getTime();
+/** The ids of the one-file messages of before albums (the snapshots recorded on 40fd7def hold them). */
 const fid = (n) => `00000000-0000-4000-8000-0000000f${String(n).padStart(4, "0")}`;
-const file = (n, name, extra = {}) => ({ id: fid(n), name, size: 1000 * n, inline: false, ...extra });
-const png = (n, name = `图${n}.png`) => file(n, name, { inline: true, mime: "image/png" });
-const pdf = (n, name = `文${n}.pdf`) => file(n, name, { mime: "application/pdf" });
-const hint = (n) => `（共 ${n} 个附件，刷新页面查看全部）`;
-
-/** An album as the service's step-0 `toWire` sends it (§4.4): `attachments`, `caption`, `text` = caption + hint, `attachment` = the first. */
-function album(conv, seq, sender, files, caption = "", extra = {}) {
-  return wire(conv, seq, sender, caption + hint(files.length), { kind: "file", attachments: files, caption, attachment: files[0], ...extra });
-}
+// Albums are T0's stored bodies projected to the wire (tests/albums.js), never wire objects written here.
+const file = storedFile;
+const png = storedPng;
+const pdf = storedPdf;
+const aid = albumFileId;
 
 const model = (conversations, messages, principals = PRINCIPALS) => M.applySocial(M.applySync(M.initial(), syncOf(conversations, messages, principals)), emptySocial());
 const viewOf = (conversations, messages, convId, principals) => toView(model(conversations, messages, principals), { now: NOW });
@@ -87,9 +85,9 @@ describe("an album's view (W1)", () => {
     expect(m.text).toBe("@阿波 这些都是什么文件？");
     expect(JSON.stringify(m)).not.toContain("刷新页面查看全部");
     expect(m.attachments.map((a) => [a.index, a.name, a.inline, a.url])).toEqual([
-      [1, "图1.png", true, `/api/attachments/${fid(1)}`],
-      [2, "文2.pdf", false, `/api/attachments/${fid(2)}`],
-      [3, "图3.png", true, `/api/attachments/${fid(3)}`],
+      [1, "图1.png", true, `/api/attachments/${aid(1)}`],
+      [2, "文2.pdf", false, `/api/attachments/${aid(2)}`],
+      [3, "图3.png", true, `/api/attachments/${aid(3)}`],
     ]);
     // Its mentions lie inside the caption.
     expect(m.mentions).toEqual([{ id: BO, start: 0, length: 3 }]);
@@ -145,6 +143,68 @@ describe("an album's view (W1)", () => {
   });
 });
 
+// ───────── a malformed album (no service sends one: `wireAlbumSchema` refuses it) never shows the old readers' hint
+//
+// T0's rules: a FILE is an object with string `id` and `name`, numeric `size`, boolean `inline`, `mime` absent or a string; an album
+// holds 2 to 10 of them. A message with the album field is drawn from its `caption` and the files among `attachments` — never from
+// its compatibility `text`: 2-10 files an album of them; one file that file with the caption, as a one-file message; none (or more
+// than ten: T0's count rule) the caption alone.
+
+describe("a malformed album", () => {
+  const ok = pdf(1, "好的.pdf");
+  const CASES = [
+    // [what, attachments, kind, files drawn]
+    ["a file and null", [ok, null], "file", ["好的.pdf"]],
+    ["a picture and a number", [png(2, "好图.png"), 7], "image", ["好图.png"]],
+    ["two {id, name} objects", [{ id: aid(3), name: "x.pdf" }, { id: aid(4), name: "y.pdf" }], "text", []],
+    ["a size that is a string, an inline that is a number, a mime that is null", [{ ...pdf(5), size: "5" }, { ...pdf(6), inline: 1 }, { ...pdf(7), mime: null }], "text", []],
+    ["eleven files", Array.from({ length: 11 }, (_, i) => pdf(i + 10)), "text", []],
+    ["not an array", { 0: ok }, "text", []],
+    ["null", null, "text", []],
+    ["two good files among bad ones", [ok, { id: aid(8) }, pdf(9, "也好.pdf"), "x"], "album", ["好的.pdf", "也好.pdf"]],
+  ];
+  const at = (attachments, caption = "@阿波 看", extra = {}) => malformedAlbum(G1, 1, ANN, caption, attachments, { mentions: [{ id: BO, start: 0, length: 3 }], ...extra });
+
+  it.each(CASES)("%s: its view is drawn from the caption and the good files", (_, attachments, kind, names) => {
+    const [m] = messagesOf([group(G1, { lastSeq: 1, readSeq: 1 })], [at(attachments)], G1);
+    expect(JSON.stringify(m)).not.toContain("刷新页面查看全部");
+    expect(m.kind).toBe(kind);
+    const drawn = kind === "album" ? m.attachments.map((a) => a.name) : m.attachment ? [m.attachment.name] : [];
+    expect(drawn).toEqual(names);
+    // The caption's words, with its mention: a file's and an album's under `caption`, the caption alone's as its text.
+    expect(kind === "text" ? m.text : m.caption).toBe("@阿波 看");
+    expect(m.mentions).toEqual([{ id: BO, start: 0, length: 3 }]);
+  });
+
+  it.each(CASES)("%s: drawn, it shows no hint; a file its card, an album its cards, the caption under them", async (_, attachments, kind, names) => {
+    await openGroup([at(attachments)]);
+    const li = item(1);
+    expect(li.textContent).not.toContain("刷新页面查看全部");
+    const bubble = li.querySelector(".bubble");
+    expect(bubble.querySelector(".mention").textContent).toMatch(/^@阿波/);
+    expect(bubble.textContent.endsWith(" 看")).toBe(true);
+    if (kind === "file") expect(li.querySelector(".file-card").getAttribute("download")).toBe(names[0]);
+    if (kind === "image") expect(li.querySelector(".attachment-image img").getAttribute("alt")).toBe(names[0]);
+    if (kind === "album") expect([...li.querySelectorAll(".album-files .file-card")].map((c) => c.getAttribute("download"))).toEqual(names);
+    if (kind === "text") expect(li.querySelector(".file-card, .attachment-image, .album")).toBeNull();
+  });
+
+  it.each(CASES)("%s: its line in the chat list and its search hit show no hint", (_, attachments, kind, names) => {
+    const v = viewOf([group(G1, { lastSeq: 1, readSeq: 1 })], [at(attachments, "看")], G1);
+    const line = lastPreview(v, v.convs[G1]);
+    expect(line).toBe({ file: "小安：[文件]", image: "小安：[图片]", text: "小安：看", album: "小安：[2 个文件]看" }[kind]);
+    const hit = searchHitView(at(attachments, "看"), { meId: ME_ID, now: NOW });
+    expect(hitText(hit, "看")).toBe({ file: `${names[0]} · 看`, image: `${names[0]} · 看`, text: "看", album: "好的.pdf 等 2 个附件 · 看" }[kind]);
+  });
+
+  it("a captionless one with no good file is drawn empty, without the hint (its `caption` absent too)", async () => {
+    const m = { ...at([null, null], ""), caption: undefined };
+    const [v] = messagesOf([group(G1, { lastSeq: 1, readSeq: 1 })], [m], G1);
+    expect(JSON.stringify(v)).not.toContain("刷新页面查看全部");
+    expect(v.text).toBe("");
+  });
+});
+
 // ───────── an album drawn (W3-W5)
 
 const IN_CHAT = (list, lastSeq = list.length) => () => syncOf([group(G1, { lastSeq, readSeq: lastSeq })], list);
@@ -183,7 +243,7 @@ describe("AlbumBody", () => {
     expect(within(li.querySelector(".album-grid")).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["图片 1/2：图1.png", "图片 2/2：图4.png"]);
     const cards = [...li.querySelectorAll(".album-files .file-card")];
     expect(cards.map((c) => c.getAttribute("download"))).toEqual(["价目.pdf", "表.xlsx"]);
-    expect(cards.map((c) => c.getAttribute("href"))).toEqual([`/api/attachments/${fid(2)}`, `/api/attachments/${fid(3)}`]);
+    expect(cards.map((c) => c.getAttribute("href"))).toEqual([`/api/attachments/${aid(2)}`, `/api/attachments/${aid(3)}`]);
     // The grid comes first, the cards under it.
     expect(li.querySelector(".album-grid").compareDocumentPosition(li.querySelector(".album-files")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(li.querySelector(".bubble")).toBeNull();
@@ -250,7 +310,7 @@ describe("回复 and 下载 on files (W3)", () => {
     await hold(item(2).querySelector(".album-grid button"));
     expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["回复", "下载 图2.png", "下载 价目.pdf"]);
     fireEvent.click(screen.getByRole("menuitem", { name: "下载 价目.pdf" }));
-    expect(saved).toEqual([[`/api/attachments/${fid(3)}`, "价目.pdf"]]);
+    expect(saved).toEqual([[`/api/attachments/${aid(3)}`, "价目.pdf"]]);
   });
 
   it("a one-file message's menu: 回复, 下载 under its name", async () => {

@@ -88,19 +88,48 @@ function attachmentView(a) {
 // The wire of an album: `attachments` (2-10 files, the sender's order), `caption` (the words alone, maybe empty), `text` = caption + a
 // hint for readers older than albums (「（共 N 个附件，刷新页面查看全部）」) and `attachment` = the first file, for those readers too. This
 // client reads `attachments` and `caption` — never `text` — and draws every file. A message of one file is read as before.
+//
+// No service sends a malformed album (T0's `wireAlbumSchema` refuses one), but whatever one holds, a message that HAS the album field
+// is drawn from its caption and its files by T0's rules (app/service/src/messages/model.ts `isFile`, `isAlbum`) and never shows the
+// old readers' hint: 2-10 files an album of them; one file that file with the caption (a one-file message); none, or more than ten,
+// the caption alone (a text).
 
 /** How many files one message may carry (the service's ATTACHMENTS_MAX), and the fewest that make an album. */
 const ALBUM_MAX = 10;
 const ALBUM_MIN = 2;
 const albumCount = (n) => Number.isInteger(n) && n >= ALBUM_MIN && n <= ALBUM_MAX;
-const isFileRef = (a) => a !== null && typeof a === "object" && typeof a.id === "string" && typeof a.name === "string";
+/** T0's FILE: an object whose `id` and `name` are strings, `size` a (finite) number, `inline` a boolean, `mime` absent or a string. */
+const isFile = (a) =>
+  a !== null &&
+  typeof a === "object" &&
+  !Array.isArray(a) &&
+  typeof a.id === "string" &&
+  typeof a.name === "string" &&
+  typeof a.size === "number" &&
+  Number.isFinite(a.size) &&
+  typeof a.inline === "boolean" &&
+  (a.mime === undefined || typeof a.mime === "string");
 
-/** An album's files as the wire lists them (`attachments`, at least two that are files), else null: a message of one file or none. */
-function albumFiles(m) {
-  if (m.kind !== "file" || !Array.isArray(m.attachments)) return null;
-  const files = m.attachments.filter(isFileRef).slice(0, ALBUM_MAX);
-  return files.length >= ALBUM_MIN ? files : null;
+/**
+ * A wire message `m` as this client reads it: `files` an album's files (2-10, T0's rule) with `m` holding its `caption`, else null
+ * with `m` as before albums — itself when it has no album field; else (a malformed album) its one file as `attachment` and its
+ * caption as `text`, or, with no file (or more than ten), a text of its caption. The compatibility `text` and `attachment` are dropped.
+ */
+function readFiles(m) {
+  if (m.kind !== "file" || m.attachments === undefined) return { m, files: null };
+  const caption = typeof m.caption === "string" ? m.caption : "";
+  const files = Array.isArray(m.attachments) ? m.attachments.filter(isFile) : [];
+  const rest = { ...m, text: caption };
+  delete rest.attachments;
+  delete rest.attachment;
+  delete rest.caption;
+  if (albumCount(files.length)) return { m: { ...rest, caption }, files };
+  if (files.length === 1) return { m: { ...rest, attachment: files[0] }, files: null };
+  return { m: { ...rest, kind: "text" }, files: null };
 }
+
+/** An album's files (`readFiles`), else null. */
+const albumFiles = (m) => readFiles(m).files;
 
 /** What an album reads as where its words are shown outside its bubble (the reply chip): its caption, or how many files it has. */
 const albumWords = (caption, n) => caption || `${n} 个附件`;
@@ -614,8 +643,8 @@ function errandThreads(model) {
   return ids;
 }
 
-function messageView(m, { alias, meId, pair, peerReadSeq, now, nameOf, agentId, keepsOwners, proposalAt, social, socialChat = false, errandThread = false }) {
-  const files = albumFiles(m);
+function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf, agentId, keepsOwners, proposalAt, social, socialChat = false, errandThread = false }) {
+  const { m, files } = readFiles(wireMessage);
   if (files) return albumView(m, files, { alias, meId, pair, peerReadSeq, now, nameOf, proposalAt, errandThread });
   const attachment = m.kind === "file" ? attachmentView(m.attachment) : null;
   const kind = kindOf(m.kind, attachment);
@@ -834,9 +863,9 @@ function pendingView(p, { held, alias, now }) {
   // An unsent file is never shown as an image: the service serves its bytes only once a message carries it.
   const file = p.attachment ?? p.file ?? null;
   const attachment = file ? { id: p.attachment?.id ?? null, name: file.name, size: file.size, inline: false, url: null, mime: file.type || null } : null;
-  const quoted = p.replyToSeq !== null && p.replyToSeq !== undefined ? held.find((m) => m.seq === p.replyToSeq) : null;
-  // (A quoted album: its caption and how many files, as the service's quote of it says — never its wire `text`.)
-  const quotedAlbum = quoted ? albumFiles(quoted) : null;
+  const heldQuoted = p.replyToSeq !== null && p.replyToSeq !== undefined ? held.find((m) => m.seq === p.replyToSeq) : null;
+  // (A quoted album: its caption and how many files, as the service's quote of it says — never its wire `text`; `readFiles`.)
+  const { m: quoted, files: quotedAlbum } = heldQuoted ? readFiles(heldQuoted) : { m: null, files: null };
   return {
     id: `tx:${p.clientTxn}`,
     seq: null,
@@ -858,7 +887,7 @@ function pendingView(p, { held, alias, now }) {
           seq: quoted.seq,
           visible: true,
           from: alias(quoted.senderId),
-          text: quotedAlbum ? (typeof quoted.caption === "string" ? quoted.caption : "") : quoted.text ?? "",
+          text: quoted.text ?? "",
           kind: quoted.kind === "file" ? "file" : "text",
           attachmentName: quotedAlbum ? quotedAlbum[0].name : quoted.attachment?.name ?? null,
           ...(quotedAlbum ? { attachmentCount: quotedAlbum.length } : {}),
@@ -1286,10 +1315,10 @@ export function placeWhispers(messages, whispers, { complete, toEnd, bubble = nu
  * One search hit (a WireMessage from either search) for the list: `from` is "me" for my own, the real id otherwise,
  * `text` what the match is looked for in (a file message: its name, then its caption).
  */
-export function searchHitView(m, { meId, now }) {
-  const files = albumFiles(m);
+export function searchHitView(wireMessage, { meId, now }) {
+  const { m, files } = readFiles(wireMessage);
   if (files) {
-    const caption = typeof m.caption === "string" ? m.caption : "";
+    const caption = m.caption;
     const names = files.map((f) => f.name);
     return {
       key: `${m.conversationId}:${m.seq}`,
