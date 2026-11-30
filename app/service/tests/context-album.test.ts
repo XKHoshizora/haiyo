@@ -12,7 +12,7 @@ import {
   type ContextEntry,
 } from "../src/agents/runtime/context.ts";
 import { lineText } from "../src/agents/summary/job.ts";
-import type { PlacedMessage } from "../src/agents/summary/store.ts";
+import { readPlaced, type PlacedMessage } from "../src/agents/summary/store.ts";
 import { IMAGE_TOKENS } from "../src/metering/prices.ts";
 import { estimateTokens } from "../src/metering/tokens.ts";
 import { storedFilesProblem, type AttachmentRef } from "../src/messages/model.ts";
@@ -475,6 +475,78 @@ describe("an album, on the real port", () => {
       "我的两个",
       expect.stringMatching(new RegExp(`^〔${mark} [^〕]*albgn[^〕]*〕@albg_bot 看看上面的$`)),
     ]);
+  });
+});
+
+describe("albums as stored, through the readers", () => {
+  it("the rolling summary reads a stored album of two and of ten files whole, in the sender's order, and lines them caption first", async () => {
+    const { owner, agent, conv } = await owned("albplaced");
+    const two = await sendAlbum(owner, conv, [["a.txt", "甲"], ["b.png", PNG]], "两个");
+    await answer("收到。");
+    const tenFiles = Array.from({ length: 10 }, (_, i): [string, string] => [`t${i + 1}.txt`, `第${i + 1}个`]);
+    const ten = await sendAlbum(owner, conv, tenFiles);
+    await answer("收到。");
+    const reader = { agentId: agent.id as string, ownerId: owner.id, conversationId: conv, group: false };
+    const read = await readPlaced(db, reader, 0, ten.seq, 50);
+    const stored = async (ids: string[]) =>
+      (await db.query<AttachmentRef & { id: string }>("select id::text as id, name, size::int as size, inline, mime from attachments where id = any($1::uuid[])", [ids])).rows;
+    const ordered = (rows: AttachmentRef[], ids: string[]) => ids.map((id) => rows.find((r) => r.id === id)!);
+    const byseq = (seq: number) => read.find((m) => m.seq === seq)!;
+    expect(byseq(two.seq).attachments).toEqual(ordered(await stored(two.ids), two.ids));
+    expect(byseq(ten.seq).attachments).toEqual(ordered(await stored(ten.ids), ten.ids));
+    expect(lineText(byseq(two.seq), 500)).toBe("两个 [文件：a.txt] [图片：b.png] 等 2 个附件");
+    expect(lineText(byseq(ten.seq), 500)).toBe(`${tenFiles.map(([n]) => `[文件：${n}]`).join(" ")} 等 10 个附件`);
+  });
+
+  it("a ten-file album of every kind on the real port: each label then its content, in the sender's order; the one that is not text says so", async () => {
+    const { owner, conv } = await owned("albten");
+    const files: Array<[string, Buffer | string]> = [
+      ["p1.png", PNG],
+      ["d1.pdf", PDF],
+      ["t1.txt", "一"],
+      ["p2.png", PNG],
+      ["x.bin", BINARY],
+      ["t2.txt", "二"],
+      ["p3.png", PNG],
+      ["d2.pdf", PDF],
+      ["p4.png", PNG],
+      ["t3.txt", "三"],
+    ];
+    await sendAlbum(owner, conv, files, "十个");
+    await answer("看完了。");
+    const parts = lastCall().messages.flatMap((m) => m.parts);
+    const expected = files.flatMap(([name, data]) => {
+      if (name.endsWith(".png")) return [{ type: "text", text: `[图片：${name}]` }, { type: "image", mime: "image/png", data: PNG }];
+      if (name.endsWith(".pdf")) return [{ type: "text", text: `[文件：${name}]` }, { type: "file", mime: "application/pdf", name, data: PDF }];
+      if (name.endsWith(".txt")) return [{ type: "text", text: `[文件：${name}]` }, { type: "text", text: data as string }];
+      return [{ type: "text", text: `[文件：${name}]${notShownSuffix("not_text")}` }];
+    });
+    expect(parts).toEqual([...expected, { type: "text", text: "十个" }]);
+  });
+
+  it("a quote of an album the Agent cannot see (sent before it joined the group) is not shown: the quoting message's own text only", async () => {
+    const [v, m, n] = [await signUp(app, "albhv"), await signUp(app, "albhm"), await signUp(app, "albhn")];
+    const g = await group(app, v, "隐藏群", [m, n]);
+    const { seq } = await sendAlbum(m, g, [["h1.txt", "藏一"], ["h2.txt", "藏二"]], "加入前的相册");
+    const agent = await mustCreateAgent(app, v, { handle: "albh_bot", model: { source: "site", id: "eyes" }, persona: "简短。", memory: false });
+    expect((await api(app, v, "POST", `/api/conversations/${g}/members`, { principalId: agent.id })).status).toBe(201);
+    expect((await api(app, n, "POST", `/api/conversations/${g}/messages`, { text: "@albh_bot 这是什么", replyToSeq: seq, clientTxn: `al${++txn}` })).status).toBe(201);
+    await answer("看不到。");
+    const texts = textsOf(lastCall());
+    expect(texts.join("\n")).not.toMatch(/藏|h1\.txt|加入前|个附件/);
+    expect(texts.at(-1)).toMatch(/〕@albh_bot 这是什么$/);
+  });
+
+  it("a malformed element of a stored album (one insertMessage refuses, left by no writer) is no file: the others are shown as the album", async () => {
+    const { owner, conv } = await owned("albmal");
+    const { seq } = await sendAlbum(owner, conv, [["a.txt", "甲"], ["c.txt", "丙"]], "三个？");
+    const body = await bodyOf(conv, seq);
+    const [a, c] = body.attachments as Array<Record<string, unknown>>;
+    const malformed = { ...body, attachments: [a, { id: "00000000-0000-4000-8000-000000000000", name: "b.txt" }, c] };
+    expect(storedFilesProblem(malformed)).not.toBe(null);
+    await db.query("update messages set body = $3::jsonb where conversation_id = $1 and seq = $2", [conv, seq, JSON.stringify(malformed)]);
+    await answer("两个。");
+    expect(textsOf(lastCall())).toEqual(["[文件：a.txt]", "甲", "[文件：c.txt]", "丙", "三个？"]);
   });
 });
 

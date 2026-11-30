@@ -234,6 +234,34 @@ describe("the coverage record", () => {
     }
   });
 
+  it("only the final reply finalises it, never the acknowledgement posted after a read: with no final reply posted, the record stays as admitted", async () => {
+    const full = (c: string) => c.repeat(100_000);
+    const { owner, conv } = await owned("recack");
+    const { ids } = await sendAlbum(owner, conv, [["a.txt", full("a")], ["b.txt", full("b")], ["c.txt", "短文本"]], "汇总");
+    // Round 1 reads the skipped file to its end; round 2 says something before its call (posted at once: the acknowledgement); the
+    // answer after it is empty, so no final reply is posted.
+    gateway
+      .callTools([{ name: READ_FILE, input: { file: "f3" } }])
+      .callTools([{ name: "current_time", input: {} }], { text: "我再看一下时间。" })
+      .reply("");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const texts = (await db.query<{ text: string }>("select body ->> 'text' as text from messages where conversation_id = $1 and sender_id <> $2 order by seq", [conv, owner.id])).rows.map((r) => r.text);
+    expect(texts).toContain("我再看一下时间。");
+    const record = (await recordOf(conv)) as Array<{ items: unknown[] }>;
+    expect(record[0]!.items[2]).toEqual({ i: 3, id: ids[2], state: "omitted", reason: "text_budget" });
+
+    // The same, with a final reply: the read is folded in when it posts.
+    const again = await owned("recack2");
+    const second = await sendAlbum(again.owner, again.conv, [["a.txt", full("a")], ["b.txt", full("b")], ["c.txt", "短文本"]], "汇总");
+    gateway
+      .callTools([{ name: READ_FILE, input: { file: "f3" } }])
+      .callTools([{ name: "current_time", input: {} }], { text: "我再看一下时间。" })
+      .reply("好了。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const finalised = (await recordOf(again.conv)) as Array<{ items: unknown[] }>;
+    expect(finalised[0]!.items[2]).toEqual({ i: 3, id: second.ids[2], state: "shown" });
+  });
+
   it("a reply offered tools carries the album's sentence also in the text it is sent when its upstream refuses them", async () => {
     const { owner, conv } = await owned("recfallback");
     await sendAlbum(owner, conv, [["a.txt", "甲"], ["b.txt", "乙"]], "看看");
