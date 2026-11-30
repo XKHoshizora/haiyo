@@ -53,7 +53,6 @@ describe("081: the files' names, the coverage record, the fingerprint and the to
     expect(removes).toMatch(/client_fingerprint/);
     expect(removes).toMatch(/attachment_expiries/);
     expect(removes).toMatch(/message_file_names/);
-    expect(upSql().replace(/--.*$/gm, "")).not.toMatch(/concurrently/i);
   });
 
   it("tombstones: one per attachment id, conversation and uploader required, expired_at defaults to now", async () => {
@@ -82,12 +81,16 @@ describe("081: the files' names, the coverage record, the fingerprint and the to
       const file = await db.tx((t) => insertMessage(t, conv, owner.id, "file", { text: "说明", attachment: att(1) }, null));
       const album = await db.tx((t) => insertMessage(t, conv, owner.id, "file", { text: "两份", attachments: [att(2), att(3)] }, null));
 
-      // The Up section inside a transaction that is rolled back: it runs (no statement a transaction cannot hold), and leaves nothing.
+      // The Up section inside a transaction that is rolled back: it runs (no statement a transaction cannot hold, such as an index
+      // built `concurrently`), and leaves nothing. On a failure the transaction is rolled back before the client goes back to the pool.
       const client = await db.pool.connect();
       try {
         await client.query("begin");
-        await client.query(upSql());
-        await client.query("rollback");
+        try {
+          await client.query(upSql());
+        } finally {
+          await client.query("rollback");
+        }
       } finally {
         client.release();
       }
