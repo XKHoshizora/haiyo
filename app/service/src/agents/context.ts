@@ -189,7 +189,10 @@ export interface LoadedContext {
    * has none.
    */
   places: number[];
-  /** The records of the attachments that may be shown, by id, as the download's permission gave them to the Agent. */
+  /**
+   * The records of the attachments that may be shown, by their message's seq and id (`fileKey`), as the download's permission gave
+   * them to the Agent — each as a file of that message (`loadContext`).
+   */
   attachments: Map<string, Downloadable>;
   /** The seq of the latest `topic_reset` notice the Agent can see; 0 when there is none. */
   topicStart: number;
@@ -461,15 +464,22 @@ interface MessageRow {
 /** A label's number, when there is one (none past the largest a token holds: refs.ts `MAX_NUMBER`). */
 const withRef = (ref: string | null): { ref?: string } => (ref === null ? {} : { ref });
 
+/** Whether `id` is an attachment's id as the server writes one (a uuid): any other string in a body names no file that can be read. */
+const isUuid = (id: string): boolean => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+
+/** What `LoadedContext.attachments` holds a file under: its message's seq and its id (`loadContext`, `buildContext`). */
+const fileKey = (seq: number, id: string): string => `${seq}:${id}`;
+
 /**
  * An attachment of message `seq` of `conversationId` as the context shows it; with `refs` (a reply offered tools), with its
- * number. Without (null: the rolling summary's job, agents/summary/job.ts), no number.
+ * number — none for an id that is no uuid, which no tool could read. Without (null: the rolling summary's job,
+ * agents/summary/job.ts), no number.
  */
 export const toAttachment = (a: AttachmentRef, seq: number, conversationId: string, refs: RunRefs | null): ContextAttachment => ({
   id: a.id,
   name: a.name,
   image: a.inline === true,
-  ...withRef(refs?.file(a.id, { conversationId, seq }) ?? null),
+  ...withRef(isUuid(a.id) ? (refs?.file(a.id, { conversationId, seq }) ?? null) : null),
 });
 
 /** A quoted album with no caption, as its quote shows it (design §8 S11): how many files, and the first one's name. */
@@ -900,11 +910,15 @@ export async function loadContext(
     if (messages > 0) leftOut = { to, messages };
   }
   const attachments = new Map<string, Downloadable>();
-  // Every file of each such message, an album's each (an image not when the model cannot see: `buildContext` records why).
-  for (const [, a] of [...could.attachments(false), ...could.attachments(true)]) {
+  // Every file of each such message, an album's each (an image not when the model cannot see: `buildContext` records why) — looked
+  // up as a file OF THAT MESSAGE (this conversation, its seq), so that a reference in a body to any other file the Agent may read is
+  // never read into this call; an id that is no uuid is not looked up at all (`buildContext` shows it as not read).
+  for (const [slot, a] of [...could.attachments(false), ...could.attachments(true)]) {
     if (a.image && !resolved.vision) continue;
-    const found = await findDownloadable(q, run.agentId, a.id);
-    if (found) attachments.set(a.id, found);
+    const seq = could.sourceOf(slot);
+    if (seq === null || !isUuid(a.id)) continue;
+    const found = await findDownloadable(q, run.agentId, a.id, { conversationId: run.conversationId, after: seq - 1, upTo: seq });
+    if (found) attachments.set(fileKey(seq, a.id), found);
   }
   const places = ordered.map((l) => l.answers);
   return { system: text, speakers, mark, budget, planRatio: ratio, entries, places, attachments, topicStart: start, leftOut, summary: carried, refs: run.refs ?? null };
@@ -1119,7 +1133,8 @@ export async function buildContext(
     const room = plan.room(slot, index);
     // Nothing could take its name's place: the budget is used up.
     if (room <= plan.textTokens(attachmentLabel(attachment))) return omit("budget");
-    const found = loaded.attachments.get(attachment.id);
+    const seq = plan.sourceOf(slot);
+    const found = seq === null ? undefined : loaded.attachments.get(fileKey(seq, attachment.id));
     // Not looked up: an image for a model that cannot see (`loadContext`); else one the Agent may not read.
     if (!found) return omit(attachment.image && !resolved.vision ? "no_vision" : "read_failed");
     if (found.inline) {

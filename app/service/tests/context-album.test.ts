@@ -15,7 +15,7 @@ import { lineText } from "../src/agents/summary/job.ts";
 import type { PlacedMessage } from "../src/agents/summary/store.ts";
 import { IMAGE_TOKENS } from "../src/metering/prices.ts";
 import { estimateTokens } from "../src/metering/tokens.ts";
-import type { AttachmentRef } from "../src/messages/model.ts";
+import { storedFilesProblem, type AttachmentRef } from "../src/messages/model.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { markOf, mustCreateAgent, PNG } from "./helpers/agents.ts";
@@ -276,10 +276,53 @@ async function sendAlbum(who: Actor, conv: string, files: Array<[string, Buffer 
   );
   const refs = ids.map((id) => rows.rows.find((r) => r.id === id)!);
   const body = { ...(caption === undefined ? {} : { text: caption }), ...(extra.replyToSeq === undefined ? {} : { replyToSeq: extra.replyToSeq }), attachments: refs };
-  await db.query("update messages set body = $3::jsonb where conversation_id = $1 and seq = $2", [conv, seq, JSON.stringify(body)]);
+  await storeBody(conv, seq, body);
   await db.query("update attachments set message_id = (select id from messages where conversation_id = $1 and seq = $2) where id = any($3::uuid[])", [conv, seq, ids]);
   return { ids, seq };
 }
+/** Stores `body` as message `seq`'s — only a body T0 may store (`storedFilesProblem`: an album of 2 to 10 well-formed files). */
+async function storeBody(conv: string, seq: number, body: Record<string, unknown>) {
+  expect(storedFilesProblem(body)).toBe(null);
+  await db.query("update messages set body = $3::jsonb where conversation_id = $1 and seq = $2", [conv, seq, JSON.stringify(body)]);
+}
+const bodyOf = async (conv: string, seq: number) =>
+  (await db.query<{ body: Record<string, unknown> }>("select body from messages where conversation_id = $1 and seq = $2", [conv, seq])).rows[0]!.body;
+
+describe("an album's files are read as its own message's, and nothing else", () => {
+  it("a file reference that is not the album's own — another conversation's file the Agent may read — is never read into a group's call", async () => {
+    const [v, m, n] = [await signUp(app, "albxv"), await signUp(app, "albxm"), await signUp(app, "albxn")];
+    const agent = await mustCreateAgent(app, v, { handle: "albx_bot", model: { source: "site", id: "eyes" }, persona: "简短。", memory: false });
+    // The owner's file in the Agent's own conversation: the Agent may read it there.
+    const own = agent.conversationId as string;
+    const secret = await upload(v, own, "secret.txt", "只给我的Agent看的秘密");
+    expect((await api(app, v, "POST", `/api/conversations/${own}/messages`, { attachmentId: secret, clientTxn: `al${++txn}` })).status).toBe(201);
+    await answer("收到。");
+    const g = await group(app, v, "外泄群", [m, n]);
+    expect((await api(app, v, "POST", `/api/conversations/${g}/members`, { principalId: agent.id })).status).toBe(201);
+    const { seq } = await sendAlbum(m, g, [["a.txt", "甲"], ["b.txt", "乙"]], "@albx_bot 看看");
+    // A stale reference in the album: the second file names the owner's private file.
+    const body = await bodyOf(g, seq);
+    const files = body.attachments as Array<Record<string, unknown>>;
+    const row = (await db.query<{ size: number }>("select size::int as size from attachments where id = $1", [secret])).rows[0]!;
+    await storeBody(g, seq, { ...body, attachments: [files[0], { id: secret, name: "b.txt", size: row.size, inline: false }] });
+    await answer("看了。");
+    const texts = textsOf(lastCall()).join("\n");
+    expect(texts).not.toContain("秘密");
+    expect(texts).toContain(`[文件：b.txt]${notShownSuffix("read_failed")}`);
+  });
+
+  it("a file whose id is not a uuid is shown by name as not read, and the run still answers", async () => {
+    const { owner, conv } = await owned("albbadid");
+    const { seq } = await sendAlbum(owner, conv, [["a.txt", "甲"], ["b.txt", "乙"]], "看看");
+    const body = await bodyOf(conv, seq);
+    const files = body.attachments as Array<Record<string, unknown>>;
+    await storeBody(conv, seq, { ...body, attachments: [files[0], { id: "not-a-uuid", name: "x.txt", size: 1, inline: false }] });
+    await answer("看了。");
+    expect(textsOf(lastCall())).toContain(`[文件：x.txt]${notShownSuffix("read_failed")}`);
+    const run = (await api(app, owner, "GET", `/api/conversations/${conv}/run`)).json.run;
+    expect(run.status).toBe("done");
+  });
+});
 
 describe("an album, on the real port", () => {
   it("shows each file's label followed by its content in the sender's order, then the caption; a file it cannot show says why; the system text says what that means", async () => {

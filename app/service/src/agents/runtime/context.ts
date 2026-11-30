@@ -510,6 +510,11 @@ export class ContextPlan {
     return out;
   }
 
+  /** The seq of the message at `slot` (`ContextEntry.source`), which its files are looked up as (agents/context.ts); null: none. */
+  sourceOf(slot: number): number | null {
+    return this.kept[slot]!.entry.source?.seq ?? null;
+  }
+
   /** Tokens an attachment's content may take at most: what is left, plus its name's, which the content replaces. */
   room(slot: number, index = 0): number {
     const e = this.kept[slot]!.entry;
