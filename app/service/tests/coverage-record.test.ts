@@ -1,6 +1,8 @@
 import pg from "pg";
 import { afterEach, describe, expect, it } from "vitest";
+import { queueRun } from "../src/agents/runs.ts";
 import { ALBUM_NOTE, ContextPlan } from "../src/agents/runtime/context.ts";
+import { lockConversation } from "../src/conversations/store.ts";
 import { fileSpec, READ_FILE } from "../src/agents/tools/file.ts";
 import { attachmentCoverageSchema, storedFilesProblem } from "../src/messages/model.ts";
 import { estimateTokens } from "../src/metering/tokens.ts";
@@ -86,6 +88,35 @@ async function sendAlbum(who: Actor, conv: string, files: Array<[string, Buffer 
 }
 const recordOf = async (conv: string) =>
   (await db.query<{ c: unknown }>("select attachment_coverage as c from agent_runs where id = $1", [await latestRunId(db, conv)])).rows[0]!.c;
+/** Every statement `fn` makes, its white space folded. */
+async function statements(fn: () => Promise<unknown>): Promise<string[]> {
+  const texts: string[] = [];
+  const original = pg.Client.prototype.query;
+  pg.Client.prototype.query = function (this: pg.Client, ...args: unknown[]) {
+    const q = args[0] as string | { text?: string } | undefined;
+    const text = typeof q === "string" ? q : q?.text;
+    if (typeof text === "string") texts.push(text.replace(/\s+/g, " "));
+    return (original as (...a: unknown[]) => unknown).apply(this, args);
+  } as typeof original;
+  try {
+    await fn();
+  } finally {
+    pg.Client.prototype.query = original;
+  }
+  return texts;
+}
+/** `n` more lines of `who`'s in `conv`, written straight into the table (more than the send limit allows): `kind` text, or file (`file`). */
+async function lines(conv: string, who: Actor, n: number, file = false): Promise<void> {
+  await db.query(
+    `with c as (update conversations set seq = seq + $3 where id = $1 returning seq)
+     insert into messages (conversation_id, seq, sender_id, kind, body)
+     select $1, c.seq - $3 + k, $2, $4,
+            case when $4 = 'file' then jsonb_build_object('attachment', jsonb_build_object('id', gen_random_uuid()::text, 'name', 'x' || k || '.txt', 'size', 1, 'inline', false))
+                 else jsonb_build_object('text', repeat('长', 40) || k) end
+       from c, generate_series(1, $3::int) k`,
+    [conv, who.id, n, file ? "file" : "text"],
+  );
+}
 
 describe("the coverage record", () => {
   it("is written with the run: one entry per current-turn album, every file's state in the sender's order, a skipped one with its reason", async () => {
@@ -136,22 +167,6 @@ describe("the coverage record", () => {
   });
 
   it("is written by the admission's own statement: a run about an album makes exactly the statements a run about one file makes", async () => {
-    const statements = async (fn: () => Promise<unknown>): Promise<string[]> => {
-      const texts: string[] = [];
-      const original = pg.Client.prototype.query;
-      pg.Client.prototype.query = function (this: pg.Client, ...args: unknown[]) {
-        const q = args[0] as string | { text?: string } | undefined;
-        const text = typeof q === "string" ? q : q?.text;
-        if (typeof text === "string") texts.push(text.replace(/\s+/g, " "));
-        return (original as (...a: unknown[]) => unknown).apply(this, args);
-      } as typeof original;
-      try {
-        await fn();
-      } finally {
-        pg.Client.prototype.query = original;
-      }
-      return texts;
-    };
     // A model that cannot see: no image is looked up or read, so the two runs differ only in what they record.
     const one = await owned("recstone", "blind");
     const id = await upload(one.owner, one.conv, "a.png", PNG);
@@ -213,6 +228,70 @@ describe("the coverage record", () => {
         ],
       },
     ]);
+  });
+
+  it("an unread album behind more than 200 unread file messages of the same turn is still recorded (nothing is cut at a count)", async () => {
+    const { owner, conv } = await owned("recdeep", "tiny");
+    const { ids, seq } = await sendAlbum(owner, conv, [["a.txt", "甲"], ["b.txt", "乙"]], "最早的两个");
+    // 201 single-file messages after it, then 200 heavy lines: the reading stops at the lines; every file message is older.
+    await lines(conv, owner, 201, true);
+    await lines(conv, owner, 200);
+    expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text: "好了，回答吧", clientTxn: `cr${++txn}` })).status).toBe(201);
+    gateway.reply("好。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    // The single files' entries (n = 1) are not stored while T0's schema refuses them; the album is.
+    expect(await recordOf(conv)).toEqual([
+      { seq, senderId: owner.id, n: 2, items: [{ i: 1, id: ids[0], state: "omitted", reason: "budget" }, { i: 2, id: ids[1], state: "omitted", reason: "budget" }] },
+    ]);
+  });
+
+  it("a long turn the budget stops reading makes the statements of 40fd7def: no statement more than a short one, with an unread album or without", async () => {
+    const run = async (name: string, setup: (owner: Actor, conv: string) => Promise<void>) => {
+      const { owner, conv } = await owned(name, "tiny");
+      await setup(owner, conv);
+      expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text: "好了，回答吧", clientTxn: `cr${++txn}` })).status).toBe(201);
+      gateway.reply("好。");
+      const made = await statements(() => app.agentWorker.runOnce());
+      return { made, record: await recordOf(conv) };
+    };
+    // A short text turn: everything is read in one page, as before albums.
+    const short = await run("recshort", async (owner, conv) => lines(conv, owner, 3));
+    // A long text turn: one page of 200, then the reading stops at the budget with more left.
+    const long = await run("reclong", async (owner, conv) => lines(conv, owner, 400));
+    // The same with an album the reading never reaches.
+    const album = await run("reclongalbum", async (owner, conv) => {
+      await sendAlbum(owner, conv, [["a.txt", "甲"], ["b.txt", "乙"]]);
+      await lines(conv, owner, 400);
+    });
+    expect(short.record).toBe(null);
+    expect(long.record).toBe(null);
+    expect(album.record).not.toBe(null);
+    expect(long.made.length).toBe(short.made.length);
+    expect(album.made.length).toBe(short.made.length);
+  });
+
+  it("a reply nobody asked for, and its owner's retry of one, answer no call: the album it was decided on is recorded for nobody", async () => {
+    const [v, m, n] = [await signUp(app, "recpv"), await signUp(app, "recpm"), await signUp(app, "recpn")];
+    const g = await group(app, v, "主动群", [m, n]);
+    const agent = await mustCreateAgent(app, v, { handle: "recp_bot", model: { source: "site", id: "eyes" }, persona: "简短。", memory: false });
+    // Proactive (set in place: this suite configures no judgement model, which only decides when such a reply is made).
+    await db.query("update agents set proactive = true where principal_id = $1", [agent.id]);
+    expect((await api(app, v, "POST", `/api/conversations/${g}/members`, { principalId: agent.id })).status).toBe(201);
+    // Nobody calls the Agent: the album is posted to the group.
+    const seed = await sendAlbum(m, g, [["m1.txt", "米"], ["m2.bin", Buffer.from([0, 1, 2, 0xff, 0])]], "今晚吃什么");
+    expect(await app.agentWorker.runOnce()).toBe(false);
+    for (const caller of [{ id: null, lane: "proactive" as const }, { id: v.id, lane: "own" as const }]) {
+      await db.tx(async (t) => {
+        await lockConversation(t, g);
+        await queueRun(t, { id: agent.id, ownerId: v.id }, g, seed.seq, "human", caller, [m.id], [seed.seq], seed.seq);
+      });
+      gateway.reply("我觉得吃面。");
+      expect(await app.agentWorker.runOnce()).toBe(true);
+      const row = (await db.query<{ status: string; error: string | null; origin: string | null }>("select status, error, origin_seq::text as origin from agent_runs where id = $1", [await latestRunId(db, g)])).rows[0]!;
+      expect(row).toEqual({ status: "done", error: null, origin: String(seed.seq) });
+      // Shown the album as before, but no line is owed to its sender.
+      expect(await recordOf(g)).toBe(null);
+    }
   });
 
   it("is finalised when the reply posts: read_file of a skipped text item to its end makes it shown, part of it truncated", async () => {

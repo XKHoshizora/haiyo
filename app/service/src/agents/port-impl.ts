@@ -1319,6 +1319,8 @@ export class DbAgentPort implements AgentPort {
         summary,
         // Nothing after its assignment's last call (limits redesign, Part 2): what came since is another reply's.
         upTo: covers,
+        // A reply nobody asked for and its retries answer no call (its origin is none): their coverage record names nobody.
+        ...(unasked ? { answersNoCall: true } : {}),
       };
 
       // The tools the reply is offered, decided in this order: none for a reply `告诉他们` queued (`told`); none while

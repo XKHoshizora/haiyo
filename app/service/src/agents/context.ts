@@ -140,6 +140,12 @@ export interface ContextRun {
    */
   upTo?: number;
   /**
+   * The run answers no call (port-impl.ts `begin`: a reply nobody asked for, lane `proactive`, or an origin run — its owner's 重试 of
+   * one, agents/origin.ts): its coverage record names nobody (`LoadedContext.recorded` is empty), so no one is shown a line about a
+   * message they never addressed to the Agent. Absent: it answers what it covers.
+   */
+  answersNoCall?: boolean;
+  /**
    * The pair's summary and what of it may be shown (`readPairSummary`, held to `MEMORY.summaryMaxWeight` as shown), read
    * once for the run however many times its context is planned (port-impl.ts `begin`, round 2 N-4).
    */
@@ -212,8 +218,9 @@ export interface LoadedContext {
   refs: RunRefs | null;
   /**
    * The messages the run's coverage record may name (`BuiltContext.coverage`), by seq: in a group (or a social conversation) the calls
-   * the run answers — the messages addressed to it, not one somebody posted beside them. Absent: every message of the current turn
-   * (the Agent's own conversation, where every one of its owner's is addressed to it).
+   * the run answers — the messages addressed to it, not one somebody posted beside them; none for a run that answers no call
+   * (`ContextRun.answersNoCall`: its origin is no call). Absent: every message of the current turn (the Agent's own conversation, where
+   * every one of its owner's is addressed to it).
    */
   recorded?: readonly number[];
   /**
@@ -470,6 +477,11 @@ interface MessageRow {
   tool_calls: unknown;
   web_sources: unknown;
   web_cites: unknown;
+  /**
+   * Only on the oldest row of a full page read with `unread` (`loadPage`): the owner's file messages of the current turn older than
+   * it, oldest first, each with its files (`unreadSql`); null on every other row.
+   */
+  unread: Array<{ seq: number; attachments: AttachmentRef[] }> | null;
 }
 
 /** A label's number, when there is one (none past the largest a token holds: refs.ts `MAX_NUMBER`). */
@@ -602,6 +614,9 @@ function askedOf(f: AskRow, asked: boolean): AskedFacts {
  * report shows its own text only, as a quote the Agent cannot see does): a report is inert, never the Agent's own words to a later
  * run (errands; it returns only inside a replayed `ask_agent` call, B11).
  * `more`: as many as `limit` (there may be older ones).
+ * `unread` (the Agent's own conversation, a run that answers its owner, no reply of the Agent's read yet): when the page is full, the
+ * same statement gives the owner's file messages of the current turn older than it (`unreadSql`, on its oldest row) — every one,
+ * however many — for the coverage record of a reading that stops here (`loadContext`). No statement more, for any turn.
  */
 async function loadPage(
   q: Queryable,
@@ -610,13 +625,18 @@ async function loadPage(
   before: number | null,
   limit: number,
   only: readonly number[] | null = null,
-): Promise<{ loaded: Loaded[]; oldest: number | null; more: boolean }> {
+  unread = false,
+): Promise<{ loaded: Loaded[]; oldest: number | null; more: boolean; unread: AttachmentCoverage | null }> {
   const group = run.group !== null;
   // Two calls or more of its assignment: each is labelled as calling it (`speakerLabel` `called`), and kept whatever else is
   // left out (`ContextEntry.pinned`; T2 fix 1, F11). One needs neither: it is the newest message, always shown.
   const calls = run.group !== null && run.group.calls.length > 1 ? new Set(run.group.calls) : null;
+  // The page as it was read before albums, inside: the oldest row of a full page (`more`) carries what of the current turn is older
+  // (`unreadSql`), only when `unread` asks ($13).
   const { rows } = await q.query<MessageRow>(
-    `select m.seq::text as seq, m.sender_id, sp.display_name as sender_name, ${handleOf("sp")} as sender_handle, sp.kind as sender_kind,
+    `select p.*,
+            case when $13::boolean and count(*) over () = $7 and p.seq::bigint = min(p.seq::bigint) over () then (${unreadSql("p.seq::bigint")}) end as unread
+       from (select m.seq::text as seq, m.sender_id, sp.display_name as sender_name, ${handleOf("sp")} as sender_handle, sp.kind as sender_kind,
             $8::boolean and exists (select 1 from memberships sm
                                      where sm.conversation_id = m.conversation_id and sm.principal_id = m.sender_id and ${inGroupNow("sm")}) as sender_present,
             m.body ->> 'text' as text, case when m.seq > $3 then ${attachmentsSql("m")} end as attachments,
@@ -639,7 +659,8 @@ async function loadPage(
         and ($10::bigint is null or m.seq <= $10::bigint or (m.sender_id = $1 and r.covers_seq is not null and r.covers_seq <= $10::bigint))
         and ($12::bigint[] is null or m.seq = any($12::bigint[]))
       order by m.seq desc
-      limit $7`,
+      limit $7) p
+      order by p.seq::bigint desc`,
     [
       run.agentId,
       run.conversationId,
@@ -653,6 +674,7 @@ async function loadPage(
       run.upTo ?? null,
       !group && run.replay !== undefined,
       only === null ? null : [...only],
+      unread,
     ],
   );
   const quotedSeqs = [...new Set(rows.flatMap((r) => (typeof r.reply_to === "number" && Number.isSafeInteger(r.reply_to) ? [r.reply_to] : [])))];
@@ -730,8 +752,33 @@ async function loadPage(
         : null;
     return [{ entry: build(null), build, excerpt, real: false, ask, asked: false, seq, answers: r.answers === null ? seq : Number(r.answers), reply: r.answers !== null, placed: r.placed, speaker }];
   });
-  return { loaded, oldest: rows.length > 0 ? Number(rows[rows.length - 1]!.seq) : null, more: rows.length === limit };
+  const older = rows[rows.length - 1]?.unread ?? null;
+  return { loaded, oldest: rows.length > 0 ? Number(rows[rows.length - 1]!.seq) : null, more: rows.length === limit, unread: older === null ? null : unreadCoverage(run, older) };
 }
+
+/**
+ * SQL, the scalar `loadPage` reads on a full page's oldest row (`before`: its seq): the owner's (`$6`) file messages the Agent (`$1`)
+ * can see in this conversation (`$2`) after `from` (`$3`) and before `before` that are of the current turn — after every reply of the
+ * Agent's there, each placed at what its run covered, as `ContextPlan` ends a turn at the Agent's latest — oldest first, each
+ * `{seq, attachments}` (`attachmentsSql`). Never an errand's report. Every one: nothing is left out for a count.
+ */
+const unreadSql = (before: string): string =>
+  `select coalesce(jsonb_agg(jsonb_build_object('seq', m.seq, 'attachments', ${attachmentsSql("m")}) order by m.seq), '[]'::jsonb)
+     from messages m ${VISIBLE_JOIN}
+    where m.conversation_id = $2 and m.sender_id = $6 and m.kind = 'file' and m.seq > $3 and m.seq < ${before} and ${notReport("m")}
+      and m.seq > coalesce((select max(coalesce(r.covers_seq, a.seq)) from messages a left join agent_runs r on ${postingRun("a", "r")}
+                             where a.conversation_id = $2 and a.sender_id = $1), 0)`;
+
+/** What `unreadSql` found, as the coverage record has it (`LoadedContext.unread`): each file `omitted` for the budget. */
+const unreadCoverage = (run: ContextRun, found: ReadonlyArray<{ seq: number; attachments: AttachmentRef[] }>): AttachmentCoverage =>
+  found
+    .filter((r) => r.attachments.length > 0)
+    .map((r) => ({
+      seq: Number(r.seq),
+      senderId: run.ownerId,
+      n: r.attachments.length,
+      items: r.attachments.map((a, k) => ({ i: k + 1, id: a.id, state: "omitted" as const, reason: "budget" as const })),
+    }));
 
 /**
  * A message as a reply's model is shown it: in a group, one of someone else's (`speaker`) starts with its label carrying
@@ -854,11 +901,17 @@ export async function loadContext(
   let oldest = Number.POSITIVE_INFINITY;
   let more = true;
   let before: number | null = null;
+  // In its own conversation, a reading that stops at the budget with no reply of the Agent's read may leave part of the current turn
+  // unread: what of it carries files is recorded too, as the budget's (design 2026-12-01 §6.2) — given by the page that stops (`loadPage`
+  // `unread`), so no turn, with files or without, makes a statement more. Not for a run that answers no call: it records nothing.
+  let unreadTurn: AttachmentCoverage | null = null;
   while (more) {
     // A group's latest `maxMessages` are one page, read whatever the budget; what is older is not read: it counts as
     // more left unread.
-    const page = await loadPage(q, run, from, before, run.group === null ? PAGE : run.group.maxMessages);
+    const asks = run.group === null && run.answersNoCall !== true && !loaded.some((l) => l.entry.role === "assistant");
+    const page = await loadPage(q, run, from, before, run.group === null ? PAGE : run.group.maxMessages, null, asks);
     loaded.push(...page.loaded);
+    unreadTurn = page.unread;
     more = page.more;
     if (page.oldest !== null) oldest = page.oldest;
     if (more && (run.group !== null || pastBudget(answeredOrder(loaded.filter((l) => l.answers >= oldest)).reverse(), reading, ratio))) break;
@@ -940,10 +993,8 @@ export async function loadContext(
     if (found) attachments.set(fileKey(seq, a.id), found);
   }
   const places = ordered.map((l) => l.answers);
-  // In its own conversation, a reading that stopped at the budget with no reply of the Agent's read (`more`) may have left part of the
-  // current turn unread: what of it carries files is recorded too, as the budget's (design 2026-12-01 §6.2). Read only then.
-  const unreadTurn = run.group === null && more && !kept.some((l) => l.entry.role === "assistant") ? await unreadFiles(q, run, from, oldest) : [];
-  return {
+  // What the stopping page found unread counts only when no reply of the Agent's is among what is kept (the turn reaches past it).
+  const turnUnread = more && !kept.some((l) => l.entry.role === "assistant") ? (unreadTurn ?? []) : [];  return {
     system: text,
     speakers,
     mark,
@@ -956,36 +1007,9 @@ export async function loadContext(
     leftOut,
     summary: carried,
     refs: run.refs ?? null,
-    ...(run.group !== null ? { recorded: run.group.calls } : {}),
-    ...(unreadTurn.length > 0 ? { unread: unreadTurn } : {}),
+    ...(run.answersNoCall === true ? { recorded: [] } : run.group !== null ? { recorded: run.group.calls } : {}),
+    ...(turnUnread.length > 0 ? { unread: turnUnread } : {}),
   };
-}
-
-/**
- * The owner's messages with files in `run`'s current turn that a reading which stopped at `before` (the oldest seq it read) left
- * unread, after `from` — those after every reply of the Agent's there (each placed at what its run covered, as `ContextPlan` ends a
- * turn at the Agent's latest) — oldest first, at most `PAGE`, as the coverage record has them: each file `omitted` for the budget.
- */
-async function unreadFiles(q: Queryable, run: ContextRun, from: number, before: number): Promise<AttachmentCoverage> {
-  const { rows } = await q.query<{ seq: string; attachments: AttachmentRef[] }>(
-    `select m.seq::text as seq, ${attachmentsSql("m")} as attachments
-       from messages m ${VISIBLE_JOIN}
-      where m.conversation_id = $2 and m.sender_id = $3 and m.kind = 'file' and m.seq > $4 and m.seq < $5 and ${notReport("m")}
-        and m.seq > coalesce((select max(coalesce(r.covers_seq, a.seq)) from messages a left join agent_runs r on ${postingRun("a", "r")}
-                               where a.conversation_id = $2 and a.sender_id = $1), 0)
-      order by m.seq desc
-      limit $6`,
-    [run.agentId, run.conversationId, run.ownerId, from, before, PAGE],
-  );
-  return rows
-    .filter((r) => r.attachments.length > 0)
-    .reverse()
-    .map((r) => ({
-      seq: Number(r.seq),
-      senderId: run.ownerId,
-      n: r.attachments.length,
-      items: r.attachments.map((a, k) => ({ i: k + 1, id: a.id, state: "omitted" as const, reason: "budget" as const })),
-    }));
 }
 
 /**
