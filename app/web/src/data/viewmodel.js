@@ -890,9 +890,11 @@ function pendingView(p, { held, alias, now }) {
           text: quoted.text ?? "",
           kind: quoted.kind === "file" ? "file" : "text",
           attachmentName: quotedAlbum ? quotedAlbum[0].name : quoted.attachment?.name ?? null,
-          ...(quotedAlbum ? { attachmentCount: quotedAlbum.length } : {}),
-          // Its mentions inside the quoted words (an album's: its caption's), so the quote reads as its bubble does (@name).
-          mentions: mentionsIn(quoted.text ?? "", quoted.mentions).map((x) => ({ ...x, id: alias(x.id) })),
+          // An album's: how many files, and its caption's mentions, so the quote reads as its bubble does (@name). A legacy message's
+          // quote carries neither and reads exactly as before albums (its words as typed).
+          ...(quotedAlbum
+            ? { attachmentCount: quotedAlbum.length, mentions: mentionsIn(quoted.text ?? "", quoted.mentions).map((x) => ({ ...x, id: alias(x.id) })) }
+            : {}),
         }
       : null,
     attachment,
