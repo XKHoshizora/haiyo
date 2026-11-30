@@ -77,7 +77,11 @@ type World = Awaited<ReturnType<typeof world>>;
 
 /** What `who` reads of reply `seq`'s coverage on every path: the single route, the history page, /api/sync and every live push of it. */
 async function readsOf(w: World, who: Actor, seq: number): Promise<Array<[string, unknown]>> {
-  const has = (m: any) => (m && "coverage" in m ? m.coverage : "absent");
+  // The message must be there on every path: an absent key is only read off a message that was read.
+  const has = (m: any) => {
+    expect(m?.seq).toBe(seq);
+    return "coverage" in m ? m.coverage : "absent";
+  };
   const out: Array<[string, unknown]> = [];
   out.push(["single", has((await api(app, who, "GET", `/api/conversations/${w.g}/messages/${seq}`)).json.message)]);
   out.push(["history", has((await api(app, who, "GET", `/api/conversations/${w.g}/messages`)).json.messages.find((m: any) => m.seq === seq))]);
@@ -139,15 +143,36 @@ describe("a reply's coverage: the album's sender's alone", () => {
     expect("coverage" in (await one(w.owen))).toBe(false);
   });
 
-  it("the acknowledgement of the same run carries none", async () => {
+  it("the acknowledgement of the same run carries none, on every path", async () => {
     const w = await world();
     const ticket = await w.ask();
     const a = await album(w.mia, w.g, 2);
+    expect(await app.agentPort.acknowledge(ticket as never, { text: "我先看看。", reasoning: "" })).toBe("posted");
     const reply = await w.post(ticket, [entry(a, w.mia.id, ["budget", "shown"])]);
-    const ack = (await db.tx((t) => insertMessage(t, w.g, w.bot.id, "text", { text: "我先看看。", ack: true }, acknowledgementTxn(ticket.id)))).seq;
+    const ack = Number((await db.query<{ seq: string }>("select seq from messages where client_txn = $1", [acknowledgementTxn(ticket.id)])).rows[0]!.seq);
     const read = async (seq: number) => (await api(app, w.mia, "GET", `/api/conversations/${w.g}/messages/${seq}`)).json.message;
     expect((await read(reply)).coverage).toEqual([{ seq: a, n: 2, shown: 1, truncated: 0, reasons: { budget: 1 } }]);
-    expect([(await read(ack)).ack, "coverage" in (await read(ack))]).toEqual([true, false]);
+    expect((await read(ack)).ack).toBe(true);
+    const got = await readsOf(w, w.mia, ack);
+    expect(got.map(([path]) => path).slice(0, 4)).toEqual(["single", "history", "sync", "push"]);
+    expect(got).toEqual(got.map(([path]) => [path, "absent"]));
+  });
+
+  // EXPECTED TO FAIL until T0's schemas admit n = 1 (src/messages/model.ts: `albumCoverageSchema.n` and `coverageWireSchema[].n` are
+  // `albumSize()`, 2 to 10, so `coverageOf` drops the entry). The owner wants the quiet line also when a SINGLE file was not looked at;
+  // the controller widens the schemas at the merge. Nothing else of the projection is album-only (the SQL asks for a file message of
+  // the reader's, of any count): then this passes as written — remove `.fails`.
+  it.fails("a single file not looked at: its sender reads the line on every path, nobody else does", async () => {
+    const w = await world();
+    const ticket = await w.ask();
+    const one = (await db.tx((t) => insertMessage(t, w.g, w.mia.id, "file", { text: "这个呢？", attachment: file(1) }, `one${++txn}`))).seq;
+    const reply = await w.post(ticket, [entry(one, w.mia.id, ["budget"])]);
+    for (const who of [w.owen, w.ned]) {
+      const got = await readsOf(w, who, reply);
+      expect([who.handle, got]).toEqual([who.handle, got.map(([path]) => [path, "absent"])]);
+    }
+    const hers = await readsOf(w, w.mia, reply);
+    expect(hers).toEqual(hers.map(([path]) => [path, [{ seq: one, n: 1, shown: 0, truncated: 0, reasons: { budget: 1 } }]]));
   });
 
   it("an asker who left and was added again after her album reads the reply but not the album: no key", async () => {
