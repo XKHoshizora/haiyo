@@ -3187,7 +3187,8 @@ this `clientTxn` stored here, if it stored anything — for a client whose answe
 5xx) to ask before it gives the draft back. `clientTxn` as the send takes it (`^[A-Za-z0-9_-]{1,64}$`, else 400). → 200
 `{"message": WireMessage}` (as you read it now, as `GET …/messages/:seq` would send it); 404 `not_found` alike when there is no such
 send of yours there, it is someone else's, or you cannot read it now (you left, or were added again after it). The same budget as
-reading one message: 120 per minute per principal, then 429 `rate_limited`.
+reading one message: 120 per minute per principal, then 429 `rate_limited`. The service's request log records this route as
+`/api/conversations/<id>/sent/[key]`.
 
 #### `POST /api/conversations/:id/read`
 

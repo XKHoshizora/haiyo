@@ -338,12 +338,14 @@ export function redactQuery(url: string): string {
  */
 export function redactUrl(url: string, route?: string): string {
   const redacted = redactQuery(url);
-  if (route === "/api/attachments/:id/:name") {
-    // The route is known: its last segment is the name, however the rest of the path was written.
+  // The route is known: its last segment is the name (the attachments route) or the client's retry key (the sender's lookup,
+  // multiattach step 0), however the rest of the path was written.
+  const last = route === "/api/attachments/:id/:name" ? "[name]" : route === "/api/conversations/:id/sent/:clientTxn" ? "[key]" : null;
+  if (last !== null) {
     const q = redacted.indexOf("?");
     const path = q < 0 ? redacted : redacted.slice(0, q);
     const cut = path.lastIndexOf("/");
-    return `${path.slice(0, cut)}/[name]${q < 0 ? "" : redacted.slice(q)}`;
+    return `${path.slice(0, cut)}/${last}${q < 0 ? "" : redacted.slice(q)}`;
   }
   // (Any other path under the attachments prefix, a 404: by its pattern.)
   return redacted.replace(/^(\/api\/attachments\/[^/?]+)\/[^?]*/, "$1/[name]");
