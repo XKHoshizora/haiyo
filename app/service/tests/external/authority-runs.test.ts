@@ -287,6 +287,22 @@ async function writerRefuses(t: Tx, fn: () => Promise<unknown>): Promise<boolean
   await t.query("rollback to savepoint writer");
   return err instanceof Error && err.message.startsWith("external: ");
 }
+/**
+ * The release behind an `owner_release` row (task S4, migration 084: such a row is accepted only for a (seq, revision) a release of ITS run
+ * authorised): a 留言 item of the run's caller, the owner's release of it at `rev`, linked to run `runId`. The rows' other checks (083's)
+ * are then the only ones that can refuse.
+ */
+async function releasedFor(t: Tx, w: World, runId: string, seq: number, rev: number): Promise<void> {
+  const item = (
+    await t.query<{ id: string }>(
+      `insert into external_waiting (agent_id, owner_id, conversation_id, sender_id, lane, seqs, revision, state, expires_at)
+       select r.agent_id, $2, r.conversation_id, r.caller_id, r.lane, array[$3::bigint], $4, 'claimed', now() + interval '7 days' from agent_runs r where r.id = $1 returning id`,
+      [runId, w.owner.id, seq, rev],
+    )
+  ).rows[0]!.id;
+  const release = (await t.query<{ id: string }>("insert into external_releases (owner_id, agent_id, act) values ($1, $2, 'release') returning id", [w.owner.id, w.x.id])).rows[0]!.id;
+  await t.query("insert into external_release_items (release_id, item_id, revision, seqs, run_id) values ($1, $2, $3, array[$4::bigint], $5)", [release, item, rev, seq, runId]);
+}
 const age = (t: Tx, id: string, secs: number) => t.query("update agent_runs set created_at = now() - make_interval(secs => $2) where id = $1", [id, secs]);
 const fail = (t: Tx, id: string) => t.query("update agent_runs set status = 'failed', error = 'agent_lost', finished_at = now() where id = $1", [id]);
 const queuedOf = async (t: Tx, agentId: string, conv: string) => (await runsOf(t, agentId, conv)).filter((r) => r.status === "queued");
@@ -725,6 +741,7 @@ describe("the owner's 重试 copies the failed run's rows (owner_retry)", () => 
           [w.g, w.x.id, w.owner.id, r.seq],
         )
       ).rows[0]!.id;
+      await releasedFor(t, w, later, r.seq, 2);
       await writeAsks(t, later, [{ seq: r.seq, rev: 2, kind: "owner_release", authorisedBy: w.owner.id, caller: { id: w.owner.id, lane: "own" }, via: "agent", errand: null }], "new");
       await t.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [later]);
       // The latest run is `later` (done): the owner is still shown the 重试 the route takes — of the failed `one`.
@@ -1149,6 +1166,7 @@ describe("the one writer and the table's own check (review 1 #4, re-review #4)",
           [w.g, w.x.id, w.owner.id, a, w.mia.id],
         )
       ).rows[0]!.id;
+      await releasedFor(t, w, id, a, 3);
       const good: Ask = { seq: a, rev: 3, kind: "owner_release", authorisedBy: w.owner.id, caller: { id: w.mia.id, lane: "others" }, via: "human", errand: null };
       for (const bad of [
         { ...good, authorisedBy: w.mia.id },
