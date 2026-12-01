@@ -4,7 +4,7 @@ import type { Queryable, Tx } from "../db.ts";
 import { exactTs } from "../memory/write.ts";
 import { handleOf } from "../principals/store.ts";
 import { closedBySubject } from "../social/reach.ts";
-import { effectiveTurns, extensionsBuilt, type QueueClamp } from "./basis.ts";
+import { clampParams, heldBackSql, type QueueClamp } from "./basis.ts";
 import type {
   CounterChange,
   DeliveryKind,
@@ -57,6 +57,14 @@ export const owedSql = (side: Side, e = "e"): string =>
  * `lockErrand` by the end of its text (`… from errands e where e.id = $1 for update`).
  */
 const ERRAND_COLUMNS = `e.*, ${owedSql("initiator")} as initiator_owed, ${owedSql("target")} as target_owed`;
+
+/**
+ * SQL (S0b fix round 1, finding 1): `owedSql` of `errands e` for `takeOwed`, ranking only what the clamp lets run (basis.ts `heldBackSql`,
+ * on `takeOwed`'s parameters `$3` the cap and `$4` extensions built): a held-back step, answer or extension hides no report beside it.
+ */
+const runnableOwedSql = (side: Side): string =>
+  `(select o.kind from errand_owed o where o.errand_id = e.id and o.side = '${prefix(side)}' and o.refused_at is null
+     and not ${heldBackSql("o.kind", "$3::int", "$4::boolean")} order by strpos('${RANK_TEXT}', o.kind) limit 1)`;
 
 type Raw = Record<string, any>;
 
@@ -314,24 +322,32 @@ const admittedSql = (col: string, side: Side): string =>
  * and `late` only, the initiator's never `answer`: anything else throws. Two statements: the errand's row is taken first (`for update`,
  * as the marker's `update` took it), and only then are the side's rows ranked and written — a statement that waited for the row would
  * rank on rows read before the wait (fix round 1, finding 2: a `late` owed while a `final` was being owed would have been owed beside it).
+ *
+ * The clamp (milestone 2, S0b fix round 1, finding 1; basis.ts `heldBackSql`, under `clamp`): an obligation the clamp holds back (a step
+ * or an answer past the cap, an extension not built) is no obligation to this rank — one owed already neither outranks `what` nor is
+ * replaced by it, and `what` held back is owed BESIDE what the side owes (as with `keep`), replacing nothing: a report owed is never lost
+ * to a turn that cannot run. With nothing held back this is milestone 1's `owe` exactly.
  */
-export async function owe(t: Tx, errandId: string, side: Side, what: Owed, o: { keep?: boolean } = {}): Promise<void> {
+export async function owe(t: Tx, errandId: string, side: Side, what: Owed, o: { keep?: boolean } & QueueClamp = {}): Promise<void> {
   const s = prefix(side);
   if (!OWED_RANK.includes(what)) throw new Error("errands: not a marker");
   if (s === "target" ? !TARGET_OWED.has(what) : what === "answer") throw new Error(`errands: the ${s}'s side is never owed ${what}`);
   await t.query("select 1 from errands where id = $1 for update", [errandId]);
   await t.query(
-    `with e as (select id, revision from errands where id = $1 and state = any($4::text[]) for update),
+    `with e as (select id, revision, initiator_turns, target_turns from errands where id = $1 and state = any($4::text[]) for update),
+          k as (select not ${heldBackSql("$2::text", "$7::int", "$8::boolean")} as runs from e),
           higher as (select 1 from errand_owed o join e on o.errand_id = e.id
-                      where o.side = $5 and array_position($3::text[], o.kind) <= array_position($3::text[], $2::text)),
-          lower as (delete from errand_owed o using e
-                     where not $6::boolean and o.errand_id = e.id and o.side = $5
-                       and array_position($3::text[], o.kind) > array_position($3::text[], $2::text) and not exists (select 1 from higher))
+                      where o.side = $5 and array_position($3::text[], o.kind) <= array_position($3::text[], $2::text)
+                        and not ${heldBackSql("o.kind", "$7::int", "$8::boolean")}),
+          lower as (delete from errand_owed o using e, k
+                     where not $6::boolean and k.runs and o.errand_id = e.id and o.side = $5
+                       and array_position($3::text[], o.kind) > array_position($3::text[], $2::text)
+                       and not ${heldBackSql("o.kind", "$7::int", "$8::boolean")} and not exists (select 1 from higher))
      insert into errand_owed (errand_id, side, kind, revision)
-     select e.id, $5, $2::text, e.revision + case when $2::text = 'extension' then 1 else 0 end from e
-      where $6::boolean or not exists (select 1 from higher)
+     select e.id, $5, $2::text, e.revision + case when $2::text = 'extension' then 1 else 0 end from e, k
+      where $6::boolean or not k.runs or not exists (select 1 from higher)
      on conflict do nothing`,
-    [errandId, what, OWED_RANK, ADMITS[what], s, o.keep === true],
+    [errandId, what, OWED_RANK, ADMITS[what], s, o.keep === true, ...clampParams(o)],
   );
 }
 
@@ -344,33 +360,31 @@ export async function owe(t: Tx, errandId: string, side: Side, what: Owed, o: { 
  * keeps two transactions from taking runs of two different errands for one Agent there at once (`skip locked` serialises one errand).
  * The run's columns are the plan's table (Task 0.2, `takeOwed`).
  *
- * The clamp (milestone 2, S0b; basis.ts): a `step` or an `answer` past the side's `effectiveTurns` (its count + 1 above it), and an
- * `extension` until extensions are built, are not runnable — never queued, and left owed (never dropped) for the build that admits them.
- * `clamp`: what is built (default the constants, `BUILT`) and `turnsPerSide` when the caller has the configuration (without it, only the
- * clamp itself caps the queue; the configured number is held at admission and at post).
+ * The clamp (milestone 2, S0b; basis.ts `heldBackSql`): a `step` or an `answer` past the side's `effectiveTurns`, and an `extension` until
+ * extensions are built, are not runnable — never queued, and left owed (never dropped) for the build that admits them; and they are not
+ * ranked (fix round 1, finding 1): a side's obligation here is its highest-ranked RUNNABLE one, so a report owed beside a held-back turn
+ * or extension is taken. `clamp`: what is built (default the constants, `BUILT`) and `turnsPerSide` (without it the cap is 1).
  */
 export async function takeOwed(t: Tx, at: { agentId: string; conversationId: string }, clamp: QueueClamp = {}): Promise<QueuedTurn | null> {
-  const I = owedSql("initiator");
-  const T = owedSql("target");
+  const I = runnableOwedSql("initiator");
+  const T = runnableOwedSql("target");
   const { rows } = await t.query(
-    `select ${ERRAND_COLUMNS} from errands e
+    `select ${ERRAND_COLUMNS}, ${I} as take_initiator, ${T} as take_target from errands e
       where (e.initiator_id = $1 and ${I} in ('opening', 'rewrite') and e.own_conversation_id = $2
              and e.notes_revision >= e.revision and ${admittedSql(I, "initiator")})
-         or (e.initiator_id = $1 and ${I} = 'extension' and e.conversation_id = $2 and $4::boolean
+         or (e.initiator_id = $1 and ${I} = 'extension' and e.conversation_id = $2
              and e.notes_revision >= e.revision + 1 and ${admittedSql(I, "initiator")})
-         or (e.initiator_id = $1 and ${I} in ('step', 'interim', 'final', 'late') and e.conversation_id = $2
-             and (${I} <> 'step' or e.initiator_turns < $3::bigint) and ${admittedSql(I, "initiator")})
-         or (e.target_id = $1 and ${T} is not null and e.conversation_id = $2
-             and (${T} <> 'answer' or e.target_turns < $3::bigint) and ${admittedSql(T, "target")})
+         or (e.initiator_id = $1 and ${I} in ('step', 'interim', 'final', 'late') and e.conversation_id = $2 and ${admittedSql(I, "initiator")})
+         or (e.target_id = $1 and ${T} is not null and e.conversation_id = $2 and ${admittedSql(T, "target")})
       order by e.created_at, e.id
       limit 1
       for update of e skip locked`,
-    [at.agentId, at.conversationId, effectiveTurns(clamp.turnsPerSide ?? Number.MAX_SAFE_INTEGER, clamp.built), extensionsBuilt(clamp.built)],
+    [at.agentId, at.conversationId, ...clampParams(clamp)],
   );
   if (!rows[0]) return null;
   const e = toErrand(rows[0]);
   const side: Side = e.initiatorId === at.agentId ? "initiator" : "target";
-  const marker = (side === "initiator" ? e.initiatorOwed : e.targetOwed)!;
+  const marker = (side === "initiator" ? rows[0].take_initiator : rows[0].take_target) as Owed;
   const active = await t.query(
     "select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running') limit 1",
     [at.agentId, at.conversationId],
@@ -426,7 +440,7 @@ export async function takeOwed(t: Tx, at: { agentId: string; conversationId: str
  * marker then stays, taken at that Agent's next run end). `clamp`: `takeOwed`'s (a turn past the clamp stays owed: `"deferred"`).
  */
 export async function queueTurn(t: Tx, errandId: string, side: Side, what: Owed, clamp: QueueClamp = {}): Promise<QueuedTurn | "deferred"> {
-  await owe(t, errandId, side, what);
+  await owe(t, errandId, side, what, clamp);
   const { rows } = await t.query<{ agent_id: string; conversation_id: string | null }>(
     `select case when $2 = 'initiator' then initiator_id else target_id end as agent_id,
             case when $3::boolean then own_conversation_id else conversation_id end as conversation_id

@@ -599,7 +599,8 @@ async function errandAfterEnd(
   }
   if (!owes || !config.errands.enabled) return null;
   // (The clamp, S0b: a turn or an extension not built yet stays owed — `takeOwed` with this port's `built`.)
-  const owed = await takeOwed(t, { agentId: run.agentId, conversationId: run.conversationId }, { turnsPerSide: config.errands.turnsPerSide, ...(built ? { built } : {}) });
+  const turnsPerSide = config.errands.turnsPerSide;
+  const owed = await takeOwed(t, { agentId: run.agentId, conversationId: run.conversationId }, built ? { built, turnsPerSide } : { turnsPerSide });
   return owed === null ? null : { errandId: null, queued: owed };
 }
 

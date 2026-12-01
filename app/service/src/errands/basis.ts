@@ -54,14 +54,25 @@ export function extensionsBuilt(built: Pick<Built, "extensions"> = BUILT): boole
 }
 
 /**
- * What the store's queue (store.ts `takeOwed`, `queueTurn`, `requeueOnce`) reads the clamp from: `built` (default `BUILT`) and, when the
- * caller has the configuration, `ERRANDS.turnsPerSide` (without it the queue is capped by the clamp alone; the configured number is held
- * at admission and at post).
+ * What the store's queue (store.ts `owe`, `takeOwed`, `queueTurn`, `requeueOnce`) and the sweep read the clamp from: `built` (default
+ * `BUILT`) and `ERRANDS.turnsPerSide`. A caller that lifts the clamp (`built` given) names the cap too (fix round 1, finding 7); without
+ * `turnsPerSide` the cap is 1 whatever is built — a queue that does not know the configuration never queues past the first turn.
  */
-export interface QueueClamp {
-  built?: Built;
-  turnsPerSide?: number;
+export type QueueClamp = { built?: undefined; turnsPerSide?: number } | { built: Built; turnsPerSide: number };
+
+/** The clamp's two parameters as the SQL of `heldBackSql` takes them: the cap (`effectiveTurns`), and whether extensions run. */
+export function clampParams(c: QueueClamp): [cap: number, extensions: boolean] {
+  return [effectiveTurns(c.turnsPerSide ?? 1, c.built), extensionsBuilt(c.built)];
 }
+
+/**
+ * THE clamp as SQL (fix round 1, findings 1–3): whether an obligation of kind `kind` of errands row `e` is held back — a `step` while X's
+ * turns are at the cap `cap`, an `answer` while Y's are, an `extension` while `ext` (extensions built) is false. A held-back obligation is
+ * kept (never dropped) but is no obligation to the queue: it outranks nothing, replaces nothing, and keeps neither a due turn of the other
+ * side nor the settling of a thread from happening. `cap` and `ext` are parameter references (`$3::int`, `$4::boolean`): `clampParams`.
+ */
+export const heldBackSql = (kind: string, cap: string, ext: string): string =>
+  `((${kind} = 'step' and e.initiator_turns >= ${cap}) or (${kind} = 'answer' and e.target_turns >= ${cap}) or (${kind} = 'extension' and not ${ext}))`;
 
 /**
  * The locks the post and 撤回 begin with (X18, PA-I1): the pair locks of (A, B) and (X, Y) → S's row when the pair has one → both Agents'

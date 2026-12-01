@@ -5,10 +5,10 @@ import type { Config } from "../config.ts";
 import { lockConversation } from "../conversations/store.ts";
 import type { Db, Tx } from "../db.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../messages/model.ts";
-import { effectiveTurns, type Built, type QueueClamp } from "./basis.ts";
+import { clampParams, heldBackSql, type Built, type QueueClamp } from "./basis.ts";
 import { deliverPending, republishCards, type DeliverDeps } from "./deliver.ts";
 import type { AfterCommit } from "./seams.ts";
-import { addDelivery, endErrand, lockErrand, owedSql, requeueOnce, takeOwed } from "./store.ts";
+import { addDelivery, endErrand, lockErrand, owedSql, queueTurn, requeueOnce, settleErrand, takeOwed } from "./store.ts";
 import type { EndCause, EndReason, ErrandRow, Side } from "./types.ts";
 
 /**
@@ -72,8 +72,10 @@ const isLive = (state: string): boolean => (LIVE as readonly string[]).includes(
  *  3. **owed runs**: every marker whose Agent has no active run in that marker's conversation → that conversation's row → `takeOwed`;
  *  4. **due holds**: `holding` with `hold_until` reached → `post`;
  *  5. **lost drafts**: `drafting` with nothing owed and no active run → `unavailable (lost)`;
- *  7. **due turns**: `open`, not idle, a side's turn due (under `turnsPerSide`, clamped: basis.ts `effectiveTurns`), nothing owed, no active run of that side's Agent in S →
+ *  7. **due turns**: `open`, not idle, a side's turn due (under `turnsPerSide`, clamped: basis.ts `effectiveTurns`), nothing owed that the clamp lets run, no active run of that side's Agent in S →
  *     `requeueOnce` (`answer` for Y, `step` for X); `spent` → `unavailable (lost)` on that side;
+ * 7b. **exhausted exchanges** (S0b): `open`, not idle, the side `next_side` with no turn left under the clamp, nothing runnable owed, no
+ *     active run of the errand → settled (`done`) and X's final owed and queued, once;
  *  8. **listening** past `listening_until` → cleared;
  *  9. **the outbox**: pending deliveries delivered (`deliverPending`); a delivery stored and never published (its `errand-unpublished`
  *     mark older than one sweep) published now, B's card to its phones, an ending counted;
@@ -103,6 +105,7 @@ export async function sweep(deps: SweepDeps): Promise<Swept> {
       await step(() => dueHolds(deps, now, swept));
       await step(() => lostDrafts(deps, swept));
       await step(() => dueTurns(deps, swept));
+      await step(() => exhaustedThreads(deps, swept));
       await step(() => stopListening(deps, now, swept));
     }
     await step(async () => void (swept.delivered += await deliverPending(deliverDeps(deps))));
@@ -115,7 +118,8 @@ export async function sweep(deps: SweepDeps): Promise<Swept> {
 }
 
 /** The clamp the sweep queues under (S0b): its `built`, and the configured `turnsPerSide`. */
-const clampOf = (deps: SweepDeps): QueueClamp => ({ turnsPerSide: deps.config.errands.turnsPerSide, ...(deps.built ? { built: deps.built } : {}) });
+const clampOf = (deps: SweepDeps): QueueClamp =>
+  deps.built ? { built: deps.built, turnsPerSide: deps.config.errands.turnsPerSide } : { turnsPerSide: deps.config.errands.turnsPerSide };
 
 const deliverDeps = (deps: SweepDeps): DeliverDeps => ({
   db: deps.db,
@@ -297,23 +301,41 @@ async function expiredThreads(deps: SweepDeps, now: Date, swept: Swept): Promise
 }
 
 /**
- * SQL (`errands e`; `turns`, the parameter holding the clamp's `effectiveTurns` — `turnsPerSide` once steps are built, 1 until then, S0b):
- * an open thread, not idle, whose side `next_side` has a turn left, nothing owed, and no active run of that side's Agent in S.
+ * SQL (`errands e`): nothing owed that the clamp lets run (basis.ts `heldBackSql`, on the parameters `turns`, the clamp's `effectiveTurns`,
+ * and `ext`, extensions built): a held-back step, answer or extension is kept owed but holds up nothing (S0b fix round 1, finding 2).
  */
-const turnDue = (turns: string): string => `e.state = 'open' and e.idle_since is null and e.next_side is not null and e.conversation_id is not null
+const nothingRunnableOwed = (turns: string, ext: string): string =>
+  `not exists (select 1 from errand_owed o where o.errand_id = e.id and not ${heldBackSql("o.kind", turns, ext)})`;
+
+/**
+ * SQL (`errands e`; `turns`, the parameter holding the clamp's `effectiveTurns` — `turnsPerSide` once steps are built, 1 until then, S0b —
+ * and `ext`, extensions built): an open thread, not idle, whose side `next_side` has a turn left, nothing runnable owed, and no active run
+ * of that side's Agent in S.
+ */
+const turnDue = (turns: string, ext: string): string => `e.state = 'open' and e.idle_since is null and e.next_side is not null and e.conversation_id is not null
   and (case when e.next_side = 'initiator' then e.initiator_turns else e.target_turns end) < ${turns}
-  and not exists (select 1 from errand_owed o where o.errand_id = e.id)
+  and ${nothingRunnableOwed(turns, ext)}
   and not exists (select 1 from agent_runs r
                    where r.agent_id = case when e.next_side = 'initiator' then e.initiator_id else e.target_id end
                      and r.conversation_id = e.conversation_id and r.status in ('queued', 'running'))`;
 
+/**
+ * SQL (`errands e`, the same parameters; S0b fix round 1, finding 3): an open thread, not idle, whose side `next_side` has NO turn left
+ * under the clamp — a thread a configuration above 1 left with X next at 1/1, or whose turn 2 the clamp refused — with nothing runnable
+ * owed and no active run of the errand: the exchange is over and nothing will ever move it.
+ */
+const exhausted = (turns: string, ext: string): string => `e.state = 'open' and e.idle_since is null and e.next_side is not null and e.conversation_id is not null
+  and (case when e.next_side = 'initiator' then e.initiator_turns else e.target_turns end) >= ${turns}
+  and ${nothingRunnableOwed(turns, ext)}
+  and not exists (select 1 from agent_runs r where r.errand_id = e.id and r.status in ('queued', 'running'))`;
+
 /** 7. A due turn whose run was lost (no run, nothing owed): queued again once (`requeueOnce`); spent → `unavailable (lost)` on that side. */
 async function dueTurns(deps: SweepDeps, swept: Swept): Promise<void> {
-  const turns = effectiveTurns(deps.config.errands.turnsPerSide, deps.built);
+  const [turns, ext] = clampParams(clampOf(deps));
   const { rows } = await deps.db.query<Head & { nextSide: Side }>(
     `select e.id, e.conversation_id as "conversationId", e.initiator_id as "initiatorId", e.target_id as "targetId", e.next_side as "nextSide"
-       from errands e where ${turnDue("$1")} order by e.created_at, e.id`,
-    [turns],
+       from errands e where ${turnDue("$1::int", "$2::boolean")} order by e.created_at, e.id`,
+    [turns, ext],
   );
   for (const h of rows) {
     let ended: EndedRuns | null = null;
@@ -321,7 +343,7 @@ async function dueTurns(deps: SweepDeps, swept: Swept): Promise<void> {
       ended = null;
       const e = await lockForEnding(t, h);
       if (!e) return null;
-      const due = await t.query<{ next_side: Side }>(`select e.next_side from errands e where e.id = $1 and ${turnDue("$2")}`, [e.id, turns]);
+      const due = await t.query<{ next_side: Side }>(`select e.next_side from errands e where e.id = $1 and ${turnDue("$2::int", "$3::boolean")}`, [e.id, turns, ext]);
       const side = due.rows[0]?.next_side;
       if (side === undefined) return null;
       const queued = await requeueOnce(t, e.id, side, side === "target" ? "answer" : "step", clampOf(deps));
@@ -337,6 +359,35 @@ async function dueTurns(deps: SweepDeps, swept: Swept): Promise<void> {
     }
     swept.requeued++;
     deps.afterCommit?.(out.errand.errandId ?? h.id, { queued: out });
+  }
+}
+
+/**
+ * 7b. An exhausted exchange (S0b fix round 1, finding 3; `exhausted`): settled as `postTurn` settles a thread at the cap — `done`, the
+ * listening, `end_seq`, anything but a report owed cleared (store.ts `settleErrand`) — and X's final report owed and queued once
+ * (`queueTurn`, under the clamp), in one transaction under `lockForEnding` that reads the condition again. Counted as `settled`.
+ */
+async function exhaustedThreads(deps: SweepDeps, swept: Swept): Promise<void> {
+  const [turns, ext] = clampParams(clampOf(deps));
+  const { rows } = await deps.db.query<Head>(
+    `select e.id, e.conversation_id as "conversationId", e.initiator_id as "initiatorId", e.target_id as "targetId"
+       from errands e where ${exhausted("$1::int", "$2::boolean")} order by e.created_at, e.id`,
+    [turns, ext],
+  );
+  for (const h of rows) {
+    const out = await deps.db.tx(async (t) => {
+      const e = await lockForEnding(t, h);
+      if (!e) return null;
+      const still = await t.query(`select 1 from errands e where e.id = $1 and ${exhausted("$2::int", "$3::boolean")}`, [e.id, turns, ext]);
+      if ((still.rowCount ?? 0) === 0) return null;
+      if (!(await settleErrand(t, e.id, deps.config.errands.lifetimeHours))) return null;
+      const queued = await queueTurn(t, e.id, "initiator", "final", clampOf(deps));
+      return { queued: queued === "deferred" ? null : queued };
+    });
+    if (out === null) continue;
+    swept.settled++;
+    await republishCards(deliverDeps(deps), h.id);
+    deps.afterCommit?.(h.id, out.queued !== null ? { queued: out.queued } : {});
   }
 }
 

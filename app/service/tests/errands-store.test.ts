@@ -138,9 +138,10 @@ const READY: Record<Owed, { side: Side; state: ErrandState; notes: number }> = {
 /**
  * Milestone 2, S0b: the store's queue holds the clamp (a step or answer past turn 1, an extension: never queued until built). These tests
  * of the queue's mechanics — a step at turn 5, an answer at turns 2 and 3, an extension — lift it through `built`, as the plan's lane
- * tests do; errands-m2-s0b shows the clamped queue.
+ * tests do, naming the cap (`turnsPerSide` 20, I3's value: a lifted queue always names it, S0b fix round 1); errands-m2-s0b shows the
+ * clamped queue.
  */
-const LIFTED = { built: { steps: true, extensions: true } };
+const LIFTED = { built: { steps: true, extensions: true }, turnsPerSide: 20 };
 const RUN_TABLE_COLUMNS =`purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, covers_seq::text as covers_seq,
   call_seqs::text[] as call_seqs, asker_ids::text[] as asker_ids, errand_id, errand_step, errand_report, errand_turn, errand_revision,
   errand_thread_seq, whisper_id, retry_of, greets, origin_seq, not_before`;
