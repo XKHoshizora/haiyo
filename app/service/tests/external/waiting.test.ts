@@ -380,6 +380,9 @@ describe("让它处理: exactly the items shown at the revisions shown, as the o
       await leaveWaiting(t, callOf(w, { seqs: [b], caller: others(w.mia) }), log);
       const out = await release(t, w, SUBSCRIPTION, [{ id: shown.id, revision: shown.revision }]);
       expect((await runOf(t, out.queued[0]!.run.id)).asks.map((x) => [x.seq, x.rev])).toEqual([[a, 1]]);
+      // What the act is recorded as authorising, and what the claimed item asks: a alone.
+      expect((await t.query("select revision, seqs::int[] as seqs from external_release_items where item_id = $1", [shown.id])).rows).toEqual([{ revision: 1, seqs: [a] }]);
+      expect((await itemsOf(t, w.x.id))[0]!.seqs).toEqual([a]);
       expect((await itemsOf(t, w.x.id)).map((i) => [i.state, i.revision, i.calls])).toEqual([
         ["claimed", 1, [a]],
         ["open", 1, [b]],
