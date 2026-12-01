@@ -663,11 +663,6 @@ async function errandRefusal(
     // Integration part 3, item 2: the side by whose setting closed the way (`endClosed`).
     return { refused: "access_ended", ended: { errandId: e.id, ended: await endClosed(t, e) } };
   }
-  // The thread's lifetime (S0b): past it nothing more is posted; it ends `expired`, as the sweep would end it.
-  if (e.state === "open" && e.openedAt !== null && e.openedAt.getTime() + config.errands.lifetimeHours * 3_600_000 <= Date.now()) {
-    await mark("errand_ended");
-    return { refused: "errand_ended", ended: { errandId: e.id, ended: await endErrand(t, e.id, "expired") } };
-  }
   // THE CLAMP (S0b): a turn past `effectiveTurns` is never posted.
   const turns = effectiveTurns(config.errands.turnsPerSide, built);
   if (run.errand_turn > turns) {
@@ -680,6 +675,12 @@ async function errandRefusal(
   if (run.errand_step === "answer" && (await shownNoteChanged(t, runId, e.targetOwnerId, e.targetId))) {
     await t.query("update agent_runs set interrupted = coalesce(interrupted, 'notes_changed') where id = $1", [runId]);
     return { refused: "errand_ended" };
+  }
+  // The thread's lifetime (S0b): past it nothing more is posted; it ends `expired`, as the sweep would end it. The clock is read after
+  // every lock this post takes (the rooms' just above; S0b fix round 1, finding 6), so a wait for one never lets an expired turn through.
+  if (e.state === "open" && e.openedAt !== null && e.openedAt.getTime() + config.errands.lifetimeHours * 3_600_000 <= Date.now()) {
+    await mark("errand_ended");
+    return { refused: "errand_ended", ended: { errandId: e.id, ended: await endErrand(t, e.id, "expired") } };
   }
   const other = side === "initiator" ? "target" : "initiator";
   const otherTurns = other === "initiator" ? e.initiatorTurns : e.targetTurns;
