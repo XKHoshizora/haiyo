@@ -1,18 +1,19 @@
 import { createHash } from "node:crypto";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { postAsAgent } from "../src/agents/conversation.ts";
 import { createAgentPort } from "../src/agents/port-impl.ts";
 import { createAgentWorker } from "../src/agents/runtime/worker.ts";
 import type { Config } from "../src/config.ts";
 import { ensureSocial, lockConversation } from "../src/conversations/store.ts";
 import type { Db, Tx } from "../src/db.ts";
-import { BUILT, EXTENSIONS_BUILT, STEPS_BUILT, effectiveTurns, type Built } from "../src/errands/basis.ts";
+import { BUILT, EXTENSIONS_BUILT, STEPS_BUILT, effectiveTurns, type Built, type QueueClamp } from "../src/errands/basis.ts";
 import { runEnded } from "../src/errands/engine.ts";
 import { postOpening, recordAccepted, withdraw, type PostDeps } from "../src/errands/opening.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
 import { queueTurn, readErrand, takeOwed } from "../src/errands/store.ts";
 import { sweep } from "../src/errands/sweep.ts";
 import type { Owed, Side } from "../src/errands/types.ts";
+import { exactTs, lockRoom } from "../src/memory/write.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { orderedPair } from "../src/social/pair.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
@@ -46,7 +47,14 @@ interface Sent {
   values: unknown[];
 }
 
-/** `db`, each of whose transactions records every statement it sends (in order) as one entry of `into`. */
+/** The markers a recorded transaction carries besides its statements: the post's clock read (`PostDeps.now`), and its commit. */
+const CLOCK = "<clock>";
+const COMMIT = "<commit>";
+
+/**
+ * `db`, each of whose transactions records every statement it sends (in order) as one entry of `into`, and — once `db.tx` has resolved,
+ * that is after its COMMIT — `COMMIT` last (fix round 1, the review's minor finding: the oracle sees the commit and the clock too).
+ */
 function recording(into: Sent[][]): Db {
   return {
     get pool() {
@@ -54,9 +62,11 @@ function recording(into: Sent[][]): Db {
     },
     query: ((...args: unknown[]) => (db.query as (...a: unknown[]) => unknown)(...args)) as Db["query"],
     close: () => db.close(),
-    tx: <T>(fn: (t: Tx) => Promise<T>) =>
-      db.tx((t) => {
+    tx: <T>(fn: (t: Tx) => Promise<T>) => {
+      let last: Sent[] | null = null;
+      return db.tx((t) => {
         const sent: Sent[] = [];
+        last = sent;
         into.push(sent);
         const proxy = new Proxy(t, {
           get(target, p) {
@@ -71,7 +81,11 @@ function recording(into: Sent[][]): Db {
           },
         });
         return fn(proxy as Tx);
-      }),
+      }).then((out) => {
+        (last as Sent[] | null)?.push({ text: COMMIT, values: [] });
+        return out;
+      });
+    },
   };
 }
 
@@ -135,7 +149,16 @@ async function heldDue(tag: string): Promise<{ s: SeededErrand; a: Actor; b: Act
   return { s, a, b, S };
 }
 
-const postDeps = (into: Sent[][]): PostDeps => ({ db: recording(into), config: config(), log, now: Date.now });
+/** The post's deps over `recording(into)`; its clock read is recorded (`CLOCK`) in the transaction under way. */
+const postDeps = (into: Sent[][]): PostDeps => ({
+  db: recording(into),
+  config: config(),
+  log,
+  now: () => {
+    into.at(-1)?.push({ text: CLOCK, values: [] });
+    return Date.now();
+  },
+});
 
 /**
  * The statements of the post's transaction from its first lock through the re-check of what the acceptance recorded (`guardState`, then
@@ -171,7 +194,16 @@ describe("the opening's post: its lock order is the oracle (§0.1, ruling 3)", (
     expect(lastLock).toBeGreaterThan(0);
     expect(recheck).toBeGreaterThan(lastLock);
     expect(post.slice(0, recheck + 1).filter((x) => /^(insert|update|delete)\b/i.test(flat(x.text)))).toEqual([]);
-    const prefix = post.slice(0, recheck + 1).map((x) => flat(x.text));
+    // The clock is read once, after the last lock and before the re-check; the commit comes after every statement.
+    const clocks = post.flatMap((x, i) => (x.text === CLOCK ? [i] : []));
+    expect(clocks).toHaveLength(1);
+    expect(clocks[0]).toBeGreaterThan(lastLock);
+    expect(clocks[0]).toBeLessThan(recheck);
+    expect(post.findIndex((x) => x.text === COMMIT)).toBe(post.length - 1);
+    const prefix = post
+      .slice(0, recheck + 1)
+      .filter((x) => x.text !== CLOCK)
+      .map((x) => flat(x.text));
     const sha = createHash("sha256").update(prefix.join("\n")).digest("hex").slice(0, 16);
     if (sha !== POST_PREFIX_SHA) console.log(`S0B post prefix ${sha}:\n${prefix.join("\n")}`);
     expect(sha).toBe(POST_PREFIX_SHA);
@@ -192,6 +224,8 @@ describe("the opening's post: its lock order is the oracle (§0.1, ruling 3)", (
 /** The configuration with `turnsPerSide` 20 (its top: I3's value), and anything else `over` says. */
 const twenty = (over: Partial<Config["errands"]> = {}): Config => ({ ...config(), errands: { ...config().errands, turnsPerSide: 20, ...over } });
 const LIFTED: Built = { steps: true, extensions: true };
+/** The queue's clamp lifted, with the cap named (a lifted queue always names it: fix round 1, finding 7). */
+const LIFT20: QueueClamp = { built: LIFTED, turnsPerSide: 20 };
 // (Y's answer for another owner meets its asker's numbers at admission, B6a: admitted here.)
 const errandsDeps: ErrandsDeps = { ...errandsNotBuilt, runEnded, askerAdmissible: async () => "ok" };
 
@@ -234,7 +268,7 @@ async function thread(tag: string, o: { answered?: boolean; stepped?: boolean } 
   return { ...seeded, s };
 }
 
-const queue = (errandId: string, side: Side, what: Owed, built?: Built) => db.tx((t) => queueTurn(t, errandId, side, what, built ? { built } : {}));
+const queue = (errandId: string, side: Side, what: Owed, built?: Built) => db.tx((t) => queueTurn(t, errandId, side, what, built ? { built, turnsPerSide: 20 } : {}));
 const runsOf = async (errandId: string) =>
   (
     await db.query<{ id: string; status: string; error: string | null; errand_step: string; errand_report: string | null; errand_turn: number | null }>(
@@ -280,7 +314,7 @@ describe("the clamp with turnsPerSide 20 configured: milestone 1's one exchange,
     expect(await runsOf(step.errand.id)).toEqual([]);
     // The owed step taken by `takeOwed` alone (a run's end, the sweep): not queued either.
     expect(await db.tx((t) => takeOwed(t, { agentId: step.x, conversationId: step.s }))).toBeNull();
-    const lifted = await db.tx((t) => takeOwed(t, { agentId: step.x, conversationId: step.s }, { built: LIFTED }));
+    const lifted = await db.tx((t) => takeOwed(t, { agentId: step.x, conversationId: step.s }, LIFT20));
     expect(lifted?.errand.step).toBe("step");
     expect((await runsOf(step.errand.id)).map((r) => [r.errand_step, r.errand_turn, r.status])).toEqual([["step", 2, "queued"]]);
 
@@ -361,8 +395,48 @@ describe("the clamp with turnsPerSide 20 configured: milestone 1's one exchange,
     expect(await runsOf(t.errand.id)).toEqual([]);
     expect(await owedOf(t.errand.id)).toEqual({ initiator_owed: null, target_owed: null });
     expect((await readErrand(db, t.errand.id))!.state).toBe("open");
+
+    const lifted = await thread("s-lifted", { answered: true });
     await sweep(sweepDeps(LIFTED));
-    expect((await runsOf(t.errand.id)).map((r) => [r.errand_step, r.errand_turn, r.status])).toEqual([["step", 2, "queued"]]);
+    expect((await runsOf(lifted.errand.id)).map((r) => [r.errand_step, r.errand_turn, r.status])).toEqual([["step", 2, "queued"]]);
+    expect((await readErrand(db, lifted.errand.id))!.state).toBe("open");
+  });
+
+  /**
+   * Fix round 1, finding 1: a turn the clamp holds back never costs the side a report it owes — owed beside it (replacing nothing), and
+   * never ranked above it, so the report is queued.
+   */
+  test("QUEUE: a held-back step replaces no report owed and hides none — the report is queued, the step stays owed", async () => {
+    const late = await thread("k-late", { answered: true });
+    await db.query("insert into errand_owed (errand_id, side, kind, revision) values ($1, 'initiator', 'late', 0)", [late.errand.id]);
+    const q = await queue(late.errand.id, "initiator", "step");
+    expect(q === "deferred" ? q : q.errand.step).toBe("late");
+    expect((await runsOf(late.errand.id)).map((r) => [r.errand_step, r.errand_report, r.status])).toEqual([["report", "late", "queued"]]);
+    expect((await db.query("select kind from errand_owed where errand_id = $1 order by kind", [late.errand.id])).rows).toEqual([{ kind: "step" }]);
+
+    const both = await thread("k-both", { answered: true });
+    await db.query("insert into errand_owed (errand_id, side, kind, revision) values ($1, 'initiator', 'step', 0), ($1, 'initiator', 'final', 0)", [both.errand.id]);
+    const taken = await db.tx((t) => takeOwed(t, { agentId: both.x, conversationId: both.s }));
+    expect(taken?.errand.step).toBe("final");
+    expect((await runsOf(both.errand.id)).map((r) => [r.errand_step, r.errand_report])).toEqual([["report", "final"]]);
+  });
+
+  /** Fix round 1, finding 7: a lifted queue names its cap — 20 here, held exactly; a lift without one is capped at 1. */
+  test("QUEUE with turnsPerSide 20 named: X's turn 20 is queued, turn 21 never; a lift naming no cap queues nothing past turn 1", async () => {
+    const at = async (tag: string, turns: number) => {
+      const t = await thread(tag, { answered: true });
+      await db.query("update errands set initiator_turns = $2, target_turns = $2 where id = $1", [t.errand.id, turns]);
+      return t;
+    };
+    const t19 = await at("c-19", 19);
+    const q = await db.tx((t) => queueTurn(t, t19.errand.id, "initiator", "step", LIFT20));
+    expect(q === "deferred" ? q : q.errand.step).toBe("step");
+    expect((await runsOf(t19.errand.id)).map((r) => [r.errand_step, r.errand_turn])).toEqual([["step", 20]]);
+    const t20 = await at("c-20", 20);
+    expect(await db.tx((t) => queueTurn(t, t20.errand.id, "initiator", "step", LIFT20))).toBe("deferred");
+    const bare = await thread("c-bare", { answered: true });
+    expect(await db.tx((t) => queueTurn(t, bare.errand.id, "initiator", "step", { built: LIFTED } as unknown as QueueClamp))).toBe("deferred");
+    expect(await runsOf(bare.errand.id)).toEqual([]);
   });
 });
 
@@ -375,20 +449,22 @@ describe("extensions are refused until built (EXTENSIONS_BUILT)", () => {
     return t;
   }
 
-  test("QUEUE and SWEEP: an owed extension is never queued — it stays owed (never dropped); lifted, it is queued for revision 1", async () => {
+  test("QUEUE and SWEEP: an owed extension is never queued — it stays owed (never dropped), and holds up no due turn; lifted, it is queued for revision 1", async () => {
     const t = await extended("x-queue");
     expect(await db.tx((q) => takeOwed(q, { agentId: t.x, conversationId: t.s }))).toBeNull();
     await sweep(sweepDeps());
-    expect(await runsOf(t.errand.id)).toEqual([]);
-    expect((await owedOf(t.errand.id)).initiator_owed).toBe("extension");
-    const lifted = await db.tx((q) => takeOwed(q, { agentId: t.x, conversationId: t.s }, { built: LIFTED }));
+    // Fix round 1, finding 2: Y's first answer, due with no run, is queued again by the sweep; X's extension stays owed beside it.
+    expect((await runsOf(t.errand.id)).map((r) => [r.errand_step, r.errand_turn, r.status])).toEqual([["answer", 1, "queued"]]);
+    expect(await owedOf(t.errand.id)).toEqual({ initiator_owed: "extension", target_owed: null });
+    await db.query("delete from agent_runs where errand_id = $1", [t.errand.id]);
+    const lifted = await db.tx((q) => takeOwed(q, { agentId: t.x, conversationId: t.s }, LIFT20));
     expect(lifted?.errand.step).toBe("extension");
     expect((await db.query("select errand_revision from agent_runs where errand_id = $1", [t.errand.id])).rows).toEqual([{ errand_revision: 1 }]);
   });
 
   test("DISPATCH: a queued extension run is refused at its begin — no model call, nothing posted, the revision unchanged", async () => {
     const t = await extended("x-begin");
-    await db.tx((q) => takeOwed(q, { agentId: t.x, conversationId: t.s }, { built: LIFTED }));
+    await db.tx((q) => takeOwed(q, { agentId: t.x, conversationId: t.s }, LIFT20));
     const r = rig({ ...BUILT });
     expect(await r.worker.runOnce()).toBe(true);
     expect(r.gateway.calls).toHaveLength(0);
@@ -424,6 +500,55 @@ describe("the post re-reads crossOwner and the thread's lifetime (C2 of round 1)
     await db.query("update errands set opened_at = now() - interval '73 hours' where id = $1", [t.errand.id]);
     held.release("周六可以。");
     await running;
+    expect(await textsOf(t.s, t.y)).toEqual([]);
+    const e = (await readErrand(db, t.errand.id))!;
+    expect([e.state, e.endReason, e.targetTurns]).toEqual(["ended", "expired", 0]);
+  });
+
+  /**
+   * Fix round 1, finding 6: the lifetime is read after the post's last lock. Y's answer was shown one of B's notes, so its post waits for
+   * B's notes room (`shownNoteChanged`); the thread's lifetime passes during that wait (the clock moved on while the room is held) → the
+   * answer is not posted, the errand ends `expired`.
+   */
+  test("the lifetime passing while Y's post waits for B's notes room → nothing posted, the errand ended expired", async () => {
+    const t = await thread("h-wait");
+    const b = (await readErrand(db, t.errand.id))!.targetOwnerId;
+    const note = (
+      await db.query<{ id: string; v: string }>(`insert into owner_notes (owner_id, text, vault) values ($1, '周末有空', false) returning id, ${exactTs("updated_at")} as v`, [b])
+    ).rows[0]!;
+    const q = await queue(t.errand.id, "target", "answer");
+    if (q === "deferred") throw new Error("deferred");
+    await db.query("update agent_runs set status = 'running', started_at = now(), errand_thread_seq = 1, shown_notes = $2::jsonb where id = $1", [
+      q.run.id,
+      JSON.stringify([{ kind: "owner", id: note.id, version: note.v }]),
+    ]);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let held!: () => void;
+    const holding = new Promise<void>((r) => (held = r));
+    const holder = db.tx(async (tx) => {
+      await lockRoom(tx, { kind: "owner", ownerId: b });
+      held();
+      await gate;
+    });
+    await holding;
+    const c = twenty();
+    const posting = db.tx((tx) => postAsAgent(tx, t.y, t.s, q.run.id, { text: "周六可以。", reasoning: "", stopped: false, truncated: false }, "k7f2ab", c, "reply", t.errand.id, { ...BUILT }));
+    // The post is waiting on the room (its advisory lock not granted).
+    for (let i = 0; i < 100; i++) {
+      const w = await db.query("select 1 from pg_locks where locktype = 'advisory' and not granted");
+      if ((w.rowCount ?? 0) > 0) break;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    const later = Date.now() + (c.errands.lifetimeHours + 1) * 3_600_000;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(later);
+    try {
+      release();
+      await holder;
+      expect(await posting).toMatchObject({ refused: "errand_ended" });
+    } finally {
+      clock.mockRestore();
+    }
     expect(await textsOf(t.s, t.y)).toEqual([]);
     const e = (await readErrand(db, t.errand.id))!;
     expect([e.state, e.endReason, e.targetTurns]).toEqual(["ended", "expired", 0]);
