@@ -1,4 +1,4 @@
-import { CITES_MAX, WEB_CITES_MAX, type Cite, type MessageRef, type WebSource } from "../../messages/lookups.ts";
+import { CITES_MAX, WEB_CITES_MAX, type Cite, type CiteRef, type MessageRef, type WebSource } from "../../messages/lookups.ts";
 import { withoutMarkPlaced } from "../runtime/prompt.ts";
 import { CLOSE, fileNumber, INSIDE_MAX, MAX_NUMBER, OPEN, pendingStart, beginsToken, tokenRef } from "./tokens.ts";
 
@@ -25,8 +25,8 @@ export class RunRefs {
   private readonly messages = new Map<string, string>();
   private readonly files = new Map<string, string>();
   private readonly byFileRef = new Map<string, string>();
-  /** What each number names: the message, or for a file the message it is attached to. */
-  private readonly targets = new Map<string, { kind: Cite["kind"]; ref: MessageRef }>();
+  /** What each number names: the message, or for a file the message it is attached to and the file's `attachmentId` (design 2026-12-01 §7.1). */
+  private readonly targets = new Map<string, { kind: Cite["kind"]; ref: CiteRef }>();
   /** The web pages handed out, in the order they were numbered (a run offered the web tool only). */
   private readonly pages: WebSource[] = [];
   private readonly pageNumbers = new Set<string>();
@@ -115,7 +115,7 @@ export class RunRefs {
       if (ref === null) return null;
       this.files.set(attachmentId, ref);
       this.byFileRef.set(ref, attachmentId);
-      this.targets.set(ref, { kind: "f", ref: { conversationId: at.conversationId, seq: at.seq } });
+      this.targets.set(ref, { kind: "f", ref: { conversationId: at.conversationId, seq: at.seq, attachmentId } });
     }
     return this.token(ref);
   }
@@ -126,7 +126,7 @@ export class RunRefs {
   }
 
   /** What the number `ref` (`m1`, `f2`, as a token holds it) names, or null for one this run never gave. */
-  target(ref: string): { kind: Cite["kind"]; ref: MessageRef } | null {
+  target(ref: string): { kind: Cite["kind"]; ref: CiteRef } | null {
     return this.targets.get(ref) ?? null;
   }
 }
