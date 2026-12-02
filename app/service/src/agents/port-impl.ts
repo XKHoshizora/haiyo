@@ -14,7 +14,7 @@ import { assertCount, costMicro, isCount, maxCostMicro, type Price } from "../me
 import { deliverReminder, remindInSettlement } from "../metering/reminders.ts";
 import { settle } from "../metering/settle.ts";
 import { classOf } from "../metering/wallet.ts";
-import { correctedEstimate, estimateTokens, holdTokens, planRatio, ratioKey, readRatio, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR } from "../metering/tokens.ts";
+import { correctedEstimate, estimateTokens, holdTokens, planRatio, ratioKey, readRatio, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR, weight as textWeight } from "../metering/tokens.ts";
 import { loadNotes, type ShownNote } from "../memory/passage.ts";
 import { count } from "../memory/stats.ts";
 import { markRead, type ReadEvents } from "../messages/read.ts";
@@ -589,8 +589,8 @@ interface StepPending {
   errandId: string;
   revision: number;
   conversationId: string;
+  /** X (its name and persona are read again in the snapshot, with the input: fix round 1, finding 5). */
   agent: AgentRow;
-  ownerName: string;
 }
 
 /**
@@ -1955,7 +1955,6 @@ export class DbAgentPort implements AgentPort {
     const ratio = await readRatio(t, key);
     let offer: Offer | null = config.tools.enabled && resolved.tools && this.deps.toolbox ? this.deps.toolbox.offer(run, { place: "social", errand: "step", consult: true }) : null;
     if (offer !== null && offer.tools.length === 0) offer = null;
-    const owner = await t.query<{ display_name: string }>("select display_name from principals where id = $1", [agent.ownerId]);
     return {
       pending: {
         basis: basisOf(state, agent, levelOf(agent, state.lane, false)),
@@ -1968,7 +1967,6 @@ export class DbAgentPort implements AgentPort {
         revision: state.errand_revision ?? errand.revision,
         conversationId: errand.conversationId,
         agent,
-        ownerName: owner.rows[0]!.display_name,
       },
     };
   }
@@ -1977,8 +1975,10 @@ export class DbAgentPort implements AgentPort {
    * Milestone 2, R2 (D5, D6): a lifted step's input and the guard state in ONE snapshot (db.ts `onSnapshot`: repeatable read, read only) —
    * `guardState` at the run's revision, then `loadStep` through what the run covers — so that the record kept (`basisHash`, written to the run
    * with its admission as `errand_basis`) is the state the input was read in. The request: `stepSystemText` (with `consult_owner`'s passage
-   * when it is offered) and one fixed turn (`STEP_TURN`); a mark drawn for the post (none of it in the request). What does not fit is made
-   * smaller — the thread at half the weight, with the tool then without — down to one character of it; only then `context_too_small`.
+   * when it is offered) and one fixed turn (`STEP_TURN`); a mark drawn for the post (none of it in the request).
+   * Fix round 1, finding 5: X's name and persona and its owner's name are read in the same snapshot; the thread is given WHOLE (D5: from
+   * its opening through what the run covers) when that fits, and only what does not fit is made smaller — the thread at half its weight,
+   * with the tool then without — down to weight 1 of it; only then `context_too_small`.
    */
   private async stepSnapshot(p: StepPending): Promise<{ end: RunEnd } | FirstPlan> {
     const { config, db } = this.deps;
@@ -1987,6 +1987,13 @@ export class DbAgentPort implements AgentPort {
     const now = new Date();
     return onSnapshot(db, async (s) => {
       const guard = await guardState(s, p.errandId, p.revision);
+      const who = await s.query<{ name: string; persona: string; owner: string }>(
+        `select x.display_name as name, a.persona, o.display_name as owner
+           from principals x join agents a on a.principal_id = x.id join principals o on o.id = x.owner_id where x.id = $1`,
+        [p.agent.id],
+      );
+      const x = who.rows[0];
+      if (x === undefined) return { end: ACCESS_ENDED };
       const step: StepBasis = { basis: basisHash(guard), items: guard.items, revision: p.revision };
       const turn: ContextEntry = { role: "user", text: STEP_TURN, attachment: null };
       const loadedWith = (system: SystemText, reserved: number, mark: string): LoadedContext => ({
@@ -2005,9 +2012,9 @@ export class DbAgentPort implements AgentPort {
       });
       const fits = (loaded: LoadedContext): boolean => holdsNewest(loaded.entries, loaded.budget, loaded.planRatio);
       const plain = { basis: p.basis, resolved, key: p.key, ratio: p.ratio, covers: p.covers, told: false, forOthers: false, social: null, step };
-      for (let weight = config.errands.stepThreadWeight; ; ) {
+      for (let weight = Number.POSITIVE_INFINITY; ; ) {
         const input = await loadStep(s, { errandId: p.errandId, revision: p.revision, conversationId: p.conversationId, upTo: p.covers, maxWeight: weight });
-        const systemWith = (consult: boolean): SystemText => stepSystemText(p.agent, { displayName: p.ownerName }, input, now, config.siteTimezone, consult);
+        const systemWith = (consult: boolean): SystemText => stepSystemText({ name: x.name, persona: x.persona }, { displayName: x.owner }, input, now, config.siteTimezone, consult);
         const withTool = p.offer === null ? null : systemWith(true);
         const without = systemWith(false);
         // The mark the post takes out of the reply: one that occurs nowhere in what the request says.
@@ -2020,7 +2027,9 @@ export class DbAgentPort implements AgentPort {
         }
         const loaded = loadedWith(without, 0, mark);
         if (fits(loaded)) return { ...plain, loaded, offer: null, reserved: 0, withoutTools: null, tools: null };
-        const next = nextPageWeight(weight);
+        // (The whole thread did not fit: half of what it weighed, and so on down to weight 1 — a step is never given no thread at all.)
+        const given = Number.isFinite(weight) ? weight : input.thread.reduce((n, m) => n + textWeight(m.text), 0);
+        const next = given <= 1 ? null : nextPageWeight(given);
         if (next === null) return { end: TOO_SMALL };
         weight = next;
       }

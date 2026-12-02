@@ -195,6 +195,58 @@ describe("R2 (D5): X's step input — the listed set, released instructions, the
   });
 });
 
+describe("R2 fix round 1, finding 5: the step's input — the whole thread when it fits; the persona read in the snapshot", () => {
+  test("an early word of B's beyond stepThreadWeight of later speech is still given when the model has room", async () => {
+    const st = await stepReady("whole");
+    // 8 000 weight of Y's speech after B's word (two messages of 4 000 characters of three bytes each): more than stepThreadWeight (6 000).
+    await say(st.s, st.y, "长".repeat(4000), "long-1");
+    await say(st.s, st.y, "长".repeat(4000), "long-2");
+    await db.query("update errands set thread_seq = (select max(seq) from messages where conversation_id = $2) where id = $1", [st.errand.id, st.s]);
+    await db.query("update agent_runs set covers_seq = (select max(seq) from messages where conversation_id = $2) where id = $1", [st.run, st.s]);
+    const r = rig(LIFTED);
+    r.gateway.reply("好的，那就下午。");
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(requestOf(r.gateway, 0)).toContain(ALWAYS.b);
+  });
+
+  test("the persona is the one in the snapshot the input is read in (changed after begin's first transaction: the new one)", async () => {
+    const st = await stepReady("persona");
+    await db.query("update agents set persona = '旧的人格设定甲' where principal_id = $1", [st.x]);
+    const changing: Db = {
+      get pool() {
+        return db.pool;
+      },
+      query: ((...args: unknown[]) => (db.query as (...a: unknown[]) => unknown)(...args)) as Db["query"],
+      close: () => db.close(),
+      tx: <T>(fn: (t: Tx) => Promise<T>) =>
+        db.tx((t) => {
+          const proxy = new Proxy(t, {
+            get(target, p) {
+              if (p === "query") {
+                return async (q: string | { text: string }, values?: unknown[]) => {
+                  // The snapshot's first statement: the persona changes just before it (after begin's first transaction committed).
+                  if (typeof q === "string" && q.startsWith("set transaction isolation level repeatable read")) {
+                    await db.query("update agents set persona = '新的人格设定乙' where principal_id = $1", [st.x]);
+                  }
+                  return (target.query as (...a: unknown[]) => unknown)(q, values);
+                };
+              }
+              const v = Reflect.get(target, p, target) as unknown;
+              return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+            },
+          });
+          return fn(proxy as Tx);
+        }),
+    };
+    const r = rig(LIFTED, { db: changing });
+    r.gateway.reply("好的。");
+    expect(await r.worker.runOnce()).toBe(true);
+    const request = requestOf(r.gateway, 0);
+    expect(request).toContain("新的人格设定乙");
+    expect(request).not.toContain("旧的人格设定甲");
+  });
+});
+
 describe("R2 (D6): one snapshot, errand_basis, the checks outside the transaction, the post re-validated", () => {
   test("errand_basis on the run is the record of the guard state its input was read in", async () => {
     const st = await stepReady("basis");
