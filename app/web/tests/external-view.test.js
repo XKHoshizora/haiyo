@@ -226,8 +226,8 @@ describe("留言 receipts (§2.5, §8.3 Sender): the service's line under the me
     expect(m.refused).toEqual([RECEIPT, RECEIPT]);
   });
 
-  // Finding 3, verified here: a re-push of my message carrying only new `receipts` (the waiting line turned into its expiry, or gone once
-  // answered) is not applied by model.js `chargedCopy` (not W2's file: written need 5 of the report). This test turns red once it is.
+  // W1 carried K2 (W2 re-review #3): a re-push of my message, the SAME seq, carrying only new `receipts` — the waiting line turned into its
+  // expiry, or gone once answered — replaces the copy held (model.js `chargedCopy`), and in a detached window too.
   const heldWithReceipt = () =>
     M.applySync(
       M.initial(),
@@ -236,9 +236,19 @@ describe("留言 receipts (§2.5, §8.3 Sender): the service's line under the me
   it("(the held copy reads its receipt)", () => {
     expect(toView(heldWithReceipt(), { now: NOW }).convs[G1].messages[0].refused).toEqual([RECEIPT]);
   });
-  it.fails("a re-pushed copy whose receipts changed replaces the one held (model.js, written need 5)", () => {
+  it("a re-pushed copy whose receipts were cleared replaces the one held: no waiting line", () => {
     const { state } = M.applyMessage(heldWithReceipt(), wire(G1, 1, ME_ID, "在吗", { receipts: [] }));
     expect(toView(state, { now: NOW }).convs[G1].messages[0].refused).toEqual([]);
+  });
+  it("a re-pushed copy carrying the expiry replaces the waiting line with the expiry alone", () => {
+    const EXPIRED = "小安 7 天内没有处理这条留言，安的助手 不会回复它了。";
+    const { state } = M.applyMessage(heldWithReceipt(), wire(G1, 1, ME_ID, "在吗", { receipts: [{ agentId: OAG, state: "expired", text: EXPIRED }] }));
+    expect(toView(state, { now: NOW }).convs[G1].messages[0].refused).toEqual([EXPIRED]);
+  });
+  it("a re-push of a message that never carried receipts and carries none is still not applied (unchanged)", () => {
+    const held = M.applySync(M.initial(), syncOf([group(G1, { lastSeq: 1, readSeq: 1 })], [wire(G1, 1, ME_ID, "在吗")], PRINCIPALS));
+    const { state } = M.applyMessage(held, wire(G1, 1, ME_ID, "改过的"));
+    expect(state.messages[G1][0].text).toBe("在吗");
   });
 
   it("the expiry line is the service's too", () => {

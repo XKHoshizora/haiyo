@@ -1186,7 +1186,9 @@ function chargedCopy(state, conv, wire) {
   // relay — carrying `refused`: the service decided who that is, so the copy is applied as sent, whatever this client knows of the
   // sender yet (T2 fix 2, R5).)
   // (An errand's card, its vault card and B's card are pushed again at every change of their state, plan X17.)
-  const again = kept?.via !== undefined || REPUBLISHED.has(kept?.system?.event) || Array.isArray(kept?.refused);
+  // (My message whose 留言 receipts changed — a waiting line turned into its expiry, or gone once answered — is pushed again to me, the one
+  // reader they are for, carrying the whole current `receipts`, `[]` included: external Agents, W1 carried K2.)
+  const again = kept?.via !== undefined || REPUBLISHED.has(kept?.system?.event) || Array.isArray(kept?.refused) || Array.isArray(kept?.receipts);
   return again ? applyMessageUpdate(state, kept) : state;
 }
 
