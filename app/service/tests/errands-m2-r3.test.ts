@@ -391,7 +391,8 @@ describe("R3 fix round 1, findings 1 and 6: through the worker (FAIL until the p
     return { th, gateway, worker };
   }
 
-  test.fails("W1 (finding 1): Y's answer posted by the worker is routed — a confident `done` from the seam settles the thread", async () => {
+  // (R4, carried K1: the port routes the worker's post — this test passes since; errands-m2-r4 "K1" states the rest.)
+  test("W1 (finding 1): Y's answer posted by the worker is routed — a confident `done` from the seam settles the thread", async () => {
     const { th, worker } = await viaWorker("w1", async () => ({ outcome: "done", consults: false }));
     expect(await worker.runOnce()).toBe(true);
     expect(await textsOf(th.s, th.y)).toEqual([REPLY.text]);

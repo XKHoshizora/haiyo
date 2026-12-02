@@ -50,7 +50,7 @@ import { maxCallsOf } from "./replay.ts";
 import { contextBudget, holdsNewest, minimalTokens, partText, type ContextEntry } from "./runtime/context.ts";
 import { coveredSince, loadOpening, loadReport, loadStep, pageBefore, type OpeningLoad, type ReportLoad, type ReportRange } from "../errands/loaders.ts";
 import { FINAL_LINE, RESULT_FRAMING_BYTES } from "./runtime/loop.ts";
-import { openingText, postAsAgent, standingAcknowledgement, turnText, type AgentReply, type StepPost } from "./conversation.ts";
+import { openingText, postAsAgent, routeBeforePost, standingAcknowledgement, turnText, type AgentReply, type RoutedPost, type StepPost } from "./conversation.ts";
 import { namePartCalls } from "./mentions.ts";
 import type { Reviewer } from "../memory/reviewer.ts";
 import type { ProactiveScheduler } from "./proactive/scheduler.ts";
@@ -106,11 +106,11 @@ import {
 } from "./runs.ts";
 import { originOnly } from "./origin.ts";
 import { lockAgent, lockAgentsOf, type AgentRow } from "./store.ts";
-import type { ErrandsDeps } from "../errands/seams.ts";
+import type { ErrandsDeps, RouteChecks } from "../errands/seams.ts";
 import { basisHash, clampForbids, clampForbidsSql, clampParams, effectiveTurns, extensionsBuilt, queueClamp, type Built } from "../errands/basis.ts";
-import { endCancelled, oweFinals, oweUnread, reportEnded, reportsBuilt, runEnded, type CancelledRun } from "../errands/engine.ts";
+import { endCancelled, oweFinals, oweUnread, reportEnded, reportsBuilt, runEnded, type CancelledRun, type ThreadTurns } from "../errands/engine.ts";
 import { guardHit, guardState, reveals, type GuardItem } from "../errands/guard.ts";
-import { addReport, endClosed, endErrand, lockErrand, owedSql, reportWritten, requeueOnce, takeOwed } from "../errands/store.ts";
+import { addDelivery, addReport, endClosed, endErrand, lockErrand, owedSql, readErrand, reportWritten, requeueOnce, takeOwed } from "../errands/store.ts";
 import type { Judge } from "../judge/client.ts";
 import { onSnapshot } from "../db.ts";
 import { ownerMayErrand } from "../errands/owners.ts";
@@ -496,6 +496,11 @@ interface RunFlags {
    * were read at. From `begin` once admitted; absent for every other run. Never logged.
    */
   step?: StepBasis;
+  /**
+   * Errands milestone 2 (R4, carried K1; D2, D4): the reply called `consult_owner` and the service answered `noted` (`tool`) — handed to
+   * its post's claim (`RoutedPost.consulted`). Absent otherwise. Nothing of what was asked is kept.
+   */
+  consulted?: true;
 }
 
 /** What a lifted step's input was read with, in ONE snapshot (`stepSnapshot`): its record, the items, the revision. */
@@ -604,6 +609,17 @@ interface ErrandNext {
   errandId: string | null;
   queued?: QueuedTurn | null;
   ended?: EndedRuns | null;
+}
+
+/**
+ * Milestone 2 (R4, carried K1; D4): B's `asks_you` line for Y's post that consults B, in the post's transaction — linked to that message's
+ * S seq (`n`), delivered after commit through the errands' door with the rest of the post (`afterErrand`). The store's own line (S2's
+ * `addAsksYou`, which also re-publishes B's card, takes its place once it lands: a written need).
+ */
+async function asksYouLine(t: Tx, errandId: string, seq: number): Promise<void> {
+  const e = await readErrand(t, errandId);
+  if (e === null) return;
+  await addDelivery(t, { errandId, ownerId: e.targetOwnerId, agentId: e.targetId, kind: "line", code: "asks_you", n: seq });
 }
 
 /**
@@ -2344,7 +2360,12 @@ export class DbAgentPort implements AgentPort {
     // An ask may make an errand that owes its opening here: this reply's end takes it (`recordIn`), before what waited.
     if (call.name === ASK_AGENT) flags.asked = true;
     const scope: RunScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, mark: flags.mark, shownFrom: flags.tools.shownFrom, ...web, ...(rounds > 0 ? { roundsWithResults: rounds } : {}) };
-    return box.run(scope, call, signal);
+    if (call.name !== CONSULT_OWNER) return box.run(scope, call, signal);
+    // Milestone 2 (R4, carried K1; D4): `consult_owner` answered `noted` — the post's claim counts the consultation once (`RoutedPost`).
+    return box.run(scope, call, signal).then((out) => {
+      if ((out.output as { state?: unknown } | null)?.state === "noted") flags.consulted = true;
+      return out;
+    });
   }
 
   /**
@@ -2572,14 +2593,19 @@ export class DbAgentPort implements AgentPort {
       // snapshot; the post re-validates the basis and re-runs the guard under basis.ts's order (`postAsAgent`'s `step`).
       const step = flags?.errand === "step" && flags.step !== undefined ? await this.stepChecks(run, reply, mark, flags.step) : undefined;
       if (step === null) return "empty";
+      // Milestone 2 (R4, carried K1; D2): a lifted turn's route, asked HERE, outside any transaction, on the text the post writes (a step's
+      // checked text, an answer's `turnText`), handed to the claim with whether the run consulted its owner (`consult_owner` noted) and the
+      // hand that tells B (`asksYouLine`). Clamped, or no turn: nothing is asked (`routeBeforePost` answers undefined).
+      const routed = await this.routedPost(run, flags, as, step?.text ?? (as === "reply" ? turnText(reply, mark) : null));
       const posted = await this.deps.db.tx(async (t) =>
-        postAsAgent(t, run.agentId, run.conversationId, run.id, reply, mark, this.deps.config, as, flags?.errandId, this.deps.built, step),
+        postAsAgent(t, run.agentId, run.conversationId, run.id, reply, mark, this.deps.config, as, flags?.errandId, this.deps.built, step, routed),
       );
       // The access ended meanwhile (a social reply), or an errand's turn was refused at its post: the run was marked in that
       // transaction, which committed.
       if (posted !== null && "refused" in posted) {
         if ("stale" in posted && posted.stale) this.deps.log.info({ metric: "errand_stale_post" }, "errand run: its claim found the turn gone; nothing was posted");
         else this.deps.log.info({ metric: "social_post_refused", reason: posted.refused }, "agent run: a social reply was not posted (its access ended before the post)");
+        if ("ended" in posted && posted.ended?.thread) this.threadTurns(posted.ended.thread);
         if ("ended" in posted) await this.afterErrand(posted.ended);
         return "refused";
       }
@@ -2589,6 +2615,7 @@ export class DbAgentPort implements AgentPort {
       // through the errands' door once committed, after the message is published (below).
       const turn = posted.errand;
       if (turn) this.deps.log.info({ metric: "errand_turns", n: turn.n }, "errand turn: posted under its claim");
+      if (turn?.thread) this.threadTurns(turn.thread);
       // In a group, the notices the Agent's message led to follow it; the runs it called for go to their owners, the
       // calls over its owner's limit on other people's Agents are logged, and the owners whose one number for others' use
       // refused a call of it are told.
@@ -2617,6 +2644,25 @@ export class DbAgentPort implements AgentPort {
       }
       throw err;
     }
+  }
+
+  /**
+   * Milestone 2 (R4, carried K1; D2, D4): what a lifted errand turn's post is handed of its routing — the route through the `RouteChecks`
+   * seam (`routeBeforePost`: outside any transaction; `unsure_failed` when the seam cannot answer), whether the run's `consult_owner` was
+   * noted (`RunFlags.consulted`), and B's `asks_you` hand (`asksYouLine`). Undefined for anything else (clamped, an acknowledgement, a run
+   * that is no turn, no visible text): the post is then exactly as before.
+   */
+  private async routedPost(run: RunTicket, flags: RunFlags | undefined, as: "reply" | "ack", text: string | null): Promise<RoutedPost | undefined> {
+    if (as !== "reply" || !reportsBuilt(this.deps.built) || (flags?.errand !== "step" && flags?.errand !== "answer")) return undefined;
+    const checks: RouteChecks = this.deps.errands?.routeChecks ?? (() => Promise.reject(new Error("errands: not built")));
+    const route = await routeBeforePost(this.deps.db, checks, run.id, text, this.deps.built);
+    if (route === undefined) return undefined;
+    return { route, ...(flags.consulted ? { consulted: true } : {}), asksYou: asksYouLine };
+  }
+
+  /** D3 (R4, carried K1): a thread finished — its counts, after commit, numbers only (`errand_thread_turns {outcome, x, y}`). */
+  private threadTurns(thread: ThreadTurns): void {
+    this.deps.log.info({ metric: "errand_thread_turns", outcome: thread.outcome, x: thread.x, y: thread.y }, "errand thread: finished");
   }
 
   /**
