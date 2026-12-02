@@ -722,6 +722,89 @@ describe("the calls shown from before the line, and the calls a follow-up or a r
     for (const other of [w.s, w.m, w.v]) expect("coverage" in (await api(app, other, "GET", `/api/conversations/${w.g}/messages/${reply}`)).json.message).toBe(false);
   });
 
+  // T4 part 4, item C (rereview finding 5): "sent before a member joined" comes ONLY from the membership cutoff (the asker's line). A
+  // call kept to its text because the pair's rolling summary ends after it — here on a group retry — is the budget's, never not_visible.
+  describe("a retry whose rolling summary ends between two folded calls", () => {
+    const SUMMARY_ITEM = "SUMMARY-ITEM-4C 物业费的事已经说过";
+    /** The pair's summary, stored straight in the table: its items, covering `from`..`upto`. */
+    const storeSummary = (w: World, from: number, upto: number) =>
+      db.query("insert into conversation_summaries (conversation_id, agent_id, from_seq, upto_seq, items) values ($1, $2, $3, $4, $5::jsonb)", [
+        w.g,
+        w.agent.id,
+        from,
+        upto,
+        JSON.stringify({ 人物与称呼: [], 说过的事: [{ said_by: null, text: SUMMARY_ITEM }], 定下的事: [], 还没解决的: [] }),
+      ]);
+    /** Retries the failed reply as its owner and answers the retry: the retry's record, its sender's line, and its last call. */
+    async function retried(w: World, failed: string) {
+      expect((await api(app, w.v, "POST", `/api/conversations/${w.g}/runs/retry`, { runId: failed })).status).toBe(201);
+      await answer("（回答）");
+      const run = await latestRunId(db, w.g);
+      expect(run).not.toBe(failed);
+      const record = (await db.query<{ c: unknown }>("select attachment_coverage as c from agent_runs where id = $1", [run])).rows[0]!.c;
+      const reply = (await db.query<{ seq: string }>("select seq::text as seq from messages where client_txn = $1", [run])).rows[0]!.seq;
+      const line = (await api(app, w.m2, "GET", `/api/conversations/${w.g}/messages/${reply}`)).json.message.coverage;
+      return { record, line, call: lastCall() };
+    }
+    const fileIds = async (g: string) => {
+      const rows = (await db.query<{ seq: string; id: string }>("select m.seq::text as seq, a.id::text as id from attachments a join messages m on m.id = a.message_id where m.conversation_id = $1", [g])).rows;
+      return (seq: number) => rows.find((r) => Number(r.seq) === seq)!.id;
+    };
+
+    it("membership unchanged: the first call's file is the budget's, no membership reason", async () => {
+      const w = await world();
+      const one = await sendFile(w.m2, w.g, "ONE-4C.txt", "ONE-CONTENT-4C", "application/octet-stream", "@helper_bot 帮我看看这份");
+      const two = await sendFile(w.m2, w.g, "TWO-4C.txt", "TWO-CONTENT-4C", "application/octet-stream", "@helper_bot 也看看这份");
+      expect((await runsOf(w.agent.id, w.g)).map((r) => r.status)).toEqual(["queued"]);
+      gateway.fail("provider_unavailable", { status: 502 });
+      expect(await app.agentWorker.runOnce()).toBe(true);
+      const failed = await latestRunId(db, w.g);
+      expect((await runsOf(w.agent.id, w.g)).at(-1)!.status).toBe("failed");
+      // While it waited, the pair's summary took in the first call: it ends between the two.
+      await storeSummary(w, one, one);
+      const { record, line, call } = await retried(w, failed);
+      // The summary is what the retry was shown of the first call (its text only, as a call before where the call begins is).
+      expect(call.system).toContain(SUMMARY_ITEM);
+      expect(shownText(call)).not.toContain("ONE-CONTENT-4C");
+      expect(shownText(call)).toContain("TWO-CONTENT-4C");
+      const idOf = await fileIds(w.g);
+      expect(record).toEqual([
+        { seq: two, senderId: w.m2.id, n: 1, items: [{ i: 1, id: idOf(two), state: "shown" }] },
+        { seq: one, senderId: w.m2.id, n: 1, items: [{ i: 1, id: idOf(one), state: "omitted", reason: "budget" }] },
+      ]);
+      expect(line).toEqual({ n: 2, shown: 1, truncated: 0, reasons: { budget: 1 } });
+    });
+
+    it("membership changed: not_visible for exactly the file before the newcomer joined; the one only the summary took in is the budget's", async () => {
+      const w = await world();
+      const one = await sendFile(w.m2, w.g, FILE_NAME, SECRET.file, "application/octet-stream", "@helper_bot 帮我看看这份报告");
+      const line = await newcomerJoins(w);
+      await say(w.s, w.g, "我刚进群，大家好");
+      const two = await sendFile(w.m2, w.g, "TWO-4C.txt", "TWO-CONTENT-4C", "application/octet-stream", "@helper_bot 也看看这份");
+      const three = await sendFile(w.m2, w.g, "THREE-4C.txt", "THREE-CONTENT-4C", "application/octet-stream", "@helper_bot 还有这份");
+      expect(one).toBeLessThanOrEqual(line);
+      expect(two).toBeGreaterThan(line);
+      expect((await runsOf(w.agent.id, w.g)).map((r) => r.status)).toEqual(["queued"]);
+      gateway.fail("provider_unavailable", { status: 502 });
+      expect(await app.agentWorker.runOnce()).toBe(true);
+      const failed = await latestRunId(db, w.g);
+      // The summary takes in the second call (after the line): it ends between the second and the third.
+      await storeSummary(w, two, two);
+      const { record, line: said, call } = await retried(w, failed);
+      expectNoSecret(call);
+      expect(call.system).toContain(SUMMARY_ITEM);
+      expect(shownText(call)).not.toContain("TWO-CONTENT-4C");
+      expect(shownText(call)).toContain("THREE-CONTENT-4C");
+      const idOf = await fileIds(w.g);
+      expect(record).toEqual([
+        { seq: three, senderId: w.m2.id, n: 1, items: [{ i: 1, id: idOf(three), state: "shown" }] },
+        { seq: one, senderId: w.m2.id, n: 1, items: [{ i: 1, id: idOf(one), state: "omitted", reason: "not_visible" }] },
+        { seq: two, senderId: w.m2.id, n: 1, items: [{ i: 1, id: idOf(two), state: "omitted", reason: "budget" }] },
+      ]);
+      expect(said).toEqual({ n: 3, shown: 1, truncated: 0, reasons: { not_visible: 1, budget: 1 } });
+    });
+  });
+
   it("one assignment of two calls that waited (one person's), the earlier from before the newcomer joined: both calls are shown, nothing else from before the joining", async () => {
     const w = await world();
     await privateThings(w);

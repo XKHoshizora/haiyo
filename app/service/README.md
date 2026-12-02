@@ -3873,7 +3873,9 @@ received of it: the union of the non-empty ranges of its pages (a page cut to fi
 dropped; a page that held no character, nothing), with the first characters the call itself showed of a text it cut. Shown only when
 that union covers the whole text — reading only the last page is truncated; anything less, truncated. In a
 group, a call from at or before the reply's asker's line (a newcomer it hears from joined after it) is shown as its text only; its
-files are still its sender's, counted as not looked at with the reason `not_visible`. Each reader is sent a projection of it, decided where
+files are still its sender's, counted as not looked at with the reason `not_visible` — that reason comes from the membership cutoff
+alone: a call kept to its text for any other cause (the pair's rolling summary ends after it, a new topic) is counted with the
+budget's reason, never as sent before someone joined. Each reader is sent a projection of it, decided where
 visibility is (history, a single message, sync, catch-up, both searches, every push): on the run's final reply only (never its
 acknowledgement), ONE summary of every file message (album or single file) the reader sent and can still see (sent before they
 left and were added again: none), when a file of them was not shown — `n` files in all (summed over those messages, so it can pass
