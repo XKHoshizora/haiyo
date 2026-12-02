@@ -571,6 +571,9 @@ async function errandAfterEnd(
   built?: Built,
 ): Promise<ErrandNext | null> {
   const side = errand === null ? null : run.agentId === errand.initiatorId ? "initiator" : run.agentId === errand.targetId ? "target" : null;
+  // The clamp every queue below is held to (S0b fix round 2, item C): this port's `built` and `ERRANDS.turnsPerSide` (basis.ts
+  // `queueClamp`) — the engine's requeue and owed run as the direct queue.
+  const clamp = queueClamp(config.errands.turnsPerSide, built);
   if (state.errand_id !== null && errand !== null && state.errand_step !== null && side !== null) {
     // A report run is recognised by what it durably wrote (fix round 1, ruling f; the store's `reportWritten`, Step 0 fix round 3): its
     // report's row stands — a restart between that row's commit and the run's end (no message is a report's post) leaves it `done` to the
@@ -588,6 +591,7 @@ async function errandAfterEnd(
         threadSeq: state.errand_thread_seq === null ? null : Number(state.errand_thread_seq),
       },
       wrote ? { status: "done" } : end,
+      clamp,
     );
     // Fix round 4, items 4 and 5: X's final or late report that did all it was for (its row, or nothing new) — what of the thread it
     // left unread is owed as a late report, under the cap (`oweUnread`).
@@ -599,8 +603,7 @@ async function errandAfterEnd(
   }
   if (!owes || !config.errands.enabled) return null;
   // (The clamp, S0b: a turn or an extension not built yet stays owed — `takeOwed` with this port's `built`.)
-  const turnsPerSide = config.errands.turnsPerSide;
-  const owed = await takeOwed(t, { agentId: run.agentId, conversationId: run.conversationId }, built ? { built, turnsPerSide } : { turnsPerSide });
+  const owed = await takeOwed(t, { agentId: run.agentId, conversationId: run.conversationId }, clamp);
   return owed === null ? null : { errandId: null, queued: owed };
 }
 
@@ -2417,7 +2420,7 @@ export class DbAgentPort implements AgentPort {
     const { db, config, log } = this.deps;
     let recovered: Recovered | null;
     try {
-      recovered = await db.tx((t) => recoverRun(t, config, runId, log, this.now(), progress));
+      recovered = await db.tx((t) => recoverRun(t, config, runId, log, this.now(), progress, this.deps.built));
     } finally {
       this.flags.delete(runId);
     }
@@ -2563,7 +2566,7 @@ export async function recoverRuns(
   for (const run of rows) {
     try {
       // Nothing is announced: no socket can be open yet, and the worker starts after this.
-      const done = await db.tx((t) => recoverRun(t, config, run.id, log, now()));
+      const done = await db.tx((t) => recoverRun(t, config, run.id, log, now(), false, built));
       if (done === null) continue;
       recovered++;
       countRetry(log, done.retried);
@@ -2641,7 +2644,7 @@ async function endClampedRun(t: Tx, config: Config, runId: string, built: Built 
  * `accounts` row. `progress`: a release's
  * knowledge that the reply had produced something, beside its row's `progressed` (a lost run is passing only without both).
  */
-async function recoverRun(t: Tx, config: Config, runId: string, log: Pick<FastifyBaseLogger, "warn">, now: Date, progress = false): Promise<Recovered | null> {
+async function recoverRun(t: Tx, config: Config, runId: string, log: Pick<FastifyBaseLogger, "warn">, now: Date, progress = false, built?: Built): Promise<Recovered | null> {
   const of = (
     await t.query<{ agent_id: string | null; conversation_id: string | null; errand_id: string | null }>("select agent_id, conversation_id, errand_id from agent_runs where id = $1", [runId])
   ).rows[0];
@@ -2696,7 +2699,7 @@ async function recoverRun(t: Tx, config: Config, runId: string, log: Pick<Fastif
   const retried = transientFailure(end) && !state.stop_asked ? await scheduleAutoRetry(t, runId, agent, conversationId, now, config) : null;
   // Errands (B2b): the engine for a run that serves one (a run lost to a restart is run again once); for any run, what an errand owes
   // of the Agent here, before what waited.
-  const errandNext = retried !== null && "retry" in retried ? null : await errandAfterEnd(t, config, { id: runId, agentId: agent.id, conversationId }, state, errand, end, owes);
+  const errandNext = retried !== null && "retry" in retried ? null : await errandAfterEnd(t, config, { id: runId, agentId: agent.id, conversationId }, state, errand, end, owes, built);
   const { run: next, ...told } = retried !== null && "retry" in retried ? nextOf(null) : await takeDeferred(t, agent, conversationId, Number(state.covers_seq ?? 0), config);
   return {
     runs: next ? [ended, next] : [ended],

@@ -658,3 +658,57 @@ describe("fix round 2, item B: the answer's post — an expired thread ends expi
     expect([e.state, e.endReason, e.targetTurns]).toEqual(["ended", "expired", 0]);
   });
 });
+
+describe("fix round 2, item C: run end and recovery queue under the same override as the direct queue", () => {
+  /** X's turn-2 step queued under the lift and then running, marked as refused at its post (`errand_ended`): its end owes it again. */
+  async function runningStep(tag: string) {
+    const t = await thread(tag, { answered: true });
+    const q = await queue(t.errand.id, "initiator", "step", LIFTED);
+    if (q === "deferred") throw new Error("deferred");
+    await db.query("update agent_runs set status = 'running', started_at = now(), errand_thread_seq = 2, interrupted = 'errand_ended' where id = $1", [q.run.id]);
+    return { t, runId: q.run.id };
+  }
+  const stepsOf = async (errandId: string) => (await runsOf(errandId)).map((r) => [r.errand_step, r.errand_turn, r.status]);
+
+  test("RECOVERY with turnsPerSide 20: clamped, the lost turn 2 stays owed (nothing queued); lifted, it is queued again at turn 2", async () => {
+    const c = await runningStep("c-rec");
+    await recoverRuns(db, twenty(), log, () => new Date(), { ...BUILT });
+    expect(await stepsOf(c.t.errand.id)).toEqual([["step", 2, "cancelled"]]);
+    expect(await owedOf(c.t.errand.id)).toEqual({ initiator_owed: "step", target_owed: null });
+
+    const l = await runningStep("c-rec-lifted");
+    await recoverRuns(db, twenty(), log, () => new Date(), { ...LIFTED });
+    expect(await stepsOf(l.t.errand.id)).toEqual([
+      ["step", 2, "cancelled"],
+      ["step", 2, "queued"],
+    ]);
+  });
+
+  test("RELEASE (the port's recovery) with turnsPerSide 20: clamped, turn 2 stays owed; lifted, it is queued again", async () => {
+    const c = await runningStep("c-rel");
+    expect(await rig({ ...BUILT }).port.releaseRun(c.runId)).toBe(true);
+    expect(await stepsOf(c.t.errand.id)).toEqual([["step", 2, "cancelled"]]);
+    expect(await owedOf(c.t.errand.id)).toEqual({ initiator_owed: "step", target_owed: null });
+
+    const l = await runningStep("c-rel-lifted");
+    expect(await rig({ ...LIFTED }).port.releaseRun(l.runId)).toBe(true);
+    expect(await stepsOf(l.t.errand.id)).toEqual([
+      ["step", 2, "cancelled"],
+      ["step", 2, "queued"],
+    ]);
+  });
+
+  test("RUN END through the port (finish) with turnsPerSide 20, lifted: the step ended before any call is queued again at turn 2", async () => {
+    // (At milestone 1 a step has no plan of its own: admitted under the lift it ends before any call — report concern 5 — and its end
+    // owes it again; under the port's override that is a queued turn 2, as the direct queue would queue it.)
+    const f = await thread("c-end", { answered: true });
+    await queue(f.errand.id, "initiator", "step", LIFTED);
+    const r = rig({ ...LIFTED });
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(r.gateway.calls).toHaveLength(0);
+    expect(await stepsOf(f.errand.id)).toEqual([
+      ["step", 2, "cancelled"],
+      ["step", 2, "queued"],
+    ]);
+  });
+});

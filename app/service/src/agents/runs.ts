@@ -19,6 +19,7 @@ import { agentModelOf, lockAgent, type AgentRow } from "./store.ts";
 import { mayTell, tellableRuns } from "../whispers/store.ts";
 import { endCancelled, lateMessage, owedOf, type CancelledRun } from "../errands/engine.ts";
 import { addDelivery, endErrand, lockErrand, owedSql, requeueOnce } from "../errands/store.ts";
+import { queueClamp } from "../errands/basis.ts";
 import type { ErrandStep, ReportKind } from "../errands/types.ts";
 
 /**
@@ -1963,7 +1964,9 @@ async function interjection(t: Tx, conversationId: string, agentIds: readonly st
       const e = await lockErrand(t, r.errand_id);
       if (!e || !(e.state === "open" || (e.state === "done" && r.errand_step === "report" && r.errand_report !== "interim"))) continue;
       const side = r.agent_id === e.initiatorId ? "initiator" : "target";
-      const again = await requeueOnce(t, e.id, side, owedOf({ step: r.errand_step, report: r.errand_report }, e), { free: true });
+      // (The clamp, S0b fix round 2 item C: the one override, `queueClamp`, on `ERRANDS.turnsPerSide`; this route's path has no `built`
+      // dependency, so it is the constants — what app.ts passes everywhere.)
+      const again = await requeueOnce(t, e.id, side, owedOf({ step: r.errand_step, report: r.errand_report }, e), { free: true, ...queueClamp(config.errands.turnsPerSide) });
       if (again !== "deferred" && again !== "spent") requeued.push({ ownerId: again.ownerId, conversationId: again.conversationId, run: again.run });
     }
   }

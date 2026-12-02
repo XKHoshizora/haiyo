@@ -2,6 +2,7 @@ import type { EndedRuns } from "../agents/group-leave.ts";
 import { lockAgentsOf } from "../agents/store.ts";
 import type { RunEnd } from "../agents/runtime/port.ts";
 import type { Tx } from "../db.ts";
+import type { QueueClamp } from "./basis.ts";
 import { unreadInThread } from "./loaders.ts";
 import type { RunEnded } from "./seams.ts";
 import { addDelivery, endErrand, lockErrand, queueTurn, requeueOnce, settleErrand, takeOwed } from "./store.ts";
@@ -231,8 +232,12 @@ export async function endCancelled(t: Tx, runs: readonly CancelledRun[], cause: 
  *   the `done` line is delivered;
  * - an `extension` (M2, B10) → nothing here.
  * Then what is owed of that Agent in that conversation (`takeOwed`), when nothing was queued above.
+ *
+ * `clamp` (milestone 2, S0b fix round 2, item C): what every queue here is held to — the caller's override (basis.ts `queueClamp`: the
+ * port's `built` and `ERRANDS.turnsPerSide`), as the direct queue is. Left out (the seam's three arguments) it is the constants with a
+ * cap of 1. It is an extra, optional argument: the frozen `RunEnded` seam is unchanged (`satisfies`).
  */
-export const runEnded: RunEnded = async (t: Tx, run: RunErrand, end: RunEnd): Promise<RunEndedResult> => {
+export const runEnded = (async (t: Tx, run: RunErrand, end: RunEnd, clamp: QueueClamp = {}): Promise<RunEndedResult> => {
   const e = await lockErrand(t, run.errandId);
   if (!e) return { queued: null, ended: null };
   let queued: QueuedTurn | null = null;
@@ -247,7 +252,7 @@ export const runEnded: RunEnded = async (t: Tx, run: RunErrand, end: RunEnd): Pr
   const lost = async () => {
     ended = await endErrand(t, e.id, "unavailable", { cause: "lost", side: run.side });
   };
-  const again = (o: { free?: boolean } = {}) => requeueOnce(t, e.id, run.side, owedOf(run, e), o);
+  const again = (o: { free?: boolean } = {}) => requeueOnce(t, e.id, run.side, owedOf(run, e), { ...clamp, ...o });
   if (cause !== null) {
     if (finalOfInitiator) await doneLine();
     ended = await endErrand(t, e.id, "unavailable", { cause, side: run.side });
@@ -306,7 +311,7 @@ export const runEnded: RunEnded = async (t: Tx, run: RunErrand, end: RunEnd): Pr
           if (finalOfInitiator) await doneLine();
         } else if (r !== "deferred") {
           queued = r;
-          if (lateBehind) await queueTurn(t, e.id, "initiator", "late");
+          if (lateBehind) await queueTurn(t, e.id, "initiator", "late", clamp);
         }
         break;
       }
@@ -315,6 +320,6 @@ export const runEnded: RunEnded = async (t: Tx, run: RunErrand, end: RunEnd): Pr
     }
   }
   const conversationId = run.step === "opening" ? e.ownConversationId : e.conversationId;
-  if (conversationId !== null) queued ??= await takeOwed(t, { agentId: run.side === "initiator" ? e.initiatorId : e.targetId, conversationId });
+  if (conversationId !== null) queued ??= await takeOwed(t, { agentId: run.side === "initiator" ? e.initiatorId : e.targetId, conversationId }, clamp);
   return { queued, ended };
-};
+}) satisfies RunEnded;

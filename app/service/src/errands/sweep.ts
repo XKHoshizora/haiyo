@@ -5,7 +5,7 @@ import type { Config } from "../config.ts";
 import { lockConversation } from "../conversations/store.ts";
 import type { Db, Tx } from "../db.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../messages/model.ts";
-import { clampParams, heldBackSql, type Built, type QueueClamp } from "./basis.ts";
+import { clampParams, heldBackSql, queueClamp, type Built, type QueueClamp } from "./basis.ts";
 import { deliverPending, republishCards, type DeliverDeps } from "./deliver.ts";
 import type { AfterCommit } from "./seams.ts";
 import { addDelivery, endErrand, lockErrand, owedSql, requeueOnce, takeOwed } from "./store.ts";
@@ -113,9 +113,8 @@ export async function sweep(deps: SweepDeps): Promise<Swept> {
   return swept;
 }
 
-/** The clamp the sweep queues under (S0b): its `built`, and the configured `turnsPerSide`. */
-const clampOf = (deps: SweepDeps): QueueClamp =>
-  deps.built ? { built: deps.built, turnsPerSide: deps.config.errands.turnsPerSide } : { turnsPerSide: deps.config.errands.turnsPerSide };
+/** The clamp the sweep queues under (S0b): its `built`, and the configured `turnsPerSide` (basis.ts `queueClamp`, the one override). */
+const clampOf = (deps: SweepDeps): QueueClamp => queueClamp(deps.config.errands.turnsPerSide, deps.built);
 
 const deliverDeps = (deps: SweepDeps): DeliverDeps => ({
   db: deps.db,

@@ -692,7 +692,8 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   });
   let staleTimer: { stop(): Promise<void> } | undefined;
   app.addHook("onReady", async () => {
-    const recovered = await recoverRuns(deps.db, config, app.log);
+    // (Errands milestone 2, S0b: recovery queues under the same `built` as the port and the sweep — the constants.)
+    const recovered = await recoverRuns(deps.db, config, app.log, undefined, BUILT);
     if (recovered > 0) app.log.info({ recovered }, "agent runs left running by the previous start were recovered");
     if (errandsSweepsItself) sweepErrands();
     // Conversations with replies nobody has reviewed yet, and groups with flags nobody has acted on (a restart delays a review, never loses it), wait for their quiet again.
