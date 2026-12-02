@@ -6,7 +6,7 @@ import type { Tx } from "../db.ts";
 import { BUILT, type Built, type QueueClamp } from "./basis.ts";
 import { unreadInThread } from "./loaders.ts";
 import type { RunEnded } from "./seams.ts";
-import { addDelivery, endErrand, lockErrand, oweFinal, queueTurn, refuseOwed, requeueOnce, settleErrand, takeOwed } from "./store.ts";
+import { addDelivery, endErrand, lockErrand, oweFinal, queueSummary, queueTurn, refuseOwed, requeueOnce, settleErrand, takeOwed } from "./store.ts";
 import type { EndCause, ErrandRow, ErrandStep, Owed, QueuedTurn, ReportKind, RunErrand, Side } from "./types.ts";
 
 /**
@@ -448,17 +448,27 @@ export async function reportEnded(
   if (cause !== null || (end.status === "cancelled" && end.error === "access_ended")) return runEnded(t, run, end, clamp);
   const runs = final ? e.state === "done" || e.state === "ended" : e.state === "done";
   if (!runs) return { queued: await owedOfX(), ended: null };
-  // This obligation's lost runs, this one included: its runs share its endpoint (`covers_seq`); a posted page is no loss.
-  const lost = await t.query<{ n: number; covers: string | null }>(
-    `select count(*)::int as n, (select covers_seq::text from agent_runs where id = $1) as covers
+  // This obligation's lost runs, this one included: its runs share its endpoint (`covers_seq`); a posted page is no loss, nor (fix round 1,
+  // finding 8) a refusal for its owner's points (recorded on the obligation, not lost) or a run its owner's words stopped (D10: an owner's
+  // message never costs a second try).
+  const lost = await t.query<{ n: number }>(
+    `select count(*)::int as n
        from agent_runs p join agent_runs r on r.id = $1
       where p.errand_id = r.errand_id and p.agent_id = r.agent_id and p.errand_step = 'report' and p.errand_report = r.errand_report
-        and p.covers_seq = r.covers_seq and p.status in ('failed', 'cancelled') and p.errand_basis is null`,
+        and p.covers_seq = r.covers_seq and p.status in ('failed', 'cancelled') and p.errand_basis is null
+        and p.error is distinct from 'no_quota' and p.error is distinct from 'owner_spoke'`,
     [run.id],
   );
   const n = lost.rows[0]?.n ?? 1;
+  // A final its owner's press ran (its obligation stands, refused: store.ts `queueSummary` leaves it): tried again once as that press — the
+  // owner's own run — and lost again, left for the button (the refused obligation and its `no_summary` stand; no other line).
+  const refused = final && ((await t.query("select 1 from errand_owed where errand_id = $1 and side = 'initiator' and kind = 'final' and refused_at is not null", [e.id])).rowCount ?? 0) > 0;
+  if (refused) return { queued: (n < 2 ? await queueSummary(t, e.id, "initiator") : null) ?? (await owedOfX()), ended: null };
   if (n >= 2) {
-    if (final && e.state === "done") await addDelivery(t, { errandId: e.id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: "done" });
+    // Lost twice (fix round 1, finding 8): a final is recorded on its obligation as one that could not be made (`refuseOwed`: its owner's
+    // button asks for it again, nothing made up), and only then does a `done` errand close with its `done` line (D12: a closing line only
+    // after a report or a recorded refusal). A late report lost twice: nothing more, as at milestone 1.
+    if (final && (await refuseOwed(t, run.id)) && e.state === "done") await addDelivery(t, { errandId: e.id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: "done" });
     return { queued: await owedOfX(), ended: null };
   }
   await t.query(

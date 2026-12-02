@@ -245,7 +245,7 @@ describe("R1: X's final by obligation (lifted)", () => {
     expect((await reportsOf(t0.errand.id)).map((x) => x.kind)).toEqual(["interim", "final"]);
   });
 
-  test("a lost final is retried once per obligation at its endpoint (never S's later words), the errand's requeue untouched; lost again, the done line", async () => {
+  test("a lost final is retried once per obligation at its endpoint (never S's later words), the errand's requeue untouched; lost again, recorded on its obligation (the owner's button), then the done line", async () => {
     const t0 = await thread("lost");
     await settledFinal(t0);
     const endSeq = String((await readErrand(db, t0.errand.id))!.endSeq);
@@ -263,7 +263,8 @@ describe("R1: X's final by obligation (lifted)", () => {
     expect(await r.worker.runOnce()).toBe(true);
     runs = await runsOf(t0.errand.id);
     expect(runs.map((x) => x.status)).toEqual(["failed", "failed"]);
-    expect(await oweds(db, t0.errand.id)).toEqual([]);
+    // (Fix round 1, finding 8: a closing line only after a report or a recorded refusal.)
+    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, String(o.uptoSeq), o.refusedAt !== null])).toEqual([["final", endSeq, true]]);
     expect((await linesOf(t0.errand.id)).map((l) => l.code)).toEqual(["done"]);
   });
 

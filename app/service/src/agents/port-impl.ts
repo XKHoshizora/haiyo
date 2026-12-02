@@ -1951,6 +1951,12 @@ export class DbAgentPort implements AgentPort {
         if ((page.rowCount ?? 0) > 0) return { page: true };
       }
       const added = await addReport(t, { errandId: e.id, side, kind: r.errand_report, text });
+      // Fix round 1, finding 8: an ENDED errand's final closes with its ending's line, delivered as it ended — the `done` line the store's
+      // `addReport` queues with every final of X's is for a settled thread, and is taken back here, in its own transaction, before anyone
+      // could be given it. (A need for the frozen store: an option to `addReport`.)
+      if (added !== null && e.state === "ended") {
+        await t.query("delete from errand_deliveries where errand_id = $1 and owner_id = $2 and kind = 'line' and code = 'done'", [e.id, e.ownerId]);
+      }
       return { errandId: e.id, late: added !== null && r.errand_report === "late" };
     });
     if (written === null) return "refused";
