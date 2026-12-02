@@ -198,7 +198,7 @@ describe("留言 receipts (§2.5, §8.3 Sender): the service's line under the me
     toView(M.applySync(M.initial(), syncOf([group(G1, { lastSeq: messages.length, readSeq: messages.length })], messages, [...PRINCIPALS, { ...agentPrincipal(OAG, "annbot", "安的助手"), ownerId: ANN }])), { now: NOW }).convs[G1].messages;
   const RECEIPT = "安的助手 暂时不能自动回复，已告诉 小安。";
 
-  it("each receipt's text, once, after the refusal lines; a receipt of another shape is dropped", () => {
+  it("each receipt's text, once, beside the refusal lines (which stay as they were); a receipt of another shape is dropped", () => {
     const [m] = groupOf([
       wire(G1, 1, ME_ID, "@安的助手 在吗", {
         refused: [{ agentId: AG2, reason: "too_often" }],
@@ -211,10 +211,11 @@ describe("留言 receipts (§2.5, §8.3 Sender): the service's line under the me
         ],
       }),
     ]);
-    expect(m.refused).toEqual(["太频繁，稍后再试", RECEIPT]);
+    expect(m.refused).toEqual(["太频繁，稍后再试"]);
+    expect(m.receipts).toEqual([{ key: OAG, text: RECEIPT }]);
   });
 
-  it("one line per Agent, by its id: two Agents named alike (same owner) are two lines (fix round 1, finding 8)", () => {
+  it("one line per Agent, keyed by its id (W1 carried K6): two Agents named alike (same owner) are two lines with two keys", () => {
     const [m] = groupOf([
       wire(G1, 1, ME_ID, "在吗", {
         receipts: [
@@ -223,7 +224,21 @@ describe("留言 receipts (§2.5, §8.3 Sender): the service's line under the me
         ],
       }),
     ]);
-    expect(m.refused).toEqual([RECEIPT, RECEIPT]);
+    expect(m.receipts).toEqual([
+      { key: OAG, text: RECEIPT },
+      { key: AG2, text: RECEIPT },
+    ]);
+  });
+
+  it("an Agent's expiry leaves no waiting line of that Agent beside it, whichever comes first (W1 carried K6)", () => {
+    const EXPIRED = "小安 7 天内没有处理这条留言，安的助手 不会回复它了。";
+    for (const receipts of [
+      [{ agentId: OAG, state: "waiting", text: RECEIPT }, { agentId: OAG, state: "expired", text: EXPIRED }],
+      [{ agentId: OAG, state: "expired", text: EXPIRED }, { agentId: OAG, state: "waiting", text: RECEIPT }],
+    ]) {
+      const [m] = groupOf([wire(G1, 1, ME_ID, "在吗", { receipts })]);
+      expect(m.receipts).toEqual([{ key: OAG, text: EXPIRED }]);
+    }
   });
 
   // W1 carried K2 (W2 re-review #3): a re-push of my message, the SAME seq, carrying only new `receipts` — the waiting line turned into its
@@ -234,16 +249,16 @@ describe("留言 receipts (§2.5, §8.3 Sender): the service's line under the me
       syncOf([group(G1, { lastSeq: 1, readSeq: 1 })], [wire(G1, 1, ME_ID, "在吗", { receipts: [{ agentId: OAG, state: "waiting", text: RECEIPT }] })], [...PRINCIPALS, { ...agentPrincipal(OAG, "annbot", "安的助手"), ownerId: ANN }]),
     );
   it("(the held copy reads its receipt)", () => {
-    expect(toView(heldWithReceipt(), { now: NOW }).convs[G1].messages[0].refused).toEqual([RECEIPT]);
+    expect(toView(heldWithReceipt(), { now: NOW }).convs[G1].messages[0].receipts).toEqual([{ key: OAG, text: RECEIPT }]);
   });
   it("a re-pushed copy whose receipts were cleared replaces the one held: no waiting line", () => {
     const { state } = M.applyMessage(heldWithReceipt(), wire(G1, 1, ME_ID, "在吗", { receipts: [] }));
-    expect(toView(state, { now: NOW }).convs[G1].messages[0].refused).toEqual([]);
+    expect(toView(state, { now: NOW }).convs[G1].messages[0]).not.toHaveProperty("receipts");
   });
   it("a re-pushed copy carrying the expiry replaces the waiting line with the expiry alone", () => {
     const EXPIRED = "小安 7 天内没有处理这条留言，安的助手 不会回复它了。";
     const { state } = M.applyMessage(heldWithReceipt(), wire(G1, 1, ME_ID, "在吗", { receipts: [{ agentId: OAG, state: "expired", text: EXPIRED }] }));
-    expect(toView(state, { now: NOW }).convs[G1].messages[0].refused).toEqual([EXPIRED]);
+    expect(toView(state, { now: NOW }).convs[G1].messages[0].receipts).toEqual([{ key: OAG, text: EXPIRED }]);
   });
   it("a re-push of a message that never carried receipts and carries none is still not applied (unchanged)", () => {
     const held = M.applySync(M.initial(), syncOf([group(G1, { lastSeq: 1, readSeq: 1 })], [wire(G1, 1, ME_ID, "在吗")], PRINCIPALS));
@@ -253,12 +268,13 @@ describe("留言 receipts (§2.5, §8.3 Sender): the service's line under the me
 
   it("the expiry line is the service's too", () => {
     const [m] = groupOf([wire(G1, 1, ME_ID, "在吗", { receipts: [{ agentId: OAG, state: "expired", text: "小安 7 天内没有处理这条留言，安的助手 不会回复它了。" }] })]);
-    expect(m.refused).toEqual(["小安 7 天内没有处理这条留言，安的助手 不会回复它了。"]);
+    expect(m.receipts).toEqual([{ key: OAG, text: "小安 7 天内没有处理这条留言，安的助手 不会回复它了。" }]);
   });
 
   it("a message without receipts is unchanged", () => {
     const [m] = groupOf([wire(G1, 1, ME_ID, "在吗")]);
     expect(m.refused).toEqual([]);
+    expect(m).not.toHaveProperty("receipts");
     expect(m.from).toBe(ME);
   });
 });

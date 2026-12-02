@@ -614,12 +614,15 @@ function messageView(m, { alias, meId, pair, peerReadSeq, now, nameOf, agentId, 
         : [],
     // The Agents a limit kept a call of it from, and why: the service sends `refused` to the one person it is for alone — a
     // person's message to its sender, an Agent's relay to the person behind it (Messages.jsx draws it under mine and under an Agent's).
-    // Then the 留言 receipts of its calls to external Agents (§2.5: one neutral line; its expiry), the service's own lines.
-    refused: [...(Array.isArray(m.refused) ? refusedLines(m.refused, nameOf) : []), ...receiptLines(m.receipts)],
+    refused: Array.isArray(m.refused) ? refusedLines(m.refused, nameOf) : [],
     // What a social reply of my own Agent could refer to of my notes (ring 1b): only there, only mine, whatever a message carries.
     shownNotes: m.kind === "text" && socialChat && keepsOwners(m.senderId) ? shownNotesView(m.shownNotes) : [],
   };
   view.webCites = m.kind === "text" ? webCitesView(m.webCites, view.webSources, m.text ?? "") : [];
+  // The 留言 receipts of its calls to external Agents (§2.5: one neutral line; its expiry), the service's own lines, each `{key, text}` (drawn
+  // after the refusal lines); no key at all when there are none (an in-site message's view is as it was).
+  const receipts = receiptLines(m.receipts);
+  if (receipts.length > 0) view.receipts = receipts;
   if (hidden) view.hidden = true;
   // An errand's report (托办): an Agent's message the service marks `report: true`, to its owner alone, with `errand: {id, conversationId}`
   // (the errand and its thread S; app/service/README.md "Errand fields elsewhere", messages/model.ts `wireMessageSchema`, frozen). It is
@@ -928,17 +931,18 @@ function companyLineOf(system, n) {
 
 /**
  * The 留言 receipts of a message (`receipts`, sent by the service to the one reader they are for: agents/external/waiting.ts `receiptsFor`
- * through messages/read.ts, S8): the service's own line of each, one per Agent (by its id: two Agents named alike are two lines), in order.
- * Anything of another shape says nothing.
+ * through messages/read.ts, S8): the service's own line of each, one per Agent, as `{key, text}` — `key` its Agent's id, stable and unique
+ * (two Agents named alike are two lines, two keys), in the order their Agents first come. An Agent's expiry is its line, whatever waiting
+ * line of it the copy carries too (an expiry leaves no waiting line beside it). Anything of another shape says nothing.
  */
 function receiptLines(receipts) {
   if (!Array.isArray(receipts)) return [];
   const byAgent = new Map();
   for (const r of receipts) {
     if (!r || typeof r.agentId !== "string" || (r.state !== "waiting" && r.state !== "expired") || typeof r.text !== "string" || r.text === "") continue;
-    if (!byAgent.has(r.agentId)) byAgent.set(r.agentId, r.text);
+    if (!byAgent.has(r.agentId) || (r.state === "expired" && byAgent.get(r.agentId).state !== "expired")) byAgent.set(r.agentId, r);
   }
-  return [...byAgent.values()];
+  return [...byAgent.values()].map((r) => ({ key: r.agentId, text: r.text }));
 }
 
 /** 话多话少 by the service's `proactiveLevel`, with their labels (the second is the default). */

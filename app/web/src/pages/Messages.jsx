@@ -354,6 +354,12 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
               {line}
             </span>
           ))}
+          {/* 留言 receipts (external Agents), to the one reader they are for as `refused` is: one line per Agent, keyed by its id. */}
+          {(mine || agent) && (msg.receipts ?? []).map((r) => (
+            <span key={r.key} className="muted msg-refused msg-receipt" data-agent={r.key}>
+              {r.text}
+            </span>
+          ))}
           {(msg.kind === "text" || msg.kind === "image") && msg.seq !== null && msg.status !== "failed" && msg.status !== "sending" && (
             <button type="button" className="msg-action" aria-keyshortcuts="Shift+F10" onClick={() => onReply(msg)}>
               <Reply size={15} aria-hidden="true" /> 回复

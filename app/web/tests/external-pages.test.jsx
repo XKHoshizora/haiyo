@@ -48,11 +48,11 @@ const inMain = () => within(document.querySelector(".main-col"));
 const inList = () => within(document.querySelector(".list-col"));
 
 /** My Agent 小助手 (`external`: its owner's view of it, none for an in-site one), its conversation, and `run` as `GET .../run` answers. */
-async function openApp1({ external = LOCAL, run = null, extra = [], principals = [], fields = () => ({}), handlers = {} } = {}) {
+async function openApp1({ external = LOCAL, run = null, extra = [], extraMessages = [], principals = [], fields = () => ({}), handlers = {} } = {}) {
   // (`fields()`: read at each answer, so a test changes the record and an `agent` push brings it.)
   const record = () => ({ ...agentOf(AG1, external ? { model: null, external } : { model: { source: "site", id: "free-1" } }), ...fields() });
   const conv = agentConv(A1, AG1, { lastSeq: 2, readSeq: 2 });
-  const messages = [wire(A1, 1, AG1, "你好"), wire(A1, 2, ME_ID, "在吗")];
+  const messages = [wire(A1, 1, AG1, "你好"), wire(A1, 2, ME_ID, "在吗"), ...extraMessages];
   return openApp({
     sync: () => ({ ...syncOf([conv, ...extra], messages, [...PRINCIPALS, { ...agentPrincipal(), ownerId: ME_ID }, ...principals]), social: { enabled: true } }),
     api: {
@@ -128,6 +128,29 @@ describe("a group with someone else's external Agent", () => {
     app.transport.handlers.groupRuns = () => ({ runs: [slot] });
     await push(app.transport, { type: "run", conversationId: G1, agentId: AG1, run: runOf(R1, "running") });
     expect(externalLine()).toBe("已交给 Claude Code，可能要几分钟");
+  });
+
+  it("my message's 留言 receipts: one line per Agent, keyed by its id; a re-pushed expiry replaces that Agent's waiting line (W1 carried K6)", async () => {
+    const RECEIPT = "安的助手 暂时不能自动回复，已告诉 小安。";
+    const EXPIRED = "小安 7 天内没有处理这条留言，安的助手 不会回复它了。";
+    const twin = "00000000-0000-4000-8000-0000000000ba";
+    const receipts = (first) => [first, { agentId: twin, state: "waiting", text: RECEIPT }];
+    const app = await openApp1({
+      extra: [group(G1, { members: [...members, { id: twin, role: "speaker", isCreator: false }], lastSeq: 1, readSeq: 1 })],
+      principals: [annbot, { ...agentPrincipal(twin, "annbot2", "安的助手"), ownerId: ANN, external: { product: "hermes" } }],
+      extraMessages: [wire(G1, 1, ME_ID, "在吗", { receipts: receipts({ agentId: OAG, state: "waiting", text: RECEIPT }) })],
+    });
+    await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
+    const lines = () => [...timeline().querySelectorAll(".msg-receipt")].map((el) => [el.dataset.agent, el.textContent]);
+    expect(lines()).toEqual([
+      [OAG, RECEIPT],
+      [twin, RECEIPT],
+    ]);
+    await push(app.transport, { type: "message", message: wire(G1, 1, ME_ID, "在吗", { receipts: receipts({ agentId: OAG, state: "expired", text: EXPIRED }) }) });
+    expect(lines()).toEqual([
+      [OAG, EXPIRED],
+      [twin, RECEIPT],
+    ]);
   });
 
   it("its member row and 谁能看 carry its mark", async () => {
