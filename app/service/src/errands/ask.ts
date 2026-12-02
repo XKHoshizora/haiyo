@@ -14,7 +14,7 @@ import { handleOf } from "../principals/store.ts";
 import { closedBySubject, discoverable, discoverableSql, reach } from "../social/reach.ts";
 import { type AskedAgent, type AskRecord, type KeyVerdict, readRecord, saidSha256, storeRecord } from "./askback.ts";
 import { intentScored, reserveIntent } from "./judge.ts";
-import { threadsReached } from "./limits.ts";
+import { askerAdmissible, threadsReached } from "./limits.ts";
 import { ownerMayErrand } from "./owners.ts";
 import { circleOf, flagsNow } from "./recipient.ts";
 import {
@@ -39,7 +39,7 @@ import {
   type Verdict,
 } from "./resolve.ts";
 import type { AskTool } from "./seams.ts";
-import { extensionsBuilt, type Built } from "./basis.ts";
+import { BUILT, extensionsBuilt, type Built } from "./basis.ts";
 import { storeAskNames } from "./deliver.ts";
 import { continuationOf, latestReportOf, stageExtension } from "./extension.ts";
 import { addDelivery, lockErrand } from "./store.ts";
@@ -309,6 +309,12 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
     // A's daily numbers again, now under A's account row (every ask of A's takes it before its draft; ruling h): two asks on different
     // pairs cannot both take the day's last unit (the draft this transaction writes counts as promised for the next).
     if (cross && continuing === null && (await threadsReached(t, config, ask.ownerId, targetOwner, new Date()))) return { state: "limit" };
+    // Milestone 2 (S5, §5), once steps are built: B's answer threshold read at the ask, under both accounts' rows — while A's use of B's
+    // others' points today is at it (`askerAdmissible`, an answer), Y could not answer: no thread is started, and none extended, that would
+    // only end at Y's first turn → `limit` (stored, said so), nothing written. As shipped no statement is added.
+    if (cross && (deps.built?.steps ?? BUILT.steps) && (await askerAdmissible(t, config, { ownerId: ask.ownerId, targetOwnerId: targetOwner }, new Date(), { built: deps.built ?? BUILT })) !== "ok") {
+      return { state: "limit" };
+    }
     if (cross ?(await calledLastMinute(t, ask.ownerId)) >= config.agentCallerRunsPerMinute : await overLaneLimit(t, ask.ownerId, "own", config)) {
       return { state: "too_often" };
     }

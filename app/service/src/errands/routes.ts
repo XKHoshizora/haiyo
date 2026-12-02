@@ -6,6 +6,7 @@ import { perPrincipalLimit } from "../limits.ts";
 import { uuidParam } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
 import { m2Wire, ownerCardOf } from "./deliver.ts";
+import { summaryPress } from "./limits.ts";
 import { answerVault, endThread, postOpening, withdraw, type PostDeps, type VaultConsent } from "./opening.ts";
 
 // Errands (托办), lane A's route plugin (docs/design/2026-11-28-errands-plan.md, Step 0, Task 0.4; A11). Every route asks for a session
@@ -86,6 +87,24 @@ export function registerErrandRoutes(app: FastifyInstance): void {
     const outcome = out === "posted" ? ("posted" as const) : out === "redrafted" ? ("redrafting" as const) : ("ended" as const);
     return { outcome, card };
   });
+
+  /**
+   * 让 {Agent} 总结一下 (D12; S5): the owner of one side — A for X's final, B for Y's — while that side's final stands refused, at the card
+   * version the card shows → that final queued as the owner's own run (limits.ts `summaryPress`), told after commit → 200 `{ok: true}`.
+   * The presser's points cannot pay it now → the app's usual 402 `no_quota` inline, nothing queued, the button stays. Anything else → 404.
+   * Registered only once steps are built (`Deps.built`; I3's flip): as shipped the path is no route — the app's own answer to an unknown
+   * path, before any session, statement or press counted (only reports by obligation record a refused final: there is nothing to press).
+   */
+  if (app.deps.built.steps) {
+    api.post("/api/errands/:id/summary", { schema: { params: errandParams, querystring: empty, body: sendNow } }, async (req) => {
+      const me = await admit(req);
+      const { config, db } = app.deps;
+      const queued = await db.tx((t) => summaryPress(t, config, { errandId: req.params.id, by: me, version: req.body.version, now: new Date(), built: app.deps.built }));
+      if (queued === null) throw notFound();
+      app.deps.errands.afterCommit(req.params.id, { queued });
+      return { ok: true as const };
+    });
+  }
 
   /** 结束: A or B, while the thread is `open` (opening.ts `endThread`). */
   api.post("/api/errands/:id/end", { schema: { params: errandParams, querystring: empty, body: empty } }, async (req) => {

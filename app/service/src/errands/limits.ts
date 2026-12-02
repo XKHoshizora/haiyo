@@ -1,8 +1,23 @@
 import { lockAccount, MICRO_PER_POINT, nextSiteMidnight, siteDayStart } from "../accounts/store.ts";
+import type { EndedRuns } from "../agents/group-leave.ts";
+import { lockAgent, lockAgents } from "../agents/store.ts";
 import type { Config } from "../config.ts";
+import { lockConversation } from "../conversations/store.ts";
 import type { Queryable, Tx } from "../db.ts";
+import { AppError } from "../errors.ts";
+import { classOfCall } from "../metering/admit.ts";
 import { othersLimitOf, OWN_KEY_NOMINAL_MICRO } from "../metering/others.ts";
-import type { ErrandRow } from "./types.ts";
+import { room, type PayClass } from "../metering/pool.ts";
+import { maxCostMicro } from "../metering/prices.ts";
+import { lockPots, readParts } from "../metering/wallet.ts";
+import { resolveModel, type Resolved } from "../models/resolve.ts";
+import { BUILT, type Built } from "./basis.ts";
+import { bumpCard, closeOpenedErrand, m2Wire, type TargetLineCode } from "./deliver.ts";
+import { cardVersion, endErrand, lockErrand, queueSummary } from "./store.ts";
+import type { EndCause, ErrandRow, LineCode, QueuedTurn, Side } from "./types.ts";
+
+/** Whether X's steps are built (basis.ts; absent: the constants) — what lifts milestone 2's limits. */
+const stepsBuilt = (built: Pick<Built, "steps"> = BUILT): boolean => built.steps;
 
 /**
  * Errands (托办), lane A, A5: the daily numbers (docs/design/2026-11-28-errands-plan.md, A5; v2 §4; T11, T12, T33; X9). Two kinds:
@@ -76,22 +91,171 @@ async function askerUseToday(q: Queryable, config: Pick<Config, "siteTimezone">,
  * settled is the one measure of `metering/others.ts` restricted to those runs: settled charges today, plus the nominal count of a chain on a
  * provider's model admitted today. A's ordinary chats with B's Agents are no errand's and count toward neither number. The seam's type
  * (Step 0) has no `o`: the report's call needs it added (lane report).
+ *
+ * Milestone 2 (S5, §5): Y's answer is admitted while A's use of B's others' points today is below 0.85 × ⌊N × 0.5⌋ (127.5 of N 300) and
+ * Y's final (any report of Y's) below the whole share (150) — admission thresholds, nothing reserved (an answer admitted below runs to its
+ * end). `o.built` (absent: the constants): once steps are built the count of answers refuses nothing (see below). B's N itself is
+ * admission's own check (metering/admit.ts `othersAdmissible`).
  */
 export async function askerAdmissible(
   t: Tx,
   config: Pick<Config, "errands" | "others" | "siteTimezone">,
-  errand: ErrandRow,
+  errand: Pick<ErrandRow, "ownerId" | "targetOwnerId">,
   now: Date,
-  o: { kind?: "answer" | "report" } = {},
+  o: { kind?: "answer" | "report"; built?: Built } = {},
 ): Promise<"ok" | "asker_share" | "asker_turns"> {
   const E = config.errands;
   await lockAccount(t, errand.targetOwnerId);
   const used = await askerUseToday(t, config, errand.ownerId, errand.targetOwnerId, now);
   const report = o.kind === "report";
-  if (!report && used.turns >= E.askerTurnsPerDay) return "asker_turns";
+  // Milestone 2 (S5, §5; O1: no count caps as product rules): once steps are built a thread runs to its far fuse (20 answers a side), so
+  // the count of answers (`askerTurnsPerDay`, removed at I3's flip) refuses nothing — B's answer threshold is the share alone. As shipped
+  // (the constants) it is milestone 1's.
+  if (!report && !stepsBuilt(o.built) && used.turns >= E.askerTurnsPerDay) return "asker_turns";
   const n = await othersLimitOf(t, config, errand.targetOwnerId);
   // ⌊N × askerShare⌋ points, in micro-points.
   const shareMicro = ((n * ppm(E.askerShare)) / (PPM * MICRO_PER_POINT)) * MICRO_PER_POINT;
   const over = report ? used.micro >= shareMicro : used.micro * PPM >= ppm(E.askerTurnShare) * shareMicro;
   return over ? "asker_share" : "ok";
+}
+
+// ---------- Milestone 2 (S5, §5): A's spending — X's step only while A's pots cover it and one final page.
+
+/**
+ * Whether A's pots cover X's step (§5, "A's spending"): checked at the step's admission, under A's account lock (`lockPots`; the caller —
+ * the admission of X's `step` or `extension` run, R lane — holds the run's row; lock order: the run's row, then the account), against the
+ * step's hold `o.stepHoldMicro` (what admission will hold for it: `maxCostMicro` of its input bound, plus its last call's room) plus ONE
+ * final page's hold on the same model: its thread at most `stepThreadWeight` (a weight unit is at most 3 utf-8 bytes, tokens.ts `weight`;
+ * at most what the model's context leaves beside the page's output) and its output `reportOutputTokens` (at most the model's own). The pots
+ * are read by the model's class (admission's `classOfCall` rule: a free-tier model the free allowance then the balance, a paid-tier one
+ * the balance alone), beside everything A's other running runs hold (`readParts`, the run `o.runId` aside): `ok` while the step and the
+ * page fit in that room (pool.ts `room`), else `points_self` — the caller then stops the thread with it (`stopByLimit(…, "points")`: A
+ * reads `points_self`, B `peer_stopped`). A check, not a reservation: A's own chat can still spend the rest, and X's final is then refused
+ * (`no_summary`, 「让 {X} 总结一下」). On A's own provider key nothing is debited and nothing is checked → `ok`. As shipped (steps not built,
+ * `o.built` absent: the constants) → `ok` with not one statement.
+ */
+export async function stepCovered(
+  t: Tx,
+  config: Pick<Config, "errands" | "freeDailyMicro" | "siteTimezone">,
+  o: {
+    ownerId: string;
+    runId: string | null;
+    resolved: Pick<Resolved, "source" | "tier" | "price" | "call" | "contextTokens">;
+    stepHoldMicro: bigint;
+    now: Date;
+    built?: Built;
+  },
+): Promise<"ok" | "points_self"> {
+  if (!stepsBuilt(o.built) || o.resolved.source === "provider") return "ok";
+  const cls: PayClass = o.resolved.tier === "free" ? "AB" : "B";
+  const { pots } = await lockPots(t, config, o.ownerId, o.now);
+  const parts = await readParts(t, o.ownerId, o.runId);
+  const E = config.errands;
+  const output = Math.min(o.resolved.call.maxOutputTokens, E.reportOutputTokens);
+  const input = Math.max(0, Math.min(3 * E.stepThreadWeight, o.resolved.contextTokens - output));
+  const page = maxCostMicro({ price: o.resolved.price, call: { ...o.resolved.call, maxOutputTokens: output } }, input);
+  return o.stepHoldMicro + page <= room(pots, parts, cls) ? "ok" : "points_self";
+}
+
+// ---------- Milestone 2 (S5; §4's table "What each owner reads, by cause"): a limit that stops the thread says so to each owner.
+
+/**
+ * The limits that stop an open thread (§4, §5): `points` A's own points (X's step not covered: `stepCovered`); `share` A's share of B's
+ * others' points (Y's answer refused `asker_share`); `others_limit` B's N (Y's answer refused by admission's `OthersLimit`); `privacy` a
+ * privacy check that cannot run (the judge's daily number: `reveals` not counted).
+ */
+export type LimitCause = "points" | "share" | "others_limit" | "privacy";
+
+/**
+ * What each limit ends with: the ending's cause and side (store.ts `endErrand`, milestone 1's own: the line it writes for A is `m1`), and
+ * at milestone 2 what A reads instead (`a`, null: the same) and B's closing line (`b`).
+ */
+const STOPS: Record<LimitCause, { cause: EndCause; side?: Side; m1: LineCode; a: LineCode | null; b: TargetLineCode }> = {
+  points: { cause: "money", m1: "unavailable_self", a: "points_self", b: "peer_stopped" },
+  share: { cause: "asker_share", side: "target", m1: "unavailable_other", a: "share_self", b: "stopped_b" },
+  others_limit: { cause: "others_limit", side: "target", m1: "unavailable_other", a: null, b: "stopped_b" },
+  privacy: { cause: "judge", m1: "unavailable_self", a: "privacy_spent", b: "peer_stopped" },
+};
+
+/**
+ * Errand `errandId` stopped by limit `cause`, in the caller's transaction (under the locks it holds; `endErrand` takes the errand's row
+ * and then its active runs — a run's admission holds the run's row and the errand's first): ended `unavailable` with the cause and side of
+ * milestone 1 (`STOPS`; the stored reason, its runs cancelled or marked, A's line — exactly what admission's refusal writes today). Once
+ * built (`m2Wire`), the real reason to the owner it concerns (§4): A's line is `points_self` / `share_self` / `privacy_spent` (B's N: A's
+ * `unavailable_other`, as today; one statement, the line not yet delivered), then the closing (deliver.ts `closeOpenedErrand`): both finals
+ * owed — each side's final, or its `no_summary` line when it cannot be paid —, B's line (`peer_stopped`: never A's reason; `stopped_b`: Y
+ * could not go on), the cards made visible with the ending's one version raise; each closing line is held until its side's final or
+ * refusal (`CLOSING_HELD`). What the ending ended (`EndedRuns`) for `AfterCommit` after commit; null, writing nothing, for an errand that
+ * is not live. Counts and codes only; nothing logged here.
+ */
+export async function stopByLimit(t: Tx, errandId: string, cause: LimitCause, built: Built = BUILT): Promise<EndedRuns | null> {
+  const s = STOPS[cause];
+  const ended = await endErrand(t, errandId, "unavailable", { cause: s.cause, ...(s.side ? { side: s.side } : {}) });
+  if (ended === null || !m2Wire(built)) return ended;
+  if (s.a !== null) {
+    await t.query(
+      `update errand_deliveries d set code = $3 from errands e
+        where d.errand_id = $1 and e.id = d.errand_id and d.owner_id = e.owner_id and d.kind = 'line' and d.code = $2 and d.message_id is null`,
+      [errandId, s.m1, s.a],
+    );
+  }
+  await closeOpenedErrand(t, errandId, { line: s.b, built });
+  return ended;
+}
+
+// ---------- Milestone 2 (S5; D12): 「让 {Agent} 总结一下」 — the owner's press of a final that could not be paid.
+
+/**
+ * `POST /api/errands/:id/summary {version}` (D12; routes.ts): the press of `by`, the owner of one side — A (X's final; a same-owner thread
+ * has one final in all, X's) or B (Y's final) — on the card showing `version` (the errand's card version, store.ts `cardVersion`), while
+ * that side's final stands refused. One transaction, in End's order: S's row → both Agents' rows → the errand's; then that side's final
+ * queued as THE OWNER'S OWN run (store.ts `queueSummary`: lane `own`, owner and caller the presser, covering the frozen end; the refusal
+ * stays until the report is written, so the button goes with the report); then — the money of admission, read now so that a press that
+ * cannot be paid is answered at once (D12: "Refused again → the app's usual inline points error, the button stays") — on a site model the
+ * presser's pots by the model's class under the account lock (`classOfCall`, admission's rule): nothing left → throws the app's 402
+ * `no_quota` with `reason` (`free_and_balance` with `resetsAt` on a free-tier model, `balance` on a paid one), as admission does, and the
+ * transaction rolls back: nothing queued, the version as it was. On the owner's own provider key nothing is checked. Then the card's
+ * change made visible (`bumpCard`: the version raised, the push marked — the card's `summary` is `running`). Null (the route's
+ * `not_found`), changing nothing: steps not built (as shipped the route is no route), no S, not that side's owner, another version, no
+ * refused final for that side, that side's Agent busy in S (pressed again while it runs). Locks: S → Agents → the errand → the run it writes
+ * → the account.
+ */
+export async function summaryPress(
+  t: Tx,
+  config: Pick<Config, "siteModels" | "providerKeySecret" | "providerDefaultMaxOutputTokens" | "reasoningAllowanceTokens" | "freeDailyMicro" | "siteTimezone">,
+  o: { errandId: string; by: string; version: number; now: Date; built?: Built },
+): Promise<QueuedTurn | null> {
+  const built = o.built ?? BUILT;
+  if (!stepsBuilt(built)) return null;
+  const head = await t.query<{ conversation_id: string | null; initiator_id: string; target_id: string }>(
+    "select conversation_id, initiator_id, target_id from errands where id = $1",
+    [o.errandId],
+  );
+  const h = head.rows[0];
+  if (!h || h.conversation_id === null) return null;
+  if ((await lockConversation(t, h.conversation_id)) === null) return null;
+  await lockAgents(t, [h.initiator_id, h.target_id]);
+  const e = await lockErrand(t, o.errandId);
+  if (!e || e.conversationId === null) return null;
+  const side: Side | null = o.by === e.ownerId ? "initiator" : o.by === e.targetOwnerId ? "target" : null;
+  if (side === null || (await cardVersion(t, e.id)) !== o.version) return null;
+  const queued = await queueSummary(t, e.id, side);
+  if (queued === null) return null;
+  const agentId = side === "initiator" ? e.initiatorId : e.targetId;
+  let resolved: Resolved | null = null;
+  try {
+    resolved = await resolveModel(t, config, { ...(await lockAgent(t, agentId, e.conversationId)), reasoning: "none" });
+  } catch {
+    // (A key that cannot be read, or no model: the run's own begin says so, as for any run.)
+    resolved = null;
+  }
+  if (resolved !== null && resolved.source === "site") {
+    const free = resolved.tier === "free";
+    const { pots } = await lockPots(t, config, o.by, o.now);
+    if ((await classOfCall(t, { freeTier: free, freeLeft: pots.A, balance: pots.B })) === null) {
+      throw new AppError(402, "no_quota", free ? { reason: "free_and_balance", resetsAt: nextSiteMidnight(o.now, config.siteTimezone).toISOString() } : { reason: "balance" });
+    }
+  }
+  await bumpCard(t, e.id, built);
+  return queued;
 }

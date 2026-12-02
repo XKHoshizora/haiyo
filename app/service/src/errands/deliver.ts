@@ -65,6 +65,11 @@ const ENDING: ReadonlySet<string> = new Set<LineCode>([
   "needs_approval",
   "unavailable_other",
   "unavailable_self",
+  // Milestone 2 (S5): what A reads instead of `unavailable_self` / `unavailable_other` when a limit stopped the thread (limits.ts
+  // `stopByLimit`; never written as shipped).
+  "points_self",
+  "share_self",
+  "privacy_spent",
 ]);
 
 /**
