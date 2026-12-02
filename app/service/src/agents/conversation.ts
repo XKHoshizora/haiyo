@@ -3,7 +3,7 @@ import { lockAccount } from "../accounts/store.ts";
 import type { Config } from "../config.ts";
 import type { Change } from "../conversations/events.ts";
 import { currentMembership, lockConversation, VISIBLE_JOIN } from "../conversations/store.ts";
-import { effectiveTurns, type Built } from "../errands/basis.ts";
+import { effectiveTurns, queueClamp, type Built } from "../errands/basis.ts";
 import { postTurn, type TurnPosted } from "../errands/engine.ts";
 import { claimTurn, endClosed, endErrand, lockErrand } from "../errands/store.ts";
 import type { ErrandStep } from "../errands/types.ts";
@@ -550,7 +550,9 @@ export async function postAsAgent(
   // (S0b, errands/basis.ts `effectiveTurns`: 1 a side until steps are built, whatever `turnsPerSide` says).
   if (claim !== null) {
     const capped = { errands: { ...config.errands, turnsPerSide: effectiveTurns(config.errands.turnsPerSide, built) } };
-    return { message, duplicate: false, triggered, errand: await postTurn(t, claim, capped) };
+    // (Errands milestone 2, R1 fix round 2, finding 2: the clamp too — once reports go by obligation the settling owes X's final at the
+    // endpoint it froze, `oweFinals`; clamped, `postTurn` owes it as milestone 1 did, the same statements.)
+    return { message, duplicate: false, triggered, errand: await postTurn(t, claim, capped, queueClamp(config.errands.turnsPerSide, built)) };
   }
   return { message, duplicate: false, triggered };
 }

@@ -7,6 +7,7 @@ import type { Db, Tx } from "../db.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../messages/model.ts";
 import { clampParams, heldBackSql, queueClamp, type Built, type QueueClamp } from "./basis.ts";
 import { deliverPending, republishCards, type DeliverDeps } from "./deliver.ts";
+import { refuseReports, reportsBuilt } from "./engine.ts";
 import type { AfterCommit } from "./seams.ts";
 import { addDelivery, endErrand, lockErrand, owedSql, requeueOnce, takeOwed } from "./store.ts";
 import type { EndCause, EndReason, ErrandRow, Side } from "./types.ts";
@@ -199,6 +200,15 @@ async function switches(deps: SweepDeps, on: boolean, swept: Swept): Promise<voi
       const settled = await deps.db.tx(async (t) => {
         const e = await lockForEnding(t, h);
         if (!e || e.state !== "done" || (e.initiatorOwed === null && e.targetOwed === null)) return false;
+        // Milestone 2 (R1 fix round 2: a report obligation goes only with its post or a recorded refusal that tells its owner): once reports
+        // go by obligation, X's final and late reports owed here are recorded REFUSED with their lines (engine.ts `refuseReports`: the
+        // final's `done` line, a late one's `late_spent`) — the owner's button asks for the final again once the switch is back. Clamped:
+        // milestone 1's outcome, the same statements.
+        if (reportsBuilt(deps.built)) {
+          await refuseReports(t, e);
+          await t.query("delete from errand_owed where errand_id = $1 and side = 'target'", [e.id]);
+          return true;
+        }
         await t.query("delete from errand_owed where errand_id = $1", [e.id]);
         if (e.initiatorOwed === "final") {
           const final = await t.query("select 1 from errand_reports where errand_id = $1 and side = 'initiator' and kind = 'final'", [e.id]);

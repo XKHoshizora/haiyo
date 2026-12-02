@@ -48,7 +48,7 @@ import {
 } from "./context.ts";
 import { maxCallsOf } from "./replay.ts";
 import { contextBudget, holdsNewest, minimalTokens, partText, type ContextEntry } from "./runtime/context.ts";
-import { coveredSince, loadOpening, loadReport, pageBefore, type OpeningLoad } from "../errands/loaders.ts";
+import { coveredSince, loadOpening, loadReport, pageBefore, type OpeningLoad, type ReportLoad, type ReportRange } from "../errands/loaders.ts";
 import { FINAL_LINE, RESULT_FRAMING_BYTES } from "./runtime/loop.ts";
 import { openingText, postAsAgent, standingAcknowledgement, type AgentReply } from "./conversation.ts";
 import { namePartCalls } from "./mentions.ts";
@@ -254,6 +254,12 @@ const ACCESS_ENDED: RunEnd = { status: "cancelled", error: "access_ended" };
 const NOTHING_NEW: RunEnd = { status: "done" };
 /** The model's context cannot hold the owner's newest message (`holdsNewest`): no call is made. */
 const TOO_SMALL: RunEnd = { status: "failed", error: "context_too_small" };
+/**
+ * Errands milestone 2 (R1 fix round 2, finding 5): the smallest page X's report by obligation is shrunk to (weight; `stepThreadWeight` when
+ * that is smaller) before it is given up as `context_too_small` (`pagedReportPlan`). Its running summary is at most `reportOutputTokens`: a
+ * model that cannot hold this page beside it and the disclosed set cannot make the report at all.
+ */
+const REPORT_PAGE_FLOOR = 500;
 /** The provider's saved key cannot be opened (`KeyUnreadableError`): as a refused key, its owner must save it again. */
 const KEY_UNREADABLE: RunEnd = { status: "failed", error: "provider_rejected" };
 /** The Agent's model does not resolve (`resolveModel` null: off its provider's list, no longer configured): not retryable. */
@@ -643,22 +649,24 @@ async function lockOwedHere(t: Tx, agentId: string, conversationId: string): Pro
 }
 
 /**
- * Milestone 2 (R1, D12; fix round 1, finding 10): a run of errand `errand`'s TARGET in its thread `conversationId` may end the errand, and
- * an ending owes X's final and queues it (engine.ts `oweFinals` → `takeOwed` for X there). So, once reports go by obligation, the errands
- * that owe X something in S are locked here too — with the run's own Agent's (`lockOwedHere`'s reading, both Agents in one statement, in id
- * order), before the run's row and the account — and `takeOwed` finds them held, never taken after the account. Otherwise `lockOwedHere`.
+ * Milestone 2 (R1, D12; fix round 2, finding 10): once reports go by obligation, a run of errand `errandId` in conversation `conversationId`
+ * may — at its admission (an answer refused for its asker's or its owner's number, a final refused for its owner's points), at its end or at
+ * its recovery — end its errand or record a refusal, and then owe X's final and take what X owes there (engine.ts `oweFinals`,
+ * `reportEnded` → `takeOwed`), whose candidates are any errand of S that owes either Agent anything, X's as initiator AND as target (S is
+ * the pair's one conversation: every errand there is between these two Agents). So every errand lock that needs is taken HERE, in ONE
+ * statement in id order — the run's own errand and every errand of S that owes something — after the conversation's and the Agent's rows
+ * and BEFORE the run's row and the account (basis.ts's order: … → the errand → runs → accounts); `takeOwed` then finds them held, never
+ * one taken after the account. A run outside its errand's S (an opening, in A's own conversation) locks its errand alone here. Clamped:
+ * nothing (milestone 1's statements and locks).
  */
-async function lockOwedOfRun(t: Tx, agentId: string, conversationId: string, errand: ErrandRow | null, built?: Built): Promise<boolean> {
-  if (errand === null || !reportsBuilt(built) || agentId !== errand.targetId || errand.conversationId !== conversationId) return lockOwedHere(t, agentId, conversationId);
-  // (What it returns is read only for a run of no errand, `errandAfterEnd`: here any row.)
-  const { rowCount } = await t.query(
+async function lockThreadOf(t: Tx, conversationId: string, errandId: string | null | undefined, built?: Built): Promise<void> {
+  if (!reportsBuilt(built) || errandId === null || errandId === undefined) return;
+  await t.query(
     `select e.id from errands e
-      where (e.initiator_id = any($3::uuid[]) and ${owedSql("initiator")} is not null and (e.own_conversation_id = $2 or e.conversation_id = $2))
-         or (e.target_id = $1 and ${owedSql("target")} is not null and e.conversation_id = $2)
+      where e.id = $2 or (e.conversation_id = $1 and (${owedSql("initiator")} is not null or ${owedSql("target")} is not null))
       order by e.id for update`,
-    [agentId, conversationId, [agentId, errand.initiatorId]],
+    [conversationId, errandId],
   );
-  return (rowCount ?? 0) > 0;
 }
 
 /**
@@ -692,7 +700,9 @@ const admittedSql = (report: string): string => `
          end
      and ($3::boolean or r.errand_step not in ('step', 'answer') or r.errand_thread_seq = e.thread_seq)`;
 const ADMITTED = admittedSql("(e.state = 'open' or (e.state = 'done' and r.errand_report in ('final', 'late')))");
-const ADMITTED_BY_OBLIGATION = admittedSql(`(e.state = 'open' or (e.state = 'done' and r.errand_report in ('final', 'late'))
+// (Fix round 2, finding 2: X's final on a `done` errand too only at the frozen endpoint — `covers_seq` = `end_seq` — never one queued past it.)
+const ADMITTED_BY_OBLIGATION = admittedSql(`(e.state = 'open'
+                                   or (e.state = 'done' and (r.errand_report = 'late' or (r.errand_report = 'final' and r.covers_seq = e.end_seq)))
                                    or (e.state = 'ended' and r.errand_report = 'final' and r.covers_seq = e.end_seq))`);
 
 /**
@@ -879,11 +889,13 @@ export class DbAgentPort implements AgentPort {
       // still gets its one outcome: X's `final` the `done` line, its marker cleared (the engine's rule for a report that will not be
       // written, `endCancelled`, as a pause gives it). Read only when such an errand is here: ordinary work pays nothing.
       if (settled.length > 0) {
+        // (R1 fix round 2: once reports go by obligation, X's report ticket cancelled here is recorded refused from the run — its id read.)
+        const lifted = reportsBuilt(this.deps.built);
         const cancelling = await t.query<CancelledRun>(
-          "select r.agent_id, r.errand_id, r.errand_step, r.errand_report from agent_runs r where r.id = any($1::uuid[]) and r.errand_id = any($2::uuid[]) and r.status = 'queued'",
+          `select ${lifted ? "r.id, " : ""}r.agent_id, r.errand_id, r.errand_step, r.errand_report from agent_runs r where r.id = any($1::uuid[]) and r.errand_id = any($2::uuid[]) and r.status = 'queued'`,
           [ids, settled],
         );
-        await endCancelled(t, cancelling.rows, "switch", { withSide: false });
+        await endCancelled(t, cancelling.rows, "switch", { withSide: false, ...(lifted ? { built: this.deps.built } : {}) });
         for (const id of new Set(cancelling.rows.map((c) => c.errand_id!))) errands.push({ errandId: id });
       }
       const ended = await t.query<RunRow & { owner_id: string; conversation_id: string }>(
@@ -1015,6 +1027,7 @@ export class DbAgentPort implements AgentPort {
    */
   private async lockRun(t: Tx, run: RunTicket): Promise<{ agent: AgentRow; state: RunState; errand: ErrandRow | null }> {
     const agent = await lockAgent(t, run.agentId, run.conversationId);
+    await this.lockThread(t, run);
     const errand = await this.errandOf(t, run);
     const state = await t.query<RunState>(`select ${RUN_STATE} from agent_runs where id = $1 for update`, [run.id]);
     // Ended elsewhere meanwhile (another instance's recovery, or the stale-run sweep): nothing more of it is done here.
@@ -1030,6 +1043,17 @@ export class DbAgentPort implements AgentPort {
    */
   private errandOf(t: Tx, run: RunTicket): Promise<ErrandRow | null> {
     return lockErrandOf(t, run.id, this.flags.get(run.id)?.errandId);
+  }
+
+  /**
+   * Milestone 2 (R1; fix round 2, finding 10): once reports go by obligation, the errand locks an errand run's admission, end or refusal may
+   * need (`lockThreadOf`), taken before its errand's own lock is read and before its row — nothing clamped, nothing for an ordinary run.
+   */
+  private async lockThread(t: Tx, run: RunTicket): Promise<void> {
+    if (!reportsBuilt(this.deps.built)) return;
+    const known = this.flags.get(run.id)?.errandId;
+    const id = known !== undefined ? known : ((await t.query<{ errand_id: string | null }>("select errand_id from agent_runs where id = $1", [run.id])).rows[0]?.errand_id ?? null);
+    await lockThreadOf(t, run.conversationId, id, this.deps.built);
   }
 
   /** The row read under its lock names the errand the claim read (it is written once): anything else is a fault, never acted on. */
@@ -1548,9 +1572,8 @@ export class DbAgentPort implements AgentPort {
       let admission;
       // Errands (B6a): Y's answer for another owner's errand meets its asker's numbers too (`askerAdmissible`, under B's account lock).
       const asker = state.errand_step === "answer" && state.lane === "others" && errand !== null ? this.askerHook(t, errand) : undefined;
-      // (Fix round 1, finding 10: a refusal of that answer below ends the errand and owes X's final — X's owed errands in S are locked
-      // now, before the account admission takes.)
-      if (asker !== undefined && errand !== null && reportsBuilt(this.deps.built)) await lockOwedOfRun(t, run.agentId, run.conversationId, errand, this.deps.built);
+      // (Fix round 2, finding 10: a refusal of that answer below ends the errand and owes X's final, and X's final refused for its owner's
+      // points takes what X owes — every errand lock those need was taken by `lockRun`, before the run's row and the account.)
       try {
         // (The day its owner's number is read for is the day it is under the account lock, not the day `begin` started on.)
         admission = await admitRun(t, config, run.id, run.ownerId, resolved, held, () => new Date(), lastCall, asker);
@@ -1840,28 +1863,96 @@ export class DbAgentPort implements AgentPort {
       maxWeight: config.errands.stepThreadWeight,
     };
     const before = paged ? await pageBefore(t, run.id) : null;
-    const input = paged
-      ? await loadReport(t, { ...range, whole: true, after: before !== null ? before.after : kind === "final" ? null : await coveredSince(t, errand.id), from: before?.from ?? null })
-      : await loadReport(t, range);
+    if (paged) return this.pagedReportPlan(t, run, agent, state, errand, now, { resolved, key, ratio, planned, covers, kind, range, before });
+    const input = await loadReport(t, range);
     // Fix round 3, ruling 3: a report with nothing new in its range (what came since the previous report's endpoint) is never started: no
     // call, no row, a late one's slot unspent — e.g. a late one owed behind a final queued again after a restart, which read B's words
-    // already. It ended doing all it was for. (A side's first report always holds the opening.) Milestone 2: never a final (D12: an empty
-    // suffix never suppresses one — it reads the whole thread, and the opening is its own item).
-    // (By obligation a late one reads past what the reports cover even before X's first is written — its final refused: nothing new.)
-    if (input.thread.length === 0 && !(paged && kind === "final")) return { end: input.since !== null || paged ? NOTHING_NEW : BUSY };
+    // already. It ended doing all it was for. (A side's first report always holds the opening.)
+    if (input.thread.length === 0) return { end: input.since !== null ? NOTHING_NEW : BUSY };
     // Fix round 4, item 4: what this run is given — the endpoint of its range read whole (`ReportLoad.endpoint`) — is what its row will
     // cover (loaders.ts `reportEndSql`), recorded on the run (a report holds no turn: `errand_thread_seq` is free for it). Written again by
     // a later attempt of the same begin, from the same range.
-    // By obligation (fix round 1): a final queued past its frozen endpoint covers that endpoint (`covers_seq`, finding 2), as `oweFinals`
-    // would have queued it — its pages, retries and report row read and count it there; and how far a page went into the message after its
-    // endpoint (`ReportLoad.cut`, finding 5) is kept on the run as `errand_turn` (free for a report: it holds no turn) for the next page.
-    if (paged) await t.query("update agent_runs set errand_thread_seq = $2, covers_seq = $3, errand_turn = $4 where id = $1", [run.id, input.endpoint, range.upTo, input.cut]);
-    else await t.query("update agent_runs set errand_thread_seq = $2 where id = $1", [run.id, input.endpoint]);
+    await t.query("update agent_runs set errand_thread_seq = $2 where id = $1", [run.id, input.endpoint]);
     const owner = await t.query<{ display_name: string }>("select display_name from principals where id = $1", [agent.ownerId]);
+    const loaded = this.reportLoaded(agent,owner.rows[0]!.display_name, state, input, null, resolved, planned, covers, now, config.siteTimezone);
+    if (!holdsNewest(loaded.entries, loaded.budget, loaded.planRatio)) return { end: TOO_SMALL };
+    const basis = basisOf(state, agent, levelOf(agent, state.lane, false));
+    return { basis, resolved, key, ratio, covers, loaded, offer: null, reserved: 0, withoutTools: null, tools: null, told: false, forOthers: false, social: null };
+  }
+
+  /**
+   * Milestone 2 (R1, D12): `reportPlan` for X's final or late report by obligation — ONE page of its whole range (`loadReport` whole: a final
+   * from the errand's opening, a late from what the reports cover, a later page from where the obligation's previous page ended,
+   * `pageBefore`), carrying what the pages before came to (the running summary, given WHOLE: context assembly would drop the older entry
+   * first, and the page would be summarised as if it were the first — fix round 1, finding 5).
+   * Fix round 2, finding 5 (a report obligation is never dropped): a page whose request does not fit its model's context is SHRUNK — read
+   * again at half the weight, down to the smallest page (`REPORT_PAGE_FLOOR`, or `stepThreadWeight` when that is smaller); only when even
+   * that cannot fit does it end `context_too_small`, and then its obligation is recorded refused with its line (engine.ts `reportEnded`),
+   * never ended bare. An empty range never suppresses a final (the opening is its own item); a late one with nothing new ends `NOTHING_NEW`.
+   */
+  private async pagedReportPlan(
+    t: Tx,
+    run: RunTicket,
+    agent: AgentRow,
+    state: RunState,
+    errand: ErrandRow,
+    now: Date,
+    p: {
+      resolved: Resolved;
+      key: string;
+      ratio: number;
+      planned: number;
+      covers: number;
+      kind: ReportKind;
+      range: ReportRange;
+      before: { after: number; from: number | null; summary: string } | null;
+    },
+  ): Promise<{ end: RunEnd } | FirstPlan> {
+    const { config } = this.deps;
+    const { resolved, planned, covers, kind, range, before } = p;
+    const after = before !== null ? before.after : kind === "final" ? null : await coveredSince(t, errand.id);
+    const owner = await t.query<{ display_name: string }>("select display_name from principals where id = $1", [agent.ownerId]);
+    const floor = Math.min(range.maxWeight, REPORT_PAGE_FLOOR);
+    for (let weight = range.maxWeight; ; weight = Math.max(floor, Math.floor(weight / 2))) {
+      const input = await loadReport(t, { ...range, maxWeight: weight, whole: true, after, from: before?.from ?? null });
+      // (By obligation a late one reads past what the reports cover even before X's first is written — its final refused: nothing new.)
+      if (input.thread.length === 0 && kind !== "final") return { end: NOTHING_NEW };
+      const loaded = this.reportLoaded(agent,owner.rows[0]!.display_name, state, input, before, resolved, planned, covers, now, config.siteTimezone);
+      const fits =
+        holdsNewest(loaded.entries, loaded.budget, loaded.planRatio) && (before === null || loaded.entries.reduce((n, e) => n + minimalTokens(e, loaded.planRatio), 0) <= loaded.budget);
+      if (fits) {
+        // What the page gives is what its run covers (fix round 4, item 4: `errand_thread_seq`); a final queued past its frozen endpoint
+        // covers that endpoint (`covers_seq`, fix round 1, finding 2); how far the page went into the message after its endpoint
+        // (`ReportLoad.cut`, fix round 1, finding 5) is kept as `errand_turn` (free for a report: it holds no turn) for the next page.
+        await t.query("update agent_runs set errand_thread_seq = $2, covers_seq = $3, errand_turn = $4 where id = $1", [run.id, input.endpoint, range.upTo, input.cut]);
+        const basis = basisOf(state, agent, levelOf(agent, state.lane, false));
+        return { basis, resolved, key: p.key, ratio: p.ratio, covers, loaded, offer: null, reserved: 0, withoutTools: null, tools: null, told: false, forOthers: false, social: null };
+      }
+      if (weight <= floor) return { end: TOO_SMALL };
+    }
+  }
+
+  /**
+   * A report's request (plan B9; R1): the system text `reportSystemText` over `input` (the disclosed set at the run's revision and the page's
+   * thread) and its turns — the fixed `REPORT_TURN`, and for a later page of a report by obligation the running summary `before` as X's own
+   * answer to it first — with the budget its model's context leaves.
+   */
+  private reportLoaded(
+  agent: AgentRow,
+  ownerName: string,
+  state: Pick<RunState, "errand_report">,
+  input: ReportLoad,
+  before: { summary: string } | null,
+  resolved: Resolved,
+  planned: number,
+  covers: number,
+  now: Date,
+  timeZone: string,
+): LoadedContext {
     const names = input.disclosed.names;
     const system = reportSystemText(
       agent,
-      { displayName: owner.rows[0]!.display_name },
+      { displayName: ownerName },
       {
         kind: state.errand_report ?? "final",
         to: { name: names.y, handle: names.yHandle },
@@ -1875,7 +1966,7 @@ export class DbAgentPort implements AgentPort {
         thread: input.thread,
       },
       now,
-      config.siteTimezone,
+      timeZone,
     );
     // Milestone 2 (R1, D12): a later page carries the running summary as X's own answer to the same fixed turn on the pages before (no
     // sentence of anyone's; the summary is X's output, at most `reportOutputTokens`), then the turn again for this page.
@@ -1895,12 +1986,7 @@ export class DbAgentPort implements AgentPort {
       summary: null,
       refs: null,
     };
-    if (!holdsNewest(loaded.entries, loaded.budget, loaded.planRatio)) return { end: TOO_SMALL };
-    // Fix round 1, finding 5: a later page is given what the pages before came to WHOLE, or not made at all — context assembly would drop
-    // the older entry first, and the page would be summarised as if it were the first.
-    if (before !== null && entries.reduce((n, e) => n + minimalTokens(e, loaded.planRatio), 0) > loaded.budget) return { end: TOO_SMALL };
-    const basis = basisOf(state, agent, levelOf(agent, state.lane, false));
-    return { basis, resolved, key, ratio, covers, loaded, offer: null, reserved: 0, withoutTools: null, tools: null, told: false, forOthers: false, social: null };
+    return loaded;
   }
 
   /**
@@ -2409,9 +2495,11 @@ export class DbAgentPort implements AgentPort {
       const agent = await lockAgent(t, run.agentId, run.conversationId);
       // A run that serves an errand: the errand's row before the run's (L2). The reply that asked (`ask_agent`): what an errand owes of
       // its Agent here, before the run's (and the account's, which settlement takes), taken at its end below. Any other run: nothing.
+      // (R1 fix round 2, finding 10: once reports go by obligation, an errand run's whole thread first, `lockThread`.)
+      if (config.errands.enabled) await this.lockThread(t, run);
       const errand = await this.errandOf(t, run);
       // (Fix round 2, ruling 5: an errand run's end locks them too, before its run and the account, for the engine's `takeOwed`.)
-      const owes = (errand !== null || this.flags.get(run.id)?.asked === true) && config.errands.enabled ? await lockOwedOfRun(t, run.agentId, run.conversationId, errand, this.deps.built) : false;
+      const owes = (errand !== null || this.flags.get(run.id)?.asked === true) && config.errands.enabled ? await lockOwedHere(t, run.agentId, run.conversationId) : false;
       const state = await t.query<RunState>(`select ${RUN_STATE} from agent_runs where id = $1 for update`, [run.id]);
       if (state.rows[0]) this.sameErrand(run, state.rows[0]);
       if (state.rows[0]?.status !== "running") {
@@ -2736,10 +2824,10 @@ async function recoverRun(t: Tx, config: Config, runId: string, log: Pick<Fastif
       : null;
   // A run that serves an errand: the errand's row before the run's (L2). Any other reply, while errands are on: what an errand owes of
   // its Agent here (it may be the asking reply, lost before its end took it), locked before the run's row too.
+  // (R1 fix round 2, finding 10: once reports go by obligation, an errand run's whole thread first, in id order — `lockThreadOf`.)
+  if (reply !== null && config.errands.enabled) await lockThreadOf(t, reply.conversationId, of.errand_id, built);
   const errand = reply === null ? null : await lockErrandOf(t, runId, of.errand_id);
   const owes = reply !== null && of.errand_id === null && config.errands.enabled ? await lockOwedHere(t, reply.agent.id, reply.conversationId) : false;
-  // (Fix round 1, finding 10: a target's errand run whose end may owe X's final, X's owed errands in S first — once reports are built.)
-  if (reply !== null && errand !== null && config.errands.enabled && reportsBuilt(built) && reply.agent.id === errand.targetId) await lockOwedOfRun(t, reply.agent.id, reply.conversationId, errand, built);
   const state = (await t.query<RunState>(`select ${RUN_STATE} from agent_runs where id = $1 for update`, [runId])).rows[0];
   if (state?.status !== "running") return null;
   const posted =

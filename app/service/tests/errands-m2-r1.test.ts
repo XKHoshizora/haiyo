@@ -1,17 +1,21 @@
 import pg from "pg";
 import { describe, expect, test } from "vitest";
 import { createAgentPort, recoverRuns } from "../src/agents/port-impl.ts";
+import { interruptRuns, triggerInSocial } from "../src/agents/runs.ts";
 import { REPORT_TURN } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker } from "../src/agents/runtime/worker.ts";
+import { lockAgent } from "../src/agents/store.ts";
 import type { Config } from "../src/config.ts";
-import { lockConversation } from "../src/conversations/store.ts";
+import { lockConversation, lockForWrite } from "../src/conversations/store.ts";
+import type { Db, Tx } from "../src/db.ts";
 import type { Built, QueueClamp } from "../src/errands/basis.ts";
-import { lateMessage, oweFinals, postTurn, runEnded } from "../src/errands/engine.ts";
+import { keepOwed, lateMessage, oweFinals, postTurn, runEnded } from "../src/errands/engine.ts";
 import { loadReport } from "../src/errands/loaders.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
-import { addReport, endErrand, oweds, queueSummary, queueTurn, readErrand, refuseOwed, settleErrand, takeOwed } from "../src/errands/store.ts";
+import { addReport, endErrand, oweFinal, oweds, queueSummary, queueTurn, readErrand, refuseOwed, settleErrand, takeOwed } from "../src/errands/store.ts";
+import { sweep } from "../src/errands/sweep.ts";
 import { insertMessage } from "../src/messages/model.ts";
-import { api, signUp, type Actor } from "./helpers/actors.ts";
+import { signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
@@ -345,7 +349,8 @@ describe("R1: a final the owner's points cannot pay (D12; lifted)", () => {
     expect((await runsOf(t0.errand.id)).map((x) => [x.status, x.error])).toEqual([["failed", "no_quota"]]);
     let owed = await oweds(db, t0.errand.id);
     expect(owed.map((o) => [o.side, o.kind, o.uptoSeq, o.tries, o.refusedAt !== null])).toEqual([["initiator", "final", endSeq, 1, true]]);
-    expect(await linesOf(t0.errand.id)).toEqual([{ owner_id: t0.a.id, code: "no_summary" }]);
+    // (Fix round 2, finding 1, §5: "A reads `points_self` and `no_summary`" — both to A, in the refusal's one transaction.)
+    expect((await linesOf(t0.errand.id)).map((l) => `${l.owner_id === t0.a.id ? "A" : "?"}:${l.code}`).sort()).toEqual(["A:no_summary", "A:points_self"]);
     expect(await reportsOf(t0.errand.id)).toEqual([]);
     const e = (await readErrand(db, t0.errand.id))!;
     expect([e.state, e.initiatorOwed]).toEqual(["done", null]);
@@ -361,7 +366,15 @@ describe("R1: a final the owner's points cannot pay (D12; lifted)", () => {
     expect(await r.worker.runOnce()).toBe(true);
     owed = await oweds(db, t0.errand.id);
     expect(owed.map((o) => [o.kind, o.tries, o.refusedAt !== null])).toEqual([["final", 2, true]]);
-    expect((await linesOf(t0.errand.id)).map((l) => l.code)).toEqual(["no_summary"]);
+    expect((await linesOf(t0.errand.id)).map((l) => l.code).sort()).toEqual(["no_summary", "points_self"]);
+    // (Fix round 2, finding 1: the repeated press's answer is the app's usual points error — its run `failed` `no_quota`, with the reset
+    // as the account gives it, exactly as the first refusal's.)
+    const ended = await db.query<{ id: string; status: string; error: string; resets: boolean }>(
+      "select id, status, error, resets_at is not null as resets from agent_runs where errand_id = $1 order by created_at, id",
+      [t0.errand.id],
+    );
+    const [first, again] = [ended.rows[0]!, ended.rows.find((x) => x.id === pressed.id)!];
+    expect([again.status, again.error, again.resets]).toEqual(["failed", "no_quota", first.resets]);
     // Paid now: written, the obligation gone.
     await withModel([t0.x], FAST);
     expect((await press())?.run.id).toBeTruthy();
@@ -470,10 +483,10 @@ describe("R1 fix round 1 (the task review's findings; lifted unless said)", () =
     const runs = await db.query<{ status: string; error: string | null }>("select status, error from agent_runs where errand_id = $1", [t0.errand.id]);
     expect(runs.rows.map((x) => [x.status, x.error])).toEqual([["failed", "no_quota"]]);
     expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.refusedAt !== null])).toEqual([["final", true]]);
-    expect((await linesOf(t0.errand.id)).map((l) => l.code)).toEqual(["no_summary"]);
+    expect((await linesOf(t0.errand.id)).map((l) => l.code).sort()).toEqual(["no_summary", "points_self"]);
   });
 
-  test("#2: a final queued as milestone 1 queues it (covering S's words after the settling) reads only to end_seq once lifted", async () => {
+  test("#2: a final queued as milestone 1 queued it (covering S's words after the settling) is never admitted past end_seq: owed again at end_seq and written there", async () => {
     const t0 = await thread("f2");
     await db.tx(async (t) => {
       await lockConversation(t, t0.s);
@@ -487,27 +500,19 @@ describe("R1 fix round 1 (the task review's findings; lifted unless said)", () =
     });
     const r = rig(LIFTED);
     r.gateway.reply("对方说周六可以。");
+    // (Fix round 2, finding 2: not admitted — `done` admits X's final only at `covers_seq` = `end_seq` — so no call; owed again at end_seq.)
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(r.gateway.calls.length).toBe(0);
     expect(await r.worker.runOnce()).toBe(true);
     expect(requestOf(r.gateway, 0)).not.toContain("其实周日更好");
     expect((await reportsOf(t0.errand.id)).map((x) => [x.kind, x.upto])).toEqual([["final", String(endSeq)]]);
+    // (B's words after the endpoint are what a late report is for: owed at the final's end, `oweUnread`.)
+    expect((await runsOf(t0.errand.id)).map((x) => [x.status, x.errand_report, x.covers])).toEqual([
+      ["cancelled", "final", String(endSeq + 1)],
+      ["done", "final", String(endSeq)],
+      ["queued", "late", String(endSeq + 1)],
+    ]);
     await dropQueued(t0.errand.id);
-  });
-
-  // A written need (agents/runs.ts `interjection`, not R1's): kept as an expected failure until that file exempts a frozen final.
-  test.fails("#3 (written need): A's words in S after an ENDED errand's final is queued leave that final owed or queued", async () => {
-    const t0 = await thread("f3");
-    await db.tx(async (t) => {
-      await lockConversation(t, t0.s);
-      await endErrand(t, t0.errand.id, "cancelled", { by: t0.a.id });
-      await oweFinals(t, t0.errand.id, LIFT20);
-    });
-    try {
-      expect((await api(app, t0.a, "POST", `/api/conversations/${t0.s}/messages`, { text: "算了", clientTxn: "f3-a" })).status).toBe(201);
-      const queued = (await runsOf(t0.errand.id)).filter((x) => x.status === "queued").length;
-      expect(queued + (await oweds(db, t0.errand.id)).length).toBeGreaterThan(0);
-    } finally {
-      await dropQueued(t0.errand.id);
-    }
   });
 
   test("#4: X's interim refused for A's points ends the errand and owes X's final at end_seq", async () => {
@@ -574,7 +579,7 @@ describe("R1 fix round 1 (the task review's findings; lifted unless said)", () =
     expect((await reportsOf(t0.errand.id)).map((x) => x.text)).toEqual(["最后的转述"]);
   });
 
-  test("#5: a later page whose running summary cannot be given whole makes no call (never a page without what the pages before came to)", async () => {
+  test("#5: a later page whose running summary cannot be given whole makes no call (never a page without what the pages before came to) — and, fix round 2, its final is recorded refused with the done line", async () => {
     const t0 = await thread("f5s", LINES.slice(0, 3));
     const run = await settledFinal(t0);
     const summary = "摘".repeat(400_000);
@@ -585,6 +590,10 @@ describe("R1 fix round 1 (the task review's findings; lifted unless said)", () =
     expect(await r.worker.runOnce()).toBe(true);
     for (const c of r.gateway.calls) expect(JSON.stringify(c.messages)).toContain("摘摘摘摘");
     expect(r.gateway.calls.length).toBe(0);
+    expect((await runsOf(t0.errand.id)).at(-1)!.error).toBe("context_too_small");
+    const endSeq = (await readErrand(db, t0.errand.id))!.endSeq;
+    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.uptoSeq, o.refusedAt !== null])).toEqual([["final", endSeq, true]]);
+    expect((await linesOf(t0.errand.id)).map((l) => l.code)).toEqual(["done"]);
     await dropQueued(t0.errand.id);
   });
 
@@ -662,7 +671,7 @@ describe("R1 fix round 1 (the task review's findings; lifted unless said)", () =
       ["failed", "own", t0.a.id, endSeq],
       ["queued", "own", t0.a.id, endSeq],
     ]);
-    expect((await linesOf(t0.errand.id)).map((l) => l.code)).toEqual(["no_summary"]);
+    expect((await linesOf(t0.errand.id)).map((l) => l.code).sort()).toEqual(["no_summary", "points_self"]);
     await dropQueued(t0.errand.id);
   });
 
@@ -709,5 +718,359 @@ describe("R1 fix round 1 (the task review's findings; lifted unless said)", () =
       expect(s.values).toBe(5);
       expect(s.text).not.toContain("$6");
     }
+  });
+});
+
+// ---------- fix round 2
+
+/** A message of `who` in S as the send route stores it and triggers it (runs.ts `triggerInSocial`), with `built` (lifted, or the constants). */
+const socialSay = (t0: Thread, who: Actor, text: string, txn: string, built?: Built) =>
+  db.tx(async (t) => {
+    const lock = await lockForWrite(t, t0.s, who.id);
+    const message = await insertMessage(t, t0.s, who.id, "text", { text }, txn);
+    return triggerInSocial(t, lock, message, config(), built);
+  });
+
+/** One statement a recorded transaction sent, with the rows it returned. */
+interface Seen {
+  text: string;
+  values: unknown[];
+  rows: Array<Record<string, unknown>>;
+}
+
+/** `db` whose transactions each record every statement they send, in order, with what each returned (the lock-order oracle's reading). */
+function recording(into: Seen[][]): Db {
+  return {
+    get pool() {
+      return db.pool;
+    },
+    query: ((...args: unknown[]) => (db.query as (...a: unknown[]) => unknown)(...args)) as Db["query"],
+    close: () => db.close(),
+    tx: <T,>(fn: (t: Tx) => Promise<T>) =>
+      db.tx((t) => {
+        const sent: Seen[] = [];
+        into.push(sent);
+        const proxy = new Proxy(t, {
+          get(target, p) {
+            if (p === "query") {
+              return async (q: string | { text: string; values?: unknown[] }, values?: unknown[]) => {
+                const entry: Seen = typeof q === "string" ? { text: q, values: values ?? [], rows: [] } : { text: q.text, values: q.values ?? values ?? [], rows: [] };
+                sent.push(entry);
+                const out = (await (target.query as (...a: unknown[]) => Promise<unknown>)(q, values)) as { rows?: Array<Record<string, unknown>> } | undefined;
+                entry.rows = out?.rows ?? [];
+                return out;
+              };
+            }
+            const v = Reflect.get(target, p, target) as unknown;
+            return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+          },
+        });
+        return fn(proxy as Tx);
+      }),
+  };
+}
+
+const flat = (text: string): string => text.replace(/\s+/g, " ").trim();
+const RUN_ROW_LOCK = /^select .* from agent_runs where id = \$1 for update$/;
+const ACCOUNT_LOCK = /^select tier, balance_micro::text from accounts where principal_id = \$1 for update$/;
+const ERRAND_LOCK = /from errands e where e\.id = \$1 for update$/;
+const THREAD_LOCK = /^select e\.id from errands e where e\.id = \$2 or \(e\.conversation_id = \$1 and .* order by e\.id for update$/;
+
+/**
+ * The oracle (basis.ts's order: … → the errands → the run → the account), over one recorded transaction: the thread's errands are locked
+ * in ONE statement in id order before the run's row, the run's row before the account, and every errand row taken after the account (a
+ * `lockErrand`, or what `takeOwed` takes `skip locked`) is one taken before it. The ids the thread lock took.
+ */
+function holdsLockOrder(sent: readonly Seen[]): string[] {
+  const at = (re: RegExp) => sent.findIndex((s) => re.test(flat(s.text)));
+  const thread = at(THREAD_LOCK);
+  const runRow = at(RUN_ROW_LOCK);
+  const account = at(ACCOUNT_LOCK);
+  expect(thread).toBeGreaterThanOrEqual(0);
+  expect(runRow).toBeGreaterThan(thread);
+  expect(account).toBeGreaterThan(runRow);
+  const held = sent[thread]!.rows.map((r) => String(r.id));
+  expect([...held].sort()).toEqual(held);
+  for (const s of sent.slice(account)) {
+    const t = flat(s.text);
+    if (ERRAND_LOCK.test(t)) expect(held).toContain(String(s.values[0]));
+    if (/ from errands e .* for update of e skip locked$/.test(t)) for (const r of s.rows) expect(held).toContain(String(r.id));
+  }
+  return held;
+}
+
+describe("R1 fix round 2: a report obligation goes only with its post or a recorded refusal (lifted unless said)", () => {
+  test("#3: A speaks in S after End: the queued final, cancelled by A's words, is owed again at end_seq and written (never left for nobody)", async () => {
+    const t0 = await thread("g3");
+    await db.tx(async (t) => {
+      await lockConversation(t, t0.s);
+      await endErrand(t, t0.errand.id, "cancelled", { by: t0.a.id });
+      await oweFinals(t, t0.errand.id, LIFT20);
+    });
+    const endSeq = String((await readErrand(db, t0.errand.id))!.endSeq);
+    const before = (await linesOf(t0.errand.id)).map((l) => l.code);
+    await socialSay(t0, t0.a, "算了。", "g3-a", LIFTED);
+    expect((await runsOf(t0.errand.id)).map((x) => [x.status, x.error, x.covers])).toEqual([
+      ["cancelled", "owner_spoke", endSeq],
+      ["queued", null, endSeq],
+    ]);
+    const r = rig(LIFTED);
+    r.gateway.reply("对方说周六可以，后来主人结束了。");
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(requestOf(r.gateway, 0)).not.toContain("算了");
+    expect((await reportsOf(t0.errand.id)).map((x) => [x.kind, x.upto])).toEqual([["final", endSeq]]);
+    expect(await oweds(db, t0.errand.id)).toEqual([]);
+    // The ending's line alone (no done line on an ended errand).
+    expect((await linesOf(t0.errand.id)).map((l) => l.code)).toEqual(before);
+  });
+
+  test("#3: A speaks while a DONE errand's final is queued: owed again at end_seq (not S's last seq) and admitted", async () => {
+    const t0 = await thread("g3d");
+    await settledFinal(t0);
+    const endSeq = String((await readErrand(db, t0.errand.id))!.endSeq);
+    // (Not listening: A's words are an interjection, not a late message.)
+    await db.query("update errands set listening_until = null where id = $1", [t0.errand.id]);
+    await socialSay(t0, t0.a, "等等。", "g3d-a", LIFTED);
+    expect((await runsOf(t0.errand.id)).map((x) => [x.status, x.covers])).toEqual([
+      ["cancelled", endSeq],
+      ["queued", endSeq],
+    ]);
+    const r = rig(LIFTED);
+    r.gateway.reply("对方说周六可以。");
+    expect(await r.worker.runOnce()).toBe(true);
+    expect((await reportsOf(t0.errand.id)).map((x) => [x.kind, x.upto])).toEqual([["final", endSeq]]);
+  });
+
+  test("#5: an ENDED errand's final that hits context_too_small is recorded refused (the owner's button), never a bare done — the ending's line alone", async () => {
+    const t0 = await thread("g5e", LINES.slice(0, 3));
+    const run = await db.tx(async (t) => {
+      await lockConversation(t, t0.s);
+      await endErrand(t, t0.errand.id, "cancelled", { by: t0.a.id });
+      return (await oweFinals(t, t0.errand.id, LIFT20))!.run.id;
+    });
+    const before = (await linesOf(t0.errand.id)).map((l) => l.code);
+    await db.query("update agent_runs set status = 'running', started_at = now(), errand_basis = $3, errand_thread_seq = $2 where id = $1", [run, t0.seqs[1], "摘".repeat(400_000)]);
+    await recoverRuns(db, config({ stepThreadWeight: 22 }), log, () => new Date(), LIFTED);
+    const r = rig(LIFTED, config({ stepThreadWeight: 22 }));
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(r.gateway.calls.length).toBe(0);
+    expect((await runsOf(t0.errand.id)).at(-1)!.error).toBe("context_too_small");
+    const endSeq = (await readErrand(db, t0.errand.id))!.endSeq;
+    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.uptoSeq, o.refusedAt !== null])).toEqual([["final", endSeq, true]]);
+    expect(await reportsOf(t0.errand.id)).toEqual([]);
+    expect((await linesOf(t0.errand.id)).map((l) => l.code)).toEqual(before);
+    expect(before).not.toContain("done");
+  });
+
+  test("#5: a page too heavy for its model's context is shrunk (half the weight, again) until it fits — the final is written, nothing ends context_too_small", async () => {
+    // Fifteen 8 000-weight messages: at a 120 000 page the request is past the 100 000-token context; at 60 000 it fits.
+    const heavy = Array.from({ length: 15 }, (_, i) => String.fromCharCode(0x4e00 + i).repeat(8000));
+    const t0 = await thread("g5s", heavy);
+    await settledFinal(t0);
+    const r = rig(LIFTED, config({ stepThreadWeight: 120_000 }));
+    for (let i = 0; i < 8; i++) r.gateway.reply(`第${i}页`);
+    let ran = 0;
+    while (await r.worker.runOnce()) ran++;
+    expect(ran).toBeGreaterThan(1);
+    expect((await runsOf(t0.errand.id)).filter((x) => x.error === "context_too_small")).toEqual([]);
+    expect((await reportsOf(t0.errand.id)).map((x) => [x.kind, x.upto])).toEqual([["final", String((await readErrand(db, t0.errand.id))!.endSeq)]]);
+    expect(requestOf(r.gateway, 0)).toContain(heavy[0]!);
+    expect(requestOf(r.gateway, 0)).not.toContain(heavy[14]!);
+    expect(requestOf(r.gateway, r.gateway.calls.length - 1)).toContain(heavy[14]!);
+  });
+
+  test("#6: B speaks while X's final is still owed (X busy), then the final is refused for A's points: the late obligation survives and is written", async () => {
+    const t0 = await thread("g6");
+    const busy = await db.tx((t) => queueTurn(t, t0.errand.id, "initiator", "interim", LIFT20));
+    const busyId = (busy as { run: { id: string } }).run.id;
+    await db.query("update agent_runs set status = 'running', started_at = now() where id = $1", [busyId]);
+    await db.tx(async (t) => {
+      await lockConversation(t, t0.s);
+      return postTurn(t, { errandId: t0.errand.id, turn: 1 }, { errands: { turnsPerSide: 1, lifetimeHours: 72 } }, LIFT20);
+    });
+    const endSeq = (await readErrand(db, t0.errand.id))!.endSeq;
+    await socialSay(t0, t0.b, "其实周日更好。", "g6-b", LIFTED);
+    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.uptoSeq, o.refusedAt !== null])).toEqual([
+      ["final", endSeq, false],
+      ["late", null, false],
+    ]);
+    // X's run ends; the final is queued, and refused for A's points.
+    await db.query("update agent_runs set status = 'cancelled', finished_at = now() where id = $1", [busyId]);
+    await db.tx(async (t) => {
+      await lockConversation(t, t0.s);
+      return takeOwed(t, { agentId: t0.x, conversationId: t0.s }, LIFT20);
+    });
+    await withModel([t0.x], PAID);
+    const r = rig(LIFTED);
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(r.gateway.calls.length).toBe(0);
+    expect((await linesOf(t0.errand.id)).map((l) => l.code).sort()).toEqual(["no_summary", "points_self"]);
+    // The late one was queued behind the refusal; it is written with B's words.
+    await withModel([t0.x], FAST);
+    r.gateway.reply("后来对方说周日更好。");
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(requestOf(r.gateway, 0)).toContain("其实周日更好");
+    expect((await reportsOf(t0.errand.id)).map((x) => x.kind)).toEqual(["late"]);
+    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.refusedAt !== null])).toEqual([["final", true]]);
+  });
+
+  test("#6: a lost late report owed again beside a newer late obligation keeps the EARLIEST endpoint and the tries (the insert conflict loses nothing)", async () => {
+    const t0 = await thread("g6k");
+    await db.tx(async (t) => {
+      await lockConversation(t, t0.s);
+      await settleErrand(t, t0.errand.id, 72);
+    });
+    await say(t0.s, t0.b.id, "还有一件事。", "g6k-1");
+    const late = await db.tx(async (t) => {
+      await lockConversation(t, t0.s);
+      return queueTurn(t, t0.errand.id, "initiator", "late", LIFT20);
+    });
+    const lostId = (late as { run: { id: string } }).run.id;
+    const lostCovers = Number((await runsOf(t0.errand.id)).at(-1)!.covers);
+    await db.query("update agent_runs set status = 'failed', error = 'provider_unavailable', finished_at = now() where id = $1", [lostId]);
+    // B's newer words were owed meanwhile (no endpoint: to S's last seq when queued).
+    await say(t0.s, t0.b.id, "再补充一句。", "g6k-2");
+    await db.query("insert into errand_owed (errand_id, side, kind, revision) values ($1, 'initiator', 'late', 0)", [t0.errand.id]);
+    expect(await db.tx((t) => keepOwed(t, lostId))).toBe(true);
+    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.uptoSeq, o.tries])).toEqual([["late", lostCovers, 1]]);
+    // An earlier endpoint owed already stays, and its greater tries.
+    await db.query("update errand_owed set upto_seq = $2, tries = 3 where errand_id = $1", [t0.errand.id, lostCovers - 1]);
+    expect(await db.tx((t) => keepOwed(t, lostId))).toBe(true);
+    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.uptoSeq, o.tries])).toEqual([["late", lostCovers - 1, 3]]);
+  });
+
+  test("#6: a late report lost twice is recorded refused and A is told `late_spent`; B's next message owes it again", async () => {
+    const t0 = await thread("g6l");
+    await settledFinal(t0);
+    const r = rig(LIFTED);
+    r.gateway.reply("对方说周六可以。");
+    expect(await r.worker.runOnce()).toBe(true);
+    await socialSay(t0, t0.b, "还有一件事。", "g6l-1", LIFTED);
+    r.gateway.fail("provider_unavailable", { status: 503 });
+    expect(await r.worker.runOnce()).toBe(true);
+    r.gateway.fail("provider_unavailable", { status: 503 });
+    expect(await r.worker.runOnce()).toBe(true);
+    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.refusedAt !== null])).toEqual([["late", true]]);
+    expect((await linesOf(t0.errand.id)).map((l) => l.code)).toEqual(["done", "late_spent"]);
+    await socialSay(t0, t0.b, "最后一句。", "g6l-2", LIFTED);
+    expect((await runsOf(t0.errand.id)).at(-1)!.status).toBe("queued");
+    await dropQueued(t0.errand.id);
+  });
+
+  test("a pause of X with its final queued on a DONE errand records the final refused with the done line (never deleted)", async () => {
+    const t0 = await thread("gp");
+    await settledFinal(t0);
+    const endSeq = (await readErrand(db, t0.errand.id))!.endSeq;
+    await db.tx(async (t) => interruptRuns(t, await lockAgent(t, t0.x, t0.s), "agent_paused", config(), LIFTED));
+    expect((await runsOf(t0.errand.id)).map((x) => [x.status, x.error])).toEqual([["cancelled", "agent_paused"]]);
+    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.uptoSeq, o.refusedAt !== null])).toEqual([["final", endSeq, true]]);
+    expect((await linesOf(t0.errand.id)).map((l) => l.code)).toEqual(["done"]);
+  });
+
+  test("the sweep with the errands switch off: a done errand's owed final recorded refused with the done line (lifted); clamped, deleted with the done line (milestone 1)", async () => {
+    for (const [tag, built] of [["gsL", LIFTED], ["gsC", CLAMPED]] as const) {
+      const t0 = await thread(tag);
+      await db.tx(async (t) => {
+        await lockConversation(t, t0.s);
+        await settleErrand(t, t0.errand.id, 72);
+        await oweFinal(t, t0.errand.id, "initiator");
+      });
+      const off = { ...config(), errands: { ...config().errands, enabled: false } };
+      await sweep({ db, config: off, log, built, notesPass: () => {}, post: async () => {} });
+      expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.refusedAt !== null])).toEqual(built === LIFTED ? [["final", true]] : []);
+      expect((await linesOf(t0.errand.id)).map((l) => l.code)).toEqual(["done"]);
+    }
+  });
+});
+
+describe("R1 fix round 2, finding 2: real settlement owes the final at end_seq (lifted)", () => {
+  test("Y's answer posted through the worker settles the thread; with X busy B speaks; the final queued later covers end_seq and is written there", async () => {
+    const t0 = await thread("g2");
+    await db.query("update errands set target_turns = 0, next_side = 'target', thread_seq = 1 where id = $1", [t0.errand.id]);
+    // X busy in S: a run of its own, running.
+    const busy = await db.tx((t) => queueTurn(t, t0.errand.id, "initiator", "interim", LIFT20));
+    await db.query("update agent_runs set status = 'running', started_at = now() where id = $1", [(busy as { run: { id: string } }).run.id]);
+    const q = await db.tx(async (t) => {
+      await lockConversation(t, t0.s);
+      return queueTurn(t, t0.errand.id, "target", "answer", LIFT20);
+    });
+    expect(q).not.toBe("deferred");
+    const c = config({ turnsPerSide: 1 });
+    const r = rig(LIFTED, c);
+    r.gateway.reply("好的，周六可以。");
+    expect(await r.worker.runOnce()).toBe(true);
+    const e = (await readErrand(db, t0.errand.id))!;
+    expect(e.state).toBe("done");
+    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.uptoSeq])).toEqual([["final", e.endSeq]]);
+    await say(t0.s, t0.b.id, "其实周日更好。", "g2-after");
+    // X's run is lost to a restart: its end takes what X owes — the final, at end_seq.
+    await recoverRuns(db, c, log, () => new Date(), LIFTED);
+    const final = (await runsOf(t0.errand.id)).at(-1)!;
+    expect([final.status, final.errand_report, final.covers]).toEqual(["queued", "final", String(e.endSeq)]);
+    r.gateway.reply("对方说周六可以。");
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(requestOf(r.gateway, 1)).not.toContain("其实周日更好");
+    expect((await reportsOf(t0.errand.id)).map((x) => [x.kind, x.upto])).toEqual([["final", String(e.endSeq)]]);
+  });
+});
+
+describe("R1 fix round 2, finding 10: the lock-order oracle — admission and the quota refusal take every errand lock before the run row and the account", () => {
+  /** Two more errands in S owing something: X's other one toward Y (a final owed) and Y's toward X (X as the target: its final owed). */
+  async function crowded(t0: Thread): Promise<string[]> {
+    const other = await seedErrand(app, { a: t0.a, b: t0.b, x: t0.x, y: t0.y, state: "done" });
+    const reverse = await seedErrand(app, { a: t0.b, b: t0.a, x: t0.y, y: t0.x, state: "done" });
+    await db.query("update errands set end_seq = 1 where id = any($1::uuid[])", [[other.errand.id, reverse.errand.id]]);
+    await db.query("insert into errand_owed (errand_id, side, kind, revision, upto_seq) values ($1, 'initiator', 'final', 0, 1)", [other.errand.id]);
+    await db.query("insert into errand_owed (errand_id, side, kind, revision, upto_seq) values ($1, 'target', 'final', 0, 1)", [reverse.errand.id]);
+    return [t0.errand.id, other.errand.id, reverse.errand.id].sort();
+  }
+  const recordedRig = (into: Seen[][], built: Built, errands: ErrandsDeps) => {
+    const { blobs, conversations, reads } = app.deps;
+    const port = createAgentPort({ db: recording(into), config: config(), blobs, realtime: app.realtime, conversations, reads, log, errands, built });
+    return createAgentWorker({ port, models: scriptedGateway(), runTimeoutMs: config().agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: config().tools });
+  };
+  const dropAll = (ids: readonly string[]) => db.query("update agent_runs set status = 'cancelled', finished_at = now() where errand_id = any($1::uuid[]) and status = 'queued'", [ids]);
+
+  test("Y's answer refused at admission by A's share (it ends the errand and owes X's final)", async () => {
+    const t0 = await thread("g10y");
+    await db.query("update errands set target_turns = 0, next_side = 'target' where id = $1", [t0.errand.id]);
+    await db.tx(async (t) => {
+      await lockConversation(t, t0.s);
+      return queueTurn(t, t0.errand.id, "target", "answer", LIFT20);
+    });
+    const all = await crowded(t0);
+    const into: Seen[][] = [];
+    expect(await recordedRig(into, LIFTED, { ...errandsDeps, askerAdmissible: async () => "asker_share" }).runOnce()).toBe(true);
+    expect((await readErrand(db, t0.errand.id))!.endCause).toBe("asker_share");
+    const admission = into.find((sent) => sent.some((s) => ACCOUNT_LOCK.test(flat(s.text))) && sent.some((s) => /^update errands set state = 'ended'/.test(flat(s.text).replace(/^with owed as \(.*?\) /, ""))));
+    expect(admission).toBeDefined();
+    expect(holdsLockOrder(admission!)).toEqual(all);
+    await dropAll(all);
+  });
+
+  test("X's final refused at admission for A's points (it records the refusal and takes what X owes)", async () => {
+    const t0 = await thread("g10x");
+    await settledFinal(t0);
+    const all = await crowded(t0);
+    await withModel([t0.x], PAID);
+    const into: Seen[][] = [];
+    expect(await recordedRig(into, LIFTED, errandsDeps).runOnce()).toBe(true);
+    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.refusedAt !== null])).toEqual([["final", true]]);
+    const admission = into.find((sent) => sent.some((s) => ACCOUNT_LOCK.test(flat(s.text))) && sent.some((s) => /^insert into errand_owed as o \(errand_id, side, kind, revision, upto_seq, tries, refused_at\)/.test(flat(s.text))));
+    expect(admission).toBeDefined();
+    expect(holdsLockOrder(admission!)).toEqual(all);
+    await dropAll(all);
+  });
+
+  test("clamped, the same admission takes no thread lock (milestone 1's statements)", async () => {
+    const t0 = await thread("g10c");
+    await db.query("update errands set target_turns = 0, next_side = 'target' where id = $1", [t0.errand.id]);
+    await db.tx(async (t) => {
+      await lockConversation(t, t0.s);
+      return queueTurn(t, t0.errand.id, "target", "answer");
+    });
+    const into: Seen[][] = [];
+    expect(await recordedRig(into, CLAMPED, { ...errandsDeps, askerAdmissible: async () => "asker_share" }).runOnce()).toBe(true);
+    expect(into.flat().filter((s) => THREAD_LOCK.test(flat(s.text)))).toEqual([]);
   });
 });
