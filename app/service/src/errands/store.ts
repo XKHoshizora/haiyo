@@ -738,6 +738,12 @@ export async function refuseOwed(
                                                        line_id = excluded.line_id`,
     [runId, lineId, owedId, at.side],
   );
+  if (at.kind === "late") {
+    const upto = await t.query<{ upto: string | null }>("select upto_seq::text as upto from errand_owed where id = $1", [owedId]);
+    const e = await lockErrand(t, at.errand_id);
+    const { deriveLate } = await import("./engine.ts");
+    if (e && upto.rows[0]?.upto != null) await deriveLate(t, e, Number(upto.rows[0].upto), late);
+  }
   return true;
 }
 

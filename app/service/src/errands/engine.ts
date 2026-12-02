@@ -435,10 +435,7 @@ export const runEnded = (async (
           if (reportsBuilt(clamp.built)) {
             // (The run's id: the port hands it in once reports go by obligation; without it, no mark is known — nothing is closed.)
             const marked = run.id === undefined ? { rows: [] } : await t.query<{ marked: boolean }>("select interrupted = 'access_ended' as marked from agent_runs where id = $1", [run.id]);
-            if (e.state === "done" && marked.rows[0]?.marked === true) {
-              await t.query("update errands set listening_until = null where id = $1", [e.id]);
-              await refuseReports(t, e, { clamp, ...(config ? { config } : {}) });
-            }
+            if (e.state === "done" && marked.rows[0]?.marked === true) await closeReports(t, e, { clamp, ...(config ? { config } : {}) });
             break;
           }
           if (e.state === "done") {
@@ -565,11 +562,9 @@ export async function reportEnded(
   // `done` errand the `done` line, of an `ended` one the ending's line that stands; a late one `late_spent`), never dropped. Its access
   // ended on a `done` errand: it stops listening too (no later message owes a report), and what else it owes is refused with it.
   if (cause !== null || access) {
-    if (access && e.state === "done") {
-      await t.query("update errands set listening_until = null where id = $1", [e.id]);
-      await refuseReports(t, e, late);
-    }
     await refuseReport(t, e, run, late);
+    // (C2, R1S review: the listening cutoff is cleared only after every discharge here and its derivation — `closeReports`.)
+    if (access && e.state === "done") await closeReports(t, e, late);
     return { queued: await owedOfX(), ended: null };
   }
   const runs = final ? e.state === "done" || e.state === "ended" : e.state === "done";
