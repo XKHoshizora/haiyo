@@ -269,11 +269,13 @@ const TOO_SMALL: RunEnd = { status: "failed", error: "context_too_small" };
 /**
  * R1S (S3), R2 carried C4: the weight a report page that did not fit is read at next — half, down to weight 1, whatever the page held: a
  * page of several messages is split to one, and a single message (whole, or a part of one too heavy alone: loaders.ts `reportPage`'s parts
- * rule, whose smallest part is one character) is split into smaller parts while a smaller part could still fit. Null only at weight 1:
- * the smallest possible part did not fit, and only then is the page given up (`context_too_small`, the obligation refused with its line).
+ * rule, whose smallest part is one character) is split into smaller parts while a smaller part could still fit.
+ * R2 fix round 1, finding 8: weight 1 can hold three ASCII characters that weigh more once escaped in the request's JSON (`"""` is six
+ * bytes there, `"` two), so after weight 1 comes weight 0 — `reportPage`'s part of ONE code point. Null only after that: the smallest
+ * possible part did not fit, and only then is the page given up (`context_too_small`, the obligation refused with its line).
  */
 export function nextPageWeight(weight: number): number | null {
-  return weight <= 1 ? null : Math.floor(weight / 2);
+  return weight <= 0 ? null : Math.floor(weight / 2);
 }
 /** The provider's saved key cannot be opened (`KeyUnreadableError`): as a refused key, its owner must save it again. */
 const KEY_UNREADABLE: RunEnd = { status: "failed", error: "provider_rejected" };

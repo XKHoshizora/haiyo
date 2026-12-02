@@ -1123,8 +1123,60 @@ describe("R1S S3: a refusal tells the person, and the floor never refuses what s
     expect(nextPageWeight(11)).toBe(5);
     expect(nextPageWeight(500)).toBe(250);
     expect(nextPageWeight(2)).toBe(1);
-    expect(nextPageWeight(1)).toBeNull();
+    // (R2 fix round 1, finding 8: then weight 0 — one code point of the message, loaders.ts `reportPage` — and only then nothing.)
+    expect(nextPageWeight(1)).toBe(0);
+    expect(nextPageWeight(0)).toBeNull();
   });
+
+  test("R2 fix round 1, finding 8: where a weight-1 part (three ASCII quotes, larger once escaped as JSON) does not fit, ONE code point is tried and made — never context_too_small (bisected)", async () => {
+    // The two pages differ by 4 bytes of the system text, which the budget's rounding (weight, then the headroom) may or may not turn into
+    // a token, by where the rest of the text falls: the edge is looked for at several lengths of the parties' names (the tag), and at least
+    // one must show it. (Each edge: the last summary at which 3 quotes fit, then one character more.)
+    const atEdge: number[] = [];
+    for (const tag of ["q8", "q8a", "q8ab", "q8abc", "q8abcd", "q8abcde"]) atEdge.push(await quotesEdge(tag));
+    expect(atEdge).toContain(1);
+    expect(atEdge.every((n) => n === 0 || n === 1)).toBe(true);
+  }, 600_000);
+
+  /** Finding 8's probe for one tag: what the page run makes one summary character past the edge where a 3-quote part still fits. */
+  async function quotesEdge(tag: string): Promise<number> {
+    const quotes = '"'.repeat(600);
+    const t0 = await thread(tag, [quotes]);
+    const first = await settledFinal(t0);
+    const c = config({ stepThreadWeight: 500 });
+    await db.query("update agent_runs set status = 'done', finished_at = now(), started_at = now(), errand_thread_seq = $2, errand_basis = '' where id = $1", [first, t0.seqs[0]]);
+    /** One page run made with a summary of `n` characters: how far into the message its page went (`errand_turn`, the part's cut); 0: none made. */
+    const probe = async (n: number): Promise<number> => {
+      await db.query("update agent_runs set errand_basis = $2 where id = $1", [first, "摘".repeat(n)]);
+      const made = await db.query<{ id: string }>(
+        `insert into agent_runs (purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, covers_seq, call_seqs, asker_ids,
+                                 errand_id, errand_step, errand_report, errand_revision)
+         select purpose, 'queued', conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, covers_seq, '{}', asker_ids, errand_id, 'report', 'final', errand_revision
+           from agent_runs where id = $1 returning id`,
+        [first],
+      );
+      const r = rig(LIFTED, c);
+      r.gateway.reply("页");
+      expect(await r.worker.runOnce()).toBe(true);
+      const run = (await db.query<{ error: string | null; cut: number | null }>("select error, errand_turn as cut from agent_runs where id = $1", [made.rows[0]!.id])).rows[0]!;
+      await db.query("update agent_runs set status = 'cancelled', finished_at = now() where errand_id = $1 and status = 'queued'", [t0.errand.id]);
+      await db.query("update agent_runs set errand_basis = null where errand_id = $1 and id <> $2", [t0.errand.id, first]);
+      return r.gateway.calls.length === 0 || run.error === "context_too_small" ? 0 : (run.cut ?? 600);
+    };
+    let fits = 0;
+    let not = 200_000;
+    expect(await probe(fits)).toBeGreaterThan(0);
+    expect(await probe(not)).toBe(0);
+    // The edge where a weight-1 part (3 quotes) is the smallest thing that fits.
+    while (not - fits > 1) {
+      const mid = Math.floor((fits + not) / 2);
+      if ((await probe(mid)) >= 3) fits = mid;
+      else not = mid;
+    }
+    // Just past it, 3 quotes (6 bytes as JSON) no longer fit: one quote (2 bytes), where it does, is made (1); else nothing could be (0).
+    expect(await probe(fits)).toBe(3);
+    return probe(not);
+  }
 
   test("R2, carried C4: a single message too heavy alone, at the edge where its 500-weight part no longer fits beside the running summary, is given in a SMALLER part and made — never context_too_small (bisected)", async () => {
     const heavy = "字".repeat(3000);
