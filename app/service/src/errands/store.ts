@@ -64,7 +64,15 @@ const ERRAND_COLUMNS = `e.*, ${owedSql("initiator")} as initiator_owed, ${owedSq
  */
 const runnableOwedSql = (side: Side, lifted = false): string =>
   `(select o.kind from errand_owed o where o.errand_id = e.id and o.side = '${prefix(side)}' and o.refused_at is null${lifted ? LIFTED_RUNNABLE(side) : ""}
-     and not ${heldBackSql("o.kind", "$3::int", "$4::boolean")} order by strpos('${RANK_TEXT}', o.kind) limit 1)`;
+     and not ${heldBackSql("o.kind", "$3::int", "$4::boolean")} order by strpos('${lifted ? LIFTED_TAKE_TEXT : RANK_TEXT}', o.kind) limit 1)`;
+
+/**
+ * Milestone 2 (R4, carried K3; D4): the order a lifted ticket TAKES a side's obligations in — `OWED_RANK` with X's `interim` ahead of its
+ * `step`: A's pending interim (X consulted A at a post) is served before X's next step, so a step that settles the thread can never take it
+ * away (a settling drops what is not a report). Only the ticket's choice: what `owe` keeps or replaces stays `OWED_RANK`'s (both are owed
+ * beside each other, `keep`). Clamped (milestone 1, which never owes an interim) the ticket's statement is exactly as before.
+ */
+const LIFTED_TAKE_TEXT = ["extension", "opening", "rewrite", "interim", "step", "answer", "final", "late"].join(",");
 
 /**
  * Once reports go by obligation (milestone 2; clamped none of this is said, milestone 1's statement exactly): no run takes

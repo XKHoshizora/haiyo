@@ -7,7 +7,7 @@ import { lockConversation } from "../src/conversations/store.ts";
 import type { Built, QueueClamp } from "../src/errands/basis.ts";
 import { runEnded } from "../src/errands/engine.ts";
 import { errandsNotBuilt, type ErrandsDeps, type RouteChecks } from "../src/errands/seams.ts";
-import { oweds, queueTurn, readErrand } from "../src/errands/store.ts";
+import { owe, oweds, queueTurn, readErrand } from "../src/errands/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
@@ -163,6 +163,42 @@ describe("K2 (R3 finding 4): A's closing line is the recorded cause of the endin
     await db.query("update agents set paused = true where principal_id = $1", [th.x]);
     await drain(r.worker);
     expect(await aLines(th)).toEqual(["provisional"]);
+  });
+});
+
+describe("K3 (R3 finding 5): A's pending interim is served before X's step (lifted)", () => {
+  /** X owes its consultation's interim AND its next step (Y answered before X's consulting run ended); X's run has just ended. */
+  async function both(tag: string, clamp: QueueClamp) {
+    const a = await signUp(app, `r4a_${tag}`);
+    const b = await signUp(app, `r4b_${tag}`);
+    const e = await seedErrand(app, { a, b, state: "open", nextSide: "initiator" });
+    await say(e.s!, e.x, "你好。", `errand:${e.errand.id}:opening`);
+    await say(e.s!, e.y, "周六可以。", `y-${tag}`);
+    await db.query("update errands set initiator_turns = 1, target_turns = 1, initiator_fuse = 1, target_fuse = 1, thread_seq = 2, initiator_consults = 1, consulting = 'initiator' where id = $1", [e.errand.id]);
+    await db.tx(async (t) => {
+      await owe(t, e.errand.id, "initiator", "interim", { keep: true, ...clamp });
+      await owe(t, e.errand.id, "initiator", "step", { keep: true, ...clamp });
+    });
+    const ended = { errandId: e.errand.id, step: "step" as const, report: null, side: "initiator" as const, turn: 1, revision: 0, threadSeq: 1 };
+    const queued = await db.tx(async (t) => {
+      await lockConversation(t, e.s!);
+      return (await runEnded(t, ended, { status: "done" }, clamp)).queued;
+    });
+    return { e, queued };
+  }
+
+  test("X's run's end takes the interim first; the interim's end then takes the step — nothing owed is lost", async () => {
+    const { e, queued } = await both("k3", LIFT20);
+    expect([queued?.errand.step, queued?.run.id !== undefined]).toEqual(["interim", true]);
+    expect((await oweds(db, e.errand.id)).map((o) => o.kind)).toEqual(["step"]);
+    await db.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [queued!.run.id]);
+    const next = await db.tx(async (t) => {
+      await lockConversation(t, e.s!);
+      const interim = { errandId: e.errand.id, step: "report" as const, report: "interim" as const, side: "initiator" as const, turn: null, revision: 0, threadSeq: null };
+      return (await runEnded(t, interim, { status: "done" }, LIFT20)).queued;
+    });
+    expect(next?.errand.step).toBe("step");
+    expect(await oweds(db, e.errand.id)).toEqual([]);
   });
 });
 
