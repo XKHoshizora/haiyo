@@ -1,13 +1,14 @@
 import { createHash } from "node:crypto";
 import { describe, expect, test, vi } from "vitest";
-import { postAsAgent } from "../src/agents/conversation.ts";
+import { postAsAgent, type StepPost } from "../src/agents/conversation.ts";
 import { createAgentPort, recoverRuns } from "../src/agents/port-impl.ts";
 import { createAgentWorker } from "../src/agents/runtime/worker.ts";
 import type { Config } from "../src/config.ts";
 import { ensureSocial, lockConversation } from "../src/conversations/store.ts";
 import type { Db, Tx } from "../src/db.ts";
-import { BUILT, EXTENSIONS_BUILT, STEPS_BUILT, effectiveTurns, type Built, type QueueClamp } from "../src/errands/basis.ts";
+import { BUILT, EXTENSIONS_BUILT, STEPS_BUILT, basisHash, effectiveTurns, type Built, type QueueClamp } from "../src/errands/basis.ts";
 import { runEnded } from "../src/errands/engine.ts";
+import { guardState } from "../src/errands/guard.ts";
 import { postOpening, recordAccepted, withdraw, type PostDeps } from "../src/errands/opening.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
 import { queueTurn, readErrand, takeOwed } from "../src/errands/store.ts";
@@ -375,22 +376,30 @@ describe("the clamp with turnsPerSide 20 configured: milestone 1's one exchange,
 
   /**
    * X's turn-2 step, queued (lifted) and then admitted as `ADMITTED` admits it — `running`, the thread position it read recorded — and its
-   * text handed to the post (`postAsAgent`, the port's post) with `built`. (Through the worker a step never reaches its post at milestone
-   * 1: it has no plan of its own and ends before any call, as this file's dispatch test shows for the clamped case — so the post is
-   * driven directly, as a run admitted before the clamp held would reach it.)
+   * text handed to the post (`postAsAgent`, the port's post) with `built` — and, with `checked`, its checks (R2's `StepPost`). (The post
+   * is driven directly, as a run admitted before the clamp held would reach it; R2's own tests drive a lifted step through the worker.)
    */
-  async function postStep(tag: string, built: Built) {
+  async function postStep(tag: string, built: Built, o: { checked?: boolean } = {}) {
     const t = await thread(tag, { answered: true });
     const q = await queue(t.errand.id, "initiator", "step", LIFTED);
     if (q === "deferred") throw new Error("postStep: deferred");
     await db.query("update agent_runs set status = 'running', started_at = now(), errand_thread_seq = 2 where id = $1", [q.run.id]);
+    // (R2: a lifted step posts only with its checks — `StepPost`, the basis its input was read in, written as the run's `errand_basis` at
+    // its admission, and the verdict of its checks on the text posted. `checked`: the run admitted so and its checks handed in.)
+    let step: StepPost | undefined;
+    if (o.checked) {
+      const revision = (await readErrand(db, t.errand.id))!.revision;
+      const basis = basisHash(await guardState(db, t.errand.id, revision));
+      await db.query("update agent_runs set errand_basis = $2 where id = $1", [q.run.id, basis]);
+      step = { basis, revision, text: "那周六中午？", verdict: "clean" };
+    }
     const posted = await db.tx((tx) =>
-      postAsAgent(tx, t.x, t.s, q.run.id, { text: "那周六中午？", reasoning: "", stopped: false, truncated: false }, "k7f2ab", twenty(), "reply", t.errand.id, built),
+      postAsAgent(tx, t.x, t.s, q.run.id, { text: "那周六中午？", reasoning: "", stopped: false, truncated: false }, "k7f2ab", twenty(), "reply", t.errand.id, built, step),
     );
     return { t, runId: q.run.id, posted };
   }
 
-  test("POST: an admitted turn-2 step does not post under the clamp — no message, no claim, the run marked errand_ended; lifted, it posts", async () => {
+  test("POST: an admitted turn-2 step does not post under the clamp — no message, no claim, the run marked errand_ended; lifted, it posts only with its checks (R2: no checks → no claim)", async () => {
     const { t, runId, posted } = await postStep("p-step", { ...BUILT });
     expect(posted).toEqual({ refused: "errand_ended" });
     expect(await textsOf(t.s, t.x)).toEqual(["你好，我替主人来问问周末的安排。"]);
@@ -398,7 +407,16 @@ describe("the clamp with turnsPerSide 20 configured: milestone 1's one exchange,
     expect([e.state, e.initiatorTurns, e.threadSeq, e.nextSide]).toEqual(["open", 1, 2, "initiator"]);
     expect((await db.query("select status, interrupted from agent_runs where id = $1", [runId])).rows[0]).toEqual({ status: "running", interrupted: "errand_ended" });
 
-    const l = await postStep("p-lifted", { ...LIFTED });
+    // Lifted, the post handed no checks (no `StepPost`): nothing posted, the turn not claimed, the run marked errand_ended — as clamped.
+    const u = await postStep("p-unchecked", { ...LIFTED });
+    expect(u.posted).toEqual({ refused: "errand_ended" });
+    expect(await textsOf(u.t.s, u.t.x)).toEqual(["你好，我替主人来问问周末的安排。"]);
+    const ue = (await readErrand(db, u.t.errand.id))!;
+    expect([ue.state, ue.initiatorTurns, ue.threadSeq, ue.nextSide]).toEqual(["open", 1, 2, "initiator"]);
+    expect((await db.query("select status, interrupted from agent_runs where id = $1", [u.runId])).rows[0]).toEqual({ status: "running", interrupted: "errand_ended" });
+
+    // Lifted with its checks (the admitted basis, a clean verdict on the text posted): it posts and claims turn 2.
+    const l = await postStep("p-lifted", { ...LIFTED }, { checked: true });
     expect(l.posted !== null && "message" in l.posted).toBe(true);
     expect(await textsOf(l.t.s, l.t.x)).toEqual(["你好，我替主人来问问周末的安排。", "那周六中午？"]);
     const le = (await readErrand(db, l.t.errand.id))!;
@@ -698,16 +716,17 @@ describe("fix round 2, item C: run end and recovery queue under the same overrid
     ]);
   });
 
-  test("RUN END through the port (finish) with turnsPerSide 20, lifted: the step ended before any call is queued again at turn 2", async () => {
-    // (At milestone 1 a step has no plan of its own: admitted under the lift it ends before any call — report concern 5 — and its end
-    // owes it again; under the port's override that is a queued turn 2, as the direct queue would queue it.)
+  test("RUN END through the port (finish) with turnsPerSide 20, lifted: the step whose model call fails is queued again at turn 2", async () => {
+    // (R2 gives a lifted step its plan (D5): it makes its one model call. That call fails here (scripted), and the run's end owes the
+    // turn again — under the port's override a queued turn 2, as the direct queue would queue it.)
     const f = await thread("c-end", { answered: true });
     await queue(f.errand.id, "initiator", "step", LIFTED);
     const r = rig({ ...LIFTED });
+    r.gateway.fail("provider_unavailable", { status: 503 });
     expect(await r.worker.runOnce()).toBe(true);
-    expect(r.gateway.calls).toHaveLength(0);
+    expect(r.gateway.calls).toHaveLength(1);
     expect(await stepsOf(f.errand.id)).toEqual([
-      ["step", 2, "cancelled"],
+      ["step", 2, "failed"],
       ["step", 2, "queued"],
     ]);
   });
