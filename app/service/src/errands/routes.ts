@@ -5,6 +5,7 @@ import { notFound } from "../errors.ts";
 import { perPrincipalLimit } from "../limits.ts";
 import { uuidParam } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
+import { BUILT } from "./basis.ts";
 import { ownerCardOf } from "./deliver.ts";
 import { pressSummary } from "./engine.ts";
 import { answerVault, endThread, postOpening, withdraw, type PostDeps } from "./opening.ts";
@@ -74,15 +75,20 @@ export function registerErrandRoutes(app: FastifyInstance): void {
    * 让 {X} 总结一下 (D12; R1S S4): A, while X's final stands refused, at the card version A's card shows — X's final queued as A's own run
    * (engine.ts `pressSummary`), announced after commit. A's points cannot pay it now: the app's usual inline points error (402 `no_quota`),
    * nothing queued, the button stays. Anything else: 404.
+   * C3 (R1S review: milestone 1 unchanged): REGISTERED ONLY ONCE REPORTS GO BY OBLIGATION (basis.ts `BUILT.steps`, true from I3's flip):
+   * with the shipped constants the path is no route — the app's own 404 for an unknown path, before any session, statement or press
+   * counted, exactly as before R1. (Only reports by obligation record a refused final: clamped there is nothing to press.)
    */
-  api.post("/api/errands/:id/summary", { schema: { params: errandParams, querystring: empty, body: sendNow } }, async (req) => {
-    const me = await admit(req);
-    const { config, db } = app.deps;
-    const queued = await db.tx((t) => pressSummary(t, config, { errandId: req.params.id, by: me, version: req.body.version, now: new Date() }));
-    if (queued === null) throw notFound();
-    app.deps.errands.afterCommit(req.params.id, { queued });
-    return { ok: true as const };
-  });
+  if (BUILT.steps) {
+    api.post("/api/errands/:id/summary", { schema: { params: errandParams, querystring: empty, body: sendNow } }, async (req) => {
+      const me = await admit(req);
+      const { config, db } = app.deps;
+      const queued = await db.tx((t) => pressSummary(t, config, { errandId: req.params.id, by: me, version: req.body.version, now: new Date() }));
+      if (queued === null) throw notFound();
+      app.deps.errands.afterCommit(req.params.id, { queued });
+      return { ok: true as const };
+    });
+  }
 
   /** 结束: A or B, while the thread is `open` (opening.ts `endThread`). */
   api.post("/api/errands/:id/end", { schema: { params: errandParams, querystring: empty, body: empty } }, async (req) => {

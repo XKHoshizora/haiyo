@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { AUTH_BASE_PATH, AUTH_ENDPOINTS } from "../src/auth/auth.ts";
+import { BUILT } from "../src/errands/basis.ts";
 import { signUp } from "./helpers/actors.ts";
 import { mustCreateAgent } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -14,6 +15,9 @@ import { useApp } from "./helpers/harness.ts";
 
 const { app } = useApp();
 const README = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+
+/** Documented routes the app registers only once errands milestone 2 is built (`BUILT.steps`). */
+const UNTIL_BUILT = ["POST /api/errands/:id/summary"];
 
 /** The route headings of the README, in order. */
 function documentedRoutes(): string[] {
@@ -37,7 +41,11 @@ describe("README route reference", () => {
     expect(duplicates).toEqual([]);
     const served = servedRoutes();
     expect(served.length).toBeGreaterThan(30);
-    expect({ undocumented: served.filter((r) => !documented.includes(r)), notServed: documented.filter((r) => !served.includes(r)) }).toEqual({
+    // Errands milestone 2 (R2, carried C3): routes documented for the milestone but registered only once it is built (errands/basis.ts
+    // `BUILT`, I3's flip) — until then NOT served (milestone 1 unchanged: the app's own 404), from then served like any other.
+    for (const r of UNTIL_BUILT) expect([r, served.includes(r)]).toEqual([r, BUILT.steps]);
+    const built = BUILT.steps ? [] : UNTIL_BUILT;
+    expect({ undocumented: served.filter((r) => !documented.includes(r)), notServed: documented.filter((r) => !served.includes(r) && !built.includes(r)) }).toEqual({
       undocumented: [],
       notServed: [],
     });
