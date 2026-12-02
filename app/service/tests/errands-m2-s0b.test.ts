@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, test, vi } from "vitest";
 import { postAsAgent } from "../src/agents/conversation.ts";
-import { createAgentPort } from "../src/agents/port-impl.ts";
+import { createAgentPort, recoverRuns } from "../src/agents/port-impl.ts";
 import { createAgentWorker } from "../src/agents/runtime/worker.ts";
 import type { Config } from "../src/config.ts";
 import { ensureSocial, lockConversation } from "../src/conversations/store.ts";
@@ -229,12 +229,27 @@ const LIFT20: QueueClamp = { built: LIFTED, turnsPerSide: 20 };
 // (Y's answer for another owner meets its asker's numbers at admission, B6a: admitted here.)
 const errandsDeps: ErrandsDeps = { ...errandsNotBuilt, runEnded, askerAdmissible: async () => "ok" };
 
+/** Every run pushed to anyone (`pushRun`, `pushRunToOwner`): its id and the status it was told with. */
+type Told = Array<{ id: string; status: string }>;
+
 /** The real port and worker on `c`, with `built` (the object itself: a test may change it while a run is under way). */
-function rig(built: Built, c: Config = twenty(), gateway: ScriptedGateway = scriptedGateway()) {
+function rig(built: Built, c: Config = twenty(), gateway: ScriptedGateway = scriptedGateway(), told: Told = []) {
   const { blobs, conversations, reads } = app.deps;
-  const port = createAgentPort({ db, config: c, blobs, realtime: app.realtime, conversations, reads, log, errands: errandsDeps, built });
+  const realtime = new Proxy(app.realtime, {
+    get(target, p) {
+      const v = Reflect.get(target, p, target) as unknown;
+      if (p === "pushRun" || p === "pushRunToOwner") {
+        return (conversationId: string, run: { id: string; status: string }) => {
+          told.push({ id: run.id, status: run.status });
+          return (v as (...a: unknown[]) => unknown).call(target, conversationId, run);
+        };
+      }
+      return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+    },
+  });
+  const port = createAgentPort({ db, config: c, blobs, realtime, conversations, reads, log, errands: errandsDeps, built });
   const worker = createAgentWorker({ port, models: gateway, runTimeoutMs: c.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: c.tools });
-  return { worker, gateway, config: c };
+  return { worker, gateway, config: c, port, told };
 }
 
 const say = (s: string, who: string, text: string, txn: string) =>
@@ -327,11 +342,12 @@ describe("the clamp with turnsPerSide 20 configured: milestone 1's one exchange,
     expect((await runsOf(answer.errand.id)).map((r) => [r.errand_step, r.errand_turn])).toEqual([["answer", 2]]);
   });
 
-  test("DISPATCH: a queued turn 2 is refused at its begin — no model call, nothing posted, the thread untouched; lifted, Y's turn 2 posts", async () => {
+  // (Fix round 2, item A: such a ticket is now ended at the claim, before it is started — the worker claims nothing.)
+  test("DISPATCH: a queued turn 2 is refused — no model call, nothing posted, the thread untouched; lifted, Y's turn 2 posts", async () => {
     const t = await thread("d-answer", { stepped: true });
     await queue(t.errand.id, "target", "answer", LIFTED);
     const clamped = rig({ ...BUILT });
-    expect(await clamped.worker.runOnce()).toBe(true);
+    expect(await clamped.worker.runOnce()).toBe(false);
     expect(clamped.gateway.calls).toHaveLength(0);
     expect(await textsOf(t.s, t.y)).toEqual(["周六可以。"]);
     expect((await runsOf(t.errand.id)).map((r) => [r.errand_turn, r.status, r.error])).toEqual([[2, "cancelled", "access_ended"]]);
@@ -341,9 +357,9 @@ describe("the clamp with turnsPerSide 20 configured: milestone 1's one exchange,
     const s = await thread("d-step", { answered: true });
     await queue(s.errand.id, "initiator", "step", LIFTED);
     const r2 = rig({ ...BUILT });
-    expect(await r2.worker.runOnce()).toBe(true);
+    expect(await r2.worker.runOnce()).toBe(false);
     expect(r2.gateway.calls).toHaveLength(0);
-    // Refused by the admission itself (`access_ended`): not the generic social path, where M1 ends a step with no plan quietly.
+    // Refused by the clamp itself (`access_ended`): not the generic social path, where M1 ends a step with no plan quietly.
     expect((await runsOf(s.errand.id)).map((r) => [r.errand_step, r.errand_turn, r.status, r.error])).toEqual([["step", 2, "cancelled", "access_ended"]]);
     expect(await textsOf(s.s, s.x)).toEqual(["你好，我替主人来问问周末的安排。"]);
     expect((await readErrand(db, s.errand.id))!.initiatorTurns).toBe(1);
@@ -462,11 +478,11 @@ describe("extensions are refused until built (EXTENSIONS_BUILT)", () => {
     expect((await db.query("select errand_revision from agent_runs where errand_id = $1", [t.errand.id])).rows).toEqual([{ errand_revision: 1 }]);
   });
 
-  test("DISPATCH: a queued extension run is refused at its begin — no model call, nothing posted, the revision unchanged", async () => {
+  test("DISPATCH: a queued extension run is refused (at the claim, fix round 2) — no model call, nothing posted, the revision unchanged", async () => {
     const t = await extended("x-begin");
     await db.tx((q) => takeOwed(q, { agentId: t.x, conversationId: t.s }, LIFT20));
     const r = rig({ ...BUILT });
-    expect(await r.worker.runOnce()).toBe(true);
+    expect(await r.worker.runOnce()).toBe(false);
     expect(r.gateway.calls).toHaveLength(0);
     expect(await textsOf(t.s, t.x)).toEqual(["你好，我替主人来问问周末的安排。"]);
     expect((await runsOf(t.errand.id)).map((x) => [x.errand_step, x.status, x.error])).toEqual([["extension", "cancelled", "access_ended"]]);
@@ -552,5 +568,62 @@ describe("the post re-reads crossOwner and the thread's lifetime (C2 of round 1)
     expect(await textsOf(t.s, t.y)).toEqual([]);
     const e = (await readErrand(db, t.errand.id))!;
     expect([e.state, e.endReason, e.targetTurns]).toEqual(["ended", "expired", 0]);
+  });
+});
+
+// ---------- fix round 2
+
+const runRow = async (id: string) =>
+  (await db.query<{ status: string; error: string | null; started: boolean }>("select status, error, started_at is not null as started from agent_runs where id = $1", [id])).rows[0];
+
+describe("fix round 2, item A: a ticket the clamp forbids is never started (turnsPerSide 20)", () => {
+  /** X's turn-2 step queued as it was before the clamp existed (the queue lifted): the legacy ticket. */
+  async function legacy(tag: string) {
+    const t = await thread(tag, { answered: true });
+    const q = await queue(t.errand.id, "initiator", "step", LIFTED);
+    if (q === "deferred") throw new Error("legacy: deferred");
+    return { t, runId: q.run.id };
+  }
+
+  test("CLAIM: the legacy turn-2 step is not claimed — no started_at, never told running, ended cancelled/access_ended, the step owed again", async () => {
+    const { t, runId } = await legacy("a-legacy");
+    const r = rig({ ...BUILT });
+    expect(await r.worker.runOnce()).toBe(false);
+    expect(r.gateway.calls).toHaveLength(0);
+    expect(await runRow(runId)).toEqual({ status: "cancelled", error: "access_ended", started: false });
+    expect(r.told.filter((x) => x.id === runId).map((x) => x.status)).not.toContain("running");
+    expect(await textsOf(t.s, t.x)).toEqual(["你好，我替主人来问问周末的安排。"]);
+    const e = (await readErrand(db, t.errand.id))!;
+    expect([e.state, e.initiatorTurns, e.nextSide]).toEqual(["open", 1, "initiator"]);
+    // The plan's outcome for a clamped step (as at its begin): its end owes it again, and it stays owed (never queued).
+    expect(await owedOf(t.errand.id)).toEqual({ initiator_owed: "step", target_owed: null });
+    expect((await runsOf(t.errand.id)).map((x) => x.status)).toEqual(["cancelled"]);
+  });
+
+  test("CLAIM: a legacy step and a legacy extension, both queued — neither is started, nothing is told running", async () => {
+    const { runId } = await legacy("a-behind");
+    const x = await thread("a-ext");
+    await db.query("update errands set notes_revision = 1 where id = $1", [x.errand.id]);
+    await setOwed(db, x.errand.id, "initiator", "extension");
+    const ext = await db.tx((q) => takeOwed(q, { agentId: x.x, conversationId: x.s }, LIFT20));
+    const r = rig({ ...BUILT });
+    expect(await r.worker.runOnce()).toBe(false);
+    expect(await runRow(runId)).toMatchObject({ status: "cancelled", started: false });
+    expect(await runRow(ext!.run.id)).toEqual({ status: "cancelled", error: "access_ended", started: false });
+    expect(r.told.filter((z) => z.status === "running")).toEqual([]);
+  });
+
+  test("lifted, the same ticket is claimed and started (the clamp alone refuses it)", async () => {
+    const { runId } = await legacy("a-lifted");
+    const r = rig({ ...LIFTED });
+    expect((await r.port.claimNext())?.id).toBe(runId);
+    expect(await runRow(runId)).toMatchObject({ status: "running", started: true });
+  });
+
+  test("RECOVERY at start-up ends a legacy ticket the same way, whatever the errands switch", async () => {
+    const { t, runId } = await legacy("a-start");
+    await recoverRuns(db, twenty({ enabled: false }), log);
+    expect(await runRow(runId)).toEqual({ status: "cancelled", error: "access_ended", started: false });
+    expect(await owedOf(t.errand.id)).toEqual({ initiator_owed: "step", target_owed: null });
   });
 });

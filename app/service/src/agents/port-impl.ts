@@ -107,7 +107,7 @@ import {
 import { originOnly } from "./origin.ts";
 import { lockAgent, lockAgentsOf, type AgentRow } from "./store.ts";
 import type { ErrandsDeps } from "../errands/seams.ts";
-import { effectiveTurns, extensionsBuilt, type Built } from "../errands/basis.ts";
+import { clampForbids, clampForbidsSql, clampParams, effectiveTurns, extensionsBuilt, queueClamp, type Built } from "../errands/basis.ts";
 import { endCancelled, oweUnread, runEnded, type CancelledRun } from "../errands/engine.ts";
 import { addReport, endClosed, endErrand, lockErrand, owedSql, reportWritten, takeOwed } from "../errands/store.ts";
 import { ownerMayErrand } from "../errands/owners.ts";
@@ -871,6 +871,18 @@ export class DbAgentPort implements AgentPort {
   }
 
   /**
+   * S0b fix round 2, item A: every queued errand ticket the clamp forbids (`endClampedQueued`) ended before the claim — its end (never a
+   * start) told to its owner, what its errand's end did handed to the errands' door, and whom deciding what waited behind it tells, told.
+   */
+  private async endClampedQueued(): Promise<void> {
+    for (const done of await endClampedQueued(this.deps.db, this.deps.config, this.deps.built, this.deps.log)) {
+      for (const a of done.runs) this.announce(a);
+      await this.afterErrand(done.errand);
+      this.actOnTold(done.told);
+    }
+  }
+
+  /**
    * `AgentPort.claimNext`. A reply held back at admission (`HELD_BACK`; its mark `held_back_by`, `held_back_on`, kept until
    * it is admitted) waits while every call it was held back behind is still running. Until it is admitted — queued, or
    * claimed again and not admitted yet — the owner's younger replies whose class shares a pot with its class wait behind
@@ -890,6 +902,13 @@ export class DbAgentPort implements AgentPort {
     // even for one queued after this statement); it ends `access_ended`, announced to its owner, and nothing answers an old message
     // when the switch comes back on (M5, M18).
     if (!config.social.enabled) await this.endQueuedSocial();
+    // Errands milestone 2 (S0b fix round 2, item A): a queued errand ticket the clamp forbids (a turn past `effectiveTurns`, an extension
+    // not built: one queued before the clamp existed, or by any other path) is never claimed — never marked started, never told running.
+    // It is ended first (`endClampedQueued`), and the claim's own filter passes over one queued after that look. Only while errands are
+    // on: with errands off the claim is the statement it was (errands-b-quiet), and a ticket left from before the clamp was ended at
+    // start-up (`recoverRuns`).
+    const clamp = config.errands.enabled ? clampParams(queueClamp(config.errands.turnsPerSide, this.deps.built)) : null;
+    if (clamp !== null) await this.endClampedQueued();
     const waiting = (r: string) =>
       `(${r}.held_back_by is not null
         and (select count(*) from agent_runs b where b.id = any(${r}.held_back_by) and b.status = 'running') = cardinality(${r}.held_back_by))`;
@@ -921,7 +940,8 @@ export class DbAgentPort implements AgentPort {
             and (q.lane = 'own'
               or (select count(*) from agent_runs x where x.owner_id = q.owner_id and x.status = 'running' and x.lane <> 'own') < $2)
             and not ${waiting("q")}
-            and not exists (select 1 from agent_runs o where ${olderMarkSql("o", "q")} and ${sharesWithQ})
+            and not exists (select 1 from agent_runs o where ${olderMarkSql("o", "q")} and ${sharesWithQ})${clamp !== null ? `
+            and not ${clampForbidsSql("q", "$9::int", "$10::boolean")}` : ""}
           order by q.created_at, q.id
           limit 1
           for update of q skip locked
@@ -938,6 +958,7 @@ export class DbAgentPort implements AgentPort {
         siteDay(new Date(), config.siteTimezone),
         this.now(),
         config.social.enabled,
+        ...(clamp ?? []),
       ],
     );
     const row = rows[0];
@@ -2532,6 +2553,7 @@ export async function recoverRuns(
   config: Config,
   log: Pick<FastifyBaseLogger, "error" | "warn"> & Partial<Pick<FastifyBaseLogger, "info">>,
   now: () => Date = () => new Date(),
+  built?: Built,
 ): Promise<number> {
   // Errands (B3; plan X22, T26): the moment replies began to be marked `material` — written once, at the first start that knows the
   // mark, and never again: the opening reads only the Agent's replies after it.
@@ -2549,6 +2571,9 @@ export async function recoverRuns(
       log.error({ err, runId: run.id }, "agent run: could not be recovered at start-up; it stays running until the stale-run sweep or the next start releases it");
     }
   }
+  // S0b fix round 2, item A: an errand ticket the clamp forbids, queued before it existed, is ended here whatever the errands switch —
+  // so none is ever claimed (with errands on the claim ends one itself, `claimNext`). Nothing is announced: no socket is open yet.
+  await endClampedQueued(db, config, built, log);
   for (const pair of await idlePairs(db)) {
     try {
       await db.tx((t) => consumeIdle(t, pair.agentId, pair.conversationId, config));
@@ -2557,6 +2582,54 @@ export async function recoverRuns(
     }
   }
   return recovered;
+}
+
+/**
+ * S0b fix round 2, item A: every queued errand ticket the clamp forbids (basis.ts `clampForbidsSql` under this configuration's
+ * `queueClamp`), each ended in a transaction of its own (`endClampedRun`). One that cannot be ended is logged and left queued: the claim
+ * passes over it, and the next claim (or start) tries again. One statement when there is none.
+ */
+async function endClampedQueued(db: Db, config: Config, built: Built | undefined, log: Pick<FastifyBaseLogger, "error">): Promise<Array<Pick<Recovered, "runs" | "told" | "errand">>> {
+  const { rows } = await db.query<{ id: string }>(
+    `select r.id from agent_runs r where r.status = 'queued' and r.purpose = 'reply' and ${clampForbidsSql("r", "$1::int", "$2::boolean")} order by r.created_at, r.id`,
+    clampParams(queueClamp(config.errands.turnsPerSide, built)),
+  );
+  const out: Array<Pick<Recovered, "runs" | "told" | "errand">> = [];
+  for (const { id } of rows) {
+    try {
+      const done = await db.tx((t) => endClampedRun(t, config, id, built));
+      if (done !== null) out.push(done);
+    } catch (err) {
+      log.error({ err, runId: id }, "errand run: a ticket the clamp forbids could not be ended; the claim passes over it and tries again");
+    }
+  }
+  return out;
+}
+
+/**
+ * One queued ticket the clamp forbids, ended without ever starting (S0b fix round 2, item A), under the locks a run's end takes (its
+ * conversation's and Agent's rows, its errand's, then its own): `cancelled`, `access_ended` — the outcome the plan gives a clamped step
+ * refused at its begin — with no `started_at`, nothing held or settled (a queued run holds nothing); then its errand's end as any run's
+ * (`errandAfterEnd` → the engine's `runEnded`: a step or answer owed again, and under the clamp left owed), then what waited behind it
+ * (`takeDeferred`). Null when it is no longer queued or no longer forbidden.
+ */
+async function endClampedRun(t: Tx, config: Config, runId: string, built: Built | undefined): Promise<Pick<Recovered, "runs" | "told" | "errand"> | null> {
+  const of = (
+    await t.query<{ agent_id: string | null; conversation_id: string | null; errand_id: string | null }>("select agent_id, conversation_id, errand_id from agent_runs where id = $1", [runId])
+  ).rows[0];
+  if (!of || of.agent_id === null || of.conversation_id === null) return null;
+  const conversationId = of.conversation_id;
+  const agent = await lockAgent(t, of.agent_id, conversationId);
+  const errand = await lockErrandOf(t, runId, of.errand_id);
+  const owes = errand !== null && config.errands.enabled ? await lockOwedHere(t, agent.id, conversationId) : false;
+  const state = (await t.query<RunState>(`select ${RUN_STATE} from agent_runs where id = $1 for update`, [runId])).rows[0];
+  if (state?.status !== "queued" || !clampForbids(state, queueClamp(config.errands.turnsPerSide, built))) return null;
+  const updated = await t.query<RunRow>(`update agent_runs as r set status = 'cancelled', error = 'access_ended', finished_at = now() where r.id = $1 returning ${RUN_COLUMNS}`, [runId]);
+  await withTellable(t, updated.rows, config.whispers.elsewhereTtlHours);
+  const ended: Announced = { ownerId: agent.ownerId, conversationId, run: toWireRun(updated.rows[0]!) };
+  const errandNext = await errandAfterEnd(t, config, { id: runId, agentId: agent.id, conversationId }, state, errand, ACCESS_ENDED, owes, built);
+  const { run: next, ...told } = await takeDeferred(t, agent, conversationId, Number(state.covers_seq ?? 0), config);
+  return { runs: next ? [ended, next] : [ended], told, errand: errandNext };
 }
 
 /**

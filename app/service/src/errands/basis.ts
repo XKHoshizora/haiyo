@@ -60,10 +60,33 @@ export function extensionsBuilt(built: Pick<Built, "extensions"> = BUILT): boole
  */
 export type QueueClamp = { built?: undefined; turnsPerSide?: number } | { built: Built; turnsPerSide: number };
 
+/**
+ * THE override every queue site passes (fix round 2, item C): `ERRANDS.turnsPerSide` and the caller's `built` (absent: the constants).
+ * The direct queue (port-impl.ts `errandAfterEnd`'s `takeOwed`), a run's end (engine.ts `runEnded`, through the port), recovery
+ * (port-impl.ts `recoverRun`, `recoverRuns`, `releaseRun`), the claim (`claimNext`'s cleanup), the sweep (sweep.ts `clampOf`) and the
+ * owner's interjection (runs.ts `interjection`) all build their clamp here.
+ */
+export function queueClamp(turnsPerSide: number, built?: Built): QueueClamp {
+  return built ? { built, turnsPerSide } : { turnsPerSide };
+}
+
 /** The clamp's two parameters as the SQL of `heldBackSql` takes them: the cap (`effectiveTurns`), and whether extensions run. */
 export function clampParams(c: QueueClamp): [cap: number, extensions: boolean] {
   return [effectiveTurns(c.turnsPerSide ?? 1, c.built), extensionsBuilt(c.built)];
 }
+
+/**
+ * Whether a run ticket (`errand_step`, `errand_turn`) is one the clamp forbids (fix round 2, item A): a `step` or an `answer` at a turn
+ * past the cap, or an `extension` while extensions are not built. Such a ticket is never started (port-impl.ts `claimNext`).
+ */
+export function clampForbids(run: { errand_step: string | null; errand_turn: number | null }, c: QueueClamp): boolean {
+  const [cap, ext] = clampParams(c);
+  return ((run.errand_step === "step" || run.errand_step === "answer") && run.errand_turn !== null && run.errand_turn > cap) || (run.errand_step === "extension" && !ext);
+}
+
+/** `clampForbids` as SQL on agent_runs row `r` (`cap`, `ext`: parameter references, `clampParams`). */
+export const clampForbidsSql = (r: string, cap: string, ext: string): string =>
+  `(${r}.errand_id is not null and ((${r}.errand_step in ('step', 'answer') and ${r}.errand_turn > ${cap}) or (${r}.errand_step = 'extension' and not ${ext})))`;
 
 /**
  * THE clamp as SQL (fix round 1, findings 1–3): whether an obligation of kind `kind` of errands row `e` is held back — a `step` while X's
