@@ -697,6 +697,31 @@ describe("the calls shown from before the line, and the calls a follow-up or a r
     ]);
   });
 
+  // T4 part 3, item 5 (review finding 5): the earlier call's file is kept from the model by the line, but it was addressed — its sender
+  // is told it was not looked at. What the model is given is unchanged (the test above).
+  it("the call from before the line keeps its file in its sender's count: recorded as not looked at (not_visible), the reply's line says so", async () => {
+    const w = await world();
+    const before = await sendFile(w.m2, w.g, FILE_NAME, SECRET.file, "application/octet-stream", "@helper_bot 帮我看看这份报告");
+    await newcomerJoins(w);
+    await say(w.s, w.g, "我刚进群，大家好");
+    const after = await sendFile(w.m2, w.g, "AFTER-10b.txt", "AFTER-CONTENT-10b 一切正常", "application/octet-stream", "@helper_bot 也看看这份");
+    await answer("（回答）");
+    expectNoSecret(lastCall());
+    const run = await latestRunId(db, w.g);
+    const ids = (await db.query<{ seq: string; id: string }>("select m.seq::text as seq, a.id::text as id from attachments a join messages m on m.id = a.message_id where m.conversation_id = $1", [w.g])).rows;
+    const idOf = (seq: number) => ids.find((r) => Number(r.seq) === seq)!.id;
+    const record = (await db.query<{ c: unknown }>("select attachment_coverage as c from agent_runs where id = $1", [run])).rows[0]!.c;
+    expect(record).toEqual([
+      { seq: after, senderId: w.m2.id, n: 1, items: [{ i: 1, id: idOf(after), state: "shown" }] },
+      { seq: before, senderId: w.m2.id, n: 1, items: [{ i: 1, id: idOf(before), state: "omitted", reason: "not_visible" }] },
+    ]);
+    const reply = (await db.query<{ seq: string }>("select seq::text as seq from messages where client_txn = $1", [run])).rows[0]!.seq;
+    const read = await api(app, w.m2, "GET", `/api/conversations/${w.g}/messages/${reply}`);
+    expect([read.status, read.json.message.coverage]).toEqual([200, { n: 2, shown: 1, truncated: 0, reasons: { not_visible: 1 } }]);
+    // The newcomer, and everyone else, is sent no line.
+    for (const other of [w.s, w.m, w.v]) expect("coverage" in (await api(app, other, "GET", `/api/conversations/${w.g}/messages/${reply}`)).json.message).toBe(false);
+  });
+
   it("one assignment of two calls that waited (one person's), the earlier from before the newcomer joined: both calls are shown, nothing else from before the joining", async () => {
     const w = await world();
     await privateThings(w);

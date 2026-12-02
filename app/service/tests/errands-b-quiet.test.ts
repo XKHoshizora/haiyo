@@ -169,7 +169,11 @@ const MULTIATTACH_KNOWN: ReadonlyArray<readonly [now: string, before: string, wh
   ],
   ["or message_file_names(m.body) ilike $", "or ((m.body -> ?) ->> ?) ilike $", "multiattach T1 (S5): the names are matched through 081's message_file_names"],
   // T2, agents/context.ts `loadPage`: the context's page read.
-  [`then ${shapeOf(attachmentsSql("m"))} end as attachments,`, "then m.body -> ? end as attachment,", "multiattach T2 (S11): the page reads every file of a message (attachmentsSql)"],
+  [
+    ` as text, ${shapeOf(attachmentsSql("m"))} as attachments,`,
+    " as text, case when m.seq > $3 then m.body -> ? end as attachment,",
+    "multiattach T2 (S11), T4 part 3 item 5: the page reads every file of a message (attachmentsSql) — of a call at or before the line too, recorded, never shown",
+  ],
   [
     " case when $14::boolean and m.seq > $3 and m.kind = ? then (select coalesce(array_agg(fa.id::text), ?) from attachments fa where fa.message_id = m.id) end as own_files,",
     "",

@@ -134,6 +134,8 @@ const NOT_SHOWN: Readonly<Record<CoverageReason, string>> = {
   text_budget: "文字超出一次能读的总量",
   not_text: "内容不是文字",
   read_failed: "暂时读不出来",
+  // Never in a label: such a file is not named to the model at all (agents/context.ts `loadPage`); here for the record's type only.
+  not_visible: "发在新成员进群之前",
 };
 
 /** After an album's file the model was not shown: `（未展示：why）` (`ALBUM_NOTE` says what it means). */

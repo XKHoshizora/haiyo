@@ -181,8 +181,9 @@ describe("the wire schema", () => {
     expect(() => wireMessageSchema.parse({ ...base, text: "", coverage: { n: 2, shown: 1, truncated: 0, reasons: { nope: 1 } } })).toThrow();
   });
 
-  it("the stored record's reasons are the eleven of §6.3", () => {
-    expect([...COVERAGE_REASONS]).toEqual(["budget", "call_bytes", "images_max", "image_size", "image_format", "no_vision", "pdf_size", "no_pdf", "text_budget", "not_text", "read_failed"]);
+  // T4 part 3, item 5: and `not_visible` — a group call's file kept from the model by the asker's line, still its sender's to count.
+  it("the stored record's reasons are the eleven of §6.3 and not_visible", () => {
+    expect([...COVERAGE_REASONS]).toEqual(["budget", "call_bytes", "images_max", "image_size", "image_format", "no_vision", "pdf_size", "no_pdf", "text_budget", "not_text", "read_failed", "not_visible"]);
   });
 
   /** A valid album wire, the one every refusal below changes in one place. */

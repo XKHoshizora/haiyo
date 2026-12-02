@@ -586,6 +586,8 @@ const COVERAGE_PHRASES = {
   text_budget: "文字超出一次能读的总量",
   not_text: "内容不是文字，看不了",
   read_failed: "暂时读不出来",
+  // A group call from before a newcomer joined: its files are kept from the model, still counted for its sender (T4 part 3, item 5).
+  not_visible: "发在新成员进群之前，这次不能看",
 };
 const TRUNCATED_PHRASE = "只看了前一部分";
 const count = (n, min = 0) => Number.isInteger(n) && n >= min;

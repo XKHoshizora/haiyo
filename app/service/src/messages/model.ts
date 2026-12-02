@@ -237,6 +237,9 @@ export const COVERAGE_REASONS = [
   "text_budget",
   "not_text",
   "read_failed",
+  // A call of the run from at or before its asker's line (a newcomer it hears from joined after it): shown as its text only, never its
+  // files (agents/context.ts `callsSeen`) — still the sender's, so still counted (T4 part 3, item 5).
+  "not_visible",
 ] as const;
 export type CoverageReason = (typeof COVERAGE_REASONS)[number];
 /** `shown` whole; `truncated`: a text cut (`CUT_MARK`) or read in part by `read_file`; `omitted`, with its reason. */

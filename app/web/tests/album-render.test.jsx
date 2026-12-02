@@ -456,6 +456,8 @@ describe("coverageLine", () => {
       text_budget: "文字超出一次能读的总量",
       not_text: "内容不是文字，看不了",
       read_failed: "暂时读不出来",
+      // T4 part 3, item 5: a group call's file the asker's line kept from the model.
+      not_visible: "发在新成员进群之前，这次不能看",
     };
     for (const [reason, phrase] of Object.entries(phrases)) expect(coverageLine({ n: 2, shown: 1, truncated: 0, reasons: { [reason]: 1 } })).toBe(`只看了 1/2 个附件：1 个${phrase}`);
   });

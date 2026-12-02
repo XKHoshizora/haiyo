@@ -239,6 +239,12 @@ export interface LoadedContext {
    * them (`loadContext`) — oldest first, every file `omitted` for the budget. Absent: none.
    */
   unread?: AttachmentCoverage;
+  /**
+   * In a group, the run's calls from at or before its asker's line that carry files (`Loaded.hidden`): shown as their text only, their
+   * files never given to the model — recorded apart from what it is shown, every file `omitted` as `not_visible`, so that no addressed
+   * file leaves its sender's count (T4 part 3, item 5). Absent: none.
+   */
+  hidden?: AttachmentCoverage;
 }
 
 /** What a conversation part left out (`LoadedContext.leftOut`). */
@@ -464,6 +470,11 @@ interface Loaded {
    * the run's mark is drawn (`shown`).
    */
   speaker: (Speaker & { present: boolean; quoted: boolean; called: boolean }) | null;
+  /**
+   * A call of the run from at or before its asker's line, shown as its text only (`callsSeen`): its files, which the model is never
+   * given or named, and its sender — recorded apart from what the model is shown, as `not_visible` (T4 part 3, item 5). Null otherwise.
+   */
+  hidden: { senderId: string; files: AttachmentRef[] } | null;
 }
 
 interface MessageRow {
@@ -478,7 +489,10 @@ interface MessageRow {
   sender_kind: "human" | "agent";
   sender_present: boolean;
   text: string | null;
-  /** Its files (messages/model.ts `attachmentsSql`: an album's, or its one), in the sender's order; null when not read (an old call's). */
+  /**
+   * Its files (messages/model.ts `attachmentsSql`: an album's, or its one), in the sender's order. Of a call at or before `from` (the
+   * asker's line) they are never shown: only recorded (`Loaded.hidden`).
+   */
   attachments: AttachmentRef[] | null;
   /**
    * For a reply offered tools, the ids of the attachments that ARE this message's (`attachments.message_id`, `ownFilesSql`): only
@@ -676,7 +690,7 @@ async function loadPage(
        from (select m.seq::text as seq, m.sender_id, sp.display_name as sender_name, ${handleOf("sp")} as sender_handle, sp.kind as sender_kind,
             $8::boolean and exists (select 1 from memberships sm
                                      where sm.conversation_id = m.conversation_id and sm.principal_id = m.sender_id and ${inGroupNow("sm")}) as sender_present,
-            m.body ->> 'text' as text, case when m.seq > $3 then ${attachmentsSql("m")} end as attachments,
+            m.body ->> 'text' as text, ${attachmentsSql("m")} as attachments,
             case when $14::boolean and m.seq > $3 and m.kind = 'file' then ${ownFilesSql("m")} end as own_files,
             m.body -> 'replyToSeq' as reply_to, r.covers_seq::text as answers, ${notAcknowledgement("m")} as placed,
             pp.persona as proposal_persona, pp.intro as proposal_intro, pp.field as proposal_field,
@@ -760,7 +774,10 @@ async function loadPage(
         : null;
     const ack = scope !== undefined && role === "assistant" && !r.placed;
     const askRow = r.run_id === null ? undefined : asks.get(r.run_id);
-    const files = r.attachments ?? [];
+    // A call at or before the asker's line (`from`) is shown as its text only: its files are never the model's, only recorded (`hidden`).
+    const visible = seq > from;
+    const files = visible ? (r.attachments ?? []) : [];
+    const hidden = !visible && (r.attachments ?? []).length > 0 ? { senderId: r.sender_id, files: r.attachments! } : null;
     const own = r.own_files === null ? null : new Set(r.own_files);
     const build = (refs: RunRefs | null, real = false, asked = false): ContextEntry => {
       // A quoted file (one) is labelled, numbered with `refs`, before the message's own; a quoted album is named by its first file.
@@ -799,7 +816,7 @@ async function loadPage(
             called: calls?.has(seq) ?? false,
           }
         : null;
-    return [{ entry: build(null), build, excerpt, real: false, ask, asked: false, seq, answers: r.answers === null ? seq : Number(r.answers), reply: r.answers !== null, placed: r.placed, speaker }];
+    return [{ entry: build(null), build, excerpt, real: false, ask, asked: false, seq, answers: r.answers === null ? seq : Number(r.answers), reply: r.answers !== null, placed: r.placed, speaker, hidden }];
   });
   const older = rows[rows.length - 1]?.unread ?? null;
   return { loaded, oldest: rows.length > 0 ? Number(rows[rows.length - 1]!.seq) : null, more: rows.length === limit, unread: older === null ? null : unreadCoverage(run, older) };
@@ -1045,6 +1062,15 @@ export async function loadContext(
   const places = ordered.map((l) => l.answers);
   // What the stopping page found unread counts only when no reply of the Agent's is among what is kept (the turn reaches past it).
   const turnUnread = more && !kept.some((l) => l.entry.role === "assistant") ? (unreadTurn ?? []) : [];
+  // The calls whose files the line keeps from the model, each once, oldest first: recorded, never shown (`LoadedContext.hidden`).
+  const hidden: AttachmentCoverage = [...new Map(kept.flatMap((l) => (l.hidden === null ? [] : [[l.seq, l.hidden] as const]))).entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([seq, { senderId, files }]) => ({
+      seq,
+      senderId,
+      n: files.length,
+      items: files.map((a, k) => ({ i: k + 1, id: a.id, state: "omitted" as const, reason: "not_visible" as const })),
+    }));
   // The same system text without the album's sentence (`text` is `carrying(...)(mark, speakers)` with it), for a call whose final plan
   // renders no album after all (`buildContext`; T2 rereview 3, item B).
   let withoutNote: SystemText | undefined;
@@ -1069,6 +1095,7 @@ export async function loadContext(
     refs: run.refs ?? null,
     ...(run.answersNoCall === true ? { recorded: [] } : run.group !== null ? { recorded: run.group.calls } : run.addressed !== undefined ? { recorded: run.addressed } : {}),
     ...(turnUnread.length > 0 ? { unread: turnUnread } : {}),
+    ...(hidden.length > 0 ? { hidden } : {}),
   };
 }
 
@@ -1328,9 +1355,10 @@ export async function buildContext(
   const { messages, tokens, fixed } = plan.build();
   const oldest = plan.shownAt()[0];
   const shownFrom = oldest === undefined ? null : (loaded.places[oldest] ?? null);
-  // The record: what the turn left unread, then the plan's — of the messages addressed to the run alone (`LoadedContext.recorded`).
+  // The record: what the turn left unread, then the plan's, then the calls the line kept from the model (recorded apart from what it
+  // is shown) — of the messages addressed to the run alone (`LoadedContext.recorded`).
   const recorded = loaded.recorded;
-  const coverage = [...(loaded.unread ?? []), ...plan.coverage()].filter((e) => recorded === undefined || recorded.includes(e.seq));
+  const coverage = [...(loaded.unread ?? []), ...plan.coverage(), ...(loaded.hidden ?? [])].filter((e) => recorded === undefined || recorded.includes(e.seq));
   // What the call says about albums follows what it renders, never what was read (T2 rereview 3, item B): an album read but left out
   // (an older one the budget drops) leaves its system text as it was before albums.
   const albums = plan.showsAlbum();

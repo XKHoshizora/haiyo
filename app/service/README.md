@@ -3869,7 +3869,9 @@ was shown of each file (`agent_runs.attachment_coverage`; never sent as it is) �
 a single file was not looked at (`n` = 1). Only messages the run accepted as calls are kept (its `call_seqs`): a file shown beside
 them but not addressed to the Agent — someone else's in a group, or its owner's sent without calling an Agent that answers only when
 called — is never in it. A file the reply then reads with `read_file` counts as looked at (to its end: shown; in part: truncated)
-only once a model call that carried that page, whole, was answered: never a page cut to fit, never one a refused round dropped. Each reader is sent a projection of it, decided where
+only once a model call that carried that page, whole, was answered: never a page cut to fit, never one a refused round dropped. In a
+group, a call from at or before the reply's asker's line (a newcomer it hears from joined after it) is shown as its text only; its
+files are still its sender's, counted as not looked at with the reason `not_visible`. Each reader is sent a projection of it, decided where
 visibility is (history, a single message, sync, catch-up, both searches, every push): on the run's final reply only (never its
 acknowledgement), ONE summary of every file message (album or single file) the reader sent and can still see (sent before they
 left and were added again: none), when a file of them was not shown — `n` files in all (summed over those messages, so it can pass
