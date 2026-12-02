@@ -1298,6 +1298,67 @@ describe("THE LINEAGE'S CURRENT LIVE ROW IS THE ONLY TOKEN for answering a call 
     }
   });
 
+  /** A released call a of mia's whose run R also carries b, mia's fresh call FOLDED into it on a verified key; R failed and is settled. */
+  async function mixedRun(t: Tx, w: World, seam: ExternalSeam) {
+    const KEY = standing({ billing: "key", billingSeen: "key" });
+    h.standings.set(w.x.id, SUBSCRIPTION);
+    const a = await miaCalls(t, w);
+    const run = (await release(t, w, SUBSCRIPTION, [a.id])).queued[0]!.run.id;
+    h.standings.set(w.x.id, KEY);
+    const b = await send(t, w.mia, w.g, `${w.at} 还有一件事`, configWith(seam));
+    expect(b.triggered.runs).toEqual([]);
+    expect((await runOf(t, run)).asks.map((x) => [x.seq, x.kind])).toEqual([
+      [a.seq, "owner_release"],
+      [b.seq, "key"],
+    ]);
+    await fail(t, run);
+    await settleWaitingRun(t, run);
+    // Only a has a lineage: b arrived when X could answer at once.
+    expect((await callsOf(t, w.x.id)).map((c) => [c.seq, c.state])).toEqual([
+      [a.seq, "converted"],
+      [a.seq, "waiting"],
+    ]);
+    return { a, b: b.seq, run, KEY };
+  }
+  const post = (t: Tx, w: World, runId: string) => insertMessage(t, w.g, w.x.id, "text", { text: "答复" }, runId);
+
+  it("T2, re-review 2 #2 (a lost call): a failed run mixing a call that waited (a) and one that did not (b, folded on a verified key) — a's successor released and answered; the 重试 of the failed run still asks b (S3's rule, per seq), never a again", async () => {
+    const w = await world();
+    const { seam } = realSeam();
+    await withExt(async (t) => {
+      const { a, b, run, KEY } = await mixedRun(t, w, seam);
+      const successor = (await callsOf(t, w.x.id)).find((c) => c.retryOf === a.id)!;
+      h.standings.set(w.x.id, KEY);
+      const second = (await release(t, w, KEY, [successor.id])).queued[0]!.run.id;
+      await post(t, w, second);
+      await finish(t, second);
+      await settleWaitingRun(t, second);
+      const retried = await retryRun(t, w.owner.id, w.g, run, configWith(seam));
+      expect((await runOf(t, retried.run.id)).asks.map((x) => [x.seq, x.kind])).toEqual([[b, "owner_retry"]]);
+      expect((await callsOf(t, w.x.id)).filter((c) => c.state === "waiting" || c.state === "released").map((c) => c.run)).toEqual([]);
+    });
+  });
+
+  it("T2, its mirror: b taken by a later run (an earlier 重试 that failed too) does not take a with it — the 重试 of the first failure asks a (its lineage's live row, claimed), never b; the 重试 of the later one, once a is answered, asks b: no call is left with neither a successor nor a retry", async () => {
+    const w = await world();
+    const { seam } = realSeam();
+    await withExt(async (t) => {
+      const { a, b, run } = await mixedRun(t, w, seam);
+      const first = await retryRun(t, w.owner.id, w.g, run, configWith(seam));
+      expect((await runOf(t, first.run.id)).asks.map((x) => x.seq)).toEqual([a.seq, b]);
+      await fail(t, first.run.id);
+      await settleWaitingRun(t, first.run.id);
+      const again = await retryRun(t, w.owner.id, w.g, run, configWith(seam));
+      expect((await runOf(t, again.run.id)).asks.map((x) => [x.seq, x.kind])).toEqual([[a.seq, "owner_retry"]]);
+      await post(t, w, again.run.id);
+      await finish(t, again.run.id);
+      await settleWaitingRun(t, again.run.id);
+      const last = await retryRun(t, w.owner.id, w.g, first.run.id, configWith(seam));
+      expect((await runOf(t, last.run.id)).asks.map((x) => [x.seq, x.kind])).toEqual([[b, "owner_retry"]]);
+      expect((await callsOf(t, w.x.id)).filter((c) => c.state === "waiting" || c.state === "released")).toEqual([]);
+    });
+  });
+
   it("T1, the pending start claims too: a released call pending behind the Agent's run whose seven days end before that run does is NOT made a run — it expires; one the form holds (仅主人 meanwhile) waits again as a successor", async () => {
     const w = await world();
     const { seam } = realSeam();

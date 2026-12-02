@@ -261,8 +261,8 @@ export async function groupRuns(q: Queryable, readerId: string, conversationId: 
     if (s === null) continue;
     now[i] = row.status === "failed" && canReply({ model: null, external: s }) && !("refused" in (await externalRetry(q, readerId, row.id, s, readLineage(q, seam!, row.id))));
     // An external Agent of the reader's whose latest run is no active one and offers no 重试: the 重试 its owner may still make is shown —
-    // the latest failed run of its stay THE evaluator would retry (`externalRetry`, what `retryRun` asks), even when a later run answered
-    // other sequences (a later run answering the SAME ones closes it there: `taken`).
+    // the latest failed run of its stay THE evaluator would retry (`externalRetry`, what `retryRun` asks), while any of its sequences is
+    // left to retry (each decided alone: a later run that asked it closes that one, `taken`; a call that waited, by S4's claim).
     if (now[i] || row.status === "queued" || row.status === "running" || !canReply({ model: null, external: s })) continue;
     const eligible = await eligibleExternalRetry(q, seam!, readerId, row.agent_id, conversationId, row.id, s);
     if (eligible !== null) {
@@ -2765,8 +2765,9 @@ export async function retryRun(
 
 /**
  * THE verdict on the owner's 重试 of external run `failedId` — what `retryRun` queues and what `groupRuns` offers, from the same
- * statements: its rows (`asksOf`), the sequences of them that still stand (`standingSeqs`: THE rule), and whether a later run of the Agent
- * there answered one of them (`taken`, by their rows: a later run answering OTHER sequences does not close it); then THE evaluator
+ * statements: its rows (`asksOf`), the sequences of them that still stand (`standingSeqs`: THE rule), and — EACH SEQ ALONE (S4R fix round
+ * 2, T2) — whether a later run of the Agent there asked it (`taken`, by its row: that seq is not retried here, its neighbours still are);
+ * then THE evaluator
  * (`retryAsks`: the copy as the owner's act, `partition`). No rows (nothing recorded, an in-site run): `nothing_to_retry`.
  * A sequence that is a call that once WAITED (a 留言's lineage, S4R fix round 2, T1) is decided by S4's claim alone (`lineageOf`: the
  * seam's `claimForRetry` under the 重试's locks, its read-only `retryLineage` for `groupRuns`) — never by `taken`, which reasons about runs.
@@ -2796,21 +2797,25 @@ async function externalRetry(
   // The calls that once waited: S4's claim decides each (T1).
   const lineage = await lineageOf(asks.map((a) => a.seq).filter((s) => standingNow.has(s)));
   const others = asks.map((a) => a.seq).filter((s) => !lineage.has(s));
-  // A later run of the Agent there ASKED one of them (a row of it that did not leave it as a 留言): then it is answered, nothing to retry.
+  // S3's rule, PER SEQ (S4R fix round 2, T2): a later run of the Agent there ASKED this one (a row of it that did not leave it as a 留言)
+  // — then it is that run's to answer, nothing of it to retry here. Its neighbours are decided alone: a call taken does not take the others.
   const taken =
-    others.length > 0 &&
-    (
-      await q.query(
-        `select 1 from agent_runs f
-           join agent_runs x on x.agent_id = f.agent_id and x.conversation_id = f.conversation_id and x.purpose = 'reply' and x.id <> f.id
-            and (x.created_at, x.id) > (f.created_at, f.id)
-           join external_run_asks k on k.run_id = x.id and k.seq = any($2::bigint[])
-          where f.id = $1 and not exists (select 1 from external_run_asks_left l where l.run_id = k.run_id and l.seq = k.seq) limit 1`,
-        [failedId, others],
-      )
-    ).rowCount !== 0;
-  const eligible = new Set([...standingNow].filter((s) => lineage.get(s) ?? true));
-  return retryAsks(ownerId, asks, eligible, taken, standing);
+    others.length === 0
+      ? new Set<number>()
+      : new Set(
+          (
+            await q.query<{ seq: string }>(
+              `select distinct k.seq::text as seq from agent_runs f
+                 join agent_runs x on x.agent_id = f.agent_id and x.conversation_id = f.conversation_id and x.purpose = 'reply' and x.id <> f.id
+                  and (x.created_at, x.id) > (f.created_at, f.id)
+                 join external_run_asks k on k.run_id = x.id and k.seq = any($2::bigint[])
+                where f.id = $1 and not exists (select 1 from external_run_asks_left l where l.run_id = k.run_id and l.seq = k.seq)`,
+              [failedId, others],
+            )
+          ).rows.map((r) => Number(r.seq)),
+        );
+  const eligible = new Set([...standingNow].filter((s) => lineage.get(s) ?? !taken.has(s)));
+  return retryAsks(ownerId, asks, eligible, false, standing);
 }
 
 /**
