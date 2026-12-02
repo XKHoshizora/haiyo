@@ -612,7 +612,18 @@ export type ReceivedCardWireM2 = ReceivedCardWire & ReceivedCardM2;
 /** The vault card as milestone 2 sends it (`m2Wire`): types.ts's frozen `VaultCardWire`, every note's `version` required (D8; W3 sends it back). */
 export type VaultCardWireM2 = FrozenVaultCardWire;
 
+/** A line as milestone 2 sends it (`m2Wire`): its thread S always named (null for an errand that never had one). */
+export interface LineCardWireM2 {
+  code: string;
+  conversationId: string | null;
+}
+
 export type CardWire = ErrandCardWire | ErrandCardWireM2 | ReceivedCardWire | ReceivedCardWireM2 | VaultCardWire | VaultCardWireM2 | LineCardWire;
+/** The cards as milestone 2 sends them — what `errandWireOf` gives with lifted flags (fix round 2, #8): no milestone-1 shape among them. */
+export type CardWireM2 = ErrandCardWireM2 | ReceivedCardWireM2 | VaultCardWireM2 | LineCardWireM2;
+
+/** What is built once milestone 2's wire is on (`m2Wire`), as the type knows it: steps or extensions a literal `true`. */
+export type LiftedBuilt = { readonly steps: true; readonly extensions: boolean } | { readonly steps: boolean; readonly extensions: true };
 
 /** The options of the wire's readers: errands and Agent social switched on, and what is built (`m2Wire`; absent: the constants). */
 export interface WireOptions {
@@ -626,6 +637,10 @@ export interface ErrandWire {
   ownerId: string;
   card?: CardWire;
   report?: { errand: { id: string; conversationId: string } | null };
+}
+/** `ErrandWire` as `errandWireOf` gives it with lifted flags: its card milestone 2's (every vault note's `version` required, D8; W3). */
+export interface ErrandWireM2 extends Omit<ErrandWire, "card"> {
+  card?: CardWireM2;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -702,7 +717,13 @@ export const isErrandNotice = (m: StoredMessage): boolean => m.kind === "system"
  * what it says now. A's card (`errand`) and the vault card go to the errand's owner A, B's card to its target owner B, a line to the owner
  * of the Agent it was delivered for (A or B), a report to its Agent's owner. A notice whose errand is gone, or whose actor is not that
  * errand's, is nobody's (no one is sent it). A fixed number of queries however many messages.
+ *
+ * Typed by what is built (fix round 2, #8): called with lifted flags (`LiftedBuilt`) it gives `ErrandWireM2` — milestone 2's cards only,
+ * every vault note's `version` required — so a lifted consumer (W3's 说 / 都说) cannot compile against an optional version; called
+ * otherwise, the union of both milestones (as shipped: milestone 1's, the version absent).
  */
+export function errandWireOf(q: Queryable, msgs: readonly StoredMessage[], o: WireOptions & { built: LiftedBuilt }): Promise<Map<string, ErrandWireM2>>;
+export function errandWireOf(q: Queryable, msgs: readonly StoredMessage[], o?: WireOptions): Promise<Map<string, ErrandWire>>;
 export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[], o: WireOptions = {}): Promise<Map<string, ErrandWire>> {
   // Errands off (fix round 3, ruling 9): every card stays readable to its owner as history, and none offers anything to do — no countdown
   // (`holdUntil` null), the vault card closed (`open` false); the sync fields the web offers 撤回 / 结束 by are absent then (sync/read.ts).
@@ -828,8 +849,11 @@ function receivedCardM2(f: M2Facts): ReceivedCardM2 {
 
 /**
  * A's card of errand `errandId` as A reads it now (`errandWireOf` on the card's delivered message), or null while it is not delivered:
- * what 立即发送 answers with, so the card is drawn again from the answer before the re-publish arrives.
+ * what 立即发送 answers with, so the card is drawn again from the answer before the re-publish arrives. With lifted flags typed as
+ * milestone 2's card (fix round 2, #8).
  */
+export function ownerCardOf(q: Queryable, errandId: string, o: WireOptions & { built: LiftedBuilt }): Promise<ErrandCardWireM2 | null>;
+export function ownerCardOf(q: Queryable, errandId: string, o?: WireOptions): Promise<ErrandCardWire | ErrandCardWireM2 | null>;
 export async function ownerCardOf(q: Queryable, errandId: string, o: WireOptions = {}): Promise<ErrandCardWire | ErrandCardWireM2 | null> {
   const { rows } = await q.query<MessageRow>(
     `select ${MESSAGE_COLUMNS} from messages m

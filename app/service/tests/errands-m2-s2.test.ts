@@ -24,7 +24,7 @@ import { SOCIAL_ON } from "./helpers/social.ts";
  */
 const { app, db } = useApp({ env: { ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true, crossOwner: true }) }, config: SOCIAL_ON, agentWorker: false });
 
-const LIFTED: Built = { steps: true, extensions: true };
+const LIFTED = { steps: true, extensions: true } as const satisfies Built;
 const log = { info: () => {}, error: () => {}, debug: () => {}, warn: () => {} } as unknown as FastifyBaseLogger;
 let pushedAgain: Array<{ conversationId: string; ownerId: string; seq: number }> = [];
 const deps = (built?: Built): DeliverDeps => ({
@@ -145,6 +145,27 @@ describe("the vault card's notes carry their version (D8, lifted)", () => {
     expect(((await cardOf(vault, LIFTED)).notes as unknown[])[0]).toEqual({ kind: "owner", id: n.id, version: n.version, text: "主人的生日是五月", answer: null });
     await db.query("update owner_notes set text = '主人的生日是六月', updated_at = now() where id = $1", [n.id]);
     expect(((await cardOf(vault, LIFTED)).notes as unknown[])[0]).toEqual({ kind: "owner", id: n.id, version: n.version, text: null, answer: null });
+  });
+});
+
+describe("fix round 2, #8: errandWireOf with lifted flags is typed with every vault note's version required", () => {
+  test("a lifted consumer reads version as a string; as shipped it is optional (a compile error to read it as one) and absent", async () => {
+    const s = await seedErrand(app, { a, b, state: "holding" });
+    const { rows } = await db.query<{ id: string; version: string }>(`insert into owner_notes (owner_id, text, vault) values ($1, '主人的生日', true) returning id, ${exactTs("updated_at")} as version`, [a.id]);
+    await db.query("insert into errand_notes (errand_id, revision, note_kind, note_id, note_version, vault, how) values ($1, 0, 'owner', $2, $3, true, 'related')", [s.errand.id, rows[0]!.id, rows[0]!.version]);
+    await db.tx((t) => addDelivery(t, { errandId: s.errand.id, ownerId: a.id, agentId: s.x, kind: "vault", n: 0 }));
+    await deliver(deps(), s.errand.id);
+    const vault = await noticeIn(s.own, "errand_vault");
+
+    const lifted = (await errandWireOf(db, [vault], { errandsOn: true, built: LIFTED })).get(vault.id)!.card!;
+    if (!("open" in lifted)) throw new Error("not the vault card");
+    const version: string = lifted.notes[0]!.version;
+    expect(version).toBe(rows[0]!.version);
+    const shipped = (await errandWireOf(db, [vault], { errandsOn: true })).get(vault.id)!.card!;
+    if (!("open" in shipped)) throw new Error("not the vault card");
+    // @ts-expect-error — as shipped the note's version is optional: no consumer can read it as a string.
+    const none: string = shipped.notes[0]!.version;
+    expect(none).toBeUndefined();
   });
 });
 
