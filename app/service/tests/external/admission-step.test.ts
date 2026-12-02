@@ -1,6 +1,7 @@
 import pg from "pg";
 import { describe, expect, it } from "vitest";
 import { profileOf } from "../../src/agents/external/profile.ts";
+import type { ExternalAdmitPlan } from "../../src/agents/port-impl.ts";
 import type { RunTicket } from "../../src/agents/runtime/port.ts";
 import { signUp, type Actor } from "../helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "../helpers/agents.ts";
@@ -57,6 +58,13 @@ async function queued(a: External, ownerId: string, c: string, caller: string, s
   return { id: rows[0]!.id, agentId: a.id, ownerId, conversationId: c };
 }
 
+/** The admission part of the run's plan (`planRun` with Claude Code's profile); the plan must be made. */
+async function planOf(run: RunTicket): Promise<ExternalAdmitPlan> {
+  const planned = await app.agentPort.planRun(run, profileOf("claude_code"));
+  if (!planned.planned) throw new Error(`not planned: ${JSON.stringify(planned.end)}`);
+  return planned.admit;
+}
+
 /** One statement on a connection of its own (what another process, or the service after a restart, reads). */
 async function fresh<T extends Record<string, unknown>>(sql: string, params: unknown[]): Promise<T[]> {
   const c = new pg.Client({ connectionString: testDatabaseUrl() });
@@ -83,7 +91,7 @@ describe("the shared admission step of an external run (admitExternalRun)", () =
     const { conversationId: s } = await seedSocial(app, { owner, agentId: x.id, visitor });
     const seq = await said(s, visitor.id, "在吗？");
     const run = await queued(x, owner.id, s, visitor.id, seq);
-    const out = await app.agentPort.admitExternalRun(run, { covers: seq, social: null });
+    const out = await app.agentPort.admitExternalRun(run, await planOf(run));
     expect(out).toMatchObject({ admitted: false, end: { status: "cancelled" } });
     expect(
       await fresh<{ status: string; error: string | null; source: string | null; admitted: boolean; finished: boolean }>(
@@ -103,7 +111,7 @@ describe("the shared admission step of an external run (admitExternalRun)", () =
     const { conversationId: s } = await seedSocial(app, { owner, agentId: x.id, visitor });
     const seq = await said(s, visitor.id, "你好");
     const run = await queued(x, owner.id, s, visitor.id, seq);
-    expect(await app.agentPort.admitExternalRun(run, { covers: seq, social: null })).toMatchObject({ admitted: true, billing: "key" });
+    expect(await app.agentPort.admitExternalRun(run, await planOf(run))).toMatchObject({ admitted: true, billing: "key" });
     expect(
       await fresh<{ status: string; source: string | null; billing: string | null; admitted: boolean }>(
         "select status, source, billing, admitted_at is not null as admitted from agent_runs where id = $1",
@@ -124,7 +132,7 @@ describe("the plan of an external run (planRun with the product's profile)", () 
     await db.query("update agent_runs set lane = 'own' where id = $1", [run.id]);
     const planned = await app.agentPort.planRun(run, profileOf("claude_code"));
     if (!planned.planned) throw new Error(`not planned: ${JSON.stringify(planned.end)}`);
-    expect(planned.admit).toEqual({ covers: seq, social: null });
+    expect(planned.admit).toMatchObject({ covers: seq, social: null, forOthers: false });
     expect(planned.system.length).toBeGreaterThan(0);
     expect(JSON.stringify(planned.messages.at(-1))).toContain("明天提醒我买牛奶");
     expect(

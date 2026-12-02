@@ -50,7 +50,7 @@ import { maxCallsOf } from "./replay.ts";
 import type { WithExternal, WithStanding } from "./external/authority.ts";
 import type { ExternalProfile } from "./external/profile.ts";
 import { admitExternal, type Billing } from "./external/admit.ts";
-import { standingSql } from "./external/kind.ts";
+import { canReply, standingSql } from "./external/kind.ts";
 import { settleWaitingRun } from "./external/waiting.ts";
 // An errand's answer refused at admission by its asker's numbers (`askerAdmissible`; plan B6a): ONE class, thrown by `askerHook` (in-site)
 // and by `admitExternal` (external) alike.
@@ -368,6 +368,42 @@ const RUN_STATE =
   "coalesce((select sc.type = 'agent_social' from conversations sc where sc.id = agent_runs.conversation_id), false) as social";
 
 /**
+ * What a social reply was shown of its owner's notes, written with its admission (null when empty, also over an earlier attempt's): the
+ * one write, in-site step 3's and an external run's admission step's (S1 fix round 1). Nothing for a run that is not social.
+ */
+async function writeShownNotes(t: Tx, runId: string, social: { shown: readonly ShownNote[] } | null): Promise<void> {
+  if (social === null) return;
+  await t.query("update agent_runs set shown_notes = $2::jsonb where id = $1", [runId, social.shown.length > 0 ? JSON.stringify(social.shown) : null]);
+}
+
+/** What an external run's row says it is (S1 fix round 1, C1): read with `RUN_STATE` under its lock by the external paths only. */
+interface RunIdentity {
+  run_agent_id: string | null;
+  run_owner_id: string;
+  run_conversation_id: string;
+  run_producer: string;
+}
+const RUN_IDENTITY = ", agent_id as run_agent_id, owner_id as run_owner_id, conversation_id as run_conversation_id, producer as run_producer";
+/**
+ * An external run's ticket is handed in by its caller (S2), never read by a claim: before anything of it is planned, admitted or ended, the
+ * row locked must be exactly the ticket's — its Agent, its owner (the Agent's), its conversation — and of an external Agent (its frozen
+ * `producer`). Else nothing is done (thrown: the transaction rolls back): a ticket naming the Agent's own conversation for a visitor's run
+ * would plan the owner's private history and pass admission's checks of the Agent.
+ */
+function ticketIsRow(run: RunTicket, agent: Pick<AgentRow, "id" | "ownerId">, row: RunIdentity): void {
+  if (
+    row.run_agent_id !== run.agentId ||
+    row.run_agent_id !== agent.id ||
+    row.run_owner_id !== run.ownerId ||
+    row.run_owner_id !== agent.ownerId ||
+    row.run_conversation_id !== run.conversationId ||
+    row.run_producer !== "external"
+  ) {
+    throw new Error(`external run ${run.id}: its ticket is not its row`);
+  }
+}
+
+/**
  * How a run its mark `interrupted` ended is recorded: `cancelled` with the mark as its reason. One exception (Controller ruling
  * 2026-11-24 (B-3 dispatch); integration): a GROUP run whose access ended (`access_ended`: the ending found no call it answers left,
  * social/agent-contacts.ts `endGroupCalls`, or the operator disabled its Agent) ends quietly, with no error, as a group run left with
@@ -516,21 +552,44 @@ async function runAccess(t: Tx, agent: AgentRow, state: Pick<RunState, "caller_i
 
 /**
  * External Agents (S1): what an external run's plan read that its admission step (`DbAgentPort.admitExternalRun`) writes — the last call
- * its assignment covers (`FirstPlan.covers`) and, for a social run, the notes it was shown (`FirstPlan.social`).
+ * its assignment covers (`FirstPlan.covers`) and, for a social run, the notes it was shown (`FirstPlan.social`); and what the plan was made
+ * for (`basis`, `forOthers`: S1 fix round 1, C2 — admission compares it with the row and the Agent as they are under its locks, as
+ * in-site step 3 does, and a plan they no longer agree with is never admitted: `stale`).
  */
 export interface ExternalAdmitPlan {
   covers: number;
   social: { shown: readonly ShownNote[] } | null;
+  basis: PlanBasis;
+  forOthers: boolean;
 }
-/** What the admission step did: admitted on `billing` (the run still `queued`, for its offer), or ended (`end`, recorded and told). */
-export type ExternalAdmitted = { admitted: true; billing: Billing } | { admitted: false; end: RunEnd };
+/**
+ * What the admission step did: admitted on `billing` (the run still `queued`, for its offer; also when it was admitted already — a
+ * second call after a restart returns the admission the row holds), ended (`end`, recorded and told), or `stale`: the plan is not the
+ * run's any more (a call taken out, the Agent's settings changed) — nothing written, plan again (`prepareExternalRun` does).
+ */
+export type ExternalAdmitted = { admitted: true; billing: Billing } | { admitted: false; end: RunEnd } | { admitted: false; stale: true };
 /**
  * External Agents (S1): an external run's plan (`DbAgentPort.planRun`) — what its admission step writes (`admit`), and what its product is
- * served (S2): the system text, the turns, the run's mark — or how it ended at its plan (`end`, recorded and announced).
+ * served (S2, S5's renderer): the system text, the turns, the run's mark, the whole plan (`loaded`: entries, labels, attachments' identities,
+ * summary) and what `buildContext` made of it (`context`: the attachments it inlined and offered), where the run is (`place`) and whether
+ * its owner's own reply may be offered `ask_agent` (`mayAsk`, design §4.4: decided at preparation) — or how it ended at its plan (`end`,
+ * recorded and announced).
  */
 export type ExternalPlanned =
-  | { planned: true; admit: ExternalAdmitPlan; system: string; messages: BuiltContext["messages"]; mark: string | null }
+  | {
+      planned: true;
+      admit: ExternalAdmitPlan;
+      system: string;
+      messages: BuiltContext["messages"];
+      mark: string | null;
+      loaded: LoadedContext;
+      context: BuiltContext;
+      place: Place;
+      mayAsk: boolean;
+    }
   | { planned: false; end: RunEnd };
+/** An external run planned and admitted (`prepareExternalRun`), or how it ended (recorded and announced). */
+export type ExternalPrepared = { prepared: true; plan: Extract<ExternalPlanned, { planned: true }>; billing: Billing } | { prepared: false; end: RunEnd };
 
 /**
  * External Agents (S1, design §3.2): what the plan reads of the model it is planned for — its room (`contextTokens`), its output limit
@@ -544,19 +603,21 @@ export interface Plannable {
   call: { maxOutputTokens: number };
 }
 /**
- * Where `planIn` reads its model: `resolve` it (null: none — `model_gone`), its learned ratio and that ratio's key, and whether it may be
- * offered tools. `site`: a site model's source (only it plans an errand's opening or report).
+ * Where `planIn` (and an errand's `openingPlan` and `reportPlan`) reads its model: `resolve` it (null: none — `model_gone`), its learned
+ * ratio and that ratio's key, and whether it may be offered tools.
  */
 interface PlanSource<M extends Plannable> {
-  site: boolean;
-  resolve(t: Tx, agent: AgentRow, level: AgentRow["reasoning"]): Promise<M | null>;
+  resolve(t: Tx, agent: AgentRow & WithStanding, level: AgentRow["reasoning"]): Promise<M | null>;
   ratio(t: Tx, m: M): Promise<{ key: string; ratio: number }>;
   tools(m: M): boolean;
 }
-/** An external run's plan source: its product's profile, at ratio 1 (nothing is learned of a model the site cannot see), offered no tools. */
+/**
+ * An external run's plan source: its product's profile, at ratio 1 (nothing is learned of a model the site cannot see), offered no tools.
+ * An Agent that cannot reply (`canReply`, §2.2: not bound — its connection revoked, or no `external_agents` row) has none: as an in-site
+ * Agent without a model, its run ends `model_gone` (S1 fix round 1, C3).
+ */
 const profileSource = (profile: ExternalProfile): PlanSource<ExternalProfile> => ({
-  site: false,
-  resolve: async () => profile,
+  resolve: async (_t, agent) => (canReply(agent) ? profile : null),
   ratio: async () => ({ key: "", ratio: 1 }),
   tools: () => false,
 });
@@ -565,12 +626,6 @@ const profileSource = (profile: ExternalProfile): PlanSource<ExternalProfile> =>
  * (written need, S1: narrow that parameter to `Plannable` and drop this).
  */
 const asPlanned = (m: Plannable): Pick<Resolved, "contextTokens" | "vision" | "call"> => m as unknown as Pick<Resolved, "contextTokens" | "vision" | "call">;
-/** An errand's opening or report is planned by a site model's source only (an external Agent has none in S1: no tools, no `ask_agent`). */
-function siteOnly<M extends Plannable>(source: PlanSource<M>, plan: () => Promise<{ end: RunEnd } | FirstPlan>): Promise<{ end: RunEnd } | FirstPlanOf<M>> {
-  if (!source.site) throw new Error("planRun: an external Agent's errand opening or report is not planned in S1");
-  // A site source's model is `Resolved`: the plan is the one `FirstPlanOf<M>` names.
-  return plan() as unknown as Promise<{ end: RunEnd } | FirstPlanOf<M>>;
-}
 
 /** What `begin`'s first step plans (`beginOnce`; an errand's opening: `openingPlan`), for its third to admit. */
 interface FirstPlan {
@@ -590,6 +645,8 @@ interface FirstPlan {
   forOthers: boolean;
   /** A social run: the notes it was shown, to be written to the run with its admission (B7c). */
   social: { shown: readonly ShownNote[] } | null;
+  /** Whether the reply may be offered `ask_agent` (`mayAsk`), as decided at preparation (an external run's is served to S2, §4.4). */
+  mayAsk: boolean;
 }
 /** The first step's plan for a model of kind `M` (`planIn`): a site model's is `FirstPlan`. */
 type FirstPlanOf<M extends Plannable> = Omit<FirstPlan, "resolved"> & { resolved: M };
@@ -787,7 +844,6 @@ export class DbAgentPort implements AgentPort {
   private wakeWorker: () => void = () => {};
   /** An in-site run's plan source (`planIn`): its resolved model (`resolveModel`), its learned ratio (`ratioKey`, `readRatio`), `Resolved.tools`. */
   private readonly siteModel: PlanSource<Resolved> = {
-    site: true,
     resolve: (t, agent, level) => resolveModel(t, this.deps.config, { ...agent, reasoning: level }),
     ratio: async (t, m) => {
       const key = ratioKey(m);
@@ -1030,10 +1086,12 @@ export class DbAgentPort implements AgentPort {
   ): Promise<{ agent: AgentRow & WithStanding; state: RunState; errand: ErrandRow | null }> {
     const agent = await lockAgent(t, run.agentId, run.conversationId, standing);
     const errand = await this.errandOf(t, run);
-    const state = await t.query<RunState>(`select ${RUN_STATE} from agent_runs where id = $1 for update`, [run.id]);
+    // (An external run, `queued`: its row's identity read with it, for `ticketIsRow`. An in-site run's statement is as it always was.)
+    const state = await t.query<RunState & Partial<RunIdentity>>(`select ${RUN_STATE}${open === "queued" ? RUN_IDENTITY : ""} from agent_runs where id = $1 for update`, [run.id]);
     // Ended elsewhere meanwhile (another instance's recovery, or the stale-run sweep): nothing more of it is done here. (An external
     // run's plan, `planRun`, locks it `queued`: the worker never claims it.)
     if (state.rows[0]?.status !== open) throw new RunNotRunning(run.id, state.rows[0]?.status ?? null);
+    if (open === "queued") ticketIsRow(run, agent, state.rows[0] as RunIdentity);
     this.sameErrand(run, state.rows[0]);
     return { agent, state: state.rows[0], errand };
   }
@@ -1253,9 +1311,9 @@ export class DbAgentPort implements AgentPort {
         if (refused) return { end: refused.end, errandEnded: refused.ended };
         this.flagsOf(run.id).errand = state.errand_step;
         // An errand's opening (B4a): a run of its own kind in the owner's own conversation, its request `loadOpening`'s alone.
-        if (state.errand_step === "opening") return siteOnly(source, () => this.openingPlan(t, run, agent, state, errand!, now));
+        if (state.errand_step === "opening") return this.openingPlan(t, run, agent, state, errand!, now, source);
         // An Agent's report (B9): a run of its own kind in S, for its owner alone, its request `loadReport`'s alone.
-        if (state.errand_step === "report") return siteOnly(source, () => this.reportPlan(t, run, agent, state, errand!, now));
+        if (state.errand_step === "report") return this.reportPlan(t, run, agent, state, errand!, now, source);
       } else if (social && (await runAccess(t, agent, state, this.deps.config)) !== "ok") return { end: ACCESS_ENDED };
       // In a group: the Agent must still be a member there (nothing else may have marked the run yet); the same in a social conversation.
       const scene = group ? await loadGroupScene(t, agent, run.conversationId) : null;
@@ -1480,7 +1538,7 @@ export class DbAgentPort implements AgentPort {
       const ownerWrote = offer?.web !== "offered" ? false : place === "own" ? state.lane === "own" && state.triggered_by === "human" : await ownerWroteACall(t, run.id);
       const shown = offer?.web === "offered" ? { shown: shownTexts(notes), ownerAsked: ownerWrote } : {};
       const tools = heardTo === null || refs === null ? null : { refs, heardTo, ...shown };
-      return { basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, ratio, offer, reserved, withoutTools, tools, told: told !== null, forOthers, social: socialNotes };
+      return { basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, ratio, offer, reserved, withoutTools, tools, told: told !== null, forOthers, social: socialNotes, mayAsk: ask };
     }
   }
 
@@ -1606,12 +1664,7 @@ export class DbAgentPort implements AgentPort {
       }
       // What a social reply was shown of its owner's notes: written with the admission, in this transaction (null when empty, also over
       // an earlier attempt's). (`withheld_notes`, ring 1b's old design, is never written: it stays null.)
-      if (first.social !== null) {
-        await t.query("update agent_runs set shown_notes = $2::jsonb where id = $1", [
-          run.id,
-          first.social.shown.length > 0 ? JSON.stringify(first.social.shown) : null,
-        ]);
-      }
+      await writeShownNotes(t, run.id, first.social);
       // What settlement learns the ratio from: the estimate at ratio 1 of a call that showed text only (an image's or a
       // PDF's real tokens are not text's), and the ratio's key. A reply that offers tools teaches nothing: its rounds send
       // the tools and the steps, which the estimate does not count, and settle on their summed usage.
@@ -1806,15 +1859,18 @@ export class DbAgentPort implements AgentPort {
    */
   async planRun(run: RunTicket, profile: ExternalProfile): Promise<ExternalPlanned> {
     const { db, blobs, log } = this.deps;
-    const now = new Date();
     try {
-      // Step 1, under `lockRun` (the run `queued`; the Agent's standing by kind.ts `standingSql`): THE plan (`planIn`), from the profile.
+      // Step 1, under `lockRun` (the run `queued`, its row the ticket's; the Agent's standing by kind.ts `standingSql`): THE plan
+      // (`planIn`), from the profile.
       const first = await db.tx(async (t) => {
         const { agent, state, errand } = await this.lockRun(t, run, "queued", standingSql);
+        // The clock after the locks (S1 fix round 1): the day its prompt is dated is the one it is planned in.
+        const now = new Date();
         const planned = await this.planIn(t, run, agent, state, errand, now, profileSource(profile), "queued");
-        if (!("end" in planned) || planned.recordedEnd !== undefined) return planned;
-        // Ended at its plan: recorded here, from `queued`, as `finish` records an in-site run's end.
-        const recordedEnd = await this.endHere(t, run, planned.end, "queued");
+        if (!("end" in planned)) return planned;
+        // Ended at its plan: recorded here, from `queued`, as `finish` records an in-site run's end — or already recorded by `planIn`
+        // (a group's calls all refused since) —, and either way its released 留言 settled (S1 fix round 1, I5).
+        const recordedEnd = planned.recordedEnd !== undefined ? planned.recordedEnd : await this.endHere(t, run, planned.end, "queued");
         await settleWaitingRun(t, run.id);
         return { ...planned, recordedEnd };
       });
@@ -1823,27 +1879,28 @@ export class DbAgentPort implements AgentPort {
         await this.afterErrand(first.errandEnded);
         return { planned: false, end: first.end };
       }
+      const place = this.flags.get(run.id)?.place ?? "own";
       // Step 2, no transaction: the attachments read and the turns assembled (`buildContext`), the profile's media as a model's.
       let context: BuiltContext;
       try {
         context = await buildContext(blobs, first.loaded, profile, log, { signal: AbortSignal.timeout(this.deps.config.agentRunTimeoutMs), stop: () => false });
       } catch (err) {
         if (!(err instanceof BlobStoreDown) && !(err instanceof DOMException)) throw err;
-        log.error({ err, runId: run.id }, "external run: its attachments could not be read");
-        const recorded = await db.tx(async (t) => {
-          const r = await this.endHere(t, run, BUSY, "queued");
-          await settleWaitingRun(t, run.id);
-          return r;
-        });
-        await this.afterEndedHere(run, recorded);
+        // A fixed code, never the store's own words (S1 fix round 1).
+        log.error({ runId: run.id, code: err instanceof BlobStoreDown ? "blob_store_down" : "timeout" }, "external run: its attachments could not be read");
+        await this.endQueued(run, BUSY);
         return { planned: false, end: BUSY };
       }
       return {
         planned: true,
-        admit: { covers: first.covers, social: first.social },
+        admit: { covers: first.covers, social: first.social, basis: first.basis, forOthers: first.forOthers },
         system: first.loaded.system.text,
         messages: context.messages,
         mark: first.loaded.mark ?? null,
+        loaded: first.loaded,
+        context,
+        place,
+        mayAsk: first.mayAsk,
       };
     } finally {
       // `planIn` keeps where the run is in this process's flags; nothing of an external run is worked on here.
@@ -1853,12 +1910,19 @@ export class DbAgentPort implements AgentPort {
 
   async admitExternalRun(run: RunTicket, plan: ExternalAdmitPlan): Promise<ExternalAdmitted> {
     const { db, config } = this.deps;
-    const result = await db.tx(async (t): Promise<{ end: RunEnd; told?: Told; recordedEnd: Recorded | null; errandEnded?: ErrandNext | null } | { billing: Billing; read: number | null }> => {
+    const result = await db.tx(async (t): Promise<{ end: RunEnd; told?: Told; recordedEnd: Recorded | null; errandEnded?: ErrandNext | null } | { stale: true } | { billing: Billing; read: number | null }> => {
       const agent = await lockAgent(t, run.agentId, run.conversationId, standingSql);
       const errand = await lockErrandOf(t, run.id);
-      const found = await t.query<RunState>(`select ${RUN_STATE} from agent_runs where id = $1 for update`, [run.id]);
+      const found = await t.query<RunState & RunIdentity & { source: string | null; billing: Billing | null }>(
+        `select ${RUN_STATE}${RUN_IDENTITY}, source, billing from agent_runs where id = $1 for update`,
+        [run.id],
+      );
       const state = found.rows[0];
       if (state?.status !== "queued") throw new RunNotRunning(run.id, state?.status ?? null);
+      ticketIsRow(run, agent, state);
+      // Admitted already (S1 fix round 1, I3: a restart between its admission and its offer): the admission its row holds, nothing
+      // written or counted again.
+      if (state.source === "external" && state.billing !== null) return { billing: state.billing, read: null };
       // Each way it ends before admission, recorded here (`endHere` from `queued`), as `finish` records an in-site run's.
       const ended = async (o: { end: RunEnd; told?: Told; errandEnded?: ErrandNext | null }) => {
         const recordedEnd = await this.endHere(t, run, o.end, "queued");
@@ -1867,12 +1931,18 @@ export class DbAgentPort implements AgentPort {
       };
       const halted = this.halted(run, agent, state);
       if (halted) return ended({ end: halted });
+      // An Agent that cannot reply now (`canReply`, §2.2: its connection revoked since its plan) is admitted on nothing: as an in-site
+      // Agent whose model went, `model_gone` (S1 fix round 1, C3).
+      if (!canReply(agent)) return ended({ end: MODEL_GONE });
       const place: Place = run.conversationId === agent.conversationId ? "own" : await placeOf(t, run.conversationId, agent);
       if (place === "group" && !state.told && !originOnly(state)) {
         const kept = await dropRefusedCalls(t, run.id);
         if (kept === null) return ended({ end: BLOCKED_SINCE });
         Object.assign(state, kept);
       }
+      // The plan is admitted only for what it was made for (in-site step 3's `basisOf`, S1 fix round 1, C2): a call taken out since (its
+      // attachments may be in the plan) or the Agent's settings changed — the plan is stale, nothing of it admitted; plan again.
+      if (!sameBasis(plan.basis, basisOf(state, agent, levelOf(agent, state.lane, plan.forOthers)))) return { stale: true };
       const unadmissible = await this.admissionChecks(t, run, agent, state, errand, place);
       if (unadmissible) return ended(unadmissible);
       let admitted;
@@ -1884,12 +1954,11 @@ export class DbAgentPort implements AgentPort {
         await settleWaitingRun(t, run.id);
         return refusal;
       }
-      if (plan.social !== null) {
-        await t.query("update agent_runs set shown_notes = $2::jsonb where id = $1", [run.id, plan.social.shown.length > 0 ? JSON.stringify(plan.social.shown) : null]);
-      }
+      await writeShownNotes(t, run.id, plan.social);
       const marked = state.errand_step === "opening" || state.errand_step === "report" ? null : await markRead(t, agent.id, run.conversationId, plan.covers);
       return { billing: admitted.billing, read: marked && marked.readSeq > marked.previous ? marked.readSeq : null };
     });
+    if ("stale" in result) return { admitted: false, stale: true };
     if ("end" in result) {
       if (result.told) this.actOnTold(result.told);
       if (result.recordedEnd !== undefined) await this.afterEndedHere(run, result.recordedEnd);
@@ -1901,26 +1970,61 @@ export class DbAgentPort implements AgentPort {
   }
 
   /**
+   * An external run's plan and admission, as `begin` makes an in-site run's (S1 fix round 1, C2): `planRun`, then `admitExternalRun` on that
+   * plan; a plan its admission finds stale is thrown away whole and made again from the row as it is, at most `PLANS_AT_MOST` times, then
+   * the run ends `BUSY` from `queued` (recorded, its 留言 settled, announced). What S2 offers is the plan returned with its admission.
+   */
+  async prepareExternalRun(run: RunTicket, profile: ExternalProfile): Promise<ExternalPrepared> {
+    for (let n = 0; n < PLANS_AT_MOST; n += 1) {
+      const plan = await this.planRun(run, profile);
+      if (!plan.planned) return { prepared: false, end: plan.end };
+      const admitted = await this.admitExternalRun(run, plan.admit);
+      if (admitted.admitted) return { prepared: true, plan, billing: admitted.billing };
+      if (!("stale" in admitted)) return { prepared: false, end: admitted.end };
+      this.deps.log.info({ metric: "stale_plan" }, "external run: its calls or its Agent's settings changed while it was prepared; its plan is made again");
+    }
+    await this.endQueued(run, BUSY);
+    return { prepared: false, end: BUSY };
+  }
+
+  /** An external run ended from `queued` in a transaction of its own (`endHere`), its released 留言 settled; announced after commit. */
+  private async endQueued(run: RunTicket, end: RunEnd): Promise<void> {
+    const recorded = await this.deps.db.tx(async (t) => {
+      const r = await this.endHere(t, run, end, "queued");
+      await settleWaitingRun(t, run.id);
+      return r;
+    });
+    await this.afterEndedHere(run, recorded);
+  }
+
+  /**
    * `begin`'s first step for an errand's opening (plan B4a; v2 §3.2), under `lockRun` with its errand admitted: the request is
    * `loadOpening`'s and nothing of the ordinary own arm's — the system text `openingSystemText` (the persona, whom it writes to, the notes
    * A's card lists; no memory passage, no summary, no replay, no proposal rules), then the history (A's other messages without their
    * quotes, X's material-free replies; none on attempt 2) and the full instruction as the last turn. Lane `own`, not for others; no
    * reasoning, its output at most `ERRANDS.openingOutputTokens`. Counted: `errand_opening_replies` (X's replies read and skipped).
    */
-  private async openingPlan(t: Tx, run: RunTicket, agent: AgentRow, state: RunState, errand: ErrandRow, now: Date): Promise<{ end: RunEnd } | FirstPlan> {
+  private async openingPlan<M extends Plannable>(
+    t: Tx,
+    run: RunTicket,
+    agent: AgentRow & WithStanding,
+    state: RunState,
+    errand: ErrandRow,
+    now: Date,
+    source: PlanSource<M>,
+  ): Promise<{ end: RunEnd } | FirstPlanOf<M>> {
     const { config, log } = this.deps;
-    let found: Resolved | null;
+    let found: M | null;
     try {
-      found = await resolveModel(t, config, { ...agent, reasoning: "none" });
+      found = await source.resolve(t, agent, "none");
     } catch (err) {
       if (!(err instanceof KeyUnreadableError)) throw err;
       log.error({ err, runId: run.id }, "agent run: the provider's saved key cannot be opened (PROVIDER_KEY_SECRET changed, or the value was moved or damaged)");
       return { end: KEY_UNREADABLE };
     }
     if (!found) return { end: MODEL_GONE };
-    const resolved: Resolved = { ...found, call: { ...found.call, maxOutputTokens: Math.min(found.call.maxOutputTokens, config.errands.openingOutputTokens) } };
-    const key = ratioKey(resolved);
-    const ratio = await readRatio(t, key);
+    const resolved: M = { ...found, call: { ...found.call, maxOutputTokens: Math.min(found.call.maxOutputTokens, config.errands.openingOutputTokens) } };
+    const { key, ratio } = await source.ratio(t, resolved);
     const planned = planRatio(ratio);
     const input = await loadOpening(t, {
       errandId: errand.id,
@@ -1958,10 +2062,10 @@ export class DbAgentPort implements AgentPort {
     const whole = (loaded: LoadedContext): boolean => minimalTokens(instruction, loaded.planRatio) <= loaded.budget;
     const covers = Number(state.covers_seq ?? 0);
     const basis = basisOf(state, agent, levelOf(agent, state.lane, false));
-    const plain = { basis, resolved, key, ratio, covers, told: false, forOthers: false, social: null };
+    const plain = { basis, resolved, key, ratio, covers, told: false, forOthers: false, social: null, mayAsk: false };
     // Its one tool (B4b): `search_own_words`, on attempt 1 only, where a reply may be offered tools at all (`TOOLS.enabled`, a model
     // that can use them, a toolbox), reserved in the plan as any reply's tools are; when they do not fit, none.
-    let offer: Offer | null = errand.openingAttempt === 1 && config.tools.enabled && resolved.tools && this.deps.toolbox ? this.deps.toolbox.offer(run, { place: "own", errand: "opening" }) : null;
+    let offer: Offer | null = errand.openingAttempt === 1 && config.tools.enabled && source.tools(resolved) && this.deps.toolbox ? this.deps.toolbox.offer(run, { place: "own", errand: "opening" }) : null;
     if (offer !== null && offer.tools.length === 0) offer = null;
     // What fits, in this order: the history with the tool, the history alone, then (when there was a history) the same without it. The
     // first that leaves the instruction whole is made; none → no call, and the errand ends (engine.ts `causeOf`: `context_too_small`).
@@ -1990,20 +2094,27 @@ export class DbAgentPort implements AgentPort {
    * turn (`REPORT_TURN`). Lane `own` (caller A), not for others; no reasoning; its output at most `ERRANDS.reportOutputTokens`. The same
    * for `final`, `late` and `interim`.
    */
-  private async reportPlan(t: Tx, run: RunTicket, agent: AgentRow, state: RunState, errand: ErrandRow, now: Date): Promise<{ end: RunEnd } | FirstPlan> {
+  private async reportPlan<M extends Plannable>(
+    t: Tx,
+    run: RunTicket,
+    agent: AgentRow & WithStanding,
+    state: RunState,
+    errand: ErrandRow,
+    now: Date,
+    source: PlanSource<M>,
+  ): Promise<{ end: RunEnd } | FirstPlanOf<M>> {
     const { config, log } = this.deps;
-    let found: Resolved | null;
+    let found: M | null;
     try {
-      found = await resolveModel(t, config, { ...agent, reasoning: "none" });
+      found = await source.resolve(t, agent, "none");
     } catch (err) {
       if (!(err instanceof KeyUnreadableError)) throw err;
       log.error({ err, runId: run.id }, "agent run: the provider's saved key cannot be opened (PROVIDER_KEY_SECRET changed, or the value was moved or damaged)");
       return { end: KEY_UNREADABLE };
     }
     if (!found) return { end: MODEL_GONE };
-    const resolved: Resolved = { ...found, call: { ...found.call, maxOutputTokens: Math.min(found.call.maxOutputTokens, config.errands.reportOutputTokens) } };
-    const key = ratioKey(resolved);
-    const ratio = await readRatio(t, key);
+    const resolved: M = { ...found, call: { ...found.call, maxOutputTokens: Math.min(found.call.maxOutputTokens, config.errands.reportOutputTokens) } };
+    const { key, ratio } = await source.ratio(t, resolved);
     const planned = planRatio(ratio);
     const covers = Number(state.covers_seq ?? 0);
     // Fix round 4, item 2: the asker's disclosed set is X's alone; a run of any other Agent is never given it (admission refused it).
@@ -2060,7 +2171,7 @@ export class DbAgentPort implements AgentPort {
     };
     if (!holdsNewest(loaded.entries, loaded.budget, loaded.planRatio)) return { end: TOO_SMALL };
     const basis = basisOf(state, agent, levelOf(agent, state.lane, false));
-    return { basis, resolved, key, ratio, covers, loaded, offer: null, reserved: 0, withoutTools: null, tools: null, told: false, forOthers: false, social: null };
+    return { basis, resolved, key, ratio, covers, loaded, offer: null, reserved: 0, withoutTools: null, tools: null, told: false, forOthers: false, social: null, mayAsk: false };
   }
 
   /**

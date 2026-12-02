@@ -24,11 +24,13 @@ export type Product = (typeof PRODUCTS)[number];
  * THE standing expression of the Agent whose principal id is the SQL expression `agentId` (`ExternalSeam.standingSql`): a `jsonb` object
  * of `ExternalStanding`'s fields — `hosted` (its family), `billing` (declared), `billingSeen` (the latest self-check's), `form`, and
  * `bound` (§2.2: its connection's generation is live — paired and not revoked) — or null for an Agent that is not external. One
- * correlated subquery over `agents`, `external_agents` and `external_connections`, each by its key.
+ * correlated subquery over `agents`, `external_agents` and `external_connections`, each by its key. Only a connection of the Agent's OWN
+ * owner is its connection (S1 fix round 1, C3): a row naming another owner's yields no standing (then it cannot reply: `canReply`).
  */
 export const standingSql = (agentId: string): string =>
   `(select jsonb_build_object('hosted', xa.family = 'hosted', 'billing', xa.billing, 'billingSeen', xa.billing_seen, 'form', xa.form, 'bound', xc.revoked_at is null)
-      from agents xg join external_agents xa on xa.agent_id = xg.principal_id join external_connections xc on xc.id = xa.connection_id
+      from agents xg join principals xp on xp.id = xg.principal_id join external_agents xa on xa.agent_id = xg.principal_id
+      join external_connections xc on xc.id = xa.connection_id and xc.owner_id = xp.owner_id
      where xg.principal_id = ${agentId} and xg.producer = 'external')`;
 
 /**
