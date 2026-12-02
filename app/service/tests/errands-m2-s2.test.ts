@@ -2,8 +2,8 @@ import type { FastifyBaseLogger } from "fastify";
 import { beforeEach, describe, expect, test } from "vitest";
 import { ERRAND_LINES } from "../src/conversations/system.ts";
 import type { Built } from "../src/errands/basis.ts";
-import { addAsksYou, addTargetLine, deliver, errandWireOf, ownerCardOf, type DeliverDeps } from "../src/errands/deliver.ts";
-import { addDelivery, addReport, claimTurn, endErrand, queueSummary, readErrand } from "../src/errands/store.ts";
+import { addAsksYou, addTargetLine, cardsStaleKey, deliver, deliverPending, errandWireOf, markCardsStale, ownerCardOf, type DeliverDeps } from "../src/errands/deliver.ts";
+import { addDelivery, addReport, claimTurn, endErrand, oweFinal, queueSummary, readErrand } from "../src/errands/store.ts";
 import { exactTs } from "../src/memory/write.ts";
 import { insertMessage, MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage } from "../src/messages/model.ts";
 import { syncConversation, syncView } from "../src/sync/read.ts";
@@ -61,9 +61,19 @@ async function delivered(o: { nextSide?: "initiator" | "target" } = {}): Promise
 const aCard = (s: SeededErrand, built?: Built) => noticeIn(s.own, "errand").then((m) => cardOf(m, built));
 const bCard = (s: SeededErrand & { bOwn: string }, built?: Built) => noticeIn(s.bOwn, "errand_received").then((m) => cardOf(m, built));
 
-/** Y's (or X's) text message in S, at S's next seq. */
+/** Y's (or X's) text message in S, at S's next seq — posted by a run of errand `s` (its `client_txn` the run's id, as a run posts). */
 async function said(s: SeededErrand, by: string, text: string): Promise<number> {
-  return db.tx(async (t) => (await insertMessage(t, s.s!, by, "text", { text }, null, null)).seq);
+  const target = by === s.y;
+  const { rows } = await db.query<{ id: string }>(
+    `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, covers_seq, triggered_by, lane, caller_id, started_at, finished_at,
+                             errand_id, errand_step, errand_turn)
+     select 'reply', e.conversation_id, $2, case when $3 then e.target_owner_id else e.owner_id end, 'done', 0, case when $3 then 'agent' else 'human' end,
+            case when $3 and e.target_owner_id <> e.owner_id then 'others' else 'own' end, e.owner_id, now(), now(), e.id, case when $3 then 'answer' else 'step' end, 1
+       from errands e where e.id = $1
+     returning id`,
+    [s.errand.id, by, target],
+  );
+  return db.tx(async (t) => (await insertMessage(t, s.s!, by, "text", { text }, rows[0]!.id, null)).seq);
 }
 
 describe("A's card at milestone 2 (lifted)", () => {
@@ -137,13 +147,13 @@ describe("the vault card's notes carry their version (D8, lifted)", () => {
 describe("B's lines (D8: only once opened) and asks_you (D4: n = the S message seq)", () => {
   test("a B line before the thread opened is never written; once opened it reaches B alone, in B's conversation with Y, named as asked", async () => {
     const held = await seedErrand(app, { a, b, state: "holding" });
-    expect(await db.tx((t) => addTargetLine(t, held.errand.id, "ended_b"))).toBe(false);
+    expect(await db.tx((t) => addTargetLine(t, held.errand.id, "ended_b", LIFTED))).toBe(false);
     expect((await db.query("select count(*)::int as n from errand_deliveries where errand_id = $1", [held.errand.id])).rows[0]).toEqual({ n: 0 });
 
     const s = await delivered();
     await db.query("update errands set owner_name = 'Alice', target_owner_name = 'Bob', initiator_name = '小记', target_name = '阿默' where id = $1", [s.errand.id]);
-    expect(await db.tx((t) => addTargetLine(t, s.errand.id, "ended_b"))).toBe(true);
-    expect(await db.tx((t) => addTargetLine(t, s.errand.id, "ended_b"))).toBe(false);
+    expect(await db.tx((t) => addTargetLine(t, s.errand.id, "ended_b", LIFTED))).toBe(true);
+    expect(await db.tx((t) => addTargetLine(t, s.errand.id, "ended_b", LIFTED))).toBe(false);
     await deliver(deps(), s.errand.id);
     const line = await noticeIn(s.bOwn, "errand_line");
     expect(line.body).toMatchObject({ event: "errand_line", actorId: s.y, code: "ended_b", n: 0, text: ERRAND_LINES.ended_b!.replace("{A}", "Alice") });
@@ -155,7 +165,7 @@ describe("B's lines (D8: only once opened) and asks_you (D4: n = the S message s
 
   test("a same-owner thread has no B lines (A reads A's own)", async () => {
     const s = await seedErrand(app, { a, state: "open" });
-    expect(await db.tx((t) => addTargetLine(t, s.errand.id, "done_b"))).toBe(false);
+    expect(await db.tx((t) => addTargetLine(t, s.errand.id, "done_b", LIFTED))).toBe(false);
   });
 
   test("asks_you: n is Y's message's seq in S (past smallint), only for a message of Y's in S, once; delivered to B with S on the line", async () => {
@@ -164,10 +174,10 @@ describe("B's lines (D8: only once opened) and asks_you (D4: n = the S message s
     const ySeq = await said(s, s.y, "我问问 Bob 哪天有空");
     const xSeq = await said(s, s.x, "好的");
     expect(ySeq).toBeGreaterThan(32767);
-    expect(await db.tx((t) => addAsksYou(t, s.errand.id, xSeq))).toBe(false);
-    expect(await db.tx((t) => addAsksYou(t, s.errand.id, xSeq + 100))).toBe(false);
-    expect(await db.tx((t) => addAsksYou(t, s.errand.id, ySeq))).toBe(true);
-    expect(await db.tx((t) => addAsksYou(t, s.errand.id, ySeq))).toBe(false);
+    expect(await db.tx((t) => addAsksYou(t, s.errand.id, xSeq, LIFTED))).toBe(false);
+    expect(await db.tx((t) => addAsksYou(t, s.errand.id, xSeq + 100, LIFTED))).toBe(false);
+    expect(await db.tx((t) => addAsksYou(t, s.errand.id, ySeq, LIFTED))).toBe(true);
+    expect(await db.tx((t) => addAsksYou(t, s.errand.id, ySeq, LIFTED))).toBe(false);
     const rows = (await db.query<{ owner_id: string; agent_id: string; code: string; n: string }>("select owner_id, agent_id, code, n::text from errand_deliveries where errand_id = $1 and kind = 'line'", [s.errand.id])).rows;
     expect(rows).toEqual([{ owner_id: b.id, agent_id: s.y, code: "asks_you", n: String(ySeq) }]);
     await deliver(deps(), s.errand.id);
@@ -181,7 +191,101 @@ describe("B's lines (D8: only once opened) and asks_you (D4: n = the S message s
 
   test("asks_you before the thread opened: nothing", async () => {
     const s = await seedErrand(app, { a, b, state: "holding" });
-    expect(await db.tx((t) => addAsksYou(t, s.errand.id, 1))).toBe(false);
+    expect(await db.tx((t) => addAsksYou(t, s.errand.id, 1, LIFTED))).toBe(false);
+  });
+
+  test("fix round 1, finding 6: asks_you only for a message of Y's posted by a run of THIS errand (two errands share S)", async () => {
+    const first = await delivered();
+    const ySeq = await said(first, first.y, "我问问 Bob");
+    await db.query("update errands set state = 'done' where id = $1", [first.errand.id]);
+    const second = await seedErrand(app, { a, b, state: "open", x: first.x, y: first.y, nextSide: "target" });
+    expect(second.s).toBe(first.s);
+    expect(await db.tx((t) => addAsksYou(t, second.errand.id, ySeq, LIFTED))).toBe(false);
+    expect(await db.tx((t) => addAsksYou(t, first.errand.id, ySeq, LIFTED))).toBe(true);
+    // Y's message in S posted by no run at all (an owner's, a stray one): nothing.
+    const stray = await db.tx(async (t) => (await insertMessage(t, first.s!, first.y, "text", { text: "x" }, null, null)).seq);
+    expect(await db.tx((t) => addAsksYou(t, first.errand.id, stray, LIFTED))).toBe(false);
+  });
+});
+
+describe("fix round 1, finding 1: a closing line waits for its side's final or its refusal (D12, lifted)", () => {
+  const shown = async (conversationId: string) =>
+    (await rawMessages(conversationId)).filter((m) => m.body.report === true || m.body.event === "errand_line").map((m) => (m.body.report === true ? "report" : String(m.body.code)));
+
+  test("End: A's line and B's line are held while each side's final is owed, and each follows its own final", async () => {
+    const s = await delivered();
+    const e = s.errand.id;
+    await db.tx(async (t) => {
+      await endErrand(t, e, "cancelled", { by: a.id });
+      await addTargetLine(t, e, "ended_b", LIFTED);
+      await oweFinal(t, e, "initiator");
+      await oweFinal(t, e, "target");
+    });
+    await deliver(deps(LIFTED), e);
+    expect(await shown(s.own)).toEqual([]);
+    expect(await shown(s.bOwn)).toEqual([]);
+    // The sweep holds them too.
+    await deliverPending(deps(LIFTED));
+    expect(await shown(s.own)).toEqual([]);
+    // X's final queued (the obligation taken) and running: still held.
+    await db.query("delete from errand_owed where errand_id = $1 and side = 'initiator'", [e]);
+    await db.query(
+      `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, covers_seq, triggered_by, lane, caller_id, started_at, errand_id, errand_step, errand_report)
+       values ('reply', $1, $2, $3, 'running', 0, 'human', 'own', $3, now(), $4, 'report', 'final')`,
+      [s.s, s.x, a.id, e],
+    );
+    await deliver(deps(LIFTED), e);
+    expect(await shown(s.own)).toEqual([]);
+    // X's final written: A's report, then A's line. B's still waits for Y's.
+    await db.tx((t) => addReport(t, { errandId: e, side: "initiator", kind: "final", text: "谈到这里" }));
+    await deliver(deps(LIFTED), e);
+    const aShown = await shown(s.own);
+    expect(aShown[0]).toBe("report");
+    expect(aShown).toContain("ended_self");
+    expect(await shown(s.bOwn)).toEqual([]);
+    await db.tx((t) => addReport(t, { errandId: e, side: "target", kind: "final", text: "Y 的总结" }));
+    await deliver(deps(LIFTED), e);
+    expect(await shown(s.bOwn)).toEqual(["report", "ended_b"]);
+  });
+
+  test("a refused final releases its side's line; a final that is neither owed nor running holds nothing", async () => {
+    const s = await delivered();
+    const e = s.errand.id;
+    await db.tx(async (t) => {
+      await endErrand(t, e, "cancelled", { by: a.id });
+      await addTargetLine(t, e, "ended_b", LIFTED);
+      await oweFinal(t, e, "initiator");
+    });
+    await deliver(deps(LIFTED), e);
+    expect(await shown(s.own)).toEqual([]);
+    // Nothing owed on B's side (a same-owner thread's one final, or one never owed): B's line is not held.
+    expect(await shown(s.bOwn)).toEqual(["ended_b"]);
+    await db.query("update errand_owed set refused_at = now() where errand_id = $1 and side = 'initiator'", [e]);
+    await deliver(deps(LIFTED), e);
+    expect(await shown(s.own)).toEqual(["ended_self"]);
+  });
+
+  test("as shipped: the line is delivered at once, a final owed or not (milestone 1)", async () => {
+    const s = await delivered();
+    const e = s.errand.id;
+    await db.tx(async (t) => {
+      await endErrand(t, e, "cancelled", { by: a.id });
+      await oweFinal(t, e, "initiator");
+    });
+    await deliver(deps(), e);
+    expect(await shown(s.own)).toEqual(["ended_self"]);
+  });
+});
+
+describe("fix round 1, finding 4: consulting is shown only while the thread is open (lifted)", () => {
+  test("End while Y consults B: B's card no longer asking, A's card and S's sync consult nobody", async () => {
+    const s = await delivered();
+    await db.query("update errands set consulting = 'target' where id = $1", [s.errand.id]);
+    expect((await bCard(s, LIFTED)).asking).toBe(true);
+    await db.tx((t) => endErrand(t, s.errand.id, "cancelled", { by: a.id }));
+    expect((await bCard(s, LIFTED)).asking).toBe(false);
+    expect((await aCard(s, LIFTED)).consulting).toBeNull();
+    for (const who of [a, b]) expect((await syncConversation(db, who.id, s.s!, app.deps.config, LIFTED))!.errand!.consulting).toBeNull();
   });
 });
 
@@ -196,6 +300,25 @@ describe("the cards pushed again after every claim (lifted)", () => {
     const bSeq = (await noticeIn(s.bOwn, "errand_received")).seq;
     expect(pushedAgain).toEqual(expect.arrayContaining([{ conversationId: s.own, ownerId: a.id, seq: aSeq }, { conversationId: s.bOwn, ownerId: b.id, seq: bSeq }]));
     expect(await aCard(s, LIFTED)).toMatchObject({ turns: { initiator: 0, target: 1 }, nextSide: "initiator" });
+  });
+
+  test("fix round 1, finding 2: a claim whose run's delivery was lost (a crash) is pushed by the sweep, once, from the mark its commit wrote", async () => {
+    const s = await delivered();
+    const e = (await readErrand(db, s.errand.id))!;
+    await db.tx(async (t) => {
+      expect(await claimTurn(t, { errandId: e.id, side: "target", turn: 1, revision: e.revision, threadSeq: e.threadSeq, next: "initiator", idle: false })).toBe(true);
+      await markCardsStale(t, e.id, LIFTED);
+    });
+    pushedAgain = [];
+    // No delivery pending: only the mark names the errand.
+    await deliverPending(deps(LIFTED));
+    const aSeq = (await noticeIn(s.own, "errand")).seq;
+    const bSeq = (await noticeIn(s.bOwn, "errand_received")).seq;
+    expect(pushedAgain).toEqual(expect.arrayContaining([{ conversationId: s.own, ownerId: a.id, seq: aSeq }, { conversationId: s.bOwn, ownerId: b.id, seq: bSeq }]));
+    expect((await db.query("select count(*)::int as n from errand_marks where key = $1", [cardsStaleKey(e.id)])).rows[0]).toEqual({ n: 0 });
+    pushedAgain = [];
+    await deliverPending(deps(LIFTED));
+    expect(pushedAgain).toEqual([]);
   });
 });
 
@@ -248,6 +371,23 @@ describe("as shipped (the clamp not lifted): milestone 1's wire, key for key", (
     pushedAgain = [];
     await deliver(deps(), e.id);
     expect(pushedAgain).toEqual([]);
+  });
+
+  test("fix round 1, finding 5: B's lines, asks_you and the stale mark write nothing (before any statement)", async () => {
+    const s = await delivered();
+    const ySeq = await said(s, s.y, "我问问 Bob");
+    const marks = async () => (await db.query<{ n: number }>("select count(*)::int as n from errand_marks")).rows[0]!.n;
+    const before = await marks();
+    const statements: string[] = [];
+    await db.tx(async (t) => {
+      const spy = new Proxy(t, { get: (o, k) => (k === "query" ? (sql: string, p?: unknown[]) => (statements.push(sql), o.query(sql, p)) : Reflect.get(o, k)) });
+      expect(await addTargetLine(spy, s.errand.id, "ended_b")).toBe(false);
+      expect(await addAsksYou(spy, s.errand.id, ySeq)).toBe(false);
+      await markCardsStale(spy, s.errand.id);
+    });
+    expect(statements).toEqual([]);
+    expect((await db.query("select count(*)::int as n from errand_deliveries where errand_id = $1 and kind = 'line'", [s.errand.id])).rows[0]).toEqual({ n: 0 });
+    expect(await marks()).toBe(before);
   });
 
   test("S's errand in sync: no consulting", async () => {
