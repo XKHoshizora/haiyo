@@ -90,6 +90,12 @@ export function initial() {
      * `refillComposer`), until the composer takes it (`takeRefill`).
      */
     refills: {},
+    /**
+     * conversation id → the files staged for its next message and the message it replies to (design 2026-12-01 §5): `{quote: seq | null,
+     * items: [{key, name, size, mime, thumb, status: "queued" | "uploading" | "done" | "failed", progress, id, inline, error}], notice:
+     * {n, text} | null}`. Not a draft: `setDraft` never touches it, and a sign-out drops it all (`resetKeepingDrafts`).
+     */
+    staged: {},
     /** The last /api/social answer. */
     social: null,
     /** The site's Agent social switch, as the last sync said (`sync.social.enabled`); false until it says true. (Not `social`: that is /api/social's.) */
@@ -157,6 +163,8 @@ function startNewStay(state, conversationId) {
     stays: bumpStays(state.stays, [conversationId]),
     windows: without(state.windows, conversationId),
     whispers: without(state.whispers ?? {}, conversationId),
+    // (Files staged in the stay that ended were uploaded into it: they go, as chips of a conversation left do.)
+    staged: without(state.staged ?? {}, conversationId),
   };
   const conv = next.conversations[conversationId];
   if (conv) next = putConversation(next, backToConfirmedRead({ ...conv, readsInFlight: 0 }, next.messages[conversationId] ?? [], next.me?.id, next.socialOn));
@@ -169,12 +177,15 @@ function startNewStay(state, conversationId) {
 
 // ───────── helpers
 
-/** An unsent entry that failed: no longer sending or uploading; its attachment (if the upload finished) stays. */
+/**
+ * An unsent entry that failed: no longer sending or uploading; its attachment (if the upload finished) stays. A refused album keeps
+ * the refusal's `ids` (`attachment_unavailable`: which of its files, and why); no other error has the key.
+ */
 const failedEntry = (p, error) => ({
   ...p,
   status: "failed",
   upload: null,
-  error: { code: error?.code ?? "unknown", reason: error?.reason ?? null },
+  error: { code: error?.code ?? "unknown", reason: error?.reason ?? null, ...(Array.isArray(error?.ids) ? { ids: error.ids.map(({ id, state }) => ({ id, state })) } : {}) },
 });
 
 const without = (obj, key) => {
@@ -565,6 +576,7 @@ export function applySync(state, sync) {
   const dropped = Object.keys(state.conversations).filter((id) => !(id in conversations));
   const pending = sameOwner ? filterValues(state.pending, (p) => p.conversationId in conversations) : {};
   const drafts = sameOwner ? filterValues(state.drafts, (_text, id) => id in conversations) : {};
+  const staged = sameOwner ? filterValues(state.staged ?? {}, (_s, id) => id in conversations) : {};
   const detached = filterValues(state.windows, (_w, id) => id in conversations);
   // A conversation that is gone takes its run, stream and dismissed run with it.
   const runs = filterValues(state.runs, (_run, id) => id in conversations);
@@ -582,6 +594,7 @@ export function applySync(state, sync) {
     messages,
     pending,
     drafts,
+    staged,
     windows: detached,
     stays: bumpStays(state.stays, dropped),
     runs,
@@ -658,6 +671,7 @@ export function applyGone(state, conversationId) {
     messages: without(state.messages, conversationId),
     pending: filterValues(state.pending, (p) => p.conversationId !== conversationId),
     drafts: without(state.drafts, conversationId),
+    staged: without(state.staged ?? {}, conversationId),
     windows: without(state.windows, conversationId),
     stays: bumpStays(state.stays, [conversationId]),
     runs: without(state.runs, conversationId),
@@ -889,13 +903,27 @@ export function markFailed(state, clientTxn, error) {
  * A file picked for sending, not uploaded yet (or an upload being retried: the entry keeps its clientTxn, time and
  * place). `file` is {name, size}; `upload` is {phase: "queued" | "uploading", progress: 0..1} while the upload lasts.
  */
-export function markUploading(state, { clientTxn, conversationId, text = "", replyToSeq = null, file, at }) {
+export function markUploading(state, { clientTxn, conversationId, text = "", replyToSeq = null, file, at, mentions = [] }) {
   const conv = state.conversations[conversationId];
   const old = state.pending[clientTxn];
   const upload = { phase: "queued", progress: 0 };
   const entry = old
     ? { ...old, status: "sending", error: null, attachment: null, upload }
-    : { clientTxn, conversationId, text, replyToSeq, attachment: null, file, at, afterSeq: conv ? conv.position : 0, status: "sending", error: null, upload };
+    : {
+        clientTxn,
+        conversationId,
+        text,
+        replyToSeq,
+        attachment: null,
+        file,
+        at,
+        afterSeq: conv ? conv.position : 0,
+        status: "sending",
+        error: null,
+        upload,
+        // (A staged file's caption may carry picked mentions; a file sent as before never has the key.)
+        ...(Array.isArray(mentions) && mentions.length > 0 ? { mentions } : {}),
+      };
   return { ...state, pending: { ...state.pending, [clientTxn]: entry } };
 }
 
@@ -939,6 +967,132 @@ export function refillComposer(state, clientTxn) {
 /** The composer of `conversationId` took what was put back for it (`refillComposer`). */
 export function takeRefill(state, conversationId) {
   return state.refills?.[conversationId] ? { ...state, refills: without(state.refills, conversationId) } : state;
+}
+
+// ───────── files staged for the next message, and albums (design 2026-12-01 §5, §4.2-4.3)
+
+const NO_STAGED = { quote: null, items: [], notice: null };
+/** What is staged in a conversation (never null). */
+export const stagedOf = (state, conversationId) => state.staged?.[conversationId] ?? NO_STAGED;
+/** `state` holding `entry` as the conversation's staging: nothing kept when nothing is staged, quoted or said. */
+function putStaged(state, conversationId, entry) {
+  const staged = state.staged ?? {};
+  if (entry.items.length === 0 && entry.quote === null && entry.notice === null) {
+    return conversationId in staged ? { ...state, staged: without(staged, conversationId) } : state;
+  }
+  return { ...state, staged: { ...staged, [conversationId]: entry } };
+}
+
+/** Chips added after those staged, in order (each `{key, name, size, mime, thumb, status, progress, id, inline, error}`). */
+export function stageItems(state, conversationId, items) {
+  if (!state.conversations[conversationId] || items.length === 0) return state;
+  const held = stagedOf(state, conversationId);
+  return putStaged(state, conversationId, { ...held, items: [...held.items, ...items] });
+}
+
+/** One chip changed (`patch` over it); nothing when it is no longer staged. */
+export function setStagedItem(state, conversationId, key, patch) {
+  const held = stagedOf(state, conversationId);
+  const at = held.items.findIndex((i) => i.key === key);
+  if (at < 0) return state;
+  const items = [...held.items];
+  items[at] = { ...items[at], ...patch };
+  return putStaged(state, conversationId, { ...held, items });
+}
+
+/** One chip taken away (×). */
+export function unstageItem(state, conversationId, key) {
+  const held = stagedOf(state, conversationId);
+  if (!held.items.some((i) => i.key === key)) return state;
+  return putStaged(state, conversationId, { ...held, items: held.items.filter((i) => i.key !== key) });
+}
+
+/** The message the next one replies to (its seq), or null: kept with the conversation, through a switch to another. */
+export function setStagedQuote(state, conversationId, seq) {
+  if (!state.conversations[conversationId]) return state;
+  const held = stagedOf(state, conversationId);
+  const quote = Number.isSafeInteger(seq) && seq > 0 ? seq : null;
+  return held.quote === quote ? state : putStaged(state, conversationId, { ...held, quote });
+}
+
+/** A line for the composer to show and say (`text`), or none (null). */
+export function setStagedNotice(state, conversationId, text) {
+  const held = stagedOf(state, conversationId);
+  if (text === null) return held.notice === null ? state : putStaged(state, conversationId, { ...held, notice: null });
+  if (!state.conversations[conversationId]) return state;
+  return putStaged(state, conversationId, { ...held, notice: { n: (held.notice?.n ?? 0) + 1, text } });
+}
+
+/** 发送 took the chips and the quote (the composer clears at once); a notice stays until it is read. */
+export function clearStaged(state, conversationId) {
+  const held = stagedOf(state, conversationId);
+  return putStaged(state, conversationId, { ...held, items: [], quote: null });
+}
+
+/** Whether nothing waits in the composer: no chip, no quote, no text draft (what a refused album may come back into). */
+export function composerEmpty(state, conversationId) {
+  const held = stagedOf(state, conversationId);
+  const draft = state.drafts[conversationId];
+  const text = typeof draft === "string" ? draft : draft?.text ?? "";
+  return held.items.length === 0 && held.quote === null && text === "";
+}
+
+/**
+ * An album being sent: the payload frozen with its clientTxn (§4.3) — caption, picked mentions, quote and its files in the picker's
+ * order (`attachments`: `{key, id, name, size, inline, mime, thumb}`, `key` the chip it came from). Only expired ids are ever replaced.
+ */
+export function markSendingAlbum(state, { clientTxn, conversationId, text = "", replyToSeq = null, mentions = [], attachments, at }) {
+  const conv = state.conversations[conversationId];
+  const entry = { clientTxn, conversationId, text, replyToSeq, mentions, attachment: null, attachments, at, afterSeq: conv ? conv.position : 0, status: "sending", error: null };
+  return { ...state, pending: { ...state.pending, [clientTxn]: entry } };
+}
+
+/** The album's expired files uploaded again: `replaced` maps an old id to the new upload `{id, name, size, inline}`. */
+export function replaceAlbumIds(state, clientTxn, replaced) {
+  const p = state.pending[clientTxn];
+  if (!p?.attachments) return state;
+  const attachments = p.attachments.map((a) => (replaced.has(a.id) ? { ...a, id: replaced.get(a.id).id, inline: Boolean(replaced.get(a.id).inline) } : a));
+  return { ...state, pending: { ...state.pending, [clientTxn]: { ...p, attachments } } };
+}
+
+/**
+ * A refused album goes back to its (empty) composer: its files as chips (uploaded, with their ids), its quote, its caption and picked
+ * mentions (`refills`, as a refused text's), and the unsent entry goes. With a refusal's `ids`: a file sent elsewhere or not mine is
+ * left out; an expired one comes back failed, to be uploaded again from the file kept.
+ */
+export function refillAlbum(state, clientTxn) {
+  const p = state.pending[clientTxn];
+  if (!p?.attachments || p.status !== "failed") return state;
+  const refused = new Map((p.error?.ids ?? []).map((x) => [x.id, x.state]));
+  const items = p.attachments
+    .filter((a) => refused.get(a.id) !== "sent" && refused.get(a.id) !== "not_yours")
+    .map((a) =>
+      refused.get(a.id) === "expired"
+        ? { key: a.key, name: a.name, size: a.size, mime: a.mime ?? null, thumb: a.thumb ?? null, status: "failed", progress: 0, id: null, inline: false, error: { code: "expired", reason: null, status: 0 } }
+        : { key: a.key, name: a.name, size: a.size, mime: a.mime ?? null, thumb: a.thumb ?? null, status: "done", progress: 1, id: a.id, inline: Boolean(a.inline), error: null },
+    );
+  const held = stagedOf(state, p.conversationId);
+  let next = putStaged(discardPending(state, clientTxn), p.conversationId, { ...held, items: [...held.items, ...items], quote: p.replyToSeq ?? held.quote });
+  if (p.text) {
+    const n = (next.refills?.[p.conversationId]?.n ?? 0) + 1;
+    next = { ...next, refills: { ...(next.refills ?? {}), [p.conversationId]: { n, text: p.text, mentions: Array.isArray(p.mentions) ? p.mentions : [] } } };
+  }
+  return next;
+}
+
+/**
+ * What a failed album offers (§5), besides 删除 (`discard`): 编辑 (`revise`, it goes back to the composer) when sending the same payload
+ * would be refused again — the route is off or not there, a mention is stale, a file cannot be claimed —, else 重试 (`retry`).
+ */
+export function albumOffers(error) {
+  const code = error?.code;
+  const revise = code === "albums_unavailable" || code === "not_found" || code === "bad_mentions" || code === "attachment_unavailable" || error?.status === 404;
+  return revise ? ["revise", "discard"] : ["retry", "discard"];
+}
+
+/** How many files one message may carry here now, as a refusal of the album route just showed (sync.js reads the site on connect). */
+export function setSiteLimit(state, attachmentsPerMessage) {
+  return (state.site?.attachmentsPerMessage ?? 1) === attachmentsPerMessage ? state : { ...state, site: { attachmentsPerMessage } };
 }
 
 /** The service's verdict on sending here, e.g. from a `cannot_send` refusal. */

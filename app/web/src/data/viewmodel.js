@@ -6,7 +6,9 @@ import { isPast } from "./deadline.js";
 import { ME } from "./identities.js";
 import { mentionsIn } from "./mentions.js";
 import { LINE_CODES } from "./errandCopy.js";
-import { ownsAgent } from "./model.js";
+import { albumOffers, composerEmpty, ownsAgent } from "./model.js";
+import { attachmentsPerMessage } from "./sync.js";
+import { ONE_FILE_ONLY_TEXT, albumRefusalText, chipFailureText, failedChipsText, uploadingText } from "./uploadErrors.js";
 
 const pad = (n) => String(n).padStart(2, "0");
 
@@ -867,6 +869,31 @@ function agentsTalking(model, conv, held, rows) {
   return mentionsIn(last.text ?? "", last.mentions).some((m) => m.id !== last.senderId && members.has(m.id) && model.principals[m.id]?.kind === "agent");
 }
 
+/**
+ * An album of mine not stored yet (design 2026-12-01 §5): drawn as a stored album is (`albumView`'s shape) — each file a card, as an
+ * unsent file always is (its bytes are served only once a message carries it) — with its sending state, and once failed what it offers
+ * (`offers`: "retry" or "revise", and "discard"), whether 编辑 may go now (`reviseReady`: the composer is empty) and why (`failure`).
+ */
+function pendingAlbumView(p, { held, alias, now, model }) {
+  const base = pendingView({ ...p, attachments: undefined, attachment: null, file: null }, { held, alias, now });
+  const caption = typeof p.text === "string" ? p.text : "";
+  const view = {
+    ...base,
+    kind: "album",
+    text: albumWords(caption, p.attachments.length),
+    caption,
+    attachment: null,
+    attachments: p.attachments.map((a, i) => ({ id: a.id ?? null, name: a.name, size: a.size, inline: false, url: null, mime: a.mime ?? null, index: i + 1 })),
+    upload: null,
+  };
+  if (p.status === "failed") {
+    view.offers = albumOffers(p.error);
+    view.reviseReady = composerEmpty(model, p.conversationId);
+    view.failure = albumRefusalText(p.error);
+  }
+  return view;
+}
+
 function pendingView(p, { held, alias, now }) {
   // An unsent file is never shown as an image: the service serves its bytes only once a message carries it.
   const file = p.attachment ?? p.file ?? null;
@@ -914,6 +941,11 @@ function pendingView(p, { held, alias, now }) {
 
 /** The held server message an unsent one turned into, before the HTTP answer said so. */
 function sameContent(m, p) {
+  // An album: the same files, in the same order (only my own message can claim them).
+  if (p.attachments) {
+    const files = albumFiles(m);
+    return files !== null && files.length === p.attachments.length && files.every((f, i) => f.id === p.attachments[i].id);
+  }
   if (p.attachment) return m.attachment?.id === p.attachment.id;
   if (p.file) return false;
   return m.kind === "text" && m.text === p.text && (m.replyTo?.seq ?? null) === (p.replyToSeq ?? null);
@@ -1170,7 +1202,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
           continue;
         }
       }
-      messages.push(pendingView(p, { held, alias, now }));
+      messages.push(p.attachments ? pendingAlbumView(p, { held, alias, now, model }) : pendingView(p, { held, alias, now }));
       lastPendingAt = p.at;
     }
 
@@ -1236,6 +1268,10 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
       messages,
     };
   }
+  // The files staged for each conversation's next message, and what it replies to (§5), for its composer.
+  const perMessage = attachmentsPerMessage(model);
+  const staged = {};
+  for (const [id, s] of Object.entries(model.staged ?? {})) if (convs[id]) staged[id] = stagedView(s, convs[id], perMessage);
   const order = ranking.sort((a, b) => b.activity - a.activity || b.index - a.index || (a.id < b.id ? -1 : 1)).map((r) => r.id);
 
   const relations = {};
@@ -1258,6 +1294,10 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     blocks,
     drafts: model.drafts,
     refills: model.refills ?? {},
+    /** conversation id → its staged files and quote (`stagedView`); a conversation with nothing staged has no entry. */
+    staged,
+    /** How many files one message may carry here now (1 until the site said 10: sync.js). */
+    attachmentsPerMessage: perMessage,
     account: model.me,
     loaded: model.synced,
     providers: model.providers ?? {},
@@ -1279,6 +1319,36 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     /** The site's Agent social switch (the sync's `social`): nothing of Agent social is shown, and no route of it called, while `enabled` is false. */
     social: { enabled: model.socialOn === true },
   };
+}
+
+/**
+ * A conversation's staging as its composer reads it (design 2026-12-01 §5): `items` the chips in order (`text`: why one failed),
+ * `quoteSeq` and `quote` (the held message it replies to, as the list shows it; null when none, or not held), `block` why 发送 must
+ * wait for the chips (still uploading, failed, or 2+ where the site allows 1; null when nothing stops it), `ready` whether the chips
+ * may go now (at least one, none in the way), `notice` a line to show and say once (`{n, text}`) or null. The text box is the composer's.
+ */
+function stagedView(s, conv, perMessage) {
+  const items = s.items.map((i) => ({
+    key: i.key,
+    name: i.name,
+    size: i.size,
+    mime: i.mime ?? null,
+    thumb: i.thumb ?? null,
+    status: i.status,
+    progress: i.progress ?? 0,
+    id: i.id ?? null,
+    inline: Boolean(i.inline),
+    error: i.error ?? null,
+    text: i.status === "failed" ? chipFailureText(i.error) : null,
+  }));
+  const done = items.filter((i) => i.status === "done").length;
+  const failed = items.filter((i) => i.status === "failed").length;
+  let block = null;
+  if (done + failed < items.length) block = uploadingText(done, items.length);
+  else if (failed > 0) block = failedChipsText(failed);
+  else if (items.length > 1 && items.length > perMessage) block = ONE_FILE_ONLY_TEXT;
+  const quote = s.quote === null ? null : [...(conv.window?.messages ?? []), ...conv.messages].find((m) => m.seq === s.quote) ?? null;
+  return { quoteSeq: s.quote, quote, items, count: items.length, done, failed, block, ready: items.length > 0 && block === null, notice: s.notice ?? null };
 }
 
 /** Where a whisper sits: after the message it follows, several there by when they were made. */
