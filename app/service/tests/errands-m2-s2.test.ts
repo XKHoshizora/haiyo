@@ -31,7 +31,8 @@ const deps = (built?: Built): DeliverDeps => ({
   db,
   log,
   conversations: app.deps.conversations,
-  realtime: { pushNoticeAgain: (conversationId, ownerId, seq) => void pushedAgain.push({ conversationId, ownerId, seq }) },
+  // A hub double that completes each push it is handed (S4 fix round 1, #1: only an affirmative completion lets the card-push mark go).
+  realtime: { pushNoticeAgain: async (conversationId, ownerId, seq) => (pushedAgain.push({ conversationId, ownerId, seq }), true) },
   ...(built ? { built } : {}),
 });
 

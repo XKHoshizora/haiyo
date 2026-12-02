@@ -31,7 +31,8 @@ export interface DeliverDeps {
   /**
    * A card that is already delivered, pushed to its owner again so that its live part (state, opening, notes) is drawn anew (X17):
    * `Hub.pushNoticeAgain`, whose promise says when that push has COMPLETED (true) or not (false: its render failed, the hub stopped; S4
-   * K1) — what the milestone-2 card-push mark waits for before it goes (`pushMarked`). A double that returns nothing counts as completed.
+   * K1) — what the milestone-2 card-push mark waits for before it goes (`pushMarked`). One that returns nothing only enqueued: never a
+   * completion (S4 fix round 1, #1) — the mark stays for the next `deliver` or the sweep (milestone 1's doubles may still return nothing).
    */
   realtime?: { pushNoticeAgain(conversationId: string, ownerId: string, seq: number): void | Promise<boolean> };
   /** After commit: B's card was delivered, its push of its own kind (push/notify.ts `errandReceived`). */
@@ -469,7 +470,8 @@ async function pushMarked(deps: DeliverDeps, errandId: string, republished: bool
   if (republished && generation === null) return;
   const pushes = await pushCards(deps, errandId);
   if (pushes === null || generation === null) return;
-  const completed = await Promise.all(pushes.map((p) => (p === undefined ? true : p.catch(() => false))));
+  // Only an affirmative completion counts (fix round 1, #1): a push that returns nothing was handed over, not done.
+  const completed = await Promise.all(pushes.map((p) => (p === undefined ? false : p.then((ok) => ok === true, () => false))));
   if (completed.every(Boolean)) await deps.db.query("delete from errand_marks where key = $1 and at = $2::timestamptz", [cardPushKey(errandId), generation]);
 }
 
