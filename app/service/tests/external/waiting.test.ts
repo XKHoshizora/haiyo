@@ -278,6 +278,26 @@ describe("append, overflow, the fuse, the minute", () => {
     });
   });
 
+  it("overflow across a digit boundary (seqs 89 … 110): a release asks the NEWEST 20 by number, never by text (100 … 110 are asked, 89 and 90 are not)", async () => {
+    const w = await world();
+    await withExt(async (t) => {
+      await t.query("update conversations set seq = 88 where id = $1", [w.g]);
+      const seqs: number[] = [];
+      for (let i = 0; i < ITEM_CALLS + 2; i++) {
+        const seq = await say(t, w.g, w.mia.id, `第${i}句`);
+        seqs.push(seq);
+        await leaveWaiting(t, callOf(w, { seqs: [seq], caller: others(w.mia) }), log);
+      }
+      expect([seqs[0], seqs.at(-1)]).toEqual([89, 110]);
+      const [item] = await itemsOf(t, w.x.id);
+      const out = await release(t, w, SUBSCRIPTION, [{ id: item!.id, revision: item!.revision }]);
+      const run = await runOf(t, out.queued[0]!.run.id);
+      expect(run.asks.map((a) => a.seq)).toEqual(seqs.slice(-ITEM_CALLS));
+      expect(run.calls).toEqual(seqs.slice(-ITEM_CALLS));
+      expect((await t.query("select seqs::int[] as seqs from external_release_items where item_id = $1", [item!.id])).rows).toEqual([{ seqs: seqs.slice(-ITEM_CALLS) }]);
+    });
+  });
+
   it(`the far fuse: at ${OPEN_ITEMS_FUSE} open items a new one is not made — through runs.ts the call is a refusal row too_often for its sender, and the log says the fuse tripped; an append to an open item is still kept`, async () => {
     const w = await world();
     const { seam, warns } = realSeam();

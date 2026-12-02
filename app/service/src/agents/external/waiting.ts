@@ -370,7 +370,8 @@ async function lockShown(t: Tx, agentId: string, ownerId: string, shown: readonl
  * moved to `state`, and the later calls moved to a new open item of the same key (revision 1). Null when it covers no call.
  */
 async function takeShown(t: Tx, it: ItemRow, shown: number, state: "claimed" | "dismissed"): Promise<number[] | null> {
-  const { rows } = await t.query<{ seq: string; revision: number }>("select seq::text as seq, revision from external_waiting_calls where item_id = $1 order by seq", [it.id]);
+  // Ordered by the bigint column (`c.seq`), never by the text it is read as: 100 comes after 99.
+  const { rows } = await t.query<{ seq: string; revision: number }>("select c.seq::text as seq, c.revision from external_waiting_calls c where c.item_id = $1 order by c.seq", [it.id]);
   const covered = rows.filter((c) => c.revision <= shown).map((c) => Number(c.seq));
   const later = rows.filter((c) => c.revision > shown).map((c) => Number(c.seq));
   const asked = covered.slice(-ITEM_CALLS);
@@ -501,7 +502,7 @@ async function startRelease(t: Tx, itemId: string): Promise<Announced | null> {
   if ((busy.rowCount ?? 0) > 0) return null;
   const seqs = it.authorised.map(Number);
   const calls = await t.query<{ seq: string; via: TriggeredBy; askers: string[] | null }>(
-    "select seq::text as seq, via, askers from external_waiting_calls where item_id = $1 and seq = any($2::bigint[]) order by seq",
+    "select c.seq::text as seq, c.via, c.askers from external_waiting_calls c where c.item_id = $1 and c.seq = any($2::bigint[]) order by c.seq",
     [it.id, seqs],
   );
   const triggeredBy: TriggeredBy = calls.rows.some((c) => c.via === "human") ? "human" : "agent";
