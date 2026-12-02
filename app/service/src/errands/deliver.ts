@@ -65,12 +65,14 @@ const ENDING: ReadonlySet<string> = new Set<LineCode>([
   "needs_approval",
   "unavailable_other",
   "unavailable_self",
-  // Milestone 2 (S5): what A reads instead of `unavailable_self` / `unavailable_other` when a limit stopped the thread (limits.ts
-  // `stopByLimit`; never written as shipped).
-  "points_self",
-  "share_self",
-  "privacy_spent",
 ]);
+
+/**
+ * Milestone 2 (S5): what A reads instead of `unavailable_self` / `unavailable_other` when a limit stopped the thread (limits.ts
+ * `stopByLimit`; never written as shipped) — an ending counted like `ENDING`'s only with `m2Wire` (fix round 1 #2: as shipped a pending one
+ * is delivered exactly as milestone 1 delivered any line it did not know).
+ */
+const M2_ENDING: ReadonlySet<string> = new Set<LineCode>(["points_self", "share_self", "privacy_spent"]);
 
 /**
  * Milestone 2 (D12, S2 fix round 1, finding 1): the closing lines — an ending's, a settling's, a stop's, to A or to B — delivered only after
@@ -343,7 +345,7 @@ async function afterDelivered(deps: DeliverDeps, errandId: string, done: Deliver
     // A report delivered (A10): its kind and side (`code`), never an id or a word of it.
     if (kind === "report") deps.log.info({ metric: "errand_report", kind: reportKind ?? "unknown", side: code }, "an errand's report was delivered");
     if (kind === "received") deps.push?.errandReceived({ conversationId: done.conversationId, ownerId: done.ownerId, seq: message.seq });
-    if (kind === "line" && ENDING.has(code)) {
+    if (kind === "line" && (ENDING.has(code) || (M2_ENDING.has(code) && m2Wire(deps.built)))) {
       // Milestone 2 (S4 K3): B's own closing line (`ended_self` to B, B having pressed End) is the same ending A's line counts: not again.
       const toB =
         m2Wire(deps.built) &&
