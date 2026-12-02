@@ -2,7 +2,8 @@ import type { FastifyBaseLogger } from "fastify";
 import { beforeEach, describe, expect, test } from "vitest";
 import { ERRAND_LINES } from "../src/conversations/system.ts";
 import type { Built } from "../src/errands/basis.ts";
-import { addAsksYou, addTargetLine, cardsStaleKey, deliver, deliverPending, errandWireOf, markCardsStale, ownerCardOf, type DeliverDeps } from "../src/errands/deliver.ts";
+import type { Db } from "../src/db.ts";
+import { addAsksYou, addTargetLine, cardPushKey, deliver, deliverPending, errandWireOf, markCardPush, ownerCardOf, type DeliverDeps } from "../src/errands/deliver.ts";
 import { addDelivery, addReport, claimTurn, endErrand, oweFinal, queueSummary, readErrand } from "../src/errands/store.ts";
 import { exactTs } from "../src/memory/write.ts";
 import { insertMessage, MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage } from "../src/messages/model.ts";
@@ -46,6 +47,9 @@ const ownOf = async (agentId: string) => (await db.query<{ c: string }>("select 
 const rawMessages = async (conversationId: string): Promise<StoredMessage[]> =>
   (await db.query<MessageRow>(`select ${MESSAGE_COLUMNS} from messages m where m.conversation_id = $1 order by m.seq`, [conversationId])).rows.map(toStored);
 const noticeIn = async (conversationId: string, event: string): Promise<StoredMessage> => (await rawMessages(conversationId)).find((m) => m.kind === "system" && m.body.event === event)!;
+/** The card-push mark's generation (`errand_marks.at`, exact), or null when there is none. */
+const pushMark = async (errandId: string): Promise<string | null> =>
+  (await db.query<{ g: string }>(`select ${exactTs("at")} as g from errand_marks where key = $1`, [cardPushKey(errandId)])).rows[0]?.g ?? null;
 const cardOf = async (m: StoredMessage, built?: Built) => (await errandWireOf(db, [m], { errandsOn: true, socialOn: true, ...(built ? { built } : {}) })).get(m.id)!.card as unknown as Record<string, unknown>;
 
 /** An open thread with A's card and B's card delivered. */
@@ -307,7 +311,7 @@ describe("the cards pushed again after every claim (lifted)", () => {
     const e = (await readErrand(db, s.errand.id))!;
     await db.tx(async (t) => {
       expect(await claimTurn(t, { errandId: e.id, side: "target", turn: 1, revision: e.revision, threadSeq: e.threadSeq, next: "initiator", idle: false })).toBe(true);
-      await markCardsStale(t, e.id, LIFTED);
+      await markCardPush(t, e.id, LIFTED);
     });
     pushedAgain = [];
     // No delivery pending: only the mark names the errand.
@@ -315,10 +319,61 @@ describe("the cards pushed again after every claim (lifted)", () => {
     const aSeq = (await noticeIn(s.own, "errand")).seq;
     const bSeq = (await noticeIn(s.bOwn, "errand_received")).seq;
     expect(pushedAgain).toEqual(expect.arrayContaining([{ conversationId: s.own, ownerId: a.id, seq: aSeq }, { conversationId: s.bOwn, ownerId: b.id, seq: bSeq }]));
-    expect((await db.query("select count(*)::int as n from errand_marks where key = $1", [cardsStaleKey(e.id)])).rows[0]).toEqual({ n: 0 });
+    expect(await pushMark(e.id)).toBeNull();
     pushedAgain = [];
     await deliverPending(deps(LIFTED));
     expect(pushedAgain).toEqual([]);
+  });
+
+  test("fix round 2, #2: a newer claim committed (another connection) after an older push read its generation: its mark survives, and the sweep pushes it", async () => {
+    const s = await delivered();
+    const e = (await readErrand(db, s.errand.id))!;
+    await db.tx(async (t) => {
+      await claimTurn(t, { errandId: e.id, side: "target", turn: 1, revision: e.revision, threadSeq: e.threadSeq, next: "initiator", idle: false });
+      await markCardPush(t, e.id, LIFTED);
+    });
+    const older = await pushMark(e.id);
+    expect(older).not.toBeNull();
+    // The older push's delivery: just before it lets its mark go, a newer claim commits on another connection and marks again.
+    let newer: string | null = null;
+    const racing: Db = {
+      ...db,
+      tx: (fn) => db.tx(fn),
+      query: (async (sql: string, p?: unknown[]) => {
+        if (typeof sql === "string" && sql.startsWith("delete from errand_marks where key = $1") && newer === null) {
+          await db.tx(async (t) => {
+            const now = (await readErrand(t, e.id))!;
+            expect(await claimTurn(t, { errandId: e.id, side: "initiator", turn: 1, revision: now.revision, threadSeq: now.threadSeq, next: "target", idle: false })).toBe(true);
+            await markCardPush(t, e.id, LIFTED);
+          });
+          newer = await pushMark(e.id);
+        }
+        return db.query(sql, p);
+      }) as Db["query"],
+    };
+    pushedAgain = [];
+    await deliver({ ...deps(LIFTED), db: racing }, e.id);
+    expect(pushedAgain.length).toBeGreaterThan(0);
+    expect(newer).not.toBeNull();
+    expect(newer).not.toBe(older);
+    // The older push cleared nothing: the newer claim's mark stands, at its generation.
+    expect(await pushMark(e.id)).toBe(newer);
+    pushedAgain = [];
+    await deliverPending(deps(LIFTED));
+    expect(pushedAgain).toEqual(expect.arrayContaining([{ conversationId: s.own, ownerId: a.id, seq: (await noticeIn(s.own, "errand")).seq }]));
+    expect(await pushMark(e.id)).toBeNull();
+    expect(await aCard(s, LIFTED)).toMatchObject({ turns: { initiator: 1, target: 1 }, nextSide: "target" });
+  });
+
+  test("fix round 2, #2: with realtime absent nothing is pushed, so the mark stays", async () => {
+    const s = await delivered();
+    await db.tx((t) => markCardPush(t, s.errand.id, LIFTED));
+    const { realtime: _r, ...noRealtime } = deps(LIFTED);
+    await deliver(noRealtime, s.errand.id);
+    await deliverPending(noRealtime);
+    expect(await pushMark(s.errand.id)).not.toBeNull();
+    await deliver(deps(LIFTED), s.errand.id);
+    expect(await pushMark(s.errand.id)).toBeNull();
   });
 });
 
@@ -383,7 +438,7 @@ describe("as shipped (the clamp not lifted): milestone 1's wire, key for key", (
       const spy = new Proxy(t, { get: (o, k) => (k === "query" ? (sql: string, p?: unknown[]) => (statements.push(sql), o.query(sql, p)) : Reflect.get(o, k)) });
       expect(await addTargetLine(spy, s.errand.id, "ended_b")).toBe(false);
       expect(await addAsksYou(spy, s.errand.id, ySeq)).toBe(false);
-      await markCardsStale(spy, s.errand.id);
+      await markCardPush(spy, s.errand.id);
     });
     expect(statements).toEqual([]);
     expect((await db.query("select count(*)::int as n from errand_deliveries where errand_id = $1 and kind = 'line'", [s.errand.id])).rows[0]).toEqual({ n: 0 });

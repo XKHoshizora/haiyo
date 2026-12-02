@@ -374,11 +374,7 @@ export async function deliver(deps: DeliverDeps, errandId: string): Promise<numb
     );
     const row = rows[0];
     if (!row) {
-      if (m2Wire(deps.built)) {
-        if (!republished) await republishCards(deps, errandId);
-        // Pushed: a claim's mark (`markCardsStale`) is let go. A crash before this line leaves it for the sweep (`deliverPending`).
-        await deps.db.query("delete from errand_marks where key = $1", [cardsStaleKey(errandId)]);
-      }
+      if (m2) await pushMarked(deps, errandId, republished);
       return stored;
     }
     const done = await deliverOne(deps.db, row);
@@ -395,7 +391,7 @@ export async function deliver(deps: DeliverDeps, errandId: string): Promise<numb
 
 /**
  * What the sweep delivers (A12): every errand with a row still pending, the oldest row first. How many messages were stored. Milestone 2
- * (`m2Wire`; fix round 1, finding 2): then every errand a committed claim marked (`markCardsStale`) whose push a crash lost, its cards
+ * (`m2Wire`; fix round 1, finding 2): then every errand a committed claim marked (`markCardPush`) whose push a crash lost, its cards
  * pushed (`deliver` lets the mark go).
  */
 export async function deliverPending(deps: DeliverDeps): Promise<number> {
@@ -407,34 +403,56 @@ export async function deliverPending(deps: DeliverDeps): Promise<number> {
   for (const r of rows) stored += await deliver(deps, r.errand_id);
   if (m2Wire(deps.built)) {
     const marked = await deps.db.query<{ errand_id: string }>(
-      `select substr(key, ${CARDS_STALE.length + 1}) as errand_id from errand_marks where key like '${CARDS_STALE}%' order by key`,
+      `select substr(key, ${CARD_PUSH.length + 1}) as errand_id from errand_marks where key like '${CARD_PUSH}%' order by key`,
     );
     for (const r of marked.rows) if (UUID.test(r.errand_id)) stored += await deliver(deps, r.errand_id);
   }
   return stored;
 }
 
-const CARDS_STALE = "errand-cards-stale:";
-/** `errand_marks` key of an errand whose cards a committed change asks to be pushed again (`markCardsStale`). */
-export const cardsStaleKey = (errandId: string): string => `${CARDS_STALE}${errandId}`;
+const CARD_PUSH = "errand-cards-stale:";
+/** `errand_marks` key of an errand whose cards a committed change asks to be pushed again (`markCardPush`). */
+export const cardPushKey = (errandId: string): string => `${CARD_PUSH}${errandId}`;
 
 /**
- * Milestone 2 (S2 fix round 1, finding 2): errand `errandId`'s cards are to be pushed again — written in the transaction of a change they
- * show that writes no delivery (a claim: its turns, `nextSide`, `consulting`; R3's post calls it there), so the push survives a crash
- * between that commit and the run end's `deliver`: the sweep's `deliverPending` finds the mark, and `deliver` lets it go once pushed. One
- * statement — none, writing nothing, until `m2Wire(built)`.
+ * Milestone 2 (S2; fix round 2, #2): errand `errandId`'s cards are to be pushed again — written in the transaction of a change they show
+ * that writes no delivery (a claim: its turns, `nextSide`, `consulting`; a summary's state), so the push survives a crash between that
+ * commit and the `deliver` after it: the sweep's `deliverPending` finds the mark. The mark carries a GENERATION (`errand_marks.at`), raised
+ * by every call — strictly, even when the clock does not move — so that a push lets go only the generation it read before it pushed
+ * (`pushMarked`): a change committed after that read leaves a newer generation, which survives and is pushed by the next `deliver` or the
+ * sweep. Called through `bumpCard` (the one way a card change becomes visible). One statement — none, writing nothing, until
+ * `m2Wire(built)`.
  */
-export async function markCardsStale(t: Tx, errandId: string, built: Built = BUILT): Promise<void> {
+export async function markCardPush(t: Tx, errandId: string, built: Built = BUILT): Promise<void> {
   if (!m2Wire(built)) return;
-  await t.query("insert into errand_marks (key) values ($1) on conflict (key) do nothing", [cardsStaleKey(errandId)]);
+  await t.query(
+    `insert into errand_marks as k (key, at) values ($1, clock_timestamp())
+     on conflict (key) do update set at = greatest(clock_timestamp(), k.at + interval '1 microsecond')`,
+    [cardPushKey(errandId)],
+  );
+}
+
+/**
+ * Milestone 2 (`m2Wire`), the end of `deliver`: the card-push mark's generation read FIRST, then the cards pushed (unless an ending's line
+ * pushed them in this call and there is no mark), then the mark let go only when the cards were really pushed (realtime present) and only
+ * at the generation read — one conditional statement. The push renders each card when it is sent (`pushNoticeAgain`, after the read), so
+ * everything committed before the read is in it; anything committed after it raised the generation and is left marked.
+ */
+async function pushMarked(deps: DeliverDeps, errandId: string, republished: boolean): Promise<void> {
+  const { rows } = await deps.db.query<{ g: string }>(`select ${exactTs("at")} as g from errand_marks where key = $1`, [cardPushKey(errandId)]);
+  const generation = rows[0]?.g ?? null;
+  if (republished && generation === null) return;
+  const pushed = await republishCards(deps, errandId);
+  if (pushed && generation !== null) await deps.db.query("delete from errand_marks where key = $1 and at = $2::timestamptz", [cardPushKey(errandId), generation]);
 }
 
 /**
  * The errand's cards that are delivered already (A's `card`, B's `received`), pushed to their owners again (`realtime.pushNoticeAgain`):
- * the card is one message through its states, whose live part is read anew at every read (X17).
+ * the card is one message through its states, whose live part is read anew at every read (X17). Whether they were pushed (false: no
+ * realtime, or errands switched off).
  */
-export async function republishCards(deps: Pick<DeliverDeps, "db" | "realtime" | "config">, errandId: string): Promise<void> {
-  if (!deps.realtime || !switchedOn(deps)) return;
+export async function republishCards(deps: Pick<DeliverDeps, "db" | "realtime" | "config">, errandId: string): Promise<boolean> {
+  if (!deps.realtime || !switchedOn(deps)) return false;
   const { rows } = await deps.db.query<{ conversation_id: string; seq: string; owner_id: string }>(
     `select m.conversation_id, m.seq::text as seq, d.owner_id
        from errand_deliveries d join messages m on m.id = d.message_id
@@ -442,6 +460,7 @@ export async function republishCards(deps: Pick<DeliverDeps, "db" | "realtime" |
     [errandId],
   );
   for (const r of rows) deps.realtime.pushNoticeAgain(r.conversation_id, r.owner_id, Number(r.seq));
+  return true;
 }
 
 // ---------- milestone 2: B's lines (S2; D4, D8, §4). Written by the endings and the consultation (R lane); none at milestone 1.
