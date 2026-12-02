@@ -132,8 +132,10 @@ export async function readFile(deps: ToolDeps, scope: RunScope, input: FileInput
   const shownPage = page(low);
   scope.refs.plant(shownPage.name);
   scope.refs.plant(shownPage.text);
-  // What this run showed of the file (design 2026-12-01 §6.4), in a run whose record has a file not shown: credited only once a model
-  // call that carried this page, whole, was answered (the worker; port-impl.ts `credit`), and folded into the record when the reply
-  // posts — reached the end (no `next`) once, and it stays so. A page never given to the model never counts.
-  return { output: shownPage, ...(scope.creditsFiles ? { credit: { id: attachmentId, end: shownPage.next === null } } : {}) };
+  // What this run showed of the file (design 2026-12-01 §6.4), in a run whose record has a file not shown: the characters `[from,
+  // from + low)` of its text, credited only once a model call that carried this page — or what a cut of it kept — was answered (the
+  // worker, runtime/loop.ts `creditAfterCut`; port-impl.ts `credit`), and folded into the record when the reply posts (the union of what
+  // was delivered, runtime/context.ts `withReads`). A page that holds no character credits nothing (T4 part 4, item A).
+  const credit = scope.creditsFiles && low > 0 ? { credit: { id: attachmentId, from, to: from + low, total: shownPage.next === null ? from + low : null } } : {};
+  return { output: shownPage, ...credit };
 }

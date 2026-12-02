@@ -4,7 +4,7 @@ import { isCount } from "../../metering/prices.ts";
 import { estimateTokens, holdTokens, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR, weightWithin } from "../../metering/tokens.ts";
 import { mayThink, ModelError, type ModelCall, type ModelGateway, type ToolCall, type ToolResult } from "../../models/gateway.ts";
 import { cleanModelText, hasVisibleText } from "../../schemas.ts";
-import { cutResult, FINAL_LINE, fitsSchema, isRefusal, LoopGuard, OVER_CAP, REPEATED, UNUSABLE, withFinalLine } from "./loop.ts";
+import { creditAfterCut, cutResult, FINAL_LINE, fitsSchema, isRefusal, LoopGuard, OVER_CAP, REPEATED, UNUSABLE, withFinalLine } from "./loop.ts";
 import {
   BUSY,
   failedEnd,
@@ -683,7 +683,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     const steps: Array<{ assistant: unknown; results: ToolResult[] }> = [];
     /** Each step's calls as they were answered (`ToolTrace`), step for step. */
     const traces: ToolTrace[][] = [];
-    /** Each step's file pages given whole (`ToolOutcome.credit`), step for step; the first `credited` steps' were told to the port. */
+    /** Each step's file characters given (`ToolOutcome.credit`, `creditAfterCut`), step for step; the first `credited` steps' were told to the port. */
     const pages: FileCredit[][] = [];
     let credited = 0;
     /** The calls of the steps the request that wrote the answer carried: set only when that round finished. */
@@ -767,7 +767,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       const { finished } = round;
       if (round.said) progress = true;
       // The steps this request carried reached the model, which answered (it finished, or said something before it was stopped): the
-      // file pages in them, each given whole, are credited now (`AgentPort.credit`) — never on a failed or refused round, never by the
+      // file characters given in them are credited now (`AgentPort.credit`) — never on a failed or refused round, never by the
       // plain call (no steps), never for a step no call carried.
       if (!plain && carried > credited && round.failure === null && (finished !== null || round.said)) {
         const given = pages.slice(credited, carried).flat();
@@ -874,8 +874,10 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
               const framing = estimateTokens(JSON.stringify({ id: toolCall.id, name: toolCall.name, output: "" }), toolRatio);
               try {
                 output = cutResult(ran.outcome.output, Math.min(limits.resultMaxWeight, weightWithin(Math.max(0, left - framing), toolRatio)));
-                // A file page goes to the model whole or it is not credited: one cut to fit never is.
-                if (ran.outcome.credit !== undefined && output === ran.outcome.output) roundPages.push(ran.outcome.credit);
+                // A file page is credited for the characters the model is given of it: all of it sent whole, what came through a cut
+                // to fit, nothing when none did (`creditAfterCut`; T4 part 4, item A).
+                const given = ran.outcome.credit === undefined ? null : creditAfterCut(ran.outcome.credit, ran.outcome.output, output);
+                if (given !== null) roundPages.push(given);
                 // It ran and answered with something usable: what it looked up is the reply's. Its own refusal is not.
                 if (!isRefusal(ran.outcome.output)) {
                   looked.ran(kind, ran.outcome);

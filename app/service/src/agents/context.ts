@@ -279,6 +279,12 @@ export interface BuiltContext {
    */
   coverage: AttachmentCoverage;
   /**
+   * The first characters the call shows of each file whose text it cut (`ContextPlan.shownChars`), by attachment id: what every model
+   * call of the run receives of it, counted with what `read_file` delivers when the record is finalised (runtime/context.ts `withReads`;
+   * T4 part 4, item A). Absent: none.
+   */
+  shownChars?: ReadonlyMap<string, number>;
+  /**
    * Whether what the call renders holds an album (`ContextPlan.showsAlbum`; T2 rereview 3, item B): then, and only then, its system
    * text carries `ALBUM_NOTE` (`system`), the text it is sent without tools too, and `read_file` its album wording (port-impl.ts).
    */
@@ -1363,5 +1369,6 @@ export async function buildContext(
   // (an older one the budget drops) leaves its system text as it was before albums.
   const albums = plan.showsAlbum();
   const system = !albums && loaded.systemWithoutAlbumNote !== undefined ? loaded.systemWithoutAlbumNote : loaded.system;
-  return { messages, inputTokensEstimate: systemTokens(system) + tokens, fixedTokens: fixed, shownFrom, coverage, albums, system };
+  const shownChars = plan.shownChars();
+  return { messages, inputTokensEstimate: systemTokens(system) + tokens, fixedTokens: fixed, shownFrom, coverage, ...(shownChars.size > 0 ? { shownChars } : {}), albums, system };
 }

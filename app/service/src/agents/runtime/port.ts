@@ -97,15 +97,22 @@ export interface ToolOutcome {
   query?: string;
   /**
    * What the call showed of a file (tools/file.ts `read_file`, in a run whose record has a file not shown): credited to the run
-   * (`AgentPort.credit`) only once a model call that carried this output, whole, was answered. Never shown to the model.
+   * (`AgentPort.credit`) only once a model call that carried this output was answered, for the characters it was given of it
+   * (loop.ts `creditAfterCut`). Never shown to the model.
    */
   credit?: FileCredit;
 }
 
-/** A page of a file a tool call showed: the file's attachment id, and whether the page reached the file's end. */
+/**
+ * The characters of a file a tool call's page holds (T4 part 4, item A): the file's attachment id, and the range `[from, to)` of the
+ * file's text (as `fileText` gives it, counted in characters), never empty (`to > from`). `total`: where the text ends, when this page
+ * reached the end (else null). The worker credits only what a model call actually received of it (`creditAfterCut`).
+ */
 export interface FileCredit {
   id: string;
-  end: boolean;
+  from: number;
+  to: number;
+  total: number | null;
 }
 
 /**

@@ -48,7 +48,7 @@ import {
   type Speaker,
 } from "./context.ts";
 import { maxCallsOf } from "./replay.ts";
-import { contextBudget, holdsNewest, minimalTokens, partText, withReads, type ContextEntry } from "./runtime/context.ts";
+import { addRead, contextBudget, holdsNewest, minimalTokens, partText, withReads, type ContextEntry, type FileReads } from "./runtime/context.ts";
 import { albumCoverageSchema, type AttachmentCoverage } from "../messages/model.ts";
 import { loadOpening, loadReport, type OpeningLoad } from "../errands/loaders.ts";
 import { FINAL_LINE, RESULT_FRAMING_BYTES } from "./runtime/loop.ts";
@@ -470,10 +470,13 @@ interface RunFlags {
    */
   coverage: AttachmentCoverage | null;
   /**
-   * A run whose record has a file not shown: what its `read_file` calls showed the model (`credit`: pages a model call carried whole
-   * and answered; tools/file.ts, `RunScope.creditsFiles`), by attachment id; null for every other run (its tools keep nothing).
+   * A run whose record has a file not shown: what its `read_file` calls delivered to the model (`credit`: the characters an answered
+   * model call carried, after any cut; tools/file.ts, `RunScope.creditsFiles`), by attachment id; null for every other run (its tools
+   * keep nothing).
    */
-  filesRead: Map<string, boolean> | null;
+  filesRead: Map<string, FileReads> | null;
+  /** The first characters the context showed of each file whose text it cut (`BuiltContext.shownChars`), counted with `filesRead`. */
+  shownChars?: ReadonlyMap<string, number>;
 }
 
 /**
@@ -1429,7 +1432,7 @@ export class DbAgentPort implements AgentPort {
     ): Promise<
       | { end: RunEnd; told?: Told; queued?: Announced; recordedEnd?: Recorded | null; errandEnded?: ErrandNext | null }
       | { stale: true }
-      | { prepared: Prepared; read: number | null; money: RunMoney; wasMarked: boolean; coverage: AttachmentCoverage | null }
+      | { prepared: Prepared; read: number | null; money: RunMoney; wasMarked: boolean; coverage: AttachmentCoverage | null; shownChars?: ReadonlyMap<string, number> }
     > => {
       const { agent, state, errand } = await this.lockRun(t, run);
       const halted = this.halted(run, agent, state);
@@ -1620,6 +1623,7 @@ export class DbAgentPort implements AgentPort {
         money: { price: resolved.price ?? null, maxOutputTokens: resolved.call.maxOutputTokens, reserveMicro: admission.reserveMicro ?? 0n, roomCapTokens, growthTokens },
         wasMarked: state.marked,
         coverage,
+        ...(context.shownChars === undefined ? {} : { shownChars: context.shownChars }),
       };
     });
     if ("stale" in result) return STALE_PLAN;
@@ -1649,6 +1653,8 @@ export class DbAgentPort implements AgentPort {
     // Its record, and — when a file of it was not shown — what its `read_file` calls reach, to finalise it at the post.
     flags.coverage = result.coverage;
     flags.filesRead = result.coverage?.some((e) => e.items.some((it) => it.state !== "shown")) ? new Map() : null;
+    if (flags.filesRead !== null && result.shownChars !== undefined) flags.shownChars = result.shownChars;
+    else delete flags.shownChars;
     // Errands (B3): what the request carried — a replayed web excerpt, reports, a told passage — marks the message it posts (the replayed
     // part only when it reaches the model: `posting`).
     flags.material = carriedMaterial(false, result.prepared.call.messages);
@@ -2102,14 +2108,14 @@ export class DbAgentPort implements AgentPort {
   }
 
   /**
-   * `AgentPort.credit`: file pages a model call was given whole and answered (T4 part 3, item 3), kept for the run's record by
-   * attachment id — reached the end once, and it stays so (`RunFlags.filesRead`); `posting` folds them in when the final reply posts.
-   * A run that keeps none (its record has every file shown, or none) takes nothing.
+   * `AgentPort.credit`: the characters of files an answered model call was given (T4 part 3, item 3; part 4, item A), kept for the
+   * run's record by attachment id as ranges (`RunFlags.filesRead`, runtime/context.ts `addRead`); `posting` folds their union in when
+   * the final reply posts. A run that keeps none (its record has every file shown, or none) takes nothing.
    */
   credit(run: RunTicket, credits: readonly FileCredit[]): void {
     const read = this.flags.get(run.id)?.filesRead;
     if (!read) return;
-    for (const { id, end } of credits) read.set(id, read.get(id) === true || end);
+    for (const credit of credits) addRead(read, credit);
   }
 
   /**
@@ -2168,7 +2174,7 @@ export class DbAgentPort implements AgentPort {
         // The final reply (never the acknowledgement) finalises the run's record in its own transaction (design 2026-12-01 §6.4): what
         // `read_file` reached in this run folded in (`withReads`). Only a run that read a file of it pays the statement.
         if (as === "reply" && done !== null && !("refused" in done) && flags?.coverage && flags.filesRead && flags.filesRead.size > 0) {
-          await t.query("update agent_runs set attachment_coverage = $2::jsonb where id = $1", [run.id, JSON.stringify(withReads(flags.coverage, flags.filesRead))]);
+          await t.query("update agent_runs set attachment_coverage = $2::jsonb where id = $1", [run.id, JSON.stringify(withReads(flags.coverage, flags.filesRead, flags.shownChars))]);
         }
         return done;
       });

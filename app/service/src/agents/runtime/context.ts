@@ -305,17 +305,48 @@ export function pastBudget(newestFirst: readonly ContextEntry[], budget: number,
 }
 
 /**
- * A run's record (`ContextPlan.coverage`) with what its `read_file` calls reached (tools/file.ts `RunScope.filesRead`: attachment
- * id → a read reached the end), as the final reply posts it (design 2026-12-01 §6.4): a file read to its end is `shown`; any other
- * read turns an `omitted` file `truncated` (keeping why it was not shown). Nothing else changes.
+ * What model calls that were answered actually received of one file (T4 part 4, item A): the non-empty character ranges `[from, to)`
+ * of its text (tools/file.ts `FileCredit`, after any cut), and where the text ends once a page reached it (else null).
  */
-export function withReads(record: AttachmentCoverage, filesRead: ReadonlyMap<string, boolean>): AttachmentCoverage {
+export interface FileReads {
+  ranges: Array<readonly [number, number]>;
+  total: number | null;
+}
+
+/** Adds `credit` to `reads` (an empty range adds nothing); a credit that reached the end says where the text ends. */
+export function addRead(reads: Map<string, FileReads>, credit: { id: string; from: number; to: number; total: number | null }): void {
+  if (credit.to <= credit.from) return;
+  const got = reads.get(credit.id) ?? { ranges: [], total: null };
+  got.ranges.push([credit.from, credit.to]);
+  if (credit.total !== null) got.total = credit.total;
+  reads.set(credit.id, got);
+}
+
+/** Whether `ranges` together cover `[0, total)` (an unknown end is never covered). */
+export function coversWhole(ranges: ReadonlyArray<readonly [number, number]>, total: number | null): boolean {
+  if (total === null) return false;
+  let reached = 0;
+  for (const [from, to] of [...ranges].sort((a, b) => a[0] - b[0])) {
+    if (from > reached) break;
+    reached = Math.max(reached, to);
+  }
+  return reached >= total;
+}
+
+/**
+ * A run's record (`ContextPlan.coverage`) with what its `read_file` calls delivered (`FileReads`, by attachment id), as the final reply
+ * posts it (design 2026-12-01 §6.4; T4 part 4, item A): `shown` only when the union of the ranges received — with the first characters
+ * the context itself showed of a text it cut (`shownChars`, `BuiltContext.shownChars`) — covers the whole text; any other read turns
+ * an `omitted` file `truncated` (keeping why it was not shown). A file with no read is as it was. Nothing else changes.
+ */
+export function withReads(record: AttachmentCoverage, filesRead: ReadonlyMap<string, FileReads>, shownChars: ReadonlyMap<string, number> = new Map()): AttachmentCoverage {
   return record.map((entry) => ({
     ...entry,
     items: entry.items.map((it): CoverageItem => {
       const read = filesRead.get(it.id);
-      if (read === undefined || it.state === "shown") return it;
-      if (read) return { i: it.i, id: it.id, state: "shown" };
+      if (read === undefined || read.ranges.length === 0 || it.state === "shown") return it;
+      const shown = shownChars.get(it.id) ?? 0;
+      if (coversWhole(shown > 0 ? [[0, shown], ...read.ranges] : read.ranges, read.total)) return { i: it.i, id: it.id, state: "shown" };
       return it.state === "omitted" ? { ...it, state: "truncated" } : it;
     }),
   }));
@@ -684,6 +715,21 @@ export class ContextPlan {
         return { i, id: a.id, state: "omitted", reason: (whole ? k.reasons[at] : null) ?? "budget" };
       });
       out.push({ seq: p.entry.source.seq, senderId: p.entry.source.senderId, n: files.length, items });
+    }
+    return out;
+  }
+
+  /**
+   * The first characters of each file whose text the call shows cut (`AttachmentContent.cut`), by attachment id: what every model call
+   * of the run receives of it, before any `read_file` (`withReads`; T4 part 4, item A).
+   */
+  shownChars(): Map<string, number> {
+    const out = new Map<string, number>();
+    for (const k of this.kept) {
+      filesOf(k.entry).forEach((a, at) => {
+        const content = k.contents[at];
+        if (content?.type === "text" && content.cut === true && content.chars > 0) out.set(a.id, Math.max(out.get(a.id) ?? 0, content.chars));
+      });
     }
     return out;
   }

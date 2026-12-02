@@ -3868,8 +3868,10 @@ album downloads by its own id under the message's visibility, as a one-file mess
 was shown of each file (`agent_runs.attachment_coverage`; never sent as it is) — of a one-file message too: the line is also said when
 a single file was not looked at (`n` = 1). Only messages the run accepted as calls are kept (its `call_seqs`): a file shown beside
 them but not addressed to the Agent — someone else's in a group, or its owner's sent without calling an Agent that answers only when
-called — is never in it. A file the reply then reads with `read_file` counts as looked at (to its end: shown; in part: truncated)
-only once a model call that carried that page, whole, was answered: never a page cut to fit, never one a refused round dropped. In a
+called — is never in it. A file the reply then reads with `read_file` counts by the characters model calls that were answered actually
+received of it: the union of the non-empty ranges of its pages (a page cut to fit, what came through the cut; never a round a refusal
+dropped; a page that held no character, nothing), with the first characters the call itself showed of a text it cut. Shown only when
+that union covers the whole text — reading only the last page is truncated; anything less, truncated. In a
 group, a call from at or before the reply's asker's line (a newcomer it hears from joined after it) is shown as its text only; its
 files are still its sender's, counted as not looked at with the reason `not_visible`. Each reader is sent a projection of it, decided where
 visibility is (history, a single message, sync, catch-up, both searches, every push): on the run's final reply only (never its
