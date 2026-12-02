@@ -215,7 +215,7 @@ test("a tab from before step 0 (it knows only `attachment` and `text`) shows an 
   expect(await noSideways(page)).toBe(true);
 });
 
-test("a reply's quiet line, to its asker: for an album part of which its model did not look at, and for a single file it did not", async ({ people }) => {
+test("a reply's ONE quiet line, to its asker: an album part of which its model did not look at and a single file it did not, summed", async ({ people }) => {
   const tag = uniq(4);
   const ann = await people.member("Ann", { open: false });
   const name = `看图${tag}`;
@@ -242,7 +242,8 @@ test("a reply's quiet line, to its asker: for an album part of which its model d
     const chat = await openChat(page, name);
     const reply = agentMessagesWith(chat, replyText);
     await expect(reply).toHaveCount(1);
-    await expect(reply.locator(".msg-coverage")).toHaveText(["只看了 1/2 个附件：1 个放不下（这次对话内容太多）", "这个附件没看：PDF 超过 10 MB"]);
+    // One line for the reply, however many of her messages it covers (the owner's rule, T4 part 2): 2 + 1 files, 1 looked at.
+    await expect(reply.locator(".msg-coverage")).toHaveText(["只看了 1/3 个附件：1 个放不下（这次对话内容太多），1 个PDF 超过 10 MB"]);
     // Under the reply alone: never under the asker's own messages.
     await expect(messageList(chat).locator("li.msg.mine .msg-coverage")).toHaveCount(0);
     expect(await noSideways(page)).toBe(true);

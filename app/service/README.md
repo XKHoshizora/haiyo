@@ -3797,9 +3797,9 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
   "refused": [{ "agentId": "…", "reason": "others_limit" | "too_often" }],
                                        // a person's message whose call of an Agent a LIMIT refused, to its sender alone
                                        // (Refused calls, below); absent for every other reader and when none was
-  "coverage": [{ "seq": 41, "n": 10, "shown": 7, "truncated": 0, "reasons": { "pdf_size": 2, "read_failed": 1 } }],
-                                       // an Agent's final reply, to the sender of a file message it answered alone: per album
-                                       // (or single file) of theirs, how many of its files its model looked at (Albums, The asker's line, below);
+  "coverage": { "n": 12, "shown": 7, "truncated": 0, "reasons": { "pdf_size": 2, "budget": 3 } },
+                                       // an Agent's final reply, to the sender of the file messages it answered alone: ONE
+                                       // summary of all their files it covers, how many its model looked at (Albums, The asker's line, below);
                                        // absent for everyone else, on the acknowledgement, and when every file was shown
   "reasoning": "…",                    // an Agent's reply: the model's reasoning, when it gave any — in its own
                                        // conversation; in a group only when you own the Agent that sent it (absent
@@ -3868,10 +3868,11 @@ album downloads by its own id under the message's visibility, as a one-file mess
 was shown of each file (`agent_runs.attachment_coverage`; never sent as it is) — of a one-file message too: the line is also said when
 a single file was not looked at (`n` = 1). Each reader is sent a projection of it, decided where
 visibility is (history, a single message, sync, catch-up, both searches, every push): on the run's final reply only (never its
-acknowledgement), one entry per file message (album or single file) the reader sent and can still see (sent before they left and
-were added again: none) with a file not shown — `n` files, how many `shown`, how many `truncated` (read in part), and how many were left out for each reason
-(`reasons`, only those above 0; `shown + truncated + Σ reasons = n`). Nobody else is sent the key; no id, name or size is in it. The
-web draws it as a quiet line under the reply.
+acknowledgement), ONE summary of every file message (album or single file) the reader sent and can still see (sent before they
+left and were added again: none), when a file of them was not shown — `n` files in all (summed over those messages, so it can pass
+10), how many `shown`, how many `truncated` (read in part), and how many were left out for each reason (`reasons`, only those above
+0; `shown + truncated + Σ reasons = n`). An object, not a list: one per reply, never one per file or per message. Nobody else is sent
+the key; no seq, id, name or size is in it. The web draws it as one quiet line under the reply.
 
 An Agent's reply is an ordinary `text` message from the Agent; `reasoning`, `stopped`, `ack`, `truncated`, `proposal`,
 `via`, `coverage`, `lookups`, `found`, `queries`, `shownNotes` and `cites` appear only on those, only when they apply. Render its text as Markdown (spec 6.6);

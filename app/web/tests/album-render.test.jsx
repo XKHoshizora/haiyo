@@ -6,7 +6,7 @@ import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import * as M from "../src/data/model.js";
-import { coverageLines, hitText, searchHitView, toView } from "../src/data/viewmodel.js";
+import { coverageLine, hitText, searchHitView, toView } from "../src/data/viewmodel.js";
 import { lastPreview } from "../src/state/selectors.js";
 import { HOLD_MS } from "../src/ui/BubbleMenu.jsx";
 import { A1, AG1, ANN, BO, D1, G1, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, direct, emptySocial, group, syncOf, wire } from "./fixtures.js";
@@ -426,12 +426,21 @@ describe("回复 and 下载 on files (W3)", () => {
 
 // ───────── the asker's quiet line (§6.4)
 
-describe("coverageLines", () => {
+// `coverage` is ONE summary per reply (the owner's rule, T4 part 2): every file of my messages the reply covers, summed — so ONE line,
+// in the design's own wording (§6.4): differing reasons are its groups joined by 「，」 (the simpler of the two choices: no new copy).
+describe("coverageLine", () => {
   it("only some looked at: 只看了 k/N 个附件 and the groups by reason, in the table's order", () => {
-    expect(coverageLines([{ seq: 4, n: 10, shown: 7, truncated: 0, reasons: { read_failed: 1, pdf_size: 2 } }])).toEqual(["只看了 7/10 个附件：2 个PDF 超过 10 MB，1 个暂时读不出来"]);
-    expect(coverageLines([{ seq: 4, n: 10, shown: 3, truncated: 1, reasons: { budget: 3, images_max: 2, no_vision: 1 } }])).toEqual([
+    expect(coverageLine({ n: 10, shown: 7, truncated: 0, reasons: { read_failed: 1, pdf_size: 2 } })).toBe("只看了 7/10 个附件：2 个PDF 超过 10 MB，1 个暂时读不出来");
+    expect(coverageLine({ n: 10, shown: 3, truncated: 1, reasons: { budget: 3, images_max: 2, no_vision: 1 } })).toBe(
       "只看了 4/10 个附件：3 个放不下（这次对话内容太多），2 个超出一次能看的 10 张图片，1 个图片当前模型看不了，1 个只看了前一部分",
-    ]);
+    );
+  });
+
+  it("many messages' files summed (an album and 201 single files the budget left out): one line, N past 10", () => {
+    expect(coverageLine({ n: 203, shown: 0, truncated: 0, reasons: { budget: 203 } })).toBe("只看了 0/203 个附件：203 个放不下（这次对话内容太多）");
+    expect(coverageLine({ n: 15, shown: 2, truncated: 1, reasons: { no_pdf: 1, budget: 10, pdf_size: 1 } })).toBe(
+      "只看了 3/15 个附件：10 个放不下（这次对话内容太多），1 个PDF 超过 10 MB，1 个PDF 当前模型读不了，1 个只看了前一部分",
+    );
   });
 
   it("every phrase of the table", () => {
@@ -448,40 +457,41 @@ describe("coverageLines", () => {
       not_text: "内容不是文字，看不了",
       read_failed: "暂时读不出来",
     };
-    for (const [reason, phrase] of Object.entries(phrases)) expect(coverageLines([{ seq: 1, n: 2, shown: 1, truncated: 0, reasons: { [reason]: 1 } }])).toEqual([`只看了 1/2 个附件：1 个${phrase}`]);
+    for (const [reason, phrase] of Object.entries(phrases)) expect(coverageLine({ n: 2, shown: 1, truncated: 0, reasons: { [reason]: 1 } })).toBe(`只看了 1/2 个附件：1 个${phrase}`);
   });
 
   it("all looked at, some only in part", () => {
-    expect(coverageLines([{ seq: 4, n: 3, shown: 1, truncated: 2, reasons: {} }])).toEqual(["3 个附件都看了，其中 2 个只看了前一部分"]);
+    expect(coverageLine({ n: 3, shown: 1, truncated: 2, reasons: {} })).toBe("3 个附件都看了，其中 2 个只看了前一部分");
+    expect(coverageLine({ n: 40, shown: 1, truncated: 39, reasons: {} })).toBe("40 个附件都看了，其中 39 个只看了前一部分");
   });
 
-  it("a single file not looked at, or only in part", () => {
-    expect(coverageLines([{ seq: 4, n: 1, shown: 0, truncated: 0, reasons: { pdf_size: 1 } }])).toEqual(["这个附件没看：PDF 超过 10 MB"]);
-    expect(coverageLines([{ seq: 4, n: 1, shown: 0, truncated: 1, reasons: {} }])).toEqual(["这个附件只看了前一部分"]);
+  it("a single file in all not looked at, or only in part", () => {
+    expect(coverageLine({ n: 1, shown: 0, truncated: 0, reasons: { pdf_size: 1 } })).toBe("这个附件没看：PDF 超过 10 MB");
+    expect(coverageLine({ n: 1, shown: 0, truncated: 1, reasons: {} })).toBe("这个附件只看了前一部分");
   });
 
-  it("one line per album; an entry that does not add up, or is all shown, says nothing; anything else is none", () => {
-    expect(
-      coverageLines([
-        { seq: 1, n: 2, shown: 1, truncated: 0, reasons: { no_pdf: 1 } },
-        { seq: 2, n: 3, shown: 1, truncated: 0, reasons: { no_pdf: 1 } },
-        { seq: 3, n: 2, shown: 2, truncated: 0, reasons: {} },
-        { seq: 5, n: 3, shown: 0, truncated: 0, reasons: { not_text: 3 } },
-      ]),
-    ).toEqual(["只看了 1/2 个附件：1 个PDF 当前模型读不了", "只看了 0/3 个附件：3 个内容不是文字，看不了"]);
-    expect(coverageLines(undefined)).toEqual([]);
-    expect(coverageLines("x")).toEqual([]);
-    expect(coverageLines([null, { seq: 1, n: 2, shown: -1, truncated: 3, reasons: {} }, { seq: 1, n: 2, shown: 1, truncated: 0, reasons: { budget: 1.5 } }])).toEqual([]);
+  it("all shown, counts that do not add up, a list (the old per-album shape) or anything else: no line (null)", () => {
+    const none = [
+      { n: 2, shown: 2, truncated: 0, reasons: {} },
+      undefined,
+      null,
+      "x",
+      [{ seq: 1, n: 2, shown: 1, truncated: 0, reasons: { no_pdf: 1 } }],
+      { n: 2, shown: -1, truncated: 3, reasons: {} },
+      { n: 2, shown: 1, truncated: 0, reasons: { budget: 1.5 } },
+      { n: 0, shown: 0, truncated: 0, reasons: {} },
+    ];
+    expect(none.map(coverageLine)).toEqual(none.map(() => null));
   });
 
   it("a reason this client does not know is counted, not named", () => {
-    expect(coverageLines([{ seq: 1, n: 3, shown: 1, truncated: 0, reasons: { budget: 1, later_reason: 1 } }])).toEqual(["只看了 1/3 个附件：1 个放不下（这次对话内容太多）"]);
-    expect(coverageLines([{ seq: 1, n: 2, shown: 1, truncated: 0, reasons: { later_reason: 1 } }])).toEqual(["只看了 1/2 个附件"]);
+    expect(coverageLine({ n: 3, shown: 1, truncated: 0, reasons: { budget: 1, later_reason: 1 } })).toBe("只看了 1/3 个附件：1 个放不下（这次对话内容太多）");
+    expect(coverageLine({ n: 2, shown: 1, truncated: 0, reasons: { later_reason: 1 } })).toBe("只看了 1/2 个附件");
   });
 });
 
 describe("the quiet line under a reply", () => {
-  const coverage = [{ seq: 1, n: 3, shown: 2, truncated: 0, reasons: { pdf_size: 1 } }];
+  const coverage = { n: 3, shown: 2, truncated: 0, reasons: { pdf_size: 1 } };
   const agentSync = (reply) => () =>
     syncOf(
       [agentConv(A1, AG1, { lastSeq: 2, readSeq: 2 })],
@@ -502,12 +512,10 @@ describe("the quiet line under a reply", () => {
     expect(line.classList.contains("muted")).toBe(true);
   });
 
-  it("a reply covering two of my messages: two lines, one under the other, apart from the foot's row (time, 回复)", async () => {
+  it("a reply covering two of my messages: ONE line summing both, apart from the foot's row (time, 回复)", async () => {
     installBrowser();
-    const two = [
-      { seq: 1, n: 3, shown: 2, truncated: 0, reasons: { pdf_size: 1 } },
-      { seq: 2, n: 2, shown: 0, truncated: 1, reasons: { no_pdf: 1 } },
-    ];
+    // The service's one summary of both: 3 + 2 files, 2 shown, 1 in part, 1 PDF too big, 1 PDF the model cannot read.
+    const two = { n: 5, shown: 2, truncated: 1, reasons: { pdf_size: 1, no_pdf: 1 } };
     await openApp({
       sync: () =>
         syncOf(
@@ -519,16 +527,13 @@ describe("the quiet line under a reply", () => {
     });
     fireEvent.click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
     await flush();
-    const list = item(3).querySelector(".msg-coverage-lines");
-    expect([...list.children].map((x) => [x.tagName, x.className, x.textContent])).toEqual([
-      ["LI", "muted msg-coverage", "只看了 2/3 个附件：1 个PDF 超过 10 MB"],
-      ["LI", "muted msg-coverage", "只看了 1/2 个附件：1 个PDF 当前模型读不了，1 个只看了前一部分"],
-    ]);
-    expect(list.closest(".msg-foot")).toBeNull();
-    expect(item(3).querySelector(".msg-foot .msg-coverage")).toBeNull();
-    // The stylesheet stacks them: a column, each line a row of its own.
-    const rule = rulesFor(parseCss(read("src/styles/album.css")), ".msg-coverage-lines", null)[0];
-    expect(rule.decl).toMatchObject({ display: "flex", "flex-direction": "column" });
+    const lines = [...item(3).querySelectorAll(".msg-coverage")];
+    expect(lines.map((x) => [x.tagName, x.className, x.textContent])).toEqual([["P", "muted msg-coverage", "只看了 3/5 个附件：1 个PDF 超过 10 MB，1 个PDF 当前模型读不了，1 个只看了前一部分"]]);
+    expect(item(3).querySelector(".msg-coverage-lines")).toBeNull();
+    expect(lines[0].closest(".msg-foot")).toBeNull();
+    // The stylesheet: a line of its own, in the quiet type, wrapping inside the message's column.
+    const rule = rulesFor(parseCss(read("src/styles/album.css")), ".msg-coverage", null)[0];
+    expect(rule.decl).toMatchObject({ margin: "0", "font-size": "12.5px", "overflow-wrap": "anywhere" });
   });
 
   it("a reply without coverage has no line", async () => {

@@ -590,9 +590,9 @@ const COVERAGE_PHRASES = {
 const TRUNCATED_PHRASE = "只看了前一部分";
 const count = (n, min = 0) => Number.isInteger(n) && n >= min;
 
-/** One entry of `coverage` as `{n, looked, truncated, omitted, groups}`, or null when it is not one (its counts must add up to `n`). */
+/** `coverage` as `{n, looked, truncated, omitted, groups}`, or null when it is not one summary (its counts must add up to `n`). */
 function coverageEntry(c) {
-  if (!c || typeof c !== "object" || !Number.isInteger(c.n) || c.n < 1 || c.n > ALBUM_MAX || !count(c.shown) || !count(c.truncated)) return null;
+  if (!c || typeof c !== "object" || Array.isArray(c) || !count(c.n, 1) || !count(c.shown) || !count(c.truncated)) return null;
   if (!c.reasons || typeof c.reasons !== "object" || Array.isArray(c.reasons)) return null;
   const counts = Object.values(c.reasons);
   if (!counts.every((k) => count(k, 1))) return null;
@@ -603,25 +603,24 @@ function coverageEntry(c) {
 }
 
 /**
- * The asker's quiet lines under a reply (`coverage`: what its model looked at of the files of their messages; the service sends it to
- * the sender of those messages alone, design §6.4), one a message: 「只看了 k/N 个附件：2 个PDF 超过 10 MB，1 个暂时读不出来」, or
- * 「N 个附件都看了，其中 t 个只看了前一部分」; for a single file 「这个附件没看：…」 / 「这个附件只看了前一部分」. A message all of whose files
- * were looked at says nothing, nor does an entry whose counts do not add up; a reason this client does not know is counted, not named.
+ * The asker's ONE quiet line under a reply (`coverage`: the service's one summary of what its model looked at of all the files of their
+ * messages it covers, sent to their sender alone, design §6.4; one line per reply, never one per file — the owner's rule, T4 part 2):
+ * 「只看了 k/N 个附件：2 个PDF 超过 10 MB，1 个暂时读不出来」 (differing reasons: the design's groups, joined by 「，」), or
+ * 「N 个附件都看了，其中 t 个只看了前一部分」; for a single file in all 「这个附件没看：…」 / 「这个附件只看了前一部分」. Null — no line — when
+ * every file was looked at, when the counts do not add up, or for anything that is not one summary; a reason this client does not know
+ * is counted, not named.
  */
-export function coverageLines(coverage) {
-  if (!Array.isArray(coverage)) return [];
-  return coverage.flatMap((raw) => {
-    const c = coverageEntry(raw);
-    if (!c || (c.omitted === 0 && c.truncated === 0)) return [];
-    if (c.n === 1) {
-      if (c.truncated === 1) return [`这个附件${TRUNCATED_PHRASE}`];
-      const [reason] = Object.keys(c.reasons);
-      return [Object.hasOwn(COVERAGE_PHRASES, reason) ? `这个附件没看：${COVERAGE_PHRASES[reason]}` : "这个附件没看"];
-    }
-    if (c.omitted === 0) return [`${c.n} 个附件都看了，其中 ${c.truncated} 个${TRUNCATED_PHRASE}`];
-    const groups = c.truncated > 0 ? [...c.groups, `${c.truncated} 个${TRUNCATED_PHRASE}`] : c.groups;
-    return [`只看了 ${c.looked}/${c.n} 个附件${groups.length > 0 ? `：${groups.join("，")}` : ""}`];
-  });
+export function coverageLine(coverage) {
+  const c = coverageEntry(coverage);
+  if (!c || (c.omitted === 0 && c.truncated === 0)) return null;
+  if (c.n === 1) {
+    if (c.truncated === 1) return `这个附件${TRUNCATED_PHRASE}`;
+    const [reason] = Object.keys(c.reasons);
+    return Object.hasOwn(COVERAGE_PHRASES, reason) ? `这个附件没看：${COVERAGE_PHRASES[reason]}` : "这个附件没看";
+  }
+  if (c.omitted === 0) return `${c.n} 个附件都看了，其中 ${c.truncated} 个${TRUNCATED_PHRASE}`;
+  const groups = c.truncated > 0 ? [...c.groups, `${c.truncated} 个${TRUNCATED_PHRASE}`] : c.groups;
+  return `只看了 ${c.looked}/${c.n} 个附件${groups.length > 0 ? `：${groups.join("，")}` : ""}`;
 }
 
 /**
@@ -706,9 +705,12 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
     // What a social reply of my own Agent could refer to of my notes (ring 1b): only there, only mine, whatever a message carries.
     shownNotes: m.kind === "text" && socialChat && keepsOwners(m.senderId) ? shownNotesView(m.shownNotes) : [],
   };
-  // What a reply's model looked at of the files of my messages (`coverage`: the service sends it to the asker alone, §6.4): the quiet
-  // lines under it (pages/Messages.jsx draws them under an Agent's reply). No key on any other message, so an old view is unchanged.
-  if (m.kind === "text" && Array.isArray(m.coverage)) view.coverage = coverageLines(m.coverage);
+  // What a reply's model looked at of the files of my messages (`coverage`: the service sends it to the asker alone, §6.4): the ONE
+  // quiet line under it (pages/Messages.jsx draws it under an Agent's reply). No key on any other message, so an old view is unchanged.
+  if (m.kind === "text" && m.coverage !== undefined) {
+    const line = coverageLine(m.coverage);
+    if (line !== null) view.coverage = line;
+  }
   view.webCites = m.kind === "text" ? webCitesView(m.webCites, view.webSources, m.text ?? "") : [];
   if (hidden) view.hidden = true;
   // An errand's report (托办): an Agent's message the service marks `report: true`, to its owner alone, with `errand: {id, conversationId}`

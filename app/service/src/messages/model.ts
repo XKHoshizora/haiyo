@@ -279,23 +279,22 @@ export type AttachmentCoverage = z.infer<typeof attachmentCoverageSchema>;
 /** A count: an integer, 0 or more. */
 const count = () => z.number().int().min(0);
 /**
- * What one reader is sent of a reply's coverage (design §6.4): one entry per album of the record with a file not `shown` — its
- * `seq`, `n` files, how many `shown` and `truncated`, and how many omitted for each reason (only reasons above 0). They add up:
- * `shown + truncated + Σ reasons = n`.
+ * What one reader is sent of a reply's coverage (design §6.4): ONE summary of every file message of theirs the record names, when a
+ * file of them was not `shown` (the owner's rule at the step-0 integration, T4 part 2: the line is quiet and there is one of it, never
+ * one per file or per message): `n` files in all (1 or more: summed over messages, so no top), how many `shown` and `truncated`, and
+ * how many omitted for each reason (only reasons above 0). They add up: `shown + truncated + Σ reasons = n`. Which messages it sums is
+ * never said (no `seq`).
  */
-export const coverageWireSchema = z.array(
-  z
-    .object({
-      seq: z.number().int().min(1),
-      n: coveredSize(),
-      shown: count(),
-      truncated: count(),
-      reasons: z.partialRecord(z.enum(COVERAGE_REASONS), z.number().int().min(1)),
-    })
-    .refine((c) => c.shown + c.truncated + Object.values(c.reasons).reduce<number>((s, v) => s + (v ?? 0), 0) === c.n, {
-      message: "shown + truncated + the omitted counts must equal n",
-    }),
-);
+export const coverageWireSchema = z
+  .object({
+    n: z.number().int().min(1),
+    shown: count(),
+    truncated: count(),
+    reasons: z.partialRecord(z.enum(COVERAGE_REASONS), z.number().int().min(1)),
+  })
+  .refine((c) => c.shown + c.truncated + Object.values(c.reasons).reduce<number>((s, v) => s + (v ?? 0), 0) === c.n, {
+    message: "shown + truncated + the omitted counts must equal n",
+  });
 export type WireCoverage = z.infer<typeof coverageWireSchema>;
 
 /**
@@ -506,9 +505,9 @@ const wireShape = {
    */
   refused: z.array(z.object({ agentId: z.string(), reason: z.enum(["others_limit", "too_often"]) })).optional(),
   /**
-   * An Agent's final reply, to the sender of an album it answered only (absent for everyone else, on the `ack:` message, and when
-   * every file was shown): per album, how many of its files the model looked at (`WireCoverage`, the projection of
-   * `agent_runs.attachment_coverage`, design §6.4). Shown as a quiet line under the reply.
+   * An Agent's final reply, to the sender of the file messages it answered only (absent for everyone else, on the `ack:` message, and
+   * when every file was shown): ONE summary of how many of all those files the model looked at (`WireCoverage`, the projection of
+   * `agent_runs.attachment_coverage`, design §6.4). Shown as one quiet line under the reply.
    */
   coverage: coverageWireSchema.optional(),
   /** An Agent's reply that proposed a persona (agents/persona.ts): shown to the Agent's owner only. */

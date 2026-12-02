@@ -69,33 +69,35 @@ const withObjectBody = (m: StoredMessage): StoredMessage =>
 
 /**
  * The projection of a run's coverage record (design 2026-12-01 §6.4) for one reader: `entries` are the record's entries the visibility
- * query kept (that reader's own albums, which they can see now), each parsed alone with `albumCoverageSchema` — one that does not parse
- * is left out, never an error. Of each, counts only: how many files were `shown`, `truncated`, and omitted for each reason (only
- * reasons above 0); an entry whose every file was shown is left out. Each result is checked against `coverageWireSchema` (what the
- * response is serialised with) and left out when it does not fit, so a stored record can never fail a read. Ids, names, sizes and the
- * sender are never in it.
+ * query kept (that reader's own file messages, which they can see now), each parsed alone with `albumCoverageSchema` — one that does
+ * not parse is left out, never an error, and a message named twice counts once. ONE summary of all of them (the owner's rule at the
+ * step-0 integration, T4 part 2: one quiet line per reply, never one per file): `n` every file of those messages, how many were
+ * `shown`, `truncated`, and omitted for each reason (only reasons above 0). `null` — no key — when nothing is kept or every file was
+ * shown. The result is checked against `coverageWireSchema` (what the response is serialised with) and dropped when it does not fit,
+ * so a stored record can never fail a read. Seqs, ids, names, sizes and the sender are never in it.
  */
-export function coverageOf(entries: unknown): WireCoverage {
-  if (!Array.isArray(entries)) return [];
-  const out: WireCoverage = [];
+export function coverageOf(entries: unknown): WireCoverage | null {
+  if (!Array.isArray(entries)) return null;
+  const seen = new Set<number>();
+  const reasons: Partial<Record<CoverageReason, number>> = {};
+  let n = 0;
+  let shownCount = 0;
+  let truncated = 0;
   for (const raw of entries) {
     const parsed = albumCoverageSchema.safeParse(raw);
-    if (!parsed.success) continue;
-    const { seq, n, items } = parsed.data;
-    const reasons: Partial<Record<CoverageReason, number>> = {};
-    let shownCount = 0;
-    let truncated = 0;
-    for (const item of items) {
+    if (!parsed.success || seen.has(parsed.data.seq)) continue;
+    seen.add(parsed.data.seq);
+    n += parsed.data.n;
+    for (const item of parsed.data.items) {
       if (item.state === "shown") shownCount++;
       else if (item.state === "truncated") truncated++;
       // (An omitted item always has its reason: `coverageItemSchema`.)
       else if (item.reason !== undefined) reasons[item.reason] = (reasons[item.reason] ?? 0) + 1;
     }
-    if (shownCount === n) continue;
-    const projected = { seq, n, shown: shownCount, truncated, reasons };
-    if (coverageWireSchema.safeParse([projected]).success) out.push(projected);
   }
-  return out;
+  if (n === 0 || shownCount === n) return null;
+  const projected = { n, shown: shownCount, truncated, reasons };
+  return coverageWireSchema.safeParse(projected).success ? projected : null;
 }
 
 /** A file as the wire carries it: its five fields only, `mime` when known. */
@@ -500,14 +502,14 @@ export async function toWireForReaders(
   const viaFor = new Map<string, WireVia>();
   /** reader|message → what a limit refused of its calls, for its sender. */
   const refusedFor = new Map<string, NonNullable<WireMessage["refused"]>>();
-  /** reader|message → what the run behind a final reply was shown of that reader's albums, when not every file. */
+  /** reader|message → one summary of what the run behind a final reply was shown of that reader's file messages, when not every file. */
   const coverageFor = new Map<string, WireCoverage>();
   for (const r of shown.rows) {
     const via = toWireVia(r, config);
     if (via) viaFor.set(`${r.reader_id}|${r.id}`, via);
     if (r.refused && r.refused.length > 0) refusedFor.set(`${r.reader_id}|${r.id}`, r.refused);
     const coverage = coverageOf(r.coverage);
-    if (coverage.length > 0) coverageFor.set(`${r.reader_id}|${r.id}`, coverage);
+    if (coverage) coverageFor.set(`${r.reader_id}|${r.id}`, coverage);
   }
   /** reader|message → what the run that posted a social reply could refer to, for the owner of the Agent that sent it. */
   const notesFor = await shownNotesOf(q, shown.rows, new Map(msgs.map((m) => [m.id, m.senderId])));

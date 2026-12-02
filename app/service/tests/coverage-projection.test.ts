@@ -10,9 +10,10 @@ import { closeAllSockets, connect, type TestSocket } from "./helpers/ws.ts";
 /**
  * The asker's quiet line (design 2026-12-01 §6.4, S4): a reply's run keeps, per current-turn album, what its model was shown of each
  * file (`agent_runs.attachment_coverage`, written by T2; set here by SQL). What anyone READS of it is a projection, made per reader in
- * `toWireForReaders` (HTTP, sync and the live push alike): on the run's final reply, for reader R, one entry per album of R's — that R
- * can still see, as R can see the reply — with a file not shown: `{seq, n, shown, truncated, reasons}`. Nobody else gets the key; ids,
- * names and sizes never.
+ * `toWireForReaders` (HTTP, sync and the live push alike): on the run's final reply, for reader R, ONE summary of every file message of
+ * R's the record names — that R can still see, as R can see the reply — when a file of them was not shown: `{n, shown, truncated,
+ * reasons}`, summed over those messages (the owner's rule, T4 part 2: the line is quiet and there is one of it). Nobody else gets the
+ * key; seqs, ids, names and sizes never.
  */
 const gateway = scriptedGateway();
 const { app, db } = useApp({ env: SITE_ENV, models: gateway, agentWorker: false });
@@ -93,18 +94,33 @@ async function readsOf(w: World, who: Actor, seq: number): Promise<Array<[string
 }
 
 describe("coverageOf, the projection of the kept entries", () => {
-  it("an album only cut: no reason, its truncated count; every file shown: left out; counts add up to n", () => {
+  it("ONE summary of all of them: n is every file of every kept message (an all-shown one too), the states and reasons summed; counts add up to n", () => {
     const mia = "0e000000-0000-4000-8000-000000000001";
-    expect(coverageOf([entry(7, mia, ["truncated", "shown", "truncated"]), entry(9, mia, ["shown", "shown"]), entry(11, mia, ["image_size", "images_max", "image_size"])])).toEqual([
-      { seq: 7, n: 3, shown: 1, truncated: 2, reasons: {} },
-      { seq: 11, n: 3, shown: 0, truncated: 0, reasons: { image_size: 2, images_max: 1 } },
-    ]);
-    expect([coverageOf(null), coverageOf({}), coverageOf([null, 3, "x"])]).toEqual([[], [], []]);
+    expect(coverageOf([entry(7, mia, ["truncated", "shown", "truncated"]), entry(9, mia, ["shown", "shown"]), entry(11, mia, ["image_size", "images_max", "image_size"]), entry(12, mia, ["budget"])])).toEqual({
+      n: 9,
+      shown: 3,
+      truncated: 2,
+      reasons: { image_size: 2, images_max: 1, budget: 1 },
+    });
+    // Only cut: no reason.
+    expect(coverageOf([entry(7, mia, ["truncated", "shown"])])).toEqual({ n: 2, shown: 1, truncated: 1, reasons: {} });
+  });
+
+  it("everything shown, nothing kept, or nothing that parses: none (null); a malformed entry is left out of the sum; one message named twice counts once", () => {
+    const mia = "0e000000-0000-4000-8000-000000000001";
+    const none = [coverageOf(null), coverageOf({}), coverageOf([]), coverageOf([null, 3, "x"]), coverageOf([entry(9, mia, ["shown", "shown"]), entry(10, mia, ["shown"])])];
+    expect(none).toEqual([null, null, null, null, null]);
+    expect(coverageOf([entry(7, mia, ["budget", "shown"]), { seq: 8, senderId: mia, n: 2, items: [] }, entry(7, mia, ["budget", "shown"])])).toEqual({
+      n: 2,
+      shown: 1,
+      truncated: 0,
+      reasons: { budget: 1 },
+    });
   });
 });
 
 describe("a reply's coverage: the album's sender's alone", () => {
-  it("the asker reads one entry per album of hers with a file not shown — counts only, reasons by count — on every path; the Agent's owner and a bystander get no key", async () => {
+  it("the asker reads ONE summary of all her albums the reply covers — counts only, reasons by count — on every path; the Agent's owner and a bystander get no key", async () => {
     const w = await world();
     const ticket = await w.ask();
     const a = await album(w.mia, w.g, 3);
@@ -115,10 +131,8 @@ describe("a reply's coverage: the album's sender's alone", () => {
       entry(b, w.mia.id, ["pdf_size", "pdf_size", "read_failed", "shown"]),
       entry(all, w.mia.id, ["shown", "shown"]),
     ]);
-    const want = [
-      { seq: a, n: 3, shown: 1, truncated: 1, reasons: { budget: 1 } },
-      { seq: b, n: 4, shown: 1, truncated: 0, reasons: { pdf_size: 2, read_failed: 1 } },
-    ];
+    // 3 + 4 + 2 files; the all-shown album counts in n and in shown.
+    const want = { n: 9, shown: 4, truncated: 1, reasons: { budget: 1, pdf_size: 2, read_failed: 1 } };
     const hers = await readsOf(w, w.mia, reply);
     expect(hers.map(([path]) => path).slice(0, 4)).toEqual(["single", "history", "sync", "push"]);
     expect(hers).toEqual(hers.map(([path]) => [path, want]));
@@ -128,7 +142,7 @@ describe("a reply's coverage: the album's sender's alone", () => {
     }
     // Ids, names and sizes never.
     const text = JSON.stringify((await api(app, w.mia, "GET", `/api/conversations/${w.g}/messages/${reply}`)).json.message);
-    for (const s of [file(1).id, "f2.pdf", '"senderId":"' + w.mia.id + '","n"', "items"]) expect([s, text.includes(s)]).toEqual([s, false]);
+    for (const s of [file(1).id, "f2.pdf", '"senderId":"' + w.mia.id + '","n"', "items", `"seq":${a},`, `"seq":${b},`]) expect([s, text.includes(s)]).toEqual([s, false]);
   });
 
   it("two askers' albums in one record: each reads only their own; every file shown: no key at all", async () => {
@@ -138,7 +152,7 @@ describe("a reply's coverage: the album's sender's alone", () => {
     const his = await album(w.ned, w.g, 3);
     const reply = await w.post(ticket, [entry(hers, w.mia.id, ["shown", "no_vision"]), entry(his, w.ned.id, ["shown", "shown", "shown"])]);
     const one = async (who: Actor) => (await api(app, who, "GET", `/api/conversations/${w.g}/messages/${reply}`)).json.message;
-    expect((await one(w.mia)).coverage).toEqual([{ seq: hers, n: 2, shown: 1, truncated: 0, reasons: { no_vision: 1 } }]);
+    expect((await one(w.mia)).coverage).toEqual({ n: 2, shown: 1, truncated: 0, reasons: { no_vision: 1 } });
     expect("coverage" in (await one(w.ned))).toBe(false);
     expect("coverage" in (await one(w.owen))).toBe(false);
   });
@@ -151,7 +165,7 @@ describe("a reply's coverage: the album's sender's alone", () => {
     const reply = await w.post(ticket, [entry(a, w.mia.id, ["budget", "shown"])]);
     const ack = Number((await db.query<{ seq: string }>("select seq from messages where client_txn = $1", [acknowledgementTxn(ticket.id)])).rows[0]!.seq);
     const read = async (seq: number) => (await api(app, w.mia, "GET", `/api/conversations/${w.g}/messages/${seq}`)).json.message;
-    expect((await read(reply)).coverage).toEqual([{ seq: a, n: 2, shown: 1, truncated: 0, reasons: { budget: 1 } }]);
+    expect((await read(reply)).coverage).toEqual({ n: 2, shown: 1, truncated: 0, reasons: { budget: 1 } });
     expect((await read(ack)).ack).toBe(true);
     const got = await readsOf(w, w.mia, ack);
     expect(got.map(([path]) => path).slice(0, 4)).toEqual(["single", "history", "sync", "push"]);
@@ -170,7 +184,23 @@ describe("a reply's coverage: the album's sender's alone", () => {
       expect([who.handle, got]).toEqual([who.handle, got.map(([path]) => [path, "absent"])]);
     }
     const hers = await readsOf(w, w.mia, reply);
-    expect(hers).toEqual(hers.map(([path]) => [path, [{ seq: one, n: 1, shown: 0, truncated: 0, reasons: { budget: 1 } }]]));
+    expect(hers).toEqual(hers.map(([path]) => [path, { n: 1, shown: 0, truncated: 0, reasons: { budget: 1 } }]));
+  });
+
+  // The owner's rule (T4 part 2): one line per reply, never one per file. Many single files and an album, summed into one.
+  it("many single files and an album behind one reply: ONE summary for their sender, on every path", async () => {
+    const w = await world();
+    const ticket = await w.ask();
+    const a = await album(w.mia, w.g, 3);
+    const singles: number[] = [];
+    for (let k = 0; k < 12; k++) singles.push((await db.tx((t) => insertMessage(t, w.g, w.mia.id, "file", { attachment: file(k + 1) }, `one${++txn}`))).seq);
+    const reply = await w.post(ticket, [
+      entry(a, w.mia.id, ["shown", "no_pdf", "truncated"]),
+      ...singles.map((s, k) => entry(s, w.mia.id, [k < 10 ? "budget" : k === 10 ? "pdf_size" : "shown"])),
+    ]);
+    const hers = await readsOf(w, w.mia, reply);
+    expect(hers.map(([path]) => path).slice(0, 4)).toEqual(["single", "history", "sync", "push"]);
+    expect(hers).toEqual(hers.map(([path]) => [path, { n: 15, shown: 2, truncated: 1, reasons: { no_pdf: 1, budget: 10, pdf_size: 1 } }]));
   });
 
   it("an asker who left and was added again after her album reads the reply but not the album: no key", async () => {

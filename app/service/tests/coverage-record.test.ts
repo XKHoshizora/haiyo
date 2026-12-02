@@ -246,6 +246,10 @@ describe("the coverage record", () => {
     expect(record[0]).toEqual({ seq, senderId: owner.id, n: 2, items: [{ i: 1, id: ids[0], state: "omitted", reason: "budget" }, { i: 2, id: ids[1], state: "omitted", reason: "budget" }] });
     expect(record.slice(1).map((e) => e.seq)).toEqual(Array.from({ length: 201 }, (_, k) => seq + 1 + k));
     expect(record.slice(1).every((e) => e.n === 1 && e.items[0]!.state === "omitted" && e.items[0]!.reason === "budget")).toBe(true);
+    // …and what the asker reads under the reply is ONE summary of all 203 files, not 202 entries (the owner's rule, T4 part 2).
+    const reply = (await db.query<{ seq: string }>("select seq::text as seq from messages where client_txn = $1", [await latestRunId(db, conv)])).rows[0]!.seq;
+    const read = await api(app, owner, "GET", `/api/conversations/${conv}/messages/${reply}`);
+    expect([read.status, read.json.message.coverage]).toEqual([200, { n: 203, shown: 0, truncated: 0, reasons: { budget: 203 } }]);
   });
 
   it("a late reply of the Agent's on the first page, to a message before what is kept, does not stop the second page recovering the turn's unread albums", async () => {

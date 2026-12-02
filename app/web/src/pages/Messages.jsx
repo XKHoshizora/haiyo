@@ -355,17 +355,9 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
         {thinking && conv.type === "social" && <ShownNotes key={`notes:${conv.id}:${msg.id}`} msg={msg} conv={conv} />}
         {ownChat && msg.proposal && <ProposalCard msg={msg} conv={conv} />}
         {thinking && msg.via && <ReplyVia via={msg.via} agentId={!ownChat && state.agents[msg.from]?.loaded ? msg.from : null} />}
-        {/* What the reply's model looked at of the files of my messages (`coverage`, sent to me alone when they were mine): one quiet
-            line a message, one under the other (styles/album.css), above the foot's row. */}
-        {agent && (msg.coverage ?? []).length > 0 && (
-          <ul className="msg-coverage-lines">
-            {msg.coverage.map((line, i) => (
-              <li key={`coverage:${i}`} className="muted msg-coverage">
-                {line}
-              </li>
-            ))}
-          </ul>
-        )}
+        {/* What the reply's model looked at of the files of my messages (`coverage`, sent to me alone when they were mine): ONE quiet
+            line for the whole reply, however many of my files it covers (styles/album.css), above the foot's row. */}
+        {agent && typeof msg.coverage === "string" && <p className="muted msg-coverage">{msg.coverage}</p>}
         <div className="msg-foot">
           {agent && msg.stopped && <Tag tone="muted">已停止</Tag>}
           {agent && msg.truncated && <Tag tone="muted">已截断</Tag>}
