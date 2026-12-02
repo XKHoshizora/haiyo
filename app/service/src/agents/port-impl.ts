@@ -48,7 +48,7 @@ import {
 } from "./context.ts";
 import { maxCallsOf } from "./replay.ts";
 import { contextBudget, holdsNewest, minimalTokens, partText, type ContextEntry } from "./runtime/context.ts";
-import { initiatorSince, loadOpening, loadReport, pageBefore, type OpeningLoad } from "../errands/loaders.ts";
+import { coveredSince, loadOpening, loadReport, pageBefore, type OpeningLoad } from "../errands/loaders.ts";
 import { FINAL_LINE, RESULT_FRAMING_BYTES } from "./runtime/loop.ts";
 import { openingText, postAsAgent, standingAcknowledgement, type AgentReply } from "./conversation.ts";
 import { namePartCalls } from "./mentions.ts";
@@ -597,7 +597,7 @@ async function errandAfterEnd(
     // Fix round 4, items 4 and 5: X's final or late report that did all it was for (its row, or nothing new) — what of the thread it
     // left unread is owed as a late report, under the cap (`oweUnread`).
     if ((wrote || end.status === "done") && state.errand_step === "report" && state.errand_report !== "interim" && side === "initiator") {
-      const more = await oweUnread(t, errand.id, run.id, config);
+      const more = await oweUnread(t, errand.id, run.id, config, clamp);
       if (r.queued === null && more !== null) r.queued = more;
     }
     return r.queued === null && r.ended === null ? null : { errandId: errand.id, ...r };
@@ -1841,13 +1841,14 @@ export class DbAgentPort implements AgentPort {
     };
     const before = paged ? await pageBefore(t, run.id) : null;
     const input = paged
-      ? await loadReport(t, { ...range, whole: true, after: before !== null ? before.after : kind === "final" ? null : await initiatorSince(t, errand.id), from: before?.from ?? null })
+      ? await loadReport(t, { ...range, whole: true, after: before !== null ? before.after : kind === "final" ? null : await coveredSince(t, errand.id), from: before?.from ?? null })
       : await loadReport(t, range);
     // Fix round 3, ruling 3: a report with nothing new in its range (what came since the previous report's endpoint) is never started: no
     // call, no row, a late one's slot unspent — e.g. a late one owed behind a final queued again after a restart, which read B's words
     // already. It ended doing all it was for. (A side's first report always holds the opening.) Milestone 2: never a final (D12: an empty
     // suffix never suppresses one — it reads the whole thread, and the opening is its own item).
-    if (input.thread.length === 0 && !(paged && kind === "final")) return { end: input.since !== null ? NOTHING_NEW : BUSY };
+    // (By obligation a late one reads past what the reports cover even before X's first is written — its final refused: nothing new.)
+    if (input.thread.length === 0 && !(paged && kind === "final")) return { end: input.since !== null || paged ? NOTHING_NEW : BUSY };
     // Fix round 4, item 4: what this run is given — the endpoint of its range read whole (`ReportLoad.endpoint`) — is what its row will
     // cover (loaders.ts `reportEndSql`), recorded on the run (a report holds no turn: `errand_thread_seq` is free for it). Written again by
     // a later attempt of the same begin, from the same range.

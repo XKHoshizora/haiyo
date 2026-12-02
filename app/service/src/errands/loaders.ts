@@ -135,6 +135,22 @@ export async function initiatorSince(q: Queryable, errandId: string): Promise<nu
 }
 
 /**
+ * Milestone 2 (R1; fix round 1, findings 6 and 7): how far the initiator's reports cover, once reports go by obligation — the GREATEST
+ * endpoint of its reports (`reportEndSql`), never below its errand's frozen `end_seq` once one stands (a final covers the thread to it, and a
+ * late report only what came after: also while X's final is refused and not written yet). A final the owner asks for after a late report
+ * is written after it with a lower endpoint: it never rewinds where the next late report reads from. Null with neither.
+ */
+export async function coveredSince(q: Queryable, errandId: string): Promise<number | null> {
+  const { rows } = await q.query<{ since: string | null }>(
+    `select greatest(e.end_seq, (select max(${reportEndSql("p")}) from errand_reports p where p.errand_id = e.id and p.side = 'initiator'))::text as since
+       from errands e where e.id = $1`,
+    [errandId],
+  );
+  const since = rows[0]?.since ?? null;
+  return since === null ? null : Number(since);
+}
+
+/**
  * A report's input (plan B9; v2 §3.5; fix round 3, rulings 3 and 5; fix round 4, items 2–4): the disclosed set at `revision` (the run's own
  * `errand_revision`) and the range of ITS OWN thread that this report covers. The thread (`IN_THREAD`) is S's messages from the errand's
  * opening message on and before the next opening message posted in S, by message sequence. The range: after the endpoint of the side's
@@ -332,8 +348,9 @@ export async function pageBefore(q: Queryable, runId: string): Promise<{ after: 
  * running and was not owed then: e.g. behind an empty late run that was counted against the cap). By the same reading as `loadReport`, so
  * what it finds a next report is given.
  */
-export async function unreadInThread(q: Queryable, o: { errandId: string; upTo: number }): Promise<boolean> {
-  const since = await initiatorSince(q, o.errandId);
+export async function unreadInThread(q: Queryable, o: { errandId: string; upTo: number; byObligation?: boolean }): Promise<boolean> {
+  // (By obligation, fix round 1: past what the reports cover, `coveredSince`.)
+  const since = o.byObligation === true ? await coveredSince(q, o.errandId) : await initiatorSince(q, o.errandId);
   let after = since;
   for (;;) {
     const { rows } = await q.query<{ seq: string; text: string | null }>(

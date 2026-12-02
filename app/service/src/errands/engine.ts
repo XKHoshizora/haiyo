@@ -134,6 +134,7 @@ export async function lateMessage(
   conversationId: string,
   senderId: string,
   config: { errands: { lateReports: number } },
+  clamp: QueueClamp = {},
 ): Promise<{ queued: QueuedTurn | null } | null> {
   const listening = await t.query<{ id: string }>(
     "select id from errands where conversation_id = $1 and state = 'done' and listening_until > now() order by created_at desc, id desc limit 1",
@@ -156,13 +157,45 @@ export async function lateMessage(
   // owes a late one (which then covers this message too: its run reads S as it is when queued). Under the cap the marker is set (kept when
   // it owes more: a final, queued after this message, reads it). The report run's post takes this errand's row before its row is written,
   // as this transaction holds it: the two never see each other half done.
-  if (!(await oweLate(t, e.id, config))) return { queued: null };
+  if (!(await oweLate(t, e, config, clamp))) return { queued: null };
   // Queued at once when X has no run in S, else left for that run's end.
-  return { queued: await takeOwed(t, { agentId: e.initiatorId, conversationId }) };
+  return { queued: await takeOwed(t, { agentId: e.initiatorId, conversationId }, clamp) };
 }
 
-/** Fix round 3, ruling 2 (`lateMessage`'s statement): X's late report owed under the cap, each late report counted once. Whether it is. */
-async function oweLate(t: Tx, errandId: string, config: { errands: { lateReports: number } }): Promise<boolean> {
+/**
+ * Fix round 3, ruling 2 (`lateMessage`'s statement): X's late report owed under the cap, each late report counted once. Whether it is.
+ * Milestone 2 (R1; fix round 1, finding 6), once reports go by obligation (`clamp`'s `built`): a REFUSED final (D12: waiting for its
+ * owner's press) does not keep the late one from being owed beside it — it covers only to `end_seq`, the late one what came after — and a
+ * late message past the cap says so to A once (`late_spent`, §4), instead of nothing.
+ */
+async function oweLate(t: Tx, e: ErrandRow, config: { errands: { lateReports: number } }, clamp: QueueClamp = {}): Promise<boolean> {
+  if (!reportsBuilt(clamp.built)) return oweLateM1(t, e.id, config);
+  const owed = await t.query(
+    `with e as (
+       select e.id, e.revision from errands e
+        where e.id = $1 and e.state in ('open', 'done')
+          and e.initiator_late
+              + (select count(*) from agent_runs r
+                  where r.errand_id = e.id and r.agent_id = e.initiator_id and r.errand_step = 'report' and r.errand_report = 'late'
+                    and r.status in ('queued', 'running')
+                    and not exists (select 1 from errand_reports p
+                                     where p.errand_id = e.id and p.side = 'initiator' and p.kind = 'late' and p.created_at >= r.started_at))
+              + (case when exists (select 1 from errand_owed o where o.errand_id = e.id and o.side = 'initiator' and o.kind = 'late') then 1 else 0 end) < $2
+        for update),
+     owed as (insert into errand_owed (errand_id, side, kind, revision)
+              select e.id, 'initiator', 'late', e.revision from e
+               where not exists (select 1 from errand_owed o where o.errand_id = e.id and o.side = 'initiator' and o.refused_at is null)
+              on conflict do nothing)
+     select 1 from e`,
+    [e.id, config.errands.lateReports],
+  );
+  if ((owed.rowCount ?? 0) > 0) return true;
+  await addDelivery(t, { errandId: e.id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: "late_spent" });
+  return false;
+}
+
+/** Milestone 1's `oweLate` statement, exactly. */
+async function oweLateM1(t: Tx, errandId: string, config: { errands: { lateReports: number } }): Promise<boolean> {
   const owed = await t.query(
     // (`late` ranks below every other obligation in the store's `owe`: one owed there stays, and no `late` is added beside it. 082: the
     // obligation is an `errand_owed` row; the errand's row is taken as the marker's `update` took it.)
@@ -195,7 +228,7 @@ async function oweLate(t: Tx, errandId: string, config: { errands: { lateReports
  * report, under the cap (`oweLate`), and queued when X has no run in S. With the cap spent nothing more is written: the plan has no
  * third late report and no line for one (B8a: "the third → none"). The run of `runId` is no longer active, so it is not counted.
  */
-export async function oweUnread(t: Tx, errandId: string, runId: string, config: { errands: { lateReports: number } }): Promise<QueuedTurn | null> {
+export async function oweUnread(t: Tx, errandId: string, runId: string, config: { errands: { lateReports: number } }, clamp: QueueClamp = {}): Promise<QueuedTurn | null> {
   const e = await lockErrand(t, errandId);
   if (!e || e.state !== "done" || e.conversationId === null) return null;
   // A report already owed (the marker) or queued or running (it reads S up to its own `covers_seq`, taken as it was queued, and a message
@@ -207,8 +240,10 @@ export async function oweUnread(t: Tx, errandId: string, runId: string, config: 
   );
   if ((busy.rowCount ?? 0) > 0) return null;
   const run = await t.query<{ covers: string | null }>("select covers_seq::text as covers from agent_runs where id = $1", [runId]);
-  if (!(await unreadInThread(t, { errandId, upTo: Number(run.rows[0]?.covers ?? 0) }))) return null;
-  if (!(await oweLate(t, errandId, config))) return null;
+  // (By obligation, fix round 1, findings 6 and 7: unread past what the reports cover; past the cap, `late_spent`.)
+  const byObligation = reportsBuilt(clamp.built);
+  if (!(await unreadInThread(t, { errandId, upTo: Number(run.rows[0]?.covers ?? 0), ...(byObligation ? { byObligation } : {}) }))) return null;
+  if (!(await oweLate(t, e, config, clamp))) return null;
   return takeOwed(t, { agentId: e.initiatorId, conversationId: e.conversationId });
 }
 
