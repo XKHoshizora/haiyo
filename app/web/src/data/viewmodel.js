@@ -960,10 +960,29 @@ export function externalRunLine(agent, run) {
  */
 function companyLineOf(system, n) {
   const x = system.external;
-  if (!x || typeof x !== "object" || typeof x.agentId !== "string") return null;
+  return x && typeof x === "object" && typeof x.agentId === "string" ? companyLine(x, n(x.agentId)) : null;
+}
+
+/**
+ * THE company line of an `external` as a notice or an errand's card carries it (`{agentId, product, processor}`, S8), its Agent named
+ * `name`; null for any other shape (W1 carried K1: the notices and both errand cards say it through this one function).
+ */
+export function companyLine(x, name) {
+  if (!x || typeof x !== "object") return null;
   const product = productLabel(x.product);
   if (product === null) return null;
-  return EXTERNAL_COPY.company(n(x.agentId), product, typeof x.processor === "string" && x.processor !== "" ? x.processor : null);
+  return EXTERNAL_COPY.company(name, product, typeof x.processor === "string" && x.processor !== "" ? x.processor : null);
+}
+
+/**
+ * THE one helper of the mark wherever an Agent is named to a person (§3.5; W1 carried K1) — headers, member lists and rosters, bylines,
+ * the mention picker, cards, errand cards: `raw` (a card's or a profile's own `external`) first, else what this page knows of Agent `id`
+ * (its view's `external`); null for an in-site Agent or a person.
+ */
+export function externalOf(state, id, raw = null) {
+  const own = externalView(raw);
+  if (own) return own;
+  return typeof id === "string" ? state?.agents?.[id]?.external ?? null : null;
 }
 
 /**

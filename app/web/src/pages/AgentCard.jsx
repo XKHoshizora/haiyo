@@ -7,7 +7,7 @@ import { commonErrorText, friendErrorText, socialErrorText } from "../data/error
 import { isMyAgent, nameOf } from "../state/selectors.js";
 import { agentContactsOf, blockBetween, disclosureText, socialOn } from "../state/social.js";
 import { Avatar, Btn, Modal, Notice, Reason, Tag } from "../ui/primitives.jsx";
-import { EXTERNAL_COPY, externalView } from "../data/viewmodel.js";
+import { EXTERNAL_COPY, externalOf } from "../data/viewmodel.js";
 import { useAction } from "./useAction.js";
 import { openAgentChat } from "./AgentForm.jsx";
 import { daysLeft } from "./untilText.js";
@@ -16,7 +16,7 @@ import { daysLeft } from "./untilText.js";
  * An Agent's `external` as a card shows it (data/viewmodel.js `externalView`): the card answer's own (`external {product}`, its public
  * profile), else what this page knows of the Agent; null for an in-site Agent.
  */
-const externalOfCard = (state, agent) => externalView(agent.external) ?? state.agents?.[agent.id]?.external ?? null;
+const externalOfCard = (state, agent) => externalOf(state, agent.id, agent.external);
 
 /** What stops me from adding this Agent, or "" when I can (the service decides the rest and says so). */
 export function whyNotAgent(state, agent) {

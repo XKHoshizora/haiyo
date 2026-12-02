@@ -4,6 +4,7 @@ import { useStore } from "../data/store.jsx";
 import { agentDeleted, convTitle, isAgent, isMyAgent, TYPE_LABEL, nameOf, otherMember } from "../state/selectors.js";
 import { blockedMe, iBlocked, isObserved, isSocialConv, pictureConv, socialEnds, socialOn } from "../state/social.js";
 import { Avatar, ConvAvatar, IdentityLine, IconBtn, Btn, Tag, KV, Reason } from "../ui/primitives.jsx";
+import { externalOf } from "../data/viewmodel.js";
 import { BlockModal } from "./BlockModal.jsx";
 import { LeaveAgentModal } from "./LeaveAgentModal.jsx";
 import { ReportModal } from "./ReportModal.jsx";
@@ -42,7 +43,7 @@ export function DetailsPanel({ conv }) {
       ? [["模型", <AgentModelSwitch key="model" agentId={conv.agentId} />]]
       : [];
   /** An external Agent's mark (§3.5: everywhere it appears), or null. */
-  const markOf = (id) => state.agents[id]?.external?.mark ?? null;
+  const markOf = (id) => externalOf(state, id)?.mark ?? null;
   const go = (patch) => dispatch({ type: "nav", patch: { pane: "main", ...patch } });
 
   return (
@@ -65,7 +66,7 @@ export function DetailsPanel({ conv }) {
             const face = (
               <>
                 <Avatar id={id} size={36} />
-                <IdentityLine id={id} extra={mark ? <Tag>{mark}</Tag> : undefined} />
+                <IdentityLine id={id} />
               </>
             );
             return (

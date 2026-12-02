@@ -7,7 +7,7 @@ import { EXTERNAL_COPY, formatSize, namesAgent, replyPoints } from "../data/view
 import { REPORT_QUOTE } from "../data/errandCopy.js";
 import { useShowReplyPoints } from "../data/prefs.js";
 import { failureText, retryHopeless } from "../data/uploadErrors.js";
-import { Avatar, Btn, Tag, TextLink } from "../ui/primitives.jsx";
+import { Avatar, Btn, ExternalMark, Tag, TextLink } from "../ui/primitives.jsx";
 import { MentionText } from "../ui/MentionText.jsx";
 import { MediaBody } from "../ui/MediaBody.jsx";
 import { useGrowOnSize } from "../ui/useGrowOnSize.js";
@@ -291,6 +291,7 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
           <strong>{senderName(state, msg.from)}</strong>
           {supervisor && <Tag tone="muted">{supervisor}</Tag>}
           {agent && <Tag>Agent</Tag>}
+          {agent && <ExternalMark id={msg.from} />}
           {agent && <span className="owner">主人：{nameOf(state, ownerOf(state, msg.from))}</span>}
           {!mine && stamp}
         </div>

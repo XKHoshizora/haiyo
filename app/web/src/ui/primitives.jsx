@@ -6,6 +6,7 @@ import { useStore } from "../data/store.jsx";
 import { avatarUrl } from "../api/routes.js";
 import { entity, isAgent, nameOf, ownerOf, otherMember } from "../state/selectors.js";
 import { ME } from "../data/identities.js";
+import { externalOf } from "../data/viewmodel.js";
 import { useLayer } from "./layers.js";
 
 export const asset = (path) => `${import.meta.env.BASE_URL}${String(path).replace(/^\//, "")}`;
@@ -99,6 +100,16 @@ export function HeadCounts({ people, agents }) {
   );
 }
 
+/**
+ * An external Agent's mark 「外接 · {产品}」 as a tag (§3.5: everywhere it appears), by the one helper (data/viewmodel.js `externalOf`):
+ * `external` (a card's own) first, else what this page knows of Agent `id`. Nothing for an in-site Agent or a person.
+ */
+export function ExternalMark({ id = null, external = null }) {
+  const { state } = useStore();
+  const x = externalOf(state, id, external);
+  return x ? <Tag>{x.mark}</Tag> : null;
+}
+
 export function IdentityLine({ id, showOwner = true, extra }) {
   const { state } = useStore();
   const agent = isAgent(state, id);
@@ -106,6 +117,7 @@ export function IdentityLine({ id, showOwner = true, extra }) {
     <span className="identity-line">
       <strong>{nameOf(state, id)}</strong>
       {agent && <Tag>Agent</Tag>}
+      {agent && <ExternalMark id={id} />}
       {agent && showOwner && <span className="owner">主人：{nameOf(state, ownerOf(state, id))}</span>}
       {extra}
     </span>

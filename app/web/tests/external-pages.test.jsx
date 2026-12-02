@@ -7,7 +7,7 @@ import "./markdown-ready.js";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { A1, AG1, ANN, G1, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, group, runOf, syncOf, wire } from "./fixtures.js";
+import { A1, AG1, ANN, G1, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, group, notice, runOf, syncOf, wire } from "./fixtures.js";
 import { click, flush, installBrowser, openApp, push } from "./harness.jsx";
 import { StoreProvider, emptyState } from "../src/data/store.jsx";
 import { AgentCard } from "../src/pages/AgentCard.jsx";
@@ -182,6 +182,82 @@ describe("a group with someone else's external Agent", () => {
     const side = document.querySelector(".side");
     expect(within(side).getByText("外接 · Hermes Agent", { selector: ".tag" })).toBeTruthy();
     expect(side.textContent).toContain("、安的助手（Agent · 外接 · Hermes Agent）");
+  });
+});
+
+describe("the mark everywhere an Agent is named, through one helper (W1 carried K1)", () => {
+  const annbot = { ...agentPrincipal(OAG, "annbot", "安的助手"), ownerId: ANN, external: { product: "hermes" } };
+  const members = [
+    { id: ME_ID, role: "speaker", isCreator: true },
+    { id: ANN, role: "speaker", isCreator: false },
+    { id: OAG, role: "speaker", isCreator: false },
+  ];
+  const openGroup = async (messages = []) => {
+    await openApp1({ extra: [group(G1, { members, lastSeq: messages.length, readSeq: messages.length })], extraMessages: messages, principals: [annbot] });
+    await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
+  };
+  const MARK = "外接 · Hermes Agent";
+
+  it("a message's byline: the external Agent's carries its mark; a person's none", async () => {
+    await openGroup([wire(G1, 1, OAG, "我来了"), wire(G1, 2, ANN, "欢迎")]);
+    const meta = (seq) => timeline().querySelector(`li[data-msg="m${seq}"] .msg-meta`);
+    expect(within(meta(1)).getByText(MARK, { selector: ".tag" })).toBeTruthy();
+    expect(meta(2).textContent).not.toContain("外接");
+  });
+
+  it("the mention picker: the external Agent's option says its mark", async () => {
+    await openGroup();
+    fireEvent.change(screen.getByLabelText("消息内容"), { target: { value: "@" } });
+    const option = (name) => screen.getAllByRole("option").find((o) => o.querySelector("strong").textContent === name);
+    expect(option("安的助手").textContent).toContain(MARK);
+    expect(option("小安").textContent).not.toContain("外接");
+  });
+
+  it("the group's roster (群资料 · 群成员): the external Agent's row carries its mark, once", async () => {
+    await openGroup();
+    await click(screen.getByRole("button", { name: "会话资料" }));
+    await click(within(document.querySelector(".side-col")).getByRole("button", { name: "打开群资料" }));
+    const row = inMain().getByText("安的助手", { selector: ".member-rows strong" }).closest("li");
+    expect(within(row).getAllByText(MARK, { selector: ".tag" })).toHaveLength(1);
+    const person = inMain().getByText("小安", { selector: ".member-rows strong" }).closest("li");
+    expect(person.textContent).not.toContain("外接");
+    // (The side panel's member row too, once — it no longer adds a mark of its own.)
+    const side = document.querySelector(".side-col") ?? document.querySelector(".side");
+    if (side) for (const li of side.querySelectorAll(".side-list li")) expect(within(li).queryAllByText(MARK, { selector: ".tag" }).length).toBeLessThanOrEqual(1);
+  });
+
+  it("A's errand card: the recipient's mark and the company line beside it (`card.external`)", async () => {
+    const card = {
+      state: "drafting",
+      reason: null,
+      target: { id: OAG, handle: "annbot", displayName: "安的助手", avatarVersion: 0, kind: "agent", ownerId: ANN, ownerName: "小安", intro: "", field: "", external: { product: "hermes" } },
+      external: { agentId: OAG, product: "hermes", processor: "Nous Research" },
+      opening: null,
+      holdUntil: null,
+      notes: [],
+      conversationId: null,
+      first: false,
+    };
+    await openOwnChat({ principals: [annbot], extraMessages: [notice(A1, 3, "托办：小助手 去找 安的助手", { event: "errand", actorId: AG1, errandId: "00000000-0000-4000-8000-00000000e001", card })] });
+    const li = timeline().querySelector('li[data-msg="m3"]');
+    expect(within(li).getByText(MARK, { selector: ".tag" })).toBeTruthy();
+    expect(li.querySelector(".errand-company").textContent).toBe("安的助手 是外接的 Hermes Agent，它读到的内容会交给 Nous Research 处理和保存。");
+  });
+
+  it("B's errand card: the visiting Agent's mark and its company line; an in-site visitor's card as before", async () => {
+    const received = (seq, extra) =>
+      notice(A1, seq, "x", {
+        event: "errand_received",
+        actorId: AG1,
+        errandId: "00000000-0000-4000-8000-00000000e201",
+        card: { askedBy: { owner: "小安", agent: "安的助手" }, conversationId: "00000000-0000-4000-8000-0000000000c8", state: "open", cause: null, endedBy: null, ...extra },
+      });
+    await openOwnChat({ principals: [annbot], extraMessages: [received(3, { external: { agentId: OAG, product: "hermes", processor: null } }), received(4, {})] });
+    const li = (seq) => timeline().querySelector(`li[data-msg="m${seq}"]`);
+    expect(within(li(3)).getByText(MARK, { selector: ".tag" })).toBeTruthy();
+    expect(li(3).querySelector(".errand-company").textContent).toBe("安的助手 是外接的 Hermes Agent，它读到的内容会交给 Hermes Agent 和它所用的模型服务商 处理和保存。");
+    expect(li(4).textContent).not.toContain("外接");
+    expect(li(4).querySelector(".errand-company")).toBeNull();
   });
 });
 

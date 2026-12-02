@@ -35,7 +35,8 @@ import { readErrandHint, writeErrandHint } from "../data/errandHint.js";
 import { Check, ChevronRight, Info, Lock, X } from "../icons.js";
 import { isMyAgent, nameOf } from "../state/selectors.js";
 import { socialOn } from "../state/social.js";
-import { Avatar, Btn, IconBtn, TextLink } from "../ui/primitives.jsx";
+import { Avatar, Btn, ExternalMark, IconBtn, TextLink } from "../ui/primitives.jsx";
+import { companyLine, externalOf } from "../data/viewmodel.js";
 import { VAULTED } from "./ShownNotes.jsx";
 import { Dots, useDecision } from "./AgentChatBits.jsx";
 
@@ -111,9 +112,10 @@ export function ThreadLink({ conversationId, children = VIEW_THREAD, more = fals
 /**
  * The head of an errand's card (design A): a picture — an Agent's avatar, or `icon` — then two lines; `title`: the hover text of the lines
  * (A's card: the recipient's @handle, which is not on the card's face). `wrap`: the lines wrap (a sentence) rather than end in an ellipsis
- * (a name). `hidden`: the head is said elsewhere to a screen reader (B's card: the whole sentence).
+ * (a name). `hidden`: the head is said elsewhere to a screen reader (B's card: the whole sentence). `external`: the Agent named, when it is
+ * external — its mark beside the lines (§3.5, by the one helper `ExternalMark`; W1 carried K1).
  */
-export function ErrandHead({ agentId = null, name = "", icon = null, line1, line2 = null, title, wrap = false, hidden = false }) {
+export function ErrandHead({ agentId = null, name = "", icon = null, line1, line2 = null, title, wrap = false, hidden = false, external = null }) {
   return (
     <div className={`errand-head${wrap ? " errand-head-wrap" : ""}`} aria-hidden={hidden ? "true" : undefined}>
       {icon ? (
@@ -129,6 +131,11 @@ export function ErrandHead({ agentId = null, name = "", icon = null, line1, line
         <strong className="errand-who-1">{line1}</strong>
         {line2 && <span className="errand-who-2">{line2}</span>}
       </div>
+      {external && (
+        <span className="errand-mark">
+          <ExternalMark external={external} />
+        </span>
+      )}
     </div>
   );
 }
@@ -350,6 +357,9 @@ export function ErrandCard({ msg, conv }) {
   // Y as A may find Y now, or else by the name stored with the errand (`targetName`); with neither, nothing to name: not drawn.
   if (!drawn) return null;
   const names = cardNames(state, conv, card);
+  // Y external (§3.5; W1 carried K1): its mark beside it, and the company line — the card's own `external` ({agentId, product, processor}).
+  const targetExternal = externalOf(state, typeof card.target?.id === "string" ? card.target.id : null, card.target?.external ?? card.external);
+  const company = companyLine(card.external, names.y);
   const notes = notesOf(card);
   const vaultCount = notes.filter((n) => n.vault).length;
   const memoryCount = notes.length - vaultCount;
@@ -473,7 +483,9 @@ export function ErrandCard({ msg, conv }) {
           line1={cardTo(names)}
           line2={cardWhose(names, mineY)}
           title={names.yHandle ? `@${names.yHandle}` : undefined}
+          external={targetExternal?.product ? { product: targetExternal.product } : null}
         />
+        {company && <p className="muted errand-company">{company}</p>}
         {card.state === "drafting" && (
           <p className="errand-drafting">
             <Dots />
