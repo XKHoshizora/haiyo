@@ -402,6 +402,91 @@ export async function unreadInThread(q: Queryable, o: { errandId: string; upTo: 
   }
 }
 
+/** What `loadStep` read: X's step's whole input (D5), nothing else. */
+export interface StepLoad {
+  /** Y's name and handle (the disclosed set's names at the run's revision). */
+  to: { name: string; handle: string };
+  /** The opening as displayed (`errands.opening_text`), or null. */
+  opening: string | null;
+  /** A's released instructions of revisions 1 to the run's (never revision 0's: the raw instruction the opening carried out), in order. */
+  instructions: string[];
+  /** The notes A's committed card lists at their permitted versions (`disclosedSet`'s rule at the run's revision): their texts. */
+  notes: string[];
+  /** This errand's thread from its opening through `upTo`, cleaned and labelled, oldest first, its newest part to `maxWeight`. */
+  thread: ReportTurn[];
+  /** Messages of the thread left out for the weight (the oldest; the opening is its own item whatever is left out). */
+  leftOut: number;
+}
+
+/**
+ * Milestone 2, R2 (D5): X's step's input — and NOTHING else: Y's name and handle; the opening as displayed (`opening_text`); the notes
+ * listed on A's committed card at their permitted versions (`disclosedSet`'s notes at `revision`, the run's own: a note staged above it,
+ * unlisted, in the vault unless typed, named or said, or no longer at its listed version is not there); A's released instructions of
+ * revisions 1 to `revision` (`errand_instructions`, never revision 0's raw instruction, which the opening carried out); and this errand's
+ * thread (`IN_THREAD`: from its opening message, before the next opening of S) through `upTo` — X's, Y's, A's and B's text messages and
+ * file captions (`READABLE`), each through `withoutLinksAndCalls`, labelled as a report labels them (`you`, `them`, `your_owner`,
+ * `their_owner`) — its NEWEST messages to `maxWeight` (the one that crosses it keeps its newest part: `lastToWeight`). No hearsay, no
+ * vault, no summary, no replay, no other conversation, no file. SQL only, nothing logged; the caller reads it in ONE snapshot with
+ * `guardState` (port-impl.ts `stepPlan`).
+ */
+export async function loadStep(q: Queryable, o: { errandId: string; revision: number; conversationId: string; upTo: number; maxWeight: number }): Promise<StepLoad> {
+  const disclosed = await disclosedSet(q, o.errandId, { revision: o.revision });
+  const instructions = await q.query<{ text: string | null }>(
+    `select (select string_agg(coalesce(m.body ->> 'text', ''), E'\\n' order by m.seq)
+               from messages m
+              where m.conversation_id = i.own_conversation_id and m.seq = any(i.call_seqs) and m.sender_id = e.owner_id) as text
+       from errand_instructions i join errands e on e.id = i.errand_id
+      where i.errand_id = $1 and i.revision >= 1 and i.revision <= $2
+      order by i.revision, i.created_at, i.id`,
+    [o.errandId, o.revision],
+  );
+  const thread: ReportTurn[] = [];
+  let used = 0;
+  let leftOut = 0;
+  let before: string | null = null;
+  // Newest first, a batch at a time, until the weight is reached; then the rest is only counted.
+  for (let full = false; ; ) {
+    const { rows }: { rows: Array<{ seq: string; who: ReportTurn["from"]; text: string | null; caption: boolean }> } = await q.query<{ seq: string; who: ReportTurn["from"]; text: string | null; caption: boolean }>(
+      `select m.seq::text as seq, m.body ->> 'text' as text, m.kind = 'file' as caption,
+              case when m.sender_id = e.initiator_id then 'you' when m.sender_id = e.target_id then 'them'
+                   when m.sender_id = e.owner_id then 'your_owner' else 'their_owner' end as who
+         from errands e
+         join messages m on m.conversation_id = e.conversation_id
+        where e.id = $1 and m.conversation_id = $2 and m.seq <= $3 and ($4::bigint is null or m.seq < $4::bigint)
+          and ${READABLE("m")}
+          and ${IN_THREAD("m")}
+        order by m.seq desc
+        limit 200`,
+      [o.errandId, o.conversationId, o.upTo, before],
+    );
+    for (const m of rows) {
+      const text = withoutLinksAndCalls(m.text ?? "").trim();
+      if (text === "") continue;
+      if (full) {
+        leftOut++;
+        continue;
+      }
+      const left = o.maxWeight - used;
+      const shown = weight(text) <= left ? text : lastToWeight(text, left).trim();
+      if (shown !== "") {
+        thread.push({ from: m.who, text: shown, seq: Number(m.seq), ...(m.caption ? { caption: true as const } : {}) });
+        used += weight(shown);
+      } else leftOut++;
+      if (shown !== text) full = true;
+    }
+    if (rows.length < 200) break;
+    before = rows.at(-1)!.seq;
+  }
+  return {
+    to: { name: disclosed.names.y, handle: disclosed.names.yHandle },
+    opening: disclosed.opening,
+    instructions: instructions.rows.map((r) => r.text ?? "").filter((t) => t !== ""),
+    notes: disclosed.notes.map((n) => n.text),
+    thread: thread.reverse(),
+    leftOut,
+  };
+}
+
 /**
  * The opening's input (plan B4a; v2 §3.2): the disclosed set at `revision` (the run's own `errand_revision`); the full instruction (the
  * text of A's messages at the instructions' `call_seqs`, up to that revision); and, on attempt 1 only, the history: walking A's own

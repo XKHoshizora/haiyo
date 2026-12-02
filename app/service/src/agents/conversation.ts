@@ -3,10 +3,11 @@ import { lockAccount } from "../accounts/store.ts";
 import type { Config } from "../config.ts";
 import type { Change } from "../conversations/events.ts";
 import { currentMembership, lockConversation, VISIBLE_JOIN } from "../conversations/store.ts";
-import { effectiveTurns, queueClamp, type Built } from "../errands/basis.ts";
-import { postTurn, type TurnPosted } from "../errands/engine.ts";
+import { basisHash, effectiveTurns, lockContacts, lockForPost, lockMemoryOf, queueClamp, type Built } from "../errands/basis.ts";
+import { oweFinals, postTurn, type TurnPosted } from "../errands/engine.ts";
+import { guardHit, guardState } from "../errands/guard.ts";
 import { claimTurn, endClosed, endErrand, lockErrand } from "../errands/store.ts";
-import type { ErrandStep } from "../errands/types.ts";
+import type { ErrandStep, QueuedTurn } from "../errands/types.ts";
 import type { EndedRuns } from "./group-leave.ts";
 import { appendSystem } from "../conversations/system.ts";
 import type { Queryable, Tx } from "../db.ts";
@@ -321,6 +322,7 @@ export async function postAsAgent(
   as: "reply" | "ack" = "reply",
   known?: string | null,
   built?: Built,
+  step?: StepPost,
 ): Promise<PostedReply | null | ErrandRefused | { refused: "access_ended" }> {
   // A run that serves an errand (`errand_id`, written once with its row): its post takes the conversation's row, then BOTH of its
   // Agents' rows in one statement (`lockAgentsOf`: the lock order of a post in S), in place of `lockAgent`'s one, then the errand's.
@@ -328,7 +330,20 @@ export async function postAsAgent(
   // errands); absent, it is read here. The run's row, read below under the locks, must say the same.
   const errandId =
     known !== undefined ? known : ((await t.query<{ errand_id: string | null }>("select errand_id from agent_runs where id = $1", [runId])).rows[0]?.errand_id ?? null);
-  if (errandId !== null) {
+  let parties: Parties | null = null;
+  if (errandId !== null && step !== undefined) {
+    // Milestone 2, R2 (D6): X's lifted step posts under THE opening's lock order (errands/basis.ts): the pair locks → S's row → both
+    // Agents' rows (`lockForPost`), then — in `errandRefusal` — the contacts, the errand, the asking side's memory, the clock, the re-check.
+    // The four ids it needs are written once with the errand and never change: read unlocked.
+    parties =
+      (
+        await t.query<Parties>(
+          `select owner_id as "ownerId", target_owner_id as "targetOwnerId", initiator_id as "initiatorId", target_id as "targetId" from errands where id = $1`,
+          [errandId],
+        )
+      ).rows[0] ?? null;
+    if (parties === null || (await lockForPost(t, parties)) !== conversationId) throw notFound();
+  } else if (errandId !== null) {
     if (!(await lockConversation(t, conversationId))) throw notFound();
     await lockAgentsOf(t, conversationId);
   }
@@ -375,7 +390,7 @@ export async function postAsAgent(
   let claim: ErrandClaim | null = null;
   if (errandId !== null) {
     if (ack) return null;
-    const checked = await errandRefusal(t, agentId, conversationId, runId, errandId, run.rows[0], config, built);
+    const checked = await errandRefusal(t, agentId, conversationId, runId, errandId, run.rows[0], config, built, step && parties ? { ...step, parties } : undefined);
     if ("refused" in checked) return checked;
     claim = checked;
   }
@@ -449,6 +464,12 @@ export async function postAsAgent(
   // In a group a reply with no visible text shows its members nothing, whatever it thought: nothing is posted. In its own
   // conversation a proposal is something to show (its card), with no text.
   if (!hasVisibleText(text) && proposalId === null && (!own || !hasVisibleText(reasoning))) return null;
+  // Milestone 2, R2 (D6): a lifted step posts only the very text its checks were run on (`turnText`, the same rules); any other → nothing
+  // posted, marked as a moved basis (`notes_changed`: regenerated once, port-impl.ts `errandAfterEnd`).
+  if (step !== undefined && claim !== null && text !== step.text) {
+    await t.query("update agent_runs set interrupted = coalesce(interrupted, 'notes_changed') where id = $1", [runId]);
+    return { refused: "errand_ended" };
+  }
 
   const body: MessageBody = { text };
   if (reasoning !== "") body.reasoning = reasoning;
@@ -562,7 +583,51 @@ export async function postAsAgent(
  * its claim found zero rows (counted `errand_stale_post`). `ended`: an errand this refusal ended (a switch off, `reach` refused), for
  * after commit.
  */
-export type ErrandRefused = { refused: "access_ended" | "errand_ended"; stale?: true; ended?: { errandId: string; ended: EndedRuns | null } };
+export type ErrandRefused = { refused: "access_ended" | "errand_ended"; stale?: true; ended?: { errandId: string; ended: EndedRuns | null; queued?: QueuedTurn | null } };
+
+/** The four parties of an errand (written once with it): what basis.ts's locks are taken by. */
+type Parties = { ownerId: string; targetOwnerId: string; initiatorId: string; targetId: string };
+
+/**
+ * Milestone 2, R2 (D6): what a lifted step's post is handed by the port — the record of the snapshot its input was read in (`basis`, as
+ * `errand_basis`), the revision of that snapshot, the text its checks were run on (`turnText`) and what they found before the transaction
+ * (`verdict`: the guard and `reveals`).
+ */
+export interface StepPost {
+  basis: string;
+  revision: number;
+  text: string;
+  verdict: "clean" | "hit" | "no_count";
+}
+
+/**
+ * Milestone 2, R2 (D6): the text an Agent's reply in a social conversation is posted with (`postAsAgent`'s own rules for a reply that is
+ * neither in its own conversation nor an acknowledgement, so never a proposal): its tokens out (`takeCites`, a run offered tools), no block,
+ * cut at `MESSAGE_TEXT_MAX`, the run's mark out, and — a run offered tools that wrote nothing but token shapes — what it wrote. Null when
+ * nothing visible is left. Pure: the guard and `reveals` run on it before the post, which posts only this very text.
+ */
+export function turnText(reply: Pick<AgentReply, "text" | "refs" | "truncated" | "stopped">, mark: string | null): string | null {
+  const refs = reply.refs ?? null;
+  const kept = (p: Placed, tokens: boolean): Placed => {
+    let out = withoutUnfinishedBlockPlaced(p);
+    let cut = reply.truncated;
+    const characters = Array.from(out.text);
+    if (characters.length > MESSAGE_TEXT_MAX) {
+      out = trimPlaced(cutPlaced(out, characters.slice(0, MESSAGE_TEXT_MAX).join("").length));
+      cut = true;
+    }
+    if (reply.stopped || cut) out = withoutUnfinishedBlockPlaced(out);
+    if (mark !== null) out = withoutUnfinishedBlockPlaced(trimPlaced(withoutMarkFrom(out, mark, cut, tokens, refs?.webOffered === true)));
+    return out;
+  };
+  const said: Placed = refs ? takeCites(cleanModelText(reply.text), refs, { cite: true, keep: () => true }) : { text: cleanModelText(reply.text), cites: [] };
+  let placed = kept(said, refs !== null);
+  if (refs !== null && !hasVisibleText(placed.text)) {
+    const asWritten = kept(trimPlaced({ text: cleanModelText(reply.text), cites: [] }), false);
+    if (hasVisibleText(asWritten.text)) placed = asWritten;
+  }
+  return hasVisibleText(placed.text) ? placed.text : null;
+}
 
 /**
  * An errand's opening as `acceptOpening` is handed it (plan B4a: "its post → `acceptOpening` with the cleaned text"): the text as a
@@ -645,8 +710,13 @@ async function errandRefusal(
   run: { errand_step: ErrandStep | null; errand_turn: number | null; errand_revision: number | null; errand_thread_seq: string | null },
   config: Pick<Config, "errands" | "social">,
   built?: Built,
+  step?: StepPost & { parties: Parties },
 ): Promise<ErrandClaim | ErrandRefused> {
+  // Milestone 2, R2 (D6): a lifted step — the contacts before the errand (basis.ts `lockContacts`), then the errand, then the asking side's
+  // memory (`lockMemoryOf`), every lock before the clock below.
+  if (step !== undefined) await lockContacts(t, step.parties);
   const e = await lockErrand(t, errandId);
+  if (step !== undefined && e !== null) await lockMemoryOf(t, e);
   const mark = async (reason: "access_ended" | "errand_ended") => {
     await t.query("update agent_runs set interrupted = coalesce(interrupted, $2) where id = $1", [runId, reason]);
   };
@@ -681,6 +751,29 @@ async function errandRefusal(
   if (e.state === "open" && e.openedAt !== null && e.openedAt.getTime() + config.errands.lifetimeHours * 3_600_000 <= Date.now()) {
     await mark("errand_ended");
     return { refused: "errand_ended", ended: { errandId: e.id, ended: await endErrand(t, e.id, "expired") } };
+  }
+  // Milestone 2, R2 (D6): a lifted step, after every lock and the clock — the turn still this run's (the claim's tuple, read on the locked
+  // row: else nothing, as a stale claim); the basis recomputed (`guardState` → `basisHash`) and compared with the snapshot's its input was
+  // read in, and the guard re-run on the text against the items now. A difference → nothing posted, the run marked `notes_changed` (its
+  // end regenerates it once: port-impl.ts `errandAfterEnd`). The same basis with a hit — the guard here, or the checks before the
+  // transaction (`verdict`) — ends the thread `private` (the judge's count used up: `unavailable (judge)`), X's final owed.
+  if (step !== undefined) {
+    const turns = side === "initiator" ? e.initiatorTurns : e.targetTurns;
+    if (e.state !== "open" || e.nextSide !== side || turns !== run.errand_turn - 1 || e.revision !== run.errand_revision || e.threadSeq !== Number(run.errand_thread_seq)) {
+      await mark("errand_ended");
+      return { refused: "errand_ended", stale: true };
+    }
+    const held = await guardState(t, errandId, step.revision);
+    if (basisHash(held) !== step.basis) {
+      await t.query("update agent_runs set interrupted = coalesce(interrupted, 'notes_changed') where id = $1", [runId]);
+      return { refused: "errand_ended" };
+    }
+    if (step.verdict !== "clean" || guardHit(step.text, held.items)) {
+      await mark("errand_ended");
+      const ended = step.verdict === "no_count" ? await endErrand(t, e.id, "unavailable", { cause: "judge" }) : await endErrand(t, e.id, "private");
+      const queued = await oweFinals(t, e.id, queueClamp(config.errands.turnsPerSide, built));
+      return { refused: "errand_ended", ended: { errandId: e.id, ended, queued } };
+    }
   }
   // A changed note, the thread live → nothing is posted; the run is marked `notes_changed`, and its end queues the turn again once
   // (errands/engine.ts: the second time it is lost).

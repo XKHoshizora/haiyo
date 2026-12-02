@@ -129,6 +129,41 @@ function withoutFileTool(spec: ToolSpec): ToolSpec {
   return { ...spec, description };
 }
 
+/**
+ * Errands milestone 2, R2 (D4): `consult_owner({about})` — an errand's `step` (X's) or `answer` (Y's) asks its own owner something only
+ * the owner can settle. The service does it at the post (`ErrandsDeps.consultOwner`): Y's owner gets `asks_you` linked to the message, X's an
+ * interim report. Offered only where `begin` says (`where.consult`), at most once a reply. Its result is the service's state and the fixed
+ * note of it (`CONSULT_NOTES`): material, never a sentence to repeat. Nothing here logs what was asked.
+ */
+export const CONSULT_OWNER = "consult_owner";
+/** The longest `about` the model may write (characters); the schema holds it (`maxLength`). */
+export const CONSULT_ABOUT_MAX = 200;
+export const consultSpec: ToolSpec = {
+  name: CONSULT_OWNER,
+  description: "对方问到只有你的主人才能定的事、资料里又没有答案时用：系统会在你这条消息发出后去问主人。about 简短写要问主人什么。结果里的 state 是这次的状态，note 是它的意思。",
+  parameters: {
+    type: "object",
+    properties: { about: { type: "string", minLength: 1, maxLength: CONSULT_ABOUT_MAX, description: "要问主人什么，一句话" } },
+    required: ["about"],
+  },
+};
+/** `consult_owner`: at most one call a reply. */
+const CONSULT_PER_REPLY = 1;
+/** The fixed note of each state of `consult_owner` (said to the model, never posted). */
+export const CONSULT_NOTES: Readonly<Record<"noted" | "not_now" | "unavailable", string>> = {
+  noted: "记下了：这条消息发出后系统会去问主人。这条消息里照常回复对方，不要编主人的回答。",
+  not_now: "这次问不了主人。照常回复对方，不要编主人的回答。",
+  unavailable: "现在问不了主人。照常回复对方，不要编主人的回答。",
+};
+
+/** One call of `consult_owner` for `scope`'s reply: the service's answer (`ErrandsDeps.consultOwner`) with its note. */
+async function consultOwnerTool(errands: ErrandsDeps | undefined, scope: RunScope, input: { about?: unknown }): Promise<ToolOutcome> {
+  if (!errands || typeof input.about !== "string" || input.about.trim() === "") return { output: { error: UNUSABLE } };
+  const about = Array.from(input.about.trim()).slice(0, CONSULT_ABOUT_MAX).join("");
+  const state = await errands.consultOwner({ runId: scope.id, agentId: scope.agentId, ownerId: scope.ownerId, conversationId: scope.conversationId }, about);
+  return { output: { state, note: CONSULT_NOTES[state] } };
+}
+
 /** What each tool's work is (its status while it runs, what it is counted under). */
 const KINDS: Readonly<Record<string, Activity>> = { [SEARCH_MESSAGES]: "search", [READ_FILE]: "file", [CURRENT_TIME]: "time" };
 /** `ask_agent`: at most one call a reply (a second is the loop's answer, loop.ts `LoopGuard`). */
@@ -153,6 +188,8 @@ export async function runTool(deps: ToolDeps, scope: RunScope, call: ToolCall, s
       return askAgentTool(deps.errands, scope);
     case SEARCH_OWN_WORDS:
       return searchOwnWords(deps, scope, input as { query: string }, signal);
+    case CONSULT_OWNER:
+      return consultOwnerTool(deps.errands, scope, input);
     case SEARCH_WEB:
       if (!deps.webEngine || !webSlots) return { output: { error: UNUSABLE } };
       return searchWebTool(
@@ -197,6 +234,10 @@ export function createToolbox(deps: ToolDeps): Toolbox {
         const perTool: Record<string, number> = n > 0 ? { [SEARCH_OWN_WORDS]: n } : {};
         return { tools: n > 0 ? [ownWordsSpec] : [], perTool, kinds: {} };
       }
+      // Milestone 2, R2 (D4): `consult_owner` where `begin` found the run may consult (`where.consult`: a lifted step or answer) and the
+      // toolbox has errands to ask. X's step (D5): that tool alone — its one augmentation besides the guarded web search (R6's).
+      const consult = where.consult === true && deps.errands !== undefined;
+      if (where.errand === "step") return consult ? { tools: [consultSpec], perTool: { [CONSULT_OWNER]: CONSULT_PER_REPLY }, kinds: {} } : { tools: [], perTool: {}, kinds: {} };
       // `ask_agent` (errands): only where `begin` found the run may ask (`where.ask`) and the toolbox has errands to ask. Otherwise
       // every part of the offer is exactly what it was before errands.
       const ask = where.ask === true && deps.errands !== undefined;
@@ -204,17 +245,21 @@ export function createToolbox(deps: ToolDeps): Toolbox {
       const file = where.errand === "answer" ? ({ file: false } as const) : {};
       const all = { [SEARCH_MESSAGES]: searchPerReply, [READ_FILE]: filePerReply, [CURRENT_TIME]: timePerReply };
       const base: Record<string, number> = where.errand === "answer" ? { [SEARCH_MESSAGES]: searchPerReply, [CURRENT_TIME]: timePerReply } : all;
-      const perTool = ask ? { ...base, [ASK_AGENT]: ASK_PER_REPLY } : base;
+      const asked = ask ? { ...base, [ASK_AGENT]: ASK_PER_REPLY } : base;
+      // (Y's lifted answer: `consult_owner` after its tools, at most once a reply. Clamped, the offer is exactly milestone 1's.)
+      const consulting = consult && where.errand === "answer";
+      const perTool = consulting ? { ...asked, [CONSULT_OWNER]: CONSULT_PER_REPLY } : asked;
+      const withConsult = (tools: ToolSpec[]): ToolSpec[] => (consulting ? [...tools, consultSpec] : tools);
       const kinds = (): Record<string, Activity> => {
         const known: Record<string, Activity> = ask ? { ...KINDS, [ASK_AGENT]: "ask" } : { ...KINDS };
         if (where.errand === "answer") delete known[READ_FILE];
         return known;
       };
       const asking = ask ? { ask: true as const } : {};
-      if (web === null) return { tools: toolSpecs({ place: where.place, ask, ...file }), perTool, kinds: kinds(), ...asking };
+      if (web === null) return { tools: withConsult(toolSpecs({ place: where.place, ask, ...file })), perTool, kinds: kinds(), ...asking };
       const offered = where.web === true;
       return {
-        tools: toolSpecs({ place: where.place, web: offered, ask, ...file }),
+        tools: withConsult(toolSpecs({ place: where.place, web: offered, ask, ...file })),
         perTool: offered ? { ...perTool, [SEARCH_WEB]: web.perReply } : perTool,
         kinds: offered ? { ...kinds(), [SEARCH_WEB]: "web" as const } : kinds(),
         web: offered ? "offered" : "unavailable",

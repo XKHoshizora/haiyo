@@ -48,9 +48,9 @@ import {
 } from "./context.ts";
 import { maxCallsOf } from "./replay.ts";
 import { contextBudget, holdsNewest, minimalTokens, partText, type ContextEntry } from "./runtime/context.ts";
-import { coveredSince, loadOpening, loadReport, pageBefore, type OpeningLoad, type ReportLoad, type ReportRange } from "../errands/loaders.ts";
+import { coveredSince, loadOpening, loadReport, loadStep, pageBefore, type OpeningLoad, type ReportLoad, type ReportRange } from "../errands/loaders.ts";
 import { FINAL_LINE, RESULT_FRAMING_BYTES } from "./runtime/loop.ts";
-import { openingText, postAsAgent, standingAcknowledgement, type AgentReply } from "./conversation.ts";
+import { openingText, postAsAgent, standingAcknowledgement, turnText, type AgentReply, type StepPost } from "./conversation.ts";
 import { namePartCalls } from "./mentions.ts";
 import type { Reviewer } from "../memory/reviewer.ts";
 import type { ProactiveScheduler } from "./proactive/scheduler.ts";
@@ -72,7 +72,7 @@ import {
   type Usage,
 } from "./runtime/port.ts";
 import { detectLanguage, type ReplyLanguage } from "./runtime/language.ts";
-import { fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, NO_NOTES, openingSystemText, OWN_WORDS_RULES, passageBudget, REPORT_TURN, reportSystemText, socialSystemText, systemText, systemTokens, type PromptNotes, type SystemText, type ToolsPrompt, type WebPrompt } from "./runtime/prompt.ts";
+import { drawMark, fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, newMark, NO_NOTES, openingSystemText, OWN_WORDS_RULES, passageBudget, REPORT_TURN, reportSystemText, socialSystemText, STEP_TURN, stepSystemText, systemText, systemTokens, type PromptNotes, type SystemText, type ToolsPrompt, type WebPrompt } from "./runtime/prompt.ts";
 import { holdSearch as preHoldSearch, SearchRefused, type HeldSearch, type RefusedBy } from "./tools/web/hold.ts";
 import { fuseLine, WEB_NO_MONEY, WEB_UNAVAILABLE } from "./tools/web/tool.ts";
 import {
@@ -107,9 +107,12 @@ import {
 import { originOnly } from "./origin.ts";
 import { lockAgent, lockAgentsOf, type AgentRow } from "./store.ts";
 import type { ErrandsDeps } from "../errands/seams.ts";
-import { clampForbids, clampForbidsSql, clampParams, effectiveTurns, extensionsBuilt, queueClamp, type Built } from "../errands/basis.ts";
+import { basisHash, clampForbids, clampForbidsSql, clampParams, effectiveTurns, extensionsBuilt, queueClamp, type Built } from "../errands/basis.ts";
 import { deriveLate, endCancelled, oweFinals, oweUnread, reportEnded, reportsBuilt, runEnded, type CancelledRun } from "../errands/engine.ts";
-import { addReport, endClosed, endErrand, lockErrand, owedSql, reportWritten, takeOwed } from "../errands/store.ts";
+import { guardHit, guardState, reveals, type GuardItem } from "../errands/guard.ts";
+import { addReport, endClosed, endErrand, lockErrand, owedSql, reportWritten, requeueOnce, takeOwed } from "../errands/store.ts";
+import type { Judge } from "../judge/client.ts";
+import { onSnapshot } from "../db.ts";
 import { ownerMayErrand } from "../errands/owners.ts";
 import { withoutLinksAndCalls } from "../errands/text.ts";
 import type { ErrandRow, ErrandStep, QueuedTurn, ReportKind, RunErrand } from "../errands/types.ts";
@@ -144,6 +147,11 @@ export interface AgentPortDeps {
    */
   built?: Built;
   /**
+   * Errands milestone 2, R2 (D6): the site judge X's step's text is held to (`reveals`, outside any transaction, on A's count). None (the
+   * default; WRITTEN NEED: app.ts passes `deps.judge`): `reveals` fails closed — every eligible item is a hit. Read only by a lifted step.
+   */
+  judge?: Judge | null;
+  /**
    * The clock automatic retries are scheduled and claimed by (`not_before`: runs.ts `scheduleAutoRetry`, `claimNext`);
    * default the wall clock. Tests fake it.
    */
@@ -169,8 +177,12 @@ export interface Toolbox {
    */
   offer(
     run: RunTicket,
-    /** `ask`: the run may be offered `ask_agent` (errands, `mayAsk`); `ask` in the answer: it is (its rules: prompt.ts `ASK_RULES`). */
-    where: { place: Place; web?: boolean; ask?: boolean; errand?: "opening" | "answer" },
+    /**
+     * `ask`: the run may be offered `ask_agent` (errands, `mayAsk`); `ask` in the answer: it is (its rules: prompt.ts `ASK_RULES`).
+     * Milestone 2, R2: `errand` "step" — X's step (its tools: `consult_owner` alone, or none); `consult` — the run may be offered
+     * `consult_owner` (a lifted step or answer, D4).
+     */
+    where: { place: Place; web?: boolean; ask?: boolean; errand?: "opening" | "answer" | "step"; consult?: boolean },
   ):{ tools: ToolSpec[]; perTool: Record<string, number>; kinds: Record<string, Activity>; web?: WebPrompt; ask?: true };
   run(scope: RunScope, call: ToolCall, signal: AbortSignal): Promise<ToolOutcome>;
 }
@@ -476,6 +488,19 @@ interface RunFlags {
    * (`takeOwed`, before what waited: T32). No other ordinary run looks at what is owed (ruling a; the sweep heals the rest).
    */
   asked: boolean;
+  /**
+   * Errands milestone 2, R2 (D6): a lifted step's snapshot — the record of the guard state its input was read with (`basisHash`, also on
+   * the run as `errand_basis`), the unreleased items of that state (the guard's and `reveals`' items at the post) and the revision both
+   * were read at. From `begin` once admitted; absent for every other run. Never logged.
+   */
+  step?: StepBasis;
+}
+
+/** What a lifted step's input was read with, in ONE snapshot (`stepSnapshot`): its record, the items, the revision. */
+interface StepBasis {
+  basis: string;
+  items: Array<GuardItem & { version: string }>;
+  revision: number;
 }
 
 /**
@@ -546,6 +571,26 @@ interface FirstPlan {
   forOthers: boolean;
   /** A social run: the notes it was shown, to be written to the run with its admission (B7c). */
   social: { shown: readonly ShownNote[] } | null;
+  /** Milestone 2, R2: a lifted step's snapshot (`StepBasis`), written to the run with its admission (`errand_basis`). */
+  step?: StepBasis;
+}
+
+/**
+ * Milestone 2, R2 (D5, D6): what `begin`'s first transaction decided for a lifted step under the run's locks — the model and its terms,
+ * the offer — for its input to be read in ONE snapshot after it (`stepSnapshot`), never under those locks on a second connection.
+ */
+interface StepPending {
+  basis: PlanBasis;
+  resolved: Resolved;
+  key: string;
+  ratio: number;
+  covers: number;
+  offer: Offer | null;
+  errandId: string;
+  revision: number;
+  conversationId: string;
+  agent: AgentRow;
+  ownerName: string;
 }
 
 /**
@@ -597,6 +642,28 @@ async function errandAfterEnd(
       revision: state.errand_revision,
       threadSeq: state.errand_thread_seq === null ? null : Number(state.errand_thread_seq),
     };
+    // Milestone 2, R2 (D6): X's lifted step whose post found its basis moved (marked `notes_changed`: the record of the snapshot its input
+    // was read in is not the state at the post, or the text was not the one checked) regenerates ONCE from the new state, free — its turn
+    // owed again (`requeueOnce` free: the thread's one retry untouched), while its turn is still due. The second such end of the same turn
+    // is a lost turn: milestone 1's rules below (the sweep's one retry, then `unavailable (lost)`). Counted by the turn's own runs so ended.
+    if (
+      reportsBuilt(built) &&
+      state.errand_step === "step" &&
+      side === "initiator" &&
+      end.status === "cancelled" &&
+      end.error === "notes_changed" &&
+      errand.state === "open" &&
+      errand.nextSide === "initiator"
+    ) {
+      const moved = await t.query<{ n: string }>(
+        "select count(*)::text as n from agent_runs where errand_id = $1 and errand_step = 'step' and errand_turn = $2 and error = 'notes_changed'",
+        [errand.id, state.errand_turn],
+      );
+      if (Number(moved.rows[0]!.n) <= 1) {
+        const again = await requeueOnce(t, errand.id, "initiator", "step", { ...clamp, free: true });
+        return again === "deferred" || again === "spent" ? null : { errandId: errand.id, queued: again };
+      }
+    }
     // Milestone 2 (R1, D12): X's final and late reports go by obligation once built (engine.ts `reportEnded`: the next page, a refusal
     // recorded, a retry per obligation); everything else, and everything clamped, by milestone 1's `runEnded`.
     const byObligation = reportsBuilt(built) && state.errand_step === "report" && (state.errand_report === "final" || state.errand_report === "late") && side === "initiator";
@@ -1239,7 +1306,7 @@ export class DbAgentPort implements AgentPort {
     const now = new Date();
     // This attempt's flags (`claimNext` started them): a later attempt of the same run has flags of its own.
     const mine = this.flagsOf(run.id);
-    const first = await db.tx(async (t): Promise<{ end: RunEnd; recordedEnd?: Recorded | null; errandEnded?: ErrandNext | null } | FirstPlan> => {
+    const opened = await db.tx(async (t): Promise<{ end: RunEnd; recordedEnd?: Recorded | null; errandEnded?: ErrandNext | null } | FirstPlan | { pending: StepPending }> => {
       const { agent, state, errand } = await this.lockRun(t, run);
       const halted = this.halted(run, agent, state);
       if (halted) return { end: halted };
@@ -1261,6 +1328,9 @@ export class DbAgentPort implements AgentPort {
         if (state.errand_step === "opening") return this.openingPlan(t, run, agent, state, errand!, now);
         // An Agent's report (B9): a run of its own kind in S, for its owner alone, its request `loadReport`'s alone.
         if (state.errand_step === "report") return this.reportPlan(t, run, agent, state, errand!, now);
+        // Milestone 2, R2 (D5, D6): X's step once steps are built — a run of its own kind in S, its request `loadStep`'s alone, read
+        // after this transaction in one snapshot with the guard state (`stepSnapshot`). Clamped: the social arm below, as at milestone 1.
+        if (state.errand_step === "step" && reportsBuilt(this.deps.built)) return this.stepPlan(t, run, agent, state, errand!);
       } else if (social && (await runAccess(t, agent, state, this.deps.config)) !== "ok") return { end: ACCESS_ENDED };
       // In a group: the Agent must still be a member there (nothing else may have marked the run yet); the same in a social conversation.
       const scene = group ? await loadGroupScene(t, agent, run.conversationId) : null;
@@ -1423,7 +1493,14 @@ export class DbAgentPort implements AgentPort {
       // (A social run is offered the tools scoped to its conversation alone: `RunScope.place`.)
       let offer: Offer | null =
         told === null && !state.greets && config.tools.enabled && resolved.tools && this.deps.toolbox
-          ? this.deps.toolbox.offer(run, { place, ...(mayWeb ? { web: true } : {}), ...(ask ? { ask: true } : {}), ...(answering ? { errand: "answer" as const } : {}) })
+          ? this.deps.toolbox.offer(run, {
+              place,
+              ...(mayWeb ? { web: true } : {}),
+              ...(ask ? { ask: true } : {}),
+              ...(answering ? { errand: "answer" as const } : {}),
+              // Milestone 2, R2 (D4): Y's answer may consult B once steps are built (clamped: milestone 1's offer exactly).
+              ...(answering && reportsBuilt(this.deps.built) ? { consult: true } : {}),
+            })
           : null;
       if (offer !== null && offer.tools.length === 0) offer = null;
       web = offer?.web;
@@ -1488,12 +1565,19 @@ export class DbAgentPort implements AgentPort {
       const tools = heardTo === null || refs === null ? null : { refs, heardTo, ...shown };
       return { basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, ratio, offer, reserved, withoutTools, tools, told: told !== null, forOthers, social: socialNotes };
     });
-    if ("end" in first) {
+    if ("end" in opened) {
       // Ended in that transaction (every call refused): what `finish` does once its transaction has committed, done here.
-      if (first.recordedEnd !== undefined) await this.afterEndedHere(run, first.recordedEnd);
-      await this.afterErrand(first.errandEnded);
-      return first.end;
+      if (opened.recordedEnd !== undefined) await this.afterEndedHere(run, opened.recordedEnd);
+      await this.afterErrand(opened.errandEnded);
+      return opened.end;
     }
+    // A lifted step: its input and the guard state read now, in ONE snapshot (D6); a request that cannot fit ends `context_too_small`.
+    let first: FirstPlan;
+    if ("pending" in opened) {
+      const planned = await this.stepSnapshot(opened.pending);
+      if ("end" in planned) return planned.end;
+      first = planned;
+    } else first = opened;
 
     const deadline = AbortSignal.timeout(config.agentRunTimeoutMs);
     let context: BuiltContext;
@@ -1654,6 +1738,8 @@ export class DbAgentPort implements AgentPort {
           first.social.shown.length > 0 ? JSON.stringify(first.social.shown) : null,
         ]);
       }
+      // Milestone 2, R2 (D6): a lifted step's basis — the record of the guard state its input was read with — on the run, with its admission.
+      if (first.step !== undefined) await t.query("update agent_runs set errand_basis = $2 where id = $1", [run.id, first.step.basis]);
       // What settlement learns the ratio from: the estimate at ratio 1 of a call that showed text only (an image's or a
       // PDF's real tokens are not text's), and the ratio's key. A reply that offers tools teaches nothing: its rounds send
       // the tools and the steps, which the estimate does not count, and settle on their summed usage.
@@ -1737,6 +1823,7 @@ export class DbAgentPort implements AgentPort {
     // part only when it reaches the model: `posting`).
     flags.material = carriedMaterial(false, result.prepared.call.messages);
     flags.toldMaterial = first.told;
+    if (first.step !== undefined) flags.step = first.step;
     const { resolved } = first;
     flags.model = resolved.source === "site" ? { source: "site", id: resolved.name } : { source: "provider", providerId: resolved.providerId!, name: resolved.name, toolsUnknown: resolved.toolsUnknown === true };
     // In its own conversation, where what its call shows begins (`RunScope.shownFrom`): known once its context is built.
@@ -1838,6 +1925,101 @@ export class DbAgentPort implements AgentPort {
       if (whole(loaded)) return { ...plain, loaded, offer: null, reserved: 0, withoutTools: null, tools: null };
     }
     return { end: TOO_SMALL };
+  }
+
+  /**
+   * Milestone 2, R2 (D5): `begin`'s first step for X's lifted step, under `lockRun` with its errand admitted (exactly its turn): the model
+   * (no reasoning, its output at most `ERRANDS.stepOutputTokens`), its ratio, and the offer — `consult_owner` alone (`where.errand` "step"),
+   * where a reply may be offered tools at all. Nothing of the step's input is read here: it is read after this transaction, in ONE snapshot
+   * with the guard state (`stepSnapshot`). Only X's own run (admission holds a step to its initiator).
+   */
+  private async stepPlan(t: Tx, run: RunTicket, agent: AgentRow, state: RunState, errand: ErrandRow): Promise<{ end: RunEnd } | { pending: StepPending }> {
+    const { config, log } = this.deps;
+    if (run.agentId !== errand.initiatorId || errand.conversationId === null) return { end: ACCESS_ENDED };
+    let found: Resolved | null;
+    try {
+      found = await resolveModel(t, config, { ...agent, reasoning: "none" });
+    } catch (err) {
+      if (!(err instanceof KeyUnreadableError)) throw err;
+      log.error({ err, runId: run.id }, "agent run: the provider's saved key cannot be opened (PROVIDER_KEY_SECRET changed, or the value was moved or damaged)");
+      return { end: KEY_UNREADABLE };
+    }
+    if (!found) return { end: MODEL_GONE };
+    const resolved: Resolved = { ...found, call: { ...found.call, maxOutputTokens: Math.min(found.call.maxOutputTokens, config.errands.stepOutputTokens) } };
+    const key = ratioKey(resolved);
+    const ratio = await readRatio(t, key);
+    let offer: Offer | null = config.tools.enabled && resolved.tools && this.deps.toolbox ? this.deps.toolbox.offer(run, { place: "social", errand: "step", consult: true }) : null;
+    if (offer !== null && offer.tools.length === 0) offer = null;
+    const owner = await t.query<{ display_name: string }>("select display_name from principals where id = $1", [agent.ownerId]);
+    return {
+      pending: {
+        basis: basisOf(state, agent, levelOf(agent, state.lane, false)),
+        resolved,
+        key,
+        ratio,
+        covers: Number(state.covers_seq ?? 0),
+        offer,
+        errandId: errand.id,
+        revision: state.errand_revision ?? errand.revision,
+        conversationId: errand.conversationId,
+        agent,
+        ownerName: owner.rows[0]!.display_name,
+      },
+    };
+  }
+
+  /**
+   * Milestone 2, R2 (D5, D6): a lifted step's input and the guard state in ONE snapshot (db.ts `onSnapshot`: repeatable read, read only) —
+   * `guardState` at the run's revision, then `loadStep` through what the run covers — so that the record kept (`basisHash`, written to the run
+   * with its admission as `errand_basis`) is the state the input was read in. The request: `stepSystemText` (with `consult_owner`'s passage
+   * when it is offered) and one fixed turn (`STEP_TURN`); a mark drawn for the post (none of it in the request). What does not fit is made
+   * smaller — the thread at half the weight, with the tool then without — down to one character of it; only then `context_too_small`.
+   */
+  private async stepSnapshot(p: StepPending): Promise<{ end: RunEnd } | FirstPlan> {
+    const { config, db } = this.deps;
+    const { resolved } = p;
+    const planned = planRatio(p.ratio);
+    const now = new Date();
+    return onSnapshot(db, async (s) => {
+      const guard = await guardState(s, p.errandId, p.revision);
+      const step: StepBasis = { basis: basisHash(guard), items: guard.items, revision: p.revision };
+      const turn: ContextEntry = { role: "user", text: STEP_TURN, attachment: null };
+      const loadedWith = (system: SystemText, reserved: number, mark: string): LoadedContext => ({
+        system,
+        speakers: [],
+        mark,
+        budget: contextBudget(resolved.contextTokens, resolved.call.maxOutputTokens, system, planned, reserved),
+        planRatio: planned,
+        entries: [turn],
+        places: [p.covers],
+        attachments: new Map(),
+        topicStart: 0,
+        leftOut: null,
+        summary: null,
+        refs: null,
+      });
+      const fits = (loaded: LoadedContext): boolean => holdsNewest(loaded.entries, loaded.budget, loaded.planRatio);
+      const plain = { basis: p.basis, resolved, key: p.key, ratio: p.ratio, covers: p.covers, told: false, forOthers: false, social: null, step };
+      for (let weight = config.errands.stepThreadWeight; ; ) {
+        const input = await loadStep(s, { errandId: p.errandId, revision: p.revision, conversationId: p.conversationId, upTo: p.covers, maxWeight: weight });
+        const systemWith = (consult: boolean): SystemText => stepSystemText(p.agent, { displayName: p.ownerName }, input, now, config.siteTimezone, consult);
+        const withTool = p.offer === null ? null : systemWith(true);
+        const without = systemWith(false);
+        // The mark the post takes out of the reply: one that occurs nowhere in what the request says.
+        const mark = newMark((m) => without.text.includes(m) || (withTool?.text.includes(m) ?? false), this.deps.drawMark ?? drawMark);
+        if (p.offer !== null && withTool !== null) {
+          const definitions = estimateTokens(JSON.stringify(p.offer.tools), planned * TOOL_TEXT_FACTOR) + TOOL_PREAMBLE_TOKENS;
+          const reserved = definitions + estimateTokens(`\n\n${FINAL_LINE}`, planned) + resultReserve(config.tools.resultMaxWeight, planned, loadedWith(withTool, definitions, mark).budget);
+          const loaded = loadedWith(withTool, reserved, mark);
+          if (fits(loaded)) return { ...plain, loaded, offer: p.offer, reserved, withoutTools: without.text, tools: { refs: new RunRefs({}, false), heardTo: p.covers } };
+        }
+        const loaded = loadedWith(without, 0, mark);
+        if (fits(loaded)) return { ...plain, loaded, offer: null, reserved: 0, withoutTools: null, tools: null };
+        const next = nextPageWeight(weight);
+        if (next === null) return { end: TOO_SMALL };
+        weight = next;
+      }
+    });
   }
 
   /**
@@ -2368,10 +2550,14 @@ export class DbAgentPort implements AgentPort {
       // system text), replayed material only when it reached the model (`Reply.replayed`: not lowered, not the plain call).
       const { replayed, ...written } = said;
       const material = flags?.toldMaterial === true || (flags?.material === true && replayed !== false);
-      const posted = await this.deps.db.tx(async (t) => {
-        const reply: AgentReply = { ...written, refs: flags?.tools?.refs ?? null, ...(material ? { material: true } : {}) };
-        return postAsAgent(t, run.agentId, run.conversationId, run.id, reply, mark, this.deps.config, as, flags?.errandId, this.deps.built);
-      });
+      const reply: AgentReply = { ...written, refs: flags?.tools?.refs ?? null, ...(material ? { material: true } : {}) };
+      // Milestone 2, R2 (D6): a lifted step's text held to the guard and `reveals` HERE, outside any transaction, against the items of its
+      // snapshot; the post re-validates the basis and re-runs the guard under basis.ts's order (`postAsAgent`'s `step`).
+      const step = flags?.errand === "step" && flags.step !== undefined ? await this.stepChecks(run, reply, mark, flags.step) : undefined;
+      if (step === null) return "empty";
+      const posted = await this.deps.db.tx(async (t) =>
+        postAsAgent(t, run.agentId, run.conversationId, run.id, reply, mark, this.deps.config, as, flags?.errandId, this.deps.built, step),
+      );
       // The access ended meanwhile (a social reply), or an errand's turn was refused at its post: the run was marked in that
       // transaction, which committed.
       if (posted !== null && "refused" in posted) {
@@ -2414,6 +2600,28 @@ export class DbAgentPort implements AgentPort {
       }
       throw err;
     }
+  }
+
+  /**
+   * Milestone 2, R2 (D6): the checks of a lifted step's text before its post's transaction, on nothing but the text the post would write
+   * (`turnText`) and the items of the run's snapshot (`StepBasis`): the verbatim guard (`guardHit`), then — clean — `reveals` through the
+   * site judge on A's count (`reveals`: fail closed; no judge, every eligible item a hit). The verdict goes to the post, which acts on it only
+   * under its locks with the basis unchanged. Null: nothing visible to post. Counted `errand_guard {at: step}` on a guard hit; nothing of
+   * the text is logged.
+   */
+  private async stepChecks(run: RunTicket, reply: AgentReply, mark: string | null, step: StepBasis): Promise<StepPost | null> {
+    const text = turnText(reply, mark);
+    if (text === null) return null;
+    const errandId = this.flags.get(run.id)?.errandId ?? (await this.deps.db.query<{ errand_id: string }>("select errand_id from agent_runs where id = $1", [run.id])).rows[0]!.errand_id;
+    if (guardHit(text, step.items)) {
+      this.deps.log.info({ metric: "errand_guard", at: "step" }, "an errand's text met the verbatim guard");
+      return { basis: step.basis, revision: step.revision, text, verdict: "hit" };
+    }
+    const owner = (await this.deps.db.query<{ owner_id: string }>("select owner_id from errands where id = $1", [errandId])).rows[0]!.owner_id;
+    const judged = await reveals({ db: this.deps.db, judge: this.deps.judge ?? null, config: this.deps.config, log: this.deps.log }, { id: errandId, ownerId: owner }, text, step.revision, {
+      items: step.items,
+    });
+    return { basis: step.basis, revision: step.revision, text, verdict: judged.verdict };
   }
 
   /**
