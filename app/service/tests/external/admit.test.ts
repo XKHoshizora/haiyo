@@ -39,10 +39,14 @@ interface Placed {
   agentId: string;
   conversationId: string;
 }
-/** An Agent of a new owner, and its own conversation (the run's place: admission reads nothing of it). */
+/** Agent `agentId` made external as migration 086 records one (S1 carried K2: admission reads the PERSISTED producer): producer `external`, no model. */
+const makeExternal = (agentId: string) =>
+  db.query("update agents set producer = 'external', model_source = null, site_model_id = null, provider_id = null, provider_model = null where principal_id = $1", [agentId]);
+/** An external Agent of a new owner, and its own conversation (the run's place: admission reads nothing of it). */
 async function placed(): Promise<Placed> {
   const owner = await person();
   const agent = (await mustCreateAgent(app, owner)) as { id: string; conversationId: string };
+  await makeExternal(agent.id);
   return { owner, agentId: agent.id, conversationId: agent.conversationId };
 }
 
@@ -181,6 +185,7 @@ describe("admission (admitExternal)", () => {
     const a = await person();
     const b = await person();
     const { errand, s } = await seedErrand(app, { a, b, state: "open" });
+    await makeExternal(errand.targetId);
     const y: Placed = { owner: b, agentId: errand.targetId, conversationId: s! };
     const answer = async () => {
       const id = await run(y, { caller: a.id });
@@ -210,6 +215,7 @@ describe("admission (admitExternal)", () => {
     const b = await person();
     const { errand, s } = await seedErrand(app, { a, b, state: "open" });
     await setOwnerLimit(db, b.id, 12n * POINT);
+    await makeExternal(errand.targetId);
     const y: Placed = { owner: b, agentId: errand.targetId, conversationId: s! };
     const answer = async () => {
       const id = await run(y, { caller: a.id });
@@ -230,6 +236,7 @@ describe("admission (admitExternal)", () => {
     const p = await placed();
     // Another Agent of the same owner: its run is not this Agent's.
     const sibling = (await mustCreateAgent(app, p.owner)) as { id: string; conversationId: string };
+    await makeExternal(sibling.id);
     const theirs = await run({ owner: p.owner, agentId: sibling.id, conversationId: sibling.conversationId }, { caller: (await person()).id });
     expect(await thrown(() => admit(p, theirs, KEY))).toBeInstanceOf(Error);
     expect(await rowOf(theirs)).toEqual(NOT_ADMITTED);
@@ -237,6 +244,13 @@ describe("admission (admitExternal)", () => {
     const own = await run(p, { caller: (await person()).id });
     expect(await thrown(() => admit(p, own, null))).toBeInstanceOf(Error);
     expect(await rowOf(own)).toEqual(NOT_ADMITTED);
+    // K2: an in-site Agent (its persisted producer `site`) handed an external standing — a caller's mistake, a forged row — is refused
+    // whatever the standing says: what the site's records say the Agent is decides, never what the caller passes.
+    const site = (await mustCreateAgent(app, p.owner)) as { id: string; conversationId: string };
+    const siteAt: Placed = { owner: p.owner, agentId: site.id, conversationId: site.conversationId };
+    const siteRun = await run(siteAt, { caller: (await person()).id });
+    for (const s of [KEY, HOSTED, SUBSCRIPTION]) expect(await thrown(() => admit(siteAt, siteRun, s))).toBeInstanceOf(Error);
+    expect(await rowOf(siteRun)).toEqual(NOT_ADMITTED);
     // A run already settled (a usage row) is not admitted afterwards.
     const settled = await run(p, { caller: (await person()).id, status: "running" });
     await db.tx((t) => settle(t, config(), settled, null, { inputChars: 0, outputChars: 0 }, "failed", new Date(), { log: app.log }));

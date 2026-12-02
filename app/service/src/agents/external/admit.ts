@@ -47,7 +47,8 @@ export interface ExternalAdmission {
 /**
  * Admits the external run `runId` of `agent` — the Agent's row as the caller locked it (S1's `lockAgent`), its standing `agent.external`
  * read with it. Refused, writing nothing (a plain `Error`: a caller's bug, not a limit), unless:
- *  - the Agent is external (`agent.external` a standing) and the run is ITS run (`agent_id`), of its owner;
+ *  - the Agent is external — its PERSISTED `agents.producer` (read with the run's row; S1 carried K2), and `agent.external` a standing —
+ *    and the run is ITS run (`agent_id`), of its owner;
  *  - the run is `queued` or `running`, neither admitted (`source`) nor settled yet (a usage row: `admitRun`'s guard) — a settled run
  *    admitted again would count a chain that has ended;
  *  - it is a reply somebody asked for — an external Agent has no proactive replies (§2.7), so a `proactive` run is refused;
@@ -75,11 +76,19 @@ export async function admitExternal(
     agent_id: string | null;
     errand_id: string | null;
     errand_step: string | null;
-  }>("select owner_id, status, source, purpose, lane, agent_id, errand_id, errand_step from agent_runs where id = $1 for update", [runId]);
+    producer: string | null;
+  }>(
+    `select r.owner_id, r.status, r.source, r.purpose, r.lane, r.agent_id, r.errand_id, r.errand_step, a.producer
+       from agent_runs r left join agents a on a.principal_id = r.agent_id where r.id = $1 for update of r`,
+    [runId],
+  );
   const run = rows[0];
   if (!run || run.agent_id !== agent.id || run.owner_id !== agent.ownerId || (run.status !== "queued" && run.status !== "running")) {
     throw new Error(`admitExternal: ${runId} is not an open run of ${agent.id}`);
   }
+  // S1 carried K2: what the site's records say the Agent is (`agents.producer`, migration 086), never only the standing the caller
+  // passes — an in-site Agent handed an external standing is refused.
+  if (run.producer !== "external") throw new Error(`admitExternal: ${agent.id} is not an external Agent`);
   if (run.source !== null) throw new Error(`admitExternal: ${runId} is already admitted`);
   if ((await t.query("select 1 from usage_records where run_id = $1", [runId])).rowCount !== 0) throw new Error(`admitExternal: ${runId} is already settled`);
   if (run.purpose !== "reply") throw new Error(`admitExternal: ${runId} is not an Agent's reply`);
