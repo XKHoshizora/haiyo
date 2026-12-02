@@ -87,7 +87,8 @@ export interface ThreadTurns {
 export interface RoutedPost {
   route: Route;
   consulted?: boolean;
-  asksYou?: (t: Tx, errandId: string, seq: number) => Promise<unknown>;
+  /** Required (fix round 1, finding 5): a routed post of Y's that consults never commits without B's line. */
+  asksYou: (t: Tx, errandId: string, seq: number) => Promise<unknown>;
 }
 
 /** D2: a side's unanswered consultations that settle the thread provisionally. A rule of the design, not a configured number. */
@@ -130,7 +131,7 @@ export const fuseOpenSql = (cap: string, hours: string): string =>
  */
 export async function settleAtPost(
   t: Tx,
-  e: Pick<ErrandRow, "id" | "initiatorTurns" | "targetTurns">,
+  e: Pick<ErrandRow, "id" | "initiatorTurns" | "targetTurns" | "ownerId" | "targetOwnerId">,
   how: ThreadOutcome,
   config: { errands: { lifetimeHours: number } },
   clamp: QueueClamp,
@@ -138,6 +139,10 @@ export async function settleAtPost(
   const fuse: Fuse | undefined = how === "fuse_turns" ? "turns" : how === "fuse_hours" ? "hours" : undefined;
   const settled = await settleErrand(t, e.id, config.errands.lifetimeHours, { provisional: how === "provisional", ...(fuse ? { fuse } : {}) });
   if (!settled) return null;
+  // Fix round 1, finding 4 (D2, D3: "both finals owed"; D12: one final per owner): Y's final is owed in this commit too, at the same frozen
+  // endpoint, across owners only (a same-owner thread has X's alone). Never run before R5 (store.ts `LIFTED_RUNNABLE`): it stays owed, and a
+  // crash right after this commit still leaves it for the sweep.
+  if (e.ownerId !== e.targetOwnerId) await oweFinal(t, e.id, "target");
   return { queued: await oweFinals(t, e.id, clamp), thread: { outcome: how, x: e.initiatorTurns, y: e.targetTurns } };
 }
 
@@ -194,13 +199,15 @@ export async function postTurn(
     if (routing !== undefined && claim.side !== undefined) {
       const side = claim.side;
       if (consults(routing)) {
-        if (side === "target") await routing.asksYou?.(t, e.id, routing.seq);
+        if (side === "target") await routing.asksYou(t, e.id, routing.seq);
         else await owe(t, e.id, "initiator", "interim", { keep: true, ...clamp });
       }
       const other: Side = side === "initiator" ? "target" : "initiator";
-      if (e.nextSide === other) {
-        const queued = await queueTurn(t, e.id, other, other === "target" ? "answer" : "step", clamp);
-        posted.queued = queued === "deferred" ? null : queued;
+      if (e.nextSide === other && e.conversationId !== null) {
+        // Fix round 1, finding 5: the other side's turn is owed BESIDE what it owes (`keep`), never in place of it — X's interim owed by
+        // its consultation and not yet taken (its run not ended when Y's answer posts) is not replaced by the higher-ranked step.
+        await owe(t, e.id, other, other === "target" ? "answer" : "step", { keep: true, ...clamp });
+        posted.queued = await takeOwed(t, { agentId: other === "target" ? e.targetId : e.initiatorId, conversationId: e.conversationId }, clamp);
       }
       return posted;
     }

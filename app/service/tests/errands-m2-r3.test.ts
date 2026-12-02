@@ -144,7 +144,11 @@ describe("R3 (D2): the route's outcome and counters in the claim; continuation (
     const e = await errandOf(fourth.errand.id);
     expect([e.state, e.provisional, e.fuse, e.unsureRun, e.endSeq]).toEqual(["done", true, null, 4, await lastSeq(fourth.s)]);
     expect(await queuedOf(fourth.errand.id)).toEqual([["report", "final"]]);
-    expect((await oweds(db, fourth.errand.id)).map((o) => [o.side, o.kind, o.uptoSeq])).toEqual([["initiator", "final", e.endSeq]]);
+    // (Fix round 1, finding 4: both finals owed at the frozen endpoint — Y's never run before R5, but recorded in the settling's commit.)
+    expect((await oweds(db, fourth.errand.id)).map((o) => [o.side, o.kind, o.uptoSeq])).toEqual([
+      ["initiator", "final", e.endSeq],
+      ["target", "final", e.endSeq],
+    ]);
     expect(turnOf(p)?.thread).toEqual({ outcome: "provisional", x: 2, y: 2 });
   });
 
@@ -199,6 +203,40 @@ describe("R3 (D2): the route's outcome and counters in the claim; continuation (
       expect(await queuedOf(th.errand.id)).toEqual([["report", "final"]]);
       expect(turnOf(p)?.thread).toEqual({ outcome: "done", x: 1, y: 1 });
     }
+  });
+
+  test("fix round 1, finding 4: every settling at the post owes BOTH finals at end_seq in its own commit (D2, D3: a crash right after it leaves Y's owed for the sweep); a same-owner thread owes one in all (X's, D12)", async () => {
+    for (const [tag, set] of [["f4-done", {}], ["f4-fuse", { target_fuse: 19 }], ["f4-prov", { unsure_run: 3 }]] as const) {
+      const th = await answering(tag, { set });
+      await post(th, routed(tag === "f4-done" ? "done" : "unsure_low"));
+      const e = await errandOf(th.errand.id);
+      expect(e.state).toBe("done");
+      expect((await oweds(db, th.errand.id)).map((o) => [o.side, o.kind, o.uptoSeq])).toEqual([
+        ["initiator", "final", e.endSeq],
+        ["target", "final", e.endSeq],
+      ]);
+    }
+    // At the post's fuse (nothing posted) too.
+    const at = await answering("f4-at", { set: { initiator_fuse: 20 } });
+    await post(at, routed("reply"));
+    expect((await oweds(db, at.errand.id)).map((o) => [o.side, o.kind])).toEqual([
+      ["initiator", "final"],
+      ["target", "final"],
+    ]);
+    // The same owner: X's final alone.
+    const a = await signUp(app, "r3a_f4same");
+    const same = await seedErrand(app, { a, state: "open", nextSide: "target" });
+    await say(same.s!, same.x, "你好。", `errand:${same.errand.id}:opening`);
+    await db.query("update errands set initiator_turns = 1, initiator_fuse = 1, thread_seq = 1 where id = $1", [same.errand.id]);
+    const q = await db.tx(async (t) => {
+      await lockConversation(t, same.s!);
+      return queueTurn(t, same.errand.id, "target", "answer", LIFT20);
+    });
+    if (q === "deferred") throw new Error("answer not queued");
+    await db.query("update agent_runs r set status = 'running', started_at = now(), errand_thread_seq = e.thread_seq from errands e where r.id = $1 and e.id = r.errand_id", [q.run.id]);
+    await post({ ...same, s: same.s!, a, b: a, run: q.run.id }, routed("done"));
+    expect((await errandOf(same.errand.id)).state).toBe("done");
+    expect((await oweds(db, same.errand.id)).map((o) => [o.side, o.kind])).toEqual([["initiator", "final"]]);
   });
 });
 
@@ -292,6 +330,16 @@ describe("R3: X consults A — an interim report owed (lifted)", () => {
     expect((await oweds(db, e.errand.id)).map((o) => [o.side, o.kind])).toEqual([["initiator", "interim"]]);
     expect(await queuedOf(e.errand.id)).toEqual([["answer", 2]]);
     expect(await linesOf(e.errand.id)).toEqual([]);
+    // Fix round 1, finding 5: Y answers BEFORE X's consulting run has ended (its interim not taken yet). Y's post owes X's next step —
+    // beside the interim, never in its place: A's interim is not lost.
+    const answer = (await db.query<{ id: string }>("select id from agent_runs where errand_id = $1 and errand_step = 'answer' and status = 'queued'", [e.errand.id])).rows[0]!.id;
+    await db.query("update agent_runs r set status = 'running', started_at = now(), errand_thread_seq = x.thread_seq from errands x where r.id = $1 and x.id = r.errand_id", [answer]);
+    await db.tx((t) => postAsAgent(t, e.y, s, answer, REPLY, "k7f2ab", config(), "reply", e.errand.id, LIFTED, undefined, routed("reply")));
+    expect((await errandOf(e.errand.id)).nextSide).toBe("initiator");
+    expect((await oweds(db, e.errand.id)).map((o) => [o.side, o.kind]).sort()).toEqual([
+      ["initiator", "interim"],
+      ["initiator", "step"],
+    ]);
   });
 });
 
