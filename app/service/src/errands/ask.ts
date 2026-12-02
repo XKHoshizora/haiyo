@@ -69,7 +69,16 @@ export interface AskDeps {
    * As shipped every ask is milestone 1's, statement for statement.
    */
   built?: Built;
+  /**
+   * Milestone 2 (S3 fix round 1, #1; D9, R10, §4): the continuation judgement — whether A's unnamed turn `said` answers the report `report`
+   * (as delivered to A) X brought from its open thread. Its one call is reserved by the caller first (`reserveIntent`; `reserved`). Absent
+   * (J's wording is not built yet): no unnamed turn is taken as an extension — `unavailable`, never a binding on structure alone.
+   */
+  continues?: ContinuationJudge;
 }
+
+/** S3 fix round 1, #1: the continuation judgement's shape (J builds the wording; service.ts wires it). Fails closed: `unavailable`. */
+export type ContinuationJudge = (ownerId: string, state: { said: string; report: string }, o: { reserved: true }) => Promise<"yes" | "no" | "unavailable">;
 
 /** One ask, as the tool resolved it: who asks (A, through X), whom (Y), from which instruction (the asking run's calls in A's own conversation). */
 export interface Ask {
@@ -753,11 +762,25 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
       return keep({ state: "not_named", reason: "veto" }, { reason: "veto", strong: null, asked: [], mapped: [], keys: [] });
     case "none": {
       // Milestone 2 (S3, D9), once extensions are built: a turn that names nobody continues X's open thread only when it answers a report
-      // of it A saw — replying to it, or directly after the thread's latest one with no word of A's between (`continuationOf`: exactly one
-      // thread). It extends that thread or nothing; anything else is read as before — the incoming peer below stays a NEW ask's answer.
+      // of it A saw — replying to it, or directly after the thread's latest one with no word of A's between (`continuationOf`) — AND the
+      // continuation judgement reads it as that report's answer (fix round 1, #1; R10: "only when the existing intent/continuation judgement
+      // reads it as the answer"; §4: one that cannot reserve its call is `unavailable`, not an extension). Several such threads → `ambiguous`
+      // with their recipients (fix round 1, #4: never the incoming peer). A thread bound and judged → extended, or nothing; a turn bound
+      // to no thread, or judged no answer, is read as before — the incoming peer below stays a NEW ask's answer.
       if (extensionsBuilt(deps.built)) {
         const bound = await continuationOf(deps.db, { ownerId: run.ownerId, agentId: run.agentId, conversationId: run.conversationId, seqs });
+        if (bound !== null && "many" in bound) {
+          const handles = await visibleHandles(deps, run.ownerId, bound.many);
+          return keep({ state: "ambiguous", handles, reason: "many" }, { reason: "many", strong: null, asked: [], mapped: [], keys: [] });
+        }
+        let answers = false;
         if (bound !== null) {
+          if (deps.continues === undefined || !(await reserveIntent(deps, run.ownerId, 1))) return { state: "unavailable", reason: "judge" };
+          const v = await deps.continues(run.ownerId, { said, report: bound.report }, { reserved: true });
+          if (v === "unavailable") return { state: "unavailable", reason: "judge" };
+          answers = v === "yes";
+        }
+        if (bound !== null && answers) {
           const out = await askAgent(deps, {
             ownerId: run.ownerId,
             agentId: run.agentId,

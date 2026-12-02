@@ -36,45 +36,58 @@ export async function latestReportOf(q: Queryable, errandId: string): Promise<st
   return rows[0]?.report_id ?? null;
 }
 
-/** The thread an unnamed turn continues: the errand, its target and the report the turn answers. */
+/** The thread an unnamed turn continues: the errand, its target, the report the turn answers and that report as A read it. */
 export interface Bound {
   errandId: string;
   targetId: string;
   reportId: string;
+  /** The report's text AS DELIVERED to A (the message's body: links and calls stripped, deliver.ts) — what the judgement reads. */
+  report: string;
 }
 
 /**
- * The thread an UNNAMED turn of A's continues (D9; v2 §3.1 "continuation"), or null: of X's OPEN threads asked by A from this own
- * conversation, those with a report delivered here that the turn —
- *  - REPLIES to (`replyToSeq` on one of the turn's own messages: any report of that thread, an older one too), or
- *  - DIRECTLY FOLLOWS: the thread's latest delivered report, before the turn's first message, with no message of A's between;
- * EXACTLY ONE thread → that thread, bound to the report replied to (the latest such, when several), else the one followed. None, or more
- * than one thread → null: the turn is read as before (ask.ts `case "none"`). Never the newest thread, never a guess: a binding is to a report
- * A saw. One statement.
+ * The thread an UNNAMED turn of A's continues (D9; v2 §3.1 "continuation"): of X's OPEN threads asked by A from this own conversation,
+ * each with its LATEST report delivered here before the turn's first message, those the turn —
+ *  - REPLIES to (`replyToSeq` on one of the turn's own messages naming any report of that thread delivered before it, an older one too:
+ *    the quote names the THREAD), or else
+ *  - DIRECTLY FOLLOWS: its latest delivered report, with no message of A's between it and the turn.
+ * A reply outranks adjacency (a quote is A pointing at a thread). EXACTLY ONE thread → that thread, bound to its latest report delivered
+ * before A spoke (D9: "the latest delivered report", whichever report the quote pointed at; fix round 1, #4); MORE than one → `many` with
+ * their recipients (ask.ts answers `ambiguous`, never a guess and never the incoming peer); none → null (the turn is a new ask, read as
+ * before). One statement.
  */
-export async function continuationOf(q: Queryable, o: { ownerId: string; agentId: string; conversationId: string; seqs: readonly number[] }): Promise<Bound | null> {
-  const { rows } = await q.query<{ errand_id: string; target_id: string; report_id: string; seq: string; replied: boolean }>(
-    `with reports as (
-       select d.errand_id, e.target_id, d.report_id, m.seq, m.seq = max(m.seq) over (partition by d.errand_id) as latest
+export async function continuationOf(
+  q: Queryable,
+  o: { ownerId: string; agentId: string; conversationId: string; seqs: readonly number[] },
+): Promise<Bound | { many: string[] } | null> {
+  const { rows } = await q.query<{ errand_id: string; target_id: string; report_id: string; report: string | null; replied: boolean }>(
+    `with first as (select min(s) as seq from unnest($4::bigint[]) s),
+     reports as (
+       select d.errand_id, e.target_id, d.report_id, m.seq, m.body ->> 'text' as report
          from errand_deliveries d
          join errands e on e.id = d.errand_id and e.state = 'open' and e.owner_id = $2 and e.initiator_id = $3 and e.own_conversation_id = $1
          join messages m on m.id = d.message_id and m.conversation_id = $1
-        where d.kind = 'report' and d.report_id is not null and d.owner_id = $2 and d.agent_id = $3),
+        where d.kind = 'report' and d.report_id is not null and d.owner_id = $2 and d.agent_id = $3 and m.seq < (select seq from first)),
+     latest as (select distinct on (errand_id) errand_id, target_id, report_id, seq, report from reports order by errand_id, seq desc),
      replied as (
        select (m.body ->> 'replyToSeq')::bigint as seq from messages m
-        where m.conversation_id = $1 and m.seq = any($4::bigint[]) and m.sender_id = $2 and jsonb_typeof(m.body -> 'replyToSeq') = 'number')
-     select r.errand_id, r.target_id, r.report_id, r.seq::text as seq, r.seq in (select seq from replied) as replied
-       from reports r
-      where r.seq in (select seq from replied)
-         or (r.latest and r.seq < (select min(s) from unnest($4::bigint[]) s)
-             and not exists (select 1 from messages o where o.conversation_id = $1 and o.sender_id = $2
-                               and o.seq > r.seq and o.seq < (select min(s) from unnest($4::bigint[]) s)))
-      order by replied desc, r.seq desc`,
+        where m.conversation_id = $1 and m.seq = any($4::bigint[]) and m.sender_id = $2 and jsonb_typeof(m.body -> 'replyToSeq') = 'number'),
+     bound as (
+       select l.*, exists (select 1 from reports r where r.errand_id = l.errand_id and r.seq in (select seq from replied)) as replied
+         from latest l)
+     select b.errand_id, b.target_id, b.report_id, b.report, b.replied from bound b
+      where b.replied
+         or not exists (select 1 from messages o where o.conversation_id = $1 and o.sender_id = $2
+                          and o.seq > b.seq and o.seq < (select seq from first))
+      order by b.errand_id`,
     [o.conversationId, o.ownerId, o.agentId, o.seqs],
   );
-  if (new Set(rows.map((r) => r.errand_id)).size !== 1) return null;
-  const r = rows[0]!;
-  return { errandId: r.errand_id, targetId: r.target_id, reportId: r.report_id };
+  const replied = rows.filter((r) => r.replied);
+  const threads = replied.length > 0 ? replied : rows;
+  if (threads.length === 0) return null;
+  if (threads.length > 1) return { many: threads.map((r) => r.target_id) };
+  const r = threads[0]!;
+  return { errandId: r.errand_id, targetId: r.target_id, reportId: r.report_id, report: r.report ?? "" };
 }
 
 /**
