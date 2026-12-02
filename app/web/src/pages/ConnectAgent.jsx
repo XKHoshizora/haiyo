@@ -13,7 +13,7 @@ import { useStore } from "../data/store.jsx";
 import { request } from "../api/http.js";
 import { PRODUCT_NAME } from "../brand.js";
 import { agentErrorText, commonErrorText } from "../data/errorTexts.js";
-import { EXTERNAL_COPY, productLabel } from "../data/viewmodel.js";
+import { EXTERNAL_COPY, externalFailureLine, productLabel } from "../data/viewmodel.js";
 import { agentName as agentNameProblem, namePart as namePartProblem } from "../auth/validation.js";
 import { Btn, Field, Notice, Reason, Switch, focusInvalid } from "../ui/primitives.jsx";
 import { ChevronLeft } from "../icons.js";
@@ -429,7 +429,9 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack })
     setTest({ status: "queued", runId: test.runId });
     return readTest(created, test.runId);
   };
-  const testLine = (run) => run.text ?? (Object.hasOwn(EXTERNAL_COPY.failed, run.error ?? "") ? EXTERNAL_COPY.failed[run.error](created?.name ?? name, label) : CONNECT_COPY.testFailed);
+  // (重试 is always offered here: the words say so.)
+  const testLine = (run) =>
+    run.text ?? (Object.hasOwn(EXTERNAL_COPY.failed, run.error ?? "") ? externalFailureLine(run.error, created?.name ?? name, label, true) : CONNECT_COPY.testFailed);
   const openChat = () => {
     dispatch({ type: "nav", replace: true, patch: { agentView: "detail", agentId: created.id, agentTab: "profile", pane: "main" } });
     openAgentChat(state, dispatch, actions, created.conversationId, { replace: true });

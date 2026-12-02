@@ -870,15 +870,20 @@ export const EXTERNAL_COPY = Object.freeze({
   viaBilling: Object.freeze({ subscription: "用你的订阅", key: "用你的 key", vendor: null }),
   /**
    * Why a reply failed (§2.1's codes, §2.4's outcomes), the owner's line (W1 carried K5; the design gives no exact text: for the owner's
-   * review). 重试 is offered by the run's `retryable`, as for any reply.
+   * review). 重试 is offered by the run's `retryable`, as for any reply, and `retry` is said after these only where it is (`retrySaid`; fix
+   * round 1, finding 12).
    */
   failed: Object.freeze({
-    agent_offline: (agent) => `你的电脑一直不在线，${agent} 这次没有回复。可以重试。`,
-    agent_no_answer: (_agent, product) => `${product} 没有在时限内回复。可以重试。`,
-    agent_lost: (_agent, product) => `和 ${product} 的连接断了，不知道它回完没有，这次没有回复。可以重试。`,
-    agent_error: (_agent, product) => `${product} 出错了，这次没有回复。可以重试。`,
+    agent_offline: (agent) => `你的电脑一直不在线，${agent} 这次没有回复。`,
+    agent_no_answer: (_agent, product) => `${product} 没有在时限内回复。`,
+    agent_lost: (_agent, product) => `和 ${product} 的连接断了，不知道它回完没有，这次没有回复。`,
+    agent_error: (_agent, product) => `${product} 出错了，这次没有回复。`,
     agent_config: (_agent, product) => `${product} 的设置有问题，这次没有回复。请检查电脑上的 ${product}。`,
   }),
+  /** After a failure of `retrySaid`, where 重试 is offered. */
+  retry: "可以重试。",
+  /** The failures after which `retry` is said (a setting to fix is said instead for `agent_config`). */
+  retrySaid: Object.freeze(new Set(["agent_offline", "agent_no_answer", "agent_lost", "agent_error"])),
 });
 
 const EXTERNAL_FAMILIES = new Set(["local", "hosted"]);
@@ -941,7 +946,16 @@ function externalViaView(via) {
 export function externalFailureText(agent, run) {
   const x = agent?.external;
   if (!x || run?.status !== "failed" || !Object.hasOwn(EXTERNAL_COPY.failed, run.error ?? "")) return null;
-  return EXTERNAL_COPY.failed[run.error](agent.name, x.productLabel);
+  return externalFailureLine(run.error, agent.name, x.productLabel, run.retryable === true);
+}
+
+/**
+ * The words of external failure `code` (one of `EXTERNAL_COPY.failed`), its Agent `agent` and product `product`; 「可以重试。」 after them
+ * only when `retryOffered` — the 重试 button beside them is (fix round 1, finding 12).
+ */
+export function externalFailureLine(code, agent, product, retryOffered) {
+  const words = EXTERNAL_COPY.failed[code](agent, product);
+  return retryOffered && EXTERNAL_COPY.retrySaid.has(code) ? `${words}${EXTERNAL_COPY.retry}` : words;
 }
 
 /**

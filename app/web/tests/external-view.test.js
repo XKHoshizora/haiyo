@@ -167,11 +167,15 @@ describe("an external reply's `via` and an external failure's words (W1 carried 
 
   it("each external failure has its own words; anything else none (the in-site words stay)", () => {
     const agent = { name: "小助手", external: { productLabel: "Claude Code", family: "local" } };
-    expect(externalFailureText(agent, runOf("r", "failed", { error: "agent_offline" }))).toBe("你的电脑一直不在线，小助手 这次没有回复。可以重试。");
-    expect(externalFailureText(agent, runOf("r", "failed", { error: "agent_no_answer" }))).toBe("Claude Code 没有在时限内回复。可以重试。");
-    expect(externalFailureText(agent, runOf("r", "failed", { error: "agent_lost" }))).toBe("和 Claude Code 的连接断了，不知道它回完没有，这次没有回复。可以重试。");
-    expect(externalFailureText(agent, runOf("r", "failed", { error: "agent_error" }))).toBe("Claude Code 出错了，这次没有回复。可以重试。");
-    expect(externalFailureText(agent, runOf("r", "failed", { error: "agent_config" }))).toBe("Claude Code 的设置有问题，这次没有回复。请检查电脑上的 Claude Code。");
+    const failed = (error) => runOf("r", "failed", { error, retryable: true });
+    expect(externalFailureText(agent, failed("agent_offline"))).toBe("你的电脑一直不在线，小助手 这次没有回复。可以重试。");
+    expect(externalFailureText(agent, failed("agent_no_answer"))).toBe("Claude Code 没有在时限内回复。可以重试。");
+    expect(externalFailureText(agent, failed("agent_lost"))).toBe("和 Claude Code 的连接断了，不知道它回完没有，这次没有回复。可以重试。");
+    expect(externalFailureText(agent, failed("agent_error"))).toBe("Claude Code 出错了，这次没有回复。可以重试。");
+    expect(externalFailureText(agent, failed("agent_config"))).toBe("Claude Code 的设置有问题，这次没有回复。请检查电脑上的 Claude Code。");
+    // 可以重试 only where 重试 is offered: a run that is not retryable says no such thing (fix round 1, finding 12).
+    expect(externalFailureText(agent, runOf("r", "failed", { error: "agent_offline", retryable: false }))).toBe("你的电脑一直不在线，小助手 这次没有回复。");
+    expect(externalFailureText(agent, runOf("r", "failed", { error: "agent_error", retryable: false }))).toBe("Claude Code 出错了，这次没有回复。");
     expect(externalFailureText(agent, runOf("r", "failed", { error: "busy" }))).toBeNull();
     expect(externalFailureText({ name: "x" }, runOf("r", "failed", { error: "agent_lost" }))).toBeNull();
     expect(externalFailureText(agent, runOf("r", "done"))).toBeNull();
