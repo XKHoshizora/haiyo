@@ -1841,7 +1841,7 @@ export class DbAgentPort implements AgentPort {
     };
     const before = paged ? await pageBefore(t, run.id) : null;
     const input = paged
-      ? await loadReport(t, { ...range, whole: true, after: before !== null ? before.after : kind === "final" ? null : await initiatorSince(t, errand.id) })
+      ? await loadReport(t, { ...range, whole: true, after: before !== null ? before.after : kind === "final" ? null : await initiatorSince(t, errand.id), from: before?.from ?? null })
       : await loadReport(t, range);
     // Fix round 3, ruling 3: a report with nothing new in its range (what came since the previous report's endpoint) is never started: no
     // call, no row, a late one's slot unspent — e.g. a late one owed behind a final queued again after a restart, which read B's words
@@ -1851,9 +1851,10 @@ export class DbAgentPort implements AgentPort {
     // Fix round 4, item 4: what this run is given — the endpoint of its range read whole (`ReportLoad.endpoint`) — is what its row will
     // cover (loaders.ts `reportEndSql`), recorded on the run (a report holds no turn: `errand_thread_seq` is free for it). Written again by
     // a later attempt of the same begin, from the same range.
-    // Fix round 1, finding 2: a final queued past its frozen endpoint covers that endpoint (`covers_seq`), as `oweFinals` would have queued
-    // it — its pages, retries and report row read and count it there.
-    if (range.upTo < covers) await t.query("update agent_runs set errand_thread_seq = $2, covers_seq = $3 where id = $1", [run.id, input.endpoint, range.upTo]);
+    // By obligation (fix round 1): a final queued past its frozen endpoint covers that endpoint (`covers_seq`, finding 2), as `oweFinals`
+    // would have queued it — its pages, retries and report row read and count it there; and how far a page went into the message after its
+    // endpoint (`ReportLoad.cut`, finding 5) is kept on the run as `errand_turn` (free for a report: it holds no turn) for the next page.
+    if (paged) await t.query("update agent_runs set errand_thread_seq = $2, covers_seq = $3, errand_turn = $4 where id = $1", [run.id, input.endpoint, range.upTo, input.cut]);
     else await t.query("update agent_runs set errand_thread_seq = $2 where id = $1", [run.id, input.endpoint]);
     const owner = await t.query<{ display_name: string }>("select display_name from principals where id = $1", [agent.ownerId]);
     const names = input.disclosed.names;
@@ -1894,6 +1895,9 @@ export class DbAgentPort implements AgentPort {
       refs: null,
     };
     if (!holdsNewest(loaded.entries, loaded.budget, loaded.planRatio)) return { end: TOO_SMALL };
+    // Fix round 1, finding 5: a later page is given what the pages before came to WHOLE, or not made at all — context assembly would drop
+    // the older entry first, and the page would be summarised as if it were the first.
+    if (before !== null && entries.reduce((n, e) => n + minimalTokens(e, loaded.planRatio), 0) > loaded.budget) return { end: TOO_SMALL };
     const basis = basisOf(state, agent, levelOf(agent, state.lane, false));
     return { basis, resolved, key, ratio, covers, loaded, offer: null, reserved: 0, withoutTools: null, tools: null, told: false, forOthers: false, social: null };
   }
