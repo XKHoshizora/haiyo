@@ -645,7 +645,10 @@ async function errandAfterEnd(
     // Milestone 2, R2 (D6): X's lifted step whose post found its basis moved (marked `notes_changed`: the record of the snapshot its input
     // was read in is not the state at the post, or the text was not the one checked) regenerates ONCE from the new state, free — its turn
     // owed again (`requeueOnce` free: the thread's one retry untouched), while its turn is still due. The second such end of the same turn
-    // is a lost turn: milestone 1's rules below (the sweep's one retry, then `unavailable (lost)`). Counted by the turn's own runs so ended.
+    // is a lost turn: milestone 1's rules below (the sweep's one retry, then `unavailable (lost)`).
+    // Fix round 1, finding 7: counted PER ATTEMPT (§5: a lost step retried "with its regeneration") — the turn's step runs in order, the
+    // unbroken run of `notes_changed` ends that closes with this one: odd, this run began its attempt (free regeneration); even, it was that
+    // attempt's regeneration (a lost turn). So a retry after a lost turn has its own regeneration, and its second difference is lost.
     if (
       reportsBuilt(built) &&
       state.errand_step === "step" &&
@@ -655,11 +658,13 @@ async function errandAfterEnd(
       errand.state === "open" &&
       errand.nextSide === "initiator"
     ) {
-      const moved = await t.query<{ n: string }>(
-        "select count(*)::text as n from agent_runs where errand_id = $1 and errand_step = 'step' and errand_turn = $2 and error = 'notes_changed'",
+      const ends = await t.query<{ error: string | null }>(
+        "select error from agent_runs where errand_id = $1 and errand_step = 'step' and errand_turn = $2 and status not in ('queued', 'running') order by created_at desc, id desc",
         [errand.id, state.errand_turn],
       );
-      if (Number(moved.rows[0]!.n) <= 1) {
+      const chain = ends.rows.findIndex((r) => r.error !== "notes_changed");
+      const moved = chain === -1 ? ends.rows.length : chain;
+      if (moved % 2 === 1) {
         const again = await requeueOnce(t, errand.id, "initiator", "step", { ...clamp, free: true });
         return again === "deferred" || again === "spent" ? null : { errandId: errand.id, queued: again };
       }

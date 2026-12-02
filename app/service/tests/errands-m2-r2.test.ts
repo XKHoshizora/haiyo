@@ -255,6 +255,35 @@ describe("R2 (D6): one snapshot, errand_basis, the checks outside the transactio
     expect(await r.worker.runOnce()).toBe(true);
     expect(await xMessages(st.s, st.x)).toEqual([ALWAYS.opening, "好的，周六见。"]);
   });
+
+  test("fix round 1, finding 7: the regeneration is per attempt — the retry of a lost turn gets its own; its second difference ends the thread lost", async () => {
+    const st = await stepReady("perattempt");
+    const moveVault = (text: string) => db.query("update owner_notes set text = $2, updated_at = clock_timestamp() where owner_id = $1 and vault", [st.a.id, text]);
+    const requeued = async () => (await db.query<{ requeued: boolean }>("select requeued from errands where id = $1", [st.errand.id])).rows[0]!.requeued;
+    for (const [i, text] of ["秘密一", "秘密二", "秘密三", "秘密四"].entries()) {
+      const r = rig(LIFTED);
+      const hold = r.gateway.hang();
+      const running = r.worker.runOnce();
+      await hold.reached;
+      await moveVault(text);
+      hold.release("好的，周六见。");
+      expect(await running).toBe(true);
+      expect(await xMessages(st.s, st.x)).toEqual([ALWAYS.opening]);
+      const runs = await runsOf(st.errand.id);
+      const e = (await readErrand(db, st.errand.id))!;
+      if (i < 3) {
+        // 1: the first attempt's regeneration (free); 2: its second difference, a lost turn (the one retry spent); 3: the retry's own
+        // regeneration (free).
+        expect(runs[i + 1]?.status).toBe("queued");
+        expect(e.state).toBe("open");
+        expect(await requeued()).toBe(i >= 1);
+      } else {
+        // 4: the retry's second difference — the retry already spent: the thread ends lost.
+        expect(runs.filter((x) => x.status === "queued")).toEqual([]);
+        expect([e.state, e.endReason, e.endCause]).toEqual(["ended", "unavailable", "lost"]);
+      }
+    }
+  });
 });
 
 describe("R2 fix round 1, finding 1: a lifted step posts only with its checks and the basis written with its admission", () => {
