@@ -174,13 +174,16 @@ export async function loadReport(
     const turn = (said: string): ReportTurn => ({ from: m.who, text: said, seq, ...(m.caption ? { caption: true as const } : {}), ...files });
     if (text === "" && files.files === undefined) continue;
     const left = o.maxWeight - used;
-    if (weight(text) <= left) {
+    // A file entry occupies the prompt whether or not it has a caption (its count is written out): it is weighed before its caption is fitted.
+    const fileCost = files.files === undefined ? 0 : weight(`files: ${files.files}`);
+    if (fileCost + weight(text) <= left) {
       thread.push(turn(text));
-      used += weight(text);
+      used += fileCost + weight(text);
       continue;
     }
-    const cut = thread.length === 0 ? cutToWeight(text, left).trim() : "";
-    if (cut !== "") {
+    const cut = thread.length === 0 ? cutToWeight(text, Math.max(0, left - fileCost)).trim() : "";
+    // The first entry is always given (a report must move on): a file entry without room for its caption goes alone.
+    if (cut !== "" || (thread.length === 0 && files.files !== undefined)) {
       thread.push(turn(cut));
       endpoint = seq;
     } else endpoint = seq - 1;

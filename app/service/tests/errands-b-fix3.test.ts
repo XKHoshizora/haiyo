@@ -249,7 +249,7 @@ describe("ruling 3: every report knows what it covers", () => {
     r.gateway.reply("对方发了周日的路线图。");
     expect(await r.worker.runOnce()).toBe(true);
     const data = reportData(r.gateway.calls.at(-1)!);
-    expect(data.thread).toEqual([{ from: "their_owner", caption: "这是周日的路线图" }]);
+    expect(data.thread).toEqual([{ from: "their_owner", caption: "这是周日的路线图", files: 1 }]);
     expect(r.gateway.calls.at(-1)!.system).not.toContain("route-secret-name");
     expect(await reportsOf(e.errand.id)).toEqual([
       [1, "final"],

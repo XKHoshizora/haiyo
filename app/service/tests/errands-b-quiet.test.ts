@@ -200,6 +200,11 @@ const MULTIATTACH_KNOWN: ReadonlyArray<readonly [now: string, before: string, wh
   [" limit $7) p order by p.seq::bigint desc", " limit $7", "multiattach T2 fix 2: the wrapped page keeps its order"],
   // T2, agents/port-impl.ts `begin`: the admission's update.
   ["ratio_key = $3, attachment_coverage = $4::jsonb where id = $1", "ratio_key = $3 where id = $1", "multiattach T2 fix 1: the admission's update also writes the coverage record (no statement more)"],
+  // T5 (step 1, design §4.3), messages/send.ts and messages/model.ts `insertMessage`: a person's send is held to the request its clientTxn
+  // was first used for. The lookup of an earlier use returns the stored fingerprint, and the insert writes it — in the SAME two statements
+  // (no statement more, no lock more: measured equal after the separate update of the first version was folded into the insert).
+  [", m.client_fingerprint from messages m where m.conversation_id = $1 and m.sender_id = $2 and m.client_txn = $3", " from messages m where m.conversation_id = $1 and m.sender_id = $2 and m.client_txn = $3", "multiattach T5: the earlier-use lookup also returns the fingerprint"],
+  ["client_txn, mentions, asks_agent, client_fingerprint) select $1, next.seq, $2, $3, $4::jsonb, $5, $6::jsonb, $7, $8 from next", "client_txn, mentions, asks_agent) select $1, next.seq, $2, $3, $4::jsonb, $5, $6::jsonb, $7 from next", "multiattach T5: a person's insert stores the fingerprint in the same statement"],
 ];
 // (The multiattach entries come first: they are written with today's helpers, and an older entry — B3's `notReport` — would otherwise
 // rewrite part of them before they are matched.)

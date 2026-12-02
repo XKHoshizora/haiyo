@@ -131,9 +131,7 @@ export async function sendMessage(
   await checkPicked(t, conversationId, text, picked, addresses);
   const read = await mentionsAtSend(t, { id: conversationId, type: lock.conversation.type }, text, picked, addresses);
   const isFile = body.attachment !== undefined || album !== undefined;
-  const message = await insertMessage(t, conversationId, senderId, isFile ? "file" : "text", body, input.clientTxn, read);
-  // (insertMessage, messages/model.ts, takes no fingerprint: written beside it, in the same transaction.)
-  await t.query("update messages set client_fingerprint = $2 where id = $1", [message.id, fingerprint]);
+  const message = await insertMessage(t, conversationId, senderId, isFile ? "file" : "text", body, input.clientTxn, read, fingerprint);
   if (body.attachment && !(await linkAttachment(t, body.attachment.id, message.id))) throw invalid();
   if (album !== undefined && (await linkAttachments(t, album, message.id)) !== album.length) throw invalid();
   return { message, duplicate: false, lock };

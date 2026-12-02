@@ -549,7 +549,8 @@ export async function disclosedSet(q: Queryable, id: string, o: { revision?: num
   const instructions = await q.query<{ text: string | null }>(
     `select (select string_agg(coalesce(m.body ->> 'text', ''), E'\\n' order by m.seq)
                from messages m
-              where m.conversation_id = i.own_conversation_id and m.seq = any(i.call_seqs) and m.sender_id = e.owner_id) as text
+              where m.conversation_id = i.own_conversation_id and m.seq = any(i.call_seqs) and m.sender_id = e.owner_id
+                and m.kind = 'text') as text
        from errand_instructions i join errands e on e.id = i.errand_id
       where i.errand_id = $1 and i.revision <= $2
       order by i.revision, i.created_at, i.id`,

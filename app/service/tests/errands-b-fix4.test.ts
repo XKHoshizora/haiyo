@@ -278,7 +278,7 @@ describe("item 6: a settled errand's queued final in the social switch's bulk ca
 });
 
 describe("item 5: an empty late run loses nothing", () => {
-  it("one late report written, then a captionless file (a late run with nothing to read), then B's text → B's text still gets a late report", async () => {
+  it("one late report written, then a captionless file, then B's text while its run is queued → the file is reported by its count, as the last late report under the cap", async () => {
     const r = rig();
     const a = await signUp(app, "Ea");
     const b = await signUp(app, "Eb");
@@ -292,11 +292,13 @@ describe("item 5: an empty late run loses nothing", () => {
     // ... and B's text arrives while that run is queued.
     await says(b, e.s!, "其实周日全天都行。");
     const calls = r.gateway.calls.length;
-    r.gateway.reply("对方又说周日全天都行。");
+    // Since albums' step 1 a file is something to report (design 2026-12-01 §7.2): the file's run reports it, by its count alone ...
+    r.gateway.reply("对方发来了一个文件。");
     expect(await r.worker.runOnce()).toBe(true);
-    expect(r.gateway.calls.length).toBe(calls);
-    expect(await r.worker.runOnce()).toBe(true);
-    expect(said(r.gateway.calls.at(-1)!)).toEqual(["其实周日全天都行。"]);
+    expect(r.gateway.calls.length).toBe(calls + 1);
+    expect(reportData(r.gateway.calls.at(-1)!).thread).toEqual([{ from: "their_owner", files: 1 }]);
+    // ... as late report two of two (`lateReports`): it is a written report, so it counts, and B's text that came while it was queued is
+    // past the cap (read in S by 查看对话, as any message after the last late report).
     expect(await r.worker.runOnce()).toBe(false);
     expect(await reportsOf(e.errand.id)).toEqual([[1, "final"], [2, "late"], [3, "late"]]);
   });

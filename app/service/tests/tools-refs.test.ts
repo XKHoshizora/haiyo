@@ -52,7 +52,7 @@ describe("what a reply's token-shaped strings become", () => {
     expect(text).toBe("😀在河边，和也写着，见文件。");
     expect(cites).toEqual([
       { at: 5, kind: "m", ref: at(1) },
-      { at: text.length - 1, kind: "f", ref: at(90) },
+      { at: text.length - 1, kind: "f", ref: { ...at(90), attachmentId: "att-1" } },
     ]);
   });
 
@@ -255,7 +255,7 @@ describe("one matcher, normalised: full-width letters and digits, leading zeros 
       cites: [
         { at: 1, kind: "m", ref: at(1) },
         { at: 2, kind: "m", ref: at(2) },
-        { at: 3, kind: "f", ref: at(90) },
+        { at: 3, kind: "f", ref: { ...at(90), attachmentId: "att-1" } },
       ],
     });
     for (const ref of ["〔ｆ１〕", "f01", "〔 Ｆ 01 〕"]) expect([ref, refs.fileOf(ref)]).toEqual([ref, "att-1"]);

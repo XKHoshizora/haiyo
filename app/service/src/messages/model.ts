@@ -411,16 +411,23 @@ export async function insertMessage(
   body: MessageBody,
   clientTxn: string | null,
   read: MentionsRead | null = null,
+  fingerprint: string | null = null,
 ): Promise<StoredMessage> {
   const problem = storedFilesProblem(body);
   if (problem !== null) throw new Error(`insertMessage: ${problem}`);
   const mentions = read?.mentions ?? null;
   const { rows } = await t.query<MessageRow>(
-    `with next as (update conversations set seq = seq + 1 where id = $1 returning seq)
+    // A person's send stores its request's fingerprint in the same statement (design 2026-12-01 §4.3); every other caller's text is unchanged.
+    fingerprint === null
+      ? `with next as (update conversations set seq = seq + 1 where id = $1 returning seq)
      insert into messages as m (conversation_id, seq, sender_id, kind, body, client_txn, mentions, asks_agent)
      select $1, next.seq, $2, $3, $4::jsonb, $5, $6::jsonb, $7 from next
+     returning ${MESSAGE_COLUMNS}`
+      : `with next as (update conversations set seq = seq + 1 where id = $1 returning seq)
+     insert into messages as m (conversation_id, seq, sender_id, kind, body, client_txn, mentions, asks_agent, client_fingerprint)
+     select $1, next.seq, $2, $3, $4::jsonb, $5, $6::jsonb, $7, $8 from next
      returning ${MESSAGE_COLUMNS}`,
-    [conversationId, senderId, kind, JSON.stringify(body), clientTxn, mentions === null || mentions.length === 0 ? null : JSON.stringify(mentions), read?.asksAgent ?? false],
+    [conversationId, senderId, kind, JSON.stringify(body), clientTxn, mentions === null || mentions.length === 0 ? null : JSON.stringify(mentions), read?.asksAgent ?? false, ...(fingerprint === null ? [] : [fingerprint])],
   );
   if (!rows[0]) throw new Error(`insertMessage: conversation ${conversationId} does not exist`);
   return toStored(rows[0]);
