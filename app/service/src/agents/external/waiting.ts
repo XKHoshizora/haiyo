@@ -434,13 +434,19 @@ async function takeShown(t: Tx, it: ItemRow, shown: number, state: "claimed" | "
   await t.query("update external_waiting set state = $2, seqs = $3::bigint[], revision = $4, updated_at = clock_timestamp() where id = $1", [it.id, state, asked, revision]);
   if (later.length > 0) {
     const moved = await t.query<{ id: string }>(
-      `insert into external_waiting (agent_id, owner_id, conversation_id, sender_id, lane, errand_id, errand_step, errand_report, errand_turn, errand_revision, seqs, expires_at)
+      `insert into external_waiting (agent_id, owner_id, conversation_id, sender_id, lane, errand_id, errand_step, errand_report, errand_turn, errand_revision, seqs, expires_at, split_from)
        select agent_id, owner_id, conversation_id, sender_id, lane, errand_id, errand_step, errand_report, errand_turn, errand_revision, $2::bigint[],
-              clock_timestamp() + interval '${WAITING_DAYS} days'
+              clock_timestamp() + interval '${WAITING_DAYS} days', id
          from external_waiting where id = $1 returning id`,
       [it.id, later.slice(-ITEM_CALLS)],
     );
     await t.query("update external_waiting_calls set item_id = $2, revision = 1 where item_id = $1 and seq = any($3::bigint[])", [it.id, moved.rows[0]!.id, later]);
+    // A split never retires an alert: the owner's notices those later calls caused (stored as each came, after the first of them) go with
+    // them, and a push still due for this item reaches the part still waiting (push/notify.ts follows `split_from`).
+    await t.query(
+      "update external_waiting_notices set item_id = $2 where item_id = $1 and created_at >= (select min(c.created_at) from external_waiting_calls c where c.item_id = $2)",
+      [it.id, moved.rows[0]!.id],
+    );
   }
   return { asked, upTo: Number(rows.at(-1)!.seq) };
 }

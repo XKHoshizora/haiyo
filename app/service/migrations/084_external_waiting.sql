@@ -44,6 +44,9 @@ create table external_waiting (
   -- The run of its last release that failed: the owner's list shows 重试 on it.
   failed_run_id uuid references agent_runs (id) on delete set null,
   merged_into uuid references external_waiting (id) on delete cascade,
+  -- The item its later calls left when it was taken at an older revision (a split): an owner's alert that named that item, not yet sent,
+  -- goes to the part still waiting (push/notify.ts follows this line), and the notices those calls caused moved with them.
+  split_from uuid references external_waiting (id) on delete set null,
   created_at timestamptz not null default clock_timestamp(),
   updated_at timestamptz not null default clock_timestamp(),
   -- Seven days after its newest call: the sender's expiry line is true of every call it holds.
@@ -72,6 +75,7 @@ create index external_waiting_agent_idx on external_waiting (agent_id, state, cr
 create index external_waiting_run_idx on external_waiting (run_id) where run_id is not null;
 create index external_waiting_expiry_idx on external_waiting (expires_at) where state = 'open';
 create index external_waiting_errand_idx on external_waiting (errand_id) where errand_id is not null;
+create index external_waiting_split_idx on external_waiting (split_from) where split_from is not null;
 
 create table external_waiting_calls (
   item_id uuid not null references external_waiting (id) on delete cascade,

@@ -322,6 +322,26 @@ describe("the owner's push (push/notify.ts `waitingLeft`)", () => {
     expect(app.push.flush()).toMatchObject({ sent: 1 });
   });
 
+  it("a SPLIT never retires an alert not yet sent: a call's notice whose item is released at an older revision before the push goes out is carried to the item its call moved to — pushed, and that item shows it", async () => {
+    const w = await world();
+    const owners = await phone(w.owner);
+    await leave(w, "第一句");
+    const item = (await list(w.owner, w.x.id)).json.items[0]!;
+    // A call after the sender's quiet window: noticed again, its push due after commit.
+    await db.query("update external_waiting_notices set created_at = created_at - interval '11 minutes' where item_id = $1", [item.id]);
+    const { notice } = await leave(w, "第二句");
+    expect(notice).toEqual({ ownerId: w.owner.id, agentId: w.x.id, itemId: item.id });
+    // Before it goes out, the owner releases what they saw (revision 1): the first call is claimed, the second leaves for a new item.
+    expect((await post(w.owner, w.x.id, "release", [{ id: item.id, revision: 1 }])).json.items[0]!.outcome).toBe("queued");
+    const split = (await list(w.owner, w.x.id)).json.items.find((i) => i.state === "open")!;
+    expect(split).toMatchObject({ firstLine: "第二句", notice: "米娅 在「外接的群」里找 你的 外接助手" });
+    fake.apns!.reset();
+    app.push.waitingLeft(notice!);
+    await app.push.idle();
+    expect(fake.apns!.requests.map((r) => r.path.replace("/3/device/", ""))).toEqual([owners]);
+    app.push.flush();
+  });
+
   it("an item no longer waiting (ignored before the push went out) pushes nothing", async () => {
     const w = await world();
     await phone(w.owner);

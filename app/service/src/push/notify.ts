@@ -370,8 +370,15 @@ const REQUEST_PUSH: PushKind<RequestTarget> = {
 type WaitingTarget = Phone & { agentId: string; conversationId: string; itemIds: string[] };
 
 /**
+ * SQL: the items of parameter `n` (a uuid array) and every item split off them since (`split_from`, followed to its end): the parts a notice
+ * of those items stands for now — a split never retires an alert not yet sent (migration 084).
+ */
+const waitingLineSql = (n: number): string =>
+  `(with recursive line (id) as (select unnest($${n}::uuid[]) union select s.id from external_waiting s join line on s.split_from = line.id) select id from line)`;
+
+/**
  * The phones a 留言's notice is pushed to: the Agent's owner's (a current member of the Agent's own conversation, which the push opens),
- * whose session still lasts — and only while the item is still open.
+ * whose session still lasts — and only while the item, or a part split off it, is still open.
  */
 async function waitingTargets(db: Db, n: { ownerId: string; agentId: string; itemId: string }): Promise<WaitingTarget[]> {
   const { rows } = await db.query<PhoneRow & { conversation_id: string }>(
@@ -381,9 +388,9 @@ async function waitingTargets(db: Db, n: { ownerId: string; agentId: string; ite
        join memberships ms on ms.conversation_id = ac.conversation_id and ms.principal_id = w.owner_id and ms.left_seq is null
        join push_devices d on d.principal_id = w.owner_id
        ${LASTING_SESSION}
-      where w.id = $1 and w.owner_id = $2 and w.agent_id = $3 and w.state = 'open'
+      where w.id in ${waitingLineSql(1)} and w.owner_id = $2 and w.agent_id = $3 and w.state = 'open'
       order by d.id`,
-    [n.itemId, n.ownerId, n.agentId],
+    [[n.itemId], n.ownerId, n.agentId],
   );
   return rows.map((r) => ({ ...phoneOf(r), agentId: n.agentId, conversationId: r.conversation_id, itemIds: [n.itemId] }));
 }
@@ -402,7 +409,7 @@ const WAITING_PUSH: PushKind<WaitingTarget> = {
   },
   async stillWanted(db, t) {
     const { rowCount } = await db.query(
-      `select 1 from push_devices d where ${unchangedPhone(1)} and exists (select 1 from external_waiting w where w.id = any($5::uuid[]) and w.state = 'open')`,
+      `select 1 from push_devices d where ${unchangedPhone(1)} and exists (select 1 from external_waiting w where w.id in ${waitingLineSql(5)} and w.state = 'open')`,
       [...phoneParams(t), t.itemIds],
     );
     return (rowCount ?? 0) > 0;
