@@ -2054,6 +2054,47 @@ describe("R2S D3: when the access ends, a report awaiting delivery keeps the lis
     expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.uptoSeq])).toEqual([["late", second]]);
     await dropQueued(t0.errand.id);
   });
+
+  // FAILS until the written need W7 of the R3 report lands (a frozen S seq at the held cutoff — a column, 082 — read by loaders.ts
+  // `unreportedSpeech`; neither is this row's): B's words, from a transaction begun before the cutoff, are written after it and still owed.
+  test.fails("R3 fix round 1, finding 7 [D3]: the reverse order — B's transaction BEGINS before the access ends, the closing transaction commits, and only then does B write; those words came after the cutoff and owe nothing", async () => {
+    const t0 = await thread("k3rev");
+    await settledFinal(t0);
+    const r = rig(LIFTED);
+    r.gateway.reply("对方说周六可以。");
+    expect(await r.worker.runOnce()).toBe(true);
+    await socialSay(t0, t0.b, "还有一件事。", "k3r-1", LIFTED);
+    const first = await lastSeq(t0.s);
+    const late = (await runsOf(t0.errand.id)).at(-1)!;
+    const { blobs, conversations, reads } = app.deps;
+    const port = createAgentPort({ db, config: config(), blobs, realtime: app.realtime, conversations, reads, log, errands: errandsDeps, built: LIFTED });
+    const gateway = scriptedGateway();
+    gateway.reply("对方后来补充了一件事。");
+    const w = createAgentWorker({ port, models: gateway, runTimeoutMs: config().agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: config().tools });
+    expect(await w.runOnce()).toBe(true);
+    await db.query("update agent_runs set interrupted = 'access_ended' where id = $1", [late.id]);
+    let second = 0;
+    // Connection 1: B's message transaction BEGINS (its `now()` fixed here, before the cutoff) …
+    await db.tx(async (t) => {
+      await t.query("select now()");
+      await new Promise((res) => setTimeout(res, 20));
+      // … connection 2: the access ends, and that transaction commits …
+      await db.tx((c) =>
+        reportEnded(c, { errandId: t0.errand.id, step: "report", report: "late", side: "initiator", turn: null, revision: 0, threadSeq: null, id: late.id }, { status: "cancelled", error: "access_ended" }, LIFT20, { errands: { lateReports: 2 } }),
+      );
+      // … and only then does connection 1 write B's words in S.
+      const lock = await lockForWrite(t, t0.s, t0.b.id);
+      const message = await insertMessage(t, t0.s, t0.b.id, "text", { text: "再补充一句。" }, "k3r-2");
+      second = Number(message.seq);
+      await triggerInSocial(t, lock, message, config(), LIFTED);
+    });
+    expect(second).toBeGreaterThan(first);
+    // Written after the cutoff: the late report's discharge owes nothing for them.
+    await deliverPending({ db, config: config({ lateReports: 2 }), log });
+    expect((await db.query("select 1 from errand_obligations where delivery_key = $1 and report_message_id is not null", [owedKey(t0.errand.id, "initiator", "late", first)])).rowCount).toBe(1);
+    expect(await oweds(db, t0.errand.id)).toEqual([]);
+    await dropQueued(t0.errand.id);
+  });
 });
 
 describe("R2S D4: a delivery that discharges a report obligation takes the errand's row BEFORE its outbox rows, as every post does (lifted)", () => {
