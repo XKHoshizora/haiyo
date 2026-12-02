@@ -1,0 +1,335 @@
+// @vitest-environment jsdom
+// External Agents (design 2026-12-01 revision 4; task W2), the pages: the mark in the chat's header, the members and the card; the owner's
+// lines while their external Agent's reply is under way (and `replying` only once its run is running); the Agent's page with its 连接 card
+// and its 留言 list (让它处理 / 全部让它处理 / 忽略, refused in a reduced form). Over the real data layer with the fake transport; the 留言
+// routes are the service's, answered by a fake `fetch`.
+import "./markdown-ready.js";
+import React from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, within } from "@testing-library/react";
+import { A1, AG1, ANN, G1, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, group, runOf, syncOf, wire } from "./fixtures.js";
+import { click, flush, installBrowser, openApp } from "./harness.jsx";
+import { StoreProvider, emptyState } from "../src/data/store.jsx";
+import { AgentCard } from "../src/pages/AgentCard.jsx";
+
+beforeEach(() => installBrowser());
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+const R1 = "00000000-0000-4000-8000-0000000000e5";
+const OAG = "00000000-0000-4000-8000-0000000000b9"; // 小安's external Agent
+const C1 = "00000000-0000-4000-8000-00000000c0a1";
+const C2 = "00000000-0000-4000-8000-00000000c0a2";
+const C3 = "00000000-0000-4000-8000-00000000c0a3";
+/** The owner's view of an external Agent (agents/routes.ts `toView`'s `external`). */
+const LOCAL = {
+  product: "claude_code",
+  family: "local",
+  route: "cli",
+  form: "full",
+  billing: "key",
+  billingSeen: "key",
+  bound: true,
+  online: true,
+  processor: "Anthropic",
+  version: "2.1.0",
+  machine: "Mei 的笔记本",
+};
+
+const timeline = () => document.querySelector("ol.messages");
+const bubble = () => timeline().querySelector("li.streaming");
+const externalLine = () => timeline().querySelector('[data-testid="external-run-line"]')?.textContent ?? null;
+const header = () => document.querySelector(".chat-head");
+const rail = (name) => within(screen.getByRole("navigation", { name: "主导航" })).getByRole("button", { name });
+const inMain = () => within(document.querySelector(".main-col"));
+const inList = () => within(document.querySelector(".list-col"));
+
+/** My Agent 小助手 (`external`: its owner's view of it, none for an in-site one), its conversation, and `run` as `GET .../run` answers. */
+async function openApp1({ external = LOCAL, run = null, extra = [], principals = [] } = {}) {
+  const record = agentOf(AG1, external ? { model: null, external } : { model: { source: "site", id: "free-1" } });
+  const conv = agentConv(A1, AG1, { lastSeq: 2, readSeq: 2 });
+  const messages = [wire(A1, 1, AG1, "你好"), wire(A1, 2, ME_ID, "在吗")];
+  return openApp({
+    sync: () => ({ ...syncOf([conv, ...extra], messages, [...PRINCIPALS, { ...agentPrincipal(), ownerId: ME_ID }, ...principals]), social: { enabled: true } }),
+    api: { listProviders: vi.fn(async () => ({ providers: [] })), getOthersUse: vi.fn(async () => ({ limit: "300", used: "0", proactive: "0", ownKeyPoints: "6", reached: false, byPerson: [], stopped: [], notice: false })) },
+    handlers: { agents: () => ({ agents: [record] }), agent: () => record, run: () => ({ run }), models: () => MODELS },
+  });
+}
+const openOwnChat = async (options) => {
+  const app = await openApp1(options);
+  await click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
+  return app;
+};
+
+describe("my external Agent's own conversation (§2.5)", () => {
+  it("queued while my computer is offline: no reply being written, the offline line", async () => {
+    await openOwnChat({ external: { ...LOCAL, online: false }, run: runOf(R1, "queued") });
+    expect(bubble()).toBeNull();
+    expect(externalLine()).toBe("你的电脑现在不在线，小助手 上线后会接着回复。");
+  });
+
+  it("queued and offered while online: neither (it is accepted within the minute)", async () => {
+    await openOwnChat({ run: runOf(R1, "queued") });
+    expect(bubble()).toBeNull();
+    expect(externalLine()).toBeNull();
+  });
+
+  it("running: the reply being written, and 「已交给 Claude Code，可能要几分钟」", async () => {
+    await openOwnChat({ run: runOf(R1, "running") });
+    expect(bubble()).not.toBeNull();
+    expect(externalLine()).toBe("已交给 Claude Code，可能要几分钟");
+  });
+
+  it("an in-site Agent's queued reply is being written as before, with no such line", async () => {
+    await openOwnChat({ external: null, run: runOf(R1, "queued") });
+    expect(bubble()).not.toBeNull();
+    expect(externalLine()).toBeNull();
+  });
+
+  it("the header carries the mark and no model switch; an in-site Agent's header its model, no mark", async () => {
+    await openOwnChat();
+    expect(within(header()).getByText("外接 · Claude Code", { selector: ".tag" })).toBeTruthy();
+    expect(within(header()).queryByRole("button", { name: /模型/ })).toBeNull();
+    expect(header().textContent).not.toContain("未选模型");
+    cleanup();
+    await openOwnChat({ external: null });
+    expect(header().textContent).not.toContain("外接");
+    expect(header().textContent).toContain("小模型");
+  });
+});
+
+describe("a group with someone else's external Agent", () => {
+  const annbot = { ...agentPrincipal(OAG, "annbot", "安的助手"), ownerId: ANN, external: { product: "hermes" } };
+  const members = [
+    { id: ME_ID, role: "speaker", isCreator: true },
+    { id: ANN, role: "speaker", isCreator: false },
+    { id: OAG, role: "speaker", isCreator: false },
+  ];
+
+  it("its member row and 谁能看 carry its mark", async () => {
+    await openApp1({ extra: [group(G1, { members, lastSeq: 1, readSeq: 1 })], principals: [annbot] });
+    await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
+    await click(screen.getByRole("button", { name: "会话资料" }));
+    const side = document.querySelector(".side");
+    expect(within(side).getByText("外接 · Hermes Agent", { selector: ".tag" })).toBeTruthy();
+    expect(side.textContent).toContain("、安的助手（Agent · 外接 · Hermes Agent）");
+  });
+});
+
+describe("the card of someone else's external Agent (§3.5)", () => {
+  const stateWith = () => ({ ...emptyState(), account: { id: ME_ID }, social: { enabled: true }, agentContacts: { mine: [], waiting: [] } });
+  it("carries the mark and 「由 {主人} 自己的 {产品} 回复」", () => {
+    render(
+      <StoreProvider initialState={stateWith()}>
+        <AgentCard agent={{ id: OAG, handle: "annbot", displayName: "安的助手", ownerId: ANN, ownerName: "小安", intro: "", field: "", external: { product: "hermes" } }} />
+      </StoreProvider>,
+    );
+    const card = document.querySelector(".agent-found");
+    expect(within(card).getByText("外接 · Hermes Agent", { selector: ".tag" })).toBeTruthy();
+    expect(card.textContent).toContain("由 小安 自己的 Hermes Agent 回复");
+  });
+
+  it("an in-site Agent's card is as before: no mark, no such line", () => {
+    render(
+      <StoreProvider initialState={stateWith()}>
+        <AgentCard agent={{ id: OAG, handle: "annbot", displayName: "安的助手", ownerId: ANN, ownerName: "小安", intro: "", field: "" }} />
+      </StoreProvider>,
+    );
+    const card = document.querySelector(".agent-found");
+    expect(card.textContent).not.toContain("外接");
+    expect(card.textContent).not.toContain("自己的");
+  });
+});
+
+// ───────── the Agent's page
+
+/** A fake `fetch` answering the 留言 routes from `answers` (method + path → body or ApiError-like {status, error}); `sent` records them. */
+function fakeFetch(answers) {
+  const sent = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (path, init = {}) => {
+    const key = `${init.method ?? "GET"} ${path}`;
+    sent.push({ key, body: init.body ? JSON.parse(init.body) : undefined });
+    const answer = typeof answers[key] === "function" ? answers[key](sent[sent.length - 1].body) : answers[key];
+    const status = answer?.status ?? (answer === undefined ? 404 : 200);
+    const body = answer?.status ? { error: answer.error } : answer ?? { error: "not_found" };
+    return { ok: status < 300, status, headers: { get: () => null }, text: async () => JSON.stringify(body) };
+  });
+  return sent;
+}
+const WAITING = `/api/agents/${AG1}/waiting`;
+const listOf = (fields = {}) => ({
+  form: "full",
+  releasable: true,
+  formLine: null,
+  notice: "小安 给 你的 小助手 留了言",
+  groups: [
+    {
+      conversation: { id: G1, type: "group", title: "周末小组" },
+      sender: { id: ANN, displayName: "小安" },
+      lane: "others",
+      errand: false,
+      calls: [
+        { id: C1, seq: 3, text: "帮我看看\n第二行", at: "2026-11-16T03:00:00.000Z", expiresAt: "2026-11-23T03:00:00.000Z", retry: false, lane: "others", errand: false },
+        { id: C2, seq: 5, text: "周末去哪\n更多", at: "2026-11-16T03:05:00.000Z", expiresAt: "2026-11-23T03:05:00.000Z", retry: false, lane: "others", errand: false },
+      ],
+      firstLine: "周末去哪",
+      at: "2026-11-16T03:05:00.000Z",
+      retry: false,
+    },
+    {
+      conversation: { id: A1, type: "agent_social", title: null },
+      sender: null,
+      lane: "others",
+      errand: true,
+      calls: [{ id: C3, seq: 2, text: "在吗", at: "2026-11-16T02:00:00.000Z", expiresAt: "2026-11-23T02:00:00.000Z", retry: true, lane: "others", errand: true }],
+      firstLine: "在吗",
+      at: "2026-11-16T02:00:00.000Z",
+      retry: true,
+    },
+  ],
+  ...fields,
+});
+
+async function openPage(external = LOCAL) {
+  await openApp1({ external });
+  fireRail();
+  await flush();
+  await click(inList().getByText("小助手", { selector: ".row-name" }));
+}
+const fireRail = () => rail(/^Agent/).click();
+const openWaiting = async () => click(inMain().getByRole("tab", { name: "留言" }));
+const waitingSection = () => document.querySelector('[aria-label="留言"]');
+
+describe("my external Agent's page", () => {
+  it("the list row carries the mark in place of a model; 未连接 when it is not bound", async () => {
+    await openApp1({ external: { ...LOCAL, bound: false } });
+    fireRail();
+    await flush();
+    const row = inList().getByText("小助手", { selector: ".row-name" }).closest("button");
+    expect(row.textContent).toContain("外接 · Claude Code");
+    expect(row.textContent).not.toContain("未选择模型");
+    expect(within(row).getByText("未连接", { selector: ".tag" })).toBeTruthy();
+  });
+
+  it("the 连接 card: product and version, route, device, connected and online, form, what pays", async () => {
+    await openPage({ ...LOCAL, online: false });
+    const main = document.querySelector(".main-col").textContent;
+    for (const text of ["Claude Code 2.1.0", "命令行", "Mei 的笔记本", "已连接 · 不在线", "全部功能", "我自己的 API key 或赠送额度 · 检测到：API key", "电脑睡眠或关机时，小助手 不在线。"]) {
+      expect(main).toContain(text);
+    }
+    // (No model of the site: neither its model nor its thinking level is offered.)
+    expect(main).not.toContain("未选择");
+    expect(main).not.toContain("思考程度");
+  });
+
+  it("a reduced form says why and the 仅主人 line; a subscription seen where a key was declared says so", async () => {
+    await openPage({ ...LOCAL, form: "owner_only", formWhy: "还没做过隔离实验", billingSeen: "subscription" });
+    const main = document.querySelector(".main-col").textContent;
+    expect(main).toContain("仅主人");
+    expect(main).toContain("还没做过隔离实验");
+    expect(main).toContain("暂时只回复主人：还没能确认它不会读到你电脑上的私人设置。");
+    expect(main).toContain("检测到 Claude Code 正在用订阅登录，别人找它会先给你留言，直到改用 key。");
+  });
+
+  it("a hosted assistant: 托管在 its company, no device, no online state", async () => {
+    await openPage({ product: "grok", family: "hosted", route: "mcp", form: "full", billing: "vendor", billingSeen: "unknown", bound: true, processor: "xAI" });
+    const main = document.querySelector(".main-col").textContent;
+    expect(main).toContain("托管在 xAI");
+    expect(main).not.toContain("在线");
+  });
+
+  it("an in-site Agent's page has no 连接 card and no 留言 tab", async () => {
+    await openPage(null);
+    expect(inMain().queryByRole("tab", { name: "留言" })).toBeNull();
+    expect(document.querySelector(".main-col").textContent).not.toContain("连接方式");
+  });
+});
+
+describe("the 留言 list (§8.4)", () => {
+  it("newest first: sender, where, first line, how many; 让它处理 and 忽略 each; 全部让它处理; the newest notice", async () => {
+    fakeFetch({ [`GET ${WAITING}`]: listOf() });
+    await openPage();
+    await openWaiting();
+    const rows = [...waitingSection().querySelectorAll("li")];
+    expect(rows).toHaveLength(2);
+    expect(rows[0].textContent).toContain("小安");
+    expect(rows[0].textContent).toContain("「周末小组」");
+    expect(rows[0].textContent).toContain("周末去哪");
+    expect(rows[0].textContent).not.toContain("第二行");
+    expect(rows[0].textContent).toContain("2 条");
+    expect(within(rows[0]).getByRole("button", { name: "让它处理" })).toBeTruthy();
+    expect(within(rows[0]).getByRole("button", { name: "忽略" })).toBeTruthy();
+    // (A sender no longer known is 某人; an errand's turn says so; a call whose run did not post is offered 重试.)
+    expect(rows[1].textContent).toContain("某人");
+    expect(rows[1].textContent).toContain("托办");
+    expect(within(rows[1]).getByRole("button", { name: "重试" })).toBeTruthy();
+    expect(within(waitingSection()).getByRole("button", { name: "全部让它处理" })).toBeTruthy();
+    expect(waitingSection().textContent).toContain("小安 给 你的 小助手 留了言");
+  });
+
+  it("让它处理 releases exactly the calls shown, says what came of each, and reads the list again", async () => {
+    let listed = listOf();
+    const sent = fakeFetch({
+      [`GET ${WAITING}`]: () => listed,
+      [`POST ${WAITING}/release`]: () => {
+        listed = listOf({ groups: listOf().groups.slice(1), notice: null });
+        return { calls: [{ id: C1, outcome: "queued", runId: R1 }, { id: C2, outcome: "expired", runId: null }] };
+      },
+    });
+    await openPage();
+    await openWaiting();
+    await click(within(waitingSection().querySelectorAll("li")[0]).getByRole("button", { name: "让它处理" }));
+    expect(sent.find((s) => s.key === `POST ${WAITING}/release`).body).toEqual({ calls: [C1, C2] });
+    expect(waitingSection().textContent).toContain("已让 小助手 处理 1 条");
+    expect(waitingSection().textContent).toContain("1 条已过期");
+    expect(waitingSection().querySelectorAll("li")).toHaveLength(1);
+  });
+
+  it("全部让它处理 names every call shown; 忽略 dismisses one group's", async () => {
+    const sent = fakeFetch({
+      [`GET ${WAITING}`]: listOf(),
+      [`POST ${WAITING}/release`]: (body) => ({ calls: body.calls.map((id) => ({ id, outcome: "pending", runId: null })) }),
+      [`POST ${WAITING}/dismiss`]: (body) => ({ calls: body.calls.map((id) => ({ id, outcome: "dismissed", runId: null })) }),
+    });
+    await openPage();
+    await openWaiting();
+    await click(within(waitingSection()).getByRole("button", { name: "全部让它处理" }));
+    expect(sent.find((s) => s.key === `POST ${WAITING}/release`).body).toEqual({ calls: [C1, C2, C3] });
+    expect(waitingSection().textContent).toContain("3 条要等 小助手 回完正在回的消息再处理");
+    await click(within(waitingSection().querySelectorAll("li")[1]).getByRole("button", { name: "忽略" }));
+    expect(sent.find((s) => s.key === `POST ${WAITING}/dismiss`).body).toEqual({ calls: [C3] });
+    expect(waitingSection().textContent).toContain("已忽略 1 条");
+  });
+
+  it("in a reduced form: the 仅主人 line, 忽略 only — no 让它处理, no 全部让它处理", async () => {
+    fakeFetch({ [`GET ${WAITING}`]: listOf({ form: "owner_only", releasable: false, formLine: "暂时只回复主人：还没能确认它不会读到你电脑上的私人设置。" }) });
+    await openPage({ ...LOCAL, form: "owner_only" });
+    await openWaiting();
+    expect(waitingSection().textContent).toContain("暂时只回复主人：还没能确认它不会读到你电脑上的私人设置。");
+    expect(within(waitingSection()).queryByRole("button", { name: /让它处理|重试/ })).toBeNull();
+    expect(within(waitingSection()).getAllByRole("button", { name: "忽略" })).toHaveLength(2);
+  });
+
+  it("a refused release says why (409 agent_offline), and the list stays", async () => {
+    fakeFetch({ [`GET ${WAITING}`]: listOf(), [`POST ${WAITING}/release`]: { status: 409, error: "agent_offline" } });
+    await openPage();
+    await openWaiting();
+    await click(within(waitingSection().querySelectorAll("li")[0]).getByRole("button", { name: "让它处理" }));
+    expect(waitingSection().textContent).toContain("小助手 未连接，连接后才能让它处理留言。");
+    expect(waitingSection().querySelectorAll("li")).toHaveLength(2);
+  });
+
+  it("nothing waiting says so; a list that cannot be read says so, with 重新读取", async () => {
+    let fail = true;
+    fakeFetch({ [`GET ${WAITING}`]: () => (fail ? { status: 500, error: "internal" } : listOf({ groups: [], notice: null })) });
+    await openPage();
+    await openWaiting();
+    expect(within(waitingSection()).getByRole("alert")).toBeTruthy();
+    fail = false;
+    await click(within(waitingSection()).getByRole("button", { name: "重新读取" }));
+    expect(waitingSection().textContent).toContain("没有等着处理的留言");
+  });
+});

@@ -3,7 +3,7 @@ import { useUp } from "../state/appHistory.js";
 import { useStore } from "../data/store.jsx";
 import { ME } from "../data/identities.js";
 import { convTitle, convSubtitle, drawnTextOf, groupCounts, isAgent, nameOf, publishBlock } from "../state/selectors.js";
-import { disclosureOf, errandBanner, isObserved, isSocialConv, pictureConv, socialOn, supervisionText } from "../state/social.js";
+import { disclosureOf, errandBanner, isObserved, isSocialConv, pictureConv, socialEnds, socialOn, supervisionText } from "../state/social.js";
 import { END } from "../data/errandCopy.js";
 import { socialErrorText } from "../data/errorTexts.js";
 import { ConvAvatar, Btn, HeadCounts, IconBtn, Notice, Tag } from "../ui/primitives.jsx";
@@ -32,7 +32,7 @@ import { forgetSourcesChoices } from "./WebSources.jsx";
 import { ChatHitRow, SearchFooter } from "./SearchHits.jsx";
 import { useJumpTo } from "./useJumpTo.js";
 import { useMessageSearch } from "./useMessageSearch.js";
-import { placeWhispers, searchHitView } from "../data/viewmodel.js";
+import { externalRunLine, placeWhispers, runActive, searchHitView } from "../data/viewmodel.js";
 import { Whisper } from "./Whisper.jsx";
 import { Search, Menu, ChevronLeft, X, Users } from "../icons.js";
 import { usePhone } from "../ui/pointer.js";
@@ -80,7 +80,8 @@ const topWithin = (node, list) => node.getBoundingClientRect().top - list.getBou
 function AgentModel({ agentId, deleted = false }) {
   const { state } = useStore();
   const agent = state.agents[agentId];
-  if (deleted || !agent?.loaded || !agent.mine || agent.deleted) return null;
+  // (An external Agent has no model here: its owner's own product replies, and the header carries its mark instead.)
+  if (deleted || !agent?.loaded || !agent.mine || agent.deleted || agent.external) return null;
   return (
     <>
       {" · "}
@@ -204,7 +205,12 @@ export function ChatView({ conv }) {
   const counts = groupCounts(state, conv);
   const agent = agentChat ? state.agents[conv.agentId] ?? null : null;
   const run = agentChat && !detached ? conv.run : null;
-  const replying = isReplying(run);
+  // An external Agent's reply shows as being written only once its run is running (§2.5, `runActive`); its owner reads where it is meanwhile.
+  const replying = isReplying(run) && runActive(run.status, Boolean(agent?.external));
+  const externalLine = externalRunLine(agent, run);
+  // The header's Agent (mine, or the one I talk to in a social conversation) carries its mark when it is external (§3.5).
+  const headAgentId = agentChat ? conv.agentId : isSocialConv(conv) && !isObserved(conv) ? socialEnds(state, conv).agentId : null;
+  const headMark = headAgentId ? state.agents[headAgentId]?.external?.mark ?? null : null;
   const failedRun = run?.status === "failed" ? run : null;
   const paused = agentChat && !block && Boolean(agent ? agent.paused : conv.agent?.paused);
   // A reply whose stored message came while its bubble still had some of what it had received to reveal: the bubble
@@ -269,7 +275,7 @@ export function ChatView({ conv }) {
   /** What changes at the end of the list besides messages: the bubble growing, the status lines coming or going. */
   const tail = `${replying ? `${run.id}:${conv.stream?.text.length ?? 0}:${conv.stream?.reasoning.length ?? 0}:${run.activity ?? ""}` : ""}|${finishing ? `finishing:${finishing.runId}` : ""}|${failedRun?.id ?? ""}|${groupRows
     .map((r) => `${r.agentId}:${r.kind}:${r.run?.id ?? ""}:${r.activity ?? ""}`)
-    .join(",")}|${whispers.map((w) => `${w.id}:${w.status}`).join(",")}`;
+    .join(",")}|${whispers.map((w) => `${w.id}:${w.status}`).join(",")}${externalLine ? `|${externalLine}` : ""}`;
   // A group with Agents: what their replies are now is fetched when it opens, and again when the connection comes back
   // (the pushes of a break are not sent again).
   useEffect(() => {
@@ -562,6 +568,12 @@ export function ChatView({ conv }) {
               <>
                 {" "}
                 <Tag>Agent</Tag>
+                {headMark && (
+                  <>
+                    {" "}
+                    <Tag>{headMark}</Tag>
+                  </>
+                )}
               </>
             )}
           </h2>
@@ -649,9 +661,15 @@ export function ChatView({ conv }) {
               ),
             )}
             {failedRun && <RunStatusLine key={failedRun.id} conv={conv} run={failedRun} />}
+            {/* My external Agent's reply under way (§2.5): handed to its product, or waiting for my computer — the system's line, to me alone. */}
+            {externalLine && (
+              <li className="msg-system" data-testid="external-run-line">
+                <span>{externalLine}</span>
+              </li>
+            )}
             {/* An Agent conversation with nothing in it yet (its greeting could not be made, or none was): the system's hint,
                 never a line as the Agent. */}
-            {agentChat && !detached && !hasOlder && messages.length === 0 && !replying && !failedRun && (
+            {agentChat && !detached && !hasOlder && messages.length === 0 && !replying && !failedRun && !externalLine && (
               <li className="msg-system">
                 <span>{`和 ${convTitle(state, conv)} 说点什么吧。`}</span>
               </li>

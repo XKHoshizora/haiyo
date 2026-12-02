@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useUp } from "../state/appHistory.js";
 import { useStore } from "../data/store.jsx";
+import { request } from "../api/http.js";
 import { MODEL_GONE, commonErrorText } from "../data/errorTexts.js";
-import { formatPoints, proactiveLevelLabel } from "../data/viewmodel.js";
+import { EXTERNAL_COPY, formatAt, formatPoints, proactiveLevelLabel } from "../data/viewmodel.js";
 import { OTHERS_NOTICE_BUTTON, OTHERS_NOTICE_LINK, OTHERS_STATES, othersNoticeText, othersStateOf } from "../data/othersCopy.js";
 import { useOthersUse } from "./useOthersUse.js";
 import { Avatar, ConvAvatar, HeadCounts, LoadingRow, Tag, Btn, IconBtn, Notice, Reason, KV, Modal, TextLink } from "../ui/primitives.jsx";
@@ -64,10 +65,245 @@ function StatusTag({ agent, long = false, action = false }) {
   if (!agent.loaded) return null;
   // (The site's operator turned it off: it answers nobody but its owner, who is told here and on its page.)
   if (agent.operatorDisabled) return <Tag tone="warn">已被停用</Tag>;
+  // (An external Agent has no model: whether it is connected says whether it can reply — §2.2 — and a local one's computer may be off.)
+  if (agent.external) return <ExternalStatusTag external={agent.external} />;
   if (!agent.model) return <Tag tone="warn">未选模型</Tag>;
   // (Its model is not there to call any more: it cannot reply, and its page says why.)
   if (!agent.modelUsable) return <ModelGoneTag agent={agent} plain={!action} />;
   return <Tag tone="ok">可回复</Tag>;
+}
+
+// ───────── External Agents (design 2026-12-01 revision 4, §2.2, §4.5, §8.2–§8.4; task W2): the 连接 card and the 留言 list
+
+/** An external Agent's status (§2.2): 未连接 while it is not bound (it answers nobody), 不在线 while a local one's computer is off, else 可回复. */
+function ExternalStatusTag({ external }) {
+  if (external.bound === false) return <Tag tone="warn">未连接</Tag>;
+  if (external.family === "local" && external.online === false) return <Tag tone="pending">不在线</Tag>;
+  if (external.bound === true) return <Tag tone="ok">可回复</Tag>;
+  return null;
+}
+
+const ROUTE_LABELS = { cli: "命令行", acp: "ACP", plugin: "插件", mcp: "MCP", pap: "PAP" };
+/** The form its experiment earned (§4.5, §8.1 step 6). */
+const FORM_LABELS = { full: "全部功能", owner_only: "仅主人", unconfined: "仅主人（还没确认它碰不到电脑上的文件和命令）" };
+/** What pays the product (§8.2's two answers; a hosted assistant's vendor). */
+const BILLING_LABELS = { subscription: "我的订阅", key: "我自己的 API key 或赠送额度" };
+/** What the latest self-check read (§4.5). */
+const SEEN_LABELS = { subscription: "订阅", key: "API key", unknown: "还没检测到" };
+
+/**
+ * The 连接 card of my external Agent (§8.4): product and version, route, the device (or 「托管在 {公司}」), 已连接 / 未连接 and 在线 / 不在线,
+ * the form and why (a reduced form with §4.5's 仅主人 line), 付费方式 declared and seen (§8.2's line when they disagree), 定时处理. Only what
+ * the service said is shown. `actions` — `{disconnect, reconnect, schedule}`, each `(agentId) => Promise` — are the connection's own routes:
+ * none exists yet (written need of the W2 report), so no button is drawn without one.
+ */
+export function ConnectionCard({ agent, actions = {} }) {
+  const x = agent.external;
+  const local = x.family === "local";
+  const hosted = x.family === "hosted";
+  const company = x.processor ?? EXTERNAL_COPY.someCompany(x.productLabel);
+  const state = [x.bound === undefined ? null : x.bound ? "已连接" : "未连接", local && x.online !== undefined ? (x.online ? "在线" : "不在线") : null].filter(Boolean);
+  const billing = hosted
+    ? `${x.productLabel} 的账号`
+    : [BILLING_LABELS[x.billing], x.billingSeen ? `检测到：${SEEN_LABELS[x.billingSeen]}` : null].filter(Boolean).join(" · ");
+  // 定时处理 handles 留言, which a hosted assistant never has; not offered for Antigravity (§8.4).
+  const scheduled = local && x.product !== "antigravity";
+  const rows = [
+    ["产品", x.version ? `${x.productLabel} ${x.version}` : x.productLabel],
+    ...(x.route ? [["连接方式", ROUTE_LABELS[x.route]]] : []),
+    ...(hosted ? [["运行在", `托管在 ${company}`]] : x.machine ? [["设备", x.machine]] : []),
+    ...(state.length > 0 ? [["状态", state.join(" · ")]] : []),
+    ...(x.form ? [["能回复谁", <>{FORM_LABELS[x.form]}{x.formWhy && <Reason>{x.formWhy}</Reason>}</>]] : []),
+    ...(billing ? [["付费方式", billing]] : []),
+    ...(scheduled ? [["定时处理", x.schedule?.length ? x.schedule.join("、") : "未设定"]] : []),
+  ];
+  const buttons = [
+    ["schedule", "定时处理…"],
+    ["reconnect", "重新连接"],
+    ["disconnect", "断开"],
+  ].filter(([key]) => typeof actions[key] === "function");
+  return (
+    <section className="connection-card" aria-label="连接">
+      <h3>连接</h3>
+      {x.form && x.form !== "full" && <Notice tone="info">{EXTERNAL_COPY.ownerOnly}</Notice>}
+      <KV rows={rows} />
+      {local && x.online === false && <p className="muted">{EXTERNAL_COPY.asleep(agent.name)}</p>}
+      {x.billing === "key" && x.billingSeen === "subscription" && <Notice tone="warn">{EXTERNAL_COPY.billingMismatch(x.productLabel)}</Notice>}
+      {buttons.length > 0 && (
+        <div className="stack-actions row-actions">
+          {buttons.map(([key, label]) => (
+            <Btn key={key} variant={key === "disconnect" ? "danger" : "ghost"} onClick={() => actions[key](agent.id)}>
+              {label}
+            </Btn>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/**
+ * The 留言 routes (agents/external/routes.ts, S4R): the list, 让它处理 / 全部让它处理 (the calls shown, by id) and 忽略. Requested here until
+ * api/routes.js and data/actions.js carry them (written need of the W2 report); `WaitingList` takes any other `routes`.
+ */
+export const WAITING_ROUTES = {
+  list: (agentId) => request("GET", `/api/agents/${encodeURIComponent(agentId)}/waiting`),
+  release: (agentId, calls) => request("POST", `/api/agents/${encodeURIComponent(agentId)}/waiting/release`, { calls }),
+  dismiss: (agentId, calls) => request("POST", `/api/agents/${encodeURIComponent(agentId)}/waiting/dismiss`, { calls }),
+};
+
+/** Where a 留言 was left, as the list says it. */
+function waitingPlace(group) {
+  const where = group.conversation?.type === "group" ? `「${group.conversation.title || "群聊"}」` : group.conversation?.type === "agent" ? "专属会话" : "私信";
+  return group.errand ? `${where} · 托办` : where;
+}
+
+/** What a press came to (`calls[].outcome`, the service's), counted: one line, nothing left unsaid. */
+function waitingOutcome(agentName, calls) {
+  const count = (outcome) => calls.filter((c) => c?.outcome === outcome).length;
+  const parts = [
+    [count("queued"), (n) => `已让 ${agentName} 处理 ${n} 条`],
+    [count("pending"), (n) => `${n} 条要等 ${agentName} 回完正在回的消息再处理`],
+    [count("dismissed"), (n) => `已忽略 ${n} 条`],
+    [count("gone"), (n) => `${n} 条已经处理过了`],
+    [count("expired"), (n) => `${n} 条已过期`],
+  ];
+  const said = parts.filter(([n]) => n > 0).map(([n, line]) => line(n));
+  return said.length > 0 ? `${said.join("；")}。` : "没有可处理的留言了。";
+}
+
+/** Why a press was refused (the route's 409s), else the common sentence. */
+function waitingRefusal(agentName, error) {
+  switch (error?.code) {
+    case "owner_only":
+      return EXTERNAL_COPY.ownerOnly;
+    case "agent_offline":
+      return `${agentName} 未连接，连接后才能让它处理留言。`;
+    case "agent_paused":
+      return `${agentName} 已暂停全部会话，恢复后才能让它处理留言。`;
+    case "agent_deleted":
+      return `${agentName} 已删除。`;
+    default:
+      return commonErrorText(error);
+  }
+}
+
+/**
+ * My external Agent's 留言 (§8.4): newest first, each a sender in a place — who, where, the first line, when, how many — with 让它处理 (重试
+ * for a call whose run did not post) and 忽略, and 全部让它处理; in a reduced form (the service's `releasable` false) 忽略 only and the service's
+ * 仅主人 line. A press names exactly the calls shown; what came of it is said, and the list is read again. The service's newest notice of the
+ * Agent's inbox is shown with it.
+ */
+export function WaitingList({ agent, routes = WAITING_ROUTES }) {
+  const [list, setList] = useState(null);
+  const [failure, setFailure] = useState(null);
+  const [busy, setBusy] = useState(null);
+  const [said, setSaid] = useState(null);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  const load = useCallback(async () => {
+    try {
+      const answer = await routes.list(agent.id);
+      if (!alive.current) return;
+      setList({ ...answer, groups: Array.isArray(answer?.groups) ? answer.groups : [] });
+      setFailure(null);
+    } catch (err) {
+      if (alive.current) setFailure(commonErrorText(err));
+    }
+  }, [agent.id, routes]);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const press = async (key, kind, calls) => {
+    if (busy !== null) return;
+    setBusy(key);
+    setSaid(null);
+    try {
+      const answer = await (kind === "release" ? routes.release(agent.id, calls) : routes.dismiss(agent.id, calls));
+      if (alive.current) setSaid({ tone: "status", text: waitingOutcome(agent.name, Array.isArray(answer?.calls) ? answer.calls : []) });
+    } catch (err) {
+      if (alive.current) setSaid({ tone: "alert", text: waitingRefusal(agent.name, err) });
+    } finally {
+      if (alive.current) setBusy(null);
+      await load();
+    }
+  };
+
+  const idsOf = (group) => (Array.isArray(group.calls) ? group.calls.map((c) => c.id) : []);
+  const keyOf = (group) => `${group.conversation?.id}:${group.sender?.id ?? "-"}`;
+  return (
+    <section className="waiting-list" aria-label="留言">
+      {failure && !list && (
+        <Notice tone="warn" action={<Btn small onClick={load}>重新读取</Btn>}>
+          {failure}
+        </Notice>
+      )}
+      {!list && !failure && <p className="muted">正在读取…</p>}
+      {list && (
+        <>
+          {list.formLine && <Notice tone="info">{list.formLine}</Notice>}
+          {list.notice && <p className="muted">{list.notice}</p>}
+          {failure && (
+            <p className="field-msg" role="alert">
+              {`留言没能重新读取：${failure}`}
+            </p>
+          )}
+          {said && (
+            <p className="field-msg" role={said.tone}>
+              {said.text}
+            </p>
+          )}
+          {list.groups.length === 0 ? (
+            <p className="muted">没有等着处理的留言。</p>
+          ) : (
+            <>
+              {list.releasable && (
+                <div className="stack-actions">
+                  <Btn variant="primary" disabled={busy !== null} onClick={() => press("all", "release", list.groups.flatMap(idsOf))}>
+                    {busy === "all" ? "处理中…" : "全部让它处理"}
+                  </Btn>
+                </div>
+              )}
+              <ul className="member-rows">
+                {list.groups.map((g) => {
+                  const key = keyOf(g);
+                  const n = idsOf(g).length;
+                  return (
+                    <li key={key}>
+                      <div className="member-body">
+                        <strong>{g.sender?.displayName ?? "某人"}</strong>{" "}
+                        <span className="muted">
+                          {waitingPlace(g)} · {formatAt(Date.parse(g.at), Date.now())}
+                          {n > 1 ? ` · ${n} 条` : ""}
+                        </span>
+                        <p>{g.firstLine}</p>
+                      </div>
+                      <div className="member-actions">
+                        {list.releasable && (
+                          <Btn small variant="primary" disabled={busy !== null} onClick={() => press(`release:${key}`, "release", idsOf(g))}>
+                            {g.retry ? "重试" : "让它处理"}
+                          </Btn>
+                        )}
+                        <Btn small disabled={busy !== null} onClick={() => press(`dismiss:${key}`, "dismiss", idsOf(g))}>
+                          忽略
+                        </Btn>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+          )}
+        </>
+      )}
+    </section>
+  );
 }
 
 /** The first characters of a long text, for a summary line. */
@@ -166,7 +402,10 @@ export function AgentsList() {
                   <StatusTag agent={a} />
                 </span>
                 <span className="row-sub">
-                  <span className="row-preview">{a.loaded ? (
+                  <span className="row-preview">{a.loaded && a.external ? (
+                      // (An external Agent has no model of the site's: its mark says who replies.)
+                      `${a.field || "未填写擅长领域"} · ${a.external.mark}`
+                    ) : a.loaded ? (
                       <>
                         {`${a.field || "未填写擅长领域"} · `}
                         <LabLogo lab={modelLab(state, a.model)} size={16} />
@@ -295,8 +534,12 @@ function AgentDetail({ agent }) {
   const live = agent.loaded && !agent.deleted;
   // The 「别人」 tab is for a live Agent, and only while the site's Agent social switch is on.
   const othersOn = live && socialOn(state);
+  // 留言 is for a live external Agent (§8.4).
+  const external = agent.external ?? null;
+  const waitingOn = live && external !== null;
   // The memory tab is for a live Agent: one deleted while it is open falls back to the profile, as a tab not offered does (so does 「别人」).
-  const tab = (nav.agentTab === "memory" && !live) || (nav.agentTab === "others" && !othersOn) ? "profile" : (nav.agentTab ?? "profile");
+  const tab =
+    (nav.agentTab === "memory" && !live) || (nav.agentTab === "others" && !othersOn) || (nav.agentTab === "waiting" && !waitingOn) ? "profile" : (nav.agentTab ?? "profile");
   const note = nav.agentNote?.agentId === agent.id ? nav.agentNote.text : null;
   const toggle = () => run("pause", () => settled(agent.paused ? actions.resumeAgent(agent.id) : actions.pauseAgent(agent.id)), refusalText);
   // 思考程度 is the level it runs at, which depends on what its model lists: a provider's model is looked up in my providers, read
@@ -318,7 +561,13 @@ function AgentDetail({ agent }) {
         <div className="grow">
           <p className="eyebrow">我的 Agent</p>
           <h2>
-            {agent.name} <Tag>Agent</Tag> <StatusTag agent={agent} long action />
+            {agent.name} <Tag>Agent</Tag>{" "}
+            {external && (
+              <>
+                <Tag>{external.mark}</Tag>{" "}
+              </>
+            )}
+            <StatusTag agent={agent} long action />
           </h2>
           <p className="muted">{agent.handle} · 主人：你</p>
         </div>
@@ -358,6 +607,7 @@ function AgentDetail({ agent }) {
               ["convs", "参与的会话"],
               ...(live ? [["memory", "记忆宫殿"]] : []),
               ...(othersOn ? [["others", "别人"]] : []),
+              ...(waitingOn ? [["waiting", "留言"]] : []),
             ]}
           />
           <div className="page-body">
@@ -378,17 +628,23 @@ function AgentDetail({ agent }) {
                   rows={[
                     ["主人", "你（不可修改）"],
                     ["擅长领域", agent.field || "未填写"],
-                    ["模型", <><LabLogo lab={modelLab(state, agent.model)} size={16} />{modelLabel(state, agent.model) ?? "未选择"}{agent.model && !agent.modelUsable && <Reason>{MODEL_GONE.sentence}</Reason>}</>],
-                    ["思考程度", levelLabel(agentLevel(state, agent))],
+                    // (An external Agent: its owner's own product replies — no model, level or proactive reply of the site's; §2.1, §9.)
+                    ...(external
+                      ? [["回复", `你自己的 ${external.productLabel}`]]
+                      : [
+                          ["模型", <><LabLogo lab={modelLab(state, agent.model)} size={16} />{modelLabel(state, agent.model) ?? "未选择"}{agent.model && !agent.modelUsable && <Reason>{MODEL_GONE.sentence}</Reason>}</>],
+                          ["思考程度", levelLabel(agentLevel(state, agent))],
+                        ]),
                     ["人格文档", agent.persona ? excerpt(agent.persona) : "未填写（会先在会话里问你几个问题）"],
                     ["私聊回复方式", agent.privateReply],
                     [groupMentionsQuestion(agent.name), groupMentionsLabel(agent)],
                     ["一次接话最多花费", `${formatPoints(agent.chainBudget ?? CHAIN_BUDGET_DEFAULT)} 点`],
-                    ...othersRows(thinks ? agentLevel(state, agent, agent.othersReasoning) : null),
-                    ...proactiveRows(agent, thinks ? agentLevel(state, agent, agent.proactiveReasoning) : null),
+                    ...(external ? [] : othersRows(thinks ? agentLevel(state, agent, agent.othersReasoning) : null)),
+                    ...(external ? [] : proactiveRows(agent, thinks ? agentLevel(state, agent, agent.proactiveReasoning) : null)),
                     ...appellationRows(agent),
                   ]}
                 />
+                {external && <ConnectionCard agent={agent} />}
                 <Reason>人格文档只影响回复的方式，不授予任何权限。</Reason>
                 {live && (
                   <div className="stack-actions row-actions">
@@ -402,6 +658,7 @@ function AgentDetail({ agent }) {
             {tab === "convs" && <Conversations agent={agent} />}
             {tab === "memory" && live && <AgentMemory agent={agent} />}
             {tab === "others" && othersOn && <AgentOthersTab agent={agent} />}
+            {tab === "waiting" && waitingOn && <WaitingList key={agent.id} agent={agent} />}
           </div>
         </>
       )}
