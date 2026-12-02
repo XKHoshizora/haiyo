@@ -516,7 +516,7 @@ describe("a released item's run, its end, and the one active run of a pair", () 
     });
   });
 
-  it("posted → handled (the receipt gone: the reply is there); failed → the item waits again with 重试, its revision unchanged", async () => {
+  it("posted → handled (the receipt gone: the reply is there); failed → the item waits again with 重试 at revision + 1: a delayed duplicate of the first press (revision 1) makes NO second run; 重试 of what is shown now does", async () => {
     const w = await world();
     await withExt(async (t) => {
       const a = await say(t, w.g, w.mia.id);
@@ -525,8 +525,14 @@ describe("a released item's run, its end, and the one active run of a pair", () 
       const run1 = (await release(t, w, SUBSCRIPTION, [{ id: item!.id, revision: 1 }])).queued[0]!.run.id;
       await t.query("update agent_runs set status = 'failed', error = 'agent_lost', finished_at = now() where id = $1", [run1]);
       expect(await settleWaitingRun(t, run1, "failed")).toBe(1);
-      expect(await itemsOf(t, w.x.id)).toMatchObject([{ state: "open", revision: 1, run: null, failed: run1, calls: [a] }]);
-      const run2 = (await release(t, w, SUBSCRIPTION, [{ id: item!.id, revision: 1 }])).queued[0]!.run.id;
+      expect(await itemsOf(t, w.x.id)).toMatchObject([{ state: "open", revision: 2, run: null, failed: run1, calls: [a] }]);
+      const runsOfX = async () => (await t.query("select id from agent_runs where agent_id = $1", [w.x.id])).rowCount;
+      const before = await runsOfX();
+      expect(await release(t, w, SUBSCRIPTION, [{ id: item!.id, revision: 1 }])).toEqual({ items: [{ id: item!.id, outcome: "stale", runId: null }], queued: [] });
+      expect(await runsOfX()).toBe(before);
+      expect(await itemsOf(t, w.x.id)).toMatchObject([{ state: "open", revision: 2, run: null }]);
+      const run2 = (await release(t, w, SUBSCRIPTION, [{ id: item!.id, revision: 2 }])).queued[0]!.run.id;
+      expect((await runOf(t, run2)).asks).toEqual([{ seq: a, kind: "owner_release", by: w.owner.id, rev: 2, via: "human" }]);
       await t.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [run2]);
       expect(await settleWaitingRun(t, run2, "done")).toBe(1);
       expect(await itemsOf(t, w.x.id)).toMatchObject([{ state: "handled" }]);
@@ -573,8 +579,11 @@ describe("a released item's run, its end, and the one active run of a pair", () 
       const offer = await offerRun(t, run, OWNER_ONLY, configWith(seam));
       expect(offer.offer).toBeNull();
       expect((await runOf(t, run)).status).toBe("cancelled");
-      expect(await itemsOf(t, w.x.id)).toMatchObject([{ id: item!.id, state: "open", calls: [a], run: null }]);
+      expect(await itemsOf(t, w.x.id)).toMatchObject([{ id: item!.id, state: "open", revision: 2, calls: [a], run: null }]);
       expect(await settleWaitingRun(t, run, "cancelled")).toBe(0);
+      // The press that made the run that left is spent: its revision releases nothing.
+      h.standings.set(w.x.id, SUBSCRIPTION);
+      expect((await release(t, w, SUBSCRIPTION, [{ id: item!.id, revision: 1 }])).items[0]!.outcome).toBe("stale");
     });
   });
 });

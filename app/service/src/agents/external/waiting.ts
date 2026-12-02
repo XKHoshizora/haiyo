@@ -554,9 +554,11 @@ export async function startPendingIn(t: Tx, agentId: string, conversationId: str
 }
 
 /**
- * Item `itemId` (claimed, locked by the caller) back to waiting after its run did not post (§2.6 Racing append): reopened — or, when a
- * newer open item of the same key exists, merged into that one (seqs united, revision + 1: the calls merged in come at that revision, so a
- * release at a revision shown before does not take them). The owner sees one item with 重试 (`failed_run_id`). Its expiry restarts.
+ * Item `itemId` (claimed, locked by the caller) back to waiting after its run did not post (§2.6 Racing append): reopened at revision + 1
+ * — or, when a newer open item of the same key exists, merged into that one (seqs united, revision + 1). Either way its calls come at
+ * the new revision, so a release at a revision shown before (a duplicate of the press that made the run that failed) takes none of them:
+ * one press makes one run; another needs the owner's 重试 of what they are shown now. The owner sees one item with 重试 (`failed_run_id`).
+ * Its expiry restarts.
  */
 async function reopen(t: Tx, itemId: string, failedRunId: string | null): Promise<void> {
   const newer = await t.query<{ id: string; revision: number }>(
@@ -569,11 +571,14 @@ async function reopen(t: Tx, itemId: string, failedRunId: string | null): Promis
     // The unique open item: should a send make one at this very moment, merge into it instead (a savepoint keeps this transaction).
     await t.query("savepoint external_reopen");
     try {
-      await t.query(
-        `update external_waiting set state = 'open', run_id = null, failed_run_id = coalesce($2::uuid, failed_run_id), updated_at = clock_timestamp(),
-                expires_at = now() + interval '${WAITING_DAYS} days' where id = $1`,
+      // Revision + 1, its calls with it: a press of the revision shown before (a delayed duplicate of the release that just failed)
+      // finds it `stale`; only what the owner is shown now — 重试 — releases it again.
+      const reopened = await t.query<{ revision: number }>(
+        `update external_waiting set state = 'open', run_id = null, failed_run_id = coalesce($2::uuid, failed_run_id), revision = revision + 1,
+                updated_at = clock_timestamp(), expires_at = now() + interval '${WAITING_DAYS} days' where id = $1 returning revision`,
         [itemId, failedRunId],
       );
+      await t.query("update external_waiting_calls set revision = $2 where item_id = $1", [itemId, reopened.rows[0]!.revision]);
       await t.query("release savepoint external_reopen");
       return;
     } catch (err) {
