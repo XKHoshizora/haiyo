@@ -235,7 +235,7 @@ export function useApp(
       errandsSweepTimer?: boolean;
     } = {},
 ): { app: FastifyInstance; db: Db; clock: TestClock } {
-  const { env, config: configured, logStream, sweepInitialDelayMs, answerFloor = NO_ANSWER_FLOOR, allowInsecureLocal, agentWorker, staleRunSweep = false, proactive = false, memory = false, tools = false, greeting = false, errandsSweepTimer = false, mail, ...overrides } =
+  const { env, config: configured, logStream, sweepInitialDelayMs, answerFloor = NO_ANSWER_FLOOR, allowInsecureLocal, agentWorker, staleRunSweep = false, proactive = false, memory = false, tools = false, greeting = false, errandsSweepTimer = false, mail, errandsBuilt, ...overrides } =
     extra;
   const clock = testClock();
   const options: BuildOptions = {
@@ -262,6 +262,8 @@ export function useApp(
     noteJudgeTimer: false,
     // Nor the errands' sweep by itself, unless the file asks (`app.errandsSweep.run()` by hand).
     ...(errandsSweepTimer ? {} : { errandsSweepTimer: false as const }),
+    // What errands milestone 2 has built, when a file lifts it (default the constants).
+    ...(errandsBuilt ? { errandsBuilt } : {}),
   };
   let instance: FastifyInstance | undefined;
   let database: Db | undefined;

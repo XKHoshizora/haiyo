@@ -782,7 +782,9 @@ async function errandRefusal(
     }
     if (step.verdict !== "clean" || guardHit(step.text, held.items)) {
       await mark("errand_ended");
-      const ended = step.verdict === "no_count" ? await endErrand(t, e.id, "unavailable", { cause: "judge" }) : await endErrand(t, e.id, "private");
+      // (R2 fix round 2, F3: A's judge count used up — §4: A is told `privacy_spent`, the reason and cause milestone 1's opening ends with.)
+      const ended =
+        step.verdict === "no_count" ? await endErrand(t, e.id, "unavailable", { cause: "judge", line: "privacy_spent" }) : await endErrand(t, e.id, "private");
       const queued = await oweFinals(t, e.id, queueClamp(config.errands.turnsPerSide, built));
       return { refused: "errand_ended", ended: { errandId: e.id, ended, queued } };
     }

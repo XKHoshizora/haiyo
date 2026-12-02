@@ -566,7 +566,7 @@ const S_END = "(select coalesce(max(m.seq), 0) from messages m where m.conversat
  * the errand's row): a queued one `cancelled` (`errand_ended`), a running one marked `interrupted`. One `line` delivery for A. B gets no
  * line.
  */
-export async function endErrand(t: Tx, id: string, reason: EndReason, o: { by?: string; cause?: EndCause; side?: Side } = {}): Promise<EndedRuns | null> {
+export async function endErrand(t: Tx, id: string, reason: EndReason, o: { by?: string; cause?: EndCause; side?: Side; line?: LineCode } = {}): Promise<EndedRuns | null> {
   const e = await lockErrand(t, id);
   if (!e || !(e.state === "drafting" || e.state === "holding" || e.state === "open")) return null;
   await t.query(
@@ -588,7 +588,9 @@ export async function endErrand(t: Tx, id: string, reason: EndReason, o: { by?: 
     "update agent_runs set interrupted = coalesce(interrupted, 'errand_ended') where id = any($1::uuid[]) and status = 'running' returning id",
     [ids],
   );
-  await addDelivery(t, { errandId: id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: endLine(e, reason, o) });
+  // (`o.line`, R2 fix round 2, F3: the line an ending tells A when its reason and cause alone do not say it — a lifted step's privacy
+  // judgement refused for A's spent count, §4's `privacy_spent`. Milestone 1 passes none: `endLine`'s.)
+  await addDelivery(t, { errandId: id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: o.line ?? endLine(e, reason, o) });
   return {
     cancelled: queued.rows.map((r) => ({ ownerId: r.owner_id, conversationId: r.conversation_id, run: toWireRun(r) })),
     running: running.rows.map((r) => r.id),
