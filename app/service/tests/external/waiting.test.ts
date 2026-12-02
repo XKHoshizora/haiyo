@@ -757,6 +757,30 @@ describe("errand items: the identity kept, released unchanged; expired with the 
     });
   });
 
+  it("the owed marker follows its outstanding turn: ignoring revision 1 while revision 2 waits on as a new item KEEPS it; ignoring that one clears it; a release consumes it with its run (as takeOwed), which reads the thread through its latest message", async () => {
+    const w = await world();
+    await withExt(async (t) => {
+      const { e, y, errand } = await lateReport(t, w);
+      const [first] = await itemsOf(t, w.x.id);
+      const more = await say(t, e.s!, y, "再补充一句");
+      await leaveWaiting(t, callOf(w, { seqs: [more], caller: { id: w.owner.id, lane: "own" }, conv: e.s!, via: "agent", errand, converted: true }), log);
+      await dismissWaiting(t, w.owner.id, w.x.id, [{ id: first!.id, revision: 1 }]);
+      const newer = (await itemsOf(t, w.x.id)).find((i) => i.state === "open")!;
+      expect(newer).toMatchObject({ errand: e.errand.id, calls: [more] });
+      expect(await marker(t, e.errand.id)).toBe("late");
+      await dismissWaiting(t, w.owner.id, w.x.id, [{ id: newer.id, revision: 1 }]);
+      expect(await marker(t, e.errand.id)).toBeNull();
+    });
+    await withExt(async (t) => {
+      const { e, y, seq } = await lateReport(t, w);
+      const [item] = await itemsOf(t, w.x.id);
+      const since = await say(t, e.s!, y, "之后又说了一句");
+      const run = (await release(t, w, SUBSCRIPTION, [{ id: item!.id, revision: 1 }])).queued[0]!.run.id;
+      expect(await marker(t, e.errand.id)).toBeNull();
+      expect(await runOf(t, run)).toMatchObject({ calls: [seq], covers: since, step: "report" });
+    });
+  });
+
   it("its errand stops listening → the item expires at once (`errand`), the errand's owed marker is cleared in the same transaction, and B reads that it will not be answered", async () => {
     const w = await world();
     await withExt(async (t) => {

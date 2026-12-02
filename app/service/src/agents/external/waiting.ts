@@ -556,11 +556,16 @@ async function startRelease(t: Tx, itemId: string): Promise<Announced | null> {
   const caller: Caller = { id: it.sender_id, lane: it.lane };
   const agent = { id: it.agent_id, ownerId: it.owner_id };
   // Shown through the item's newest call at the press (a later call still waiting stays in its history, unasked); asked exactly `seqs`.
-  const covers = Math.max(Number(it.up_to), ...seqs);
+  let covers = Math.max(Number(it.up_to), ...seqs);
   const errand = errandOf(it);
   let run: Announced;
   if (errand === null) run = await queueRun(t, agent, it.conversation_id, covers, triggeredBy, caller, askers, seqs);
   else {
+    // The errand's turn, queued unchanged (§2.3) as `takeOwed` queues one: it reads the thread as it is now (a message written since
+    // the call is what its owed marker covers too), and that marker goes with it — no second run of the same turn.
+    const latest = await t.query<{ seq: string }>("select coalesce(max(m.seq), 0)::text as seq from messages m where m.conversation_id = $1", [it.conversation_id]);
+    covers = Math.max(covers, Number(latest.rows[0]!.seq));
+    await clearOwedMarkers(t, [it], true);
     const made = await t.query<RunRow>(
       `insert into agent_runs as r (purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, covers_seq, call_seqs,
                                     asker_ids, errand_id, errand_step, errand_report, errand_turn, errand_revision, errand_thread_seq)
@@ -670,17 +675,21 @@ type MarkerRow = { agent_id: string; errand_id: string | null; errand_step: Erra
 
 /**
  * For each errand item of `rows` that will not be answered (expired, ignored): the owed marker its turn stands for (errands/engine.ts
- * `owedOf`) on its Agent's side of the errand cleared, in this transaction — the errand never waits on it.
+ * `owedOf`) on its Agent's side of the errand cleared, in this transaction — the errand never waits on it — unless another item of that
+ * errand and Agent still waits for the turn (open, or released: the later calls an act at an older revision left behind), which keeps
+ * it. `consumed`: the turn's run is made now (`startRelease`), and the marker goes with it whatever else waits, as `takeOwed` clears the
+ * marker of the run it queues.
  */
-async function clearOwedMarkers(t: Tx, rows: readonly MarkerRow[]): Promise<void> {
+async function clearOwedMarkers(t: Tx, rows: readonly MarkerRow[], consumed = false): Promise<void> {
   for (const r of rows) {
     if (r.errand_id === null || r.errand_step === null) continue;
     const marker = owedOf({ step: r.errand_step, report: r.errand_report }, { openingAttempt: 1 });
     await t.query(
       `update errands set initiator_owed = case when initiator_id = $2 and initiator_owed = $3 then null else initiator_owed end,
                           target_owed = case when target_id = $2 and target_owed = $3 then null else target_owed end
-        where id = $1`,
-      [r.errand_id, r.agent_id, marker],
+        where id = $1
+          and ($4 or not exists (select 1 from external_waiting o where o.errand_id = $1 and o.agent_id = $2 and o.state in ('open', 'claimed')))`,
+      [r.errand_id, r.agent_id, marker, consumed],
     );
   }
 }
