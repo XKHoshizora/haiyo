@@ -79,12 +79,11 @@ export async function continuationOf(q: Queryable, o: { ownerId: string; agentId
  * D9: A's extension of open errand `e` (its row held by the caller, the ask's transaction), written WITH the ask: an `errand_extensions`
  * row `staged` at R + 1 with the instruction's call seqs and the report it answers. Extensions are serial (one `extension` obligation at a
  * time, `errand_owed`'s key; `passExtension`): while one is not yet posted → `pending`, nothing written (the ask answers `unavailable`,
- * which 重试 tries again — said so, never dropped). The ask stores its instruction at R + 1 beside it (staged: `disclosedSet` reads it
- * only once the post raises the revision, D7).
+ * which 重试 tries again — said so, never dropped). An unposted row is always at R + 1 (its post is what raises R), so the row's key
+ * (errand, revision) is the whole check: one statement. The ask stores its instruction at R + 1 beside it (staged: `disclosedSet` reads
+ * it only once the post raises the revision, D7).
  */
 export async function stageExtension(t: Tx, e: Pick<ErrandRow, "id" | "revision">, x: { callSeqs: readonly number[]; reportId: string | null }): Promise<"staged" | "pending"> {
-  const pending = await t.query("select 1 from errand_extensions where errand_id = $1 and state <> 'posted'", [e.id]);
-  if ((pending.rowCount ?? 0) > 0) return "pending";
   return (await addExtension(t, { errandId: e.id, revision: e.revision + 1, callSeqs: x.callSeqs, reportId: x.reportId })) ? "staged" : "pending";
 }
 
