@@ -325,12 +325,22 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
     // A live thread on the pair, either direction → `busy`, but (fix round 4, A7) another owner's errand that has not reached its post
     // (`drafting`, `holding`) is nothing this owner may learn of: nothing of it exists yet beyond its owner's own conversation. The answer
     // is then exactly what a pair with no errand gets when Y cannot be asked now — `unavailable` (step 3's), not stored, tried again by 重试.
-    const live = await t.query<{ hidden: boolean }>(
-      `select bool_and(owner_id <> $3 and state in ('drafting', 'holding')) as hidden from errands
-        where least(initiator_id, target_id) = $1 and greatest(initiator_id, target_id) = $2 and state in ('drafting', 'holding', 'open')
-       having count(*) > 0`,
-      [lo, hi, ask.ownerId],
-    );
+    // Milestone 2 (S3 fix round 1, #9), once extensions are built: `busy` only for ANOTHER pair's thread — X's own thread with Y before
+    // its post (`drafting`, `holding`) is no competing thread but this one in its window: `unavailable` too (not stored; 重试 once it is
+    // open extends it). As shipped the statement is milestone 1's.
+    const live = extensionsBuilt(deps.built)
+      ? await t.query<{ hidden: boolean }>(
+          `select bool_and(state in ('drafting', 'holding') and (owner_id <> $3 or (initiator_id = $4 and target_id = $5))) as hidden from errands
+            where least(initiator_id, target_id) = $1 and greatest(initiator_id, target_id) = $2 and state in ('drafting', 'holding', 'open')
+           having count(*) > 0`,
+          [lo, hi, ask.ownerId, x.id, y.id],
+        )
+      : await t.query<{ hidden: boolean }>(
+          `select bool_and(owner_id <> $3 and state in ('drafting', 'holding')) as hidden from errands
+            where least(initiator_id, target_id) = $1 and greatest(initiator_id, target_id) = $2 and state in ('drafting', 'holding', 'open')
+           having count(*) > 0`,
+          [lo, hi, ask.ownerId],
+        );
     if (live.rows[0]) return { state: live.rows[0].hidden ? "unavailable" : "busy" };
 
     // The errand and its opening owed (082: an `errand_owed` row, was the marker `initiator_owed`), in one statement.
