@@ -1384,7 +1384,8 @@ reads one neutral receipt, 「{Agent} 暂时不能自动回复，已告诉 {主�
 seven days after its newest call expires and its sender reads 「{主人} 7 天内没有处理这条留言，{Agent} 不会回复它了。」. One open item
 per sender, place and errand; a later call is appended to it (its `revision` + 1) and an item asks its newest 20 calls (older ones
 stay in the history). The far fuse: at 200 open items of one Agent a new one is refused `too_often` (the sender's ordinary refusal
-line) and the log says so (`external_waiting_fuse`). Every route here is owner only: anyone else, and an id that is no Agent, gets
+line) and the log says so (`external_waiting_fuse`); it holds back fresh calls only — a call accepted already (a reply's calls
+that may not run at its offer, calls that waited) is always kept, even past 200, since a 留言 is never lost. Every route here is owner only: anyone else, and an id that is no Agent, gets
 the 404 of an id that does not exist. An in-site Agent has no 留言. Limit: 60 a minute for the list, 60 for release and dismiss.
 
 #### `GET /api/agents/:id/waiting`
@@ -1403,8 +1404,10 @@ at the revision shown: exactly those calls are answered (a call appended after t
 Each item released makes one reply of the Agent, with the item's own caller, lane and errand, recorded as the owner's act
 (`owner_release`). → 200 `{"items": [{"id", "outcome": "queued" | "pending" | "gone" | "stale" | "expired", "runId"}]}` —
 `pending`: made once the Agent's reply in that conversation ends; `gone`: not open (released, ignored, expired) or not this Agent's;
-`stale`: a revision never shown; `expired`: its errand ended. 409 `owner_only` in a reduced form (仅主人, unconfined: no 留言 is
-released, whatever is sent); 409 `agent_offline` while the Agent is not connected; 409 `agent_paused` / `agent_deleted`.
+`stale`: a revision that names no content of the item it holds now (an item's revision only ever rises: an append, a split, a
+reopening each give a new one, so an old press never takes calls it was not shown); `expired`: its seven days or its errand ended.
+409 `owner_only` in a reduced form (仅主人, unconfined: no 留言 is released, whatever is sent); 409 `agent_offline` while the Agent
+is not connected; 409 `agent_paused` / `agent_deleted`. For an in-site Agent: 200, every item `gone`, nothing else read.
 
 #### `POST /api/agents/:id/waiting/dismiss`
 
