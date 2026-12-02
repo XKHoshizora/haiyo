@@ -159,11 +159,17 @@ export const askRouteNotBuilt: AskRoute = async () => "failed";
  * D2, what an outcome does to the counters of the post's claim (`claimTurn`'s `counters`; the fuse is the claim's own): a confident outcome
  * resets `unsure_run`, an unsure one adds one; an `owner` outcome, J2's `consults` yes or the run's `consult_owner` call (`consulted`) add
  * ONE unanswered consultation to the writer's side (once per message), and that side is being consulted now.
+ * An extension's post (`step` `extension`, fix round 1) is A's answer reaching X: it resets `unsure_run` whatever its routing, and X's
+ * unanswered consultations. If it consults A again, the one change of the claim cannot reset and add: it resets, and `consulting` is X
+ * (the count under-reads that one consultation, never ending the thread on consultations A has just answered).
  */
-export function routeCounters(route: Route, writer: Side, o: { consulted?: boolean } = {}): Omit<CounterChange, "fuse"> {
-  const change: Omit<CounterChange, "fuse"> = { unsure: route.outcome.startsWith("unsure_") ? "add" : "reset" };
-  if (route.outcome === "owner" || route.consults || o.consulted === true) {
-    change.consults = { [writer]: "add" };
+export function routeCounters(route: Route, writer: Side, o: { consulted?: boolean; step?: ErrandStep } = {}): Omit<CounterChange, "fuse"> {
+  const extension = o.step === "extension";
+  const change: Omit<CounterChange, "fuse"> = { unsure: route.outcome.startsWith("unsure_") && !extension ? "add" : "reset" };
+  const consults = route.outcome === "owner" || route.consults || o.consulted === true;
+  if (extension) change.consults = { initiator: "reset" };
+  if (consults) {
+    if (!extension) change.consults = { [writer]: "add" };
     change.consulting = writer;
   }
   return change;

@@ -359,6 +359,8 @@ describe("fix round 1", () => {
     expect(routeEnd(configWith(), route, after)).toBeNull();
     // An ordinary step's unsure post adds one, as before.
     expect(routeCounters(route, "initiator", { step: "step" })).toEqual({ unsure: "add" });
+    // An extension that consults A again: reset (one change cannot reset and add), X consulted now.
+    expect(routeCounters({ outcome: "owner", consults: true }, "initiator", { step: "extension", consulted: true })).toEqual({ unsure: "reset", consults: { initiator: "reset" }, consulting: "initiator" });
   });
 
   test("R3's handoff: one consultation claimed is one on the row (no second count), and the second one ends the thread", async () => {
