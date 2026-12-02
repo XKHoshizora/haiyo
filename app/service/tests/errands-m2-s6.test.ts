@@ -1,0 +1,324 @@
+import type { FastifyBaseLogger } from "fastify";
+import { beforeEach, describe, expect, test } from "vitest";
+import type { Config } from "../src/config.ts";
+import { lockConversation } from "../src/conversations/store.ts";
+import type { Built } from "../src/errands/basis.ts";
+import { queueClamp } from "../src/errands/basis.ts";
+import { addDelivery, addExtension, passExtension, takeOwed } from "../src/errands/store.ts";
+import { deliver, ownerCardOf } from "../src/errands/deliver.ts";
+import { endThread } from "../src/errands/opening.ts";
+import { sweep, type SweepDeps } from "../src/errands/sweep.ts";
+import { signUp, type Actor } from "./helpers/actors.ts";
+import { SITE_ENV } from "./helpers/agents.ts";
+import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { useApp } from "./helpers/harness.ts";
+import { scriptedJudge } from "./helpers/judge.ts";
+import { SOCIAL_ON } from "./helpers/social.ts";
+
+/**
+ * Errands milestone 2, S6 (docs/design/2026-12-01-errands-m2-plan.md, the row S6; D3, D9, D10, D12): the sweep — 72 h → `fuse_hours` with
+ * both finals owed; `staged` extensions passed again; due turns by `effectiveTurns` and the counters; a thread settled when the side that
+ * must act cannot. And, first, what this task carries (K1: a passed extension whose run died; K2: a dead End final). Lifted through
+ * `built` (the pattern of errands-m2-s0b); as shipped the sweep is milestone 1's (errands-b-quiet counts its statements).
+ */
+const LIFTED = { steps: true, extensions: true } as const satisfies Built;
+const JUDGE = {
+  model: "jev-1",
+  channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }],
+  timeoutMs: 500,
+  dailyLimit: 100_000,
+};
+const judge = scriptedJudge();
+const { app, db } = useApp({
+  env: { ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true, crossOwner: true }) },
+  judge,
+  agentWorker: false,
+  config: { ...SOCIAL_ON, judge: JUDGE },
+  built: LIFTED,
+});
+
+const log = { info: () => {}, error: () => {}, debug: () => {}, warn: () => {} } as unknown as FastifyBaseLogger;
+
+let a: Actor;
+let b: Actor;
+beforeEach(async () => {
+  judge.calls.splice(0);
+  a = await signUp(app, "alice");
+  b = await signUp(app, "bob");
+});
+
+const config = (errands: Partial<Config["errands"]> = {}): Config => ({
+  ...app.deps.config,
+  judge: JUDGE,
+  social: { ...app.deps.config.social, enabled: true },
+  errands: { ...app.deps.config.errands, enabled: true, crossOwner: true, turnsPerSide: 20, ...errands },
+});
+/** The sweep's deps on `config()` (`turnsPerSide` 20), lifted unless `shipped`. */
+const deps = (o: { shipped?: boolean; config?: Config } = {}): SweepDeps => ({
+  db,
+  config: o.config ?? config(),
+  log,
+  post: async () => {},
+  notesPass: () => {},
+  ...(o.shipped ? {} : { built: LIFTED }),
+});
+
+/** An open two-owner thread with A's card and B's card delivered. */
+async function delivered(o: { nextSide?: "initiator" | "target" | null } = {}): Promise<SeededErrand & { s: string }> {
+  const s = await seedErrand(app, { a, b, state: "open", nextSide: o.nextSide === undefined ? "target" : o.nextSide });
+  await db.tx(async (t) => {
+    await addDelivery(t, { errandId: s.errand.id, ownerId: a.id, agentId: s.x, kind: "card" });
+    await addDelivery(t, { errandId: s.errand.id, ownerId: b.id, agentId: s.y, kind: "received" });
+  });
+  await deliver({ db, log }, s.errand.id);
+  return { ...s, s: s.s! };
+}
+
+const linesOf = async (errandId: string) =>
+  (await db.query<{ owner_id: string; code: string }>("select owner_id, code from errand_deliveries where errand_id = $1 and kind = 'line' order by owner_id, code", [errandId])).rows;
+const owedOf = async (errandId: string) =>
+  (await db.query<{ side: string; kind: string; refused: boolean }>("select side, kind, refused_at is not null as refused from errand_owed where errand_id = $1 order by side, kind", [errandId])).rows;
+const runsOf = async (errandId: string) =>
+  (await db.query<{ agent_id: string; errand_step: string; errand_revision: number | null; errand_turn: number | null; status: string }>(
+    "select agent_id, errand_step, errand_revision, errand_turn, status from agent_runs where errand_id = $1 order by created_at, id",
+    [errandId],
+  )).rows;
+const stateOf = async (errandId: string) =>
+  (await db.query<{ state: string; end_reason: string | null; end_cause: string | null; end_side: string | null; fuse: string | null; provisional: boolean; end_seq: string | null }>(
+    "select state, end_reason, end_cause, end_side, fuse, provisional, end_seq::text from errands where id = $1",
+    [errandId],
+  )).rows[0]!;
+/** The closing lines and reports delivered to `ownerId` (their messages stored), in order. */
+const shownTo = async (errandId: string, ownerId: string) =>
+  (
+    await db.query<{ what: string }>(
+      `select case when d.kind = 'report' then 'report' else d.code end as what
+         from errand_deliveries d join messages m on m.id = d.message_id
+        where d.errand_id = $1 and d.owner_id = $2 and d.kind in ('line', 'report') order by m.seq`,
+      [errandId, ownerId],
+    )
+  ).rows.map((r) => r.what);
+const pair = (p: { owner_id: string; code: string }, q: { owner_id: string; code: string }) => [p, q].sort((x, y) => (x.owner_id < y.owner_id ? -1 : x.owner_id > y.owner_id ? 1 : x.code < y.code ? -1 : 1));
+
+// ---------- K1 (S3 re-review #3): an extension `passed` whose run died — its obligation restored exactly once, or an ending A and B see.
+
+/** An open thread with its extension at R + 1 passed, its run queued (the obligation taken by the queueing) and then failed. */
+async function deadExtension(): Promise<SeededErrand & { s: string }> {
+  const s = await delivered();
+  await db.query("update errands set notes_revision = 1 where id = $1", [s.errand.id]);
+  await db.tx(async (t) => {
+    await addExtension(t, { errandId: s.errand.id, revision: 1, callSeqs: [], reportId: null });
+    expect(await passExtension(t, s.errand.id, 1)).toBe(true);
+    await lockConversation(t, s.s);
+    expect(await takeOwed(t, { agentId: s.x, conversationId: s.s }, queueClamp(20, LIFTED))).not.toBeNull();
+  });
+  await failRuns(s.errand.id, "extension");
+  return s;
+}
+const failRuns = (errandId: string, step: string) =>
+  db.query("update agent_runs set status = 'failed', error = 'provider_unavailable', finished_at = now() where errand_id = $1 and errand_step = $2 and status in ('queued', 'running')", [
+    errandId,
+    step,
+  ]);
+const extensionRuns = async (errandId: string) => (await runsOf(errandId)).filter((r) => r.errand_step === "extension").map((r) => [r.errand_revision, r.status]);
+
+describe("K1: a passed extension whose run died", () => {
+  test("the lifted sweep restores its obligation once: X's extension run queued again at R + 1; a second sweep adds nothing", async () => {
+    const s = await deadExtension();
+    expect(await owedOf(s.errand.id)).toEqual([]);
+    await sweep(deps());
+    expect(await extensionRuns(s.errand.id)).toEqual([
+      [1, "failed"],
+      [1, "queued"],
+    ]);
+    expect((await stateOf(s.errand.id)).state).toBe("open");
+    await sweep(deps());
+    expect(await extensionRuns(s.errand.id)).toEqual([
+      [1, "failed"],
+      [1, "queued"],
+    ]);
+    expect(await owedOf(s.errand.id)).toEqual([]);
+  });
+
+  test("its restored run dies too: the next sweep ends the thread as the owners see it — A unavailable_self, B peer_stopped, both finals owed — and owes no extension (never both)", async () => {
+    const s = await deadExtension();
+    await sweep(deps());
+    await failRuns(s.errand.id, "extension");
+    await sweep(deps());
+    expect(await stateOf(s.errand.id)).toMatchObject({ state: "ended", end_reason: "unavailable", end_cause: "lost", end_side: "initiator" });
+    expect(await linesOf(s.errand.id)).toEqual(pair({ owner_id: a.id, code: "unavailable_self" }, { owner_id: b.id, code: "peer_stopped" }));
+    expect((await owedOf(s.errand.id)).filter((o) => o.kind === "extension")).toEqual([]);
+    expect(await extensionRuns(s.errand.id)).toEqual([
+      [1, "failed"],
+      [1, "failed"],
+    ]);
+    // Both finals owed: the sweep queued them (the obligations taken by their queueing).
+    expect((await runsOf(s.errand.id)).filter((r) => r.errand_step === "report").map((r) => r.agent_id).sort()).toEqual([s.x, s.y].sort());
+  });
+
+  test("as shipped (the constants): the sweep is milestone 1's — the passed row left as it is, nothing owed, nothing queued", async () => {
+    const s = await deadExtension();
+    await sweep(deps({ shipped: true }));
+    expect(await extensionRuns(s.errand.id)).toEqual([[1, "failed"]]);
+    expect(await owedOf(s.errand.id)).toEqual([]);
+    expect((await stateOf(s.errand.id)).state).toBe("open");
+  });
+});
+
+// ---------- K2 (S4 re-review #2): End's final whose run failed — recovered once, then a refusal that releases its closing line.
+
+describe("K2: a failed End final", () => {
+  test("X's final run failed: the sweep owes it again once (A's line still held); failed again → refused: A's ended_self released, A's card offers the summary", async () => {
+    const s = await delivered();
+    expect(await endThread({ db, config: app.deps.config, log, built: LIFTED }, s.errand.id, a.id)).toBe("ended");
+    await sweep(deps());
+    const finals = async () => (await runsOf(s.errand.id)).filter((r) => r.errand_step === "report" && r.agent_id === s.x).map((r) => r.status);
+    expect(await finals()).toEqual(["queued"]);
+    await db.query("update agent_runs set status = 'failed', finished_at = now() where errand_id = $1 and agent_id = $2 and errand_step = 'report'", [s.errand.id, s.x]);
+    await sweep(deps());
+    expect(await finals()).toEqual(["failed", "queued"]);
+    expect(await shownTo(s.errand.id, a.id)).toEqual([]);
+    await db.query("update agent_runs set status = 'failed', finished_at = now() where errand_id = $1 and agent_id = $2 and errand_step = 'report' and status = 'queued'", [s.errand.id, s.x]);
+    await sweep(deps());
+    expect(await finals()).toEqual(["failed", "failed"]);
+    expect(await owedOf(s.errand.id)).toEqual([{ side: "initiator", kind: "final", refused: true }]);
+    expect(await shownTo(s.errand.id, a.id)).toEqual(["ended_self"]);
+    expect((await ownerCardOf(db, s.errand.id, { errandsOn: true, socialOn: true, built: LIFTED }))!).toMatchObject({ summary: "refused" });
+    // Nothing more: a refused final runs only when A presses.
+    await sweep(deps());
+    expect(await finals()).toEqual(["failed", "failed"]);
+  });
+});
+
+// =====================================================================================================================================
+// S6: the sweep.
+
+describe("S6: 72 hours → fuse_hours (D3), lifted", () => {
+  test("an open thread 72 h after it opened settles by the fuse — never expired: fuse hours, A and B read fuse_hours, both finals owed, the endpoint frozen", async () => {
+    const s = await delivered();
+    await db.query("update errands set opened_at = now() - interval '73 hours' where id = $1", [s.errand.id]);
+    await sweep(deps());
+    expect(await stateOf(s.errand.id)).toMatchObject({ state: "done", fuse: "hours", end_reason: null });
+    expect((await stateOf(s.errand.id)).end_seq).not.toBeNull();
+    expect(await linesOf(s.errand.id)).toEqual(pair({ owner_id: a.id, code: "fuse_hours" }, { owner_id: b.id, code: "fuse_hours" }));
+    expect((await runsOf(s.errand.id)).filter((r) => r.errand_step === "report").map((r) => r.agent_id).sort()).toEqual([s.x, s.y].sort());
+  });
+
+  test("as shipped: expired, as milestone 1 ends it", async () => {
+    const s = await delivered();
+    await db.query("update errands set opened_at = now() - interval '73 hours' where id = $1", [s.errand.id]);
+    await sweep(deps({ shipped: true }));
+    expect(await stateOf(s.errand.id)).toMatchObject({ state: "ended", end_reason: "expired", fuse: null });
+    expect(await linesOf(s.errand.id)).toEqual([{ owner_id: a.id, code: "expired" }]);
+  });
+});
+
+describe("S6: staged extensions passed again (D9), lifted", () => {
+  /** An open thread with an extension staged at R + 1 whose pass never finished (`notes_started_at` as given). */
+  async function stagedExtension(lease: string | null) {
+    const s = await delivered();
+    await db.query("update errands set notes_revision = 0, notes_started_at = $2::timestamptz where id = $1", [s.errand.id, lease]);
+    await db.tx((t) => addExtension(t, { errandId: s.errand.id, revision: 1, callSeqs: [], reportId: null }));
+    return s;
+  }
+  const extensionState = async (errandId: string) => (await db.query<{ state: string }>("select state from errand_extensions where errand_id = $1", [errandId])).rows[0]!.state;
+
+  test("a staged row whose pass's lease is free: the app's sweep runs its pass again — passed, X's extension run queued at R + 1", async () => {
+    const s = await stagedExtension(null);
+    judge.answer(() => ({}));
+    await app.errandsSweep.run();
+    await app.deps.errands.idle();
+    expect(await extensionState(s.errand.id)).toBe("passed");
+    expect(await extensionRuns(s.errand.id)).toEqual([[1, "queued"]]);
+  });
+
+  test("its lease still held (a pass under way): left to that pass", async () => {
+    const s = await stagedExtension(new Date().toISOString());
+    judge.answer(() => ({}));
+    await app.errandsSweep.run();
+    await app.deps.errands.idle();
+    expect(await extensionState(s.errand.id)).toBe("staged");
+    expect(await extensionRuns(s.errand.id)).toEqual([]);
+  });
+});
+
+describe("S6: due turns by effectiveTurns and the counters, lifted", () => {
+  /** An open thread, Y's turn due with no run (its answer lost), the counters as given. */
+  async function due(set: string) {
+    const s = await delivered({ nextSide: "target" });
+    await db.query(`update errands set initiator_turns = 3, target_turns = 2, initiator_fuse = 3, target_fuse = 2, ${set} where id = $1`, [s.errand.id]);
+    return s;
+  }
+
+  test("below every counter: Y's lost answer queued again at turn 3 (the cap is turnsPerSide, not milestone 1's 1)", async () => {
+    const s = await due("unsure_run = 0");
+    await sweep(deps());
+    expect((await runsOf(s.errand.id)).map((r) => [r.agent_id, r.errand_step, r.errand_turn, r.status])).toEqual([[s.y, "answer", 3, "queued"]]);
+    expect((await stateOf(s.errand.id)).state).toBe("open");
+  });
+
+  test("a side's fuse at turnsPerSide: settled by the fuse — fuse turns, A and B read fuse_turns, both finals owed, no answer queued", async () => {
+    const s = await due("initiator_fuse = 20");
+    await sweep(deps());
+    expect(await stateOf(s.errand.id)).toMatchObject({ state: "done", fuse: "turns", provisional: false });
+    expect(await linesOf(s.errand.id)).toEqual(pair({ owner_id: a.id, code: "fuse_turns" }, { owner_id: b.id, code: "fuse_turns" }));
+    expect((await runsOf(s.errand.id)).map((r) => r.errand_step)).toEqual(["report", "report"]);
+  });
+
+  test("the unsure run at routeGrace + 2: settled provisionally — A provisional, B provisional_b, both finals owed", async () => {
+    const s = await due(`unsure_run = ${app.deps.config.errands.routeGrace + 2}`);
+    await sweep(deps());
+    expect(await stateOf(s.errand.id)).toMatchObject({ state: "done", provisional: true, fuse: null });
+    expect(await linesOf(s.errand.id)).toEqual(pair({ owner_id: a.id, code: "provisional" }, { owner_id: b.id, code: "provisional_b" }));
+    expect((await runsOf(s.errand.id)).map((r) => r.errand_step)).toEqual(["report", "report"]);
+  });
+
+  test("two unanswered consultations on one side: settled provisionally", async () => {
+    const s = await due("initiator_consults = 2");
+    await sweep(deps());
+    expect(await stateOf(s.errand.id)).toMatchObject({ state: "done", provisional: true });
+    expect(await linesOf(s.errand.id)).toEqual(pair({ owner_id: a.id, code: "provisional" }, { owner_id: b.id, code: "provisional_b" }));
+  });
+});
+
+describe("S6: settled when the side that must act cannot (D10), lifted", () => {
+  test("an open thread nobody's turn is (next_side null: an interjection stranded both), nothing owed, no run: settled — B reads done_b, both finals owed", async () => {
+    const s = await delivered({ nextSide: null });
+    await db.query("update errands set initiator_turns = 2, target_turns = 2, initiator_fuse = 2, target_fuse = 2 where id = $1", [s.errand.id]);
+    await sweep(deps());
+    expect(await stateOf(s.errand.id)).toMatchObject({ state: "done", provisional: false, fuse: null });
+    expect(await linesOf(s.errand.id)).toEqual([{ owner_id: b.id, code: "done_b" }]);
+    expect((await runsOf(s.errand.id)).map((r) => r.agent_id).sort()).toEqual([s.x, s.y].sort());
+  });
+
+  test("while a run of either Agent is active in S, nobody's turn is not yet stranded: left open", async () => {
+    const s = await delivered({ nextSide: null });
+    await db.query(
+      `insert into agent_runs (purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, covers_seq, call_seqs, errand_id, errand_step, errand_turn)
+       values ('reply', 'queued', $1, $2, $3, $4, 'others', 'agent', 0, '{}', $5, 'answer', 1)`,
+      [s.s, s.y, b.id, a.id, s.errand.id],
+    );
+    await sweep(deps());
+    expect((await stateOf(s.errand.id)).state).toBe("open");
+  });
+
+  test("Y's lost turn already requeued once (spent): ended for Y's side with both finals owed — A unavailable_other, B stopped_b", async () => {
+    const s = await delivered({ nextSide: "target" });
+    await db.query("update errands set requeued = true where id = $1", [s.errand.id]);
+    await sweep(deps());
+    expect(await stateOf(s.errand.id)).toMatchObject({ state: "ended", end_reason: "unavailable", end_cause: "lost", end_side: "target" });
+    expect(await linesOf(s.errand.id)).toEqual(pair({ owner_id: a.id, code: "unavailable_other" }, { owner_id: b.id, code: "stopped_b" }));
+    expect((await runsOf(s.errand.id)).map((r) => r.errand_step)).toEqual(["report", "report"]);
+  });
+
+  test("as shipped: next_side null is left open, and a spent turn ends as milestone 1 (A's line only, nothing owed)", async () => {
+    const stranded = await delivered({ nextSide: null });
+    const spent = await delivered({ nextSide: "target" });
+    await db.query("update errands set requeued = true where id = $1", [spent.errand.id]);
+    await sweep(deps({ shipped: true }));
+    expect((await stateOf(stranded.errand.id)).state).toBe("open");
+    expect(await stateOf(spent.errand.id)).toMatchObject({ state: "ended", end_cause: "lost" });
+    expect(await linesOf(spent.errand.id)).toEqual([{ owner_id: a.id, code: "unavailable_other" }]);
+    expect(await owedOf(spent.errand.id)).toEqual([]);
+  });
+});
