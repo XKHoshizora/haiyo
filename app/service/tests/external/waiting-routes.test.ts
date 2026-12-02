@@ -1,4 +1,5 @@
-import { generateKeyPairSync, randomBytes } from "node:crypto";
+import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
+import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ExternalSeam, ExternalStanding, WaitingNotice, WithExternal } from "../../src/agents/external/authority.ts";
 import { createWaitingSeam, leaveWaiting, WAITING_COPY } from "../../src/agents/external/waiting.ts";
@@ -44,7 +45,10 @@ beforeEach(() => {
   app.push.flush();
 });
 
-/** S1's standings: in the seam's expression, and on the Agent's locked row (a mock of `lockAgent` attaches them while the seam is installed). */
+/**
+ * S1's standings: in the seam's expression, and on the Agent's row as read (`readOwnedAgent`) and locked (`lockAgent`) — a mock of both
+ * attaches them while the seam is installed (S1 selects the standing in the one SELECT both share).
+ */
 const h = vi.hoisted(() => ({ standings: new Map<string, unknown>(), on: false }));
 vi.mock("../../src/agents/store.ts", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../src/agents/store.ts")>();
@@ -53,6 +57,10 @@ vi.mock("../../src/agents/store.ts", async (importOriginal) => {
     lockAgent: async (...args: Parameters<typeof real.lockAgent>) => {
       const row = await real.lockAgent(...args);
       return h.on ? { ...row, external: h.standings.get(row.id) ?? null } : row;
+    },
+    readOwnedAgent: async (...args: Parameters<typeof real.readOwnedAgent>) => {
+      const row = await real.readOwnedAgent(...args);
+      return h.on && row !== null ? { ...row, external: h.standings.get(row.id) ?? null } : row;
     },
   };
 });
@@ -171,6 +179,54 @@ describe("让它处理 through the route", () => {
     await db.query("update agents set paused = true where principal_id = $1", [w.x.id]);
     const paused = await post(w.owner, w.x.id, "release", [{ id: item.id, revision: 1 }]);
     expect([paused.status, (paused.json as unknown as { error: string }).error]).toEqual([409, "agent_paused"]);
+    expect((await db.query("select state from external_waiting where id = $1", [item.id])).rows).toEqual([{ state: "open" }]);
+  });
+});
+
+describe("IN-SITE AGENTS ARE UNTOUCHED by the release route", () => {
+  /** Every statement sent to the database while `fn` runs (ids masked), and its result. */
+  async function recorded<T>(fn: () => Promise<T>): Promise<{ texts: string[]; out: T }> {
+    const texts: string[] = [];
+    const original = pg.Client.prototype.query;
+    pg.Client.prototype.query = function (this: pg.Client, ...args: unknown[]) {
+      const q = args[0] as string | { text?: string } | undefined;
+      const text = typeof q === "string" ? q : q?.text;
+      if (typeof text === "string") texts.push(text.replace(/s+/g, " ").trim());
+      return (original as (...a: unknown[]) => unknown).apply(this, args);
+    } as typeof original;
+    try {
+      return { out: await fn(), texts };
+    } finally {
+      pg.Client.prototype.query = original;
+    }
+  }
+
+  it("a release addressed to a PAUSED in-site Agent answers 200, every item gone — the same statements, text for text and as many row locks, with the seam absent and installed; none touches a 留言 table or the Agent's row lock", async () => {
+    const w = await world();
+    await leave(w);
+    const item = (await list(w.owner, w.x.id)).json.items[0]!;
+    const z = (await mustCreateAgent(app, w.owner, { handle: `wrq${n}${Math.floor(Math.random() * 1e6)}` })) as { id: string };
+    await db.query("update agents set paused = true where principal_id = $1", [z.id]);
+    const body = { items: [{ id: item.id, revision: 1 }, { id: randomUUID(), revision: 1 }] };
+    const press = () => api<{ items: Array<{ id: string; outcome: string }> }>(app, w.owner, "POST", `/api/agents/${z.id}/waiting/release`, body);
+    await press(); // warm (sessions, limits): the two compared presses start alike
+    const absent = await recorded(press);
+    const installed = await recorded(() => withSeam(press));
+    const gone = { items: body.items.map((i) => ({ id: i.id, outcome: "gone", runId: null })) };
+    expect([absent.out.status, absent.out.json]).toEqual([200, gone]);
+    expect([installed.out.status, installed.out.json]).toEqual([200, gone]);
+    expect(installed.texts).toEqual(absent.texts);
+    expect(installed.texts.filter((s) => /for update|for share|for key share/i.test(s))).toEqual(absent.texts.filter((s) => /for update|for share|for key share/i.test(s)));
+    expect(installed.texts.some((s) => s.includes("external_waiting") || s.includes("external_release"))).toBe(false);
+    // The list too: the same statements and the same answer.
+    const read = () => api<ListReply>(app, w.owner, "GET", `/api/agents/${z.id}/waiting`);
+    await read();
+    const listAbsent = await recorded(read);
+    const listInstalled = await recorded(() => withSeam(read));
+    expect(listInstalled.out.json).toEqual({ form: null, releasable: false, formLine: null, items: [] });
+    expect(listAbsent.out.json).toEqual(listInstalled.out.json);
+    expect(listInstalled.texts).toEqual(listAbsent.texts);
+    // X's item, addressed to Z, untouched.
     expect((await db.query("select state from external_waiting where id = $1", [item.id])).rows).toEqual([{ state: "open" }]);
   });
 });

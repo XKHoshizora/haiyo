@@ -6,7 +6,19 @@ import { lockAgent } from "../store.ts";
 import { owedOf } from "../../errands/engine.ts";
 import type { ErrandStep, ReportKind } from "../../errands/types.ts";
 import { queueRun, RUN_COLUMNS, toWireRun, type Announced, type Askers, type Caller, type RunRow, type TriggeredBy } from "../runs.ts";
-import { parseStanding, standingOf, writeAsks, type Ask, type ErrandTuple, type ExternalSeam, type ExternalStanding, type WaitingCall, type WaitingNotice, type WaitingResult } from "./authority.ts";
+import {
+  parseStanding,
+  standingOf,
+  writeAsks,
+  type Ask,
+  type ErrandTuple,
+  type ExternalSeam,
+  type ExternalStanding,
+  type WaitingCall,
+  type WaitingNotice,
+  type WaitingResult,
+  type WithStanding,
+} from "./authority.ts";
 
 /**
  * 留言 — a call to an external Agent that will not run automatically (external Agents design 2026-12-01, revision 4, §2.6, §2.3, §8.3,
@@ -425,19 +437,22 @@ async function takeShown(t: Tx, it: ItemRow, shown: number, state: "claimed" | "
  * Each item released is recorded (`external_releases`, made with the first item it takes; `external_release_items`: the revision, the
  * calls authorised, the history shown) and its run made at once when the Agent has no active run in that conversation (`startRelease`),
  * else when that run ends (`startPendingIn`). An item past its seven days, or an errand's whose errand no longer listens, expires
- * instead. Without a seam, or for an in-site Agent, there are no items: every one is `gone`, nothing locked or written. The caller holds no
+ * instead. IN-SITE AGENTS ARE UNTOUCHED: whether the Agent is external is decided from the row the caller already holds (`held`: the
+ * route's `readOwnedAgent`, which carries S1's standing as `lockAgent` does), before any statement — without a seam, or for an in-site
+ * Agent, every item is `gone` and nothing is read, locked or written (paused or not: the answer it gave before S4). The caller holds no
  * conversation's row.
  */
 export async function releaseWaiting(
   t: Tx,
   ownerId: string,
-  agentId: string,
+  held: { id: string } & WithStanding,
   seam: ExternalSeam | undefined,
   shown: readonly Shown[],
   act: ReleaseAct,
 ): Promise<{ items: ItemResult[]; queued: Announced[] }> {
   const gone = (): { items: ItemResult[]; queued: Announced[] } => ({ items: [...new Set(shown.map((s) => s.id))].map((id) => ({ id, outcome: "gone", runId: null })), queued: [] });
-  if (seam === undefined) return gone();
+  if (standingOf(held, seam) === null) return gone();
+  const agentId = held.id;
   const convs = await t.query<{ conversation_id: string }>(
     "select distinct conversation_id from external_waiting where id = any($1::uuid[]) and agent_id = $2 order by conversation_id",
     [[...new Set(shown.map((s) => s.id))], agentId],
@@ -498,15 +513,16 @@ export async function releaseWaiting(
 
 /**
  * 全部让它处理 by a schedule tick (`owner_schedule`, §8.3: "处理当时所有的留言，就像你按了全部让它处理"): every open item of the Agent at
- * its revision now. The same refusals as `releaseWaiting`, read under the Agent's row (paused, deleted, a reduced form: 409). For S2's
- * tick.
+ * its revision now. The same refusals as `releaseWaiting`, read under the Agent's row (paused, deleted, a reduced form: 409); for an
+ * in-site Agent (decided from `held`, as there) nothing at all. For S2's tick.
  */
-export async function releaseAllNow(t: Tx, ownerId: string, agentId: string, seam: ExternalSeam | undefined, act: ReleaseAct = "schedule"): Promise<{ items: ItemResult[]; queued: Announced[] }> {
+export async function releaseAllNow(t: Tx, ownerId: string, held: { id: string } & WithStanding, seam: ExternalSeam | undefined, act: ReleaseAct = "schedule"): Promise<{ items: ItemResult[]; queued: Announced[] }> {
+  if (standingOf(held, seam) === null) return { items: [], queued: [] };
   const { rows } = await t.query<{ id: string; revision: number }>("select id, revision from external_waiting where agent_id = $1 and owner_id = $2 and state = 'open' order by created_at, id", [
-    agentId,
+    held.id,
     ownerId,
   ]);
-  return releaseWaiting(t, ownerId, agentId, seam, rows, act);
+  return releaseWaiting(t, ownerId, held, seam, rows, act);
 }
 
 /** 忽略 (§8.4): the items shown, at the revisions shown, set aside — allowed in every form. A later call stays waiting (`takeShown`). */

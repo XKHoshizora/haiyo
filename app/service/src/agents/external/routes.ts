@@ -6,8 +6,8 @@ import { perPrincipalLimit } from "../../limits.ts";
 import { uuidParam } from "../../schemas.ts";
 import { requirePrincipal } from "../../session.ts";
 import { readOwnedAgent } from "../store.ts";
-import type { ExternalSeam, WithExternal } from "./authority.ts";
-import { dismissWaiting, listWaiting, OPEN_ITEMS_FUSE, releaseWaiting, standingNow, WAITING_COPY } from "./waiting.ts";
+import { standingOf, type ExternalSeam, type WithExternal } from "./authority.ts";
+import { dismissWaiting, listWaiting, OPEN_ITEMS_FUSE, releaseWaiting, WAITING_COPY } from "./waiting.ts";
 
 const empty = z.object({});
 const idParams = z.object({ id: uuidParam });
@@ -58,7 +58,8 @@ export function registerExternalRoutes(app: FastifyInstance, o: { seam?: () => E
     await readLimit(req, me.id);
     const agent = await readOwnedAgent(db, me.id, req.params.id);
     if (!agent) throw notFound();
-    const standing = await standingNow(db, seamOf(), agent.id);
+    // The standing on the row read (S1: `readOwnedAgent` carries it as `lockAgent` does): no statement more for an in-site Agent.
+    const standing = standingOf(agent, seamOf());
     const reduced = standing !== null && standing.form !== "full";
     return {
       form: standing?.form ?? null,
@@ -74,8 +75,9 @@ export function registerExternalRoutes(app: FastifyInstance, o: { seam?: () => E
     const result = await db.tx(async (t) => {
       const agent = await readOwnedAgent(t, me.id, req.params.id);
       if (!agent) throw notFound();
-      // Deleted, paused, the form and the binding: read by `releaseWaiting` under the Agent's row (nothing can change them meanwhile).
-      return releaseWaiting(t, me.id, agent.id, seamOf(), req.body.items, "release");
+      // External or in-site: decided by `releaseWaiting` from this row, before anything else (an in-site Agent: every item gone, nothing
+      // more read or locked — as before S4). Deleted, paused, the form and the binding of an external one: read under its locked row.
+      return releaseWaiting(t, me.id, agent, seamOf(), req.body.items, "release");
     });
     for (const run of result.queued) app.agentPort.announce(run);
     return { items: result.items };
