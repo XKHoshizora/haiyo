@@ -358,6 +358,12 @@ const VAULT_ROWS = `select note_kind as kind, note_id::text as id, how, revision
         order by note_kind, note_id for update`;
 const VAULT_ANSWER = `update errand_notes en set how = $4, revision = $5 from unnest($2::text[], $3::uuid[]) as x (kind, id)
         where en.errand_id = $1 and en.note_kind = x.kind and en.note_id = x.id`;
+/** S5 fix round 1 #10: `VAULT_ANSWER` at each note's recorded offer (`$6`, deliver.ts `VAULT_OFFER`; deliver.ts `vaultOfferKey`), else `$5`. */
+const VAULT_UNDO_AT_OFFER = `update errand_notes en set how = $4,
+            revision = coalesce((select split_part(k.key, ':', 5)::int from errand_marks k
+                                  where starts_with(k.key, $6 || en.errand_id::text || ':' || en.note_kind || ':' || en.note_id::text || ':') limit 1), $5)
+          from unnest($2::text[], $3::uuid[]) as x (kind, id)
+        where en.errand_id = $1 and en.note_kind = x.kind and en.note_id = x.id`;
 
 /** Thrown inside `answerVault`'s transaction to roll back everything it wrote (an extension that could not pass). */
 const UNANSWERED = new Error("errands: the vault answer could not be applied");
@@ -477,15 +483,26 @@ export async function answerVault(
       // A 不说 with the consent stays on the card it was answered from (fix round 1, #5: `unsaid` at that card's revision; the card lists
       // `unsaid` at its own revision only). A 说 is staged above the errand's revision (published by the extension's post, D7).
       const at = say ? e.revision + 1 : sent !== null ? sent.revision : e.revision;
-      await t.query(VAULT_ANSWER, [errandId, targets.map((r) => r.kind), targets.map((r) => r.id), say ? "said" : "unsaid", at]);
+      // S5 fix round 1 #10: a 不说 sent without the card's revision (milestone 2's wire, an older client) undoes a 说 on the card that offered
+      // it — `unsaid` at the recorded offer, else at the revision as before.
+      const undoByOffer = exact && !say && sent === null;
+      await t.query(undoByOffer ? VAULT_UNDO_AT_OFFER : VAULT_ANSWER, [
+        errandId,
+        targets.map((r) => r.kind),
+        targets.map((r) => r.id),
+        say ? "said" : "unsaid",
+        at,
+        ...(undoByOffer ? [VAULT_OFFER] : []),
+      ]);
       // S5 K1 (S4 re-review #5): with the consent, the card a 说 was pressed on is recorded apart from `at` (the revision that releases it,
       // which is above that card's + 1 once the thread moved on), so the `said` stays on the card it was answered from; a 不说 (`unsaid` at
-      // the card's own revision) needs none. Any older record of these notes goes. One statement.
-      if (sent !== null) {
+      // the card's own revision) needs none. Any older record of these notes goes (fix round 1 #10: on every answer once the card carries
+      // versions, a 不说 without the card's revision too). One statement.
+      if (sent !== null || undoByOffer) {
         await t.query(
           `with gone as (delete from errand_marks k using unnest($1::text[]) as p (prefix) where starts_with(k.key, p.prefix) and not (k.key = any($2::text[])))
            insert into errand_marks (key) select unnest($2::text[]) on conflict (key) do nothing`,
-          [targets.map((r) => vaultOfferPrefix(errandId, r.kind, r.id)), say ? targets.map((r) => vaultOfferKey(errandId, r.kind, r.id, sent.revision)) : []],
+          [targets.map((r) => vaultOfferPrefix(errandId, r.kind, r.id)), say && sent !== null ? targets.map((r) => vaultOfferKey(errandId, r.kind, r.id, sent.revision)) : []],
         );
       }
       changed = targets.length;
