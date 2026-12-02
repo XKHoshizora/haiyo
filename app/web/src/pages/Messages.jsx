@@ -204,6 +204,8 @@ function Body({ msg, conv, agent, onJump }) {
 
 /** A text the service refused because one of its picked mentions is no longer here (`bad_mentions`): 改一下 puts it back. */
 export const STALE_MENTION_TEXT = "有一个 @ 的对象已经不在这里了，改一下再发。";
+/** Why 编辑 on a failed album waits: what it gives back goes into an empty composer only. */
+export const REVISE_WAITS_TEXT = "输入框清空后才能编辑";
 
 /** How the line under a reply says the thinking level its run was sent: the Agent form's words. */
 const levelWords = (level) => (level === "none" ? "不思考" : `思考：${levelLabel(level)}`);
@@ -327,6 +329,13 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
     if (block) dispatch({ type: "toast", text: block.text });
     else actions.retrySend(msg.clientTxn);
   };
+  // 编辑 on a failed album or staged file: it goes back into the composer (after the sender's lookup); what kept it says so.
+  const revise = async () => {
+    const res = await actions.reviseFailed(msg.clientTxn);
+    if (res && !res.ok && res.error?.code !== "stale") {
+      dispatch({ type: "toast", text: res.error?.code === "composer_busy" ? REVISE_WAITS_TEXT : failureText(res.error) });
+    }
+  };
   const stamp = (
     <time dateTime={msg.createdAt ?? undefined} title={msg.atTitle || undefined}>
       {msg.at}
@@ -361,7 +370,33 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
         <div className="msg-foot">
           {agent && msg.stopped && <Tag tone="muted">已停止</Tag>}
           {agent && msg.truncated && <Tag tone="muted">已截断</Tag>}
-          {msg.status === "failed" ? (
+          {msg.status === "failed" && Array.isArray(msg.offers) ? (
+            // A failed album, or a failed staged file (design 2026-12-01 §5): why (an album's refusal counted by state), and only what
+            // its entry offers — 重试 where sending it again can go, 编辑 (back into the composer, once it is empty) where it would be
+            // refused the same way, and 删除.
+            <>
+              <span className="failed">
+                <CircleAlert size={14} aria-hidden="true" /> 发送失败，未发布
+              </span>
+              <span className="muted">{msg.failure ?? (msg.error?.code === "bad_mentions" ? STALE_MENTION_TEXT : failureText(msg.error))}</span>
+              {msg.offers.includes("retry") && (
+                <Btn small onClick={retry}>
+                  <RotateCw size={14} aria-hidden="true" /> 重试
+                </Btn>
+              )}
+              {msg.offers.includes("revise") && (
+                <Btn small disabled={!msg.reviseReady} reason={REVISE_WAITS_TEXT} onClick={revise}>
+                  编辑
+                </Btn>
+              )}
+              {msg.offers.includes("discard") && (
+                <Btn small onClick={() => actions.discardFailed(msg.clientTxn)}>
+                  删除
+                </Btn>
+              )}
+              {!msg.reviseReady && msg.offers.includes("revise") && <span className="muted">{REVISE_WAITS_TEXT}</span>}
+            </>
+          ) : msg.status === "failed" ? (
             <>
               <span className="failed">
                 <CircleAlert size={14} aria-hidden="true" /> 发送失败，未发布

@@ -426,6 +426,69 @@ describe("the chips and the quote belong to their conversation", () => {
   });
 });
 
+describe("a failed album's foot: why, and what it offers (design §5)", () => {
+  /** Two chips uploaded and words typed, then 发送 (the site allowing ten). */
+  const sendTwo = async (uploads, words = "两个") => {
+    await openChat("小安");
+    await pick([fakeFile("a.txt", 5), fakeFile("b.txt", 5)]);
+    await act(async () => (uploads.finish(0), uploads.finish(1)));
+    await flush();
+    await type(words);
+    fireEvent.click(sendButton());
+    await flush();
+  };
+  const foot = () => mine()[0].querySelector(".msg-foot");
+  const footButton = (name) => within(foot()).queryByRole("button", { name });
+
+  it("attachment_unavailable with files already sent: how many, 编辑 and 删除, and no 重试 (it would send nothing)", async () => {
+    const ids = [
+      { id: ATT(1).id, state: "sent" },
+      { id: ATT(2).id, state: "sent" },
+    ];
+    const sendAlbum = vi.fn(async () => Promise.reject(apiError(400, "attachment_unavailable", null, { ids })));
+    const { api, uploads } = await openApp({ perMessage: 10, api: { sendAlbum } });
+    await sendTwo(uploads);
+    expect(foot().textContent).toContain("2 个附件已在另一条消息里发出");
+    expect(footButton(/重试/)).toBeNull();
+    expect(footButton("编辑").disabled).toBe(false);
+    fireEvent.click(footButton("删除"));
+    await flush();
+    expect(mine()).toHaveLength(0);
+    expect(api.sendAlbum).toHaveBeenCalledTimes(1);
+  });
+
+  it("refused (409) while the next words were typed: 编辑 waits; once the box is cleared it is offered, and the album comes back", async () => {
+    let refuse;
+    const sendAlbum = vi.fn(() => new Promise((_, reject) => (refuse = reject)));
+    const { uploads } = await openApp({ perMessage: 10, api: { sendAlbum } });
+    await sendTwo(uploads, "第一条");
+    await type("下一条");
+    await act(async () => refuse(apiError(409, "albums_unavailable")));
+    await flush();
+    expect(foot().textContent).toContain("暂时不能一次发多个附件，内容都还在");
+    expect(footButton(/重试/)).toBeNull();
+    expect(footButton("编辑").disabled).toBe(true);
+    await type("");
+    expect(footButton("编辑").disabled).toBe(false);
+    fireEvent.click(footButton("编辑"));
+    await flush();
+    expect(chips().map((li) => li.querySelector(".staging-name").textContent)).toEqual(["a.txt", "b.txt"]);
+    expect(box().value).toBe("第一条");
+    expect(mine()).toHaveLength(0);
+  });
+
+  it("a lost answer the lookup did not find: 重试 (the same album again) and 删除, no 编辑", async () => {
+    const sendAlbum = vi.fn().mockRejectedValueOnce(apiError(0, "network_error")).mockImplementation(() => new Promise(() => {}));
+    const { uploads } = await openApp({ perMessage: 10, api: { sendAlbum } });
+    await sendTwo(uploads);
+    expect(footButton("编辑")).toBeNull();
+    expect(footButton("删除")).not.toBeNull();
+    fireEvent.click(footButton(/重试/));
+    await flush();
+    expect(sendAlbum.mock.calls[1][1]).toEqual(sendAlbum.mock.calls[0][1]);
+  });
+});
+
 describe("a failed album found stored after signing in again", () => {
   it("the sender's lookup is asked once the conversations have loaded again: the album becomes the message", async () => {
     const stored = album(D1, 4, ME_ID, [{ ...ATT(1), name: "a.txt", size: 5 }, { ...ATT(2), name: "b.txt", size: 5 }], "两个");
