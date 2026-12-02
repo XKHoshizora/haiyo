@@ -23,7 +23,7 @@ import { resolveModel, type Resolved } from "../models/resolve.ts";
 import { ASK_AGENT } from "./tools/ask.ts";
 import { toldHits, toldPassage } from "./tools/elsewhere.ts";
 import { RunRefs } from "./tools/refs.ts";
-import type { RunScope } from "./tools/index.ts";
+import { CONSULT_OWNER, type RunScope } from "./tools/index.ts";
 import { KeyUnreadableError } from "../providers/crypto.ts";
 import { markToolsOff, markToolsOn } from "../providers/store.ts";
 import type { Hub } from "../sync/hub.ts";
@@ -1431,6 +1431,8 @@ export class DbAgentPort implements AgentPort {
       // system text). Never anything but its owner's own reply to their own words in its own conversation.
       const ask = mayAsk(config, agent, place, state);
       let asking = false;
+      // Milestone 2 (R2 fix round 1, finding 10): whether the toolbox offered `consult_owner` (Y's lifted answer) — its passage then.
+      let consulting = false;
       // Errands (B6b): Y's answer in the errand's conversation — a social reply with one line of whose Agent asks for whom
       // (`askedByOf`, plan D28) and no `read_file`.
       const answering = social && state.errand_step === "answer" && errand !== null;
@@ -1447,7 +1449,7 @@ export class DbAgentPort implements AgentPort {
         (mark: string, speakers: readonly Speaker[]): SystemText => {
           const said: ToolsPrompt = offered && asking ? { ...(web !== undefined ? { web } : {}), ask: true } : offered && web !== undefined ? { web } : offered;
           // Y's answer in an errand's conversation is offered no `read_file` (B6b): its passage does not name it.
-          const tools: ToolsPrompt = offered && answering ? { ...(typeof said === "object" ? said : {}), noFile: true } : said;
+          const tools: ToolsPrompt = offered && answering ? { ...(typeof said === "object" ? said : {}), noFile: true, ...(consulting ? { consult: true as const } : {}) } : said;
           const text = scene
             ? groupSystemText({ ...agent, bare }, { displayName }, withRoster(scene, speakers), now, config.siteTimezone, mark, unasked, notes, told === null ? tools : "told", replyLanguage, calls.length)
 
@@ -1512,6 +1514,7 @@ export class DbAgentPort implements AgentPort {
       if (offer !== null && offer.tools.length === 0) offer = null;
       web = offer?.web;
       asking = ask && offer?.ask === true;
+      consulting = offer?.tools.some((t) => t.name === CONSULT_OWNER) === true;
       // Only a reply offered tools says its language (`REPLY_LANGUAGE`), and not one nobody called for. The message answered: in
       // the Agent's own conversation its owner's latest at or before what the run covers; in a group the latest call it answers.
       if (offer !== null && !unasked) {

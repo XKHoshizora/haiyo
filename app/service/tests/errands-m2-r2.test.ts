@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { postAsAgent, type StepPost } from "../src/agents/conversation.ts";
 import { createAgentPort } from "../src/agents/port-impl.ts";
-import { STEP_TURN } from "../src/agents/runtime/prompt.ts";
+import { CONSULT_ALSO, STEP_TURN } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker } from "../src/agents/runtime/worker.ts";
 import { CONSULT_OWNER, createToolbox } from "../src/agents/tools/index.ts";
 import type { Config } from "../src/config.ts";
@@ -486,6 +486,7 @@ describe("R2 (D4): consult_owner for the step and the answer", () => {
 
   test("Y's answer: offered consult_owner lifted; clamped, exactly milestone 1's tools", async () => {
     const tools: Record<string, string[]> = {};
+    const systems: Record<string, string> = {};
     for (const [tag, built] of [["lifted", LIFTED], ["clamped", CLAMPED]] as const) {
       const a = await signUp(app, `r2aa_${tag}`);
       const b = await signUp(app, `r2ab_${tag}`);
@@ -501,10 +502,15 @@ describe("R2 (D4): consult_owner for the step and the answer", () => {
       r.gateway.reply("好。");
       expect(await r.worker.runOnce()).toBe(true);
       tools[tag] = (r.gateway.calls[0]?.tools ?? []).map((t) => t.name);
+      systems[tag] = r.gateway.calls[0]?.system ?? "";
       await dropQueued(e.errand.id);
     }
     expect(tools.lifted).toEqual([...tools.clamped!, CONSULT_OWNER]);
     expect(tools.clamped).not.toContain(CONSULT_OWNER);
+    // (Fix round 1, finding 10: the system text follows the offer — lifted, the tools passage names consult_owner after the others; clamped
+    // it says nothing of it, milestone 1's passage.)
+    expect(systems.lifted).toContain(CONSULT_ALSO);
+    expect(systems.clamped).not.toContain(CONSULT_OWNER);
   });
 });
 
