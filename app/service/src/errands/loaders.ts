@@ -64,6 +64,11 @@ export interface ReportLoad {
    * with no caption, a system line — is passed over, never withheld). The report run records it as what its row covers.
    */
   endpoint: number;
+  /**
+   * Milestone 2 (R1, D12), `whole` only: nothing readable is left of the range after `endpoint` (then `endpoint` is `upTo`) — this page is
+   * the report's last. Not whole: always true (milestone 1's range is one call; what does not fit is owed as a late report).
+   */
+  last: boolean;
 }
 
 /** The largest bigint: "no such seq" in a bound below. */
@@ -110,7 +115,7 @@ const reportEndSql = (p: string): string => `coalesce(${p}.upto_seq,
     ${OPENING_MESSAGE} - 1, 0)`;
 
 /** Where the initiator's latest report ended (`reportEndSql`); null when it has written none. */
-async function initiatorSince(q: Queryable, errandId: string): Promise<number | null> {
+export async function initiatorSince(q: Queryable, errandId: string): Promise<number | null> {
   const prev = await q.query<{ since: string }>(
     `select ${reportEndSql("p")}::text as since
        from errands e join errand_reports p on p.errand_id = e.id and p.side = 'initiator'
@@ -132,16 +137,19 @@ async function initiatorSince(q: Queryable, errandId: string): Promise<number | 
  * `oweUnread`), so that `endpoint` never passes a message the model was not given. Only a range's first message too heavy alone is given
  * cut (its beginning, to the weight), or the range could never move. System lines, fixed messages and the files themselves are never read;
  * nor is anything outside S. Only the initiator's side: the disclosed set is the asker's (fix round 4, item 2).
+ *
+ * Milestone 2 (R1, D12), `whole`: the range is read WHOLE, a page at a time (`reportPage`): the page after `after` (null: from the
+ * errand's opening — a final; the previous report's endpoint — a late; where the obligation's previous page ended — a later page,
+ * `pageBefore`), to `maxWeight`, with `last` when nothing readable is left to `upTo`. Nothing of the range is left for another report.
+ * Without `whole`, milestone 1's statements exactly.
  */
-export async function loadReport(
-  q: Queryable,
-  o: { errandId: string; revision: number; conversationId: string; side: "initiator"; upTo: number; maxWeight: number },
-): Promise<ReportLoad> {
+export async function loadReport(q: Queryable, o: ReportRange | (ReportRange & { whole: true; after: number | null })): Promise<ReportLoad> {
   // Fix round 4, item 2: the disclosed set read here is the ASKER's (A's listed notes, A's instructions). At M1 only X reports; Y's end
   // report (B9y, M2) is given the thread and Y's persona only (v2 §3.6), never this — a target side is refused before anything is read.
   if (o.side !== "initiator") throw new Error("loadReport: only the initiator's report reads the asker's disclosed set (a target report is B9y, M2)");
   const disclosed = await disclosedSet(q, o.errandId, { revision: o.revision });
   const since = await initiatorSince(q, o.errandId);
+  if ("whole" in o) return { disclosed, since, ...(await reportPage(q, o)) };
   const LIMIT = 500;
   const { rows } = await q.query<{ seq: string; who: ReportTurn["from"]; text: string | null; caption: boolean }>(
     `select m.seq::text as seq, m.body ->> 'text' as text, m.kind = 'file' as caption,
@@ -177,7 +185,113 @@ export async function loadReport(
     } else endpoint = seq - 1;
     break;
   }
-  return { disclosed, thread, since, endpoint };
+  return { disclosed, thread, since, endpoint, last: true };
+}
+
+/** What `loadReport` is asked for: an errand's X report at a revision, its range up to `upTo`, a page of at most `maxWeight`. */
+export interface ReportRange {
+  errandId: string;
+  revision: number;
+  conversationId: string;
+  side: "initiator";
+  upTo: number;
+  maxWeight: number;
+}
+
+/** A page of a report's range (`reportPage`): its messages, the endpoint of what it gave, whether it is the range's last. */
+type Page = Pick<ReportLoad, "thread" | "endpoint" | "last">;
+
+/**
+ * Milestone 2 (R1; D12, "the whole outcome, paged"): ONE page of report range `o` — the thread's readable messages (as milestone 1 reads
+ * them: `READABLE`, `IN_THREAD`, through `withoutLinksAndCalls`) after `o.after` (null: from the errand's opening) up to `o.upTo`, oldest
+ * first, until their weight reaches `o.maxWeight` (a page's first message too heavy alone is given cut, as milestone 1 gives it, so the
+ * range always moves). `endpoint` never passes a message the page was not given; `last` when nothing readable is left after it to `upTo`
+ * (then the endpoint is `upTo`: the report covers its whole range). Read in batches, so no row cap cuts a range.
+ */
+async function reportPage(q: Queryable, o: ReportRange & { after: number | null }): Promise<Page> {
+  const BATCH = 200;
+  const thread: ReportTurn[] = [];
+  let used = 0;
+  let after = o.after;
+  for (;;) {
+    const { rows } = await q.query<{ seq: string; who: ReportTurn["from"]; text: string | null; caption: boolean }>(
+      `select m.seq::text as seq, m.body ->> 'text' as text, m.kind = 'file' as caption,
+              case when m.sender_id = e.initiator_id then 'you' when m.sender_id = e.target_id then 'them'
+                   when m.sender_id = e.owner_id then 'your_owner' else 'their_owner' end as who
+         from errands e
+         join messages m on m.conversation_id = e.conversation_id
+        where e.id = $1 and m.conversation_id = $2 and m.seq <= $3 and ($4::bigint is null or m.seq > $4::bigint)
+          and ${READABLE("m")}
+          and ${IN_THREAD("m")}
+        order by m.seq
+        limit ${BATCH}`,
+      [o.errandId, o.conversationId, o.upTo, after],
+    );
+    for (const m of rows) {
+      const seq = Number(m.seq);
+      const text = withoutLinksAndCalls(m.text ?? "").trim();
+      if (text === "") continue;
+      const left = o.maxWeight - used;
+      const caption = m.caption ? { caption: true as const } : {};
+      if (weight(text) <= left) {
+        thread.push({ from: m.who, text, seq, ...caption });
+        used += weight(text);
+        continue;
+      }
+      if (thread.length === 0) {
+        // Too heavy alone: its beginning, to the weight; the page ends with it.
+        thread.push({ from: m.who, text: cutToWeight(text, left).trim(), seq, ...caption });
+        const more = await readableAfter(q, o, seq);
+        return { thread, endpoint: more ? seq : o.upTo, last: !more };
+      }
+      // It starts the next page: this one ends just before it.
+      return { thread, endpoint: seq - 1, last: false };
+    }
+    if (rows.length < BATCH) return { thread, endpoint: o.upTo, last: true };
+    after = Number(rows.at(-1)!.seq);
+  }
+}
+
+/** Whether report range `o` holds a readable message with something in it after `seq` (to `o.upTo`): `reportPage`'s reading. */
+async function readableAfter(q: Queryable, o: ReportRange, seq: number): Promise<boolean> {
+  let after = seq;
+  for (;;) {
+    const { rows } = await q.query<{ seq: string; text: string | null }>(
+      `select m.seq::text as seq, m.body ->> 'text' as text
+         from errands e
+         join messages m on m.conversation_id = e.conversation_id
+        where e.id = $1 and m.conversation_id = $2 and m.seq <= $3 and m.seq > $4::bigint
+          and ${READABLE("m")}
+          and ${IN_THREAD("m")}
+        order by m.seq
+        limit 100`,
+      [o.errandId, o.conversationId, o.upTo, after],
+    );
+    if (rows.some((m) => withoutLinksAndCalls(m.text ?? "").trim() !== "")) return true;
+    if (rows.length < 100) return false;
+    after = Number(rows.at(-1)!.seq);
+  }
+}
+
+/**
+ * Milestone 2 (R1; D12): the page of a report obligation that report run `runId` continues — the latest other report run of the same
+ * errand, Agent, kind and endpoint (`covers_seq`: one obligation's runs share it) whose page was posted (its running summary on the run,
+ * `errand_basis`, and its page's endpoint, `errand_thread_seq`, short of what it covers) — or null when the run is the obligation's first
+ * page. `after`: where this run's page begins; `summary`: what the pages before it came to (X's own earlier answer, never logged).
+ */
+export async function pageBefore(q: Queryable, runId: string): Promise<{ after: number; summary: string } | null> {
+  const { rows } = await q.query<{ after: string; summary: string }>(
+    `select p.errand_thread_seq::text as after, p.errand_basis as summary
+       from agent_runs r
+       join agent_runs p on p.errand_id = r.errand_id and p.agent_id = r.agent_id and p.errand_step = 'report'
+                        and p.errand_report = r.errand_report and p.covers_seq = r.covers_seq and p.id <> r.id
+      where r.id = $1 and r.errand_step = 'report' and p.errand_basis is not null and p.errand_thread_seq < p.covers_seq
+      order by p.errand_thread_seq desc, p.created_at desc, p.id desc
+      limit 1`,
+    [runId],
+  );
+  const p = rows[0];
+  return p ? { after: Number(p.after), summary: p.summary } : null;
 }
 
 /**
