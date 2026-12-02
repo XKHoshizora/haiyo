@@ -310,9 +310,11 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
     // pairs cannot both take the day's last unit (the draft this transaction writes counts as promised for the next).
     if (cross && continuing === null && (await threadsReached(t, config, ask.ownerId, targetOwner, new Date()))) return { state: "limit" };
     // Milestone 2 (S5, §5), once steps are built: B's answer threshold read at the ask, under both accounts' rows — while A's use of B's
-    // others' points today is at it (`askerAdmissible`, an answer), Y could not answer: no thread is started, and none extended, that would
-    // only end at Y's first turn → `limit` (stored, said so), nothing written. As shipped no statement is added.
-    if (cross && (deps.built?.steps ?? BUILT.steps) && (await askerAdmissible(t, config, { ownerId: ask.ownerId, targetOwnerId: targetOwner }, new Date(), { built: deps.built ?? BUILT })) !== "ok") {
+    // others' points today is at it (`askerAdmissible`, an answer), Y could not answer: no thread is started that would only end at Y's first
+    // turn → `limit` (stored, said so), nothing written. An extension of X's open thread is not refused here (fix round 1 #5): it is X's, on
+    // A's points, and an answer of Y's admitted below the threshold may still be running — the share is read where Y's next answer is
+    // admitted, which stops the thread saying so (`stopByLimit`, `share`). As shipped no statement is added.
+    if (cross && thread?.state !== "open" && (deps.built?.steps ?? BUILT.steps) && (await askerAdmissible(t, config, { ownerId: ask.ownerId, targetOwnerId: targetOwner }, new Date(), { built: deps.built ?? BUILT })) !== "ok") {
       return { state: "limit" };
     }
     if (cross ?(await calledLastMinute(t, ask.ownerId)) >= config.agentCallerRunsPerMinute : await overLaneLimit(t, ask.ownerId, "own", config)) {
