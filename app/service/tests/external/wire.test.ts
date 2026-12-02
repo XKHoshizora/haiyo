@@ -1,0 +1,415 @@
+import pg from "pg";
+import { afterEach, describe, expect, it } from "vitest";
+import type { WithExternal } from "../../src/agents/external/authority.ts";
+import { standingSql } from "../../src/agents/external/kind.ts";
+import { createWaitingSeam } from "../../src/agents/external/waiting.ts";
+import { externalViewSql } from "../../src/agents/routes.ts";
+import { writeAsks, type Ask } from "../../src/agents/external/authority.ts";
+import { lockConversation } from "../../src/conversations/store.ts";
+import { appendSystem, companyLine, discloseProcessor, externalLines, renderNotice } from "../../src/conversations/system.ts";
+import { insertMessage } from "../../src/messages/model.ts";
+import { AGENT_PROFILE_COLUMNS, AGENT_PROFILE_JOIN, setExternalWire, type ExternalWire } from "../../src/messages/principals.ts";
+import { api, befriend, group, signUp, type Actor } from "../helpers/actors.ts";
+import { mustCreateAgent, SITE_ENV } from "../helpers/agents.ts";
+import { useApp } from "../helpers/harness.ts";
+import { seedErrand } from "../helpers/errands.ts";
+import { seedSocial } from "../helpers/social.ts";
+
+/**
+ * External Agents, task S8 (design 2026-12-01 revision 4, §3.5, §7, §8.3): what everyone is shown of an external Agent — the mark on its
+ * public profile, the company line in the notices that introduce it (its join, a later joiner's, a social conversation's disclosure, an
+ * errand's card), the processor notice — and what its owner's view and run routes carry. Everything here is behind S8's ONE switch
+ * (`setExternalWire`, messages/principals.ts): off — as in production today — every statement and every wire is as before; on, an in-site
+ * Agent's wire is the same and its statements differ only by the columns that read the mark.
+ */
+
+const { app, db } = useApp({ env: SITE_ENV, agentWorker: false });
+const online = new Set<string>();
+const wire: ExternalWire = { online: (id) => online.has(id) };
+afterEach(() => {
+  setExternalWire(null);
+  online.clear();
+});
+/** `fn` with S8's switch on (the integration's wiring stand-in), off after. */
+async function on<T>(fn: () => Promise<T>): Promise<T> {
+  setExternalWire(wire);
+  try {
+    return await fn();
+  } finally {
+    setExternalWire(null);
+  }
+}
+
+let n = 0;
+const tag = () => `${++n}${Math.floor(Math.random() * 1e6)}`;
+type Product = "claude_code" | "codex" | "antigravity" | "grok";
+interface Ext {
+  id: string;
+  conversationId: string;
+  connectionId: string;
+}
+/** An external Agent of `owner`'s as migration 086 records one (producer `external`, no model, its connection and its `external_agents` row). */
+async function external(owner: Actor, name: string, o: { product?: Product; processor?: string | null; billing?: "key" | "subscription" } = {}): Promise<Ext> {
+  const made = (await mustCreateAgent(app, owner, { handle: `wx${tag()}`, name })) as { id: string; conversationId: string };
+  await db.query("update agents set producer = 'external', model_source = null, site_model_id = null, provider_id = null, provider_model = null where principal_id = $1", [made.id]);
+  const product = o.product ?? "claude_code";
+  const hosted = product === "grok";
+  const c = hosted
+    ? await db.query<{ id: string }>("insert into external_connections (owner_id, kind, oauth_client) values ($1, 'oauth', 'client') returning id", [owner.id])
+    : await db.query<{ id: string }>("insert into external_connections (owner_id, kind, machine, public_key) values ($1, 'connector', 'laptop', 'pk') returning id", [owner.id]);
+  await db.query(
+    "insert into external_agents (agent_id, connection_id, product, family, route, billing, billing_seen, form, processor) values ($1, $2, $3, $4, $5, $6, $7, 'full', $8)",
+    [made.id, c.rows[0]!.id, product, hosted ? "hosted" : "local", hosted ? "mcp" : "cli", hosted ? "vendor" : (o.billing ?? "key"), hosted ? "unknown" : (o.billing ?? "key"), o.processor ?? null],
+  );
+  return { id: made.id, conversationId: made.conversationId, connectionId: c.rows[0]!.id };
+}
+const named = async (who: Actor, name: string) => db.query("update principals set display_name = $2 where id = $1", [who.id, name]);
+const addMember = async (by: Actor, g: string, id: string) => {
+  const r = await api(app, by, "POST", `/api/conversations/${g}/members`, { principalId: id });
+  expect(r.status).toBe(201);
+};
+/** The texts of the system notices of `conversationId` with event `event`, in order. */
+const notices = async (conversationId: string, event: string) =>
+  (await db.query<{ text: string }>("select body ->> 'text' as text from messages where conversation_id = $1 and kind = 'system' and body ->> 'event' = $2 order by seq", [conversationId, event])).rows.map((r) => r.text);
+
+/** Every statement sent to the database while `fn` runs, and its result. */
+async function recorded<T>(fn: () => Promise<T>): Promise<{ texts: string[]; out: T }> {
+  const texts: string[] = [];
+  const original = pg.Client.prototype.query;
+  pg.Client.prototype.query = function (this: pg.Client, ...args: unknown[]) {
+    const q = args[0] as string | { text?: string } | undefined;
+    const text = typeof q === "string" ? q : q?.text;
+    if (typeof text === "string") texts.push(text);
+    return (original as (...a: unknown[]) => unknown).apply(this, args);
+  } as typeof original;
+  try {
+    return { out: await fn(), texts };
+  } finally {
+    pg.Client.prototype.query = original;
+  }
+}
+const locks = (texts: string[]) => texts.filter((s) => /for update|for share|for key share|for no key update/i.test(s));
+
+async function world() {
+  const t = tag();
+  const [owner, mia, ned] = [await signUp(app, `wo${t}`), await signUp(app, `wm${t}`), await signUp(app, `wd${t}`)];
+  await named(owner, "主人甲");
+  await named(mia, "米娅");
+  const g = await group(app, owner, "外接的群", [mia, ned]);
+  return { owner, mia, ned, g };
+}
+
+describe("the mark: the public profile carries 「外接 · {产品}」 (§3.5)", () => {
+  it("members, /api/sync and a message read show an external Agent's mark to every member; an in-site Agent and a person carry no key; off, nobody does", async () => {
+    const w = await world();
+    const x = await external(w.owner, "阿外");
+    const z = (await mustCreateAgent(app, w.owner, { handle: `wz${tag()}` })) as { id: string };
+    await addMember(w.owner, w.g, x.id);
+    await addMember(w.owner, w.g, z.id);
+    const mark = { product: "claude_code", mark: "外接 · Claude Code" };
+    const read = async () => {
+      const members = (await api<{ members: Array<Record<string, unknown>> }>(app, w.mia, "GET", `/api/conversations/${w.g}/members`)).json.members;
+      const sync = (await api<{ principals: Array<Record<string, unknown>> }>(app, w.mia, "GET", "/api/sync")).json.principals;
+      const page = (await api<{ principals: Record<string, Record<string, unknown>> }>(app, w.mia, "GET", `/api/conversations/${w.g}/messages`)).json.principals;
+      const of = (list: Array<Record<string, unknown>>, id: string) => list.find((p) => p.id === id)!;
+      return { members: [of(members, x.id).external, of(members, z.id).external, of(members, w.mia.id).external], sync: [of(sync, x.id).external, of(sync, z.id).external], page: page[x.id]!.external };
+    };
+    expect(await on(read)).toEqual({ members: [mark, undefined, undefined], sync: [mark, undefined], page: mark });
+    expect(await read()).toEqual({ members: [undefined, undefined, undefined], sync: [undefined, undefined], page: undefined });
+  });
+
+  it("IN-SITE AGENTS ARE UNCHANGED: members, /api/sync and a message read of a world of in-site Agents answer the same with the switch off and on; the statements are the same in number and locks, and differ only by the profile's columns and join", async () => {
+    const w = await world();
+    const z = (await mustCreateAgent(app, w.owner, { handle: `wz${tag()}` })) as { id: string };
+    await addMember(w.owner, w.g, z.id);
+    const base = { columns: AGENT_PROFILE_COLUMNS, join: AGENT_PROFILE_JOIN };
+    const turnedOn = await on(async () => ({ columns: AGENT_PROFILE_COLUMNS, join: AGENT_PROFILE_JOIN }));
+    expect(turnedOn.columns).not.toBe(base.columns);
+    for (const path of [`/api/conversations/${w.g}/members`, "/api/sync", `/api/conversations/${w.g}/messages`]) {
+      const call = () => api(app, w.mia, "GET", path);
+      await call();
+      const off = await recorded(call);
+      const onn = await on(() => recorded(call));
+      expect([path, onn.out.status, onn.out.json]).toEqual([path, 200, off.out.json]);
+      expect([path, onn.texts.length]).toEqual([path, off.texts.length]);
+      expect(locks(onn.texts)).toEqual(locks(off.texts));
+      const back = onn.texts.map((s) => s.split(turnedOn.columns).join(base.columns).split(turnedOn.join).join(base.join));
+      expect(back).toEqual(off.texts);
+    }
+  });
+});
+
+describe("the company line (§3.5, §8.3: 「{Agent} 是外接的 {产品}，它读到的内容会交给 {公司} 处理和保存。」)", () => {
+  it("the line's copy, with the actual processor: the vendor for hosted and key-only products, else the self-check's, else 「{产品} 和它所用的模型服务商」", () => {
+    expect(companyLine("阿外", { product: "claude_code", processor: "Anthropic" })).toBe("阿外 是外接的 Claude Code，它读到的内容会交给 Anthropic 处理和保存。");
+    expect(companyLine("阿外", { product: "codex", processor: null })).toBe("阿外 是外接的 Codex，它读到的内容会交给 Codex 和它所用的模型服务商 处理和保存。");
+    expect(companyLine("阿外", { product: "antigravity", processor: "Somebody" })).toBe("阿外 是外接的 Antigravity，它读到的内容会交给 Google 处理和保存。");
+    expect(companyLine("阿外", { product: "grok", processor: null })).toBe("阿外 是外接的 Grok Bot，它读到的内容会交给 xAI 处理和保存。");
+  });
+
+  it("member_joined: the external Agent's own join carries its line; a person joining later is told of every external Agent there; an in-site Agent's join is as before; off, nothing is added", async () => {
+    const w = await world();
+    const x = await external(w.owner, "阿外", { processor: "Anthropic" });
+    const z = (await mustCreateAgent(app, w.owner, { handle: `wz${tag()}`, name: "小内" })) as { id: string };
+    const ned = await signUp(app, `wn${tag()}`);
+    await named(ned, "奈德");
+    await befriend(app, w.owner, ned);
+    const line = "阿外 是外接的 Claude Code，它读到的内容会交给 Anthropic 处理和保存。";
+    await on(async () => {
+      await addMember(w.owner, w.g, x.id);
+      await addMember(w.owner, w.g, z.id);
+      await addMember(w.owner, w.g, ned.id);
+    });
+    expect((await notices(w.g, "member_joined")).slice(-3)).toEqual([`主人甲邀请阿外加入了群聊。${line}`, "主人甲邀请小内加入了群聊", `主人甲邀请奈德加入了群聊。${line}`]);
+    const g2 = await group(app, w.owner, "关着的群", [w.mia, w.ned]);
+    await addMember(w.owner, g2, x.id);
+    await addMember(w.owner, g2, ned.id);
+    expect((await notices(g2, "member_joined")).slice(-2)).toEqual(["主人甲邀请阿外加入了群聊", "主人甲邀请奈德加入了群聊"]);
+  });
+
+  it("social_opened carries the line of each external Agent of the conversation; an in-site one's disclosure is as before", async () => {
+    const owner = await signUp(app, `so${tag()}`);
+    const visitor = await signUp(app, `sv${tag()}`);
+    await named(owner, "主人乙");
+    const x = await external(owner, "阿外", { product: "grok" });
+    const z = (await mustCreateAgent(app, owner, { handle: `wz${tag()}` })) as { id: string };
+    const s = await on(() => seedSocial(app, { owner, agentId: x.id, visitor }));
+    expect(await notices(s.conversationId, "social_opened")).toEqual(["这是主人乙的 Agent。主人乙能看到你们的对话，也可能插话。阿外 是外接的 Grok Bot，它读到的内容会交给 xAI 处理和保存。"]);
+    const other = await signUp(app, `sw${tag()}`);
+    const s2 = await on(() => seedSocial(app, { owner, agentId: z.id, visitor: other }));
+    expect(await notices(s2.conversationId, "social_opened")).toEqual(["这是主人乙的 Agent。主人乙能看到你们的对话，也可能插话。"]);
+  });
+
+  it("errand_received (B's card, rendered by system.ts): the line beside an external initiator; an in-site errand's card as before; off, nothing is added", async () => {
+    const [a, b] = [await signUp(app, `ea${tag()}`), await signUp(app, `eb${tag()}`)];
+    await named(a, "甲");
+    await named(b, "乙");
+    const x = await external(a, "阿外", { product: "codex", processor: "OpenAI" });
+    const y = (await mustCreateAgent(app, b, { handle: `wy${tag()}`, name: "乙助" })) as { id: string; conversationId: string };
+    const e = await seedErrand(app, { a, b, state: "open", x: x.id, y: y.id });
+    const card = { event: "errand_received" as const, actorId: y.id, errandId: e.errand.id };
+    expect(await on(() => renderNotice(db, y.conversationId, card))).toBe("甲 的 阿外 替 甲 来找 乙助 谈一件事。阿外 是外接的 Codex，它读到的内容会交给 OpenAI 处理和保存。");
+    expect(await renderNotice(db, y.conversationId, card)).toBe("甲 的 阿外 替 甲 来找 乙助 谈一件事");
+    const plain = await seedErrand(app, { a, b, state: "open", y: y.id });
+    expect(await on(() => renderNotice(db, y.conversationId, { ...card, errandId: plain.errand.id }))).toMatch(/^甲 的 .+ 替 甲 来找 乙助 谈一件事$/);
+  });
+
+  it("externalLines (for an errand's card, S7): the lines of the external Agents among the ids, in the order given; none for in-site Agents and people", async () => {
+    const owner = await signUp(app, `eo${tag()}`);
+    const x = await external(owner, "阿外", { product: "codex", processor: "OpenAI" });
+    const y = await external(owner, "阿二", { product: "antigravity" });
+    const z = (await mustCreateAgent(app, owner, { handle: `wz${tag()}` })) as { id: string };
+    expect(await externalLines(db, [y.id, z.id, owner.id, x.id])).toEqual([
+      "阿二 是外接的 Antigravity，它读到的内容会交给 Google 处理和保存。",
+      "阿外 是外接的 Codex，它读到的内容会交给 OpenAI 处理和保存。",
+    ]);
+  });
+
+  it("IN-SITE AGENTS ARE UNCHANGED: an in-site Agent's join renders the same sentence with the switch off and on, and only the notice's one names statement differs", async () => {
+    const w = await world();
+    const [a, b] = [await mustCreateAgent(app, w.owner, { handle: `wz${tag()}` }), await mustCreateAgent(app, w.owner, { handle: `wy${tag()}` })];
+    const off = await recorded(() => api(app, w.owner, "POST", `/api/conversations/${w.g}/members`, { principalId: a.id }));
+    const onn = await on(() => recorded(() => api(app, w.owner, "POST", `/api/conversations/${w.g}/members`, { principalId: b.id })));
+    expect([off.out.status, onn.out.status]).toEqual([201, 201]);
+    expect(onn.texts.length).toBe(off.texts.length);
+    expect(locks(onn.texts)).toEqual(locks(off.texts));
+    const differing = onn.texts.map((s, i) => [off.texts[i], s]).filter(([o, s]) => o !== s);
+    expect(differing.map(([o]) => o)).toEqual(["select id, display_name from principals where id = any($1::uuid[])"]);
+    const [ta, tb] = await notices(w.g, "member_joined").then((l) => l.slice(-2));
+    expect(tb).toBe(ta!.replace(a.name as string, b.name as string));
+  });
+});
+
+describe("the processor notice (§3.5: event `external_processor`, once in each conversation the Agent is a member of)", () => {
+  it("a changed company is told once in each conversation the Agent was in before the change; again with the same processor, nothing; a conversation joined after the change is not told again; a lost notice is posted by the next call", async () => {
+    const w = await world();
+    const x = await external(w.owner, "阿外", { product: "codex" });
+    await addMember(w.owner, w.g, x.id);
+    const posted = await discloseProcessor(db, x.id, "OpenAI");
+    const line = "阿外 是外接的 Codex，它读到的内容会交给 OpenAI 处理和保存。";
+    expect(posted.map((m) => m.conversationId).sort()).toEqual([w.g, x.conversationId].sort());
+    expect(posted.map((m) => [m.body.event, m.body.agentId, m.body.company, m.body.text])).toEqual(posted.map(() => ["external_processor", x.id, "OpenAI", line]));
+    expect((await db.query("select processor from external_agents where agent_id = $1", [x.id])).rows).toEqual([{ processor: "OpenAI" }]);
+    expect(await discloseProcessor(db, x.id, "OpenAI")).toEqual([]);
+    expect(await notices(w.g, "external_processor")).toEqual([line]);
+    // A later group: its join already says OpenAI; the next change is told there too.
+    const g2 = await group(app, w.owner, "后来的群", [w.mia, w.ned]);
+    await on(() => addMember(w.owner, g2, x.id));
+    expect(await discloseProcessor(db, x.id, "OpenAI")).toEqual([]);
+    expect(await notices(g2, "external_processor")).toEqual([]);
+    // A notice lost (the process stopped after the change was stored): the next call posts it, only where it is missing.
+    await db.query("delete from messages where conversation_id = $1 and body ->> 'event' = 'external_processor'", [w.g]);
+    expect((await discloseProcessor(db, x.id, "OpenAI")).map((m) => m.conversationId)).toEqual([w.g]);
+    expect(await notices(x.conversationId, "external_processor")).toEqual([line]);
+    const changed = await discloseProcessor(db, x.id, "Azure");
+    expect(changed.map((m) => m.conversationId).sort()).toEqual([w.g, g2, x.conversationId].sort());
+  });
+
+  it("a processor that does not change the company (a hosted or key-only product: the vendor) is stored and tells nobody; an Agent that is not external: nothing", async () => {
+    const w = await world();
+    const x = await external(w.owner, "阿外", { product: "grok" });
+    await addMember(w.owner, w.g, x.id);
+    expect(await discloseProcessor(db, x.id, "Somebody")).toEqual([]);
+    expect((await db.query("select processor from external_agents where agent_id = $1", [x.id])).rows).toEqual([{ processor: "Somebody" }]);
+    const z = (await mustCreateAgent(app, w.owner, { handle: `wz${tag()}` })) as { id: string };
+    expect(await discloseProcessor(db, z.id, "OpenAI")).toEqual([]);
+  });
+
+  it("the notice is rendered and read as any notice: its sentence names the Agent as it is now; its event goes to every reader", async () => {
+    const w = await world();
+    const x = await external(w.owner, "阿外", { product: "codex" });
+    await addMember(w.owner, w.g, x.id);
+    await discloseProcessor(db, x.id, "OpenAI");
+    const page = (await api<{ messages: Array<{ text: string; system?: Record<string, unknown> }> }>(app, w.mia, "GET", `/api/conversations/${w.g}/messages`)).json.messages;
+    expect(page.at(-1)).toMatchObject({ text: "阿外 是外接的 Codex，它读到的内容会交给 OpenAI 处理和保存。", system: { event: "external_processor", agentId: x.id, product: "codex", company: "OpenAI" } });
+    expect(await renderNotice(db, w.g, { event: "member_joined", actorId: w.owner.id, principalId: w.mia.id })).toBe("主人甲邀请米娅加入了群聊");
+  });
+});
+
+describe("the owner's view (`agents/routes.ts` toView: `external {…, form, billingSeen, bound, online, processor}`)", () => {
+  const view = (who: Actor, id: string) => api<Record<string, unknown>>(app, who, "GET", `/api/agents/${id}`);
+
+  it("GET carries what the 连接 card shows: product, mark, family, route, form and why, billing declared and seen, bound, online (the hub's), the company; revoked: not bound, not online; off: no key", async () => {
+    const owner = await signUp(app, `vo${tag()}`);
+    const x = await external(owner, "阿外", { processor: "Anthropic" });
+    const expected = {
+      product: "claude_code",
+      mark: "外接 · Claude Code",
+      family: "local",
+      route: "cli",
+      form: "full",
+      formWhy: null,
+      billing: "key",
+      billingSeen: "key",
+      bound: true,
+      online: false,
+      processor: "Anthropic",
+    };
+    expect((await on(() => view(owner, x.id))).json.external).toEqual(expected);
+    online.add(x.id);
+    expect((await on(() => view(owner, x.id))).json.external).toEqual({ ...expected, online: true });
+    await db.query("update external_connections set revoked_at = now() where id = $1", [x.connectionId]);
+    expect((await on(() => view(owner, x.id))).json.external).toEqual({ ...expected, bound: false, online: false });
+    expect("external" in (await view(owner, x.id)).json).toBe(false);
+  });
+
+  it("PATCH, pause and appellations answer the view with `external`; what an external Agent is not offered (a model, proactive, 悄悄告诉我, 联网搜索) is refused 409 not_offered and nothing changes", async () => {
+    const owner = await signUp(app, `vp${tag()}`);
+    const x = await external(owner, "阿外");
+    await db.query("update agents set whisper_elsewhere = false, web_search = false where principal_id = $1", [x.id]);
+    const patched = await on(() => api<Record<string, unknown>>(app, owner, "PATCH", `/api/agents/${x.id}`, { name: "新名字" }));
+    expect([patched.status, patched.json.name, (patched.json.external as { product: string }).product]).toEqual([200, "新名字", "claude_code"]);
+    for (const body of [{ model: { source: "site", id: "fast" } }, { proactive: true }, { whisperElsewhere: true }, { webSearch: true }]) {
+      const r = await on(() => api(app, owner, "PATCH", `/api/agents/${x.id}`, body));
+      expect([JSON.stringify(body), r.status, (r.json as { error: string }).error]).toEqual([JSON.stringify(body), 409, "not_offered"]);
+    }
+    expect((await db.query("select model_source, proactive, whisper_elsewhere, web_search from agents where principal_id = $1", [x.id])).rows).toEqual([
+      { model_source: null, proactive: false, whisper_elsewhere: false, web_search: false },
+    ]);
+    const paused = await on(() => api<Record<string, unknown>>(app, owner, "POST", `/api/agents/${x.id}/pause`));
+    expect([paused.status, paused.json.paused, (paused.json.external as { bound: boolean }).bound]).toEqual([200, true, true]);
+    const friend = await signUp(app, `vf${tag()}`);
+    await befriend(app, owner, friend);
+    const named = await on(() => api<Record<string, unknown>>(app, owner, "PUT", `/api/agents/${x.id}/appellations/${friend.id}`, { appellation: "老朋友" }));
+    expect([named.status, (named.json.external as { product: string } | undefined)?.product]).toEqual([200, "claude_code"]);
+  });
+
+  it("IN-SITE AGENTS ARE UNCHANGED: GET, PATCH and pause of an in-site Agent answer the same with the switch off and on; the statements differ only by the owner query's and the locked query's view column", async () => {
+    const owner = await signUp(app, `vi${tag()}`);
+    const z = (await mustCreateAgent(app, owner, { handle: `wz${tag()}` })) as { id: string };
+    const column = `, ${externalViewSql("p.id")} as external`;
+    const calls: Array<[string, () => Promise<{ status: number; json: unknown }>, number]> = [
+      ["get", () => view(owner, z.id), 1],
+      ["patch", () => api(app, owner, "PATCH", `/api/agents/${z.id}`, { intro: "你好" }), 2],
+      ["resume", () => api(app, owner, "POST", `/api/agents/${z.id}/resume`), 2],
+    ];
+    for (const [what, call, columns] of calls) {
+      await call();
+      const off = await recorded(call);
+      const onn = await on(() => recorded(call));
+      expect([what, onn.out.status, onn.out.json]).toEqual([what, 200, off.out.json]);
+      expect([what, onn.texts.length, onn.texts.filter((s, i) => s !== off.texts[i]).length]).toEqual([what, off.texts.length, columns]);
+      expect(onn.texts.map((s) => s.replace(column, ""))).toEqual(off.texts);
+      expect(locks(onn.texts.map((s) => s.replace(column, "")))).toEqual(locks(off.texts));
+    }
+  });
+});
+
+describe("the run routes (`agents/run-routes.ts`)", () => {
+  /** A failed reply run of `agentId` in `c` answering message `seq` (an owner's own message unless `caller` says otherwise). */
+  async function failed(agentId: string, owner: Actor, c: string, seq: number, caller: { id: string; lane: "own" | "others" } = { id: owner.id, lane: "own" }): Promise<string> {
+    const { rows } = await db.query<{ id: string }>(
+      `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, lane, caller_id, call_seqs, covers_seq, triggered_by)
+       values ('reply', $1, $2, $3, 'queued', $4, $5, $6::bigint[], $6[1], 'human') returning id`,
+      [c, agentId, owner.id, caller.lane, caller.id, [seq]],
+    );
+    const id = rows[0]!.id;
+    const ask: Ask =
+      caller.lane === "own"
+        ? { seq, rev: null, kind: "owner_message", authorisedBy: owner.id, caller, via: "human", errand: null }
+        : { seq, rev: null, kind: "key", authorisedBy: null, caller, via: "human", errand: null };
+    const isExternal = (await db.query("select 1 from agents where principal_id = $1 and producer = 'external'", [agentId])).rowCount === 1;
+    if (isExternal) await db.tx((t) => writeAsks(t, id, [ask], "new"));
+    await db.query("update agent_runs set status = 'failed', error = 'agent_no_answer', started_at = now(), finished_at = now() where id = $1", [id]);
+    return id;
+  }
+  const say = (c: string, who: string, text: string) => db.tx(async (t) => (await lockConversation(t, c), (await insertMessage(t, c, who, "text", { text }, null)).seq));
+
+  it("GET …/run in an external Agent's own conversation: 重试 offered while it can reply (bound, `canReply`), not once its connection is revoked; off, as before (no model: none)", async () => {
+    const owner = await signUp(app, `ro${tag()}`);
+    const x = await external(owner, "阿外");
+    const runId = await failed(x.id, owner, x.conversationId, await say(x.conversationId, owner.id, "你好"));
+    const run = () => api<{ run: { id: string; retryable: boolean } }>(app, owner, "GET", `/api/conversations/${x.conversationId}/run`);
+    expect((await on(run)).json.run).toMatchObject({ id: runId, status: "failed", error: "agent_no_answer", retryable: true });
+    expect((await run()).json.run).toMatchObject({ id: runId, retryable: false });
+    await db.query("update external_connections set revoked_at = now() where id = $1", [x.connectionId]);
+    expect((await on(run)).json.run).toMatchObject({ id: runId, retryable: false });
+  });
+
+  it("IN-SITE AGENTS ARE UNCHANGED: GET …/run of an in-site Agent's failure answers the same with the switch off and on; only the owner query's view column differs", async () => {
+    const owner = await signUp(app, `ri${tag()}`);
+    const z = (await mustCreateAgent(app, owner, { handle: `wz${tag()}`, model: { source: "site", id: "fast" } })) as { id: string; conversationId: string };
+    await failed(z.id, owner, z.conversationId, await say(z.conversationId, owner.id, "你好"));
+    const call = () => api(app, owner, "GET", `/api/conversations/${z.conversationId}/run`);
+    await call();
+    const off = await recorded(call);
+    const onn = await on(() => recorded(call));
+    expect([onn.out.status, onn.out.json]).toEqual([200, off.out.json]);
+    expect((off.out.json as { run: { retryable: boolean } }).run.retryable).toBe(true);
+    const column = `, ${externalViewSql("p.id")} as external`;
+    expect(onn.texts.filter((s, i) => s !== off.texts[i]).length).toBe(1);
+    expect(onn.texts.map((s) => s.replace(column, ""))).toEqual(off.texts);
+  });
+
+  it("POST …/runs/retry in a social conversation names the owner's external Agent (`agentId`): its failure is retried, the visitor's call kept; without the name, or naming an in-site Agent, the 404 it always was", async () => {
+    const owner = await signUp(app, `rs${tag()}`);
+    const visitor = await signUp(app, `rv${tag()}`);
+    const x = await external(owner, "阿外");
+    const s = await seedSocial(app, { owner, agentId: x.id, visitor });
+    const runId = await failed(x.id, owner, s.conversationId, await say(s.conversationId, visitor.id, "你好"), { id: visitor.id, lane: "others" });
+    const seam = createWaitingSeam(standingSql, { push: { waitingLeft: () => {} }, log: { warn: () => {} } as never, db });
+    const retry = (body: Record<string, unknown>) => api<{ run: { id: string; status: string } }>(app, owner, "POST", `/api/conversations/${s.conversationId}/runs/retry`, body);
+    (app.deps.config as WithExternal).external = seam;
+    try {
+      expect((await retry({ runId })).status).toBe(404);
+      const z = (await mustCreateAgent(app, owner, { handle: `wz${tag()}` })) as { id: string };
+      expect((await retry({ runId, agentId: z.id })).status).toBe(404);
+      const r = await retry({ runId, agentId: x.id });
+      expect([r.status, r.json.run.status]).toEqual([201, "queued"]);
+      expect((await db.query("select caller_id, lane from agent_runs where id = $1", [r.json.run.id])).rows).toEqual([{ caller_id: visitor.id, lane: "others" }]);
+    } finally {
+      delete (app.deps.config as WithExternal).external;
+    }
+    expect((await retry({ runId, agentId: x.id })).status).toBe(404);
+  });
+});
+
+describe("appendSystem is unchanged for every event it had", () => {
+  it("an in-site social disclosure, with the switch on, is the sentence it always was", async () => {
+    const owner = await signUp(app, `ao${tag()}`);
+    await named(owner, "主人丙");
+    const z = (await mustCreateAgent(app, owner, { handle: `wz${tag()}` })) as { id: string; conversationId: string };
+    const text = await on(() => db.tx(async (t) => (await lockConversation(t, z.conversationId), (await appendSystem(t, z.conversationId, { event: "social_opened", actorId: z.id, agentIds: [z.id], ownerIds: [owner.id] })).body.text)));
+    expect(text).toBe("这是主人丙的 Agent。主人丙能看到你们的对话，也可能插话。");
+  });
+});

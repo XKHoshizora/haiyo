@@ -12,7 +12,11 @@ import { chosenModel } from "../models/choice.ts";
 import { wireMessageSchema } from "../messages/model.ts";
 import { toWireFor } from "../messages/read.ts";
 import { modelsUsable } from "../models/resolve.ts";
+import { companyOf } from "../conversations/system.ts";
+import { externalWire, markOf } from "../messages/principals.ts";
 import { avatarBudget, registerAvatarPut, storeAvatar } from "../principals/avatar-upload.ts";
+import { parseStanding, type ExternalStanding } from "./external/authority.ts";
+import { PRODUCTS, standingSql, type Product } from "./external/kind.ts";
 import { NAME_PART_PATTERN, swapAvatarKey } from "../principals/store.ts";
 import { agentName, userText, uuidParam } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
@@ -29,6 +33,7 @@ import {
   GROUP_MENTIONS,
   type LevelAsked,
   listOwnedAgents,
+  lockAgent,
   lockOwnedAgent,
   readOwnedAgent,
   removeAppellation,
@@ -166,14 +171,84 @@ const agentView = z.object({
   deleted: z.boolean(),
   conversationId: z.string(),
   createdAt: z.string(),
+  /**
+   * External Agents (design 2026-12-01 §7 `toView`; S8): what the 连接 card shows of an Agent its owner's own product answers for —
+   * present only for such an Agent, and only while S8's switch is on (messages/principals.ts `externalWire`).
+   */
+  external: z
+    .object({
+      product: z.enum(PRODUCTS),
+      mark: z.string(),
+      family: z.enum(["local", "hosted"]),
+      route: z.enum(["cli", "acp", "plugin", "mcp", "pap"]),
+      form: z.enum(["full", "owner_only", "unconfined"]),
+      formWhy: z.string().nullable(),
+      billing: z.enum(["subscription", "key", "vendor"]),
+      billingSeen: z.enum(["subscription", "key", "unknown"]),
+      /** §2.2: its connection's generation is live (`canReply`). */
+      bound: z.boolean(),
+      /** §2.2: bound, and a socket of that generation is authenticated now (the hub's memory). */
+      online: z.boolean(),
+      /** §3.5 `{公司}`: the company its company line names (conversations/system.ts `companyOf`). */
+      processor: z.string(),
+    })
+    .optional(),
 });
+
+type ExternalView = NonNullable<z.infer<typeof agentView>["external"]>;
+
+/**
+ * SQL (S8): what the owner's view reads of the Agent whose id is the SQL expression `agentId` — S1's standing (agents/external/kind.ts
+ * `standingSql`: the one rule of `bound`, form and billing, only the owner's own connection) joined with what the 连接 card shows of its
+ * `external_agents` row; null for an in-site Agent. Spliced as ONE column into the owner query and the locked query the routes make anyway
+ * (agents/store.ts `readOwnedAgent`, `lockAgent`), only with S8's switch on.
+ */
+export const externalViewSql = (agentId: string): string =>
+  `(${standingSql(agentId)} || (select jsonb_build_object('product', xv.product, 'family', xv.family, 'route', xv.route, 'formWhy', xv.form_why, 'processor', xv.processor)
+      from external_agents xv where xv.agent_id = ${agentId}))`;
+
+/**
+ * The owner's view of an external Agent from what `externalViewSql` read (`raw`), its standing as the locked row carries it where the
+ * route holds that row (`locked`: what is true now under the lock), and whether its computer is connected (`online`).
+ */
+function externalViewOf(raw: unknown, locked: ExternalStanding | null | undefined, online: (agentId: string) => boolean, agentId: string): ExternalView | undefined {
+  // Not external (any more, under the lock): no view.
+  if (raw === null || raw === undefined || locked === null) return undefined;
+  const r = raw as { product: Product; family: ExternalView["family"]; route: ExternalView["route"]; formWhy: string | null; processor: string | null };
+  const s = locked ?? parseStanding(raw)!;
+  return {
+    product: r.product,
+    mark: markOf(r.product),
+    family: r.family,
+    route: r.route,
+    form: s.form,
+    formWhy: r.formWhy ?? null,
+    billing: s.billing,
+    billingSeen: s.billingSeen,
+    bound: s.bound,
+    online: s.bound && online(agentId),
+    processor: companyOf({ product: r.product, processor: r.processor }),
+  };
+}
+
+/**
+ * §2.1: what an external Agent is not offered — a model (the site cannot see its product's; `agents_external_no_model`), and the switches
+ * that make replies or use the site's tools (`proactive`, `whisper_elsewhere`, `web_search`): naming a model, or turning one of those on,
+ * is 409 `not_offered`. Turning them off, and every other setting, is as for any Agent.
+ */
+function assertOffered(current: AgentRow, body: { model?: unknown; proactive?: boolean; whisperElsewhere?: boolean; webSearch?: boolean }): void {
+  const on = (asked: boolean | undefined, now: boolean) => asked === true && !now;
+  if ((body.model !== undefined && body.model !== null) || on(body.proactive, current.proactive) || on(body.whisperElsewhere, current.whisperElsewhere) || on(body.webSearch, current.webSearch)) {
+    throw new AppError(409, "not_offered");
+  }
+}
 
 /**
  * An Agent as its owner sees it, with its configuration (persona, model, `groupMentions`, …), which nobody else is shown,
  * what it calls its owner and the people and Agents the owner named (`ownerAppellation`, `appellations`), and whether its
- * model is there to call (`modelUsable`, models/resolve.ts `modelsUsable`).
+ * model is there to call (`modelUsable`, models/resolve.ts `modelsUsable`). An external Agent's `external` (S8) when given.
  */
-const toView = (a: AgentRow, appellations: AppellationEntry[], modelUsable: boolean, web = false): z.infer<typeof agentView> => ({
+const toView = (a: AgentRow, appellations: AppellationEntry[], modelUsable: boolean, web = false, external?: ExternalView): z.infer<typeof agentView> => ({
   id: a.id,
   handle: a.handle,
   name: a.name,
@@ -204,6 +279,7 @@ const toView = (a: AgentRow, appellations: AppellationEntry[], modelUsable: bool
   deleted: a.deleted,
   conversationId: a.conversationId,
   createdAt: a.createdAt.toISOString(),
+  ...(external === undefined ? {} : { external }),
 });
 
 const deletedError = () => new AppError(409, "agent_deleted");
@@ -223,14 +299,28 @@ export function registerAgentRoutes(
   // Whether the site offers web search now (tools/web/engine.ts `siteOffersWebSearch`): the view shows the Agent's switch only then.
   const web = siteOffersWebSearch(config, app.deps.webEngine);
   const api = app.withTypeProvider<ZodTypeProvider>();
-  /** The owner's view of `agent`. */
-  const viewOf = async (agent: AgentRow) =>
+  /** The owner's view of `agent` (an external one's `external`, S8, as the route read it). */
+  const viewOf = async (agent: AgentRow, external?: ExternalView) =>
     toView(
       agent,
       (await appellationEntriesOf(db, [agent.id])).get(agent.id)!,
       (await modelsUsable(db, config, agent.ownerId, [agent.model]))[0]!,
       web,
+      external,
     );
+  /**
+   * `lockOwnedAgent` for the routes that answer the owner's view: with S8's switch off, exactly it. On, its same two statements — the
+   * owner query, then `lockAgent` — each with the view's one column (`externalViewSql`): an external Agent's view, its standing as the
+   * locked row carries it. Lock order unchanged: the Agent's own conversation's row, then the Agent's.
+   */
+  const lockOwned = async (t: Tx, ownerId: string, agentId: string): Promise<{ agent: AgentRow; external?: ExternalView }> => {
+    const w = externalWire();
+    if (w === null) return { agent: await lockOwnedAgent(t, ownerId, agentId) };
+    const seen = await readOwnedAgent(t, ownerId, agentId, externalViewSql);
+    if (!seen) throw notFound();
+    const agent = await lockAgent(t, agentId, undefined, externalViewSql);
+    return { agent, external: externalViewOf(seen.external, agent.external, w.online, agentId) };
+  };
 
   // Create, edit, pause, resume, delete, avatar, new topics and confirming or discarding a proposal share one budget.
   const writeLimit = perPrincipalLimit(app, 30);
@@ -355,9 +445,11 @@ export function registerAgentRoutes(
     async (req) => {
       const me = await requirePrincipal(req);
       await readLimit(req, me.id);
-      const agent = await readOwnedAgent(db, me.id, req.params.id);
+      // With S8's switch on, the same owner query carries the external view's column.
+      const w = externalWire();
+      const agent = w === null ? await readOwnedAgent(db, me.id, req.params.id) : await readOwnedAgent(db, me.id, req.params.id, externalViewSql);
       if (!agent) throw notFound();
-      return viewOf(agent);
+      return viewOf(agent, w === null ? undefined : externalViewOf((agent as { external?: unknown }).external, undefined, w.online, agent.id));
     },
   );
 
@@ -386,8 +478,9 @@ export function registerAgentRoutes(
       // One try: `last`, the switch waits for a group it did not take first as for any lock.
       const once = (last: boolean) => db.tx(async (t) => {
         const groups = groupsFirst ? await lockSwitchGroups(t, me.id, req.params.id) : null;
-        const current = await lockOwnedAgent(t, me.id, req.params.id);
+        const { agent: current, external } = await lockOwned(t, me.id, req.params.id);
         if (current.deleted) throw deletedError();
+        if (external !== undefined) assertOffered(current, req.body);
         assertProactiveAvailable(config, req.body.proactive);
         const { chainBudget: budget, catchUp, ...fields } = req.body;
         // Turning memory off or on: what it does to what memory would read, waits for or is waiting on, in this same transaction
@@ -409,7 +502,7 @@ export function registerAgentRoutes(
         if (asked.length > 0) await assertModelChoice(t, me.id, next.model, asked, config);
         const updated = await updateAgent(t, current, patch);
         if (switching) await memorySwitched(t, current, req.body.memory === true, catchUp === true, { groups: groups ?? [], wait: last });
-        return { agent: updated, switched: switching ? { lookBack: req.body.memory === true && catchUp === true } : null };
+        return { agent: updated, external, switched: switching ? { lookBack: req.body.memory === true && catchUp === true } : null };
       });
       let done: Awaited<ReturnType<typeof once>> | undefined;
       for (let attempt = 1; done === undefined; attempt++) {
@@ -420,12 +513,12 @@ export function registerAgentRoutes(
           groupsFirst = true;
         }
       }
-      const { agent, switched } = done;
+      const { agent, external, switched } = done;
       // After commit: the reviewer drops what it had waiting for the Agent (and, looking back, reviews its own conversation now).
       if (switched) app.deps.memory?.switched(agent.id, agent.conversationId, switched.lookBack);
       conversations.publish({ messages: [], conversations: [{ conversationId: agent.conversationId, principalIds: [me.id] }] }, req.log);
       app.realtime.pushAgentChanged(me.id, agent.id);
-      return viewOf(agent);
+      return viewOf(agent, external);
     },
   );
 
@@ -446,8 +539,8 @@ export function registerAgentRoutes(
       async (req) => {
         const me = await requirePrincipal(req);
         await writeLimit(req, me.id);
-        const { agent, changed, interrupted, whispers } = await db.tx(async (t) => {
-          const current = await lockOwnedAgent(t, me.id, req.params.id);
+        const { agent, external, changed, interrupted, whispers } = await db.tx(async (t) => {
+          const { agent: current, external } = await lockOwned(t, me.id, req.params.id);
           // A deleted Agent stays deleted: deleting again is a no-op, anything else is refused.
           if (current.deleted && !("deleted" in change)) throw deletedError();
           const changed = await setAgentState(t, current, change);
@@ -467,7 +560,7 @@ export function registerAgentRoutes(
           if ("deleted" in change) await t.query("delete from agent_appellations where agent_id = $1", [current.id]);
           // So are its open whispers, everywhere (src/whispers/): none is left with buttons that lead nowhere.
           const whispers = "deleted" in change ? await expireOfAgent(t, current.id) : [];
-          return { agent: { ...current, ...("deleted" in change ? { deleted: true } : change) }, changed, interrupted, whispers };
+          return { agent: { ...current, ...("deleted" in change ? { deleted: true } : change) }, external, changed, interrupted, whispers };
         });
         if (interrupted) {
           // Before answering: from now on nothing of those runs reaches the owner, and their calls are abandoned. A told
@@ -489,7 +582,7 @@ export function registerAgentRoutes(
             req.log.error({ err, agentId: agent.id }, "a deleted Agent's leaving of its groups failed; the next start finishes it"),
           );
         }
-        return viewOf(agent);
+        return viewOf(agent, external);
       },
     );
   stateRoute("post", "/api/agents/:id/pause", { paused: true });
@@ -508,14 +601,14 @@ export function registerAgentRoutes(
     apply: (t: Tx, agent: AgentRow, target: string) => Promise<boolean>,
   ) => {
     const target = uuidParam.safeParse(params.principalId);
-    const { agent, changed } = await db.tx(async (t) => {
-      const current = await lockOwnedAgent(t, ownerId, params.id);
+    const { agent, external, changed } = await db.tx(async (t) => {
+      const { agent: current, external } = await lockOwned(t, ownerId, params.id);
       if (current.deleted) throw deletedError();
       if (!target.success) throw notFound();
-      return { agent: current, changed: await apply(t, current, target.data) };
+      return { agent: current, external, changed: await apply(t, current, target.data) };
     });
     if (changed) app.realtime.pushAgentChanged(ownerId, agent.id);
-    return viewOf(agent);
+    return viewOf(agent, external);
   };
 
   // What the Agent calls someone (store.ts `setAppellation` says who may be named): insert or replace.

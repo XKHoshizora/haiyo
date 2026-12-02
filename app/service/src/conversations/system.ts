@@ -1,5 +1,9 @@
-import type { Queryable, Tx } from "../db.ts";
+import type { Product } from "../agents/external/kind.ts";
+import type { Db, Queryable, Tx } from "../db.ts";
+import { exactTs } from "../memory/write.ts";
 import { insertMessage, type StoredMessage, type SystemEvent } from "../messages/model.ts";
+import { externalWire, PRODUCT_NAMES } from "../messages/principals.ts";
+import { lockConversation } from "./store.ts";
 
 const LISTED_NAMES = 10;
 
@@ -14,25 +18,111 @@ function idsIn(e: SystemEvent): string[] {
   return ids;
 }
 
+// ---------- External Agents: the company line (design 2026-12-01 revision 4, §3.5 ruling I, §8.3; task S8)
+
+/** What the company line reads of an external Agent: its product, and the processor its latest self-check read (null: none read). */
+export interface ExternalOf {
+  product: Product;
+  processor: string | null;
+}
+
+/**
+ * §3.5: the vendor that is the processor whatever the product's configuration says — of a hosted assistant (the vendor runs it) and of a
+ * key-only product (Antigravity, DeepSeek Harness: a key of that vendor).
+ */
+const VENDORS: Readonly<Partial<Record<Product, string>>> = { antigravity: "Google", deepseek_harness: "DeepSeek", dots: "OpenAI", grok: "xAI", muse: "Meta" };
+
+/**
+ * §3.5 `{公司}`, THE actual processor: the vendor for hosted and key-only products; for a local product the provider its self-check read
+ * from the product's effective configuration (`external_agents.processor`); none read → 「{产品} 和它所用的模型服务商」.
+ */
+export function companyOf(x: ExternalOf): string {
+  const read = x.processor?.trim() ?? "";
+  return VENDORS[x.product] ?? (read !== "" ? read : `${PRODUCT_NAMES[x.product]} 和它所用的模型服务商`);
+}
+
+/** §8.3, exact copy — the one place it is spelt: 「{Agent} 是外接的 {产品}，它读到的内容会交给 {公司} 处理和保存。」 */
+const lineOf = (agent: string, product: Product, company: string): string => `${agent} 是外接的 ${PRODUCT_NAMES[product]}，它读到的内容会交给 ${company} 处理和保存。`;
+
+/** The company line of external Agent `agent` (its display name) as it is now (§3.5). */
+export const companyLine = (agent: string, x: ExternalOf): string => lineOf(agent, x.product, companyOf(x));
+
+/**
+ * SQL: what the company line reads of principal `p` (an alias, spliced in) — `{product, processor}` as `jsonb` when it is an external Agent
+ * (its `agents.producer`, its `external_agents` row), else null. One scalar subquery, each table by its key.
+ */
+const externalOfSql = (p: string): string =>
+  `(select jsonb_build_object('product', xr.product, 'processor', xr.processor)
+      from agents xg join external_agents xr on xr.agent_id = xg.principal_id
+     where xg.principal_id = ${p}.id and xg.producer = 'external')`;
+
+/** A sentence with no full stop of its own, then its lines (each ends with its own `。`): one notice. */
+const withLines = (sentence: string, lines: readonly string[]): string => (lines.length === 0 ? sentence : `${sentence}。${lines.join("")}`);
+
+/** The names statement of `renderNotice` as it always was (S8's switch off). */
+const NAMES = "select id, display_name from principals where id = any($1::uuid[])";
+/**
+ * The names statement with S8's switch on: the same names, and of each principal what the company line reads; for a `member_joined`
+ * (`$2`: its conversation) also the external Agents that are current members there — a person joining later is told of them (§3.5
+ * "once to each later joiner"). One statement, as before.
+ */
+const NAMES_EXTERNAL = `select p.id, p.display_name, p.kind, ${externalOfSql("p")} as external
+  from principals p
+ where p.id = any($1::uuid[])
+    or p.id in (select ms.principal_id from memberships ms join agents ag on ag.principal_id = ms.principal_id and ag.producer = 'external'
+                 where ms.conversation_id = $2::uuid and ms.left_seq is null)`;
+
+type NamedRow = { id: string; display_name: string; kind?: "human" | "agent"; external?: ExternalOf | null };
+
+/**
+ * The company lines of the external Agents among `ids` (§3.5), in the order given; none for an in-site Agent or a person. One statement.
+ * For an errand's card (`errand_received`, errands/deliver.ts — S7's): the line beside the initiator or the recipient.
+ */
+export async function externalLines(q: Queryable, ids: readonly string[]): Promise<string[]> {
+  if (ids.length === 0) return [];
+  const { rows } = await q.query<NamedRow>(`select p.id, p.display_name, ${externalOfSql("p")} as external from principals p where p.id = any($1::uuid[])`, [[...ids]]);
+  const by = new Map(rows.map((r) => [r.id, r]));
+  return ids.flatMap((id) => {
+    const r = by.get(id);
+    return r?.external ? [companyLine(r.display_name, r.external)] : [];
+  });
+}
+
 /**
  * The Chinese sentence for a notice in conversation `conversationId`, with display names as they are now. Clients may
  * re-render from the event.
+ * External Agents (S8, with its switch on — messages/principals.ts `externalWire`): an external Agent's join (`member_joined`), a person's
+ * join where external Agents are (each one's line, once to each later joiner), and a social conversation's disclosure (`social_opened`,
+ * also a new errand thread's) carry the company line of each external Agent concerned (§3.5), after the sentence. With the switch off the
+ * statement and every sentence are as before.
  */
 export async function renderNotice(q: Queryable, conversationId: string, e: SystemEvent): Promise<string> {
-  const { rows } = await q.query<{ id: string; display_name: string }>(
-    "select id, display_name from principals where id = any($1::uuid[])",
-    [idsIn(e)],
-  );
+  const on = externalWire() !== null;
+  const { rows } = on
+    ? await q.query<NamedRow>(NAMES_EXTERNAL, [idsIn(e), e.event === "member_joined" ? conversationId : null])
+    : await q.query<NamedRow>(NAMES, [idsIn(e)]);
   const names = new Map(rows.map((r) => [r.id, r.display_name]));
   const n = (id: string) => names.get(id) ?? "某人";
+  /** The company lines of the external Agents among `ids` (S8; none with the switch off). */
+  const lines = (ids: readonly string[]): string[] =>
+    ids.flatMap((id) => {
+      const r = rows.find((x) => x.id === id);
+      return r?.external ? [companyLine(r.display_name, r.external)] : [];
+    });
   switch (e.event) {
     case "group_created": {
       const listed = e.memberIds.slice(0, LISTED_NAMES).map(n).join("、");
       const more = e.memberIds.length > LISTED_NAMES ? `等${e.memberIds.length}人` : "";
       return `${n(e.actorId)}创建了群聊「${e.title}」，并邀请${listed}${more}加入`;
     }
-    case "member_joined":
-      return `${n(e.actorId)}邀请${n(e.principalId)}加入了群聊`;
+    case "member_joined": {
+      const sentence = `${n(e.actorId)}邀请${n(e.principalId)}加入了群聊`;
+      if (!on) return sentence;
+      // The Agent joining says what it is; a person joining is told of every external Agent there (in id order).
+      const joining = rows.find((r) => r.id === e.principalId);
+      const told = joining?.kind === "human" ? rows.filter((r) => r.id !== e.principalId && r.external).map((r) => r.id).sort() : [e.principalId];
+      return withLines(sentence, lines(told));
+    }
     case "member_left":
       return `${n(e.principalId)}退出了群聊${e.newCreatorId ? `，${n(e.newCreatorId)}成为新的创建者` : ""}`;
     case "member_removed":
@@ -72,7 +162,9 @@ export async function renderNotice(q: Queryable, conversationId: string, e: Syst
     // The disclosure of a social conversation (system UI text, in no Agent's voice): who watches it. Two owners: their names joined by 、.
     case "social_opened": {
       const owners = e.ownerIds.map(n).join("、");
-      return `这是${owners}的 Agent。${owners}能看到你们的对话，也可能插话。`;
+      const sentence = `这是${owners}的 Agent。${owners}能看到你们的对话，也可能插话。`;
+      // Each external Agent of the conversation says what it is (S8): after the disclosure, which ends with its own `。`.
+      return [sentence, ...lines(e.agentIds)].join("");
     }
     // Only a title: the card's details travel in the event, to the owner's client alone (ring 1a).
     case "persona_fact":
@@ -127,8 +219,10 @@ async function errandNotice(q: Queryable, e: ErrandEvent): Promise<string> {
   if (!/\{[ABXY]\}/.test(template)) return template;
   const name = (p: string) =>
     `(select case when exists (select 1 from agents d where d.principal_id = ${p}.id and d.deleted_at is not null) then null else ${p}.display_name end)`;
-  const { rows } = await q.query<{ a: string | null; b: string | null; x: string | null; y: string | null }>(
-    `select ${name("pa")} as a, ${name("pb")} as b, ${name("px")} as x, ${name("py")} as y
+  // S8 (its switch on): B's card says what an external initiator or recipient is (§3.5), the line beside each — read by the same statement.
+  const lined = e.event === "errand_received" && externalWire() !== null;
+  const { rows } = await q.query<{ a: string | null; b: string | null; x: string | null; y: string | null; x_ext?: ExternalOf | null; y_ext?: ExternalOf | null }>(
+    `select ${name("pa")} as a, ${name("pb")} as b, ${name("px")} as x, ${name("py")} as y${lined ? `, ${externalOfSql("px")} as x_ext, ${externalOfSql("py")} as y_ext` : ""}
        from errands e
        join principals pa on pa.id = e.owner_id
        join principals pb on pb.id = e.target_owner_id
@@ -139,7 +233,86 @@ async function errandNotice(q: Queryable, e: ErrandEvent): Promise<string> {
   );
   const r = rows[0];
   const names: Record<string, string> = { A: r?.a ?? "某人", B: r?.b ?? "某人", X: r?.x ?? "某人", Y: r?.y ?? "某人" };
-  return template.replace(/\{([ABXY])\}/g, (_, k: string) => names[k]!);
+  const sentence = template.replace(/\{([ABXY])\}/g, (_, k: string) => names[k]!);
+  if (!lined || !r) return sentence;
+  const lines = [r.x !== null && r.x_ext ? companyLine(r.x, r.x_ext) : null, r.y !== null && r.y_ext ? companyLine(r.y, r.y_ext) : null].filter((l): l is string => l !== null);
+  return withLines(sentence, lines);
+}
+
+// ---------- External Agents: the processor notice (§3.5, event `external_processor`; S8)
+
+/**
+ * The processor notice: the company line with the company the Agent's processor changed to, posted once in each conversation the Agent
+ * is a member of. Not one of `SystemEvent`'s (messages/model.ts, not S8's file): appended by `discloseProcessor` alone, read as any
+ * notice (its event and sentence travel to every reader of the conversation). `at`: the change (`external_agents.processor_at`, as
+ * `exactTs` prints it), what makes it once per conversation.
+ */
+export interface ExternalProcessorEvent {
+  event: "external_processor";
+  actorId: string;
+  agentId: string;
+  product: Product;
+  company: string;
+  at: string;
+}
+
+/**
+ * §3.5: a self-check (S2's hub, from C4's read-back) read processor `processor` for external Agent `agentId`. When the company the line
+ * names changes (`companyOf`: never for a hosted or key-only product, whose company is the vendor), the change is stored with its time
+ * (`processor_at`: when the processor last changed) and every conversation the Agent was a current member of before it is told, ONCE:
+ * one `external_processor` notice each, in a transaction of its own — that conversation's row locked (`lockConversation`), then only
+ * reads and the insert; no Agent's row is taken. A conversation that already has the notice of this change, or that the Agent joined
+ * after it (its join's line names the new company already), is not told again. Every call tells the conversations still missing the
+ * current change's notice, so a notice lost to a stop between the change and its posting is posted by the next self-check. The processor
+ * itself is stored even when the company does not change. An Agent that is not external: nothing. Returns the notices posted, for the
+ * caller to publish after commit. Lock order: the Agent's `external_agents` row alone (its own transaction), then each conversation alone.
+ */
+export async function discloseProcessor(db: Db, agentId: string, processor: string | null): Promise<StoredMessage[]> {
+  const change = await db.tx(async (t) => {
+    const { rows } = await t.query<{ product: Product; processor: string | null; at: string | null }>(
+      `select xa.product, xa.processor, ${exactTs("xa.processor_at")} as at
+         from external_agents xa join agents ag on ag.principal_id = xa.agent_id and ag.producer = 'external'
+        where xa.agent_id = $1 for update of xa`,
+      [agentId],
+    );
+    const r = rows[0];
+    if (!r) return null;
+    const company = companyOf({ product: r.product, processor });
+    if (r.processor === processor) return { product: r.product, company, at: r.at };
+    const moved = companyOf({ product: r.product, processor: r.processor }) !== company;
+    const { rows: stored } = await t.query<{ at: string | null }>(
+      `update external_agents set processor = $2, processor_at = case when $3 then clock_timestamp() else processor_at end, updated_at = now()
+        where agent_id = $1 returning ${exactTs("processor_at")} as at`,
+      [agentId, processor, moved],
+    );
+    return { product: r.product, company, at: stored[0]!.at };
+  });
+  if (change === null || change.at === null) return [];
+  const { rows: places } = await db.query<{ conversation_id: string }>(
+    "select ms.conversation_id from memberships ms where ms.principal_id = $1 and ms.left_seq is null and ms.joined_at < $2::timestamptz order by ms.conversation_id",
+    [agentId, change.at],
+  );
+  const posted: StoredMessage[] = [];
+  for (const { conversation_id: conversationId } of places) {
+    const notice = await db.tx(async (t) => {
+      if (!(await lockConversation(t, conversationId))) return null;
+      // Under the conversation's row: still a member since before the change, and not told of it yet.
+      const due = await t.query(
+        `select 1 from memberships ms
+          where ms.conversation_id = $1 and ms.principal_id = $2 and ms.left_seq is null and ms.joined_at < $3::timestamptz
+            and not exists (select 1 from messages m where m.conversation_id = $1 and m.sender_id = $2 and m.kind = 'system'
+                             and m.body ->> 'event' = 'external_processor' and m.body ->> 'at' = $4)`,
+        [conversationId, agentId, change.at, change.at],
+      );
+      if (due.rowCount === 0) return null;
+      const e: ExternalProcessorEvent = { event: "external_processor", actorId: agentId, agentId, product: change.product, company: change.company, at: change.at! };
+      // The Agent's name as it is now (as every notice's); the company as it was changed to.
+      const named = await t.query<{ display_name: string }>("select display_name from principals where id = $1", [agentId]);
+      return insertMessage(t, conversationId, agentId, "system", { ...e, text: lineOf(named.rows[0]?.display_name ?? "某人", e.product, e.company) }, null);
+    });
+    if (notice !== null) posted.push(notice);
+  }
+  return posted;
 }
 
 /**
