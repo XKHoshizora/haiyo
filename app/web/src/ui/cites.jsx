@@ -3,7 +3,8 @@
 // ascending), as a mention's range is — and each reader is sent those whose message they can see. Each is shown as a
 // small superscript link where it stands, numbered by the message it points to (the same message, the same number, in
 // order of first appearance), that jumps to its message (the chat's own jump: it scrolls there, opening its
-// conversation when it is another, and the message flashes). Nothing of a citation is ever read from the text: what
+// conversation when it is another, and the message flashes). A citation of one file (`attachmentId`, design 2026-12-01
+// §7.1) hands the jump that file too, so an album opens at it. Nothing of a citation is ever read from the text: what
 // looks like one in it (`〔m1〕`) is text someone wrote. A reply's text is plain or rendered Markdown (AgentText.jsx,
 // Markdown.jsx): the message being shown hands its citations and its jump down by `CitesContext`.
 import React, { createContext } from "react";
@@ -49,7 +50,7 @@ export function Cite({ cite, onJump }) {
   }
   return (
     <sup className="cite">
-      <button type="button" title="跳到引用的消息" aria-label={`引用 ${cite.n}`} onClick={() => onJump?.(cite.conversationId, cite.seq)}>
+      <button type="button" title="跳到引用的消息" aria-label={`引用 ${cite.n}`} onClick={() => (cite.attachmentId ? onJump?.(cite.conversationId, cite.seq, cite.attachmentId) : onJump?.(cite.conversationId, cite.seq))}>
         <span>{cite.n}</span>
       </button>
     </sup>

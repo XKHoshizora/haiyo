@@ -23,7 +23,7 @@ import { ChatHitRow } from "./SearchHits.jsx";
 import { noteSourcesChoice, openingScroll, sourcesChoice, WebSources } from "./WebSources.jsx";
 import { ChevronDown } from "../icons.js";
 
-/** The line under `msg` (a view message) in `conv`, or nothing; `onJump(conversationId, seq)` opens a message found. */
+/** The line under `msg` (a view message) in `conv`, or nothing; `onJump(conversationId, seq, attachmentId?)` opens a message found. */
 export function ReplyLookups({ msg, conv, onJump }) {
   const [open, setOpen] = useState(false);
   const [choice, setChoice] = useState(() => sourcesChoice(conv.id, msg.id));
@@ -136,5 +136,6 @@ function FoundRow({ found, onJump, kept }) {
   if (loaded.gone) return <li className="muted">这条消息已经看不到了</li>;
   if (loaded.failed) return <li className="muted">没能打开这条消息，请稍后再试</li>;
   const hit = searchHitView(loaded.message, { meId, now: Date.now() });
-  return <ChatHitRow hit={hit} q="" onPick={() => onJump(found.conversationId, found.seq)} />;
+  // (A found file, when the view names it, opens there as a cited one does: design 2026-12-01 §7.1.)
+  return <ChatHitRow hit={hit} q="" onPick={() => (found.attachmentId ? onJump(found.conversationId, found.seq, found.attachmentId) : onJump(found.conversationId, found.seq))} />;
 }
