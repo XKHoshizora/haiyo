@@ -313,12 +313,8 @@ export function ChatView({ conv }) {
     setQuery("");
   }, [conv.id]);
 
-  // Once the conversations have loaded (the page opened, or I signed in again), each album of mine that failed is looked up
-  // (design 2026-12-01 §4.3): one stored meanwhile — its answer lost before a sign-out — becomes that message.
-  const loaded = state.loaded;
-  useEffect(() => {
-    if (loaded) actions.recheckFailed();
-  }, [loaded, actions]);
+  // (Each failed album of mine is looked up by the data layer itself once the conversations have loaded after a start, whichever page
+  // is open: data/store.jsx.)
 
   useEffect(() => {
     const seq = newestReply?.seq ?? 0;

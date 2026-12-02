@@ -42,7 +42,7 @@ const lost = () => apiError(0, "network_error");
 const notFound = () => apiError(404, "not_found");
 
 /** A data layer, synced, whose site says `perMessage` files a message (10: albums on). */
-async function loaded({ perMessage = 10, sendMessage, sendAlbum, sentByTxn, getSite, transport } = {}) {
+async function loaded({ perMessage = 10, sendMessage, sendAlbum, sentByTxn, getSite, transport, storage = null } = {}) {
   const up = fakeUploads();
   const api = {
     uploadAttachment: up.uploadAttachment,
@@ -59,7 +59,7 @@ async function loaded({ perMessage = 10, sendMessage, sendAlbum, sentByTxn, getS
   tx.getSite = () => Promise.resolve({ attachmentsPerMessage: perMessage });
   let n = 0;
   const timers = fakeTimers();
-  const layer = createDataLayer({ transport: tx, api, timers, now: () => NOW, random: () => 0.5, uuid: () => `tx-${++n}` });
+  const layer = createDataLayer({ transport: tx, api, timers, now: () => NOW, random: () => 0.5, uuid: () => `tx-${++n}`, storage });
   layers.push(layer);
   layer.start();
   await settle();
@@ -817,5 +817,52 @@ describe("finishing", () => {
     expect(env.staged(D1).items.map((i) => [i.name, i.status])).toEqual([["b", "done"]]);
     expect(env.staged(D1).notice).toMatchObject({ text: "1 个附件已失效，请重新选择文件" });
     expect(env.view().refills[D1]).toMatchObject({ text: "看" });
+  });
+
+  it("B signed in again: each failed album is looked up by itself once the conversations have loaded; one stored becomes that message", async () => {
+    const env = await loaded({ sendAlbum: vi.fn(async () => Promise.reject(lost())) });
+    const files = await stagedDone(env, D1, ["a", "b"]);
+    await env.actions.sendStaged(D1, "看");
+    expect(env.last(D1)).toMatchObject({ id: "tx:tx-1", status: "failed" });
+    env.layer.stop();
+    env.api.sentByTxn.mockImplementation(async () => ({ message: album(D1, 4, ME_ID, files, "看") }));
+    env.layer.start();
+    await settle();
+    expect(env.api.sentByTxn).toHaveBeenLastCalledWith(D1, "tx-1");
+    expect(env.last(D1)).toMatchObject({ id: "m4", status: "sent" });
+    expect(env.model().pending).toEqual({});
+  });
+
+  /** A browser's sessionStorage, as far as the data layer uses it. */
+  const memoryStorage = () => {
+    const items = new Map();
+    return { getItem: (k) => (items.has(k) ? items.get(k) : null), setItem: (k, v) => items.set(k, String(v)), removeItem: (k) => items.delete(k), items };
+  };
+
+  it("B reloaded: an album failed (or still being sent) before the reload is looked up by its ids alone; one stored becomes that message", async () => {
+    const storage = memoryStorage();
+    const first = await loaded({ storage, sendAlbum: vi.fn(() => new Promise(() => {})) });
+    const files = await stagedDone(first, D1, ["a", "b"]);
+    void first.actions.sendStaged(D1, "看");
+    // (The page goes away while the album is being sent: its answer never comes to this page.)
+    const sentByTxn = vi.fn(async () => ({ message: album(D1, 4, ME_ID, files, "看") }));
+    const again = await loaded({ storage, sentByTxn });
+    expect(sentByTxn).toHaveBeenCalledWith(D1, "tx-1");
+    expect(again.last(D1)).toMatchObject({ id: "m4", status: "sent" });
+    expect(again.model().pending).toEqual({});
+    expect(JSON.parse(storage.getItem(`haiyo.unsentAlbums.${ME_ID}`) ?? "[]")).toEqual([]);
+  });
+
+  it("B reloaded: one the lookup does not find stays a failed album with 重试, which sends the same key and the same ids", async () => {
+    const storage = memoryStorage();
+    const first = await loaded({ storage, sendAlbum: vi.fn(async () => Promise.reject(lost())) });
+    const files = await stagedDone(first, D1, ["a", "b"]);
+    await first.actions.sendStaged(D1, "看");
+    const sendAlbum = vi.fn(() => new Promise(() => {}));
+    const again = await loaded({ storage, sendAlbum });
+    expect(again.api.sentByTxn).toHaveBeenCalledWith(D1, "tx-1");
+    expect(again.last(D1)).toMatchObject({ id: "tx:tx-1", kind: "album", status: "failed", offers: ["retry", "discard"], caption: "看" });
+    void again.actions.retrySend("tx-1");
+    expect(sendAlbum).toHaveBeenCalledWith(D1, { clientTxn: "tx-1", text: "看", attachmentIds: files.map((f) => f.id) });
   });
 });

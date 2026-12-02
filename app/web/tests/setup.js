@@ -1,4 +1,15 @@
-import { vi } from "vitest";
+import { afterEach, vi } from "vitest";
+
+// My unsent albums are kept across a reload in the tab's sessionStorage (src/data/unsentAlbums.js). A jsdom file's tests share one
+// storage: what one test left unsent must not come back in the next one's data layer as if the page had been reloaded.
+afterEach(() => {
+  const storage = globalThis.sessionStorage;
+  if (!storage) return;
+  for (let i = storage.length - 1; i >= 0; i -= 1) {
+    const key = storage.key(i);
+    if (key?.startsWith("haiyo.unsentAlbums.")) storage.removeItem(key);
+  }
+});
 
 // The avatar adjust dialog decodes and encodes pictures with a canvas, which jsdom does not have: every test sees the stand-in
 // (tests/avatar-fake.js). It is mocked here, before anything imports the real module; the arithmetic is tested for real in

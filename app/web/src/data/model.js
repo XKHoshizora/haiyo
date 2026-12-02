@@ -1062,6 +1062,33 @@ export function markSendingAlbum(state, { clientTxn, conversationId, text = "", 
   return { ...state, pending: { ...state.pending, [clientTxn]: entry } };
 }
 
+/**
+ * Unsent albums kept across a reload (data/unsentAlbums.js) are held again, failed — one being sent when the page went may have been
+ * stored: the lookup that follows says (§4.3). Only into a conversation held now, never over an entry held already. Their files are not
+ * here (no File survives a reload): each gets a key of its own, so it never meets a chip of this page.
+ */
+export function restoreUnsentAlbums(state, albums) {
+  let pending = state.pending;
+  for (const a of albums) {
+    if (!state.conversations[a.conversationId] || a.clientTxn in pending) continue;
+    const entry = {
+      clientTxn: a.clientTxn,
+      conversationId: a.conversationId,
+      text: a.text,
+      replyToSeq: a.replyToSeq ?? null,
+      mentions: a.mentions,
+      attachment: null,
+      attachments: a.attachments.map((f, i) => ({ key: `kept:${a.clientTxn}:${i}`, id: f.id, name: f.name, size: f.size, inline: Boolean(f.inline), mime: f.mime ?? null, thumb: null })),
+      at: a.at,
+      afterSeq: Number.isSafeInteger(a.afterSeq) ? a.afterSeq : 0,
+      status: "sending",
+      error: null,
+    };
+    pending = { ...pending, [a.clientTxn]: a.status === "failed" && a.error ? failedEntry(entry, a.error) : failedEntry(entry, { code: "network_error" }) };
+  }
+  return pending === state.pending ? state : { ...state, pending };
+}
+
 /** The album's expired files uploaded again: `replaced` maps an old id to the new upload `{id, name, size, inline}`. */
 export function replaceAlbumIds(state, clientTxn, replaced) {
   const p = state.pending[clientTxn];
