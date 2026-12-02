@@ -167,7 +167,8 @@ async function addCalls(t: Tx, itemId: string, revision: number, call: WaitingCa
  * - A converted call whose seqs a RELEASED item of its key holds (its run's rows left it at the offer: the form dropped meanwhile) reopens
  *   that item (`reopen`): the same calls, never a second item of them.
  * - Else appended to the open item of its key (revision + 1; the newest 20 asked) — or, with none open, a new item (revision 1) whose
- *   owner's notice is stored now (`storeNotice`) and returned to push after commit when one is due.
+ *   owner's notice is stored now (`storeNotice`) and returned to push after commit when one is due. An append is noticed the same way
+ *   once the item's last notice is older than `NOTICE_SENDER_QUIET_MINUTES`.
  * - Over `OPEN_ITEMS_FUSE` open items of the Agent a new item is not made for a fresh call: `too_often` (runs.ts tells the sender as for
  *   an in-site call over `DEFERRED_PER_PAIR`), and the fuse says so (a WARN line, no person in it). A converted call is always kept.
  * Its expiry moves to seven days after this call.
@@ -207,10 +208,15 @@ export async function leaveWaiting(t: Tx, call: WaitingCall, log: Pick<FastifyBa
     }
     if (open !== null) {
       const revision = open.revision + 1;
-      if ((await addCalls(t, open.id, revision, call, seqs)) > 0) {
-        await raise(t, open.id, revision);
-      }
-      return { outcome: "kept", notice: null };
+      if ((await addCalls(t, open.id, revision, call, seqs)) === 0) return { outcome: "kept", notice: null };
+      await raise(t, open.id, revision);
+      // The owner is told of an append too, once the item's last notice is older than the sender's quiet window (a call a day later is
+      // news; a burst is one notice), folded as any (`storeNotice`).
+      const told = await t.query<{ recent: boolean }>(
+        `select exists (select 1 from external_waiting_notices n where n.item_id = $1 and n.created_at > now() - interval '${NOTICE_SENDER_QUIET_MINUTES} minutes') as recent`,
+        [open.id],
+      );
+      return { outcome: "kept", notice: told.rows[0]!.recent ? null : await storeNotice(t, open.id) };
     }
     // The fuse holds FRESH calls back: each reaches here under the Agent's row (runs.ts takes `lockAgent` first on every such path), so
     // two sends never both read 199. A converted call (a run's rows at its offer, calls that waited) was accepted already: it is kept

@@ -276,6 +276,27 @@ describe("append, overflow, the fuse, the minute", () => {
     });
   });
 
+  it("an append is news to the owner once the item's last notice is older than 10 minutes: within them nothing more; after them a notice stored in the exact copy and pushed after commit", async () => {
+    const w = await world();
+    const { seam, pushed } = realSeam();
+    await withExt(async (t) => {
+      h.standings.set(w.x.id, SUBSCRIPTION);
+      const first = await send(t, w.mia, w.g, `${w.at} 第一句`, configWith(seam));
+      const soon = await send(t, w.mia, w.g, `${w.at} 紧接着`, configWith(seam));
+      expect([first.triggered.waiting?.length, soon.triggered.waiting]).toEqual([1, undefined]);
+      await t.query("update external_waiting_notices set created_at = now() - interval '11 minutes' where agent_id = $1", [w.x.id]);
+      const later = await send(t, w.mia, w.g, `${w.at} 过了一阵`, configWith(seam));
+      const [item] = await itemsOf(t, w.x.id);
+      expect(item).toMatchObject({ revision: 3, calls: [first.seq, soon.seq, later.seq] });
+      expect((await noticesOf(t, w.x.id)).map((n) => [n.text, n.pushed])).toEqual([
+        ["米娅 在「外接的群」里找 你的 外接助手", true],
+        ["米娅 在「外接的群」里找 你的 外接助手", true],
+      ]);
+      actOnTriggered(later.triggered, { announce: () => {}, log: { info: () => {} }, interrupt: () => {}, tell: () => {}, pushAfterCommit: seam.pushAfterCommit });
+      expect(pushed).toEqual([{ ownerId: w.owner.id, agentId: w.x.id, itemId: item!.id }]);
+    });
+  });
+
   it("overflow: an item asks its NEWEST 20 calls; every call stays recorded (history), the receipt on each", async () => {
     const w = await world();
     await withExt(async (t) => {
