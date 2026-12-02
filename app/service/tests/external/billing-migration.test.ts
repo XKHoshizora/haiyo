@@ -63,3 +63,90 @@ describe("085 on a populated database", () => {
     }
   }, 120_000);
 });
+
+/**
+ * S1 carried K5 (S6 re-review #7): 085's Down removes only what 085 created. `agent_runs.billing` is 085's only when 085's Up added it —
+ * the fact recorded on the column (`comment on column`, `BILLING_OWNER`) — and then its Down drops it; a `billing` some earlier migration
+ * made stays. Proved on a database built FROM ZERO (a fresh database of this test's own, every migration from the first), dropped at the
+ * end.
+ */
+const BILLING_OWNER = "085_external_billing";
+async function freshDatabase(name: string): Promise<{ url: string; drop: () => Promise<void> }> {
+  const { default: pg } = await import("pg");
+  const admin = new URL(url);
+  admin.pathname = "/postgres";
+  const fresh = new URL(url);
+  fresh.pathname = `/${name}`;
+  const c = new pg.Client({ connectionString: admin.toString() });
+  await c.connect();
+  try {
+    await c.query(`drop database if exists "${name}"`);
+    await c.query(`create database "${name}"`);
+  } finally {
+    await c.end();
+  }
+  return {
+    url: fresh.toString(),
+    drop: async () => {
+      const d = new pg.Client({ connectionString: admin.toString() });
+      await d.connect();
+      try {
+        await d.query(`drop database if exists "${name}"`);
+      } finally {
+        await d.end();
+      }
+    },
+  };
+}
+/** One statement on database `at`, on a connection of its own. */
+async function on<T extends Record<string, unknown>>(at: string, sql: string): Promise<T[]> {
+  const { default: pg } = await import("pg");
+  const c = new pg.Client({ connectionString: at });
+  await c.connect();
+  try {
+    return (await c.query<T>(sql)).rows;
+  } finally {
+    await c.end();
+  }
+}
+/** Undoes the last migrations of `at` until `name` is the last applied. */
+async function undoTo(at: string, name: string): Promise<void> {
+  for (;;) {
+    const last = (await on<{ name: string }>(at, "select name from pgmigrations order by run_on desc, id desc limit 1"))[0]!.name;
+    if (last === name) return;
+    await undoMigration(at, last, sure);
+  }
+}
+const billingColumn = (at: string) =>
+  on<{ owner: string | null }>(
+    at,
+    "select col_description(a.attrelid, a.attnum) as owner from pg_attribute a where a.attrelid = 'agent_runs'::regclass and a.attname = 'billing' and not a.attisdropped",
+  );
+
+describe("085 from zero (K5)", () => {
+  it("a fresh database runs every migration; 085's Down drops billing only when 085's Up added it, and keeps one that was there before", async () => {
+    const name = `${new URL(url).pathname.slice(1)}_k5fresh`;
+    const fresh = await freshDatabase(name);
+    try {
+      await runMigrations(fresh.url, { quiet: true });
+      // Added by 085, and recorded as 085's.
+      expect(await billingColumn(fresh.url)).toEqual([{ owner: BILLING_OWNER }]);
+      await undoTo(fresh.url, BILLING_OWNER);
+      await undoMigration(fresh.url, BILLING_OWNER, sure);
+      expect(await billingColumn(fresh.url)).toEqual([]);
+      // A `billing` an earlier migration made (as the design's 081 would): 085 keeps it, records nothing on it, and its Down leaves it.
+      await on(fresh.url, "alter table agent_runs add column billing text");
+      await runMigrations(fresh.url, { quiet: true });
+      expect(await billingColumn(fresh.url)).toEqual([{ owner: null }]);
+      await undoTo(fresh.url, BILLING_OWNER);
+      await undoMigration(fresh.url, BILLING_OWNER, sure);
+      expect(await billingColumn(fresh.url)).toEqual([{ owner: null }]);
+      // And the chain runs to its end again.
+      await on(fresh.url, "alter table agent_runs drop column billing");
+      await runMigrations(fresh.url, { quiet: true });
+      expect(await billingColumn(fresh.url)).toEqual([{ owner: BILLING_OWNER }]);
+    } finally {
+      await fresh.drop();
+    }
+  }, 300_000);
+});

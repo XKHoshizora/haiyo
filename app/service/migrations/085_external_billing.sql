@@ -10,9 +10,15 @@
 -- (`agent_runs_source_check`, `agent_runs_model_with_source`) admit `external` with no model. `usage_records` likewise (§2.1): an external
 -- run is settled at its end like any other (§7 "settle with no usage": src/metering/settle.ts), and its row — cost 0, nothing charged —
 -- carries `source = 'external'` and no model. Every row that exists today stays valid as it is. Written so that S1's migration of the
--- external Agents (081 on its branch) may add the same column before it: `add column if not exists`, each check dropped by name before
--- it is made.
-alter table agent_runs add column if not exists billing text;
+-- external Agents (081 on its branch) may add the same column before it, each check dropped by name before it is made. The column is
+-- 085's only when 085 adds it, and that fact is recorded on it (its comment `085_external_billing`): the Down drops it only then (S1, K5).
+do $$
+begin
+  if not exists (select 1 from pg_attribute where attrelid = 'agent_runs'::regclass and attname = 'billing' and not attisdropped) then
+    alter table agent_runs add column billing text;
+    comment on column agent_runs.billing is '085_external_billing';
+  end if;
+end $$;
 alter table agent_runs
   drop constraint if exists agent_runs_billing_check,
   drop constraint if exists agent_runs_billing_external,
@@ -52,4 +58,11 @@ alter table agent_runs
 alter table agent_runs
   add constraint agent_runs_source_check check (source in ('site', 'provider')),
   add constraint agent_runs_model_with_source check ((source is null) = (model is null));
-alter table agent_runs drop column billing;
+-- Only what 085 created: the column when its Up added it (its comment says so), never one an earlier migration made.
+do $$
+begin
+  if (select col_description(attrelid, attnum) from pg_attribute where attrelid = 'agent_runs'::regclass and attname = 'billing' and not attisdropped)
+     is not distinct from '085_external_billing' then
+    alter table agent_runs drop column billing;
+  end if;
+end $$;
