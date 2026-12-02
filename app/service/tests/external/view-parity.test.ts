@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { writeAsks, type Ask } from "../../src/agents/external/authority.ts";
 import type { ExternalProfile } from "../../src/agents/external/profile.ts";
-import { project, renderEnvelope, renderTurns } from "../../src/agents/external/view.ts";
+import { ASKED_ONLY, project, renderEnvelope, renderTurns, type Offered, type Projection } from "../../src/agents/external/view.ts";
+import type { ModelCall, TurnPart } from "../../src/models/gateway.ts";
 import { createAgentPort, type DbAgentPort } from "../../src/agents/port-impl.ts";
 import type { RunTicket } from "../../src/agents/runtime/port.ts";
 import type { Config } from "../../src/config.ts";
@@ -85,6 +86,22 @@ async function external(p: DbAgentPort, run: { conversation: string; agentId: st
   return out.plan;
 }
 
+/**
+ * The in-site call's parts, each bound to the attachment the external plan's part at the same place is (the serializer writes an attachment
+ * by the ref of the very attachment it is; the in-site call does not say which). The two calls have their parts alike in number.
+ */
+function boundAlike(messages: ModelCall["messages"], view: Projection): Map<TurnPart, Offered> {
+  const site = messages.flatMap((m) => m.parts);
+  const ext = view.messages.flatMap((m) => m.parts);
+  expect(site).toHaveLength(ext.length);
+  const out = new Map<TurnPart, Offered>();
+  site.forEach((part, i) => {
+    const off = view.refs.get(ext[i]!);
+    if (off !== undefined) out.set(part, off);
+  });
+  return out;
+}
+
 /** The blob bytes of attachment `id`. */
 async function bytesOf(id: string): Promise<Buffer> {
   const { rows } = await db.query<{ blob_key: string }>("select blob_key from attachments where id = $1", [id]);
@@ -117,11 +134,12 @@ describe("parity (§3.1 T): the external envelope is the in-site call of the sam
 
     await makeExternal(agent.id as string, owner.id);
     const plan = await external(p, { conversation: own, agentId: agent.id as string, ownerId: owner.id, callerId: owner.id, lane: "own", seqs, kind: "owner_message" });
-    const out = renderEnvelope(project(plan), { asked: seqs, session: { resume: false, epoch: 1 } });
-    if (!out.ok) throw new Error("too large");
+    const view = project(plan);
+    const out = renderEnvelope(view, { asked: seqs, session: { resume: false, epoch: 1 }, choice: null });
+    if (!out.ok) throw new Error(out.reason);
 
-    expect(out.envelope.system).toBe(call.system);
-    expect(out.envelope.history).toEqual(renderTurns(call.messages));
+    expect(out.envelope.system).toBe(`${call.system}\n\n${ASKED_ONLY}`);
+    expect(out.envelope.history).toEqual(renderTurns(call.messages, boundAlike(call.messages, view)));
     expect(JSON.stringify(out.envelope.history)).toContain("PLAN-FILE 周六去爬山");
     // What the in-site call carries of the attachments is what the refs serve: the photo's bytes and the file, by the very attachments.
     const parts = call.messages.flatMap((m) => m.parts);
@@ -159,13 +177,14 @@ describe("parity (§3.1 T): the external envelope is the in-site call of the sam
 
     await makeExternal(agent.id, owner.id);
     const plan = await external(p, { conversation: g, agentId: agent.id, ownerId: owner.id, callerId: mia.id, lane: "others", seqs: [seq], kind: "key" });
-    const out = renderEnvelope(project(plan), { asked: [seq], session: { resume: false, epoch: 1 } });
-    if (!out.ok) throw new Error("too large");
+    const view = project(plan);
+    const out = renderEnvelope(view, { asked: [seq], session: { resume: false, epoch: 1 }, choice: null });
+    if (!out.ok) throw new Error(out.reason);
 
     expect(out.envelope.header).toEqual({ mark: MARK, place: "group" });
-    expect(out.envelope.system).toBe(call.system);
+    expect(out.envelope.system).toBe(`${call.system}\n\n${ASKED_ONLY}`);
     expect(out.envelope.system).toContain(MARK);
-    expect(out.envelope.history).toEqual(renderTurns(call.messages));
+    expect(out.envelope.history).toEqual(renderTurns(call.messages, boundAlike(call.messages, view)));
     expect(JSON.stringify(out.envelope.history)).toContain("MIA-WORDS");
     expect(call.messages.some((x) => x.parts.some((y) => y.type === "image"))).toBe(true);
     expect([...out.served.values()].map((s) => s.attachmentId)).toEqual([photo]);

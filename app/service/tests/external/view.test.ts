@@ -1,7 +1,7 @@
 import { Readable } from "node:stream";
 import { describe, expect, it } from "vitest";
-import { cutAt, ENVELOPE_MAX_BYTES, project, renderEnvelope, renderTurns, type PlanView } from "../../src/agents/external/view.ts";
-import { prefixDigest } from "../../src/agents/external/sessions.ts";
+import { ASKED_ONLY, cutAt, ENVELOPE_MAX_BYTES, project, renderEnvelope, renderTurns, type PlanView } from "../../src/agents/external/view.ts";
+import { heldDigest, prefixDigest } from "../../src/agents/external/sessions.ts";
 import { buildContext, type LoadedContext } from "../../src/agents/context.ts";
 import { minimalTokens, type ContextEntry } from "../../src/agents/runtime/context.ts";
 import { NO_TOOLS } from "../../src/agents/runtime/prompt.ts";
@@ -89,9 +89,9 @@ describe("the fresh history is the plan's own turns (§3.1: render, never comput
     const photo = image("att-photo", "photo.png");
     const p = await plan([user("早上好"), agent("早！"), user("看看这张", photo)], [3, 3, 5], [photo]);
     const view = project(p);
-    const out = renderEnvelope(view, { asked: [5], session: fresh });
+    const out = renderEnvelope(view, { asked: [5], session: fresh, choice: null });
     if (!out.ok) throw new Error("too large");
-    expect(out.envelope.history).toEqual(renderTurns(p.messages));
+    expect(out.envelope.history).toEqual(renderTurns(p.messages, view.refs));
     expect(out.envelope.new).toBeNull();
     const last = out.envelope.history!.at(-1)!;
     expect(last.role).toBe("user");
@@ -107,7 +107,7 @@ describe("the fresh history is the plan's own turns (§3.1: render, never comput
   it("an image shown only by its name (a profile without vision) is its label, and nothing is served", async () => {
     const photo = image("att-photo", "photo.png");
     const p = await plan([user("看看这张", photo)], [5], [photo], { vision: false });
-    const out = renderEnvelope(project(p), { asked: [5], session: fresh });
+    const out = renderEnvelope(project(p), { asked: [5], session: fresh, choice: null });
     if (!out.ok) throw new Error("too large");
     expect(out.envelope.history).toEqual([{ role: "user", parts: [{ type: "text", text: "看看这张" }, { type: "text", text: "[图片：photo.png]" }] }]);
     expect(out.served.size).toBe(0);
@@ -122,7 +122,7 @@ describe("the fresh history is the plan's own turns (§3.1: render, never comput
     const budget = minimalTokens(entries[2]!) + IMAGE_TOKENS + 1;
     const p = await plan(entries, [3, 3, 6], [old, shown], { budget });
     expect(p.messages).toHaveLength(1);
-    const out = renderEnvelope(project(p), { asked: [6], session: fresh });
+    const out = renderEnvelope(project(p), { asked: [6], session: fresh, choice: null });
     if (!out.ok) throw new Error("too large");
     expect([...out.served.values()].map((s) => s.attachmentId)).toEqual(["att-new"]);
     expect(project(p).entries.map((e) => e.place)).toEqual([6]);
@@ -135,7 +135,7 @@ describe("the fresh history is the plan's own turns (§3.1: render, never comput
     const p = await plan(entries, [2, 3, 3, 4], [pinnedPic, loose], { place: "group", mark: "k7f" });
     const view = project(p);
     expect(view.entries.map((e) => e.place)).toEqual([2, 4]);
-    const out = renderEnvelope(view, { asked: [2, 4], session: fresh });
+    const out = renderEnvelope(view, { asked: [2, 4], session: fresh, choice: null });
     if (!out.ok) throw new Error("too large");
     expect([...out.served.values()].map((s) => s.attachmentId)).toEqual(["att-pinned"]);
     expect(out.envelope.header).toEqual({ mark: "k7f", place: "group" });
@@ -149,7 +149,7 @@ describe("text files travel inline while the envelope stays within 896 KiB (§3.
 
   it("inline, as the plan shows them, when they fit", async () => {
     const p = await plan(entries, [2, 2, 4], [notes, plan2]);
-    const out = renderEnvelope(project(p), { asked: [4], session: fresh });
+    const out = renderEnvelope(project(p), { asked: [4], session: fresh, choice: null });
     if (!out.ok) throw new Error("too large");
     expect(out.bytes).toBeLessThanOrEqual(ENVELOPE_MAX_BYTES);
     expect(out.envelope.history).toEqual(renderTurns(p.messages));
@@ -160,9 +160,9 @@ describe("text files travel inline while the envelope stays within 896 KiB (§3.
 
   it("past the limit the OLDEST is made a ref first; the newest stays inline", async () => {
     const p = await plan(entries, [2, 2, 4], [notes, plan2]);
-    const whole = renderEnvelope(project(p), { asked: [4], session: fresh });
+    const whole = renderEnvelope(project(p), { asked: [4], session: fresh, choice: null });
     if (!whole.ok) throw new Error("too large");
-    const out = renderEnvelope(project(p), { asked: [4], session: fresh, maxBytes: whole.bytes - 100 });
+    const out = renderEnvelope(project(p), { asked: [4], session: fresh, choice: null, maxBytes: whole.bytes - 100 });
     if (!out.ok) throw new Error("too large");
     const text = JSON.stringify(out.envelope.history);
     expect(text).not.toContain("OLD-FILE");
@@ -174,7 +174,7 @@ describe("text files travel inline while the envelope stays within 896 KiB (§3.
 
   it("an envelope too large even with every file a ref is refused, never sent cut", async () => {
     const p = await plan(entries, [2, 2, 4], [notes, plan2]);
-    const out = renderEnvelope(project(p), { asked: [4], session: fresh, maxBytes: 200 });
+    const out = renderEnvelope(project(p), { asked: [4], session: fresh, choice: null, maxBytes: 200 });
     expect(out).toMatchObject({ ok: false, reason: "too_large" });
   });
 });
@@ -183,7 +183,7 @@ describe("asked (§2.3, §4.3): exactly the calls the run answers, repeated", ()
   it("names the entries of the asked seqs — a file's content not repeated, its ref instead", async () => {
     const doc = textFile("att-doc", "doc.txt", "DOC-BODY");
     const p = await plan([user("B 的问题"), user("A 的问题", doc), agent("嗯"), user("A 又问")], [2, 3, 3, 6], [doc]);
-    const out = renderEnvelope(project(p), { asked: [3, 6], session: fresh });
+    const out = renderEnvelope(project(p), { asked: [3, 6], session: fresh, choice: null });
     if (!out.ok) throw new Error("too large");
     expect(out.envelope.asked.map((a) => a.place)).toEqual([3, 6]);
     expect(out.envelope.asked[0]!.parts[0]).toEqual({ type: "text", text: "A 的问题" });
@@ -194,7 +194,7 @@ describe("asked (§2.3, §4.3): exactly the calls the run answers, repeated", ()
 
   it("an errand's run is asked its loader's instruction turn", async () => {
     const p = await plan([user("OPENING-INSTRUCTION 帮我问问")], [9], []);
-    const out = renderEnvelope(project(p), { asked: "instruction", session: fresh });
+    const out = renderEnvelope(project(p), { asked: "instruction", session: fresh, choice: null });
     if (!out.ok) throw new Error("too large");
     expect(out.envelope.asked).toEqual([{ place: 9, parts: [{ type: "text", text: "OPENING-INSTRUCTION 帮我问问" }] }]);
   });
@@ -214,10 +214,11 @@ describe("the prefix the session holds (§3.4)", () => {
   it("is cut at prefix_upto, the Agent's own answers at its end belonging to the session; what follows is `new`", async () => {
     const before = project(await plan([user("一"), agent("1"), user("二")], [1, 1, 3], []));
     const after = project(await plan([user("一"), agent("1"), user("二"), agent("2"), user("三")], [1, 1, 3, 3, 5], []));
-    expect(prefixDigest(after, 3)).toBe(prefixDigest(before, 3));
+    expect(prefixDigest(after, 3)).toBe(heldDigest(before, ["2"])!.digest);
+    expect(prefixDigest(after, 3)).not.toBe(heldDigest(before, ["2，还有更多"])!.digest);
     const cut = cutAt(after, 3);
     expect(cut.next.map((e) => e.place)).toEqual([5]);
-    const out = renderEnvelope(after, { asked: [5], session: { resume: true, epoch: 1, upto: 3 } });
+    const out = renderEnvelope(after, { asked: [5], session: { resume: true, epoch: 1, upto: 3 }, choice: null });
     if (!out.ok) throw new Error("too large");
     expect(out.envelope.history).toBeNull();
     expect(out.envelope.new).toEqual([{ role: "user", parts: [{ type: "text", text: "三" }] }]);
@@ -231,5 +232,79 @@ describe("the prefix the session holds (§3.4)", () => {
     expect(prefixDigest(edited, 3)).not.toBe(prefixDigest(base, 3));
     expect(prefixDigest(slid, 3)).not.toBe(prefixDigest(base, 3));
     expect(prefixDigest(other, 3)).not.toBe(prefixDigest(base, 3));
+  });
+});
+
+describe("fix round 1 (S5 review, BLOCK findings)", () => {
+  it("F1: the owner chose owner_words — a group's or a social plan that planning did not narrow is refused, never offered; their own conversation, or a plan narrowed by planning, is rendered", async () => {
+    const g = await plan([user("MIA 的话"), user("主人的话")], [2, 3], [], { place: "group", mark: "k7f" });
+    expect(renderEnvelope(project(g), { asked: [3], session: fresh, choice: "owner_words" })).toMatchObject({ ok: false, reason: "owner_words" });
+    const s = await plan([user("对方 Agent 的话")], [2], [], { place: "social" });
+    expect(renderEnvelope(project(s), { asked: [2], session: fresh, choice: "owner_words" })).toMatchObject({ ok: false, reason: "owner_words" });
+    expect(renderEnvelope(project(g), { asked: [3], session: fresh, choice: "all" }).ok).toBe(true);
+    expect(renderEnvelope(project(g), { asked: [3], session: fresh, choice: null }).ok).toBe(true);
+    const own = await plan([user("主人的话")], [3], []);
+    expect(renderEnvelope(project(own), { asked: [3], session: fresh, choice: "owner_words" }).ok).toBe(true);
+    expect(renderEnvelope(project({ ...g, ownerWordsOnly: true }), { asked: [3], session: fresh, choice: "owner_words" }).ok).toBe(true);
+  });
+
+  it("F2: an image's ref in `refs` carries only ref, kind and MIME — never its filename", async () => {
+    const photo = image("att-photo", "张三的身份证.png");
+    const p = await plan([user("看看", photo)], [5], [photo]);
+    const out = renderEnvelope(project(p), { asked: [5], session: fresh, choice: null });
+    if (!out.ok) throw new Error(out.reason);
+    expect(out.envelope.refs).toEqual([{ ref: expect.any(String), kind: "image", mime: "image/png" }]);
+    expect(JSON.stringify(out.envelope)).not.toContain("张三的身份证");
+    expect(out.served.get(out.envelope.refs[0]!.ref)).toMatchObject({ attachmentId: "att-photo", name: "张三的身份证.png" });
+  });
+
+  it("F3: two identical uploads are two refs, each serving its own attachment", async () => {
+    const a = image("att-a", "a.png");
+    const b = image("att-b", "b.png");
+    const p = await plan([user("", a), agent("好"), user("", b)], [2, 2, 4], [a, b]);
+    const out = renderEnvelope(project(p), { asked: [4], session: fresh, choice: null });
+    if (!out.ok) throw new Error(out.reason);
+    const refs = out.envelope.history!.flatMap((t) => t.parts).filter((x) => x.type === "attachment").map((x) => (x as { ref: string }).ref);
+    expect(refs).toHaveLength(2);
+    expect(new Set(refs).size).toBe(2);
+    expect(refs.map((r) => out.served.get(r)?.attachmentId)).toEqual(["att-a", "att-b"]);
+  });
+
+  it("F3: a person's pasted copy of a file's text stays their words; only the file itself is made a ref", async () => {
+    const doc = textFile("att-doc", "doc.txt", "DOC-BODY ".repeat(400));
+    const probe = await plan([user("看", doc)], [4], [doc]);
+    const fileText = probe.messages.flatMap((m) => m.parts).find((x) => x.type === "text" && x.text.startsWith("[文件：doc.txt]\n")) as { text: string };
+    const p = await plan([user(fileText.text), agent("好"), user("看", doc)], [2, 2, 4], [doc]);
+    const whole = renderEnvelope(project(p), { asked: [4], session: fresh, choice: null });
+    if (!whole.ok) throw new Error(whole.reason);
+    const out = renderEnvelope(project(p), { asked: [4], session: fresh, choice: null, maxBytes: whole.bytes - 100 });
+    if (!out.ok) throw new Error(out.reason);
+    const parts = out.envelope.history!.flatMap((t) => t.parts);
+    const [pasted, file] = [parts[0], parts.at(-1)];
+    expect(pasted).toEqual({ type: "text", text: fileText.text });
+    expect(file).toMatchObject({ type: "attachment", kind: "text", name: "doc.txt" });
+    expect(out.served.get((file as { ref: string }).ref)?.attachmentId).toBe("att-doc");
+  });
+
+  it("F6: an asked call the plan did not load is never dropped silently: refused, the missing seqs named; the system text says only `asked` is to be answered", async () => {
+    const p = await plan([user("一"), user("二")], [2, 3], []);
+    expect(renderEnvelope(project(p), { asked: [1, 3], session: fresh, choice: null })).toMatchObject({ ok: false, reason: "asked_unseen", seqs: [1] });
+    const out = renderEnvelope(project(p), { asked: [3], session: fresh, choice: null });
+    if (!out.ok) throw new Error(out.reason);
+    expect(out.envelope.system).toBe(`${SYSTEM}\n\n${ASKED_ONLY}`);
+    expect(ASKED_ONLY).toContain("要回答的消息");
+  });
+
+  it("F7: what the envelope carries inline is counted for the run's allowance (characters and bytes); a file made a ref counts nothing", async () => {
+    const body = "文件内容".repeat(500);
+    const doc = textFile("att-doc", "doc.txt", body);
+    const p = await plan([user("看", doc)], [4], [doc]);
+    const out = renderEnvelope(project(p), { asked: [4], session: fresh, choice: null });
+    if (!out.ok) throw new Error(out.reason);
+    expect(out.inline).toEqual({ images: 0, chars: Array.from(body).length, bytes: Buffer.byteLength(body, "utf8") });
+    const demoted = renderEnvelope(project(p), { asked: [4], session: fresh, choice: null, maxBytes: out.bytes - 100 });
+    if (!demoted.ok) throw new Error(demoted.reason);
+    expect(demoted.inline).toEqual({ images: 0, chars: 0, bytes: 0 });
+    expect(demoted.demoted).toBe(1);
   });
 });
