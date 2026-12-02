@@ -1,0 +1,317 @@
+import type { FastifyInstance, FastifyReply } from "fastify";
+import type { BlobStore } from "../attachments/blob.ts";
+import { findDownloadable } from "../attachments/store.ts";
+import type { Db, Queryable } from "../db.ts";
+import { errandsNotBuilt, type AskTool } from "../errands/seams.ts";
+import { askerLine, readPrefix } from "../agents/context.ts";
+import { profileOf, type ExternalProfile } from "../agents/external/profile.ts";
+import type { Product } from "../agents/external/kind.ts";
+import { fenceRun, writeLedger, type FencedRun, type RunLedger } from "../agents/external/tokens.ts";
+import {
+  CALL_ATTACHMENT_MAX_BYTES,
+  CALL_FILE_MAX_CHARS,
+  FILE_MAX_CHARS,
+  fileText,
+  IMAGE_MAX_BYTES,
+  IMAGES_PER_CALL,
+  MODEL_IMAGE_MIMES,
+  PDF_MAX_BYTES,
+  startsLikeText,
+  UTF8_MAX_BYTES_PER_CHAR,
+} from "../agents/runtime/context.ts";
+import { OVER_CAP, UNUSABLE } from "../agents/runtime/loop.ts";
+import { TOOL_MATERIAL, withoutMark } from "../agents/runtime/prompt.ts";
+import { ASK_AGENT, askAgentTool, askSpec } from "../agents/tools/ask.ts";
+import { BAD_FROM, CANNOT_READ, FILE_MISSING, FILE_NOT_SEEN, FROM_PAST_END, NO_SUCH_FILE, READ_ON } from "../agents/tools/file.ts";
+import type { RunScope } from "../agents/tools/index.ts";
+
+/**
+ * External Agents (design 2026-12-01 revision 4, §4.2, §4.4, §3.2; task M1, the RUN-TOKEN part): the MCP endpoint an external Agent's
+ * accepted run calls with its run token (agents/external/tokens.ts) — the `mcp` of `run.offer`. Streamable HTTP, JSON answers only: one
+ * JSON-RPC request a POST (`initialize`, `ping`, `tools/list`, `tools/call`), a notification answered 202, no stream (GET 405).
+ *
+ * Every request is fenced first (`fenceRun`: one statement, §4.2) and refused 401 `stale` otherwise, before anything is read. The tools:
+ * - `read_more {before?}`: the plan's earlier part — after the run's asker's line (`askerLine`, a group; 0 elsewhere) and before both
+ *   where the envelope's history began (`RunLedger.shownFrom`) and the run's last call (`covers_seq`). Rendered by the renderer
+ *   (`ReadMore`, S5's view.ts over S1's plan loader: a seam); its `next` is kept only inside that window.
+ * - `read_attachment {ref, from?}`: only a ref the plan offered (`RunLedger.offered`), re-checked as the Agent may see it NOW in this
+ *   conversation after its line and at most its last call (`findDownloadable`, the file tool's one statement), served by the in-site
+ *   rules (`MODEL_IMAGE_MIMES`, the profile's `vision` / `pdf`, 5 MiB / 10 MiB / 100 000 characters a file, `fileText`, the run's mark
+ *   taken out), under ONE cumulative allowance per run across the envelope and every fetch (10 images, 200 000 characters, 20 MiB),
+ *   kept in `agent_runs.fetched` under the run's row lock. The blob is read OUTSIDE any transaction; the allowance is charged after it,
+ *   under the lock, against what was actually served (a fetch that no longer fits is refused then, and recorded).
+ * - `ask_agent`: only when `mayAsk` allowed it at preparation (`agent_runs.may_ask`); once a reply (`OVER_CAP`); `not_now` after any
+ *   earlier tool result of the run — the in-site tool itself (`askAgentTool`), over the errands' ask (`AskTool`, S7's `askFromRun`: a
+ *   seam), called outside any transaction.
+ * Any other name is `UNUSABLE`, as a tool not offered is in-site. Every call answered for a fenced run is counted on its row
+ * (`RunLedger.results`). LOCK ORDER: the run's row alone (`fenceRun(…, lock)`), then the clock. Nothing here logs a token, a ref's file
+ * name or text, a page, or an answer: only run ids, tool names and codes.
+ */
+
+/** Where the endpoint is served (the `mcp` of `run.offer`, S2). */
+export const RUN_MCP_PATH = "/api/mcp/run";
+/** The protocol versions answered; a client asking another is answered the newest. */
+export const MCP_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"] as const;
+
+export const READ_MORE = "read_more";
+export const READ_ATTACHMENT = "read_attachment";
+
+// The fixed sentences the model is answered with (tool sentences, never posted).
+export const NOTHING_EARLIER = "前面没有更早的内容了。";
+export const BAD_BEFORE = "before 要写 1 或更大的整数。";
+export const FILE_LIMIT = "这个文件只能读前 10 万个字。";
+export const TOO_LARGE = "这个文件太大了，读不了。";
+export const ALLOWANCE_SPENT = "这次回复能读的附件已经读满了，请用已经读到的内容回答。";
+
+/** A page of the plan's earlier part, as the renderer writes it (S5): its text, and where to go on (`before` of the next call), or null. */
+export interface EarlierPage {
+  text: string;
+  next: number | null;
+}
+/**
+ * The renderer of the plan's earlier part (S5's view.ts, over S1's plan loader): the messages of `run` placed after `window.after` and
+ * before `window.before`, as the envelope's history renders them (labels with the run's mark, quotes, refs), newest kept. Null: it cannot.
+ */
+export type ReadMore = (q: Queryable, run: FencedRun, window: { after: number; before: number }) => Promise<EarlierPage | null>;
+
+export interface RunMcpDeps {
+  db: Db;
+  blobs: BlobStore;
+  log: { info(o: object, m?: string): void; error(o: object, m?: string): void };
+  /** The clock (read after every lock). */
+  now?: () => Date;
+  /** S5's renderer; absent: `read_more` is `UNUSABLE`. */
+  readMore?: ReadMore;
+  /** The errands' ask for an external run (S7's `askFromRun`, `AskTool`'s shape); absent: `ask_agent` is `UNUSABLE`. */
+  ask?: AskTool;
+  /** The profile a product's runs are planned with (`profileOf`). */
+  profile?: (product: Product) => ExternalProfile;
+}
+
+interface McpTool {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+const READ_MORE_TOOL: McpTool = {
+  name: READ_MORE,
+  description: "读这段对话里比你已经看到的更早的内容（不会超出你能看到的范围）。一次读一部分：结果里有 next 时，把它作为 before 接着读更早的。",
+  inputSchema: {
+    type: "object",
+    properties: { before: { type: "integer", description: "读这个位置之前的内容；不写就从你已经看到的最早处往前读。" } },
+    additionalProperties: false,
+  },
+};
+const READ_ATTACHMENT_TOOL: McpTool = {
+  name: READ_ATTACHMENT,
+  description: "读对话里一个附件，用文件编号（文件名前面的那个，比如 f1，原样照抄）。文本一次读一部分：还有没读的时候会给出 next，用 from 接着读。",
+  inputSchema: {
+    type: "object",
+    properties: { ref: { type: "string", description: "文件编号，比如 f1。" }, from: { type: "integer", description: "文本从第几个字开始读，默认 0。" } },
+    required: ["ref"],
+    additionalProperties: false,
+  },
+};
+/** The in-site tool's own spec (parity by reuse). */
+const ASK_TOOL: McpTool = { name: askSpec.name, description: askSpec.description, inputSchema: askSpec.parameters as Record<string, unknown> };
+
+/** What a call answers: its output (the first text block, as JSON), any image or PDF block after it, and whether it is a refusal. */
+interface Answer {
+  output: Record<string, unknown>;
+  blocks?: Array<Record<string, unknown>>;
+}
+const refused = (sentence: string): Answer => ({ output: { error: sentence } });
+const STALE = Symbol("stale");
+type Stale = typeof STALE;
+
+/** The tools run `run` is offered: `ask_agent` only when `mayAsk` allowed it at preparation. */
+export const runTools = (run: Pick<FencedRun, "mayAsk">): McpTool[] => [READ_MORE_TOOL, READ_ATTACHMENT_TOOL, ...(run.mayAsk ? [ASK_TOOL] : [])];
+
+/** The token of an `Authorization: Bearer …` header, or null. */
+function bearer(header: string | undefined): string | null {
+  const m = /^Bearer ([^\s]+)$/.exec(header ?? "");
+  return m ? m[1]! : null;
+}
+
+interface RpcRequest {
+  jsonrpc: "2.0";
+  id?: string | number | null;
+  method: string;
+  params?: unknown;
+}
+const isRequest = (b: unknown): b is RpcRequest =>
+  typeof b === "object" && b !== null && !Array.isArray(b) && (b as RpcRequest).jsonrpc === "2.0" && typeof (b as RpcRequest).method === "string";
+const rpcError = (id: RpcRequest["id"], code: number, message: string) => ({ jsonrpc: "2.0", id: id ?? null, error: { code, message } });
+const isCount = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v);
+
+/** Serves the endpoint on `app` (the site's app wires it: app.ts, a written need). */
+export function registerRunMcp(app: FastifyInstance, deps: RunMcpDeps): void {
+  const now = deps.now ?? (() => new Date());
+  const tools = new RunTools(deps, now);
+
+  const stale = (reply: FastifyReply, id: RpcRequest["id"]) => {
+    deps.log.info({ metric: "run_token_refused" }, "external run token: refused");
+    return reply.code(401).header("www-authenticate", 'Bearer error="invalid_token"').send(rpcError(id, -32001, "stale"));
+  };
+
+  app.get(RUN_MCP_PATH, async (_req, reply) => reply.code(405).header("allow", "POST").send());
+  app.post(RUN_MCP_PATH, async (req, reply) => {
+    const raw = bearer(req.headers.authorization);
+    const body: unknown = req.body;
+    const id = isRequest(body) ? body.id : null;
+    const run = raw === null ? null : await fenceRun(deps.db, raw, now);
+    if (raw === null || run === null) return stale(reply, id);
+    if (!isRequest(body)) return reply.code(400).send(rpcError(null, -32600, "one JSON-RPC 2.0 request a POST"));
+    if (body.id === undefined) return reply.code(202).send();
+    const ok = (result: unknown) => reply.code(200).send({ jsonrpc: "2.0", id: body.id, result });
+    switch (body.method) {
+      case "initialize": {
+        const asked = (body.params as { protocolVersion?: unknown } | undefined)?.protocolVersion;
+        const version = (MCP_VERSIONS as readonly unknown[]).includes(asked) ? asked : MCP_VERSIONS[0];
+        return ok({ protocolVersion: version, capabilities: { tools: {} }, serverInfo: { name: "haiyo", version: "1" } });
+      }
+      case "ping":
+        return ok({});
+      case "tools/list":
+        return ok({ tools: runTools(run) });
+      case "tools/call": {
+        const params = body.params as { name?: unknown; arguments?: unknown } | undefined;
+        const name = typeof params?.name === "string" ? params.name : "";
+        const args = typeof params?.arguments === "object" && params.arguments !== null && !Array.isArray(params.arguments) ? (params.arguments as Record<string, unknown>) : null;
+        const answer = await tools.call(raw, run, name, args);
+        if (answer === STALE) return stale(reply, body.id);
+        const isError = "error" in answer.output;
+        return ok({ content: [{ type: "text", text: JSON.stringify(answer.output) }, ...(answer.blocks ?? [])], ...(isError ? { isError: true } : {}) });
+      }
+      default:
+        return reply.code(200).send(rpcError(body.id, -32601, "method not found"));
+    }
+  });
+}
+
+/** The run token's tools (one instance an endpoint). */
+class RunTools {
+  constructor(
+    private readonly deps: RunMcpDeps,
+    private readonly now: () => Date,
+  ) {}
+
+  /** Run `name` for fenced run `run` (fenced again, locked, wherever its ledger is written). Any failure is `UNUSABLE`, counted. */
+  async call(raw: string, run: FencedRun, name: string, args: Record<string, unknown> | null): Promise<Answer | Stale> {
+    try {
+      if (name === READ_MORE && args !== null) return await this.readMore(raw, run, args);
+      if (name === READ_ATTACHMENT && args !== null) return await this.readAttachment(raw, run, args);
+      if (name === ASK_AGENT) return await this.ask(raw);
+      return await this.answered(raw, refused(UNUSABLE));
+    } catch (err) {
+      this.deps.log.error({ err: err instanceof Error ? err.name : "error", runId: run.runId, tool: name, code: "tool_failed" }, "external run: a tool failed");
+      return this.answered(raw, refused(UNUSABLE));
+    }
+  }
+
+  /**
+   * In one transaction: run token `raw`'s run fenced again, its row locked, the clock read after; `decide` makes the answer and the
+   * ledger it leaves (every answered call counted, `results`), written there. `STALE` when the run is no longer the token's.
+   */
+  private settle<T>(raw: string, decide: (run: FencedRun, ledger: RunLedger) => { ledger: RunLedger; out: T }): Promise<T | Stale> {
+    return this.deps.db.tx(async (t) => {
+      const run = await fenceRun(t, raw, this.now, true);
+      if (run === null) return STALE;
+      const d = decide(run, { ...run.ledger, results: run.ledger.results + 1 });
+      await writeLedger(t, run.runId, d.ledger);
+      return d.out;
+    });
+  }
+
+  private answered(raw: string, out: Answer): Promise<Answer | Stale> {
+    return this.settle(raw, (_run, ledger) => ({ ledger, out }));
+  }
+
+  private async readMore(raw: string, run: FencedRun, args: Record<string, unknown>): Promise<Answer | Stale> {
+    if (args.before !== undefined && (!isCount(args.before) || args.before < 1)) return this.answered(raw, refused(BAD_BEFORE));
+    const after = run.place === "group" ? await askerLine(this.deps.db, run.runId) : 0;
+    const bound = Math.min(run.ledger.shownFrom ?? run.coversSeq + 1, run.coversSeq + 1);
+    const before = Math.min((args.before as number | undefined) ?? bound, bound);
+    if (before <= after + 1) return this.answered(raw, { output: { about: TOOL_MATERIAL, text: "", next: null, note: NOTHING_EARLIER } });
+    const page = this.deps.readMore ? await this.deps.readMore(this.deps.db, run, { after, before }) : null;
+    if (page === null) return this.answered(raw, refused(UNUSABLE));
+    const next = page.next !== null && page.next > after + 1 && page.next < before ? page.next : null;
+    return this.answered(raw, { output: { about: TOOL_MATERIAL, text: page.text, next } });
+  }
+
+  private async readAttachment(raw: string, run: FencedRun, args: Record<string, unknown>): Promise<Answer | Stale> {
+    const ref = args.ref;
+    const from = args.from ?? 0;
+    if (typeof ref !== "string" || !isCount(from)) return this.answered(raw, refused(UNUSABLE));
+    if (from < 0) return this.answered(raw, refused(BAD_FROM));
+    const attachmentId = Object.hasOwn(run.ledger.offered, ref) ? run.ledger.offered[ref]! : null;
+    if (attachmentId === null) return this.answered(raw, refused(NO_SUCH_FILE));
+    // Re-checked now: the Agent as reader, this conversation, after the run's line, at most its last call (the file tool's statement).
+    const after = run.place === "group" ? await askerLine(this.deps.db, run.runId) : 0;
+    const found = await findDownloadable(this.deps.db, run.agentId, attachmentId, { conversationId: run.conversationId, after, upTo: run.coversSeq }, true);
+    if (found === null) return this.answered(raw, refused(FILE_NOT_SEEN));
+    const profile = (this.deps.profile ?? profileOf)(run.product);
+    const clean = (s: string): string => withoutMark(s, run.mark);
+    const name = clean(found.name);
+    const spent = run.ledger;
+
+    if (found.inline || found.mime === "application/pdf") {
+      const image = found.inline;
+      if (image ? !MODEL_IMAGE_MIMES.has(found.mime) || !profile.vision : !profile.pdf) return this.answered(raw, refused(CANNOT_READ));
+      if (found.size > (image ? IMAGE_MAX_BYTES : PDF_MAX_BYTES)) return this.answered(raw, refused(TOO_LARGE));
+      const fits = (l: RunLedger): boolean => (!image || l.images < IMAGES_PER_CALL) && l.bytes + found.size <= CALL_ATTACHMENT_MAX_BYTES;
+      if (!fits(spent)) return this.charged(raw, () => null);
+      const got = await readPrefix(this.deps.blobs, found.blobKey, found.size);
+      if (got === null || !got.complete) return this.answered(raw, refused(FILE_MISSING));
+      const data = got.data.toString("base64");
+      const block = image ? { type: "image", mimeType: found.mime, data } : { type: "resource", resource: { uri: `haiyo:attachment/${ref}`, mimeType: found.mime, blob: data } };
+      return this.charged(raw, (l) => (fits(l) ? { spent: { images: image ? 1 : 0, chars: 0, bytes: found.size }, out: { output: { about: TOOL_MATERIAL, name, kind: image ? "image" : "pdf" }, blocks: [block] } } : null));
+    }
+
+    if (from >= FILE_MAX_CHARS) return this.answered(raw, refused(FILE_LIMIT));
+    const charsLeft = Math.min(CALL_FILE_MAX_CHARS - spent.chars, CALL_ATTACHMENT_MAX_BYTES - spent.bytes);
+    if (charsLeft <= 0) return this.charged(raw, () => null);
+    const upTo = Math.min(FILE_MAX_CHARS, from + charsLeft);
+    const got = await readPrefix(this.deps.blobs, found.blobKey, Math.min(found.size, upTo * UTF8_MAX_BYTES_PER_CHAR), { probe: startsLikeText });
+    if (got === null) return this.answered(raw, refused(FILE_MISSING));
+    const text = fileText(got.data, got.complete, upTo);
+    if (text === null) return this.answered(raw, refused(CANNOT_READ));
+    const shown = Array.from(text.text);
+    // `fileText` marks a text it cut after the characters of the file it shows.
+    const more = shown.length > text.chars;
+    const rest = shown.slice(0, text.chars).slice(from);
+    if (rest.length === 0) return this.answered(raw, refused(FROM_PAST_END));
+    const end = from + rest.length;
+    const next = more && end < FILE_MAX_CHARS ? end : null;
+    const slice = clean(rest.join(""));
+    const chars = Array.from(slice).length;
+    const bytes = Buffer.byteLength(slice, "utf8");
+    const page = { about: TOOL_MATERIAL, name, from, next, ...(next === null ? {} : { note: READ_ON }), text: slice };
+    return this.charged(raw, (l) => (l.chars + chars <= CALL_FILE_MAX_CHARS && l.bytes + bytes <= CALL_ATTACHMENT_MAX_BYTES ? { spent: { images: 0, chars, bytes }, out: { output: page } } : null));
+  }
+
+  /** Charges what `serve` says it served against the ledger as it is now (locked); null: it no longer fits — refused and recorded. */
+  private charged(raw: string, serve: (l: RunLedger) => { spent: { images: number; chars: number; bytes: number }; out: Answer } | null): Promise<Answer | Stale> {
+    return this.settle(raw, (_run, l) => {
+      const served = serve(l);
+      if (served === null) return { ledger: { ...l, refused: l.refused + 1 }, out: refused(ALLOWANCE_SPENT) };
+      return { ledger: { ...l, images: l.images + served.spent.images, chars: l.chars + served.spent.chars, bytes: l.bytes + served.spent.bytes }, out: served.out };
+    });
+  }
+
+  private async ask(raw: string): Promise<Answer | Stale> {
+    const claimed = await this.settle(raw, (run, l): { ledger: RunLedger; out: Answer | { run: FencedRun; earlier: number } } => {
+      if (!run.mayAsk) return { ledger: l, out: refused(UNUSABLE) };
+      if (run.ledger.asked) return { ledger: l, out: refused(OVER_CAP) };
+      return { ledger: { ...l, asked: true }, out: { run, earlier: run.ledger.results } };
+    });
+    if (claimed === STALE || "output" in claimed) return claimed;
+    const { run, earlier } = claimed;
+    // The in-site tool itself, outside any transaction: `not_now` after an earlier result, else the errands' answer as it shows it.
+    const errands = this.deps.ask ? { ...errandsNotBuilt, ask: this.deps.ask } : undefined;
+    const scope = { id: run.runId, agentId: run.agentId, ownerId: run.ownerId, conversationId: run.conversationId, roundsWithResults: earlier } as RunScope;
+    const { output } = await askAgentTool(errands, scope);
+    return { output: output as Record<string, unknown> };
+  }
+}
