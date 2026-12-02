@@ -342,8 +342,8 @@ describe("append, overflow, the fuse, the minute", () => {
       const first = await send(t, w.ned, w.g, `${w.at} 先来的`, configWith(seam));
       // 199 more open items of X, each of its own sender (the one-open-per-key index in place).
       await t.query(
-        `with p as (insert into principals (kind, handle, display_name, auth_user_id)
-                    select 'human', 'wf' || $6 || g, '某', 'wf' || $6 || g from generate_series(1, $5) g returning id)
+        `with p as (insert into principals (kind, handle, display_name, owner_id)
+                    select 'agent', 'wf' || $6 || g, '某', $2 from generate_series(1, $5) g returning id)
          insert into external_waiting (agent_id, owner_id, conversation_id, sender_id, lane, seqs, expires_at)
          select $1, $2, $3, p.id, 'others', array[$4::bigint], now() + interval '7 days' from p`,
         [w.x.id, w.owner.id, w.g, first.seq, OPEN_ITEMS_FUSE - 1, w.tag],
@@ -881,8 +881,8 @@ describe("the owner's envelope (§2.6 「今天谁找过我？」)", () => {
       expect((await waitingForEnvelope(t, w.x.id)).map((i) => i.id)).toEqual([mias!.id]);
       // At most the newest 20.
       await t.query(
-        `with p as (insert into principals (kind, handle, display_name, auth_user_id)
-                    select 'human', 'we' || $4 || g, '某', 'we' || $4 || g from generate_series(1, $5) g returning id)
+        `with p as (insert into principals (kind, handle, display_name, owner_id)
+                    select 'agent', 'we' || $4 || g, '某', $2 from generate_series(1, $5) g returning id)
          insert into external_waiting (agent_id, owner_id, conversation_id, sender_id, lane, seqs, expires_at, updated_at)
          select $1, $2, $3, p.id, 'others', array[1::bigint], now() + interval '7 days', now() + interval '1 hour' from p`,
         [w.x.id, w.owner.id, w.g, w.tag, ENVELOPE_ITEMS],
