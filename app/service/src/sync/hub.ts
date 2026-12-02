@@ -6,6 +6,7 @@ import type { Config } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
 import { currentMemberIds, peekConversation } from "../conversations/store.ts";
 import type { Db } from "../db.ts";
+import type { Built } from "../errands/basis.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage, type WireMessage } from "../messages/model.ts";
 import { toWireForReaders, type ReadEvents, type ReadMarker } from "../messages/read.ts";
 import { handleOf } from "../principals/store.ts";
@@ -109,6 +110,11 @@ export interface HubDeps {
   social: SocialEvents;
   reads: ReadEvents;
   log: Pick<FastifyBaseLogger, "error">;
+  /**
+   * Errands milestone 2 (errands/basis.ts; absent: the constants): which milestone's errand cards every message it pushes carries — the
+   * same as the outbox, sync and the pages (app.ts `Deps.built`; S2 fix round 2, #7).
+   */
+  built?: Built;
 }
 
 /**
@@ -603,7 +609,7 @@ export class Hub {
     );
     if (!rows[0]) return;
     const stored = toStored(rows[0]);
-    const [message] = (await toWireForReaders(this.deps.db, [reader], [stored], this.deps.config)).get(reader) ?? [];
+    const [message] = (await toWireForReaders(this.deps.db, [reader], [stored], this.deps.config, this.deps.built)).get(reader) ?? [];
     // An errand's card or line by its notice's event; a report by its stored body (`report`: the wire carries it only to its owner, as the
     // errands' read adds it) — and only once the reader may read it at all (`message`).
     const errand = message !== undefined && ((message.system !== undefined && ERRAND_EVENTS.has(message.system.event)) || (stored.body as { report?: unknown }).report === true);
@@ -680,7 +686,7 @@ export class Hub {
           where m.conversation_id = $1 and m.seq > $2 and m.seq <= $3 order by m.seq`,
         [conversationId, after, toSeq],
       );
-      const perReader = await toWireForReaders(this.deps.db, readers, rows.map(toStored), this.deps.config);
+      const perReader = await toWireForReaders(this.deps.db, readers, rows.map(toStored), this.deps.config, this.deps.built);
       for (const [reader, messages] of perReader) for (const message of messages) this.push(reader, { type: "message", message });
     }
     this.fanned.delete(conversationId);

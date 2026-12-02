@@ -3,6 +3,7 @@ import { formatPoints } from "../accounts/store.ts";
 import type { Config, ReasoningLevel } from "../config.ts";
 import { VISIBLE_JOIN, visibleJoin, type ConversationType } from "../conversations/store.ts";
 import type { Queryable } from "../db.ts";
+import type { Built } from "../errands/basis.ts";
 import type { ErrandWire } from "../errands/deliver.ts";
 import type { StoredOp } from "../memory/apply.ts";
 import { dreamLines, linesOf } from "../memory/lines.ts";
@@ -367,6 +368,7 @@ export async function toWireForReaders(
   readerIds: string[],
   msgs: StoredMessage[],
   config: ReadConfig,
+  built?: Built,
 ): Promise<Map<string, WireMessage[]>> {
   const readers = [...new Set(readerIds.map((id) => id.toLowerCase()))];
   const out = new Map<string, WireMessage[]>(readers.map((r) => [r, []]));
@@ -485,6 +487,8 @@ export async function toWireForReaders(
       : await (await import("../errands/deliver.ts")).errandWireOf(q, errandMsgs, {
           errandsOn: config.errands?.enabled === true,
           socialOn: config.social?.enabled === true,
+          // What of errands milestone 2 is built (absent: the constants): the cards of one milestone in every payload (S2 fix round 2, #7).
+          ...(built ? { built } : {}),
         });
 
   for (const reader of readers) {
@@ -573,8 +577,8 @@ export async function toWireForReaders(
 }
 
 /** `toWireForReaders` for one reader: the subset of `msgs` they can see, quotes resolved for them. */
-export async function toWireFor(q: Queryable, readerId: string, msgs: StoredMessage[], config: ReadConfig): Promise<WireMessage[]> {
-  return (await toWireForReaders(q, [readerId], msgs, config)).get(readerId.toLowerCase())!;
+export async function toWireFor(q: Queryable, readerId: string, msgs: StoredMessage[], config: ReadConfig, built?: Built): Promise<WireMessage[]> {
+  return (await toWireForReaders(q, [readerId], msgs, config, built)).get(readerId.toLowerCase())!;
 }
 
 export interface MessagePage {
@@ -597,6 +601,7 @@ export async function listMessages(
   conversationId: string,
   { before, limit }: { before?: number; limit: number },
   config: ReadConfig,
+  built?: Built,
 ): Promise<MessagePage | null> {
   const { rows } = await q.query<MessageRow | { [K in keyof MessageRow]: null }>(
     `select ${MESSAGE_COLUMNS}
@@ -613,7 +618,7 @@ export async function listMessages(
   if (rows.length === 0) return null; // not a current member
   const found = rows.filter((r): r is MessageRow => r.id !== null);
   const page = found.slice(0, limit).reverse().map(toStored);
-  const messages = await toWireFor(q, readerId, page, config);
+  const messages = await toWireFor(q, readerId, page, config, built);
   return {
     messages,
     nextBefore: found.length > limit ? page[0]!.seq : null,
@@ -622,13 +627,13 @@ export async function listMessages(
 }
 
 /** One visible message, or null (not a member, not visible, or not there — indistinguishable). */
-export async function getMessage(q: Queryable, readerId: string, conversationId: string, seq: number, config: ReadConfig): Promise<WireMessage | null> {
+export async function getMessage(q: Queryable, readerId: string, conversationId: string, seq: number, config: ReadConfig, built?: Built): Promise<WireMessage | null> {
   const { rows } = await q.query<MessageRow>(
     `select ${MESSAGE_COLUMNS} from messages m ${VISIBLE_JOIN} where m.conversation_id = $2 and m.seq = $3`,
     [readerId, conversationId, seq],
   );
   if (!rows[0]) return null;
-  const [wire] = await toWireFor(q, readerId, [toStored(rows[0])], config);
+  const [wire] = await toWireFor(q, readerId, [toStored(rows[0])], config, built);
   return wire ?? null;
 }
 

@@ -325,7 +325,8 @@ export async function syncView(db: Db, me: string, config: SyncConfig, built: Bu
       recentOf.set(m.conversationId, list);
     }
     const ordered = out.flatMap((c) => (recentOf.get(c.id) ?? []).sort((x, y) => x.seq - y.seq));
-    const messages = await toWireFor(t, me, ordered, config);
+    // The messages' cards of the same milestone as the entries (S2 fix round 2, #7).
+    const messages = await toWireFor(t, me, ordered, config, built);
     // The caller's whispers: open ones, and those that follow a message returned here (of a conversation whose visible
     // messages are all here, every one).
     const whispers = await whispersFrom(
@@ -377,9 +378,9 @@ function allot(backlogs: Array<{ id: string; missed: number }>, budget: number):
  * The visible messages after each given position (conversation id, lower-case → last seq the client has),
  * at most 500 in total, each conversation's share a gapless prefix of what it missed. Ids the caller is
  * not a current member of are only listed in `gone`, whatever the reason; conversations the caller is in
- * but sent no position for are not looked at.
+ * but sent no position for are not looked at. `built` (errands milestone 2; absent: the constants): which milestone's cards it carries.
  */
-export async function catchUp(db: Db, me: string, positions: ReadonlyMap<string, number>, config: SyncConfig): Promise<CatchUp> {
+export async function catchUp(db: Db, me: string, positions: ReadonlyMap<string, number>, config: SyncConfig, built: Built = BUILT): Promise<CatchUp> {
   if (positions.size === 0) return { messages: [], gone: [], more: false };
   const ids = [...positions.keys()];
 
@@ -429,6 +430,6 @@ export async function catchUp(db: Db, me: string, positions: ReadonlyMap<string,
         order by p.ord, m.seq`,
       [me, wanted.map((b) => b.id), wanted.map((b) => positions.get(b.id)!), wanted.map((b) => take.get(b.id)!)],
     );
-    return { messages: await toWireFor(t, me, rows.map(toStored), config), gone, more, ...whispers };
+    return { messages: await toWireFor(t, me, rows.map(toStored), config, built), gone, more, ...whispers };
   });
 }

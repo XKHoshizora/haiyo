@@ -123,6 +123,8 @@ const deliverDeps = (deps: SweepDeps): DeliverDeps => ({
   ...(deps.conversations ? { conversations: deps.conversations } : {}),
   ...(deps.realtime ? { realtime: deps.realtime } : {}),
   ...(deps.push ? { push: deps.push } : {}),
+  // Milestone 2 (S2 fix round 2, #7): the sweep's outbox — the held closing lines, the marked card pushes — under what is built.
+  ...(deps.built ? { built: deps.built } : {}),
 });
 
 /**

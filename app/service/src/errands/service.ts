@@ -65,6 +65,8 @@ export function createErrands(deps: ErrandsServiceDeps): Errands {
     ...(deps.conversations ? { conversations: deps.conversations } : {}),
     ...(deps.realtime ? { realtime: deps.realtime } : {}),
     ...(deps.push ? { push: deps.push } : {}),
+    // Milestone 2 (S2 fix round 2, #7): the outbox reads and pushes the cards of what is built.
+    ...(deps.built ? { built: deps.built } : {}),
   };
   const afterCommit: ErrandsDeps["afterCommit"] = (errandId, o) => {
     if (o?.queued) deps.announce?.(o.queued);
