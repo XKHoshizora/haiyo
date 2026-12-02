@@ -46,6 +46,24 @@ const run = async (a: { id: string; conversationId: string }, owner: Actor, prod
       producer ? [a.conversationId, a.id, owner.id, producer] : [a.conversationId, a.id, owner.id],
     )
   ).rows[0]!;
+/** 086's mark on `agent_runs.offered_at` when its Up added the column (fix round 1, I7). */
+const OFFERED_OWNER = "086_external_agents";
+/** One statement on database `at`, on a connection of its own. */
+async function on<T extends Record<string, unknown>>(at: string, sql: string): Promise<T[]> {
+  const { default: pg } = await import("pg");
+  const c = new pg.Client({ connectionString: at });
+  await c.connect();
+  try {
+    return (await c.query<T>(sql)).rows;
+  } finally {
+    await c.end();
+  }
+}
+const offeredOwner = (at: string) =>
+  on<{ owner: string | null }>(
+    at,
+    "select col_description(a.attrelid, a.attnum) as owner from pg_attribute a where a.attrelid = 'agent_runs'::regclass and a.attname = 'offered_at' and not a.attisdropped",
+  );
 const standing = async (agentId: string) => (await db.query<{ s: unknown }>(`select ${standingSql("$1::uuid")} as s`, [agentId])).rows[0]!.s;
 
 describe("086: the external Agents' records", () => {
@@ -103,6 +121,38 @@ describe("086: the external Agents' records", () => {
     expect(await standing(x.id)).toMatchObject({ bound: false });
   });
 
+  it("§2.1's run and hosted tokens and the wakes (fix round 1, I7): a run token is of one run, a hosted one of a family; hashes are unique; a wake is one row a run", async () => {
+    const owner = await person();
+    const x = await agent(owner);
+    await external(x.id);
+    const c = await connect(owner, x.id);
+    const r = await run(x, owner, undefined, true);
+    const token = (kind: string, runId: string | null, family: string | null, hash: string) =>
+      db.query(
+        "insert into external_tokens (kind, owner_id, agent_id, connection_id, run_id, family, token_hash, generation, expires_at) values ($1, $2, $3, $4, $5, $6, $7, 1, now() + interval '1 hour') returning id",
+        [kind, owner.id, x.id, c, runId, family, hash],
+      );
+    await token("run", r.id, null, `h-run-${r.id}`);
+    await expect(token("run", null, null, `h-norun-${r.id}`)).rejects.toThrow(/external_tokens_run/);
+    await expect(token("access", r.id, "00000000-0000-0000-0000-000000000001", `h-acc-run-${r.id}`)).rejects.toThrow(/external_tokens_run/);
+    await expect(token("refresh", null, null, `h-nofamily-${r.id}`)).rejects.toThrow(/external_tokens_family/);
+    const fam = "00000000-0000-0000-0000-0000000000f1";
+    const first = (await token("refresh", null, fam, `h-ref-${r.id}`)).rows[0]!.id as string;
+    await db.query("insert into external_tokens (kind, owner_id, agent_id, connection_id, family, token_hash, generation, expires_at, rotated_from) values ('refresh', $1, $2, $3, $4, $5, 1, now() + interval '1 day', $6)", [
+      owner.id,
+      x.id,
+      c,
+      fam,
+      `h-ref2-${r.id}`,
+      first,
+    ]);
+    await expect(token("run", r.id, null, `h-run-${r.id}`)).rejects.toThrow(/external_tokens_token_hash_key/);
+    // A wake is deduplicated before any spend (§5.1): the second insert for the run inserts nothing.
+    expect((await db.query("insert into external_wakes (run_id) values ($1) on conflict do nothing", [r.id])).rowCount).toBe(1);
+    expect((await db.query("insert into external_wakes (run_id) values ($1) on conflict do nothing", [r.id])).rowCount).toBe(0);
+    await db.query("update agent_runs set status = 'cancelled', finished_at = now() where id = $1", [r.id]);
+  });
+
   it("Down on a populated database drops what 086 made and nothing else (an external Agent becomes an ordinary Agent with no model; its runs remain); Up puts the schema back", async () => {
     expect(DOWN_REMOVES["086_external_agents"]).toMatch(/external_agents/);
     expect(await last()).toBe("086_external_agents");
@@ -113,11 +163,20 @@ describe("086: the external Agents' records", () => {
     const r = await run(x, owner, undefined, true);
     const exists = async (t: string) => (await db.query<{ t: string | null }>("select to_regclass($1)::text as t", [`public.${t}`])).rows[0]!.t !== null;
     const column = async (t: string, c: string) => ((await db.query("select 1 from information_schema.columns where table_name = $1 and column_name = $2", [t, c])).rowCount ?? 0) > 0;
+    // `offered_at` is 086's only where 086's Up added it (the fact on the column, as 085's `billing`): then its Down drops it.
+    const offeredOwned = (await offeredOwner(url)).length === 1 && (await offeredOwner(url))[0]!.owner === OFFERED_OWNER;
     try {
       await undoMigration(url, "086_external_agents", sure);
       expect(await last()).toBe("085_external_billing");
-      expect([await exists("external_connections"), await exists("external_pairings"), await exists("external_agents"), await exists("external_sessions")]).toEqual([false, false, false, false]);
-      expect([await column("agents", "producer"), await column("agent_runs", "producer"), await column("agent_runs", "offered_at"), await column("agent_runs", "fetched")]).toEqual([false, false, false, false]);
+      expect([
+        await exists("external_connections"),
+        await exists("external_pairings"),
+        await exists("external_agents"),
+        await exists("external_sessions"),
+        await exists("external_tokens"),
+        await exists("external_wakes"),
+      ]).toEqual([false, false, false, false, false, false]);
+      expect([await column("agents", "producer"), await column("agent_runs", "producer"), await column("agent_runs", "offered_at"), await column("agent_runs", "fetched")]).toEqual([false, false, !offeredOwned, false]);
       // 085's column stays.
       expect(await column("agent_runs", "billing")).toBe(true);
       expect((await db.query("select model_source from agents where principal_id = $1", [x.id])).rows).toEqual([{ model_source: null }]);
@@ -131,4 +190,44 @@ describe("086: the external Agents' records", () => {
       await runMigrations(url, { quiet: true });
     }
   }, 120_000);
+});
+
+describe("086 from zero: offered_at is 086's only when 086 added it (fix round 1, I7)", () => {
+  it("a fresh database runs every migration; 086's Down drops offered_at when its Up added it, and keeps one that was there before (a test of S3's or S4's added it)", async () => {
+    const { default: pg } = await import("pg");
+    const name = `${new URL(url).pathname.slice(1)}_s1fresh`;
+    const admin = new URL(url);
+    admin.pathname = "/postgres";
+    const fresh = new URL(url);
+    fresh.pathname = `/${name}`;
+    const onAdmin = async (sql: string) => {
+      const c = new pg.Client({ connectionString: admin.toString() });
+      await c.connect();
+      try {
+        await c.query(sql);
+      } finally {
+        await c.end();
+      }
+    };
+    await onAdmin(`drop database if exists "${name}"`);
+    await onAdmin(`create database "${name}"`);
+    const at = fresh.toString();
+    try {
+      await runMigrations(at, { quiet: true });
+      expect(await offeredOwner(at)).toEqual([{ owner: OFFERED_OWNER }]);
+      await undoMigration(at, "086_external_agents", sure);
+      expect(await offeredOwner(at)).toEqual([]);
+      // An `offered_at` made before 086 (S3's and S4's tests add it `if not exists`): 086 keeps it, records nothing, and its Down leaves it.
+      await on(at, "alter table agent_runs add column offered_at timestamptz");
+      await runMigrations(at, { quiet: true });
+      expect(await offeredOwner(at)).toEqual([{ owner: null }]);
+      await undoMigration(at, "086_external_agents", sure);
+      expect(await offeredOwner(at)).toEqual([{ owner: null }]);
+      await on(at, "alter table agent_runs drop column offered_at");
+      await runMigrations(at, { quiet: true });
+      expect(await offeredOwner(at)).toEqual([{ owner: OFFERED_OWNER }]);
+    } finally {
+      await onAdmin(`drop database if exists "${name}"`);
+    }
+  }, 300_000);
 });

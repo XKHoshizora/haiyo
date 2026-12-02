@@ -13,8 +13,10 @@
 --    fence), `external_pairings` (a pairing code, 10 minutes, single use), `external_agents` (what the Agent is: product, family, route,
 --    declared and seen billing, the form its experiment earned, the processor, the doorbell, the schedule) and `external_sessions`
 --    (§3.4: one product session per Agent and conversation, its epoch and prefix digest).
--- Already elsewhere: `agent_runs.billing` and the `source` checks (085), the asks (083), the 留言 (084). Not here: the run and hosted
--- tokens and the wakes (§5.1: M1's, with the hosted experiments).
+--  - (S1 fix round 1, I7) §2.1's `external_tokens` (run tokens; a hosted Agent's access and refresh tokens, by refresh family, sender-bound
+--    by `dpop_jkt`, `rotated_from`; hashed at rest) and `external_wakes` (one row a run: a wake is deduplicated before any spend, §5.1) —
+--    the records M1's handler writes.
+-- Already elsewhere: `agent_runs.billing` and the `source` checks (085), the asks (083), the 留言 (084).
 alter table agents add column producer text not null default 'site';
 alter table agents
   add constraint agents_producer_check check (producer in ('site', 'external')),
@@ -22,11 +24,18 @@ alter table agents
   -- query finds an Agent by its model, so an external one must never have one).
   add constraint agents_external_no_model check (producer = 'site' or model_source is null);
 
--- `offered_at` with `if not exists`: S3's and S4's tests (authority-runs, waiting) add it to a test database themselves when this
--- migration is not there; no released database has it.
+-- `offered_at` only when it is absent: S3's and S4's tests (authority-runs, waiting) add it to a test database themselves when this
+-- migration is not there; no released database has it. 086 records that IT added the column (a comment on it, as 085 does for
+-- `billing`), and its Down drops only a column so marked (S1 fix round 1, I7).
+do $$
+begin
+  if not exists (select 1 from information_schema.columns where table_schema = current_schema() and table_name = 'agent_runs' and column_name = 'offered_at') then
+    alter table agent_runs add column offered_at timestamptz;
+    comment on column agent_runs.offered_at is '086_external_agents';
+  end if;
+end $$;
 alter table agent_runs
   add column producer text not null default 'site',
-  add column if not exists offered_at timestamptz,
   add column offer_id uuid,
   add column attempt integer not null default 0,
   add column offers integer not null default 0,
@@ -143,9 +152,46 @@ create table external_sessions (
   constraint external_sessions_prefix check ((prefix_digest is null) = (prefix_upto is null))
 );
 
+-- §5.1: a run token (`run`: of one run, dead once the run leaves `running`) or a hosted Agent's OAuth token (`access`, `refresh`: of a
+-- refresh family — a reused refresh token revokes its whole family; `agent_runs.claimed_by` names the family). Bound to (owner, Agent,
+-- connection) and the connection's generation at issue (void at 断开); sender-bound by `dpop_jkt` where the client supports it. Only a
+-- hash of the token is kept.
+create table external_tokens (
+  id uuid primary key default gen_random_uuid(),
+  kind text not null check (kind in ('run', 'access', 'refresh')),
+  owner_id uuid not null references principals (id) on delete cascade,
+  agent_id uuid not null references principals (id) on delete cascade,
+  connection_id uuid not null references external_connections (id) on delete cascade,
+  run_id uuid references agent_runs (id) on delete cascade,
+  family uuid,
+  token_hash text not null unique,
+  dpop_jkt text,
+  rotated_from uuid references external_tokens (id) on delete set null,
+  generation bigint not null check (generation >= 1),
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null,
+  used_at timestamptz,
+  revoked_at timestamptz,
+  constraint external_tokens_run check ((kind = 'run') = (run_id is not null)),
+  constraint external_tokens_family check (kind = 'run' or family is not null)
+);
+create index external_tokens_agent on external_tokens (agent_id) where revoked_at is null;
+create index external_tokens_family on external_tokens (family) where family is not null;
+create index external_tokens_run on external_tokens (run_id) where run_id is not null;
+
+-- §5.1 Wakes: `insert … on conflict do nothing` — only an inserted row rings the door.
+create table external_wakes (
+  run_id uuid primary key references agent_runs (id) on delete cascade,
+  sent_at timestamptz not null default now()
+);
+
 -- Down Migration
--- (Every external Agent's connection, pairing, product, form and sessions are lost for good, and so are its runs' delivery and claim
--- state; an external Agent left behind becomes an ordinary Agent with no model, which replies to nothing until its owner chooses one.)
+-- (Every external Agent's connection, pairing, product, form, sessions, tokens and wakes are lost for good, and so are its runs'
+-- delivery and claim state; an external Agent left behind becomes an ordinary Agent with no model, which replies to nothing until its
+-- owner chooses one. `offered_at` goes only when 086's Up added it. The two tables fix round 1 added are dropped `if exists`: a lane
+-- database ran this migration before they were in it.)
+drop table if exists external_wakes;
+drop table if exists external_tokens;
 drop table external_sessions;
 drop table external_agents;
 drop table external_pairings;
@@ -172,8 +218,17 @@ alter table agent_runs
   drop column offers,
   drop column attempt,
   drop column offer_id,
-  drop column offered_at,
   drop column producer;
+do $$
+begin
+  if exists (
+    select 1 from pg_attribute a
+     where a.attrelid = 'agent_runs'::regclass and a.attname = 'offered_at' and not a.attisdropped
+       and col_description(a.attrelid, a.attnum) = '086_external_agents'
+  ) then
+    alter table agent_runs drop column offered_at;
+  end if;
+end $$;
 alter table agents
   drop constraint agents_external_no_model,
   drop constraint agents_producer_check;
