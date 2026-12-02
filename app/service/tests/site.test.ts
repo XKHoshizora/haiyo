@@ -1,12 +1,13 @@
 import { describe, expect, test } from "vitest";
+import { loadConfig } from "../src/config.ts";
 import { useApp } from "./helpers/harness.ts";
 
 /**
  * `GET /api/site` (README "Health", Site): what a page needs of the site's setup — whether mail is really delivered
  * (`MAIL_MODE=resend`), so the page after registering and the forgot-password page say the truth; whether registration asks
  * for the terms (`LEGAL.required`; the harness has it on, tests/terms.test.ts tries it off); and how many attachments one
- * message may carry (`attachmentsPerMessage`: step 0 of several attachments in one message answers the literal 1, whatever
- * is set — it has no setting to read, so a rollback to it never advertises albums it would refuse; design 2026-12-01 §3).
+ * message may carry (`attachmentsPerMessage`: from step 1 of several attachments in one message, the switch
+ * `ATTACHMENTS_PER_MESSAGE` — 1 or 10, default 1 — advertised as set; design 2026-12-01 §3, S23).
  * Nothing else about the setup; the same for every caller, signed in or not.
  */
 describe("site: mail not delivered (MAIL_MODE=outbox)", () => {
@@ -30,12 +31,26 @@ describe("site: mail delivered (MAIL_MODE=resend)", () => {
   });
 });
 
-describe("site: step 0 with ATTACHMENTS_PER_MESSAGE=10 set (a setting only step 1 reads)", () => {
+describe("site: step 1 with the switch on (ATTACHMENTS_PER_MESSAGE=10)", () => {
   const { app } = useApp({ env: { ATTACHMENTS_PER_MESSAGE: "10" } });
 
-  test("still says one attachment a message: the literal 1, never the setting", async () => {
+  test("advertises ten attachments a message", async () => {
     const r = await app.inject({ method: "GET", url: "/api/site" });
     expect(r.statusCode).toBe(200);
-    expect(r.json()).toEqual({ mailDelivered: false, termsRequired: true, attachmentsPerMessage: 1 });
+    expect(r.json()).toEqual({ mailDelivered: false, termsRequired: true, attachmentsPerMessage: 10 });
+  });
+});
+
+describe("the switch ATTACHMENTS_PER_MESSAGE", () => {
+  const base = { DATABASE_URL: "postgres://x/y", APP_ORIGIN: "http://localhost:5173", AUTH_SECRET: "x".repeat(32), PROVIDER_KEY_SECRET: "p".repeat(32) };
+
+  test("1 (unset or empty: the shipped value) or 10; any other value stops the start, naming the variable", () => {
+    expect(loadConfig(base).attachmentsPerMessage).toBe(1);
+    expect(loadConfig({ ...base, ATTACHMENTS_PER_MESSAGE: "" }).attachmentsPerMessage).toBe(1);
+    expect(loadConfig({ ...base, ATTACHMENTS_PER_MESSAGE: "1" }).attachmentsPerMessage).toBe(1);
+    expect(loadConfig({ ...base, ATTACHMENTS_PER_MESSAGE: "10" }).attachmentsPerMessage).toBe(10);
+    for (const bad of ["0", "2", "5", "11", "01", "10.0", " 10", "ten", "-1"]) {
+      expect(() => loadConfig({ ...base, ATTACHMENTS_PER_MESSAGE: bad }), bad).toThrow(/ATTACHMENTS_PER_MESSAGE/);
+    }
   });
 });

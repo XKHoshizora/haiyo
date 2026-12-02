@@ -1038,6 +1038,15 @@ const envSchema = z.object({
   RATE_LIMIT_SCALE: z.coerce.number().positive().default(1),
   /** Largest file one upload may carry, in bytes (1 MiB to 5 GiB; never more than the quota: checked below). */
   ATTACHMENT_MAX_BYTES: wholeNumber(1024 ** 3, 1024 ** 2, 5 * 1024 ** 3),
+  /**
+   * The switch of several attachments in one message (design 2026-12-01 §3): `1` (unset or empty: the shipped value) — only today's
+   * one-file send, the album route answers 409 `albums_unavailable` — or `10`: the album route takes 2 to 10. Advertised as
+   * `GET /api/site` `attachmentsPerMessage`. Any other value stops the start. Set 10 only by the switch-on checklist (README).
+   */
+  ATTACHMENTS_PER_MESSAGE: optionalString
+    .transform((v) => (v === undefined ? "1" : v))
+    .pipe(z.enum(["1", "10"], "ATTACHMENTS_PER_MESSAGE must be 1 or 10"))
+    .transform((v): 1 | 10 => (v === "10" ? 10 : 1)),
   /** Total attachment bytes one principal may store (sent or not). */
   ATTACHMENT_QUOTA_BYTES: z.coerce.number().int().positive().default(20 * 1024 ** 3),
   /** An upload whose client sends no body bytes for this long is cut off. */
@@ -1244,6 +1253,8 @@ export interface Config {
   /** Largest file one upload may carry (inclusive). */
   attachmentMaxBytes: number;
   attachmentQuotaBytes: number;
+  /** `ATTACHMENTS_PER_MESSAGE`: how many files one message may carry — 1 (no album route) or 10 (design 2026-12-01 §3). */
+  attachmentsPerMessage: 1 | 10;
   /** Per-upload deadlines: no body bytes for `uploadIdleTimeoutMs`, or still receiving after `uploadTotalTimeoutMs`. */
   uploadIdleTimeoutMs: number;
   uploadTotalTimeoutMs: number;
@@ -1442,6 +1453,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     trustProxy: e.TRUST_PROXY,
     attachmentMaxBytes: e.ATTACHMENT_MAX_BYTES,
     attachmentQuotaBytes: e.ATTACHMENT_QUOTA_BYTES,
+    attachmentsPerMessage: e.ATTACHMENTS_PER_MESSAGE,
     uploadIdleTimeoutMs: e.UPLOAD_IDLE_TIMEOUT_MS,
     uploadTotalTimeoutMs: e.UPLOAD_TOTAL_TIMEOUT_MS,
     httpConnectionTimeoutMs: e.HTTP_CONNECTION_TIMEOUT_MS,

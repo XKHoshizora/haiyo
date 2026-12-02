@@ -808,10 +808,9 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
       },
     },
     // `termsRequired`: whether registration asks for the terms, the privacy policy and the 18+ declaration (`LEGAL.required`).
-    // `attachmentsPerMessage`: the literal 1 in step 0 of several attachments in one message (design 2026-12-01 §3) — this code has
-    // no album route and no setting to read, so a rollback to it can never advertise albums it would refuse. Step 1 reads it from
-    // `ATTACHMENTS_PER_MESSAGE`.
-    async () => ({ mailDelivered: config.mailMode === "resend", termsRequired: config.legal.required, attachmentsPerMessage: 1 }),
+    // `attachmentsPerMessage`: the switch `ATTACHMENTS_PER_MESSAGE` (1 or 10; design 2026-12-01 §3, step 1) — what the album route
+    // (messages/routes.ts) takes. A web tab reads it on every sync connect and on any refusal of the album route.
+    async () => ({ mailDelivered: config.mailMode === "resend", termsRequired: config.legal.required, attachmentsPerMessage: config.attachmentsPerMessage }),
   );
 
   // Apple's universal-links file: its own route, so the web client's wildcard never answers it with the page.
