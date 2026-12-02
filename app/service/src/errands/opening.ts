@@ -11,11 +11,27 @@ import type { Notifier } from "../push/notify.ts";
 import { addContact } from "../social/agent-contacts.ts";
 import type { SocialEvents } from "../social/events.ts";
 import { closedBySubject, reach } from "../social/reach.ts";
-import { acceptedPrefix, basisHash, lockContacts, lockForPost, lockMemoryOf, type Built } from "./basis.ts";
-import { closeOpenedErrand, deliverCardIn, publishDelivered, republishCards, type DeliverDeps } from "./deliver.ts";
+import { acceptedPrefix, basisHash, BUILT, extensionsBuilt, lockContacts, lockForPost, lockMemoryOf, queueClamp, type Built } from "./basis.ts";
+import { bumpCard, closeOpenedErrand, deliverCardIn, m2Wire, publishDelivered, republishCards, type DeliverDeps } from "./deliver.ts";
+import { latestReportOf, stageExtension } from "./extension.ts";
 import { guardHit, guardState, reveals, type GuardDeps, type GuardItem } from "./guard.ts";
 import type { AfterCommit } from "./seams.ts";
-import { addDelivery, cardVersion, countMessage, endErrand, errandOfRun, lockErrand, owe, queueTurn, readErrand, stopListening, takeOwed, touchErrand } from "./store.ts";
+import {
+  addDelivery,
+  cardVersion,
+  countMessage,
+  endErrand,
+  errandOfRun,
+  lockErrand,
+  owe,
+  passExtension,
+  queueTurn,
+  readErrand,
+  setNotesRevision,
+  stopListening,
+  takeOwed,
+  touchErrand,
+} from "./store.ts";
 import type { EndCause, EndReason, ErrandRow, QueuedTurn, Side } from "./types.ts";
 
 /**
@@ -320,8 +336,24 @@ export async function endThread(deps: PostDeps, errandId: string, byId: string):
   return outcome;
 }
 
-/** What a 说 / 不说 answers (A11): the route's 404, or whether the disclosed set of the current exchange changed (`applied`). */
+/**
+ * What a 说 / 不说 answers (A11): the route's 404, or whether the disclosed set of the current exchange changed (`applied`). Milestone 2
+ * (S4): `applied` is also true when a 说 while the thread is open is carried by an extension (D7, D9) — the notes join the thread once its
+ * post publishes them.
+ */
 export type VaultAnswer = { applied: boolean } | "not_found";
+
+/**
+ * Milestone 2 (D8, S4): what the vault card displayed, sent back with 说 / 都说 (and optionally 不说): each note with the version it was
+ * listed at (`VaultCardWire` note `version`) and the card's `revision` (the vault card's own, `errand_vault`'s `revision`).
+ */
+export interface VaultConsent {
+  notes: ReadonlyArray<{ kind: "owner" | "self"; id: string; version: string }>;
+  revision: number;
+}
+
+/** Thrown inside `answerVault`'s transaction to roll back everything it wrote (an extension that could not pass). */
+const UNANSWERED = new Error("errands: the vault answer could not be applied");
 
 /**
  * A vault note's 说 / 这次别说 (A11; `note` one note, or `"all"`: every note of the errand's vault cards), by the errand's owner A alone,
@@ -337,8 +369,36 @@ export type VaultAnswer = { applied: boolean } | "not_found";
  * Nothing to change (answered already, a released note outside `holding`, not a vault note of this errand, a `use` note), another person,
  * an unknown errand → `not_found`. A press on an errand that is no longer live is counted `errand_vault_card {lapsed}`; an answer
  * `errand_vault_card {said | unsaid}` with how many notes it changed.
+ *
+ * Milestone 2, once its wire is built (`m2Wire`: the vault card carries each note's version; S4, D8 — the card's consent is EXACT):
+ *  - a 说 (one note, or 都说) must send what the card displayed (`consent`: each note with its listed version, and the card's revision);
+ *    without it → `not_found`. A 不说 may send it too (then it is exact as well), or not (milestone 1's 不说);
+ *  - with `consent` the answer applies to exactly the notes sent — never to a note the card did not show when it was pressed (an older card
+ *    never releases a note offered after it, C3) — and only when EVERY one of them is, under the locks: a vault note of this errand that
+ *    the card of `consent.revision` shows (`related` / `unsaid` at that revision, `said` at it or the next; for 这次别说 of a released note,
+ *    listed at that revision or below), listed at the version sent AND still at that version now (not edited since it was displayed), and
+ *    answerable as asked (the rules above; the one-note route's note must be the one sent). Anything else → `not_found`, nothing changed (the
+ *    card refetches);
+ *  - a 说 while the thread is `open`, once extensions are built (D7, D9: 说 while open → an extension): in the same transaction the thread's
+ *    extension at R + 1 — the `errand_extensions` row staged (`stageExtension`, no call seqs, bound to the latest delivered report) and, its
+ *    notes being the 说 itself (no judge pass), at once `passed` with its obligation (`passExtension`), the pass recorded for R + 1
+ *    (`setNotesRevision`) and X's extension run queued in S under the clamp (`takeOwed`; X busy there → owed, as every extension) →
+ *    `{applied: true}`. When an extension is already unposted at R + 1 (A's ask), the said notes, at R + 1 too, join it (its pass still runs)
+ *    → `{applied: true}`. The notes are usable only after that extension's post publishes them (D7: it raises the revision, and A's card then
+ *    lists them); the extension's own text is still guarded against R. An extension that cannot pass → `not_found`, nothing changed;
+ *  - the cards' change is made visible by `bumpCard` (the version raised once and the push marked) instead of `touchErrand`.
+ * As shipped (the constants) `consent` is ignored and every statement is milestone 1's.
  */
-export async function answerVault(deps: PostDeps, errandId: string, byId: string, note: { kind: "owner" | "self"; id: string } | "all", say: boolean): Promise<VaultAnswer> {
+export async function answerVault(
+  deps: PostDeps,
+  errandId: string,
+  byId: string,
+  note: { kind: "owner" | "self"; id: string } | "all",
+  say: boolean,
+  consent?: VaultConsent,
+): Promise<VaultAnswer> {
+  const built = deps.built ?? BUILT;
+  const exact = m2Wire(built);
   const head = await readErrand(deps.db, errandId);
   if (!head || head.ownerId !== byId) return "not_found";
   const lapsed = (): "not_found" => {
@@ -346,49 +406,94 @@ export async function answerVault(deps: PostDeps, errandId: string, byId: string
     return "not_found";
   };
   if (!(head.state === "drafting" || head.state === "holding" || head.state === "open")) return lapsed();
+  // D8: what the card displayed — required for a 说 once the card carries versions; ignored as shipped.
+  const shown = exact ? consentOf(consent, note) : null;
+  if (exact && (shown === "invalid" || (say && shown === null))) return "not_found";
+  const sent = shown === "invalid" ? null : shown;
   let changed = 0;
   let redrafted = false;
-  const outcome = await deps.db.tx(async (t): Promise<VaultAnswer | "lapsed"> => {
-    changed = 0;
-    redrafted = false;
-    await lockForPost(t, head);
-    const e = await lockErrand(t, errandId);
-    if (!e) return "not_found";
-    if (!(e.state === "drafting" || e.state === "holding" || e.state === "open")) return "lapsed";
-    const { rows } = await t.query<{ kind: "owner" | "self"; id: string; how: string; revision: number }>(
-      `select note_kind as kind, note_id::text as id, how, revision from errand_notes
-        where errand_id = $1 and vault and ($2::text is null or (note_kind = $2 and note_id = $3::uuid))
-        order by note_kind, note_id for update`,
-      [errandId, note === "all" ? null : note.kind, note === "all" ? null : note.id],
-    );
-    const released = (r: { how: string; revision: number }) => (r.how === "typed" || r.how === "named" || r.how === "said") && r.revision <= e.revision;
-    // What this answer changes, note by note (`all`: the vault cards' notes — related, unsaid, said — never a typed or named one).
-    const targets = rows.filter((r) => {
-      if (note === "all" && !(r.how === "related" || r.how === "unsaid" || r.how === "said")) return false;
-      if (say) return r.how === "related" || r.how === "unsaid";
-      if (released(r)) return note !== "all" && e.state === "holding";
-      return r.how === "related" || r.how === "said";
+  let extended = false;
+  let queued: QueuedTurn | null = null;
+  const outcome = await deps.db
+    .tx(async (t): Promise<VaultAnswer | "lapsed"> => {
+      changed = 0;
+      redrafted = false;
+      extended = false;
+      queued = null;
+      await lockForPost(t, head);
+      const e = await lockErrand(t, errandId);
+      if (!e) return "not_found";
+      if (!(e.state === "drafting" || e.state === "holding" || e.state === "open")) return "lapsed";
+      const { rows } =
+        sent === null
+          ? await t.query<{ kind: "owner" | "self"; id: string; how: string; revision: number; listed: string; now: string | null }>(
+              `select note_kind as kind, note_id::text as id, how, revision from errand_notes
+                where errand_id = $1 and vault and ($2::text is null or (note_kind = $2 and note_id = $3::uuid))
+                order by note_kind, note_id for update`,
+              [errandId, note === "all" ? null : note.kind, note === "all" ? null : note.id],
+            )
+          : await lockConsented(t, e, sent);
+      const released = (r: { how: string; revision: number }) => (r.how === "typed" || r.how === "named" || r.how === "said") && r.revision <= e.revision;
+      // What this answer changes, note by note (`all`: the vault cards' notes — related, unsaid, said — never a typed or named one).
+      const answerable = (r: { how: string; revision: number }) => {
+        if (note === "all" && !(r.how === "related" || r.how === "unsaid" || r.how === "said")) return false;
+        if (say) return r.how === "related" || r.how === "unsaid";
+        if (released(r)) return note !== "all" && e.state === "holding";
+        return r.how === "related" || r.how === "said";
+      };
+      let targets = rows.filter(answerable);
+      if (sent !== null) {
+        // D8: every note sent, exactly as the card of `sent.revision` displayed it and as it still is — else nothing at all.
+        const card = sent.revision;
+        const onCard = (r: { how: string; revision: number }) =>
+          ((r.how === "related" || r.how === "unsaid") && r.revision === card) ||
+          (r.how === "said" && (r.revision === card || r.revision === card + 1)) ||
+          (!say && released(r) && r.revision <= card);
+        const byKey = new Map(rows.map((r) => [`${r.kind}:${r.id}`, r]));
+        const all = sent.notes.every((n) => {
+          const r = byKey.get(`${n.kind}:${n.id}`);
+          return r !== undefined && r.listed === n.version && r.now === n.version && onCard(r) && answerable(r);
+        });
+        if (!all) return "not_found";
+        targets = sent.notes.map((n) => byKey.get(`${n.kind}:${n.id}`)!);
+      }
+      if (targets.length === 0) return "not_found";
+      redrafted = !say && targets.some(released);
+      await t.query(
+        `update errand_notes en set how = $4, revision = $5 from unnest($2::text[], $3::uuid[]) as x (kind, id)
+          where en.errand_id = $1 and en.note_kind = x.kind and en.note_id = x.id`,
+        [errandId, targets.map((r) => r.kind), targets.map((r) => r.id), say ? "said" : "unsaid", say ? e.revision + 1 : e.revision],
+      );
+      changed = targets.length;
+      // What the cards show changed (a vault note's answer; with a redraft, A's card too): their version rises — at milestone 2 with the
+      // push marked (`bumpCard`, one raise), as shipped as milestone 1 did.
+      if (exact) await bumpCard(t, errandId, built);
+      else await touchErrand(t, errandId);
+      if (redrafted) {
+        await t.query("update errands set state = 'drafting', opening_text = null, hold_until = null, requeued = false where id = $1 and state = 'holding'", [errandId]);
+        await t.query("delete from errand_marks where starts_with(key, $1)", [acceptedPrefix(errandId)]);
+        await owe(t, errandId, "initiator", "rewrite");
+      }
+      // D7, D9 (S4): 说 while open → the thread's extension at R + 1, which publishes the said notes at its post.
+      if (say && e.state === "open" && e.conversationId !== null && extensionsBuilt(built)) {
+        const staged = await stageExtension(t, e, { callSeqs: [], reportId: await latestReportOf(t, e.id) });
+        if (staged === "staged") {
+          if (!(await passExtension(t, e.id, e.revision + 1))) throw UNANSWERED;
+          await setNotesRevision(t, e.id, e.revision + 1);
+          queued = await takeOwed(t, { agentId: e.initiatorId, conversationId: e.conversationId }, queueClamp(deps.config.errands.turnsPerSide, built));
+        }
+        extended = true;
+      }
+      return { applied: redrafted || extended };
+    })
+    .catch((err: unknown) => {
+      if (err === UNANSWERED) return "not_found" as const;
+      throw err;
     });
-    if (targets.length === 0) return "not_found";
-    redrafted = !say && targets.some(released);
-    await t.query(
-      `update errand_notes en set how = $4, revision = $5 from unnest($2::text[], $3::uuid[]) as x (kind, id)
-        where en.errand_id = $1 and en.note_kind = x.kind and en.note_id = x.id`,
-      [errandId, targets.map((r) => r.kind), targets.map((r) => r.id), say ? "said" : "unsaid", say ? e.revision + 1 : e.revision],
-    );
-    changed = targets.length;
-    // What the cards show changed (a vault note's answer; with a redraft, A's card too): their version rises.
-    await touchErrand(t, errandId);
-    if (redrafted) {
-      await t.query("update errands set state = 'drafting', opening_text = null, hold_until = null, requeued = false where id = $1 and state = 'holding'", [errandId]);
-      await t.query("delete from errand_marks where starts_with(key, $1)", [acceptedPrefix(errandId)]);
-      await owe(t, errandId, "initiator", "rewrite");
-    }
-    return { applied: redrafted };
-  });
   if (outcome === "lapsed") return lapsed();
   if (outcome === "not_found") return outcome;
   deps.log.info({ metric: "errand_vault_card", answer: say ? "said" : "unsaid", n: changed }, "a vault card was answered");
+  if (extended) deps.afterCommit?.(errandId, { queued: queued as QueuedTurn | null });
   if (redrafted) {
     // The rewrite owed, queued in A's own conversation in a transaction of its own (L1: never under S's row). A crash before leaves the
     // marker for the next run end there or the sweep (A12).
@@ -401,6 +506,45 @@ export async function answerVault(deps: PostDeps, errandId: string, byId: string
   }
   await republishCards(deps, errandId);
   return outcome;
+}
+
+/**
+ * D8 (S4): the consent a press sent, checked for its shape alone: none → null; empty, or for the one-note route anything but exactly that
+ * note → `invalid`; else the notes (each once) and the card's revision.
+ */
+function consentOf(consent: VaultConsent | undefined, note: { kind: "owner" | "self"; id: string } | "all"): VaultConsent | null | "invalid" {
+  if (consent === undefined) return null;
+  const byKey = new Map(consent.notes.map((n) => [`${n.kind}:${n.id.toLowerCase()}`, { kind: n.kind, id: n.id.toLowerCase(), version: n.version }]));
+  const notes = [...byKey.values()];
+  if (notes.length === 0 || byKey.size !== consent.notes.length) return "invalid";
+  if (note !== "all" && !(notes.length === 1 && notes[0]!.kind === note.kind && notes[0]!.id === note.id.toLowerCase())) return "invalid";
+  return { notes, revision: consent.revision };
+}
+
+/**
+ * D8 (S4): the vault rows of errand `e` that `sent` names, `for update` (the errand's row is held), each with the version it was listed at
+ * (`listed`) and the note's version now (`now`; null when the note is gone or no longer A's or X's).
+ */
+async function lockConsented(t: Tx, e: ErrandRow, sent: VaultConsent): Promise<{ rows: Array<{ kind: "owner" | "self"; id: string; how: string; revision: number; listed: string; now: string | null }> }> {
+  const kinds = sent.notes.map((n) => n.kind);
+  const ids = sent.notes.map((n) => n.id);
+  const locked = await t.query<{ kind: "owner" | "self"; id: string; how: string; revision: number; listed: string }>(
+    `select en.note_kind as kind, en.note_id::text as id, en.how, en.revision, en.note_version as listed
+       from errand_notes en join unnest($2::text[], $3::uuid[]) as x (kind, id) on en.note_kind = x.kind and en.note_id = x.id
+      where en.errand_id = $1 and en.vault
+      order by en.note_kind, en.note_id for update of en`,
+    [e.id, kinds, ids],
+  );
+  if (locked.rows.length === 0) return { rows: [] };
+  const now = await t.query<{ kind: string; id: string; now: string | null }>(
+    `select x.kind, x.id::text as id,
+            coalesce((select ${exactTs("o.updated_at")} from owner_notes o where x.kind = 'owner' and o.id = x.id and o.owner_id = $1),
+                     (select ${exactTs("g.updated_at")} from agent_notes g where x.kind = 'self' and g.id = x.id and g.agent_id = $2)) as now
+       from unnest($3::text[], $4::uuid[]) as x (kind, id)`,
+    [e.ownerId, e.initiatorId, kinds, ids],
+  );
+  const nowOf = new Map(now.rows.map((r) => [`${r.kind}:${r.id}`, r.now]));
+  return { rows: locked.rows.map((r) => ({ ...r, now: nowOf.get(`${r.kind}:${r.id}`) ?? null })) };
 }
 
 /** Of the guard's items, those `text` hits verbatim (each item alone): what the ladder's second hit offers on the vault card. */
