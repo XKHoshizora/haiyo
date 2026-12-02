@@ -300,6 +300,19 @@ begin
 end $$;
 create trigger errand_owed_evidence before update on errand_deliveries
   for each row when (old.owed_key is not null and old.message_id is not null) execute function errand_owed_evidence();
+-- (R3 fix round 1, finding 3: nor DELETED — alone, or put back in the same transaction under its id and key with another number or no
+-- message, which the deferred foreign keys would let through. Checked at commit: a keyed, stored row that an obligation still names at
+-- commit cannot have been deleted. A test harness's clean-up deletes the outbox before the errands, whose cascade takes their obligations in
+-- the same transaction: at its commit nothing names the row any more.)
+create function errand_owed_evidence_kept() returns trigger language plpgsql as $$
+begin
+  if exists (select 1 from errand_obligations o where o.refusal_line_id = old.id or o.report_message_id = old.message_id) then
+    raise exception 'a report obligation ends only by its report or a told refusal';
+  end if;
+  return null;
+end $$;
+create constraint trigger errand_owed_evidence_kept after delete on errand_deliveries deferrable initially deferred
+  for each row when (old.owed_key is not null and old.message_id is not null) execute function errand_owed_evidence_kept();
 
 -- Down Migration
 -- REFUSES, naming how many errands (never a row's contents), unless every errand is in a state milestone 1 could have produced AND no
@@ -405,6 +418,8 @@ drop table errand_extensions;
 -- (What is owed is the view; a DISCHARGED obligation — its report's message or its refusal's line stored in its owner's chat, R2S — is no
 -- obligation any more, and milestone 1 has no place for one: it goes with the table. Everything still owed was checked above.)
 drop view errand_owed;
+drop trigger if exists errand_owed_evidence_kept on errand_deliveries;
+drop function if exists errand_owed_evidence_kept();
 drop trigger if exists errand_owed_evidence on errand_deliveries;
 drop function if exists errand_owed_evidence();
 drop index if exists errand_deliveries_message_once;

@@ -1955,6 +1955,18 @@ describe("R2, carried C1; R2S: the table accepts as discharge only a pointer to 
     await expect(db.query("update errand_deliveries set n = 9 where id = $1", [first])).rejects.toThrow(refusal);
     await expect(db.query("update errand_deliveries set code = 'late_spent' where id = $1", [first])).rejects.toThrow(refusal);
     await expect(db.query("update errand_deliveries set owed_key = null where id = $1", [first])).rejects.toThrow(refusal);
+    // Fix round 1, finding 3: nor DELETED and put back in one transaction (its id and key kept — the deferred foreign keys would pass —
+    // its message cleared and its number changed), nor deleted alone: refused at commit.
+    const replace = (put: boolean) =>
+      db.tx(async (t) => {
+        await t.query("delete from errand_deliveries where id = $1", [first]);
+        if (put)
+          await t.query("insert into errand_deliveries (id, errand_id, owner_id, agent_id, kind, code, n, owed_key) values ($1, $2, $3, $4, 'line', 'done', 9, $5)", [first, t0.errand.id, t0.a.id, t0.x, key]);
+      });
+    await expect(replace(true)).rejects.toThrow(refusal);
+    await expect(replace(false)).rejects.toThrow();
+    expect(await rows(t0.errand.id)).toContainEqual({ message: null, line: first });
+    expect((await db.query("select 1 from errand_deliveries where id = $1 and message_id = $2 and n = 0", [first, message])).rowCount).toBe(1);
     // A second keyed line pointing at that SAME stored message (under another number, as the number is held): refused by the table — one
     // chat message is the stored evidence of one keyed delivery.
     const other = await line(t0, "done", 1, second.key);
