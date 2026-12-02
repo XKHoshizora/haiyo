@@ -651,10 +651,11 @@ async function lockOwedHere(t: Tx, agentId: string, conversationId: string): Pro
  * thread position it read; afterwards (`$3` false) a turn must still be at that position. One row: admitted.
  * The clamp (milestone 2, S0b; errands/basis.ts): a `step` or `answer` only at a turn ≤ `$4` (`effectiveTurns`: 1 until steps are built),
  * an `extension` only while `$5` (`extensionsBuilt`: false until it is built).
- * Milestone 2 (R1, D12): while `$6` (reports by obligation, engine.ts `reportsBuilt`), X's `final` of an `ended` errand too — the one owed
- * at the endpoint the ending froze (`covers_seq` = `end_seq`: engine.ts `oweFinals`). Clamped, an ended errand admits no report.
+ * Milestone 2 (R1, D12; fix round 1, finding 11): once reports go by obligation (engine.ts `reportsBuilt`), `ADMITTED_BY_OBLIGATION`:
+ * X's `final` of an `ended` errand too — the one owed at the endpoint the ending froze (`covers_seq` = `end_seq`: engine.ts `oweFinals`).
+ * Clamped, this statement exactly as milestone 1 sent it (five bindings): an ended errand admits no report.
  */
-const ADMITTED = `
+const admittedSql = (report: string): string => `
   update agent_runs r set errand_thread_seq = case when $3::boolean and r.errand_step <> 'report' then e.thread_seq else r.errand_thread_seq end
     from errands e
    where r.id = $1 and e.id = $2 and r.errand_id = e.id
@@ -667,11 +668,13 @@ const ADMITTED = `
                               and r.errand_turn = e.target_turns + 1 and r.errand_turn <= $4::int and r.errand_revision = e.revision
            when 'extension' then $5::boolean and e.state = 'open' and r.conversation_id = e.conversation_id and r.errand_revision = e.revision + 1
            when 'report' then r.conversation_id = e.conversation_id and r.agent_id = e.initiator_id
-                              and (e.state = 'open' or (e.state = 'done' and r.errand_report in ('final', 'late'))
-                                   or ($6::boolean and e.state = 'ended' and r.errand_report = 'final' and r.covers_seq = e.end_seq))
+                              and ${report}
            else false
          end
      and ($3::boolean or r.errand_step not in ('step', 'answer') or r.errand_thread_seq = e.thread_seq)`;
+const ADMITTED = admittedSql("(e.state = 'open' or (e.state = 'done' and r.errand_report in ('final', 'late')))");
+const ADMITTED_BY_OBLIGATION = admittedSql(`(e.state = 'open' or (e.state = 'done' and r.errand_report in ('final', 'late'))
+                                   or (e.state = 'ended' and r.errand_report = 'final' and r.covers_seq = e.end_seq))`);
 
 /**
  * Errands (plan B2a; the claim at begin, T14): whether a run that serves an errand (`errand_id`) may begin — exactly the turn its
@@ -707,7 +710,7 @@ async function errandAccess(
   const sideOf: Readonly<Record<ErrandStep, "initiator" | "target" | null>> = { opening: "initiator", extension: "initiator", step: "initiator", answer: "target", report: "initiator" };
   const step = state.errand_step;
   if (step === null || !(step in sideOf) || (sideOf[step] !== null && sideOf[step] !== side)) return "no_access";
-  const admitted = await t.query(ADMITTED, [run.id, e.id, read, effectiveTurns(config.errands.turnsPerSide, built), extensionsBuilt(built), reportsBuilt(built)]);
+  const admitted = await t.query(reportsBuilt(built) ? ADMITTED_BY_OBLIGATION : ADMITTED, [run.id, e.id, read, effectiveTurns(config.errands.turnsPerSide, built), extensionsBuilt(built)]);
   if ((admitted.rowCount ?? 0) === 0) return "no_access";
   if (!config.errands.enabled || !config.social.enabled) return "switch";
   if (e.conversationId !== null && (await reach(t, e.initiatorId, e.targetId, "social", config)) !== "ok") return "reach";
@@ -1789,19 +1792,22 @@ export class DbAgentPort implements AgentPort {
     const covers = Number(state.covers_seq ?? 0);
     // Fix round 4, item 2: the asker's disclosed set is X's alone; a run of any other Agent is never given it (admission refused it).
     if (run.agentId !== errand.initiatorId) return { end: ACCESS_ENDED };
-    const range = {
-      errandId: errand.id,
-      revision: state.errand_revision ?? errand.revision,
-      conversationId: run.conversationId,
-      side: "initiator" as const,
-      upTo: covers,
-      maxWeight: config.errands.stepThreadWeight,
-    };
     // Milestone 2 (R1, D12): a final or a late report by obligation reads its WHOLE range a page at a time — a final from the errand's
     // opening, a late from the previous report's endpoint, a later page from where the obligation's previous page ended (`pageBefore`),
     // carrying what the pages before came to (its running summary). Clamped: milestone 1's one range, cut at the weight.
     const kind = state.errand_report ?? "final";
     const paged = reportsBuilt(this.deps.built) && (kind === "final" || kind === "late");
+    // Fix round 1, finding 2: a final never reads past the endpoint its errand froze (`end_seq`), whoever queued it and however much later
+    // (a final queued by milestone 1's `queueTurn` covers S's last seq when queued).
+    const frozen = paged && kind === "final" && errand.endSeq !== null ? errand.endSeq : null;
+    const range = {
+      errandId: errand.id,
+      revision: state.errand_revision ?? errand.revision,
+      conversationId: run.conversationId,
+      side: "initiator" as const,
+      upTo: frozen === null ? covers : Math.min(covers, frozen),
+      maxWeight: config.errands.stepThreadWeight,
+    };
     const before = paged ? await pageBefore(t, run.id) : null;
     const input = paged
       ? await loadReport(t, { ...range, whole: true, after: before !== null ? before.after : kind === "final" ? null : await initiatorSince(t, errand.id) })
@@ -1814,7 +1820,10 @@ export class DbAgentPort implements AgentPort {
     // Fix round 4, item 4: what this run is given — the endpoint of its range read whole (`ReportLoad.endpoint`) — is what its row will
     // cover (loaders.ts `reportEndSql`), recorded on the run (a report holds no turn: `errand_thread_seq` is free for it). Written again by
     // a later attempt of the same begin, from the same range.
-    await t.query("update agent_runs set errand_thread_seq = $2 where id = $1", [run.id, input.endpoint]);
+    // Fix round 1, finding 2: a final queued past its frozen endpoint covers that endpoint (`covers_seq`), as `oweFinals` would have queued
+    // it — its pages, retries and report row read and count it there.
+    if (range.upTo < covers) await t.query("update agent_runs set errand_thread_seq = $2, covers_seq = $3 where id = $1", [run.id, input.endpoint, range.upTo]);
+    else await t.query("update agent_runs set errand_thread_seq = $2 where id = $1", [run.id, input.endpoint]);
     const owner = await t.query<{ display_name: string }>("select display_name from principals where id = $1", [agent.ownerId]);
     const names = input.disclosed.names;
     const system = reportSystemText(
