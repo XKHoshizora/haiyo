@@ -3,12 +3,13 @@ import { describe, expect, it } from "vitest";
 import type { ExternalProfile } from "../../src/agents/external/profile.ts";
 import { issueRunToken, type RunLedger } from "../../src/agents/external/tokens.ts";
 import { OVER_CAP, UNUSABLE } from "../../src/agents/runtime/loop.ts";
-import { CALL_FILE_MAX_CHARS, IMAGES_PER_CALL } from "../../src/agents/runtime/context.ts";
+import { CALL_ATTACHMENT_MAX_BYTES, CALL_FILE_MAX_CHARS, FILE_MAX_CHARS, IMAGES_PER_CALL } from "../../src/agents/runtime/context.ts";
 import type { BlobStore } from "../../src/attachments/blob.ts";
 import { ASK_NOTES } from "../../src/agents/tools/ask.ts";
 import { CANNOT_READ, FILE_NOT_SEEN, NO_SUCH_FILE } from "../../src/agents/tools/file.ts";
 import {
   ALLOWANCE_SPENT,
+  FILE_LIMIT,
   NOTHING_EARLIER,
   READ_ATTACHMENT,
   READ_MORE,
@@ -66,6 +67,7 @@ interface Fixture {
   line: number;
   fileSeq: number;
   covers: number;
+  miaId: string;
 }
 
 /**
@@ -74,7 +76,9 @@ interface Fixture {
  * generation 1, socket 3), its token issued with the plan's refs (f1 the group's file, f2 a file of a group the Agent is not in, f3 an
  * image), then accepted (running, leased).
  */
-async function fixture(o: { mayAsk?: boolean; spentChars?: number; spentImages?: number } = {}): Promise<Fixture> {
+async function fixture(
+  o: { mayAsk?: boolean; spentChars?: number; spentImages?: number; spentBytes?: number; big?: Buffer; historyAfter?: (line: number, fileSeq: number) => number } = {},
+): Promise<Fixture> {
   const owner = await person();
   const ned = await person();
   const kim = await person();
@@ -101,6 +105,8 @@ async function fixture(o: { mayAsk?: boolean; spentChars?: number; spentImages?:
   const fileSeq = await say(g, mia, { attachmentId: file });
   const image = await upload(g, mia, "pic.png", "image/png", PNG);
   await say(g, mia, { attachmentId: image });
+  const big = o.big ? await upload(g, mia, "big.txt", "text/plain", o.big) : null;
+  if (big !== null) await say(g, mia, { attachmentId: big });
   const covers = await say(g, mia, { text: "请看看这个文件" });
   // A file in a group the Agent is not in.
   const other = await group(app, owner, "别处", [mia, ned]);
@@ -121,13 +127,14 @@ async function fixture(o: { mayAsk?: boolean; spentChars?: number; spentImages?:
   const token = await db.tx((t) =>
     issueRunToken(t, { runId: run.id, offerId: run.offer, attempt: 1 }, {
       expiresAt: new Date(Date.now() + 10 * 60_000),
-      offered: { f1: file, f2: away, f3: image, f4: early, f5: late },
+      offered: { f1: file, f2: away, f3: image, f4: early, f5: late, ...(big === null ? {} : { f6: big }) },
+      historyAfter: o.historyAfter ? o.historyAfter(line, fileSeq) : line,
       shownFrom: covers,
-      spent: { images: o.spentImages ?? 0, chars: o.spentChars ?? 0, bytes: 0 },
+      spent: { images: o.spentImages ?? 0, chars: o.spentChars ?? 0, bytes: o.spentBytes ?? 0 },
     }),
   );
   await db.query("update agent_runs set status = 'running', started_at = now(), accepted_at = now(), lease_until = now() + interval '45 seconds' where id = $1", [run.id]);
-  return { token, runId: run.id, agentId: made.id, ownerId: owner.id, connectionId: c.rows[0]!.id, g, line, fileSeq, covers };
+  return { token, runId: run.id, agentId: made.id, ownerId: owner.id, connectionId: c.rows[0]!.id, g, line, fileSeq, covers, miaId: mia.id };
 }
 
 async function server(deps: Partial<RunMcpDeps> = {}): Promise<FastifyInstance> {
@@ -212,6 +219,9 @@ describe("§4.2 fences: one statement matches Agent, run, offer, attempt, genera
     ["the token revoked", (f) => db.query("update external_tokens set revoked_at = now() where run_id = $1", [f.runId])],
     ["the token expired", (f) => db.query("update external_tokens set expires_at = now() - interval '1 hour' where run_id = $1", [f.runId])],
     ["the lease lapsed", (f) => db.query("update agent_runs set lease_until = now() - interval '1 hour' where id = $1", [f.runId])],
+    ["the group halted it (interrupted)", (f) => db.query("update agent_runs set interrupted = 'halted' where id = $1", [f.runId])],
+    ["the owner asked it to stop (stop_asked)", (f) => db.query("update agent_runs set stop_asked = true where id = $1", [f.runId])],
+    ["its stored deadline passed (the sweep has not run yet)", (f) => db.query("update agent_runs set deadline_at = now() - interval '1 hour', outcome_at_deadline = 'agent_no_answer' where id = $1", [f.runId])],
     ["the Agent paused", (f) => db.query("update agents set paused = true where principal_id = $1", [f.agentId])],
     ["the Agent deleted", (f) => db.query("update agents set deleted_at = now() where principal_id = $1", [f.agentId])],
     ["the Agent left the group", (f) => db.query("update memberships set left_seq = (select seq from conversations where id = $1) where conversation_id = $1 and principal_id = $2 and left_seq is null", [f.g, f.agentId])],
@@ -247,7 +257,7 @@ describe("§4.2 fences: one statement matches Agent, run, offer, attempt, genera
   it("issueRunToken issues only for the run's current offer while queued, on its live generation; nothing written otherwise", async () => {
     const f = await fixture();
     const { rows } = await db.query<{ offer: string }>("select offer_id::text as offer from agent_runs where id = $1", [f.runId]);
-    const opts = { expiresAt: new Date(Date.now() + 60_000), offered: {}, shownFrom: null, spent: { images: 0, chars: 0, bytes: 0 } };
+    const opts = { expiresAt: new Date(Date.now() + 60_000), offered: {}, historyAfter: 0, shownFrom: null, spent: { images: 0, chars: 0, bytes: 0 } };
     // Running already: no token.
     await expect(db.tx((t) => issueRunToken(t, { runId: f.runId, offerId: rows[0]!.offer, attempt: 1 }, opts))).rejects.toThrow(/external run token/);
     await db.query("update agent_runs set status = 'queued', accepted_at = null, lease_until = null where id = $1", [f.runId]);
@@ -403,5 +413,95 @@ describe("a tool the run was not offered", () => {
     const f = await fixture();
     expect((await tool(s, f.token, "web_search", { query: "x" })).out).toEqual({ error: UNUSABLE });
     expect(await ledger(f.runId)).toMatchObject({ results: 1 });
+  });
+});
+
+describe("fix round 1 (task review of M1)", () => {
+  const echo: ReadMore = async (_q, run, w) => ({ text: `${run.runId}:${w.after}-${w.before}`, next: null });
+  it("B2: the latest-joining asker leaves after preparation: read_more and read_attachment still start after the line the plan was made with", async () => {
+    const s = await server({ readMore: echo });
+    const f = await fixture();
+    await db.query("update memberships set left_seq = (select seq from conversations where id = $1) where conversation_id = $1 and principal_id = $2 and left_seq is null", [f.g, f.miaId]);
+    expect((await tool(s, f.token, READ_MORE, {})).out.text).toBe(`${f.runId}:${f.line}-${f.covers}`);
+    // The file sent before Mia joined stays out of the run's reach.
+    expect((await tool(s, f.token, READ_ATTACHMENT, { ref: "f4" })).out).toEqual({ error: FILE_NOT_SEEN });
+  });
+
+  it("B2: a plan whose history starts later than the asker's line (a topic reset) is never paged or fetched before it", async () => {
+    const s = await server({ readMore: echo });
+    const f = await fixture({ historyAfter: (_line, fileSeq) => fileSeq });
+    expect((await tool(s, f.token, READ_MORE, {})).out.text).toBe(`${f.runId}:${f.fileSeq}-${f.covers}`);
+    expect((await tool(s, f.token, READ_ATTACHMENT, { ref: "f1" })).out).toEqual({ error: FILE_NOT_SEEN });
+  });
+
+  it("B4: an ask whose run lost its lease meanwhile is not answered (stale); a thrown ask is UNUSABLE and counted once", async () => {
+    const f = await fixture({ mayAsk: true });
+    const lapsing = await server({
+      ask: async () => {
+        await db.query("update agent_runs set lease_until = now() - interval '1 hour' where id = $1", [f.runId]);
+        return { state: "started" as const };
+      },
+    });
+    const r = await rpc(lapsing, f.token, "tools/call", { name: "ask_agent", arguments: {} });
+    expect([r.status, r.body.error?.message, r.body.result]).toEqual([401, "stale", undefined]);
+
+    const g = await fixture({ mayAsk: true });
+    const throwing = await server({
+      ask: async () => {
+        throw new Error("boom");
+      },
+    });
+    expect((await tool(throwing, g.token, "ask_agent")).out).toEqual({ error: UNUSABLE });
+    expect(await ledger(g.runId)).toMatchObject({ results: 1, asked: true });
+  });
+
+  it("B5: a failing tool logs fixed codes only, never the caller's tool name or a dependency's error name", async () => {
+    const f = await fixture();
+    const failing = Object.assign(new Error("x"), { name: "PRIVATE_ERR_名字" });
+    const s = await server({
+      db: {
+        ...app.deps.db,
+        tx: async () => {
+          throw failing;
+        },
+      },
+    });
+    lines.length = 0;
+    await rpc(s, f.token, "tools/call", { name: "PRIVATE_TOOL_私密", arguments: {} });
+    const logged = lines.join("\n");
+    expect(logged).toContain("tool_failed");
+    expect(logged).not.toContain("PRIVATE");
+  });
+
+  it("B6: read_more called with no arguments at all is the ordinary call, not UNUSABLE", async () => {
+    const s = await server({ readMore: echo });
+    const f = await fixture();
+    const r = await rpc(s, f.token, "tools/call", { name: READ_MORE });
+    expect(JSON.parse(r.body.result.content[0].text).text).toBe(`${f.runId}:${f.line}-${f.covers}`);
+  });
+
+  it("B7: the file number as the envelope shows it (〔f1〕, ' F1 ') names the same file", async () => {
+    const s = await server();
+    const f = await fixture();
+    expect((await tool(s, f.token, READ_ATTACHMENT, { ref: "〔f1〕" })).out.name).toBe("notes.txt");
+    expect((await tool(s, f.token, READ_ATTACHMENT, { ref: " F1 " })).out.name).toBe("notes.txt");
+  });
+
+  it("B8: five bytes left: the whole characters that fit are served (one three-byte character), not refused", async () => {
+    const s = await server();
+    const f = await fixture({ spentBytes: CALL_ATTACHMENT_MAX_BYTES - 5 });
+    const got = await tool(s, f.token, READ_ATTACHMENT, { ref: "f1" });
+    expect(got.isError).toBe(false);
+    expect(got.out).toMatchObject({ text: "开", next: 1 });
+    expect(await ledger(f.runId)).toMatchObject({ bytes: CALL_ATTACHMENT_MAX_BYTES - 2, chars: 1, refused: 0 });
+  });
+
+  it("B8: a file one character past the per-file limit says it was cut there (FILE_LIMIT), with no next", async () => {
+    const s = await server();
+    const f = await fixture({ big: Buffer.from("a".repeat(FILE_MAX_CHARS + 1), "utf8") });
+    const got = await tool(s, f.token, READ_ATTACHMENT, { ref: "f6" });
+    expect(got.isError).toBe(false);
+    expect(Array.from(got.out.text as string)).toHaveLength(FILE_MAX_CHARS);
+    expect(got.out).toMatchObject({ next: null, note: FILE_LIMIT });
   });
 });

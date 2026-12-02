@@ -24,6 +24,7 @@ import { TOOL_MATERIAL, withoutMark } from "../agents/runtime/prompt.ts";
 import { ASK_AGENT, askAgentTool, askSpec } from "../agents/tools/ask.ts";
 import { BAD_FROM, CANNOT_READ, FILE_MISSING, FILE_NOT_SEEN, FROM_PAST_END, NO_SUCH_FILE, READ_ON } from "../agents/tools/file.ts";
 import type { RunScope } from "../agents/tools/index.ts";
+import { fileNumber } from "../agents/tools/refs.ts";
 
 /**
  * External Agents (design 2026-12-01 revision 4, §4.2, §4.4, §3.2; task M1, the RUN-TOKEN part): the MCP endpoint an external Agent's
@@ -115,6 +116,8 @@ const READ_ATTACHMENT_TOOL: McpTool = {
 };
 /** The in-site tool's own spec (parity by reuse). */
 const ASK_TOOL: McpTool = { name: askSpec.name, description: askSpec.description, inputSchema: askSpec.parameters as Record<string, unknown> };
+/** The names a log line may carry (anything else a caller sends is logged `other`). */
+const KNOWN_TOOLS: ReadonlySet<string> = new Set([READ_MORE, READ_ATTACHMENT, ASK_AGENT]);
 
 /** What a call answers: its output (the first text block, as JSON), any image or PDF block after it, and whether it is a refusal. */
 interface Answer {
@@ -178,7 +181,9 @@ export function registerRunMcp(app: FastifyInstance, deps: RunMcpDeps): void {
       case "tools/call": {
         const params = body.params as { name?: unknown; arguments?: unknown } | undefined;
         const name = typeof params?.name === "string" ? params.name : "";
-        const args = typeof params?.arguments === "object" && params.arguments !== null && !Array.isArray(params.arguments) ? (params.arguments as Record<string, unknown>) : null;
+        // Omitted arguments are no arguments (MCP's `arguments` is optional): `{}`.
+        const given = params?.arguments === undefined ? {} : params.arguments;
+        const args = typeof given === "object" && given !== null && !Array.isArray(given) ? (given as Record<string, unknown>) : null;
         const answer = await tools.call(raw, run, name, args);
         if (answer === STALE) return stale(reply, body.id);
         const isError = "error" in answer.output;
@@ -204,10 +209,23 @@ class RunTools {
       if (name === READ_ATTACHMENT && args !== null) return await this.readAttachment(raw, run, args);
       if (name === ASK_AGENT) return await this.ask(raw);
       return await this.answered(raw, refused(UNUSABLE));
-    } catch (err) {
-      this.deps.log.error({ err: err instanceof Error ? err.name : "error", runId: run.runId, tool: name, code: "tool_failed" }, "external run: a tool failed");
+    } catch {
+      this.failed(run, name);
       return this.answered(raw, refused(UNUSABLE));
     }
+  }
+
+  /** Logs a failed tool with fixed codes only: never the caller's tool name nor anything of the error (its name included). */
+  private failed(run: FencedRun, name: string): void {
+    this.deps.log.error({ runId: run.runId, tool: KNOWN_TOOLS.has(name) ? name : "other", code: "tool_failed" }, "external run: a tool failed");
+  }
+
+  /**
+   * Where run `run`'s tools start (exclusive): the later of the plan's own boundary (`RunLedger.historyAfter`, as the plan drew it) and,
+   * in a group, the asker's line as it is now — so neither an asker who left since nor a recomputation reaches back past the plan.
+   */
+  private async line(run: FencedRun): Promise<number> {
+    return Math.max(run.ledger.historyAfter, run.place === "group" ? await askerLine(this.deps.db, run.runId) : 0);
   }
 
   /**
@@ -230,7 +248,7 @@ class RunTools {
 
   private async readMore(raw: string, run: FencedRun, args: Record<string, unknown>): Promise<Answer | Stale> {
     if (args.before !== undefined && (!isCount(args.before) || args.before < 1)) return this.answered(raw, refused(BAD_BEFORE));
-    const after = run.place === "group" ? await askerLine(this.deps.db, run.runId) : 0;
+    const after = await this.line(run);
     const bound = Math.min(run.ledger.shownFrom ?? run.coversSeq + 1, run.coversSeq + 1);
     const before = Math.min((args.before as number | undefined) ?? bound, bound);
     if (before <= after + 1) return this.answered(raw, { output: { about: TOOL_MATERIAL, text: "", next: null, note: NOTHING_EARLIER } });
@@ -245,10 +263,12 @@ class RunTools {
     const from = args.from ?? 0;
     if (typeof ref !== "string" || !isCount(from)) return this.answered(raw, refused(UNUSABLE));
     if (from < 0) return this.answered(raw, refused(BAD_FROM));
-    const attachmentId = Object.hasOwn(run.ledger.offered, ref) ? run.ledger.offered[ref]! : null;
+    // The number in any form the in-site file tool reads (`fileNumber`: `f1`, `〔f1〕`, ` F1 `), as the plan's refs are kept.
+    const key = fileNumber(ref);
+    const attachmentId = Object.hasOwn(run.ledger.offered, key) ? run.ledger.offered[key]! : null;
     if (attachmentId === null) return this.answered(raw, refused(NO_SUCH_FILE));
     // Re-checked now: the Agent as reader, this conversation, after the run's line, at most its last call (the file tool's statement).
-    const after = run.place === "group" ? await askerLine(this.deps.db, run.runId) : 0;
+    const after = await this.line(run);
     const found = await findDownloadable(this.deps.db, run.agentId, attachmentId, { conversationId: run.conversationId, after, upTo: run.coversSeq }, true);
     if (found === null) return this.answered(raw, refused(FILE_NOT_SEEN));
     const profile = (this.deps.profile ?? profileOf)(run.product);
@@ -265,7 +285,7 @@ class RunTools {
       const got = await readPrefix(this.deps.blobs, found.blobKey, found.size);
       if (got === null || !got.complete) return this.answered(raw, refused(FILE_MISSING));
       const data = got.data.toString("base64");
-      const block = image ? { type: "image", mimeType: found.mime, data } : { type: "resource", resource: { uri: `haiyo:attachment/${ref}`, mimeType: found.mime, blob: data } };
+      const block = image ? { type: "image", mimeType: found.mime, data } : { type: "resource", resource: { uri: `haiyo:attachment/${key}`, mimeType: found.mime, blob: data } };
       return this.charged(raw, (l) => (fits(l) ? { spent: { images: image ? 1 : 0, chars: 0, bytes: found.size }, out: { output: { about: TOOL_MATERIAL, name, kind: image ? "image" : "pdf" }, blocks: [block] } } : null));
     }
 
@@ -282,13 +302,28 @@ class RunTools {
     const more = shown.length > text.chars;
     const rest = shown.slice(0, text.chars).slice(from);
     if (rest.length === 0) return this.answered(raw, refused(FROM_PAST_END));
-    const end = from + rest.length;
-    const next = more && end < FILE_MAX_CHARS ? end : null;
-    const slice = clean(rest.join(""));
-    const chars = Array.from(slice).length;
-    const bytes = Buffer.byteLength(slice, "utf8");
-    const page = { about: TOOL_MATERIAL, name, from, next, ...(next === null ? {} : { note: READ_ON }), text: slice };
-    return this.charged(raw, (l) => (l.chars + chars <= CALL_FILE_MAX_CHARS && l.bytes + bytes <= CALL_ATTACHMENT_MAX_BYTES ? { spent: { images: 0, chars, bytes }, out: { output: page } } : null));
+    // Charged under the lock against the ledger as it is now: the most whole characters of `rest` whose served text (the mark taken
+    // out) fits both what is left of the characters and of the bytes. `from` and `next` count the file's own characters.
+    return this.charged(raw, (l) => {
+      const page = (n: number): string => clean(rest.slice(0, n).join(""));
+      const fits = (s: string): boolean => Array.from(s).length <= CALL_FILE_MAX_CHARS - l.chars && Buffer.byteLength(s, "utf8") <= CALL_ATTACHMENT_MAX_BYTES - l.bytes;
+      // Found by halving (as the file tool finds its page); 0 always fits.
+      let [low, high] = [0, rest.length];
+      while (low < high) {
+        const mid = Math.ceil((low + high) / 2);
+        if (fits(page(mid))) low = mid;
+        else high = mid - 1;
+      }
+      if (low === 0) return null;
+      const slice = page(low);
+      const end = from + low;
+      const goesOn = low < rest.length || more;
+      // The file goes on: past this page (`next`), or past what one file may show (`FILE_LIMIT`, said, never silent).
+      const next = goesOn && end < FILE_MAX_CHARS ? end : null;
+      const note = next !== null ? { note: READ_ON } : goesOn ? { note: FILE_LIMIT } : {};
+      const out = { about: TOOL_MATERIAL, name, from, next, ...note, text: slice };
+      return { spent: { images: 0, chars: Array.from(slice).length, bytes: Buffer.byteLength(slice, "utf8") }, out: { output: out } };
+    });
   }
 
   /** Charges what `serve` says it served against the ledger as it is now (locked); null: it no longer fits — refused and recorded. */
@@ -311,7 +346,16 @@ class RunTools {
     // The in-site tool itself, outside any transaction: `not_now` after an earlier result, else the errands' answer as it shows it.
     const errands = this.deps.ask ? { ...errandsNotBuilt, ask: this.deps.ask } : undefined;
     const scope = { id: run.runId, agentId: run.agentId, ownerId: run.ownerId, conversationId: run.conversationId, roundsWithResults: earlier } as RunScope;
-    const { output } = await askAgentTool(errands, scope);
-    return { output: output as Record<string, unknown> };
+    // The call is counted already (its claim): a failure here answers UNUSABLE without counting it again.
+    let output: Record<string, unknown>;
+    try {
+      output = (await askAgentTool(errands, scope)).output as Record<string, unknown>;
+    } catch {
+      this.failed(run, ASK_AGENT);
+      output = refused(UNUSABLE).output;
+    }
+    // The ask took time: its answer (whom it asked, the owner's handles) is released only to a run its token is still accepted for.
+    if ((await fenceRun(this.deps.db, raw, this.now)) === null) return STALE;
+    return { output };
   }
 }

@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { Queryable, Tx } from "../../db.ts";
 import { placeOfType, type Place } from "../../social/place.ts";
 import type { ConversationType } from "../../conversations/store.ts";
+import { fileNumber } from "../tools/refs.ts";
 import { PRODUCTS, type Product } from "./kind.ts";
 
 /**
@@ -15,10 +16,12 @@ import { PRODUCTS, type Product } from "./kind.ts";
  *   Postgres from the run's row at issue and again at every call. A re-offer (a new `offer_id`) or another attempt leaves every earlier
  *   token matching nothing — no column to forget, and no schema change.
  * - Every call is accepted by ONE statement (`fenceRun`) matching the token's Agent, run, offer, attempt, generation and the connection's
- *   CURRENT socket (`socket_seq`: a reconnected socket's heartbeat moves the run to it, S2), the run `running` (accepted), the connection
- *   live, the Agent not deleted, not paused and still a member of the run's conversation. Anything else is `stale`. The token dies when the
- *   run leaves `running`: no statement here is needed for that.
- * - The clock is read AFTER the statement (after the run's row lock when it takes one): the token's `expires_at` and the run's lease.
+ *   CURRENT socket (`socket_seq`: a reconnected socket's heartbeat moves the run to it, S2), the run `running` (accepted) and neither
+ *   interrupted (`interrupted`: a halt, a pause, a removal…) nor asked to stop (`stop_asked`), the connection live, the Agent not
+ *   deleted, not paused and still a member of the run's conversation. Anything else is `stale`. The token dies when the run leaves
+ *   `running`: no statement here is needed for that.
+ * - The clock is read AFTER the statement (after the run's row lock when it takes one): the token's `expires_at`, the run's lease and
+ *   its stored deadline (`deadline_at`, §2.4).
  *
  * The run's LEDGER (`agent_runs.fetched`, `RunLedger`) is opened with the token: the refs the plan offered, where the envelope's history
  * starts, and what the envelope spent of the run's one allowance (§3.2); the tools add to it under the run's row lock (mcp/server.ts).
@@ -53,6 +56,12 @@ export interface Spent {
  */
 export interface RunLedger extends Spent {
   offered: Record<string, string>;
+  /**
+   * The seq at and before which the plan shows nothing (fix round 1, B2): a group's asker's line as the plan drew it, a topic reset of
+   * the own conversation, 0 when nothing bounds it. The tools never reach at or before it, whatever the line is recomputed as later
+   * (an asker who leaves can move `askerLine` back): they keep to the later of the two.
+   */
+  historyAfter: number;
   shownFrom: number | null;
   results: number;
   asked: boolean;
@@ -63,9 +72,23 @@ export interface RunLedger extends Spent {
 export interface TokenOffer {
   /** When the token stops being accepted whatever the run's state (the hub's offer and reply deadlines, §2.4). */
   expiresAt: Date;
+  /** Ref → attachment id; a ref in any form `fileNumber` reads (`f1`, `〔f1〕`) is stored as its one form. */
   offered: Record<string, string>;
+  /** `RunLedger.historyAfter`: where the plan's history begins (exclusive), as the plan drew it. */
+  historyAfter: number;
   shownFrom: number | null;
   spent: Spent;
+}
+
+/** The plan's refs, each in its one form (`fileNumber`, as the in-site refs keep them), checked; two refs of one form are refused. */
+function offeredRefs(offered: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [given, id] of Object.entries(offered)) {
+    const ref = fileNumber(given);
+    if (!REF_SHAPE.test(ref) || typeof id !== "string" || !UUID_SHAPE.test(id) || Object.hasOwn(out, ref)) throw new Error("external run token: a ref is malformed");
+    out[ref] = id;
+  }
+  return out;
 }
 
 const count = (v: unknown): number => {
@@ -79,11 +102,12 @@ export function parseLedger(v: unknown): RunLedger {
   const o = v as Record<string, unknown>;
   const offered = o.offered;
   if (typeof offered !== "object" || offered === null) throw new Error("external run token: the ledger has no refs");
-  for (const [ref, id] of Object.entries(offered)) if (!REF_SHAPE.test(ref) || typeof id !== "string" || !UUID_SHAPE.test(id)) throw new Error("external run token: a ref is malformed");
+  for (const [ref, id] of Object.entries(offered)) if (!REF_SHAPE.test(ref) || fileNumber(ref) !== ref || typeof id !== "string" || !UUID_SHAPE.test(id)) throw new Error("external run token: a ref is malformed");
   if (o.shownFrom !== null) count(o.shownFrom);
   if (typeof o.asked !== "boolean") throw new Error("external run token: the ledger's ask is malformed");
   return {
     offered: { ...(offered as Record<string, string>) },
+    historyAfter: count(o.historyAfter),
     shownFrom: o.shownFrom as number | null,
     images: count(o.images),
     chars: count(o.chars),
@@ -102,7 +126,8 @@ export function parseLedger(v: unknown): RunLedger {
  * opened afresh with each offer's envelope. Returns the token, shown nowhere else and never stored.
  */
 export async function issueRunToken(t: Tx, run: { runId: string; offerId: string; attempt: number }, offer: TokenOffer): Promise<string> {
-  for (const [ref, id] of Object.entries(offer.offered)) if (!REF_SHAPE.test(ref) || !UUID_SHAPE.test(id)) throw new Error("external run token: a ref is malformed");
+  const offered = offeredRefs(offer.offered);
+  const historyAfter = count(offer.historyAfter);
   if (offer.shownFrom !== null) count(offer.shownFrom);
   const spent = { images: count(offer.spent.images), chars: count(offer.spent.chars), bytes: count(offer.spent.bytes) };
   const secret = randomBytes(SECRET_BYTES).toString("base64url");
@@ -119,7 +144,7 @@ export async function issueRunToken(t: Tx, run: { runId: string; offerId: string
     [run.runId, run.offerId, run.attempt, secret, offer.expiresAt],
   );
   if (rows.length !== 1) throw new Error("external run token: the run is not queued under that offer on a live connection");
-  const ledger: RunLedger = { offered: { ...offer.offered }, shownFrom: offer.shownFrom, ...spent, results: 0, asked: false, refused: 0 };
+  const ledger: RunLedger = { offered, historyAfter, shownFrom: offer.shownFrom, ...spent, results: 0, asked: false, refused: 0 };
   await t.query("update agent_runs set fetched = $2::jsonb where id = $1", [run.runId, JSON.stringify(ledger)]);
   return `${RUN_TOKEN_PREFIX}${run.runId}.${secret}`;
 }
@@ -163,9 +188,10 @@ export async function fenceRun(q: Queryable, raw: string, now: () => Date, lock 
     own: string;
     expires_at: Date;
     lease_until: Date | null;
+    deadline_at: Date | null;
   }>(
     `select r.agent_id, r.owner_id, r.conversation_id, r.covers_seq::text as covers_seq, r.external_mark, r.may_ask, r.fetched, xa.product,
-            c.type, ac.conversation_id as own, tk.expires_at, r.lease_until
+            c.type, ac.conversation_id as own, tk.expires_at, r.lease_until, r.deadline_at
        from agent_runs r
        join external_tokens tk on tk.run_id = r.id and tk.kind = 'run' and tk.agent_id = r.agent_id and tk.owner_id = r.owner_id
                               and tk.token_hash = ${boundHash("$2::text", "r")}
@@ -176,6 +202,7 @@ export async function fenceRun(q: Queryable, raw: string, now: () => Date, lock 
        join conversations c on c.id = r.conversation_id
        join agent_conversations ac on ac.agent_id = r.agent_id
       where r.id = $1 and r.status = 'running' and r.producer = 'external' and r.accepted_at is not null
+        and r.interrupted is null and not r.stop_asked
         and tk.revoked_at is null and tk.generation = xc.generation and r.generation = xc.generation and xc.revoked_at is null
         and r.socket_seq = xc.socket_seq
         and a.producer = 'external' and a.deleted_at is null and not a.paused
@@ -187,7 +214,9 @@ export async function fenceRun(q: Queryable, raw: string, now: () => Date, lock 
   if (!r) return null;
   // The clock, after the statement (and the lock it may have waited on).
   const at = now().getTime();
+  // The run's stored deadline (§2.4: the reply time once accepted) ends it whether or not the sweep has applied it yet.
   if (r.expires_at.getTime() <= at || r.lease_until === null || r.lease_until.getTime() <= at) return null;
+  if (r.deadline_at !== null && r.deadline_at.getTime() <= at) return null;
   if (r.covers_seq === null || !(PRODUCTS as readonly string[]).includes(r.product)) return null;
   let place: Place;
   try {
