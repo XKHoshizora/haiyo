@@ -521,12 +521,28 @@ describe("让它处理: exactly the items shown at the revisions shown, as the o
       expect(await throwsWith(t, () => writeAsks(t, forged, [row], "new"))).toMatch(evidence);
       // The released run: a seq it did not release is refused; so is the schedule's kind on a release's run.
       expect(await throwsWith(t, () => raw(run, w.g, b, 1))).toMatch(evidence);
-      // A release of the forged run's own at revision 1 of a: another revision, or another act, refused; its own pair taken.
-      const rel = (await t.query<{ id: string }>("insert into external_releases (owner_id, agent_id, act) values ($1, $2, 'release') returning id", [w.owner.id, w.x.id])).rows[0]!.id;
-      await t.query("insert into external_release_items (release_id, item_id, revision, seqs, covers_seq, run_id) values ($1, $2, 1, array[$3::bigint], $3, $4)", [rel, item!.id, a, forged]);
-      expect(await throwsWith(t, () => raw(forged, w.x.conversationId, a, 2))).toMatch(evidence);
-      expect(await throwsWith(t, () => raw(forged, w.x.conversationId, a, 1, "owner_schedule"))).toMatch(evidence);
-      expect(await throwsWith(t, () => raw(forged, w.x.conversationId, a, 1))).toBeNull();
+      const releaseOf = async (runId: string, seqs: number[]) => {
+        const rel = (await t.query<{ id: string }>("insert into external_releases (owner_id, agent_id, act) values ($1, $2, 'release') returning id", [w.owner.id, w.x.id])).rows[0]!.id;
+        await t.query("insert into external_release_items (release_id, item_id, revision, seqs, covers_seq, run_id) values ($1, $2, 1, $3::bigint[], $4, $5)", [rel, item!.id, seqs, Math.max(...seqs), runId]);
+      };
+      // The group's item released "for" a run in X's OWN conversation: the evidence does not cross conversations.
+      await releaseOf(forged, [a]);
+      expect(await throwsWith(t, () => raw(forged, w.x.conversationId, a, 1))).toMatch(evidence);
+      // A run of X in the group (the released one done): the item's own pair is taken; another revision, another act, or a seq the release
+      // names that is not one of the item's calls, refused.
+      await t.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [run]);
+      const inGroup = (
+        await t.query<{ id: string }>(
+          `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, covers_seq, triggered_by, caller_id, lane, asker_ids, call_seqs)
+           values ('reply', $1, $2, $3, 'queued', $5, 'human', $4, 'others', array[$4::uuid], array[$5::bigint, $6::bigint]) returning id`,
+          [w.g, w.x.id, w.owner.id, w.mia.id, a, b],
+        )
+      ).rows[0]!.id;
+      await releaseOf(inGroup, [a, b]);
+      expect(await throwsWith(t, () => raw(inGroup, w.g, a, 2))).toMatch(evidence);
+      expect(await throwsWith(t, () => raw(inGroup, w.g, a, 1, "owner_schedule"))).toMatch(evidence);
+      expect(await throwsWith(t, () => raw(inGroup, w.g, b, 1))).toMatch(evidence);
+      expect(await throwsWith(t, () => raw(inGroup, w.g, a, 1))).toBeNull();
     });
   });
 });

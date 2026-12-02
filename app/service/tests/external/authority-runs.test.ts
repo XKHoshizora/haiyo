@@ -289,17 +289,24 @@ async function writerRefuses(t: Tx, fn: () => Promise<unknown>): Promise<boolean
 }
 /**
  * The release behind an `owner_release` row (task S4, migration 084: such a row is accepted only for a (seq, revision) a release of ITS run
- * authorised): a 留言 item of the run's caller, the owner's release of it at `rev`, linked to run `runId`. The rows' other checks (083's)
- * are then the only ones that can refuse.
+ * authorised, where its item is): a 留言 item of the run's conversation, caller, lane and errand holding the call, the owner's release of
+ * it at `rev`, linked to run `runId`. The rows' other checks (083's) are then the only ones that can refuse.
  */
 async function releasedFor(t: Tx, w: World, runId: string, seq: number, rev: number): Promise<void> {
   const item = (
     await t.query<{ id: string }>(
-      `insert into external_waiting (agent_id, owner_id, conversation_id, sender_id, lane, seqs, revision, state, expires_at)
-       select r.agent_id, $2, r.conversation_id, r.caller_id, r.lane, array[$3::bigint], $4, 'claimed', now() + interval '7 days' from agent_runs r where r.id = $1 returning id`,
+      `insert into external_waiting (agent_id, owner_id, conversation_id, sender_id, lane, errand_id, errand_step, errand_report, errand_turn, errand_revision, seqs, revision, state, expires_at)
+       select r.agent_id, $2, r.conversation_id, r.caller_id, r.lane, r.errand_id, r.errand_step, r.errand_report, r.errand_turn, r.errand_revision,
+              array[$3::bigint], $4, 'claimed', now() + interval '7 days' from agent_runs r where r.id = $1 returning id`,
       [runId, w.owner.id, seq, rev],
     )
   ).rows[0]!.id;
+  // The call itself, of the item (084's trigger: a release's row is one of its item's calls).
+  await t.query(
+    `insert into external_waiting_calls (item_id, seq, revision, via, askers, caller_id, lane, receipt_to, converted)
+     select $1, $2, $3, 'human', null, r.caller_id, r.lane, r.caller_id, false from agent_runs r where r.id = $4`,
+    [item, seq, rev, runId],
+  );
   const release = (await t.query<{ id: string }>("insert into external_releases (owner_id, agent_id, act) values ($1, $2, 'release') returning id", [w.owner.id, w.x.id])).rows[0]!.id;
   await t.query("insert into external_release_items (release_id, item_id, revision, seqs, covers_seq, run_id) values ($1, $2, $3, array[$4::bigint], $4, $5)", [release, item, rev, seq, runId]);
 }

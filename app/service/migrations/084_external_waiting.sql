@@ -119,14 +119,22 @@ create table external_release_items (
 );
 create unique index external_release_items_run_idx on external_release_items (run_id) where run_id is not null;
 
--- An owner's release or schedule row on a run: only for what a release of that run authorised (S3 left this binding to S4).
+-- An owner's release or schedule row on a run: only for what a release of that run authorised (S3 left this binding to S4) — and only
+-- where that release's item IS: the run's Agent (the release's too), the row's conversation, caller, lane and errand the item's, the seq
+-- one of the item's own calls. A release item linked to a run elsewhere authorises nothing there.
 create function external_run_asks_release_evidence() returns trigger language plpgsql as $$
 begin
   if new.kind in ('owner_release', 'owner_schedule') and not exists (
-       select 1 from external_release_items ri join external_releases rl on rl.id = ri.release_id
+       select 1 from external_release_items ri
+         join external_releases rl on rl.id = ri.release_id
+         join external_waiting w on w.id = ri.item_id
+         join agent_runs r on r.id = new.run_id
         where ri.run_id = new.run_id and ri.revision is not distinct from new.rev and new.seq = any(ri.seqs)
           and rl.owner_id = new.authorised_by
-          and rl.act = case new.kind when 'owner_release' then 'release' else 'schedule' end) then
+          and rl.act = case new.kind when 'owner_release' then 'release' else 'schedule' end
+          and rl.agent_id = r.agent_id and w.agent_id = r.agent_id and w.conversation_id = new.conversation_id
+          and w.sender_id is not distinct from new.caller_id and w.lane = new.lane and w.errand_id is not distinct from new.errand_id
+          and exists (select 1 from external_waiting_calls c where c.item_id = w.id and c.seq = new.seq)) then
     raise exception 'external_run_asks: a release''s row no release of its run authorised' using errcode = 'check_violation';
   end if;
   return new;
