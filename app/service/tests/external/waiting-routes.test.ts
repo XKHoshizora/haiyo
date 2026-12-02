@@ -2,9 +2,14 @@ import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { ExternalSeam, ExternalStanding, WaitingNotice, WithExternal } from "../../src/agents/external/authority.ts";
-import { createWaitingSeam, leaveWaiting, releaseWaiting, startPendingIn, WAITING_COPY } from "../../src/agents/external/waiting.ts";
+import { createWaitingSeam, leaveWaiting, releaseWaiting, startPendingIn, storeNotices, WAITING_COPY, type StoredNotice } from "../../src/agents/external/waiting.ts";
+import { mentionsAtSend } from "../../src/agents/mentions.ts";
+import { triggerFromAgent } from "../../src/agents/runs.ts";
+import { lockAgent } from "../../src/agents/store.ts";
 import { lockConversation } from "../../src/conversations/store.ts";
 import { insertMessage } from "../../src/messages/model.ts";
+import { holdAgentThenAccount, waitersBehind } from "../helpers/locks.ts";
+import { grant } from "../helpers/metering.ts";
 import { createApnsClient, type ApnsClient } from "../../src/push/apns.ts";
 import { PUSH_BODY, pushPayload } from "../../src/push/notify.ts";
 import { api, group, signUp, type Actor } from "../helpers/actors.ts";
@@ -52,8 +57,8 @@ beforeEach(() => {
 
 const standings = new Map<string, ExternalStanding>();
 const standingSql = (id: string): string => `(('${JSON.stringify(Object.fromEntries(standings))}'::jsonb) -> ((${id})::text))`;
-const pushed: WaitingNotice[] = [];
-const seam: ExternalSeam = createWaitingSeam(standingSql, { push: { waitingLeft: (n) => void pushed.push(n) }, log: { warn: () => {} } as never });
+const pushed: StoredNotice[] = [];
+const seam: ExternalSeam = createWaitingSeam(standingSql, { push: { waitingLeft: (n) => void pushed.push(n) }, log: { warn: () => {} } as never, db });
 /** `fn` with the seam installed on the app's config (S1/S8's wiring stand-in), taken off after. */
 async function withSeam<T>(fn: () => Promise<T>): Promise<T> {
   (app.deps.config as WithExternal).external = seam;
@@ -80,9 +85,12 @@ async function world() {
 }
 type World = Awaited<ReturnType<typeof world>>;
 
-/** `who` writes in the group and the call is kept as a 留言 for X (committed), as runs.ts hands it over: its seq, id and notice. */
-async function leave(w: World, text = "帮我查一下\n第二行", who: Actor = w.mia): Promise<{ seq: number; id: string; notice: WaitingNotice | null }> {
-  return db.tx(async (t) => {
+/**
+ * `who` writes in the group and the call is kept as a 留言 for X (committed), as runs.ts hands it over: its seq, id, the notices due — and,
+ * unless `store` is false, the notice then decided and stored in its own transaction after that commit (`storeNotices`, T4).
+ */
+async function leave(w: World, text = "帮我查一下\n第二行", who: Actor = w.mia, store = true): Promise<{ seq: number; id: string; due: WaitingNotice[]; notice: StoredNotice | null }> {
+  const kept = await db.tx(async (t) => {
     const seq = (await insertMessage(t, w.g, who.id, "text", { text }, null)).seq;
     const r = await leaveWaiting(
       t,
@@ -90,8 +98,10 @@ async function leave(w: World, text = "帮我查一下\n第二行", who: Actor =
       { warn: () => {} } as never,
     );
     const id = (await t.query<{ id: string }>("select id from external_waiting where agent_id = $1 and seq = $2", [w.x.id, seq])).rows[0]!.id;
-    return { seq, id, notice: r.outcome === "kept" ? (r.notices[0] ?? null) : null };
+    return { seq, id, due: r.outcome === "kept" ? r.notices : [] };
   });
+  const stored = store ? await db.tx((t) => storeNotices(t, kept.due)) : [];
+  return { ...kept, notice: stored[0] ?? null };
 }
 type Group = { sender: { id: string; displayName: string } | null; firstLine: string; conversation: { id: string; title: string | null }; calls: Array<{ id: string; seq: number; text: string; retry: boolean }> };
 type ListReply = { form: string | null; releasable: boolean; formLine: string | null; notice: string | null; groups: Group[] };
@@ -359,26 +369,63 @@ describe("deadlines and races across two connections", () => {
     expect((await db.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and id <> $3", [w.x.id, e.s!, busy])).rowCount).toBe(0);
   });
 
-  it("NOTICES ARE SERIALISED PER AGENT (review Important 5, R7): two hand-overs of the same sender's calls in TWO places racing on two connections — the second waits for the first's notice and stores none: ONE notice", async () => {
+  it("NOTICES ARE SERIALISED PER AGENT (review Important 5, R7; after commit since T4): the notices due of two hand-overs of the same sender's calls in TWO places, decided in their own transactions racing on two connections — the second waits on the Agent's row for the first's notice and stores none: ONE notice", async () => {
     const w = await world();
     const g2 = await group(app, w.owner, "另一个群", [w.mia, w.ned]);
     expect((await api(app, w.owner, "POST", `/api/conversations/${g2}/members`, { principalId: w.x.id })).status).toBe(201);
-    let first!: () => void;
-    const noticed = new Promise<void>((r) => (first = r));
-    const a = db.tx(async (t) => {
+    const one = await db.tx(async (t) => {
       const seq = (await insertMessage(t, g2, w.mia.id, "text", { text: "一" }, null)).seq;
-      await leaveWaiting(
+      const r = await leaveWaiting(
         t,
         { agent: { id: w.x.id, ownerId: w.owner.id }, conversationId: g2, seqs: [seq], caller: { id: w.mia.id, lane: "others" }, triggeredBy: "human", askers: [w.mia.id], errand: null, converted: true },
         { warn: () => {} } as never,
       );
+      return r.outcome === "kept" ? r.notices : [];
+    });
+    const two = await leave(w, "二", w.mia, false);
+    expect([one.length, two.due.length, (await db.query("select 1 from external_waiting_notices where agent_id = $1", [w.x.id])).rowCount]).toEqual([1, 1, 0]);
+    let first!: () => void;
+    const noticed = new Promise<void>((r) => (first = r));
+    const a = db.tx(async (t) => {
+      const stored = await storeNotices(t, one);
       first();
       await new Promise((r) => setTimeout(r, 1500));
+      return stored;
     });
     await noticed;
-    const [, second] = await Promise.all([a, leave(w, "二")]);
-    expect(second.notice).toBeNull();
+    const [storedOne, storedTwo] = await Promise.all([a, db.tx((t) => storeNotices(t, two.due))]);
+    expect([storedOne.length, storedTwo]).toEqual([1, []]);
     expect((await db.query("select 1 from external_waiting_notices where agent_id = $1", [w.x.id])).rowCount).toBe(1);
+  });
+
+  it("T4, re-review 2 #5 (ONE LOCK ORDER): an in-site Agent's relay calls X in a group (a 留言) while a person's mention elsewhere holds X's row and then asks for X's owner's account — the relay never asks for X's row under the accounts it holds (the owner's notice is decided after its commit): both commit, no deadlock; the notice is stored once, after", async () => {
+    const w = await world();
+    await grant(db, w.owner.id, 1_000_000n);
+    await grant(db, w.mia.id, 1_000_000n);
+    const z = (await mustCreateAgent(app, w.mia, { handle: `wrz${++n}${Math.floor(Math.random() * 1e6)}`, name: "小Z", model: { source: "site", id: "fast" } })) as { id: string };
+    expect((await api(app, w.mia, "POST", `/api/conversations/${w.g}/members`, { principalId: z.id })).status).toBe(201);
+    const handle = (await db.query<{ handle: string }>("select handle from principals where id = $1", [w.x.id])).rows[0]!.handle;
+    // The mention elsewhere: X's row (as `lockAgent` takes it), then — released — X's owner's account (as `reachAgents` takes it).
+    const { pid: holder, release, done: mention } = holdAgentThenAccount(db, w.x.id, w.owner.id);
+    const pid = await holder;
+    const relayed = withSeam(() =>
+      db.tx(async (t) => {
+        const text = `@${handle} 帮忙转告一下`;
+        const msg = await insertMessage(t, w.g, z.id, "text", { text }, null, await mentionsAtSend(t, { id: w.g, type: "group" }, text));
+        return triggerFromAgent(t, w.g, msg, await lockAgent(t, z.id, w.g, standingSql), null, { ...app.deps.config, external: seam }, [w.mia.id]);
+      }),
+    );
+    // Either the relay commits on its own, or it waits behind the mention (the order broken): which, before the mention goes on.
+    const first = await Promise.race([relayed.then(() => "committed", () => "failed"), waitersBehind(db, pid, 1).then((b) => (b ? "waits for X's row" : "neither"))]);
+    release();
+    const settled = await Promise.allSettled([mention, relayed]);
+    expect([first, settled.map((s) => (s.status === "rejected" ? String((s.reason as { code?: string }).code ?? s.reason) : "ok"))]).toEqual(["committed", ["ok", "ok"]]);
+    expect((await db.query("select state from external_waiting where agent_id = $1", [w.x.id])).rows).toEqual([{ state: "waiting" }]);
+    // Nothing of the notice was decided in the relay's transaction; after its commit, its own transaction stores it.
+    expect((await db.query("select 1 from external_waiting_notices where agent_id = $1", [w.x.id])).rowCount).toBe(0);
+    const due = (settled[1] as PromiseFulfilledResult<Awaited<typeof relayed>>).value.waiting ?? [];
+    await seam.pushAfterCommit(due);
+    expect((await db.query("select text from external_waiting_notices where agent_id = $1", [w.x.id])).rows).toEqual([{ text: "米娅 在「外接的群」里找 你的 外接助手" }]);
   });
 
   it("a call arriving while an earlier call's row is held neither waits for it nor renews it: it is a row of its own, and the earlier expires on its own clock", async () => {
@@ -436,9 +483,11 @@ describe("the owner's push (push/notify.ts `waitingLeft`): of the Agent's inbox"
     const w = await world();
     const owners = await phone(w.owner);
     await phone(w.mia);
-    const { notice } = await leave(w, "CanaryText");
-    expect(notice).toEqual({ ownerId: w.owner.id, agentId: w.x.id, noticeId: expect.any(String) });
-    createWaitingSeam(standingSql, { push: app.push, log: { warn: () => {} } as never }).pushAfterCommit([notice!]);
+    const { due } = await leave(w, "CanaryText", w.mia, false);
+    expect(due).toEqual([{ ownerId: w.owner.id, agentId: w.x.id, conversationId: w.g, senderId: w.mia.id }]);
+    // After the send's commit, the seam decides and stores the notice in its own transaction, then pushes it.
+    await createWaitingSeam(standingSql, { push: app.push, log: { warn: () => {} } as never, db }).pushAfterCommit(due);
+    expect((await db.query("select 1 from external_waiting_notices where agent_id = $1", [w.x.id])).rowCount).toBe(1);
     await app.push.idle();
     const requests = fake.apns!.requests;
     expect(requests.map((r) => r.path.replace("/3/device/", ""))).toEqual([owners]);

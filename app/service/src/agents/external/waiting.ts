@@ -166,9 +166,11 @@ async function succeed(t: Tx, ids: readonly string[]): Promise<string[]> {
  * - A converted call whose seq is a RELEASED call of the run it left at the offer (the form dropped meanwhile): that call gets its
  *   successor (`succeed`) — the same call, never a second one.
  * - A fresh call past `WAITING_FUSE` waiting calls of the Agent is not kept: `too_often` (runs.ts tells the sender as for an in-site call
- *   over `DEFERRED_PER_PAIR`), and the fuse says so (a WARN line, no person in it). Every runs.ts path that hands a fresh call over holds
- *   the Agent's row (`lockAgent`), so two sends never both read 199. A converted call was accepted already: it is always kept.
- * - The owner's notice is stored when this sender has none of this Agent in the last `NOTICE_SENDER_QUIET_MINUTES` (`noticeOf`).
+ *   over `DEFERRED_PER_PAIR`), and the fuse says so (a WARN line, no person in it). A person's mention holds the Agent's row (`lockAgent`);
+ *   an Agent's relay does not (the fuse is a far bound, not a count kept exact). A converted call was accepted already: it is always kept.
+ * - The owner's notices are NOT decided here (T4): one due per distinct sender of the calls kept, returned for `storeNotices` after commit.
+ * - This takes no Agent row: it runs under whatever its caller holds (accounts too) and asks for nothing that a holder of the Agent's row
+ *   may wait on (re-review 2 #5).
  */
 export async function leaveWaiting(t: Tx, call: WaitingCall, log: Pick<FastifyBaseLogger, "warn">): Promise<WaitingResult> {
   if (call.seqs.length === 0) throw new Error("external: a 留言 of no call");
@@ -229,27 +231,53 @@ export async function leaveWaiting(t: Tx, call: WaitingCall, log: Pick<FastifyBa
     ],
   );
   await errandCallsSettled(t, made.rows, "waiting");
-  if (made.rows.length === 0) return { outcome: "kept", notices: [] };
-  // R7: the owner's notices are SERIALISED per Agent — its row, which every caller holds already (`lockAgent`: re-taken here, it never
-  // waits then), is the one lock two hand-overs in two places meet on — and decided for EACH distinct sender of the calls kept, in order,
-  // by the clock read after that lock.
-  await t.query("select 1 from agents where principal_id = $1 for update", [call.agent.id]);
-  const notices: WaitingNotice[] = [];
-  for (const sender of [...new Set(made.rows.map((r) => r.receipt_to))]) {
-    const one = await noticeOf(t, call.agent, call.conversationId, sender);
-    if (one !== null) notices.push(one);
+  // T4 (S4R fix round 2): the owner's notices are NOT decided here — this transaction (a send's, a relay's, an offer's) may hold accounts,
+  // and deciding them takes the Agent's row. One due per distinct sender of the calls kept, decided after commit (`storeNotices`).
+  return {
+    outcome: "kept",
+    notices: [...new Set(made.rows.map((r) => r.receipt_to))].map((senderId) => ({ ownerId: call.agent.ownerId, agentId: call.agent.id, conversationId: call.conversationId, senderId })),
+  };
+}
+
+/** A stored notice, as the notifier pushes it (push/notify.ts `Notifier.waitingLeft`): its `external_waiting_notices` row. */
+export interface StoredNotice {
+  ownerId: string;
+  agentId: string;
+  noticeId: string;
+}
+
+/**
+ * The owner's notices `due` (`leaveWaiting`'s), decided and stored in a transaction OF THEIR OWN, after the send's commit (S4R fix round 2,
+ * T4). THE LOCK ORDER of a notice — the service's (agents/store.ts `lockAgent`: conversation keys → agents → …), nothing held before it:
+ * (1) the notices' conversations `for key share`, ascending id (what their rows point at); (2) the Agents' rows `for update`, ascending
+ * id — R7: the one lock two notices of one Agent meet on, so they are serialised per Agent; (3) the principals they point at (owner,
+ * Agent, sender) `for key share`, ascending id; then each due decided (`noticeOf`) by the clock read after those locks. Nothing here waits
+ * on an account, and no transaction holding accounts ever waits on this one's Agent row: the send that kept the calls has committed.
+ * What was stored and is to be pushed (not the fold line).
+ */
+export async function storeNotices(t: Tx, due: readonly WaitingNotice[]): Promise<StoredNotice[]> {
+  if (due.length === 0) return [];
+  const sorted = <T>(xs: Iterable<T>): T[] => [...new Set(xs)].sort();
+  await t.query("select id from conversations where id = any($1::uuid[]) order by id for key share", [sorted(due.map((d) => d.conversationId))]);
+  await t.query("select principal_id from agents where principal_id = any($1::uuid[]) order by principal_id for update", [sorted(due.map((d) => d.agentId))]);
+  const principals = sorted(due.flatMap((d) => [d.ownerId, d.agentId, d.senderId]).filter((x): x is string => x !== null));
+  await t.query("select id from principals where id = any($1::uuid[]) order by id for key share", [principals]);
+  const out: StoredNotice[] = [];
+  for (const d of due) {
+    const one = await noticeOf(t, { id: d.agentId, ownerId: d.ownerId }, d.conversationId, d.senderId);
+    if (one !== null) out.push(one);
   }
-  return { outcome: "kept", notices };
+  return out;
 }
 
 /**
  * The owner's notice of a 留言 of `sender` (§8.3 "Owner (notice + push)"), of the Agent's INBOX: stored now in the exact copy — who,
  * where (a group's name), the Agent — unless this sender has a notice of this Agent in the last `NOTICE_SENDER_QUIET_MINUTES` (one per
  * sender per window: a burst is one notice, a call after the window is news). Pushed (returned) unless `NOTICE_AGENT_PER_HOUR` notices of
- * this Agent were pushed in the last hour: then it is the fold line, not pushed. Names as they are now. The caller holds the Agent's row;
- * every window is measured by the clock now (`clock_timestamp()`, after that lock — never the transaction's start).
+ * this Agent were pushed in the last hour: then it is the fold line, not pushed. Names as they are now. The caller holds the Agent's row
+ * (`storeNotices`); every window is measured by the clock now (`clock_timestamp()`, after that lock — never the transaction's start).
  */
-async function noticeOf(t: Tx, agent: { id: string; ownerId: string }, conversationId: string, sender: string | null): Promise<WaitingNotice | null> {
+async function noticeOf(t: Tx, agent: { id: string; ownerId: string }, conversationId: string, sender: string | null): Promise<StoredNotice | null> {
   const { rows } = await t.query<{ recent: boolean; sender_name: string | null; agent_name: string | null; type: string; title: string | null; hour: number; senders: number }>(
     `select exists (select 1 from external_waiting_notices n where n.agent_id = $1 and n.sender_id is not distinct from $3::uuid
                       and n.created_at > clock_timestamp() - interval '${NOTICE_SENDER_QUIET_MINUTES} minutes') as recent,
@@ -290,22 +318,29 @@ export async function appendsLastMinute(t: Tx, callerId: string): Promise<number
 
 /** The notifier's part the seam pushes through (push/notify.ts `Notifier.waitingLeft`). */
 export interface WaitingPush {
-  waitingLeft(notice: WaitingNotice): void;
+  waitingLeft(notice: StoredNotice): void;
 }
 
 /**
- * The external seam with S4's three members (§2.6), around S1's standing expression (`standingSql`): what whoever wires the seam (S1/S8)
- * passes as `config.external`, and whose `pushAfterCommit` they pass to runs.ts `actOnTriggered`.
+ * The external seam with S4's members (§2.6), around S1's standing expression (`standingSql`): what whoever wires the seam (S1/S8)
+ * passes as `config.external`, and whose `pushAfterCommit` they pass to runs.ts `actOnTriggered`. `pushAfterCommit` decides and stores
+ * the notices due in their own transaction (`storeNotices`, on `db`), then pushes what was stored; a failure is logged, never thrown (the
+ * calls are kept and listed whatever becomes of their notice).
  */
-export function createWaitingSeam(standingSql: ExternalSeam["standingSql"], deps: { push: WaitingPush; log: Pick<FastifyBaseLogger, "warn"> }): ExternalSeam {
+export function createWaitingSeam(standingSql: ExternalSeam["standingSql"], deps: { push: WaitingPush; log: Pick<FastifyBaseLogger, "warn">; db: Db }): ExternalSeam {
   return {
     standingSql,
     leaveWaiting: (t, call) => leaveWaiting(t, call, deps.log),
     appendsLastMinute,
     claimForRetry,
     retryLineage,
-    pushAfterCommit: (notices) => {
-      for (const n of notices) deps.push.waitingLeft(n);
+    pushAfterCommit: async (notices) => {
+      if (notices.length === 0) return;
+      try {
+        for (const n of await deps.db.tx((t) => storeNotices(t, notices))) deps.push.waitingLeft(n);
+      } catch (err) {
+        deps.log.warn({ metric: "external_waiting_notice_failed", err: (err as Error).message }, "external Agents: the owner's notice of a 留言 was not stored after commit");
+      }
     },
   };
 }

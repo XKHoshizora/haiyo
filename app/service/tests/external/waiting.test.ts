@@ -16,7 +16,9 @@ import {
   settleEndedRuns,
   settleWaitingRun,
   startPendingIn,
+  storeNotices,
   WAITING_COPY,
+  type StoredNotice,
   WAITING_FUSE,
   waitingForEnvelope,
 } from "../../src/agents/external/waiting.ts";
@@ -81,19 +83,29 @@ const standingSql = (id: string): string => `(('${JSON.stringify(Object.fromEntr
 
 /** The real seam (S4's members around S1's expression); `pushed`: what was handed to the notifier after commit; `warns`: the log. */
 function realSeam() {
-  const pushed: WaitingNotice[] = [];
+  const pushed: StoredNotice[] = [];
   const warns: unknown[] = [];
-  const seam = createWaitingSeam(standingSql, { push: { waitingLeft: (n) => void pushed.push(n) }, log: { warn: (o: unknown) => void warns.push(o) } as never });
+  const seam = createWaitingSeam(standingSql, { push: { waitingLeft: (n) => void pushed.push(n) }, log: { warn: (o: unknown) => void warns.push(o) } as never, db });
   return { seam, pushed, warns };
+}
+/**
+ * `leaveWaiting`, then — as its caller's commit is followed by the notice's own transaction (`storeNotices`, T4) — the notices due
+ * decided and stored, here in the test's one transaction (which holds what the send held: nothing waits). What was kept, and stored.
+ */
+async function keep(t: Tx, call: WaitingCall): Promise<{ kept: Awaited<ReturnType<typeof leaveWaiting>>; stored: StoredNotice[] }> {
+  const kept = await leaveWaiting(t, call, log);
+  return { kept, stored: kept.outcome === "kept" ? await storeNotices(t, kept.notices) : [] };
 }
 const configWith = (seam: ExternalSeam | undefined, over: Partial<Config> = {}): RunLimits & Config => ({ ...app.deps.config, ...over, external: seam });
 const log = { warn: () => {} } as never;
 const after = { announce: () => {}, log: { info: () => {} }, interrupt: () => {}, tell: () => {} };
 
 let txn = 0;
-async function send(t: Tx, who: Actor, conv: string, text: string, config: RunLimits & Config): Promise<{ seq: number; triggered: Triggered }> {
+/** A send through runs.ts, then the notices it is due decided and stored as after its commit (`storeNotices`, in the test's transaction). */
+async function send(t: Tx, who: Actor, conv: string, text: string, config: RunLimits & Config): Promise<{ seq: number; triggered: Triggered; stored: StoredNotice[] }> {
   const sent = await sendMessage(t, conv, who.id, { text, clientTxn: `wt${++txn}` }, config);
-  return { seq: sent.message.seq, triggered: await maybeTrigger(t, sent.lock, sent.message, config) };
+  const triggered = await maybeTrigger(t, sent.lock, sent.message, config);
+  return { seq: sent.message.seq, triggered, stored: await storeNotices(t, triggered.waiting ?? []) };
 }
 /** A message of `who` in `conv` (no trigger): a call's seq. */
 const say = async (t: Tx, conv: string, whoId: string, text = "在吗"): Promise<number> => (await insertMessage(t, conv, whoId, "text", { text }, null)).seq;
@@ -251,23 +263,29 @@ describe("a call no act covers is KEPT: a call row, the owner told at once, the 
   it("through runs.ts: a member's mention of a subscription Agent is a waiting CALL (its caller, lane, seq, its own 7 days), the owner's notice stored in the exact group line and pushed after commit; the sender reads the neutral receipt", async () => {
     const w = await world();
     const { seam, pushed } = realSeam();
+    let triggered: Triggered | null = null;
     await withExt(async (t) => {
       h.standings.set(w.x.id, SUBSCRIPTION);
       const mias = await send(t, w.mia, w.g, `${w.at} 帮我查一下`, configWith(seam));
+      triggered = mias.triggered;
       expect(mias.triggered.runs).toEqual([]);
       expect(await callsOf(t, w.x.id)).toMatchObject([{ conv: w.g, caller: w.mia.id, lane: "others", state: "waiting", seq: mias.seq, run: null, retryOf: null }]);
       const { rows } = await t.query<{ days: number }>("select extract(epoch from expires_at - arrived_at) / 86400 as days from external_waiting where agent_id = $1", [w.x.id]);
       expect(Number(rows[0]!.days)).toBeCloseTo(7, 6);
+      // The send hands over the notice DUE (T4: decided after its commit, in a transaction of its own) — stored there in the exact copy.
+      expect(mias.triggered.waiting).toEqual([{ ownerId: w.owner.id, agentId: w.x.id, conversationId: w.g, senderId: w.mia.id }]);
       expect(await noticesOf(t, w.x.id)).toEqual([{ text: "米娅 在「外接的群」里找 你的 外接助手", pushed: true, owner: w.owner.id }]);
-      // Nothing is pushed inside the transaction; after commit, exactly the stored notice (of X's inbox).
       expect(pushed).toEqual([]);
-      actOnTriggered(mias.triggered, { ...after, pushAfterCommit: seam.pushAfterCommit });
-      const noticeId = (await t.query<{ id: string }>("select id from external_waiting_notices where agent_id = $1", [w.x.id])).rows[0]!.id;
-      expect(pushed).toEqual([{ ownerId: w.owner.id, agentId: w.x.id, noticeId }]);
       expect(await receiptsFor(t, w.mia.id, w.g)).toEqual([{ seq: mias.seq, agentId: w.x.id, state: "waiting", text: "外接助手 暂时不能自动回复，已告诉 主人甲。" }]);
       expect([await receiptsFor(t, w.owner.id, w.g), await receiptsFor(t, w.ned.id, w.g)]).toEqual([[], []]);
       expect(await refusalsOf(t, w.x.id)).toEqual([]);
     });
+    // After commit: the notice's own transaction stores it, then exactly that notice (of X's inbox) is pushed.
+    actOnTriggered(triggered!, { ...after, pushAfterCommit: seam.pushAfterCommit });
+    for (let i = 0; i < 200 && pushed.length === 0; i++) await sleep(20);
+    const stored = (await db.query<{ id: string; text: string }>("select id, text from external_waiting_notices where agent_id = $1", [w.x.id])).rows;
+    expect(stored.map((r) => r.text)).toEqual(["米娅 在「外接的群」里找 你的 外接助手"]);
+    expect(pushed).toEqual([{ ownerId: w.owner.id, agentId: w.x.id, noticeId: stored[0]!.id }]);
   });
 
   it("the receipt is ONE neutral line: the same text whatever the owner's billing, form or device (subscription, key seen as subscription, 仅主人, unconfined, offline)", async () => {
@@ -292,7 +310,7 @@ describe("a call no act covers is KEPT: a call row, the owner told at once, the 
       const e = await seedErrand(app, { a: w.owner, b: w.mia, state: "open", x: w.x.id });
       const s = e.s!;
       const seq = await say(t, s, w.mia.id, "你好");
-      expect(await leaveWaiting(t, callOf(w, { seqs: [seq], caller: others(w.mia), conv: s }), log)).toMatchObject({ outcome: "kept" });
+      expect((await keep(t, callOf(w, { seqs: [seq], caller: others(w.mia), conv: s }))).kept).toMatchObject({ outcome: "kept" });
       expect((await noticesOf(t, w.x.id)).map((x) => x.text)).toEqual(["米娅 给 你的 外接助手 留了言"]);
     });
   });
@@ -313,7 +331,7 @@ describe("calls, the list's groups, overflow, the fuse, the minute, the owner's 
         [w.ned.id, c.seq, "waiting"],
       ]);
       expect(await noticesOf(t, w.x.id)).toHaveLength(2);
-      expect(b.triggered.waiting ?? []).toEqual([]);
+      expect(b.stored).toEqual([]);
       const groups = await listWaiting(t, w.owner.id, w.x.id);
       expect(groups.map((g) => [g.sender?.id, g.calls.map((x) => x.seq), g.firstLine])).toEqual([
         [w.ned.id, [c.seq], `${w.at} 我也问`],
@@ -326,20 +344,25 @@ describe("calls, the list's groups, overflow, the fuse, the minute, the owner's 
   it("a call after the sender's 10 minutes is news to the owner: within them nothing more; after them a notice stored in the exact copy and pushed after commit", async () => {
     const w = await world();
     const { seam, pushed } = realSeam();
+    let due: Triggered["waiting"];
     await withExt(async (t) => {
       h.standings.set(w.x.id, SUBSCRIPTION);
       const first = await send(t, w.mia, w.g, `${w.at} 第一句`, configWith(seam));
       const soon = await send(t, w.mia, w.g, `${w.at} 紧接着`, configWith(seam));
-      expect([first.triggered.waiting?.length, soon.triggered.waiting]).toEqual([1, undefined]);
+      // Each send is due a notice; deciding it after commit stores the first and not the second (within the sender's 10 minutes).
+      expect([first.triggered.waiting?.length, soon.triggered.waiting?.length, first.stored.length, soon.stored.length]).toEqual([1, 1, 1, 0]);
       await t.query("update external_waiting_notices set created_at = now() - interval '11 minutes' where agent_id = $1", [w.x.id]);
       const later = await send(t, w.mia, w.g, `${w.at} 过了一阵`, configWith(seam));
+      expect(later.stored).toEqual([{ ownerId: w.owner.id, agentId: w.x.id, noticeId: expect.any(String) }]);
       expect((await noticesOf(t, w.x.id)).map((x) => [x.text, x.pushed])).toEqual([
         ["米娅 在「外接的群」里找 你的 外接助手", true],
         ["米娅 在「外接的群」里找 你的 外接助手", true],
       ]);
-      actOnTriggered(later.triggered, { ...after, pushAfterCommit: seam.pushAfterCommit });
-      expect(pushed).toEqual([{ ownerId: w.owner.id, agentId: w.x.id, noticeId: expect.any(String) }]);
+      due = later.triggered.waiting;
     });
+    // After commit (the test's transaction rolled back: nothing of mia's is stored for X), its own transaction stores it and pushes it.
+    await seam.pushAfterCommit(due!);
+    expect(pushed).toEqual([{ ownerId: w.owner.id, agentId: w.x.id, noticeId: expect.any(String) }]);
   });
 
   it("overflow: 23 calls of one sender all stay waiting and all are named; a release of them asks the NEWEST 20 by number (the others are released into the run's history)", async () => {
@@ -429,8 +452,8 @@ describe("calls, the list's groups, overflow, the fuse, the minute, the owner's 
     const w = await world();
     await withExt(async (t) => {
       const [a, b] = [await say(t, w.g, w.mia.id), await say(t, w.g, w.ned.id)];
-      const kept = await leaveWaiting(t, callOf(w, { seqs: [a, b], caller: { id: null, lane: "others" }, converted: true }), log);
-      expect(kept.outcome === "kept" ? kept.notices.length : -1).toBe(2);
+      const { kept, stored } = await keep(t, callOf(w, { seqs: [a, b], caller: { id: null, lane: "others" }, converted: true }));
+      expect([kept.outcome === "kept" ? kept.notices.length : -1, stored.length]).toEqual([2, 2]);
       expect((await t.query<{ sender: string }>("select sender_id as sender from external_waiting_notices where agent_id = $1 order by sender_id", [w.x.id])).rows.map((r) => r.sender)).toEqual(
         [w.mia.id, w.ned.id].sort(),
       );
@@ -441,13 +464,13 @@ describe("calls, the list's groups, overflow, the fuse, the minute, the owner's 
     const w = await world();
     await withExt(async (t) => {
       const e = await seedErrand(app, { a: w.owner, b: w.mia, state: "open", x: w.x.id });
-      const inGroup = await leaveWaiting(t, callOf(w, { seqs: [await say(t, w.g, w.mia.id)], caller: others(w.mia) }), log);
-      const elsewhere = await leaveWaiting(t, callOf(w, { seqs: [await say(t, e.s!, w.mia.id)], caller: others(w.mia), conv: e.s! }), log);
-      expect([inGroup, elsewhere].map((r) => r.outcome === "kept" && r.notices.length > 0)).toEqual([true, false]);
+      const inGroup = await keep(t, callOf(w, { seqs: [await say(t, w.g, w.mia.id)], caller: others(w.mia) }));
+      const elsewhere = await keep(t, callOf(w, { seqs: [await say(t, e.s!, w.mia.id)], caller: others(w.mia), conv: e.s! }));
+      expect([inGroup, elsewhere].map((r) => r.stored.length > 0)).toEqual([true, false]);
       expect(await noticesOf(t, w.x.id)).toHaveLength(1);
       await t.query("insert into external_waiting_notices (owner_id, agent_id, sender_id, text, pushed) select $2, $1, null, 'x', true from generate_series(1, 5)", [w.x.id, w.owner.id]);
-      const ned = await leaveWaiting(t, callOf(w, { seqs: [await say(t, w.g, w.ned.id)], caller: others(w.ned) }), log);
-      expect(ned).toEqual({ outcome: "kept", notices: [] });
+      const ned = await keep(t, callOf(w, { seqs: [await say(t, w.g, w.ned.id)], caller: others(w.ned) }));
+      expect(ned.stored).toEqual([]);
       expect((await noticesOf(t, w.x.id)).at(-1)).toEqual({ text: "3 人给 你的 外接助手 留了言", pushed: false, owner: w.owner.id });
     });
   });

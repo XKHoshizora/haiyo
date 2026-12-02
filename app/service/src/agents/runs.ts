@@ -1203,8 +1203,9 @@ export interface Triggered {
   /** Running runs the message ended (an owner's interjection in a social conversation, lane B's B6): their calls are abandoned after commit (`DbAgentPort.interruptRuns`). */
   stopped: readonly string[];
   /**
-   * The owners' notices of the 留言 its calls on external Agents were kept as (S4's, stored in this transaction: external Agents design
-   * §2.6), to push after commit (`ExternalSeam.pushAfterCommit`, through `actOnTriggered`). Present only when one was kept.
+   * The owners' notices the 留言 its calls on external Agents were kept as may be due (external Agents design §2.6), decided, stored and
+   * pushed after commit in their own transaction (`ExternalSeam.pushAfterCommit`, through `actOnTriggered`; S4R fix round 2, T4: this
+   * transaction never asks for the Agent's row for them). Present only when one was kept.
    */
   waiting?: WaitingNotice[];
 }
@@ -1305,7 +1306,7 @@ export function actOnTriggered(
   if (triggered.refused.length > 0 || triggered.reached.length > 0) to.tell({ notices: [], refused: triggered.refused, reached: triggered.reached });
   if (triggered.waiting !== undefined && triggered.waiting.length > 0) {
     if (to.pushAfterCommit === undefined) throw new Error("runs: a 留言 kept with nothing to push its notice");
-    to.pushAfterCommit(triggered.waiting);
+    void to.pushAfterCommit(triggered.waiting);
   }
 }
 

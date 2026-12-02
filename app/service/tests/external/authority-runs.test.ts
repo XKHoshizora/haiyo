@@ -127,12 +127,13 @@ function fakeSeam(o: { full?: boolean; appendsSql?: boolean } = {}) {
          values ($1, $2, $3::bigint[], $4, $5, $6, $7, $8, $9, $10, $11) returning id`,
         [c.agent.id, c.conversationId, [...c.seqs], c.caller.id, c.caller.lane, c.triggeredBy, c.errand?.id ?? null, c.errand?.step ?? null, c.errand?.turn ?? null, c.errand?.revision ?? null, c.converted],
       );
-      return { outcome: "kept", notices: [{ ownerId: c.agent.ownerId, agentId: c.agent.id, noticeId: rows[0]!.id }] };
+      expect(rows).toHaveLength(1);
+      return { outcome: "kept", notices: [{ ownerId: c.agent.ownerId, agentId: c.agent.id, conversationId: c.conversationId, senderId: c.caller.id }] };
     },
     // S4's rule: a conversion counts nothing (§2.6).
     appendsLastMinute: async (t, callerId) =>
       o.appendsSql === false ? 0 : (await t.query<{ n: number }>("select count(*)::int as n from ext_waiting where caller_id = $1 and not converted", [callerId])).rows[0]!.n,
-    pushAfterCommit: (notices) => void pushed.push(...notices),
+    pushAfterCommit: async (notices) => void pushed.push(...notices),
     // S4's claim for a 重试 (S4R fix round 2, T1): the stand-in tables keep no lineage — every seq is S3's own.
     claimForRetry: async () => ({ eligible: new Map(), bind: async () => {} }),
     retryLineage: async () => new Map(),

@@ -428,17 +428,22 @@ export interface WaitingCall {
   converted: boolean;
 }
 
-/** The owner's notice of a 留言 S4 stored in the send's transaction (§2.6), pushed after commit (`ExternalSeam.pushAfterCommit`). */
+/**
+ * The owner's notice a 留言 may be due (§2.6): of the Agent's inbox (S4R: never of a group, which has no identity), for one sender in one
+ * place. Decided and stored AFTER the send's commit, in its own short transaction (`ExternalSeam.pushAfterCommit`: S4R fix round 2, T4 —
+ * the send's transaction never asks for the Agent's row for it, so a path holding accounts never waits on that row), then pushed.
+ */
 export interface WaitingNotice {
   ownerId: string;
   agentId: string;
-  /** S4's `external_waiting_notices` row: a notice of the Agent's inbox (S4R: never of a group, which has no identity). */
-  noticeId: string;
+  conversationId: string;
+  /** The person the notice names (the calls' `receipt_to`); null for nobody. */
+  senderId: string | null;
 }
 
 /**
- * What S4 did with a `WaitingCall`: kept (one waiting row per call; `notice` the owner's notice it stored, to push after commit, null when
- * none is due), or refused `too_often` (200 waiting calls, §2.6 Overflow: fresh calls only).
+ * What S4 did with a `WaitingCall`: kept (one waiting row per call; `notices` the owner's notices it may be due — one per distinct sender
+ * of the calls kept — to decide and push after commit), or refused `too_often` (200 waiting calls, §2.6 Overflow: fresh calls only).
  */
 export type WaitingResult = { outcome: "kept"; notices: WaitingNotice[] } | { outcome: "too_often" };
 
@@ -457,8 +462,11 @@ export interface ExternalSeam {
   leaveWaiting(t: Tx, call: WaitingCall): Promise<WaitingResult>;
   /** S4: the 留言 appends `callerId` made in the last minute, leaving out the `converted` ones (`calledLastMinute` counts them, §2.6). */
   appendsLastMinute(t: Tx, callerId: string): Promise<number>;
-  /** S4: after commit, the owner's notices of the 留言 kept (§2.6 "pushed after commit"); runs.ts's `actOnTriggered` calls it. */
-  pushAfterCommit(notices: readonly WaitingNotice[]): void;
+  /**
+   * S4: after commit, the owner's notices the 留言 kept may be due (§2.6 "pushed after commit"): decided and stored in a transaction of
+   * their own (S4R fix round 2, T4), then pushed; runs.ts's `actOnTriggered` calls it (and does not wait for it). Never throws.
+   */
+  pushAfterCommit(notices: readonly WaitingNotice[]): Promise<void>;
   /**
    * S4 (S4R fix round 2, T1): the owner's 重试 (`retryRun`) of failed run `failedId`, in the 重试's transaction (the conversation's row and
    * the Agent's held; `standing` read with that row), BEFORE its run is queued. Each of `seqs` that is a call that once WAITED (a lineage:
