@@ -2151,4 +2151,61 @@ describe("R3, carried K1 [D1]: a legacy report row with no endpoint is bound bef
       await dropQueued(t0.errand.id);
     });
   }
+
+  test("R3 fix round 1, finding 2: a migrated initiator final on a settled thread where B spoke AFTER the settling is bound to the frozen end_seq (never S's later seq), before its run is made — so the run covers end_seq and is admitted", async () => {
+    const t0 = await thread("k1late");
+    await db.tx(async (t) => {
+      await lockConversation(t, t0.s);
+      await settleErrand(t, t0.errand.id, 72);
+    });
+    const endSeq = Number((await db.query<{ s: string }>("select end_seq::text as s from errands where id = $1", [t0.errand.id])).rows[0]!.s);
+    // B speaks in S after the settling (listening): S's last seq moves past the frozen endpoint.
+    const after = await say(t0.s, t0.b.id, "还有一件事。", "k1late-b");
+    expect(after).toBeGreaterThan(endSeq);
+    await db.query("insert into errand_owed (errand_id, side, kind, revision) select id, 'initiator', 'final', revision from errands where id = $1", [t0.errand.id]);
+    await db.tx(async (t) => {
+      await lockConversation(t, t0.s);
+      return takeOwed(t, { agentId: t0.x, conversationId: t0.s }, LIFT20);
+    });
+    const run = (await runsOf(t0.errand.id)).at(-1)!;
+    expect([run.errand_report, Number(run.covers)]).toEqual(["final", endSeq]);
+    const row = (await db.query<{ upto: string | null; key: string | null }>("select upto_seq::text as upto, delivery_key as key from errand_owed where errand_id = $1 and kind = 'final'", [t0.errand.id])).rows;
+    expect(row).toEqual([{ upto: String(endSeq), key: owedKey(t0.errand.id, "initiator", "final", endSeq) }]);
+    // The run is admitted (the port's claim at begin: a final on a `done` errand only at `covers_seq` = `end_seq`) and writes the final.
+    const r = rig(LIFTED);
+    r.gateway.reply("对方说周六可以。");
+    expect(await r.worker.runOnce()).toBe(true);
+    expect((await reportsOf(t0.errand.id)).map((p) => [p.kind, Number(p.upto)])).toEqual([["final", endSeq]]);
+    await dropQueued(t0.errand.id);
+  });
+
+  test("R3 fix round 1, finding 2 (why 082's Up does not bind): a final bound to its endpoint is refused by the shipped (clamped) ticket — milestone 1's own `takeOwed` deletes what it takes, which the table refuses for a bound row; the unbound marker goes as milestone 1 takes it", async () => {
+    const t0 = await thread("k1up");
+    await db.tx(async (t) => {
+      await lockConversation(t, t0.s);
+      await settleErrand(t, t0.errand.id, 72);
+    });
+    // As Up would write it if it bound: the final fixed at end_seq.
+    await db.query("insert into errand_owed (errand_id, side, kind, revision, upto_seq) select id, 'initiator', 'final', revision, end_seq from errands where id = $1", [t0.errand.id]);
+    const clampedTicket = () =>
+      db.tx(async (t) => {
+        await lockConversation(t, t0.s);
+        return takeOwed(t, { agentId: t0.x, conversationId: t0.s }, { built: CLAMPED, turnsPerSide: 20 });
+      });
+    await expect(clampedTicket()).rejects.toThrow(/a report obligation ends only by its report or a told refusal/);
+    // Unbound (what Up writes), milestone 1's ticket takes it as before.
+    const t1 = await thread("k1up1");
+    await db.tx(async (t) => {
+      await lockConversation(t, t1.s);
+      await settleErrand(t, t1.errand.id, 72);
+    });
+    await db.query("insert into errand_owed (errand_id, side, kind, revision) select id, 'initiator', 'final', revision from errands where id = $1", [t1.errand.id]);
+    const q = await db.tx(async (t) => {
+      await lockConversation(t, t1.s);
+      return takeOwed(t, { agentId: t1.x, conversationId: t1.s }, { built: CLAMPED, turnsPerSide: 20 });
+    });
+    expect(q?.errand.step).toBe("final");
+    expect(await oweds(db, t1.errand.id)).toEqual([]);
+    await dropQueued(t1.errand.id);
+  });
 });

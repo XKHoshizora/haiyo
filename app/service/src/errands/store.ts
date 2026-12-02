@@ -427,6 +427,19 @@ export async function takeOwed(t: Tx, at: { agentId: string; conversationId: str
   );
   if ((active.rowCount ?? 0) > 0) return null;
   const forRevision = marker === "extension" ? e.revision + 1 : e.revision;
+  // R3, carried K1 (R2S review, D1; fix round 1, finding 2): once reports go by obligation, a final or a late with NO endpoint (a legacy
+  // row, written from milestone 1's marker by 082's Up or by milestone 1's `owe` before the flip) is BOUND before its run is made: a final
+  // to its errand's frozen endpoint (`end_seq`, D12: never S's later seq, so its run covers `end_seq` and is admitted; an errand settled
+  // before 082 froze none: S's last seq, what milestone 1 covered), a late one to S's last seq. From then on it has its delivery key, and
+  // the table's delete guard and pointer rule cover it; the run below covers what it is bound to.
+  if (lifted && (marker === "final" || marker === "late")) {
+    await t.query(
+      `update errand_owed o set upto_seq = case when o.kind = 'final' then coalesce(e.end_seq, s.seq) else s.seq end
+         from errands e, (select coalesce(max(m.seq), 0) as seq from messages m where m.conversation_id = $4) s
+        where o.errand_id = $1 and o.side = $2 and o.kind = $3 and o.upto_seq is null and e.id = o.errand_id`,
+      [e.id, side, marker, e.conversationId],
+    );
+  }
 
   const own = OWN_OWED.has(marker);
   const initiator = side === "initiator";
@@ -464,17 +477,10 @@ export async function takeOwed(t: Tx, at: { agentId: string; conversationId: str
   // built, `clamp.built`), a ticket never takes a final or a late fixed to its endpoint — it is an attempt at it; the row stands until the
   // report's post or a told refusal discharges it, so a ticket cancelled or lost leaves it owed (the sweep or the next run's end queues it
   // again). Everything else is taken as it was; clamped, milestone 1's statement exactly.
-  // R3, carried K1 (R2S review, D1): a final or a late with NO endpoint (a legacy row, written from milestone 1's marker by 082's Up or by
-  // milestone 1's `owe` before the flip) is no exception: it is BOUND here, in the ticket's transaction, to what its run covers (its
-  // `covers_seq`: what milestone 1 covered) — so it has its delivery key, and the table's delete guard and pointer rule cover it from
-  // before it can run. Once reports go by obligation a ticket never deletes a report obligation, bound or not.
-  if ((clamp.built ?? BUILT).steps) {
-    await t.query(
-      `with bound as (update errand_owed set upto_seq = (select covers_seq from agent_runs where id = $4)
-                       where errand_id = $1 and side = $2 and kind = $3 and kind in ('final', 'late') and upto_seq is null)
-       delete from errand_owed where errand_id = $1 and side = $2 and kind = $3 and kind not in ('final', 'late')`,
-      [e.id, side, marker, inserted.rows[0]!.id],
-    );
+  // R3, carried K1: a legacy final or late was bound above, before its run; once reports go by obligation a ticket never deletes a report
+  // obligation, bound or not.
+  if (lifted) {
+    await t.query("delete from errand_owed where errand_id = $1 and side = $2 and kind = $3 and kind not in ('final', 'late')", [e.id, side, marker]);
   } else await t.query("delete from errand_owed where errand_id = $1 and side = $2 and kind = $3", [e.id, side, marker]);
   return {
     ownerId: initiator ? e.ownerId : e.targetOwnerId,
