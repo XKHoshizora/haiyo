@@ -146,6 +146,12 @@ export interface ContextRun {
    */
   answersNoCall?: boolean;
   /**
+   * In the Agent's own conversation, the messages the run accepted as calls (port-impl.ts `begin`: `agent_runs.call_seqs`, its `covers_seq`
+   * when not known): the only ones its coverage record may name (`LoadedContext.recorded`) — an Agent that answers only when called is
+   * shown its owner's other messages of the turn, never addressed to it (T4 part 3, item 2). Absent: every message of the current turn.
+   */
+  addressed?: readonly number[];
+  /**
    * The pair's summary and what of it may be shown (`readPairSummary`, held to `MEMORY.summaryMaxWeight` as shown), read
    * once for the run however many times its context is planned (port-impl.ts `begin`, round 2 N-4).
    */
@@ -224,8 +230,8 @@ export interface LoadedContext {
   /**
    * The messages the run's coverage record may name (`BuiltContext.coverage`), by seq: in a group (or a social conversation) the calls
    * the run answers — the messages addressed to it, not one somebody posted beside them; none for a run that answers no call
-   * (`ContextRun.answersNoCall`: its origin is no call). Absent: every message of the current turn (the Agent's own conversation, where
-   * every one of its owner's is addressed to it).
+   * (`ContextRun.answersNoCall`: its origin is no call); in the Agent's own conversation the calls the run accepted (`ContextRun.addressed`).
+   * Absent: every message of the current turn.
    */
   recorded?: readonly number[];
   /**
@@ -1060,7 +1066,7 @@ export async function loadContext(
     leftOut,
     summary: carried,
     refs: run.refs ?? null,
-    ...(run.answersNoCall === true ? { recorded: [] } : run.group !== null ? { recorded: run.group.calls } : {}),
+    ...(run.answersNoCall === true ? { recorded: [] } : run.group !== null ? { recorded: run.group.calls } : run.addressed !== undefined ? { recorded: run.addressed } : {}),
     ...(turnUnread.length > 0 ? { unread: turnUnread } : {}),
   };
 }

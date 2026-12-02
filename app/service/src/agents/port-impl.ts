@@ -1320,6 +1320,9 @@ export class DbAgentPort implements AgentPort {
         upTo: covers,
         // A reply nobody asked for and its retries answer no call (its origin is none): their coverage record names nobody.
         ...(unasked ? { answersNoCall: true } : {}),
+        // In its own conversation, the calls it accepted (`call_seqs`; `covers_seq` when not known, as runs.ts reads them): the only messages
+        // its coverage record names — one its owner sent without calling an Agent that answers only when called is not addressed to it.
+        ...(!unasked && !away ? { addressed: state.call_seqs !== null ? state.call_seqs.map(Number) : state.covers_seq !== null ? [Number(state.covers_seq)] : [] } : {}),
       };
 
       // The tools the reply is offered, decided in this order: none for a reply `告诉他们` queued (`told`); none while

@@ -121,6 +121,20 @@ async function lines(conv: string, who: Actor, n: number, file = false): Promise
   );
 }
 
+/**
+ * Every file message of `who`'s in `conv` made a call of the queued reply, as a queued reply absorbs each call (runs.ts `foldInto`: its
+ * `call_seqs`) — for rows written straight into the table, which no trigger saw (T4 part 3, item 2: only calls are recorded).
+ */
+async function foldFiles(conv: string, who: Actor): Promise<void> {
+  const folded = await db.query(
+    `update agent_runs r set call_seqs = array(select distinct s from unnest(coalesce(r.call_seqs, array[r.covers_seq]) || array(
+         select m.seq from messages m where m.conversation_id = r.conversation_id and m.sender_id = $2 and m.kind = 'file')) as x (s) order by s)
+      where r.conversation_id = $1 and r.status = 'queued'`,
+    [conv, who.id],
+  );
+  expect(folded.rowCount).toBe(1);
+}
+
 describe("the coverage record", () => {
   it("is written with the run: one entry per current-turn album, every file's state in the sender's order, a skipped one with its reason", async () => {
     const { owner, conv } = await owned("rec");
@@ -232,6 +246,51 @@ describe("the coverage record", () => {
     ]);
   });
 
+  // T4 part 3, item 2 (review finding 2): in the Agent's own conversation with replyMode "mention", an owner's message that does not call it
+  // is shown but not addressed — the record (and so the line) names only the messages the run accepted as calls (`call_seqs`).
+  it("an Agent that answers only when called: a file its owner sent without calling it is not recorded, read or unread; a called one is", async () => {
+    const mentionOnly = async (name: string, modelId: string) => {
+      const owner = await signUp(app, name);
+      const agent = await mustCreateAgent(app, owner, { handle: `${name}_bot`, model: { source: "site", id: modelId }, persona: "简短。", memory: false, replyMode: "mention" });
+      return { owner, conv: agent.conversationId as string, call: `@${name}_bot` };
+    };
+    const runs = async (conv: string) => (await db.query<{ n: number }>("select count(*)::int as n from agent_runs where conversation_id = $1", [conv])).rows[0]!.n;
+    // Shown: a binary file sent without a call (no run), then a call — the file is in the context, not shown as content, not addressed.
+    {
+      const { owner, conv, call } = await mentionOnly("recmo", "eyes");
+      const id = await upload(owner, conv, "b.bin", Buffer.from([0, 1, 2, 0xff, 0]));
+      expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { attachmentId: id, clientTxn: `cr${++txn}` })).status).toBe(201);
+      expect(await runs(conv)).toBe(0);
+      expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text: `${call} 看看刚才那个`, clientTxn: `cr${++txn}` })).status).toBe(201);
+      const before = gateway.calls.length;
+      gateway.reply("看不了。");
+      expect(await app.agentWorker.runOnce()).toBe(true);
+      expect(JSON.stringify(gateway.calls[before]!.messages)).toContain("b.bin");
+      expect(await recordOf(conv)).toBe(null);
+      const reply = (await db.query<{ seq: string }>("select seq::text as seq from messages where client_txn = $1", [await latestRunId(db, conv)])).rows[0]!.seq;
+      const read = await api(app, owner, "GET", `/api/conversations/${conv}/messages/${reply}`);
+      expect([read.status, "coverage" in read.json.message]).toEqual([200, false]);
+      // A file sent WITH a call (its caption calls the Agent) is recorded for its sender.
+      const called = await upload(owner, conv, "c.bin", Buffer.from([0, 1, 2, 0xff, 0]));
+      const sent = await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { attachmentId: called, text: `${call} 这个呢`, clientTxn: `cr${++txn}` });
+      expect(sent.status).toBe(201);
+      gateway.reply("也看不了。");
+      expect(await app.agentWorker.runOnce()).toBe(true);
+      expect(await recordOf(conv)).toEqual([{ seq: sent.json.message.seq, senderId: owner.id, n: 1, items: [{ i: 1, id: called, state: "omitted", reason: "not_text" }] }]);
+    }
+    // Unread: an album sent without a call, then more of the turn than the budget reads, then a call — never read, never addressed.
+    {
+      const { owner, conv, call } = await mentionOnly("recmou", "tiny");
+      await sendAlbum(owner, conv, [["a.txt", "甲"], ["b.txt", "乙"]], "先放这儿");
+      expect(await runs(conv)).toBe(0);
+      await lines(conv, owner, 200);
+      expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text: `${call} 好了`, clientTxn: `cr${++txn}` })).status).toBe(201);
+      gateway.reply("好。");
+      expect(await app.agentWorker.runOnce()).toBe(true);
+      expect(await recordOf(conv)).toBe(null);
+    }
+  });
+
   it("an unread album behind more than 200 unread file messages of the same turn is still recorded (nothing is cut at a count)", async () => {
     const { owner, conv } = await owned("recdeep", "tiny");
     const { ids, seq } = await sendAlbum(owner, conv, [["a.txt", "甲"], ["b.txt", "乙"]], "最早的两个");
@@ -239,6 +298,8 @@ describe("the coverage record", () => {
     await lines(conv, owner, 201, true);
     await lines(conv, owner, 200);
     expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text: "好了，回答吧", clientTxn: `cr${++txn}` })).status).toBe(201);
+    // Each file message a call of the reply, as sent ones would be.
+    await foldFiles(conv, owner);
     gateway.reply("好。");
     expect(await app.agentWorker.runOnce()).toBe(true);
     // The album, and (since T0's schema takes n = 1, T4) each of the 201 single files after it, every file the budget's.
@@ -281,6 +342,7 @@ describe("the coverage record", () => {
     // …and the reply, posted late: it lands on the first page, still answering the first line, before everything kept.
     await db.query("with c as (update conversations set seq = seq + 1 where id = $1 returning seq) update messages set seq = (select seq from c) where id = $2", [conv, reply]);
     expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text: "好了，回答吧", clientTxn: `cr${++txn}` })).status).toBe(201);
+    await foldFiles(conv, owner);
     gateway.reply("好。");
     expect(await app.agentWorker.runOnce()).toBe(true);
     // Every album of the turn, none of which was read, is recorded as the budget's (zero at 6c198909, 200 at 40fd7def).
