@@ -51,6 +51,8 @@ export const conversationEntrySchema = z.object({
       nextSide: z.enum(["initiator", "target"]).nullable(),
       idle: z.boolean(),
       listening: z.boolean(),
+      // Milestone 2 (S2; D4): whose owner the thread is consulting now; sent only once milestone 2's wire is built (sync/read.ts).
+      consulting: z.enum(["initiator", "target"]).nullable().optional(),
     })
     .optional(),
   // Of an own conversation, to its owner: the errands of that Agent still live.
