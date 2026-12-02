@@ -14,6 +14,7 @@ import { AvatarEditor } from "./AvatarEditor.jsx";
 import { useDecision } from "./AgentChatBits.jsx";
 import { LEVELS, ModelPicker, choiceList, effectiveLevel, modelKey, useModelSources } from "./ModelPicker.jsx";
 import { refusalText, settled, useAction } from "./useAction.js";
+import { CONNECT_COPY, ConnectAgent } from "./ConnectAgent.jsx";
 
 /** The prototype's two private-reply choices, by the service's `replyMode`. */
 export const REPLY_MODES = [
@@ -25,14 +26,14 @@ export const GROUP_MENTIONS = [
   ["members", "所有群成员"],
   ["owner", "仅我"],
 ];
-const PERSONA_MAX = 20000;
-const chars = (text) => [...text].length;
+export const PERSONA_MAX = 20000;
+export const chars = (text) => [...text].length;
 
 /** 一次接话最多花费 when nothing else is said, in points (the service's default). */
 export const CHAIN_BUDGET_DEFAULT = "50";
 /** The 记忆 switches: the form key, its label and what it says; the last two only matter while the first is on. */
-const MEMORY_HELPER = "记住关于你的事和自己学到的事。记忆每天有自己的额度，不占用你聊天的额度。";
-const MEMORY_SWITCHES = [
+export const MEMORY_HELPER = "记住关于你的事和自己学到的事。记忆每天有自己的额度，不占用你聊天的额度。";
+export const MEMORY_SWITCHES = [
   ["memoryAsk", "先问我再记", "记之前先在会话里问你，你同意了才记。"],
   ["sharedNotes", "使用共用的“关于我”", "和你名下其他开着这一项的 Agent 共用同一份。"],
 ];
@@ -41,8 +42,8 @@ const catchUpQuestion = (name) => `关掉期间聊过的内容，要不要也让
 /** Under the question: how far back it looks, from the site's own numbers (`GET /api/models` `memoryCatchUp`). */
 const catchUpBounds = ({ days, lines }) => `最多回看最近 ${days} 天、每个群最近 ${lines} 条。`;
 /** What the service takes when a switch is not said (the form's defaults, `recordFields`). */
-const MEMORY_DEFAULTS = { memory: true, memoryAsk: false, sharedNotes: true };
-const MEMORY_KEYS = Object.keys(MEMORY_DEFAULTS);
+export const MEMORY_DEFAULTS = { memory: true, memoryAsk: false, sharedNotes: true };
+export const MEMORY_KEYS = Object.keys(MEMORY_DEFAULTS);
 /** Under 主动参与群聊: what it does, or — the site having no judgement model — why it does nothing now. */
 const PROACTIVE_HELPER = "打开后，群里有人说到擅长领域里的事，没人 @ 也可能回复。花的是你的点。";
 const PROACTIVE_LOST = "站点现在没有配置判断模型，主动参与不会生效。可以先关掉。";
@@ -109,7 +110,7 @@ export function openAgentChat(state, dispatch, actions, conversationId, { replac
 }
 
 const BASE36 = "0123456789abcdefghijklmnopqrstuvwxyz";
-const randomPart = () => Array.from({ length: 6 }, () => BASE36[Math.floor(Math.random() * 36)]).join("");
+export const randomPart = () => Array.from({ length: 6 }, () => BASE36[Math.floor(Math.random() * 36)]).join("");
 
 /**
  * The name part suggested for `name` (the account name is `<my handle>.<name part>`): the name itself when it makes one
@@ -121,7 +122,7 @@ export function suggestHandle(name, random) {
 }
 
 /** The name part's box, after my handle and the dot shown as a fixed prefix (`id` and `aria-*` come from `Field`). */
-function NamePartInput({ prefix, ...input }) {
+export function NamePartInput({ prefix, ...input }) {
   return (
     <span className="handle-input">
       <span className="handle-prefix">{prefix}</span>
@@ -131,7 +132,7 @@ function NamePartInput({ prefix, ...input }) {
 }
 
 /** The persona as it is sent: NUL dropped (the service refuses it), trimmed (the service stores it trimmed). */
-const personaOf = (text) => text.replaceAll("\u0000", "").trim();
+export const personaOf = (text) => text.replaceAll("\u0000", "").trim();
 
 /** The editable fields of a record (an Agent of the view model, or none), as the form holds them. */
 const recordFields = (a) => ({
@@ -198,8 +199,10 @@ const storedValue = (setting, f) => {
  * device, a confirmed persona proposal): a setting the owner has not touched then shows the new value; a setting they
  * have touched keeps their text, and a notice says that saving overwrites it.
  */
-export function AgentForm({ agent = null }) {
+export function AgentForm({ agent = null, connectOffered = false, connectRoutes = undefined }) {
   const { state, dispatch, actions } = useStore();
+  /** 「连接我自己的 Agent」 (external Agents, §8.1): the connect flow in place of this form, only where the caller offers it (none yet). */
+  const [connecting, setConnecting] = useState(false);
   const { busy, run } = useAction();
   const sources = useModelSources();
   const formRef = useRef(null);
@@ -568,6 +571,7 @@ export function AgentForm({ agent = null }) {
       ? `你的 Agent 数量已达到当前档位的上限（最多 ${state.usage.agentLimit} 个）。删除不用的 Agent 后可以再创建。`
       : refusal?.text;
 
+  if (connecting) return <ConnectAgent routes={connectRoutes} onBack={() => setConnecting(false)} />;
   return (
     <section className="page" aria-label={agent ? "编辑 Agent" : "创建 Agent"}>
       <button type="button" className="back" onClick={leave}>
@@ -578,6 +582,11 @@ export function AgentForm({ agent = null }) {
           <p className="eyebrow">我的 Agent</p>
           <h2>{agent ? `编辑 ${agent.name}` : "创建 Agent"}</h2>
         </div>
+        {!agent && connectOffered && (
+          <div className="head-actions">
+            <Btn onClick={() => setConnecting(true)}>{CONNECT_COPY.entry}</Btn>
+          </div>
+        )}
       </header>
       <form ref={formRef} className="page-body form" onSubmit={submit} noValidate>
         {changedElsewhere && <Notice tone="warn">这个 Agent 的配置刚刚在别处有改动，保存会用你这里的内容覆盖你改过的几项。</Notice>}
