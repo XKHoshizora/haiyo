@@ -1,6 +1,6 @@
 import type { FastifyBaseLogger } from "fastify";
 import type { Config } from "../config.ts";
-import type { Queryable } from "../db.ts";
+import { onSnapshot, type Db, type Queryable } from "../db.ts";
 import type { AskRoute, Route, RouteChecks } from "./seams.ts";
 import { readErrand } from "./store.ts";
 import { withoutLinksAndCalls } from "./text.ts";
@@ -11,7 +11,8 @@ import type { CounterChange, ErrandRow, ErrandStep, RouteOutcome, RouteScores, S
  * is the seam `RouteChecks` (R3 calls it for an Agent's post in an open thread, BEFORE the post's transaction): it shows the judge
  * (`AskRoute`, J1's; a double until then) the thread's topic, the last ≤ 4 cleaned messages and the post, and reads its scores against
  * D2's thresholds. `routeCounters` and `routeEnd` are D2's "what each does", for R3's claim; `logRoute` is the one `errand_route` count.
- * Routing never stops a post: whatever goes wrong is an unsure outcome (O2). Reads only; no transaction, no lock; no text is logged.
+ * Routing never stops a post: whatever goes wrong is an unsure outcome (O2). Reads only, on one read-only snapshot closed before the
+ * judge's call; no lock; no text is logged.
  */
 
 /** D2: a side's consecutive unanswered consultations that settle the thread provisionally (no configuration key: the plan's number). */
@@ -24,7 +25,7 @@ const PREVIOUS = 4;
 const ROUTED: ReadonlySet<ErrandStep> = new Set<ErrandStep>(["step", "answer", "extension"]);
 
 export interface RouteDeps {
-  db: Queryable;
+  db: Db;
   config: Pick<Config, "errands">;
   /** Unused by the checks themselves (they log nothing); `logRoute` is R3's, at post. */
   log: Pick<FastifyBaseLogger, "info">;
@@ -114,7 +115,8 @@ async function previousOf(q: Queryable, e: ErrandRow): Promise<string[]> {
  * asked on A's count (`ownerId` = the errand's owner) with `{topic: the opening as displayed, previous, text}` and nothing else; it is not
  * asked at all while every threshold is null (`unsure_low`, nothing spent). Its answer: scores (D2's rules), `failed` → `unsure_failed`,
  * `spent` → `unsure_spent`; a call that throws or scores that are not whole → `unsure_failed`; `consults` is then no. An errand that is not
- * open, or has no S or no opening, asks nothing: `unsure_failed` (the post itself is refused at its own re-check). The opening and reports
+ * open, or has no S or no opening, asks nothing: `unsure_failed` (the post itself is refused at its own re-check); so does a read that
+ * fails (no answer, never a rejection). With every threshold null nothing is read. The opening and reports
  * are never routed: asked for one, it rejects.
  */
 export function createRouteChecks(deps: RouteDeps): RouteChecks {
@@ -122,13 +124,25 @@ export function createRouteChecks(deps: RouteDeps): RouteChecks {
   return async (run, cleanedText) => {
     if (!ROUTED.has(run.step)) throw new Error(`routeChecks: a ${run.step} run's post is not routed`);
     const E = deps.config.errands;
-    const e = await readErrand(deps.db, run.errandId);
-    if (e === null || e.state !== "open" || e.conversationId === null || e.openingText === null) return unsure("unsure_failed");
+    // Every threshold null: nothing to decide, so nothing is read and nothing asked.
     if (allNull(E)) return unsure("unsure_low");
-    const previous = await previousOf(deps.db, e);
+    // The errand and its thread on ONE read-only snapshot, closed before the judge is called (fix round 1): a thread seen open is
+    // read as it stood then, so a message written after an End committed later is never shown. A read that fails is no answer.
+    let state: { e: ErrandRow; previous: string[] } | null;
+    try {
+      state = await onSnapshot(deps.db, async (t) => {
+        const e = await readErrand(t, run.errandId);
+        if (e === null || e.state !== "open" || e.conversationId === null || e.openingText === null) return null;
+        return { e, previous: await previousOf(t, e) };
+      });
+    } catch {
+      return unsure("unsure_failed");
+    }
+    if (state === null) return unsure("unsure_failed");
+    const { e, previous } = state;
     let answer: RouteScores | "failed" | "spent";
     try {
-      answer = await deps.askRoute(e.ownerId, { topic: e.openingText, previous, text: cleanedText });
+      answer = await deps.askRoute(e.ownerId, { topic: e.openingText!, previous, text: cleanedText });
     } catch {
       answer = "failed";
     }
