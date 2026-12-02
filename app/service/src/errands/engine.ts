@@ -560,7 +560,7 @@ export async function reportEnded(
   // ended on a `done` errand: it stops listening too (no later message owes a report), and what else it owes is refused with it.
   if (cause !== null || access) {
     await refuseReport(t, e, run, late);
-    // (C2, R1S review: the listening cutoff is cleared only after every discharge here and its derivation — `closeReports`.)
+    // (C2, R1S review; R2S D3: the listening stops here, its cutoff HELD while anything whose discharge derives stands — `closeReports`.)
     if (access && e.state === "done") await closeReports(t, e, late);
     return { queued: await owedOfX(), ended: null };
   }
@@ -808,25 +808,29 @@ export async function refuseReports(t: Tx, e: ErrandRow, _late?: LateCtx): Promi
 }
 
 /**
- * C2 (R1S review: a discharge keeps the listening cutoff it needs): a `done` errand `e` whose access ended — every report X owes refused
- * with its line (`refuseReports`), and each late one RE-DERIVED from that refusal (`deriveLate`) while `listening_until` still holds the
- * cutoff B's words were written under — so B's words past a refused late one's endpoint are owed and, as nothing can run now, refused and
- * told in turn — and only then the listening cleared (no later message owes a report), in the same transaction. Each pass refuses what the
- * last one derived; it stops once nothing new stands unrefused (endpoints only grow, to S's last seq). The caller holds the errand's row.
+ * SQL (`errands e`): X still has a report on its way whose DISCHARGE derives B's words past its endpoint (engine.ts `deriveLate`, read
+ * against the cutoff those words were written under, `listening_until`) — a late one owed (refused or not: its told line not stored yet),
+ * or a final whose report is written and not yet in A's chat (R2S: a discharge happens where its report's message or its refusal's line
+ * is STORED, deliver.ts `storeDelivery`). While one stands the listening cutoff is kept (sweep.ts `stopListening`, `closeReports`).
+ */
+export const DERIVES_LATER = `exists (select 1 from errand_owed o where o.errand_id = e.id and o.side = 'initiator'
+  and (o.kind = 'late' or (o.kind = 'final' and o.report_id is not null)))`;
+
+/**
+ * C2 (R1S review: a discharge keeps the listening cutoff it needs), R2S (D3): a `done` errand `e` whose access ended — every report X owes
+ * and nobody wrote refused with its line (`refuseReports`) — stops listening: no later message of B's owes a report. Each such obligation
+ * is discharged, and a late one's later words derived, only where its line (or a written report's message) is stored in A's chat
+ * (deliver.ts `storeDelivery`), against the cutoff those words were written under. So while one of them stands (`DERIVES_LATER`) the
+ * listening is not cleared but HELD AT NOW (`least`: a cutoff already past stays as it was): every word written while it listened stays
+ * readable for that derivation, and none written later is owed (every arrival reads `listening_until > now()`). With none standing it is
+ * cleared, as before. The sweep clears a held cutoff once nothing stands (sweep.ts `stopListening`). The caller holds the errand's row.
  */
 async function closeReports(t: Tx, e: ErrandRow, late?: LateCtx): Promise<void> {
-  const tried = new Set<string>();
-  for (;;) {
-    const { rows } = await t.query<{ id: string }>(
-      "select id from errand_owed where errand_id = $1 and side = 'initiator' and kind in ('final', 'late') and refused_at is null and report_id is null",
-      [e.id],
-    );
-    const fresh = rows.filter((r) => !tried.has(r.id));
-    if (fresh.length === 0) break;
-    for (const r of fresh) tried.add(r.id);
-    await refuseReports(t, e, late);
-  }
-  await t.query("update errands set listening_until = null where id = $1", [e.id]);
+  await refuseReports(t, e, late);
+  await t.query(
+    `update errands e set listening_until = case when e.listening_until is not null and ${DERIVES_LATER} then least(e.listening_until, now()) end where e.id = $1`,
+    [e.id],
+  );
 }
 
 /**

@@ -10,7 +10,7 @@ import { lockConversation, lockForWrite } from "../src/conversations/store.ts";
 import type { Db, Tx } from "../src/db.ts";
 import type { Built, QueueClamp } from "../src/errands/basis.ts";
 import { deliverPending } from "../src/errands/deliver.ts";
-import { keepOwed, lateMessage, oweFinals, postTurn, refuseReport, runEnded } from "../src/errands/engine.ts";
+import { keepOwed, lateMessage, oweFinals, postTurn, refuseReport, reportEnded, runEnded } from "../src/errands/engine.ts";
 import { loadReport } from "../src/errands/loaders.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
 import { addReport, endErrand, lockErrand, oweFinal, oweds, owedKey, queueSummary, queueTurn, readErrand, refuseOwed, settleErrand, takeOwed } from "../src/errands/store.ts";
@@ -116,6 +116,18 @@ const runsOf = async (errandId: string) =>
       [errandId],
     )
   ).rows;
+/**
+ * R2S: what is owed AND every refused obligation — a refused one stays a row of `errand_obligations`, discharged once its told line is in
+ * A's chat (then no longer in `oweds`, what is owed): its side, kind, endpoint, tries, refusal, and whether its line is stored (`told`).
+ */
+const owedOrRefused = async (errandId: string) =>
+  (
+    await db.query<{ side: string; kind: string; upto: string | null; tries: number; refused_at: Date | null; told: boolean }>(
+      `select side, kind, upto_seq::text as upto, tries, refused_at, refusal_line_id is not null as told from errand_obligations
+        where errand_id = $1 and ((report_message_id is null and refusal_line_id is null) or refused_at is not null) order by side, kind, upto_seq`,
+      [errandId],
+    )
+  ).rows.map((r) => ({ side: r.side, kind: r.kind, uptoSeq: r.upto === null ? null : Number(r.upto), tries: r.tries, refusedAt: r.refused_at, told: r.told }));
 const reportsOf = async (errandId: string) =>
   (await db.query<{ side: string; kind: string; text: string; upto: string }>("select side, kind, text, upto_seq::text as upto from errand_reports where errand_id = $1 order by n", [errandId])).rows;
 const linesOf = async (errandId: string) =>
@@ -283,7 +295,7 @@ describe("R1: X's final by obligation (lifted)", () => {
     runs = await runsOf(t0.errand.id);
     expect(runs.map((x) => x.status)).toEqual(["failed", "failed"]);
     // (Fix round 1, finding 8: a closing line only after a report or a recorded refusal.)
-    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, String(o.uptoSeq), o.refusedAt !== null])).toEqual([["final", endSeq, true]]);
+    expect((await owedOrRefused(t0.errand.id)).map((o) => [o.kind, String(o.uptoSeq), o.refusedAt !== null])).toEqual([["final", endSeq, true]]);
     expect((await linesOf(t0.errand.id)).map((l) => l.code)).toEqual(["done"]);
   });
 
@@ -362,7 +374,7 @@ describe("R1: a final the owner's points cannot pay (D12; lifted)", () => {
     expect(await r.worker.runOnce()).toBe(true);
     expect(r.gateway.calls.length).toBe(0);
     expect((await runsOf(t0.errand.id)).map((x) => [x.status, x.error])).toEqual([["failed", "no_quota"]]);
-    let owed = await oweds(db, t0.errand.id);
+    let owed = await owedOrRefused(t0.errand.id);
     expect(owed.map((o) => [o.side, o.kind, o.uptoSeq, o.tries, o.refusedAt !== null])).toEqual([["initiator", "final", endSeq, 1, true]]);
     // (Fix round 2, finding 1, §5: "A reads `points_self` and `no_summary`" — both to A, in the refusal's one transaction.)
     expect((await linesOf(t0.errand.id)).map((l) => `${l.owner_id === t0.a.id ? "A" : "?"}:${l.code}`).sort()).toEqual(["A:no_summary", "A:points_self"]);
@@ -379,7 +391,7 @@ describe("R1: a final the owner's points cannot pay (D12; lifted)", () => {
     const pressed = (await runsOf(t0.errand.id)).at(-1)!;
     expect([pressed.lane, pressed.caller_id, pressed.covers]).toEqual(["own", t0.a.id, String(endSeq)]);
     expect(await r.worker.runOnce()).toBe(true);
-    owed = await oweds(db, t0.errand.id);
+    owed = await owedOrRefused(t0.errand.id);
     expect(owed.map((o) => [o.kind, o.tries, o.refusedAt !== null])).toEqual([["final", 2, true]]);
     expect((await linesOf(t0.errand.id)).map((l) => l.code).sort()).toEqual(["no_summary", "points_self"]);
     // (Fix round 2, finding 1: the repeated press's answer is the app's usual points error — its run `failed` `no_quota`, with the reset
@@ -607,7 +619,7 @@ describe("R1 fix round 1 (the task review's findings; lifted unless said)", () =
     expect(r.gateway.calls.length).toBe(0);
     expect((await runsOf(t0.errand.id)).at(-1)!.error).toBe("context_too_small");
     const endSeq = (await readErrand(db, t0.errand.id))!.endSeq;
-    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.uptoSeq, o.refusedAt !== null])).toEqual([["final", endSeq, true]]);
+    expect((await owedOrRefused(t0.errand.id)).map((o) => [o.kind, o.uptoSeq, o.refusedAt !== null])).toEqual([["final", endSeq, true]]);
     expect((await linesOf(t0.errand.id)).map((l) => l.code)).toEqual(["done"]);
     await dropQueued(t0.errand.id);
   });
@@ -618,7 +630,7 @@ describe("R1 fix round 1 (the task review's findings; lifted unless said)", () =
     await withModel([t0.x], PAID);
     const r = rig(LIFTED);
     expect(await r.worker.runOnce()).toBe(true);
-    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.refusedAt !== null])).toEqual([["final", true]]);
+    expect((await owedOrRefused(t0.errand.id)).map((o) => [o.kind, o.refusedAt !== null])).toEqual([["final", true]]);
     await withModel([t0.x], FAST);
     const late = async (text: string, txn: string) => {
       await say(t0.s, t0.b.id, text, txn);
@@ -873,16 +885,17 @@ describe("R1 fix round 2: a report obligation goes only with its post or a recor
     expect(r.gateway.calls.length).toBe(0);
     expect((await runsOf(t0.errand.id)).at(-1)!.error).toBe("context_too_small");
     const endSeq = (await readErrand(db, t0.errand.id))!.endSeq;
-    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.uptoSeq, o.refusedAt !== null])).toEqual([["final", endSeq, true]]);
+    expect((await owedOrRefused(t0.errand.id)).map((o) => [o.kind, o.uptoSeq, o.refusedAt !== null])).toEqual([["final", endSeq, true]]);
     expect(await reportsOf(t0.errand.id)).toEqual([]);
     // Its own line (`unavailable_self`, numbered by its endpoint), after the ending's; the refusal names it.
     expect((await linesOf(t0.errand.id)).map((l) => l.code)).toEqual([...before, "unavailable_self"]);
     expect(before).not.toContain("done");
     const named = await db.query<{ code: string; n: string }>(
-      "select d.code, d.n::text as n from errand_owed o join errand_deliveries d on d.id = o.line_id where o.errand_id = $1",
+      "select d.code, d.n::text as n, o.refusal_line_id = d.id as told from errand_obligations o join errand_deliveries d on d.id = o.line_id where o.errand_id = $1",
       [t0.errand.id],
     );
-    expect(named.rows).toEqual([{ code: "unavailable_self", n: String(endSeq) }]);
+    // (R2S: told — its line stored by the outbox after the run — so discharged by it.)
+    expect(named.rows).toEqual([{ code: "unavailable_self", n: String(endSeq), told: true }]);
   });
 
   test("#5: a page too heavy for its model's context is shrunk (half the weight, again) until it fits — the final is written, nothing ends context_too_small", async () => {
@@ -936,7 +949,7 @@ describe("R1 fix round 2: a report obligation goes only with its post or a recor
     expect(await r.worker.runOnce()).toBe(true);
     expect(requestOf(r.gateway, 0)).toContain("其实周日更好");
     expect((await reportsOf(t0.errand.id)).map((x) => x.kind)).toEqual(["late"]);
-    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.refusedAt !== null])).toEqual([["final", true]]);
+    expect((await owedOrRefused(t0.errand.id)).map((o) => [o.kind, o.refusedAt !== null])).toEqual([["final", true]]);
   });
 
   test("#6, R1S: a lost late report beside a newer late obligation never moves that one's endpoint (it reads from what the reports cover, so nothing of the older range is lost); the table refuses any move", async () => {
@@ -984,7 +997,7 @@ describe("R1 fix round 2: a report obligation goes only with its post or a recor
     expect(await r.worker.runOnce()).toBe(true);
     r.gateway.fail("provider_unavailable", { status: 503 });
     expect(await r.worker.runOnce()).toBe(true);
-    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.refusedAt !== null])).toEqual([["late", true]]);
+    expect((await owedOrRefused(t0.errand.id)).map((o) => [o.kind, o.refusedAt !== null])).toEqual([["late", true]]);
     expect((await linesOf(t0.errand.id)).map((l) => l.code)).toEqual(["done", "late_spent"]);
     await socialSay(t0, t0.b, "最后一句。", "g6l-2", LIFTED);
     expect((await runsOf(t0.errand.id)).at(-1)!.status).toBe("queued");
@@ -1192,9 +1205,9 @@ describe("R1 fix round 2, finding 10: the lock-order oracle — admission and th
     await withModel([t0.x], PAID);
     const into: Seen[][] = [];
     expect(await recordedRig(into, LIFTED, errandsDeps).runOnce()).toBe(true);
-    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.refusedAt !== null])).toEqual([["final", true]]);
+    expect((await owedOrRefused(t0.errand.id)).map((o) => [o.kind, o.refusedAt !== null])).toEqual([["final", true]]);
     // (R1S: the refusal recorded on the obligation, naming its line.)
-    const admission = into.find((sent) => sent.some((s) => ACCOUNT_LOCK.test(flat(s.text))) && sent.some((s) => /^update errand_owed set refused_at = now\(\), tries = tries \+ 1, line_id = \$3/.test(flat(s.text))));
+    const admission = into.find((sent) => sent.some((s) => ACCOUNT_LOCK.test(flat(s.text))) && sent.some((s) => /^update errand_obligations set refused_at = now\(\), tries = tries \+ 1, line_id = \$2/.test(flat(s.text))));
     expect(admission).toBeDefined();
     expect(holdsLockOrder(admission!)).toEqual(all);
     await dropAll(all);
@@ -1472,18 +1485,20 @@ describe("R1S S2: late obligations are derived after every discharge, never merg
     const w = createAgentWorker({ port, models: gateway, runTimeoutMs: config().agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: config().tools });
     expect(await w.runOnce()).toBe(true);
     const post = into.find((sent) => sent.some((s) => /^insert into errand_reports/.test(flat(s.text))))!;
-    expect(post.some((s) => /^with p as \(select id, upto_seq from errand_reports .*\(update errand_owed o set report_id = p\.id .* update errand_deliveries d set owed_id = o\.id/.test(flat(s.text)))).toBe(true);
-    expect(post.some((s) => /^delete from errand_owed/.test(flat(s.text)))).toBe(false);
+    expect(post.some((s) => /^with p as \(select id, upto_seq from errand_reports .*\(update errand_owed o set report_id = p\.id .* update errand_deliveries d set owed_key = o\.key/.test(flat(s.text)))).toBe(true);
+    expect(post.some((s) => /^delete from errand_owed|^delete from errand_obligations|set report_message_id/.test(flat(s.text)))).toBe(false);
     expect(post.some((s) => /^insert into errand_owed/.test(flat(s.text)))).toBe(false);
     expect((await reportsOf(t0.errand.id)).map((x) => [x.kind, x.upto])).toEqual([["final", expect.any(String)], ["late", String(first)]]);
     // The report is written and its message not yet in A's chat: the obligation stands (named), no run takes it, nothing more is owed.
     const named = await db.query<{ kind: string; upto: string; named: boolean }>("select kind, upto_seq::text as upto, report_id is not null as named from errand_owed where errand_id = $1", [t0.errand.id]);
     expect(named.rows).toEqual([{ kind: "late", upto: String(first), named: true }]);
     expect((await runsOf(t0.errand.id)).filter((x) => x.status === "queued")).toEqual([]);
-    // The outbox, recorded: the transaction that stores the report's message discharges the obligation and owes the second words.
+    // The outbox, recorded: the transaction that stores the report's message discharges the obligation (R2S: a pointer to that message,
+    // never a delete) and owes the second words.
     const sent: Seen[][] = [];
     await deliverPending({ db: recording(sent), config: config(), log });
-    const stored = sent.find((tx) => tx.some((s) => /insert into messages /.test(flat(s.text))) && tx.some((s) => /^delete from errand_owed/.test(flat(s.text))))!;
+    const stored = sent.find((tx) => tx.some((s) => /insert into messages /.test(flat(s.text))) && tx.some((s) => /^update errand_owed o set report_message_id = \$3/.test(flat(s.text))))!;
+    expect(stored.some((s) => /^delete from errand_owed|^delete from errand_obligations/.test(flat(s.text)))).toBe(false);
     expect(stored).toBeDefined();
     expect(stored.some((s) => /^insert into errand_owed \(errand_id, side, kind, revision, upto_seq\)/.test(flat(s.text)))).toBe(true);
     // The second words are owed (fixed to them) — and queued once that delivery committed.
@@ -1570,10 +1585,23 @@ describe("R2, carried C2: a discharge keeps the listening cutoff it needs (lifte
     hold.release("对方还说了一件事。");
     expect(await running).toBe(true);
     expect(await reportsOf(t0.errand.id)).toHaveLength(1);
-    // The first words refused, told; the second (past its endpoint, written while listening) owed by derivation, refused and told too.
+    // R2S (D2, D3): the first words refused, and told once the outbox stored the line (the rig delivers after each run) — that delivery
+    // discharged the first and derived the second (past its endpoint, written while listening: the cutoff HELD at the access's end, not
+    // cleared). The second is owed; with the social switch still off no worker runs it, and the sweep refuses it, its line told.
+    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.uptoSeq, o.refusedAt])).toEqual([["late", second, null]]);
+    expect((await db.query<{ held: boolean }>("select listening_until <= now() as held from errands where id = $1", [t0.errand.id])).rows[0]!.held).toBe(true);
+    await sweep({ db, config: c, log, built: LIFTED, notesPass: () => {}, post: async () => {} });
+    await deliverPending({ db, config: c, log });
+    await dropQueued(t0.errand.id);
     const told = (await db.query<{ code: string; n: string }>("select code, n::text as n from errand_deliveries where errand_id = $1 and kind = 'line' and code = 'late_spent' order by n", [t0.errand.id])).rows;
     expect(told).toEqual([{ code: "late_spent", n: String(first) }, { code: "late_spent", n: String(second) }]);
-    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.uptoSeq, o.refusedAt !== null])).toEqual([["late", second, true]]);
+    expect(await oweds(db, t0.errand.id)).toEqual([]);
+    expect((await owedOrRefused(t0.errand.id)).filter((o) => o.kind === "late").map((o) => [o.uptoSeq, o.refusedAt !== null, o.told])).toEqual([
+      [first, true, true],
+      [second, true, true],
+    ]);
+    // Nothing whose discharge derives stands: the sweep clears the held cutoff.
+    await sweep({ db, config: config(), log, built: LIFTED, notesPass: () => {}, post: async () => {}, now: () => Date.now() + 1000 });
     expect((await readErrand(db, t0.errand.id))!.listeningUntil).toBeNull();
   });
 
@@ -1905,5 +1933,47 @@ describe("R2, carried C1; R2S: the table accepts as discharge only a pointer to 
     await deliverPending({ db, config: config(), log });
     expect((await named()).rows).toEqual([{ same: true, code: "done", stored: true, told: true }]);
     expect(await oweds(db, t0.errand.id)).toEqual([]);
+  });
+});
+
+describe("R2S D3: when the access ends, a report awaiting delivery keeps the listening cutoff until its delivery is stored", () => {
+  const lastSeq = async (s: string) => Number((await db.query<{ s: string }>("select max(seq)::text as s from messages where conversation_id = $1", [s])).rows[0]!.s);
+
+  test("a late report written and still in the outbox; B speaks past its endpoint; the access ends (closeReports) — the cutoff is HELD, not cleared; the delivery's transaction then discharges the late one and owes B's later words, read under that cutoff", async () => {
+    const t0 = await thread("d3cut");
+    await settledFinal(t0);
+    const r = rig(LIFTED);
+    r.gateway.reply("对方说周六可以。");
+    expect(await r.worker.runOnce()).toBe(true);
+    // B's first words: a late one owed, fixed to them, queued.
+    await socialSay(t0, t0.b, "还有一件事。", "d3-1", LIFTED);
+    const first = await lastSeq(t0.s);
+    const late = (await runsOf(t0.errand.id)).at(-1)!;
+    expect([late.status, late.errand_report, late.covers]).toEqual(["queued", "late", String(first)]);
+    // The late run writes its report through a port with no outbox after it: named, its message not in A's chat yet.
+    const { blobs, conversations, reads } = app.deps;
+    const port = createAgentPort({ db, config: config(), blobs, realtime: app.realtime, conversations, reads, log, errands: errandsDeps, built: LIFTED });
+    const gateway = scriptedGateway();
+    gateway.reply("对方后来补充了一件事。");
+    const w = createAgentWorker({ port, models: gateway, runTimeoutMs: config().agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: config().tools });
+    expect(await w.runOnce()).toBe(true);
+    expect((await db.query("select 1 from errand_owed where errand_id = $1 and kind = 'late' and report_id is not null", [t0.errand.id])).rowCount).toBe(1);
+    // B speaks again past the late one's endpoint, while the thread listens: nothing new owed — the late one stands.
+    await socialSay(t0, t0.b, "再补充一句。", "d3-2", LIFTED);
+    const second = await lastSeq(t0.s);
+    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.uptoSeq])).toEqual([["late", first]]);
+    // The access ends: the late run's end recorded as an access ending (marked so by an ending elsewhere — social/agent-contacts.ts).
+    await db.query("update agent_runs set interrupted = 'access_ended' where id = $1", [late.id]);
+    await db.tx((t) =>
+      reportEnded(t, { errandId: t0.errand.id, step: "report", report: "late", side: "initiator", turn: null, revision: 0, threadSeq: null, id: late.id }, { status: "cancelled", error: "access_ended" }, LIFT20, { errands: { lateReports: 2 } }),
+    );
+    // The listening is HELD at the access's end (no later word owes a report), not cleared: the late one's discharge still needs it.
+    const held = (await db.query<{ held: boolean | null }>("select listening_until <= now() as held from errands where id = $1", [t0.errand.id])).rows[0]!.held;
+    expect(held).toBe(true);
+    // The outbox stores the late report: discharged, and B's second words — written while it listened — owed (and only them).
+    await deliverPending({ db, config: config({ lateReports: 2 }), log });
+    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.uptoSeq])).toEqual([["late", second]]);
+    expect((await db.query("select 1 from errand_obligations where delivery_key = $1 and report_message_id is not null", [owedKey(t0.errand.id, "initiator", "late", first)])).rowCount).toBe(1);
+    await dropQueued(t0.errand.id);
   });
 });

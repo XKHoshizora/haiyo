@@ -7,7 +7,7 @@ import type { Db, Tx } from "../db.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../messages/model.ts";
 import { clampParams, heldBackSql, queueClamp, type Built, type QueueClamp } from "./basis.ts";
 import { deliverPending, republishCards, type DeliverDeps } from "./deliver.ts";
-import { refuseReports, reportsBuilt } from "./engine.ts";
+import { DERIVES_LATER, refuseReports, reportsBuilt } from "./engine.ts";
 import type { AfterCommit } from "./seams.ts";
 import { addDelivery, bindTargetReports, endErrand, lockErrand, owedSql, requeueOnce, takeOwed } from "./store.ts";
 import type { EndCause, EndReason, ErrandRow, Side } from "./types.ts";
@@ -372,13 +372,14 @@ async function dueTurns(deps: SweepDeps, swept: Swept): Promise<void> {
  * 8. A done thread's listening that ran out: cleared (one statement; nothing else is read or locked).
  * R2 fix round 1, finding 3 (carried C2): once reports go by obligation, NOT while a late report of X's stands undischarged — its discharge
  * re-derives B's words past its endpoint against the cutoff they were written under (`listening_until`, engine.ts `deriveLate`), so that
- * cutoff stays until then (a past one admits no new words: every arrival reads `listening_until > now()`). Clamped: the statement as before.
+ * cutoff stays until then (a past one admits no new words: every arrival reads `listening_until > now()`). R2S (D3): not while anything
+ * whose discharge derives stands (engine.ts `DERIVES_LATER`: a late one refused but not yet told, a final written but not yet in A's chat
+ * too). Clamped: the statement as before.
  */
 async function stopListening(deps: SweepDeps, now: Date, swept: Swept): Promise<void> {
   const { rowCount } = reportsBuilt(deps.built)
     ? await deps.db.query(
-        `update errands e set listening_until = null where e.listening_until is not null and e.listening_until <= $1
-            and not exists (select 1 from errand_owed o where o.errand_id = e.id and o.side = 'initiator' and o.kind = 'late' and o.refused_at is null)`,
+        `update errands e set listening_until = null where e.listening_until is not null and e.listening_until <= $1 and not ${DERIVES_LATER}`,
         [now],
       )
     : await deps.db.query("update errands set listening_until = null where listening_until is not null and listening_until <= $1", [now]);
