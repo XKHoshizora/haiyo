@@ -142,3 +142,29 @@ async function passedWithRun(): Promise<SeededErrand & { runId: string }> {
   return { ...s, runId };
 }
 
+describe("K2: one version raise a commit", () => {
+  test("the extension's post taking X from 19 to 20: posted and settled by the fuse in one commit — the version + 1", async () => {
+    const s = await passedWithRun();
+    await db.query("update errands set initiator_fuse = 19, version = $2 where id = $1", [s.errand.id, FAR]);
+    expect(await acceptExtension(extDeps(), s.runId, "我主人说 5 月 2 号到 6 号都有空")).toBe("posted");
+    expect((await db.query("select state, fuse from errands where id = $1", [s.errand.id])).rows[0]).toEqual({ state: "done", fuse: "turns" });
+    expect(await versionOf(s.errand.id)).toBe(FAR + 1);
+  });
+
+  test("an extension refused at the fuse (X at 20 already): settled with its closing — the version + 1", async () => {
+    const s = await passedWithRun();
+    await db.query("update errands set initiator_fuse = 20, version = $2 where id = $1", [s.errand.id, FAR]);
+    expect(await acceptExtension(extDeps(), s.runId, "我主人说 5 月 2 号到 6 号都有空")).toBe("refused");
+    expect((await db.query("select state, fuse from errands where id = $1", [s.errand.id])).rows[0]).toEqual({ state: "done", fuse: "turns" });
+    expect(await versionOf(s.errand.id)).toBe(FAR + 1);
+  });
+
+  test("End with its closing (both finals owed, B's line): the version + 1", async () => {
+    const s = await delivered();
+    await db.query("update errands set version = $2 where id = $1", [s.errand.id, FAR]);
+    expect(await endThread({ db, config: app.deps.config, log, built: LIFTED }, s.errand.id, a.id)).toBe("ended");
+    expect((await db.query("select count(*)::int as n from errand_owed where errand_id = $1 and kind = 'final'", [s.errand.id])).rows[0]).toEqual({ n: 2 });
+    expect(await versionOf(s.errand.id)).toBe(FAR + 1);
+  });
+});
+

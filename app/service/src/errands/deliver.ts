@@ -587,7 +587,7 @@ export async function addAsksYou(t: Tx, errandId: string, seq: number, built: Bu
  *    has one in all, X's);
  *  - for a two-owner thread, B's closing line `line` (`addTargetLine`; null: none; End passes the actor's — `ended_b` when A pressed it,
  *    `ended_self` when B did, S4 K3);
- *  - the cards made visible (`bumpCard`).
+ *  - the cards made visible (`bumpCard`: the push marked; the version raise is the ending's, already made — S5 K2, one raise a commit).
  * A's line (written by `endErrand`) and B's are then held by `deliver` until that side's final report or its recorded refusal
  * (`CLOSING_HELD`): the obligation is in the same commit as the line, so no delivery can see one without the other. True iff the errand
  * opened and the obligations were written. The caller holds the errand's row (End: S → both Agents → the errand). None of its statements
@@ -599,6 +599,9 @@ export async function closeOpenedErrand(t: Tx, errandId: string, o: { line: Targ
   const { rows } = await t.query<{ two: boolean }>("select target_owner_id <> owner_id as two from errands where id = $1 and opened_at is not null", [errandId]);
   const e = rows[0];
   if (!e) return false;
+  // S5 K2 (S4 re-review #7): the statement that ended or settled the errand (store.ts `endErrand` / `settleErrand`) raised the card version
+  // in this transaction: B's line and the closing mark the push without raising it again — one raise a commit.
+  await versionRaised(t, errandId);
   await oweFinal(t, errandId, "initiator");
   if (e.two) {
     await oweFinal(t, errandId, "target");

@@ -259,9 +259,15 @@ export async function acceptExtension(deps: ExtensionDeps, runId: string, cleane
       );
       // S4 K4 (S3 #5): this post took a side to its fuse (X's fuse counts the extension, store.ts `postExtension`) → the thread settles by the
       // fuse in THIS commit — A and B read `fuse_turns`, both finals owed — and Y is not queued: nothing is admitted past the fuse (D3).
-      const fused = await t.query<{ at: boolean }>("select initiator_fuse >= $2 or target_fuse >= $2 as at from errands where id = $1", [e.id, E.turnsPerSide]);
+      const fused = await t.query<{ at: boolean; version: string }>(
+        "select initiator_fuse >= $2 or target_fuse >= $2 as at, version::text as version from errands where id = $1",
+        [e.id, E.turnsPerSide],
+      );
       if (fused.rows[0]?.at === true) {
         await settleErrand(t, e.id, E.lifetimeHours, { fuse: "turns" });
+        // S5 K2 (S4 re-review #7): one raise a commit — the settling (store.ts `settleErrand`, frozen) raised the version a second time; the
+        // commit carries the post's raise alone, strictly above every copy read before it. One statement.
+        await t.query("update errands set version = $2::bigint where id = $1", [e.id, fused.rows[0].version]);
         await addDelivery(t, { errandId: e.id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: "fuse_turns" });
         await closeOpenedErrand(t, e.id, { line: "fuse_turns", built });
         posted = message;
