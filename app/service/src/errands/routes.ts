@@ -99,7 +99,7 @@ export function registerErrandRoutes(app: FastifyInstance): void {
     api.post("/api/errands/:id/summary", { schema: { params: errandParams, querystring: empty, body: sendNow } }, async (req) => {
       const me = await admit(req);
       const { config, db } = app.deps;
-      const queued = await db.tx((t) => summaryPress(t, config, { errandId: req.params.id, by: me, version: req.body.version, now: new Date(), built: app.deps.built }));
+      const queued = await db.tx((t) => summaryPress(t, config, { errandId: req.params.id, by: me, version: req.body.version, now: () => new Date(), built: app.deps.built }));
       if (queued === null) throw notFound();
       app.deps.errands.afterCommit(req.params.id, { queued });
       return { ok: true as const };

@@ -64,14 +64,24 @@ export async function threadsReached(
 }
 
 /** What the runs of the target's side of A's errands toward B did in the site day: admitted answers, and settled micro-points. */
-async function askerUseToday(q: Queryable, config: Pick<Config, "siteTimezone">, ownerId: string, targetOwnerId: string, now: Date): Promise<{ turns: number; micro: bigint }> {
+async function askerUseToday(
+  q: Queryable,
+  config: Pick<Config, "siteTimezone">,
+  ownerId: string,
+  targetOwnerId: string,
+  now: Date,
+  lifted: boolean,
+): Promise<{ turns: number; micro: bigint }> {
   const [from, to] = today(config, now);
   // A run of the target's side: the run's Agent is the errand's target (so the same owner's own Agent asking is never counted as B's side).
+  // Milestone 2 (S5 fix round 1 #4), lifted only: and a run for A (`others`, caller A) — B's own press of Y's final (lane `own`, caller B,
+  // on B's own points, D12) is no use of A's share. As shipped every run of the target's side is `others` for A: the statement as it was.
+  const forA = lifted ? " and r.lane = 'others' and r.caller_id = e.owner_id" : "";
   const { rows } = await q.query<{ turns: number; micro: string }>(
     `with mine as (
        select r.id, r.errand_step, r.admitted_at, r.source, coalesce(r.retry_of, r.id) as chain
          from agent_runs r join errands e on e.id = r.errand_id
-        where e.owner_id = $1 and e.target_owner_id = $2 and r.agent_id = e.target_id and r.purpose = 'reply')
+        where e.owner_id = $1 and e.target_owner_id = $2 and r.agent_id = e.target_id and r.purpose = 'reply'${forA})
      select (select count(*) from mine where errand_step = 'answer' and admitted_at >= $3 and admitted_at < $4)::int as turns,
             ((select coalesce(sum(u.free_micro + u.balance_micro), 0) from usage_records u join mine m on m.id = u.run_id
                where u.created_at >= $3 and u.created_at < $4)
@@ -106,7 +116,7 @@ export async function askerAdmissible(
 ): Promise<"ok" | "asker_share" | "asker_turns"> {
   const E = config.errands;
   await lockAccount(t, errand.targetOwnerId);
-  const used = await askerUseToday(t, config, errand.ownerId, errand.targetOwnerId, now);
+  const used = await askerUseToday(t, config, errand.ownerId, errand.targetOwnerId, now, stepsBuilt(o.built));
   const report = o.kind === "report";
   // Milestone 2 (S5, §5; O1: no count caps as product rules): once steps are built a thread runs to its far fuse (20 answers a side), so
   // the count of answers (`askerTurnsPerDay`, removed at I3's flip) refuses nothing — B's answer threshold is the share alone. As shipped
@@ -125,8 +135,8 @@ export async function askerAdmissible(
  * Whether A's pots cover X's step (§5, "A's spending"): checked at the step's admission, under A's account lock (`lockPots`; the caller —
  * the admission of X's `step` or `extension` run, R lane — holds the run's row; lock order: the run's row, then the account), against the
  * step's hold `o.stepHoldMicro` (what admission will hold for it: `maxCostMicro` of its input bound, plus its last call's room) plus ONE
- * final page's hold on the same model: its thread at most `stepThreadWeight` (a weight unit is at most 3 utf-8 bytes, tokens.ts `weight`;
- * at most what the model's context leaves beside the page's output) and its output `reportOutputTokens` (at most the model's own). The pots
+ * final page's hold on the same model: its input at most what the model's context leaves beside the page's output (fix round 1 #3: the
+ * persona, D5's set, the running summary and a page of the thread together) and its output `reportOutputTokens` (at most the model's own). The pots
  * are read by the model's class (admission's `classOfCall` rule: a free-tier model the free allowance then the balance, a paid-tier one
  * the balance alone), beside everything A's other running runs hold (`readParts`, the run `o.runId` aside): `ok` while the step and the
  * page fit in that room (pool.ts `room`), else `points_self` — the caller then stops the thread with it (`stopByLimit(…, "points")`: A
@@ -150,9 +160,11 @@ export async function stepCovered(
   const cls: PayClass = o.resolved.tier === "free" ? "AB" : "B";
   const { pots } = await lockPots(t, config, o.ownerId, o.now);
   const parts = await readParts(t, o.ownerId, o.runId);
-  const E = config.errands;
-  const output = Math.min(o.resolved.call.maxOutputTokens, E.reportOutputTokens);
-  const input = Math.max(0, Math.min(3 * E.stepThreadWeight, o.resolved.contextTokens - output));
+  const output = Math.min(o.resolved.call.maxOutputTokens, config.errands.reportOutputTokens);
+  // Fix round 1 #3: the page's whole input — the persona, D5's set (or Y's persona alone), the running summary carried in, and a page of the
+  // thread — is not known at a step; its bound is what one call of the model can carry beside the page's output (tokens.ts `holdTokens`
+  // caps every hold there; the ceiling others.ts `othersReplyCeilingMicro` reads the same bound). Never below the hold the page will take.
+  const input = Math.max(0, o.resolved.contextTokens - output);
   const page = maxCostMicro({ price: o.resolved.price, call: { ...o.resolved.call, maxOutputTokens: output } }, input);
   return o.stepHoldMicro + page <= room(pots, parts, cls) ? "ok" : "points_self";
 }
@@ -216,14 +228,15 @@ export async function stopByLimit(t: Tx, errandId: string, cause: LimitCause, bu
  * `no_quota` with `reason` (`free_and_balance` with `resetsAt` on a free-tier model, `balance` on a paid one), as admission does, and the
  * transaction rolls back: nothing queued, the version as it was. On the owner's own provider key nothing is checked. Then the card's
  * change made visible (`bumpCard`: the version raised, the push marked — the card's `summary` is `running`). Null (the route's
- * `not_found`), changing nothing: steps not built (as shipped the route is no route), no S, not that side's owner, another version, no
+ * `not_found`), changing nothing: steps not built (as shipped the route is no route), no S, a thread not `done` or `ended` or with no
+ * frozen endpoint (fix round 1 #8), not that side's owner, another version, no
  * refused final for that side, that side's Agent busy in S (pressed again while it runs). Locks: S → Agents → the errand → the run it writes
  * → the account.
  */
 export async function summaryPress(
   t: Tx,
   config: Pick<Config, "siteModels" | "providerKeySecret" | "providerDefaultMaxOutputTokens" | "reasoningAllowanceTokens" | "freeDailyMicro" | "siteTimezone">,
-  o: { errandId: string; by: string; version: number; now: Date; built?: Built },
+  o: { errandId: string; by: string; version: number; now: () => Date; built?: Built },
 ): Promise<QueuedTurn | null> {
   const built = o.built ?? BUILT;
   if (!stepsBuilt(built)) return null;
@@ -236,7 +249,9 @@ export async function summaryPress(
   if ((await lockConversation(t, h.conversation_id)) === null) return null;
   await lockAgents(t, [h.initiator_id, h.target_id]);
   const e = await lockErrand(t, o.errandId);
-  if (!e || e.conversationId === null) return null;
+  // Fix round 1 #8: only a thread whose endpoint is frozen (`done` or `ended`, D12) has a final to press; a refused row on anything else is
+  // never queued.
+  if (!e || e.conversationId === null || !(e.state === "done" || e.state === "ended") || e.endSeq === null) return null;
   const side: Side | null = o.by === e.ownerId ? "initiator" : o.by === e.targetOwnerId ? "target" : null;
   if (side === null || (await cardVersion(t, e.id)) !== o.version) return null;
   const queued = await queueSummary(t, e.id, side);
@@ -251,9 +266,12 @@ export async function summaryPress(
   }
   if (resolved !== null && resolved.source === "site") {
     const free = resolved.tier === "free";
-    const { pots } = await lockPots(t, config, o.by, o.now);
+    // Fix round 1 #9: the day is the one the account lock is held in (as admission's clock is read), never the one the press began in.
+    await lockAccount(t, o.by);
+    const now = o.now();
+    const { pots } = await lockPots(t, config, o.by, now);
     if ((await classOfCall(t, { freeTier: free, freeLeft: pots.A, balance: pots.B })) === null) {
-      throw new AppError(402, "no_quota", free ? { reason: "free_and_balance", resetsAt: nextSiteMidnight(o.now, config.siteTimezone).toISOString() } : { reason: "balance" });
+      throw new AppError(402, "no_quota", free ? { reason: "free_and_balance", resetsAt: nextSiteMidnight(now, config.siteTimezone).toISOString() } : { reason: "balance" });
     }
   }
   await bumpCard(t, e.id, built);
