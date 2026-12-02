@@ -36,7 +36,11 @@ async function viewNow() {
   await act(async () => fireEvent.click(button("保存")));
   return image.crop.mock.calls[0][0];
 }
-const press = (key, extra = {}) => fireEvent.keyDown(stage(), { key, ...extra });
+/**
+ * A key pressed on the stage. A loop of presses finds the stage once and passes it as `at`: `getByRole` walks the whole accessibility
+ * tree, and doing so for each of hundreds of keys made these tests run past their 5 s under the full suite's load.
+ */
+const press = (key, extra = {}, at = stage()) => fireEvent.keyDown(at, { key, ...extra });
 
 describe("opening", () => {
   it("is a labelled dialog with one line of help, a circular frame, a labelled slider, and the stage has the focus", async () => {
@@ -81,9 +85,11 @@ describe("keyboard alone", () => {
     expect((await viewNow()).cx).toBeCloseTo(1000 - step, 6);
     press("ArrowLeft", { shiftKey: true });
     expect((await viewNow()).cx).toBeCloseTo(1000 - step + 4 * step, 6);
-    for (let i = 0; i < 100; i++) press("ArrowLeft", { shiftKey: true });
+    // (Edge to edge is 1000 picture px, 7 Shift steps of 4 × `step`: 30 presses go well past it, and the clamp must hold them.)
+    const at = stage();
+    for (let i = 0; i < 30; i++) press("ArrowLeft", { shiftKey: true }, at);
     expect((await viewNow()).cx).toBe(1500); // the right edge of a 2000-wide picture under a 1000-wide view
-    for (let i = 0; i < 100; i++) press("ArrowRight", { shiftKey: true });
+    for (let i = 0; i < 30; i++) press("ArrowRight", { shiftKey: true }, at);
     expect((await viewNow()).cx).toBe(500);
     press("ArrowUp");
     press("ArrowDown", { shiftKey: true });
@@ -100,7 +106,8 @@ describe("keyboard alone", () => {
     expect((await viewNow()).zoom).toBeCloseTo(1, 6);
     press("-");
     expect((await viewNow()).zoom).toBe(1);
-    for (let i = 0; i < 40; i++) press("=");
+    const at = stage();
+    for (let i = 0; i < 40; i++) press("=", {}, at);
     expect((await viewNow()).zoom).toBe(MAX_ZOOM);
     press("_");
     expect((await viewNow()).zoom).toBeLessThan(MAX_ZOOM);
@@ -110,14 +117,20 @@ describe("keyboard alone", () => {
     fake.size = { width: 1000, height: 1000 };
     await open();
     fireEvent.change(slider(), { target: { value: "3" } });
+    // (At 300% edge to edge is 667 picture px, 14 Shift steps: 40 presses each way go well past it — each direction is seen to reach its
+    // edge — and the clamp must hold them there.)
+    const at = stage();
+    const edge = { ArrowLeft: ["cx", "far"], ArrowRight: ["cx", "near"], ArrowUp: ["cy", "far"], ArrowDown: ["cy", "near"] };
     for (const key of ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]) {
-      for (let i = 0; i < 200; i++) press(key, { shiftKey: true });
+      for (let i = 0; i < 40; i++) press(key, { shiftKey: true }, at);
       const v = await viewNow();
       const half = 1000 / (2 * v.zoom);
       expect(v.cx).toBeGreaterThanOrEqual(half - 1e-9);
       expect(v.cx).toBeLessThanOrEqual(1000 - half + 1e-9);
       expect(v.cy).toBeGreaterThanOrEqual(half - 1e-9);
       expect(v.cy).toBeLessThanOrEqual(1000 - half + 1e-9);
+      const [axis, side] = edge[key];
+      expect(v[axis]).toBeCloseTo(side === "far" ? 1000 - half : half, 6);
     }
   });
 });

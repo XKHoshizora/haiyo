@@ -125,7 +125,7 @@ describe("no gesture is judged or prevented", () => {
 
 describe("the scrollers behind a layer (styles.css)", () => {
   const root = path.join(import.meta.dirname, "..", "src");
-  const FILES = ["styles.css", "styles/social.css", "styles/others.css"];
+  const FILES = ["styles.css", "styles/social.css", "styles/others.css", "styles/staging.css"];
   const sheets = FILES.map((file) => readFileSync(path.join(root, file), "utf8"));
   const rules = sheets.flatMap((css) => parseCss(css));
   const locks = rules.filter((r) => r.selectors.some((s) => s.startsWith("body > [inert] :is(")));
@@ -156,7 +156,7 @@ describe("the scrollers behind a layer (styles.css)", () => {
 });
 
 describe("touch-action: the only gesture the browser starts inside a layer is scrolling the layer's own scroller (styles.css)", () => {
-  const rules = ["styles.css", "styles/social.css", "styles/others.css"].flatMap((file) => parseCss(readFileSync(path.join(import.meta.dirname, "..", "src", file), "utf8")));
+  const rules = ["styles.css", "styles/social.css", "styles/others.css", "styles/staging.css"].flatMap((file) => parseCss(readFileSync(path.join(import.meta.dirname, "..", "src", file), "utf8")));
   const of = (selector) => rules.filter((r) => r.selectors.includes(selector) && r.decl["touch-action"]).map((r) => r.decl["touch-action"]).at(-1) ?? null;
   const viaList = (selector) => rules.filter((r) => r.selectors.includes(selector) && r.decl["touch-action"]).at(-1)?.decl["touch-action"] ?? null;
 

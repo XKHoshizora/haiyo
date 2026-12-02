@@ -1704,7 +1704,9 @@ describe("the image hint", () => {
     expect(hint()).toBeNull();
   });
 
-  it("goes once that image's upload settles: sent, or refused", async () => {
+  // (Design 2026-12-01 §5: a picked image waits as a chip until 发送 — its upload settling sends nothing — and the hint shows for as
+  // long as a staged image waits.)
+  it("stays while the staged image waits, uploaded or refused; goes once it is sent (发送) or removed (×)", async () => {
     const image = { id: "00000000-0000-4000-8000-00000000f001", name: "a.png", size: 5, inline: true };
     let upload = deferred();
     const sendMessage = vi.fn(async () => ({ message: wire(A1, 3, ME_ID, "", { kind: "file", attachment: image }), duplicate: false }));
@@ -1712,6 +1714,10 @@ describe("the image hint", () => {
     await pick([fakeFile("a.png", 5, "image/png")]);
     expect(hint()).not.toBeNull();
     await act(async () => upload.resolve(image));
+    await flush();
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(hint()).not.toBeNull();
+    await click(screen.getByRole("button", { name: "发送" }));
     await flush();
     expect(sendMessage).toHaveBeenCalledTimes(1);
     expect(hint()).toBeNull();
@@ -1721,17 +1727,20 @@ describe("the image hint", () => {
     expect(hint()).not.toBeNull();
     await act(async () => upload.reject(apiError(415, "unsupported_media_type")));
     await flush();
+    expect(hint()).not.toBeNull();
+    await click(screen.getByRole("button", { name: "移除 b.png" }));
     expect(hint()).toBeNull();
+    expect(sendMessage).toHaveBeenCalledTimes(1);
   });
 
-  it("goes when another conversation is opened, and does not come back with this one", async () => {
+  it("is not shown in another conversation, and comes back with this one while its image is still staged", async () => {
     await openAgentChat({ agent: { model: SITE_FREE }, extra: [direct(D1, ANN)] });
     await pick([fakeFile("a.png", 5, "image/png")]);
     expect(hint()).not.toBeNull();
     await click(screen.getByText("小安", { selector: ".list-col .row-name" }));
     expect(hint()).toBeNull();
     await click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
-    expect(hint()).toBeNull();
+    expect(hint()).not.toBeNull();
   });
 
   it("a provider's model is looked up in my providers", async () => {

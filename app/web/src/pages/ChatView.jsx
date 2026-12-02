@@ -38,7 +38,8 @@ import { Search, Menu, ChevronLeft, X, Users } from "../icons.js";
 import { usePhone } from "../ui/pointer.js";
 
 import { Composer } from "./Composer.jsx";
-import { droppedFiles, useSendFiles } from "./useSendFiles.js";
+import { droppedFiles, useStageFiles } from "./useSendFiles.js";
+import { openViewerEntry } from "../state/appHistory.js";
 
 /**
  * This close to the bottom, scrolled to, the list counts as "at the newest message" again and follows new ones. It
@@ -162,7 +163,6 @@ export function ChatView({ conv }) {
   const up = useUp();
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
-  const [replyTo, setReplyTo] = useState(null);
   /** Bumped when the person may have started looking (tab shown, window focused, scrolled to the newest). */
   const [attention, setAttention] = useState(0);
   const listRef = useRef(null);
@@ -275,23 +275,22 @@ export function ChatView({ conv }) {
   useEffect(() => {
     if (hasAgents && live) actions.loadGroupRuns(conv.id);
   }, [conv.id, hasAgents, live, actions]);
-  // Files picked, pasted or dropped are sent the same way (nothing is uploaded where sending is held). An image on its
-  // way to an Agent whose model cannot see images gets one line under the composer, until its upload settles (sent or
-  // refused) or another conversation is opened: `imagesSending` counts those in flight here.
-  const sendFiles = useSendFiles(conv, block);
-  const [imagesSending, setImagesSending] = useState({ convId: null, n: 0 });
-  const sendAndNote = useCallback(
+  // Files picked, pasted or dropped are staged the same way, as chips above the box until 发送 (design 2026-12-01 §5;
+  // nothing is staged where sending is held), and the composer's live region says how many were added. A staged image
+  // waiting for an Agent whose model cannot see images gets one line under the composer, for as long as it is staged.
+  const stageFiles = useStageFiles(conv, block);
+  const [stagedSaid, setStagedSaid] = useState(null);
+  const stageAndSay = useCallback(
     (list) => {
-      const images = sendFiles(list).filter(({ file }) => file.type?.startsWith("image/"));
-      if (!agentChat || images.length === 0) return;
-      const convId = conv.id;
-      setImagesSending((s) => ({ convId, n: (s.convId === convId ? s.n : 0) + images.length }));
-      const settled = () => setImagesSending((s) => (s.convId === convId ? { convId, n: Math.max(0, s.n - 1) } : s));
-      for (const { done } of images) done.then(settled, settled);
+      const res = stageFiles(list);
+      if (res?.ok && res.added > 0) setStagedSaid((was) => ({ n: (was?.n ?? 0) + 1, text: `已添加 ${res.added} 个附件` }));
+      return res;
     },
-    [sendFiles, agentChat, conv.id],
+    [stageFiles],
   );
-  const imagePending = imagesSending.convId === conv.id && imagesSending.n > 0;
+  // 回复 on a message: the quote is staged with this conversation's chips (it stays across a switch: design §5).
+  const quote = useCallback((msg) => actions.setQuote(conv.id, msg?.seq ?? null), [actions, conv.id]);
+  const imagePending = agentChat && (state.staged?.[conv.id]?.items ?? []).some((item) => item.mime?.startsWith("image/"));
   const imageHint = imagePending && seesImages(state, agent?.model) === false ? IMAGE_HINT : null;
   const providerNeeded = imagePending && agent?.model?.source === "provider" && !state.providers[agent.model.providerId] ? agent.model.providerId : null;
   // (A provider's model is looked up in my providers, read once when they are not held here.)
@@ -312,8 +311,10 @@ export function ChatView({ conv }) {
   useEffect(() => {
     setSearching(false);
     setQuery("");
-    setImagesSending({ convId: null, n: 0 });
   }, [conv.id]);
+
+  // (Each failed album of mine is looked up by the data layer itself once the conversations have loaded after a start, whichever page
+  // is open: data/store.jsx.)
 
   useEffect(() => {
     const seq = newestReply?.seq ?? 0;
@@ -394,19 +395,42 @@ export function ChatView({ conv }) {
     list.scrollTop = atBottom.current && !detached ? list.scrollHeight : lastTop.current;
   }, [showHits]);
 
-  // A jump (nav.focus) scrolls to the message once it is shown, and highlights it for a moment.
+  // A jump (nav.focus) scrolls to the message once it is shown, and highlights it for a moment. A jump to one file of an
+  // album (`attachmentId`, a reply's file citation: design 2026-12-01 §7.1) opens it there: a picture in the viewer, another
+  // file's card scrolled into view and marked for the same moment. A file no longer in the message is the message, as before.
+  const citedCard = useRef(null);
   useLayoutEffect(() => {
     if (!focus || focus.convId !== conv.id) return;
     const node = [...(listRef.current?.children ?? [])].find((li) => li.dataset.msg === `m${focus.seq}`);
     if (!node) return;
     dispatch({ type: "nav", patch: { focus: null } });
+    // (A card an earlier jump marked is not this jump's: its mark goes first, whatever this jump opens.)
+    citedCard.current?.removeAttribute("data-cited");
+    citedCard.current = null;
     node.scrollIntoView({ block: "center" });
     setFlash(focus.seq);
+    const msg = focus.attachmentId ? messages.find((m) => m.seq === focus.seq && m.kind === "album") : null;
+    const item = msg?.attachments.find((a) => a.id === focus.attachmentId) ?? null;
+    if (!item) return;
+    if (item.inline && item.url) {
+      openViewerEntry(`${msg.id}:${item.index}`);
+      return;
+    }
+    // (The album's other files are its cards, in its order: AlbumBody, pages/Messages.jsx.)
+    const card = node.querySelectorAll(".album-files > li")[msg.attachments.filter((a) => !a.inline).indexOf(item)];
+    if (!card) return;
+    card.setAttribute("data-cited", "");
+    citedCard.current = card;
+    card.scrollIntoView({ block: "center" });
   }, [focus, conv.id, messages, dispatch]);
 
   useEffect(() => {
     if (flash === null) return undefined;
-    const timer = window.setTimeout(() => setFlash(null), FLASH_MS);
+    const timer = window.setTimeout(() => {
+      setFlash(null);
+      citedCard.current?.removeAttribute("data-cited");
+      citedCard.current = null;
+    }, FLASH_MS);
     return () => window.clearTimeout(timer);
   }, [flash]);
 
@@ -531,7 +555,7 @@ export function ChatView({ conv }) {
     return () => clearTimeout(timer);
   }, [conv.id, conv.unread, newestSeq, q, detached, attention, pane, actions]);
 
-  // Files dropped anywhere on the chat are sent like picked ones (`sendAndNote`).
+  // Files dropped anywhere on the chat are staged like picked ones (`stageAndSay`).
   const hasFiles = (e) => [...(e.dataTransfer?.types ?? [])].includes("Files");
   const dropHandlers = {
     onDragOver: (e) => {
@@ -546,7 +570,7 @@ export function ChatView({ conv }) {
       if (!hasFiles(e)) return;
       e.preventDefault();
       setDropping(false);
-      sendAndNote(droppedFiles(e.dataTransfer));
+      stageAndSay(droppedFiles(e.dataTransfer));
     },
   };
 
@@ -645,7 +669,7 @@ export function ChatView({ conv }) {
               ) : whisper ? (
                 <Whisper key={`w:${whisper.id}`} whisper={whisper} conv={conv} />
               ) : (
-                <MessageItem key={msg.id} msg={msg} conv={conv} thinkingOpen={msg.id === openThinkingOf} flash={flash !== null && msg.seq === flash} onReply={block ? () => dispatch({ type: "toast", text: block.text }) : setReplyTo} onJump={jumpTo} />
+                <MessageItem key={msg.id} msg={msg} conv={conv} thinkingOpen={msg.id === openThinkingOf} flash={flash !== null && msg.seq === flash} onReply={block ? () => dispatch({ type: "toast", text: block.text }) : quote} onJump={jumpTo} />
               ),
             )}
             {failedRun && <RunStatusLine key={failedRun.id} conv={conv} run={failedRun} />}
@@ -674,7 +698,7 @@ export function ChatView({ conv }) {
       {isObserved(conv) && <ErrandBanner key={conv.id} conv={conv} />}
       {paused && <Notice tone="pause">{AGENT_PAUSED_TEXT}</Notice>}
       {group && conv.agentsTalking && <HaltBar key={conv.id} conv={conv} />}
-      <Composer conv={conv} block={block} replyTo={replyTo} setReplyTo={setReplyTo} sendFiles={sendAndNote} note={imageHint} />
+      <Composer conv={conv} block={block} stageFiles={stageAndSay} said={stagedSaid} note={imageHint} />
       {agentChat && (
         <p className="sr-only" aria-live="polite">
           {announcement}

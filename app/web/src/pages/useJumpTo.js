@@ -5,9 +5,10 @@ import { useStore } from "../data/store.jsx";
 const QUIET = ["stale", "stopped", "superseded"];
 
 /**
- * `jumpTo(conversationId, seq)`: opens the conversation, loads the window around that message when it is not held,
- * and asks the chat to scroll to it and highlight it (`nav.focus`). A message that cannot be shown any more leaves
- * the conversation open at where it was, with a toast.
+ * `jumpTo(conversationId, seq, attachmentId?)`: opens the conversation, loads the window around that message when it is
+ * not held, and asks the chat to scroll to it and highlight it (`nav.focus`). `attachmentId` (a reply's citation of one
+ * file: design 2026-12-01 §7.1) goes with it, so the chat opens that file of an album (ChatView.jsx). A message that
+ * cannot be shown any more leaves the conversation open at where it was, with a toast.
  */
 export function useJumpTo() {
   const { state, dispatch, actions } = useStore();
@@ -16,13 +17,14 @@ export function useJumpTo() {
   const open = useRef(null);
   open.current = state.nav.convId;
   return useCallback(
-    async (conversationId, seq) => {
+    async (conversationId, seq, attachmentId = null) => {
       dispatch({ type: "nav/openConv", convId: conversationId });
       const res = await actions.jumpToMessage(conversationId, seq);
       if (res.ok) {
         if (open.current !== conversationId) return;
         counter.current += 1;
-        dispatch({ type: "nav", patch: { focus: { convId: conversationId, seq, n: counter.current } } });
+        const file = typeof attachmentId === "string" && attachmentId !== "" ? { attachmentId } : {};
+        dispatch({ type: "nav", patch: { focus: { convId: conversationId, seq, n: counter.current, ...file } } });
       } else if (!QUIET.includes(res.error?.code)) {
         dispatch({ type: "toast", text: res.error?.code === "not_found" ? "这条消息已经看不到了" : "没能打开这条消息，请稍后再试" });
       }

@@ -2,7 +2,7 @@
 // text is shown in, and marked for the Markdown worker where they stand (ui/mentionMarks.js) — both with its mentions,
 // whose ranges are of the same text. Nothing of a citation is ever read from the text.
 import { describe, expect, it } from "vitest";
-import { numberedCites, textPieces } from "../src/ui/cites.jsx";
+import { Cite, numberedCites, textPieces } from "../src/ui/cites.jsx";
 import { markMentions, mentionParts, withoutMarksKeeping } from "../src/ui/mentionMarks.js";
 
 const cite = (at, seq = 1) => ({ at, kind: "m", conversationId: "c", seq });
@@ -28,6 +28,24 @@ describe("a reply's text cut where its citations stand", () => {
 
   it("numbered by the message each points to, in the order the messages are first cited", () => {
     expect(numberedCites([cite(1, 5), cite(2, 7), cite(3, 5)]).map((c) => c.n)).toEqual([1, 2, 1]);
+  });
+});
+
+describe("a citation's jump (design 2026-12-01 §7.1)", () => {
+  /** Where pressing the citation `c` jumps: the arguments its jump is given. */
+  const jumpOf = (c) => {
+    const jumps = [];
+    Cite({ cite: { ...c, n: 1 }, onJump: (...args) => jumps.push(args) }).props.children.props.onClick();
+    return jumps;
+  };
+
+  it("a file citation jumps to its message and names the file it cites", () => {
+    expect(jumpOf({ at: 0, kind: "f", conversationId: "c", seq: 4, attachmentId: "u2" })).toEqual([["c", 4, "u2"]]);
+  });
+
+  it("a message citation, or an old file citation without a file, jumps to the message as before", () => {
+    expect(jumpOf(cite(0, 4))).toEqual([["c", 4]]);
+    expect(jumpOf({ at: 0, kind: "f", conversationId: "c", seq: 4 })).toEqual([["c", 4]]);
   });
 });
 
