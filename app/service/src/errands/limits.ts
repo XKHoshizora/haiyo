@@ -48,6 +48,17 @@ export async function threadsReached(
   return r.total >= config.errands.threadsPerDay || r.target >= config.errands.threadsPerTargetOwnerDay;
 }
 
+/**
+ * An errand's answer refused at admission by its asker's numbers (`askerAdmissible` not `ok`): what agents/external/admit.ts
+ * `admitExternal` throws (port-impl's private class of the same name is the in-site one; S6 report, written needs).
+ */
+export class AskerRefused extends Error {
+  constructor(readonly refused: "asker_share" | "asker_turns") {
+    super(`errand turn refused at admission: ${refused}`);
+    this.name = "AskerRefused";
+  }
+}
+
 /** What the runs of the target's side of A's errands toward B did in the site day: admitted answers, and settled micro-points. */
 async function askerUseToday(
   q: Queryable,

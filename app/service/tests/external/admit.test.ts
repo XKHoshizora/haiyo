@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { ExternalStanding } from "../../src/agents/external/authority.ts";
 import { admitExternal, billingOf } from "../../src/agents/external/admit.ts";
 import type { Tx } from "../../src/db.ts";
-import { askerAdmissible } from "../../src/errands/limits.ts";
+import { AskerRefused, askerAdmissible } from "../../src/errands/limits.ts";
+import type { ErrandRow } from "../../src/errands/types.ts";
 import { OWN_KEY_NOMINAL_MICRO, othersByPerson, OthersLimit, othersUseToday } from "../../src/metering/others.ts";
 import { settle } from "../../src/metering/settle.ts";
 import { signUp, type Actor } from "../helpers/actors.ts";
@@ -81,8 +82,9 @@ const rowOf = async (id: string): Promise<Admitted> =>
   ).rows[0]!;
 const NOT_ADMITTED: Admitted = { source: null, billing: null, model: null, admitted: false, charge: null, hold: "0" };
 
-const admit = (p: Placed, id: string, s: ExternalStanding, hook?: (at: Date) => Promise<void>) =>
-  db.tx((t: Tx) => admitExternal(t, config(), id, p.owner.id, s, () => new Date(), hook));
+/** Admits run `id` of `p`'s Agent, its row carrying standing `s` (null: an in-site Agent's row), with `errand` (the run's, or null). */
+const admit = (p: Placed, id: string, s: ExternalStanding | null, errand: ErrandRow | null = null) =>
+  db.tx((t: Tx) => admitExternal(t, config(), id, { id: p.agentId, ownerId: p.owner.id, external: s }, errand, () => new Date()));
 /** What the call throws, or null. */
 const thrown = async (fn: () => Promise<unknown>): Promise<unknown> => fn().then(() => null, (err: unknown) => err);
 const balance = async (ownerId: string) => (await db.query<{ b: string }>("select coalesce((select balance_micro::text from accounts where principal_id = $1), '0') as b", [ownerId])).rows[0]!.b;
@@ -110,6 +112,8 @@ describe("admission (admitExternal)", () => {
     const cases: Array<[ExternalStanding, "subscription" | "key" | "vendor", bigint]> = [
       [KEY, "key", OWN_KEY_NOMINAL_MICRO],
       [HOSTED, "vendor", OWN_KEY_NOMINAL_MICRO],
+      // A hosted assistant is the vendor's whatever a reading says (the vendor pays, never a key or a subscription of the owner's).
+      [standing({ hosted: true, billing: "vendor", billingSeen: "subscription" }), "vendor", OWN_KEY_NOMINAL_MICRO],
       [SUBSCRIPTION, "subscription", 0n],
       [standing({ billing: "key", billingSeen: "subscription" }), "subscription", 0n],
       [standing({ billing: "subscription", billingSeen: "key" }), "key", OWN_KEY_NOMINAL_MICRO],
@@ -160,25 +164,71 @@ describe("admission (admitExternal)", () => {
     expect((await othersByPerson(db, config(), p.owner.id, new Date(), "all")).map((x) => x.pointsMicro)).toEqual([OWN_KEY_NOMINAL_MICRO]);
   });
 
-  it("the hook (an errand answer's asker numbers) is asked with the moment of admission; when it refuses, nothing is written", async () => {
+  it("Y's answer for another owner's errand meets its asker's numbers by the one counting rule, whatever the caller passes: at A's turns of the day it is refused AskerRefused and nothing is written", async () => {
+    const a = await person();
+    const b = await person();
+    const { errand, s } = await seedErrand(app, { a, b, state: "open" });
+    const y: Placed = { owner: b, agentId: errand.targetId, conversationId: s! };
+    const answer = async () => {
+      const id = await run(y, { caller: a.id });
+      await db.query("update agent_runs set errand_id = $2, errand_step = 'answer', triggered_by = 'agent' where id = $1", [id, errand.id]);
+      return id;
+    };
+    // A run of no errand is never admitted with one.
+    const plain = await run(y, { caller: a.id });
+    expect(await thrown(() => admit(y, plain, KEY, errand))).toBeInstanceOf(Error);
+    expect(await rowOf(plain)).toEqual(NOT_ADMITTED);
+    const first = await answer();
+    // Its errand is required: a run of an errand admitted without it (the asker's numbers skipped) is refused, nothing written.
+    expect(await thrown(() => admit(y, first, KEY))).toBeInstanceOf(Error);
+    expect(await rowOf(first)).toEqual(NOT_ADMITTED);
+    await admit(y, first, KEY, errand);
+    expect((await rowOf(first)).admitted).toBe(true);
+    for (let i = 1; i < config().errands.askerTurnsPerDay; i++) await admit(y, await answer(), SUBSCRIPTION, errand);
+    const over = await answer();
+    const refused = await thrown(() => admit(y, over, KEY, errand));
+    expect(refused).toBeInstanceOf(AskerRefused);
+    expect((refused as AskerRefused).refused).toBe("asker_turns");
+    expect(await rowOf(over)).toEqual(NOT_ADMITTED);
+  });
+
+  it("an errand answer's share counts Y's chains on a key (THE rule, `all`): with B's number 12 points, one key chain reaches A's share and the next answer is refused asker_share", async () => {
+    const a = await person();
+    const b = await person();
+    const { errand, s } = await seedErrand(app, { a, b, state: "open" });
+    await setOwnerLimit(db, b.id, 12n * POINT);
+    const y: Placed = { owner: b, agentId: errand.targetId, conversationId: s! };
+    const answer = async () => {
+      const id = await run(y, { caller: a.id });
+      await db.query("update agent_runs set errand_id = $2, errand_step = 'answer', triggered_by = 'agent' where id = $1", [id, errand.id]);
+      return id;
+    };
+    await admit(y, await answer(), KEY, errand);
+    const next = await answer();
+    const refused = await thrown(() => admit(y, next, KEY, errand));
+    expect(refused).toBeInstanceOf(AskerRefused);
+    expect((refused as AskerRefused).refused).toBe("asker_share");
+    expect(await rowOf(next)).toEqual(NOT_ADMITTED);
+    // B's own number is not what refused it: others' use is 6 of 12.
+    expect(await used(b)).toBe(OWN_KEY_NOMINAL_MICRO);
+  });
+
+  it("admits only the run of the Agent whose row it is given, an external one, never settled", async () => {
     const p = await placed();
-    const id = await run(p, { caller: (await person()).id });
-    let at: Date | null = null;
-    const before = Date.now();
-    const refused = new Error("asker_turns");
-    expect(
-      await thrown(() =>
-        admit(p, id, KEY, async (moment) => {
-          at = moment;
-          throw refused;
-        }),
-      ),
-    ).toBe(refused);
-    expect(await rowOf(id)).toEqual(NOT_ADMITTED);
-    expect(at).not.toBeNull();
-    expect(at!.getTime()).toBeGreaterThanOrEqual(before);
-    await admit(p, id, KEY, async () => {});
-    expect((await rowOf(id)).admitted).toBe(true);
+    // Another Agent of the same owner: its run is not this Agent's.
+    const sibling = (await mustCreateAgent(app, p.owner)) as { id: string; conversationId: string };
+    const theirs = await run({ owner: p.owner, agentId: sibling.id, conversationId: sibling.conversationId }, { caller: (await person()).id });
+    expect(await thrown(() => admit(p, theirs, KEY))).toBeInstanceOf(Error);
+    expect(await rowOf(theirs)).toEqual(NOT_ADMITTED);
+    // An in-site Agent's row (no standing) is never admitted as external.
+    const own = await run(p, { caller: (await person()).id });
+    expect(await thrown(() => admit(p, own, null))).toBeInstanceOf(Error);
+    expect(await rowOf(own)).toEqual(NOT_ADMITTED);
+    // A run already settled (a usage row) is not admitted afterwards.
+    const settled = await run(p, { caller: (await person()).id, status: "running" });
+    await db.tx((t) => settle(t, config(), settled, null, { inputChars: 0, outputChars: 0 }, "failed", new Date(), { log: app.log }));
+    expect(await thrown(() => admit(p, settled, KEY))).toBeInstanceOf(Error);
+    expect(await rowOf(settled)).toEqual(NOT_ADMITTED);
   });
 
   it("admits a run once, of its owner, not ended, and never a reply nobody asked for (an external Agent has none): each refused with nothing written", async () => {

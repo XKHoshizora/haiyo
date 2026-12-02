@@ -1,8 +1,10 @@
 import { lockAccount } from "../../accounts/store.ts";
 import type { Config } from "../../config.ts";
 import type { Tx } from "../../db.ts";
+import { AskerRefused, askerAdmissible } from "../../errands/limits.ts";
+import type { ErrandRow } from "../../errands/types.ts";
 import { othersAdmissible, OthersLimit } from "../../metering/others.ts";
-import type { ExternalStanding } from "./authority.ts";
+import type { ExternalStanding, WithStanding } from "./authority.ts";
 
 /**
  * External Agents (design 2026-12-01 revision 4, §2.7 Admission, ruling F; task S6): the ADMISSION of an external Agent's run — what
@@ -10,16 +12,17 @@ import type { ExternalStanding } from "./authority.ts";
  * the reply is produced by the owner's own product and never paid by the site).
  *
  * The rule is the in-site one, called, never restated (§3.0): a reply somebody other than the owner caused (lane `others`) meets the
- * owner's ONE number for others' use (`othersAdmissible`, metering/others.ts), and an errand's answer meets its asker's numbers through the
- * caller's `hook` (`askerAdmissible`, errands/limits.ts, asked with `{ counting: "all" }`) — exactly as `admitRun` asks them. A refusal throws (`OthersLimit`, or the hook's
- * own error: port-impl's `AskerRefused`) and writes nothing; the shared admission step (S1) ends the run `others_limit` as in-site.
+ * owner's ONE number for others' use (`othersAdmissible`, metering/others.ts), and an errand's answer of another owner's errand meets its
+ * asker's numbers (`askerAdmissible`, errands/limits.ts, asked with `{ counting: "all" }`) — exactly where `begin` asks them of an in-site
+ * run, never left to the caller. A refusal throws (`OthersLimit`, `AskerRefused`) and writes nothing; the shared admission step (S1) ends
+ * the run `others_limit` (or the errand `unavailable`) as in-site.
  * Admitted, the run is marked `source = 'external'` with its BILLING persisted (`billingOf`) and `admitted_at` — what the one counting rule
  * (metering/others.ts `countsNominalSql`) reads: a chain on a key or a hosted vendor counts the nominal 6 points, one on a subscription
  * nothing.
  *
- * Lock order (the caller already holds the run's conversation row, then the Agent's row, as `begin` does): the run's row `for update`,
- * then the owner's account (`lockAccount`), then the clock is read (`now()`), so the site day is the one the run is admitted in. No model
- * call, no guard; nothing logged.
+ * Lock order (the caller already holds the run's conversation row, then the Agent's row, then the errand's row for an errand's run, as
+ * `begin` does): the run's row `for update`, then the owner's account (`lockAccount`), then the clock is read (`now()`), so the site day is
+ * the one the run is admitted in. No model call, no guard; nothing logged.
  */
 
 /** What pays the product for a run (`agent_runs.billing`). */
@@ -42,38 +45,57 @@ export interface ExternalAdmission {
 }
 
 /**
- * Admits the external run `runId` of `ownerId` under `standing` (the Agent's, read with its row): the run must be the owner's, `queued`
- * or `running`, not admitted yet, and a reply somebody asked for — an external Agent has no proactive replies (§2.7), so a `proactive` run
- * is refused. `hook`: what else the run is held to, asked with the moment of admission before the owner's number (an errand answer's
- * `askerAdmissible`), throwing to refuse. Throws `OthersLimit` when lane `others` finds the owner's number reached; writes nothing on any
- * refusal.
+ * Admits the external run `runId` of `agent` — the Agent's row as the caller locked it (S1's `lockAgent`), its standing `agent.external`
+ * read with it. Refused, writing nothing (a plain `Error`: a caller's bug, not a limit), unless:
+ *  - the Agent is external (`agent.external` a standing) and the run is ITS run (`agent_id`), of its owner;
+ *  - the run is `queued` or `running`, neither admitted (`source`) nor settled yet (a usage row: `admitRun`'s guard) — a settled run
+ *    admitted again would count a chain that has ended;
+ *  - it is a reply somebody asked for — an external Agent has no proactive replies (§2.7), so a `proactive` run is refused;
+ *  - `errand` is the run's errand (the row the caller holds, as `begin` holds it), and null exactly for a run of no errand.
+ * Then, under the owner's account and with the moment of admission (§2.7, as `admitRun`): an errand's answer of another owner's errand
+ * (`errand_step` `answer`, lane `others`: the condition `begin` asks it on) meets its asker's numbers — `askerAdmissible` by the one
+ * counting rule (`all`), `AskerRefused` when they are reached —; lane `others` meets the owner's one number — `OthersLimit`.
  */
 export async function admitExternal(
   t: Tx,
-  config: Pick<Config, "others" | "siteTimezone">,
+  config: Pick<Config, "others" | "siteTimezone" | "errands">,
   runId: string,
-  ownerId: string,
-  standing: ExternalStanding,
+  agent: { id: string; ownerId: string } & WithStanding,
+  errand: ErrandRow | null,
   now: () => Date,
-  hook?: (at: Date) => Promise<void>,
 ): Promise<ExternalAdmission> {
-  const { rows } = await t.query<{ owner_id: string; status: string; source: string | null; purpose: string; lane: string; agent_id: string | null }>(
-    "select owner_id, status, source, purpose, lane, agent_id from agent_runs where id = $1 for update",
-    [runId],
-  );
+  const standing = agent.external;
+  if (standing === undefined || standing === null) throw new Error(`admitExternal: ${agent.id} is not an external Agent`);
+  const { rows } = await t.query<{
+    owner_id: string;
+    status: string;
+    source: string | null;
+    purpose: string;
+    lane: string;
+    agent_id: string | null;
+    errand_id: string | null;
+    errand_step: string | null;
+  }>("select owner_id, status, source, purpose, lane, agent_id, errand_id, errand_step from agent_runs where id = $1 for update", [runId]);
   const run = rows[0];
-  if (!run || run.owner_id !== ownerId || (run.status !== "queued" && run.status !== "running")) {
-    throw new Error(`admitExternal: ${runId} is not an open run of ${ownerId}`);
+  if (!run || run.agent_id !== agent.id || run.owner_id !== agent.ownerId || (run.status !== "queued" && run.status !== "running")) {
+    throw new Error(`admitExternal: ${runId} is not an open run of ${agent.id}`);
   }
   if (run.source !== null) throw new Error(`admitExternal: ${runId} is already admitted`);
-  if (run.purpose !== "reply" || run.agent_id === null) throw new Error(`admitExternal: ${runId} is not an Agent's reply`);
+  if ((await t.query("select 1 from usage_records where run_id = $1", [runId])).rowCount !== 0) throw new Error(`admitExternal: ${runId} is already settled`);
+  if (run.purpose !== "reply") throw new Error(`admitExternal: ${runId} is not an Agent's reply`);
   if (run.lane === "proactive") throw new Error(`admitExternal: ${runId} is a reply nobody asked for, which an external Agent never makes`);
-  await lockAccount(t, ownerId);
+  if ((errand?.id ?? null) !== run.errand_id) throw new Error(`admitExternal: ${runId} is not admitted with its own errand`);
+  await lockAccount(t, agent.ownerId);
   const at = now();
-  if (hook) await hook(at);
+  // An errand's answer for another owner: its asker's numbers, as `begin`'s hook asks them, by THE counting rule (`askerAdmissible`
+  // takes the same account lock, held: the run's owner is the errand's target owner).
+  if (errand !== null && run.errand_step === "answer" && run.lane === "others") {
+    const answer = await askerAdmissible(t, config, errand, at, { counting: "all" });
+    if (answer !== "ok") throw new AskerRefused(answer);
+  }
   // Somebody other than the owner caused it: the owner's one number, as in-site (`othersAdmissible` takes the same account lock, held),
   // by THE counting rule (`all`: the owner's external key and vendor chains count too).
-  if (run.lane === "others" && !(await othersAdmissible(t, config, ownerId, at, "all"))) throw new OthersLimit();
+  if (run.lane === "others" && !(await othersAdmissible(t, config, agent.ownerId, at, "all"))) throw new OthersLimit();
   const billing = billingOf(standing);
   await t.query("update agent_runs set source = 'external', billing = $2, admitted_at = $3 where id = $1", [runId, billing, at]);
   return { billing, at };
