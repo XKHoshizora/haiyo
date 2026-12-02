@@ -3,12 +3,14 @@ import type { Config } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { insertMessage, type StoredMessage } from "../messages/model.ts";
+import type { EndedRuns } from "../agents/group-leave.ts";
+import { reach } from "../social/reach.ts";
 import { basisHash, BUILT, extensionsBuilt, lockContacts, lockForPost, lockMemoryOf, queueClamp, type Built } from "./basis.ts";
-import { markCardPush, republishCards, type DeliverDeps } from "./deliver.ts";
+import { closeOpenedErrand, markCardPush, republishCards, type DeliverDeps } from "./deliver.ts";
 import { guardHit, guardState, reveals, type GuardDeps } from "./guard.ts";
 import type { AcceptExtension, AfterCommit } from "./seams.ts";
-import { addDelivery, addExtension, errandOfRun, lockErrand, postExtension, queueTurn, readErrand } from "./store.ts";
-import type { ErrandRow, QueuedTurn } from "./types.ts";
+import { addDelivery, addExtension, endClosed, endErrand, errandOfRun, lockErrand, postExtension, queueTurn, readErrand, settleErrand } from "./store.ts";
+import type { ErrandRow, Fuse, QueuedTurn } from "./types.ts";
 
 /**
  * Errands (托办), milestone 2, S3 (docs/design/2026-12-01-errands-m2-plan.md, the row S3; D7, D9): A's later instruction on X's own open
@@ -89,7 +91,7 @@ export async function stageExtension(t: Tx, e: Pick<ErrandRow, "id" | "revision"
 
 /** What the extension's post needs (`acceptExtension`). */
 export interface ExtensionDeps extends GuardDeps {
-  config: GuardDeps["config"] & Pick<Config, "errands">;
+  config: GuardDeps["config"] & Pick<Config, "errands" | "social">;
   log: Pick<FastifyBaseLogger, "info" | "error">;
   /** After commit: the turn the post queued (Y's answer), and the outbox delivered (A's `said` line, the cards pushed again). */
   afterCommit?: AfterCommit;
@@ -100,7 +102,51 @@ export interface ExtensionDeps extends GuardDeps {
   built?: Built;
 }
 
-type PostOutcome = "posted" | "refused" | "private" | "moved";
+type PostOutcome = "posted" | "refused" | "private" | "moved" | "ended";
+
+/** The post's locks, in basis.ts's order (pair locks → S → both Agents → contacts → the errand → A's and X's memory locks): S and the errand. */
+async function lockPost(t: Tx, head: ErrandRow): Promise<{ s: string | null; e: ErrandRow | null }> {
+  const s = await lockForPost(t, head);
+  await lockContacts(t, head);
+  const e = await lockErrand(t, head.id);
+  if (e) await lockMemoryOf(t, e);
+  return { s, e };
+}
+
+/** Whether run `runId` is still the extension at `revision` + 1 of `e`'s initiator in S, running and not interrupted (under the post's locks). */
+async function stillRunning(t: Tx, runId: string, e: ErrandRow, s: string, revision: number): Promise<boolean> {
+  const live = await t.query(
+    `select 1 from agent_runs where id = $1 and status = 'running' and interrupted is null and errand_id = $2 and errand_step = 'extension'
+        and errand_revision = $3 and agent_id = $4 and conversation_id = $5`,
+    [runId, e.id, revision + 1, e.initiatorId, s],
+  );
+  return (live.rowCount ?? 0) > 0;
+}
+
+const markRun = (t: Tx, runId: string, reason: "access_ended" | "errand_ended") =>
+  t.query("update agent_runs set interrupted = coalesce(interrupted, $2) where id = $1", [runId, reason]);
+
+/**
+ * The extension's text could not pass its privacy checks (fix round 1, #3; D2's pre-emption: privacy is an ending at a post): in ONE
+ * transaction under the post's locks, while the errand is still `open` at R in S and the run still the extension's — the thread ended
+ * `private` (a hit) or `unavailable (judge)` (`reveals` could not be counted), as the opening's post ends it; both finals owed and B told
+ * `peer_stopped` (never the privacy reason; deliver.ts `closeOpenedErrand`); the run marked. So the refusal is recorded before the run ends
+ * — a crash after it loses nothing — and the `passed` row never wedges the thread (the next ask finds no open thread to extend).
+ */
+async function endForPrivacy(deps: ExtensionDeps, head: ErrandRow, runId: string, revision: number, cause: "hit" | "judge", built: Built): Promise<void> {
+  const ended = await deps.db.tx(async (t) => {
+    const { s, e } = await lockPost(t, head);
+    if (!e || e.state !== "open" || s === null || e.conversationId !== s || e.revision !== revision || !(await stillRunning(t, runId, e, s, revision))) return null;
+    await markRun(t, runId, "errand_ended");
+    const out = cause === "hit" ? await endErrand(t, e.id, "private") : await endErrand(t, e.id, "unavailable", { cause: "judge" });
+    await closeOpenedErrand(t, e.id, { line: "peer_stopped", built });
+    return { ended: out };
+  });
+  if (ended === null) return;
+  deps.log.info({ metric: "errand_extension", outcome: cause === "hit" ? "private" : "privacy_spent" }, "an errand's extension could not pass its privacy checks");
+  await republishCards(deps, head.id);
+  deps.afterCommit?.(head.id, { ended: ended.ended });
+}
 
 /**
  * D7, the extension's post (the `AcceptExtension` seam: R7's run calls it with its cleaned text) — "publish before first use":
@@ -108,16 +154,21 @@ type PostOutcome = "posted" | "refused" | "private" | "moved";
  *     `refused`;
  *  1. outside any transaction, against revision R (the run's input; nothing staged at R + 1 is released yet, so a staged vault note in the
  *     text is a hit): the verbatim guard (`guardHit`) and `reveals` (the site judge, fail closed) on one snapshot (`guardState`) → a hit
- *     → `private`, nothing written;
+ *     (or `reveals` not counted) → the thread ended in its own commit (`endForPrivacy`, fix round 1, #3) → `private`, nothing posted;
  *  2. ONE transaction under the opening's lock order (basis.ts: pair locks → S → both Agents → contacts → the errand → A's and X's memory
- *     locks): the errand still `open` at R in S, the run still running, not interrupted; the snapshot's record (`basisHash`) still what was
- *     checked (a difference → the checks once more from the new state; a second → `refused`); then the row `posted` with the revision raised
- *     to R + 1, its count and X's fuse, the unsure run and X's consultations reset and the card version raised (store.ts `postExtension`;
- *     false → `refused`) and the push marked (`markCardPush`) — so A's card lists the extension's notes from this commit, the commit that
- *     also carries the message: X's text in S (its `client_txn` the run's id), A's line `said` (「{X} 补充了一句」, `n` = the message's seq
- *     in S, so the card links that message), and Y's turn (the extension is X's word: `next_side` the target, X's owed step dropped, Y's
- *     answer owed and queued under the clamp) → `posted`.
- * After commit: the message to S's sockets, the cards pushed again, `afterCommit` with the queued turn (it delivers the line).
+ *     locks): the errand still `open` at R in S, the run still running, not interrupted; then, as every post of the thread (fix round 1, #2
+ *     and #5; agents/conversation.ts `errandRefusal`): a switch off (`ERRANDS.enabled`, `SOCIAL.enabled`, `crossOwner` for a cross-owner
+ *     thread) → ended `unavailable (switch)`, X's way to Y closed (`reach`) → ended `declined` (`endClosed`), the run marked
+ *     `access_ended`; the far fuse (D3; the clock read after every lock) — 72 hours since `opened_at`, or either side's fuse at
+ *     `turnsPerSide` → settled with its `fuse`, A and B reading `fuse_hours` / `fuse_turns`, the run marked — each with both finals owed
+ *     (`closeOpenedErrand`) → `refused`, nothing posted. The snapshot's record (`basisHash`) still what was checked (a difference → the
+ *     checks once more from the new state; a second → `refused`); then the row `posted` with the revision raised to R + 1, its count and X's
+ *     fuse, the unsure run and X's consultations reset and the card version raised (store.ts `postExtension`; false → `refused`) and the
+ *     push marked (`markCardPush`) — so A's card lists the extension's notes from this commit, the commit that also carries the message:
+ *     X's text in S (its `client_txn` the run's id), A's line `said` (「{X} 补充了一句」, `n` = the message's seq in S, so the card links that
+ *     message), and Y's turn (the extension is X's word: `next_side` the target, X's owed step dropped, Y's answer owed — one owed already at
+ *     R moved to R + 1, the revision Y's admission reads (fix round 1, #6) — and queued under the clamp) → `posted`.
+ * After commit: the message to S's sockets, the cards pushed again, `afterCommit` with the queued turn or the ending (it delivers the lines).
  */
 export async function acceptExtension(deps: ExtensionDeps, runId: string, cleanedText: string): Promise<"posted" | "refused" | "private"> {
   const built = deps.built ?? BUILT;
@@ -127,30 +178,58 @@ export async function acceptExtension(deps: ExtensionDeps, runId: string, cleane
   const head = await readErrand(deps.db, of.errandId);
   if (!head || head.state !== "open" || head.conversationId === null || head.revision !== of.revision - 1) return "refused";
   const revision = head.revision;
+  const E = deps.config.errands;
   let queued: QueuedTurn | null = null;
   let posted: StoredMessage | null = null;
+  let ended: EndedRuns | null = null;
   for (let attempt = 1; attempt <= 2; attempt++) {
     const snapshot = await guardState(deps.db, head.id, revision);
     if (guardHit(cleanedText, snapshot.items)) {
       deps.log.info({ metric: "errand_guard", at: "extension" }, "an errand's text met the verbatim guard");
+      await endForPrivacy(deps, head, runId, revision, "hit", built);
       return "private";
     }
-    if ((await reveals(deps, head, cleanedText, revision, { items: snapshot.items })).verdict !== "clean") return "private";
+    const checked = (await reveals(deps, head, cleanedText, revision, { items: snapshot.items })).verdict;
+    if (checked !== "clean") {
+      await endForPrivacy(deps, head, runId, revision, checked === "hit" ? "hit" : "judge", built);
+      return "private";
+    }
     const basis = basisHash(snapshot);
     const out = await deps.db.tx(async (t): Promise<PostOutcome> => {
       queued = null;
       posted = null;
-      const s = await lockForPost(t, head);
-      await lockContacts(t, head);
-      const e = await lockErrand(t, head.id);
-      if (e) await lockMemoryOf(t, e);
+      ended = null;
+      const { s, e } = await lockPost(t, head);
       if (!e || e.state !== "open" || s === null || e.conversationId !== s || e.revision !== revision) return "refused";
-      const live = await t.query(
-        `select 1 from agent_runs where id = $1 and status = 'running' and interrupted is null and errand_id = $2 and errand_step = 'extension'
-            and errand_revision = $3 and agent_id = $4 and conversation_id = $5`,
-        [runId, e.id, revision + 1, e.initiatorId, s],
-      );
-      if ((live.rowCount ?? 0) === 0) return "refused";
+      if (!(await stillRunning(t, runId, e, s, revision))) return "refused";
+      // Fix round 1, #2: the switches and X's way to Y, under the locks (as every post of the thread: conversation.ts `errandRefusal`).
+      if (!E.enabled || !deps.config.social.enabled || (e.targetOwnerId !== e.ownerId && !E.crossOwner)) {
+        await markRun(t, runId, "access_ended");
+        ended = await endErrand(t, e.id, "unavailable", { cause: "switch" });
+        await closeOpenedErrand(t, e.id, { line: null, built });
+        return "ended";
+      }
+      if ((await reach(t, e.initiatorId, e.targetId, "social", deps.config)) !== "ok") {
+        await markRun(t, runId, "access_ended");
+        ended = await endClosed(t, e);
+        await closeOpenedErrand(t, e.id, { line: null, built });
+        return "ended";
+      }
+      // Fix round 1, #5: the far fuse (D3), the clock read after every lock — no extension is posted past it; the thread settles by it.
+      const fuse: Fuse | null =
+        e.openedAt !== null && e.openedAt.getTime() + E.lifetimeHours * 3_600_000 <= Date.now()
+          ? "hours"
+          : e.initiatorFuse >= E.turnsPerSide || e.targetFuse >= E.turnsPerSide
+            ? "turns"
+            : null;
+      if (fuse !== null) {
+        const code = fuse === "hours" ? "fuse_hours" : "fuse_turns";
+        await markRun(t, runId, "errand_ended");
+        await settleErrand(t, e.id, E.lifetimeHours, { fuse });
+        await addDelivery(t, { errandId: e.id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code });
+        await closeOpenedErrand(t, e.id, { line: code, built });
+        return "ended";
+      }
       if (basisHash(await guardState(t, e.id, revision)) !== basis) return "moved";
       if (!(await postExtension(t, e.id, revision + 1))) return "refused";
       await markCardPush(t, e.id, built);
@@ -161,6 +240,8 @@ export async function acceptExtension(deps: ExtensionDeps, runId: string, cleane
          update errands set next_side = 'target', idle_since = null where id = $1`,
         [e.id],
       );
+      // Fix round 1, #6: Y's answer owed already (Y busy in S) was owed at R — moved to R + 1 with the revision, so its admission reads it.
+      await t.query("update errand_owed set revision = $2 where errand_id = $1 and side = 'target' and kind = 'answer'", [e.id, revision + 1]);
       const turn = await queueTurn(t, e.id, "target", "answer", queueClamp(deps.config.errands.turnsPerSide, built));
       queued = turn === "deferred" ? null : turn;
       posted = message;
@@ -168,6 +249,11 @@ export async function acceptExtension(deps: ExtensionDeps, runId: string, cleane
     });
     if (out === "moved") continue;
     deps.log.info({ metric: "errand_extension", outcome: out }, "an errand's extension was posted or refused");
+    if (out === "ended") {
+      await republishCards(deps, head.id);
+      deps.afterCommit?.(head.id, { ended: ended as EndedRuns | null });
+      return "refused";
+    }
     // (Assigned in the transaction's closure: read back with their declared types.)
     const message = posted as StoredMessage | null;
     if (out === "posted" && message !== null) {
