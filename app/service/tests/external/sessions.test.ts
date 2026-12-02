@@ -115,5 +115,11 @@ describe("a product session (§3.4)", () => {
     const s1 = await startSession(db, k, greeting);
     expect(await recordSession(db, k, s1.epoch, greeting)).toBe(true);
     expect(await row(k)).toEqual({ epoch: 1, held: false, upto: null });
+    // Placed entries before it change nothing: what the session holds ends with a turn no later projection repeats.
+    const mixed = plan([["user", "一", 1], ["assistant", "1", 1], ["user", "（补上的一轮）", 0]]);
+    const after = project({ ...mixed, loaded: { ...mixed.loaded, places: [1, 1] } });
+    const s2 = await startSession(db, k, after);
+    expect(await recordSession(db, k, s2.epoch, after)).toBe(true);
+    expect(await row(k)).toEqual({ epoch: 2, held: false, upto: null });
   });
 });
