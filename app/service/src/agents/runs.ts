@@ -2816,6 +2816,8 @@ async function retryExternal(
   const queued = await queueRun(t, agent, conversationId, covers, failed.triggered_by, caller, failed.asker_ids, calls, null);
   await t.query("update agent_runs set owner_retry = true, retry_of = (select coalesce(f.retry_of, f.id) from agent_runs f where f.id = $2) where id = $1", [queued.run.id, failed.id]);
   await writeAsks(t, queued.run.id, verdict.asks, "new");
+  // S4R fix round 1, R2: a failed run's calls are offered again through ONE path — the 留言's successor rows — so this 重试 takes them.
+  await seamOf(config).retried(t, failed.id, queued.run.id, calls);
   return queued;
 }
 

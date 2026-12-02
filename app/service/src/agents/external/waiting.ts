@@ -79,7 +79,7 @@ export const WAITING_COPY = {
 /** What a deleted or unknown principal is called in a line (as conversations/system.ts `renderNotice` does). */
 const SOMEONE = "某人";
 
-type CallState = "waiting" | "released" | "dismissed" | "expired" | "converted";
+type CallState = "waiting" | "released" | "dismissed" | "expired" | "converted" | "answered";
 interface CallRow {
   id: string;
   agent_id: string;
@@ -284,6 +284,7 @@ export function createWaitingSeam(standingSql: ExternalSeam["standingSql"], deps
     standingSql,
     leaveWaiting: (t, call) => leaveWaiting(t, call, deps.log),
     appendsLastMinute,
+    retried: retriedWaiting,
     pushAfterCommit: (notices) => {
       for (const n of notices) deps.push.waitingLeft(n);
     },
@@ -569,22 +570,62 @@ export async function startPendingIn(t: Tx, agentId: string, conversationId: str
 }
 
 /**
- * The end of a run (S2 calls it in the run's end transaction; a run that released calls are not part of touches nothing), read from the
- * run's row: posted (`done`) → its calls are answered (their receipts go: the reply is there); failed, stopped or cancelled → each of
- * its released calls gets its successor (`succeed`) — waiting again, with 重试, under a new id. How many calls it settled.
+ * Whether run `r` (an `agent_runs` alias) ANSWERED its calls (R2): durable evidence, whatever status its end recorded — its reply message
+ * (the message its Agent wrote in its conversation under the run's id: messages/read.ts `postingRun`; its acknowledgement, `ack:<id>`,
+ * is not) — a run stopped, cancelled or failed after that post answered them. A run that ended `done` answered them too (it finished its
+ * turn: an errand report writes no message, `addReport`; a reply that chose to say nothing is its answer): never offered again.
+ */
+const POSTED = (r: string): string =>
+  `(${r}.status = 'done' or exists (select 1 from messages pm where pm.conversation_id = ${r}.conversation_id and pm.sender_id = ${r}.agent_id and pm.client_txn = ${r}.id::text))`;
+
+/**
+ * The end of a run (S2 calls it in the run's end transaction; a run that released calls are not part of touches nothing): a run that
+ * POSTED (`POSTED`: its reply message, whatever status the end recorded — a stop after the post too) → its calls are `answered` (their
+ * receipts go: the reply is there; never reoffered, never an expiry line); a run that ended without posting → each of its released calls
+ * gets its successor (`succeed`) — waiting again, with 重试, under a new id. A run still queued or running: nothing. How many calls were
+ * offered again.
  */
 export async function settleWaitingRun(t: Tx, runId: string): Promise<number> {
-  const { rows } = await t.query<{ id: string; status: string }>(
-    "select c.id, r.status from external_waiting c join agent_runs r on r.id = c.run_id where c.run_id = $1 and c.state = 'released' order by c.id for update of c",
+  const { rows } = await t.query<{ id: string; ended: boolean; posted: boolean }>(
+    `select c.id, r.status not in ('queued', 'running') as ended, ${POSTED("r")} as posted
+       from external_waiting c join agent_runs r on r.id = c.run_id where c.run_id = $1 and c.state = 'released' order by c.id for update of c`,
     [runId],
   );
-  if (rows.length === 0 || !["failed", "stopped", "cancelled"].includes(rows[0]!.status)) return 0;
-  return (
-    await succeed(
-      t,
-      rows.map((r) => r.id),
-    )
-  ).length;
+  const ids = rows.map((r) => r.id);
+  if (rows.length === 0) return 0;
+  if (rows[0]!.posted) {
+    await t.query("update external_waiting set state = 'answered' where id = any($1::uuid[]) and state = 'released'", [ids]);
+    return 0;
+  }
+  if (!rows[0]!.ended) return 0;
+  return (await succeed(t, ids)).length;
+}
+
+/**
+ * THE SEAM'S `retried` (R2): the owner's 重试 of failed run `failedId` (runs.ts `retryExternal`, S3) queued run `retryId` asking `seqs`, in
+ * the 重试's transaction (the conversation's row and the Agent's held). A failed run's calls are offered again through ONE path — the
+ * successor row: the failed run is settled now if its end has not been (`settleWaitingRun`), then every successor of its calls at those
+ * seqs that still waits, or is released with no run yet, is taken into the 重试's run (released by the owner's act `retry`). A press that
+ * names one afterwards finds it gone; the pending start finds it made. Never twice for one call.
+ */
+export async function retriedWaiting(t: Tx, failedId: string, retryId: string, seqs: readonly number[]): Promise<void> {
+  await settleWaitingRun(t, failedId);
+  const { rows } = await t.query<{ id: string; state: CallState; owner_id: string; agent_id: string }>(
+    `select s.id, s.state, s.owner_id, s.agent_id from external_waiting s join external_waiting p on p.id = s.retry_of
+      where p.run_id = $1 and s.seq = any($2::bigint[]) and (s.state = 'waiting' or (s.state = 'released' and s.run_id is null))
+      order by s.id for update of s`,
+    [failedId, [...seqs]],
+  );
+  if (rows.length === 0) return;
+  const waiting = rows.filter((r) => r.state === "waiting").map((r) => r.id);
+  if (waiting.length > 0) {
+    const act = (await t.query<{ id: string }>("insert into external_releases (owner_id, agent_id, act) values ($1, $2, 'retry') returning id", [rows[0]!.owner_id, rows[0]!.agent_id])).rows[0]!.id;
+    await t.query("update external_waiting set state = 'released', release_id = $2 where id = any($1::uuid[])", [waiting, act]);
+  }
+  await t.query(
+    "update external_waiting set run_id = $2 where id = any($1::uuid[])",
+    [rows.map((r) => r.id), retryId],
+  );
 }
 
 /**
@@ -664,12 +705,12 @@ export async function expireWaiting(t: Tx): Promise<number> {
 /**
  * The recovery of released calls whose run ENDED without its end reaching `settleWaitingRun` (a pause's or a deletion's bulk cancel, an
  * operator's stop, a process that died between the end and its hook): each such run settled now as its end would have. Never a call left
- * released for good by a run that did not post. How many calls it settled.
+ * released for good by a run that did not post, nor one that did (`answered`, by its reply message). How many calls were offered again.
  */
 export async function settleEndedRuns(t: Tx): Promise<number> {
   const { rows } = await t.query<{ run_id: string }>(
     `select distinct c.run_id from external_waiting c join agent_runs r on r.id = c.run_id
-      where c.state = 'released' and r.status in ('failed', 'stopped', 'cancelled') order by c.run_id`,
+      where c.state = 'released' and r.status in ('done', 'failed', 'stopped', 'cancelled') order by c.run_id`,
   );
   let settled = 0;
   for (const r of rows) settled += await settleWaitingRun(t, r.run_id);
@@ -726,7 +767,7 @@ export async function receiptsFor(q: Queryable, readerId: string, conversationId
        join principals po on po.id = c.owner_id
        left join agent_runs r on r.id = c.run_id
       where c.conversation_id = $2 and c.receipt_to = $1
-        and (c.state in ('waiting', 'dismissed', 'expired') or (c.state = 'released' and r.status is distinct from 'done'))
+        and (c.state in ('waiting', 'dismissed', 'expired') or (c.state = 'released' and (r.id is null or not ${POSTED("r")})))
       order by c.seq, c.agent_id`,
     [readerId, conversationId],
   );

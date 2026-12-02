@@ -9,7 +9,8 @@
 -- moving forward only. There is no container: what the owner sees as a group (a sender in a place) is computed when the list is read.
 -- - `external_waiting`: the calls. waiting → released (a press or a tick named it) | dismissed (忽略) | expired (7 days, or its errand
 --   ended); released → converted (its run did not post: a SUCCESSOR row, `retry_of` it, waits in its place under a new id — a press
---   that named the old id finds it spent) | expired (released but its run not yet made, and its errand ended meanwhile).
+--   that named the old id finds it spent) | answered (its run posted: the reply message is the evidence) | expired (released but its run
+--   not yet made, and its errand ended meanwhile). A call and its successors are one LINEAGE (`root_call_id`): at most one live row.
 -- - `external_waiting_notices`: the owner's notices, stored in the send's transaction (its text in the exact copy) — of the Agent's
 --   inbox, never of a group (one per sender and Agent per 10 minutes; past six pushed an hour, the fold line).
 -- - `external_releases`: each owner's act that released calls (让它处理 or a schedule tick): who, which Agent, which act.
@@ -21,7 +22,9 @@ create table external_releases (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null references principals (id) on delete cascade,
   agent_id uuid not null references principals (id) on delete cascade,
-  act text not null check (act in ('release', 'schedule')),
+  -- `retry`: the owner's 重试 of a run that did not post (runs.ts `retryRun`, S3) took the successors of its calls into the 重试's run
+  -- (R2: one path — the successor — for a call offered again).
+  act text not null check (act in ('release', 'schedule', 'retry')),
   created_at timestamptz not null default clock_timestamp()
 );
 
@@ -58,14 +61,16 @@ create table external_waiting (
   -- trigger, never written by anyone). At most one row of a lineage is live — waiting, or released and not settled — whatever message
   -- it refers to: another call of the same message is another lineage and never suppresses a successor.
   root_call_id uuid not null,
-  state text not null default 'waiting' check (state in ('waiting', 'released', 'dismissed', 'expired', 'converted')),
+  -- `answered` (R2): its run POSTED — read from the run's reply message (durable evidence), whatever status the run's end recorded.
+  state text not null default 'waiting' check (state in ('waiting', 'released', 'dismissed', 'expired', 'converted', 'answered')),
   expired_why text check (expired_why in ('days', 'errand')),
   -- The owner's act that released it, and the run it was made part of (none yet: pending, the Agent's run there still active).
   release_id uuid references external_releases (id) on delete cascade,
   run_id uuid references agent_runs (id) on delete set null,
   check ((errand_id is null) = (errand_step is null)),
   check ((state = 'expired') = (expired_why is not null)),
-  check (state not in ('released', 'converted') or release_id is not null),
+  check (state not in ('released', 'converted', 'answered') or release_id is not null),
+  check (state <> 'answered' or run_id is not null),
   check (run_id is null or release_id is not null)
 );
 -- ONE LINEAGE, ONE LIVE ROW (R1): uniqueness is on the call's lineage, never on the message.
@@ -132,6 +137,7 @@ begin
   if new.state <> old.state and not (
        (old.state = 'waiting' and new.state in ('released', 'dismissed', 'expired'))
        or (old.state = 'released' and new.state = 'converted')
+       or (old.state = 'released' and new.state = 'answered' and old.run_id is not null)
        or (old.state = 'released' and new.state = 'expired' and old.run_id is null)) then
     raise exception 'external_waiting: a call''s state moves forward only' using errcode = 'check_violation';
   end if;

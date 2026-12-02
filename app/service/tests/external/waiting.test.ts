@@ -19,7 +19,7 @@ import {
   WAITING_FUSE,
   waitingForEnvelope,
 } from "../../src/agents/external/waiting.ts";
-import { actOnTriggered, maybeTrigger, offerRun, type Caller, type RunLimits, type Triggered } from "../../src/agents/runs.ts";
+import { actOnTriggered, maybeTrigger, offerRun, retryRun, type Caller, type RunLimits, type Triggered } from "../../src/agents/runs.ts";
 import { lockConversation } from "../../src/conversations/store.ts";
 import type { Config } from "../../src/config.ts";
 import type { Tx } from "../../src/db.ts";
@@ -665,7 +665,7 @@ describe("a released call's run, its end, and the one active run of a pair", () 
       await finish(t, second);
       expect(await settleWaitingRun(t, second)).toBe(0);
       expect(await receiptsFor(t, w.mia.id, w.g)).toEqual([]);
-      expect((await callsOf(t, w.x.id)).map((c) => c.state)).toEqual(["converted", "released"]);
+      expect((await callsOf(t, w.x.id)).map((c) => c.state)).toEqual(["converted", "answered"]);
     });
   });
 
@@ -695,6 +695,55 @@ describe("a released call's run, its end, and the one active run of a pair", () 
       expect((await release(t, w, SUBSCRIPTION, ids)).calls.map((x) => x.outcome)).toEqual(["gone", "gone"]);
       expect(await runsOfX(t, w)).toBe(before! + 1);
     });
+  });
+
+  it("A RUN THAT POSTED IS ANSWERED (review Important 2, R2): stopped AFTER its reply was posted, its calls are settled by the message row — `answered`, never reoffered, no receipt, and no expiry receipt seven days on; through the sweep's recovery the same", async () => {
+    const w = await world();
+    for (const via of ["end", "sweep"] as const) {
+      await withExt(async (t) => {
+        const a = await miaCalls(t, w);
+        const run = (await release(t, w, SUBSCRIPTION, [a.id])).queued[0]!.run.id;
+        await t.query("update agent_runs set status = 'running' where id = $1", [run]);
+        await insertMessage(t, w.g, w.x.id, "text", { text: "答复" }, run);
+        await fail(t, run, "stopped");
+        expect(via === "end" ? await settleWaitingRun(t, run) : await settleEndedRuns(t)).toBe(0);
+        expect((await callsOf(t, w.x.id)).map((c) => [c.id, c.state])).toEqual([[a.id, "answered"]]);
+        expect(await listWaiting(t, w.owner.id, w.x.id)).toEqual([]);
+        expect(await receiptsFor(t, w.mia.id, w.g)).toEqual([]);
+        await t.query("update external_waiting set arrived_at = arrived_at - interval '8 days', expires_at = expires_at - interval '8 days' where agent_id = $1", [w.x.id]);
+        expect(await expireWaiting(t)).toBe(0);
+        expect(await receiptsFor(t, w.mia.id, w.g)).toEqual([]);
+        expect((await release(t, w, SUBSCRIPTION, [a.id])).calls[0]!.outcome).toBe("gone");
+      });
+    }
+  });
+
+  it("S3's 重试 AND THE SUCCESSOR ARE ONE PATH (review Important 3, R2): the owner's 重试 of a failed release run consumes the successor — a release of the successor afterwards answers nothing a second time; a 重试 before the run is settled leaves nothing waiting either", async () => {
+    const w = await world();
+    const { seam } = realSeam();
+    for (const settledFirst of [true, false]) {
+      await withExt(async (t) => {
+        h.standings.set(w.x.id, SUBSCRIPTION);
+        const a = await miaCalls(t, w);
+        const run1 = (await release(t, w, SUBSCRIPTION, [a.id])).queued[0]!.run.id;
+        await fail(t, run1);
+        if (settledFirst) expect(await settleWaitingRun(t, run1)).toBe(1);
+        const successor = (await callsOf(t, w.x.id)).find((c) => c.retryOf === a.id);
+        expect(successor === undefined).toBe(!settledFirst);
+        const retried = await retryRun(t, w.owner.id, w.g, run1, configWith(seam));
+        expect((await runOf(t, retried.run.id)).asks).toMatchObject([{ seq: a.seq, kind: "owner_retry" }]);
+        await settleWaitingRun(t, run1);
+        await settleEndedRuns(t);
+        expect(await listWaiting(t, w.owner.id, w.x.id)).toEqual([]);
+        const live = (await callsOf(t, w.x.id)).filter((c) => c.state === "waiting" || c.state === "released");
+        expect(live.map((c) => [c.seq, c.state, c.run])).toEqual([[a.seq, "released", retried.run.id]]);
+        const before = await runsOfX(t, w);
+        for (const c of await callsOf(t, w.x.id)) expect((await release(t, w, SUBSCRIPTION, [c.id])).calls[0]!.outcome).toBe("gone");
+        expect(await runsOfX(t, w)).toBe(before);
+        const asked = await t.query("select 1 from external_run_asks k join agent_runs r on r.id = k.run_id where r.agent_id = $1 and k.seq = $2 and r.status in ('queued', 'running')", [w.x.id, a.seq]);
+        expect(asked.rowCount).toBe(1);
+      });
+    }
   });
 
   it("failed while a later call of the same sender waits: NOTHING MERGES — the successor and the later call are two rows; a press of what was shown before (the later call) takes it alone", async () => {
@@ -791,7 +840,7 @@ describe("expiry: each call its own seven days, never renewed; never silently un
       const run2 = (await release(t, w, SUBSCRIPTION, [b.id])).queued[0]!.run.id;
       await finish(t, run2);
       expect(await settleEndedRuns(t)).toBe(0);
-      expect((await callAt(t, w, b.seq)).state).toBe("released");
+      expect((await callAt(t, w, b.seq)).state).toBe("answered");
       expect(await receiptsFor(t, w.ned.id, w.g)).toEqual([]);
     });
   });

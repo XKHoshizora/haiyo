@@ -459,6 +459,12 @@ export interface ExternalSeam {
   appendsLastMinute(t: Tx, callerId: string): Promise<number>;
   /** S4: after commit, the owner's notices of the 留言 kept (§2.6 "pushed after commit"); runs.ts's `actOnTriggered` calls it. */
   pushAfterCommit(notices: readonly WaitingNotice[]): void;
+  /**
+   * S4 (S4R fix round 1, R2): the owner's 重试 (`retryRun`) of failed run `failedId` queued run `retryId` asking `seqs` — in the 重试's
+   * transaction, after its rows are written. A failed run's calls are offered again through ONE path, the successor row: the 重试 takes
+   * the successors of those calls (settling the failed run first if its end has not), so no later release can answer them twice.
+   */
+  retried(t: Tx, failedId: string, retryId: string, seqs: readonly number[]): Promise<void>;
 }
 
 /** What carries the seam: runs.ts's `RunLimits` (and the configs built on it) take it as an optional member. */
