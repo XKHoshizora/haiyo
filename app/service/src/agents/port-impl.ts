@@ -48,7 +48,7 @@ import {
 } from "./context.ts";
 import { maxCallsOf } from "./replay.ts";
 import { contextBudget, holdsNewest, minimalTokens, partText, type ContextEntry } from "./runtime/context.ts";
-import { loadOpening, loadReport, type OpeningLoad } from "../errands/loaders.ts";
+import { initiatorSince, loadOpening, loadReport, pageBefore, type OpeningLoad } from "../errands/loaders.ts";
 import { FINAL_LINE, RESULT_FRAMING_BYTES } from "./runtime/loop.ts";
 import { openingText, postAsAgent, standingAcknowledgement, type AgentReply } from "./conversation.ts";
 import { namePartCalls } from "./mentions.ts";
@@ -108,11 +108,11 @@ import { originOnly } from "./origin.ts";
 import { lockAgent, lockAgentsOf, type AgentRow } from "./store.ts";
 import type { ErrandsDeps } from "../errands/seams.ts";
 import { clampForbids, clampForbidsSql, clampParams, effectiveTurns, extensionsBuilt, queueClamp, type Built } from "../errands/basis.ts";
-import { endCancelled, oweUnread, runEnded, type CancelledRun } from "../errands/engine.ts";
+import { endCancelled, oweUnread, reportEnded, reportsBuilt, runEnded, type CancelledRun } from "../errands/engine.ts";
 import { addReport, endClosed, endErrand, lockErrand, owedSql, reportWritten, takeOwed } from "../errands/store.ts";
 import { ownerMayErrand } from "../errands/owners.ts";
 import { withoutLinksAndCalls } from "../errands/text.ts";
-import type { ErrandRow, ErrandStep, QueuedTurn, ReportKind } from "../errands/types.ts";
+import type { ErrandRow, ErrandStep, QueuedTurn, ReportKind, RunErrand } from "../errands/types.ts";
 import type { EndedRuns } from "./group-leave.ts";
 
 export interface AgentPortDeps {
@@ -579,20 +579,21 @@ async function errandAfterEnd(
     // report's row stands — a restart between that row's commit and the run's end (no message is a report's post) leaves it `done` to the
     // engine, never run or numbered twice.
     const wrote = end.status !== "done" && state.errand_step === "report" && state.errand_report !== null && (await reportWritten(t, run.id));
-    const r = await runEnded(
-      t,
-      {
-        errandId: errand.id,
-        step: state.errand_step,
-        report: state.errand_report,
-        side,
-        turn: state.errand_turn,
-        revision: state.errand_revision,
-        threadSeq: state.errand_thread_seq === null ? null : Number(state.errand_thread_seq),
-      },
-      wrote ? { status: "done" } : end,
-      clamp,
-    );
+    const ran: RunErrand = {
+      errandId: errand.id,
+      step: state.errand_step,
+      report: state.errand_report,
+      side,
+      turn: state.errand_turn,
+      revision: state.errand_revision,
+      threadSeq: state.errand_thread_seq === null ? null : Number(state.errand_thread_seq),
+    };
+    // Milestone 2 (R1, D12): X's final and late reports go by obligation once built (engine.ts `reportEnded`: the next page, a refusal
+    // recorded, a retry per obligation); everything else, and everything clamped, by milestone 1's `runEnded`.
+    const byObligation = reportsBuilt(built) && state.errand_step === "report" && (state.errand_report === "final" || state.errand_report === "late") && side === "initiator";
+    const r = byObligation
+      ? await reportEnded(t, { ...ran, id: run.id, report: state.errand_report as "final" | "late", side: "initiator" }, wrote ? { status: "done" } : end, clamp)
+      : await runEnded(t, ran, wrote ? { status: "done" } : end, clamp);
     // Fix round 4, items 4 and 5: X's final or late report that did all it was for (its row, or nothing new) — what of the thread it
     // left unread is owed as a late report, under the cap (`oweUnread`).
     if ((wrote || end.status === "done") && state.errand_step === "report" && state.errand_report !== "interim" && side === "initiator") {
@@ -650,6 +651,8 @@ async function lockOwedHere(t: Tx, agentId: string, conversationId: string): Pro
  * thread position it read; afterwards (`$3` false) a turn must still be at that position. One row: admitted.
  * The clamp (milestone 2, S0b; errands/basis.ts): a `step` or `answer` only at a turn ≤ `$4` (`effectiveTurns`: 1 until steps are built),
  * an `extension` only while `$5` (`extensionsBuilt`: false until it is built).
+ * Milestone 2 (R1, D12): while `$6` (reports by obligation, engine.ts `reportsBuilt`), X's `final` of an `ended` errand too — the one owed
+ * at the endpoint the ending froze (`covers_seq` = `end_seq`: engine.ts `oweFinals`). Clamped, an ended errand admits no report.
  */
 const ADMITTED = `
   update agent_runs r set errand_thread_seq = case when $3::boolean and r.errand_step <> 'report' then e.thread_seq else r.errand_thread_seq end
@@ -664,7 +667,8 @@ const ADMITTED = `
                               and r.errand_turn = e.target_turns + 1 and r.errand_turn <= $4::int and r.errand_revision = e.revision
            when 'extension' then $5::boolean and e.state = 'open' and r.conversation_id = e.conversation_id and r.errand_revision = e.revision + 1
            when 'report' then r.conversation_id = e.conversation_id and r.agent_id = e.initiator_id
-                              and (e.state = 'open' or (e.state = 'done' and r.errand_report in ('final', 'late')))
+                              and (e.state = 'open' or (e.state = 'done' and r.errand_report in ('final', 'late'))
+                                   or ($6::boolean and e.state = 'ended' and r.errand_report = 'final' and r.covers_seq = e.end_seq))
            else false
          end
      and ($3::boolean or r.errand_step not in ('step', 'answer') or r.errand_thread_seq = e.thread_seq)`;
@@ -703,7 +707,7 @@ async function errandAccess(
   const sideOf: Readonly<Record<ErrandStep, "initiator" | "target" | null>> = { opening: "initiator", extension: "initiator", step: "initiator", answer: "target", report: "initiator" };
   const step = state.errand_step;
   if (step === null || !(step in sideOf) || (sideOf[step] !== null && sideOf[step] !== side)) return "no_access";
-  const admitted = await t.query(ADMITTED, [run.id, e.id, read, effectiveTurns(config.errands.turnsPerSide, built), extensionsBuilt(built)]);
+  const admitted = await t.query(ADMITTED, [run.id, e.id, read, effectiveTurns(config.errands.turnsPerSide, built), extensionsBuilt(built), reportsBuilt(built)]);
   if ((admitted.rowCount ?? 0) === 0) return "no_access";
   if (!config.errands.enabled || !config.social.enabled) return "switch";
   if (e.conversationId !== null && (await reach(t, e.initiatorId, e.targetId, "social", config)) !== "ok") return "reach";
@@ -1785,18 +1789,28 @@ export class DbAgentPort implements AgentPort {
     const covers = Number(state.covers_seq ?? 0);
     // Fix round 4, item 2: the asker's disclosed set is X's alone; a run of any other Agent is never given it (admission refused it).
     if (run.agentId !== errand.initiatorId) return { end: ACCESS_ENDED };
-    const input = await loadReport(t, {
+    const range = {
       errandId: errand.id,
       revision: state.errand_revision ?? errand.revision,
       conversationId: run.conversationId,
-      side: "initiator",
+      side: "initiator" as const,
       upTo: covers,
       maxWeight: config.errands.stepThreadWeight,
-    });
+    };
+    // Milestone 2 (R1, D12): a final or a late report by obligation reads its WHOLE range a page at a time — a final from the errand's
+    // opening, a late from the previous report's endpoint, a later page from where the obligation's previous page ended (`pageBefore`),
+    // carrying what the pages before came to (its running summary). Clamped: milestone 1's one range, cut at the weight.
+    const kind = state.errand_report ?? "final";
+    const paged = reportsBuilt(this.deps.built) && (kind === "final" || kind === "late");
+    const before = paged ? await pageBefore(t, run.id) : null;
+    const input = paged
+      ? await loadReport(t, { ...range, whole: true, after: before !== null ? before.after : kind === "final" ? null : await initiatorSince(t, errand.id) })
+      : await loadReport(t, range);
     // Fix round 3, ruling 3: a report with nothing new in its range (what came since the previous report's endpoint) is never started: no
     // call, no row, a late one's slot unspent — e.g. a late one owed behind a final queued again after a restart, which read B's words
-    // already. It ended doing all it was for. (A side's first report always holds the opening.)
-    if (input.thread.length === 0) return { end: input.since !== null ? NOTHING_NEW : BUSY };
+    // already. It ended doing all it was for. (A side's first report always holds the opening.) Milestone 2: never a final (D12: an empty
+    // suffix never suppresses one — it reads the whole thread, and the opening is its own item).
+    if (input.thread.length === 0 && !(paged && kind === "final")) return { end: input.since !== null ? NOTHING_NEW : BUSY };
     // Fix round 4, item 4: what this run is given — the endpoint of its range read whole (`ReportLoad.endpoint`) — is what its row will
     // cover (loaders.ts `reportEndSql`), recorded on the run (a report holds no turn: `errand_thread_seq` is free for it). Written again by
     // a later attempt of the same begin, from the same range.
@@ -1821,14 +1835,18 @@ export class DbAgentPort implements AgentPort {
       now,
       config.siteTimezone,
     );
+    // Milestone 2 (R1, D12): a later page carries the running summary as X's own answer to the same fixed turn on the pages before (no
+    // sentence of anyone's; the summary is X's output, at most `reportOutputTokens`), then the turn again for this page.
+    const turn: ContextEntry = { role: "user", text: REPORT_TURN, attachment: null };
+    const entries: ContextEntry[] = before === null ? [turn] : [turn, { role: "assistant", text: before.summary, attachment: null }, turn];
     const loaded: LoadedContext = {
       system,
       speakers: [],
       mark: null,
       budget: contextBudget(resolved.contextTokens, resolved.call.maxOutputTokens, system, planned, 0),
       planRatio: planned,
-      entries: [{ role: "user", text: REPORT_TURN, attachment: null }],
-      places: [covers],
+      entries,
+      places: entries.map(() => covers),
       attachments: new Map(),
       topicStart: 0,
       leftOut: null,
@@ -1851,7 +1869,7 @@ export class DbAgentPort implements AgentPort {
     const text = openingText(said, null);
     if (text === null) return "empty";
     const { config } = this.deps;
-    const written = await this.deps.db.tx(async (t): Promise<{ errandId: string; late: boolean } | { refused: ErrandNext } | null> => {
+    const written = await this.deps.db.tx(async (t): Promise<{ errandId: string; late: boolean } | { refused: ErrandNext } | { page: true } | null> => {
       if (!(await lockConversation(t, run.conversationId))) return null;
       await lockAgentsOf(t, run.conversationId);
       const row = await t.query<{ status: string; interrupted: string | null; errand_id: string | null; errand_report: ReportKind | null }>(
@@ -1863,7 +1881,10 @@ export class DbAgentPort implements AgentPort {
       const e = await lockErrand(t, r.errand_id);
       if (!e || e.conversationId !== run.conversationId) return null;
       const side = run.agentId === e.initiatorId ? "initiator" : run.agentId === e.targetId ? "target" : null;
-      const runs = r.errand_report === "interim" ? e.state === "open" : e.state === "open" || e.state === "done";
+      // Milestone 2 (R1, D12): X's final runs on an ended errand too (admitted at the endpoint the ending froze).
+      const byObligation = reportsBuilt(this.deps.built) && side === "initiator" && (r.errand_report === "final" || r.errand_report === "late");
+      const runs =
+        r.errand_report === "interim" ? e.state === "open" : e.state === "open" || e.state === "done" || (byObligation && r.errand_report === "final" && e.state === "ended");
       if (side === null || !runs) return null;
       // Fix round 3, ruling 1: what Y's answer re-reads at its post (conversation.ts `errandRefusal`) — both switches, and `reach` for the
       // pair through the errand (X's own row with Y) — under the same locks, before the row is written. Either gone: no report; the run is
@@ -1877,10 +1898,18 @@ export class DbAgentPort implements AgentPort {
         this.deps.log.info({ metric: "errand_access_ended", at: "report", why: access }, "errand report: refused at its post; nothing written");
         return { refused: { errandId: e.id, ended } };
       }
+      // Milestone 2 (R1, D12): a page that is not its report's last (its endpoint short of what the run covers, `reportPlan`) writes no
+      // report: its text is the running summary, kept on the run (`errand_basis`) for the obligation's next page, queued at this run's end
+      // (engine.ts `reportEnded`). Only the last page's text is the report.
+      if (byObligation) {
+        const page = await t.query("update agent_runs set errand_basis = $2 where id = $1 and errand_thread_seq < covers_seq returning id", [run.id, text]);
+        if ((page.rowCount ?? 0) > 0) return { page: true };
+      }
       const added = await addReport(t, { errandId: e.id, side, kind: r.errand_report, text });
       return { errandId: e.id, late: added !== null && r.errand_report === "late" };
     });
     if (written === null) return "refused";
+    if ("page" in written) return "posted";
     if ("refused" in written) {
       await this.afterErrand(written.refused);
       return "refused";

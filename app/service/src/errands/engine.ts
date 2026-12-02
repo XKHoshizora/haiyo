@@ -1,11 +1,12 @@
 import type { EndedRuns } from "../agents/group-leave.ts";
+import { RUN_COLUMNS, toWireRun, type RunRow } from "../agents/runs.ts";
 import { lockAgentsOf } from "../agents/store.ts";
 import type { RunEnd } from "../agents/runtime/port.ts";
 import type { Tx } from "../db.ts";
-import type { QueueClamp } from "./basis.ts";
+import { BUILT, type Built, type QueueClamp } from "./basis.ts";
 import { unreadInThread } from "./loaders.ts";
 import type { RunEnded } from "./seams.ts";
-import { addDelivery, endErrand, lockErrand, queueTurn, requeueOnce, settleErrand, takeOwed } from "./store.ts";
+import { addDelivery, endErrand, lockErrand, oweFinal, queueTurn, refuseOwed, requeueOnce, settleErrand, takeOwed } from "./store.ts";
 import type { EndCause, ErrandRow, ErrandStep, Owed, QueuedTurn, ReportKind, RunErrand, Side } from "./types.ts";
 
 /**
@@ -66,7 +67,12 @@ export interface TurnPosted {
  * run's end). No routing check is ever asked at the cap. Under the cap nothing is queued here: what follows a turn under the cap is
  * routing (B7b, M2) — at M1 `turnsPerSide` is 1 and both sides are at their cap after Y's answer. Y's own report (B9y, M2) is not owed.
  */
-export async function postTurn(t: Tx, claim: { errandId: string; turn: number }, config: { errands: { turnsPerSide: number; lifetimeHours: number } }): Promise<TurnPosted> {
+export async function postTurn(
+  t: Tx,
+  claim: { errandId: string; turn: number },
+  config: { errands: { turnsPerSide: number; lifetimeHours: number } },
+  clamp: QueueClamp = {},
+): Promise<TurnPosted> {
   const e = await lockErrand(t, claim.errandId);
   const posted: TurnPosted = { errandId: claim.errandId, n: claim.turn, settled: false, queued: null };
   if (!e || e.state !== "open") return posted;
@@ -74,9 +80,36 @@ export async function postTurn(t: Tx, claim: { errandId: string; turn: number },
   if (e.initiatorTurns < cap || e.targetTurns < cap) return posted;
   posted.settled = await settleErrand(t, e.id, config.errands.lifetimeHours);
   if (!posted.settled) return posted;
+  // Milestone 2 (R1, D12): the final is an obligation fixed to the endpoint the settling froze (`oweFinals`), so a final queued later
+  // still covers exactly the thread to `end_seq`. Clamped (milestone 1), the final owed as before.
+  if (reportsBuilt(clamp.built)) {
+    posted.queued = await oweFinals(t, e.id, clamp);
+    return posted;
+  }
   const queued = await queueTurn(t, e.id, "initiator", "final");
   posted.queued = queued === "deferred" ? null : queued;
   return posted;
+}
+
+/**
+ * Milestone 2 (R1): whether X's reports go by obligation (D12: finals fixed to the frozen endpoint and admitted after an ending, read
+ * whole in pages with a running summary, a refusal recorded, retries per obligation) — with X's step (basis.ts `STEPS_BUILT`, or the
+ * `built` dependency a lane test lifts). False until I3's flip: milestone 1's reports, unchanged.
+ */
+export const reportsBuilt = (built?: Built): boolean => (built ?? BUILT).steps;
+
+/**
+ * Milestone 2 (R1, D12): after an ending or a settling (`end_seq` frozen; the caller holds S's row, L3, and the errand's), X's final owed
+ * by obligation (`oweFinal`: at `end_seq`, once, never after X's final is written) and queued when X has no run in S (`takeOwed`, under
+ * `clamp`). Only an errand that opened (a thread to report) and only once reports are built (`reportsBuilt`): clamped it writes nothing
+ * (milestone 1 owes no final after an ending). Y's final (R5) is not owed here yet. The run it queued, or null.
+ */
+export async function oweFinals(t: Tx, errandId: string, clamp: QueueClamp = {}): Promise<QueuedTurn | null> {
+  if (!reportsBuilt(clamp.built)) return null;
+  const e = await lockErrand(t, errandId);
+  if (!e || e.conversationId === null || e.openedAt === null) return null;
+  await oweFinal(t, e.id, "initiator");
+  return takeOwed(t, { agentId: e.initiatorId, conversationId: e.conversationId }, clamp);
 }
 
 /**
@@ -319,7 +352,102 @@ export const runEnded = (async (t: Tx, run: RunErrand, end: RunEnd, clamp: Queue
         break;
     }
   }
+  // Milestone 2 (R1, D12): an ending here (for a cause, or a turn lost twice) owes X's final at the frozen endpoint — unless X itself is
+  // what cannot run (paused, deleted, its model gone). Never from a report's own end. Clamped: nothing (`oweFinals`).
+  const xCannot = run.side === "initiator" && (cause === "paused" || cause === "deleted" || cause === "model" || cause === "too_long");
+  if (ended !== null && run.step !== "report" && !xCannot) queued ??= await oweFinals(t, e.id, clamp);
   const conversationId = run.step === "opening" ? e.ownConversationId : e.conversationId;
   if (conversationId !== null) queued ??= await takeOwed(t, { agentId: run.side === "initiator" ? e.initiatorId : e.targetId, conversationId }, clamp);
   return { queued, ended };
 }) satisfies RunEnded;
+
+/**
+ * Milestone 2 (R1, D12): the end of X's `final` or `late` report run once reports go by obligation (`reportsBuilt`; the port calls this in
+ * the run end's transaction in place of `runEnded`, which keeps milestone 1's rules for everything else). Under the errand's row:
+ * - a PAGE posted (its running summary on the run, `errand_basis`, its endpoint short of what it covers; durable, so also a run the process
+ *   lost after that post) → the obligation's next page queued (`nextPage`), whatever else the run's end says;
+ * - `done` (the report written, or nothing new for a late) → nothing more than what is owed of X there;
+ * - a FINAL refused for its owner's points (`no_quota`, admission) → recorded on its obligation (`refuseOwed`: refused, one try more,
+ *   at its endpoint) and, the first time only, A's line `no_summary` — never a `done` line, never a word of the Agent's: the card offers
+ *   「让 {X} 总结一下」, the owner's own run (store.ts `queueSummary`); that run refused again counts a try and says nothing more;
+ * - any other cause (paused, deleted, model gone) → `runEnded`'s rule for it (the errand ends if live; a final's `done` line while `done`);
+ * - its access ended → `runEnded`'s rule (a `done` errand stops listening, a final's `done` line);
+ * - lost or refused otherwise, while its errand still runs its kind (a final: `done` or `ended`; a late: `done`) → owed again at ITS OWN
+ *   endpoint (`covers_seq`, never S's later words) and revision, once per obligation (its earlier lost runs counted, `tries`; the errand's
+ *   `requeued` is not spent); the second loss → nothing more, and a final of a `done` errand closes with the `done` line.
+ * Then what is owed of X in S (`takeOwed`).
+ */
+export async function reportEnded(
+  t: Tx,
+  run: RunErrand & { id: string; report: "final" | "late"; side: "initiator" },
+  end: RunEnd,
+  clamp: QueueClamp = {},
+): Promise<RunEndedResult> {
+  const e = await lockErrand(t, run.errandId);
+  if (!e || e.conversationId === null) return { queued: null, ended: null };
+  const owedOfX = () => takeOwed(t, { agentId: e.initiatorId, conversationId: e.conversationId! }, clamp);
+  const page = await t.query<{ paged: boolean }>(
+    "select (errand_basis is not null and errand_thread_seq < covers_seq) as paged from agent_runs where id = $1",
+    [run.id],
+  );
+  if (page.rows[0]?.paged === true) return { queued: (await nextPage(t, run.id)) ?? (await owedOfX()), ended: null };
+  if (end.status === "done") return { queued: await owedOfX(), ended: null };
+  const cause = causeOf(end, run.step);
+  const final = run.report === "final";
+  if (cause === "money" && final) {
+    const before = await t.query("select 1 from errand_owed where errand_id = $1 and side = 'initiator' and kind = 'final' and refused_at is not null", [e.id]);
+    if ((await refuseOwed(t, run.id)) && (before.rowCount ?? 0) === 0) {
+      await addDelivery(t, { errandId: e.id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: "no_summary" });
+    }
+    return { queued: await owedOfX(), ended: null };
+  }
+  // (An ended errand's final that cannot run for another cause: the ending's line stands, no `done` line.)
+  if (cause !== null && e.state === "ended") return { queued: await owedOfX(), ended: null };
+  if (cause !== null || (end.status === "cancelled" && end.error === "access_ended")) return runEnded(t, run, end, clamp);
+  const runs = final ? e.state === "done" || e.state === "ended" : e.state === "done";
+  if (!runs) return { queued: await owedOfX(), ended: null };
+  // This obligation's lost runs, this one included: its runs share its endpoint (`covers_seq`); a posted page is no loss.
+  const lost = await t.query<{ n: number; covers: string | null }>(
+    `select count(*)::int as n, (select covers_seq::text from agent_runs where id = $1) as covers
+       from agent_runs p join agent_runs r on r.id = $1
+      where p.errand_id = r.errand_id and p.agent_id = r.agent_id and p.errand_step = 'report' and p.errand_report = r.errand_report
+        and p.covers_seq = r.covers_seq and p.status in ('failed', 'cancelled') and p.errand_basis is null`,
+    [run.id],
+  );
+  const n = lost.rows[0]?.n ?? 1;
+  if (n >= 2) {
+    if (final && e.state === "done") await addDelivery(t, { errandId: e.id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: "done" });
+    return { queued: await owedOfX(), ended: null };
+  }
+  await t.query(
+    `insert into errand_owed (errand_id, side, kind, revision, upto_seq, tries)
+     select r.errand_id, 'initiator', r.errand_report, r.errand_revision, r.covers_seq, $2 from agent_runs r where r.id = $1
+     on conflict do nothing`,
+    [run.id, n],
+  );
+  return { queued: await owedOfX(), ended: null };
+}
+
+/**
+ * Milestone 2 (R1, D12): the next page of the report obligation whose page run `runId` posted — a run of the same kind, Agent, owner,
+ * caller and lane (the owner's own press stays the owner's own), the same endpoint (`covers_seq`) and revision, queued in this transaction
+ * (its page begins where `runId`'s ended: loaders.ts `pageBefore`). Only while its errand still runs it (a final: `done` or `ended`; a late:
+ * `done`), its side's final not written, and that Agent has no run in S (the run that ended was its one). Null otherwise.
+ */
+async function nextPage(t: Tx, runId: string): Promise<QueuedTurn | null> {
+  const { rows } = await t.query<RunRow & { owner_id: string; conversation_id: string; errand_id: string; errand_report: "final" | "late" }>(
+    `insert into agent_runs as r (purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, covers_seq, call_seqs,
+                                  asker_ids, errand_id, errand_step, errand_report, errand_turn, errand_revision, errand_thread_seq)
+     select o.purpose, 'queued', o.conversation_id, o.agent_id, o.owner_id, o.caller_id, o.lane, o.triggered_by, o.covers_seq, '{}'::bigint[],
+            o.asker_ids, o.errand_id, 'report', o.errand_report, null, o.errand_revision, null
+       from agent_runs o join errands e on e.id = o.errand_id
+      where o.id = $1 and o.errand_step = 'report' and o.errand_report in ('final', 'late')
+        and (e.state = 'done' or (e.state = 'ended' and o.errand_report = 'final'))
+        and not exists (select 1 from errand_reports p where p.errand_id = e.id and p.side = 'initiator' and p.kind = 'final' and o.errand_report = 'final')
+        and not exists (select 1 from agent_runs a where a.agent_id = o.agent_id and a.conversation_id = o.conversation_id and a.status in ('queued', 'running'))
+     returning ${RUN_COLUMNS}, r.owner_id, r.conversation_id, r.errand_id, r.errand_report`,
+    [runId],
+  );
+  const r = rows[0];
+  return r ? { ownerId: r.owner_id, conversationId: r.conversation_id, run: toWireRun(r), errand: { step: r.errand_report, own: false, errandId: r.errand_id } } : null;
+}
