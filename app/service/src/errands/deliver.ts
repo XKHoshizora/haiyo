@@ -335,7 +335,11 @@ export async function deliver(deps: DeliverDeps, errandId: string): Promise<numb
     );
     const row = rows[0];
     if (!row) {
-      if (!republished && m2Wire(deps.built)) await republishCards(deps, errandId);
+      if (m2Wire(deps.built)) {
+        if (!republished) await republishCards(deps, errandId);
+        // Pushed: a claim's mark (`markCardsStale`) is let go. A crash before this line leaves it for the sweep (`deliverPending`).
+        await deps.db.query("delete from errand_marks where key = $1", [cardsStaleKey(errandId)]);
+      }
       return stored;
     }
     const done = await deliverOne(deps.db, row);
@@ -350,7 +354,11 @@ export async function deliver(deps: DeliverDeps, errandId: string): Promise<numb
   }
 }
 
-/** What the sweep delivers (A12): every errand with a row still pending, the oldest row first. How many messages were stored. */
+/**
+ * What the sweep delivers (A12): every errand with a row still pending, the oldest row first. How many messages were stored. Milestone 2
+ * (`m2Wire`; fix round 1, finding 2): then every errand a committed claim marked (`markCardsStale`) whose push a crash lost, its cards
+ * pushed (`deliver` lets the mark go).
+ */
 export async function deliverPending(deps: DeliverDeps): Promise<number> {
   if (!switchedOn(deps)) return 0;
   const { rows } = await deps.db.query<{ errand_id: string }>(
@@ -358,7 +366,28 @@ export async function deliverPending(deps: DeliverDeps): Promise<number> {
   );
   let stored = 0;
   for (const r of rows) stored += await deliver(deps, r.errand_id);
+  if (m2Wire(deps.built)) {
+    const marked = await deps.db.query<{ errand_id: string }>(
+      `select substr(key, ${CARDS_STALE.length + 1}) as errand_id from errand_marks where key like '${CARDS_STALE}%' order by key`,
+    );
+    for (const r of marked.rows) if (UUID.test(r.errand_id)) stored += await deliver(deps, r.errand_id);
+  }
   return stored;
+}
+
+const CARDS_STALE = "errand-cards-stale:";
+/** `errand_marks` key of an errand whose cards a committed change asks to be pushed again (`markCardsStale`). */
+export const cardsStaleKey = (errandId: string): string => `${CARDS_STALE}${errandId}`;
+
+/**
+ * Milestone 2 (S2 fix round 1, finding 2): errand `errandId`'s cards are to be pushed again — written in the transaction of a change they
+ * show that writes no delivery (a claim: its turns, `nextSide`, `consulting`; R3's post calls it there), so the push survives a crash
+ * between that commit and the run end's `deliver`: the sweep's `deliverPending` finds the mark, and `deliver` lets it go once pushed. One
+ * statement — none, writing nothing, until `m2Wire(built)`.
+ */
+export async function markCardsStale(t: Tx, errandId: string, built: Built = BUILT): Promise<void> {
+  if (!m2Wire(built)) return;
+  await t.query("insert into errand_marks (key) values ($1) on conflict (key) do nothing", [cardsStaleKey(errandId)]);
 }
 
 /**
