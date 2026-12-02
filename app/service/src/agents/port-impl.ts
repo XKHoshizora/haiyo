@@ -398,9 +398,12 @@ interface RunIdentity {
   run_producer: string;
   /** (S1 fix round 2) Admitted already: its billing written (`admitExternal`). */
   run_admitted: boolean;
-  /** Which preparer admitted it (`agent_runs.prepared_by`, migration 086); null while it is not admitted. */
+  /**
+   * Which preparer holds it (`agent_runs.prepared_by`, migration 086): written at its PLAN's first step, before anything is loaded (S2,
+   * carried K3), and with its admission; null while no preparer has planned it.
+   */
   run_prepared_by: string | null;
-  /** Offered to its product (S2): from then on no preparer touches it. */
+  /** Offered to its product (S2). */
   run_offered: boolean;
 }
 const RUN_IDENTITY =
@@ -408,11 +411,12 @@ const RUN_IDENTITY =
   "billing is not null as run_admitted, prepared_by as run_prepared_by, offered_at is not null as run_offered";
 
 /**
- * (S1 fix round 2, I3) Whether the external run's row, locked, is another preparer's — offered already, or admitted by a preparer that is not
- * `preparer` — so that nothing of it may be planned, admitted, served or ended here. An unadmitted, unoffered row is the preparer's that
- * holds its lock.
+ * (S1 fix round 2, I3; S2, carried K3) Whether the external run's row, locked, is another preparer's — held by a preparer that is not
+ * `preparer` (from its plan's first step: still loading, admitted, or offered by it), or offered with no preparer named — so that nothing
+ * of it may be planned, admitted, served or ended here. A row no preparer holds is the one's that holds its lock; a row `preparer` holds
+ * stays its own (its retry, its give-up, its re-offer once an offer expired).
  */
-const takenFrom = (row: RunIdentity, preparer: string): boolean => row.run_offered || (row.run_admitted && row.run_prepared_by !== preparer);
+const takenFrom = (row: RunIdentity, preparer: string): boolean => (row.run_prepared_by !== null ? row.run_prepared_by !== preparer : row.run_offered);
 /**
  * An external run's ticket is handed in by its caller (S2), never read by a claim: before anything of it is planned, admitted or ended, the
  * row locked must be exactly the ticket's — its Agent, its owner (the Agent's), its conversation — and of an external Agent (its frozen
@@ -1924,6 +1928,9 @@ export class DbAgentPort implements AgentPort {
         .tx(async (t) => {
           const { agent, state, errand } = await this.lockRun(t, run, "queued", standingSql);
           if (takenFrom(state as RunIdentity, preparer)) return { taken: true as const };
+          // (S2, carried K3) The row is this preparer's from here, BEFORE anything is loaded: a competing preparer (its own timeout or
+          // give-up included) finds it `taken` and ends nothing of a run still loading here.
+          if ((state as RunIdentity).run_prepared_by === null) await t.query("update agent_runs set prepared_by = $2 where id = $1", [run.id, preparer]);
           // The clock after the locks (S1 fix round 1): the day its prompt is dated is the one it is planned in.
           const now = new Date();
           const planned = await this.planIn(t, run, agent, state, errand, now, profileSource(profile), "queued");
@@ -2001,7 +2008,7 @@ export class DbAgentPort implements AgentPort {
    * A REFUSAL ends only a row NOT admitted (and so this preparer's, step 2): `endHere` from `queued`, its 留言 settled, the refusals on the
    * senders' messages and — `OthersLimit` — the owner's notice DUE (`external_notices_due`) written in this same transaction, so a crash
    * after commit loses neither; after commit it is announced, told, and the notice appended (`deliverNotices`). An admitted row refused is
-   * `withheld`: nothing served, nothing ended (its deadline's). Admitted: the run stays `queued`, `source` external with its billing, the
+   * `withheld`: the attempt rolled back whole (S2, K3), nothing served, nothing ended (its deadline's). Admitted: the run stays `queued`, `source` external with its billing, the
    * notes a social run was shown written, the read marker moved (published after commit). Nothing logged but metrics and ids.
    */
   private async admissionStep(
@@ -2030,8 +2037,10 @@ export class DbAgentPort implements AgentPort {
       if (takenFrom(state, preparer)) return { taken: true };
       const admitted = state.run_admitted;
       // Each way it ends: recorded here (`endHere` from `queued`), as `finish` records an in-site run's — only while it is not admitted.
-      const ended = async (o: { end: RunEnd; told?: Told; errandEnded?: ErrandNext | null }): Promise<Ended | { withheld: RunEnd }> => {
-        if (admitted) return { withheld: o.end };
+      // (S2, carried K3) An ADMITTED row refused is `withheld`, and everything this attempt wrote is rolled back (`Withheld`): an errand a
+      // check ended (`errandAdmits`), a call left as a 留言, a group's call taken out — nothing of a refusal outlives a withheld retry.
+      const ended = async (o: { end: RunEnd; told?: Told; errandEnded?: ErrandNext | null }): Promise<Ended> => {
+        if (admitted) throw new Withheld(o.end);
         const recordedEnd = await this.endHere(t, run, o.end, "queued");
         await settleWaitingRun(t, run.id);
         return { ...o, recordedEnd };
@@ -2100,6 +2109,12 @@ export class DbAgentPort implements AgentPort {
       // (S2, carried K1) The caller's offer of THIS admitted plan, under these locks, in this transaction: last.
       const offered = then ? await then(t, { billing, standing, agent }) : null;
       return { billing, read: marked && marked.readSeq > marked.previous ? marked.readSeq : null, offered };
+    }).catch((err: unknown) => {
+      if (!(err instanceof Withheld)) throw err;
+      // Rolled back: no 留言 was made, nobody is told.
+      waiting.refused = [];
+      waiting.waiting = [];
+      return { withheld: err.end };
     });
     // After commit: the 留言 a split made, their owner's notices (S4's, pushed after commit as at the offer), and the senders refused.
     if (waiting.refused.length > 0) this.actOnTold({ ...noneTold(), refused: waiting.refused });

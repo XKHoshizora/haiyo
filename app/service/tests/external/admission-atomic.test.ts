@@ -30,9 +30,9 @@ const quiet = { info: () => {}, warn: () => {}, error: () => {} };
 const POINT = 1_000_000n;
 
 /** A port of its own (a preparer: its own identity), with the external seam wired as it is once external Agents are switched on. */
-function port(o: { db?: Db; blobs?: BlobStore } = {}): DbAgentPort {
+function port(o: { db?: Db; blobs?: BlobStore; timeoutMs?: number } = {}): DbAgentPort {
   const seam = createWaitingSeam(standingSql, { push: { waitingLeft: () => {} }, log: quiet as never, db: app.deps.db });
-  const config: Config = { ...app.deps.config, external: seam } as Config;
+  const config: Config = { ...app.deps.config, ...(o.timeoutMs !== undefined ? { agentRunTimeoutMs: o.timeoutMs } : {}), external: seam } as Config;
   const { conversations, reads } = app.deps;
   return createAgentPort({ db: o.db ?? app.deps.db, config, blobs: o.blobs ?? app.deps.blobs, realtime: app.realtime, conversations, reads, log: quiet });
 }
@@ -194,20 +194,22 @@ describe("C3: the connection is read under lock, and every call is authorised be
 });
 
 describe("I3: a refusal ends only an unadmitted row of this preparer's", () => {
-  it("preparer B still reading the run's attachments; preparer A admits the run meanwhile: B ends nothing, and B serves nothing", async () => {
+  it("preparer B still reading the run's attachments (the run B's from its plan, S2 K3); preparer A meanwhile is taken: A ends nothing and serves nothing; B admits", async () => {
     const a = port();
     const { run } = await groupRun({ photo: true });
-    // B's attachment read waits for A's whole preparation (S2, K1: no plan is had but through `prepareExternalRun`).
+    // B's attachment read waits for A's whole attempt (S2, K1: no plan is had but through `prepareExternalRun`).
     const real = app.deps.blobs;
     let held = false;
+    let byA: unknown = null;
+    let meanwhile: unknown = null;
     const b = port({
       blobs: {
         ...real,
         get: async (key, range) => {
           if (!held) {
             held = true;
-            const byA = await a.prepareExternalRun(run, profileOf("claude_code"));
-            expect(byA.prepared).toBe(true);
+            byA = await a.prepareExternalRun(run, profileOf("claude_code"));
+            meanwhile = await runRow(run.id);
           }
           return real.get(key, range);
         },
@@ -215,10 +217,48 @@ describe("I3: a refusal ends only an unadmitted row of this preparer's", () => {
     });
     const byB = await b.prepareExternalRun(run, SEEING);
     expect(held).toBe(true);
-    expect(byB).toEqual({ prepared: false, taken: true });
+    expect(byA).toEqual({ prepared: false, taken: true });
+    expect(meanwhile).toMatchObject({ status: "queued", error: null, source: null });
+    expect(byB.prepared).toBe(true);
     expect(await runRow(run.id)).toMatchObject({ status: "queued", error: null, source: "external" });
-    // Admitted by A: B, asked again, is told it is taken — it serves nothing and writes nothing.
-    expect(await b.prepareExternalRun(run, profileOf("claude_code"))).toEqual({ prepared: false, taken: true });
+    // Admitted by B: A, asked again, is told it is taken — it serves nothing and writes nothing.
+    expect(await a.prepareExternalRun(run, profileOf("claude_code"))).toEqual({ prepared: false, taken: true });
+    expect(await runRow(run.id)).toMatchObject({ status: "queued", error: null, source: "external" });
+  });
+
+  it("(S2, carried K3) a competing preparer's TIMEOUT cannot end a still-loading run: A reads the photo; B, whose own read fails, is taken at its plan and ends nothing; A admits", async () => {
+    const real = app.deps.blobs;
+    const { run } = await groupRun({ photo: true });
+    // B's read never answers within B's time: were B to load, its timeout would give up and end the run `busy` (the I3 sequence).
+    const b = port({
+      timeoutMs: 100,
+      blobs: {
+        ...real,
+        get: async (key, range) => {
+          await new Promise((r) => setTimeout(r, 1_000));
+          return real.get(key, range);
+        },
+      },
+    });
+    // (Read back outside the double: a failure inside a blob read is the read's.)
+    let byB: unknown = null;
+    let meanwhile: unknown = null;
+    const a = port({
+      blobs: {
+        ...real,
+        get: async (key, range) => {
+          if (byB === null) {
+            byB = await b.prepareExternalRun(run, SEEING);
+            meanwhile = await runRow(run.id);
+          }
+          return real.get(key, range);
+        },
+      },
+    });
+    const byA = await a.prepareExternalRun(run, SEEING);
+    expect(byB).toEqual({ prepared: false, taken: true });
+    expect(meanwhile).toMatchObject({ status: "queued", error: null, source: null });
+    expect(byA.prepared).toBe(true);
     expect(await runRow(run.id)).toMatchObject({ status: "queued", error: null, source: "external" });
   });
 });

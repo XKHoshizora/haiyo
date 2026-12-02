@@ -137,6 +137,30 @@ describe("an external Agent's errand opening (I2)", () => {
   });
 });
 
+describe("(S2, carried K3) an admitted retry that is withheld ends nothing", () => {
+  it("an external opening admitted by preparer P; errands switched off, P's retry of the admission is withheld — the run queued and admitted, its errand NOT ended", async () => {
+    const on = port();
+    const ext = await opening(true);
+    await errandAsks(ext.id);
+    const prepared = await on.prepareExternalRun(ext, profileOf("claude_code"), "preparer-p");
+    if (!prepared.prepared) throw new Error(`not prepared: ${JSON.stringify(prepared)}`);
+    const { rows: before } = await db.query<{ id: string; state: string }>("select e.id, e.state from errands e join agent_runs r on r.errand_id = e.id where r.id = $1", [ext.id]);
+    // The same preparer, errands now off (`switch`): a run not admitted would end with its errand; this one is admitted.
+    const config: Config = { ...app.deps.config, errands: { ...app.deps.config.errands, enabled: false }, social: { ...app.deps.config.social, enabled: true } };
+    const { db: pool, blobs, conversations, reads } = app.deps;
+    const off = createAgentPort({ db: pool, config, blobs, realtime: app.realtime, conversations, reads, log: quiet, errands });
+    expect(await off.admitExternalRun(ext, prepared.plan.admit, "preparer-p")).toEqual({ admitted: false, withheld: { status: "cancelled", error: "access_ended" } });
+    const c = new pg.Client({ connectionString: testDatabaseUrl() });
+    await c.connect();
+    try {
+      expect((await c.query("select state from errands where id = $1", [before[0]!.id])).rows).toEqual([{ state: before[0]!.state }]);
+      expect((await c.query("select status, source, interrupted from agent_runs where id = $1", [ext.id])).rows).toEqual([{ status: "queued", source: "external", interrupted: null }]);
+    } finally {
+      await c.end();
+    }
+  });
+});
+
 /** An open errand of A's X toward Y, and X's FINAL report queued (its own loader: `reportPlan`); X external or in-site. */
 async function report(external: boolean): Promise<RunTicket & { people: string[] }> {
   const a = await signUp(app, `exrp${++n}x${Math.floor(Math.random() * 1e6)}`);
