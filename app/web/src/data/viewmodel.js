@@ -978,6 +978,16 @@ export function companyLine(x, name) {
 }
 
 /**
+ * A card's own `external` (`{agentId, product, processor}`, S8) when it is about the participant the card names (fix round 1, finding 2),
+ * else null: its `agentId` is that participant's `id`, or — the participant sent without an id — any Agent but `other`, the card's other
+ * end (the conversation's own Agent, of whom the card's `external` may speak instead).
+ */
+export function cardExternalFor(raw, id, other = null) {
+  if (!raw || typeof raw !== "object" || typeof raw.agentId !== "string") return null;
+  return (typeof id === "string" ? raw.agentId === id : raw.agentId !== other) ? raw : null;
+}
+
+/**
  * THE one helper of the mark wherever an Agent is named to a person (§3.5; W1 carried K1) — headers, member lists and rosters, bylines,
  * the mention picker, cards, errand cards: `raw` (a card's or a profile's own `external`) first, else what this page knows of Agent `id`
  * (its view's `external`); null for an in-site Agent or a person.

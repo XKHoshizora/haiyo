@@ -16,7 +16,7 @@ import {
   receivedWhy,
 } from "../data/errandCopy.js";
 import { nameOf } from "../state/selectors.js";
-import { companyLine, externalOf } from "../data/viewmodel.js";
+import { cardExternalFor, companyLine, externalOf } from "../data/viewmodel.js";
 import { ErrandHead, ThreadLink } from "./ErrandCard.jsx";
 
 /** A name of `askedBy` as the service sends it: the display name itself, or a principal-like object with one. */
@@ -63,9 +63,12 @@ export function ErrandReceivedCard({ msg, conv }) {
   const open = card.state !== "ended";
   const link = s && (ending ? ending.link : true);
   // X external (§3.5, "beside the initiator in errand_received"; W1 carried K1): its mark, and the company line of the card's `external`.
+  // (The card's `external` only when it is X's, never Y's — this conversation's Agent — said of X: fix round 1, finding 2.)
   const visitor = card.askedBy?.agent && typeof card.askedBy.agent === "object" ? card.askedBy.agent : null;
-  const x = externalOf(state, typeof visitor?.id === "string" ? visitor.id : typeof card.external?.agentId === "string" ? card.external.agentId : null, visitor?.external ?? card.external);
-  const company = companyLine(card.external, names.x);
+  const visitorId = typeof visitor?.id === "string" ? visitor.id : null;
+  const xExternal = cardExternalFor(card.external, visitorId, conv.agentId ?? null);
+  const x = externalOf(state, visitorId ?? xExternal?.agentId ?? null, visitor?.external ?? xExternal);
+  const company = companyLine(xExternal, names.x);
   return (
     <li className="msg-memory errand-row" data-msg={msg.id}>
       <div className="errand-face errand-received-card">

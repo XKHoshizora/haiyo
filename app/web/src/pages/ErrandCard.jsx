@@ -36,7 +36,7 @@ import { Check, ChevronRight, Info, Lock, X } from "../icons.js";
 import { isMyAgent, nameOf } from "../state/selectors.js";
 import { socialOn } from "../state/social.js";
 import { Avatar, Btn, ExternalMark, IconBtn, TextLink } from "../ui/primitives.jsx";
-import { companyLine, externalOf } from "../data/viewmodel.js";
+import { cardExternalFor, companyLine, externalOf } from "../data/viewmodel.js";
 import { VAULTED } from "./ShownNotes.jsx";
 import { Dots, useDecision } from "./AgentChatBits.jsx";
 
@@ -357,9 +357,11 @@ export function ErrandCard({ msg, conv }) {
   // Y as A may find Y now, or else by the name stored with the errand (`targetName`); with neither, nothing to name: not drawn.
   if (!drawn) return null;
   const names = cardNames(state, conv, card);
-  // Y external (§3.5; W1 carried K1): its mark beside it, and the company line — the card's own `external` ({agentId, product, processor}).
-  const targetExternal = externalOf(state, typeof card.target?.id === "string" ? card.target.id : null, card.target?.external ?? card.external);
-  const company = companyLine(card.external, names.y);
+  // Y external (§3.5; W1 carried K1): its mark beside it, and the company line — the card's own `external` ({agentId, product, processor})
+  // only when it is Y's, never X's (this conversation's Agent) said of Y (fix round 1, finding 2).
+  const yExternal = cardExternalFor(card.external, typeof card.target?.id === "string" ? card.target.id : null, conv.agentId ?? null);
+  const targetExternal = externalOf(state, typeof card.target?.id === "string" ? card.target.id : null, card.target?.external ?? yExternal);
+  const company = companyLine(yExternal, names.y);
   const notes = notesOf(card);
   const vaultCount = notes.filter((n) => n.vault).length;
   const memoryCount = notes.length - vaultCount;
