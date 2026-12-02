@@ -1004,6 +1004,24 @@ describe("R1 fix round 2: a report obligation goes only with its post or a recor
       expect((await linesOf(t0.errand.id)).map((l) => l.code)).toEqual(["done"]);
     }
   });
+
+  test("R2, carried C5: the lifted sweep with a switch off keeps the target's report obligations whose endpoint is null (legacy rows: through the errand's end), and drops its other rows", async () => {
+    const t0 = await thread("c5");
+    await db.tx(async (t) => {
+      await lockConversation(t, t0.s);
+      await settleErrand(t, t0.errand.id, 72);
+      await oweFinal(t, t0.errand.id, "initiator");
+    });
+    // Legacy target rows, no endpoint: a final and a late (Y's, R5's to refuse with B's line); and an answer, which goes.
+    await db.query("insert into errand_owed (errand_id, side, kind, revision) values ($1, 'target', 'final', 0), ($1, 'target', 'late', 0), ($1, 'target', 'answer', 0)", [t0.errand.id]);
+    const off = { ...config(), errands: { ...config().errands, enabled: false } };
+    await sweep({ db, config: off, log, built: LIFTED, notesPass: () => {}, post: async () => {} });
+    expect((await oweds(db, t0.errand.id)).map((o) => [o.side, o.kind, o.uptoSeq, o.refusedAt !== null])).toEqual([
+      ["initiator", "final", (await readErrand(db, t0.errand.id))!.endSeq, true],
+      ["target", "final", null, false],
+      ["target", "late", null, false],
+    ]);
+  });
 });
 
 describe("R1 fix round 2, finding 2: real settlement owes the final at end_seq (lifted)", () => {
