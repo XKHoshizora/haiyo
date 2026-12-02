@@ -11,8 +11,8 @@ import type { Notifier } from "../push/notify.ts";
 import { addContact } from "../social/agent-contacts.ts";
 import type { SocialEvents } from "../social/events.ts";
 import { closedBySubject, reach } from "../social/reach.ts";
-import { acceptedPrefix, basisHash, lockContacts, lockForPost, lockMemoryOf } from "./basis.ts";
-import { deliverCardIn, publishDelivered, republishCards, type DeliverDeps } from "./deliver.ts";
+import { acceptedPrefix, basisHash, lockContacts, lockForPost, lockMemoryOf, type Built } from "./basis.ts";
+import { closeOpenedErrand, deliverCardIn, publishDelivered, republishCards, type DeliverDeps } from "./deliver.ts";
 import { guardHit, guardState, reveals, type GuardDeps, type GuardItem } from "./guard.ts";
 import type { AfterCommit } from "./seams.ts";
 import { addDelivery, cardVersion, countMessage, endErrand, errandOfRun, lockErrand, owe, queueTurn, readErrand, stopListening, takeOwed, touchErrand } from "./store.ts";
@@ -53,6 +53,8 @@ export interface PostDeps {
   realtime?: DeliverDeps["realtime"];
   /** The service's clock (ms), the hold window's. Default `Date.now`. */
   now?: () => number;
+  /** Errands milestone 2 (basis.ts; absent: the constants): End's closing (`closeOpenedErrand`) only once built. */
+  built?: Built;
 }
 
 /**
@@ -306,6 +308,8 @@ export async function endThread(deps: PostDeps, errandId: string, byId: string):
     const e = await lockErrand(t, errandId);
     if (!e || e.state !== "open" || e.conversationId !== s) return "not_found";
     ended = await endErrand(t, errandId, "cancelled", { by: byId });
+    // Milestone 2 (D12; S2 fix round 2, #1): the closing's obligations and B's line in End's own transaction — nothing until built.
+    await closeOpenedErrand(t, errandId, { line: byId === head.ownerId ? "ended_b" : null, ...(deps.built ? { built: deps.built } : {}) });
     return "ended";
   });
   if (outcome === "ended") {

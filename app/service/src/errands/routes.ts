@@ -45,6 +45,8 @@ export function registerErrandRoutes(app: FastifyInstance): void {
     push: app.push,
     realtime: app.realtime,
     afterCommit: (errandId, o) => app.deps.errands.afterCommit(errandId, o),
+    // Errands milestone 2 (`Deps.built`): End's closing (opening.ts `endThread` → deliver.ts `closeOpenedErrand`) once built.
+    built: app.deps.built,
   });
 
   /** 撤回: A, while the errand is `drafting` or `holding` (opening.ts `withdraw`). */

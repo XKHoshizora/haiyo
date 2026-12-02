@@ -11,7 +11,7 @@ import { AGENT_CARD_COLUMNS, agentCardOf, type AgentCard, type AgentCardRow } fr
 import { discoverableSql } from "../social/reach.ts";
 import { BUILT, type Built } from "./basis.ts";
 import { guardHit } from "./guard.ts";
-import { bumpVersion } from "./store.ts";
+import { bumpVersion, oweFinal } from "./store.ts";
 import { withoutLinksAndCalls } from "./text.ts";
 import type { DeliveryKind, EndCause, EndReason, ErrandCardM2, ErrandState, Fuse, LineCode, ReceivedCardM2, ReportKind, Side, VaultCardWire as FrozenVaultCardWire } from "./types.ts";
 
@@ -525,6 +525,35 @@ export async function addAsksYou(t: Tx, errandId: string, seq: number, built: Bu
     [errandId, seq],
   );
   if ((rowCount ?? 0) === 0) return false;
+  await bumpCard(t, errandId, built);
+  return true;
+}
+
+/**
+ * Milestone 2 (D12, §4; S2 fix round 2, #1): what an errand's closing owes, in the transaction that closed it, AFTER the statement that
+ * ended or settled it (store.ts `endErrand` / `settleErrand`: the state, `end_seq` frozen, A's line) — the ONE writer of the closing's
+ * obligations and B's line. For an errand that opened (`opened_at`; else nothing: no S was ever made, nobody is owed a final):
+ *  - X's final owed (`oweFinal`, fixed to `end_seq`), and for a two-owner thread Y's final too (one final per owner; a same-owner thread
+ *    has one in all, X's);
+ *  - for a two-owner thread, B's closing line `line` (`addTargetLine`; null: none — B pressed End, and `ended_b` names A as the one who
+ *    ended it);
+ *  - the cards made visible (`bumpCard`).
+ * A's line (written by `endErrand`) and B's are then held by `deliver` until that side's final report or its recorded refusal
+ * (`CLOSING_HELD`): the obligation is in the same commit as the line, so no delivery can see one without the other. True iff the errand
+ * opened and the obligations were written. The caller holds the errand's row (End: S → both Agents → the errand). None of its statements
+ * — nothing written, false — until `m2Wire(built)`: as shipped End is milestone 1's.
+ */
+export async function closeOpenedErrand(t: Tx, errandId: string, o: { line: TargetLineCode | null; built?: Built }): Promise<boolean> {
+  const built = o.built ?? BUILT;
+  if (!m2Wire(built)) return false;
+  const { rows } = await t.query<{ two: boolean }>("select target_owner_id <> owner_id as two from errands where id = $1 and opened_at is not null", [errandId]);
+  const e = rows[0];
+  if (!e) return false;
+  await oweFinal(t, errandId, "initiator");
+  if (e.two) {
+    await oweFinal(t, errandId, "target");
+    if (o.line !== null) await addTargetLine(t, errandId, o.line, built);
+  }
   await bumpCard(t, errandId, built);
   return true;
 }

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { ERRAND_LINES } from "../src/conversations/system.ts";
 import type { Built } from "../src/errands/basis.ts";
 import type { Db } from "../src/db.ts";
-import { addAsksYou, addTargetLine, bumpCard, cardPushKey, deliver, deliverPending, errandWireOf, markCardPush, ownerCardOf, type DeliverDeps } from "../src/errands/deliver.ts";
+import { addAsksYou, addTargetLine, bumpCard, cardPushKey, closeOpenedErrand, deliver, deliverPending, errandWireOf, markCardPush, ownerCardOf, type DeliverDeps } from "../src/errands/deliver.ts";
 import { addDelivery, addReport, claimTurn, endErrand, oweFinal, queueSummary, readErrand } from "../src/errands/store.ts";
 import { exactTs } from "../src/memory/write.ts";
 import { insertMessage, MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage } from "../src/messages/model.ts";
@@ -221,9 +221,7 @@ describe("fix round 1, finding 1: a closing line waits for its side's final or i
     const e = s.errand.id;
     await db.tx(async (t) => {
       await endErrand(t, e, "cancelled", { by: a.id });
-      await addTargetLine(t, e, "ended_b", LIFTED);
-      await oweFinal(t, e, "initiator");
-      await oweFinal(t, e, "target");
+      expect(await closeOpenedErrand(t, e, { line: "ended_b", built: LIFTED })).toBe(true);
     });
     await deliver(deps(LIFTED), e);
     expect(await shown(s.own)).toEqual([]);
@@ -482,6 +480,26 @@ describe("as shipped (the clamp not lifted): milestone 1's wire, key for key", (
     expect(statements).toEqual([]);
     expect((await db.query("select count(*)::int as n from errand_deliveries where errand_id = $1 and kind = 'line'", [s.errand.id])).rows[0]).toEqual({ n: 0 });
     expect(await marks()).toBe(before);
+  });
+
+  test("fix round 2, #1: End through the real route: no obligation, no B line, A's line delivered at once (milestone 1)", async () => {
+    const s = await delivered();
+    expect((await api(app, a, "POST", `/api/errands/${s.errand.id}/end`, {})).status).toBe(200);
+    await app.deps.errands.idle();
+    expect((await db.query("select count(*)::int as n from errand_owed where errand_id = $1", [s.errand.id])).rows[0]).toEqual({ n: 0 });
+    expect((await db.query("select owner_id, code from errand_deliveries where errand_id = $1 and kind = 'line'", [s.errand.id])).rows).toEqual([{ owner_id: a.id, code: "ended_self" }]);
+    expect((await rawMessages(s.own)).filter((m) => m.body.event === "errand_line").map((m) => m.body.code)).toEqual(["ended_self"]);
+  });
+
+  test("fix round 2, #1: closeOpenedErrand writes nothing before any statement", async () => {
+    const s = await delivered();
+    const statements: string[] = [];
+    await db.tx(async (t) => {
+      await endErrand(t, s.errand.id, "cancelled", { by: a.id });
+      const spy = new Proxy(t, { get: (o, k) => (k === "query" ? (sql: string, p?: unknown[]) => (statements.push(sql), o.query(sql, p)) : Reflect.get(o, k)) });
+      expect(await closeOpenedErrand(spy, s.errand.id, { line: "ended_b" })).toBe(false);
+    });
+    expect(statements).toEqual([]);
   });
 
   test("S's errand in sync: no consulting", async () => {

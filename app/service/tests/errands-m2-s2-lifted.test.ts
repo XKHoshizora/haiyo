@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { bumpCard } from "../src/errands/deliver.ts";
-import { addDelivery, claimTurn, readErrand } from "../src/errands/store.ts";
+import { addDelivery, addReport, claimTurn, readErrand, refuseOwed } from "../src/errands/store.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 import { seedErrand } from "./helpers/errands.ts";
@@ -72,8 +72,7 @@ test("#7: lifted, the owners' pushes (first delivery and the push after a claim)
   for (const c of pushedB) expect(m2(c, B_M2)).toBe(true);
 
   // Sync and the page: the same.
-  for (const [who, event, keys] of [[a, "errand", A_M2], [b, "errand_received", B_M2]] as const) {
-    const view = (await api(app, who, "GET", "/api/sync")).json as { messages: Wire[]; conversations: Array<{ id: string; errand?: Record<string, unknown> }> };
+  for (const [who, event, keys] of [[a, "errand", A_M2], [b, "errand_received", B_M2]] as const) {    const view = (await api(app, who, "GET", "/api/sync")).json as { messages: Wire[]; conversations: Array<{ id: string; errand?: Record<string, unknown> }> };
     const cards = cardsIn(view.messages, event);
     expect(cards.length).toBe(1);
     for (const c of cards) expect(m2(c, keys)).toBe(true);
@@ -84,4 +83,82 @@ test("#7: lifted, the owners' pushes (first delivery and the push after a claim)
     const entry = (await api(app, who, "GET", `/api/conversations/${s.s}`)).json as { errand?: Record<string, unknown> };
     expect(entry.errand).toHaveProperty("consulting", null);
   }
+});
+
+// ---------- #1: End's closing (closeOpenedErrand), through the real route POST /api/errands/:id/end. The test writes no obligation and no
+// line: only what the R lane would (a final report, a recorded refusal).
+
+/** An opened thread with both cards delivered through the service. */
+async function opened(o: { sameOwner?: boolean } = {}) {
+  const s = await seedErrand(app, o.sameOwner ? { a, state: "open", nextSide: "target" } : { a, b, state: "open", nextSide: "target" });
+  await db.tx(async (t) => {
+    await addDelivery(t, { errandId: s.errand.id, ownerId: a.id, agentId: s.x, kind: "card" });
+    if (!o.sameOwner) await addDelivery(t, { errandId: s.errand.id, ownerId: b.id, agentId: s.y, kind: "received" });
+  });
+  app.deps.errands.afterCommit(s.errand.id);
+  await app.deps.errands.idle();
+  return s;
+}
+const owed = async (errandId: string) =>
+  (await db.query<{ side: string; kind: string }>("select side, kind from errand_owed where errand_id = $1 order by side", [errandId])).rows;
+/** The closing lines and reports delivered to `ownerId`, in order. */
+const shownTo = async (errandId: string, ownerId: string) =>
+  (
+    await db.query<{ what: string }>(
+      `select case when d.kind = 'report' then 'report' else d.code end as what
+         from errand_deliveries d join messages m on m.id = d.message_id
+        where d.errand_id = $1 and d.owner_id = $2 and d.kind in ('line', 'report') order by m.seq`,
+      [errandId, ownerId],
+    )
+  ).rows.map((r) => r.what);
+const lines = async (errandId: string) =>
+  (await db.query<{ owner_id: string; code: string }>("select owner_id, code from errand_deliveries where errand_id = $1 and kind = 'line' order by code", [errandId])).rows;
+
+test("#1: A presses End on an opened two-owner thread: both finals owed and B's ended_b written in End's transaction; each line follows its side's final or refusal", async () => {
+  const s = await opened();
+  const before = Number((await db.query<{ v: string }>("select version::text as v from errands where id = $1", [s.errand.id])).rows[0]!.v);
+  expect((await api(app, a, "POST", `/api/errands/${s.errand.id}/end`, {})).status).toBe(200);
+  await app.deps.errands.idle();
+  expect(await owed(s.errand.id)).toEqual([{ side: "initiator", kind: "final" }, { side: "target", kind: "final" }]);
+  expect(await lines(s.errand.id)).toEqual([{ owner_id: b.id, code: "ended_b" }, { owner_id: a.id, code: "ended_self" }]);
+  expect(Number((await db.query<{ v: string }>("select version::text as v from errands where id = $1", [s.errand.id])).rows[0]!.v)).toBeGreaterThan(before);
+  // Held: neither line before its final.
+  expect(await shownTo(s.errand.id, a.id)).toEqual([]);
+  expect(await shownTo(s.errand.id, b.id)).toEqual([]);
+  // The sweep takes both obligations (each final run queued): still held.
+  await app.errandsSweep.run();
+  const finals = (await db.query<{ id: string; agent_id: string }>("select id, agent_id from agent_runs where errand_id = $1 and errand_report = 'final' and status = 'queued'", [s.errand.id])).rows;
+  expect(finals.map((r) => r.agent_id).sort()).toEqual([s.x, s.y].sort());
+  expect(await shownTo(s.errand.id, a.id)).toEqual([]);
+  expect(await shownTo(s.errand.id, b.id)).toEqual([]);
+  // X's final written (R1's part): A's report, then A's line. B's still waits.
+  await db.tx((t) => addReport(t, { errandId: s.errand.id, side: "initiator", kind: "final", text: "谈到这里" }));
+  app.deps.errands.afterCommit(s.errand.id);
+  await app.deps.errands.idle();
+  expect((await shownTo(s.errand.id, a.id)).slice(0, 2)).toEqual(["report", "ended_self"]);
+  expect(await shownTo(s.errand.id, b.id)).toEqual([]);
+  // Y's final run refused at its admission (R5's part: `refuseOwed`, the run ended): B's line released.
+  const yRun = finals.find((r) => r.agent_id === s.y)!.id;
+  await db.tx(async (t) => {
+    expect(await refuseOwed(t, yRun)).toBe(true);
+    await t.query("update agent_runs set status = 'cancelled', finished_at = now() where id = $1", [yRun]);
+  });
+  app.deps.errands.afterCommit(s.errand.id);
+  await app.deps.errands.idle();
+  expect(await shownTo(s.errand.id, b.id)).toEqual(["ended_b"]);
+});
+
+test("#1: B presses End: both finals owed, no ended_b (it names A as the one who ended); a same-owner thread owes X's final alone, no B line", async () => {
+  const s = await opened();
+  expect((await api(app, b, "POST", `/api/errands/${s.errand.id}/end`, {})).status).toBe(200);
+  await app.deps.errands.idle();
+  expect(await owed(s.errand.id)).toEqual([{ side: "initiator", kind: "final" }, { side: "target", kind: "final" }]);
+  expect(await lines(s.errand.id)).toEqual([{ owner_id: a.id, code: "ended_other" }]);
+  expect(await shownTo(s.errand.id, a.id)).toEqual([]);
+
+  const same = await opened({ sameOwner: true });
+  expect((await api(app, a, "POST", `/api/errands/${same.errand.id}/end`, {})).status).toBe(200);
+  await app.deps.errands.idle();
+  expect(await owed(same.errand.id)).toEqual([{ side: "initiator", kind: "final" }]);
+  expect(await lines(same.errand.id)).toEqual([{ owner_id: a.id, code: "ended_self" }]);
 });

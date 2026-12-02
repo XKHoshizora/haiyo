@@ -83,6 +83,7 @@ export function createErrands(deps: ErrandsServiceDeps): Errands {
     ...(deps.realtime ? { realtime: deps.realtime } : {}),
     ...(deps.push ? { push: deps.push } : {}),
     ...(deps.social ? { social: deps.social } : {}),
+    ...(deps.built ? { built: deps.built } : {}),
   };
   /** The hold timer: the post of a held opening at its `hold_until` on the service's clock; one found early is tried again shortly. */
   const held = (errandId: string, holdUntil: Date): void => {
