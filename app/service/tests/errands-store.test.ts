@@ -191,9 +191,15 @@ describe("queueTurn and takeOwed", () => {
         not_before: null,
       });
       expect(q).toEqual({ ownerId: initiator ? a.id : ownerB, conversationId: where, run: { id: runs[0]!.id, status: "queued", retryable: false }, errand: { step: marker, own, errandId: e.id } });
-      // The marker is cleared in the same transaction.
+      // The marker is cleared in the same transaction — but (lifted, R3 carried K1) a final or a late is a report obligation: never deleted
+      // by its ticket, bound instead to what the run covers (its endpoint and delivery key), and owed until its report or a told refusal.
       const after = (await readErrand(db, e.id))!;
-      expect([after.initiatorOwed, after.targetOwed]).toEqual([null, null]);
+      const report = marker === "final" || marker === "late";
+      expect([after.initiatorOwed, after.targetOwed]).toEqual([report ? marker : null, null]);
+      if (report) {
+        const bound = await db.query<{ upto: string }>("select upto_seq::text as upto from errand_owed where errand_id = $1 and kind = $2", [e.id, marker]);
+        expect(bound.rows).toEqual([{ upto: String(covers) }]);
+      }
     });
   }
 
