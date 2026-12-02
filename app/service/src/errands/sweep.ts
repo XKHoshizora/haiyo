@@ -9,7 +9,7 @@ import { clampParams, heldBackSql, queueClamp, type Built, type QueueClamp } fro
 import { deliverPending, republishCards, type DeliverDeps } from "./deliver.ts";
 import { refuseReports, reportsBuilt } from "./engine.ts";
 import type { AfterCommit } from "./seams.ts";
-import { addDelivery, endErrand, lockErrand, owedSql, requeueOnce, takeOwed } from "./store.ts";
+import { addDelivery, bindTargetReports, endErrand, lockErrand, owedSql, requeueOnce, takeOwed } from "./store.ts";
 import type { EndCause, EndReason, ErrandRow, Side } from "./types.ts";
 
 /**
@@ -251,6 +251,9 @@ async function notesPasses(deps: SweepDeps, swept: Swept): Promise<void> {
  * untouched, until Y's reports are built. Clamped: the statement as before.
  */
 async function owedRuns(deps: SweepDeps, swept: Swept): Promise<void> {
+  // (R2 fix round 2, F2: lifted, a legacy target report row is bound to its errand's endpoint first — guarded by the table from then on —
+  // and never taken, here or by any `takeOwed`: store.ts `bindTargetReports`, `LIFTED_RUNNABLE`.)
+  if (reportsBuilt(deps.built)) await bindTargetReports(deps.db);
   const target = reportsBuilt(deps.built) ? "o.side = 'target' and o.kind not in ('final', 'late')" : "o.side = 'target'";
   const { rows } = await deps.db.query<{ agent_id: string; conversation_id: string }>(
     `select distinct x.agent_id, x.conversation_id from (

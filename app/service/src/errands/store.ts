@@ -68,11 +68,32 @@ const runnableOwedSql = (side: Side, lifted = false): string =>
      and not ${heldBackSql("o.kind", "$3::int", "$4::boolean")} order by strpos('${RANK_TEXT}', o.kind) limit 1)`;
 
 /**
- * Once reports go by obligation (milestone 2; clamped none of this is said, milestone 1's statement exactly): no run takes an obligation
- * whose report is written and on its way to its owner (`report_id` named: R2 fix round 2, F1 — it goes in the transaction that stores that
- * report's message, deliver.ts `storeDelivery`; another run of it would be a second report).
+ * Once reports go by obligation (milestone 2; clamped none of this is said, milestone 1's statement exactly): no run takes
+ *  - an obligation whose report is written and on its way to its owner (`report_id` named: R2 fix round 2, F1 — it goes in the
+ *    transaction that stores that report's message, deliver.ts `storeDelivery`; another run of it would be a second report);
+ *  - the target's report obligations, `final` and `late` (R2 fix round 2, F2; carried C5): Y's reports are not built (R5), so a run of one
+ *    would be refused at its admission and queued again at every run end — and taking one deletes it (the ticket takes its marker), a row
+ *    with no endpoint unguarded by the table. So it is never the marker: another obligation of Y's in that conversation (another errand's
+ *    answer), Y's own run's end, the sweep — none selects it, so none deletes it. It stays owed, bound to its errand's endpoint
+ *    (`bindTargetReports`), until its discharge.
  */
-const LIFTED_RUNNABLE = (_side: Side): string => " and o.report_id is null";
+const LIFTED_RUNNABLE = (side: Side): string => ` and o.report_id is null${side === "target" ? " and o.kind not in ('final', 'late')" : ""}`;
+
+/**
+ * R2 fix round 2, F2 (carried C5): once reports go by obligation, every target report obligation (`final`, `late`) with no endpoint — a
+ * legacy row — on a `done` or `ended` errand is BOUND to its errand's frozen endpoint (`end_seq`; an errand settled before 082 froze none:
+ * S's last seq, what milestone 1 would have covered), so that migration 082's trigger guards it from then on: it leaves the owed state only
+ * by its report or a told refusal (R5's, to B). Never run (`LIFTED_RUNNABLE`). One statement; how many were bound. The sweep's (`owedRuns`).
+ */
+export async function bindTargetReports(q: Queryable): Promise<number> {
+  const { rowCount } = await q.query(
+    `update errand_owed o set upto_seq = coalesce(e.end_seq, (select coalesce(max(m.seq), 0) from messages m where m.conversation_id = e.conversation_id))
+       from errands e
+      where e.id = o.errand_id and o.side = 'target' and o.kind in ('final', 'late') and o.upto_seq is null
+        and e.state in ('done', 'ended') and e.conversation_id is not null`,
+  );
+  return rowCount ?? 0;
+}
 
 type Raw = Record<string, any>;
 

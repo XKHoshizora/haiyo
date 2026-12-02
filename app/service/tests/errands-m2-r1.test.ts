@@ -18,7 +18,7 @@ import { sweep } from "../src/errands/sweep.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { seedErrand, setOwed, type SeededErrand } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
@@ -1044,11 +1044,79 @@ describe("R1 fix round 2: a report obligation goes only with its post or a recor
     });
     await db.query("insert into errand_owed (errand_id, side, kind, revision) values ($1, 'target', 'final', 0), ($1, 'target', 'late', 0)", [t0.errand.id]);
     await sweep({ db, config: config(), log, built: LIFTED, notesPass: () => {}, post: async () => {} });
-    expect((await oweds(db, t0.errand.id)).map((o) => [o.side, o.kind, o.refusedAt])).toEqual([
-      ["target", "final", null],
-      ["target", "late", null],
+    // (R2 fix round 2, F2: bound to the errand's endpoint by the sweep — guarded by the table from then on.)
+    const endSeq = (await readErrand(db, t0.errand.id))!.endSeq;
+    expect((await oweds(db, t0.errand.id)).map((o) => [o.side, o.kind, o.uptoSeq, o.refusedAt])).toEqual([
+      ["target", "final", endSeq, null],
+      ["target", "late", endSeq, null],
     ]);
     expect((await db.query("select 1 from agent_runs where errand_id = $1 and agent_id = $2", [t0.errand.id, t0.y])).rowCount).toBe(0);
+  });
+
+  /** A settled thread with the target's legacy report rows (no endpoint), and a second errand of the same pair, in the same S, open for Y. */
+  async function legacyBeside(tag: string, before?: (t0: Thread, e2: SeededErrand) => Promise<void>) {
+    const t0 = await thread(tag);
+    await db.tx(async (t) => {
+      await lockConversation(t, t0.s);
+      await settleErrand(t, t0.errand.id, 72);
+    });
+    const e2 = await seedErrand(app, { a: t0.a, b: t0.b, state: "open", x: t0.x, y: t0.y, nextSide: "target" });
+    expect(e2.s).toBe(t0.s);
+    await db.query("update errands set initiator_turns = 1, thread_seq = 1 where id = $1", [e2.errand.id]);
+    await before?.(t0, e2);
+    await db.query("insert into errand_owed (errand_id, side, kind, revision) values ($1, 'target', 'final', 0), ($1, 'target', 'late', 0)", [t0.errand.id]);
+    const targetRows = async () => (await oweds(db, t0.errand.id)).filter((o) => o.side === "target").map((o) => [o.kind, o.uptoSeq]);
+    return { t0, e2, targetRows };
+  }
+
+  test("R2 fix round 2, F2: ANOTHER obligation selecting Y and S (the second errand's answer, the older errand first in line) never takes or deletes the target's legacy report rows", async () => {
+    const { t0, e2, targetRows } = await legacyBeside("f2other");
+    const q = await db.tx(async (t) => {
+      await lockConversation(t, t0.s);
+      return queueTurn(t, e2.errand.id, "target", "answer", LIFT20);
+    });
+    expect(q !== "deferred" && q.errand.errandId).toBe(e2.errand.id);
+    expect(await targetRows()).toEqual([["final", null], ["late", null]]);
+    expect((await db.query("select 1 from agent_runs where errand_id = $1", [t0.errand.id])).rowCount).toBe(0);
+    // The sweep binds them to the errand's endpoint; from then on only a discharge lets them go — and still nothing takes them.
+    await sweep({ db, config: config(), log, built: LIFTED, notesPass: () => {}, post: async () => {} });
+    const endSeq = (await readErrand(db, t0.errand.id))!.endSeq;
+    expect(await targetRows()).toEqual([["final", endSeq], ["late", endSeq]]);
+    await expect(db.query("delete from errand_owed where errand_id = $1 and side = 'target'", [t0.errand.id])).rejects.toThrow(/a report obligation ends only by its report or a told refusal/);
+    await db.query("update agent_runs set status = 'cancelled', finished_at = now() where errand_id = $1 and status in ('queued', 'running')", [e2.errand.id]);
+    await db.tx(async (t) => {
+      await lockConversation(t, t0.s);
+      await takeOwed(t, { agentId: t0.y, conversationId: t0.s }, LIFT20);
+    });
+    expect(await targetRows()).toEqual([["final", endSeq], ["late", endSeq]]);
+    expect((await db.query("select 1 from agent_runs where errand_id = $1", [t0.errand.id])).rowCount).toBe(0);
+  });
+
+  test("R2 fix round 2, F2: Y's run ENDING (its answer on the second errand fails) takes what Y owes in S again — never the first errand's report rows, bound or not", async () => {
+    // Y's answer queued BEFORE the legacy rows are there: its run's end is the first thing that looks for what Y owes in S next.
+    const { t0, targetRows } = await legacyBeside("f2end", async (t1, e2) => {
+      await setOwed(db, e2.errand.id, "target", "answer");
+      const q = await db.tx(async (t) => {
+        await lockConversation(t, t1.s);
+        return takeOwed(t, { agentId: t1.y, conversationId: t1.s }, LIFT20);
+      });
+      expect(q?.errand.errandId).toBe(e2.errand.id);
+    });
+    const r = rig(LIFTED);
+    r.gateway.fail("provider_unavailable", { status: 503 });
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(await targetRows()).toEqual([["final", null], ["late", null]]);
+    expect((await db.query("select 1 from agent_runs where errand_id = $1", [t0.errand.id])).rowCount).toBe(0);
+    // Bound (the sweep), then Y's next run's end: still owed, still bound, still not taken.
+    await sweep({ db, config: config(), log, built: LIFTED, notesPass: () => {}, post: async () => {} });
+    const endSeq = (await readErrand(db, t0.errand.id))!.endSeq;
+    expect(await targetRows()).toEqual([["final", endSeq], ["late", endSeq]]);
+    if ((await db.query("select 1 from agent_runs where agent_id = $1 and status = 'queued'", [t0.y])).rowCount) {
+      r.gateway.fail("provider_unavailable", { status: 503 });
+      expect(await r.worker.runOnce()).toBe(true);
+    }
+    expect(await targetRows()).toEqual([["final", endSeq], ["late", endSeq]]);
+    expect((await db.query("select 1 from agent_runs where errand_id = $1", [t0.errand.id])).rowCount).toBe(0);
   });
 });
 
