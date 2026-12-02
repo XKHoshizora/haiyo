@@ -1,10 +1,12 @@
 import type { FastifyBaseLogger } from "fastify";
 import type { WebSocket } from "ws";
 import { beforeEach, describe, expect, test } from "vitest";
+import type { Config } from "../src/config.ts";
 import type { Db } from "../src/db.ts";
 import type { Built } from "../src/errands/basis.ts";
 import { bumpCard, cardPushKey, deliver, markCardPush, ownerCardOf, type DeliverDeps } from "../src/errands/deliver.ts";
-import { addDelivery, claimTurn, readErrand, refuseOwed } from "../src/errands/store.ts";
+import { acceptExtension, type ExtensionDeps } from "../src/errands/extension.ts";
+import { addDelivery, addExtension, claimTurn, passExtension, readErrand, refuseOwed } from "../src/errands/store.ts";
 import { exactTs } from "../src/memory/write.ts";
 import { Hub } from "../src/sync/hub.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
@@ -207,5 +209,57 @@ describe("K3: End's closing lines", () => {
     await db.tx(async (t) => expect(await refuseOwed(t, xRun)).toBe(true));
     await settle(s.errand.id);
     expect(await shownTo(s.errand.id, a.id)).toEqual(["ended_self"]);
+  });
+});
+
+// ---------- K4 (S3 re-review #5): the extension's post that takes a side to its fuse settles the thread in that same commit.
+
+const config = (errands: Partial<Config["errands"]> = {}): Config => ({
+  ...app.deps.config,
+  judge: JUDGE,
+  social: { ...app.deps.config.social, enabled: true },
+  errands: { ...app.deps.config.errands, enabled: true, crossOwner: true, useAt: 0.5, typedAt: 0.5, namedAt: 0.5, relatedAt: 0.5, revealsAt: 0.5, vaultNamed: "release", turnsPerSide: 20, ...errands },
+});
+const extDeps = (c: Config = config()): ExtensionDeps => ({ db, judge, config: c, log, built: LIFTED });
+const count = async (sql: string, params: unknown[] = []) => (await db.query<{ n: number }>(`select count(*)::int as n from ${sql}`, params)).rows[0]!.n;
+const owedOf = async (errandId: string) =>
+  (await db.query<{ side: string; kind: string }>("select side, kind from errand_owed where errand_id = $1 order by side, kind", [errandId])).rows;
+
+/** An open thread (A's card delivered) with an extension passed at R + 1 and its run running in S. */
+async function passedWithRun(): Promise<SeededErrand & { runId: string }> {
+  const s = await delivered();
+  await db.query("update errands set notes_revision = 1 where id = $1", [s.errand.id]);
+  await db.tx(async (t) => {
+    await addExtension(t, { errandId: s.errand.id, revision: 1, callSeqs: [], reportId: null });
+    expect(await passExtension(t, s.errand.id, 1)).toBe(true);
+    await t.query("delete from errand_owed where errand_id = $1 and kind = 'extension'", [s.errand.id]);
+  });
+  const runId = (await db.query<{ id: string }>(
+    `insert into agent_runs (purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, covers_seq, call_seqs, started_at,
+                             errand_id, errand_step, errand_revision)
+     values ('reply', 'running', $1, $2, $3, $3, 'own', 'human', 0, '{}', now(), $4, 'extension', 1) returning id`,
+    [s.s, s.x, a.id, s.errand.id],
+  )).rows[0]!.id;
+  return { ...s, runId };
+}
+
+describe("K4: the extension's post at the fuse", () => {
+  test("X from 19 to 20 (turnsPerSide 20): posted, and in the same commit the thread settles by the fuse — both finals owed, A and B read fuse_turns, Y not queued", async () => {
+    const s = await passedWithRun();
+    await db.query("update errands set initiator_fuse = 19 where id = $1", [s.errand.id]);
+    expect(await acceptExtension(extDeps(), s.runId, "我主人说 5 月 2 号到 6 号都有空")).toBe("posted");
+    expect(await count("messages where conversation_id = $1 and sender_id = $2", [s.s, s.x])).toBe(1);
+    expect((await readErrand(db, s.errand.id))!).toMatchObject({ state: "done", fuse: "turns", initiatorFuse: 20, revision: 1, nextSide: null });
+    expect(await owedOf(s.errand.id)).toEqual([{ side: "initiator", kind: "final" }, { side: "target", kind: "final" }]);
+    expect(await count("agent_runs where errand_id = $1 and agent_id = $2", [s.errand.id, s.y])).toBe(0);
+    expect(await linesOf(s.errand.id)).toEqual(expect.arrayContaining([{ owner_id: a.id, code: "said" }, { owner_id: a.id, code: "fuse_turns" }, { owner_id: b.id, code: "fuse_turns" }]));
+  });
+
+  test("below the fuse (X from 18 to 19): posted, open, Y's answer queued", async () => {
+    const s = await passedWithRun();
+    await db.query("update errands set initiator_fuse = 18 where id = $1", [s.errand.id]);
+    expect(await acceptExtension(extDeps(), s.runId, "我主人说 5 月 2 号到 6 号都有空")).toBe("posted");
+    expect((await readErrand(db, s.errand.id))!).toMatchObject({ state: "open", initiatorFuse: 19, nextSide: "target" });
+    expect(await count("agent_runs where errand_id = $1 and agent_id = $2 and errand_step = 'answer'", [s.errand.id, s.y])).toBe(1);
   });
 });

@@ -180,7 +180,9 @@ async function endForPrivacy(deps: ExtensionDeps, head: ErrandRow, runId: string
  *     push marked (`markCardPush`) — so A's card lists the extension's notes from this commit, the commit that also carries the message:
  *     X's text in S (its `client_txn` the run's id), A's line `said` (「{X} 补充了一句」, `n` = the message's seq in S, so the card links that
  *     message), and Y's turn (the extension is X's word: `next_side` the target, X's owed step dropped, Y's answer owed — one owed already at
- *     R moved to R + 1, the revision Y's admission reads (fix round 1, #6) — and queued under the clamp) → `posted`.
+ *     R moved to R + 1, the revision Y's admission reads (fix round 1, #6) — and queued under the clamp) → `posted`. When this post takes
+ *     either side to its fuse (`turnsPerSide`; S4 K4), the same commit settles the thread by the fuse instead — A and B read `fuse_turns`,
+ *     both finals owed — and Y is not queued → `posted`.
  * After commit: the message to S's sockets, the cards pushed again, `afterCommit` with the queued turn or the ending (it delivers the lines).
  */
 export async function acceptExtension(deps: ExtensionDeps, runId: string, cleanedText: string): Promise<"posted" | "refused" | "private"> {
@@ -253,6 +255,16 @@ export async function acceptExtension(deps: ExtensionDeps, runId: string, cleane
          update errands set next_side = 'target', idle_since = null where id = $1`,
         [e.id],
       );
+      // S4 K4 (S3 #5): this post took a side to its fuse (X's fuse counts the extension, store.ts `postExtension`) → the thread settles by the
+      // fuse in THIS commit — A and B read `fuse_turns`, both finals owed — and Y is not queued: nothing is admitted past the fuse (D3).
+      const fused = await t.query<{ at: boolean }>("select initiator_fuse >= $2 or target_fuse >= $2 as at from errands where id = $1", [e.id, E.turnsPerSide]);
+      if (fused.rows[0]?.at === true) {
+        await settleErrand(t, e.id, E.lifetimeHours, { fuse: "turns" });
+        await addDelivery(t, { errandId: e.id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: "fuse_turns" });
+        await closeOpenedErrand(t, e.id, { line: "fuse_turns", built });
+        posted = message;
+        return "posted";
+      }
       // Fix round 1, #6: Y's answer owed already (Y busy in S) was owed at R — moved to R + 1 with the revision, so its admission reads it.
       await t.query("update errand_owed set revision = $2 where errand_id = $1 and side = 'target' and kind = 'answer'", [e.id, revision + 1]);
       const turn = await queueTurn(t, e.id, "target", "answer", queueClamp(deps.config.errands.turnsPerSide, built));
