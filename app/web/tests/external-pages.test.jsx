@@ -306,6 +306,19 @@ describe("my external Agent's page", () => {
     expect(main).not.toContain("在线");
   });
 
+  // Finding 5, verified here: 编辑 opens AgentForm, which asks for a model before it saves anything (W1's file, written need 10 of the
+  // report). This test turns red once an external Agent's edit needs none.
+  it("(编辑 opens the editor)", async () => {
+    await openPage();
+    await click(inMain().getByRole("button", { name: /编辑/ }));
+    expect(document.querySelector(".main-col form, .main-col [aria-label]")).not.toBeNull();
+  });
+  it.fails("editing an external Agent does not ask for a model (AgentForm.jsx, written need 10)", async () => {
+    await openPage();
+    await click(inMain().getByRole("button", { name: /编辑/ }));
+    expect(document.querySelector(".main-col").textContent).not.toMatch(/请先选择一个模型|还没有可用的模型/);
+  });
+
   it("a hosted assistant has no 留言 tab (fix round 1, finding 9)", async () => {
     await openPage({ product: "grok", family: "hosted", route: "mcp", form: "full", billing: "vendor", bound: true, processor: "xAI" });
     expect(inMain().queryByRole("tab", { name: "留言" })).toBeNull();
