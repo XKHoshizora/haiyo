@@ -11,6 +11,7 @@ import { AGENT_CARD_COLUMNS, agentCardOf, type AgentCard, type AgentCardRow } fr
 import { discoverableSql } from "../social/reach.ts";
 import { BUILT, type Built } from "./basis.ts";
 import { guardHit } from "./guard.ts";
+import { bumpVersion } from "./store.ts";
 import { withoutLinksAndCalls } from "./text.ts";
 import type { DeliveryKind, EndCause, EndReason, ErrandCardM2, ErrandState, Fuse, LineCode, ReceivedCardM2, ReportKind, Side, VaultCardWire as FrozenVaultCardWire } from "./types.ts";
 
@@ -433,6 +434,20 @@ export async function markCardPush(t: Tx, errandId: string, built: Built = BUILT
 }
 
 /**
+ * Milestone 2 (S2; fix round 2, #3): THE way a change of what errand `errandId`'s cards show becomes visible, in the transaction that makes
+ * the change: the card version raised (store.ts `bumpVersion`, strictly), so that a copy read before the change — a delayed response, a
+ * page — carries an older version and a client never lets it replace the newer one (web `staleErrandCopy`: `incoming < held`); and the push
+ * marked (`markCardPush`, a new generation), so that the newer copy reaches both owners even across a crash. Every S2 writer calls it when
+ * it writes (`addTargetLine`, `addAsksYou`, `closeOpenedErrand`); the R lane's claim and summary transactions must (the report's "NEED FOR
+ * I3"). The caller holds the errand's row (every writer of the errand takes it first). Two statements — none, until `m2Wire(built)`.
+ */
+export async function bumpCard(t: Tx, errandId: string, built: Built = BUILT): Promise<void> {
+  if (!m2Wire(built)) return;
+  await bumpVersion(t, errandId);
+  await markCardPush(t, errandId, built);
+}
+
+/**
  * Milestone 2 (`m2Wire`), the end of `deliver`: the card-push mark's generation read FIRST, then the cards pushed (unless an ending's line
  * pushed them in this call and there is no mark), then the mark let go only when the cards were really pushed (realtime present) and only
  * at the generation read — one conditional statement. The push renders each card when it is sent (`pushNoticeAgain`, after the read), so
@@ -471,7 +486,8 @@ export type TargetLineCode = "provisional_b" | "fuse_turns" | "fuse_hours" | "do
 /**
  * B's line `code` of errand `errandId` (D8: B's lines exist only for an errand that opened — `opened_at` set — B having been told of it by
  * B's card): a `line` delivery to the target's owner B, by Y, in the caller's transaction, once per code. Never for a same-owner thread (B is
- * A, who reads A's own line; B's card is never delivered there, opening.ts). True iff written. One statement — none, writing nothing, until
+ * A, who reads A's own line; B's card is never delivered there, opening.ts). True iff written; written, `bumpCard` in the same transaction
+ * (fix round 2, #3). One statement (and `bumpCard`'s when written) — none, writing nothing, until
  * milestone 2's wire is built (`m2Wire(built)`; fix round 1, finding 5: a caller on a path milestone 1 also runs, End's, changes nothing).
  */
 export async function addTargetLine(t: Tx, errandId: string, code: TargetLineCode, built: Built = BUILT): Promise<boolean> {
@@ -483,7 +499,9 @@ export async function addTargetLine(t: Tx, errandId: string, code: TargetLineCod
      on conflict (errand_id, owner_id, kind, code, n) do nothing`,
     [errandId, code],
   );
-  return (rowCount ?? 0) > 0;
+  if ((rowCount ?? 0) === 0) return false;
+  await bumpCard(t, errandId, built);
+  return true;
 }
 
 /**
@@ -491,7 +509,8 @@ export async function addTargetLine(t: Tx, errandId: string, code: TargetLineCod
  * in S (`errand_deliveries.n`, `bigint` since 082), so that B's 去回复 opens S at it (the line's `conversationId` and its `n`). Only for a
  * message of Y's in the errand's S posted by a run of THIS errand (its `client_txn` the run's id; fix round 1, finding 6: a pair's errands
  * share S, so Y's message of an earlier errand is never linked), once the errand opened; once per message. Unlike B's other lines it is
- * written for a same-owner thread too: Y's owner is the one asked. In the caller's transaction; true iff written. One statement — none,
+ * written for a same-owner thread too: Y's owner is the one asked. In the caller's transaction; true iff written, and then `bumpCard` (fix
+ * round 2, #3). One statement (and `bumpCard`'s when written) — none,
  * writing nothing, until milestone 2's wire is built (`m2Wire(built)`, finding 5).
  */
 export async function addAsksYou(t: Tx, errandId: string, seq: number, built: Built = BUILT): Promise<boolean> {
@@ -505,7 +524,9 @@ export async function addAsksYou(t: Tx, errandId: string, seq: number, built: Bu
      on conflict (errand_id, owner_id, kind, code, n) do nothing`,
     [errandId, seq],
   );
-  return (rowCount ?? 0) > 0;
+  if ((rowCount ?? 0) === 0) return false;
+  await bumpCard(t, errandId, built);
+  return true;
 }
 
 // ---------- the wire: what a card says, built when it is read, for its owner alone.

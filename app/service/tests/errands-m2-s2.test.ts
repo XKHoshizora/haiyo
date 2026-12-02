@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { ERRAND_LINES } from "../src/conversations/system.ts";
 import type { Built } from "../src/errands/basis.ts";
 import type { Db } from "../src/db.ts";
-import { addAsksYou, addTargetLine, cardPushKey, deliver, deliverPending, errandWireOf, markCardPush, ownerCardOf, type DeliverDeps } from "../src/errands/deliver.ts";
+import { addAsksYou, addTargetLine, bumpCard, cardPushKey, deliver, deliverPending, errandWireOf, markCardPush, ownerCardOf, type DeliverDeps } from "../src/errands/deliver.ts";
 import { addDelivery, addReport, claimTurn, endErrand, oweFinal, queueSummary, readErrand } from "../src/errands/store.ts";
 import { exactTs } from "../src/memory/write.ts";
 import { insertMessage, MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage } from "../src/messages/model.ts";
@@ -365,6 +365,44 @@ describe("the cards pushed again after every claim (lifted)", () => {
     expect(await aCard(s, LIFTED)).toMatchObject({ turns: { initiator: 1, target: 1 }, nextSide: "target" });
   });
 
+  test("fix round 2, #3: a delayed response read before a claim never overwrites the claim's card (bumpCard in the claim's transaction)", async () => {
+    const s = await delivered();
+    const e = (await readErrand(db, s.errand.id))!;
+    // A response read before the claim (立即发送's answer, a page), delayed in flight.
+    const delayed = (await ownerCardOf(db, e.id, { errandsOn: true, socialOn: true, built: LIFTED }))!;
+    await db.tx(async (t) => {
+      expect(await claimTurn(t, { errandId: e.id, side: "target", turn: 1, revision: e.revision, threadSeq: e.threadSeq, next: "initiator", idle: false })).toBe(true);
+      await bumpCard(t, e.id, LIFTED);
+    });
+    pushedAgain = [];
+    await deliver(deps(LIFTED), e.id);
+    expect(pushedAgain.length).toBeGreaterThan(0);
+    const pushed = await aCard(s, LIFTED);
+    expect(pushed).toMatchObject({ turns: { initiator: 0, target: 1 }, nextSide: "initiator" });
+    // The client's rule (web/src/data/model.js `staleErrandCopy`: an incoming copy is stale iff its version is below the one held): the
+    // delayed copy, arriving after the push, is stale — it can never put back turns 0/0 and nextSide target.
+    const stale = (held: { version: unknown }, incoming: { version: unknown }) => (incoming.version as number) < (held.version as number);
+    expect(delayed.version).toBeLessThan(pushed.version as number);
+    expect(stale(pushed as { version: number }, delayed)).toBe(true);
+  });
+
+  test("fix round 2, #3: every S2 writer raises the card version and marks the push in its own transaction; one that writes nothing raises nothing", async () => {
+    const s = await delivered();
+    const version = async () => Number((await db.query<{ v: string }>("select version::text as v from errands where id = $1", [s.errand.id])).rows[0]!.v);
+    let before = await version();
+    expect(await db.tx((t) => addTargetLine(t, s.errand.id, "done_b", LIFTED))).toBe(true);
+    expect(await version()).toBeGreaterThan(before);
+    expect(await pushMark(s.errand.id)).not.toBeNull();
+    before = await version();
+    const ySeq = await said(s, s.y, "我问问 Bob");
+    expect(await db.tx((t) => addAsksYou(t, s.errand.id, ySeq, LIFTED))).toBe(true);
+    expect(await version()).toBeGreaterThan(before);
+    before = await version();
+    expect(await db.tx((t) => addTargetLine(t, s.errand.id, "done_b", LIFTED))).toBe(false);
+    expect(await db.tx((t) => addAsksYou(t, s.errand.id, ySeq, LIFTED))).toBe(false);
+    expect(await version()).toBe(before);
+  });
+
   test("fix round 2, #2: with realtime absent nothing is pushed, so the mark stays", async () => {
     const s = await delivered();
     await db.tx((t) => markCardPush(t, s.errand.id, LIFTED));
@@ -439,6 +477,7 @@ describe("as shipped (the clamp not lifted): milestone 1's wire, key for key", (
       expect(await addTargetLine(spy, s.errand.id, "ended_b")).toBe(false);
       expect(await addAsksYou(spy, s.errand.id, ySeq)).toBe(false);
       await markCardPush(spy, s.errand.id);
+      await bumpCard(spy, s.errand.id);
     });
     expect(statements).toEqual([]);
     expect((await db.query("select count(*)::int as n from errand_deliveries where errand_id = $1 and kind = 'line'", [s.errand.id])).rows[0]).toEqual({ n: 0 });
