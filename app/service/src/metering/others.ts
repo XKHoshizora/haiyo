@@ -28,6 +28,39 @@ const OTHERS_LANES: readonly OthersLane[] = ["others", "proactive"];
 /** What one reply chain on the owner's own provider key counts toward N: 6 points (the old 300 points over the old 50 answers). */
 export const OWN_KEY_NOMINAL_MICRO = 6n * MICRO_PER_POINT;
 
+/**
+ * Which chains a reader counts the nominal for (external Agents design 2026-12-01, §2.7 Counting, ruling F; task S6):
+ *  - `site` — the in-site reading, the statements exactly as before the external Agents: a chain on the owner's own provider key;
+ *  - `all` — THE one counting rule: also an external Agent's chain on the owner's key or a hosted vendor (`source` `external`, its
+ *    billing persisted at admission `key` or `vendor`: agents/external/admit.ts `admitExternal`); one on the owner's subscription
+ *    counts nothing. The run's authority never enters (the owner's 重试 of a visitor's key run counts; a released subscription item
+ *    does not); the lane is each reader's own filter.
+ * Every reader takes `site` unless its caller asks for `all`: an in-site Agent's path makes the statements it made before (the binding
+ * rule of the external Agents' tasks; tests/errands-b-quiet.test.ts, tests/external/authority-runs.test.ts's ordered statements). An
+ * external Agent's admission asks for `all`. (Until the in-site readers of an owner who has an external Agent ask for `all` too, their
+ * measure leaves that Agent's key and vendor chains out: S6 report, written needs.)
+ */
+export type Counting = "site" | "all";
+
+/**
+ * THE counting rule as SQL over the `agent_runs` row `r` (an alias, or a relation's name — "" for an unqualified one): whether that run's
+ * chain counts `OWN_KEY_NOMINAL_MICRO` under `counting` (`Counting`). One rule, never restated: `othersUseToday`, `othersByPerson`
+ * and the per-asker share (errands/limits.ts) read it.
+ */
+export const countsNominalSql = (r: string, counting: Counting): string => {
+  const c = r === "" ? "" : `${r}.`;
+  return counting === "site" ? `${c}source = 'provider'` : `(${c}source = 'provider' or ${externalNominalSql(r)})`;
+};
+
+/**
+ * The external half of the rule, alone: what an external Agent's chains add to a measure that counts nothing else of theirs (its group
+ * chain budget: agents/runs.ts `chargedSince` through agents/external/authority.ts `externalChainNominal`).
+ */
+export const externalNominalSql = (r: string): string => {
+  const c = r === "" ? "" : `${r}.`;
+  return `(${c}source = 'external' and ${c}billing in ('key', 'vendor'))`;
+};
+
 /** The owner's N in micro-points: the account's own, else the configuration's. */
 export async function othersLimitOf(q: Queryable, config: Pick<Config, "others">, ownerId: string): Promise<bigint> {
   const { rows } = await q.query<{ points: string | null }>("select others_points_micro::text as points from accounts where principal_id = $1", [ownerId]);
@@ -37,17 +70,25 @@ export async function othersLimitOf(q: Queryable, config: Pick<Config, "others">
 
 /**
  * Others' use of `ownerId`'s Agents in the site day `now` is in, in micro-points (the module's one measure): settled charges of their
- * replies of both lanes (or of `lane` alone) plus `OWN_KEY_NOMINAL_MICRO` for each chain of theirs on a provider's model admitted that day.
+ * replies of both lanes (or of `lane` alone) plus `OWN_KEY_NOMINAL_MICRO` for each chain of theirs admitted that day that the one counting
+ * rule counts under `counting` (`countsNominalSql`; `site` by default: the statement as before).
  * No lock: under the caller's, or advisory.
  */
-export async function othersUseToday(q: Queryable, config: Pick<Config, "siteTimezone">, ownerId: string, now: Date, lane?: OthersLane): Promise<bigint> {
+export async function othersUseToday(
+  q: Queryable,
+  config: Pick<Config, "siteTimezone">,
+  ownerId: string,
+  now: Date,
+  lane?: OthersLane,
+  counting: Counting = "site",
+): Promise<bigint> {
   const { rows } = await q.query<{ n: string }>(
     `select ((select coalesce(sum(u.free_micro + u.balance_micro), 0)
                 from usage_records u join agent_runs r on r.id = u.run_id
                where u.owner_id = $1 and u.created_at >= $2 and u.created_at < $3 and r.purpose = 'reply' and r.lane = any($4::text[]))
            + $5::bigint * (select count(distinct coalesce(r.retry_of, r.id))
                              from agent_runs r
-                            where r.owner_id = $1 and r.purpose = 'reply' and r.lane = any($4::text[]) and r.source = 'provider'
+                            where r.owner_id = $1 and r.purpose = 'reply' and r.lane = any($4::text[]) and ${countsNominalSql("r", counting)}
                               and r.admitted_at >= $2 and r.admitted_at < $3))::text as n`,
     [ownerId, siteDayStart(now, config.siteTimezone, 0), nextSiteMidnight(now, config.siteTimezone), lane ? [lane] : OTHERS_LANES, OWN_KEY_NOMINAL_MICRO.toString()],
   );
@@ -55,8 +96,14 @@ export async function othersUseToday(q: Queryable, config: Pick<Config, "siteTim
 }
 
 /** Whether others' use today has reached the owner's N (no lock: what a call is refused by before any run exists). */
-export async function othersReached(q: Queryable, config: Pick<Config, "others" | "siteTimezone">, ownerId: string, now: Date): Promise<boolean> {
-  return (await othersUseToday(q, config, ownerId, now)) >= (await othersLimitOf(q, config, ownerId));
+export async function othersReached(
+  q: Queryable,
+  config: Pick<Config, "others" | "siteTimezone">,
+  ownerId: string,
+  now: Date,
+  counting: Counting = "site",
+): Promise<boolean> {
+  return (await othersUseToday(q, config, ownerId, now, undefined, counting)) >= (await othersLimitOf(q, config, ownerId));
 }
 
 /**
@@ -64,9 +111,15 @@ export async function othersReached(q: Queryable, config: Pick<Config, "others" 
  * today is below N (both read under it). Also what a reply nobody asked for is decided by where it is acted on, and a web search of
  * such a reply before it is made.
  */
-export async function othersAdmissible(t: Tx, config: Pick<Config, "others" | "siteTimezone">, ownerId: string, now: Date): Promise<boolean> {
+export async function othersAdmissible(
+  t: Tx,
+  config: Pick<Config, "others" | "siteTimezone">,
+  ownerId: string,
+  now: Date,
+  counting: Counting = "site",
+): Promise<boolean> {
   await lockAccount(t, ownerId);
-  return !(await othersReached(t, config, ownerId, now));
+  return !(await othersReached(t, config, ownerId, now, counting));
 }
 
 /** A reply refused at admission because others' use today has reached its owner's N. */
@@ -89,13 +142,13 @@ export interface PersonUse {
  * once, for the caller of its latest attempt of today, so the rows never add up to more than the total), most first, then by id. A reply
  * nobody asked for has no caller, and one whose caller is gone names nobody: both are in the owner's total and in no row.
  */
-export async function othersByPerson(q: Queryable, config: Pick<Config, "siteTimezone">, ownerId: string, now: Date): Promise<PersonUse[]> {
+export async function othersByPerson(q: Queryable, config: Pick<Config, "siteTimezone">, ownerId: string, now: Date, counting: Counting = "site"): Promise<PersonUse[]> {
   const { rows } = await q.query<{ id: string; handle: string; name: string; avatar_version: number; points: string }>(
     `with chain as (
        -- Each reply chain admitted today once, for the person whose call its latest attempt of today answers (listed even before
        -- anything of it is settled); its nominal count when an attempt of it was on the owner's own key.
        select distinct on (coalesce(r.retry_of, r.id)) r.caller_id,
-              bool_or(r.source = 'provider') over (partition by coalesce(r.retry_of, r.id)) as own_key
+              bool_or(${countsNominalSql("r", counting)}) over (partition by coalesce(r.retry_of, r.id)) as own_key
          from agent_runs r
         where r.owner_id = $1 and r.purpose = 'reply' and r.lane = 'others' and r.admitted_at >= $2 and r.admitted_at < $3
         order by coalesce(r.retry_of, r.id), r.admitted_at desc, r.id desc),

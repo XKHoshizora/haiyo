@@ -1,7 +1,7 @@
 import { lockAccount, MICRO_PER_POINT, nextSiteMidnight, siteDayStart } from "../accounts/store.ts";
 import type { Config } from "../config.ts";
 import type { Queryable, Tx } from "../db.ts";
-import { othersLimitOf, OWN_KEY_NOMINAL_MICRO } from "../metering/others.ts";
+import { countsNominalSql, type Counting, othersLimitOf, OWN_KEY_NOMINAL_MICRO } from "../metering/others.ts";
 import type { ErrandRow } from "./types.ts";
 
 /**
@@ -49,18 +49,25 @@ export async function threadsReached(
 }
 
 /** What the runs of the target's side of A's errands toward B did in the site day: admitted answers, and settled micro-points. */
-async function askerUseToday(q: Queryable, config: Pick<Config, "siteTimezone">, ownerId: string, targetOwnerId: string, now: Date): Promise<{ turns: number; micro: bigint }> {
+async function askerUseToday(
+  q: Queryable,
+  config: Pick<Config, "siteTimezone">,
+  ownerId: string,
+  targetOwnerId: string,
+  now: Date,
+  counting: Counting,
+): Promise<{ turns: number; micro: bigint }> {
   const [from, to] = today(config, now);
   // A run of the target's side: the run's Agent is the errand's target (so the same owner's own Agent asking is never counted as B's side).
   const { rows } = await q.query<{ turns: number; micro: string }>(
     `with mine as (
-       select r.id, r.errand_step, r.admitted_at, r.source, coalesce(r.retry_of, r.id) as chain
+       select r.id, r.errand_step, r.admitted_at, r.source${counting === "all" ? ", r.billing" : ""}, coalesce(r.retry_of, r.id) as chain
          from agent_runs r join errands e on e.id = r.errand_id
         where e.owner_id = $1 and e.target_owner_id = $2 and r.agent_id = e.target_id and r.purpose = 'reply')
      select (select count(*) from mine where errand_step = 'answer' and admitted_at >= $3 and admitted_at < $4)::int as turns,
             ((select coalesce(sum(u.free_micro + u.balance_micro), 0) from usage_records u join mine m on m.id = u.run_id
                where u.created_at >= $3 and u.created_at < $4)
-             + $5::bigint * (select count(distinct chain) from mine where source = 'provider' and admitted_at >= $3 and admitted_at < $4))::text as micro`,
+             + $5::bigint * (select count(distinct chain) from mine where ${countsNominalSql("", counting)} and admitted_at >= $3 and admitted_at < $4))::text as micro`,
     [ownerId, targetOwnerId, from, to, OWN_KEY_NOMINAL_MICRO.toString()],
   );
   return { turns: rows[0]!.turns, micro: BigInt(rows[0]!.micro) };
@@ -73,8 +80,9 @@ async function askerUseToday(q: Queryable, config: Pick<Config, "siteTimezone">,
  *    `asker_turns`; what B's side of A's errands settled today at `askerTurnShare` of the share or more → `asker_share`;
  *  - `o.kind` `report` (Y's end report, B9y): admitted up to the whole share — at the share or more → `asker_share`; turns do not refuse it.
  * The share is ⌊N × askerShare⌋ points, N being B's own number (`accounts.others_points_micro`, else `OTHERS.pointsPerDay`). What B's side
- * settled is the one measure of `metering/others.ts` restricted to those runs: settled charges today, plus the nominal count of a chain on a
- * provider's model admitted today. A's ordinary chats with B's Agents are no errand's and count toward neither number. The seam's type
+ * settled is the one measure of `metering/others.ts` restricted to those runs: settled charges today, plus the nominal count of a chain
+ * admitted today that the one counting rule counts (`countsNominalSql` under `o.counting`: `site` by default, a provider's model — the
+ * statement as before —; `all` for an external Y's answer, an external Agent on a key or a hosted vendor too). A's ordinary chats with B's Agents are no errand's and count toward neither number. The seam's type
  * (Step 0) has no `o`: the report's call needs it added (lane report).
  */
 export async function askerAdmissible(
@@ -82,11 +90,11 @@ export async function askerAdmissible(
   config: Pick<Config, "errands" | "others" | "siteTimezone">,
   errand: ErrandRow,
   now: Date,
-  o: { kind?: "answer" | "report" } = {},
+  o: { kind?: "answer" | "report"; counting?: Counting } = {},
 ): Promise<"ok" | "asker_share" | "asker_turns"> {
   const E = config.errands;
   await lockAccount(t, errand.targetOwnerId);
-  const used = await askerUseToday(t, config, errand.ownerId, errand.targetOwnerId, now);
+  const used = await askerUseToday(t, config, errand.ownerId, errand.targetOwnerId, now, o.counting ?? "site");
   const report = o.kind === "report";
   if (!report && used.turns >= E.askerTurnsPerDay) return "asker_turns";
   const n = await othersLimitOf(t, config, errand.targetOwnerId);
