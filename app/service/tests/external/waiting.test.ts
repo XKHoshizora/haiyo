@@ -718,10 +718,18 @@ describe("a released call's run, its end, and the one active run of a pair", () 
       expect(await runsOfX(t, w)).toBe(before);
       const second = (await release(t, w, SUBSCRIPTION, [successor!.id])).queued[0]!.run.id;
       expect((await runOf(t, second)).asks).toEqual([{ seq: a.seq, kind: "owner_release", by: w.owner.id, rev: null, via: "human" }]);
+      // T3 (fix round 2): `done` with NO reply message is no answer — a successor waits again, and mia reads the neutral receipt.
       await finish(t, second);
-      expect(await settleWaitingRun(t, second)).toBe(0);
+      expect(await settleWaitingRun(t, second)).toBe(1);
+      expect(await receiptsFor(t, w.mia.id, w.g)).toEqual([{ seq: a.seq, agentId: w.x.id, state: "waiting", text: "外接助手 暂时不能自动回复，已告诉 主人甲。" }]);
+      expect((await callsOf(t, w.x.id)).map((c) => c.state).sort()).toEqual(["converted", "converted", "waiting"]);
+      // Posted: answered, no receipt.
+      const third = (await release(t, w, SUBSCRIPTION, [(await callAt(t, w, a.seq)).id])).queued[0]!.run.id;
+      await insertMessage(t, w.g, w.x.id, "text", { text: "答复" }, third);
+      await finish(t, third);
+      expect(await settleWaitingRun(t, third)).toBe(0);
       expect(await receiptsFor(t, w.mia.id, w.g)).toEqual([]);
-      expect((await callsOf(t, w.x.id)).map((c) => c.state)).toEqual(["converted", "answered"]);
+      expect((await callsOf(t, w.x.id)).map((c) => c.state).sort()).toEqual(["answered", "converted", "converted"]);
     });
   });
 
@@ -888,7 +896,7 @@ describe("expiry: each call its own seven days, never renewed; never silently un
     });
   });
 
-  it("a released call whose run ended without its end reaching the 留言 (a pause's bulk cancel) is settled by the sweep's recovery: cancelled → a successor waits, with 重试; done → answered — never released for good", async () => {
+  it("a released call whose run ended without its end reaching the 留言 (a pause's bulk cancel) is settled by the sweep's recovery: cancelled → a successor waits, with 重试; done with its reply → answered — never released for good", async () => {
     const w = await world();
     await withExt(async (t) => {
       const a = await miaCalls(t, w);
@@ -898,6 +906,7 @@ describe("expiry: each call its own seven days, never renewed; never silently un
       expect((await callAt(t, w, a.seq))).toMatchObject({ state: "waiting", retryOf: a.id });
       const b = await miaCalls(t, w, "在吗", w.ned);
       const run2 = (await release(t, w, SUBSCRIPTION, [b.id])).queued[0]!.run.id;
+      await insertMessage(t, w.g, w.x.id, "text", { text: "答复" }, run2);
       await finish(t, run2);
       expect(await settleEndedRuns(t)).toBe(0);
       expect((await callAt(t, w, b.seq)).state).toBe("answered");
@@ -1102,6 +1111,55 @@ describe("errand calls: each call its own turn, released unchanged; expired with
       expect(await throwsWith(t, () => t.query(copy, [successor!.id]))).toMatch(/same call/);
       expect(await throwsWith(t, () => t.query(`with r as (update external_waiting set state = 'converted' where id = $1 returning id) ${copy.replace("where id = $1", "where id = (select id from r)")}`, [successor!.id]))).toBeNull();
     });
+  });
+
+  /**
+   * T3's table (S4R fix round 2): a run that held released calls ends; each call is settled by what durably exists for ITS kind — an
+   * ordinary call (or an errand turn that is no report) by its reply message (`client_txn` = the run's id), a report turn by its report's
+   * row (the errands' `reportWritten` rule) or a `done` end (a report that had nothing new to say: the errands count it done) — whatever
+   * status the end recorded. Answered → no receipt, never offered again. Not answered → a successor waits (重试), and its sender reads the
+   * neutral receipt (then the expiry line after its days). A run still running settles nothing.
+   */
+  const T3_TABLE = [
+    { kind: "ordinary", end: "done", evidence: true, then: "answered" },
+    { kind: "ordinary", end: "done", evidence: false, then: "successor" },
+    { kind: "ordinary", end: "stopped", evidence: true, then: "answered" },
+    { kind: "ordinary", end: "failed", evidence: false, then: "successor" },
+    { kind: "ordinary", end: "cancelled", evidence: false, then: "successor" },
+    { kind: "ordinary", end: "running", evidence: false, then: "released" },
+    { kind: "report", end: "stopped", evidence: true, then: "answered" },
+    { kind: "report", end: "cancelled", evidence: true, then: "answered" },
+    { kind: "report", end: "done", evidence: false, then: "answered" },
+    { kind: "report", end: "failed", evidence: false, then: "successor" },
+  ] as const;
+  it.each(T3_TABLE)("T3, settlement by evidence per call: a $kind call, its run ended $end, evidence $evidence → $then", async (row) => {
+    const w = await world();
+    for (const via of ["end", "sweep"] as const) {
+      await withExt(async (t) => {
+        const made = row.kind === "ordinary" ? { conv: w.g, ...(await miaCalls(t, w)) } : await lateReport(t, w).then((r) => ({ conv: r.e.s!, seq: r.seq, id: r.id, errand: r.e.errand.id }));
+        const run = (await release(t, w, SUBSCRIPTION, [made.id])).queued[0]!.run.id;
+        await t.query("update agent_runs set status = 'running', started_at = now() where id = $1", [run]);
+        if (row.evidence && row.kind === "ordinary") await insertMessage(t, made.conv, w.x.id, "text", { text: "答复" }, run);
+        if (row.evidence && row.kind === "report") {
+          await t.query("insert into errand_reports (errand_id, side, n, kind, text) values ($1, 'initiator', 50, 'late', '补充的报告')", [(made as { errand: string }).errand]);
+        }
+        if (row.end === "done") await finish(t, run);
+        else if (row.end !== "running") await fail(t, run, row.end);
+        const offered = via === "end" ? await settleWaitingRun(t, run) : await settleEndedRuns(t);
+        expect(offered).toBe(row.then === "successor" ? 1 : 0);
+        const states = (await callsOf(t, w.x.id)).map((c) => c.state);
+        const receipts = await receiptsFor(t, w.mia.id, made.conv);
+        if (row.then === "answered") {
+          expect([states, receipts]).toEqual([["answered"], []]);
+          expect((await release(t, w, SUBSCRIPTION, [made.id])).calls[0]!.outcome).toBe("gone");
+          expect(await listWaiting(t, w.owner.id, w.x.id)).toEqual([]);
+        } else {
+          expect(states).toEqual(row.then === "successor" ? ["converted", "waiting"] : ["released"]);
+          expect(receipts).toEqual([{ seq: made.seq, agentId: w.x.id, state: "waiting", text: WAITING_COPY.receipt("外接助手", "主人甲") }]);
+          if (row.then === "successor") expect((await listWaiting(t, w.owner.id, w.x.id))[0]!.calls).toMatchObject([{ seq: made.seq, retry: true }]);
+        }
+      });
+    }
   });
 
   it("its errand stops listening → the call expires at once (`errand`), the errand's owed marker untouched (R3: the errands'), and B reads that it will not be answered", async () => {
@@ -1312,6 +1370,9 @@ describe("THE LINEAGE'S CURRENT LIVE ROW IS THE ONLY TOKEN for answering a call 
       [b.seq, "key"],
     ]);
     await fail(t, run);
+    // Every run of this one transaction is made at its start (`now()`): R is made a minute older, as a run of an earlier transaction is,
+    // so "a later run" (S3's `taken`) reads as it does across transactions.
+    await t.query("update agent_runs set created_at = created_at - interval '1 minute' where id = $1", [run]);
     await settleWaitingRun(t, run);
     // Only a has a lineage: b arrived when X could answer at once.
     expect((await callsOf(t, w.x.id)).map((c) => [c.seq, c.state])).toEqual([

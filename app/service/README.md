@@ -1400,7 +1400,11 @@ of waiting calls, newest first, each group's calls by number. A group is a sende
 the calls' lanes or errand turns (each call says its own; the group's `lane` is its newest call's, `errand` whether any call is an
 errand's). `releasable` false (a reduced form, not connected, paused or deleted): 忽略 only; in a
 reduced form `formLine` is the 仅主人 line. `notice`: the Agent's newest notice while a call waits. `retry`: the reply a release made
-of this call did not post — it waits again under a new id (重试 is releasing it again).
+of this call did not answer it — it waits again under a new id (重试 is releasing it again). Whether a reply answered a call is what
+it durably left for that call, whatever way the reply ended: its reply message (a reply that ended without one, even `done`, did not
+answer: the call waits again and its sender keeps the neutral receipt); for an errand's report, its report written (or the report
+ending done). A call that once waited is answered by at most one reply: the owner's 重试 of a failed reply takes such a call only if
+it still waits (or is released and not yet replied to) and has not expired, whichever release or 重试 it passed through before.
 
 #### `POST /api/agents/:id/waiting/release`
 

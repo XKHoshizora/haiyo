@@ -713,35 +713,46 @@ export async function startPendingIn(t: Tx, agentId: string, conversationId: str
 }
 
 /**
- * Whether run `r` (an `agent_runs` alias) ANSWERED its calls (R2): durable evidence, whatever status its end recorded — its reply message
- * (the message its Agent wrote in its conversation under the run's id: messages/read.ts `postingRun`; its acknowledgement, `ack:<id>`,
- * is not) — a run stopped, cancelled or failed after that post answered them. A run that ended `done` answered them too (it finished its
- * turn: an errand report writes no message, `addReport`; a reply that chose to say nothing is its answer): never offered again.
+ * Whether run `r` (an `agent_runs` alias) ANSWERED call `c` (an `external_waiting` alias released into it) — SETTLEMENT BY EVIDENCE PER
+ * CALL (S4R fix round 2, T3): what durably exists for THAT call's kind, whatever status the run's end recorded.
+ * - An ordinary call, or an errand turn that is no report: its reply message — the message its Agent wrote in the run's conversation
+ *   under the run's id (messages/read.ts `postingRun`; an acknowledgement, `ack:<id>`, is none). A run that ended `done` without one did
+ *   not answer it (T3, re-review 2 #3): the call follows the unanswered path.
+ * - An errand's report turn (a report writes no message: errands `addReport`): its report's row — the errands' own rule (errands/store.ts
+ *   `reportWritten`: the run's kind and side, final, or written since the run began), so a late report delivered and then stopped is
+ *   answered, never offered again — or a `done` end (a report run that had nothing new to report is done for the errands too,
+ *   agents/port-impl.ts `errandAfterEnd`).
  */
-const POSTED = (r: string): string =>
-  `(${r}.status = 'done' or exists (select 1 from messages pm where pm.conversation_id = ${r}.conversation_id and pm.sender_id = ${r}.agent_id and pm.client_txn = ${r}.id::text))`;
+const ANSWERED = (c: string, r: string): string =>
+  `(case when ${c}.errand_step = 'report'
+     then ${r}.status = 'done' or exists (
+            select 1 from errands ae join errand_reports ap on ap.errand_id = ae.id and ap.kind = ${r}.errand_report
+                   and ap.side = case when ${r}.agent_id = ae.initiator_id then 'initiator' when ${r}.agent_id = ae.target_id then 'target' end
+             where ae.id = ${r}.errand_id and ${r}.errand_step = 'report' and (ap.kind = 'final' or ap.created_at >= ${r}.started_at))
+     else exists (select 1 from messages pm where pm.conversation_id = ${r}.conversation_id and pm.sender_id = ${r}.agent_id and pm.client_txn = ${r}.id::text) end)`;
 
 /**
- * The end of a run (S2 calls it in the run's end transaction; a run that released calls are not part of touches nothing): a run that
- * POSTED (`POSTED`: its reply message, whatever status the end recorded — a stop after the post too) → its calls are `answered` (their
- * receipts go: the reply is there; never reoffered, never an expiry line); a run that ended without posting → each of its released calls
- * gets its successor (`succeed`) — waiting again, with 重试, under a new id. A run still queued or running: nothing. How many calls were
- * offered again.
+ * The end of a run (S2 calls it in the run's end transaction, at EVERY end, `done` included; a run that released calls are not part of
+ * touches nothing), each of its released calls settled by ITS evidence (`ANSWERED`, T3), whatever status the end recorded: answered →
+ * `answered` (its receipt goes: the answer is there; never reoffered, never an expiry line); not answered → its successor (`succeed`) —
+ * waiting again, with 重试, under a new id, its sender reading the neutral receipt. A run still queued or running: nothing. How many calls
+ * were offered again.
  */
 export async function settleWaitingRun(t: Tx, runId: string): Promise<number> {
-  const { rows } = await t.query<{ id: string; ended: boolean; posted: boolean }>(
-    `select c.id, r.status not in ('queued', 'running') as ended, ${POSTED("r")} as posted
+  const { rows } = await t.query<{ id: string; ended: boolean; answered: boolean }>(
+    `select c.id, r.status not in ('queued', 'running') as ended, ${ANSWERED("c", "r")} as answered
        from external_waiting c join agent_runs r on r.id = c.run_id where c.run_id = $1 and c.state = 'released' order by c.id for update of c`,
     [runId],
   );
-  const ids = rows.map((r) => r.id);
-  if (rows.length === 0) return 0;
-  if (rows[0]!.posted) {
-    await t.query("update external_waiting set state = 'answered' where id = any($1::uuid[]) and state = 'released'", [ids]);
-    return 0;
-  }
-  if (!rows[0]!.ended) return 0;
-  return (await succeed(t, ids)).length;
+  const answered = rows.filter((r) => r.answered).map((r) => r.id);
+  if (answered.length > 0) await t.query("update external_waiting set state = 'answered' where id = any($1::uuid[]) and state = 'released'", [answered]);
+  if (rows.length === 0 || !rows[0]!.ended) return 0;
+  return (
+    await succeed(
+      t,
+      rows.filter((r) => !r.answered).map((r) => r.id),
+    )
+  ).length;
 }
 
 /** The lineage of each call of run `runId` that once waited (S4's rows released into it), by seq, among `seqs`. */
@@ -952,7 +963,7 @@ export async function receiptsFor(q: Queryable, readerId: string, conversationId
        join principals po on po.id = c.owner_id
        left join agent_runs r on r.id = c.run_id
       where c.conversation_id = $2 and c.receipt_to = $1
-        and (c.state in ('waiting', 'dismissed', 'expired') or (c.state = 'released' and (r.id is null or not ${POSTED("r")})))
+        and (c.state in ('waiting', 'dismissed', 'expired') or (c.state = 'released' and (r.id is null or not ${ANSWERED("c", "r")})))
       order by c.seq, c.agent_id`,
     [readerId, conversationId],
   );
