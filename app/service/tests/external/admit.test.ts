@@ -125,10 +125,13 @@ describe("admission (admitExternal)", () => {
     expect(await db.tx(async (t) => othersAdmissible(t, config(), p.owner.id, new Date()))).toBe(false);
   });
 
-  // Carried K4 (review I4, fix round 1): §2.7 counts a provider's nominal only in lane `others`; as shipped, `countsNominalSql` counts a
-  // proactive provider chain too, so it blocks the first external visitor. Marked `fails` while the controller's ruling on K4 is
-  // awaited (it changes in-site numbers as shipped: S1 report, "Fix round 1"). The ruling in, the `fails` goes.
-  it.fails("K4: an earlier PROACTIVE provider chain does not block the owner's first external visitor (a provider's nominal counts only toward others)", async () => {
+  // Carried K4 (review I4), RULED (S1 fix round 2, F3): the shipped in-site accounting does not change, and external admission reads it
+  // through the ONE shared predicate (`countsNominalSql`, K3). As shipped, a provider's nominal counts toward the owner's one number in
+  // every lane a reply for others is held to — a reply nobody asked for (`proactive`) included (others-one-number, web-search-rules, README
+  // "One number"). So an earlier proactive provider chain IS others' use today, for every reader alike, and at a 6-point number it refuses
+  // the first external visitor as it refuses an in-site one. (This departs from design §2.7's "a provider's nominal counts only toward
+  // `others`": written in the S1 report for a design revision note.)
+  it("K4 (ruled): an earlier PROACTIVE provider chain counts toward the owner's one number for every reader alike — at 6 points it refuses the first external visitor, as the in-site readers say", async () => {
     const p = await placed();
     await setOwnerLimit(db, p.owner.id, 6n * POINT);
     const site = (await mustCreateAgent(app, p.owner)) as { id: string; conversationId: string };
@@ -137,9 +140,14 @@ describe("admission (admitExternal)", () => {
        values ('reply', $1, $2, $3, 'done', 'proactive', 'provider', 'own-key-model', now(), now(), now())`,
       [site.conversationId, site.id, p.owner.id],
     );
+    // The in-site readers, as shipped: the chain is 6 points of others' use today, and the number is reached.
+    expect(await used(p.owner)).toBe(6n * POINT);
+    expect(await othersReached(db, config(), p.owner.id, new Date())).toBe(true);
+    expect(await db.tx(async (t) => othersAdmissible(t, config(), p.owner.id, new Date()))).toBe(false);
+    // External admission reads the same number by the same predicate: refused, nothing written.
     const id = await run(p, { caller: (await person()).id });
-    expect(await thrown(() => admit(p, id, KEY))).toBeNull();
-    expect(await rowOf(id)).toMatchObject({ source: "external", billing: "key", admitted: true });
+    expect(await thrown(() => admit(p, id, KEY))).toBeInstanceOf(OthersLimit);
+    expect(await rowOf(id)).toEqual(NOT_ADMITTED);
   });
 
   it("the billing persisted is what pays the product: a hosted vendor; the self-check's reading once it has one; the declared billing until then — and only key and vendor count", async () => {
