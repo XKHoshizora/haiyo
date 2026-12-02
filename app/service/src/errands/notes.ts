@@ -442,9 +442,12 @@ export async function notesPass(
     // J3 (S4 K5): every named vault note of an extension offered — none dropped at `notesRelated`.
     ...(extension ? { offerEveryNamed: true } : {}),
   });
-  for (const { note } of asked) {
+  for (const { note, answers } of asked) {
     const how = vault.get(noteKey(note));
     if (note.vault && how !== undefined) listed.set(note, how);
+    // S4 fix round 1, #6 (K5): an extension's vault note the vault question never answered — past its `notesPerCall` notes (§5's call
+    // bound), or its call refused or failed — may be named by the ask; unchecked, it is offered for A's explicit consent, never dropped.
+    else if (extension && note.vault && answers?.named === undefined) listed.set(note, "related");
   }
 
   let queued: QueuedTurn | null = null;
