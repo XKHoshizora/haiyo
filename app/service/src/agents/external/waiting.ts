@@ -168,8 +168,8 @@ async function addCalls(t: Tx, itemId: string, revision: number, call: WaitingCa
  *   that item (`reopen`): the same calls, never a second item of them.
  * - Else appended to the open item of its key (revision + 1; the newest 20 asked) — or, with none open, a new item (revision 1) whose
  *   owner's notice is stored now (`storeNotice`) and returned to push after commit when one is due.
- * - Over `OPEN_ITEMS_FUSE` open items of the Agent a new item is not made: `too_often` (runs.ts tells the sender as for an in-site call
- *   over `DEFERRED_PER_PAIR`), and the fuse says so (a WARN line, no person in it).
+ * - Over `OPEN_ITEMS_FUSE` open items of the Agent a new item is not made for a fresh call: `too_often` (runs.ts tells the sender as for
+ *   an in-site call over `DEFERRED_PER_PAIR`), and the fuse says so (a WARN line, no person in it). A converted call is always kept.
  * Its expiry moves to seven days after this call.
  */
 export async function leaveWaiting(t: Tx, call: WaitingCall, log: Pick<FastifyBaseLogger, "warn">): Promise<WaitingResult> {
@@ -212,8 +212,11 @@ export async function leaveWaiting(t: Tx, call: WaitingCall, log: Pick<FastifyBa
       }
       return { outcome: "kept", notice: null };
     }
+    // The fuse holds FRESH calls back: each reaches here under the Agent's row (runs.ts takes `lockAgent` first on every such path), so
+    // two sends never both read 199. A converted call (a run's rows at its offer, calls that waited) was accepted already: it is kept
+    // whatever the count — a 留言 is never lost — and no refusal is misaddressed to a caller who is not the one told (an errand's).
     const { rows: count } = await t.query<{ n: number }>("select count(*)::int as n from external_waiting where agent_id = $1 and state = 'open'", [call.agent.id]);
-    if (count[0]!.n >= OPEN_ITEMS_FUSE) {
+    if (!call.converted && count[0]!.n >= OPEN_ITEMS_FUSE) {
       log.warn({ metric: "external_waiting_fuse", open: count[0]!.n }, "external Agents: an Agent has 200 open 留言 (a far fuse, not a product rule): a new one was refused too_often");
       return { outcome: "too_often" };
     }

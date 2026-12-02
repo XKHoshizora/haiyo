@@ -311,18 +311,19 @@ describe("append, overflow, the fuse, the minute", () => {
     });
   });
 
-  it(`the far fuse: at ${OPEN_ITEMS_FUSE} open items a new one is not made — through runs.ts the call is a refusal row too_often for its sender, and the log says the fuse tripped; an append to an open item is still kept`, async () => {
+  it(`the far fuse: at ${OPEN_ITEMS_FUSE} open items a new one is not made for a fresh call — through runs.ts the call is a refusal row too_often for its sender, and the log says the fuse tripped; an append to an open item is still kept; a CONVERTED call (accepted already) is kept, no refusal`, async () => {
     const w = await world();
     const { seam, warns } = realSeam();
     await withExt(async (t) => {
       h.standings.set(w.x.id, SUBSCRIPTION);
       const first = await send(t, w.ned, w.g, `${w.at} 先来的`, configWith(seam));
-      // 199 more open items of X (the one-open-per-key index set aside in this rolled-back transaction).
-      await t.query("drop index external_waiting_one_open");
+      // 199 more open items of X, each of its own sender (the one-open-per-key index in place).
       await t.query(
-        `insert into external_waiting (agent_id, owner_id, conversation_id, sender_id, lane, seqs, expires_at)
-         select $1, $2, $3, null, 'others', array[$4::bigint], now() + interval '7 days' from generate_series(1, $5)`,
-        [w.x.id, w.owner.id, w.g, first.seq, OPEN_ITEMS_FUSE - 1],
+        `with p as (insert into principals (kind, handle, display_name, auth_user_id)
+                    select 'human', 'wf' || $6 || g, '某', 'wf' || $6 || g from generate_series(1, $5) g returning id)
+         insert into external_waiting (agent_id, owner_id, conversation_id, sender_id, lane, seqs, expires_at)
+         select $1, $2, $3, p.id, 'others', array[$4::bigint], now() + interval '7 days' from p`,
+        [w.x.id, w.owner.id, w.g, first.seq, OPEN_ITEMS_FUSE - 1, w.tag],
       );
       const mias = await send(t, w.mia, w.g, `${w.at} 第201个`, configWith(seam));
       expect(await refusalsOf(t, w.x.id)).toEqual([{ seq: mias.seq, reason: "too_often" }]);
@@ -330,6 +331,11 @@ describe("append, overflow, the fuse, the minute", () => {
       expect(warns).toEqual([expect.objectContaining({ metric: "external_waiting_fuse", open: OPEN_ITEMS_FUSE })]);
       const again = await send(t, w.ned, w.g, `${w.at} 再补一句`, configWith(seam));
       expect((await itemsOf(t, w.x.id)).find((i) => i.sender === w.ned.id)!.calls).toEqual([first.seq, again.seq]);
+      // A run's rows that leave it at the offer (here: mia's call, accepted before): kept as a new item past the fuse, nobody refused.
+      const late = await say(t, w.g, w.mia.id, "早先的");
+      expect(await leaveWaiting(t, callOf(w, { seqs: [late], caller: others(w.mia), converted: true }), log)).toMatchObject({ outcome: "kept" });
+      expect((await itemsOf(t, w.x.id)).find((i) => i.sender === w.mia.id)).toMatchObject({ state: "open", calls: [late] });
+      expect(await refusalsOf(t, w.x.id)).toEqual([{ seq: mias.seq, reason: "too_often" }]);
     });
   });
 
