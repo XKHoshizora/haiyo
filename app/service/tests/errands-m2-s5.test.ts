@@ -208,6 +208,29 @@ describe("K2: one version raise a commit", () => {
     expect(await versionOf(s.errand.id)).toBe(FAR + 1);
   });
 
+  test("S6 K6 (S5 re-review #11): the post taking X from 19 to 20 moves the version ONCE in its commit — never raised twice and set back", async () => {
+    const s = await passedWithRun();
+    await db.query("update errands set initiator_fuse = 19, version = $2 where id = $1", [s.errand.id, FAR]);
+    // Every move of `errands.version`, recorded by a trigger of this test alone (dropped below).
+    await db.query("create table s6_version_moves (errand_id uuid, old_v bigint, new_v bigint)");
+    await db.query(
+      `create function s6_version_moved() returns trigger language plpgsql as $f$
+         begin insert into s6_version_moves values (new.id, old.version, new.version); return new; end $f$`,
+    );
+    await db.query("create trigger s6_version_moved after update of version on errands for each row when (old.version is distinct from new.version) execute function s6_version_moved()");
+    try {
+      expect(await acceptExtension(extDeps(), s.runId, "我主人说 5 月 2 号到 6 号都有空")).toBe("posted");
+      const moves = (await db.query<{ old_v: string; new_v: string }>("select old_v::text, new_v::text from s6_version_moves where errand_id = $1", [s.errand.id])).rows;
+      expect(moves).toEqual([{ old_v: String(FAR), new_v: String(FAR + 1) }]);
+    } finally {
+      await db.query("drop trigger if exists s6_version_moved on errands");
+      await db.query("drop function if exists s6_version_moved()");
+      await db.query("drop table if exists s6_version_moves");
+    }
+    expect((await db.query("select state, fuse from errands where id = $1", [s.errand.id])).rows[0]).toEqual({ state: "done", fuse: "turns" });
+    expect(await versionOf(s.errand.id)).toBe(FAR + 1);
+  });
+
   test("an extension refused at the fuse (X at 20 already): settled with its closing — the version + 1", async () => {
     const s = await passedWithRun();
     await db.query("update errands set initiator_fuse = 20, version = $2 where id = $1", [s.errand.id, FAR]);

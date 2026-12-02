@@ -136,6 +136,21 @@ async function stillRunning(t: Tx, runId: string, e: ErrandRow, s: string, revis
   return (live.rowCount ?? 0) > 0;
 }
 
+/**
+ * S6 K6: store.ts `settleErrand`'s statement (frozen; the open errand `$1` settled `done`, listening `$2` hours after it opened, `end_seq`
+ * frozen at S's last seq, the fuse `$3`, not provisional, everything but a report owed dropped) WITHOUT its card-version raise — for a
+ * commit that raised the version already (the extension's post), so the version moves once. The written need: `settleErrand` honouring
+ * deliver.ts `versionRaised`, after which this goes.
+ */
+const SETTLE_RAISED = `with settled as (
+       update errands set state = 'done', next_side = null, idle_since = null, listening_until = opened_at + make_interval(hours => $2),
+              end_seq = (select coalesce(max(m.seq), 0) from messages m where m.conversation_id = errands.conversation_id),
+              provisional = false, fuse = $3, consulting = null
+        where id = $1 and state = 'open'
+        returning id),
+     owed as (delete from errand_owed o using settled where o.errand_id = settled.id and o.kind not in ('final', 'late'))
+     select id from settled`;
+
 const markRun = (t: Tx, runId: string, reason: "access_ended" | "errand_ended") =>
   t.query("update agent_runs set interrupted = coalesce(interrupted, $2) where id = $1", [runId, reason]);
 
@@ -259,15 +274,11 @@ export async function acceptExtension(deps: ExtensionDeps, runId: string, cleane
       );
       // S4 K4 (S3 #5): this post took a side to its fuse (X's fuse counts the extension, store.ts `postExtension`) → the thread settles by the
       // fuse in THIS commit — A and B read `fuse_turns`, both finals owed — and Y is not queued: nothing is admitted past the fuse (D3).
-      const fused = await t.query<{ at: boolean; version: string }>(
-        "select initiator_fuse >= $2 or target_fuse >= $2 as at, version::text as version from errands where id = $1",
-        [e.id, E.turnsPerSide],
-      );
+      const fused = await t.query<{ at: boolean }>("select initiator_fuse >= $2 or target_fuse >= $2 as at from errands where id = $1", [e.id, E.turnsPerSide]);
       if (fused.rows[0]?.at === true) {
-        await settleErrand(t, e.id, E.lifetimeHours, { fuse: "turns" });
-        // S5 K2 (S4 re-review #7): one raise a commit — the settling (store.ts `settleErrand`, frozen) raised the version a second time; the
-        // commit carries the post's raise alone, strictly above every copy read before it. One statement.
-        await t.query("update errands set version = $2::bigint where id = $1", [e.id, fused.rows[0].version]);
+        // S6 K6 (S5 re-review #11, S4 #7): one version raise a commit, and only one MOVE — the post raised it (`postExtension`); the settling
+        // is store.ts `settleErrand`'s statement without its own raise (`SETTLE_RAISED`), never a second raise set back.
+        await t.query(SETTLE_RAISED, [e.id, E.lifetimeHours, "turns"]);
         await addDelivery(t, { errandId: e.id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: "fuse_turns" });
         await closeOpenedErrand(t, e.id, { line: "fuse_turns", built });
         posted = message;
