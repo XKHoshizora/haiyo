@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { FastifyBaseLogger } from "fastify";
 import { MICRO_PER_POINT, siteDay } from "../accounts/store.ts";
 import type { BlobStore } from "../attachments/blob.ts";
@@ -50,7 +51,7 @@ import { maxCallsOf } from "./replay.ts";
 import type { WithExternal, WithStanding } from "./external/authority.ts";
 import type { ExternalProfile } from "./external/profile.ts";
 import { admitExternal, type Billing } from "./external/admit.ts";
-import { canReply, standingSql } from "./external/kind.ts";
+import { canReply, lockStanding, standingSql } from "./external/kind.ts";
 import { settleWaitingRun } from "./external/waiting.ts";
 // An errand's answer refused at admission by its asker's numbers (`askerAdmissible`; plan B6a): ONE class, thrown by `askerHook` (in-site)
 // and by `admitExternal` (external) alike.
@@ -85,6 +86,7 @@ import { holdSearch as preHoldSearch, SearchRefused, type HeldSearch, type Refus
 import { fuseLine, WEB_NO_MONEY, WEB_UNAVAILABLE } from "./tools/web/tool.ts";
 import {
   actOnTriggered,
+  authoriseRows,
   budgetReachedWith,
   consumeIdle,
   dropRefusedCalls,
@@ -260,6 +262,17 @@ const TOO_SMALL: RunEnd = { status: "failed", error: "context_too_small" };
 const KEY_UNREADABLE: RunEnd = { status: "failed", error: "provider_rejected" };
 /** The Agent's model does not resolve (`resolveModel` null: off its provider's list, no longer configured): not retryable. */
 const MODEL_GONE: RunEnd = { status: "failed", error: "model_gone" };
+/**
+ * (S1 fix round 2, C3) An external run none of whose calls S3's evaluator lets run now (every row became a 留言, or it has none): ended as
+ * the offer ends one (runs.ts `offerRun`), `cancelled` with no error — nothing admitted or counted.
+ */
+const UNAUTHORISED: RunEnd = Object.freeze({ status: "cancelled" });
+/** (S1 fix round 2, I3) Thrown inside `planRun`'s transaction to roll back an end at the plan of this preparer's ADMITTED run. */
+class Withheld extends Error {
+  constructor(readonly end: RunEnd) {
+    super("external run: admitted; not ended at its plan");
+  }
+}
 /** The Agent is no longer a member of the run's group: nothing is called or posted there. */
 const REMOVED: RunEnd = { status: "cancelled", error: "agent_removed" };
 /**
@@ -382,8 +395,23 @@ interface RunIdentity {
   run_owner_id: string;
   run_conversation_id: string;
   run_producer: string;
+  /** (S1 fix round 2) Admitted already: its billing written (`admitExternal`). */
+  run_admitted: boolean;
+  /** Which preparer admitted it (`agent_runs.prepared_by`, migration 086); null while it is not admitted. */
+  run_prepared_by: string | null;
+  /** Offered to its product (S2): from then on no preparer touches it. */
+  run_offered: boolean;
 }
-const RUN_IDENTITY = ", agent_id as run_agent_id, owner_id as run_owner_id, conversation_id as run_conversation_id, producer as run_producer";
+const RUN_IDENTITY =
+  ", agent_id as run_agent_id, owner_id as run_owner_id, conversation_id as run_conversation_id, producer as run_producer, " +
+  "billing is not null as run_admitted, prepared_by as run_prepared_by, offered_at is not null as run_offered";
+
+/**
+ * (S1 fix round 2, I3) Whether the external run's row, locked, is another preparer's — offered already, or admitted by a preparer that is not
+ * `preparer` — so that nothing of it may be planned, admitted, served or ended here. An unadmitted, unoffered row is the preparer's that
+ * holds its lock.
+ */
+const takenFrom = (row: RunIdentity, preparer: string): boolean => row.run_offered || (row.run_admitted && row.run_prepared_by !== preparer);
 /**
  * An external run's ticket is handed in by its caller (S2), never read by a claim: before anything of it is planned, admitted or ended, the
  * row locked must be exactly the ticket's — its Agent, its owner (the Agent's), its conversation — and of an external Agent (its frozen
@@ -563,11 +591,19 @@ export interface ExternalAdmitPlan {
   forOthers: boolean;
 }
 /**
- * What the admission step did: admitted on `billing` (the run still `queued`, for its offer; also when it was admitted already — a
- * second call after a restart returns the admission the row holds), ended (`end`, recorded and told), or `stale`: the plan is not the
- * run's any more (a call taken out, the Agent's settings changed) — nothing written, plan again (`prepareExternalRun` does).
+ * What the admission step did (S1 fix round 2: one atomic step, run in full on every attempt): admitted on `billing` (the run still `queued`,
+ * for its offer; a retry by the preparer that admitted it passes every check again and returns the billing its row holds, counted once);
+ * ended (`end`, recorded and told — only a row not admitted yet); `stale`: the plan is not the run's any more (a call taken out or made a
+ * 留言, the Agent's settings changed) — plan again (`prepareExternalRun` does); `withheld`: this preparer's admitted run refused now — nothing
+ * of it may be served, and, admitted, it is not ended here (its deadline's, §2.4, S2's sweep); `taken`: another preparer's (offered, or
+ * admitted by another) — nothing done.
  */
-export type ExternalAdmitted = { admitted: true; billing: Billing } | { admitted: false; end: RunEnd } | { admitted: false; stale: true };
+export type ExternalAdmitted =
+  | { admitted: true; billing: Billing }
+  | { admitted: false; end: RunEnd }
+  | { admitted: false; stale: true }
+  | { admitted: false; withheld: RunEnd }
+  | { admitted: false; taken: true };
 /**
  * External Agents (S1): an external run's plan (`DbAgentPort.planRun`) — what its admission step writes (`admit`), and what its product is
  * served (S2, S5's renderer): the system text, the turns, the run's mark, the whole plan (`loaded`: entries, labels, attachments' identities,
@@ -587,9 +623,18 @@ export type ExternalPlanned =
       place: Place;
       mayAsk: boolean;
     }
-  | { planned: false; end: RunEnd };
-/** An external run planned and admitted (`prepareExternalRun`), or how it ended (recorded and announced). */
-export type ExternalPrepared = { prepared: true; plan: Extract<ExternalPlanned, { planned: true }>; billing: Billing } | { prepared: false; end: RunEnd };
+  | { planned: false; end: RunEnd }
+  | { planned: false; withheld: RunEnd }
+  | { planned: false; taken: true };
+/**
+ * An external run planned and admitted (`prepareExternalRun`), or how it ended (recorded and announced), or — nothing served — withheld
+ * (this preparer's admitted run, refused now) or taken (another preparer's).
+ */
+export type ExternalPrepared =
+  | { prepared: true; plan: Extract<ExternalPlanned, { planned: true }>; billing: Billing }
+  | { prepared: false; end: RunEnd }
+  | { prepared: false; withheld: RunEnd }
+  | { prepared: false; taken: true };
 
 /**
  * External Agents (S1, design §3.2): what the plan reads of the model it is planned for — its room (`contextTokens`), its output limit
@@ -841,6 +886,11 @@ export class DbAgentPort implements AgentPort {
    * `running` by the previous one is recovered (`recoverRuns`) before anything could flag it.
    */
   private readonly flags = new Map<string, RunFlags>();
+  /**
+   * (S1 fix round 2, I3) This port's identity as a PREPARER of external runs (`agent_runs.prepared_by`), when its caller names none: a run
+   * it admitted is its own to serve, retry or end; another port's is `taken`.
+   */
+  private readonly preparer = randomUUID();
   private wakeWorker: () => void = () => {};
   /** An in-site run's plan source (`planIn`): its resolved model (`resolveModel`), its learned ratio (`ratioKey`, `readRatio`), `Resolved.tools`. */
   private readonly siteModel: PlanSource<Resolved> = {
@@ -1084,7 +1134,7 @@ export class DbAgentPort implements AgentPort {
     run: RunTicket,
     open: "running" | "queued" = "running",
     standing: ((agentId: string) => string) | undefined = (this.deps.config as WithExternal).external?.standingSql,
-  ): Promise<{ agent: AgentRow & WithStanding; state: RunState; errand: ErrandRow | null }> {
+  ): Promise<{ agent: AgentRow & WithStanding; state: RunState & Partial<RunIdentity>; errand: ErrandRow | null }> {
     const agent = await lockAgent(t, run.agentId, run.conversationId, standing);
     const errand = await this.errandOf(t, run);
     // (An external run, `queued`: its row's identity read with it, for `ticketIsRow`. An in-site run's statement is as it always was.)
@@ -1842,39 +1892,40 @@ export class DbAgentPort implements AgentPort {
   }
 
   /**
-   * External Agents (design 2026-12-01 revision 4, §1 The seam, §2.7, §7; task S1): THE ADMISSION STEP of an external Agent's run — the
-   * in-site step 3 of `begin` for a run the site's worker never claims (migration 086: `claimNext` passes it by), so the run is still
-   * `queued` (it is offered to its product only once admitted, S2). `plan` is what its plan (`planRun` with the product's profile) read:
-   * the last call its assignment covers (`covers`: the Agent's read marker moves to it) and, for a social run, the notes it was shown.
-   *
-   * One transaction. Lock order (in-site's): the run's conversation row and the Agent's row (`lockAgent`, its standing read with it:
-   * agents/external/kind.ts `standingSql`), the errand's row for an errand's run (L2), the run's row; then, in `admitExternal`, the
-   * owner's account; the clock is read after the locks. Then exactly what an in-site run meets: `halted`, a group's calls held to the
-   * access decision once more (`dropRefusedCalls`), `admissionChecks`, and admission (`admitExternal`: the owner's one number and an
-   * errand's asker's numbers, by THE counting rule). REFUSED — every one of those ends, a limit's included — it NEVER throws: the run is
-   * ended in this same transaction from `queued` (`endHere`: settled at nothing, its end recorded, what waited behind it taken), its
-   * released 留言 settled (`settleWaitingRun`), and the refusal on each sender's message and the owner's notice written with it, so a
-   * restart after commit finds both; after commit it is announced and told (`actOnTold`) as in-site. Admitted: the run stays `queued`,
-   * `source` external with its billing, the notes a social run was shown written, the read marker moved (announced after commit).
-   * Nothing logged but metrics.
+   * External Agents (design 2026-12-01 revision 4, §1 The seam, §3.2; task S1): THE PLAN of an external Agent's queued run — `begin`'s
+   * steps 1 and 2 for a run the site's worker never claims, from its product's profile. Step 1 under `lockRun` (the run `queued`, its row
+   * the ticket's, the Agent's standing by kind.ts `standingSql`; a row that is another preparer's is not planned: `taken`); a run that ends at
+   * its plan is ended from `queued` in that transaction — never this preparer's admitted run (`withheld`, everything rolled back). Step 2,
+   * no transaction: its attachments read (`buildContext`). Nothing here admits or counts: `admitExternalRun` does, on this plan.
    */
-  async planRun(run: RunTicket, profile: ExternalProfile): Promise<ExternalPlanned> {
+  async planRun(run: RunTicket, profile: ExternalProfile, preparer: string = this.preparer): Promise<ExternalPlanned> {
     const { db, blobs, log } = this.deps;
     try {
       // Step 1, under `lockRun` (the run `queued`, its row the ticket's; the Agent's standing by kind.ts `standingSql`): THE plan
-      // (`planIn`), from the profile.
-      const first = await db.tx(async (t) => {
-        const { agent, state, errand } = await this.lockRun(t, run, "queued", standingSql);
-        // The clock after the locks (S1 fix round 1): the day its prompt is dated is the one it is planned in.
-        const now = new Date();
-        const planned = await this.planIn(t, run, agent, state, errand, now, profileSource(profile), "queued");
-        if (!("end" in planned)) return planned;
-        // Ended at its plan: recorded here, from `queued`, as `finish` records an in-site run's end — or already recorded by `planIn`
-        // (a group's calls all refused since) —, and either way its released 留言 settled (S1 fix round 1, I5).
-        const recordedEnd = planned.recordedEnd !== undefined ? planned.recordedEnd : await this.endHere(t, run, planned.end, "queued");
-        await settleWaitingRun(t, run.id);
-        return { ...planned, recordedEnd };
-      });
+      // (`planIn`), from the profile. A row that is another preparer's (offered, or admitted by another) is not planned at all.
+      const first = await db
+        .tx(async (t) => {
+          const { agent, state, errand } = await this.lockRun(t, run, "queued", standingSql);
+          if (takenFrom(state as RunIdentity, preparer)) return { taken: true as const };
+          // The clock after the locks (S1 fix round 1): the day its prompt is dated is the one it is planned in.
+          const now = new Date();
+          const planned = await this.planIn(t, run, agent, state, errand, now, profileSource(profile), "queued");
+          if (!("end" in planned)) return planned;
+          // (S1 fix round 2, I3) This preparer's ADMITTED run is never ended at a plan: everything this transaction wrote (`planIn`'s own
+          // end included) is rolled back, and nothing of it is served.
+          if (state.run_admitted) throw new Withheld(planned.end);
+          // Ended at its plan: recorded here, from `queued`, as `finish` records an in-site run's end — or already recorded by `planIn`
+          // (a group's calls all refused since) —, and either way its released 留言 settled (S1 fix round 1, I5).
+          const recordedEnd = planned.recordedEnd !== undefined ? planned.recordedEnd : await this.endHere(t, run, planned.end, "queued");
+          await settleWaitingRun(t, run.id);
+          return { ...planned, recordedEnd };
+        })
+        .catch((err: unknown) => {
+          if (err instanceof Withheld) return { withheld: err.end };
+          throw err;
+        });
+      if ("taken" in first) return { planned: false, taken: true };
+      if ("withheld" in first) return { planned: false, withheld: first.withheld };
       if ("end" in first) {
         if (first.recordedEnd !== undefined) await this.afterEndedHere(run, first.recordedEnd);
         await this.afterErrand(first.errandEnded);
@@ -1889,8 +1940,9 @@ export class DbAgentPort implements AgentPort {
         if (!(err instanceof BlobStoreDown) && !(err instanceof DOMException)) throw err;
         // A fixed code, never the store's own words (S1 fix round 1).
         log.error({ runId: run.id, code: err instanceof BlobStoreDown ? "blob_store_down" : "timeout" }, "external run: its attachments could not be read");
-        await this.endQueued(run, BUSY);
-        return { planned: false, end: BUSY };
+        // Ended by the admission step itself (S1 fix round 2): only while it is this preparer's and not admitted.
+        const ended = await this.admissionStep(run, { giveUp: BUSY }, preparer);
+        return ended.admitted ? { planned: false, end: BUSY } : "stale" in ended ? { planned: false, end: BUSY } : { planned: false, ...ended };
       }
       return {
         planned: true,
@@ -1909,61 +1961,128 @@ export class DbAgentPort implements AgentPort {
     }
   }
 
-  async admitExternalRun(run: RunTicket, plan: ExternalAdmitPlan): Promise<ExternalAdmitted> {
+  async admitExternalRun(run: RunTicket, plan: ExternalAdmitPlan, preparer: string = this.preparer): Promise<ExternalAdmitted> {
+    return this.admissionStep(run, plan, preparer);
+  }
+
+  /**
+   * THE ADMISSION STEP of an external run (S1 fix round 2: C2, C3, I3, I5) — ONE atomic step, run again IN FULL on every attempt (a retry
+   * of an admitted run included), in one transaction, in this order:
+   *  1. LOCKS, in the service's order: the run's conversation and the Agent's row (`lockAgent`); the Agent's `external_agents` row and its
+   *     connection `for share` (kind.ts `lockStanding`: the standing read again under lock — a 断开 in flight is waited for); the errand's
+   *     row (L2); the run's row `for update`; later, in `admitExternal`, the owner's account.
+   *  2. THE ROW: `queued`, the ticket's (`ticketIsRow`), and this preparer's — not offered, not admitted by another (`takenFrom`: else
+   *     `taken`, nothing done).
+   *  3. `giveUp` (a preparer that gave up, or whose attachments could not be read): the row ended so, if it is not admitted; nothing else.
+   *  4. THE CHECKS, every one on every attempt: `halted`; `canReply` on the locked standing (`model_gone`); a group's calls held to the access
+   *     decision (`dropRefusedCalls`); EVERY call re-authorised by S3's evaluator on the standing locked (runs.ts `authoriseRows`: rows that
+   *     may not run now leave the run and become a 留言 — then the plan is stale; none left, or none at all: the run ends `cancelled`);
+   *     the plan's basis (`sameBasis`: else `stale`, nothing admitted); `admissionChecks`.
+   *  5. ONLY THEN the points: `admitExternal` (the owner's one number, an errand's asker's numbers; the clock read after the locks), once a
+   *     run — an admitted row is counted again never; its `prepared_by` written with it.
+   * A REFUSAL ends only a row NOT admitted (and so this preparer's, step 2): `endHere` from `queued`, its 留言 settled, the refusals on the
+   * senders' messages and — `OthersLimit` — the owner's notice DUE (`external_notices_due`) written in this same transaction, so a crash
+   * after commit loses neither; after commit it is announced, told, and the notice appended (`deliverNotices`). An admitted row refused is
+   * `withheld`: nothing served, nothing ended (its deadline's). Admitted: the run stays `queued`, `source` external with its billing, the
+   * notes a social run was shown written, the read marker moved (published after commit). Nothing logged but metrics and ids.
+   */
+  private async admissionStep(run: RunTicket, plan: ExternalAdmitPlan | { giveUp: RunEnd }, preparer: string): Promise<ExternalAdmitted> {
     const { db, config } = this.deps;
-    const result = await db.tx(async (t): Promise<{ end: RunEnd; told?: Told; recordedEnd: Recorded | null; errandEnded?: ErrandNext | null } | { stale: true } | { billing: Billing; read: number | null }> => {
-      const agent = await lockAgent(t, run.agentId, run.conversationId, standingSql);
+    type Ended = { end: RunEnd; told?: Told; recordedEnd: Recorded | null; errandEnded?: ErrandNext | null; due?: boolean };
+    const waiting: Pick<Told, "refused" | "waiting"> = { refused: [], waiting: [] };
+    const result = await db.tx(async (t): Promise<Ended | { stale: true } | { taken: true } | { withheld: RunEnd } | { billing: Billing; read: number | null }> => {
+      // 1. The locks.
+      const locked = await lockAgent(t, run.agentId, run.conversationId, standingSql);
+      const standing = await lockStanding(t, locked.id);
+      const agent: AgentRow & WithStanding = { ...locked, external: standing };
       const errand = await lockErrandOf(t, run.id);
-      const found = await t.query<RunState & RunIdentity & { source: string | null; billing: Billing | null }>(
-        `select ${RUN_STATE}${RUN_IDENTITY}, source, billing from agent_runs where id = $1 for update`,
+      const found = await t.query<RunState & RunIdentity & { billing: Billing | null; asker_ids: string[] | null }>(
+        `select ${RUN_STATE}${RUN_IDENTITY}, billing, asker_ids::text[] as asker_ids from agent_runs where id = $1 for update`,
         [run.id],
       );
+      // 2. The row.
       const state = found.rows[0];
       if (state?.status !== "queued") throw new RunNotRunning(run.id, state?.status ?? null);
       ticketIsRow(run, agent, state);
-      // Admitted already (S1 fix round 1, I3: a restart between its admission and its offer): the admission its row holds, nothing
-      // written or counted again.
-      if (state.source === "external" && state.billing !== null) return { billing: state.billing, read: null };
-      // Each way it ends before admission, recorded here (`endHere` from `queued`), as `finish` records an in-site run's.
-      const ended = async (o: { end: RunEnd; told?: Told; errandEnded?: ErrandNext | null }) => {
+      if (takenFrom(state, preparer)) return { taken: true };
+      const admitted = state.run_admitted;
+      // Each way it ends: recorded here (`endHere` from `queued`), as `finish` records an in-site run's — only while it is not admitted.
+      const ended = async (o: { end: RunEnd; told?: Told; errandEnded?: ErrandNext | null }): Promise<Ended | { withheld: RunEnd }> => {
+        if (admitted) return { withheld: o.end };
         const recordedEnd = await this.endHere(t, run, o.end, "queued");
         await settleWaitingRun(t, run.id);
         return { ...o, recordedEnd };
       };
+      // 3. Given up.
+      if ("giveUp" in plan) return ended({ end: plan.giveUp });
+      // 4. The checks.
       const halted = this.halted(run, agent, state);
       if (halted) return ended({ end: halted });
-      // An Agent that cannot reply now (`canReply`, §2.2: its connection revoked since its plan) is admitted on nothing: as an in-site
-      // Agent whose model went, `model_gone` (S1 fix round 1, C3).
-      if (!canReply(agent)) return ended({ end: MODEL_GONE });
+      // An Agent that cannot reply now (`canReply`, §2.2, on the standing read under lock: its connection revoked) is admitted on nothing:
+      // as an in-site Agent whose model went, `model_gone`.
+      if (!canReply(agent) || standing === null) return ended({ end: MODEL_GONE });
       const place: Place = run.conversationId === agent.conversationId ? "own" : await placeOf(t, run.conversationId, agent);
       if (place === "group" && !state.told && !originOnly(state)) {
         const kept = await dropRefusedCalls(t, run.id);
         if (kept === null) return ended({ end: BLOCKED_SINCE });
         Object.assign(state, kept);
       }
-      // The plan is admitted only for what it was made for (in-site step 3's `basisOf`, S1 fix round 1, C2): a call taken out since (its
-      // attachments may be in the plan) or the Agent's settings changed — the plan is stale, nothing of it admitted; plan again.
+      // Every call re-authorised (S3's evaluator, the standing locked) BEFORE anything is counted.
+      const rows = { agent_id: agent.id, owner_id: agent.ownerId, conversation_id: run.conversationId, caller_id: state.caller_id, lane: state.lane, asker_ids: state.asker_ids };
+      const split = await authoriseRows(t, run.id, rows, standing, config as WithExternal, waiting);
+      if (split === null || split.run.length === 0) return ended({ end: UNAUTHORISED });
+      if (split.wait.length > 0) {
+        // Asked exactly the rows that run (as the offer sets it); the plan was made for more: plan again.
+        const left = await t.query<{ call_seqs: string[] | null }>("update agent_runs set call_seqs = $2::bigint[] where id = $1 returning call_seqs::text[] as call_seqs", [
+          run.id,
+          split.run.map((a) => a.seq),
+        ]);
+        Object.assign(state, left.rows[0]);
+      }
+      // The plan is admitted only for what it was made for (in-site step 3's `basisOf`): a call taken out or left since (its attachments may
+      // be in the plan) or the Agent's settings changed — the plan is stale, nothing of it admitted or served; plan again.
       if (!sameBasis(plan.basis, basisOf(state, agent, levelOf(agent, state.lane, plan.forOthers)))) return { stale: true };
       const unadmissible = await this.admissionChecks(t, run, agent, state, errand, place);
       if (unadmissible) return ended(unadmissible);
-      let admitted;
-      try {
-        admitted = await admitExternal(t, config, run.id, agent, errand, () => new Date());
-      } catch (err) {
-        const refusal = await this.admissionRefused(t, run, agent, state, errand, err, "queued");
-        if (refusal === null) throw err;
-        await settleWaitingRun(t, run.id);
-        return refusal;
+      // 5. The points — once a run.
+      let billing: Billing;
+      if (admitted) billing = state.billing!;
+      else {
+        try {
+          billing = (await admitExternal(t, config, run.id, agent, errand, () => new Date())).billing;
+        } catch (err) {
+          const refusal = await this.admissionRefused(t, run, agent, state, errand, err, "queued");
+          if (refusal === null) throw err;
+          await settleWaitingRun(t, run.id);
+          // The owner's notice, due — in this transaction (its own locks are taken after commit, `deliverNotices`).
+          const reached = refusal.told?.reached ?? [];
+          for (const r of reached) {
+            await t.query("insert into external_notices_due (run_id, owner_id, agent_id, points_micro) values ($1, $2, $3, $4) on conflict (run_id) do nothing", [
+              run.id,
+              r.ownerId,
+              r.agentId,
+              r.pointsMicro.toString(),
+            ]);
+          }
+          return { ...refusal, ...(refusal.told ? { told: { ...refusal.told, reached: [] } } : {}), due: reached.length > 0 };
+        }
+        await t.query("update agent_runs set prepared_by = $2 where id = $1", [run.id, preparer]);
       }
       await writeShownNotes(t, run.id, plan.social);
       const marked = state.errand_step === "opening" || state.errand_step === "report" ? null : await markRead(t, agent.id, run.conversationId, plan.covers);
-      return { billing: admitted.billing, read: marked && marked.readSeq > marked.previous ? marked.readSeq : null };
+      return { billing, read: marked && marked.readSeq > marked.previous ? marked.readSeq : null };
     });
+    // After commit: the 留言 a split made, their owner's notices (S4's, pushed after commit as at the offer), and the senders refused.
+    if (waiting.refused.length > 0) this.actOnTold({ ...noneTold(), refused: waiting.refused });
+    if (waiting.waiting !== undefined && waiting.waiting.length > 0) void (config as WithExternal).external?.pushAfterCommit(waiting.waiting);
+    if ("taken" in result) return { admitted: false, taken: true };
+    if ("withheld" in result) return { admitted: false, withheld: result.withheld };
     if ("stale" in result) return { admitted: false, stale: true };
     if ("end" in result) {
       if (result.told) this.actOnTold(result.told);
       if (result.recordedEnd !== undefined) await this.afterEndedHere(run, result.recordedEnd);
       await this.afterErrand(result.errandEnded);
+      if (result.due) await this.deliverNotices([run.id]);
       return { admitted: false, end: result.end };
     }
     if (result.read !== null) this.deps.reads.publish({ conversationId: run.conversationId, principalId: run.agentId, seq: result.read }, this.deps.log);
@@ -1975,27 +2094,54 @@ export class DbAgentPort implements AgentPort {
    * plan; a plan its admission finds stale is thrown away whole and made again from the row as it is, at most `PLANS_AT_MOST` times, then
    * the run ends `BUSY` from `queued` (recorded, its 留言 settled, announced). What S2 offers is the plan returned with its admission.
    */
-  async prepareExternalRun(run: RunTicket, profile: ExternalProfile): Promise<ExternalPrepared> {
+  async prepareExternalRun(run: RunTicket, profile: ExternalProfile, preparer: string = this.preparer): Promise<ExternalPrepared> {
     for (let n = 0; n < PLANS_AT_MOST; n += 1) {
-      const plan = await this.planRun(run, profile);
-      if (!plan.planned) return { prepared: false, end: plan.end };
-      const admitted = await this.admitExternalRun(run, plan.admit);
+      const plan = await this.planRun(run, profile, preparer);
+      if (!plan.planned) return { prepared: false, ...("end" in plan ? { end: plan.end } : "withheld" in plan ? { withheld: plan.withheld } : { taken: true as const }) };
+      const admitted = await this.admitExternalRun(run, plan.admit, preparer);
       if (admitted.admitted) return { prepared: true, plan, billing: admitted.billing };
-      if (!("stale" in admitted)) return { prepared: false, end: admitted.end };
+      if (!("stale" in admitted)) return { prepared: false, ...admitted };
       this.deps.log.info({ metric: "stale_plan" }, "external run: its calls or its Agent's settings changed while it was prepared; its plan is made again");
     }
-    await this.endQueued(run, BUSY);
-    return { prepared: false, end: BUSY };
+    // Given up: ended `BUSY` by the admission step itself — under its locks, and only while the row is still this preparer's and not
+    // admitted (S1 fix round 2, I3: another preparer may have admitted it meanwhile; then nothing is ended here).
+    const gaveUp = await this.admissionStep(run, { giveUp: BUSY }, preparer);
+    if (gaveUp.admitted || "stale" in gaveUp) throw new Error("external run: a give-up admits nothing");
+    return { prepared: false, ...gaveUp };
   }
 
-  /** An external run ended from `queued` in a transaction of its own (`endHere`), its released 留言 settled; announced after commit. */
-  private async endQueued(run: RunTicket, end: RunEnd): Promise<void> {
-    const recorded = await this.deps.db.tx(async (t) => {
-      const r = await this.endHere(t, run, end, "queued");
-      await settleWaitingRun(t, run.id);
-      return r;
-    });
-    await this.afterEndedHere(run, recorded);
+  /**
+   * (S1 fix round 2, I5) The owner's notices DUE for runs `runIds` (`external_notices_due`, written with the refusal): each appended
+   * (`othersReachedNotice`: once an owner and site day) and its row deleted, in one transaction of its own per run — the row first (two
+   * deliverers of one notice: the second finds none), then the notice's own locks (its advisory lock, the Agent's conversation and row).
+   * Published after commit. A failure is logged and leaves the row due.
+   */
+  private async deliverNotices(runIds: readonly string[]): Promise<void> {
+    for (const runId of runIds) {
+      try {
+        const notice = await this.deps.db.tx(async (t) => {
+          const due = await t.query<{ owner_id: string; agent_id: string; points_micro: string }>(
+            "delete from external_notices_due where run_id = $1 returning owner_id, agent_id, points_micro::text as points_micro",
+            [runId],
+          );
+          const d = due.rows[0];
+          if (!d) return null;
+          return othersReachedNotice(t, this.deps.config, { ownerId: d.owner_id, agentId: d.agent_id, pointsMicro: BigInt(d.points_micro) });
+        });
+        if (notice) this.deps.conversations.publish({ messages: [notice], conversations: [] }, this.deps.log);
+      } catch {
+        this.deps.log.error({ runId, code: "notice_due" }, "external run: the owner's notice that others' use reached their number is still due");
+      }
+    }
+  }
+
+  /**
+   * (S1 fix round 2, I5) Every owner's notice still due (a process that died between a refusal's commit and its notice): appended now. The
+   * External hub calls it at boot, before any offer (as §2.4's sweep).
+   */
+  async deliverDueNotices(): Promise<void> {
+    const { rows } = await this.deps.db.query<{ run_id: string }>("select run_id from external_notices_due order by due_at, run_id");
+    await this.deliverNotices(rows.map((r) => r.run_id));
   }
 
   /**

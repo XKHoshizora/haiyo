@@ -1,5 +1,6 @@
 import pg from "pg";
 import { describe, expect, it } from "vitest";
+import { writeAsks, type Ask } from "../../src/agents/external/authority.ts";
 import { profileOf } from "../../src/agents/external/profile.ts";
 import type { RunTicket } from "../../src/agents/runtime/port.ts";
 import { api, group, signUp, type Actor } from "../helpers/actors.ts";
@@ -58,6 +59,13 @@ async function queued(agentId: string, ownerId: string, c: string, caller: strin
      values ('reply', $1, $2, $3, 'queued', $4, $5, $6::bigint[], $7, 'human') returning id`,
     [c, agentId, ownerId, lane, caller, seqs, Math.max(...seqs)],
   );
+  // Its asks, as S3's writer writes them (fix round 2: admission re-authorises every call by them).
+  const asks: Ask[] = seqs.map((seq) =>
+    lane === "own"
+      ? { seq, rev: null, kind: "owner_message", authorisedBy: ownerId, caller: { id: caller, lane }, via: "human", errand: null }
+      : { seq, rev: null, kind: "key", authorisedBy: null, caller: { id: caller, lane }, via: "human", errand: null },
+  );
+  await db.tx((t) => writeAsks(t, rows[0]!.id, asks, "new"));
   return { id: rows[0]!.id, agentId, ownerId, conversationId: c };
 }
 
@@ -141,14 +149,14 @@ describe("C2: admission admits only the plan of the row as it is", () => {
     const nd = await said(g, ned.id, "NED-WORDS-c2 我也问");
     const run = await queued(made.id, owner.id, g, mia.id, [m, nd], "others");
     const planned = await app.agentPort.planRun(run, profileOf("claude_code"));
-    if (!planned.planned) throw new Error(`not planned: ${JSON.stringify(planned.end)}`);
+    if (!planned.planned) throw new Error(`not planned: ${JSON.stringify(planned)}`);
     expect(JSON.stringify(planned.messages)).toContain("MIA-WORDS-c2");
     expect((await api(app, owner, "PUT", `/api/blocks/${mia.id}`)).status).toBe(200);
     expect(await app.agentPort.admitExternalRun(run, planned.admit)).toEqual({ admitted: false, stale: true });
     expect(await runRow(run.id)).toEqual([{ status: "queued", error: null, source: null, admitted: false }]);
     expect((await fresh<{ calls: string[] }>("select call_seqs::text[] as calls from agent_runs where id = $1", [run.id]))[0]!.calls).toEqual([String(nd)]);
     const again = await app.agentPort.prepareExternalRun(run, profileOf("claude_code"));
-    if (!again.prepared) throw new Error(`not prepared: ${JSON.stringify(again.end)}`);
+    if (!again.prepared) throw new Error(`not prepared: ${JSON.stringify(again)}`);
     // The plan admitted is the one made for the calls left (ned's alone); what of the group's history it shows is `loadContext`'s, as in-site.
     expect(again.plan.admit.basis.calls).toBe(String(nd));
     expect(JSON.stringify(again.plan.messages)).toContain("NED-WORDS-c2");

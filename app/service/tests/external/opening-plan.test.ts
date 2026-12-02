@@ -66,7 +66,7 @@ describe("an external Agent's errand opening (I2)", () => {
     const p = port();
     const ext = await opening(true);
     const planned = await p.planRun(ext, profileOf("claude_code"));
-    if (!planned.planned) throw new Error(`not planned: ${JSON.stringify(planned.end)}`);
+    if (!planned.planned) throw new Error(`not planned: ${JSON.stringify(planned)}`);
     expect(planned.messages).toHaveLength(1);
     expect(JSON.stringify(planned.messages[0])).toContain(ext.instruction);
     expect(planned.system).toContain("A careful helper.");

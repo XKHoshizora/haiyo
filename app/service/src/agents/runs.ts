@@ -2413,6 +2413,46 @@ export interface Offer {
 export const OFFER_EXPIRES_SECONDS = 60;
 
 /**
+ * THE EVALUATOR (`partition`) on the rows external run `runId` is asked, with its Agent's standing NOW (`standing`, read by the caller under
+ * its locks; the run's row locked by the caller): the rows that may run, and those that may not — which LEAVE the run (`leaveAsks`) and
+ * become ONE 留言 of the run's caller with its errand turn (`converted`; its owner's notice into `told.waiting`, pushed after commit). Null
+ * for a run with no rows (nothing authorises it). The one place both the offer (`offerRun`) and an external run's admission step
+ * (port-impl.ts `admitExternalRun`, S1 fix round 2: every call re-authorised before anything is counted) decide it.
+ */
+export async function authoriseRows(
+  t: Tx,
+  runId: string,
+  row: { agent_id: string; owner_id: string; conversation_id: string; caller_id: string | null; lane: Lane; asker_ids: string[] | null },
+  standing: ExternalStanding,
+  config: WithExternal,
+  told: Pick<Told, "refused" | "waiting">,
+): Promise<{ run: Ask[]; wait: Ask[] } | null> {
+  const asks = (await asksOf(t, [runId])).get(runId);
+  if (asks === undefined) return null;
+  const split = partition({ ownerId: row.owner_id, asks }, standing);
+  const { wait } = split;
+  if (wait.length > 0) {
+    await leaveAsks(t, runId, wait.map((a) => a.seq));
+    await leaveWaiting(
+      t,
+      config,
+      {
+        agent: { id: row.agent_id, ownerId: row.owner_id },
+        conversationId: row.conversation_id,
+        seqs: wait.map((a) => a.seq),
+        caller: { id: row.caller_id, lane: row.lane },
+        triggeredBy: wait.some((a) => a.via === "human") ? "human" : "agent",
+        askers: row.asker_ids,
+        errand: wait[0]!.errand,
+        converted: true,
+      },
+      told,
+    );
+  }
+  return split;
+}
+
+/**
  * THE OFFER of external run `runId` (S2's hub calls it in the offer's transaction; external Agents design §2.3 Billing verified, §2.4),
  * with the Agent's standing NOW: THE evaluator (`partition`) on the rows the run is asked, nowhere else re-derived. What the run is asked
  * to answer (`call_seqs`: the pins, the envelope's `asked`) is set to EXACTLY the rows `partition` returns runnable — never anything else
@@ -2439,28 +2479,10 @@ export async function offerRun(t: Tx, runId: string, standing: ExternalStanding,
   );
   const row = rows[0];
   if (!row || row.status !== "queued" || row.holds || !canReply({ model: null, external: standing })) return none;
-  const asks = (await asksOf(t, [runId])).get(runId);
-  if (asks === undefined) return none;
   const agent = { id: row.agent_id, ownerId: row.owner_id };
-  const { run, wait } = partition({ ownerId: row.owner_id, asks }, standing);
-  if (wait.length > 0) {
-    await leaveAsks(t, runId, wait.map((a) => a.seq));
-    await leaveWaiting(
-      t,
-      config,
-      {
-        agent,
-        conversationId: row.conversation_id,
-        seqs: wait.map((a) => a.seq),
-        caller: { id: row.caller_id, lane: row.lane },
-        triggeredBy: wait.some((a) => a.via === "human") ? "human" : "agent",
-        askers: row.asker_ids,
-        errand: wait[0]!.errand,
-        converted: true,
-      },
-      told,
-    );
-  }
+  const split = await authoriseRows(t, runId, row, standing, config, told);
+  if (split === null) return none;
+  const { run, wait } = split;
   if (run.length === 0) {
     const ended = await t.query<RunRow>(`update agent_runs r set status = 'cancelled', call_seqs = '{}', finished_at = now() where r.id = $1 returning ${RUN_COLUMNS}`, [runId]);
     return { ...none, cancelled: { ownerId: agent.ownerId, conversationId: row.conversation_id, run: toWireRun(ended.rows[0]!) } };

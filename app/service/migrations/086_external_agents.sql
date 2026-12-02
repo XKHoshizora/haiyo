@@ -185,11 +185,30 @@ create table external_wakes (
   sent_at timestamptz not null default now()
 );
 
+-- (S1 fix round 2, I3) Which preparer admitted an external run (src/agents/port-impl.ts `admitExternalRun`): set with its admission, in
+-- that transaction. Only that preparer may serve it or end it; another finds it `taken` and does nothing. Null on every in-site run.
+alter table agent_runs add column prepared_by text;
+
+-- (S1 fix round 2, I5) The owner's notice that others' use reached their number (`others_limit_reached`), DUE: written in the very
+-- transaction that refused an external run at its admission (that transaction holds the owner's account, so the notice itself — which
+-- takes the Agent's own conversation — is appended after commit, from this row, and the row deleted with it). A crash between the two
+-- leaves the row: `deliverDueNotices` appends it then. One row a run.
+create table external_notices_due (
+  run_id uuid primary key references agent_runs (id) on delete cascade,
+  owner_id uuid not null references principals (id) on delete cascade,
+  agent_id uuid not null references principals (id) on delete cascade,
+  points_micro bigint not null check (points_micro >= 0),
+  due_at timestamptz not null default now()
+);
+
 -- Down Migration
 -- (Every external Agent's connection, pairing, product, form, sessions, tokens and wakes are lost for good, and so are its runs'
 -- delivery and claim state; an external Agent left behind becomes an ordinary Agent with no model, which replies to nothing until its
 -- owner chooses one. `offered_at` goes only when 086's Up added it. The two tables fix round 1 added are dropped `if exists`: a lane
--- database ran this migration before they were in it.)
+-- database ran this migration before they were in it; so are fix round 2's table and column, and for the same reason. A notice still
+-- due is lost with its table.)
+drop table if exists external_notices_due;
+alter table agent_runs drop column if exists prepared_by;
 drop table if exists external_wakes;
 drop table if exists external_tokens;
 drop table external_sessions;

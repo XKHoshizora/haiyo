@@ -1,5 +1,6 @@
 import pg from "pg";
 import { describe, expect, it } from "vitest";
+import { writeAsks } from "../../src/agents/external/authority.ts";
 import { profileOf } from "../../src/agents/external/profile.ts";
 import type { ExternalAdmitPlan } from "../../src/agents/port-impl.ts";
 import type { RunTicket } from "../../src/agents/runtime/port.ts";
@@ -55,13 +56,15 @@ async function queued(a: External, ownerId: string, c: string, caller: string, s
      values ('reply', $1, $2, $3, 'queued', 'others', $4, array[$5::bigint], $5, 'human') returning id`,
     [c, a.id, ownerId, caller, seq],
   );
+  // Its ask, as S3's writer writes one on a key standing (fix round 2: admission re-authorises every call by it).
+  await db.tx((t) => writeAsks(t, rows[0]!.id, [{ seq, rev: null, kind: "key", authorisedBy: null, caller: { id: caller, lane: "others" }, via: "human", errand: null }], "new"));
   return { id: rows[0]!.id, agentId: a.id, ownerId, conversationId: c };
 }
 
 /** The admission part of the run's plan (`planRun` with Claude Code's profile); the plan must be made. */
 async function planOf(run: RunTicket): Promise<ExternalAdmitPlan> {
   const planned = await app.agentPort.planRun(run, profileOf("claude_code"));
-  if (!planned.planned) throw new Error(`not planned: ${JSON.stringify(planned.end)}`);
+  if (!planned.planned) throw new Error(`not planned: ${JSON.stringify(planned)}`);
   return planned.admit;
 }
 
@@ -131,7 +134,7 @@ describe("the plan of an external run (planRun with the product's profile)", () 
     const run = await queued(x, owner.id, x.conversationId, owner.id, seq);
     await db.query("update agent_runs set lane = 'own' where id = $1", [run.id]);
     const planned = await app.agentPort.planRun(run, profileOf("claude_code"));
-    if (!planned.planned) throw new Error(`not planned: ${JSON.stringify(planned.end)}`);
+    if (!planned.planned) throw new Error(`not planned: ${JSON.stringify(planned)}`);
     expect(planned.admit).toMatchObject({ covers: seq, social: null, forOthers: false });
     expect(planned.system.length).toBeGreaterThan(0);
     expect(JSON.stringify(planned.messages.at(-1))).toContain("明天提醒我买牛奶");

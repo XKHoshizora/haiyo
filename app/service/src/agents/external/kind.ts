@@ -1,4 +1,5 @@
-import { canReply } from "./authority.ts";
+import type { Tx } from "../../db.ts";
+import { canReply, parseStanding, type ExternalStanding } from "./authority.ts";
 
 /**
  * External Agents (design 2026-12-01 revision 4, §0 sentence 1, §2.1, §2.2; task S1): what KIND of Agent a row is, and what the rest of
@@ -32,6 +33,25 @@ export const standingSql = (agentId: string): string =>
       from agents xg join principals xp on xp.id = xg.principal_id join external_agents xa on xa.agent_id = xg.principal_id
       join external_connections xc on xc.id = xa.connection_id and xc.owner_id = xp.owner_id
      where xg.principal_id = ${agentId} and xg.producer = 'external')`;
+
+/**
+ * The standing of external Agent `agentId` read UNDER LOCK (S1 fix round 2, C3): its `external_agents` row and its connection's row
+ * `for share` — a 断开, a re-pair or a self-check that changes either waits for the transaction that holds them, and one that committed
+ * first is the one read. The same fields and the same join as `standingSql` (only the owner's own connection is its connection); null
+ * for an Agent that has none (then it cannot reply). The lock order's step after the Agent's row (agents/store.ts `lockAgent`): nothing
+ * that holds either row ever waits on an Agent's row.
+ */
+export async function lockStanding(t: Tx, agentId: string): Promise<ExternalStanding | null> {
+  const { rows } = await t.query<{ s: unknown }>(
+    `select jsonb_build_object('hosted', xa.family = 'hosted', 'billing', xa.billing, 'billingSeen', xa.billing_seen, 'form', xa.form, 'bound', xc.revoked_at is null) as s
+       from agents xg join principals xp on xp.id = xg.principal_id join external_agents xa on xa.agent_id = xg.principal_id
+       join external_connections xc on xc.id = xa.connection_id and xc.owner_id = xp.owner_id
+      where xg.principal_id = $1 and xg.producer = 'external'
+      for share of xa, xc`,
+    [agentId],
+  );
+  return parseStanding(rows[0]?.s ?? null);
+}
 
 /**
  * §2.2 `canReply(agent)` — THE one rule (agents/external/authority.ts, S3's), re-exported here where the design names it: an in-site
