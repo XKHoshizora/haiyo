@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { loadConfig } from "../src/config.ts";
 import { ERRAND_LINES, renderNotice } from "../src/conversations/system.ts";
 import type { Tx } from "../src/db.ts";
-import { noticeWithAskNames, storeAskNames } from "../src/errands/deliver.ts";
+import { deliverPending, noticeWithAskNames, storeAskNames } from "../src/errands/deliver.ts";
 import {
   addExtension,
   addReport,
@@ -408,7 +408,7 @@ describe("fix round 1, finding 3: a final owed after an ending (D12) is queued t
 });
 
 describe("fix round 1, finding 4: a refused final is kept, never run by the sweep, and queued only by its owner's press", () => {
-  test("refused while its ticket ran: recorded on the obligation, which the ticket never took; skipped by takeOwed; kept through the press and a second refusal; gone with the final", async () => {
+  test("refused while its ticket ran: recorded on the obligation, which the ticket never took; skipped by takeOwed; kept through the press and a second refusal; discharged when its told line is stored (R2S), never deleted", async () => {
     const s = await seedErrand(app, { a, b, state: "open", nextSide: "target" });
     const id = s.errand.id;
     await say(s, s.x, 2);
@@ -437,8 +437,22 @@ describe("fix round 1, finding 4: a refused final is kept, never run by the swee
     await db.query("update agent_runs set status = 'cancelled', finished_at = now() where id = $1", [press!.run.id]);
     const again = await tx((t) => queueSummary(t, id, "target"));
     expect(again).not.toBeNull();
+    // R2S (D1, D2): a refused final is never deleted — it is discharged in the transaction that STORES its told line in B's own chat (the
+    // outbox: the one line the first refusal wrote; the second counted a try on it). The press still reads it, discharged.
+    expect((await db.query("select 1 from errand_obligations where errand_id = $1 and refusal_line_id is not null", [id])).rowCount).toBe(0);
+    await deliverPending({ db, log: app.log });
+    expect(await oweds(db, id)).toEqual([]);
+    const discharged = await db.query<{ tries: number; told: boolean }>(
+      "select tries, refusal_line_id = line_id as told from errand_obligations where errand_id = $1 and side = 'target' and kind = 'final'",
+      [id],
+    );
+    expect(discharged.rows).toEqual([{ tries: 2, told: true }]);
+    await db.query("update agent_runs set status = 'cancelled', finished_at = now() where id = $1", [again!.run.id]);
+    expect(await tx((t) => queueSummary(t, id, "target"))).not.toBeNull();
+    // The final written: nothing owed, and the discharged obligation kept (never deleted).
     await tx((t) => addReport(t, { errandId: id, side: "target", kind: "final", text: "谈好了" }));
     expect(await oweds(db, id)).toEqual([]);
+    expect((await db.query("select 1 from errand_obligations where errand_id = $1 and refusal_line_id is not null", [id])).rowCount).toBe(1);
     // A run that is no report, or none at all: nothing.
     expect(await tx(async (t) => refuseOwed(t, "00000000-0000-4000-8000-000000000000", await told(s, "target", "no_summary_b")))).toBe(false);
   });
