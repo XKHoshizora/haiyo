@@ -308,8 +308,9 @@ export async function endThread(deps: PostDeps, errandId: string, byId: string):
     const e = await lockErrand(t, errandId);
     if (!e || e.state !== "open" || e.conversationId !== s) return "not_found";
     ended = await endErrand(t, errandId, "cancelled", { by: byId });
-    // Milestone 2 (D12; S2 fix round 2, #1): the closing's obligations and B's line in End's own transaction — nothing until built.
-    await closeOpenedErrand(t, errandId, { line: byId === head.ownerId ? "ended_b" : null, ...(deps.built ? { built: deps.built } : {}) });
+    // Milestone 2 (D12; S2 fix round 2, #1): the closing's obligations and B's line in End's own transaction — nothing until built. B's line
+    // is the actor's (S4 K3): A pressed → `ended_b` (「{A} 结束了这次对话。」); B pressed → `ended_self` (「已结束。」, as A reads its own).
+    await closeOpenedErrand(t, errandId, { line: byId === head.ownerId ? "ended_b" : "ended_self", ...(deps.built ? { built: deps.built } : {}) });
     return "ended";
   });
   if (outcome === "ended") {

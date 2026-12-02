@@ -148,12 +148,12 @@ test("#1: A presses End on an opened two-owner thread: both finals owed and B's 
   expect(await shownTo(s.errand.id, b.id)).toEqual(["ended_b"]);
 });
 
-test("#1: B presses End: both finals owed, no ended_b (it names A as the one who ended); a same-owner thread owes X's final alone, no B line", async () => {
+test("#1: B presses End: both finals owed, no ended_b (it names A as the one who ended) but B's own ended_self (S4 K3); a same-owner thread owes X's final alone, no B line", async () => {
   const s = await opened();
   expect((await api(app, b, "POST", `/api/errands/${s.errand.id}/end`, {})).status).toBe(200);
   await app.deps.errands.idle();
   expect(await owed(s.errand.id)).toEqual([{ side: "initiator", kind: "final" }, { side: "target", kind: "final" }]);
-  expect(await lines(s.errand.id)).toEqual([{ owner_id: a.id, code: "ended_other" }]);
+  expect(await lines(s.errand.id)).toEqual([{ owner_id: a.id, code: "ended_other" }, { owner_id: b.id, code: "ended_self" }]);
   expect(await shownTo(s.errand.id, a.id)).toEqual([]);
 
   const same = await opened({ sameOwner: true });

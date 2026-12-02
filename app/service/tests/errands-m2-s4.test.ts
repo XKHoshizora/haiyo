@@ -4,10 +4,10 @@ import { beforeEach, describe, expect, test } from "vitest";
 import type { Db } from "../src/db.ts";
 import type { Built } from "../src/errands/basis.ts";
 import { bumpCard, cardPushKey, deliver, markCardPush, ownerCardOf, type DeliverDeps } from "../src/errands/deliver.ts";
-import { addDelivery, claimTurn, readErrand } from "../src/errands/store.ts";
+import { addDelivery, claimTurn, readErrand, refuseOwed } from "../src/errands/store.ts";
 import { exactTs } from "../src/memory/write.ts";
 import { Hub } from "../src/sync/hub.ts";
-import { signUp, type Actor } from "./helpers/actors.ts";
+import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -149,5 +149,63 @@ describe("K2: a refresh is never scheduled at the old version", () => {
     const now = (await ownerCardOf(db, e.id, { errandsOn: true, socialOn: true, built: LIFTED }))!;
     expect(now).toMatchObject({ turns: { initiator: 0, target: 1 }, nextSide: "initiator" });
     expect(delayed.version).toBeLessThan(now.version);
+  });
+});
+
+// ---------- K3 (S2 re-review #1): End's closing lines — B's actor-correct when B pressed End; each released only after its side's final or
+// recorded refusal. Through the real route on the lifted app; the test writes only what the R lane would (a report, a refusal, a run's end).
+
+/** The closing lines and reports delivered to `ownerId`, in order. */
+const shownTo = async (errandId: string, ownerId: string) =>
+  (
+    await db.query<{ what: string }>(
+      `select case when d.kind = 'report' then 'report' else d.code end as what
+         from errand_deliveries d join messages m on m.id = d.message_id
+        where d.errand_id = $1 and d.owner_id = $2 and d.kind in ('line', 'report') order by m.seq`,
+      [errandId, ownerId],
+    )
+  ).rows.map((r) => r.what);
+const linesOf = async (errandId: string) =>
+  (await db.query<{ owner_id: string; code: string }>("select owner_id, code from errand_deliveries where errand_id = $1 and kind = 'line' order by created_at, code", [errandId])).rows;
+const settle = async (errandId: string) => {
+  app.deps.errands.afterCommit(errandId);
+  await app.deps.errands.idle();
+};
+
+describe("K3: End's closing lines", () => {
+  test("B presses End: B's line is B's own (「已结束。」, ended_self to B), A's is ended_other; each waits for its side's final, B's released by Y's recorded refusal", async () => {
+    const s = await delivered();
+    expect((await api(app, b, "POST", `/api/errands/${s.errand.id}/end`, {})).status).toBe(200);
+    await app.deps.errands.idle();
+    expect(await linesOf(s.errand.id)).toEqual(expect.arrayContaining([{ owner_id: a.id, code: "ended_other" }, { owner_id: b.id, code: "ended_self" }]));
+    expect(await linesOf(s.errand.id)).toHaveLength(2);
+    expect(await shownTo(s.errand.id, b.id)).toEqual([]);
+    await app.errandsSweep.run();
+    const yRun = (await db.query<{ id: string }>("select id from agent_runs where errand_id = $1 and agent_id = $2 and errand_report = 'final'", [s.errand.id, s.y])).rows[0]!.id;
+    await db.tx(async (t) => {
+      expect(await refuseOwed(t, yRun)).toBe(true);
+      await t.query("update agent_runs set status = 'cancelled', finished_at = now() where id = $1", [yRun]);
+    });
+    await settle(s.errand.id);
+    expect(await shownTo(s.errand.id, b.id)).toEqual(["ended_self"]);
+    // B's own line is no `ended_b` (that one names A as the one who ended it).
+    expect((await linesOf(s.errand.id)).some((l) => l.code === "ended_b")).toBe(false);
+  });
+
+  test("A's line is released only once a final or a recorded refusal exists for A's obligation: a final run that ended with neither still holds it", async () => {
+    const s = await delivered();
+    expect((await api(app, a, "POST", `/api/errands/${s.errand.id}/end`, {})).status).toBe(200);
+    await app.deps.errands.idle();
+    await app.errandsSweep.run();
+    const xRun = (await db.query<{ id: string }>("select id from agent_runs where errand_id = $1 and agent_id = $2 and errand_report = 'final'", [s.errand.id, s.x])).rows[0]!.id;
+    // X's final run failed: no report, no refusal, the obligation taken by its queueing.
+    await db.query("update agent_runs set status = 'failed', finished_at = now() where id = $1", [xRun]);
+    await settle(s.errand.id);
+    await app.errandsSweep.run();
+    expect(await shownTo(s.errand.id, a.id)).toEqual([]);
+    // Its refusal recorded (R1's part): A's line follows.
+    await db.tx(async (t) => expect(await refuseOwed(t, xRun)).toBe(true));
+    await settle(s.errand.id);
+    expect(await shownTo(s.errand.id, a.id)).toEqual(["ended_self"]);
   });
 });

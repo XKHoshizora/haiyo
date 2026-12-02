@@ -89,9 +89,11 @@ const CLOSING: ReadonlySet<string> = new Set<LineCode>([
 /**
  * SQL, a condition of `deliver`'s statement on delivery `d` (with `m2Wire` only; `$3` the `CLOSING` codes): not a closing line whose side's
  * final is still to come. A line's side is its Agent's (X: the initiator's, Y: the target's). It is held while that side has no final report
- * and no refused final, AND its final is owed (unrefused) or a final run of that Agent is queued or running (the obligation taken). A final
- * neither owed nor running — never owed (a thread that never opened, a same-owner thread's one final), or a run that failed — holds nothing:
- * the line is never lost. Released by the `deliver` after the report's commit (or the refusal's), and by the sweep.
+ * and no refused final, AND its final is owed (unrefused) or a final run of that Agent exists for the errand (the obligation taken by its
+ * queueing) — S4 K3: whatever that run's status, so a run that ended with neither a report nor a recorded refusal (failed, cancelled) still
+ * holds the line: it is released only once a final or a refusal exists for that obligation. A final never owed and never run (a thread that
+ * never opened, a same-owner thread's one final) holds nothing. Released by the `deliver` after the report's commit (or the refusal's), and
+ * by the sweep.
  */
 const CLOSING_HELD = `
           and not (d.kind = 'line' and d.code = any($3::text[]) and exists (
@@ -101,7 +103,7 @@ const CLOSING_HELD = `
                    and not exists (select 1 from errand_owed o where o.errand_id = e.id and o.side = w.side and o.kind = 'final' and o.refused_at is not null)
                    and (exists (select 1 from errand_owed o where o.errand_id = e.id and o.side = w.side and o.kind = 'final')
                         or exists (select 1 from agent_runs r where r.errand_id = e.id and r.agent_id = d.agent_id and r.errand_step = 'report'
-                                     and r.errand_report = 'final' and r.status in ('queued', 'running')))))`;
+                                     and r.errand_report = 'final'))))`;
 
 /** A delivery's `client_txn`: `errand:<id>:<kind>:<code>:<n>` (v2 §3.5), unique per sender and conversation. */
 export const deliveryTxn = (d: { errandId: string; kind: DeliveryKind; code: string; n: number }): string => `errand:${d.errandId}:${d.kind}:${d.code}:${d.n}`;
@@ -336,8 +338,12 @@ async function afterDelivered(deps: DeliverDeps, errandId: string, done: Deliver
     if (kind === "report") deps.log.info({ metric: "errand_report", kind: reportKind ?? "unknown", side: code }, "an errand's report was delivered");
     if (kind === "received") deps.push?.errandReceived({ conversationId: done.conversationId, ownerId: done.ownerId, seq: message.seq });
     if (kind === "line" && ENDING.has(code)) {
-      const reason = code === "done" ? "done" : ((await deps.db.query<{ end_reason: EndReason | null }>("select end_reason from errands where id = $1", [errandId])).rows[0]?.end_reason ?? "unknown");
-      deps.log.info({ metric: "errand_ended", reason }, "an errand ended");
+      // Milestone 2 (S4 K3): B's own closing line (`ended_self` to B, B having pressed End) is the same ending A's line counts: not again.
+      const toB =
+        m2Wire(deps.built) &&
+        (await deps.db.query<{ b: boolean }>("select owner_id <> $2 and target_owner_id = $2 as b from errands where id = $1", [errandId, done.ownerId])).rows[0]?.b === true;
+      const reason = toB ? null : code === "done" ? "done" : ((await deps.db.query<{ end_reason: EndReason | null }>("select end_reason from errands where id = $1", [errandId])).rows[0]?.end_reason ?? "unknown");
+      if (reason !== null) deps.log.info({ metric: "errand_ended", reason }, "an errand ended");
       // Its state changed: both cards are drawn again (X17).
       await republishCards(deps, errandId);
       republished = true;
@@ -490,8 +496,11 @@ export async function republishCards(deps: Pick<DeliverDeps, "db" | "realtime" |
 
 // ---------- milestone 2: B's lines (S2; D4, D8, §4). Written by the endings and the consultation (R lane); none at milestone 1.
 
-/** The lines B reads in B's own conversation with Y (§4): the line table's codes to B (`asks_you` has its own writer, `addAsksYou`). */
-export type TargetLineCode = "provisional_b" | "fuse_turns" | "fuse_hours" | "done_b" | "ended_b" | "peer_stopped" | "stopped_b" | "no_summary_b";
+/**
+ * The lines B reads in B's own conversation with Y (§4): the line table's codes to B (`asks_you` has its own writer, `addAsksYou`). And
+ * (S4 K3) `ended_self` — 「已结束。」, which names nobody — when B pressed End: `ended_b` names A as the one who ended it.
+ */
+export type TargetLineCode = "provisional_b" | "fuse_turns" | "fuse_hours" | "done_b" | "ended_b" | "ended_self" | "peer_stopped" | "stopped_b" | "no_summary_b";
 
 /**
  * B's line `code` of errand `errandId` (D8: B's lines exist only for an errand that opened — `opened_at` set — B having been told of it by
@@ -545,8 +554,8 @@ export async function addAsksYou(t: Tx, errandId: string, seq: number, built: Bu
  * obligations and B's line. For an errand that opened (`opened_at`; else nothing: no S was ever made, nobody is owed a final):
  *  - X's final owed (`oweFinal`, fixed to `end_seq`), and for a two-owner thread Y's final too (one final per owner; a same-owner thread
  *    has one in all, X's);
- *  - for a two-owner thread, B's closing line `line` (`addTargetLine`; null: none — B pressed End, and `ended_b` names A as the one who
- *    ended it);
+ *  - for a two-owner thread, B's closing line `line` (`addTargetLine`; null: none; End passes the actor's — `ended_b` when A pressed it,
+ *    `ended_self` when B did, S4 K3);
  *  - the cards made visible (`bumpCard`).
  * A's line (written by `endErrand`) and B's are then held by `deliver` until that side's final report or its recorded refusal
  * (`CLOSING_HELD`): the obligation is in the same commit as the line, so no delivery can see one without the other. True iff the errand
