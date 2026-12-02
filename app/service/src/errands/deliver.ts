@@ -30,9 +30,10 @@ export interface DeliverDeps {
   conversations?: Pick<ConversationEvents, "publish">;
   /**
    * A card that is already delivered, pushed to its owner again so that its live part (state, opening, notes) is drawn anew (X17):
-   * `Hub.pushNoticeAgain`.
+   * `Hub.pushNoticeAgain`, whose promise says when that push has COMPLETED (true) or not (false: its render failed, the hub stopped; S4
+   * K1) — what the milestone-2 card-push mark waits for before it goes (`pushMarked`). A double that returns nothing counts as completed.
    */
-  realtime?: { pushNoticeAgain(conversationId: string, ownerId: string, seq: number): void };
+  realtime?: { pushNoticeAgain(conversationId: string, ownerId: string, seq: number): void | Promise<boolean> };
   /** After commit: B's card was delivered, its push of its own kind (push/notify.ts `errandReceived`). */
   push?: { errandReceived(r: { conversationId: string; ownerId: string; seq: number }): void };
   log: Pick<FastifyBaseLogger, "info" | "error">;
@@ -449,33 +450,40 @@ export async function bumpCard(t: Tx, errandId: string, built: Built = BUILT): P
 
 /**
  * Milestone 2 (`m2Wire`), the end of `deliver`: the card-push mark's generation read FIRST, then the cards pushed (unless an ending's line
- * pushed them in this call and there is no mark), then the mark let go only when the cards were really pushed (realtime present) and only
- * at the generation read — one conditional statement. The push renders each card when it is sent (`pushNoticeAgain`, after the read), so
- * everything committed before the read is in it; anything committed after it raised the generation and is left marked.
+ * pushed them in this call and there is no mark), then the mark let go only when every push has COMPLETED (S4 K1: the hub rendered and sent
+ * it — never on enqueue; a render failure, a hub stopped or a crash before that leaves the mark for the next `deliver` or the sweep) and
+ * only at the generation read — one conditional statement. The push renders each card when it is sent (`pushNoticeAgain`, after the
+ * read), so everything committed before the read is in it; anything committed after it raised the generation and is left marked.
  */
 async function pushMarked(deps: DeliverDeps, errandId: string, republished: boolean): Promise<void> {
   const { rows } = await deps.db.query<{ g: string }>(`select ${exactTs("at")} as g from errand_marks where key = $1`, [cardPushKey(errandId)]);
   const generation = rows[0]?.g ?? null;
   if (republished && generation === null) return;
-  const pushed = await republishCards(deps, errandId);
-  if (pushed && generation !== null) await deps.db.query("delete from errand_marks where key = $1 and at = $2::timestamptz", [cardPushKey(errandId), generation]);
+  const pushes = await pushCards(deps, errandId);
+  if (pushes === null || generation === null) return;
+  const completed = await Promise.all(pushes.map((p) => (p === undefined ? true : p.catch(() => false))));
+  if (completed.every(Boolean)) await deps.db.query("delete from errand_marks where key = $1 and at = $2::timestamptz", [cardPushKey(errandId), generation]);
 }
 
-/**
- * The errand's cards that are delivered already (A's `card`, B's `received`), pushed to their owners again (`realtime.pushNoticeAgain`):
- * the card is one message through its states, whose live part is read anew at every read (X17). Whether they were pushed (false: no
- * realtime, or errands switched off).
- */
-export async function republishCards(deps: Pick<DeliverDeps, "db" | "realtime" | "config">, errandId: string): Promise<boolean> {
-  if (!deps.realtime || !switchedOn(deps)) return false;
+/** The pushes of `republishCards`, each as `pushNoticeAgain` returned it (its completion); null when nothing was pushed (no realtime, errands off). */
+async function pushCards(deps: Pick<DeliverDeps, "db" | "realtime" | "config">, errandId: string): Promise<Array<void | Promise<boolean>> | null> {
+  if (!deps.realtime || !switchedOn(deps)) return null;
   const { rows } = await deps.db.query<{ conversation_id: string; seq: string; owner_id: string }>(
     `select m.conversation_id, m.seq::text as seq, d.owner_id
        from errand_deliveries d join messages m on m.id = d.message_id
       where d.errand_id = $1 and d.kind in ('card', 'received', 'vault')`,
     [errandId],
   );
-  for (const r of rows) deps.realtime.pushNoticeAgain(r.conversation_id, r.owner_id, Number(r.seq));
-  return true;
+  return rows.map((r) => deps.realtime!.pushNoticeAgain(r.conversation_id, r.owner_id, Number(r.seq)));
+}
+
+/**
+ * The errand's cards that are delivered already (A's `card`, B's `received`), pushed to their owners again (`realtime.pushNoticeAgain`):
+ * the card is one message through its states, whose live part is read anew at every read (X17). Whether they were pushed (false: no
+ * realtime, or errands switched off) — handed to the hub, not waited for (`pushMarked` waits).
+ */
+export async function republishCards(deps: Pick<DeliverDeps, "db" | "realtime" | "config">, errandId: string): Promise<boolean> {
+  return (await pushCards(deps, errandId)) !== null;
 }
 
 // ---------- milestone 2: B's lines (S2; D4, D8, §4). Written by the endings and the consultation (R lane); none at milestone 1.
