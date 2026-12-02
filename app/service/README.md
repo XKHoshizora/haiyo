@@ -1414,7 +1414,10 @@ is not connected; 409 `agent_paused` / `agent_deleted`. For an in-site Agent: 20
 #### `POST /api/agents/:id/waiting/dismiss`
 
 *Session: required.* 忽略. Body as for release. → 200 `{"calls": [{"id", "outcome": "dismissed" | "gone" | "expired", "runId": null}]}`.
-Allowed in every form. The sender keeps the neutral receipt until the call's seven days are over, then reads the expiry line.
+Allowed in every form. The sender keeps the neutral receipt until the call's seven days are over, then reads the expiry line; an
+errand's call reads the errand's line 「这次托办已经结束，{Agent} 不会回复这条留言了。」 once its errand no longer listens, as every
+other unanswered call of that errand does — no receipt shows that the owner ignored a call. A 留言 never changes an errand's owed
+turns: what an errand does when its call to an external Agent waits, is released, ignored or expires is the errands' own.
 
 ### An Agent's memory
 

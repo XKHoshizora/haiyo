@@ -846,7 +846,7 @@ describe("expiry: each call its own seven days, never renewed; never silently un
   });
 });
 
-describe("errand calls: each call its own turn, released unchanged; expired with the errand, its owed marker cleared only by its own turn", () => {
+describe("errand calls: each call its own turn, released unchanged; expired with the errand; the errand's markers never S4's", () => {
   /** X's errand with mia's Y, done and listening; a late report owed to X converted at its offer (`offerRun` hands it over as this). */
   async function lateReport(t: Tx, w: World) {
     const y = (await mustCreateAgent(app, w.mia, { handle: `wty${w.tag}${++n}` })).id as string;
@@ -879,22 +879,51 @@ describe("errand calls: each call its own turn, released unchanged; expired with
     });
   });
 
-  it("the owed marker follows its outstanding turn (review 1 #9): ignoring one call of the turn while another call of that turn waits KEEPS it; ignoring that one clears it; a release consumes it with its run, which reads the thread through its latest message", async () => {
+  it("ERRAND MARKERS ARE NOT S4's (review Critical 2, R3): ignoring an older late report's call, expiring one and releasing one leave every owed marker of the errand exactly as it was (a newer report owed while another run is active is never cleared by an older call); a released call's run reads the thread through its latest message", async () => {
+    const w = await world();
+    const markers = async (t: Tx, id: string) =>
+      (await t.query("select initiator_owed, target_owed, initiator_turns, target_turns, revision from errands where id = $1", [id])).rows[0];
+    for (const act of ["dismiss", "expire", "release"] as const) {
+      await withExt(async (t) => {
+        const { e, y, seq, id } = await lateReport(t, w);
+        // The errand owes X a late report (a newer one than the call's, for all S4 can tell: the same kind, revision and no turn).
+        const was = await markers(t, e.errand.id);
+        expect(was).toMatchObject({ initiator_owed: "late" });
+        const since = await say(t, e.s!, y, "之后又说了一句");
+        if (act === "dismiss") expect((await dismiss(t, w, [id])).calls[0]!.outcome).toBe("dismissed");
+        else if (act === "expire") {
+          await t.query("update errands set listening_until = now() - interval '1 second' where id = $1", [e.errand.id]);
+          expect(await expireWaiting(t)).toBe(1);
+        } else {
+          const run = (await release(t, w, SUBSCRIPTION, [id])).queued[0]!.run.id;
+          expect(await runOf(t, run)).toMatchObject({ calls: [seq], covers: since, step: "report" });
+        }
+        expect([act, await markers(t, e.errand.id)]).toEqual([act, was]);
+      });
+    }
+  });
+
+  it("NO RECEIPT REVEALS A DISMISSAL (review Important 6, R3): two calls of one errand, one ignored before the errand ends — once it stops listening both read the SAME expiry line (before the sweep and after it); before, both the neutral one", async () => {
     const w = await world();
     await withExt(async (t) => {
-      const { e, y, errand, id } = await lateReport(t, w);
+      const { e, y, errand, id, seq } = await lateReport(t, w);
       const more = await anotherLate(t, w, e.s!, y, errand);
       await dismiss(t, w, [id]);
-      expect(await marker(t, e.errand.id)).toBe("late");
-      await dismiss(t, w, [more.id]);
-      expect(await marker(t, e.errand.id)).toBeNull();
-    });
-    await withExt(async (t) => {
-      const { e, y, seq, id } = await lateReport(t, w);
-      const since = await say(t, e.s!, y, "之后又说了一句");
-      const run = (await release(t, w, SUBSCRIPTION, [id])).queued[0]!.run.id;
-      expect(await marker(t, e.errand.id)).toBeNull();
-      expect(await runOf(t, run)).toMatchObject({ calls: [seq], covers: since, step: "report" });
+      const lines = async () => (await receiptsFor(t, w.mia.id, e.s!)).map((r) => [r.seq, r.state, r.text]);
+      const neutral = WAITING_COPY.receipt("外接助手", "主人甲");
+      expect(await lines()).toEqual([
+        [seq, "waiting", neutral],
+        [more.seq, "waiting", neutral],
+      ]);
+      await t.query("update errands set listening_until = now() - interval '1 second' where id = $1", [e.errand.id]);
+      const ended = WAITING_COPY.expiredErrand("外接助手");
+      const both = [
+        [seq, "expired", ended],
+        [more.seq, "expired", ended],
+      ];
+      expect(await lines()).toEqual(both);
+      expect(await expireWaiting(t)).toBe(1);
+      expect(await lines()).toEqual(both);
     });
   });
 
@@ -925,42 +954,7 @@ describe("errand calls: each call its own turn, released unchanged; expired with
     });
   });
 
-  it("a marker is cleared only by ITS turn (re-review 1 #3): a same-kind marker the errand owes for another turn (its revision moved on) survives a release, an ignore and an expiry of the older turn's call; a step's marker of turn 6 survives a call of turn 3 and goes with a call of turn 6", async () => {
-    const w = await world();
-    for (const act of ["release", "dismiss", "expire"] as const) {
-      await withExt(async (t) => {
-        const { e, id } = await lateReport(t, w);
-        await t.query("update errands set revision = revision + 1 where id = $1", [e.errand.id]);
-        if (act === "release") expect((await release(t, w, SUBSCRIPTION, [id])).queued).toHaveLength(1);
-        else if (act === "dismiss") expect((await dismiss(t, w, [id])).calls[0]!.outcome).toBe("dismissed");
-        else {
-          await t.query("update external_waiting set expires_at = now() - interval '1 second' where id = $1", [id]);
-          expect(await expireWaiting(t)).toBe(1);
-        }
-        expect([act, await marker(t, e.errand.id)]).toEqual([act, "late"]);
-      });
-    }
-    for (const [turn, left] of [
-      [3, "step"],
-      [6, null],
-    ] as const) {
-      await withExt(async (t) => {
-        const y = (await mustCreateAgent(app, w.mia, { handle: `wts${w.tag}${++n}` })).id as string;
-        const e = await seedErrand(app, { a: w.owner, b: w.mia, state: "done", x: w.x.id, y });
-        await t.query("update errands set initiator_owed = 'step', initiator_turns = 5 where id = $1", [e.errand.id]);
-        const errand = { id: e.errand.id, step: "step" as const, report: null, turn, revision: e.errand.revision };
-        await leaveWaiting(t, callOf(w, { seqs: [await say(t, e.s!, y, "下一步")], caller: { id: w.owner.id, lane: "own" }, conv: e.s!, via: "agent", errand, converted: true }), log);
-        await dismiss(
-          t,
-          w,
-          (await callsOf(t, w.x.id)).map((c) => c.id),
-        );
-        expect([turn, await marker(t, e.errand.id)]).toEqual([turn, left]);
-      });
-    }
-  });
-
-  it("AN ERRAND CALL RELEASED AFTER ANOTHER TURN OF THE SAME ERRAND WAS DISMISSED (re-review 2 #3): revision r's call failed and waits again; the errand moved to r + 1 and owes its late report; r + 1's call is dismissed (its marker cleared, its own turn) — releasing r's successor queues r's turn, never r + 1's, and r + 1's call stays dismissed; dismissing r's successor instead keeps r + 1's marker", async () => {
+  it("AN ERRAND CALL RELEASED AFTER ANOTHER TURN OF THE SAME ERRAND WAS DISMISSED (re-review 2 #3): revision r's call failed and waits again; the errand moved to r + 1 and owes its late report; r + 1's call is dismissed — releasing r's successor queues r's turn, never r + 1's, and r + 1's call stays dismissed; dismissing r's successor instead leaves r + 1's call waiting; the errand's marker is never S4's to touch (R3)", async () => {
     const w = await world();
     for (const then of ["release r", "dismiss r"] as const) {
       await withExt(async (t) => {
@@ -974,7 +968,7 @@ describe("errand calls: each call its own turn, released unchanged; expired with
         const next = await anotherLate(t, w, e.s!, y, { ...errand, revision: errand.revision + 1 });
         if (then === "release r") {
           await dismiss(t, w, [next.id]);
-          expect(await marker(t, e.errand.id)).toBeNull();
+          expect(await marker(t, e.errand.id)).toBe("late");
           const run2 = (await release(t, w, SUBSCRIPTION, [successor.id])).queued[0]!.run.id;
           expect(await runOf(t, run2)).toMatchObject({ errand: e.errand.id, errandRevision: errand.revision, calls: [successor.seq] });
           expect((await callsOf(t, w.x.id)).find((c) => c.id === next.id)).toMatchObject({ state: "dismissed", run: null });
@@ -1019,7 +1013,7 @@ describe("errand calls: each call its own turn, released unchanged; expired with
     });
   });
 
-  it("its errand stops listening → the call expires at once (`errand`), the errand's owed marker is cleared in the same transaction, and B reads that it will not be answered", async () => {
+  it("its errand stops listening → the call expires at once (`errand`), the errand's owed marker untouched (R3: the errands'), and B reads that it will not be answered", async () => {
     const w = await world();
     await withExt(async (t) => {
       const { e, seq } = await lateReport(t, w);
@@ -1028,7 +1022,7 @@ describe("errand calls: each call its own turn, released unchanged; expired with
       await t.query("update errands set listening_until = now() - interval '1 second' where id = $1", [e.errand.id]);
       expect(await expireWaiting(t)).toBe(1);
       expect(await callsOf(t, w.x.id)).toMatchObject([{ state: "expired", why: "errand" }]);
-      expect(await marker(t, e.errand.id)).toBeNull();
+      expect(await marker(t, e.errand.id)).toBe("late");
       expect(await receiptsFor(t, w.mia.id, e.s!)).toEqual([{ seq, agentId: w.x.id, state: "expired", text: WAITING_COPY.expiredErrand("外接助手") }]);
     });
   });
@@ -1054,18 +1048,18 @@ describe("errand calls: each call its own turn, released unchanged; expired with
     });
   });
 
-  it("released after its errand ended: `expired`, no run; ignored: its marker cleared too", async () => {
+  it("released after its errand ended: `expired`, no run; ignored: dismissed — the errand's marker untouched either way (R3)", async () => {
     const w = await world();
     await withExt(async (t) => {
       const { e, id } = await lateReport(t, w);
       await t.query("update errands set state = 'ended', end_reason = 'withdrawn' where id = $1", [e.errand.id]);
       expect((await release(t, w, SUBSCRIPTION, [id])).calls).toEqual([{ id, outcome: "expired", runId: null }]);
-      expect(await marker(t, e.errand.id)).toBeNull();
+      expect(await marker(t, e.errand.id)).toBe("late");
     });
     await withExt(async (t) => {
       const { e, id } = await lateReport(t, w);
-      await dismiss(t, w, [id]);
-      expect(await marker(t, e.errand.id)).toBeNull();
+      expect((await dismiss(t, w, [id])).calls[0]!.outcome).toBe("dismissed");
+      expect(await marker(t, e.errand.id)).toBe("late");
     });
   });
 });
