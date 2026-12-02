@@ -7,12 +7,15 @@ import type { ErrandStep, ReportKind } from "../../errands/types.ts";
 import { queueRun, RUN_COLUMNS, toWireRun, type Announced, type Askers, type Caller, type RunRow, type TriggeredBy } from "../runs.ts";
 import {
   parseStanding,
+  partition,
   standingOf,
   writeAsks,
   type Ask,
+  type AskKind,
   type ErrandTuple,
   type ExternalSeam,
   type ExternalStanding,
+  type RetryClaim,
   type WaitingCall,
   type WaitingNotice,
   type WaitingResult,
@@ -99,9 +102,10 @@ interface CallRow {
   errand_revision: number | null;
   state: CallState;
   run_id: string | null;
+  root_call_id: string;
 }
 const CALL_COLUMNS = `c.id, c.agent_id, c.owner_id, c.conversation_id, c.seq::text as seq, c.caller_id, c.lane, c.via, c.askers, c.errand_id, c.errand_step,
-  c.errand_report, c.errand_turn, c.errand_revision, c.state, c.run_id`;
+  c.errand_report, c.errand_turn, c.errand_revision, c.state, c.run_id, c.root_call_id`;
 /** The columns a successor copies from the released call it stands in for: every one but its id, state and what happened to it. */
 const SAME_CALL = `agent_id, owner_id, conversation_id, seq, caller_id, lane, via, askers, receipt_to, converted, errand_id, errand_step, errand_report,
   errand_turn, errand_revision, arrived_at, expires_at`;
@@ -298,7 +302,8 @@ export function createWaitingSeam(standingSql: ExternalSeam["standingSql"], deps
     standingSql,
     leaveWaiting: (t, call) => leaveWaiting(t, call, deps.log),
     appendsLastMinute,
-    retried: retriedWaiting,
+    claimForRetry,
+    retryLineage,
     pushAfterCommit: (notices) => {
       for (const n of notices) deps.push.waitingLeft(n);
     },
@@ -343,7 +348,7 @@ async function lockForAct(t: Tx, agentId: string, ids: readonly string[]) {
   return lockAgent(t, agentId, convs.rows[0]?.conversation_id);
 }
 
-type LockedCall = CallRow & { lapsed: boolean; ended: boolean };
+type LockedCall = CallRow & { lapsed: boolean; ended: boolean; release_act: ReleaseAct | "retry" | null };
 
 /**
  * THE ROWS A RELEASE REACHES THROUGH FOREIGN KEYS, locked before the clock is read (S4R fix round 1, R5), in one stated order: (a) the
@@ -365,11 +370,11 @@ async function lockReached(t: Tx, errandIds: readonly (string | null)[], princip
  * over (`lapsed`) and its errand no longer listens (`ended`). Nothing after waits on a row the decision depends on.
  */
 async function lockCalls(t: Tx, agentId: string, ownerId: string, ids: readonly string[]): Promise<Map<string, LockedCall>> {
-  const { rows } = await t.query<CallRow>(`select ${CALL_COLUMNS} from external_waiting c where c.id = any($1::uuid[]) and c.agent_id = $2 and c.owner_id = $3 order by c.id for update`, [
-    [...ids],
-    agentId,
-    ownerId,
-  ]);
+  const { rows } = await t.query<CallRow & { release_act: LockedCall["release_act"] }>(
+    `select ${CALL_COLUMNS}, (select rl.act from external_releases rl where rl.id = c.release_id) as release_act
+       from external_waiting c where c.id = any($1::uuid[]) and c.agent_id = $2 and c.owner_id = $3 order by c.id for update of c`,
+    [[...ids], agentId, ownerId],
+  );
   await lockReached(
     t,
     rows.map((r) => r.errand_id),
@@ -382,6 +387,114 @@ async function lockCalls(t: Tx, agentId: string, ownerId: string, ids: readonly 
   );
   const read = new Map(clock.rows.map((r) => [r.id, r]));
   return new Map(rows.map((r) => [r.id, { ...r, lapsed: read.get(r.id)!.lapsed, ended: read.get(r.id)!.ended }]));
+}
+
+/**
+ * What a path asks THE CLAIM for (`claimCalls`): a call by its LINEAGE (`root`: the first row of the call, `root_call_id` — its CURRENT
+ * live row is found, however many successors deep), or, for a press, by the id the owner was shown (`id`: that row must be the
+ * lineage's live row itself; a spent id is `gone`).
+ */
+export type ClaimKey = { root: string } | { id: string };
+/**
+ * Who claims: a press or a tick (`release` / `schedule`: a WAITING row, released by that act), the owner's 重试 (`retry`: a waiting row,
+ * released by the act `retry`, or one released with no run yet), the pending start (`pending`: a row released with no run yet, of the
+ * act that released it).
+ */
+export type ClaimAct = ReleaseAct | "retry" | "pending";
+/**
+ * What became of each key: `claimed` (its live row is now released with no run — for the run its caller makes next in the same
+ * transaction, or pending), `gone` (no live row of it in the state this act takes, or not this owner's Agent's), `expired` (its seven
+ * days or its errand ended, by the clock read after the locks: expired now), `held` (the standing now lets that act's row not run: the
+ * form; left as it was).
+ */
+export type ClaimOutcome = "claimed" | "gone" | "expired" | "held";
+/** A claimed call: its row (released, no run yet) and the act that released it. */
+export type ClaimedCall = CallRow & { act: ReleaseAct | "retry"; signer: string };
+
+/** The kind of row an act writes (what THE evaluator decides a call under). */
+const KIND_OF: Record<ReleaseAct | "retry", AskKind> = { release: "owner_release", schedule: "owner_schedule", retry: "owner_retry" };
+
+/**
+ * THE CLAIM (S4R fix round 2, T1) — THE LINEAGE'S CURRENT LIVE ROW IS THE ONLY TOKEN FOR ANSWERING A CALL THAT HAS EVER WAITED. Every
+ * path that puts such a call into a run — the owner's release and the schedule's tick (`releaseWaiting`), the pending start
+ * (`startPendingIn`), the owner's 重试 of a failed run (`claimForRetry`, through the seam: runs.ts `retryExternal`) — goes through this one
+ * function, per call (never per run). The caller holds the calls' conversations and the Agent's row (the lock order's steps 1–2) and
+ * passes `standing`, read under that row. Then, for each key:
+ * (3) its lineage's CURRENT live row (waiting, or released), `for update`, one statement in id order — a key's lineage lies in one
+ *     conversation, whose row the caller holds, so no successor is made meanwhile;
+ * (4) the rows its writes reach (`lockReached`: errands, then principals); (5) only then the clock (`lockCalls`);
+ * — and decides: the state `act` takes (`release`/`schedule`: waiting; `retry`: waiting or released with no run; `pending`: released
+ * with no run), else `gone`; lapsed or its errand ended → `expired` (written now); the standing now lets the act's row not run
+ * (`partition`: the form) → `held`; else `claimed` — a waiting row released by ONE act of this owner's (`act`, recorded in
+ * `external_releases`), a pending one kept as it is. A claimed row is released with no run: its caller makes it part of exactly one run
+ * (`takeInto`, or `startGroup`) in the same transaction, or leaves it pending. Nothing else ever releases a call or gives it a run.
+ */
+export async function claimCalls(
+  t: Tx,
+  agent: { id: string; ownerId: string },
+  standing: ExternalStanding,
+  keys: readonly ClaimKey[],
+  act: ClaimAct,
+): Promise<{ outcomes: ClaimOutcome[]; claimed: ClaimedCall[] }> {
+  const named = keys.flatMap((k) => ("id" in k ? [k.id] : []));
+  const roots = keys.flatMap((k) => ("root" in k ? [k.root] : []));
+  // A lineage's live row, found by its root (one row at most: 084's `external_waiting_one_live`).
+  const live =
+    roots.length === 0
+      ? []
+      : (
+          await t.query<{ id: string }>("select id from external_waiting where root_call_id = any($1::uuid[]) and agent_id = $2 and state in ('waiting', 'released') order by id", [
+            roots,
+            agent.id,
+          ])
+        ).rows.map((r) => r.id);
+  const locked = await lockCalls(t, agent.id, agent.ownerId, [...new Set([...named, ...live])]);
+  const byRoot = new Map([...locked.values()].map((c) => [c.root_call_id, c]));
+  const takes = (c: LockedCall): boolean =>
+    act === "release" || act === "schedule" ? c.state === "waiting" : act === "retry" ? c.state === "waiting" || (c.state === "released" && c.run_id === null) : c.state === "released" && c.run_id === null;
+  const outcomes: ClaimOutcome[] = [];
+  const rows: LockedCall[] = [];
+  const expired: Record<"days" | "errand", string[]> = { days: [], errand: [] };
+  const seen = new Set<string>();
+  for (const k of keys) {
+    const c = "id" in k ? locked.get(k.id) : byRoot.get(k.root);
+    if (c === undefined || (c.state !== "waiting" && c.state !== "released") || !takes(c) || seen.has(c.id)) {
+      outcomes.push("gone");
+      continue;
+    }
+    seen.add(c.id);
+    if (c.ended || c.lapsed) {
+      expired[c.ended ? "errand" : "days"].push(c.id);
+      outcomes.push("expired");
+      continue;
+    }
+    const kind = KIND_OF[c.state === "waiting" ? (act as ReleaseAct | "retry") : c.release_act!];
+    const ask: Ask = { seq: Number(c.seq), rev: null, kind, authorisedBy: agent.ownerId, caller: { id: c.caller_id, lane: c.lane }, via: c.via, errand: errandOf(c) };
+    if (partition({ ownerId: agent.ownerId, asks: [ask] }, standing).run.length === 0) {
+      outcomes.push("held");
+      continue;
+    }
+    outcomes.push("claimed");
+    rows.push(c);
+  }
+  await expireCalls(t, expired.days, "days");
+  await expireCalls(t, expired.errand, "errand");
+  const waiting = rows.filter((c) => c.state === "waiting").map((c) => c.id);
+  if (waiting.length > 0) {
+    const releasing = act as ReleaseAct | "retry";
+    const release = (await t.query<{ id: string }>("insert into external_releases (owner_id, agent_id, act) values ($1, $2, $3) returning id", [agent.ownerId, agent.id, releasing])).rows[0]!.id;
+    const released = await t.query<ErrandCallRow>(`update external_waiting set state = 'released', release_id = $2 where id = any($1::uuid[]) returning ${ERRAND_CALL_COLUMNS}`, [waiting, release]);
+    await errandCallsSettled(t, released.rows, "released");
+  }
+  const claimed = rows.map((c): ClaimedCall => ({ ...c, state: "released", act: c.state === "waiting" ? (act as ReleaseAct | "retry") : c.release_act!, signer: agent.ownerId }));
+  return { outcomes, claimed };
+}
+
+/** Claimed calls `ids` (released, no run yet) made part of run `runId` — the one run their claim was for. */
+export async function takeInto(t: Tx, ids: readonly string[], runId: string): Promise<void> {
+  if (ids.length === 0) return;
+  const { rowCount } = await t.query("update external_waiting set run_id = $2 where id = any($1::uuid[]) and state = 'released' and run_id is null", [[...ids], runId]);
+  if (rowCount !== ids.length) throw new Error("external: a call taken into a run that its claim did not hold");
 }
 
 /**
@@ -416,36 +529,23 @@ export async function releaseWaiting(
   if (standing.form !== "full") throw new AppError(409, "owner_only");
   if (!standing.bound) throw new AppError(409, "agent_offline");
   if (ids.length === 0) return result(new Map());
-  const locked = await lockCalls(t, held.id, ownerId, ids);
+  // THE CLAIM (T1): each id the owner was shown, its lineage's live row itself, still waiting and unexpired by the clock after the locks.
+  const claim = await claimCalls(
+    t,
+    { id: held.id, ownerId },
+    standing,
+    ids.map((id) => ({ id })),
+    act,
+  );
   const out = new Map<string, CallResult>();
-  const groups = new Map<string, string[]>();
-  const expired: Record<"days" | "errand", string[]> = { days: [], errand: [] };
-  for (const id of ids) {
-    const c = locked.get(id);
-    if (c === undefined || c.state !== "waiting") continue;
-    if (c.ended || c.lapsed) {
-      expired[c.ended ? "errand" : "days"].push(id);
-      out.set(id, { id, outcome: "expired", runId: null });
-      continue;
-    }
-    const key = identityOf(c);
-    groups.set(key, [...(groups.get(key) ?? []), id]);
-  }
-  await expireCalls(t, expired.days, "days");
-  await expireCalls(t, expired.errand, "errand");
-  if (groups.size === 0) return result(out);
-  const release = (await t.query<{ id: string }>("insert into external_releases (owner_id, agent_id, act) values ($1, $2, $3) returning id", [ownerId, held.id, act])).rows[0]!.id;
-  const released = await t.query<ErrandCallRow>(`update external_waiting set state = 'released', release_id = $2 where id = any($1::uuid[]) returning ${ERRAND_CALL_COLUMNS}`, [
-    [...groups.values()].flat(),
-    release,
-  ]);
-  await errandCallsSettled(t, released.rows, "released");
+  claim.outcomes.forEach((o, i) => o === "expired" && out.set(ids[i]!, { id: ids[i]!, outcome: "expired", runId: null }));
+  const groups = new Map<string, ClaimedCall[]>();
+  for (const c of claim.claimed) groups.set(identityOf(c), [...(groups.get(identityOf(c)) ?? []), c]);
   const queued: Announced[] = [];
   for (const members of groups.values()) {
-    const started = await startGroup(t, members);
-    const run = typeof started === "string" ? null : started;
+    const run = await startGroup(t, members);
     if (run !== null) queued.push(run);
-    for (const id of members) out.set(id, started === "expired" ? { id, outcome: "expired", runId: null } : { id, outcome: run === null ? "pending" : "queued", runId: run?.run.id ?? null });
+    for (const c of members) out.set(c.id, { id: c.id, outcome: run === null ? "pending" : "queued", runId: run?.run.id ?? null });
   }
   return result(out, queued);
 }
@@ -507,38 +607,19 @@ export async function dismissWaiting(t: Tx, ownerId: string, held: { id: string 
 }
 
 /**
- * The run of released calls `ids` (one identity, no run yet), made now unless the Agent has an active run in that conversation (one
- * active run per Agent and conversation: then `busy`, made by `startPendingIn` when it ends); an errand's group whose errand stopped
- * listening meanwhile expires (`expired`). The run keeps the calls' identity (§2.3 Identity kept): their caller and lane, their errand
- * turn (made as the errands' `takeOwed` makes a turn, its owed marker consumed with it), whose questions they carry; it asks the newest
- * `ITEM_CALLS` of them, by number, each by a row of the act that released it (`writeAsks`, `owner_release` / `owner_schedule`, signed
- * by its owner), and is shown the history through the newest call of the Agent still waiting or pending there (the ask is narrowed,
- * never the context). The caller holds the conversation's row.
+ * The run of CLAIMED calls `claimed` (`claimCalls`: one identity, released, no run yet), made now unless the Agent has an active run in
+ * that conversation (one active run per Agent and conversation: then null — they stay pending, claimed again by `startPendingIn` when it
+ * ends). The run keeps the calls' identity (§2.3 Identity kept): their caller and lane, their errand turn (made as the errands' `takeOwed`
+ * makes a turn), whose questions they carry; it asks the newest `ITEM_CALLS` of them, by number, each by a row of the act that released it
+ * (`writeAsks`, `owner_release` / `owner_schedule`, signed by its owner), and is shown the history through the newest call of the Agent
+ * still waiting or pending there (the ask is narrowed, never the context). The caller holds the conversation's row and the Agent's.
  */
-async function startGroup(t: Tx, ids: readonly string[]): Promise<Announced | "busy" | "expired"> {
-  const { rows } = await t.query<CallRow & { act: ReleaseAct; signer: string }>(
-    `select ${CALL_COLUMNS}, rl.act, rl.owner_id as signer
-       from external_waiting c join external_releases rl on rl.id = c.release_id
-      where c.id = any($1::uuid[]) and c.state = 'released' and c.run_id is null
-      order by c.seq`,
-    [[...ids]],
-  );
+async function startGroup(t: Tx, claimed: readonly ClaimedCall[]): Promise<Announced | null> {
+  const rows = [...claimed].sort((a, b) => (BigInt(a.seq) < BigInt(b.seq) ? -1 : BigInt(a.seq) > BigInt(b.seq) ? 1 : 0));
   const it = rows[0];
-  if (it === undefined) return "expired";
-  // R5: the rows the run's writes reach (its errand, its owner, Agent and caller) locked BEFORE its errand's liveness is read — a pending
-  // start never decides on an errand whose ending holds its row.
-  await lockReached(t, [it.errand_id], [it.owner_id, it.agent_id, it.caller_id, ...rows.map((r) => r.signer)]);
-  const live = it.errand_id === null || (await t.query<{ live: boolean }>(`select ${ERRAND_LIVE("$1::uuid")} as live`, [it.errand_id])).rows[0]!.live;
-  if (!live) {
-    await expireCalls(
-      t,
-      rows.map((r) => r.id),
-      "errand",
-    );
-    return "expired";
-  }
+  if (it === undefined) return null;
   const busy = await t.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running') limit 1", [it.agent_id, it.conversation_id]);
-  if ((busy.rowCount ?? 0) > 0) return "busy";
+  if ((busy.rowCount ?? 0) > 0) return null;
   const asked = rows.slice(-ITEM_CALLS);
   const seqs = asked.map((c) => Number(c.seq));
   const triggeredBy: TriggeredBy = asked.some((c) => c.via === "human") ? "human" : "agent";
@@ -570,11 +651,15 @@ async function startGroup(t: Tx, ids: readonly string[]): Promise<Announced | "b
     );
     run = { ownerId: it.owner_id, conversationId: it.conversation_id, run: toWireRun(made.rows[0]!) };
   }
-  await t.query("update external_waiting set run_id = $2 where id = any($1::uuid[])", [rows.map((r) => r.id), run.run.id]);
+  await takeInto(
+    t,
+    rows.map((r) => r.id),
+    run.run.id,
+  );
   await writeAsks(
     t,
     run.run.id,
-    asked.map((c): Ask => ({ seq: Number(c.seq), rev: null, kind: c.act === "release" ? "owner_release" : "owner_schedule", authorisedBy: c.signer, caller, via: c.via, errand })),
+    asked.map((c): Ask => ({ seq: Number(c.seq), rev: null, kind: KIND_OF[c.act], authorisedBy: c.signer, caller, via: c.via, errand })),
     "new",
   );
   return run;
@@ -582,14 +667,26 @@ async function startGroup(t: Tx, ids: readonly string[]): Promise<Announced | "b
 
 /**
  * The released calls of Agent `agentId` in `conversationId` still waiting for its run there to end, oldest release first, one group
- * (a release and an identity) at a time: the first group's run made now when nothing is active (`startGroup`). For S2: at a run's end,
- * in that end's transaction (as runs.ts `takeDeferred`), and from its sweep. The caller holds the conversation's row.
+ * (a release and an identity) at a time, each CLAIMED again now (`claimCalls`, act `pending`: under the Agent's row, read here with its
+ * standing by the seam's expression, and the clock after the locks) — a call whose days or errand ended meanwhile expires, one the form
+ * now holds waits again as a successor (`succeed`, with 重试: as at the offer) — and the first group with a claimed call made a run when
+ * nothing is active (`startGroup`). Paused, deleted, or no longer external: nothing. For S2: at a run's end, in that end's transaction
+ * (as runs.ts `takeDeferred`), and from its sweep. The caller holds the conversation's row.
  */
-export async function startPendingIn(t: Tx, agentId: string, conversationId: string): Promise<Announced | null> {
+export async function startPendingIn(t: Tx, agentId: string, conversationId: string, seam: ExternalSeam | undefined): Promise<Announced | null> {
+  if (seam === undefined) return null;
+  const pending = await t.query<{ id: string }>("select id from external_waiting where agent_id = $1 and conversation_id = $2 and state = 'released' and run_id is null limit 1", [
+    agentId,
+    conversationId,
+  ]);
+  if (pending.rowCount === 0) return null;
+  const agent = await lockAgent(t, agentId, conversationId, seam.standingSql);
+  const standing = standingOf(agent, seam);
+  if (standing === null || agent.deleted || agent.paused) return null;
   const { rows } = await t.query<CallRow & { release_id: string }>(
     `select ${CALL_COLUMNS}, c.release_id from external_waiting c join external_releases rl on rl.id = c.release_id
       where c.agent_id = $1 and c.conversation_id = $2 and c.state = 'released' and c.run_id is null
-      order by rl.created_at, rl.id, c.id for update of c`,
+      order by rl.created_at, rl.id, c.id`,
     [agentId, conversationId],
   );
   const groups = new Map<string, string[]>();
@@ -598,9 +695,19 @@ export async function startPendingIn(t: Tx, agentId: string, conversationId: str
     groups.set(key, [...(groups.get(key) ?? []), c.id]);
   }
   for (const ids of groups.values()) {
-    const started = await startGroup(t, ids);
-    if (started === "busy") return null;
-    if (started !== "expired") return started;
+    const claim = await claimCalls(
+      t,
+      { id: agentId, ownerId: agent.ownerId },
+      standing,
+      ids.map((id) => ({ id })),
+      "pending",
+    );
+    await succeed(
+      t,
+      ids.filter((_, i) => claim.outcomes[i] === "held"),
+    );
+    if (claim.claimed.length === 0) continue;
+    return startGroup(t, claim.claimed);
   }
   return null;
 }
@@ -637,31 +744,70 @@ export async function settleWaitingRun(t: Tx, runId: string): Promise<number> {
   return (await succeed(t, ids)).length;
 }
 
+/** The lineage of each call of run `runId` that once waited (S4's rows released into it), by seq, among `seqs`. */
+async function lineagesOf(q: Queryable, runId: string, seqs: readonly number[]): Promise<Map<number, string>> {
+  const { rows } = await q.query<{ seq: string; root: string }>("select seq::text as seq, root_call_id as root from external_waiting where run_id = $1 and seq = any($2::bigint[])", [
+    runId,
+    [...seqs],
+  ]);
+  return new Map(rows.map((r) => [Number(r.seq), r.root]));
+}
+
 /**
- * THE SEAM'S `retried` (R2): the owner's 重试 of failed run `failedId` (runs.ts `retryExternal`, S3) queued run `retryId` asking `seqs`, in
- * the 重试's transaction (the conversation's row and the Agent's held). A failed run's calls are offered again through ONE path — the
- * successor row: the failed run is settled now if its end has not been (`settleWaitingRun`), then every successor of its calls at those
- * seqs that still waits, or is released with no run yet, is taken into the 重试's run (released by the owner's act `retry`). A press that
- * names one afterwards finds it gone; the pending start finds it made. Never twice for one call.
+ * THE SEAM'S `claimForRetry` (T1): the owner's 重试 of failed run `failedId` (runs.ts `retryExternal`, S3), in the 重试's transaction —
+ * the conversation's row and the Agent's held, `standing` read with that row. A call of that run at one of `seqs` that once WAITED (it
+ * has a lineage: S4's row released into the run) is decided by THE CLAIM alone (`claimCalls`, act `retry`), per seq, never by what
+ * happened to the run's other calls or to runs in between: the failed run settled first if its end has not been (`settleWaitingRun`:
+ * successors, or answered by evidence), then its lineage's CURRENT live row claimed — however many successors deep. `eligible`: each such
+ * seq → whether the 重试 may ask it (claimed; or held by the form — then THE evaluator's `retryAsks` refuses the 重试 `owner_only`, as for
+ * any row the form holds); `bind(runId)` makes the claimed calls part of the run the 重试 queues (`takeInto`). A seq with no lineage is
+ * not S4's: S3 decides it by its own rule.
  */
-export async function retriedWaiting(t: Tx, failedId: string, retryId: string, seqs: readonly number[]): Promise<void> {
+export async function claimForRetry(
+  t: Tx,
+  failedId: string,
+  agent: { id: string; ownerId: string },
+  standing: ExternalStanding,
+  seqs: readonly number[],
+): Promise<RetryClaim> {
   await settleWaitingRun(t, failedId);
-  const { rows } = await t.query<{ id: string; state: CallState; owner_id: string; agent_id: string }>(
-    `select s.id, s.state, s.owner_id, s.agent_id from external_waiting s join external_waiting p on p.id = s.retry_of
-      where p.run_id = $1 and s.seq = any($2::bigint[]) and (s.state = 'waiting' or (s.state = 'released' and s.run_id is null))
-      order by s.id for update of s`,
+  const lineage = [...(await lineagesOf(t, failedId, seqs))];
+  if (lineage.length === 0) return { eligible: new Map(), bind: async () => {} };
+  const claim = await claimCalls(
+    t,
+    agent,
+    standing,
+    lineage.map(([, root]) => ({ root })),
+    "retry",
+  );
+  return {
+    eligible: new Map(lineage.map(([seq], i) => [seq, claim.outcomes[i] === "claimed" || claim.outcomes[i] === "held"])),
+    bind: (runId) =>
+      takeInto(
+        t,
+        claim.claimed.map((c) => c.id),
+        runId,
+      ),
+  };
+}
+
+/**
+ * THE SEAM'S `retryLineage`: what `claimForRetry` would decide now, read only (no lock, nothing written) — for runs.ts `groupRuns`, which
+ * offers 重试 by the same verdict `retryRun` reaches: each seq of failed run `failedId` among `seqs` that once waited → whether its
+ * lineage's live row could be claimed (waiting, or released with no run — or still released into the failed run itself, not yet settled
+ * — its seven days not over, its errand still listening). The claim under the 重试's locks is what decides.
+ */
+export async function retryLineage(q: Queryable, failedId: string, seqs: readonly number[]): Promise<Map<number, boolean>> {
+  const { rows } = await q.query<{ seq: string; open: boolean }>(
+    `select c.seq::text as seq,
+            exists (select 1 from external_waiting l
+                     where l.root_call_id = c.root_call_id and l.expires_at > clock_timestamp()
+                       and (l.state = 'waiting' or (l.state = 'released' and (l.run_id is null or l.run_id = $1)))
+                       and (l.errand_id is null or ${ERRAND_LIVE("l.errand_id")})) as open
+       from external_waiting c where c.run_id = $1 and c.seq = any($2::bigint[])`,
     [failedId, [...seqs]],
   );
-  if (rows.length === 0) return;
-  const waiting = rows.filter((r) => r.state === "waiting").map((r) => r.id);
-  if (waiting.length > 0) {
-    const act = (await t.query<{ id: string }>("insert into external_releases (owner_id, agent_id, act) values ($1, $2, 'retry') returning id", [rows[0]!.owner_id, rows[0]!.agent_id])).rows[0]!.id;
-    await t.query("update external_waiting set state = 'released', release_id = $2 where id = any($1::uuid[])", [waiting, act]);
-  }
-  await t.query(
-    "update external_waiting set run_id = $2 where id = any($1::uuid[])",
-    [rows.map((r) => r.id), retryId],
-  );
+  return new Map(rows.map((r) => [Number(r.seq), r.open]));
 }
 
 /**
@@ -725,7 +871,10 @@ export async function expireWaiting(t: Tx): Promise<number> {
     errand.rows.map((r) => r.id),
     "errand",
   );
-  const days = await t.query<{ id: string }>("select id from external_waiting where state = 'waiting' and expires_at <= clock_timestamp() order by id for update skip locked");
+  // A call released and still pending ages too (T1): its seven days are its own, whatever act holds it.
+  const days = await t.query<{ id: string }>(
+    "select id from external_waiting where (state = 'waiting' or (state = 'released' and run_id is null)) and expires_at <= clock_timestamp() order by id for update skip locked",
+  );
   await expireCalls(
     t,
     days.rows.map((r) => r.id),
@@ -754,7 +903,7 @@ export async function settleEndedRuns(t: Tx): Promise<number> {
  * pair with a released call still pending and no active run: its run made (`startPendingIn`) under its conversation's row. What was made,
  * to announce after commit.
  */
-export async function sweepWaiting(db: Db): Promise<{ expired: number; started: Announced[] }> {
+export async function sweepWaiting(db: Db, seam: ExternalSeam | undefined): Promise<{ expired: number; started: Announced[] }> {
   const expired = await db.tx(async (t) => {
     await settleEndedRuns(t);
     return expireWaiting(t);
@@ -768,7 +917,7 @@ export async function sweepWaiting(db: Db): Promise<{ expired: number; started: 
   for (const p of rows) {
     const run = await db.tx(async (t) => {
       await lockConversation(t, p.conversation_id);
-      return startPendingIn(t, p.agent_id, p.conversation_id);
+      return startPendingIn(t, p.agent_id, p.conversation_id, seam);
     });
     if (run !== null) started.push(run);
   }

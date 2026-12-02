@@ -133,8 +133,9 @@ function fakeSeam(o: { full?: boolean; appendsSql?: boolean } = {}) {
     appendsLastMinute: async (t, callerId) =>
       o.appendsSql === false ? 0 : (await t.query<{ n: number }>("select count(*)::int as n from ext_waiting where caller_id = $1 and not converted", [callerId])).rows[0]!.n,
     pushAfterCommit: (notices) => void pushed.push(...notices),
-    // S4's 重试 hook (S4R fix round 1, R2): nothing of S4's stand-in tables is offered again here.
-    retried: async () => {},
+    // S4's claim for a 重试 (S4R fix round 2, T1): the stand-in tables keep no lineage — every seq is S3's own.
+    claimForRetry: async () => ({ eligible: new Map(), bind: async () => {} }),
+    retryLineage: async () => new Map(),
   };
   return { seam, pushed };
 }

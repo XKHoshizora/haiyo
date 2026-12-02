@@ -351,7 +351,7 @@ describe("deadlines and races across two connections", () => {
       a,
       db.tx(async (t) => {
         await lockConversation(t, e.s!);
-        return startPendingIn(t, w.x.id, e.s!);
+        return startPendingIn(t, w.x.id, e.s!, seam);
       }),
     ]);
     expect(made).toBeNull();

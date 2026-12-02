@@ -42,6 +42,7 @@ import {
   type DeferredAsk,
   type ErrandTuple,
   type ExternalSeam,
+  type RetryClaim,
   type ExternalStanding,
   type WaitingCall,
   type WaitingNotice,
@@ -258,12 +259,12 @@ export async function groupRuns(q: Queryable, readerId: string, conversationId: 
   for (const [i, row] of mine.entries()) {
     const s = standings.get(row.agent_id) ?? null;
     if (s === null) continue;
-    now[i] = row.status === "failed" && canReply({ model: null, external: s }) && !("refused" in (await externalRetry(q, readerId, row.id, s)));
+    now[i] = row.status === "failed" && canReply({ model: null, external: s }) && !("refused" in (await externalRetry(q, readerId, row.id, s, readLineage(q, seam!, row.id))));
     // An external Agent of the reader's whose latest run is no active one and offers no 重试: the 重试 its owner may still make is shown —
     // the latest failed run of its stay THE evaluator would retry (`externalRetry`, what `retryRun` asks), even when a later run answered
     // other sequences (a later run answering the SAME ones closes it there: `taken`).
     if (now[i] || row.status === "queued" || row.status === "running" || !canReply({ model: null, external: s })) continue;
-    const eligible = await eligibleExternalRetry(q, readerId, row.agent_id, conversationId, row.id, s);
+    const eligible = await eligibleExternalRetry(q, seam!, readerId, row.agent_id, conversationId, row.id, s);
     if (eligible !== null) {
       Object.assign(row, eligible);
       now[i] = true;
@@ -287,6 +288,7 @@ export async function groupRuns(q: Queryable, readerId: string, conversationId: 
  */
 async function eligibleExternalRetry(
   q: Queryable,
+  seam: ExternalSeam,
   ownerId: string,
   agentId: string,
   conversationId: string,
@@ -303,9 +305,15 @@ async function eligibleExternalRetry(
       order by r.created_at desc, r.id desc`,
     [agentId, conversationId, latestId],
   );
-  for (const r of rows) if (!("refused" in (await externalRetry(q, ownerId, r.id, s)))) return r;
+  for (const r of rows) if (!("refused" in (await externalRetry(q, ownerId, r.id, s, readLineage(q, seam, r.id))))) return r;
   return null;
 }
+
+/** What S4's claim would decide now for failed run `failedId`'s calls that once waited, read only (`ExternalSeam.retryLineage`). */
+const readLineage =
+  (q: Queryable, seam: ExternalSeam, failedId: string) =>
+  (seqs: readonly number[]): Promise<ReadonlyMap<number, boolean>> =>
+    seam.retryLineage(q, failedId, seqs);
 
 /** Who is told what of a run, read when its push is delivered (`Hub.pushRun`). */
 export interface RunAudience {
@@ -2760,8 +2768,16 @@ export async function retryRun(
  * statements: its rows (`asksOf`), the sequences of them that still stand (`standingSeqs`: THE rule), and whether a later run of the Agent
  * there answered one of them (`taken`, by their rows: a later run answering OTHER sequences does not close it); then THE evaluator
  * (`retryAsks`: the copy as the owner's act, `partition`). No rows (nothing recorded, an in-site run): `nothing_to_retry`.
+ * A sequence that is a call that once WAITED (a 留言's lineage, S4R fix round 2, T1) is decided by S4's claim alone (`lineageOf`: the
+ * seam's `claimForRetry` under the 重试's locks, its read-only `retryLineage` for `groupRuns`) — never by `taken`, which reasons about runs.
  */
-async function externalRetry(q: Queryable, ownerId: string, failedId: string, standing: ExternalStanding): Promise<ReturnType<typeof retryAsks>> {
+async function externalRetry(
+  q: Queryable,
+  ownerId: string,
+  failedId: string,
+  standing: ExternalStanding,
+  lineageOf: (seqs: readonly number[]) => Promise<ReadonlyMap<number, boolean>>,
+): Promise<ReturnType<typeof retryAsks>> {
   const asks = (await asksOf(q, [failedId])).get(failedId) ?? [];
   if (asks.length === 0) return { refused: "nothing_to_retry" };
   // Which of its ROWS still stand: THE rule (`callRefusedSql`) asked of each row's own message — never of the run's `call_seqs`.
@@ -2777,16 +2793,24 @@ async function externalRetry(q: Queryable, ownerId: string, failedId: string, st
     [failedId, asks.map((a) => a.seq)],
   );
   const standingNow = new Set(standingRows.filter((r) => !r.refused).map((r) => Number(r.seq)));
+  // The calls that once waited: S4's claim decides each (T1).
+  const lineage = await lineageOf(asks.map((a) => a.seq).filter((s) => standingNow.has(s)));
+  const others = asks.map((a) => a.seq).filter((s) => !lineage.has(s));
   // A later run of the Agent there ASKED one of them (a row of it that did not leave it as a 留言): then it is answered, nothing to retry.
-  const taken = await q.query(
-    `select 1 from agent_runs f
-       join agent_runs x on x.agent_id = f.agent_id and x.conversation_id = f.conversation_id and x.purpose = 'reply' and x.id <> f.id
-        and (x.created_at, x.id) > (f.created_at, f.id)
-       join external_run_asks k on k.run_id = x.id and k.seq = any($2::bigint[])
-      where f.id = $1 and not exists (select 1 from external_run_asks_left l where l.run_id = k.run_id and l.seq = k.seq) limit 1`,
-    [failedId, asks.map((a) => a.seq)],
-  );
-  return retryAsks(ownerId, asks, standingNow, taken.rowCount !== 0, standing);
+  const taken =
+    others.length > 0 &&
+    (
+      await q.query(
+        `select 1 from agent_runs f
+           join agent_runs x on x.agent_id = f.agent_id and x.conversation_id = f.conversation_id and x.purpose = 'reply' and x.id <> f.id
+            and (x.created_at, x.id) > (f.created_at, f.id)
+           join external_run_asks k on k.run_id = x.id and k.seq = any($2::bigint[])
+          where f.id = $1 and not exists (select 1 from external_run_asks_left l where l.run_id = k.run_id and l.seq = k.seq) limit 1`,
+        [failedId, others],
+      )
+    ).rowCount !== 0;
+  const eligible = new Set([...standingNow].filter((s) => lineage.get(s) ?? true));
+  return retryAsks(ownerId, asks, eligible, taken, standing);
 }
 
 /**
@@ -2808,7 +2832,12 @@ async function retryExternal(
   config: RunLimits,
 ): Promise<Announced> {
   if (failed.whisper_id !== null || failed.origin_seq !== null) throw new AppError(409, "nothing_to_retry");
-  const verdict = await externalRetry(t, ownerId, failed.id, standing);
+  // S4R fix round 2, T1: each call of the run that once waited is CLAIMED by S4 (its lineage's current live row), per seq, before
+  // anything is queued; the run asks only what was claimed, and the calls with no lineage S3's rule lets through. Nothing claimed and
+  // nothing else: no run (the refusal rolls the claim back).
+  const seam = seamOf(config);
+  let claim: RetryClaim | null = null;
+  const verdict = await externalRetry(t, ownerId, failed.id, standing, async (seqs) => (claim = await seam.claimForRetry(t, failed.id, agent, standing, seqs)).eligible);
   if ("refused" in verdict) throw new AppError(409, verdict.refused);
   const caller = verdict.asks[0]!.caller;
   if (await overLaneLimit(t, ownerId, caller.lane, config)) throw new AppError(429, "rate_limited");
@@ -2816,8 +2845,7 @@ async function retryExternal(
   const queued = await queueRun(t, agent, conversationId, covers, failed.triggered_by, caller, failed.asker_ids, calls, null);
   await t.query("update agent_runs set owner_retry = true, retry_of = (select coalesce(f.retry_of, f.id) from agent_runs f where f.id = $2) where id = $1", [queued.run.id, failed.id]);
   await writeAsks(t, queued.run.id, verdict.asks, "new");
-  // S4R fix round 1, R2: a failed run's calls are offered again through ONE path — the 留言's successor rows — so this 重试 takes them.
-  await seamOf(config).retried(t, failed.id, queued.run.id, calls);
+  await (claim as RetryClaim | null)?.bind(queued.run.id);
   return queued;
 }
 

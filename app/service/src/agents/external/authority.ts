@@ -460,11 +460,23 @@ export interface ExternalSeam {
   /** S4: after commit, the owner's notices of the 留言 kept (§2.6 "pushed after commit"); runs.ts's `actOnTriggered` calls it. */
   pushAfterCommit(notices: readonly WaitingNotice[]): void;
   /**
-   * S4 (S4R fix round 1, R2): the owner's 重试 (`retryRun`) of failed run `failedId` queued run `retryId` asking `seqs` — in the 重试's
-   * transaction, after its rows are written. A failed run's calls are offered again through ONE path, the successor row: the 重试 takes
-   * the successors of those calls (settling the failed run first if its end has not), so no later release can answer them twice.
+   * S4 (S4R fix round 2, T1): the owner's 重试 (`retryRun`) of failed run `failedId`, in the 重试's transaction (the conversation's row and
+   * the Agent's held; `standing` read with that row), BEFORE its run is queued. Each of `seqs` that is a call that once WAITED (a lineage:
+   * S4's row released into that run) is decided by S4's one claim function alone, per seq — its lineage's CURRENT live row claimed for
+   * this 重试, or not (`RetryClaim.eligible`); a seq with no lineage is S3's own (absent from `eligible`). `bind` makes the claimed calls
+   * part of the run the 重试 queues.
    */
-  retried(t: Tx, failedId: string, retryId: string, seqs: readonly number[]): Promise<void>;
+  claimForRetry(t: Tx, failedId: string, agent: { id: string; ownerId: string }, standing: ExternalStanding, seqs: readonly number[]): Promise<RetryClaim>;
+  /** S4: what `claimForRetry` would decide now, read only (`groupRuns`' offer of 重试): each lineage seq → whether it could be claimed. */
+  retryLineage(q: Queryable, failedId: string, seqs: readonly number[]): Promise<ReadonlyMap<number, boolean>>;
+}
+
+/** What S4's claim decided for a 重试 (`ExternalSeam.claimForRetry`). */
+export interface RetryClaim {
+  /** Each seq of the failed run that is a call that once waited → whether the 重试 may ask it (claimed, or held by the form). */
+  eligible: ReadonlyMap<number, boolean>;
+  /** The claimed calls made part of run `runId` (the 重试's, just queued). */
+  bind(runId: string): Promise<void>;
 }
 
 /** What carries the seam: runs.ts's `RunLimits` (and the configs built on it) take it as an optional member. */

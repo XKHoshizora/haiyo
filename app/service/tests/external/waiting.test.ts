@@ -242,6 +242,8 @@ async function age(t: Tx, where: string, params: unknown[], by: string): Promise
   );
 }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** The pending start as S2 calls it (the seam that reads the standing under the Agent's row). */
+const pendingStart = (t: Tx, seam: ExternalSeam, agentId: string, conv: string) => startPendingIn(t, agentId, conv, seam);
 const fail = (t: Tx, runId: string, status = "failed") => t.query("update agent_runs set status = $2, error = case when $2 = 'failed' then 'agent_lost' end, finished_at = now() where id = $1", [runId, status]);
 const finish = (t: Tx, runId: string) => t.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [runId]);
 
@@ -532,7 +534,7 @@ describe("让它处理 names CALLS: exactly those still waiting, as the owner's 
       ]);
       expect(await runOf(t, out.queued[0]!.run.id)).toMatchObject({ caller: w.mia.id, asks: [{ seq: a.seq, kind: "owner_schedule", by: w.owner.id, rev: null, via: "human" }] });
       await finish(t, out.queued[0]!.run.id);
-      const later = await startPendingIn(t, w.x.id, w.g);
+      const later = await startPendingIn(t, w.x.id, w.g, realSeam().seam);
       expect(await runOf(t, later!.run.id)).toMatchObject({ caller: w.ned.id, asks: [{ seq: b.seq, kind: "owner_schedule" }] });
     });
   });
@@ -692,10 +694,10 @@ describe("a released call's run, its end, and the one active run of a pair", () 
       const a = await miaCalls(t, w);
       const out = await release(t, w, SUBSCRIPTION, [a.id]);
       expect(out).toEqual({ calls: [{ id: a.id, outcome: "pending", runId: null }], queued: [] });
-      expect(await startPendingIn(t, w.x.id, w.g)).toBeNull();
+      expect(await startPendingIn(t, w.x.id, w.g, seam)).toBeNull();
       await finish(t, owners.triggered.runs[0]!.run.id);
       await lockConversation(t, w.g);
-      const made = await startPendingIn(t, w.x.id, w.g);
+      const made = await startPendingIn(t, w.x.id, w.g, seam);
       expect((await runOf(t, made!.run.id)).asks).toEqual([{ seq: a.seq, kind: "owner_release", by: w.owner.id, rev: null, via: "human" }]);
     });
   });
@@ -1131,7 +1133,7 @@ describe("errand calls: each call its own turn, released unchanged; expired with
       await t.query("update errands set listening_until = now() - interval '1 second' where id = $1", [e.errand.id]);
       await finish(t, busy);
       await lockConversation(t, e.s!);
-      expect(await startPendingIn(t, w.x.id, e.s!)).toBeNull();
+      expect(await startPendingIn(t, w.x.id, e.s!, realSeam().seam)).toBeNull();
       expect(await callsOf(t, w.x.id)).toMatchObject([{ state: "expired", why: "errand", run: null }]);
       expect((await t.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and id <> $3", [w.x.id, e.s!, busy])).rowCount).toBe(0);
     });
@@ -1234,5 +1236,93 @@ describe("in-site Agents: nothing changes with the seam installed (review Critic
     expect(withSeam.raw.length).toBe(without.raw.length);
     expect(withSeam.raw.filter((s) => s.includes("as external")).every((s) => /for update of a/.test(s))).toBe(true);
     expect(withSeam.raw.flat().some((s) => s.includes("external_waiting"))).toBe(false);
+  });
+});
+
+describe("THE LINEAGE'S CURRENT LIVE ROW IS THE ONLY TOKEN for answering a call that has ever waited (S4R fix round 2)", () => {
+  /** The runs of X queued or running that ask `seq` (by a row that did not leave them). */
+  const askedBy = async (t: Tx, w: World, seq: number) =>
+    (
+      await t.query(
+        `select 1 from external_run_asks k join agent_runs r on r.id = k.run_id
+          where r.agent_id = $1 and k.seq = $2 and r.status in ('queued', 'running')
+            and not exists (select 1 from external_run_asks_left l where l.run_id = k.run_id and l.seq = k.seq)`,
+        [w.x.id, seq],
+      )
+    ).rowCount;
+  const queuedOfX = async (t: Tx, w: World) => (await t.query("select 1 from agent_runs where agent_id = $1 and status = 'queued'", [w.x.id])).rowCount;
+
+  it("T1, re-review 2 #1 (a double reply): a released call's run fails; its successor is released and LEAVES its run at the offer (仅主人 meanwhile), so a grandchild waits; the form restored, the owner's 重试 of the FIRST failure claims the grandchild (however deep) — a release of it afterwards finds it gone; the call is asked by ONE run", async () => {
+    const w = await world();
+    const { seam } = realSeam();
+    await withExt(async (t) => {
+      h.standings.set(w.x.id, SUBSCRIPTION);
+      const a = await miaCalls(t, w);
+      const run1 = (await release(t, w, SUBSCRIPTION, [a.id])).queued[0]!.run.id;
+      await fail(t, run1);
+      await settleWaitingRun(t, run1);
+      const child = (await callsOf(t, w.x.id)).find((c) => c.retryOf === a.id)!;
+      const run2 = (await release(t, w, SUBSCRIPTION, [child.id])).queued[0]!.run.id;
+      h.standings.set(w.x.id, OWNER_ONLY);
+      expect((await offerRun(t, run2, OWNER_ONLY, configWith(seam))).offer).toBeNull();
+      const grandchild = (await callsOf(t, w.x.id)).find((c) => c.retryOf === child.id)!;
+      expect(grandchild).toMatchObject({ seq: a.seq, state: "waiting" });
+      h.standings.set(w.x.id, SUBSCRIPTION);
+      const retried = await retryRun(t, w.owner.id, w.g, run1, configWith(seam));
+      expect((await runOf(t, retried.run.id)).asks).toMatchObject([{ seq: a.seq, kind: "owner_retry" }]);
+      expect((await callsOf(t, w.x.id)).find((c) => c.id === grandchild.id)).toMatchObject({ state: "released", run: retried.run.id });
+      expect((await release(t, w, SUBSCRIPTION, [grandchild.id])).calls[0]!.outcome).toBe("gone");
+      expect(await askedBy(t, w, a.seq)).toBe(1);
+      expect(await listWaiting(t, w.owner.id, w.x.id)).toEqual([]);
+    });
+  });
+
+  it("T1, re-review 2 #4 (an expired release): the owner's 重试 of a failed release after its successor's seven days — before the sweep and after it — claims nothing: 409 nothing_to_retry, NO run queued, nothing released", async () => {
+    const w = await world();
+    const { seam } = realSeam();
+    for (const swept of [false, true]) {
+      await withExt(async (t) => {
+        h.standings.set(w.x.id, SUBSCRIPTION);
+        const a = await miaCalls(t, w);
+        await age(t, "id = $1", [a.id], "6 days 23:59:58");
+        const run1 = (await release(t, w, SUBSCRIPTION, [a.id])).queued[0]!.run.id;
+        await fail(t, run1);
+        await settleWaitingRun(t, run1);
+        await sleep(2200);
+        if (swept) expect(await expireWaiting(t)).toBe(1);
+        const before = await runsOfX(t, w);
+        expect(await appError(t, () => retryRun(t, w.owner.id, w.g, run1, configWith(seam)))).toEqual([409, "nothing_to_retry"]);
+        expect([await runsOfX(t, w), await queuedOfX(t, w), await askedBy(t, w, a.seq)]).toEqual([before, 0, 0]);
+        expect((await callsOf(t, w.x.id)).filter((c) => c.state === "released")).toEqual([]);
+      });
+    }
+  });
+
+  it("T1, the pending start claims too: a released call pending behind the Agent's run whose seven days end before that run does is NOT made a run — it expires; one the form holds (仅主人 meanwhile) waits again as a successor", async () => {
+    const w = await world();
+    const { seam } = realSeam();
+    for (const why of ["lapsed", "form"] as const) {
+      await withExt(async (t) => {
+        h.standings.set(w.x.id, SUBSCRIPTION);
+        const owners = await send(t, w.owner, w.g, `${w.at} 你看看`, configWith(seam));
+        const a = await miaCalls(t, w);
+        if (why === "lapsed") await age(t, "id = $1", [a.id], "6 days 23:59:58");
+        expect((await release(t, w, SUBSCRIPTION, [a.id])).calls[0]!.outcome).toBe("pending");
+        if (why === "lapsed") await sleep(2200);
+        else h.standings.set(w.x.id, OWNER_ONLY);
+        await finish(t, owners.triggered.runs[0]!.run.id);
+        await lockConversation(t, w.g);
+        expect(await pendingStart(t, seam, w.x.id, w.g)).toBeNull();
+        expect(await askedBy(t, w, a.seq)).toBe(0);
+        expect((await callsOf(t, w.x.id)).map((c) => [c.state, c.why])).toEqual(
+          why === "lapsed"
+            ? [["expired", "days"]]
+            : [
+                ["converted", null],
+                ["waiting", null],
+              ],
+        );
+      });
+    }
   });
 });
