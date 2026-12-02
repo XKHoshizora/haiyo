@@ -12,6 +12,7 @@ import { cleanWithMentions } from "./mentions.js";
 import { reportedOf } from "./reported.js";
 import { agentErrorText, commonErrorText, profileErrorText, providerErrorText, replyErrorText, whisperErrorText } from "./errorTexts.js";
 import { attachmentsPerMessage } from "./sync.js";
+import { heldAlbumTwin } from "./viewmodel.js";
 import { ALBUMS_OFF_REFILL_TEXT, ignoredText, retryHopeless } from "./uploadErrors.js";
 import {
   albumOffers,
@@ -644,6 +645,13 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     return deliverAlbum(clientTxn, { reuploaded: true });
   }
 
+  /** The album failed — unless its push came meanwhile: then it is that message (fix round 1, F4), not also a failed card. */
+  function albumFailed(clientTxn, conversationId, token, error) {
+    const twin = staleness(token) ? null : heldAlbumTwin(getModel(), clientTxn);
+    if (twin) return albumSent(clientTxn, twin);
+    return failed(clientTxn, conversationId, token, error);
+  }
+
   /** The answer did not come (no answer, a 5xx): the album may be stored. */
   const lostAnswer = (error) => error.status === 0 || error.status >= 500;
   /** The album route is not there or not open here. */
@@ -672,14 +680,16 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     if (error.code === "attachment_unavailable" && !reuploaded && error.ids?.length > 0 && error.ids.every((x) => x.state === "expired")) {
       return reuploadExpired(clientTxn, error, token);
     }
-    if (!lostAnswer(error) && !albumsOff(error) && error.code !== "bad_mentions") return failed(clientTxn, conversationId, token, error);
+    if (!lostAnswer(error) && !albumsOff(error) && error.code !== "bad_mentions") return albumFailed(clientTxn, conversationId, token, error);
+    // The route said no here: the site is read again whatever the lookup finds (fix round 1, F10).
+    if (albumsOff(error)) rereadSite();
     // Anything may have been stored by an earlier attempt whose answer was lost: asked before anything is given back (§4.3).
     const found = await lookup(conversationId, clientTxn, token);
     if (staleness(token)) return failed(clientTxn, conversationId, token, error);
     if (!getModel().pending[clientTxn]) return { ok: false, clientTxn, error: dropped("not_found") };
     if (found.message) return albumSent(clientTxn, found.message);
-    if (albumsOff(error)) rereadSite();
-    const result = failed(clientTxn, conversationId, token, error);
+    const result = albumFailed(clientTxn, conversationId, token, error);
+    if (result.ok) return result;
     if (found.error || lostAnswer(error) || !composerEmpty(getModel(), conversationId)) return result;
     setModel(refillAlbum(getModel(), clientTxn));
     if (albumsOff(error)) setModel(setStagedNotice(getModel(), conversationId, ALBUMS_OFF_REFILL_TEXT));

@@ -939,6 +939,17 @@ function pendingView(p, { held, alias, now }) {
   };
 }
 
+/**
+ * The held message of mine an unsent album became (its push came, its answer did not): the same files in the same order, after the
+ * entry was made. Null when none is held. (Fix round 1, F4: a failure is not shown beside the message it already is.)
+ */
+export function heldAlbumTwin(model, clientTxn) {
+  const p = model.pending[clientTxn];
+  if (!p?.attachments) return null;
+  const meId = model.me?.id;
+  return (model.messages[p.conversationId] ?? []).find((m) => m.senderId === meId && !m.clientTxn && m.seq > p.afterSeq && sameContent(m, p)) ?? null;
+}
+
 /** The held server message an unsent one turned into, before the HTTP answer said so. */
 function sameContent(m, p) {
   // An album: the same files, in the same order (only my own message can claim them).
