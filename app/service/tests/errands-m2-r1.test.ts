@@ -1153,7 +1153,11 @@ describe("R1 fix round 2, finding 2: real settlement owes the final at end_seq (
     expect(await r.worker.runOnce()).toBe(true);
     const e = (await readErrand(db, t0.errand.id))!;
     expect(e.state).toBe("done");
-    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.uptoSeq])).toEqual([["final", e.endSeq]]);
+    // (R3 fix round 1, finding 4: a settling at the post owes both finals at end_seq — Y's too, never run before R5.)
+    expect((await oweds(db, t0.errand.id)).map((o) => [o.side, o.kind, o.uptoSeq])).toEqual([
+      ["initiator", "final", e.endSeq],
+      ["target", "final", e.endSeq],
+    ]);
     await say(t0.s, t0.b.id, "其实周日更好。", "g2-after");
     // X's run is lost to a restart: its end takes what X owes — the final, at end_seq.
     await recoverRuns(db, c, log, () => new Date(), LIFTED);
