@@ -226,6 +226,32 @@ describe("the mark everywhere an Agent is named, through one helper (W1 carried 
     if (side) for (const li of side.querySelectorAll(".side-list li")) expect(within(li).queryAllByText(MARK, { selector: ".tag" }).length).toBeLessThanOrEqual(1);
   });
 
+  describe("…and, where its processor is supplied, the company line beside the mark, by the same helper (fix round 1, finding 6)", () => {
+    const LINE = "安的助手 是外接的 Hermes Agent，它读到的内容会交给 Nous Research 处理和保存。";
+    const withProcessor = { ...annbot, external: { product: "hermes", processor: "Nous Research" } };
+    const openWith = async (principal, messages = []) => {
+      await openApp1({ extra: [group(G1, { members, lastSeq: messages.length, readSeq: messages.length })], extraMessages: messages, principals: [principal] });
+      await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
+    };
+    it("the byline, the mention picker and the roster say it; without a processor supplied, none says it", async () => {
+      await openWith(withProcessor, [wire(G1, 1, OAG, "我来了"), wire(G1, 2, ANN, "欢迎")]);
+      expect(timeline().querySelector('li[data-msg="m1"] .msg-meta').textContent).toContain(LINE);
+      expect(timeline().querySelector('li[data-msg="m2"] .msg-meta').textContent).not.toContain("是外接的");
+      fireEvent.change(screen.getByLabelText("消息内容"), { target: { value: "@" } });
+      const option = screen.getAllByRole("option").find((o) => o.querySelector("strong").textContent === "安的助手");
+      expect(option.textContent).toContain(MARK);
+      expect(option.textContent).toContain(LINE);
+      fireEvent.change(screen.getByLabelText("消息内容"), { target: { value: "" } });
+      await click(screen.getByRole("button", { name: "会话资料" }));
+      await click(within(document.querySelector(".side-col")).getByRole("button", { name: "打开群资料" }));
+      expect(inMain().getByText("安的助手", { selector: ".member-rows strong" }).closest("li").textContent).toContain(LINE);
+    });
+    it("(none without a processor supplied)", async () => {
+      await openWith(annbot, [wire(G1, 1, OAG, "我来了")]);
+      expect(timeline().querySelector('li[data-msg="m1"] .msg-meta').textContent).not.toContain("是外接的");
+    });
+  });
+
   it("A's errand card: the recipient's mark and the company line beside it (`card.external`)", async () => {
     const card = {
       state: "drafting",
