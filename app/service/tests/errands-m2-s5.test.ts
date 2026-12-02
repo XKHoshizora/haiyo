@@ -461,6 +461,27 @@ describe("S5: a limit that stops the thread (stopByLimit)", () => {
     expect((await readErrand(db, s.errand.id))!.endSeq).toBe(seq);
   });
 
+  test("S6 K3 (S5 re-review #6): a poster holding ONLY S (its message written, the errand not yet taken): the stop waits on S's row (D12: conversation → Agents → errand), and the message is inside end_seq", async () => {
+    const s = await delivered();
+    let seq = 0;
+    const poster = await holding(async (t) => {
+      await lockConversation(t, s.s!);
+      seq = Number((await t.query<{ seq: string }>("update conversations set seq = seq + 1 where id = $1 returning seq::text", [s.s])).rows[0]!.seq);
+      await t.query("insert into messages (conversation_id, seq, sender_id, kind, body) values ($1, $2, $3, 'text', $4::jsonb)", [s.s, seq, b.id, JSON.stringify({ text: "我再想想" })]);
+    });
+    let stop: Promise<unknown> = Promise.resolve(null);
+    let early: unknown;
+    try {
+      stop = db.tx((t) => stopByLimit(t, s.errand.id, "points", LIFTED));
+      early = await Promise.race([stop.then(() => "finished"), new Promise((r) => setTimeout(() => r("waiting"), 500))]);
+    } finally {
+      await poster.end();
+    }
+    expect(early).toBe("waiting");
+    expect(await stop).not.toBeNull();
+    expect((await readErrand(db, s.errand.id))!.endSeq).toBe(seq);
+  });
+
   // Written need (fix round 1 #7; store.ts `addReport`, frozen, and deliver.ts): X's final written after a limit's ending adds the generic
   // `done` line — A reads two endings and both count errand_ended. Fails while the need stands.
   test.fails("fix round 1 #7 (written need): after points_self, X's final written — A has one ending line", async () => {

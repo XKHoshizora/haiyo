@@ -202,6 +202,19 @@ const STOPS: Record<LimitCause, { cause: EndCause; side?: Side; m1: LineCode; a:
  */
 export async function stopByLimit(t: Tx, errandId: string, cause: LimitCause, built: Built = BUILT): Promise<EndedRuns | null> {
   const s = STOPS[cause];
+  if (m2Wire(built)) {
+    // S6 K3 (S5 re-review #6; D12): `end_seq` is frozen holding S's row — End's order, conversation → both Agents → the errand — so a speaker
+    // in S that holds only S's row (its message written, the errand not yet taken) commits first and is inside the endpoint. A caller holding
+    // these already takes nothing new (a row lock held is held); one holding the errand's row must take them before it (the lock order).
+    const head = await t.query<{ conversation_id: string | null; initiator_id: string; target_id: string }>(
+      "select conversation_id, initiator_id, target_id from errands where id = $1",
+      [errandId],
+    );
+    const h = head.rows[0];
+    if (!h) return null;
+    if (h.conversation_id !== null) await lockConversation(t, h.conversation_id);
+    await lockAgents(t, [h.initiator_id, h.target_id]);
+  }
   const ended = await endErrand(t, errandId, "unavailable", { cause: s.cause, ...(s.side ? { side: s.side } : {}) });
   if (ended === null || !m2Wire(built)) return ended;
   if (s.a !== null) {
