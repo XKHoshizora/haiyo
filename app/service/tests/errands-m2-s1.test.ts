@@ -1,5 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { Config } from "../src/config.ts";
+import type { Db } from "../src/db.ts";
+import { claimTurn, readErrand } from "../src/errands/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { CONSULTS_LIMIT, createRouteChecks, logRoute, routeCounters, routeEnd, type RouteDeps } from "../src/errands/route.ts";
 import type { AskRoute } from "../src/errands/seams.ts";
@@ -295,6 +297,146 @@ describe("errand_route: counts only", () => {
     await checks(judge(new Error("秘密")).askRoute, SET, log)(runOf(e, "step", "initiator"), "要发出去的秘密文字");
     const all = JSON.stringify(lines);
     for (const s of ["秘密", OPENING, e.errand.id]) expect(all).not.toContain(s);
+  });
+});
+
+// ---------- fix round 1 (the task review's findings)
+
+/** A log that keeps every argument of every call, at any level. */
+function allLogs(): { log: RouteDeps["log"]; calls: unknown[][] } {
+  const calls: unknown[][] = [];
+  const keep = (...args: unknown[]) => void calls.push(args);
+  return { calls, log: { info: keep, error: keep, warn: keep, debug: keep, trace: keep, fatal: keep } as unknown as RouteDeps["log"] };
+}
+
+/** `db` with `then` run once, on another connection, right after the first statement that reads the errand's row has answered. */
+function interleaved(then: () => Promise<void>): Db {
+  let done = false;
+  const hook = <T>(q: (...a: unknown[]) => Promise<T>) => async (...a: unknown[]): Promise<T> => {
+    const r = await q(...a);
+    if (!done && typeof a[0] === "string" && /from errands e where e\.id/.test(a[0])) {
+      done = true;
+      await then();
+    }
+    return r;
+  };
+  return {
+    pool: db.pool,
+    close: db.close,
+    query: hook(db.query.bind(db) as never) as never,
+    tx: (fn) => db.tx((t) => fn(new Proxy(t, { get: (o, k) => (k === "query" ? hook(o.query.bind(o) as never) : Reflect.get(o, k)) }))),
+  };
+}
+
+/** A database that is down: every statement and transaction fails. */
+const downDb = (): Db => ({
+  pool: db.pool,
+  close: db.close,
+  query: (async () => {
+    throw new Error("connection terminated");
+  }) as never,
+  tx: async () => {
+    throw new Error("connection terminated");
+  },
+});
+
+describe("fix round 1", () => {
+  test("an extension's post resets unsure_run and X's unanswered consultations (D2), even when its routing is unsure", async () => {
+    const { e } = await openThread("ext");
+    await db.query("update errands set unsure_run = 3, initiator_consults = 1, next_side = 'initiator' where id = $1", [e.errand.id]);
+    const route = await checks(judge("spent").askRoute)(runOf(e, "extension", "initiator"), "补充一点：主人说周日也行。");
+    expect(route).toEqual({ outcome: "unsure_spent", consults: false });
+    const change = routeCounters(route, "initiator", { step: "extension" });
+    expect(change).toEqual({ unsure: "reset", consults: { initiator: "reset" } });
+    // R3's handoff: the claim applies the change, and the counters routeEnd reads are the row's, read in the claim's transaction.
+    const after = await db.tx(async (t) => {
+      const before = (await readErrand(t, e.errand.id))!;
+      const claimed = await claimTurn(t, { errandId: e.errand.id, side: "initiator", turn: before.initiatorTurns + 1, revision: before.revision, threadSeq: before.threadSeq, next: "target", idle: false, counters: change });
+      expect(claimed).toBe(true);
+      return (await readErrand(t, e.errand.id))!;
+    });
+    expect([after.unsureRun, after.initiatorConsults, after.targetConsults]).toEqual([0, 0, 0]);
+    expect(routeEnd(configWith(), route, after)).toBeNull();
+    // An ordinary step's unsure post adds one, as before.
+    expect(routeCounters(route, "initiator", { step: "step" })).toEqual({ unsure: "add" });
+  });
+
+  test("R3's handoff: one consultation claimed is one on the row (no second count), and the second one ends the thread", async () => {
+    const { e } = await openThread("handoff");
+    const owner = { outcome: "owner" as const, consults: true };
+    const claim = () =>
+      db.tx(async (t) => {
+        const before = (await readErrand(t, e.errand.id))!;
+        expect(await claimTurn(t, { errandId: e.errand.id, side: "target", turn: before.targetTurns + 1, revision: before.revision, threadSeq: before.threadSeq, next: "initiator", idle: false, counters: routeCounters(owner, "target", { consulted: true }) })).toBe(true);
+        return (await readErrand(t, e.errand.id))!;
+      });
+    const first = await claim();
+    expect(first.targetConsults).toBe(1);
+    expect(routeEnd(configWith(), owner, first)).toBeNull();
+    await db.query("update errands set next_side = 'target' where id = $1", [e.errand.id]);
+    expect(routeEnd(configWith(), owner, await claim())).toBe("consults");
+  });
+
+  test("the errand and its thread are read on one snapshot: an End and an owner's message after it are never shown to the judge", async () => {
+    const { e, a } = await openThread("race");
+    await say(e.s!, e.y, { text: "第一句回答" });
+    const ended = interleaved(async () => {
+      await db.query("update errands set state = 'ended', end_reason = 'withdrawn' where id = $1", [e.errand.id]);
+      await say(e.s!, a, { text: "结束之后主人说的话" });
+    });
+    const j = judge(scores({ reply: 0.9 }));
+    await createRouteChecks({ db: ended, config: configWith(SET), log: silent as never, askRoute: j.askRoute })(runOf(e, "step", "initiator"), "好。");
+    expect(JSON.stringify(j.shown)).not.toContain("结束之后");
+  });
+
+  test("a read that fails is an unsure post (unsure_failed), never a rejection; with every threshold null nothing is read at all", async () => {
+    const { e } = await openThread("down");
+    const j = judge(scores({ reply: 0.9 }));
+    expect(await createRouteChecks({ db: downDb(),config: configWith(SET), log: silent as never, askRoute: j.askRoute })(runOf(e), "好。")).toEqual({ outcome: "unsure_failed", consults: false });
+    const none = { routeReplyAt: null, routeReplyNoAt: null, routeOwnerAt: null, routeDoneAt: null, routeCirclesAt: null, consultsAt: null };
+    expect(await createRouteChecks({ db: downDb(),config: configWith(none), log: silent as never, askRoute: j.askRoute })(runOf(e), "好。")).toEqual({ outcome: "unsure_low", consults: false });
+    expect(j.shown).toEqual([]);
+  });
+
+  test("circles: X repeating its opening after Y answered sees the opening among the previous messages", async () => {
+    const { e } = await openThread("repeat");
+    await say(e.s!, e.y, { text: "可以，周六走。" });
+    const j = judge(scores({ circles: 0.9 }));
+    await checks(j.askRoute)(runOf(e, "step", "initiator"), OPENING);
+    expect(j.shown[0]!.state.previous).toEqual([withoutLinksAndCalls(OPENING).trim(), "可以，周六走。"]);
+  });
+
+  test("errand_route is {outcome, end?} exactly (§2): no consults field", () => {
+    const { log, calls } = allLogs();
+    logRoute(log, { outcome: "reply", consults: true }, null);
+    logRoute(log, { outcome: "owner", consults: true }, "consults");
+    expect(calls.map((c) => c[0])).toEqual([
+      { metric: "errand_route", outcome: "reply" },
+      { metric: "errand_route", outcome: "owner", end: "consults" },
+    ]);
+  });
+
+  test("owner and done are read against their own thresholds (distinct values)", async () => {
+    const { e } = await openThread("distinct");
+    const D = { ...SET, routeOwnerAt: 0.55, routeDoneAt: 0.65, routeCirclesAt: 0.75 };
+    const out = async (s: Partial<RouteScores>) => (await checks(judge(scores(s)).askRoute, D)(runOf(e), "好。")).outcome;
+    expect(await out({ owner: 0.6 })).toBe("owner");
+    expect(await out({ done: 0.6 })).toBe("unsure_low");
+    expect(await out({ done: 0.65 })).toBe("done");
+    expect(await out({ owner: 0.54 })).toBe("unsure_low");
+    expect(await out({ circles: 0.7 })).toBe("unsure_low");
+    expect(await out({ circles: 0.75 })).toBe("circles");
+  });
+
+  test("routeChecks emits no log entry at all, whatever the judge answers", async () => {
+    const { e } = await openThread("nolog");
+    await say(e.s!, e.y, { text: "秘密的回答内容" });
+    const { log, calls } = allLogs();
+    for (const a of [scores({ reply: 0.9, consults: 0.9 }), "failed" as const, "spent" as const, new Error("秘密")]) {
+      await checks(judge(a).askRoute, SET, log)(runOf(e, "step", "initiator"), "要发出去的秘密文字");
+    }
+    await createRouteChecks({ db: downDb(),config: configWith(SET), log, askRoute: judge(scores({})).askRoute })(runOf(e), "秘密");
+    expect(calls).toEqual([]);
   });
 });
 
