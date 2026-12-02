@@ -95,6 +95,17 @@ export interface ToolOutcome {
   activity?: Activity;
   found?: ReadonlyArray<{ conversationId: string; seq: number }>;
   query?: string;
+  /**
+   * What the call showed of a file (tools/file.ts `read_file`, in a run whose record has a file not shown): credited to the run
+   * (`AgentPort.credit`) only once a model call that carried this output, whole, was answered. Never shown to the model.
+   */
+  credit?: FileCredit;
+}
+
+/** A page of a file a tool call showed: the file's attachment id, and whether the page reached the file's end. */
+export interface FileCredit {
+  id: string;
+  end: boolean;
 }
 
 /**
@@ -378,6 +389,13 @@ export interface AgentPort {
    * one ran — never in a round that found it unable (`toolsUnusable` "garbled"). Nothing of the call is handed over.
    */
   toolsWorked(run: RunTicket): Promise<void>;
+  /**
+   * File pages the model was given (`ToolOutcome.credit`; design 2026-12-01 §6.4): told only once a model call that carried them,
+   * each whole (never cut to fit), was answered — not a round that failed or was refused, not the plain call after one (it carries
+   * no steps), nothing a reply ended before passing on. What a file never shown to the model never counts as looked at.
+   * Optional: a port that keeps no coverage takes none.
+   */
+  credit?(run: RunTicket, credits: readonly FileCredit[]): void;
   /**
    * Ends a run that will not be finished here (the service is closing) exactly as recovery at start-up ends one: its
    * reply posted → `done` (`stopped` when its message says so); interrupted by its Agent's pause, delete or removal from

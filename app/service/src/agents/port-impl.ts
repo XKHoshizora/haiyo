@@ -66,6 +66,7 @@ import {
   type AgentPort,
   type Delta,
   type Estimated,
+  type FileCredit,
   type Prepared,
   type Reply,
   type RunEnd,
@@ -469,8 +470,8 @@ interface RunFlags {
    */
   coverage: AttachmentCoverage | null;
   /**
-   * A run whose record has a file not shown: what its `read_file` calls reached (tools/file.ts, `RunScope.filesRead`), by attachment
-   * id; null for every other run (its tools keep nothing).
+   * A run whose record has a file not shown: what its `read_file` calls showed the model (`credit`: pages a model call carried whole
+   * and answered; tools/file.ts, `RunScope.creditsFiles`), by attachment id; null for every other run (its tools keep nothing).
    */
   filesRead: Map<string, boolean> | null;
 }
@@ -1926,7 +1927,7 @@ export class DbAgentPort implements AgentPort {
     const rounds = flags.roundsWithResults;
     // An ask may make an errand that owes its opening here: this reply's end takes it (`recordIn`), before what waited.
     if (call.name === ASK_AGENT) flags.asked = true;
-    const scope: RunScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, mark: flags.mark, shownFrom: flags.tools.shownFrom, ...web, ...(rounds > 0 ? { roundsWithResults: rounds } : {}), ...(flags.filesRead ? { filesRead: flags.filesRead } : {}) };
+    const scope: RunScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, mark: flags.mark, shownFrom: flags.tools.shownFrom, ...web, ...(rounds > 0 ? { roundsWithResults: rounds } : {}), ...(flags.filesRead ? { creditsFiles: true as const } : {}) };
     return box.run(scope, call, signal);
   }
 
@@ -2098,6 +2099,17 @@ export class DbAgentPort implements AgentPort {
     if (!model || model.source !== "provider" || !model.toolsUnknown) return;
     model.toolsUnknown = false;
     await this.deps.db.tx((t) => markToolsOn(t, run.ownerId, model.providerId, model.name));
+  }
+
+  /**
+   * `AgentPort.credit`: file pages a model call was given whole and answered (T4 part 3, item 3), kept for the run's record by
+   * attachment id — reached the end once, and it stays so (`RunFlags.filesRead`); `posting` folds them in when the final reply posts.
+   * A run that keeps none (its record has every file shown, or none) takes nothing.
+   */
+  credit(run: RunTicket, credits: readonly FileCredit[]): void {
+    const read = this.flags.get(run.id)?.filesRead;
+    if (!read) return;
+    for (const { id, end } of credits) read.set(id, read.get(id) === true || end);
   }
 
   /**

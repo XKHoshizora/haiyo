@@ -130,10 +130,10 @@ export async function readFile(deps: ToolDeps, scope: RunScope, input: FileInput
   }
   // What the page shows of what anyone wrote is read for numbers they typed (refs.ts `RunRefs.plant`): none is cited.
   const shownPage = page(low);
-  // What this run read of the file (design 2026-12-01 §6.4): its record is finalised by it when the reply posts (port-impl.ts
-  // `posting`) — reached the end (no `next`) once, and it stays so.
-  scope.filesRead?.set(attachmentId, scope.filesRead.get(attachmentId) === true || shownPage.next === null);
   scope.refs.plant(shownPage.name);
   scope.refs.plant(shownPage.text);
-  return { output: shownPage };
+  // What this run showed of the file (design 2026-12-01 §6.4), in a run whose record has a file not shown: credited only once a model
+  // call that carried this page, whole, was answered (the worker; port-impl.ts `credit`), and folded into the record when the reply
+  // posts — reached the end (no `next`) once, and it stays so. A page never given to the model never counts.
+  return { output: shownPage, ...(scope.creditsFiles ? { credit: { id: attachmentId, end: shownPage.next === null } } : {}) };
 }

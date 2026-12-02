@@ -72,10 +72,11 @@ export interface RunScope extends RunTicket {
    */
   readonly roundsWithResults?: number;
   /**
-   * A run whose record has a file not shown (port-impl.ts `RunFlags.filesRead`): every file `read_file` read in it, by attachment id,
-   * true once a read reached its end (file.ts). The port folds it into the record when the reply posts. Absent: nothing is kept.
+   * A run whose record has a file not shown (port-impl.ts `RunFlags.filesRead`): `read_file` returns what its page shows of the file
+   * (`ToolOutcome.credit`, file.ts), which the worker credits only once a model call carrying it, whole, was answered (`AgentPort.credit`).
+   * The tool itself records nothing. Absent: no credit is returned.
    */
-  readonly filesRead?: Map<string, boolean>;
+  readonly creditsFiles?: true;
 }
 
 export interface ToolDeps {

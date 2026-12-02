@@ -15,6 +15,7 @@ import {
   type Activity,
   type AgentPort,
   type Estimated,
+  type FileCredit,
   type Prepared,
   type Reply,
   type RunEnd,
@@ -682,6 +683,9 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     const steps: Array<{ assistant: unknown; results: ToolResult[] }> = [];
     /** Each step's calls as they were answered (`ToolTrace`), step for step. */
     const traces: ToolTrace[][] = [];
+    /** Each step's file pages given whole (`ToolOutcome.credit`), step for step; the first `credited` steps' were told to the port. */
+    const pages: FileCredit[][] = [];
+    let credited = 0;
     /** The calls of the steps the request that wrote the answer carried: set only when that round finished. */
     let trace: readonly ToolTrace[] = [];
     let stepsTokens = 0;
@@ -762,6 +766,14 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       if (patient) deadline += Date.now() - calledAt;
       const { finished } = round;
       if (round.said) progress = true;
+      // The steps this request carried reached the model, which answered (it finished, or said something before it was stopped): the
+      // file pages in them, each given whole, are credited now (`AgentPort.credit`) — never on a failed or refused round, never by the
+      // plain call (no steps), never for a step no call carried.
+      if (!plain && carried > credited && round.failure === null && (finished !== null || round.said)) {
+        const given = pages.slice(credited, carried).flat();
+        credited = carried;
+        if (given.length > 0) port.credit?.(run, given);
+      }
       // A round answered with the earlier replies' replayed tool use as the request carried it: not the plain call (it sends none),
       // not one the gateway made again without it (`lowered`), not one whose upstream refused the tools (answered without them).
       if (round.opened && (round.said || finished !== null) && !plain && round.lowered !== true && finished?.toolsRefused !== true) replayed = true;
@@ -819,6 +831,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       tally.rounds++;
       const results: ToolResult[] = [];
       const roundTrace: ToolTrace[] = [];
+      const roundPages: FileCredit[] = [];
       let left = room - stepsTokens - estimateTokens(JSON.stringify({ assistant: finished.assistant, results: [] }), toolRatio);
       let cut: Interruption | null = null;
       for (const toolCall of finished.toolCalls) {
@@ -861,6 +874,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
               const framing = estimateTokens(JSON.stringify({ id: toolCall.id, name: toolCall.name, output: "" }), toolRatio);
               try {
                 output = cutResult(ran.outcome.output, Math.min(limits.resultMaxWeight, weightWithin(Math.max(0, left - framing), toolRatio)));
+                // A file page goes to the model whole or it is not credited: one cut to fit never is.
+                if (ran.outcome.credit !== undefined && output === ran.outcome.output) roundPages.push(ran.outcome.credit);
                 // It ran and answered with something usable: what it looked up is the reply's. Its own refusal is not.
                 if (!isRefusal(ran.outcome.output)) {
                   looked.ran(kind, ran.outcome);
@@ -896,6 +911,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       const step = { assistant: finished.assistant, results };
       steps.push(step);
       traces.push(roundTrace);
+      pages.push(roundPages);
       // A tool round has completed: the reply has done something.
       progress = true;
       stepsTokens += estimateTokens(JSON.stringify(step), toolRatio);

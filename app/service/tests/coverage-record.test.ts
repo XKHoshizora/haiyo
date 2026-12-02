@@ -448,6 +448,22 @@ describe("the coverage record", () => {
     }
   });
 
+  // T4 part 3, item 3 (review finding 3): a page counts only once a model call that carried it was answered.
+  it("a read whose round the upstream refused (422): the plain call answers without the page — the file stays as admitted, never looked at", async () => {
+    const full = (c: string) => c.repeat(100_000);
+    const { owner, conv } = await owned("rec422");
+    const { ids } = await sendAlbum(owner, conv, [["a.txt", full("a")], ["b.txt", full("b")], ["c.txt", "短文本"]], "汇总");
+    const before = gateway.calls.length;
+    gateway.callTools([{ name: READ_FILE, input: { file: "f3" } }]).fail("provider_unavailable", { status: 422 }).reply("好。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    // The read ran (round 2 carried it, refused), then the plain call: no steps, so no page.
+    expect(gateway.calls.length - before).toBe(3);
+    expect(gateway.calls[before + 1]!.steps?.length).toBe(1);
+    expect(gateway.calls[before + 2]!.steps).toBeUndefined();
+    const record = (await recordOf(conv)) as Array<{ items: unknown[] }>;
+    expect(record[0]!.items[2]).toEqual({ i: 3, id: ids[2], state: "omitted", reason: "text_budget" });
+  });
+
   it("only the final reply finalises it, never the acknowledgement posted after a read: with no final reply posted, the record stays as admitted", async () => {
     const full = (c: string) => c.repeat(100_000);
     const { owner, conv } = await owned("recack");
