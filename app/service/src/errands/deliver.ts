@@ -12,7 +12,7 @@ import { discoverableSql } from "../social/reach.ts";
 import { BUILT, type Built } from "./basis.ts";
 import { guardHit } from "./guard.ts";
 import { withoutLinksAndCalls } from "./text.ts";
-import type { DeliveryKind, EndCause, EndReason, ErrandCardM2, ErrandState, Fuse, LineCode, ReceivedCardM2, ReportKind, Side } from "./types.ts";
+import type { DeliveryKind, EndCause, EndReason, ErrandCardM2, ErrandState, Fuse, LineCode, ReceivedCardM2, ReportKind, Side, VaultCardWire as FrozenVaultCardWire } from "./types.ts";
 
 /**
  * Errands (托办), lane A, A8a: the outbox and the cards' wire (docs/design/2026-11-28-errands-plan.md, A8a; v2 §3.4–§3.6; T9–T11; X17,
@@ -540,8 +540,10 @@ export interface LineCardWire {
 export type ErrandCardWireM2 = ErrandCardWire & ErrandCardM2;
 /** B's card as milestone 2 sends it (`m2Wire`): milestone 1's card and `ReceivedCardM2` (types.ts; W2 reads it). */
 export type ReceivedCardWireM2 = ReceivedCardWire & ReceivedCardM2;
+/** The vault card as milestone 2 sends it (`m2Wire`): types.ts's frozen `VaultCardWire`, every note's `version` required (D8; W3 sends it back). */
+export type VaultCardWireM2 = FrozenVaultCardWire;
 
-export type CardWire = ErrandCardWire | ErrandCardWireM2 | ReceivedCardWire | ReceivedCardWireM2 | VaultCardWire | LineCardWire;
+export type CardWire = ErrandCardWire | ErrandCardWireM2 | ReceivedCardWire | ReceivedCardWireM2 | VaultCardWire | VaultCardWireM2 | LineCardWire;
 
 /** The options of the wire's readers: errands and Agent social switched on, and what is built (`m2Wire`; absent: the constants). */
 export interface WireOptions {
