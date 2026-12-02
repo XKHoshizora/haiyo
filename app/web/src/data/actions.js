@@ -520,7 +520,12 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     release();
     if (!chipAlive(job)) return;
     stagedJobs.delete(job.key);
-    patchChip(job, { status: "done", progress: 1, id: attachment.id, inline: Boolean(attachment.inline), error: null });
+    // The name and size the service stored (it may clean a name): what the chip, the message being sent and the message say (F7).
+    const stored = {
+      ...(typeof attachment.name === "string" && attachment.name !== "" ? { name: attachment.name } : {}),
+      ...(Number.isFinite(attachment.size) ? { size: attachment.size } : {}),
+    };
+    patchChip(job, { status: "done", progress: 1, id: attachment.id, inline: Boolean(attachment.inline), error: null, ...stored });
   }
 
   /**
@@ -564,8 +569,9 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
   /** 重试 on a failed chip: its file uploads again (a new upload; the old one, if it was stored, is swept). */
   function retryStaged(conversationId, key) {
     const item = stagedOf(getModel(), conversationId).items.find((i) => i.key === key);
-    // (A file over the limit, or one that cannot be read, would fail the same way; a full quota may have room again after the sweep.)
-    const hopeless = (retryHopeless(item?.error) && item?.error?.reason !== "quota") || item?.error?.code === "unreadable";
+    // (A file over the limit would fail the same way; a full quota may have room again after the sweep, and a file that could not be
+    // read may be readable now — a folder fails again at reading, F9.)
+    const hopeless = retryHopeless(item?.error) && item?.error?.reason !== "quota";
     if (!item || item.status !== "failed" || hopeless || !stagedFiles.has(key)) {
       return { ok: false, error: dropped("not_found") };
     }
@@ -639,9 +645,10 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     const results = await Promise.all(targets.map((a) => uploadKept(p.conversationId, stagedFiles.get(a.key).file)));
     if (staleness(token)) return failed(clientTxn, p.conversationId, token, dropped(staleness(token)));
     if (!getModel().pending[clientTxn]) return { ok: false, clientTxn, error: dropped("not_found") };
+    // The uploads that went through replace their ids even when another failed: 重试 then uploads only what is still missing (F8).
+    setModel(replaceAlbumIds(getModel(), clientTxn, new Map(targets.flatMap((a, i) => (results[i].attachment ? [[a.id, results[i].attachment]] : [])))));
     const bad = results.find((r) => r.error);
     if (bad) return failed(clientTxn, p.conversationId, token, bad.error);
-    setModel(replaceAlbumIds(getModel(), clientTxn, new Map(targets.map((a, i) => [a.id, results[i].attachment]))));
     return deliverAlbum(clientTxn, { reuploaded: true });
   }
 
