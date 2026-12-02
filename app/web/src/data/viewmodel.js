@@ -664,14 +664,19 @@ const ENDED_IN_GROUP = new Set(["halted", "agent_removed"]);
  * - `status`: my Agent's reply failed, was halted, or its Agent was taken out — the status line, with `run`;
  * - `unavailable`: someone else's Agent could not reply (no reason is known, nor shown).
  */
-function groupRunRow(agentId, slot, offersAt, external = false) {
+function groupRunRow(agentId, slot, offersAt, agent = null) {
   // A reply being written that runs a tool now: what kind of thing it looks at (its status line); no key otherwise.
   const activity = slot.activity ? { activity: slot.activity } : {};
   if ("run" in slot) {
     const run = offerAsOf(slot.run, offersAt);
     if (!run) return null;
-    if (runActive(run.status, external)) return slot.posted || slot.unknown ? null : { agentId, mine: true, kind: "replying", run, ...activity };
+    const external = Boolean(agent?.external);
+    // My external Agent's owner line (§2.5, §8.3): on its row while running (`line`), or alone while queued and my computer is offline
+    // (`external`); an in-site row gets no key.
+    const line = external && !slot.posted && !slot.unknown ? externalRunLine(agent, { ...run, posted: false }) : null;
+    if (runActive(run.status, external)) return slot.posted || slot.unknown ? null : { agentId, mine: true, kind: "replying", run, ...activity, ...(line ? { line } : {}) };
     if (run.status === "failed" || (run.status === "cancelled" && ENDED_IN_GROUP.has(run.error))) return { agentId, mine: true, kind: "status", run };
+    if (line) return { agentId, mine: true, kind: "external", run, line };
     return null;
   }
   if (slot.state === "replying") return slot.posted || slot.unknown ? null : { agentId, mine: false, kind: "replying", ...activity };
@@ -703,12 +708,12 @@ export function deadlinesOf(model) {
   return out.filter((ms) => Number.isFinite(ms));
 }
 
-/** A group's rows, one per Agent with something to show, in the group's member order (then by id). `external(id)`: the Agent is external. */
-function groupRunRows(conv, slots, offersAt, external) {
+/** A group's rows, one per Agent with something to show, in the group's member order (then by id). `agentOf(id)`: the Agent's view, if any. */
+function groupRunRows(conv, slots, offersAt, agentOf) {
   const at = new Map(conv.members.map((m, i) => [m.id, i]));
   const place = (id) => at.get(id) ?? Number.MAX_SAFE_INTEGER;
   return Object.entries(slots ?? {})
-    .map(([agentId, slot]) => groupRunRow(agentId, slot, offersAt, external(agentId)))
+    .map(([agentId, slot]) => groupRunRow(agentId, slot, offersAt, agentOf(agentId)))
     .filter(Boolean)
     .sort((a, b) => place(a.agentId) - place(b.agentId) || (a.agentId < b.agentId ? -1 : 1));
 }
@@ -923,14 +928,17 @@ function companyLineOf(system, n) {
 
 /**
  * The 留言 receipts of a message (`receipts`, sent by the service to the one reader they are for: agents/external/waiting.ts `receiptsFor`
- * through messages/read.ts, S8): the service's own line of each, once, in order. Anything of another shape says nothing.
+ * through messages/read.ts, S8): the service's own line of each, one per Agent (by its id: two Agents named alike are two lines), in order.
+ * Anything of another shape says nothing.
  */
 function receiptLines(receipts) {
   if (!Array.isArray(receipts)) return [];
-  const lines = receipts
-    .filter((r) => r && typeof r.agentId === "string" && (r.state === "waiting" || r.state === "expired") && typeof r.text === "string" && r.text !== "")
-    .map((r) => r.text);
-  return [...new Set(lines)];
+  const byAgent = new Map();
+  for (const r of receipts) {
+    if (!r || typeof r.agentId !== "string" || (r.state !== "waiting" && r.state !== "expired") || typeof r.text !== "string" || r.text === "") continue;
+    if (!byAgent.has(r.agentId)) byAgent.set(r.agentId, r.text);
+  }
+  return [...byAgent.values()];
 }
 
 /** 话多话少 by the service's `proactiveLevel`, with their labels (the second is the default). */
@@ -1169,7 +1177,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     const run = heldRun && !heldRun.unknown ? offerAsOf(heldRun, offersAt) : null;
     const streamed = run && run.status === "running" && !run.posted && !run.joined ? model.streams?.[run.id] : null;
     // A group, or a social conversation: each Agent's reply in progress or failed (never streamed), and (a group only) whether its Agents are talking.
-    const agentRuns = conv.type === "group" || socialChat ? groupRunRows(conv, model.groupRuns?.[conv.id], offersAt, (id) => Boolean(agents[id]?.external)) : [];
+    const agentRuns = conv.type === "group" || socialChat ? groupRunRows(conv, model.groupRuns?.[conv.id], offersAt, (id) => agents[id] ?? null) : [];
     // My whispers here, where they sit (`placeWhispers` interleaves them with the messages shown); an open one past its
     // `openUntil` reads expired (`whisperAsOf`).
     const whispers = Object.values(model.whispers?.[conv.id] ?? {})

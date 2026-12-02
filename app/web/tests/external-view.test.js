@@ -115,9 +115,20 @@ describe("running-only `replying` (§2.5)", () => {
   };
 
   it("in a group, my external Agent's queued run shows no `replying` row; running, it does; an in-site queued one does (unchanged)", () => {
-    expect(groupWith({ external: LOCAL }, runOf("r1", "queued"))).toEqual([]);
-    expect(groupWith({ external: LOCAL }, runOf("r1", "running"))).toMatchObject([{ agentId: AG1, mine: true, kind: "replying" }]);
+    expect(groupWith({ external: { ...LOCAL, online: true } }, runOf("r1", "queued"))).toEqual([]);
+    expect(groupWith({ external: { ...LOCAL, online: true } }, runOf("r1", "running"))).toMatchObject([{ agentId: AG1, mine: true, kind: "replying" }]);
     expect(groupWith({}, runOf("r1", "queued"))).toMatchObject([{ agentId: AG1, mine: true, kind: "replying" }]);
+  });
+
+  it("in a group, my external Agent's owner lines (fix round 1, finding 6): offline while queued, 「已交给 …」 on its row once running", () => {
+    expect(groupWith({ external: LOCAL }, runOf("r1", "queued"))).toEqual([
+      expect.objectContaining({ agentId: AG1, mine: true, kind: "external", line: "你的电脑现在不在线，小助手 上线后会接着回复。" }),
+    ]);
+    expect(groupWith({ external: LOCAL }, runOf("r1", "running"))).toEqual([
+      expect.objectContaining({ agentId: AG1, mine: true, kind: "replying", line: "已交给 Claude Code，可能要几分钟" }),
+    ]);
+    // (An in-site row carries no `line` key, queued or running.)
+    for (const status of ["queued", "running"]) expect(groupWith({}, runOf("r1", status))[0]).not.toHaveProperty("line");
   });
 
   it("the owner's own chat: 「你的电脑现在不在线…」 while queued and offline, 「已交给 {产品}…」 once running, nothing for an in-site Agent", () => {
@@ -201,6 +212,33 @@ describe("留言 receipts (§2.5, §8.3 Sender): the service's line under the me
       }),
     ]);
     expect(m.refused).toEqual(["太频繁，稍后再试", RECEIPT]);
+  });
+
+  it("one line per Agent, by its id: two Agents named alike (same owner) are two lines (fix round 1, finding 8)", () => {
+    const [m] = groupOf([
+      wire(G1, 1, ME_ID, "在吗", {
+        receipts: [
+          { agentId: OAG, state: "waiting", text: RECEIPT },
+          { agentId: AG2, state: "waiting", text: RECEIPT },
+        ],
+      }),
+    ]);
+    expect(m.refused).toEqual([RECEIPT, RECEIPT]);
+  });
+
+  // Finding 3, verified here: a re-push of my message carrying only new `receipts` (the waiting line turned into its expiry, or gone once
+  // answered) is not applied by model.js `chargedCopy` (not W2's file: written need 5 of the report). This test turns red once it is.
+  const heldWithReceipt = () =>
+    M.applySync(
+      M.initial(),
+      syncOf([group(G1, { lastSeq: 1, readSeq: 1 })], [wire(G1, 1, ME_ID, "在吗", { receipts: [{ agentId: OAG, state: "waiting", text: RECEIPT }] })], [...PRINCIPALS, { ...agentPrincipal(OAG, "annbot", "安的助手"), ownerId: ANN }]),
+    );
+  it("(the held copy reads its receipt)", () => {
+    expect(toView(heldWithReceipt(), { now: NOW }).convs[G1].messages[0].refused).toEqual([RECEIPT]);
+  });
+  it.fails("a re-pushed copy whose receipts changed replaces the one held (model.js, written need 5)", () => {
+    const { state } = M.applyMessage(heldWithReceipt(), wire(G1, 1, ME_ID, "在吗", { receipts: [] }));
+    expect(toView(state, { now: NOW }).convs[G1].messages[0].refused).toEqual([]);
   });
 
   it("the expiry line is the service's too", () => {
