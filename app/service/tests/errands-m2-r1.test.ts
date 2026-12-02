@@ -959,9 +959,11 @@ describe("R1 fix round 2: a report obligation goes only with its post or a recor
       await settleErrand(t, t0.errand.id, 72);
     });
     await say(t0.s, t0.b.id, "还有一件事。", "g6k-1");
+    // The lost late ticket was queued before the flip (milestone 1's ticket takes its marker: no obligation left behind it). R3, K1: a
+    // lifted ticket never deletes a late, bound or not — it binds a legacy one to what it covers, so none could stand beside a newer one.
     const late = await db.tx(async (t) => {
       await lockConversation(t, t0.s);
-      return queueTurn(t, t0.errand.id, "initiator", "late", LIFT20);
+      return queueTurn(t, t0.errand.id, "initiator", "late", { built: CLAMPED, turnsPerSide: 20 });
     });
     const lostId = (late as { run: { id: string } }).run.id;
     const lostCovers = Number((await runsOf(t0.errand.id)).at(-1)!.covers);
@@ -2057,4 +2059,32 @@ describe("R2S D4: a delivery that discharges a report obligation takes the erran
     expect((await db.query("select 1 from errand_obligations where errand_id = $1 and kind = 'final' and report_message_id is not null", [t0.errand.id])).rowCount).toBe(1);
     await dropQueued(t0.errand.id);
   });
+});
+
+describe("R3, carried K1 [D1]: a legacy report row with no endpoint is bound before it is queued — never deleted by its ticket (lifted)", () => {
+  const refusal = /a report obligation ends only by its report or a told refusal/;
+  for (const kind of ["final", "late"] as const) {
+    test(`a migrated initiator ${kind} (no endpoint, no key): takeOwed binds it to the run's covers_seq and its delivery key in the ticket's transaction, and the table guards it from then on`, async () => {
+      const t0 = await thread(`k1${kind}`);
+      await db.tx(async (t) => {
+        await lockConversation(t, t0.s);
+        await settleErrand(t, t0.errand.id, 72);
+      });
+      // A row as 082's Up writes it from milestone 1's marker: no endpoint, so no key and no trigger of the table's.
+      await db.query("insert into errand_owed (errand_id, side, kind, revision) select id, 'initiator', $2, revision from errands where id = $1", [t0.errand.id, kind]);
+      const q = await db.tx(async (t) => {
+        await lockConversation(t, t0.s);
+        return takeOwed(t, { agentId: t0.x, conversationId: t0.s }, LIFT20);
+      });
+      expect(q?.errand.step).toBe(kind);
+      const run = (await runsOf(t0.errand.id)).at(-1)!;
+      expect([run.status, run.errand_report]).toEqual(["queued", kind]);
+      // Not deleted: still owed, bound to what its run covers, its key the table's.
+      const row = (await db.query<{ id: string; upto: string | null; key: string | null }>("select id, upto_seq::text as upto, delivery_key as key from errand_owed where errand_id = $1 and kind = $2", [t0.errand.id, kind])).rows;
+      expect(row.map((r) => [r.upto, r.key])).toEqual([[run.covers, owedKey(t0.errand.id, "initiator", kind, Number(run.covers))]]);
+      // Guarded: its delete (what the ticket did before) is refused; it ends only by its report or a told refusal.
+      await expect(db.query("delete from errand_owed where id = $1", [row[0]!.id])).rejects.toThrow(refusal);
+      await dropQueued(t0.errand.id);
+    });
+  }
 });

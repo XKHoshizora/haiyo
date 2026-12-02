@@ -464,10 +464,16 @@ export async function takeOwed(t: Tx, at: { agentId: string; conversationId: str
   // built, `clamp.built`), a ticket never takes a final or a late fixed to its endpoint — it is an attempt at it; the row stands until the
   // report's post or a told refusal discharges it, so a ticket cancelled or lost leaves it owed (the sweep or the next run's end queues it
   // again). Everything else is taken as it was; clamped, milestone 1's statement exactly.
+  // R3, carried K1 (R2S review, D1): a final or a late with NO endpoint (a legacy row, written from milestone 1's marker by 082's Up or by
+  // milestone 1's `owe` before the flip) is no exception: it is BOUND here, in the ticket's transaction, to what its run covers (its
+  // `covers_seq`: what milestone 1 covered) — so it has its delivery key, and the table's delete guard and pointer rule cover it from
+  // before it can run. Once reports go by obligation a ticket never deletes a report obligation, bound or not.
   if ((clamp.built ?? BUILT).steps) {
     await t.query(
-      "delete from errand_owed where errand_id = $1 and side = $2 and kind = $3 and not (kind in ('final', 'late') and upto_seq is not null)",
-      [e.id, side, marker],
+      `with bound as (update errand_owed set upto_seq = (select covers_seq from agent_runs where id = $4)
+                       where errand_id = $1 and side = $2 and kind = $3 and kind in ('final', 'late') and upto_seq is null)
+       delete from errand_owed where errand_id = $1 and side = $2 and kind = $3 and kind not in ('final', 'late')`,
+      [e.id, side, marker, inserted.rows[0]!.id],
     );
   } else await t.query("delete from errand_owed where errand_id = $1 and side = $2 and kind = $3", [e.id, side, marker]);
   return {
