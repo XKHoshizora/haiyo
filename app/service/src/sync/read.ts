@@ -261,8 +261,8 @@ async function conversationEntries(t: Tx, me: string, config: Pick<Config, "whis
  * Errands (托办, A8b; README "Errand fields elsewhere"), read only while `ERRANDS.enabled`: of each social conversation S among `ids` that
  * caller `me` OBSERVES as the owner of one of its errand's two sides, its newest errand and where it stands (`errand`); of each own
  * conversation of `me`'s, the errands asked from it that are still live (`errands`, oldest first). Two statements; nobody else is given
- * either. `m2` (milestone 2, S2; deliver.ts `m2Wire`): S's `errand` also says whose owner is being consulted (`consulting`, D4); without it
- * the statement and the field are milestone 1's.
+ * either. `m2` (milestone 2, S2; deliver.ts `m2Wire`): S's `errand` also says whose owner is being consulted (`consulting`, D4; only while
+ * open — an End leaves the column, fix round 1, finding 4); without it the statement and the field are milestone 1's.
  */
 async function errandFields(t: Tx, me: string, ids: readonly string[], m2 = false): Promise<{ thread: Map<string, NonNullable<SyncConversation["errand"]>>; own: Map<string, NonNullable<SyncConversation["errands"]>> }> {
   const thread = new Map<string, NonNullable<SyncConversation["errand"]>>();
@@ -270,7 +270,7 @@ async function errandFields(t: Tx, me: string, ids: readonly string[], m2 = fals
   if (ids.length === 0) return { thread, own };
   const threads = await t.query<{ conversation_id: string; id: string; state: ErrandState; initiator_id: string; target_id: string; next_side: Side | null; idle: boolean; listening: boolean; consulting?: Side | null }>(
     `select distinct on (e.conversation_id) e.conversation_id, e.id, e.state, e.initiator_id, e.target_id, e.next_side,
-            (e.state = 'open' and e.idle_since is not null) as idle, (e.state = 'done' and coalesce(e.listening_until > now(), false)) as listening${m2 ? ", e.consulting" : ""}
+            (e.state = 'open' and e.idle_since is not null) as idle, (e.state = 'done' and coalesce(e.listening_until > now(), false)) as listening${m2 ? ", case when e.state = 'open' then e.consulting end as consulting" : ""}
        from errands e
        join memberships me on me.conversation_id = e.conversation_id and me.principal_id = $1 and me.left_seq is null and me.role = 'observer'
       where e.conversation_id = any($2::uuid[]) and $1 in (e.owner_id, e.target_owner_id)

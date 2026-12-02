@@ -573,9 +573,12 @@ const summarySql = (side: Side): string => {
                       then 'running' else 'refused' end end`;
 };
 
-/** SQL: the select-list item `m2` of the cards' statement, with `m2Wire` only (the statement as shipped is milestone 1's text). */
+/**
+ * SQL: the select-list item `m2` of the cards' statement, with `m2Wire` only (the statement as shipped is milestone 1's text). `consulting`
+ * only while the thread is open (fix round 1, finding 4: an End leaves the column as it was; nobody is asked once it ended).
+ */
 const M2_FACTS = `, json_build_object('initiator_turns', e.initiator_turns, 'target_turns', e.target_turns, 'next_side', e.next_side,
-            'consulting', e.consulting, 'provisional', e.provisional, 'fuse', e.fuse,
+            'consulting', case when e.state = 'open' then e.consulting end, 'provisional', e.provisional, 'fuse', e.fuse,
             'initiator_summary', ${summarySql("initiator")}, 'target_summary', ${summarySql("target")},
             'end_report', exists (select 1 from errand_reports p where p.errand_id = e.id and p.side = 'target' and p.kind = 'final')) as m2`;
 
