@@ -858,6 +858,41 @@ describe("errand items: the identity kept, released unchanged; expired with the 
     });
   });
 
+  it("a marker is cleared only by ITS turn: a same-kind marker the errand owes for another turn (its revision moved on) survives a release, an ignore and an expiry of the older turn's item", async () => {
+    const w = await world();
+    for (const act of ["release", "dismiss", "expire"] as const) {
+      await withExt(async (t) => {
+        const { e } = await lateReport(t, w);
+        const [item] = await itemsOf(t, w.x.id);
+        // The errand moved on: the 'late' it owes now is the next revision's turn, not the item's.
+        await t.query("update errands set revision = revision + 1 where id = $1", [e.errand.id]);
+        if (act === "release") expect((await release(t, w, SUBSCRIPTION, [{ id: item!.id, revision: 1 }])).queued).toHaveLength(1);
+        else if (act === "dismiss") expect((await dismissWaiting(t, w.owner.id, w.x.id, [{ id: item!.id, revision: 1 }])).items[0]!.outcome).toBe("dismissed");
+        else {
+          await t.query("update external_waiting set expires_at = now() - interval '1 second' where id = $1", [item!.id]);
+          expect(await expireWaiting(t)).toBe(1);
+        }
+        expect([act, await marker(t, e.errand.id)]).toEqual([act, "late"]);
+      });
+    }
+    // A step's turn: X's 'step' marker stands for its next step (turn 6 after five); an item of turn 3 leaves it, an item of turn 6 clears it.
+    for (const [turn, left] of [
+      [3, "step"],
+      [6, null],
+    ] as const) {
+      await withExt(async (t) => {
+        const y = (await mustCreateAgent(app, w.mia, { handle: `wts${w.tag}${++n}` })).id as string;
+        const e = await seedErrand(app, { a: w.owner, b: w.mia, state: "done", x: w.x.id, y });
+        await t.query("update errands set initiator_owed = 'step', initiator_turns = 5 where id = $1", [e.errand.id]);
+        const errand = { id: e.errand.id, step: "step" as const, report: null, turn, revision: e.errand.revision };
+        await leaveWaiting(t, callOf(w, { seqs: [await say(t, e.s!, y, "下一步")], caller: { id: w.owner.id, lane: "own" }, conv: e.s!, via: "agent", errand, converted: true }), log);
+        const [item] = await itemsOf(t, w.x.id);
+        await dismissWaiting(t, w.owner.id, w.x.id, [{ id: item!.id, revision: 1 }]);
+        expect([turn, await marker(t, e.errand.id)]).toEqual([turn, left]);
+      });
+    }
+  });
+
   it("its errand stops listening → the item expires at once (`errand`), the errand's owed marker is cleared in the same transaction, and B reads that it will not be answered", async () => {
     const w = await world();
     await withExt(async (t) => {

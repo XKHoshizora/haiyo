@@ -692,31 +692,38 @@ export async function settleWaitingRun(t: Tx, runId: string, status: "done" | "f
 async function expireItems(t: Tx, ids: readonly string[], why: "days" | "errand"): Promise<void> {
   if (ids.length === 0) return;
   const { rows } = await t.query<MarkerRow>(
-    "update external_waiting set state = 'expired', expired_why = $2, updated_at = clock_timestamp() where id = any($1::uuid[]) returning agent_id, errand_id, errand_step, errand_report",
+    `update external_waiting set state = 'expired', expired_why = $2, updated_at = clock_timestamp() where id = any($1::uuid[])
+     returning agent_id, errand_id, errand_step, errand_report, errand_turn, errand_revision`,
     [[...ids], why],
   );
   await clearOwedMarkers(t, rows);
 }
 
-type MarkerRow = { agent_id: string; errand_id: string | null; errand_step: ErrandStep | null; errand_report: ReportKind | null };
+type MarkerRow = Pick<ItemRow, "agent_id" | "errand_id" | "errand_step" | "errand_report" | "errand_turn" | "errand_revision">;
 
 /**
  * For each errand item of `rows` that will not be answered (expired, ignored): the owed marker its turn stands for (errands/engine.ts
  * `owedOf`) on its Agent's side of the errand cleared, in this transaction — the errand never waits on it — unless another item of that
- * errand and Agent still waits for the turn (open, or released: the later calls an act at an older revision left behind), which keeps
+ * errand, Agent and TURN still waits for it (open, or released: the later calls an act at an older revision left behind), which keeps
  * it. `consumed`: the turn's run is made now (`startRelease`), and the marker goes with it whatever else waits, as `takeOwed` clears the
  * marker of the run it queues.
+ * A marker is only ever ITS turn's: it is cleared only when it is the very turn the item keeps — the same kind, and the turn and revision
+ * `takeOwed` would queue for it now (revision: the errand's, + 1 for an extension; turn: the side's count + 1 for a step or an answer,
+ * else none) equal the item's. A same-kind marker the errand owes for another turn (its revision moved on) is not this item's to clear.
  */
 async function clearOwedMarkers(t: Tx, rows: readonly MarkerRow[], consumed = false): Promise<void> {
   for (const r of rows) {
     if (r.errand_id === null || r.errand_step === null) continue;
     const marker = owedOf({ step: r.errand_step, report: r.errand_report }, { openingAttempt: 1 });
+    const turnOf = (side: "initiator" | "target") => `(case when $3 in ('step', 'answer') then ${side}_turns + 1 end) is not distinct from $5::int`;
     await t.query(
-      `update errands set initiator_owed = case when initiator_id = $2 and initiator_owed = $3 then null else initiator_owed end,
-                          target_owed = case when target_id = $2 and target_owed = $3 then null else target_owed end
-        where id = $1
-          and ($4 or not exists (select 1 from external_waiting o where o.errand_id = $1 and o.agent_id = $2 and o.state in ('open', 'claimed')))`,
-      [r.errand_id, r.agent_id, marker, consumed],
+      `update errands set initiator_owed = case when initiator_id = $2 and initiator_owed = $3 and ${turnOf("initiator")} then null else initiator_owed end,
+                          target_owed = case when target_id = $2 and target_owed = $3 and ${turnOf("target")} then null else target_owed end
+        where id = $1 and revision + (case when $3 = 'extension' then 1 else 0 end) is not distinct from $6::int
+          and ($4 or not exists (select 1 from external_waiting o where o.errand_id = $1 and o.agent_id = $2 and o.state in ('open', 'claimed')
+                                   and o.errand_step = $7 and o.errand_report is not distinct from $8
+                                   and o.errand_turn is not distinct from $5::int and o.errand_revision is not distinct from $6::int))`,
+      [r.errand_id, r.agent_id, marker, consumed, r.errand_turn, r.errand_revision, r.errand_step, r.errand_report],
     );
   }
 }
