@@ -2054,6 +2054,10 @@ export class DbAgentPort implements AgentPort {
       const rows = { agent_id: agent.id, owner_id: agent.ownerId, conversation_id: run.conversationId, caller_id: state.caller_id, lane: state.lane, asker_ids: state.asker_ids };
       const split = await authoriseRows(t, run.id, rows, standing, config as WithExternal, waiting);
       if (split === null || split.run.length === 0) return ended({ end: UNAUTHORISED });
+      // (S2, carried K2) EVERY planned sequence has its authority: a call the run is asked (`call_seqs`) with no row among the asks
+      // evaluated (to run, or to wait) was never authorised — the run is refused, also when no ask waits.
+      const asked = new Set([...split.run, ...split.wait].map((a) => String(a.seq)));
+      if ((state.call_seqs ?? []).some((s) => !asked.has(String(s)))) return ended({ end: UNAUTHORISED });
       if (split.wait.length > 0) {
         // Asked exactly the rows that run (as the offer sets it); the plan was made for more: plan again.
         const left = await t.query<{ call_seqs: string[] | null }>("update agent_runs set call_seqs = $2::bigint[] where id = $1 returning call_seqs::text[] as call_seqs", [
