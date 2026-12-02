@@ -1,6 +1,6 @@
 import pg from "pg";
 import { describe, expect, test } from "vitest";
-import { createAgentPort, recoverRuns } from "../src/agents/port-impl.ts";
+import { createAgentPort, nextPageWeight, recoverRuns } from "../src/agents/port-impl.ts";
 import { interruptRuns, triggerInSocial } from "../src/agents/runs.ts";
 import { REPORT_TURN } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker } from "../src/agents/runtime/worker.ts";
@@ -1097,6 +1097,56 @@ describe("R1 fix round 2, finding 10: the lock-order oracle — admission and th
     expect(await recordedRig(into, CLAMPED, { ...errandsDeps, askerAdmissible: async () => "asker_share" }).runOnce()).toBe(true);
     expect(into.flat().filter((s) => THREAD_LOCK.test(flat(s.text)))).toEqual([]);
   });
+});
+
+describe("R1S S3: a refusal tells the person, and the floor never refuses what splitting would make fit (lifted)", () => {
+  test("nextPageWeight: several messages are halved below the floor down to one; a single message only to the floor", () => {
+    expect(nextPageWeight(22, 22, 2)).toBe(11);
+    expect(nextPageWeight(11, 22, 2)).toBe(5);
+    expect(nextPageWeight(1, 22, 3)).toBeNull();
+    expect(nextPageWeight(22, 22, 1)).toBeNull();
+    expect(nextPageWeight(1000, 500, 1)).toBe(500);
+    expect(nextPageWeight(600, 500, 0)).toBe(500);
+  });
+
+  test("a page of two messages at the floor that cannot fit is split to one message and made — never context_too_small (bisected at the edge)", async () => {
+    // Lines of weight 10; a page of weight 22 (the floor too, as `stepThreadWeight` 22 is below 500) holds the two left after the first
+    // page. The first page's running summary is grown until those two no longer fit beside it: at that edge one of them alone still does.
+    const t0 = await thread("s3f", LINES.slice(0, 3));
+    const first = await settledFinal(t0);
+    const c = config({ stepThreadWeight: 22 });
+    await db.query("update agent_runs set status = 'done', finished_at = now(), started_at = now(), errand_thread_seq = $2, errand_basis = '' where id = $1", [first, t0.seqs[1]]);
+    /** One page run made with a summary of `n` characters: the lines its request held (0: none made, context_too_small). */
+    const probe = async (n: number): Promise<number> => {
+      await db.query("update agent_runs set errand_basis = $2 where id = $1", [first, "摘".repeat(n)]);
+      await db.query(
+        `insert into agent_runs (purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, covers_seq, call_seqs, asker_ids,
+                                 errand_id, errand_step, errand_report, errand_revision)
+         select purpose, 'queued', conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, covers_seq, '{}', asker_ids, errand_id, 'report', 'final', errand_revision
+           from agent_runs where id = $1`,
+        [first],
+      );
+      const r = rig(LIFTED, c);
+      r.gateway.reply("页");
+      expect(await r.worker.runOnce()).toBe(true);
+      await db.query("update agent_runs set status = 'cancelled', finished_at = now() where errand_id = $1 and status = 'queued'", [t0.errand.id]);
+      if (r.gateway.calls.length === 0) return 0;
+      const sent = requestOf(r.gateway, 0);
+      return [LINES[1], LINES[2]].filter((l) => sent.includes(l)).length;
+    };
+    expect(await probe(0)).toBe(2);
+    let fits = 0;
+    let not = 200_000;
+    expect(await probe(not)).toBe(0);
+    while (not - fits > 1) {
+      const mid = Math.floor((fits + not) / 2);
+      if ((await probe(mid)) === 2) fits = mid;
+      else not = mid;
+    }
+    // At the edge the two-message page does not fit: it is split, and the one message is made (the floor of milestone 2's round 2 ended it
+    // `context_too_small` here).
+    expect(await probe(not)).toBe(1);
+  }, 300_000);
 });
 
 describe("R1S S2: late obligations are derived after every discharge, never merged (lifted)", () => {

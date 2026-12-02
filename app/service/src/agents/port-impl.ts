@@ -260,6 +260,16 @@ const TOO_SMALL: RunEnd = { status: "failed", error: "context_too_small" };
  * model that cannot hold this page beside it and the disclosed set cannot make the report at all.
  */
 const REPORT_PAGE_FLOOR = 500;
+
+/**
+ * R1S (S3): the weight a report page that did not fit is read at next — half, as before; a page of several messages (`items` > 1) at any
+ * weight down to 1, so the floor never refuses what splitting would make fit; a page of a single message (or a part of one) not below
+ * `floor`. Null when there is no smaller page to try: a single message at the floor (or a page at weight 1).
+ */
+export function nextPageWeight(weight: number, floor: number, items: number): number | null {
+  if (items > 1) return weight <= 1 ? null : Math.floor(weight / 2);
+  return weight <= floor ? null : Math.max(floor, Math.floor(weight / 2));
+}
 /** The provider's saved key cannot be opened (`KeyUnreadableError`): as a refused key, its owner must save it again. */
 const KEY_UNREADABLE: RunEnd = { status: "failed", error: "provider_rejected" };
 /** The Agent's model does not resolve (`resolveModel` null: off its provider's list, no longer configured): not retryable. */
@@ -1915,7 +1925,7 @@ export class DbAgentPort implements AgentPort {
     const after = before !== null ? before.after : kind === "final" ? null : await coveredSince(t, errand.id);
     const owner = await t.query<{ display_name: string }>("select display_name from principals where id = $1", [agent.ownerId]);
     const floor = Math.min(range.maxWeight, REPORT_PAGE_FLOOR);
-    for (let weight = range.maxWeight; ; weight = Math.max(floor, Math.floor(weight / 2))) {
+    for (let weight = range.maxWeight; ; ) {
       const input = await loadReport(t, { ...range, maxWeight: weight, whole: true, after, from: before?.from ?? null });
       // (By obligation a late one reads past what the reports cover even before X's first is written — its final refused: nothing new.)
       if (input.thread.length === 0 && kind !== "final") return { end: NOTHING_NEW };
@@ -1930,7 +1940,12 @@ export class DbAgentPort implements AgentPort {
         const basis = basisOf(state, agent, levelOf(agent, state.lane, false));
         return { basis, resolved, key: p.key, ratio: p.ratio, covers, loaded, offer: null, reserved: 0, withoutTools: null, tools: null, told: false, forOthers: false, social: null };
       }
-      if (weight <= floor) return { end: TOO_SMALL };
+      // R1S (S3): the floor never refuses a page that further splitting would make fit — a page of SEVERAL messages is halved again
+      // below it, until it holds a single message; only a single message (whole, or a part of one too heavy alone: the parts rule) is held
+      // to the floor, and only one that cannot fit even there ends `context_too_small` (then refused with its line, `reportEnded`).
+      const next = nextPageWeight(weight, floor, input.thread.length);
+      if (next === null) return { end: TOO_SMALL };
+      weight = next;
     }
   }
 
