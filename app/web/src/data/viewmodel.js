@@ -6,7 +6,7 @@ import { isPast } from "./deadline.js";
 import { ME } from "./identities.js";
 import { mentionsIn } from "./mentions.js";
 import { LINE_CODES } from "./errandCopy.js";
-import { albumOffers, composerEmpty, ownsAgent } from "./model.js";
+import { albumOffers, composerEmpty, ownsAgent, stagedFileOffers } from "./model.js";
 import { attachmentsPerMessage } from "./sync.js";
 import { ONE_FILE_ONLY_TEXT, albumRefusalText, chipFailureText, failedChipsText, uploadingText } from "./uploadErrors.js";
 
@@ -875,7 +875,7 @@ function agentsTalking(model, conv, held, rows) {
  * (`offers`: "retry" or "revise", and "discard"), whether 编辑 may go now (`reviseReady`: the composer is empty) and why (`failure`).
  */
 function pendingAlbumView(p, { held, alias, now, model }) {
-  const base = pendingView({ ...p, attachments: undefined, attachment: null, file: null }, { held, alias, now });
+  const base = pendingBaseView({ ...p, attachments: undefined, attachment: null, file: null }, { held, alias, now });
   const caption = typeof p.text === "string" ? p.text : "";
   const view = {
     ...base,
@@ -894,7 +894,17 @@ function pendingAlbumView(p, { held, alias, now, model }) {
   return view;
 }
 
-function pendingView(p, { held, alias, now }) {
+function pendingView(p, { held, alias, now, model }) {
+  const view = pendingBaseView(p, { held, alias, now });
+  // A failed staged file (fix round 1, F5-F6): 编辑 or 重试, and 删除, as a failed album offers them; any other entry as before.
+  if (p.staged && p.status === "failed") {
+    view.offers = stagedFileOffers(p.error);
+    view.reviseReady = composerEmpty(model, p.conversationId);
+  }
+  return view;
+}
+
+function pendingBaseView(p, { held, alias, now }) {
   // An unsent file is never shown as an image: the service serves its bytes only once a message carries it.
   const file = p.attachment ?? p.file ?? null;
   const attachment = file ? { id: p.attachment?.id ?? null, name: file.name, size: file.size, inline: false, url: null, mime: file.type || null } : null;
@@ -1213,7 +1223,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
           continue;
         }
       }
-      messages.push(p.attachments ? pendingAlbumView(p, { held, alias, now, model }) : pendingView(p, { held, alias, now }));
+      messages.push(p.attachments ? pendingAlbumView(p, { held, alias, now, model }) : pendingView(p, { held, alias, now, model }));
       lastPendingAt = p.at;
     }
 

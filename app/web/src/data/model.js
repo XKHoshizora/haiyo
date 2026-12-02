@@ -915,7 +915,7 @@ export function markFailed(state, clientTxn, error) {
  * A file picked for sending, not uploaded yet (or an upload being retried: the entry keeps its clientTxn, time and
  * place). `file` is {name, size}; `upload` is {phase: "queued" | "uploading", progress: 0..1} while the upload lasts.
  */
-export function markUploading(state, { clientTxn, conversationId, text = "", replyToSeq = null, file, at, mentions = [] }) {
+export function markUploading(state, { clientTxn, conversationId, text = "", replyToSeq = null, file, at, mentions = [], staged = false }) {
   const conv = state.conversations[conversationId];
   const old = state.pending[clientTxn];
   const upload = { phase: "queued", progress: 0 };
@@ -935,6 +935,8 @@ export function markUploading(state, { clientTxn, conversationId, text = "", rep
         upload,
         // (A staged file's caption may carry picked mentions; a file sent as before never has the key.)
         ...(Array.isArray(mentions) && mentions.length > 0 ? { mentions } : {}),
+        // (A staged file's entry: a refusal its retry would meet again gives it back to the composer, `refillFile`; fix round 1, F5-F6.)
+        ...(staged ? { staged: true } : {}),
       };
   return { ...state, pending: { ...state.pending, [clientTxn]: entry } };
 }
@@ -1083,13 +1085,41 @@ export function refillAlbum(state, clientTxn) {
         ? { key: a.key, name: a.name, size: a.size, mime: a.mime ?? null, thumb: a.thumb ?? null, status: "failed", progress: 0, id: null, inline: false, error: { code: "expired", reason: null, status: 0 } }
         : { key: a.key, name: a.name, size: a.size, mime: a.mime ?? null, thumb: a.thumb ?? null, status: "done", progress: 1, id: a.id, inline: Boolean(a.inline), error: null },
     );
+  return refillWith(state, p, items);
+}
+
+/** The unsent entry `p` goes back to its composer: `items` as chips after those staged, its quote, its caption and picked mentions. */
+function refillWith(state, p, items) {
   const held = stagedOf(state, p.conversationId);
-  let next = putStaged(discardPending(state, clientTxn), p.conversationId, { ...held, items: [...held.items, ...items], quote: p.replyToSeq ?? held.quote });
+  let next = putStaged(discardPending(state, p.clientTxn), p.conversationId, { ...held, items: [...held.items, ...items], quote: p.replyToSeq ?? held.quote });
   if (p.text) {
     const n = (next.refills?.[p.conversationId]?.n ?? 0) + 1;
     next = { ...next, refills: { ...(next.refills ?? {}), [p.conversationId]: { n, text: p.text, mentions: Array.isArray(p.mentions) ? p.mentions : [] } } };
   }
   return next;
+}
+
+/**
+ * What a failed staged file offers, besides 删除: 编辑 when sending it again would be refused the same way — a stale mention, or a
+ * 400 (its upload was swept: the service says only `invalid_request`) —, else 重试 (fix round 1, F5-F6).
+ */
+export function stagedFileOffers(error) {
+  return error?.code === "bad_mentions" || error?.code === "invalid_request" ? ["revise", "discard"] : ["retry", "discard"];
+}
+
+/**
+ * A refused staged file goes back to its (empty) composer as the chip `key` (`mime`, `thumb`): uploaded with its id after a stale
+ * mention; failed after a 400, its 重试 uploading the kept file again. Its quote, caption and mentions as an album's (`refillAlbum`).
+ */
+export function refillFile(state, clientTxn, { key, mime = null, thumb = null }) {
+  const p = state.pending[clientTxn];
+  if (!p?.staged || !p.attachment || p.status !== "failed") return state;
+  const { name, size } = p.attachment;
+  const item =
+    p.error?.code === "invalid_request"
+      ? { key, name, size, mime, thumb, status: "failed", progress: 0, id: null, inline: false, error: { code: "expired", reason: null, status: 0 } }
+      : { key, name, size, mime, thumb, status: "done", progress: 1, id: p.attachment.id, inline: Boolean(p.attachment.inline), error: null };
+  return refillWith(state, p, [item]);
 }
 
 /**

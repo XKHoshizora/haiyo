@@ -20,7 +20,9 @@ import {
   composerEmpty,
   markSendingAlbum,
   refillAlbum,
+  refillFile,
   replaceAlbumIds,
+  stagedFileOffers,
   setSiteLimit,
   setStagedItem,
   setStagedNotice,
@@ -360,6 +362,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       setModel(markSending(getModel(), { clientTxn, conversationId: p.conversationId }));
       return deliverAlbum(clientTxn);
     }
+    // A staged file refused so that the same id would be refused again (its upload swept): 编辑 instead (F6).
+    if (p.staged && stagedFileOffers(p.error)[0] !== "retry") return refused(p.error?.code ?? "unknown", clientTxn);
     // (An upload of an earlier stay is not reused either: it is uploaded again into this one.)
     if (p.file && (!p.attachment || p.error?.code === "stale")) {
       if (!files.has(clientTxn)) return refused("not_found", clientTxn);
@@ -738,7 +742,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       const file = stagedFiles.get(item.key)?.file;
       releaseFile(item.key);
       if (file) files.set(clientTxn, file);
-      setModel(markUploading(getModel(), { clientTxn, conversationId, text: caption, replyToSeq: quote, file: { name: item.name, size: item.size }, at: now(), mentions: picked }));
+      setModel(markUploading(getModel(), { clientTxn, conversationId, text: caption, replyToSeq: quote, file: { name: item.name, size: item.size }, at: now(), mentions: picked, staged: true }));
       setModel(setUploaded(getModel(), clientTxn, { id: item.id, name: item.name, size: item.size, inline: item.inline }));
       return deliverFile(clientTxn);
     }
@@ -763,6 +767,33 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     if (!composerEmpty(getModel(), p.conversationId)) return { ok: false, error: dropped("composer_busy") };
     setModel(refillAlbum(getModel(), clientTxn));
     sweepFiles();
+    return { ok: true };
+  }
+
+  /**
+   * 编辑 on a failed staged file (a stale mention, or its upload swept): as an album's — the lookup first, then, into an empty composer,
+   * its chip (its File kept for a new upload), its quote, caption and mentions (model.js `refillFile`; fix round 1, F5-F6).
+   */
+  async function reviseFile(clientTxn) {
+    const p = getModel().pending[clientTxn];
+    if (!p || p.status !== "failed" || !p.attachment) return { ok: false, error: dropped("not_found") };
+    const token = tokenFor(p.conversationId);
+    const found = await lookup(p.conversationId, clientTxn, token);
+    if (staleness(token) || getModel().pending[clientTxn]?.status !== "failed") return { ok: false, error: dropped("stale") };
+    if (found.message) {
+      setModel(markFound(getModel(), clientTxn, found.message));
+      files.delete(clientTxn);
+      return { ok: true, sent: true };
+    }
+    if (found.error) return { ok: false, error: found.error };
+    if (!composerEmpty(getModel(), p.conversationId)) return { ok: false, error: dropped("composer_busy") };
+    const file = files.get(clientTxn);
+    files.delete(clientTxn);
+    const key = `chip-${++chips}`;
+    const mime = typeof file?.type === "string" && file.type !== "" ? file.type : null;
+    const thumb = file && mime?.startsWith("image/") ? objectUrl(file) : null;
+    if (file) stagedFiles.set(key, { file, thumb });
+    setModel(refillFile(getModel(), clientTxn, { key, mime, thumb }));
     return { ok: true };
   }
 
@@ -1536,7 +1567,13 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
      * A failed text message back into its composer, text and mentions (model.js `refillComposer`; 改一下). A failed album (编辑) is
      * looked up first and comes back only into an empty composer: it resolves {ok, sent?} or {ok: false, error} (`reviseAlbum`).
      */
-    reviseFailed: (clientTxn) => (getModel().pending[clientTxn]?.attachments ? reviseAlbum(clientTxn) : setModel(refillComposer(getModel(), clientTxn))),
+    reviseFailed: (clientTxn) => {
+      const p = getModel().pending[clientTxn];
+      if (p?.attachments) return reviseAlbum(clientTxn);
+      // A staged file comes back the same way (F5-F6); a text as before.
+      if (p?.staged) return reviseFile(clientTxn);
+      return setModel(refillComposer(getModel(), clientTxn));
+    },
     // Several files in one message (design 2026-12-01 §5; the composer is T8's).
     stage,
     unstage,

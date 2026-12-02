@@ -653,3 +653,147 @@ describe("an album whose answer is lost, or refused", () => {
     expect(env.last(D1)).toMatchObject({ id: "m4", status: "sent" });
   });
 });
+
+// ───────── fix round 1 (the task review's BLOCK findings)
+
+describe("fix round 1", () => {
+  it("F1 sign-out releases a failed album's files and previews too; the entry keeps no dead preview", async () => {
+    await withObjectUrls(async ({ revoked }) => {
+      const env = await loaded({ sendAlbum: vi.fn(async () => Promise.reject(apiError(500, "unknown"))) });
+      env.actions.stage(D1, [fakeFile("p.png", 5, "image/png"), fakeFile("b")]);
+      await settle();
+      env.up.finish(0);
+      env.up.finish(1);
+      await settle();
+      await env.actions.sendStaged(D1, "x");
+      expect(env.last(D1)).toMatchObject({ kind: "album", status: "failed" });
+      env.layer.stop();
+      expect(revoked).toEqual(["blob:p.png"]);
+      expect(env.model().pending["tx-1"].attachments.map((a) => a.thumb)).toEqual([null, null]);
+    });
+  });
+
+  it("F3 an album found by the lookup older than the messages held is not put above them: 加载更早 still asks for what lies between", async () => {
+    const env = await loaded({ sendAlbum: vi.fn(async () => Promise.reject(lost())) });
+    const files = await stagedDone(env, G1, ["a", "b"]);
+    env.api.sentByTxn.mockImplementation(async () => ({ message: album(G1, 5, ME_ID, files, "旧") }));
+    await expect(env.actions.sendStaged(G1, "旧")).resolves.toMatchObject({ ok: true });
+    expect(env.messages(G1)[0].id).toBe("m11");
+    expect(env.messages(G1).some((m) => m.id === "tx:tx-1" || m.id === "m5")).toBe(false);
+  });
+
+  it("F4 the album's push came, then its answer and the lookup were both lost: it is the pushed message, not also a failed card", async () => {
+    let reject;
+    const env = await loaded({ sendAlbum: vi.fn(() => new Promise((_, r) => (reject = r))) });
+    env.api.sentByTxn.mockImplementation(async () => Promise.reject(lost()));
+    const files = await stagedDone(env, D1, ["a", "b"]);
+    const sent = env.actions.sendStaged(D1, "两个");
+    env.transport.socket.emit({ type: "message", message: album(D1, 4, ME_ID, files, "两个") });
+    reject(lost());
+    await expect(sent).resolves.toMatchObject({ ok: true, clientTxn: "tx-1" });
+    expect(env.messages(D1).map((m) => [m.id, m.status])).toEqual([
+      ["m1", "sent"],
+      ["m2", "sent"],
+      ["m3", "sent"],
+      ["m4", "sent"],
+    ]);
+  });
+
+  it("F5 one staged file refused for a stale mention: 编辑 asks the lookup, then gives back the chip, the caption, its mentions and the quote", async () => {
+    const env = await loaded({ sendMessage: vi.fn(async () => Promise.reject(apiError(400, "bad_mentions"))) });
+    env.actions.setQuote(D1, 2);
+    const [a] = await stagedDone(env, D1, ["a.pdf"]);
+    const mentions = [{ id: ANN, start: 0, length: 3 }];
+    await env.actions.sendStaged(D1, "@小安 看", { mentions });
+    expect(env.last(D1)).toMatchObject({ id: "tx:tx-1", status: "failed", offers: ["revise", "discard"], reviseReady: true });
+    await expect(env.actions.retrySend("tx-1")).resolves.toMatchObject({ ok: false });
+    await expect(env.actions.reviseFailed("tx-1")).resolves.toMatchObject({ ok: true });
+    expect(env.api.sentByTxn).toHaveBeenCalledWith(D1, "tx-1");
+    expect(env.staged(D1)).toMatchObject({ quoteSeq: 2, items: [{ id: a.id, name: "a.pdf", status: "done" }] });
+    expect(env.view().refills[D1]).toMatchObject({ text: "@小安 看", mentions });
+    expect(env.messages(D1).some((m) => m.id === "tx:tx-1")).toBe(false);
+  });
+
+  it("F6 one staged file whose upload was swept (400): 重试 does not post the same id again; 编辑 gives the chip back failed, and its 重试 uploads the kept file", async () => {
+    const sendMessage = vi.fn(async () => Promise.reject(apiError(400, "invalid_request")));
+    const env = await loaded({ sendMessage });
+    await stagedDone(env, D1, ["a.pdf"]);
+    await env.actions.sendStaged(D1, "看");
+    expect(env.last(D1)).toMatchObject({ status: "failed", offers: ["revise", "discard"] });
+    await expect(env.actions.retrySend("tx-1")).resolves.toMatchObject({ ok: false });
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    await expect(env.actions.reviseFailed("tx-1")).resolves.toMatchObject({ ok: true });
+    expect(env.staged(D1).items).toMatchObject([{ name: "a.pdf", status: "failed", id: null, error: { code: "expired" } }]);
+    expect(env.view().refills[D1]).toMatchObject({ text: "看" });
+    expect(env.actions.retryStaged(D1, env.staged(D1).items[0].key)).toEqual({ ok: true });
+    await settle();
+    expect(env.up.calls.map((c) => c.file.name)).toEqual(["a.pdf", "a.pdf"]);
+  });
+
+  it("F7 a chip takes the name and size the service stored, and the one-file card shows them", async () => {
+    const env = await loaded();
+    env.actions.stage(D1, [fakeFile("a<b>.pdf", 100)]);
+    await settle();
+    env.up.finish(0, ATT(1, { name: "a_b_.pdf", size: 99 }));
+    await settle();
+    expect(env.staged(D1).items[0]).toMatchObject({ name: "a_b_.pdf", size: 99 });
+    void env.actions.sendStaged(D1, "");
+    expect(env.last(D1).attachment).toMatchObject({ name: "a_b_.pdf", size: 99 });
+  });
+
+  it("F8 one re-upload of an expired file succeeds and another hits the quota: 重试 uploads only the one still missing", async () => {
+    const env = await loaded({ sendAlbum: vi.fn() });
+    const files = await stagedDone(env, D1, ["a", "b", "c"]);
+    const stale = new Set([files[0].id, files[2].id]);
+    env.api.sendAlbum.mockImplementation(async (id, body) => {
+      const ids = body.attachmentIds.filter((x) => stale.has(x)).map((x) => ({ id: x, state: "expired" }));
+      if (ids.length > 0) throw apiError(400, "attachment_unavailable", null, { ids });
+      return new Promise(() => {});
+    });
+    const sent = env.actions.sendStaged(D1, "");
+    await settle();
+    expect(env.up.calls.slice(3).map((c) => c.file.name)).toEqual(["a", "c"]);
+    env.up.finish(3, ATT(41, { name: "a" }));
+    env.up.fail(4, apiError(413, "too_large", "quota"));
+    await expect(sent).resolves.toMatchObject({ ok: false, error: { code: "too_large" } });
+    expect(env.last(D1)).toMatchObject({ status: "failed", offers: ["retry", "discard"] });
+    void env.actions.retrySend("tx-1");
+    await settle();
+    expect(env.up.calls.slice(5).map((c) => c.file.name)).toEqual(["c"]);
+  });
+
+  it("F9 a chip that could not be read may be tried again: a file readable now uploads", async () => {
+    const env = await loaded();
+    const file = fakeFile("暂时读不出", 4, "");
+    let readable = false;
+    file.slice = () => ({ arrayBuffer: () => (readable ? Promise.resolve(new ArrayBuffer(1)) : Promise.reject(new Error("busy"))) });
+    env.actions.stage(D1, [file]);
+    await settle();
+    expect(env.staged(D1).items[0]).toMatchObject({ status: "failed", error: { code: "unreadable" } });
+    readable = true;
+    expect(env.actions.retryStaged(D1, env.staged(D1).items[0].key)).toEqual({ ok: true });
+    await settle();
+    expect(env.up.calls.map((c) => c.file.name)).toEqual(["暂时读不出"]);
+  });
+
+  it("F10 the route refused, the lookup then found the album: the site is read again all the same", async () => {
+    const getSite = vi.fn(async () => ({ attachmentsPerMessage: 1 }));
+    const env = await loaded({ sendAlbum: vi.fn(async () => Promise.reject(apiError(409, "albums_unavailable"))), getSite });
+    const files = await stagedDone(env, D1, ["a", "b"]);
+    env.api.sentByTxn.mockImplementation(async () => ({ message: album(D1, 4, ME_ID, files, "") }));
+    await expect(env.actions.sendStaged(D1, "")).resolves.toMatchObject({ ok: true });
+    await settle();
+    expect(getSite).toHaveBeenCalled();
+    expect(env.view().attachmentsPerMessage).toBe(1);
+  });
+
+  it("F11 a 404 from the album route says albums cannot be sent now, not that the conversation is gone", async () => {
+    expect(albumRefusalText({ code: "not_found", status: 404 })).toBe("暂时不能一次发多个附件，内容都还在");
+    const env = await loaded({ sendAlbum: vi.fn(async () => Promise.reject(notFound())) });
+    await stagedDone(env, D1, ["a", "b"]);
+    const sent = env.actions.sendStaged(D1, "看");
+    env.actions.setDraft(D1, "下一句");
+    await sent;
+    expect(env.last(D1)).toMatchObject({ status: "failed", failure: "暂时不能一次发多个附件，内容都还在" });
+  });
+});
