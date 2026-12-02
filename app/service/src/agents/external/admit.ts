@@ -13,7 +13,7 @@ import type { ExternalStanding, WithStanding } from "./authority.ts";
  *
  * The rule is the in-site one, called, never restated (§3.0): a reply somebody other than the owner caused (lane `others`) meets the
  * owner's ONE number for others' use (`othersAdmissible`, metering/others.ts), and an errand's answer of another owner's errand meets its
- * asker's numbers (`askerAdmissible`, errands/limits.ts, asked with `{ counting: "all" }`) — exactly where `begin` asks them of an in-site
+ * asker's numbers (`askerAdmissible`, errands/limits.ts, by the one counting predicate every reader shares) — exactly where `begin` asks them of an in-site
  * run, never left to the caller. A refusal throws (`OthersLimit`, `AskerRefused`) and writes nothing; the shared admission step (S1) ends
  * the run `others_limit` (or the errand `unavailable`) as in-site.
  * Admitted, the run is marked `source = 'external'` with its BILLING persisted (`billingOf`) and `admitted_at` — what the one counting rule
@@ -54,7 +54,7 @@ export interface ExternalAdmission {
  *  - `errand` is the run's errand (the row the caller holds, as `begin` holds it), and null exactly for a run of no errand.
  * Then, under the owner's account and with the moment of admission (§2.7, as `admitRun`): an errand's answer of another owner's errand
  * (`errand_step` `answer`, lane `others`: the condition `begin` asks it on) meets its asker's numbers — `askerAdmissible` by the one
- * counting rule (`all`), `AskerRefused` when they are reached —; lane `others` meets the owner's one number — `OthersLimit`.
+ * counting rule, `AskerRefused` when they are reached —; lane `others` meets the owner's one number — `OthersLimit`.
  */
 export async function admitExternal(
   t: Tx,
@@ -90,12 +90,12 @@ export async function admitExternal(
   // An errand's answer for another owner: its asker's numbers, as `begin`'s hook asks them, by THE counting rule (`askerAdmissible`
   // takes the same account lock, held: the run's owner is the errand's target owner).
   if (errand !== null && run.errand_step === "answer" && run.lane === "others") {
-    const answer = await askerAdmissible(t, config, errand, at, { counting: "all" });
+    const answer = await askerAdmissible(t, config, errand, at);
     if (answer !== "ok") throw new AskerRefused(answer);
   }
   // Somebody other than the owner caused it: the owner's one number, as in-site (`othersAdmissible` takes the same account lock, held),
-  // by THE counting rule (`all`: the owner's external key and vendor chains count too).
-  if (run.lane === "others" && !(await othersAdmissible(t, config, agent.ownerId, at, "all"))) throw new OthersLimit();
+  // by THE counting rule every reader shares (the owner's external key and vendor chains count, as their provider chains do).
+  if (run.lane === "others" && !(await othersAdmissible(t, config, agent.ownerId, at))) throw new OthersLimit();
   const billing = billingOf(standing);
   await t.query("update agent_runs set source = 'external', billing = $2, admitted_at = $3 where id = $1", [runId, billing, at]);
   return { billing, at };

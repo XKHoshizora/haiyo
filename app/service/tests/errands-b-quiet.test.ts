@@ -145,6 +145,11 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     "fix round 4, item 7: the social switch's cleanup says in its first look whether a queued run there serves an errand",
   ],
   [" and r.status = ? and ($2::boolean or r.errand_id is null) returning", " and r.status = ? returning", "fix round 4, item 7: an errand run the cleanup did not look for is left queued"],
+  [
+    "(r.source = ? or (r.source = ? and r.billing in (?, ?)))",
+    "r.source = ?",
+    "external Agents S1 (carried K3): others' use today reads THE one counting predicate (metering/others.ts countsNominalSql) — a provider's chain, or an external one on a key or a vendor",
+  ],
 ];
 // Integration part 2, seam 7 (measured on the integrated tree, both lanes merged, 2026-11-29): the eight scenarios make exactly 070c83b's
 // statements, locks and shapes with no entry more — lane A's rewordings (A10's `notReport`, A13a's endings select, A13b's `mine`, fix round

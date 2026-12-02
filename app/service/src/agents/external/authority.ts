@@ -1,6 +1,6 @@
 import type { Queryable, Tx } from "../../db.ts";
 import type { ErrandStep, ReportKind } from "../../errands/types.ts";
-import { OWN_KEY_NOMINAL_MICRO } from "../../metering/others.ts";
+import { countsNominalSql, OWN_KEY_NOMINAL_MICRO } from "../../metering/others.ts";
 import type { Askers, Caller, TriggeredBy } from "../runs.ts";
 
 /**
@@ -520,15 +520,16 @@ export const canReply = (agent: { model: unknown } & WithStanding): boolean =>
 /**
  * The group chain's nominal (§2.7 Counting, `chargedSince`): what an external Agent's chains in a group covering messages after seq `since`
  * count toward its chain budget — `OWN_KEY_NOMINAL_MICRO` for each ADMITTED chain (an original call and its retries, linked by
- * `retry_of`: runs.ts's external 重试 sets it to the chain's first run) in lane `others` whose `source` is `external` and whose persisted
- * billing is `key` or `vendor` (S6's columns); such chains have no usage rows. One statement, only for an external Agent.
+ * `retry_of`: runs.ts's external 重试 sets it to the chain's first run) in lane `others` that THE counting rule counts (metering/others.ts
+ * `countsNominalSql`, the one predicate every reader shares: `source` `external` with its persisted billing `key` or `vendor` — an
+ * external Agent's runs are never `provider`); such chains have no usage rows. One statement, only for an external Agent.
  */
 export async function externalChainNominal(q: Queryable, agentId: string, conversationId: string, since: number): Promise<bigint> {
   const { rows } = await q.query<{ n: string }>(
     `select ($4::bigint * count(distinct coalesce(r.retry_of, r.id)))::text as n
        from agent_runs r
       where r.agent_id = $1 and r.conversation_id = $2 and r.purpose = 'reply' and r.covers_seq > $3
-        and r.lane = 'others' and r.source = 'external' and r.billing in ('key', 'vendor')`,
+        and r.lane = 'others' and ${countsNominalSql("r")}`,
     [agentId, conversationId, since, OWN_KEY_NOMINAL_MICRO.toString()],
   );
   return BigInt(rows[0]!.n);

@@ -4,7 +4,7 @@ import { admitExternal, billingOf } from "../../src/agents/external/admit.ts";
 import type { Tx } from "../../src/db.ts";
 import { AskerRefused, askerAdmissible } from "../../src/errands/limits.ts";
 import type { ErrandRow } from "../../src/errands/types.ts";
-import { OWN_KEY_NOMINAL_MICRO, othersByPerson, OthersLimit, othersUseToday } from "../../src/metering/others.ts";
+import { OWN_KEY_NOMINAL_MICRO, othersAdmissible, othersByPerson, OthersLimit, othersReached, othersUseToday } from "../../src/metering/others.ts";
 import { settle } from "../../src/metering/settle.ts";
 import { signUp, type Actor } from "../helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "../helpers/agents.ts";
@@ -88,8 +88,8 @@ const admit = (p: Placed, id: string, s: ExternalStanding | null, errand: Errand
 /** What the call throws, or null. */
 const thrown = async (fn: () => Promise<unknown>): Promise<unknown> => fn().then(() => null, (err: unknown) => err);
 const balance = async (ownerId: string) => (await db.query<{ b: string }>("select coalesce((select balance_micro::text from accounts where principal_id = $1), '0') as b", [ownerId])).rows[0]!.b;
-/** Others' use today by THE counting rule (`all`); `site`: as an in-site Agent's path reads it, unchanged. */
-const used = (owner: Actor, counting: "site" | "all" = "all") => othersUseToday(db, config(), owner.id, new Date(), undefined, counting);
+/** Others' use today: THE one measure, read by external admission and by every in-site reader alike (S1 carried K3). */
+const used = (owner: Actor) => othersUseToday(db, config(), owner.id, new Date());
 
 describe("admission (admitExternal)", () => {
   it("others' run on a key, below the owner's number: admitted as external on the key — no model, nothing held or charged, no usage row — and counted 6 points, for its caller", async () => {
@@ -101,11 +101,24 @@ describe("admission (admitExternal)", () => {
     expect(await rowOf(id)).toEqual({ source: "external", billing: "key", model: null, admitted: true, charge: null, hold: "0" });
     expect((await db.query("select 1 from usage_records where run_id = $1", [id])).rowCount).toBe(0);
     expect(await used(p.owner)).toBe(OWN_KEY_NOMINAL_MICRO);
-    expect((await othersByPerson(db, config(), p.owner.id, new Date(), "all")).map((x) => [x.person.id, x.pointsMicro])).toEqual([[caller.id, OWN_KEY_NOMINAL_MICRO]]);
+    expect((await othersByPerson(db, config(), p.owner.id, new Date())).map((x) => [x.person.id, x.pointsMicro])).toEqual([[caller.id, OWN_KEY_NOMINAL_MICRO]]);
     expect(await balance(p.owner.id)).toBe(before);
-    // The in-site reading (`site`, every in-site Agent's path) makes the statement it made before: an external chain is not in it.
-    expect(await used(p.owner, "site")).toBe(0n);
-    expect((await othersByPerson(db, config(), p.owner.id, new Date())).map((x) => [x.person.id, x.pointsMicro])).toEqual([[caller.id, 0n]]);
+  });
+
+  it("K3: ONE counting predicate — two external key chains at a 12-point number are reached for the in-site reader too (the early check of a call, the owner's page), never only for external admission", async () => {
+    const p = await placed();
+    await setOwnerLimit(db, p.owner.id, 12n * POINT);
+    await admit(p, await run(p, { caller: (await person()).id }), KEY);
+    // One chain of two: neither reader has reached the number.
+    expect(await othersReached(db, config(), p.owner.id, new Date())).toBe(false);
+    await admit(p, await run(p, { caller: (await person()).id }), HOSTED);
+    // The in-site readers — a call's early check (`othersReached`), the owner's page (`othersUseToday`, `othersByPerson`) — read what
+    // external admission reads.
+    expect(await othersReached(db, config(), p.owner.id, new Date())).toBe(true);
+    expect(await used(p.owner)).toBe(12n * POINT);
+    expect((await othersByPerson(db, config(), p.owner.id, new Date())).reduce((sum, x) => sum + x.pointsMicro, 0n)).toBe(12n * POINT);
+    // And the in-site admission rule (`othersAdmissible`, what `admitRun` asks of an in-site Agent's others' run) refuses by that number.
+    expect(await db.tx(async (t) => othersAdmissible(t, config(), p.owner.id, new Date()))).toBe(false);
   });
 
   it("the billing persisted is what pays the product: a hosted vendor; the self-check's reading once it has one; the declared billing until then — and only key and vendor count", async () => {
@@ -161,7 +174,7 @@ describe("admission (admitExternal)", () => {
     const again = await run(p, { caller: caller.id, retryOf: first });
     await admit(p, again, KEY);
     expect(await used(p.owner)).toBe(OWN_KEY_NOMINAL_MICRO);
-    expect((await othersByPerson(db, config(), p.owner.id, new Date(), "all")).map((x) => x.pointsMicro)).toEqual([OWN_KEY_NOMINAL_MICRO]);
+    expect((await othersByPerson(db, config(), p.owner.id, new Date())).map((x) => x.pointsMicro)).toEqual([OWN_KEY_NOMINAL_MICRO]);
   });
 
   it("Y's answer for another owner's errand meets its asker's numbers by the one counting rule, whatever the caller passes: at A's turns of the day it is refused AskerRefused and nothing is written", async () => {
@@ -289,16 +302,15 @@ describe("the one counting rule, per asker (errands/limits.ts)", () => {
          values ('reply', 'done', $1, $2, $3, $4, 'others', 'agent', now(), now(), $5, 'answer', 'external', $6)`,
         [s, errand.targetId, errand.targetOwnerId, errand.ownerId, errand.id, billing],
       );
-    const share = (await db.tx((t) => askerAdmissible(t, config(), errand, new Date(), { kind: "report", counting: "all" })));
+    const share = (await db.tx((t) => askerAdmissible(t, config(), errand, new Date(), { kind: "report" })));
     expect(share).toBe("ok");
     // A report is refused only at the whole share: subscriptions never reach it, however many.
     for (let i = 0; i < 3; i++) await answer("subscription");
-    expect(await db.tx((t) => askerAdmissible(t, config(), errand, new Date(), { kind: "report", counting: "all" }))).toBe("ok");
+    expect(await db.tx((t) => askerAdmissible(t, config(), errand, new Date(), { kind: "report" }))).toBe("ok");
     const whole = (20n * BigInt(Math.round(config().errands.askerShare * 1_000_000))) / 1_000_000n;
     const chains = Number((whole + 5n) / 6n);
     for (let i = 0; i < chains; i++) await answer("key");
-    expect(await db.tx((t) => askerAdmissible(t, config(), errand, new Date(), { kind: "report", counting: "all" }))).toBe("asker_share");
-    // The in-site reading leaves them out (an in-site Y's statement as before).
-    expect(await db.tx((t) => askerAdmissible(t, config(), errand, new Date(), { kind: "report" }))).toBe("ok");
+    expect(await db.tx((t) => askerAdmissible(t, config(), errand, new Date(), { kind: "report" }))).toBe("asker_share");
   });
+
 });
