@@ -785,12 +785,15 @@ async function errandRefusal(
   // Y's answer (B6b, the vault recheck): whether a note it was shown (`shown_notes`, written at its admission) was put in the vault or
   // edited since. Read here, under the rooms' locks it takes (held until the message is in: fix round 2, ruling 1) — the post's last locks.
   const notesChanged = run.errand_step === "answer" && (await shownNoteChanged(t, runId, e.targetOwnerId, e.targetId));
+  // The post's clock, read once after every lock (D6: the clock, then the basis recomputed and the guard re-run; R3 fix round 1, finding 6:
+  // the 72 hours below are decided on it, not on a clock read after the step's revalidation).
+  const clock = Date.now();
   // The thread's lifetime (S0b): past it nothing more is posted; it ends `expired`, as the sweep would end it. The clock is read after
   // every lock this post takes (the rooms' just above; S0b fix round 1, finding 6), so a wait for one never lets an expired turn through;
   // and it is decided BEFORE a changed note (S0b fix round 2, item B): an expired thread ends `expired` whatever else also changed, as at
   // milestone 1, where the sweep ended it so.
   // (Milestone 2, R3: once steps are built the 72 hours are the far fuse, D3 — decided below, after privacy: never `expired`.)
-  if (!lifted && e.state === "open" && e.openedAt !== null && e.openedAt.getTime() + config.errands.lifetimeHours * 3_600_000 <= Date.now()) {
+  if (!lifted && e.state === "open" && e.openedAt !== null && e.openedAt.getTime() + config.errands.lifetimeHours * 3_600_000 <= clock) {
     await mark("errand_ended");
     return { refused: "errand_ended", ended: { errandId: e.id, ended: await endErrand(t, e.id, "expired") } };
   }
@@ -831,7 +834,7 @@ async function errandRefusal(
   // queued when X has no run in S (`settleAtPost`); its counts handed back for `errand_thread_turns`. Decided before a changed note, as the
   // lifetime was (S0b fix round 2, item B).
   if (lifted && e.state === "open") {
-    const fuse = pastLifetime(e, config.errands.lifetimeHours) ? "fuse_hours" : fuseReached(e, turns) ? "fuse_turns" : null;
+    const fuse = pastLifetime(e, config.errands.lifetimeHours, clock) ? "fuse_hours" : fuseReached(e, turns) ? "fuse_turns" : null;
     if (fuse !== null) {
       await mark("errand_ended");
       const settled = await settleAtPost(t, e, fuse, config, queueClamp(config.errands.turnsPerSide, built));
