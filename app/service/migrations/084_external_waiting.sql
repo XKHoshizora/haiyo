@@ -52,6 +52,18 @@ create table external_waiting (
   check ((state = 'expired') = (expired_why is not null)),
   check ((state = 'merged') = (merged_into is not null))
 );
+-- REVISIONS NEVER GO BACK: for one item, a revision number names ONE content for ever — `revision` is the highest ever issued (an append,
+-- a split, a reopening after a failed run each issue a new, higher one), so a delayed press of an old number can never meet a content
+-- the owner was not shown. The table refuses any update that lowers it.
+create function external_waiting_revision_never_back() returns trigger language plpgsql as $$
+begin
+  if new.revision < old.revision then
+    raise exception 'external_waiting: a revision never goes back' using errcode = 'check_violation';
+  end if;
+  return new;
+end $$;
+create trigger external_waiting_revision_never_back before update of revision on external_waiting
+  for each row execute function external_waiting_revision_never_back();
 create unique index external_waiting_one_open on external_waiting
   (agent_id, conversation_id, coalesce(sender_id, '00000000-0000-0000-0000-000000000000'::uuid), lane,
    coalesce(errand_id, '00000000-0000-0000-0000-000000000000'::uuid))
@@ -153,3 +165,4 @@ drop table external_releases;
 drop table external_waiting_notices;
 drop table external_waiting_calls;
 drop table external_waiting;
+drop function external_waiting_revision_never_back();

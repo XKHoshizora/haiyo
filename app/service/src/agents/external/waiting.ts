@@ -385,7 +385,8 @@ async function lockShown(t: Tx, agentId: string, ownerId: string, shown: readonl
 
 /**
  * Item `it` (locked, open) taken at the revision `shown`: the calls the act covers (≤ that revision, the newest 20, ascending), the item
- * moved to `state`, and the later calls moved to a new open item of the same key (revision 1). Null when it covers no call. `upTo`: the
+ * moved to `state`, and the later calls moved to a new open item of the same key (a fresh id, revision 1) — the item itself then at a
+ * revision above every one it had, since what it holds changed. Null when it covers no call. `upTo`: the
  * item's newest call at the act, asked or not — what a release's run is shown (its history), apart from what it is asked.
  */
 async function takeShown(t: Tx, it: ItemRow, shown: number, state: "claimed" | "dismissed"): Promise<{ asked: number[]; upTo: number } | null> {
@@ -395,8 +396,11 @@ async function takeShown(t: Tx, it: ItemRow, shown: number, state: "claimed" | "
   const later = rows.filter((c) => c.revision > shown).map((c) => Number(c.seq));
   const asked = covered.slice(-ITEM_CALLS);
   if (asked.length === 0) return null;
-  // Its revision is the one shown (what the act covers); a claimed item's revision never changes after.
-  await t.query("update external_waiting set state = $2, seqs = $3::bigint[], revision = $4, updated_at = clock_timestamp() where id = $1", [it.id, state, asked, shown]);
+  // REVISIONS NEVER GO BACK: a revision names one content of the item for ever. The act's record keeps the revision shown
+  // (`external_release_items.revision`); the item keeps the highest ever issued — and when later calls leave it (a split: what it
+  // holds changed), a new one above that. Never the one shown, never one recomputed from the calls that stay.
+  const revision = later.length > 0 ? it.revision + 1 : it.revision;
+  await t.query("update external_waiting set state = $2, seqs = $3::bigint[], revision = $4, updated_at = clock_timestamp() where id = $1", [it.id, state, asked, revision]);
   if (later.length > 0) {
     const moved = await t.query<{ id: string }>(
       `insert into external_waiting (agent_id, owner_id, conversation_id, sender_id, lane, errand_id, errand_step, errand_report, errand_turn, errand_revision, seqs, expires_at)
@@ -612,6 +616,7 @@ export async function startPendingIn(t: Tx, agentId: string, conversationId: str
 
 /**
  * Item `itemId` (claimed, locked by the caller) back to waiting after its run did not post (§2.6 Racing append): reopened at revision + 1
+ * (above the highest it ever had: its revision is never set back, so this is a number no press was ever given)
  * — or, when a newer open item of the same key exists, merged into that one (seqs united, revision + 1). Either way its calls come at
  * the new revision, so a release at a revision shown before (a duplicate of the press that made the run that failed) takes none of them:
  * one press makes one run; another needs the owner's 重试 of what they are shown now. The owner sees one item with 重试 (`failed_run_id`).

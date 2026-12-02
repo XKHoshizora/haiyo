@@ -447,14 +447,15 @@ describe("让它处理: exactly the items shown at the revisions shown, as the o
       // What the act is recorded as authorising, and what the claimed item asks: a alone.
       expect((await t.query("select revision, seqs::int[] as seqs from external_release_items where item_id = $1", [shown.id])).rows).toEqual([{ revision: 1, seqs: [a] }]);
       expect((await itemsOf(t, w.x.id))[0]!.seqs).toEqual([a]);
+      // The claimed item at 3: the split changed what it holds, so a new revision above the 2 it had (never back to the 1 shown).
       expect((await itemsOf(t, w.x.id)).map((i) => [i.state, i.revision, i.calls])).toEqual([
-        ["claimed", 1, [a]],
+        ["claimed", 3, [a]],
         ["open", 1, [b]],
       ]);
       const c = await say(t, w.g, w.mia.id);
       await leaveWaiting(t, callOf(w, { seqs: [c], caller: others(w.mia) }), log);
       expect((await itemsOf(t, w.x.id)).map((i) => [i.state, i.revision, i.calls])).toEqual([
-        ["claimed", 1, [a]],
+        ["claimed", 3, [a]],
         ["open", 2, [b, c]],
       ]);
       // A revision never shown, an item not open: nothing.
@@ -620,6 +621,56 @@ describe("a released item's run, its end, and the one active run of a pair", () 
       expect(await receiptsFor(t, w.mia.id, w.g)).toEqual([]);
       // Any other run's end touches nothing.
       expect(await settleWaitingRun(t, run2, "failed")).toBe(0);
+    });
+  });
+
+  it("REVISIONS NEVER GO BACK: shown at 3, a delayed press of 1 splits it; the split-off part is ignored, the run fails, a call is appended — the old press of 3 authorises NOTHING (stale, no run); a double press makes one run; the table refuses a lower revision", async () => {
+    const w = await world();
+    await withExt(async (t) => {
+      const [a, b, c] = [await say(t, w.g, w.mia.id), await say(t, w.g, w.mia.id), await say(t, w.g, w.mia.id)];
+      for (const s of [a, b, c]) await leaveWaiting(t, callOf(w, { seqs: [s], caller: others(w.mia) }), log);
+      const [item] = await itemsOf(t, w.x.id);
+      expect(item).toMatchObject({ state: "open", revision: 3, calls: [a, b, c] });
+      const revisions: number[] = [3];
+      const rev = async () => {
+        const r = (await t.query<{ revision: number }>("select revision from external_waiting where id = $1", [item!.id])).rows[0]!.revision;
+        revisions.push(r);
+        return r;
+      };
+      // A delayed press of revision 1: a alone is claimed; b and c leave for a new item.
+      const run1 = (await release(t, w, SUBSCRIPTION, [{ id: item!.id, revision: 1 }])).queued[0]!.run.id;
+      const split = (await itemsOf(t, w.x.id)).find((i) => i.id !== item!.id)!;
+      expect(split).toMatchObject({ state: "open", calls: [b, c] });
+      await rev();
+      expect(await dismissWaiting(t, w.owner.id, w.x.id, [{ id: split.id, revision: split.revision }])).toMatchObject({ items: [{ outcome: "dismissed" }] });
+      await t.query("update agent_runs set status = 'failed', error = 'agent_lost', finished_at = now() where id = $1", [run1]);
+      await settleWaitingRun(t, run1, "failed");
+      await rev();
+      const d = await say(t, w.g, w.mia.id, "一条主人从没看过的");
+      await leaveWaiting(t, callOf(w, { seqs: [d], caller: others(w.mia) }), log);
+      const now = await rev();
+      expect(await itemsOf(t, w.x.id)).toContainEqual(expect.objectContaining({ id: item!.id, state: "open", calls: [a, d] }));
+      // Every revision issued is above the one before: 3 named {a, b, c} and names it for ever.
+      for (let i = 1; i < revisions.length; i++) expect(revisions[i]!).toBeGreaterThan(revisions[i - 1]!);
+      const runsOfX = async () => (await t.query("select id from agent_runs where agent_id = $1", [w.x.id])).rowCount;
+      const before = await runsOfX();
+      expect((await release(t, w, SUBSCRIPTION, [{ id: item!.id, revision: 3 }])).items).toEqual([{ id: item!.id, outcome: "stale", runId: null }]);
+      expect(await runsOfX()).toBe(before);
+      expect(await itemsOf(t, w.x.id)).toContainEqual(expect.objectContaining({ id: item!.id, state: "open", calls: [a, d] }));
+      // A double press of what is shown now: one run, asked exactly a and d; the second press finds it gone.
+      const twice = await release(t, w, SUBSCRIPTION, [
+        { id: item!.id, revision: now },
+        { id: item!.id, revision: now },
+      ]);
+      expect(twice.queued).toHaveLength(1);
+      expect((await runOf(t, twice.queued[0]!.run.id)).asks.map((x) => [x.seq, x.rev])).toEqual([
+        [a, now],
+        [d, now],
+      ]);
+      expect((await release(t, w, SUBSCRIPTION, [{ id: item!.id, revision: now }])).items[0]!.outcome).toBe("gone");
+      expect(await runsOfX()).toBe(before! + 1);
+      // The table itself: an item's revision never goes back.
+      expect(await throwsWith(t, () => t.query("update external_waiting set revision = 1 where id = $1", [item!.id]))).toMatch(/a revision never goes back/);
     });
   });
 
