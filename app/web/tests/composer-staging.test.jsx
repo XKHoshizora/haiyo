@@ -4,6 +4,8 @@
 // goes by today's route with today's body, two or more by the album route once the site allows it. Over the real data layer (T7's
 // staging) with the fake transport and fake routes, as a person drives the page.
 import React from "react";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { App } from "../src/App.jsx";
@@ -210,6 +212,38 @@ describe("a chip's buttons", () => {
       delete URL.createObjectURL;
       delete URL.revokeObjectURL;
     }
+  });
+});
+
+describe("a failed chip's 重试 and × are each hit 44 px, and the two hit areas never overlap (styles/staging.css)", () => {
+  const css = readFileSync(path.join(import.meta.dirname, "..", "src", "styles", "staging.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  /** The declarations of the rule whose selector is exactly `selector` ("" when there is none). */
+  const rule = (selector) => css.match(new RegExp(`(?:^|\\n|\\})\\s*${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`))?.[1] ?? "";
+  /** A property's px values (null when the rule does not set it). */
+  const px = (body, prop) => {
+    const m = body.match(new RegExp(`(?:^|[;\\s])${prop}\\s*:\\s*([^;]+)`));
+    return m ? m[1].trim().split(/\s+/).map((v) => parseFloat(v)) : null;
+  };
+  /** How far a box's `::after` reaches past it on each side, from its `inset` (1 to 4 values). */
+  const reach = (selector) => {
+    const v = px(rule(`${selector}::after`), "inset") ?? [0];
+    const [top, right = top, bottom = top, left = right] = v;
+    return { top: -top, right: -right, bottom: -bottom, left: -left };
+  };
+
+  it("×: 24 px drawn, 44 px hit; 重试: at least 24 px high, 44 px hit high", () => {
+    const x = reach(".staging-remove");
+    expect(24 + x.left + x.right).toBeGreaterThanOrEqual(44);
+    expect(24 + x.top + x.bottom).toBeGreaterThanOrEqual(44);
+    const r = reach(".staging-retry");
+    expect(px(rule(".staging-retry"), "min-height")?.[0]).toBeGreaterThanOrEqual(24);
+    expect(24 + r.top + r.bottom).toBeGreaterThanOrEqual(44);
+  });
+
+  it("what 重试's hit area reaches to its right and ×'s to its left fit in the space between them", () => {
+    const gap = px(rule(".staging-chip"), "gap")?.[0] ?? 0;
+    const margin = px(rule(".staging-retry + .staging-remove"), "margin-left")?.[0] ?? 0;
+    expect(reach(".staging-retry").right + reach(".staging-remove").left).toBeLessThanOrEqual(gap + margin);
   });
 });
 

@@ -21,14 +21,18 @@
 .staging-chip.failed { border-color: var(--warn); background: var(--warn-bg); }
 .staging-chip.failed .staging-state { color: var(--warn); white-space: normal; }
 .staging-progress { position: absolute; left: 4px; right: 4px; bottom: 2px; width: auto; height: 3px; accent-color: var(--purple); }
+/* 重试 and × are each hit 44 px (`::after`), and the two hit areas never overlap: × sits 20 px after 重试 (the chip's 8 px gap and
+   12 px more), 10 px of it for each (fix round 1, F7). */
 .staging-retry {
-  flex: none; padding: 2px 8px; border: 1px solid var(--warn); border-radius: 8px; background: var(--surface-solid);
-  color: var(--warn); font-size: 12px;
+  position: relative; flex: none; min-height: 24px; padding: 2px 8px; border: 1px solid var(--warn); border-radius: 8px;
+  background: var(--surface-solid); color: var(--warn); font-size: 12px;
 }
+.staging-retry::after { content: ""; position: absolute; inset: -10px; }
 .staging-remove {
   position: relative; flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 0;
   border: 0; border-radius: 50%; background: rgba(29, 27, 46, 0.08); color: var(--ink-2);
 }
+.staging-retry + .staging-remove { margin-left: 12px; }
 .staging-remove::after { content: ""; position: absolute; inset: -10px; }
 @media (hover: hover) { .staging-remove:hover { background: rgba(29, 27, 46, 0.16); } }
 @media (max-width: 399px) { .staging-thumb { width: 56px; height: 56px; } }
