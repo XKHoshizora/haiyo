@@ -116,6 +116,56 @@ const queuedOf = async (errandId: string) =>
   ).rows.map((r) => [r.step, r.report ?? r.turn]);
 const ANSWER = "周六可以，几点合适？";
 
+/** Runs the worker until nothing is left to run (at most `n` runs). */
+async function drain(worker: { runOnce(): Promise<boolean> }, n = 6): Promise<void> {
+  for (let i = 0; i < n && (await worker.runOnce()); i++);
+}
+const SUMMARY = "我们谈到周六中午，地点还没定。";
+/** A's lines (codes), in order. */
+const aLines = async (th: Thread) => (await linesOf(th.errand.id)).filter((l) => l.owner_id === th.a.id).map((l) => l.code);
+
+describe("K2 (R3 finding 4): A's closing line is the recorded cause of the ending (lifted)", () => {
+  test("X's final of a thread settled provisionally closes with `provisional`, by the fuse `fuse_turns` / `fuse_hours` — never `done`; a confident settling `done`", async () => {
+    const cases = [
+      ["k2prov", { unsure_run: 3 }, "unsure_low", "provisional"],
+      ["k2turns", { target_fuse: 19 }, "reply", "fuse_turns"],
+      ["k2done", {}, "done", "done"],
+    ] as const;
+    for (const [tag, set, outcome, line] of cases) {
+      const th = await answerQueued(tag, { set });
+      const r = rig(async () => ({ outcome, consults: false }));
+      r.gateway.reply(ANSWER).reply(SUMMARY);
+      await drain(r.worker);
+      expect((await errandOf(th.errand.id)).state).toBe("done");
+      const reports = await db.query("select 1 from errand_reports where errand_id = $1 and side = 'initiator' and kind = 'final'", [th.errand.id]);
+      expect(reports.rowCount).toBe(1);
+      expect(await aLines(th)).toEqual([line]);
+    }
+  });
+
+  test("72 hours: the thread settled `hours` closes with `fuse_hours`", async () => {
+    const th = await answerQueued("k2hours");
+    await db.query("update errands set opened_at = now() - interval '73 hours' where id = $1", [th.errand.id]);
+    const r = rig(async () => ({ outcome: "reply", consults: false }));
+    r.gateway.reply(ANSWER).reply(SUMMARY).reply(SUMMARY);
+    await drain(r.worker);
+    const e = await errandOf(th.errand.id);
+    expect([e.state, e.fuse]).toEqual(["done", "hours"]);
+    expect(await aLines(th)).toEqual(["fuse_hours"]);
+  });
+
+  test("X's final of a provisional thread that cannot be made (its Agent paused) is refused with the cause's line, not `done`", async () => {
+    const th = await answerQueued("k2refused", { set: { unsure_run: 3 } });
+    const r = rig(async () => ({ outcome: "unsure_low", consults: false }));
+    r.gateway.reply(ANSWER);
+    expect(await r.worker.runOnce()).toBe(true);
+    expect((await errandOf(th.errand.id)).provisional).toBe(true);
+    await db.query("update agents set paused = true where principal_id = $1", [th.x]);
+    await drain(r.worker);
+    expect(await aLines(th)).toEqual(["provisional"]);
+  });
+});
+
 describe("K1 (R3 finding 1): the worker's post is routed (lifted)", () => {
   test("a confident `done` from the seam settles the thread at Y's post — both finals owed — and `errand_thread_turns` is logged after commit", async () => {
     const th = await answerQueued("k1done");

@@ -513,7 +513,8 @@ export const runEnded = (async (
   const wrote = end.status === "done";
   const cause = wrote ? null : causeOf(end, run.step);
   const finalOfInitiator = run.step === "report" && run.report === "final" && run.side === "initiator";
-  const doneLine = () => addDelivery(t, { errandId: e.id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: "done" });
+  // (R4, carried K2: the recorded cause of a settling — `closingLine`; milestone 1 records none, so this is its `done` line exactly.)
+  const doneLine = () => addDelivery(t, { errandId: e.id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: closingLine(e) });
   const lost = async () => {
     ended = await endErrand(t, e.id, "unavailable", { cause: "lost", side: run.side });
   };
@@ -838,9 +839,22 @@ function lineTo(t: Tx, e: Pick<ErrandRow, "id" | "ownerId" | "initiatorId">, cod
  * errand the `done` line (the thread closes on A's screen; the card offers 「让 {X} 总结一下」); a final of an `ended` errand its OWN line,
  * `unavailable_self` (「{X} 现在没法继续，这次已结束。」) numbered by its endpoint — never the ending's line delivered before (number 0).
  */
-function refusedLine(e: Pick<ErrandRow, "state">, kind: "final" | "late", upto: number): { code: LineCode; n: number } {
+function refusedLine(e: Pick<ErrandRow, "state" | "provisional" | "fuse">, kind: "final" | "late", upto: number): { code: LineCode; n: number } {
   if (kind === "late") return { code: "late_spent", n: upto };
-  return e.state === "done" ? { code: "done", n: 0 } : { code: "unavailable_self", n: upto };
+  // (R4, carried K2: a settled thread closes with the RECORDED cause of its settling — `closingLine` — never `done` for a provisional or a
+  // fuse ending.)
+  return e.state === "done" ? { code: closingLine(e), n: 0 } : { code: "unavailable_self", n: upto };
+}
+
+/**
+ * Milestone 2 (R4, carried K2; D2, D3, §4): the line A's thread closes with once it SETTLED (`done`), chosen from the cause the settling
+ * recorded on the row: provisionally (the grace, two unanswered consultations) `provisional`; by the far fuse `fuse_turns` / `fuse_hours`;
+ * otherwise — a confident `done`/`circles`, or milestone 1's cap — `done`. At milestone 1 nothing records either: always `done`.
+ */
+export function closingLine(e: Pick<ErrandRow, "provisional" | "fuse">): LineCode {
+  if (e.fuse === "turns") return "fuse_turns";
+  if (e.fuse === "hours") return "fuse_hours";
+  return e.provisional ? "provisional" : "done";
 }
 
 /**

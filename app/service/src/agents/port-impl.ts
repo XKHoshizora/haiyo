@@ -108,7 +108,7 @@ import { originOnly } from "./origin.ts";
 import { lockAgent, lockAgentsOf, type AgentRow } from "./store.ts";
 import type { ErrandsDeps, RouteChecks } from "../errands/seams.ts";
 import { basisHash, clampForbids, clampForbidsSql, clampParams, effectiveTurns, extensionsBuilt, queueClamp, type Built } from "../errands/basis.ts";
-import { endCancelled, oweFinals, oweUnread, reportEnded, reportsBuilt, runEnded, type CancelledRun, type ThreadTurns } from "../errands/engine.ts";
+import { closingLine, endCancelled, oweFinals, oweUnread, reportEnded, reportsBuilt, runEnded, type CancelledRun, type ThreadTurns } from "../errands/engine.ts";
 import { guardHit, guardState, reveals, type GuardItem } from "../errands/guard.ts";
 import { addDelivery, addReport, endClosed, endErrand, lockErrand, owedSql, readErrand, reportWritten, requeueOnce, takeOwed } from "../errands/store.ts";
 import type { Judge } from "../judge/client.ts";
@@ -2304,6 +2304,16 @@ export class DbAgentPort implements AgentPort {
       // could be given it. (A need for the frozen store: an option to `addReport`.)
       if (added !== null && e.state === "ended") {
         await t.query("delete from errand_deliveries where errand_id = $1 and owner_id = $2 and kind = 'line' and code = 'done'", [e.id, e.ownerId]);
+      }
+      // R4, carried K2 (D2, D3, §4): a SETTLED thread's final closes with the cause its settling recorded (engine.ts `closingLine`) — a
+      // provisional or fuse ending never reads `done`. The `done` line `addReport` queued with it is that line, in its own transaction,
+      // before anyone could be given it (the frozen store's `addReport` knows no cause). Only once reports go by obligation: milestone 1
+      // records no cause, its line stays `done`.
+      if (added !== null && byObligation && r.errand_report === "final" && e.state === "done" && closingLine(e) !== "done") {
+        await t.query(
+          "update errand_deliveries set code = $3 where errand_id = $1 and owner_id = $2 and kind = 'line' and code = 'done' and message_id is null",
+          [e.id, e.ownerId, closingLine(e)],
+        );
       }
       return { errandId: e.id, late: added !== null && r.errand_report === "late" };
     });
