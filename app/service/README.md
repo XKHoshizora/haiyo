@@ -1395,14 +1395,17 @@ release and dismiss.
 
 *Session: required.* → 200 `{"form": "full" | "owner_only" | "unconfined" | null, "releasable": boolean, "formLine": string | null,
 "notice": string | null, "groups": [{"conversation": {"id", "type", "title"}, "sender": {"id", "displayName"} | null, "lane", "errand",
-"calls": [{"id", "seq", "text", "at", "expiresAt", "retry"}], "firstLine", "at", "retry"}]}`: the newest 20 groups of waiting calls,
-newest first, each group's calls by number. `releasable` false (a reduced form, not connected, paused or deleted): 忽略 only; in a
+"calls": [{"id", "seq", "text", "at", "expiresAt", "retry", "lane", "errand"}], "firstLine", "at", "retry"}]}`: the newest 20 groups
+of waiting calls, newest first, each group's calls by number. A group is a sender (who reads the receipt) in a conversation, whatever
+the calls' lanes or errand turns (each call says its own; the group's `lane` is its newest call's, `errand` whether any call is an
+errand's). `releasable` false (a reduced form, not connected, paused or deleted): 忽略 only; in a
 reduced form `formLine` is the 仅主人 line. `notice`: the Agent's newest notice while a call waits. `retry`: the reply a release made
 of this call did not post — it waits again under a new id (重试 is releasing it again).
 
 #### `POST /api/agents/:id/waiting/release`
 
-*Session: required.* Body: `{"calls": [id]}` (at most 200) — 让它处理 sends one group's calls, 全部让它处理 every call shown: exactly
+*Session: required.* Body: `{"calls": [id]}` (any number: the far fuse bounds what is kept, never a press) — 让它处理 sends one group's
+calls, 全部让它处理 every call shown: exactly
 those that still wait are answered (a call that arrived since is not named and stays waiting). The calls of one sender, place and
 errand turn make one reply of the Agent, with their own caller, lane and errand, recorded as the owner's act (`owner_release`). → 200
 `{"calls": [{"id", "outcome": "queued" | "pending" | "gone" | "expired", "runId"}]}` — `pending`: made once the Agent's reply in that

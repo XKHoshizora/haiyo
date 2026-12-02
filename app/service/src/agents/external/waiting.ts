@@ -813,16 +813,22 @@ export interface WaitingCallView {
   expiresAt: string;
   /** A successor: its last release's run did not post — the list shows 重试 on it. */
   retry: boolean;
+  /** Its own lane, and whether it is an errand's turn (a group may hold several: R6). */
+  lane: "own" | "others";
+  errand: boolean;
 }
 /**
- * A group of waiting calls as the owner sees it (§8.4): a sender in a place — the calls of one run identity (conversation, caller, lane,
- * errand turn), computed when the list is read. It has no id: a press names its calls.
+ * A group of waiting calls as the owner sees it (§8.4): a sender in a place — the calls whose receipt that person reads, in that
+ * conversation, whatever their lane or errand turn (R6: turns do not make groups), computed when the list is read. It has no id: a
+ * press names its calls, and a release makes one run per run identity among them.
  */
 export interface WaitingGroupView {
   conversation: { id: string; type: string; title: string | null };
-  /** Who left them (the person its newest call's receipt goes to). */
+  /** Who left them (the person their receipt goes to). */
   sender: { id: string; displayName: string } | null;
+  /** Its newest call's lane. */
   lane: "own" | "others";
+  /** Any of its calls is an errand's turn. */
   errand: boolean;
   /** Its waiting calls, by number (bigint), oldest first. */
   calls: WaitingCallView[];
@@ -843,40 +849,45 @@ async function groupsOf(q: Queryable, agentId: string, ownerId: string | null): 
     conversation_id: string;
     type: string;
     title: string | null;
-    lane: "own" | "others";
-    errand: boolean;
     sender_id: string | null;
     sender_name: string | null;
-    calls: Array<{ id: string; seq: string; text: string | null; at: string; expires_at: string; retry: boolean }>;
+    calls: Array<{ id: string; seq: string; text: string | null; at: string; expires_at: string; retry: boolean; lane: "own" | "others"; errand: boolean }>;
   }>(
+    // R6: a group is the DISPLAYED sender (who reads the receipt) in a place — never cut by lane or errand turn; a release partitions the
+    // ids it is given by run identity itself (`releaseWaiting`).
     `with g as (
-       select c.conversation_id, c.caller_id, c.lane, c.errand_id, c.errand_step, c.errand_report, c.errand_turn, c.errand_revision, max(c.arrived_at) as at,
-              (array_agg(c.receipt_to order by c.seq desc))[1] as sender_id
+       select c.conversation_id, c.receipt_to as sender_id, max(c.arrived_at) as at
          from external_waiting c
         where c.agent_id = $1 and c.state = 'waiting' and ($2::uuid is null or c.owner_id = $2::uuid)
-        group by c.conversation_id, c.caller_id, c.lane, c.errand_id, c.errand_step, c.errand_report, c.errand_turn, c.errand_revision
-        order by max(c.arrived_at) desc, c.conversation_id, c.caller_id
+        group by c.conversation_id, c.receipt_to
+        order by max(c.arrived_at) desc, c.conversation_id, c.receipt_to
         limit ${LIST_GROUPS})
-     select g.conversation_id, cv.type, cv.title, g.lane, g.errand_id is not null as errand, g.sender_id, ps.display_name as sender_name,
+     select g.conversation_id, cv.type, cv.title, g.sender_id, ps.display_name as sender_name,
             (select json_agg(json_build_object('id', c.id, 'seq', c.seq::text, 'text', m.body->>'text', 'at', c.arrived_at, 'expires_at', c.expires_at,
-                                               'retry', c.retry_of is not null) order by c.seq)
+                                               'retry', c.retry_of is not null, 'lane', c.lane, 'errand', c.errand_id is not null) order by c.seq, c.id)
                from external_waiting c left join messages m on m.conversation_id = c.conversation_id and m.seq = c.seq
-              where c.agent_id = $1 and c.state = 'waiting' and c.conversation_id = g.conversation_id and c.caller_id is not distinct from g.caller_id
-                and c.lane = g.lane and c.errand_id is not distinct from g.errand_id and c.errand_step is not distinct from g.errand_step
-                and c.errand_report is not distinct from g.errand_report and c.errand_turn is not distinct from g.errand_turn
-                and c.errand_revision is not distinct from g.errand_revision) as calls
+              where c.agent_id = $1 and c.state = 'waiting' and c.conversation_id = g.conversation_id and c.receipt_to is not distinct from g.sender_id) as calls
        from g join conversations cv on cv.id = g.conversation_id left join principals ps on ps.id = g.sender_id
-      order by g.at desc, g.conversation_id, g.caller_id`,
+      order by g.at desc, g.conversation_id, g.sender_id`,
     [agentId, ownerId],
   );
   return rows.map((r) => {
-    const calls = r.calls.map((c) => ({ id: c.id, seq: Number(c.seq), text: c.text ?? "", at: new Date(c.at).toISOString(), expiresAt: new Date(c.expires_at).toISOString(), retry: c.retry }));
+    const calls = r.calls.map((c) => ({
+      id: c.id,
+      seq: Number(c.seq),
+      text: c.text ?? "",
+      at: new Date(c.at).toISOString(),
+      expiresAt: new Date(c.expires_at).toISOString(),
+      retry: c.retry,
+      lane: c.lane,
+      errand: c.errand,
+    }));
     const newest = calls.reduce((a, b) => (b.at > a.at || (b.at === a.at && b.seq > a.seq) ? b : a));
     return {
       conversation: { id: r.conversation_id, type: r.type, title: r.title },
       sender: r.sender_id === null ? null : { id: r.sender_id, displayName: r.sender_name ?? SOMEONE },
-      lane: r.lane,
-      errand: r.errand,
+      lane: newest.lane,
+      errand: calls.some((c) => c.errand),
       calls,
       firstLine: newest.text.split("\n")[0]!.slice(0, 200),
       at: newest.at,

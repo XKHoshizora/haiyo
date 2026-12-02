@@ -8,6 +8,7 @@ import {
   expireWaiting,
   ITEM_CALLS,
   leaveWaiting,
+  LIST_GROUPS,
   listWaiting,
   receiptsFor,
   releaseAllNow,
@@ -980,6 +981,37 @@ describe("errand calls: each call its own turn, released unchanged; expired with
         }
       });
     }
+  });
+
+  it("TURNS DO NOT MAKE GROUPS (review Important 4, R6): 21 errand turns written by one sender in one place are ONE group of the list (its calls by number), so a later sender's group is still shown; releasing that group's ids makes one run per turn — the first now, the others pending", async () => {
+    const w = await world();
+    await withExt(async (t) => {
+      const y = (await mustCreateAgent(app, w.mia, { handle: `wtg${w.tag}${++n}` })).id as string;
+      const e = await seedErrand(app, { a: w.owner, b: w.mia, state: "done", x: w.x.id, y });
+      await t.query("update errands set listening_until = now() + interval '1 hour' where id = $1", [e.errand.id]);
+      const seqs: number[] = [];
+      for (let turn = 1; turn <= LIST_GROUPS + 1; turn++) {
+        const seq = await say(t, e.s!, y, `第${turn}步`);
+        seqs.push(seq);
+        const errand = { id: e.errand.id, step: "step" as const, report: null, turn, revision: e.errand.revision };
+        await leaveWaiting(t, callOf(w, { seqs: [seq], caller: { id: w.owner.id, lane: "own" }, conv: e.s!, via: "agent", errand, converted: true }), log);
+      }
+      const ned = await miaCalls(t, w, "我也找它", w.ned);
+      const groups = await listWaiting(t, w.owner.id, w.x.id);
+      expect(groups.map((g) => [g.sender?.id, g.conversation.id, g.calls.map((c) => c.seq)])).toEqual([
+        [w.ned.id, w.g, [ned.seq]],
+        [w.mia.id, e.s!, seqs],
+      ]);
+      expect(groups[1]!.calls.every((c) => c.errand && c.lane === "own")).toBe(true);
+      const out = await release(
+        t,
+        w,
+        SUBSCRIPTION,
+        groups[1]!.calls.map((c) => c.id),
+      );
+      expect(out.calls.map((c) => c.outcome)).toEqual(["queued", ...seqs.slice(1).map(() => "pending")]);
+      expect((await runOf(t, out.queued[0]!.run.id)).calls).toEqual([seqs[0]]);
+    });
   });
 
   it("ONE LINEAGE, ONE LIVE ROW (review Critical 1, R1): a released errand call's run fails; before it is settled ANOTHER errand turn referring to the SAME message waits — the failed call still gets its successor (another lineage never suppresses it), both wait; a second live row of one lineage is refused by the table", async () => {

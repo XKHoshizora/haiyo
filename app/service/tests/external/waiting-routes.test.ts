@@ -150,6 +150,18 @@ describe("让它处理 through the route", () => {
     expect((await post(w.owner, w.x.id, "release", [id])).json.calls[0]!.outcome).toBe("gone");
   });
 
+  it("A PRESS MAY NAME ANY NUMBER OF CALLS (review Important 4, R6): the far fuse is an admission rule, never a press validation — a release and a dismissal naming 250 ids answer 200, each id as it is", async () => {
+    const w = await world();
+    const [a, b] = [await leave(w, "一"), await leave(w, "二")];
+    const strangers = Array.from({ length: 248 }, () => randomUUID());
+    const r = await post(w.owner, w.x.id, "release", [a.id, ...strangers]);
+    expect(r.status).toBe(200);
+    expect(r.json.calls.map((c) => c.outcome)).toEqual(["queued", ...strangers.map(() => "gone")]);
+    const d = await post(w.owner, w.x.id, "dismiss", [...strangers, b.id]);
+    expect(d.status).toBe(200);
+    expect(d.json.calls.at(-1)).toEqual({ id: b.id, outcome: "dismissed", runId: null });
+  });
+
   it("not connected: 409 agent_offline; a malformed body: 400; paused: 409 agent_paused — the call still waits", async () => {
     const w = await world();
     const { id } = await leave(w);

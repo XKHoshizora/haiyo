@@ -7,15 +7,18 @@ import { uuidParam } from "../../schemas.ts";
 import { requirePrincipal } from "../../session.ts";
 import { readOwnedAgent } from "../store.ts";
 import { parseStanding, type ExternalSeam, type ExternalStanding, type WithExternal } from "./authority.ts";
-import { dismissWaiting, latestNotice, listWaiting, releaseWaiting, WAITING_COPY, WAITING_FUSE } from "./waiting.ts";
+import { dismissWaiting, latestNotice, listWaiting, releaseWaiting, WAITING_COPY } from "./waiting.ts";
 
 const empty = z.object({});
 const idParams = z.object({ id: uuidParam });
-/** The calls the owner was shown, by id (§2.3: a release authorises exactly those that still wait). At most the fuse's 200. */
-const namedBody = z.object({ calls: z.array(uuidParam).max(WAITING_FUSE) });
+/**
+ * The calls the owner was shown, by id (§2.3: a release authorises exactly those that still wait). Any number (R6): the far fuse is an
+ * admission rule (`leaveWaiting`), never a press validation — a group grown past it by successors is still released or ignored whole.
+ */
+const namedBody = z.object({ calls: z.array(uuidParam) });
 const outcome = z.enum(["queued", "pending", "gone", "expired", "dismissed"]);
 const callResults = z.object({ calls: z.array(z.object({ id: z.string(), outcome, runId: z.string().nullable() })) });
-const callView = z.object({ id: z.string(), seq: z.number(), text: z.string(), at: z.string(), expiresAt: z.string(), retry: z.boolean() });
+const callView = z.object({ id: z.string(), seq: z.number(), text: z.string(), at: z.string(), expiresAt: z.string(), retry: z.boolean(), lane: z.enum(["own", "others"]), errand: z.boolean() });
 const groupView = z.object({
   conversation: z.object({ id: z.string(), type: z.string(), title: z.string().nullable() }),
   sender: z.object({ id: z.string(), displayName: z.string() }).nullable(),
