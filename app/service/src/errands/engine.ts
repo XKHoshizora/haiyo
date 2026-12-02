@@ -525,7 +525,8 @@ export async function reportEnded(
     if (run.report === "late") {
       const stands = await t.query(
         `select 1 from errand_owed o join agent_runs r on r.id = $2
-          where o.errand_id = $1 and o.side = 'initiator' and o.kind = 'late' and o.refused_at is null and o.upto_seq is not null and o.upto_seq <= r.covers_seq`,
+          where o.errand_id = $1 and o.side = 'initiator' and o.kind = 'late' and o.refused_at is null and o.report_id is null
+            and o.upto_seq is not null and o.upto_seq <= r.covers_seq`,
         [e.id, run.id],
       );
       if ((stands.rowCount ?? 0) > 0) await refuseTold(t, e, "late", { late });
@@ -717,11 +718,13 @@ function refusedLine(e: Pick<ErrandRow, "state">, kind: "final" | "late", upto: 
  */
 async function refuseTold(t: Tx, e: ErrandRow, kind: "final" | "late", o: { from?: string; line?: (owedId: string) => Promise<string>; late?: LateCtx } = {}): Promise<boolean> {
   if (kind === "final" && ((await t.query("select 1 from errand_reports where errand_id = $1 and side = 'initiator' and kind = 'final'", [e.id])).rowCount ?? 0) > 0) return false;
-  const row = await t.query<{ id: string; refused: boolean; upto: string | null }>(
-    "select id, refused_at is not null as refused, upto_seq::text as upto from errand_owed where errand_id = $1 and side = 'initiator' and kind = $2",
+  const row = await t.query<{ id: string; refused: boolean; upto: string | null; named: boolean }>(
+    "select id, refused_at is not null as refused, upto_seq::text as upto, report_id is not null as named from errand_owed where errand_id = $1 and side = 'initiator' and kind = $2",
     [e.id, kind],
   );
   const at = row.rows[0];
+  // (R2 fix round 2, F1: its report written — named, its message on its way to A — it is no refusal's: it goes when that message is stored.)
+  if (at?.named === true) return false;
   if (at?.refused === true) {
     await t.query("update errand_owed set tries = tries + 1 where errand_id = $1 and side = 'initiator' and kind = $2", [e.id, kind]);
     return false;
@@ -782,7 +785,7 @@ export async function refuseReport(t: Tx, e: ErrandRow, run: { id: string; repor
  */
 export async function refuseReports(t: Tx, e: ErrandRow, late?: LateCtx): Promise<void> {
   const { rows } = await t.query<{ kind: "final" | "late" }>(
-    "select kind from errand_owed where errand_id = $1 and side = 'initiator' and kind in ('final', 'late') and refused_at is null order by kind",
+    "select kind from errand_owed where errand_id = $1 and side = 'initiator' and kind in ('final', 'late') and refused_at is null and report_id is null order by kind",
     [e.id],
   );
   for (const r of rows) await refuseTold(t, e, r.kind, late ? { late } : {});
@@ -799,7 +802,7 @@ async function closeReports(t: Tx, e: ErrandRow, late?: LateCtx): Promise<void> 
   const tried = new Set<string>();
   for (;;) {
     const { rows } = await t.query<{ id: string }>(
-      "select id from errand_owed where errand_id = $1 and side = 'initiator' and kind in ('final', 'late') and refused_at is null",
+      "select id from errand_owed where errand_id = $1 and side = 'initiator' and kind in ('final', 'late') and refused_at is null and report_id is null",
       [e.id],
     );
     const fresh = rows.filter((r) => !tried.has(r.id));

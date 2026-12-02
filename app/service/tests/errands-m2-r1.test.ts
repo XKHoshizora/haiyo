@@ -9,6 +9,7 @@ import type { Config } from "../src/config.ts";
 import { lockConversation, lockForWrite } from "../src/conversations/store.ts";
 import type { Db, Tx } from "../src/db.ts";
 import type { Built, QueueClamp } from "../src/errands/basis.ts";
+import { deliverPending } from "../src/errands/deliver.ts";
 import { keepOwed, lateMessage, oweFinals, postTurn, refuseReport, runEnded } from "../src/errands/engine.ts";
 import { loadReport } from "../src/errands/loaders.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
@@ -45,10 +46,22 @@ const config = (over: Partial<Config["errands"]> = {}): Config => ({
 const log = { info: () => {}, error: () => {}, warn: () => {}, debug: () => {} };
 const errandsDeps: ErrandsDeps = { ...errandsNotBuilt, runEnded, askerAdmissible: async () => "ok", afterCommit: () => {} };
 
+/**
+ * A port and a by-hand worker. Each `runOnce` is followed by the outbox (`deliverPending`), as the app's `afterCommit` delivers after every
+ * commit: R2 fix round 2, F1 — a report obligation goes only in the transaction that stores its report's message in A's chat, and what it
+ * derives is queued then.
+ */
 function rig(built: Built, c: Config = config(), gateway: ScriptedGateway = scriptedGateway(), errands: ErrandsDeps = errandsDeps) {
   const { blobs, conversations, reads } = app.deps;
   const port = createAgentPort({ db, config: c, blobs, realtime: app.realtime, conversations, reads, log, errands, built });
-  const worker = createAgentWorker({ port, models: gateway, runTimeoutMs: c.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: c.tools });
+  const byHand = createAgentWorker({ port, models: gateway, runTimeoutMs: c.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: c.tools });
+  const worker = Object.assign(Object.create(byHand) as typeof byHand, {
+    runOnce: async () => {
+      const ran = await byHand.runOnce();
+      await deliverPending({ db, config: c, log });
+      return ran;
+    },
+  });
   return { worker, gateway, port };
 }
 
@@ -1373,7 +1386,7 @@ describe("R1S S2: late obligations are derived after every discharge, never merg
     return { t0, r };
   }
 
-  test("B speaks while a late one is owed: the late one keeps its endpoint; its POST re-derives B's later words as a new late one, in the post's transaction", async () => {
+  test("B speaks while a late one is owed: the late one keeps its endpoint; the transaction that STORES its report's message in A's chat discharges it and re-derives B's later words (R2 fix round 2, F1)", async () => {
     const { t0, r } = await afterFinal("s2p");
     await socialSay(t0, t0.b, "还有一件事。", "s2p-1", LIFTED);
     const first = await lastSeq(t0.s);
@@ -1381,8 +1394,8 @@ describe("R1S S2: late obligations are derived after every discharge, never merg
     const second = await lastSeq(t0.s);
     // One late obligation, fixed to the first words: the second is past it, owed once it is discharged.
     expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.uptoSeq])).toEqual([["late", first]]);
-    // The first late one written, through a port whose transactions are recorded: the post's OWN transaction (the one writing the report)
-    // discharges it and owes the second words — not only the run's end after it.
+    // The first late one written, through a port whose transactions are recorded (and no outbox after it): the post's own transaction
+    // NAMES the report on the obligation and binds the report's outbox row to it — and discharges nothing, derives nothing.
     const into: Seen[][] = [];
     const { blobs, conversations, reads } = app.deps;
     const port = createAgentPort({ db: recording(into), config: config(), blobs, realtime: app.realtime, conversations, reads, log, errands: errandsDeps, built: LIFTED });
@@ -1391,12 +1404,21 @@ describe("R1S S2: late obligations are derived after every discharge, never merg
     const w = createAgentWorker({ port, models: gateway, runTimeoutMs: config().agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: config().tools });
     expect(await w.runOnce()).toBe(true);
     const post = into.find((sent) => sent.some((s) => /^insert into errand_reports/.test(flat(s.text))))!;
-    // (R2, carried C1: the discharge names the report — `report_id` — and only then is the row deleted.)
-    expect(post.some((s) => /^with p as \(select id, upto_seq from errand_reports .* update errand_owed o set report_id = p\.id/.test(flat(s.text)))).toBe(true);
-    expect(post.some((s) => /^delete from errand_owed where .* report_id is not null/.test(flat(s.text)))).toBe(true);
-    expect(post.some((s) => /^insert into errand_owed \(errand_id, side, kind, revision, upto_seq\)/.test(flat(s.text)))).toBe(true);
+    expect(post.some((s) => /^with p as \(select id, upto_seq from errand_reports .*\(update errand_owed o set report_id = p\.id .* update errand_deliveries d set owed_id = o\.id/.test(flat(s.text)))).toBe(true);
+    expect(post.some((s) => /^delete from errand_owed/.test(flat(s.text)))).toBe(false);
+    expect(post.some((s) => /^insert into errand_owed/.test(flat(s.text)))).toBe(false);
     expect((await reportsOf(t0.errand.id)).map((x) => [x.kind, x.upto])).toEqual([["final", expect.any(String)], ["late", String(first)]]);
-    // The second words are owed (fixed to them) — and queued at the run's end.
+    // The report is written and its message not yet in A's chat: the obligation stands (named), no run takes it, nothing more is owed.
+    const named = await db.query<{ kind: string; upto: string; named: boolean }>("select kind, upto_seq::text as upto, report_id is not null as named from errand_owed where errand_id = $1", [t0.errand.id]);
+    expect(named.rows).toEqual([{ kind: "late", upto: String(first), named: true }]);
+    expect((await runsOf(t0.errand.id)).filter((x) => x.status === "queued")).toEqual([]);
+    // The outbox, recorded: the transaction that stores the report's message discharges the obligation and owes the second words.
+    const sent: Seen[][] = [];
+    await deliverPending({ db: recording(sent), config: config(), log });
+    const stored = sent.find((tx) => tx.some((s) => /insert into messages /.test(flat(s.text))) && tx.some((s) => /^delete from errand_owed/.test(flat(s.text))))!;
+    expect(stored).toBeDefined();
+    expect(stored.some((s) => /^insert into errand_owed \(errand_id, side, kind, revision, upto_seq\)/.test(flat(s.text)))).toBe(true);
+    // The second words are owed (fixed to them) — and queued once that delivery committed.
     const owed = await oweds(db, t0.errand.id);
     const queued = (await runsOf(t0.errand.id)).at(-1)!;
     expect(owed.map((o) => [o.kind, o.uptoSeq, o.refusedAt])).toEqual([["late", second, null]]);
@@ -1581,24 +1603,74 @@ describe("R2, carried C1: the table accepts as discharge only what names it", ()
   };
   const owed = async (errandId: string) => (await db.query("select 1 from errand_owed where errand_id = $1", [errandId])).rowCount;
 
-  test("a post: only a report of its errand, side and kind, DELIVERED to that owner, whose endpoint reaches the obligation's; never a bare delete", async () => {
+  test("a post: only a report of its errand, side and kind, with its delivery to that owner, whose endpoint reaches the obligation's, is named; the row goes only on that report's STORED message in A's own chat with X — never on a pending outbox row (R2 fix round 2, F1)", async () => {
     const { t0, owedId, upto } = await owedFinal("c1post");
     await expect(db.query("delete from errand_owed where id = $1", [owedId])).rejects.toThrow(refusal);
-    // A report that falls short of the endpoint (delivered): refused.
+    // A report that falls short of the endpoint (with its delivery): refused.
     const short = await report(t0, upto - 1, true);
     await expect(db.query("update errand_owed set report_id = $2 where id = $1", [owedId, short])).rejects.toThrow(refusal);
-    // A report reaching it but never delivered to A: refused; its row standing beside does not let a delete through.
+    // A report reaching it with no delivery to A at all: refused.
     await db.query("delete from errand_deliveries where report_id = $1", [short]);
     await db.query("delete from errand_reports where id = $1", [short]);
-    const undelivered = await report(t0, upto, false);
-    await expect(db.query("update errand_owed set report_id = $2 where id = $1", [owedId, undelivered])).rejects.toThrow(refusal);
-    await expect(db.query("delete from errand_owed where id = $1", [owedId])).rejects.toThrow(refusal);
-    // Delivered to A: named, it discharges; then (only then) the row may go.
-    await db.query("insert into errand_deliveries (errand_id, owner_id, agent_id, kind, code, n, report_id) values ($1, $2, $3, 'report', 'initiator', 1, $4)", [t0.errand.id, t0.a.id, t0.x, undelivered]);
-    await db.query("update errand_owed set report_id = $2 where id = $1", [owedId, undelivered]);
+    const reported = await report(t0, upto, false);
+    await expect(db.query("update errand_owed set report_id = $2 where id = $1", [owedId, reported])).rejects.toThrow(refusal);
+    // Its delivery to A written (the outbox row, pending): named — the name binds the obligation to that row; it is no discharge.
+    const delivery = (
+      await db.query<{ id: string }>(
+        "insert into errand_deliveries (errand_id, owner_id, agent_id, kind, code, n, report_id, owed_id) values ($1, $2, $3, 'report', 'initiator', 1, $4, $5) returning id",
+        [t0.errand.id, t0.a.id, t0.x, reported, owedId],
+      )
+    ).rows[0]!.id;
+    await db.query("update errand_owed set report_id = $2 where id = $1", [owedId, reported]);
     await expect(db.query("update errand_owed set report_id = null where id = $1", [owedId])).rejects.toThrow(refusal);
+    // THE PENDING OUTBOX ROW IS NO EVIDENCE: the delete is refused while the report's message is not stored.
+    await expect(db.query("delete from errand_owed where id = $1", [owedId])).rejects.toThrow(refusal);
+    // A message stored somewhere else (S, the thread — not A's own chat with X): refused.
+    const inS = (await db.query<{ id: string }>("select id from messages where conversation_id = $1 and sender_id = $2 order by seq limit 1", [t0.s, t0.x])).rows[0]!.id;
+    await db.query("update errand_deliveries set message_id = $2 where id = $1", [delivery, inS]);
+    await expect(db.query("delete from errand_owed where id = $1", [owedId])).rejects.toThrow(refusal);
+    // X's message in A's own chat with X, but the outbox row written for ANOTHER obligation: refused.
+    const own = await db.tx(async (t) => {
+      await lockConversation(t, t0.errand.ownConversationId!);
+      return (await insertMessage(t, t0.errand.ownConversationId!, t0.x, "text", { text: "转述", report: true }, `c1post-own`)).id;
+    });
+    await db.query("update errand_deliveries set message_id = $2, owed_id = $3 where id = $1", [delivery, own, "00000000-0000-4000-8000-000000000000"]);
+    await expect(db.query("delete from errand_owed where id = $1", [owedId])).rejects.toThrow(refusal);
+    // That message, for THIS obligation: the row goes.
+    await db.query("update errand_deliveries set owed_id = $2 where id = $1", [delivery, owedId]);
     await db.query("delete from errand_owed where id = $1", [owedId]);
     expect(await owed(t0.errand.id)).toBe(0);
+  });
+
+  test("R2 fix round 2, F1: the worker dies between the outbox row and its message — the obligation stays owed, no run takes it again, and the sweep's outbox delivers that SAME row once: one message, then discharged", async () => {
+    const t0 = await thread("c1crash");
+    await settledFinal(t0);
+    // X's final written by a port with no outbox after it (the process died after the post's commit).
+    const { blobs, conversations, reads } = app.deps;
+    const port = createAgentPort({ db, config: config(), blobs, realtime: app.realtime, conversations, reads, log, errands: errandsDeps, built: LIFTED });
+    const gateway = scriptedGateway();
+    gateway.reply("对方说周六可以。");
+    const w = createAgentWorker({ port, models: gateway, runTimeoutMs: config().agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: config().tools });
+    expect(await w.runOnce()).toBe(true);
+    const ownChat = t0.errand.ownConversationId!;
+    const reportsInChat = async () =>
+      Number((await db.query<{ n: string }>("select count(*)::text as n from messages where conversation_id = $1 and sender_id = $2 and (body ->> 'report') = 'true'", [ownChat, t0.x])).rows[0]!.n);
+    // Owed still (named, its outbox row pending); no message in A's chat; nothing queued — a second run would be a second report.
+    expect((await db.query("select 1 from errand_owed where errand_id = $1 and kind = 'final' and report_id is not null", [t0.errand.id])).rowCount).toBe(1);
+    expect(await reportsInChat()).toBe(0);
+    await db.tx(async (t) => {
+      await lockConversation(t, t0.s);
+      expect(await takeOwed(t, { agentId: t0.x, conversationId: t0.s }, LIFT20)).toBeNull();
+    });
+    // The sweep (its outbox pass) delivers the pending row: one message, the obligation discharged in that transaction.
+    await sweep({ db, config: config(), log, built: LIFTED, notesPass: () => {}, post: async () => {} });
+    expect(await reportsInChat()).toBe(1);
+    expect(await oweds(db, t0.errand.id)).toEqual([]);
+    // Again: nothing more (the row is delivered, idempotent).
+    await sweep({ db, config: config(), log, built: LIFTED, notesPass: () => {}, post: async () => {} });
+    await deliverPending({ db, config: config(), log });
+    expect(await reportsInChat()).toBe(1);
+    expect(await reportsOf(t0.errand.id)).toHaveLength(1);
   });
 
   test("a refusal: only the line written FOR THIS obligation, to that owner — never an ending line of the same errand and owner, nor another obligation's", async () => {
@@ -1658,13 +1730,27 @@ describe("R2, carried C1: the table accepts as discharge only what names it", ()
     ).rejects.toThrow(refusal);
   });
 
-  test("TRUNCATE is refused while an errand stands; an errand deleted with its obligation in one statement is no exception (no cascade reaches the table)", async () => {
+  test("TRUNCATE is refused outright — of the table, or by a cascade from `errands` that would leave no errand, or from the outbox; an errand deleted with its obligation in one statement is no exception (R2 fix round 2, F1)", async () => {
     const { t0, owedId } = await owedFinal("c1trunc");
     await expect(db.query("truncate errand_owed")).rejects.toThrow(refusal);
     await expect(db.query("truncate errand_owed cascade")).rejects.toThrow(refusal);
+    // `errands` with everything that references it, in one statement — the shape of a harness's clean-up, leaving no errand: refused too.
+    await expect(db.query("truncate errands cascade")).rejects.toThrow(refusal);
+    await expect(db.query("truncate errand_deliveries cascade")).rejects.toThrow(refusal);
+    await expect(db.query("truncate errand_reports cascade")).rejects.toThrow(refusal);
     await expect(db.query("with gone as (delete from errands where id = $1) delete from errand_owed where id = $2", [t0.errand.id, owedId])).rejects.toThrow(refusal);
     expect(await owed(t0.errand.id)).toBe(1);
-    // (The harness's own clean-up — every table in one TRUNCATE, `errands` with them — leaves no errand: allowed. The next test runs on it.)
+    // An empty table is no exception either: nothing tells a clean-up from any other statement. (The harness clears by DELETE.)
+    await db.tx(async (t) => {
+      const line = await t.query<{ id: string }>(
+        "insert into errand_deliveries (errand_id, owner_id, agent_id, kind, code, n, owed_id) values ($1, $2, $3, 'line', 'done', 0, $4) returning id",
+        [t0.errand.id, t0.a.id, t0.x, owedId],
+      );
+      await t.query("update errand_owed set refused_at = now(), line_id = $2 where id = $1", [owedId, line.rows[0]!.id]);
+      await t.query("delete from errand_owed where id = $1", [owedId]);
+    });
+    expect(await owed(t0.errand.id)).toBe(0);
+    await expect(db.query("truncate errand_owed")).rejects.toThrow(refusal);
   });
 
   test("the told refusals the engine writes name a line written for that obligation (`owed_id`)", async () => {

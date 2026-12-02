@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.ts";
 import type { AgentPort } from "../src/agents/runtime/port.ts";
 import { createAgentWorker, POLL_MS } from "../src/agents/runtime/worker.ts";
-import { betweenTests, NO_ANSWER_FLOOR, useApp } from "./helpers/harness.ts";
+import { betweenTests, CLEAN_UP_MARK, NO_ANSWER_FLOOR, useApp } from "./helpers/harness.ts";
 import { holdThen } from "./helpers/locks.ts";
 
 /**
@@ -15,7 +15,8 @@ import { holdThen } from "./helpers/locks.ts";
 const { app, db } = useApp();
 
 const truncating = async (): Promise<boolean> =>
-  (await db.query("select 1 from pg_stat_activity where datname = current_database() and query ilike 'truncate %' and state = 'active'")).rowCount !== 0;
+  // (The clean-up empties the tables by DELETE, in one statement that begins with its mark: R2 fix round 2, F1.)
+  (await db.query("select 1 from pg_stat_activity where datname = current_database() and starts_with(query, $1) and state = 'active'", [CLEAN_UP_MARK])).rowCount !== 0;
 
 describe("between two tests", () => {
   it("the database is emptied only once every other transaction has ended — one idle between two statements too — so one that read a table and is about to read another cannot deadlock with the truncate", async () => {

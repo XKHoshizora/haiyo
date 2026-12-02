@@ -9,7 +9,9 @@ import { exactTs } from "../memory/write.ts";
 import { insertMessage, MESSAGE_COLUMNS, toStored, type MessageBody, type MessageRow, type StoredMessage, type SystemEvent } from "../messages/model.ts";
 import { AGENT_CARD_COLUMNS, agentCardOf, type AgentCard, type AgentCardRow } from "../principals/store.ts";
 import { discoverableSql } from "../social/reach.ts";
+import { BUILT } from "./basis.ts";
 import { guardHit } from "./guard.ts";
+import { lockErrand, takeOwed } from "./store.ts";
 import { withoutLinksAndCalls } from "./text.ts";
 import type { DeliveryKind, EndCause, EndReason, ErrandState, LineCode, ReportKind } from "./types.ts";
 
@@ -62,16 +64,18 @@ interface DeliveryRow {
   code: string;
   n: number;
   report_id: string | null;
+  /** The obligation this row was written for (082; a refusal's line, or — R2 fix round 2, F1 — a report by obligation). */
+  owed_id: string | null;
 }
 // (`n` is a `bigint` since 082 — an `asks_you` line's is the S message seq — which the driver gives as text: read as a JavaScript number,
 // exact below 2^53, as the `smallint` was, so that a notice's body still carries it as a number.)
-const DELIVERY_COLUMNS = "d.id, d.errand_id, d.owner_id, d.agent_id, d.kind, d.code, d.n::float8 as n, d.report_id";
+const DELIVERY_COLUMNS = "d.id, d.errand_id, d.owner_id, d.agent_id, d.kind, d.code, d.n::float8 as n, d.report_id, d.owed_id";
 
 /** What one delivery transaction stored: the messages (in order) and, for counters and pushes after commit, what each was. */
 interface Delivered {
   conversationId: string;
   ownerId: string;
-  messages: Array<{ message: StoredMessage; kind: DeliveryKind; code: string; deliveryId: string; reportKind?: ReportKind }>;
+  messages: Array<{ message: StoredMessage; kind: DeliveryKind; code: string; deliveryId: string; reportKind?: ReportKind; derived?: true }>;
 }
 
 /** Whether errands are switched on for the outbox (absent config: on). */
@@ -190,7 +194,7 @@ export async function noticeWithAskNames(t: Queryable, e: Extract<SystemEvent, {
  * report) → the messages → `message_id`. Null when there is nothing to do (delivered meanwhile by another connection) or nowhere to put
  * it (the Agent or its own conversation is gone: left to the sweep, which finds it in the same state).
  */
-async function deliverOne(db: Db, row: DeliveryRow): Promise<Delivered | null> {
+async function deliverOne(db: Db, row: DeliveryRow, late: LateCap = {}): Promise<Delivered | null> {
   return db.tx(async (t) => {
     const own = await t.query<{ conversation_id: string }>(
       `select ac.conversation_id from agent_conversations ac join principals p on p.id = ac.agent_id
@@ -224,7 +228,7 @@ async function deliverOne(db: Db, row: DeliveryRow): Promise<Delivered | null> {
     for (const id of ids) {
       const d = byId.get(id);
       if (!d) continue;
-      out.messages.push(await storeDelivery(t, conversationId, d));
+      out.messages.push(await storeDelivery(t, conversationId, d, late));
     }
     return out.messages.length === 0 ? null : out;
   });
@@ -238,11 +242,64 @@ export const unpublishedKey = (deliveryId: string): string => `errand-unpublishe
  * own conversation's row and its Agent's are held). The mark is deleted once the message was published after commit (`afterDelivered`);
  * one that stands is a delivery a crash left unpublished (fix round 3, finding 5: durable for A12).
  */
-async function storeDelivery(t: Tx, conversationId: string, d: DeliveryRow): Promise<Delivered["messages"][number] & { deliveryId: string }> {
+async function storeDelivery(t: Tx, conversationId: string, d: DeliveryRow, late: LateCap = {}): Promise<Delivered["messages"][number] & { deliveryId: string }> {
   const { message, reportKind } = await messageOf(t, conversationId, d);
   await t.query("update errand_deliveries set message_id = $2 where id = $1", [d.id, message.id]);
   await t.query("insert into errand_marks (key) values ($1) on conflict (key) do nothing", [unpublishedKey(d.id)]);
-  return { message, kind: d.kind, code: d.code, deliveryId: d.id, ...(reportKind ? { reportKind } : {}) };
+  const derived = d.kind === "report" && d.report_id !== null && d.owed_id !== null && (await dischargeReported(t, d as DeliveryRow & { report_id: string; owed_id: string }, late));
+  return { message, kind: d.kind, code: d.code, deliveryId: d.id, ...(reportKind ? { reportKind } : {}), ...(derived ? { derived } : {}) };
+}
+
+/** What re-deriving a late report at its discharge needs (engine.ts `LateCtx`): the cap, from the configuration the outbox runs with. */
+interface LateCap {
+  lateReports?: number;
+  turnsPerSide?: number;
+}
+
+/**
+ * R2 fix round 2, F1 (D12: "a report obligation is discharged only by its report or a recorded refusal that tells its owner" — and a report
+ * tells its owner only once its message is in the owner's chat): in the transaction that has just STORED report delivery `d`'s message, the
+ * report obligation it was written for (`d.owed_id`; the obligation names the report, `errand_owed.report_id` — both written by its post,
+ * port-impl.ts `postReport`) is discharged — deleted, which migration 082's trigger accepts only on that stored message — and, for a late
+ * one, what B said past its endpoint is owed again here (engine.ts `deriveLate`; S2). Nothing earlier discharges it: a worker that dies
+ * between the outbox row and its message leaves it owed, and the sweep delivers that same outbox row (`deliverPending`), so no second
+ * message is ever written. Only a delivery written for an obligation gets here (milestone 1's reports, an interim: none, no statement).
+ * Locks: the errand's row (after the own conversation and its Agent, the outbox's order), then the obligation.
+ */
+async function dischargeReported(t: Tx, d: DeliveryRow & { report_id: string; owed_id: string }, late: LateCap): Promise<boolean> {
+  const e = await lockErrand(t, d.errand_id);
+  if (!e) return false;
+  const gone = await t.query<{ kind: string; upto: string }>(
+    `delete from errand_owed o using errand_reports p
+      where o.id = $1 and o.report_id = $2 and p.id = o.report_id
+      returning o.kind, p.upto_seq::text as upto`,
+    [d.owed_id, d.report_id],
+  );
+  // S2: a report obligation discharged — what B said past its endpoint is owed again now (queued once this delivery has committed:
+  // `queueDerived`). (A final's too: its run's end no longer reads past it — `oweUnread` finds the obligation still standing then, named — so
+  // what B said past the final's endpoint while the thread listened is derived here, as it is for a late one.) An obligation named by a
+  // report exists only once reports go by obligation: the derivation is that build's.
+  const row = gone.rows[0];
+  if (row === undefined) return false;
+  const { deriveLate } = await import("./engine.ts");
+  return deriveLate(t, e, Number(row.upto), { config: { errands: { lateReports: late.lateReports ?? 0 } }, clamp: liftedClamp(late) });
+}
+
+/** The clamp of a report obligation's discharge: reports go by obligation (an obligation named by its report exists only then). */
+const liftedClamp = (late: LateCap) => ({ built: { ...BUILT, steps: true }, turnsPerSide: late.turnsPerSide ?? 1 });
+
+/**
+ * R2 fix round 2, F1: after a delivery whose discharge owed a late report (`dischargeReported`) has committed — its own transaction, in
+ * the order every queue of an errand's run takes: S's row (L3), then `takeOwed` (the errand, `skip locked`) — what X owes in S queued when
+ * X has no run there (the worker's poll claims it; otherwise the next run's end or the sweep does, as for anything owed).
+ */
+async function queueDerived(db: Db, errandId: string, late: LateCap): Promise<void> {
+  await db.tx(async (t) => {
+    const { rows } = await t.query<{ conversation_id: string | null; initiator_id: string }>("select conversation_id, initiator_id from errands where id = $1", [errandId]);
+    const e = rows[0];
+    if (!e || e.conversation_id === null || !(await lockConversation(t, e.conversation_id))) return;
+    await takeOwed(t, { agentId: e.initiator_id, conversationId: e.conversation_id }, liftedClamp(late));
+  });
 }
 
 /**
@@ -310,7 +367,8 @@ export async function deliver(deps: DeliverDeps, errandId: string): Promise<numb
     );
     const row = rows[0];
     if (!row) return stored;
-    const done = await deliverOne(deps.db, row);
+    const late: LateCap = { lateReports: deps.config?.errands.lateReports ?? 0, turnsPerSide: deps.config?.errands.turnsPerSide ?? 1 };
+    const done = await deliverOne(deps.db, row, late);
     if (done === null) {
       // Delivered meanwhile (the next look skips it), or nowhere to go: not looked at again in this call.
       const still = await deps.db.query("select 1 from errand_deliveries where id = $1 and message_id is null", [row.id]);
@@ -319,6 +377,7 @@ export async function deliver(deps: DeliverDeps, errandId: string): Promise<numb
     }
     stored += done.messages.length;
     await afterDelivered(deps, errandId, done);
+    if (done.messages.some((m) => m.derived)) await queueDerived(deps.db, errandId, late);
   }
 }
 

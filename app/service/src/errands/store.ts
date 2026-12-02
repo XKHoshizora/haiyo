@@ -63,9 +63,16 @@ const ERRAND_COLUMNS = `e.*, ${owedSql("initiator")} as initiator_owed, ${owedSq
  * SQL (S0b fix round 1, finding 1): `owedSql` of `errands e` for `takeOwed`, ranking only what the clamp lets run (basis.ts `heldBackSql`,
  * on `takeOwed`'s parameters `$3` the cap and `$4` extensions built): a held-back step, answer or extension hides no report beside it.
  */
-const runnableOwedSql = (side: Side): string =>
-  `(select o.kind from errand_owed o where o.errand_id = e.id and o.side = '${prefix(side)}' and o.refused_at is null
+const runnableOwedSql = (side: Side, lifted = false): string =>
+  `(select o.kind from errand_owed o where o.errand_id = e.id and o.side = '${prefix(side)}' and o.refused_at is null${lifted ? LIFTED_RUNNABLE(side) : ""}
      and not ${heldBackSql("o.kind", "$3::int", "$4::boolean")} order by strpos('${RANK_TEXT}', o.kind) limit 1)`;
+
+/**
+ * Once reports go by obligation (milestone 2; clamped none of this is said, milestone 1's statement exactly): no run takes an obligation
+ * whose report is written and on its way to its owner (`report_id` named: R2 fix round 2, F1 — it goes in the transaction that stores that
+ * report's message, deliver.ts `storeDelivery`; another run of it would be a second report).
+ */
+const LIFTED_RUNNABLE = (_side: Side): string => " and o.report_id is null";
 
 type Raw = Record<string, any>;
 
@@ -367,8 +374,9 @@ export async function owe(t: Tx, errandId: string, side: Side, what: Owed, o: { 
  * or extension is taken. `clamp`: what is built (default the constants, `BUILT`) and `turnsPerSide` (without it the cap is 1).
  */
 export async function takeOwed(t: Tx, at: { agentId: string; conversationId: string }, clamp: QueueClamp = {}): Promise<QueuedTurn | null> {
-  const I = runnableOwedSql("initiator");
-  const T = runnableOwedSql("target");
+  const lifted = (clamp.built ?? BUILT).steps;
+  const I = runnableOwedSql("initiator", lifted);
+  const T = runnableOwedSql("target", lifted);
   const { rows } = await t.query(
     `select ${ERRAND_COLUMNS}, ${I} as take_initiator, ${T} as take_target from errands e
       where (e.initiator_id = $1 and ${I} in ('opening', 'rewrite') and e.own_conversation_id = $2
@@ -721,9 +729,12 @@ export async function refuseOwed(
        left join errand_owed o on o.errand_id = e.id and o.side = s.side and o.kind = r.errand_report
       where r.id = $1 and r.errand_step = 'report' and r.errand_report is not null and r.agent_id in (e.initiator_id, e.target_id)
         and not (r.errand_report = 'final' and exists (select 1 from errand_reports p where p.errand_id = e.id and p.kind = 'final' and p.side = s.side))
-        and not (r.errand_report = 'late' and o.upto_seq is not null and o.upto_seq <> r.covers_seq)`,
+        and not (r.errand_report = 'late' and o.upto_seq is not null and o.upto_seq <> r.covers_seq)
+        and o.report_id is null`,
     [runId],
   );
+  // (R2 fix round 2, F1: an obligation whose report is written — `report_id` named, its message on its way to the owner — is no refusal's:
+  // it goes when that message is stored. Nothing recorded.)
   // R2 fix round 1, finding 3: a late run's obligation is the one fixed to what it covers (`upto_seq` = its `covers_seq`). A late row fixed
   // elsewhere is ANOTHER obligation — derived from this one's discharge (B's later words) — never refused for this run: nothing recorded.
   const at = rows[0];

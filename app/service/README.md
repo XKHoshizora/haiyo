@@ -576,7 +576,9 @@ headers (cookies) are never logged.
 
 `vitest` global setup runs the migrations once on `TEST_DATABASE_URL`. `useApp()` in
 `tests/helpers/harness.ts` builds the app once per file (without an answer floor unless the file asks for one,
-`tests/answer-floor.test.ts`) and truncates every table except `pgmigrations` before each test. Its `env` is also put
+`tests/answer-floor.test.ts`) and empties every table except `pgmigrations` before each test — by DELETE, children before the
+tables they reference, and its sequences restarted, in one statement (migration 082 refuses any TRUNCATE that reaches
+`errand_owed`; the clean-up sets that table's row trigger aside for its own DELETE, in its own transaction). Its `env` is also put
 in `process.env` while the file runs (a site model's key is read from there when called). Test files run
 serially because they share one database. Tests never call a real model: rule tests inject `scriptedGateway()`, and
 the gateway's own tests talk to `protocolStub()`, a local server speaking the four protocols' wire formats

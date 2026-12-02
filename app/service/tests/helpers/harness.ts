@@ -61,19 +61,74 @@ export function testClock(): TestClock {
  */
 const HARNESS_STATEMENT_TIMEOUT = "110s";
 
-/** Empties every table but the migrations', taking them in name order (a known order: tests/harness.test.ts). */
+/** The first words of the clean-up's one statement (tests/harness.test.ts finds it at work by them). */
+export const CLEAN_UP_MARK = "/* harness clean-up */";
+
+/**
+ * Every table but the migrations', children before the tables they reference (foreign keys; ties in name order) — the order a DELETE of
+ * each, whole, is allowed in. Read once per process: the schema does not change under a test run.
+ */
+let deleteOrder: Promise<string[]> | null = null;
+async function tablesChildrenFirst(c: Pick<Db, "query">): Promise<string[]> {
+  const tables = (
+    await c.query<{ t: string }>("select tablename as t from pg_tables where schemaname = 'public' and tablename <> $1 order by tablename", [MIGRATIONS_TABLE])
+  ).rows.map((r) => r.t);
+  const fks = (
+    await c.query<{ child: string; parent: string }>(
+      `select ch.relname as child, pa.relname as parent from pg_constraint k
+         join pg_class ch on ch.oid = k.conrelid join pg_class pa on pa.oid = k.confrelid
+        where k.contype = 'f' and k.connamespace = 'public'::regnamespace and k.conrelid <> k.confrelid`,
+    )
+  ).rows;
+  const out: string[] = [];
+  const left = new Set(tables);
+  while (left.size > 0) {
+    // A table goes once no table still left references it.
+    const next = [...left].filter((t) => !fks.some((f) => f.parent === t && left.has(f.child)));
+    if (next.length === 0) throw new Error("harness: a cycle of foreign keys between tables; no DELETE order");
+    for (const t of next) {
+      out.push(t);
+      left.delete(t);
+    }
+  }
+  return out;
+}
+
+/**
+ * Empties every table but the migrations' by DELETE, children first (`tablesChildrenFirst`), and restarts every sequence — in ONE
+ * statement (several in one simple query), in one transaction. Not TRUNCATE (R2 fix round 2, F1): migration 082 refuses every TRUNCATE
+ * that reaches `errand_owed` — and a TRUNCATE of `errands`, `errand_reports`, `errand_deliveries` or any table they reference reaches it by
+ * its cascade. A report obligation a test left owed would be refused its DELETE too ("a report obligation ends only by its report or a
+ * told refusal"): the clean-up, the table's owner, sets that row trigger aside for its own DELETE of the table, in this transaction only
+ * (`alter table … disable trigger`, enabled again before the commit; the lock it takes keeps every other transaction off the table meanwhile).
+ */
 async function truncateAll(db: Db): Promise<void> {
   await db.tx(async (c) => {
     await c.query(`set local statement_timeout = '${HARNESS_STATEMENT_TIMEOUT}'`);
-    const { rows } = await c.query<{ t: string }>(
-      `select format('%I.%I', schemaname, tablename) as t
-         from pg_tables
-        where schemaname = 'public' and tablename <> $1
-        order by tablename`,
-      [MIGRATIONS_TABLE],
+    deleteOrder ??= tablesChildrenFirst(c).catch((e: unknown) => {
+      deleteOrder = null;
+      throw e;
+    });
+    const tables = await deleteOrder;
+    if (tables.length === 0) return;
+    // (The sequences OWNED by the tables emptied — what `restart identity` restarted: never the migrations table's.)
+    const sequences = (
+      await c.query<{ s: string }>(
+        `select format('%I.%I', n.nspname, s.relname) as s
+           from pg_class s join pg_namespace n on n.oid = s.relnamespace
+           join pg_depend d on d.classid = 'pg_class'::regclass and d.objid = s.oid and d.refclassid = 'pg_class'::regclass and d.deptype in ('a', 'i')
+           join pg_class tb on tb.oid = d.refobjid
+          where s.relkind = 'S' and n.nspname = 'public' and tb.relname = any($1::text[])`,
+        [tables],
+      )
+    ).rows;
+    const q = (t: string): string => `"${t.replace(/"/g, '""')}"`;
+    const statements = tables.flatMap((t) =>
+      t === "errand_owed"
+        ? ["alter table errand_owed disable trigger errand_owed_discharge", "delete from errand_owed", "alter table errand_owed enable trigger errand_owed_discharge"]
+        : [`delete from public.${q(t)}`],
     );
-    if (rows.length === 0) return;
-    await c.query(`truncate ${rows.map((r) => r.t).join(", ")} restart identity cascade`);
+    await c.query(`${CLEAN_UP_MARK} ${[...statements, ...sequences.map((r) => `alter sequence ${r.s} restart`)].join("; ")}`);
   });
 }
 

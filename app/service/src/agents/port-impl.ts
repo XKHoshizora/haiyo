@@ -108,7 +108,7 @@ import { originOnly } from "./origin.ts";
 import { lockAgent, lockAgentsOf, type AgentRow } from "./store.ts";
 import type { ErrandsDeps } from "../errands/seams.ts";
 import { basisHash, clampForbids, clampForbidsSql, clampParams, effectiveTurns, extensionsBuilt, queueClamp, type Built } from "../errands/basis.ts";
-import { deriveLate, endCancelled, oweFinals, oweUnread, reportEnded, reportsBuilt, runEnded, type CancelledRun } from "../errands/engine.ts";
+import { endCancelled, oweFinals, oweUnread, reportEnded, reportsBuilt, runEnded, type CancelledRun } from "../errands/engine.ts";
 import { guardHit, guardState, reveals, type GuardItem } from "../errands/guard.ts";
 import { addReport, endClosed, endErrand, lockErrand, owedSql, reportWritten, requeueOnce, takeOwed } from "../errands/store.ts";
 import type { Judge } from "../judge/client.ts";
@@ -2262,28 +2262,24 @@ export class DbAgentPort implements AgentPort {
       }
       const added = await addReport(t, { errandId: e.id, side, kind: r.errand_report, text });
       // R1S (migration 082's trigger: a report obligation ends only by its report or a told refusal): once reports go by obligation a ticket
-      // never takes its row (store.ts `takeOwed`) — the report's post discharges it here, in its own transaction: X's final (the one final),
-      // or the late one whose endpoint this report covers (one fixed further on stays owed, for what came after).
+      // never takes its row (store.ts `takeOwed`). R2 fix round 2, F1: the post does NOT discharge it — the report reaches A through the
+      // outbox, and a pending outbox row is no evidence that A was told. The post NAMES its report on the obligation (`report_id`: this
+      // one, with its delivery to A, whose endpoint reaches the obligation's — checked by the trigger), which binds the obligation to that
+      // outbox row: no run takes it again (`takeOwed`), nothing refuses it. The row goes — and a late one's later words are derived
+      // (`deriveLate`) — in the transaction that stores the report's message in A's own conversation (deliver.ts `storeDelivery`), and
+      // by nothing earlier.
       if (byObligation && added !== null) {
-        // (C1: the discharge NAMES the report — this one, delivered to A, whose endpoint reaches the obligation's: `report_id`, checked by
-        // the trigger — and only the row so discharged is then deleted.)
+        // (The report's outbox row records the obligation it was written for, `owed_id`: the delivery that stores its message discharges
+        // that one — and only a delivery so written makes a statement more there.)
         await t.query(
-          `with p as (select id, upto_seq from errand_reports where errand_id = $1 and side = 'initiator' and n = $3)
-           update errand_owed o set report_id = p.id from p
-            where o.errand_id = $1 and o.side = 'initiator' and o.kind = $2 and o.upto_seq is not null and o.refused_at is null and o.report_id is null
-              and o.upto_seq <= p.upto_seq`,
+          `with p as (select id, upto_seq from errand_reports where errand_id = $1 and side = 'initiator' and n = $3),
+                o as (update errand_owed o set report_id = p.id from p
+                       where o.errand_id = $1 and o.side = 'initiator' and o.kind = $2 and o.upto_seq is not null and o.refused_at is null and o.report_id is null
+                         and o.upto_seq <= p.upto_seq
+                      returning o.id, o.report_id)
+           update errand_deliveries d set owed_id = o.id from o where d.report_id = o.report_id and d.kind = 'report' and d.message_id is null`,
           [e.id, r.errand_report, added.n],
         );
-        await t.query("delete from errand_owed where errand_id = $1 and side = 'initiator' and kind = $2 and report_id is not null", [e.id, r.errand_report]);
-        // S2: a late one discharged by its post — what B said past its endpoint is owed again now, in this transaction (`deriveLate`);
-        // queued at this run's end (it still runs).
-        if (r.errand_report === "late") {
-          const upto = await t.query<{ upto: string }>(
-            "select max(upto_seq)::text as upto from errand_reports where errand_id = $1 and side = 'initiator' and kind = 'late'",
-            [e.id],
-          );
-          await deriveLate(t, e, Number(upto.rows[0]!.upto), { config, clamp: queueClamp(config.errands.turnsPerSide, this.deps.built) });
-        }
       }
       // Fix round 1, finding 8: an ENDED errand's final closes with its ending's line, delivered as it ended — the `done` line the store's
       // `addReport` queues with every final of X's is for a settled thread, and is taken back here, in its own transaction, before anyone
