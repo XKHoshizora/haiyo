@@ -1936,6 +1936,34 @@ describe("R2, carried C1; R2S: the table accepts as discharge only a pointer to 
     expect((await named()).rows).toEqual([{ same: true, code: "done", stored: true, told: true }]);
     expect(await oweds(db, t0.errand.id)).toEqual([]);
   });
+
+  test("R3, carried K2 [D2]: the line that discharged a refusal is bound to its stored message for good, and one chat message discharges one obligation at most (the R2S review's sequence)", async () => {
+    const { t0, owedId, upto, key } = await owedFinal("k2seq");
+    // The final refused with its line (`done`, 0), stored by the outbox: discharged by that line.
+    const first = await line(t0, "done", 0, key);
+    await db.query("update errand_owed set refused_at = now(), line_id = $2 where id = $1", [owedId, first]);
+    await deliverPending({ db, config: config(), log });
+    expect(await rows(t0.errand.id)).toEqual([{ message: null, line: first }]);
+    const message = (await db.query<{ m: string }>("select message_id::text as m from errand_deliveries where id = $1", [first])).rows[0]!.m;
+    // A second obligation of the same errand and side (a late one, fixed), owed.
+    await db.query("insert into errand_owed (errand_id, side, kind, revision, upto_seq) values ($1, 'initiator', 'late', 0, $2)", [t0.errand.id, upto]);
+    const second = (await db.query<{ id: string; key: string }>("select id, delivery_key as key from errand_owed where errand_id = $1 and kind = 'late'", [t0.errand.id])).rows[0]!;
+    // The review's sequence: the discharging line's message cleared and its number changed, to free `done` 0 for another keyed line —
+    // refused, each alone and together: the binding is immutable once it discharged.
+    await expect(db.query("update errand_deliveries set message_id = null, n = 9 where id = $1", [first])).rejects.toThrow(refusal);
+    await expect(db.query("update errand_deliveries set message_id = null where id = $1", [first])).rejects.toThrow(refusal);
+    await expect(db.query("update errand_deliveries set n = 9 where id = $1", [first])).rejects.toThrow(refusal);
+    await expect(db.query("update errand_deliveries set code = 'late_spent' where id = $1", [first])).rejects.toThrow(refusal);
+    await expect(db.query("update errand_deliveries set owed_key = null where id = $1", [first])).rejects.toThrow(refusal);
+    // A second keyed line pointing at that SAME stored message (under another number, as the number is held): refused by the table — one
+    // chat message is the stored evidence of one keyed delivery.
+    const other = await line(t0, "done", 1, second.key);
+    await db.query("update errand_owed set refused_at = now(), line_id = $2 where id = $1", [second.id, other]);
+    await expect(db.query("update errand_deliveries set message_id = $2 where id = $1", [other, message])).rejects.toThrow();
+    // So the second obligation cannot be discharged by the first one's message: it stays owed (refused, its own line pending).
+    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.refusedAt !== null])).toEqual([["late", true]]);
+    expect(await rows(t0.errand.id)).toEqual(expect.arrayContaining([{ message: null, line: first }, { message: null, line: null }]));
+  });
 });
 
 describe("R2S D3: when the access ends, a report awaiting delivery keeps the listening cutoff until its delivery is stored", () => {

@@ -283,6 +283,23 @@ begin
   raise exception 'a report obligation ends only by its report or a told refusal';
 end $$;
 create trigger errand_owed_truncate before truncate on errand_obligations for each statement execute function errand_owed_truncate();
+-- R3, carried K2 (R2S review, D2): the evidence a discharge was checked against stays what it was. ONE STORED CHAT MESSAGE IS THE MESSAGE
+-- OF ONE KEYED OUTBOX ROW (unique), so it can tell one obligation at most; and once a keyed row has discharged an obligation (the refusal's
+-- line it names, or the report's row whose message it names) its message, number, code, key, kind, errand, owner, Agent and report never
+-- change — so a discharging line can never free its message or its number (`errand:<errand>:line:<code>:<n>`, the message's `client_txn`)
+-- for another keyed line. Milestone 1 writes no keyed row: its deliveries reach neither the index nor the trigger's body.
+create unique index errand_deliveries_message_once on errand_deliveries (message_id) where owed_key is not null and message_id is not null;
+create function errand_owed_evidence() returns trigger language plpgsql as $$
+begin
+  if exists (select 1 from errand_obligations o where o.refusal_line_id = old.id or o.report_message_id = old.message_id)
+     and (new.id, new.errand_id, new.owner_id, new.agent_id, new.kind, new.code, new.n, new.message_id, new.owed_key, new.report_id)
+         is distinct from (old.id, old.errand_id, old.owner_id, old.agent_id, old.kind, old.code, old.n, old.message_id, old.owed_key, old.report_id) then
+    raise exception 'a report obligation ends only by its report or a told refusal';
+  end if;
+  return new;
+end $$;
+create trigger errand_owed_evidence before update on errand_deliveries
+  for each row when (old.owed_key is not null and old.message_id is not null) execute function errand_owed_evidence();
 
 -- Down Migration
 -- REFUSES, naming how many errands (never a row's contents), unless every errand is in a state milestone 1 could have produced AND no
@@ -388,6 +405,9 @@ drop table errand_extensions;
 -- (What is owed is the view; a DISCHARGED obligation — its report's message or its refusal's line stored in its owner's chat, R2S — is no
 -- obligation any more, and milestone 1 has no place for one: it goes with the table. Everything still owed was checked above.)
 drop view errand_owed;
+drop trigger if exists errand_owed_evidence on errand_deliveries;
+drop function if exists errand_owed_evidence();
+drop index if exists errand_deliveries_message_once;
 drop table errand_obligations;
 drop function if exists errand_owed_discharge();
 drop function if exists errand_owed_truncate();
