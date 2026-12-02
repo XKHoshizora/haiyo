@@ -600,8 +600,15 @@ export async function postAsAgent(
     // (Errands milestone 2, R1 fix round 2, finding 2: the clamp too — once reports go by obligation the settling owes X's final at the
     // endpoint it froze, `oweFinals`; clamped, `postTurn` owes it as milestone 1 did, the same statements.)
     // (Milestone 2, R3: the route, once steps are built — what follows the post acts on it, B's `asks_you` linked to this message's seq.)
-    const routing = routed === undefined ? undefined : { ...routed, seq: Number(message.seq) };
-    return { message, duplicate: false, triggered, errand: await postTurn(t, claim, capped, queueClamp(config.errands.turnsPerSide, built), routing) };
+    const routing = routed === undefined ? undefined : { ...routed, seq: Number(message.seq), ...(claim.budget !== undefined ? { budget: claim.budget } : {}) };
+    const turn = await postTurn(t, claim, capped, queueClamp(config.errands.turnsPerSide, built), routing);
+    // (R4, carried K4: a thread ended at this post for its next turn's budget — this run's post stands: the ending's mark on it, made as
+    // it marked every running run of the errand, is taken back, and it is no run the ending stops.)
+    if (turn.ended) {
+      await t.query("update agent_runs set interrupted = null where id = $1 and interrupted = 'errand_ended'", [runId]);
+      turn.ended = { ...turn.ended, running: turn.ended.running.filter((id) => id !== runId) };
+    }
+    return { message, duplicate: false, triggered, errand: turn };
   }
   return { message, duplicate: false, triggered };
 }
@@ -716,8 +723,11 @@ async function shownNoteChanged(t: Tx, runId: string, ownerId: string, agentId: 
   return rows[0]?.changed === true;
 }
 
-/** The claim an errand's turn makes with its message (errands/store.ts `claimTurn`). */
-type ErrandClaim = Parameters<typeof claimTurn>[1];
+/**
+ * The claim an errand's turn makes with its message (errands/store.ts `claimTurn`); `budget` (R4, carried K4): the post's next turn could
+ * not be paid — read by `postTurn` after the message, never written by the claim.
+ */
+type ErrandClaim = Parameters<typeof claimTurn>[1] & { budget?: "asker_share" | "asker_turns" };
 
 /**
  * An errand run's last look before its post (plan B2b; T14, T16), under the conversation's row, both Agents' and now the errand's: only
@@ -833,7 +843,15 @@ async function errandRefusal(
   // posted: the run marked `errand_ended`, the thread settled with that fuse (never `expired`), X's final owed at the frozen endpoint and
   // queued when X has no run in S (`settleAtPost`); its counts handed back for `errand_thread_turns`. Decided before a changed note, as the
   // lifetime was (S0b fix round 2, item B).
-  if (lifted && e.state === "open") {
+  // R4, carried K4 (D2's pre-emption: privacy → BUDGET → the fuse): X's lifted step across owners, its next turn Y's answer — whether B's
+  // number and A's share would admit it now (`routed.nextAdmissible`, the `AskerAdmissible` seam). Refused: this step, admitted, still posts
+  // (an admitted answer runs to its end) and the thread ends at it with the budget's sentence (engine.ts `stopForBudget`) — the fuse below
+  // is then not read (its sentence would not be the first that applies).
+  const nextUnpaid =
+    lifted && e.state === "open" && side === "initiator" && e.ownerId !== e.targetOwnerId && routed?.nextAdmissible !== undefined
+      ? await routed.nextAdmissible(t, e, new Date(clock))
+      : "ok";
+  if (lifted && e.state === "open" && nextUnpaid === "ok") {
     const fuse = pastLifetime(e, config.errands.lifetimeHours, clock) ? "fuse_hours" : fuseReached(e, turns) ? "fuse_turns" : null;
     if (fuse !== null) {
       await mark("errand_ended");
@@ -859,6 +877,8 @@ async function errandRefusal(
     idle: false,
     // Milestone 2, R3 (D2): the route's counters, written by the claim itself (store.ts `claimTurn`) — once steps are built, with a route.
     ...(lifted && routed !== undefined ? { counters: routeCounters(routed, side) } : {}),
+    // (R4, carried K4: the next turn unpaid — for `postTurn`, after the message.)
+    ...(nextUnpaid !== "ok" ? { budget: nextUnpaid } : {}),
   };
 }
 

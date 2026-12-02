@@ -66,12 +66,27 @@ export interface TurnPosted {
   queued: QueuedTurn | null;
   /** Milestone 2 (R3, D3): the thread finished at this post — its counts, for `errand_thread_turns` (numbers only). */
   thread?: ThreadTurns;
+  /**
+   * Milestone 2 (R4, carried K4; D2): the thread ENDED at this post because its next turn could not be paid (`stopForBudget`) — what
+   * `endErrand` ended, for after commit. The posting run itself is not among the runs it marked (its post stands: the caller unmarks it).
+   */
+  ended?: EndedRuns | null;
 }
 
 // ---------- milestone 2, R3: routing at the post (D2), the far fuse (D3), consulting an owner (D4)
 
-/** How a thread finished at a post (R3): settled by a confident outcome, provisionally (D2), or by the far fuse (D3). */
-export type ThreadOutcome = "done" | "provisional" | "fuse_turns" | "fuse_hours";
+/**
+ * How a thread finished at a post (R3): settled by a confident outcome, provisionally (D2), or by the far fuse (D3); or (R4, carried K4)
+ * ended because its next turn could not be paid (`budget`, D2's pre-emption).
+ */
+export type ThreadOutcome = "done" | "provisional" | "fuse_turns" | "fuse_hours" | "budget";
+
+/**
+ * Milestone 2 (R4, carried K4; D2's pre-emption, §5): whether the thread's NEXT turn could be admitted now — for X's step, Y's answer
+ * under B's number and A's share (the `AskerAdmissible` seam, S5's limits). `ok`, or the cause it would be refused for. Asked at X's post,
+ * under its locks, after privacy and before the fuse: the post itself was admitted and may finish.
+ */
+export type NextAdmissible = (t: Tx, e: ErrandRow, now: Date) => Promise<"ok" | "asker_share" | "asker_turns">;
 /** `errand_thread_turns {outcome, x, y}` (D3: every finished thread, numbers only): how, and each side's turns. */
 export interface ThreadTurns {
   outcome: ThreadOutcome;
@@ -89,6 +104,8 @@ export interface RoutedPost {
   consulted?: boolean;
   /** Required (fix round 1, finding 5): a routed post of Y's that consults never commits without B's line. */
   asksYou: (t: Tx, errandId: string, seq: number) => Promise<unknown>;
+  /** R4, carried K4: the next turn's budget at the post (`NextAdmissible`); absent: not asked. */
+  nextAdmissible?: NextAdmissible;
 }
 
 /** D2: a side's unanswered consultations that settle the thread provisionally. A rule of the design, not a configured number. */
@@ -121,6 +138,13 @@ export const pastLifetime = (e: Pick<ErrandRow, "openedAt">, lifetimeHours: numb
  * D3 at the queue's and the admission's statements (R3; for the port's `ADMITTED` and the sweep — their writers wire it): SQL on errands
  * row `e`, the fuse not reached and the 72 hours not passed, `cap` and `hours` parameter references (`$n::int`).
  */
+/**
+ * D3 (R4, carried K4): which far fuse an open thread has met — 72 hours from `opened_at` first (on `now`, read by the caller after its last
+ * lock), then either side's counted acts at `cap` — or null. What the admission, the queue and the post settle with (`settleAtPost`).
+ */
+export const fuseMet = (e: Pick<ErrandRow, "openedAt" | "initiatorFuse" | "targetFuse">, cap: number, lifetimeHours: number, now = Date.now()): "fuse_hours" | "fuse_turns" | null =>
+  pastLifetime(e, lifetimeHours, now) ? "fuse_hours" : fuseReached(e, cap) ? "fuse_turns" : null;
+
 export const fuseOpenSql = (cap: string, hours: string): string =>
   `(e.initiator_fuse < ${cap} and e.target_fuse < ${cap} and (e.opened_at is null or e.opened_at + make_interval(hours => ${hours}) > clock_timestamp()))`;
 
@@ -147,6 +171,26 @@ export async function settleAtPost(
 }
 
 /**
+ * R4, carried K4 (D2's pre-emption, §5: "the thread ends with `share_self` / `stopped_b`, never mid-answer"): an open thread whose next
+ * turn — Y's answer, under B's number and A's share — could not be admitted ends at the post that found it, in the post's transaction
+ * (the caller holds S's row, both Agents' and the errand's): `unavailable` with that cause (`endErrand`, `end_seq` frozen; A's line
+ * `share_self`), B told `stopped_b`, and both finals owed at the frozen endpoint (D12: one per owner, admitted on an ended errand; Y's never
+ * run before R5) — X's queued when X has no run in S. Null when it no longer ends.
+ */
+export async function stopForBudget(
+  t: Tx,
+  e: ErrandRow,
+  cause: "asker_share" | "asker_turns",
+  clamp: QueueClamp,
+): Promise<{ queued: QueuedTurn | null; ended: EndedRuns | null; thread: ThreadTurns } | null> {
+  const ended = await endErrand(t, e.id, "unavailable", { cause, line: "share_self" });
+  if (ended === null) return null;
+  await addDelivery(t, { errandId: e.id, ownerId: e.targetOwnerId, agentId: e.targetId, kind: "line", code: "stopped_b" });
+  if (e.ownerId !== e.targetOwnerId) await oweFinal(t, e.id, "target");
+  return { queued: await oweFinals(t, e.id, clamp), ended, thread: { outcome: "budget", x: e.initiatorTurns, y: e.targetTurns } };
+}
+
+/**
  * A turn's post (plan B7a; v2 §3.3), in the post's transaction, right after its message was stored under its claim (`claimTurn`, which
  * found its row): the caller holds S's row, both Agents' rows (`lockAgentsOf`) and the errand's. When both sides have reached
  * `turnsPerSide` the thread settles (`settleErrand`: `done`, listening until `lifetimeHours` after it opened) and X's final report is owed
@@ -170,18 +214,25 @@ export async function postTurn(
   claim: { errandId: string; turn: number; side?: Side },
   config: { errands: { turnsPerSide: number; lifetimeHours: number; routeGrace?: number } },
   clamp: QueueClamp = {},
-  routed?: RoutedPost & { seq: number },
+  routed?: RoutedPost & { seq: number; budget?: "asker_share" | "asker_turns" },
 ): Promise<TurnPosted> {
   const e = await lockErrand(t, claim.errandId);
   const posted: TurnPosted = { errandId: claim.errandId, n: claim.turn, settled: false, queued: null };
   if (!e || e.state !== "open") return posted;
   const cap = config.errands.turnsPerSide;
   if (reportsBuilt(clamp.built)) {
+    // R4, carried K4 (D2's pre-emption: privacy → budget → the fuse): the post's next turn could not be paid (found under the post's locks,
+    // `NextAdmissible`) — this post, admitted, stands; the thread ends here with the budget's sentence, before the fuse is read.
+    if (routed?.budget !== undefined && claim.side !== undefined) {
+      const stopped = await stopForBudget(t, e, routed.budget, clamp);
+      return stopped === null ? posted : { ...posted, queued: stopped.queued, ended: stopped.ended, thread: stopped.thread };
+    }
     const routing = routed !== undefined && claim.side !== undefined ? routed : undefined;
     const grace = config.errands.routeGrace;
     if (routing !== undefined && grace === undefined) throw new Error("errands: a routed post needs ERRANDS.routeGrace");
-    const how: ThreadOutcome | null = fuseReached(e, cap)
-      ? "fuse_turns"
+    // (R4, carried K4: the 72 hours at the queue too — no turn is queued past them.)
+    const how: ThreadOutcome | null = fuseMet(e, cap, config.errands.lifetimeHours) !== null
+      ? fuseMet(e, cap, config.errands.lifetimeHours)
       : routing === undefined
         ? null
         : e.initiatorConsults >= CONSULTS_SETTLE || e.targetConsults >= CONSULTS_SETTLE
@@ -501,12 +552,14 @@ export const runEnded = (async (
   run: RunErrand & { id?: string },
   end: RunEnd,
   clamp: QueueClamp = {},
-  config?: { errands: { lateReports: number } },
-): Promise<RunEndedResult> => {
+  config?: { errands: { lateReports: number; lifetimeHours?: number } },
+): Promise<RunEndedResult & { thread?: ThreadTurns }> => {
   const e = await lockErrand(t, run.errandId);
   if (!e) return { queued: null, ended: null };
   let queued: QueuedTurn | null = null;
   let ended: EndedRuns | null = null;
+  // (R4, carried K4: a thread settled here at a fuse — its counts, for the caller's `errand_thread_turns` after commit.)
+  let thread: ThreadTurns | undefined;
   // Only a run recorded `done` wrote what it was for (its post, or — the caller's durable evidence — its report's row: port-impl.ts
   // `errandAfterEnd`). A `stopped` one may have stopped before any output (fix round 1, ruling f): it goes by the rules below, whose
   // checks of the errand (a turn still due, an opening not yet stored) leave alone whatever a stopped run did write.
@@ -527,6 +580,16 @@ export const runEnded = (async (
       case "step":
       case "answer": {
         if (e.state !== "open" || e.nextSide !== run.side) break;
+        // R4, carried K4 (D3: "no turn is admitted, queued or posted" past a fuse): lifted, a turn still due on a thread past either fuse is
+        // not queued again — the thread settles with that fuse here, both finals owed (`settleAtPost`).
+        const hours = config?.errands.lifetimeHours;
+        const fuse = reportsBuilt(clamp.built) && hours !== undefined ? fuseMet(e, clamp.turnsPerSide ?? 1, hours) : null;
+        if (fuse !== null) {
+          const settled = await settleAtPost(t, e, fuse, { errands: { lifetimeHours: hours! } }, clamp);
+          queued = settled?.queued ?? null;
+          if (settled) thread = settled.thread;
+          break;
+        }
         const ownerSpoke = end.status === "cancelled" && end.error === "owner_spoke";
         const r = await again(ownerSpoke ? { free: true } : {});
         if (r === "spent") await lost();
@@ -603,7 +666,7 @@ export const runEnded = (async (
   if (ended !== null && (run.step !== "report" || run.report === "interim") && !xCannot) queued ??= await oweFinals(t, e.id, clamp);
   const conversationId = run.step === "opening" ? e.ownConversationId : e.conversationId;
   if (conversationId !== null) queued ??= await takeOwed(t, { agentId: run.side === "initiator" ? e.initiatorId : e.targetId, conversationId }, clamp);
-  return { queued, ended };
+  return thread === undefined ? { queued, ended } : { queued, ended, thread };
 }) satisfies RunEnded;
 
 /**

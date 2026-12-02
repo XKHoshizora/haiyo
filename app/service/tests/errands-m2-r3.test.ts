@@ -399,7 +399,8 @@ describe("R3 fix round 1, findings 1 and 6: through the worker (FAIL until the p
     expect((await errandOf(th.errand.id)).state).toBe("done");
   });
 
-  test.fails("W2 (finding 6): a thread 73 hours from opened_at admits no turn — the model is never called", async () => {
+  // (R4, carried K4: the fuses at admission — this test passes since; errands-m2-r4 "K4" states the rest.)
+  test("W2 (finding 6): a thread 73 hours from opened_at admits no turn — the model is never called", async () => {
     const { th, gateway, worker } = await viaWorker("w2", async () => ({ outcome: "reply", consults: false }));
     await db.query("update errands set opened_at = now() - interval '73 hours' where id = $1", [th.errand.id]);
     await worker.runOnce();

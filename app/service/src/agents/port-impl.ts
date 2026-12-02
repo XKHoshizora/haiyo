@@ -108,7 +108,7 @@ import { originOnly } from "./origin.ts";
 import { lockAgent, lockAgentsOf, type AgentRow } from "./store.ts";
 import type { ErrandsDeps, RouteChecks } from "../errands/seams.ts";
 import { basisHash, clampForbids, clampForbidsSql, clampParams, effectiveTurns, extensionsBuilt, queueClamp, type Built } from "../errands/basis.ts";
-import { closingLine, endCancelled, oweFinals, oweUnread, reportEnded, reportsBuilt, runEnded, type CancelledRun, type ThreadTurns } from "../errands/engine.ts";
+import { closingLine, endCancelled, fuseMet, oweFinals, settleAtPost, type NextAdmissible, oweUnread, reportEnded, reportsBuilt, runEnded, type CancelledRun, type ThreadTurns } from "../errands/engine.ts";
 import { guardHit, guardState, reveals, type GuardItem } from "../errands/guard.ts";
 import { addDelivery, addReport, endClosed, endErrand, lockErrand, owedSql, readErrand, reportWritten, requeueOnce, takeOwed } from "../errands/store.ts";
 import type { Judge } from "../judge/client.ts";
@@ -609,7 +609,12 @@ interface ErrandNext {
   errandId: string | null;
   queued?: QueuedTurn | null;
   ended?: EndedRuns | null;
+  /** R4, carried K4: the thread finished at a fuse here (admission, a run's end) — its counts, logged after commit (`errand_thread_turns`). */
+  thread?: ThreadTurns;
 }
+
+/** Whether `err` is a seam's "not built" (seams.ts `errandsNotBuilt`). */
+const isNotBuilt = (err: unknown): boolean => err instanceof Error && err.message === "errands: not built";
 
 /**
  * Milestone 2 (R4, carried K1; D4): B's `asks_you` line for Y's post that consults B, in the post's transaction — linked to that message's
@@ -1180,13 +1185,32 @@ export class DbAgentPort implements AgentPort {
    */
   private async errandAdmits(t: Tx, run: RunTicket, state: RunState, errand: ErrandRow | null, read: boolean): Promise<{ end: RunEnd; ended: ErrandNext | null } | null> {
     const access = await errandAccess(t, this.deps.config, run, state, errand, read, this.deps.built);
-    if (access === "ok") return null;
+    if (access === "ok") return this.fuseAtAdmission(t, run, state, errand);
     if (access === "no_access" || errand === null) return { end: ACCESS_ENDED, ended: null };
     await t.query("update agent_runs set interrupted = coalesce(interrupted, 'access_ended') where id = $1", [run.id]);
     // (A refusal by `reach`: the side by whose setting closed the way, integration part 3 item 2, `endClosed`.)
     const ended = access === "switch" ? await endErrand(t, errand.id, "unavailable", { cause: "switch" }) : await endClosed(t, errand);
     this.deps.log.info({ metric: "errand_access_ended", at: "begin", why: access }, "errand run: refused at its begin; the errand ended");
     return { end: ACCESS_ENDED, ended: { errandId: errand.id, ended } };
+  }
+
+  /**
+   * Milestone 2 (R4, carried K4; D3: "no turn is admitted, queued or posted" past the far fuse): under `lockRun`, a lifted `step` or
+   * `answer` its errand admitted, on a thread past 72 hours from `opened_at` (the clock read here, after every lock) or with either side's
+   * counted acts at `turnsPerSide`, starts no paid work: the run is marked `errand_ended` and ends before any call, and the thread settles
+   * with that fuse (engine.ts `settleAtPost`: both finals owed, X's queued when X has no run in S); its counts logged after commit. Null:
+   * it may go on (clamped, always: milestone 1's admission exactly). An answer already admitted (past this point) runs to its end.
+   */
+  private async fuseAtAdmission(t: Tx, run: RunTicket, state: RunState, errand: ErrandRow | null): Promise<{ end: RunEnd; ended: ErrandNext | null } | null> {
+    if (!reportsBuilt(this.deps.built) || errand === null || errand.state !== "open") return null;
+    if (state.errand_step !== "step" && state.errand_step !== "answer") return null;
+    const { config } = this.deps;
+    const fuse = fuseMet(errand, effectiveTurns(config.errands.turnsPerSide, this.deps.built), config.errands.lifetimeHours);
+    if (fuse === null) return null;
+    await t.query("update agent_runs set interrupted = coalesce(interrupted, 'errand_ended') where id = $1", [run.id]);
+    const settled = await settleAtPost(t, errand, fuse, config, queueClamp(config.errands.turnsPerSide, this.deps.built));
+    this.deps.log.info({ metric: "errand_fuse_admission", fuse }, "errand run: refused at its admission; the thread met its far fuse");
+    return { end: { status: "cancelled", error: "errand_ended" }, ended: { errandId: errand.id, queued: settled?.queued ?? null, ...(settled ? { thread: settled.thread } : {}) } };
   }
 
   /**
@@ -1198,6 +1222,7 @@ export class DbAgentPort implements AgentPort {
    */
   private async afterErrand(next: ErrandNext | null | undefined): Promise<void> {
     if (!next) return;
+    if (next.thread) this.threadTurns(next.thread);
     const ended = next.ended ?? null;
     const queued = next.queued ?? null;
     if (ended !== null) {
@@ -2615,7 +2640,7 @@ export class DbAgentPort implements AgentPort {
       if (posted !== null && "refused" in posted) {
         if ("stale" in posted && posted.stale) this.deps.log.info({ metric: "errand_stale_post" }, "errand run: its claim found the turn gone; nothing was posted");
         else this.deps.log.info({ metric: "social_post_refused", reason: posted.refused }, "agent run: a social reply was not posted (its access ended before the post)");
-        if ("ended" in posted && posted.ended?.thread) this.threadTurns(posted.ended.thread);
+        // (Its `thread`, when the refusal finished the thread at a fuse, is logged by `afterErrand`.)
         if ("ended" in posted) await this.afterErrand(posted.ended);
         return "refused";
       }
@@ -2640,7 +2665,7 @@ export class DbAgentPort implements AgentPort {
       // The group moved on: a judgement waiting there for a person's message is dropped (the decision would refuse that
       // message now). Nothing ever waits in the Agent's own conversation.
       if (!duplicate) this.deps.proactive?.cancelled(run.conversationId);
-      if (turn) await this.afterErrand({ errandId: turn.errandId, queued: turn.queued });
+      if (turn) await this.afterErrand({ errandId: turn.errandId, queued: turn.queued, ...(turn.ended ? { ended: turn.ended } : {}) });
       return "posted";
     } catch (err) {
       if (err instanceof AppError && REFUSED.has(err.code)) {
@@ -2667,7 +2692,12 @@ export class DbAgentPort implements AgentPort {
     const checks: RouteChecks = this.deps.errands?.routeChecks ?? (() => Promise.reject(new Error("errands: not built")));
     const route = await routeBeforePost(this.deps.db, checks, run.id, text, this.deps.built);
     if (route === undefined) return undefined;
-    return { route, ...(flags.consulted ? { consulted: true } : {}), asksYou: asksYouLine };
+    // (Carried K4, D2's pre-emption: the next turn's budget at the post — Y's answer under B's number and A's share, the admission's own
+    // seam. A seam not built answers nothing: no budget ending.)
+    const errands = this.deps.errands;
+    const nextAdmissible: NextAdmissible | undefined =
+      errands === undefined ? undefined : (t, e, now) => errands.askerAdmissible(t, this.deps.config, e, now).catch((err: unknown) => (isNotBuilt(err) ? "ok" : Promise.reject(err)));
+    return { route, ...(flags.consulted ? { consulted: true } : {}), asksYou: asksYouLine, ...(nextAdmissible ? { nextAdmissible } : {}) };
   }
 
   /** D3 (R4, carried K1): a thread finished — its counts, after commit, numbers only (`errand_thread_turns {outcome, x, y}`). */

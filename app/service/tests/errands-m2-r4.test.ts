@@ -4,8 +4,10 @@ import { createAgentPort } from "../src/agents/port-impl.ts";
 import { createAgentWorker } from "../src/agents/runtime/worker.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
-import type { Built, QueueClamp } from "../src/errands/basis.ts";
-import { runEnded } from "../src/errands/engine.ts";
+import { postAsAgent, type RoutedPost, type StepPost } from "../src/agents/conversation.ts";
+import { basisHash, type Built, type QueueClamp } from "../src/errands/basis.ts";
+import { runEnded, type NextAdmissible } from "../src/errands/engine.ts";
+import { guardState } from "../src/errands/guard.ts";
 import { errandsNotBuilt, type ErrandsDeps, type RouteChecks } from "../src/errands/seams.ts";
 import { owe, oweds, queueTurn, readErrand } from "../src/errands/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
@@ -199,6 +201,116 @@ describe("K3 (R3 finding 5): A's pending interim is served before X's step (lift
     });
     expect(next?.errand.step).toBe("step");
     expect(await oweds(db, e.errand.id)).toEqual([]);
+  });
+});
+
+describe("K4 (R3 finding 6): both fuses at admission and at queue; the next turn's budget between privacy and the fuse (lifted)", () => {
+  test("admission: a thread 72 hours from opened_at admits no turn — the model is never called; the thread settles `hours`, X's final queued, the counts logged", async () => {
+    const th = await answerQueued("k4hours");
+    await db.query("update errands set opened_at = now() - interval '73 hours' where id = $1", [th.errand.id]);
+    const r = rig(async () => ({ outcome: "reply", consults: false }));
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(r.gateway.calls).toHaveLength(0);
+    expect(await textsOf(th.s, th.y)).toEqual([]);
+    const e = await errandOf(th.errand.id);
+    expect([e.state, e.fuse, e.endReason]).toEqual(["done", "hours", null]);
+    expect(await queuedOf(th.errand.id)).toEqual([["report", "final"]]);
+    expect(metrics.filter((m) => m.metric === "errand_thread_turns")).toEqual([{ metric: "errand_thread_turns", outcome: "fuse_hours", x: 1, y: 0 }]);
+  });
+
+  test("admission: a side at the fuse (its owner's words counted it) admits no turn — no model call; settled `turns`", async () => {
+    const th = await answerQueued("k4turns", { set: { initiator_fuse: 20 } });
+    const r = rig(async () => ({ outcome: "reply", consults: false }));
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(r.gateway.calls).toHaveLength(0);
+    const e = await errandOf(th.errand.id);
+    expect([e.state, e.fuse]).toEqual(["done", "turns"]);
+  });
+
+  test("queue: a lost answer of a thread past 72 hours is not queued again — the thread settles `hours` (both finals owed)", async () => {
+    const th = await answerQueued("k4queue");
+    await db.query("update errands set opened_at = now() - interval '73 hours' where id = $1", [th.errand.id]);
+    await db.query("update agent_runs set status = 'cancelled', finished_at = now() where id = $1", [th.run]);
+    const lost = { errandId: th.errand.id, step: "answer" as const, report: null, side: "target" as const, turn: 1, revision: 0, threadSeq: 1, id: th.run };
+    await db.tx(async (t) => {
+      await lockConversation(t, th.s);
+      return runEnded(t, lost, { status: "cancelled" }, LIFT20, config());
+    });
+    const e = await errandOf(th.errand.id);
+    expect([e.state, e.fuse]).toEqual(["done", "hours"]);
+    expect(await queuedOf(th.errand.id)).toEqual([["report", "final"]]);
+    expect((await oweds(db, th.errand.id)).map((o) => [o.side, o.kind])).toEqual([
+      ["initiator", "final"],
+      ["target", "final"],
+    ]);
+  });
+
+  /** X's lifted step (turn 2) running, Y's answer 1 posted; `set` on the errand. */
+  async function stepRunning(tag: string, set: Record<string, number> = {}) {
+    const a = await signUp(app, `r4a_${tag}`);
+    const b = await signUp(app, `r4b_${tag}`);
+    const e = await seedErrand(app, { a, b, state: "open", nextSide: "initiator" });
+    const s = e.s!;
+    await say(s, e.x, "你好。", `errand:${e.errand.id}:opening`);
+    await say(s, e.y, "周六可以。", `y-${tag}`);
+    const sets = Object.entries({ initiator_turns: 1, target_turns: 1, initiator_fuse: 1, target_fuse: 1, thread_seq: 2, ...set });
+    await db.query(`update errands set ${sets.map(([k], i) => `${k} = $${i + 2}`).join(", ")}, next_side = 'initiator' where id = $1`, [e.errand.id, ...sets.map(([, v]) => v)]);
+    const q = await db.tx(async (t) => {
+      await lockConversation(t, s);
+      return queueTurn(t, e.errand.id, "initiator", "step", LIFT20);
+    });
+    if (q === "deferred") throw new Error("step not queued");
+    const basis = basisHash(await guardState(db, e.errand.id, 0));
+    await db.query("update agent_runs set status = 'running', started_at = now(), errand_thread_seq = 2, errand_basis = $2 where id = $1", [q.run.id, basis]);
+    return { e, s, a, b, run: q.run.id, basis };
+  }
+  const STEP_TEXT = "那周六中午？";
+  const postStep = (st: Awaited<ReturnType<typeof stepRunning>>, next: NextAdmissible) => {
+    const step: StepPost = { basis: st.basis, revision: 0, text: STEP_TEXT, verdict: "clean" };
+    const routed: RoutedPost = { route: { outcome: "reply", consults: false }, asksYou: async () => {}, nextAdmissible: next };
+    return db.tx((t) => postAsAgent(t, st.e.x, st.s, st.run, { text: STEP_TEXT, reasoning: "", stopped: false, truncated: false }, "k7f2ab", config(), "reply", st.e.errand.id, LIFTED, step, routed));
+  };
+
+  test("budget: X's step whose next turn (Y's answer) B's share would not admit posts — it was admitted — and the thread then ends `share_self` / `stopped_b`, both finals owed, no answer queued", async () => {
+    const st = await stepRunning("k4budget");
+    await postStep(st, async () => "asker_share");
+    expect((await textsOf(st.s, st.e.x)).map((m) => m.text)).toEqual(["你好。", STEP_TEXT]);
+    const e = await errandOf(st.e.errand.id);
+    expect([e.state, e.endReason, e.endCause]).toEqual(["ended", "unavailable", "asker_share"]);
+    const lines = await linesOf(st.e.errand.id);
+    expect(lines.map((l) => [l.owner_id === st.a.id ? "A" : "B", l.code]).sort()).toEqual([
+      ["A", "share_self"],
+      ["B", "stopped_b"],
+    ]);
+    // (Nothing queued yet: X's step run is still X's run in S, unmarked — its post stands — so X's final is taken at its end.)
+    expect((await db.query<{ interrupted: string | null }>("select interrupted from agent_runs where id = $1", [st.run])).rows[0]!.interrupted).toBeNull();
+    expect(await queuedOf(st.e.errand.id)).toEqual([]);
+    expect((await oweds(db, st.e.errand.id)).map((o) => [o.side, o.kind])).toEqual([
+      ["initiator", "final"],
+      ["target", "final"],
+    ]);
+    await db.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [st.run]);
+    const next = await db.tx(async (t) => {
+      await lockConversation(t, st.s);
+      const ran = { errandId: st.e.errand.id, step: "step" as const, report: null, side: "initiator" as const, turn: 2, revision: 0, threadSeq: 2, id: st.run };
+      return (await runEnded(t, ran, { status: "done" }, LIFT20, config())).queued;
+    });
+    expect([next?.errand.step, (await queuedOf(st.e.errand.id))]).toEqual(["final", [["report", "final"]]]);
+  });
+
+  test("budget before the fuse: a side at the fuse AND the next turn unpaid — the ending is the budget's (D2's pre-emption)", async () => {
+    const st = await stepRunning("k4first", { target_fuse: 20 });
+    await postStep(st, async () => "asker_share");
+    const e = await errandOf(st.e.errand.id);
+    expect([e.state, e.endCause, e.fuse]).toEqual(["ended", "asker_share", null]);
+  });
+
+  test("the next turn admitted: nothing of the budget — Y's answer queued as before", async () => {
+    const st = await stepRunning("k4ok");
+    await postStep(st, async () => "ok");
+    const e = await errandOf(st.e.errand.id);
+    expect([e.state, e.nextSide]).toEqual(["open", "target"]);
+    expect(await queuedOf(st.e.errand.id)).toEqual([["answer", 2]]);
   });
 });
 
