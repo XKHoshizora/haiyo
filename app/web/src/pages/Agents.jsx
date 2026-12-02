@@ -6,7 +6,7 @@ import { MODEL_GONE, commonErrorText } from "../data/errorTexts.js";
 import { EXTERNAL_COPY, formatAt, formatPoints, proactiveLevelLabel } from "../data/viewmodel.js";
 import { OTHERS_NOTICE_BUTTON, OTHERS_NOTICE_LINK, OTHERS_STATES, othersNoticeText, othersStateOf } from "../data/othersCopy.js";
 import { useOthersUse } from "./useOthersUse.js";
-import { Avatar, ConvAvatar, HeadCounts, LoadingRow, Tag, Btn, IconBtn, Notice, Reason, KV, Modal, TextLink } from "../ui/primitives.jsx";
+import { Avatar, ConvAvatar, HeadCounts, LoadingRow, Tag, Btn, IconBtn, Notice, Reason, KV, Modal, TextLink, Field } from "../ui/primitives.jsx";
 import { ListHeader, Pills } from "./ChatList.jsx";
 import { AgentForm, CHAIN_BUDGET_DEFAULT, GROUP_MENTIONS, groupMentionsQuestion, openAgentChat } from "./AgentForm.jsx";
 import { agentLevel, agentLevels, levelLabel, levelPhrase, modelLab, modelLabel, openModelChoice } from "./ModelPicker.jsx";
@@ -17,6 +17,7 @@ import { refusalText, settled, useAction } from "./useAction.js";
 import { MemoryRoom, useMemoryRoom } from "./MemoryRoom.jsx";
 import { MemoryHearsay } from "./MemoryHearsay.jsx";
 import { AgentOthersTab } from "./AgentOthers.jsx";
+import { CONNECT_ROUTES, PairingStep } from "./ConnectAgent.jsx";
 import { Plus, ChevronLeft, Pencil, Pause, Play, Trash2 } from "../icons.js";
 
 const groupMentionsLabel = (agent) => (GROUP_MENTIONS.find(([id]) => id === agent.groupMentions) ?? GROUP_MENTIONS[0])[1];
@@ -91,23 +92,76 @@ const BILLING_LABELS = { subscription: "我的订阅", key: "我自己的 API ke
 /** What the latest self-check read (§4.5). */
 const SEEN_LABELS = { subscription: "订阅", key: "API key", unknown: "还没检测到" };
 
+const encId = encodeURIComponent;
+/**
+ * The connection's own routes (W1 carried K8; proposed wire — no route exists in this branch: NEED FOR INTEGRATION, S2 / S8 / M3):
+ * - `disconnect(agentId)`: POST /api/agents/:id/external/disconnect `{}` → `{}` — 断开 (§2.2: generation raised, sockets closed, tokens void,
+ *   running runs cancelled);
+ * - `schedule(agentId, times)`: PUT /api/agents/:id/external/schedule `{times: ["HH:MM", …]}` (at most SCHEDULE_MAX; `[]` turns it off) →
+ *   `{schedule}`; 409 `owner_only` in a reduced form, 400 `too_many_times`;
+ * - `doorbell(agentId, key)`: PUT /api/agents/:id/external/doorbell `{key}` → `{rotatedAt}` — Grok's doorbell key, 更换 (§5.1), never sent back;
+ * - 重新连接 is the pairing again for this Agent (ConnectAgent.jsx `CONNECT_ROUTES`, `pair(agentId)`).
+ */
+export const CONNECTION_ROUTES = {
+  disconnect: (agentId) => request("POST", `/api/agents/${encId(agentId)}/external/disconnect`, {}),
+  schedule: (agentId, times) => request("PUT", `/api/agents/${encId(agentId)}/external/schedule`, { times }),
+  doorbell: (agentId, key) => request("PUT", `/api/agents/${encId(agentId)}/external/doorbell`, { key }),
+};
+/** 定时处理: at most this many times a day (§8.4). */
+export const SCHEDULE_MAX = 4;
+/** The card's lines (§8.3's schedule line verbatim; the rest are not in the design: for the owner's review). */
+export const CONNECTION_COPY = Object.freeze({
+  /** §8.3, exact. */
+  schedule: (agent) => `到了设定的时间，${agent} 会处理当时所有的留言，就像你按了"全部让它处理"。`,
+  scheduleMax: `一天最多 ${SCHEDULE_MAX} 个时间。`,
+  scheduleSaved: (times) => (times.length > 0 ? `定时处理已保存：${times.join("、")}。` : "已关掉定时处理。"),
+  disconnectAsk: (agent) => `断开后，${agent} 不再回复，正在回复的会取消。重新连接后才会回复。`,
+  disconnected: (agent) => `已断开。${agent} 不再回复，重新连接后才会回复。`,
+  doorbellRotated: "门铃 key 已更换。",
+  reconnected: (machine) => `已重新连接到「${machine}」。`,
+});
+
+/** Why a press of the card was refused (its route's codes), else the common sentence. */
+function connectionRefusal(error) {
+  if (error?.code === "owner_only") return EXTERNAL_COPY.ownerOnly;
+  if (error?.code === "too_many_times") return CONNECTION_COPY.scheduleMax;
+  return commonErrorText(error);
+}
+
 /**
  * The 连接 card of my external Agent (§8.4): product and version, route, the device (or 「托管在 {公司}」), 已连接 / 未连接 and 在线 / 不在线,
- * the form and why (a reduced form with §4.5's 仅主人 line), 付费方式 declared and seen (§8.2's line when they disagree), 定时处理. Only what
- * the service said is shown. `actions` — `{disconnect, reconnect, schedule}`, each `(agentId) => Promise` — are the connection's own routes:
- * none exists yet (written need of the W2 report), so no button is drawn without one.
+ * the form and why (a reduced form with §4.5's 仅主人 line), 付费方式 declared and seen (§8.2's line when they disagree), 定时处理 (local, full
+ * form, not Antigravity: at most four times a day, with §8.3's line), Grok's doorbell key (set or not, never shown; 更换), 断开 (asked first),
+ * 重新连接 (a local Agent: the pairing again). What each press came to is said, and every refusal; the record is read again after a change.
+ * `actions`: the routes (`CONNECTION_ROUTES`, or a double); `connect`: the pairing's (ConnectAgent.jsx `CONNECT_ROUTES`).
  */
-export function ConnectionCard({ agent, actions = {} }) {
+export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = CONNECT_ROUTES, pollMs = 2000 }) {
+  const { actions: store } = useStore();
   const x = agent.external;
   const local = x.family === "local";
   const hosted = x.family === "hosted";
+  const [open, setOpen] = useState(null); // null | "disconnect" | "schedule" | "doorbell" | "reconnect"
+  const [times, setTimes] = useState([]);
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState(null); // {tone, text}
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
   const company = x.processor ?? EXTERNAL_COPY.someCompany(x.productLabel);
   const state = [x.bound === undefined ? null : x.bound ? "已连接" : "未连接", local && x.online !== undefined ? (x.online ? "在线" : "不在线") : null].filter(Boolean);
   const billing = hosted
     ? `${x.productLabel} 的账号`
     : [BILLING_LABELS[x.billing], x.billingSeen ? `检测到：${SEEN_LABELS[x.billingSeen]}` : null].filter(Boolean).join(" · ");
-  // 定时处理 handles 留言, which a hosted assistant never has; not offered for Antigravity (§8.4).
+  // 定时处理 handles 留言, which a hosted assistant never has; not offered for Antigravity (§8.4); in a reduced form a tick releases nothing
+  // (§2.3: the route refuses `owner_only`), so it is not offered there either (the row says what is set).
   const scheduled = local && x.product !== "antigravity";
+  const schedulable = scheduled && x.form === "full" && typeof actions.schedule === "function";
+  const doorbelled = hosted && x.product === "grok";
   const rows = [
     ["产品", x.version ? `${x.productLabel} ${x.version}` : x.productLabel],
     ...(x.route ? [["连接方式", ROUTE_LABELS[x.route]]] : []),
@@ -116,12 +170,42 @@ export function ConnectionCard({ agent, actions = {} }) {
     ...(x.form ? [["能回复谁", <>{FORM_LABELS[x.form]}{x.formWhy && <Reason>{x.formWhy}</Reason>}</>]] : []),
     ...(billing ? [["付费方式", billing]] : []),
     ...(scheduled ? [["定时处理", x.schedule?.length ? x.schedule.join("、") : "未设定"]] : []),
+    ...(doorbelled ? [["门铃 key", x.doorbell ? "已设置" : "未设置"]] : []),
   ];
+
+  /** One press: its route, what came of it said (or why not), the record read again after a change. */
+  const press = async (work, done) => {
+    if (busy) return;
+    setBusy(true);
+    setSaid(null);
+    try {
+      const answer = await work();
+      if (!alive.current) return;
+      setSaid({ tone: "status", text: done(answer) });
+      setOpen(null);
+      store.loadAgents();
+    } catch (err) {
+      if (alive.current) setSaid({ tone: "alert", text: connectionRefusal(err) });
+    } finally {
+      if (alive.current) setBusy(false);
+    }
+  };
+  const openSchedule = () => {
+    setSaid(null);
+    setTimes(x.schedule?.length ? [...x.schedule] : ["09:00"]);
+    setOpen("schedule");
+  };
+  const saveSchedule = () => {
+    // (Each time once, in the day's order; an empty box is no time.)
+    const chosen = [...new Set(times.filter((t) => /^\d{2}:\d{2}$/.test(t)))].sort();
+    return press(() => actions.schedule(agent.id, chosen), () => CONNECTION_COPY.scheduleSaved(chosen));
+  };
   const buttons = [
-    ["schedule", "定时处理…"],
-    ["reconnect", "重新连接"],
-    ["disconnect", "断开"],
-  ].filter(([key]) => typeof actions[key] === "function");
+    ...(schedulable ? [["schedule", "定时处理…", openSchedule]] : []),
+    ...(doorbelled && typeof actions.doorbell === "function" ? [["doorbell", "更换", () => (setSaid(null), setKey(""), setOpen("doorbell"))]] : []),
+    ...(local && connect ? [["reconnect", "重新连接", () => (setSaid(null), setOpen("reconnect"))]] : []),
+    ...(typeof actions.disconnect === "function" ? [["disconnect", "断开", () => (setSaid(null), setOpen("disconnect"))]] : []),
+  ];
   return (
     <section className="connection-card" aria-label="连接">
       <h3>连接</h3>
@@ -129,14 +213,101 @@ export function ConnectionCard({ agent, actions = {} }) {
       <KV rows={rows} />
       {local && x.online === false && <p className="muted">{EXTERNAL_COPY.asleep(agent.name)}</p>}
       {x.billing === "key" && x.billingSeen === "subscription" && <Notice tone="warn">{EXTERNAL_COPY.billingMismatch(x.productLabel)}</Notice>}
-      {buttons.length > 0 && (
+      {open === "schedule" && (
+        <fieldset className="form-section connection-schedule">
+          <legend>定时处理</legend>
+          <p className="muted">{CONNECTION_COPY.schedule(agent.name)}</p>
+          {times.map((t, i) => (
+            <div className="field connection-time" key={i}>
+              <input type="time" aria-label={`时间 ${i + 1}`} value={t} onChange={(event) => setTimes((cur) => cur.map((v, j) => (j === i ? event.target.value : v)))} />
+              <Btn small onClick={() => setTimes((cur) => cur.filter((_, j) => j !== i))}>
+                {`删除 ${t || `时间 ${i + 1}`}`}
+              </Btn>
+            </div>
+          ))}
+          <p className="field-hint">{CONNECTION_COPY.scheduleMax}</p>
+          <div className="stack-actions">
+            {times.length < SCHEDULE_MAX && <Btn small onClick={() => setTimes((cur) => [...cur, "12:00"])}>添加时间</Btn>}
+            <Btn variant="primary" disabled={busy} onClick={saveSchedule}>
+              {busy ? "处理中…" : "保存"}
+            </Btn>
+            <Btn disabled={busy} onClick={() => setOpen(null)}>
+              取消
+            </Btn>
+          </div>
+        </fieldset>
+      )}
+      {open === "doorbell" && (
+        <div className="form-section connection-doorbell">
+          <Field label="新的门铃 key">
+            <input type="password" autoComplete="off" value={key} onChange={(event) => setKey(event.target.value)} />
+          </Field>
+          <div className="stack-actions">
+            <Btn
+              variant="primary"
+              disabled={busy || key.trim() === ""}
+              onClick={() =>
+                press(
+                  () => actions.doorbell(agent.id, key.trim()),
+                  () => {
+                    setKey("");
+                    return CONNECTION_COPY.doorbellRotated;
+                  },
+                )
+              }
+            >
+              {busy ? "处理中…" : "保存"}
+            </Btn>
+            <Btn disabled={busy} onClick={() => setOpen(null)}>
+              取消
+            </Btn>
+          </div>
+        </div>
+      )}
+      {open === "reconnect" && (
+        <PairingStep
+          product={x.product}
+          agentId={agent.id}
+          routes={connect}
+          pollMs={pollMs}
+          onPaired={({ machine }) => {
+            setOpen(null);
+            setSaid({ tone: "status", text: CONNECTION_COPY.reconnected(machine) });
+            store.loadAgents();
+          }}
+        />
+      )}
+      {said && (
+        <p className="field-msg" role={said.tone}>
+          {said.text}
+        </p>
+      )}
+      {buttons.length > 0 && open !== "schedule" && open !== "doorbell" && (
         <div className="stack-actions row-actions">
-          {buttons.map(([key, label]) => (
-            <Btn key={key} variant={key === "disconnect" ? "danger" : "ghost"} onClick={() => actions[key](agent.id)}>
+          {buttons.map(([id, label, onClick]) => (
+            <Btn key={id} variant={id === "disconnect" ? "danger" : "ghost"} disabled={busy} onClick={onClick}>
               {label}
             </Btn>
           ))}
         </div>
+      )}
+      {open === "disconnect" && (
+        <Modal
+          title={`断开${agent.name}？`}
+          onClose={() => setOpen(null)}
+          footer={
+            <>
+              <Btn data-autofocus onClick={() => setOpen(null)}>
+                取消
+              </Btn>
+              <Btn variant="danger" disabled={busy} onClick={() => press(() => actions.disconnect(agent.id), () => CONNECTION_COPY.disconnected(agent.name))}>
+                {busy ? "处理中…" : "确认断开"}
+              </Btn>
+            </>
+          }
+        >
+          <p>{CONNECTION_COPY.disconnectAsk(agent.name)}</p>
+        </Modal>
       )}
     </section>
   );

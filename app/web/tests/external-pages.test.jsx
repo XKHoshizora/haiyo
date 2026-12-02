@@ -8,7 +8,7 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { A1, AG1, ANN, G1, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, group, notice, runOf, syncOf, wire } from "./fixtures.js";
-import { click, flush, installBrowser, openApp, push } from "./harness.jsx";
+import { click, elapse, flush, installBrowser, openApp, push } from "./harness.jsx";
 import { StoreProvider, emptyState } from "../src/data/store.jsx";
 import { AgentCard } from "../src/pages/AgentCard.jsx";
 
@@ -464,6 +464,104 @@ describe("my external Agent's page", () => {
     await openPage(null);
     expect(inMain().queryByRole("tab", { name: "留言" })).toBeNull();
     expect(document.querySelector(".main-col").textContent).not.toContain("连接方式");
+  });
+});
+
+describe("the 连接 card's handlers (§8.4; W1 carried K8): against the design's wire, answered by a fake fetch", () => {
+  const EXT = `/api/agents/${AG1}/external`;
+  const card = () => document.querySelector('[aria-label="连接"]');
+  const inCard = () => within(card());
+
+  it("断开: asked first; then the route, what came of it, and the record read again", async () => {
+    const sent = fakeFetch({ [`POST ${EXT}/disconnect`]: {} });
+    await openPage();
+    await click(inCard().getByRole("button", { name: "断开" }));
+    expect(sent.some((s) => s.key === `POST ${EXT}/disconnect`)).toBe(false);
+    expect(document.querySelector('[role="dialog"]').textContent).toContain("断开后，小助手 不再回复，正在回复的会取消。重新连接后才会回复。");
+    await click(within(document.querySelector('[role="dialog"]')).getByRole("button", { name: "确认断开" }));
+    expect(sent.find((s) => s.key === `POST ${EXT}/disconnect`).body).toEqual({});
+    expect(card().textContent).toContain("已断开。小助手 不再回复，重新连接后才会回复。");
+  });
+
+  it("a refused 断开 says why", async () => {
+    fakeFetch({ [`POST ${EXT}/disconnect`]: { status: 500, error: "internal" } });
+    await openPage();
+    await click(inCard().getByRole("button", { name: "断开" }));
+    await click(within(document.querySelector('[role="dialog"]')).getByRole("button", { name: "确认断开" }));
+    expect(inCard().getByRole("alert")).toBeTruthy();
+  });
+
+  it("定时处理…: §8.3's line, at most four times a day, saved as chosen, and what came of it", async () => {
+    const sent = fakeFetch({ [`PUT ${EXT}/schedule`]: (body) => ({ schedule: body.times }) });
+    await openPage({ ...LOCAL, schedule: ["09:00"] });
+    await click(inCard().getByRole("button", { name: "定时处理…" }));
+    expect(card().textContent).toContain('到了设定的时间，小助手 会处理当时所有的留言，就像你按了"全部让它处理"。');
+    expect(card().textContent).toContain("一天最多 4 个时间。");
+    for (let i = 0; i < 3; i += 1) await click(inCard().getByRole("button", { name: "添加时间" }));
+    expect(inCard().getAllByLabelText(/^时间/)).toHaveLength(4);
+    expect(inCard().queryByRole("button", { name: "添加时间" })).toBeNull();
+    for (const [i, t] of ["18:00", "12:30"].entries()) fireEvent.change(inCard().getAllByLabelText(/^时间/)[i + 1], { target: { value: t } });
+    await click(inCard().getAllByRole("button", { name: /^删除/ })[3]);
+    await click(inCard().getByRole("button", { name: "保存" }));
+    expect(sent.find((s) => s.key === `PUT ${EXT}/schedule`).body).toEqual({ times: ["09:00", "12:30", "18:00"] });
+    expect(card().textContent).toContain("定时处理已保存：09:00、12:30、18:00。");
+  });
+
+  it("定时处理 emptied turns it off; a refusal (409 owner_only) says the 仅主人 line", async () => {
+    let refuse = false;
+    const sent = fakeFetch({ [`PUT ${EXT}/schedule`]: (body) => (refuse ? { status: 409, error: "owner_only" } : { schedule: body.times }) });
+    await openPage({ ...LOCAL, schedule: ["09:00"] });
+    await click(inCard().getByRole("button", { name: "定时处理…" }));
+    await click(inCard().getByRole("button", { name: /^删除/ }));
+    await click(inCard().getByRole("button", { name: "保存" }));
+    expect(sent.find((s) => s.key === `PUT ${EXT}/schedule`).body).toEqual({ times: [] });
+    expect(card().textContent).toContain("已关掉定时处理。");
+    refuse = true;
+    await click(inCard().getByRole("button", { name: "定时处理…" }));
+    await click(inCard().getByRole("button", { name: "保存" }));
+    expect(card().textContent).toContain("暂时只回复主人：还没能确认它不会读到你电脑上的私人设置。");
+  });
+
+  it("a reduced form offers 定时处理 not at all (a tick would release nothing); Antigravity and a hosted assistant neither", async () => {
+    await openPage({ ...LOCAL, form: "owner_only" });
+    expect(inCard().queryByRole("button", { name: "定时处理…" })).toBeNull();
+    cleanup();
+    await openPage({ ...LOCAL, product: "antigravity", billing: "key" });
+    expect(inCard().queryByRole("button", { name: "定时处理…" })).toBeNull();
+  });
+
+  it("Grok's doorbell key: set or not (never shown), 更换 sends the new key once and says so; empty, nothing to send", async () => {
+    const sent = fakeFetch({ [`PUT ${EXT}/doorbell`]: { rotatedAt: "2026-12-03T10:00:00.000Z" } });
+    await openPage({ product: "grok", family: "hosted", route: "mcp", form: "full", billing: "vendor", bound: true, processor: "xAI", doorbell: true });
+    expect(card().textContent).toContain("门铃 key已设置");
+    await click(inCard().getByRole("button", { name: "更换" }));
+    const box = inCard().getByLabelText("新的门铃 key");
+    expect(box.getAttribute("type")).toBe("password");
+    expect(inCard().getByRole("button", { name: "保存" }).disabled).toBe(true);
+    fireEvent.change(box, { target: { value: "sk-new" } });
+    await click(inCard().getByRole("button", { name: "保存" }));
+    expect(sent.find((s) => s.key === `PUT ${EXT}/doorbell`).body).toEqual({ key: "sk-new" });
+    expect(card().textContent).toContain("门铃 key 已更换。");
+    expect(card().textContent).not.toContain("sk-new");
+  });
+
+  it("重新连接: the pairing again for this Agent — its code, the check code, 确认 — and what came of it", async () => {
+    let polled = 0;
+    const sent = fakeFetch({
+      "POST /api/external/pairings": { code: "WXYZ6789", expiresAt: "2026-12-03T10:10:00.000Z" },
+      "GET /api/external/pairings/WXYZ6789": () => (polled++ === 0 ? { state: "waiting" } : { state: "claimed", machine: "Mei 的新电脑", os: "macOS", check: "105822", products: [{ product: "claude_code", form: "full" }] }),
+      "POST /api/external/pairings/WXYZ6789/confirm": { connectionId: "00000000-0000-4000-8000-00000000cc02" },
+    });
+    await openPage({ ...LOCAL, bound: false });
+    await click(inCard().getByRole("button", { name: "重新连接" }));
+    expect(sent.find((s) => s.key === "POST /api/external/pairings").body).toEqual({ agentId: AG1 });
+    expect(card().textContent).toContain("haiyo-connect pair WXYZ6789");
+    await elapse(2000);
+    await elapse(2000);
+    expect(card().textContent).toContain("电脑上显示的是 105822 吗？把「Mei 的新电脑 · macOS」连接到你的账号？");
+    await click(inCard().getByRole("button", { name: "确认" }));
+    expect(sent.some((s) => s.key === "POST /api/external/pairings/WXYZ6789/confirm")).toBe(true);
+    expect(card().textContent).toContain("已重新连接到「Mei 的新电脑」。");
   });
 });
 
