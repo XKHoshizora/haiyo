@@ -87,9 +87,11 @@ interface ItemRow {
   revision: number;
   state: string;
   run_id: string | null;
+  /** Its seven days are over (`expires_at` passed), read as it is locked: whatever reaches it first expires it, not only the sweep. */
+  lapsed: boolean;
 }
 const ITEM_COLUMNS = `w.id, w.agent_id, w.owner_id, w.conversation_id, w.sender_id, w.lane, w.errand_id, w.errand_step, w.errand_report, w.errand_turn,
-  w.errand_revision, w.seqs::text[] as seqs, w.revision, w.state, w.run_id`;
+  w.errand_revision, w.seqs::text[] as seqs, w.revision, w.state, w.run_id, w.expires_at <= now() as lapsed`;
 
 const errandOf = (r: Pick<ItemRow, "errand_id" | "errand_step" | "errand_report" | "errand_turn" | "errand_revision">): ErrandTuple | null =>
   r.errand_id === null ? null : { id: r.errand_id, step: r.errand_step!, report: r.errand_report, turn: r.errand_turn, revision: r.errand_revision };
@@ -196,7 +198,13 @@ export async function leaveWaiting(t: Tx, call: WaitingCall, log: Pick<FastifyBa
     }
   }
   for (let attempt = 0; attempt < 2; attempt++) {
-    const open = await openItemOf(t, call);
+    let open = await openItemOf(t, call);
+    // Past its seven days (the sweep not there yet): it expires now — its senders were promised the expiry line — and this call is a
+    // new item, never a renewal of the old one.
+    if (open !== null && open.lapsed) {
+      await expireItems(t, [open.id], "days");
+      open = null;
+    }
     if (open !== null) {
       const revision = open.revision + 1;
       if ((await addCalls(t, open.id, revision, call, seqs)) > 0) {
@@ -448,8 +456,10 @@ export async function releaseWaiting(
       out.push({ id: s.id, outcome: "stale", runId: null });
       continue;
     }
-    if (it.errand_id !== null && !(await errandLive(t, it.errand_id))) {
-      await expireItems(t, [it.id], "errand");
+    // Its deadlines, under its lock: past its seven days, or its errand no longer listening → expired, never released.
+    const errandOver = it.errand_id !== null && !(await errandLive(t, it.errand_id));
+    if (errandOver || it.lapsed) {
+      await expireItems(t, [it.id], errandOver ? "errand" : "days");
       out.push({ id: s.id, outcome: "expired", runId: null });
       continue;
     }
@@ -525,6 +535,11 @@ async function startRelease(t: Tx, itemId: string): Promise<Announced | null> {
   );
   const it = rows[0];
   if (it === undefined) return null;
+  // A pending errand item whose errand stopped listening meanwhile: expired now (its marker cleared), never started after the end.
+  if (it.errand_id !== null && !(await errandLive(t, it.errand_id))) {
+    await expireItems(t, [it.id], "errand");
+    return null;
+  }
   const busy = await t.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running') limit 1", [it.agent_id, it.conversation_id]);
   if ((busy.rowCount ?? 0) > 0) return null;
   const seqs = it.authorised.map(Number);
@@ -695,11 +710,30 @@ export async function expireWaiting(t: Tx): Promise<number> {
 }
 
 /**
- * S2's sweep of the 留言: the expiry (`expireWaiting`) in one transaction, then each pair with a released item still pending and no
- * active run: its run made (`startPendingIn`) under its conversation's row. What was made, to announce after commit.
+ * The recovery of released items whose run ENDED without its end reaching `settleWaitingRun` (a pause's or a deletion's bulk cancel, an
+ * operator's stop, a process that died between the end and its hook): each such run settled now as its end would have — `done` →
+ * handled, anything else → the item waits again with 重试 (`reopen`). Never a claim left `claimed` for good. How many items it settled.
+ */
+export async function settleEndedRuns(t: Tx): Promise<number> {
+  const { rows } = await t.query<{ run_id: string; status: "done" | "failed" | "stopped" | "cancelled" }>(
+    `select distinct w.run_id, r.status from external_waiting w join agent_runs r on r.id = w.run_id
+      where w.state = 'claimed' and r.status in ('done', 'failed', 'stopped', 'cancelled') order by w.run_id`,
+  );
+  let settled = 0;
+  for (const r of rows) settled += await settleWaitingRun(t, r.run_id, r.status);
+  return settled;
+}
+
+/**
+ * S2's sweep of the 留言: the claims of ended runs settled (`settleEndedRuns`) and the expiry (`expireWaiting`) in one transaction, then
+ * each pair with a released item still pending and no active run: its run made (`startPendingIn`) under its conversation's row. What was
+ * made, to announce after commit.
  */
 export async function sweepWaiting(db: Db): Promise<{ expired: number; started: Announced[] }> {
-  const expired = await db.tx((t) => expireWaiting(t));
+  const expired = await db.tx(async (t) => {
+    await settleEndedRuns(t);
+    return expireWaiting(t);
+  });
   const { rows } = await db.query<{ agent_id: string; conversation_id: string }>(
     `select distinct w.agent_id, w.conversation_id from external_waiting w
       where w.state = 'claimed' and w.run_id is null

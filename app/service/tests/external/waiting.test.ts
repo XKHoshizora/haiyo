@@ -11,6 +11,7 @@ import {
   receiptsFor,
   releaseAllNow,
   releaseWaiting,
+  settleEndedRuns,
   settleWaitingRun,
   startPendingIn,
   WAITING_COPY,
@@ -649,6 +650,52 @@ describe("expiry: never silently unanswered", () => {
     });
   });
 
+  it("the seven days are checked under the item's lock, not only by the sweep: a release of a lapsed item expires it (no run, the sender reads the expiry line); a call for a lapsed item expires it and opens a NEW item, never renewing it", async () => {
+    const w = await world();
+    await withExt(async (t) => {
+      const a = await say(t, w.g, w.mia.id);
+      await leaveWaiting(t, callOf(w, { seqs: [a], caller: others(w.mia) }), log);
+      const [first] = await itemsOf(t, w.x.id);
+      await t.query("update external_waiting set expires_at = now() - interval '1 second' where id = $1", [first!.id]);
+      const b = await say(t, w.g, w.mia.id);
+      await leaveWaiting(t, callOf(w, { seqs: [b], caller: others(w.mia) }), log);
+      expect((await itemsOf(t, w.x.id)).map((i) => [i.id === first!.id, i.state, i.why, i.revision, i.calls])).toEqual([
+        [true, "expired", "days", 1, [a]],
+        [false, "open", null, 1, [b]],
+      ]);
+      expect((await receiptsFor(t, w.mia.id, w.g)).map((r) => [r.seq, r.state])).toEqual([
+        [a, "expired"],
+        [b, "waiting"],
+      ]);
+      const second = (await itemsOf(t, w.x.id))[1]!;
+      await t.query("update external_waiting set expires_at = now() - interval '1 second' where id = $1", [second.id]);
+      expect(await release(t, w, SUBSCRIPTION, [{ id: second.id, revision: 1 }])).toEqual({ items: [{ id: second.id, outcome: "expired", runId: null }], queued: [] });
+      expect((await t.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2", [w.x.id, w.g])).rowCount).toBe(0);
+      expect((await receiptsFor(t, w.mia.id, w.g)).map((r) => r.state)).toEqual(["expired", "expired"]);
+    });
+  });
+
+  it("a claim whose run ended without its end reaching the 留言 (a pause's bulk cancel) is settled by the sweep's recovery: cancelled → waits again with 重试; done → handled — never claimed for good", async () => {
+    const w = await world();
+    await withExt(async (t) => {
+      const a = await say(t, w.g, w.mia.id);
+      const b = await say(t, w.g, w.ned.id);
+      await leaveWaiting(t, callOf(w, { seqs: [a], caller: others(w.mia) }), log);
+      const [mias] = await itemsOf(t, w.x.id);
+      const run1 = (await release(t, w, SUBSCRIPTION, [{ id: mias!.id, revision: 1 }])).queued[0]!.run.id;
+      await t.query("update agent_runs set status = 'cancelled', finished_at = now() where id = $1", [run1]);
+      expect(await settleEndedRuns(t)).toBe(1);
+      expect(await itemsOf(t, w.x.id)).toMatchObject([{ id: mias!.id, state: "open", revision: 2, run: null, failed: run1 }]);
+      await leaveWaiting(t, callOf(w, { seqs: [b], caller: others(w.ned) }), log);
+      const neds = (await itemsOf(t, w.x.id))[1]!;
+      const run2 = (await release(t, w, SUBSCRIPTION, [{ id: neds.id, revision: 1 }])).queued[0]!.run.id;
+      await t.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [run2]);
+      expect(await settleEndedRuns(t)).toBe(1);
+      expect((await itemsOf(t, w.x.id)).map((i) => i.state)).toEqual(["open", "handled"]);
+      expect(await settleEndedRuns(t)).toBe(0);
+    });
+  });
+
   it("an append moves the expiry to seven days after the newest call", async () => {
     const w = await world();
     await withExt(async (t) => {
@@ -699,6 +746,28 @@ describe("errand items: the identity kept, released unchanged; expired with the 
       expect(await itemsOf(t, w.x.id)).toMatchObject([{ state: "expired", why: "errand" }]);
       expect(await marker(t, e.errand.id)).toBeNull();
       expect(await receiptsFor(t, w.mia.id, e.s!)).toEqual([{ seq, agentId: w.x.id, state: "expired", text: WAITING_COPY.expiredErrand("外接助手") }]);
+    });
+  });
+
+  it("released while X's run there is active (pending), and its errand stops listening before that run ends: when it ends nothing starts — the item expires (`errand`)", async () => {
+    const w = await world();
+    await withExt(async (t) => {
+      const { e } = await lateReport(t, w);
+      const [item] = await itemsOf(t, w.x.id);
+      const busy = (
+        await t.query<{ id: string }>(
+          `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, covers_seq, triggered_by, caller_id, lane)
+           values ('reply', $1, $2, $3, 'queued', 1, 'human', $3, 'own') returning id`,
+          [e.s!, w.x.id, w.owner.id],
+        )
+      ).rows[0]!.id;
+      expect((await release(t, w, SUBSCRIPTION, [{ id: item!.id, revision: 1 }])).items[0]!.outcome).toBe("pending");
+      await t.query("update errands set listening_until = now() - interval '1 second' where id = $1", [e.errand.id]);
+      await t.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [busy]);
+      await lockConversation(t, e.s!);
+      expect(await startPendingIn(t, w.x.id, e.s!)).toBeNull();
+      expect(await itemsOf(t, w.x.id)).toMatchObject([{ state: "expired", why: "errand", run: null }]);
+      expect((await t.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and id <> $3", [w.x.id, e.s!, busy])).rowCount).toBe(0);
     });
   });
 
