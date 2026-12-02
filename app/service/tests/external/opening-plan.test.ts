@@ -1,6 +1,6 @@
 import pg from "pg";
 import { describe, expect, it } from "vitest";
-import { profileOf } from "../../src/agents/external/profile.ts";
+import { profileOf, type ExternalProfile } from "../../src/agents/external/profile.ts";
 import { createAgentPort, type DbAgentPort } from "../../src/agents/port-impl.ts";
 import type { RunTicket } from "../../src/agents/runtime/port.ts";
 import type { Config } from "../../src/config.ts";
@@ -10,8 +10,9 @@ import { errandsNotBuilt, type ErrandsDeps } from "../../src/errands/seams.ts";
 import { queueTurn } from "../../src/errands/store.ts";
 import { insertMessage } from "../../src/messages/model.ts";
 import { hermetic } from "../errands-b-config.ts";
-import { signUp } from "../helpers/actors.ts";
-import { SITE_ENV } from "../helpers/agents.ts";
+import { api, signUp } from "../helpers/actors.ts";
+import { mustCreateAgent, SITE_ENV } from "../helpers/agents.ts";
+import { MULTIPART, multipart } from "../helpers/multipart.ts";
 import { testDatabaseUrl } from "../helpers/env.ts";
 import { seedErrand } from "../helpers/errands.ts";
 import { useApp } from "../helpers/harness.ts";
@@ -30,9 +31,10 @@ function port(): DbAgentPort {
   return createAgentPort({ db: pool, config, blobs, realtime: app.realtime, conversations, reads, log: quiet, errands });
 }
 let n = 0;
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgAAACAAAB4iG8MwAAAABJRU5ErkJggg==", "base64");
 
 /** A drafting errand of A's X toward Y, its instruction recorded, its opening queued: the run's ticket. */
-async function opening(external: boolean): Promise<RunTicket & { instruction: string }> {
+async function opening(external: boolean): Promise<RunTicket & { instruction: string; people: string[] }> {
   const a = await signUp(app, `exop${++n}x${Math.floor(Math.random() * 1e6)}`);
   const e = await seedErrand(app, { a });
   await db.query("update agents set model_source = 'site', site_model_id = 'fast', provider_id = null, provider_model = null, persona = 'A careful helper.' where principal_id = any($1::uuid[])", [[e.x, e.y]]);
@@ -58,7 +60,24 @@ async function opening(external: boolean): Promise<RunTicket & { instruction: st
   );
   const q = await db.tx((t) => queueTurn(t, e.errand.id, "initiator", "opening"));
   if (q === "deferred") throw new Error("the opening stayed owed");
-  return { id: q.run.id, agentId: e.x, ownerId: a.id, conversationId: e.own, instruction };
+  return { id: q.run.id, agentId: e.x, ownerId: a.id, conversationId: e.own, instruction, people: [a.id, e.x, e.y] };
+}
+
+/**
+ * `text` with the names of `people` (A, X, Y of one errand: each one's name and handle) put as their role: two errands made alike differ in
+ * nothing else, so the texts of their plans are compared byte for byte once their people are named alike.
+ */
+async function neutral(text: string, people: readonly string[]): Promise<string> {
+  const { rows } = await db.query<{ id: string; name: string | null; handle: string | null }>(
+    "select p.id, p.display_name as name, p.handle from principals p where p.id = any($1::uuid[])",
+    [[...people]],
+  );
+  let out = text;
+  people.forEach((id, i) => {
+    const r = rows.find((x) => x.id === id)!;
+    for (const s of [r.handle, r.name].filter((x): x is string => typeof x === "string" && x.length > 0)) out = out.split(s).join(`<person ${i}>`);
+  });
+  return out;
 }
 
 describe("an external Agent's errand opening (I2)", () => {
@@ -85,6 +104,90 @@ describe("an external Agent's errand opening (I2)", () => {
     if (!("call" in prepared)) throw new Error(`not begun: ${JSON.stringify(prepared)}`);
     expect(prepared.call.messages).toHaveLength(1);
     expect(JSON.stringify(prepared.call.messages[0])).toBe(JSON.stringify(planned.messages[0]));
+    // (Fix round 2, I2) And its system text, byte for byte once each errand's own people are named alike.
+    expect(await neutral(planned.system, ext.people)).toBe(await neutral(prepared.call.system, site.people));
     await p.releaseRun(site.id);
+  });
+});
+
+/** An open errand of A's X toward Y, and X's FINAL report queued (its own loader: `reportPlan`); X external or in-site. */
+async function report(external: boolean): Promise<RunTicket & { people: string[] }> {
+  const a = await signUp(app, `exrp${++n}x${Math.floor(Math.random() * 1e6)}`);
+  const e = await seedErrand(app, { a, state: "open" });
+  await db.query("update agents set model_source = 'site', site_model_id = 'fast', provider_id = null, provider_model = null, persona = 'A careful helper.' where principal_id = any($1::uuid[])", [[e.x, e.y]]);
+  if (external) await makeExternal(e.x, a.id);
+  // The thread so far (what a report reports on): X's opening message and Y's answer in their conversation S.
+  await db.tx(async (t) => {
+    await lockConversation(t, e.s!);
+    await insertMessage(t, e.s!, e.x, "text", { text: "THREAD-Q 周六有空吗？" }, `errand:${e.errand.id}:opening`);
+    await insertMessage(t, e.s!, e.y, "text", { text: "THREAD-A 周六下午可以" }, null);
+  });
+  const q = await db.tx((t) => queueTurn(t, e.errand.id, "initiator", "final"));
+  if (q === "deferred") throw new Error("the report stayed owed");
+  const { rows } = await db.query<{ conversation_id: string }>("select conversation_id from agent_runs where id = $1", [q.run.id]);
+  return { id: q.run.id, agentId: e.x, ownerId: a.id, conversationId: rows[0]!.conversation_id, people: [a.id, e.x, e.y] };
+}
+
+async function makeExternal(agentId: string, ownerId: string): Promise<void> {
+  await db.query("update agents set producer = 'external', model_source = null, site_model_id = null where principal_id = $1", [agentId]);
+  const c = await db.query<{ id: string }>("insert into external_connections (owner_id, kind, machine, public_key) values ($1, 'connector', 'laptop', 'pk') returning id", [ownerId]);
+  await db.query("insert into external_agents (agent_id, connection_id, product, family, route, billing, billing_seen, form) values ($1, $2, 'claude_code', 'local', 'cli', 'key', 'key', 'full')", [agentId, c.rows[0]!.id]);
+}
+
+/** The site model `fast` as a profile (its room, output and media): the plan of the same rows must be the same request. */
+const FAST = (JSON.parse(SITE_ENV.SITE_MODELS) as Array<{ id: string; contextTokens: number; maxOutputTokens: number; vision: boolean; pdf: boolean }>).find((m) => m.id === "fast")!;
+const FAST_PROFILE: ExternalProfile = { contextTokens: FAST.contextTokens, vision: FAST.vision, pdf: FAST.pdf, call: { maxOutputTokens: FAST.maxOutputTokens } };
+
+describe("planner parity (fix round 2, I2): an external run is planned as the in-site run of the same rows", () => {
+  it("an errand's REPORT: the same turns and the same system text as the in-site report", async () => {
+    const p = port();
+    const ext = await report(true);
+    const planned = await p.planRun(ext, profileOf("claude_code"));
+    if (!planned.planned) throw new Error(`not planned: ${JSON.stringify(planned)}`);
+    const site = await report(false);
+    await db.query("update agent_runs set status = 'running', started_at = now() where id = $1", [site.id]);
+    const prepared = await p.begin(site);
+    if (!("call" in prepared)) throw new Error(`not begun: ${JSON.stringify(prepared)}`);
+    expect(JSON.stringify(planned.messages) + planned.system).toContain("周六下午可以");
+    expect(await neutral(JSON.stringify(planned.messages), ext.people)).toBe(await neutral(JSON.stringify(prepared.call.messages), site.people));
+    expect(await neutral(planned.system, ext.people)).toBe(await neutral(prepared.call.system, site.people));
+    await p.releaseRun(site.id);
+  });
+
+  it("an owner's message with an ATTACHMENT, planned in-site and then (the Agent external) from a profile equal to the site model's: the same turns, attachment included, and the same system text", async () => {
+    const p = port();
+    const owner = await signUp(app, `exat${++n}x${Math.floor(Math.random() * 1e6)}`);
+    const agent = await mustCreateAgent(app, owner, { model: { source: "site", id: "fast" }, persona: "A careful helper." });
+    const own = agent.conversationId as string;
+    const uploaded = await app.inject({
+      method: "POST",
+      url: `/api/conversations/${own}/attachments`,
+      headers: { cookie: owner.cookie, "content-type": MULTIPART },
+      payload: multipart([{ name: "file", filename: "photo.png", type: "image/png", data: PNG }]),
+    });
+    expect(uploaded.statusCode).toBe(201);
+    const sent = await api(app, owner, "POST", `/api/conversations/${own}/messages`, { attachmentId: uploaded.json().id, clientTxn: `exat-${n}` });
+    expect(sent.status).toBe(201);
+    const seq = sent.json.message.seq as number;
+    // The in-site run its send queued, begun as the worker would.
+    const queuedRun = await db.query<{ id: string }>("select id from agent_runs where agent_id = $1 and conversation_id = $2 and status = 'queued'", [agent.id, own]);
+    const site: RunTicket = { id: queuedRun.rows[0]!.id, agentId: agent.id as string, ownerId: owner.id, conversationId: own };
+    await db.query("update agent_runs set status = 'running', started_at = now() where id = $1", [site.id]);
+    const prepared = await p.begin(site);
+    if (!("call" in prepared)) throw new Error(`not begun: ${JSON.stringify(prepared)}`);
+    await p.releaseRun(site.id);
+    // The same Agent made external; a run of the same assignment planned from the site model's own numbers.
+    await makeExternal(agent.id as string, owner.id);
+    const made = await db.query<{ id: string }>(
+      `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, lane, caller_id, call_seqs, covers_seq, triggered_by)
+       values ('reply', $1, $2, $3, 'queued', 'own', $3, array[$4::bigint], $4, 'human') returning id`,
+      [own, agent.id, owner.id, seq],
+    );
+    const ext: RunTicket = { id: made.rows[0]!.id, agentId: agent.id as string, ownerId: owner.id, conversationId: own };
+    const planned = await p.planRun(ext, FAST_PROFILE);
+    if (!planned.planned) throw new Error(`not planned: ${JSON.stringify(planned)}`);
+    expect(JSON.stringify(planned.messages)).toContain("photo.png");
+    expect(JSON.stringify(planned.messages)).toBe(JSON.stringify(prepared.call.messages));
+    expect(planned.system).toBe(prepared.call.system);
   });
 });
