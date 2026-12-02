@@ -482,13 +482,40 @@ describe("S5: a limit that stops the thread (stopByLimit)", () => {
     expect((await readErrand(db, s.errand.id))!.endSeq).toBe(seq);
   });
 
-  // Written need (fix round 1 #7; store.ts `addReport`, frozen, and deliver.ts): X's final written after a limit's ending adds the generic
-  // `done` line — A reads two endings and both count errand_ended. Fails while the need stands.
-  test.fails("fix round 1 #7 (written need): after points_self, X's final written — A has one ending line", async () => {
+  // Fix round 1 #7 (S6 K4): X's final written after a limit's ending — store.ts `addReport` (frozen) still writes its generic `done` line;
+  // the outbox, which owns what A reads, drops it: A already has the ending's own line. A reads one ending, counted once.
+  test("fix round 1 #7 (S6 K4): after points_self, X's final written — A reads one ending line (points_self, then the report), errand_ended counted once", async () => {
     const s = await delivered();
     await db.tx((t) => stopByLimit(t, s.errand.id, "points", LIFTED));
     await db.tx((t) => addReport(t, { errandId: s.errand.id, side: "initiator", kind: "final", text: "（总结）" }));
+    const metrics: Array<Record<string, unknown>> = [];
+    const counting = { ...log, info: (o: Record<string, unknown>) => void metrics.push(o) } as unknown as FastifyBaseLogger;
+    await deliver({ db, log: counting, built: LIFTED }, s.errand.id);
     expect((await linesOf(s.errand.id)).filter((l) => l.owner_id === a.id)).toEqual([{ owner_id: a.id, code: "points_self" }]);
+    const toA = (await db.query<{ what: string }>(
+      `select case when d.kind = 'report' then 'report' else d.code end as what from errand_deliveries d join messages m on m.id = d.message_id
+        where d.errand_id = $1 and d.owner_id = $2 and d.kind in ('line', 'report') order by m.seq`,
+      [s.errand.id, a.id],
+    )).rows.map((r) => r.what);
+    expect(toA).toEqual(["report", "points_self"]);
+    expect(metrics.filter((m) => m.metric === "errand_ended")).toEqual([{ metric: "errand_ended", reason: "unavailable" }]);
+  });
+
+  test("S6 K4: a thread settled by the fuse, then X's final: A reads fuse_turns, never a second ending (done); an ordinary settling's final still says done", async () => {
+    const fused = await delivered();
+    await db.tx(async (t) => {
+      await lockConversation(t, fused.s!);
+      await t.query("update errands set state = 'done', fuse = 'turns', end_seq = 0 where id = $1", [fused.errand.id]);
+      await addDelivery(t, { errandId: fused.errand.id, ownerId: a.id, agentId: fused.x, kind: "line", code: "fuse_turns" });
+      await addReport(t, { errandId: fused.errand.id, side: "initiator", kind: "final", text: "（总结）" });
+    });
+    await deliver({ db, log, built: LIFTED }, fused.errand.id);
+    expect((await linesOf(fused.errand.id)).filter((l) => l.owner_id === a.id)).toEqual([{ owner_id: a.id, code: "fuse_turns" }]);
+    const plain = await delivered();
+    await db.query("update errands set state = 'done', end_seq = 0 where id = $1", [plain.errand.id]);
+    await db.tx((t) => addReport(t, { errandId: plain.errand.id, side: "initiator", kind: "final", text: "（总结）" }));
+    await deliver({ db, log, built: LIFTED }, plain.errand.id);
+    expect((await linesOf(plain.errand.id)).filter((l) => l.owner_id === a.id)).toEqual([{ owner_id: a.id, code: "done" }]);
   });
 
   test("an errand no longer live: null, nothing written", async () => {

@@ -377,6 +377,18 @@ export async function deliver(deps: DeliverDeps, errandId: string): Promise<numb
   // Errands off: nothing leaves the outbox (fix round 3, ruling 9); the rows wait, as they are.
   if (!switchedOn(deps)) return 0;
   const m2 = m2Wire(deps.built);
+  // S6 K4 (S5 re-review #7): X's final writes A's generic `done` line (store.ts `addReport`, frozen) whatever closed the thread; when A
+  // already has the closing's own line (an ending's, a stop's, the fuse's, a provisional settling's) that `done` is a second ending — never
+  // delivered nor counted: the row goes, one statement, before anything is read. As shipped nothing is added.
+  if (m2) {
+    await deps.db.query(
+      `delete from errand_deliveries d using errands e
+        where d.errand_id = $1 and e.id = d.errand_id and d.kind = 'line' and d.code = 'done' and d.message_id is null and d.owner_id = e.owner_id
+          and exists (select 1 from errand_deliveries c where c.errand_id = d.errand_id and c.owner_id = d.owner_id and c.kind = 'line'
+                        and c.code = any($2::text[]) and c.code <> 'done')`,
+      [errandId, [...CLOSING]],
+    );
+  }
   let stored = 0;
   let republished = false;
   const stuck: string[] = [];
