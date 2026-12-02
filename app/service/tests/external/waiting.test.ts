@@ -8,7 +8,7 @@ import {
   expireWaiting,
   ITEM_CALLS,
   leaveWaiting,
-  OPEN_ITEMS_FUSE,
+  listWaiting,
   receiptsFor,
   releaseAllNow,
   releaseWaiting,
@@ -16,6 +16,7 @@ import {
   settleWaitingRun,
   startPendingIn,
   WAITING_COPY,
+  WAITING_FUSE,
   waitingForEnvelope,
 } from "../../src/agents/external/waiting.ts";
 import { actOnTriggered, maybeTrigger, offerRun, type Caller, type RunLimits, type Triggered } from "../../src/agents/runs.ts";
@@ -34,13 +35,16 @@ import { scriptedGateway } from "../helpers/models.ts";
 import { hermetic } from "../errands-b-config.ts";
 
 /**
- * External Agents, task S4 — the 留言 (design 2026-12-01 revision 4, §2.6, §2.3, §8.3), through the real module (agents/external/
- * waiting.ts, migration 084) and runs.ts, asserting OUTCOMES only: the items and their calls, the owner's stored notices and what is
- * pushed after commit, the sender's receipt, the runs a release makes with their recorded rows (`external_run_asks`), refusals, expiries.
+ * External Agents, tasks S4 and S4R — the 留言 stored as CALLS (design 2026-12-01 revision 4, §2.6, §2.3, §8.3), through the real module
+ * (agents/external/waiting.ts, migration 084) and runs.ts, asserting OUTCOMES only: the call rows and their states, the owner's stored
+ * notices and what is pushed after commit, the sender's receipt, the runs a release makes with their recorded rows
+ * (`external_run_asks`), refusals, expiries — and every sequence the three S4 reviews constructed against the container model, each now
+ * impossible or harmless.
  *
  * Each test runs in ONE transaction, rolled back at the end, that adds the columns of other features' migrations a few paths read (S6's
- * `billing`, `source` admitting `external`, S1's `offered_at`, as S3's tests do). The standing is S1's: on the Agent's locked row (a mock
- * of `lockAgent` attaches `h.standings`) and in the seam's expression (`standingSql`, a JSON literal of the same map: no table).
+ * `billing`, `source` admitting `external`, S1's `offered_at`, as S3's tests do). The standing is S1's: in the seam's expression
+ * (`standingSql`, a JSON literal of `h.standings`: no table), which S4 reads under the Agent's lock; runs.ts (S3) reads it on the Agent's
+ * locked row, which a mock of `lockAgent` attaches — S1's precondition for runs.ts, not S4's (S4's own paths read the expression).
  */
 
 const h = vi.hoisted(() => ({ standings: new Map<string, unknown>(), on: false }));
@@ -96,6 +100,7 @@ function realSeam() {
 }
 const configWith = (seam: ExternalSeam | undefined, over: Partial<Config> = {}): RunLimits & Config => ({ ...app.deps.config, ...over, external: seam });
 const log = { warn: () => {} } as never;
+const after = { announce: () => {}, log: { info: () => {} }, interrupt: () => {}, tell: () => {} };
 
 let txn = 0;
 async function send(t: Tx, who: Actor, conv: string, text: string, config: RunLimits & Config): Promise<{ seq: number; triggered: Triggered }> {
@@ -138,45 +143,68 @@ const callOf = (w: World, o: { seqs: number[]; caller: Caller; conv?: string; co
   errand: o.errand ?? null,
   converted: o.converted ?? false,
 });
+/** mia's message in the group, kept as a 留言 for X: its seq and its call's id. */
+async function miaCalls(t: Tx, w: World, text = "在吗", who: Actor = w.mia): Promise<{ seq: number; id: string }> {
+  const seq = await say(t, w.g, who.id, text);
+  await leaveWaiting(t, callOf(w, { seqs: [seq], caller: others(who) }), log);
+  return { seq, id: (await callAt(t, w, seq)).id };
+}
 
-interface Item {
+interface Call {
   id: string;
+  seq: number;
   conv: string;
-  sender: string | null;
+  caller: string | null;
   lane: string;
   state: string;
-  revision: number;
-  seqs: number[];
   why: string | null;
   run: string | null;
-  failed: string | null;
+  retryOf: string | null;
   errand: string | null;
-  calls: number[];
+  errandRevision: number | null;
+  arrived: string;
+  expires: string;
 }
-/** X's items, oldest first, with every call each holds. */
-const itemsOf = async (t: Tx, agentId: string): Promise<Item[]> =>
+/** X's call rows, oldest first. */
+const callsOf = async (t: Tx, agentId: string): Promise<Call[]> =>
   (
-    await t.query<Item>(
-      `select w.id, w.conversation_id as conv, w.sender_id as sender, w.lane, w.state, w.revision, w.seqs::int[] as seqs, w.expired_why as why, w.run_id as run,
-              w.failed_run_id as failed, w.errand_id as errand,
-              array(select c.seq::int from external_waiting_calls c where c.item_id = w.id order by c.seq) as calls
-         from external_waiting w where w.agent_id = $1 order by w.created_at, w.id`,
+    await t.query<Call>(
+      `select c.id, c.seq::int as seq, c.conversation_id as conv, c.caller_id as caller, c.lane, c.state, c.expired_why as why, c.run_id as run,
+              c.retry_of as "retryOf", c.errand_id as errand, c.errand_revision as "errandRevision", c.arrived_at::text as arrived, c.expires_at::text as expires
+         from external_waiting c where c.agent_id = $1 order by c.arrived_at, c.seq, c.retry_of nulls first, c.id`,
       [agentId],
     )
   ).rows;
+/** The live row of X's call at `seq` (waiting, or the newest of its rows). */
+const callAt = async (t: Tx, w: World, seq: number): Promise<Call> => {
+  const rows = (await callsOf(t, w.x.id)).filter((c) => c.seq === seq);
+  return rows.find((c) => c.state === "waiting") ?? rows.at(-1)!;
+};
 const noticesOf = async (t: Tx, agentId: string) =>
   (await t.query<{ text: string; pushed: boolean; owner: string }>("select text, pushed, owner_id as owner from external_waiting_notices where agent_id = $1 order by created_at, id", [agentId])).rows;
 /** A run with its rows (`external_run_asks`). */
 const runOf = async (t: Tx, runId: string) =>
   (
-    await t.query<{ status: string; caller: string | null; lane: string; calls: number[]; covers: number; errand: string | null; step: string | null; asks: Array<{ seq: number; kind: string; by: string; rev: number | null; via: string }> }>(
+    await t.query<{
+      status: string;
+      caller: string | null;
+      lane: string;
+      calls: number[];
+      covers: number;
+      errand: string | null;
+      step: string | null;
+      errandRevision: number | null;
+      asks: Array<{ seq: number; kind: string; by: string; rev: number | null; via: string }>;
+    }>(
       `select r.status, r.caller_id as caller, r.lane, r.call_seqs::int[] as calls, r.covers_seq::int as covers, r.errand_id as errand, r.errand_step as step,
+              r.errand_revision as "errandRevision",
               coalesce((select json_agg(json_build_object('seq', k.seq::int, 'kind', k.kind, 'by', k.authorised_by, 'rev', k.rev, 'via', k.via) order by k.seq)
                           from external_run_asks k where k.run_id = r.id), '[]') as asks
          from agent_runs r where r.id = $1`,
       [runId],
     )
   ).rows[0]!;
+const runsOfX = async (t: Tx, w: World) => (await t.query("select id from agent_runs where agent_id = $1", [w.x.id])).rowCount;
 const refusalsOf = async (t: Tx, agentId: string) =>
   (await t.query<{ seq: number; reason: string }>("select seq::int, reason from call_refusals where agent_id = $1 order by seq", [agentId])).rows;
 async function appError(t: Tx, fn: () => Promise<unknown>): Promise<[number, string]> {
@@ -195,38 +223,44 @@ async function throwsWith(t: Tx, fn: () => Promise<unknown>): Promise<string | n
   await t.query("rollback to savepoint th");
   return err;
 }
-/** X's standing now `s` (S1's, on its locked row and in the seam's expression); null: an in-site Agent. */
+/** X's standing now `s` (S1's, in the seam's expression and on X's locked row); null: an in-site Agent. */
 const standAs = (w: World, s: ExternalStanding | null) => void (s === null ? h.standings.delete(w.x.id) : h.standings.set(w.x.id, s));
-/**
- * Releases items as the route does, X's standing `s` (on the row the route holds, and on X's locked row, which the release reads under
- * its lock): the conversations' rows are taken inside.
- */
-const release = (t: Tx, w: World, s: ExternalStanding | null, shown: Array<{ id: string; revision: number }>) => {
+/** Releases calls as the route does, X's standing `s` (on the row the route holds, and read under X's lock). */
+const release = (t: Tx, w: World, s: ExternalStanding | null, ids: string[]) => {
   standAs(w, s);
-  return releaseWaiting(t, w.owner.id, { id: w.x.id, external: s }, realSeam().seam, shown, "release");
+  return releaseWaiting(t, w.owner.id, { id: w.x.id, external: s }, realSeam().seam, ids, "release");
+};
+/** 忽略 as the route does, X's standing as it is now (subscription when none was set). */
+const dismiss = (t: Tx, w: World, ids: string[]) => {
+  if (!h.standings.has(w.x.id)) standAs(w, SUBSCRIPTION);
+  return dismissWaiting(t, w.owner.id, { id: w.x.id, external: h.standings.get(w.x.id) as ExternalStanding }, realSeam().seam, ids);
 };
 /** A schedule tick of X's, its standing `s`. */
 const releaseAll = (t: Tx, w: World, s: ExternalStanding) => {
   standAs(w, s);
   return releaseAllNow(t, w.owner.id, { id: w.x.id, external: s }, realSeam().seam, "schedule");
 };
+const fail = (t: Tx, runId: string, status = "failed") => t.query("update agent_runs set status = $2, error = case when $2 = 'failed' then 'agent_lost' end, finished_at = now() where id = $1", [runId, status]);
+const finish = (t: Tx, runId: string) => t.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [runId]);
 
-describe("a call no act covers is KEPT: an item, the owner told at once, the sender's one receipt", () => {
-  it("through runs.ts: a member's mention of a subscription Agent is an item (its caller, lane, the call), the owner's notice stored in the exact group line and pushed after commit; the sender reads the neutral receipt", async () => {
+describe("a call no act covers is KEPT: a call row, the owner told at once, the sender's one receipt", () => {
+  it("through runs.ts: a member's mention of a subscription Agent is a waiting CALL (its caller, lane, seq, its own 7 days), the owner's notice stored in the exact group line and pushed after commit; the sender reads the neutral receipt", async () => {
     const w = await world();
     const { seam, pushed } = realSeam();
     await withExt(async (t) => {
       h.standings.set(w.x.id, SUBSCRIPTION);
       const mias = await send(t, w.mia, w.g, `${w.at} 帮我查一下`, configWith(seam));
       expect(mias.triggered.runs).toEqual([]);
-      expect(await itemsOf(t, w.x.id)).toMatchObject([{ conv: w.g, sender: w.mia.id, lane: "others", state: "open", revision: 1, seqs: [mias.seq], calls: [mias.seq] }]);
+      expect(await callsOf(t, w.x.id)).toMatchObject([{ conv: w.g, caller: w.mia.id, lane: "others", state: "waiting", seq: mias.seq, run: null, retryOf: null }]);
+      const { rows } = await t.query<{ days: number }>("select extract(epoch from expires_at - arrived_at) / 86400 as days from external_waiting where agent_id = $1", [w.x.id]);
+      expect(Number(rows[0]!.days)).toBeCloseTo(7, 6);
       expect(await noticesOf(t, w.x.id)).toEqual([{ text: "米娅 在「外接的群」里找 你的 外接助手", pushed: true, owner: w.owner.id }]);
-      // Nothing is pushed inside the transaction; after commit, exactly the stored notice.
+      // Nothing is pushed inside the transaction; after commit, exactly the stored notice (of X's inbox).
       expect(pushed).toEqual([]);
-      actOnTriggered(mias.triggered, { announce: () => {}, log: { info: () => {} }, interrupt: () => {}, tell: () => {}, pushAfterCommit: seam.pushAfterCommit });
-      expect(pushed).toEqual([{ ownerId: w.owner.id, agentId: w.x.id, itemId: (await itemsOf(t, w.x.id))[0]!.id }]);
+      actOnTriggered(mias.triggered, { ...after, pushAfterCommit: seam.pushAfterCommit });
+      const noticeId = (await t.query<{ id: string }>("select id from external_waiting_notices where agent_id = $1", [w.x.id])).rows[0]!.id;
+      expect(pushed).toEqual([{ ownerId: w.owner.id, agentId: w.x.id, noticeId }]);
       expect(await receiptsFor(t, w.mia.id, w.g)).toEqual([{ seq: mias.seq, agentId: w.x.id, state: "waiting", text: "外接助手 暂时不能自动回复，已告诉 主人甲。" }]);
-      // Only the sender reads it: the owner and the other member read none.
       expect([await receiptsFor(t, w.owner.id, w.g), await receiptsFor(t, w.ned.id, w.g)]).toEqual([[], []]);
       expect(await refusalsOf(t, w.x.id)).toEqual([]);
     });
@@ -260,8 +294,8 @@ describe("a call no act covers is KEPT: an item, the owner told at once, the sen
   });
 });
 
-describe("append, overflow, the fuse, the minute", () => {
-  it("a second call of the same sender there is APPENDED (revision 2, no second notice); another sender's is its own item; another place's its own", async () => {
+describe("calls, the list's groups, overflow, the fuse, the minute, the owner's notices", () => {
+  it("a second call of the same sender there is its OWN row (nothing is appended to anything); the list groups them when read — a sender in a place, calls in numeric order; one notice per sender in the window", async () => {
     const w = await world();
     const { seam } = realSeam();
     await withExt(async (t) => {
@@ -269,17 +303,23 @@ describe("append, overflow, the fuse, the minute", () => {
       const a = await send(t, w.mia, w.g, `${w.at} 第一句`, configWith(seam));
       const b = await send(t, w.mia, w.g, `${w.at} 第二句`, configWith(seam));
       const c = await send(t, w.ned, w.g, `${w.at} 我也问`, configWith(seam));
-      expect((await itemsOf(t, w.x.id)).map((i) => [i.sender, i.revision, i.seqs])).toEqual([
-        [w.mia.id, 2, [a.seq, b.seq]],
-        [w.ned.id, 1, [c.seq]],
+      expect((await callsOf(t, w.x.id)).map((x) => [x.caller, x.seq, x.state])).toEqual([
+        [w.mia.id, a.seq, "waiting"],
+        [w.mia.id, b.seq, "waiting"],
+        [w.ned.id, c.seq, "waiting"],
       ]);
       expect(await noticesOf(t, w.x.id)).toHaveLength(2);
       expect(b.triggered.waiting ?? []).toEqual([]);
+      const groups = await listWaiting(t, w.owner.id, w.x.id);
+      expect(groups.map((g) => [g.sender?.id, g.calls.map((x) => x.seq), g.firstLine])).toEqual([
+        [w.ned.id, [c.seq], `${w.at} 我也问`],
+        [w.mia.id, [a.seq, b.seq], `${w.at} 第二句`],
+      ]);
       expect((await receiptsFor(t, w.mia.id, w.g)).map((r) => r.seq)).toEqual([a.seq, b.seq]);
     });
   });
 
-  it("an append is news to the owner once the item's last notice is older than 10 minutes: within them nothing more; after them a notice stored in the exact copy and pushed after commit", async () => {
+  it("a call after the sender's 10 minutes is news to the owner: within them nothing more; after them a notice stored in the exact copy and pushed after commit", async () => {
     const w = await world();
     const { seam, pushed } = realSeam();
     await withExt(async (t) => {
@@ -289,29 +329,32 @@ describe("append, overflow, the fuse, the minute", () => {
       expect([first.triggered.waiting?.length, soon.triggered.waiting]).toEqual([1, undefined]);
       await t.query("update external_waiting_notices set created_at = now() - interval '11 minutes' where agent_id = $1", [w.x.id]);
       const later = await send(t, w.mia, w.g, `${w.at} 过了一阵`, configWith(seam));
-      const [item] = await itemsOf(t, w.x.id);
-      expect(item).toMatchObject({ revision: 3, calls: [first.seq, soon.seq, later.seq] });
-      expect((await noticesOf(t, w.x.id)).map((n) => [n.text, n.pushed])).toEqual([
+      expect((await noticesOf(t, w.x.id)).map((x) => [x.text, x.pushed])).toEqual([
         ["米娅 在「外接的群」里找 你的 外接助手", true],
         ["米娅 在「外接的群」里找 你的 外接助手", true],
       ]);
-      actOnTriggered(later.triggered, { announce: () => {}, log: { info: () => {} }, interrupt: () => {}, tell: () => {}, pushAfterCommit: seam.pushAfterCommit });
-      expect(pushed).toEqual([{ ownerId: w.owner.id, agentId: w.x.id, itemId: item!.id }]);
+      actOnTriggered(later.triggered, { ...after, pushAfterCommit: seam.pushAfterCommit });
+      expect(pushed).toEqual([{ ownerId: w.owner.id, agentId: w.x.id, noticeId: expect.any(String) }]);
     });
   });
 
-  it("overflow: an item asks its NEWEST 20 calls; every call stays recorded (history), the receipt on each", async () => {
+  it("overflow: 23 calls of one sender all stay waiting and all are named; a release of them asks the NEWEST 20 by number (the others are released into the run's history)", async () => {
     const w = await world();
     await withExt(async (t) => {
-      const seqs: number[] = [];
-      for (let i = 0; i < ITEM_CALLS + 3; i++) {
-        const seq = await say(t, w.g, w.mia.id, `第${i}句`);
-        seqs.push(seq);
-        await leaveWaiting(t, callOf(w, { seqs: [seq], caller: others(w.mia) }), log);
-      }
-      const [item] = await itemsOf(t, w.x.id);
-      expect(item).toMatchObject({ revision: ITEM_CALLS + 3, seqs: seqs.slice(-ITEM_CALLS), calls: seqs });
+      const calls: Array<{ seq: number; id: string }> = [];
+      for (let i = 0; i < ITEM_CALLS + 3; i++) calls.push(await miaCalls(t, w, `第${i}句`));
+      expect((await callsOf(t, w.x.id)).filter((c) => c.state === "waiting")).toHaveLength(ITEM_CALLS + 3);
       expect((await receiptsFor(t, w.mia.id, w.g)).length).toBe(ITEM_CALLS + 3);
+      const out = await release(
+        t,
+        w,
+        SUBSCRIPTION,
+        calls.map((c) => c.id),
+      );
+      const run = await runOf(t, out.queued[0]!.run.id);
+      expect(run.asks.map((a) => a.seq)).toEqual(calls.slice(-ITEM_CALLS).map((c) => c.seq));
+      expect(run.covers).toBe(calls.at(-1)!.seq);
+      expect(new Set((await callsOf(t, w.x.id)).map((c) => [c.state, c.run].join()))).toEqual(new Set([`released,${out.queued[0]!.run.id}`]));
     });
   });
 
@@ -319,46 +362,42 @@ describe("append, overflow, the fuse, the minute", () => {
     const w = await world();
     await withExt(async (t) => {
       await t.query("update conversations set seq = 88 where id = $1", [w.g]);
-      const seqs: number[] = [];
-      for (let i = 0; i < ITEM_CALLS + 2; i++) {
-        const seq = await say(t, w.g, w.mia.id, `第${i}句`);
-        seqs.push(seq);
-        await leaveWaiting(t, callOf(w, { seqs: [seq], caller: others(w.mia) }), log);
-      }
-      expect([seqs[0], seqs.at(-1)]).toEqual([89, 110]);
-      const [item] = await itemsOf(t, w.x.id);
-      const out = await release(t, w, SUBSCRIPTION, [{ id: item!.id, revision: item!.revision }]);
+      const calls: Array<{ seq: number; id: string }> = [];
+      for (let i = 0; i < ITEM_CALLS + 2; i++) calls.push(await miaCalls(t, w, `第${i}句`));
+      expect([calls[0]!.seq, calls.at(-1)!.seq]).toEqual([89, 110]);
+      const listed = (await listWaiting(t, w.owner.id, w.x.id))[0]!.calls.map((c) => c.seq);
+      expect(listed).toEqual(calls.map((c) => c.seq));
+      const out = await release(
+        t,
+        w,
+        SUBSCRIPTION,
+        [...calls].reverse().map((c) => c.id),
+      );
       const run = await runOf(t, out.queued[0]!.run.id);
-      expect(run.asks.map((a) => a.seq)).toEqual(seqs.slice(-ITEM_CALLS));
-      expect(run.calls).toEqual(seqs.slice(-ITEM_CALLS));
-      expect((await t.query("select seqs::int[] as seqs from external_release_items where item_id = $1", [item!.id])).rows).toEqual([{ seqs: seqs.slice(-ITEM_CALLS) }]);
+      expect(run.asks.map((a) => a.seq)).toEqual(calls.slice(-ITEM_CALLS).map((c) => c.seq));
+      expect(run.calls).toEqual(calls.slice(-ITEM_CALLS).map((c) => c.seq));
     });
   });
 
-  it(`the far fuse: at ${OPEN_ITEMS_FUSE} open items a new one is not made for a fresh call — through runs.ts the call is a refusal row too_often for its sender, and the log says the fuse tripped; an append to an open item is still kept; a CONVERTED call (accepted already) is kept, no refusal`, async () => {
+  it(`the far fuse counts WAITING CALLS: at ${WAITING_FUSE} a fresh call is not kept — through runs.ts a refusal row too_often for its sender, and the log says the fuse tripped; a CONVERTED call (accepted already) is kept past it, no refusal`, async () => {
     const w = await world();
     const { seam, warns } = realSeam();
     await withExt(async (t) => {
       h.standings.set(w.x.id, SUBSCRIPTION);
-      const first = await send(t, w.ned, w.g, `${w.at} 先来的`, configWith(seam));
-      // 199 more open items of X, each of its own sender (the one-open-per-key index in place).
+      await send(t, w.ned, w.g, `${w.at} 先来的`, configWith(seam));
+      // 199 more waiting calls of X (seqs of their own; the one-waiting-row-per-message index in place).
       await t.query(
-        `with p as (insert into principals (kind, handle, display_name, owner_id)
-                    select 'agent', 'wf' || $6 || g, '某', $2 from generate_series(1, $5) g returning id)
-         insert into external_waiting (agent_id, owner_id, conversation_id, sender_id, lane, seqs, expires_at)
-         select $1, $2, $3, p.id, 'others', array[$4::bigint], now() + interval '7 days' from p`,
-        [w.x.id, w.owner.id, w.g, first.seq, OPEN_ITEMS_FUSE - 1, w.tag],
+        `insert into external_waiting (agent_id, owner_id, conversation_id, seq, caller_id, lane, via, receipt_to, converted, expires_at)
+         select $1, $2, $3, 100000 + g, $4, 'others', 'human', $4, false, now() + interval '7 days' from generate_series(1, $5) g`,
+        [w.x.id, w.owner.id, w.g, w.ned.id, WAITING_FUSE - 1],
       );
       const mias = await send(t, w.mia, w.g, `${w.at} 第201个`, configWith(seam));
       expect(await refusalsOf(t, w.x.id)).toEqual([{ seq: mias.seq, reason: "too_often" }]);
-      expect((await itemsOf(t, w.x.id)).filter((i) => i.sender === w.mia.id)).toEqual([]);
-      expect(warns).toEqual([expect.objectContaining({ metric: "external_waiting_fuse", open: OPEN_ITEMS_FUSE })]);
-      const again = await send(t, w.ned, w.g, `${w.at} 再补一句`, configWith(seam));
-      expect((await itemsOf(t, w.x.id)).find((i) => i.sender === w.ned.id)!.calls).toEqual([first.seq, again.seq]);
-      // A run's rows that leave it at the offer (here: mia's call, accepted before): kept as a new item past the fuse, nobody refused.
+      expect((await callsOf(t, w.x.id)).filter((c) => c.caller === w.mia.id)).toEqual([]);
+      expect(warns).toEqual([expect.objectContaining({ metric: "external_waiting_fuse", waiting: WAITING_FUSE })]);
       const late = await say(t, w.g, w.mia.id, "早先的");
       expect(await leaveWaiting(t, callOf(w, { seqs: [late], caller: others(w.mia), converted: true }), log)).toMatchObject({ outcome: "kept" });
-      expect((await itemsOf(t, w.x.id)).find((i) => i.sender === w.mia.id)).toMatchObject({ state: "open", calls: [late] });
+      expect(await callAt(t, w, late)).toMatchObject({ state: "waiting", caller: w.mia.id });
       expect(await refusalsOf(t, w.x.id)).toEqual([{ seq: mias.seq, reason: "too_often" }]);
     });
   });
@@ -376,25 +415,21 @@ describe("append, overflow, the fuse, the minute", () => {
       expect(await appendsLastMinute(t, w.mia.id)).toBe(1);
       const second = await send(t, w.mia, w.g, `${w.at} 第二句`, config);
       expect(await refusalsOf(t, w.x.id)).toEqual([{ seq: second.seq, reason: "too_often" }]);
-      expect((await itemsOf(t, w.x.id))[0]!.calls).toEqual([s1, first.seq]);
-      // A minute later it counts nothing.
-      await t.query("update external_waiting_calls set created_at = now() - interval '61 seconds' where caller_id = $1", [w.mia.id]);
+      expect((await callsOf(t, w.x.id)).map((c) => c.seq)).toEqual([s1, first.seq]);
+      await t.query("update external_waiting set arrived_at = now() - interval '61 seconds' where caller_id = $1", [w.mia.id]);
       expect(await appendsLastMinute(t, w.mia.id)).toBe(0);
     });
   });
 
-  it("the owner's notices are folded: a sender's second item within 10 minutes is stored, not pushed; past six pushed notices of the Agent in an hour the notice is the fold line, not pushed", async () => {
+  it("the owner's notices are of the Agent's inbox: one per sender per 10 minutes (a second place within them adds none); past six pushed notices of the Agent in an hour the notice is the fold line, not pushed", async () => {
     const w = await world();
     await withExt(async (t) => {
       const e = await seedErrand(app, { a: w.owner, b: w.mia, state: "open", x: w.x.id });
       const inGroup = await leaveWaiting(t, callOf(w, { seqs: [await say(t, w.g, w.mia.id)], caller: others(w.mia) }), log);
       const elsewhere = await leaveWaiting(t, callOf(w, { seqs: [await say(t, e.s!, w.mia.id)], caller: others(w.mia), conv: e.s! }), log);
       expect([inGroup, elsewhere].map((r) => r.outcome === "kept" && r.notice !== null)).toEqual([true, false]);
-      // Five more pushed notices of X in the last hour (other senders): six.
-      await t.query(
-        "insert into external_waiting_notices (item_id, owner_id, agent_id, sender_id, text, pushed) select (select id from external_waiting where agent_id = $1 limit 1), $2, $1, null, 'x', true from generate_series(1, 5)",
-        [w.x.id, w.owner.id],
-      );
+      expect(await noticesOf(t, w.x.id)).toHaveLength(1);
+      await t.query("insert into external_waiting_notices (owner_id, agent_id, sender_id, text, pushed) select $2, $1, null, 'x', true from generate_series(1, 5)", [w.x.id, w.owner.id]);
       const ned = await leaveWaiting(t, callOf(w, { seqs: [await say(t, w.g, w.ned.id)], caller: others(w.ned) }), log);
       expect(ned).toEqual({ outcome: "kept", notice: null });
       expect((await noticesOf(t, w.x.id)).at(-1)).toEqual({ text: "3 人给 你的 外接助手 留了言", pushed: false, owner: w.owner.id });
@@ -402,18 +437,19 @@ describe("append, overflow, the fuse, the minute", () => {
   });
 });
 
-describe("让它处理: exactly the items shown at the revisions shown, as the owner's recorded act", () => {
-  it("a release makes ONE run per item with the item's caller and lane, asked exactly its calls by owner_release rows signed by the owner at the revision shown; the item is claimed; the release is on record", async () => {
+describe("让它处理 names CALLS: exactly those still waiting, as the owner's recorded act", () => {
+  it("a release makes ONE run per identity with its caller and lane, asked exactly the calls named by owner_release rows signed by the owner; the calls are released into it; the release is on record; the receipt stays while it is answered", async () => {
     const w = await world();
     await withExt(async (t) => {
       const a = await say(t, w.g, w.mia.id);
       const b = await say(t, w.g, w.mia.id);
       await leaveWaiting(t, callOf(w, { seqs: [a], caller: others(w.mia) }), log);
       await leaveWaiting(t, callOf(w, { seqs: [b], caller: others(w.mia), via: "agent" }), log);
-      const [item] = await itemsOf(t, w.x.id);
-      const out = await release(t, w, SUBSCRIPTION, [{ id: item!.id, revision: 2 }]);
-      expect(out.items).toEqual([{ id: item!.id, outcome: "queued", runId: out.queued[0]!.run.id }]);
-      expect(await runOf(t, out.queued[0]!.run.id)).toEqual({
+      const ids = (await callsOf(t, w.x.id)).map((c) => c.id);
+      const out = await release(t, w, SUBSCRIPTION, ids);
+      const runId = out.queued[0]!.run.id;
+      expect(out.calls).toEqual(ids.map((id) => ({ id, outcome: "queued", runId })));
+      expect(await runOf(t, runId)).toEqual({
         status: "queued",
         caller: w.mia.id,
         lane: "others",
@@ -421,92 +457,97 @@ describe("让它处理: exactly the items shown at the revisions shown, as the o
         covers: b,
         errand: null,
         step: null,
+        errandRevision: null,
         asks: [
-          { seq: a, kind: "owner_release", by: w.owner.id, rev: 2, via: "human" },
-          { seq: b, kind: "owner_release", by: w.owner.id, rev: 2, via: "agent" },
+          { seq: a, kind: "owner_release", by: w.owner.id, rev: null, via: "human" },
+          { seq: b, kind: "owner_release", by: w.owner.id, rev: null, via: "agent" },
         ],
       });
-      expect(await itemsOf(t, w.x.id)).toMatchObject([{ state: "claimed", run: out.queued[0]!.run.id, revision: 2 }]);
-      expect((await t.query("select 1 from external_releases rl join external_release_items ri on ri.release_id = rl.id where rl.owner_id = $1 and rl.act = 'release' and ri.run_id = $2", [w.owner.id, out.queued[0]!.run.id])).rowCount).toBe(1);
-      // The receipt stays while it is being answered.
+      expect((await callsOf(t, w.x.id)).map((c) => [c.state, c.run])).toEqual([
+        ["released", runId],
+        ["released", runId],
+      ]);
+      expect((await t.query("select 1 from external_releases rl join external_waiting c on c.release_id = rl.id where rl.owner_id = $1 and rl.act = 'release' and c.run_id = $2", [w.owner.id, runId])).rowCount).toBe(2);
       expect((await receiptsFor(t, w.mia.id, w.g)).map((r) => r.state)).toEqual(["waiting", "waiting"]);
+      expect(await listWaiting(t, w.owner.id, w.x.id)).toEqual([]);
     });
   });
 
-  it("RACING APPEND: shown at revision 1, a call appended since (revision 2) is NOT released — it waits as a new open item; a call arriving while the item is claimed opens a new item and never changes the claimed one's revision", async () => {
+  it("RACING APPEND (review 1 #3): shown a, b arrives, the press names a — the run asks a alone, but is SHOWN through b; b waits on, unasked; a press naming a again finds it gone", async () => {
     const w = await world();
     await withExt(async (t) => {
-      const a = await say(t, w.g, w.mia.id);
-      await leaveWaiting(t, callOf(w, { seqs: [a], caller: others(w.mia) }), log);
-      const shown = (await itemsOf(t, w.x.id))[0]!;
-      const b = await say(t, w.g, w.mia.id);
-      await leaveWaiting(t, callOf(w, { seqs: [b], caller: others(w.mia) }), log);
-      const out = await release(t, w, SUBSCRIPTION, [{ id: shown.id, revision: shown.revision }]);
-      expect((await runOf(t, out.queued[0]!.run.id)).asks.map((x) => [x.seq, x.rev])).toEqual([[a, 1]]);
-      // Asked a alone, but SHOWN through b: the call still waiting stays in the run's history (the ask is narrowed, never the context).
-      expect(await runOf(t, out.queued[0]!.run.id)).toMatchObject({ calls: [a], covers: b });
-      // What the act is recorded as authorising, and what the claimed item asks: a alone.
-      expect((await t.query("select revision, seqs::int[] as seqs from external_release_items where item_id = $1", [shown.id])).rows).toEqual([{ revision: 1, seqs: [a] }]);
-      expect((await itemsOf(t, w.x.id))[0]!.seqs).toEqual([a]);
-      // The claimed item at 3: the split changed what it holds, so a new revision above the 2 it had (never back to the 1 shown).
-      expect((await itemsOf(t, w.x.id)).map((i) => [i.state, i.revision, i.calls])).toEqual([
-        ["claimed", 3, [a]],
-        ["open", 1, [b]],
+      const a = await miaCalls(t, w);
+      const shown = (await listWaiting(t, w.owner.id, w.x.id))[0]!.calls.map((c) => c.id);
+      const b = await miaCalls(t, w);
+      const out = await release(t, w, SUBSCRIPTION, shown);
+      expect(await runOf(t, out.queued[0]!.run.id)).toMatchObject({ calls: [a.seq], covers: b.seq, asks: [{ seq: a.seq }] });
+      expect((await callsOf(t, w.x.id)).map((c) => [c.seq, c.state])).toEqual([
+        [a.seq, "released"],
+        [b.seq, "waiting"],
       ]);
-      const c = await say(t, w.g, w.mia.id);
-      await leaveWaiting(t, callOf(w, { seqs: [c], caller: others(w.mia) }), log);
-      expect((await itemsOf(t, w.x.id)).map((i) => [i.state, i.revision, i.calls])).toEqual([
-        ["claimed", 3, [a]],
-        ["open", 2, [b, c]],
-      ]);
-      // A revision never shown, an item not open: nothing.
-      const open = (await itemsOf(t, w.x.id))[1]!;
-      expect((await release(t, w, SUBSCRIPTION, [{ id: open.id, revision: 3 }, { id: shown.id, revision: 1 }])).items.map((i) => i.outcome)).toEqual(["stale", "gone"]);
+      expect((await release(t, w, SUBSCRIPTION, shown)).calls).toEqual([{ id: a.id, outcome: "gone", runId: null }]);
     });
   });
 
   it("仅主人 binds EVERY release: in the owner_only and unconfined forms 让它处理, 全部让它处理 and a schedule tick are refused 409 owner_only and nothing changes; not bound → 409 agent_offline; 忽略 is allowed in every form", async () => {
     const w = await world();
     await withExt(async (t) => {
-      await leaveWaiting(t, callOf(w, { seqs: [await say(t, w.g, w.mia.id)], caller: others(w.mia) }), log);
-      const [item] = await itemsOf(t, w.x.id);
+      const { id } = await miaCalls(t, w);
       for (const s of [OWNER_ONLY, UNCONFINED]) {
-        expect(await appError(t, () => release(t, w, s, [{ id: item!.id, revision: 1 }]))).toEqual([409, "owner_only"]);
+        expect(await appError(t, () => release(t, w, s, [id]))).toEqual([409, "owner_only"]);
         expect(await appError(t, () => release(t, w, s, []))).toEqual([409, "owner_only"]);
         expect(await appError(t, () => releaseAll(t, w, s))).toEqual([409, "owner_only"]);
       }
-      expect(await appError(t, () => release(t, w, standing({ bound: false }), [{ id: item!.id, revision: 1 }]))).toEqual([409, "agent_offline"]);
-      expect(await itemsOf(t, w.x.id)).toMatchObject([{ state: "open", run: null }]);
+      expect(await appError(t, () => release(t, w, standing({ bound: false }), [id]))).toEqual([409, "agent_offline"]);
+      expect(await callsOf(t, w.x.id)).toMatchObject([{ state: "waiting", run: null }]);
       expect((await t.query("select 1 from external_releases where agent_id = $1", [w.x.id])).rowCount).toBe(0);
-      expect((await dismissWaiting(t, w.owner.id, w.x.id, [{ id: item!.id, revision: 1 }])).items).toEqual([{ id: item!.id, outcome: "dismissed", runId: null }]);
+      standAs(w, OWNER_ONLY);
+      expect((await dismiss(t, w, [id])).calls).toEqual([{ id, outcome: "dismissed", runId: null }]);
     });
   });
 
-  it("a schedule tick releases every open item at its revision then, by owner_schedule rows", async () => {
+  it("a schedule tick releases every call waiting at that moment, by owner_schedule rows — one run per identity: mia's now, ned's (the pair's one active run taken) pending, then made with ned as its caller", async () => {
     const w = await world();
     await withExt(async (t) => {
-      const a = await say(t, w.g, w.mia.id);
-      await leaveWaiting(t, callOf(w, { seqs: [a], caller: others(w.mia) }), log);
+      const a = await miaCalls(t, w);
+      const b = await miaCalls(t, w, "我也问", w.ned);
       const out = await releaseAll(t, w, SUBSCRIPTION);
-      expect((await runOf(t, out.queued[0]!.run.id)).asks).toEqual([{ seq: a, kind: "owner_schedule", by: w.owner.id, rev: 1, via: "human" }]);
+      expect(out.calls.map((c) => [c.id, c.outcome])).toEqual([
+        [a.id, "queued"],
+        [b.id, "pending"],
+      ]);
+      expect(await runOf(t, out.queued[0]!.run.id)).toMatchObject({ caller: w.mia.id, asks: [{ seq: a.seq, kind: "owner_schedule", by: w.owner.id, rev: null, via: "human" }] });
+      await finish(t, out.queued[0]!.run.id);
+      const later = await startPendingIn(t, w.x.id, w.g);
+      expect(await runOf(t, later!.run.id)).toMatchObject({ caller: w.ned.id, asks: [{ seq: b.seq, kind: "owner_schedule" }] });
     });
   });
 
-  it("only another owner's Agent's items are not the owner's: someone else's ids are `gone`; another owner's Agent → 404 and no release recorded; an in-site Agent (no standing, or no seam) has none", async () => {
+  it("the standing that decides is the one read UNDER the Agent's lock, not the one the route read before: full on the row the route held, 仅主人 now → 409 owner_only, nothing released", async () => {
+    const w = await world();
+    await withExt(async (t) => {
+      const { id } = await miaCalls(t, w);
+      h.standings.set(w.x.id, OWNER_ONLY);
+      expect(await appError(t, () => releaseWaiting(t, w.owner.id, { id: w.x.id, external: SUBSCRIPTION }, realSeam().seam, [id], "release"))).toEqual([409, "owner_only"]);
+      expect((await callsOf(t, w.x.id))[0]!.state).toBe("waiting");
+    });
+  });
+
+  it("only the owner's own calls: someone else's ids are `gone`; another owner's Agent → 404 and no release recorded; an in-site Agent (no standing, or no seam) has none", async () => {
     const w = await world();
     const v = await world();
     await withExt(async (t) => {
-      await leaveWaiting(t, callOf(w, { seqs: [await say(t, w.g, w.mia.id)], caller: others(w.mia) }), log);
-      const [item] = await itemsOf(t, w.x.id);
+      const { id } = await miaCalls(t, w);
       h.standings.set(v.x.id, SUBSCRIPTION);
-      expect((await releaseWaiting(t, v.owner.id, { id: v.x.id, external: SUBSCRIPTION }, realSeam().seam, [{ id: item!.id, revision: 1 }], "release")).items[0]!.outcome).toBe("gone");
-      expect(await appError(t, () => releaseWaiting(t, v.owner.id, { id: w.x.id, external: SUBSCRIPTION }, realSeam().seam, [{ id: item!.id, revision: 1 }], "release"))).toEqual([404, "not_found"]);
+      expect((await releaseWaiting(t, v.owner.id, { id: v.x.id, external: SUBSCRIPTION }, realSeam().seam, [id], "release")).calls[0]!.outcome).toBe("gone");
+      expect(await appError(t, () => releaseWaiting(t, v.owner.id, { id: w.x.id, external: SUBSCRIPTION }, realSeam().seam, [id], "release"))).toEqual([404, "not_found"]);
       expect(await appError(t, () => releaseWaiting(t, v.owner.id, { id: w.x.id, external: SUBSCRIPTION }, realSeam().seam, [], "release"))).toEqual([404, "not_found"]);
-      expect((await release(t, w, null, [{ id: item!.id, revision: 1 }])).items[0]!.outcome).toBe("gone");
-      expect((await releaseWaiting(t, w.owner.id, { id: w.x.id }, undefined, [{ id: item!.id, revision: 1 }], "release")).items[0]!.outcome).toBe("gone");
-      // A schedule tick of an in-site Agent (decided from the row held): nothing.
-      expect(await releaseAllNow(t, w.owner.id, { id: w.x.id, external: null }, realSeam().seam)).toEqual({ items: [], queued: [] });
-      expect(await itemsOf(t, w.x.id)).toMatchObject([{ state: "open" }]);
+      expect(await appError(t, () => dismissWaiting(t, v.owner.id, { id: w.x.id, external: SUBSCRIPTION }, realSeam().seam, [id]))).toEqual([404, "not_found"]);
+      expect((await release(t, w, null, [id])).calls[0]!.outcome).toBe("gone");
+      expect((await releaseWaiting(t, w.owner.id, { id: w.x.id }, undefined, [id], "release")).calls[0]!.outcome).toBe("gone");
+      expect(await releaseAllNow(t, w.owner.id, { id: w.x.id, external: null }, realSeam().seam)).toEqual({ calls: [], queued: [] });
+      expect((await dismissWaiting(t, w.owner.id, { id: w.x.id, external: null }, realSeam().seam, [id])).calls[0]!.outcome).toBe("gone");
+      expect(await callsOf(t, w.x.id)).toMatchObject([{ state: "waiting" }]);
       expect((await t.query("select 1 from external_releases where agent_id in ($1, $2)", [w.x.id, v.x.id])).rowCount).toBe(0);
     });
   });
@@ -514,77 +555,91 @@ describe("让它处理: exactly the items shown at the revisions shown, as the o
   it("paused or deleted, read under the Agent's row: 让它处理 and a schedule tick are refused 409 agent_paused / agent_deleted, nothing written", async () => {
     const w = await world();
     await withExt(async (t) => {
-      await leaveWaiting(t, callOf(w, { seqs: [await say(t, w.g, w.mia.id)], caller: others(w.mia) }), log);
-      const [item] = await itemsOf(t, w.x.id);
+      const { id } = await miaCalls(t, w);
       await t.query("update agents set paused = true where principal_id = $1", [w.x.id]);
-      expect(await appError(t, () => release(t, w, SUBSCRIPTION, [{ id: item!.id, revision: 1 }]))).toEqual([409, "agent_paused"]);
+      expect(await appError(t, () => release(t, w, SUBSCRIPTION, [id]))).toEqual([409, "agent_paused"]);
       expect(await appError(t, () => releaseAll(t, w, SUBSCRIPTION))).toEqual([409, "agent_paused"]);
       await t.query("update agents set paused = false, deleted_at = now() where principal_id = $1", [w.x.id]);
-      expect(await appError(t, () => release(t, w, SUBSCRIPTION, [{ id: item!.id, revision: 1 }]))).toEqual([409, "agent_deleted"]);
+      expect(await appError(t, () => release(t, w, SUBSCRIPTION, [id]))).toEqual([409, "agent_deleted"]);
       expect(await appError(t, () => releaseAll(t, w, SUBSCRIPTION))).toEqual([409, "agent_deleted"]);
-      expect(await itemsOf(t, w.x.id)).toMatchObject([{ state: "open", run: null }]);
+      expect(await callsOf(t, w.x.id)).toMatchObject([{ state: "waiting", run: null }]);
       expect((await t.query("select 1 from external_releases where agent_id = $1", [w.x.id])).rowCount).toBe(0);
     });
   });
 
-  it("the table binds an owner_release row to its release: on a run no release authorised, at another revision, of a seq not released, or as another act, the table itself refuses (084's trigger) — the writer passing it; the release's own pair is taken", async () => {
+  it("the table binds an owner_release row to ONE released call of its run (review 1 #7): on a run no call of which was released, of a seq not released, as another act, or for a call of ANOTHER conversation, the table itself refuses (084's trigger) — the writer passing it", async () => {
     const w = await world();
     await withExt(async (t) => {
-      const a = await say(t, w.g, w.mia.id);
-      const b = await say(t, w.g, w.mia.id);
-      await leaveWaiting(t, callOf(w, { seqs: [a], caller: others(w.mia) }), log);
-      const [item] = await itemsOf(t, w.x.id);
-      const run = (await release(t, w, SUBSCRIPTION, [{ id: item!.id, revision: 1 }])).queued[0]!.run.id;
-      // A queued run of X's no release made (in X's own conversation: the group's one active run is the released one).
+      const a = await miaCalls(t, w);
+      const b = await miaCalls(t, w);
+      const run = (await release(t, w, SUBSCRIPTION, [a.id])).queued[0]!.run.id;
+      expect((await runOf(t, run)).asks.map((x) => x.seq)).toEqual([a.seq]);
       const forged = (
         await t.query<{ id: string }>(
           `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, covers_seq, triggered_by, caller_id, lane, asker_ids, call_seqs)
-           values ('reply', $1, $2, $3, 'queued', 1, 'human', $4, 'others', array[$4::uuid], array[1::bigint]) returning id`,
-          [w.x.conversationId, w.x.id, w.owner.id, w.mia.id],
+           values ('reply', $1, $2, $3, 'queued', $4, 'human', $5, 'others', array[$5::uuid], array[$4::bigint]) returning id`,
+          [w.x.conversationId, w.x.id, w.owner.id, b.seq, w.mia.id],
         )
       ).rows[0]!.id;
-      const raw = (runId: string, conv: string, seq: number, rev: number | null, kind = "owner_release") =>
+      const raw = (runId: string, conv: string, seq: number, kind = "owner_release") =>
         t.query(
-          `insert into external_run_asks (run_id, conversation_id, seq, rev, kind, authorised_by, caller_id, lane, via) values ($1, $2, $3, $4, $5, $6, $7, 'others', 'human')`,
-          [runId, conv, seq, rev, kind, w.owner.id, w.mia.id],
+          `insert into external_run_asks (run_id, conversation_id, seq, rev, kind, authorised_by, caller_id, lane, via) values ($1, $2, $3, null, $4, $5, $6, 'others', 'human')`,
+          [runId, conv, seq, kind, w.owner.id, w.mia.id],
         );
       const evidence = /a release's row no release of its run authorised/;
-      expect(await throwsWith(t, () => raw(forged, w.x.conversationId, a, 1))).toMatch(evidence);
-      const row: Ask = { seq: a, rev: 1, kind: "owner_release", authorisedBy: w.owner.id, caller: others(w.mia), via: "human", errand: null };
+      expect(await throwsWith(t, () => raw(forged, w.x.conversationId, b.seq))).toMatch(evidence);
+      const row: Ask = { seq: b.seq, rev: null, kind: "owner_release", authorisedBy: w.owner.id, caller: others(w.mia), via: "human", errand: null };
       expect(await throwsWith(t, () => writeAsks(t, forged, [row], "new"))).toMatch(evidence);
-      // The released run: a seq it did not release is refused; so is the schedule's kind on a release's run.
-      expect(await throwsWith(t, () => raw(run, w.g, b, 1))).toMatch(evidence);
-      const releaseOf = async (runId: string, seqs: number[]) => {
-        const rel = (await t.query<{ id: string }>("insert into external_releases (owner_id, agent_id, act) values ($1, $2, 'release') returning id", [w.owner.id, w.x.id])).rows[0]!.id;
-        await t.query("insert into external_release_items (release_id, item_id, revision, seqs, covers_seq, run_id) values ($1, $2, 1, $3::bigint[], $4, $5)", [rel, item!.id, seqs, Math.max(...seqs), runId]);
-      };
-      // The group's item released "for" a run in X's OWN conversation: the evidence does not cross conversations.
-      await releaseOf(forged, [a]);
-      expect(await throwsWith(t, () => raw(forged, w.x.conversationId, a, 1))).toMatch(evidence);
-      // A run of X in the group (the released one done): the item's own pair is taken; another revision, another act, or a seq the release
-      // names that is not one of the item's calls, refused.
-      await t.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [run]);
-      const inGroup = (
+      // The released run: a seq it did not release (b still waits) is refused; so is the schedule's kind for a release's call.
+      expect(await throwsWith(t, () => raw(run, w.g, b.seq))).toMatch(evidence);
+      // A group call, released "for" a run in X's OWN conversation: the evidence does not cross conversations.
+      const rel = (await t.query<{ id: string }>("insert into external_releases (owner_id, agent_id, act) values ($1, $2, 'release') returning id", [w.owner.id, w.x.id])).rows[0]!.id;
+      await t.query("update external_waiting set state = 'released', release_id = $2, run_id = $3 where id = $1", [b.id, rel, forged]);
+      expect(await throwsWith(t, () => raw(forged, w.x.conversationId, b.seq))).toMatch(evidence);
+      expect(await throwsWith(t, () => raw(forged, w.x.conversationId, b.seq, "owner_schedule"))).toMatch(evidence);
+    });
+  });
+
+  it("a call never changes what it is (084): its identity, its errand tuple, a later expiry, a state going back, a second release or run — refused; a call is born waiting; a successor is the same call or nothing", async () => {
+    const w = await world();
+    await withExt(async (t) => {
+      const a = await miaCalls(t, w);
+      const refused = (sql: string, params: unknown[] = [a.id]) => throwsWith(t, () => t.query(sql, params));
+      expect(await refused("update external_waiting set seq = seq + 1 where id = $1")).toMatch(/identity never changes/);
+      expect(await refused("update external_waiting set caller_id = null where id = $1")).toMatch(/identity never changes/);
+      expect(await refused("update external_waiting set errand_revision = 9 where id = $1")).toMatch(/identity never changes/);
+      expect(await refused("update external_waiting set expires_at = expires_at + interval '1 second' where id = $1")).toMatch(/never renewed/);
+      await release(t, w, SUBSCRIPTION, [a.id]);
+      expect(await refused("update external_waiting set state = 'waiting' where id = $1")).toMatch(/forward only/);
+      const other = (
         await t.query<{ id: string }>(
-          `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, covers_seq, triggered_by, caller_id, lane, asker_ids, call_seqs)
-           values ('reply', $1, $2, $3, 'queued', $5, 'human', $4, 'others', array[$4::uuid], array[$5::bigint, $6::bigint]) returning id`,
-          [w.g, w.x.id, w.owner.id, w.mia.id, a, b],
+          `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, covers_seq, triggered_by, caller_id, lane)
+           values ('reply', $1, $2, $3, 'done', 1, 'human', $3, 'own') returning id`,
+          [w.x.conversationId, w.x.id, w.owner.id],
         )
       ).rows[0]!.id;
-      await releaseOf(inGroup, [a, b]);
-      expect(await throwsWith(t, () => raw(inGroup, w.g, a, 2))).toMatch(evidence);
-      expect(await throwsWith(t, () => raw(inGroup, w.g, a, 1, "owner_schedule"))).toMatch(evidence);
-      expect(await throwsWith(t, () => raw(inGroup, w.g, b, 1))).toMatch(evidence);
-      // The call's revision: a call the item took AFTER the revision released (here: at 2) is not what revision 1 held — refused.
-      await t.query("update external_waiting_calls set revision = 2 where item_id = $1 and seq = $2", [item!.id, a]);
-      expect(await throwsWith(t, () => raw(inGroup, w.g, a, 1))).toMatch(evidence);
-      await t.query("update external_waiting_calls set revision = 1 where item_id = $1 and seq = $2", [item!.id, a]);
-      expect(await throwsWith(t, () => raw(inGroup, w.g, a, 1))).toBeNull();
+      expect(await refused("update external_waiting set run_id = $2 where id = $1", [a.id, other])).toMatch(/one run/);
+      const rel = (await t.query<{ id: string }>("insert into external_releases (owner_id, agent_id, act) values ($1, $2, 'release') returning id", [w.owner.id, w.x.id])).rows[0]!.id;
+      expect(await refused("update external_waiting set release_id = $2 where id = $1", [a.id, rel])).toMatch(/released once/);
+      expect(
+        await refused(
+          `insert into external_waiting (agent_id, owner_id, conversation_id, seq, caller_id, lane, via, converted, expires_at, state)
+           select agent_id, owner_id, conversation_id, seq + 1000, caller_id, lane, via, converted, expires_at, 'released' from external_waiting where id = $1`,
+        ),
+      ).toMatch(/born waiting/);
+      // A successor of another seq (another call) is refused; of this one, accepted.
+      const copy = (seqPlus: number) =>
+        refused(
+          `insert into external_waiting (agent_id, owner_id, conversation_id, seq, caller_id, lane, via, askers, receipt_to, converted, arrived_at, expires_at, retry_of)
+           select agent_id, owner_id, conversation_id, seq + ${seqPlus}, caller_id, lane, via, askers, receipt_to, converted, arrived_at, expires_at, id from external_waiting where id = $1`,
+        );
+      expect(await copy(1)).toMatch(/same call/);
+      expect(await copy(0)).toBeNull();
     });
   });
 });
 
-describe("a released item's run, its end, and the one active run of a pair", () => {
+describe("a released call's run, its end, and the one active run of a pair", () => {
   it("pending: with the Agent's run there active, the release is recorded and its run is made when that run ends (`startPendingIn`)", async () => {
     const w = await world();
     const { seam } = realSeam();
@@ -592,226 +647,169 @@ describe("a released item's run, its end, and the one active run of a pair", () 
       h.standings.set(w.x.id, SUBSCRIPTION);
       const owners = await send(t, w.owner, w.g, `${w.at} 你看看`, configWith(seam));
       expect(owners.triggered.runs).toHaveLength(1);
-      const a = await say(t, w.g, w.mia.id);
-      await leaveWaiting(t, callOf(w, { seqs: [a], caller: others(w.mia) }), log);
-      const [item] = await itemsOf(t, w.x.id);
-      const out = await release(t, w, SUBSCRIPTION, [{ id: item!.id, revision: 1 }]);
-      expect(out).toEqual({ items: [{ id: item!.id, outcome: "pending", runId: null }], queued: [] });
+      const a = await miaCalls(t, w);
+      const out = await release(t, w, SUBSCRIPTION, [a.id]);
+      expect(out).toEqual({ calls: [{ id: a.id, outcome: "pending", runId: null }], queued: [] });
       expect(await startPendingIn(t, w.x.id, w.g)).toBeNull();
-      await t.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [owners.triggered.runs[0]!.run.id]);
+      await finish(t, owners.triggered.runs[0]!.run.id);
       await lockConversation(t, w.g);
       const made = await startPendingIn(t, w.x.id, w.g);
-      expect((await runOf(t, made!.run.id)).asks).toEqual([{ seq: a, kind: "owner_release", by: w.owner.id, rev: 1, via: "human" }]);
+      expect((await runOf(t, made!.run.id)).asks).toEqual([{ seq: a.seq, kind: "owner_release", by: w.owner.id, rev: null, via: "human" }]);
     });
   });
 
-  it("posted → handled (the receipt gone: the reply is there); failed → the item waits again with 重试 at revision + 1: a delayed duplicate of the first press (revision 1) makes NO second run; 重试 of what is shown now does", async () => {
+  it("ONE PRESS, ONE RUN (review 1 #1): posted → answered (no receipt); failed → a SUCCESSOR waits (a new id, the same call, arrival and expiry), with 重试; a delayed duplicate of the first press finds its id spent and makes NO run; 重试 of what is shown now does", async () => {
     const w = await world();
     await withExt(async (t) => {
-      const a = await say(t, w.g, w.mia.id);
-      await leaveWaiting(t, callOf(w, { seqs: [a], caller: others(w.mia) }), log);
-      const [item] = await itemsOf(t, w.x.id);
-      const run1 = (await release(t, w, SUBSCRIPTION, [{ id: item!.id, revision: 1 }])).queued[0]!.run.id;
-      await t.query("update agent_runs set status = 'failed', error = 'agent_lost', finished_at = now() where id = $1", [run1]);
-      expect(await settleWaitingRun(t, run1, "failed")).toBe(1);
-      expect(await itemsOf(t, w.x.id)).toMatchObject([{ state: "open", revision: 2, run: null, failed: run1, calls: [a] }]);
-      const runsOfX = async () => (await t.query("select id from agent_runs where agent_id = $1", [w.x.id])).rowCount;
-      const before = await runsOfX();
-      expect(await release(t, w, SUBSCRIPTION, [{ id: item!.id, revision: 1 }])).toEqual({ items: [{ id: item!.id, outcome: "stale", runId: null }], queued: [] });
-      expect(await runsOfX()).toBe(before);
-      expect(await itemsOf(t, w.x.id)).toMatchObject([{ state: "open", revision: 2, run: null }]);
-      const run2 = (await release(t, w, SUBSCRIPTION, [{ id: item!.id, revision: 2 }])).queued[0]!.run.id;
-      expect((await runOf(t, run2)).asks).toEqual([{ seq: a, kind: "owner_release", by: w.owner.id, rev: 2, via: "human" }]);
-      await t.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [run2]);
-      expect(await settleWaitingRun(t, run2, "done")).toBe(1);
-      expect(await itemsOf(t, w.x.id)).toMatchObject([{ state: "handled" }]);
+      const a = await miaCalls(t, w);
+      const first = (await release(t, w, SUBSCRIPTION, [a.id])).queued[0]!.run.id;
+      await fail(t, first);
+      expect(await settleWaitingRun(t, first)).toBe(1);
+      const [old, successor] = await callsOf(t, w.x.id);
+      expect(old).toMatchObject({ id: a.id, state: "converted", run: first });
+      expect(successor).toMatchObject({ seq: a.seq, state: "waiting", retryOf: a.id, run: null, arrived: old!.arrived, expires: old!.expires });
+      expect((await listWaiting(t, w.owner.id, w.x.id))[0]).toMatchObject({ retry: true, calls: [{ id: successor!.id, retry: true }] });
+      const before = await runsOfX(t, w);
+      expect(await release(t, w, SUBSCRIPTION, [a.id])).toEqual({ calls: [{ id: a.id, outcome: "gone", runId: null }], queued: [] });
+      expect(await runsOfX(t, w)).toBe(before);
+      const second = (await release(t, w, SUBSCRIPTION, [successor!.id])).queued[0]!.run.id;
+      expect((await runOf(t, second)).asks).toEqual([{ seq: a.seq, kind: "owner_release", by: w.owner.id, rev: null, via: "human" }]);
+      await finish(t, second);
+      expect(await settleWaitingRun(t, second)).toBe(0);
       expect(await receiptsFor(t, w.mia.id, w.g)).toEqual([]);
-      // Any other run's end touches nothing.
-      expect(await settleWaitingRun(t, run2, "failed")).toBe(0);
+      expect((await callsOf(t, w.x.id)).map((c) => c.state)).toEqual(["converted", "released"]);
     });
   });
 
-  it("REVISIONS NEVER GO BACK: shown at 3, a delayed press of 1 splits it; the split-off part is ignored, the run fails, a call is appended — the old press of 3 authorises NOTHING (stale, no run); a double press makes one run; the table refuses a lower revision", async () => {
+  it("A PRESS NEVER MEETS A CALL IT WAS NOT SHOWN (re-review 1 #1, re-review 2 #1): shown {a, b, c}, a delayed press of {a} runs a; b and c ignored; the run fails; d arrives — the old press of {a, b, c} replayed authorises NOTHING; a double press of what is shown now makes one run", async () => {
     const w = await world();
     await withExt(async (t) => {
-      const [a, b, c] = [await say(t, w.g, w.mia.id), await say(t, w.g, w.mia.id), await say(t, w.g, w.mia.id)];
-      for (const s of [a, b, c]) await leaveWaiting(t, callOf(w, { seqs: [s], caller: others(w.mia) }), log);
-      const [item] = await itemsOf(t, w.x.id);
-      expect(item).toMatchObject({ state: "open", revision: 3, calls: [a, b, c] });
-      const revisions: number[] = [3];
-      const rev = async () => {
-        const r = (await t.query<{ revision: number }>("select revision from external_waiting where id = $1", [item!.id])).rows[0]!.revision;
-        revisions.push(r);
-        return r;
-      };
-      // A delayed press of revision 1: a alone is claimed; b and c leave for a new item.
-      const run1 = (await release(t, w, SUBSCRIPTION, [{ id: item!.id, revision: 1 }])).queued[0]!.run.id;
-      const split = (await itemsOf(t, w.x.id)).find((i) => i.id !== item!.id)!;
-      expect(split).toMatchObject({ state: "open", calls: [b, c] });
-      await rev();
-      expect(await dismissWaiting(t, w.owner.id, w.x.id, [{ id: split.id, revision: split.revision }])).toMatchObject({ items: [{ outcome: "dismissed" }] });
-      await t.query("update agent_runs set status = 'failed', error = 'agent_lost', finished_at = now() where id = $1", [run1]);
-      await settleWaitingRun(t, run1, "failed");
-      await rev();
-      const d = await say(t, w.g, w.mia.id, "一条主人从没看过的");
-      await leaveWaiting(t, callOf(w, { seqs: [d], caller: others(w.mia) }), log);
-      const now = await rev();
-      expect(await itemsOf(t, w.x.id)).toContainEqual(expect.objectContaining({ id: item!.id, state: "open", calls: [a, d] }));
-      // Every revision issued is above the one before: 3 named {a, b, c} and names it for ever.
-      for (let i = 1; i < revisions.length; i++) expect(revisions[i]!).toBeGreaterThan(revisions[i - 1]!);
-      const runsOfX = async () => (await t.query("select id from agent_runs where agent_id = $1", [w.x.id])).rowCount;
-      const before = await runsOfX();
-      expect((await release(t, w, SUBSCRIPTION, [{ id: item!.id, revision: 3 }])).items).toEqual([{ id: item!.id, outcome: "stale", runId: null }]);
-      expect(await runsOfX()).toBe(before);
-      expect(await itemsOf(t, w.x.id)).toContainEqual(expect.objectContaining({ id: item!.id, state: "open", calls: [a, d] }));
-      // A double press of what is shown now: one run, asked exactly a and d; the second press finds it gone.
-      const twice = await release(t, w, SUBSCRIPTION, [
-        { id: item!.id, revision: now },
-        { id: item!.id, revision: now },
+      const [a, b, c] = [await miaCalls(t, w), await miaCalls(t, w), await miaCalls(t, w)];
+      const shown = (await listWaiting(t, w.owner.id, w.x.id))[0]!.calls.map((x) => x.id);
+      expect(shown).toEqual([a.id, b.id, c.id]);
+      const run1 = (await release(t, w, SUBSCRIPTION, [a.id])).queued[0]!.run.id;
+      expect((await dismiss(t, w, [b.id, c.id])).calls.map((x) => x.outcome)).toEqual(["dismissed", "dismissed"]);
+      await fail(t, run1);
+      await settleWaitingRun(t, run1);
+      const d = await miaCalls(t, w, "一条主人从没看过的");
+      const before = await runsOfX(t, w);
+      expect((await release(t, w, SUBSCRIPTION, shown)).calls.map((x) => x.outcome)).toEqual(["gone", "gone", "gone"]);
+      expect(await runsOfX(t, w)).toBe(before);
+      const now = (await listWaiting(t, w.owner.id, w.x.id))[0]!.calls;
+      expect(now.map((x) => [x.seq, x.retry])).toEqual([
+        [a.seq, true],
+        [d.seq, false],
       ]);
+      const ids = now.map((x) => x.id);
+      const twice = await release(t, w, SUBSCRIPTION, [...ids, ...ids]);
       expect(twice.queued).toHaveLength(1);
-      expect((await runOf(t, twice.queued[0]!.run.id)).asks.map((x) => [x.seq, x.rev])).toEqual([
-        [a, now],
-        [d, now],
-      ]);
-      expect((await release(t, w, SUBSCRIPTION, [{ id: item!.id, revision: now }])).items[0]!.outcome).toBe("gone");
-      expect(await runsOfX()).toBe(before! + 1);
-      // The table itself: an item's revision never goes back.
-      expect(await throwsWith(t, () => t.query("update external_waiting set revision = 1 where id = $1", [item!.id]))).toMatch(/a revision never goes back/);
+      expect((await runOf(t, twice.queued[0]!.run.id)).asks.map((x) => x.seq)).toEqual([a.seq, d.seq]);
+      expect((await release(t, w, SUBSCRIPTION, ids)).calls.map((x) => x.outcome)).toEqual(["gone", "gone"]);
+      expect(await runsOfX(t, w)).toBe(before! + 1);
     });
   });
 
-  it("failed while a newer item of the same key waits: the two MERGE into the newer (calls united, revision + 1), so a release at the revision shown before does not take the merged calls", async () => {
+  it("failed while a later call of the same sender waits: NOTHING MERGES — the successor and the later call are two rows; a press of what was shown before (the later call) takes it alone", async () => {
     const w = await world();
     await withExt(async (t) => {
-      const a = await say(t, w.g, w.mia.id);
-      await leaveWaiting(t, callOf(w, { seqs: [a], caller: others(w.mia) }), log);
-      const [first] = await itemsOf(t, w.x.id);
-      const run = (await release(t, w, SUBSCRIPTION, [{ id: first!.id, revision: 1 }])).queued[0]!.run.id;
-      const b = await say(t, w.g, w.mia.id);
-      await leaveWaiting(t, callOf(w, { seqs: [b], caller: others(w.mia) }), log);
-      const newer = (await itemsOf(t, w.x.id))[1]!;
-      expect(newer).toMatchObject({ state: "open", revision: 1, calls: [b] });
-      await t.query("update agent_runs set status = 'failed', error = 'agent_lost', finished_at = now() where id = $1", [run]);
-      await settleWaitingRun(t, run, "failed");
-      expect((await itemsOf(t, w.x.id)).map((i) => [i.id, i.state, i.revision, i.calls, i.failed])).toEqual([
-        [first!.id, "merged", 1, [], null],
-        [newer.id, "open", 2, [a, b], run],
+      const a = await miaCalls(t, w);
+      const run = (await release(t, w, SUBSCRIPTION, [a.id])).queued[0]!.run.id;
+      const b = await miaCalls(t, w);
+      await fail(t, run);
+      await settleWaitingRun(t, run);
+      const waiting = (await callsOf(t, w.x.id)).filter((c) => c.state === "waiting");
+      expect(waiting.map((c) => [c.seq, c.retryOf])).toEqual([
+        [a.seq, a.id],
+        [b.seq, null],
       ]);
-      // The owner had seen the newer at revision 1: releasing that takes b alone; a waits on.
-      const out = await release(t, w, SUBSCRIPTION, [{ id: newer.id, revision: 1 }]);
-      expect((await runOf(t, out.queued[0]!.run.id)).asks.map((x) => x.seq)).toEqual([b]);
-      expect((await itemsOf(t, w.x.id)).filter((i) => i.state === "open").map((i) => i.calls)).toEqual([[a]]);
+      const out = await release(t, w, SUBSCRIPTION, [b.id]);
+      expect((await runOf(t, out.queued[0]!.run.id)).asks.map((x) => x.seq)).toEqual([b.seq]);
+      expect((await callsOf(t, w.x.id)).filter((c) => c.state === "waiting").map((c) => c.seq)).toEqual([a.seq]);
     });
   });
 
-  it("a released item's rows that leave its run at the offer (the form dropped to 仅主人 meanwhile) REOPEN that item — one item of those calls, never a second; the run ends cancelled", async () => {
+  it("a released call's rows that leave its run at the offer (the form dropped to 仅主人 meanwhile) get their SUCCESSOR — one waiting row of that call, never two; the run ends cancelled; the press that made it is spent", async () => {
     const w = await world();
     const { seam } = realSeam();
     await withExt(async (t) => {
       h.standings.set(w.x.id, SUBSCRIPTION);
-      const a = await say(t, w.g, w.mia.id);
-      await leaveWaiting(t, callOf(w, { seqs: [a], caller: others(w.mia) }), log);
-      const [item] = await itemsOf(t, w.x.id);
-      const run = (await release(t, w, SUBSCRIPTION, [{ id: item!.id, revision: 1 }])).queued[0]!.run.id;
+      const a = await miaCalls(t, w);
+      const run = (await release(t, w, SUBSCRIPTION, [a.id])).queued[0]!.run.id;
       h.standings.set(w.x.id, OWNER_ONLY);
       const offer = await offerRun(t, run, OWNER_ONLY, configWith(seam));
       expect(offer.offer).toBeNull();
       expect((await runOf(t, run)).status).toBe("cancelled");
-      expect(await itemsOf(t, w.x.id)).toMatchObject([{ id: item!.id, state: "open", revision: 2, calls: [a], run: null }]);
-      expect(await settleWaitingRun(t, run, "cancelled")).toBe(0);
-      // The press that made the run that left is spent: its revision releases nothing.
+      expect((await callsOf(t, w.x.id)).map((c) => [c.seq, c.state, c.retryOf])).toEqual([
+        [a.seq, "converted", null],
+        [a.seq, "waiting", a.id],
+      ]);
+      expect(await settleWaitingRun(t, run)).toBe(0);
+      expect((await callsOf(t, w.x.id)).filter((c) => c.state === "waiting")).toHaveLength(1);
       h.standings.set(w.x.id, SUBSCRIPTION);
-      expect((await release(t, w, SUBSCRIPTION, [{ id: item!.id, revision: 1 }])).items[0]!.outcome).toBe("stale");
+      expect((await release(t, w, SUBSCRIPTION, [a.id])).calls[0]!.outcome).toBe("gone");
     });
   });
 });
 
-describe("expiry: never silently unanswered", () => {
-  it("an item seven days past its newest call expires: its sender reads 「{主人} 7 天内没有处理这条留言，{Agent} 不会回复它了。」; an ignored one keeps the neutral line until then, and reads the same after", async () => {
+describe("expiry: each call its own seven days, never renewed; never silently unanswered", () => {
+  it("a call seven days past its arrival expires: its sender reads 「{主人} 7 天内没有处理这条留言，{Agent} 不会回复它了。」; an ignored one keeps the neutral line until then, and reads the same after", async () => {
     const w = await world();
     await withExt(async (t) => {
-      const a = await say(t, w.g, w.mia.id);
-      const b = await say(t, w.g, w.ned.id);
-      await leaveWaiting(t, callOf(w, { seqs: [a], caller: others(w.mia) }), log);
-      await leaveWaiting(t, callOf(w, { seqs: [b], caller: others(w.ned) }), log);
-      const [mias, neds] = await itemsOf(t, w.x.id);
-      await dismissWaiting(t, w.owner.id, w.x.id, [{ id: neds!.id, revision: 1 }]);
+      const a = await miaCalls(t, w);
+      const b = await miaCalls(t, w, "在吗", w.ned);
+      await dismiss(t, w, [b.id]);
       expect(await expireWaiting(t)).toBe(0);
       expect((await receiptsFor(t, w.ned.id, w.g))[0]!.text).toBe("外接助手 暂时不能自动回复，已告诉 主人甲。");
       await t.query("update external_waiting set expires_at = now() - interval '1 second' where agent_id = $1", [w.x.id]);
       expect(await expireWaiting(t)).toBe(1);
-      expect((await itemsOf(t, w.x.id)).map((i) => [i.id, i.state, i.why])).toEqual([
-        [mias!.id, "expired", "days"],
-        [neds!.id, "dismissed", null],
+      expect((await callsOf(t, w.x.id)).map((c) => [c.id, c.state, c.why])).toEqual([
+        [a.id, "expired", "days"],
+        [b.id, "dismissed", null],
       ]);
       const line = "主人甲 7 天内没有处理这条留言，外接助手 不会回复它了。";
-      expect(await receiptsFor(t, w.mia.id, w.g)).toEqual([{ seq: a, agentId: w.x.id, state: "expired", text: line }]);
-      expect(await receiptsFor(t, w.ned.id, w.g)).toEqual([{ seq: b, agentId: w.x.id, state: "expired", text: line }]);
-      // An expired item is released by nothing.
-      expect((await release(t, w, SUBSCRIPTION, [{ id: mias!.id, revision: 1 }])).items[0]!.outcome).toBe("gone");
+      expect(await receiptsFor(t, w.mia.id, w.g)).toEqual([{ seq: a.seq, agentId: w.x.id, state: "expired", text: line }]);
+      expect(await receiptsFor(t, w.ned.id, w.g)).toEqual([{ seq: b.seq, agentId: w.x.id, state: "expired", text: line }]);
+      expect((await release(t, w, SUBSCRIPTION, [a.id])).calls[0]!.outcome).toBe("gone");
     });
   });
 
-  it("the seven days are checked under the item's lock, not only by the sweep: a release of a lapsed item expires it (no run, the sender reads the expiry line); a call for a lapsed item expires it and opens a NEW item, never renewing it", async () => {
+  it("NOTHING RENEWS A CALL (review 1 #5, re-review 2 #5): a later call of the same sender has its own seven days and leaves the earlier's as they were; the earlier expires on its own; a release of a lapsed call expires it, no run", async () => {
     const w = await world();
     await withExt(async (t) => {
-      const a = await say(t, w.g, w.mia.id);
-      await leaveWaiting(t, callOf(w, { seqs: [a], caller: others(w.mia) }), log);
-      const [first] = await itemsOf(t, w.x.id);
-      await t.query("update external_waiting set expires_at = now() - interval '1 second' where id = $1", [first!.id]);
-      const b = await say(t, w.g, w.mia.id);
-      await leaveWaiting(t, callOf(w, { seqs: [b], caller: others(w.mia) }), log);
-      expect((await itemsOf(t, w.x.id)).map((i) => [i.id === first!.id, i.state, i.why, i.revision, i.calls])).toEqual([
-        [true, "expired", "days", 1, [a]],
-        [false, "open", null, 1, [b]],
-      ]);
+      const a = await miaCalls(t, w);
+      await t.query("update external_waiting set expires_at = now() + interval '1 hour' where id = $1", [a.id]);
+      const was = (await callAt(t, w, a.seq)).expires;
+      const b = await miaCalls(t, w);
+      expect((await callAt(t, w, a.seq)).expires).toBe(was);
+      await t.query("update external_waiting set expires_at = now() - interval '1 second' where id = $1", [a.id]);
+      expect(await release(t, w, SUBSCRIPTION, [a.id, b.id])).toMatchObject({ calls: [{ id: a.id, outcome: "expired" }, { id: b.id, outcome: "queued" }] });
+      expect((await runOf(t, (await callAt(t, w, b.seq)).run!)).asks.map((x) => x.seq)).toEqual([b.seq]);
       expect((await receiptsFor(t, w.mia.id, w.g)).map((r) => [r.seq, r.state])).toEqual([
-        [a, "expired"],
-        [b, "waiting"],
+        [a.seq, "expired"],
+        [b.seq, "waiting"],
       ]);
-      const second = (await itemsOf(t, w.x.id))[1]!;
-      await t.query("update external_waiting set expires_at = now() - interval '1 second' where id = $1", [second.id]);
-      expect(await release(t, w, SUBSCRIPTION, [{ id: second.id, revision: 1 }])).toEqual({ items: [{ id: second.id, outcome: "expired", runId: null }], queued: [] });
-      expect((await t.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2", [w.x.id, w.g])).rowCount).toBe(0);
-      expect((await receiptsFor(t, w.mia.id, w.g)).map((r) => r.state)).toEqual(["expired", "expired"]);
     });
   });
 
-  it("a claim whose run ended without its end reaching the 留言 (a pause's bulk cancel) is settled by the sweep's recovery: cancelled → waits again with 重试; done → handled — never claimed for good", async () => {
+  it("a released call whose run ended without its end reaching the 留言 (a pause's bulk cancel) is settled by the sweep's recovery: cancelled → a successor waits, with 重试; done → answered — never released for good", async () => {
     const w = await world();
     await withExt(async (t) => {
-      const a = await say(t, w.g, w.mia.id);
-      const b = await say(t, w.g, w.ned.id);
-      await leaveWaiting(t, callOf(w, { seqs: [a], caller: others(w.mia) }), log);
-      const [mias] = await itemsOf(t, w.x.id);
-      const run1 = (await release(t, w, SUBSCRIPTION, [{ id: mias!.id, revision: 1 }])).queued[0]!.run.id;
-      await t.query("update agent_runs set status = 'cancelled', finished_at = now() where id = $1", [run1]);
+      const a = await miaCalls(t, w);
+      const run1 = (await release(t, w, SUBSCRIPTION, [a.id])).queued[0]!.run.id;
+      await fail(t, run1, "cancelled");
       expect(await settleEndedRuns(t)).toBe(1);
-      expect(await itemsOf(t, w.x.id)).toMatchObject([{ id: mias!.id, state: "open", revision: 2, run: null, failed: run1 }]);
-      await leaveWaiting(t, callOf(w, { seqs: [b], caller: others(w.ned) }), log);
-      const neds = (await itemsOf(t, w.x.id))[1]!;
-      const run2 = (await release(t, w, SUBSCRIPTION, [{ id: neds.id, revision: 1 }])).queued[0]!.run.id;
-      await t.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [run2]);
-      expect(await settleEndedRuns(t)).toBe(1);
-      expect((await itemsOf(t, w.x.id)).map((i) => i.state)).toEqual(["open", "handled"]);
+      expect((await callAt(t, w, a.seq))).toMatchObject({ state: "waiting", retryOf: a.id });
+      const b = await miaCalls(t, w, "在吗", w.ned);
+      const run2 = (await release(t, w, SUBSCRIPTION, [b.id])).queued[0]!.run.id;
+      await finish(t, run2);
       expect(await settleEndedRuns(t)).toBe(0);
-    });
-  });
-
-  it("an append moves the expiry to seven days after the newest call", async () => {
-    const w = await world();
-    await withExt(async (t) => {
-      await leaveWaiting(t, callOf(w, { seqs: [await say(t, w.g, w.mia.id)], caller: others(w.mia) }), log);
-      await t.query("update external_waiting set expires_at = now() + interval '1 hour' where agent_id = $1", [w.x.id]);
-      await leaveWaiting(t, callOf(w, { seqs: [await say(t, w.g, w.mia.id)], caller: others(w.mia) }), log);
-      const { rows } = await t.query<{ days: number }>("select extract(epoch from expires_at - now()) / 86400 as days from external_waiting where agent_id = $1", [w.x.id]);
-      expect(Number(rows[0]!.days)).toBeCloseTo(7, 3);
+      expect((await callAt(t, w, b.seq)).state).toBe("released");
+      expect(await receiptsFor(t, w.ned.id, w.g)).toEqual([]);
     });
   });
 });
 
-describe("errand items: the identity kept, released unchanged; expired with the errand, its owed marker cleared", () => {
+describe("errand calls: each call its own turn, released unchanged; expired with the errand, its owed marker cleared only by its own turn", () => {
   /** X's errand with mia's Y, done and listening; a late report owed to X converted at its offer (`offerRun` hands it over as this). */
   async function lateReport(t: Tx, w: World) {
     const y = (await mustCreateAgent(app, w.mia, { handle: `wty${w.tag}${++n}` })).id as string;
@@ -820,91 +818,91 @@ describe("errand items: the identity kept, released unchanged; expired with the 
     const seq = await say(t, e.s!, y, "补充一句");
     const errand = { id: e.errand.id, step: "report" as const, report: "late" as const, turn: null, revision: e.errand.revision };
     await leaveWaiting(t, callOf(w, { seqs: [seq], caller: { id: w.owner.id, lane: "own" }, conv: e.s!, via: "agent", errand, converted: true }), log);
-    return { e, y, seq, errand };
+    const id = (await callsOf(t, w.x.id)).find((c) => c.seq === seq)!.id;
+    return { e, y, seq, errand, id };
+  }
+  /** Another late report of Y's in the thread, of errand `errand` (its tuple as given), kept for X. */
+  async function anotherLate(t: Tx, w: World, s: string, y: string, errand: WaitingCall["errand"]) {
+    const seq = await say(t, s, y, "又补充一句");
+    await leaveWaiting(t, callOf(w, { seqs: [seq], caller: { id: w.owner.id, lane: "own" }, conv: s, via: "agent", errand, converted: true }), log);
+    return { seq, id: (await callsOf(t, w.x.id)).find((c) => c.seq === seq && c.state === "waiting")!.id };
   }
   const marker = async (t: Tx, id: string) => (await t.query<{ m: string | null }>("select initiator_owed as m from errands where id = $1", [id])).rows[0]!.m;
 
-  it("the item keeps the errand turn and caller A (lane own); its receipt goes to the person who wrote the message (B, Y's owner); 让它处理 queues the late report run unchanged, by owner_release rows carrying the errand", async () => {
+  it("the call keeps the errand turn and caller A (lane own); its receipt goes to the person who wrote the message (B, Y's owner); 让它处理 queues the late report run unchanged, by owner_release rows carrying the errand", async () => {
     const w = await world();
     await withExt(async (t) => {
-      const { e, seq } = await lateReport(t, w);
-      const [item] = await itemsOf(t, w.x.id);
-      expect(item).toMatchObject({ sender: w.owner.id, lane: "own", errand: e.errand.id, calls: [seq] });
+      const { e, seq, id } = await lateReport(t, w);
+      expect(await callsOf(t, w.x.id)).toMatchObject([{ caller: w.owner.id, lane: "own", errand: e.errand.id, seq }]);
       expect((await receiptsFor(t, w.mia.id, e.s!)).map((r) => r.seq)).toEqual([seq]);
       expect(await receiptsFor(t, w.owner.id, e.s!)).toEqual([]);
-      const run = (await release(t, w, SUBSCRIPTION, [{ id: item!.id, revision: 1 }])).queued[0]!.run.id;
-      expect(await runOf(t, run)).toMatchObject({ caller: w.owner.id, lane: "own", errand: e.errand.id, step: "report", calls: [seq], asks: [{ seq, kind: "owner_release", by: w.owner.id, rev: 1, via: "agent" }] });
+      const run = (await release(t, w, SUBSCRIPTION, [id])).queued[0]!.run.id;
+      expect(await runOf(t, run)).toMatchObject({ caller: w.owner.id, lane: "own", errand: e.errand.id, step: "report", calls: [seq], asks: [{ seq, kind: "owner_release", by: w.owner.id, rev: null, via: "agent" }] });
       expect((await t.query<{ r: string }>("select errand_report as r from agent_runs where id = $1", [run])).rows[0]!.r).toBe("late");
     });
   });
 
-  it("the owed marker follows its outstanding turn: ignoring revision 1 while revision 2 waits on as a new item KEEPS it; ignoring that one clears it; a release consumes it with its run (as takeOwed), which reads the thread through its latest message", async () => {
+  it("the owed marker follows its outstanding turn (review 1 #9): ignoring one call of the turn while another call of that turn waits KEEPS it; ignoring that one clears it; a release consumes it with its run, which reads the thread through its latest message", async () => {
     const w = await world();
     await withExt(async (t) => {
-      const { e, y, errand } = await lateReport(t, w);
-      const [first] = await itemsOf(t, w.x.id);
-      const more = await say(t, e.s!, y, "再补充一句");
-      await leaveWaiting(t, callOf(w, { seqs: [more], caller: { id: w.owner.id, lane: "own" }, conv: e.s!, via: "agent", errand, converted: true }), log);
-      await dismissWaiting(t, w.owner.id, w.x.id, [{ id: first!.id, revision: 1 }]);
-      const newer = (await itemsOf(t, w.x.id)).find((i) => i.state === "open")!;
-      expect(newer).toMatchObject({ errand: e.errand.id, calls: [more] });
+      const { e, y, errand, id } = await lateReport(t, w);
+      const more = await anotherLate(t, w, e.s!, y, errand);
+      await dismiss(t, w, [id]);
       expect(await marker(t, e.errand.id)).toBe("late");
-      await dismissWaiting(t, w.owner.id, w.x.id, [{ id: newer.id, revision: 1 }]);
+      await dismiss(t, w, [more.id]);
       expect(await marker(t, e.errand.id)).toBeNull();
     });
     await withExt(async (t) => {
-      const { e, y, seq } = await lateReport(t, w);
-      const [item] = await itemsOf(t, w.x.id);
+      const { e, y, seq, id } = await lateReport(t, w);
       const since = await say(t, e.s!, y, "之后又说了一句");
-      const run = (await release(t, w, SUBSCRIPTION, [{ id: item!.id, revision: 1 }])).queued[0]!.run.id;
+      const run = (await release(t, w, SUBSCRIPTION, [id])).queued[0]!.run.id;
       expect(await marker(t, e.errand.id)).toBeNull();
       expect(await runOf(t, run)).toMatchObject({ calls: [seq], covers: since, step: "report" });
     });
   });
 
-  it("the table binds a release's row to the item's errand TURN, not only its errand: a run of the same errand at another revision, linked to the item's release, is refused its row (084's trigger); the item's own turn is taken", async () => {
+  it("the table binds a release's row to the CALL's OWN errand tuple (re-review 1 #7): a run of the same errand at another revision, its call released into it, is refused its row (084's trigger); a run of the call's own turn is accepted", async () => {
     const w = await world();
     await withExt(async (t) => {
-      const { e, seq, errand } = await lateReport(t, w);
-      const [item] = await itemsOf(t, w.x.id);
+      const { e, y, seq, errand } = await lateReport(t, w);
       const forge = async (revision: number) => {
         await t.query("update agent_runs set status = 'done', finished_at = now() where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running')", [w.x.id, e.s!]);
+        const s = (await anotherLate(t, w, e.s!, y, errand)).seq;
+        const call = (await callsOf(t, w.x.id)).find((c) => c.seq === s)!.id;
         const run = (
           await t.query<{ id: string }>(
             `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, covers_seq, triggered_by, caller_id, lane, asker_ids, call_seqs,
                                      errand_id, errand_step, errand_report, errand_turn, errand_revision)
              values ('reply', $1, $2, $3, 'queued', $4, 'agent', $3, 'own', array[$3::uuid], array[$4::bigint], $5, 'report', 'late', null, $6) returning id`,
-            [e.s!, w.x.id, w.owner.id, seq, e.errand.id, revision],
+            [e.s!, w.x.id, w.owner.id, s, e.errand.id, revision],
           )
         ).rows[0]!.id;
         const rel = (await t.query<{ id: string }>("insert into external_releases (owner_id, agent_id, act) values ($1, $2, 'release') returning id", [w.owner.id, w.x.id])).rows[0]!.id;
-        await t.query("insert into external_release_items (release_id, item_id, revision, seqs, covers_seq, run_id) values ($1, $2, 1, array[$3::bigint], $3, $4)", [rel, item!.id, seq, run]);
-        const row: Ask = { seq, rev: 1, kind: "owner_release", authorisedBy: w.owner.id, caller: { id: w.owner.id, lane: "own" }, via: "agent", errand: { ...errand, revision } };
+        await t.query("update external_waiting set state = 'released', release_id = $2, run_id = $3 where id = $1", [call, rel, run]);
+        const row: Ask = { seq: s, rev: null, kind: "owner_release", authorisedBy: w.owner.id, caller: { id: w.owner.id, lane: "own" }, via: "agent", errand: { ...errand, revision } };
         return throwsWith(t, () => writeAsks(t, run, [row], "new"));
       };
+      expect(seq).toBeGreaterThan(0);
       expect(await forge(errand.revision + 1)).toMatch(/a release's row no release of its run authorised/);
       expect(await forge(errand.revision)).toBeNull();
     });
   });
 
-  it("a marker is cleared only by ITS turn: a same-kind marker the errand owes for another turn (its revision moved on) survives a release, an ignore and an expiry of the older turn's item", async () => {
+  it("a marker is cleared only by ITS turn (re-review 1 #3): a same-kind marker the errand owes for another turn (its revision moved on) survives a release, an ignore and an expiry of the older turn's call; a step's marker of turn 6 survives a call of turn 3 and goes with a call of turn 6", async () => {
     const w = await world();
     for (const act of ["release", "dismiss", "expire"] as const) {
       await withExt(async (t) => {
-        const { e } = await lateReport(t, w);
-        const [item] = await itemsOf(t, w.x.id);
-        // The errand moved on: the 'late' it owes now is the next revision's turn, not the item's.
+        const { e, id } = await lateReport(t, w);
         await t.query("update errands set revision = revision + 1 where id = $1", [e.errand.id]);
-        if (act === "release") expect((await release(t, w, SUBSCRIPTION, [{ id: item!.id, revision: 1 }])).queued).toHaveLength(1);
-        else if (act === "dismiss") expect((await dismissWaiting(t, w.owner.id, w.x.id, [{ id: item!.id, revision: 1 }])).items[0]!.outcome).toBe("dismissed");
+        if (act === "release") expect((await release(t, w, SUBSCRIPTION, [id])).queued).toHaveLength(1);
+        else if (act === "dismiss") expect((await dismiss(t, w, [id])).calls[0]!.outcome).toBe("dismissed");
         else {
-          await t.query("update external_waiting set expires_at = now() - interval '1 second' where id = $1", [item!.id]);
+          await t.query("update external_waiting set expires_at = now() - interval '1 second' where id = $1", [id]);
           expect(await expireWaiting(t)).toBe(1);
         }
         expect([act, await marker(t, e.errand.id)]).toEqual([act, "late"]);
       });
     }
-    // A step's turn: X's 'step' marker stands for its next step (turn 6 after five); an item of turn 3 leaves it, an item of turn 6 clears it.
     for (const [turn, left] of [
       [3, "step"],
       [6, null],
@@ -915,14 +913,45 @@ describe("errand items: the identity kept, released unchanged; expired with the 
         await t.query("update errands set initiator_owed = 'step', initiator_turns = 5 where id = $1", [e.errand.id]);
         const errand = { id: e.errand.id, step: "step" as const, report: null, turn, revision: e.errand.revision };
         await leaveWaiting(t, callOf(w, { seqs: [await say(t, e.s!, y, "下一步")], caller: { id: w.owner.id, lane: "own" }, conv: e.s!, via: "agent", errand, converted: true }), log);
-        const [item] = await itemsOf(t, w.x.id);
-        await dismissWaiting(t, w.owner.id, w.x.id, [{ id: item!.id, revision: 1 }]);
+        await dismiss(
+          t,
+          w,
+          (await callsOf(t, w.x.id)).map((c) => c.id),
+        );
         expect([turn, await marker(t, e.errand.id)]).toEqual([turn, left]);
       });
     }
   });
 
-  it("its errand stops listening → the item expires at once (`errand`), the errand's owed marker is cleared in the same transaction, and B reads that it will not be answered", async () => {
+  it("AN ERRAND CALL RELEASED AFTER ANOTHER TURN OF THE SAME ERRAND WAS DISMISSED (re-review 2 #3): revision r's call failed and waits again; the errand moved to r + 1 and owes its late report; r + 1's call is dismissed (its marker cleared, its own turn) — releasing r's successor queues r's turn, never r + 1's, and r + 1's call stays dismissed; dismissing r's successor instead keeps r + 1's marker", async () => {
+    const w = await world();
+    for (const then of ["release r", "dismiss r"] as const) {
+      await withExt(async (t) => {
+        const { e, y, errand, id } = await lateReport(t, w);
+        const run1 = (await release(t, w, SUBSCRIPTION, [id])).queued[0]!.run.id;
+        await fail(t, run1);
+        await settleWaitingRun(t, run1);
+        const successor = (await callsOf(t, w.x.id)).find((c) => c.retryOf === id)!;
+        expect(successor).toMatchObject({ state: "waiting", errandRevision: errand.revision });
+        await t.query("update errands set revision = revision + 1, initiator_owed = 'late' where id = $1", [e.errand.id]);
+        const next = await anotherLate(t, w, e.s!, y, { ...errand, revision: errand.revision + 1 });
+        if (then === "release r") {
+          await dismiss(t, w, [next.id]);
+          expect(await marker(t, e.errand.id)).toBeNull();
+          const run2 = (await release(t, w, SUBSCRIPTION, [successor.id])).queued[0]!.run.id;
+          expect(await runOf(t, run2)).toMatchObject({ errand: e.errand.id, errandRevision: errand.revision, calls: [successor.seq] });
+          expect((await callsOf(t, w.x.id)).find((c) => c.id === next.id)).toMatchObject({ state: "dismissed", run: null });
+          expect((await t.query("select 1 from agent_runs where errand_id = $1 and errand_revision = $2", [e.errand.id, errand.revision + 1])).rowCount).toBe(0);
+        } else {
+          await dismiss(t, w, [successor.id]);
+          expect(await marker(t, e.errand.id)).toBe("late");
+          expect((await callsOf(t, w.x.id)).find((c) => c.id === next.id)!.state).toBe("waiting");
+        }
+      });
+    }
+  });
+
+  it("its errand stops listening → the call expires at once (`errand`), the errand's owed marker is cleared in the same transaction, and B reads that it will not be answered", async () => {
     const w = await world();
     await withExt(async (t) => {
       const { e, seq } = await lateReport(t, w);
@@ -930,17 +959,16 @@ describe("errand items: the identity kept, released unchanged; expired with the 
       expect(await expireWaiting(t)).toBe(0);
       await t.query("update errands set listening_until = now() - interval '1 second' where id = $1", [e.errand.id]);
       expect(await expireWaiting(t)).toBe(1);
-      expect(await itemsOf(t, w.x.id)).toMatchObject([{ state: "expired", why: "errand" }]);
+      expect(await callsOf(t, w.x.id)).toMatchObject([{ state: "expired", why: "errand" }]);
       expect(await marker(t, e.errand.id)).toBeNull();
       expect(await receiptsFor(t, w.mia.id, e.s!)).toEqual([{ seq, agentId: w.x.id, state: "expired", text: WAITING_COPY.expiredErrand("外接助手") }]);
     });
   });
 
-  it("released while X's run there is active (pending), and its errand stops listening before that run ends: when it ends nothing starts — the item expires (`errand`)", async () => {
+  it("released while X's run there is active (pending), and its errand stops listening before that run ends: when it ends nothing starts — the call expires (`errand`)", async () => {
     const w = await world();
     await withExt(async (t) => {
-      const { e } = await lateReport(t, w);
-      const [item] = await itemsOf(t, w.x.id);
+      const { e, id } = await lateReport(t, w);
       const busy = (
         await t.query<{ id: string }>(
           `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, covers_seq, triggered_by, caller_id, lane)
@@ -948,12 +976,12 @@ describe("errand items: the identity kept, released unchanged; expired with the 
           [e.s!, w.x.id, w.owner.id],
         )
       ).rows[0]!.id;
-      expect((await release(t, w, SUBSCRIPTION, [{ id: item!.id, revision: 1 }])).items[0]!.outcome).toBe("pending");
+      expect((await release(t, w, SUBSCRIPTION, [id])).calls[0]!.outcome).toBe("pending");
       await t.query("update errands set listening_until = now() - interval '1 second' where id = $1", [e.errand.id]);
-      await t.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [busy]);
+      await finish(t, busy);
       await lockConversation(t, e.s!);
       expect(await startPendingIn(t, w.x.id, e.s!)).toBeNull();
-      expect(await itemsOf(t, w.x.id)).toMatchObject([{ state: "expired", why: "errand", run: null }]);
+      expect(await callsOf(t, w.x.id)).toMatchObject([{ state: "expired", why: "errand", run: null }]);
       expect((await t.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and id <> $3", [w.x.id, e.s!, busy])).rowCount).toBe(0);
     });
   });
@@ -961,53 +989,52 @@ describe("errand items: the identity kept, released unchanged; expired with the 
   it("released after its errand ended: `expired`, no run; ignored: its marker cleared too", async () => {
     const w = await world();
     await withExt(async (t) => {
-      const { e } = await lateReport(t, w);
-      const [item] = await itemsOf(t, w.x.id);
+      const { e, id } = await lateReport(t, w);
       await t.query("update errands set state = 'ended', end_reason = 'withdrawn' where id = $1", [e.errand.id]);
-      expect((await release(t, w, SUBSCRIPTION, [{ id: item!.id, revision: 1 }])).items).toEqual([{ id: item!.id, outcome: "expired", runId: null }]);
+      expect((await release(t, w, SUBSCRIPTION, [id])).calls).toEqual([{ id, outcome: "expired", runId: null }]);
       expect(await marker(t, e.errand.id)).toBeNull();
     });
     await withExt(async (t) => {
-      const { e } = await lateReport(t, w);
-      const [item] = await itemsOf(t, w.x.id);
-      await dismissWaiting(t, w.owner.id, w.x.id, [{ id: item!.id, revision: 1 }]);
+      const { e, id } = await lateReport(t, w);
+      await dismiss(t, w, [id]);
       expect(await marker(t, e.errand.id)).toBeNull();
     });
   });
 });
 
 describe("the owner's envelope (§2.6 「今天谁找过我？」)", () => {
-  it(`carries the newest ${ENVELOPE_ITEMS} OPEN items, newest first, each with the whole text of the calls it asks (no preview cut)`, async () => {
+  it(`carries the newest ${ENVELOPE_ITEMS} groups of WAITING calls, newest first, each with the whole text of its calls (no preview cut)`, async () => {
     const w = await world();
     await withExt(async (t) => {
       const long = `第一行\n${"很长的一句话".repeat(60)}`;
-      const a = await say(t, w.g, w.mia.id, long);
-      const b = await say(t, w.g, w.mia.id, "再问一句");
-      await leaveWaiting(t, callOf(w, { seqs: [a], caller: others(w.mia) }), log);
-      await leaveWaiting(t, callOf(w, { seqs: [b], caller: others(w.mia) }), log);
-      const c = await say(t, w.g, w.ned.id, "我也找它");
-      await leaveWaiting(t, callOf(w, { seqs: [c], caller: others(w.ned) }), log);
-      const [mias, neds] = await itemsOf(t, w.x.id);
-      await t.query("update external_waiting set updated_at = now() + interval '1 second' where id = $1", [neds!.id]);
+      const a = await miaCalls(t, w, long);
+      const b = await miaCalls(t, w, "再问一句");
+      const c = await miaCalls(t, w, "我也找它", w.ned);
       const got = await waitingForEnvelope(t, w.x.id);
-      expect(got.map((i) => [i.id, i.sender?.id, i.conversation.title, i.calls])).toEqual([
-        [neds!.id, w.ned.id, "外接的群", [{ seq: c, text: "我也找它" }]],
-        [mias!.id, w.mia.id, "外接的群", [{ seq: a, text: long }, { seq: b, text: "再问一句" }]],
+      expect(got.map((g) => [g.sender?.id, g.conversation.title, g.calls.map((x) => [x.seq, x.text])])).toEqual([
+        [w.ned.id, "外接的群", [[c.seq, "我也找它"]]],
+        [
+          w.mia.id,
+          "外接的群",
+          [
+            [a.seq, long],
+            [b.seq, "再问一句"],
+          ],
+        ],
       ]);
-      // Not open any more: not carried.
-      await dismissWaiting(t, w.owner.id, w.x.id, [{ id: neds!.id, revision: 1 }]);
-      expect((await waitingForEnvelope(t, w.x.id)).map((i) => i.id)).toEqual([mias!.id]);
-      // At most the newest 20.
+      await dismiss(t, w, [c.id]);
+      expect((await waitingForEnvelope(t, w.x.id)).map((g) => g.sender?.id)).toEqual([w.mia.id]);
+      // At most the newest 20 groups: 20 senders' newer calls.
       await t.query(
         `with p as (insert into principals (kind, handle, display_name, owner_id)
                     select 'agent', 'we' || $4 || g, '某', $2 from generate_series(1, $5) g returning id)
-         insert into external_waiting (agent_id, owner_id, conversation_id, sender_id, lane, seqs, expires_at, updated_at)
-         select $1, $2, $3, p.id, 'others', array[1::bigint], now() + interval '7 days', now() + interval '1 hour' from p`,
+         insert into external_waiting (agent_id, owner_id, conversation_id, seq, caller_id, lane, via, receipt_to, converted, arrived_at, expires_at)
+         select $1, $2, $3, 100000 + row_number() over (), p.id, 'others', 'human', p.id, false, now() + interval '1 hour', now() + interval '7 days' from p`,
         [w.x.id, w.owner.id, w.g, w.tag, ENVELOPE_ITEMS],
       );
       const full = await waitingForEnvelope(t, w.x.id);
       expect(full).toHaveLength(ENVELOPE_ITEMS);
-      expect(full.map((i) => i.id)).not.toContain(mias!.id);
+      expect(full.map((g) => g.sender?.id)).not.toContain(w.mia.id);
     });
   });
 });
@@ -1035,11 +1062,10 @@ describe("in-site Agents: nothing changes with the seam installed", () => {
       expect((await api(app, w.owner, "POST", `/api/conversations/${w.g}/members`, { principalId: z.id })).status).toBe(201);
       let out: string[][] = [];
       await withExt(async (t) => {
-        // The world's X is external (a non-empty standing), unrelated to Z.
         h.standings.set(w.x.id, SUBSCRIPTION);
         const config = configWith(seam);
         out = [await recorded(t, () => send(t, w.owner, z.conversationId, "你好", config)), await recorded(t, () => send(t, w.mia, w.g, `@wtz${w.tag} 你好`, config))];
-        expect(await itemsOf(t, z.id)).toEqual([]);
+        expect(await callsOf(t, z.id)).toEqual([]);
       });
       return out.map((list) => list.map((s) => s.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, "<id>")));
     };

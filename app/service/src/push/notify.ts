@@ -142,9 +142,9 @@ export interface Notifier {
    * (agents/external/waiting.ts, which decided in the send's transaction that this one is pushed: one per sender and Agent per 10
    * minutes, six per Agent an hour), after commit: the owner's phones are pushed `PUSH_BODY`, content-free like every push (never who,
    * where or what: the stored notice says that), opening the Agent's own conversation (`c`) — present, re-checked after a probe (still
-   * wanted while the item still waits), one at a time per phone and Agent. Never throws, never waits.
+   * wanted while a call of the Agent still waits), one at a time per phone and Agent. Never throws, never waits.
    */
-  waitingLeft(n: { ownerId: string; agentId: string; itemId: string }): void;
+  waitingLeft(n: { ownerId: string; agentId: string; noticeId: string }): void;
   /**
    * The stop: stops listening, closes the sender (its retry waits end at once), waits at most `STOP_WAIT_MS` for what is
    * under way, and writes the last counters. Again: nothing more.
@@ -366,51 +366,42 @@ const REQUEST_PUSH: PushKind<RequestTarget> = {
   },
 };
 
-/** A 留言's push: a phone of the Agent's owner, the Agent's own conversation it opens, and the items it stands for. */
-type WaitingTarget = Phone & { agentId: string; conversationId: string; itemIds: string[] };
-
-/**
- * SQL: the items of parameter `n` (a uuid array) and every item split off them since (`split_from`, followed to its end): the parts a notice
- * of those items stands for now — a split never retires an alert not yet sent (migration 084).
- */
-const waitingLineSql = (n: number): string =>
-  `(with recursive line (id) as (select unnest($${n}::uuid[]) union select s.id from external_waiting s join line on s.split_from = line.id) select id from line)`;
+/** A 留言's push: a phone of the Agent's owner, and the Agent's own conversation it opens. */
+type WaitingTarget = Phone & { agentId: string; conversationId: string };
 
 /**
  * The phones a 留言's notice is pushed to: the Agent's owner's (a current member of the Agent's own conversation, which the push opens),
- * whose session still lasts — and only while the item, or a part split off it, is still open.
+ * whose session still lasts — while any call of the Agent still waits. A notice is of the Agent's inbox (migration 084, S4R), never of a
+ * group, which has no identity: it can never lose its target.
  */
-async function waitingTargets(db: Db, n: { ownerId: string; agentId: string; itemId: string }): Promise<WaitingTarget[]> {
+async function waitingTargets(db: Db, n: { ownerId: string; agentId: string; noticeId: string }): Promise<WaitingTarget[]> {
   const { rows } = await db.query<PhoneRow & { conversation_id: string }>(
     `select distinct ${PHONE_COLUMNS}, ac.conversation_id
-       from external_waiting w
-       join agent_conversations ac on ac.agent_id = w.agent_id
-       join memberships ms on ms.conversation_id = ac.conversation_id and ms.principal_id = w.owner_id and ms.left_seq is null
-       join push_devices d on d.principal_id = w.owner_id
+       from agent_conversations ac
+       join memberships ms on ms.conversation_id = ac.conversation_id and ms.principal_id = $1 and ms.left_seq is null
+       join push_devices d on d.principal_id = $1
        ${LASTING_SESSION}
-      where w.id in ${waitingLineSql(1)} and w.owner_id = $2 and w.agent_id = $3 and w.state = 'open'
+      where ac.agent_id = $2 and exists (select 1 from external_waiting c where c.agent_id = $2 and c.owner_id = $1 and c.state = 'waiting')
       order by d.id`,
-    [[n.itemId], n.ownerId, n.agentId],
+    [n.ownerId, n.agentId],
   );
-  return rows.map((r) => ({ ...phoneOf(r), agentId: n.agentId, conversationId: r.conversation_id, itemIds: [n.itemId] }));
+  return rows.map((r) => ({ ...phoneOf(r), agentId: n.agentId, conversationId: r.conversation_id }));
 }
 
 /**
  * A 留言's push, one per phone and Agent at a time: its collapse id the Agent's own conversation (a later push of it replaces the earlier
  * on the phone), its payload a message's (content-free, `c` that conversation). Still wanted after a probe while the phone is unchanged and
- * an item it stands for still waits.
+ * a call of the Agent still waits.
  */
 const WAITING_PUSH: PushKind<WaitingTarget> = {
   key: (t) => `waiting:${t.agentId}`,
   collapseId: (t) => t.conversationId,
   payload: (t) => pushPayload(t.conversationId),
-  absorb(out, later) {
-    out.itemIds.push(...later.itemIds);
-  },
+  absorb() {},
   async stillWanted(db, t) {
     const { rowCount } = await db.query(
-      `select 1 from push_devices d where ${unchangedPhone(1)} and exists (select 1 from external_waiting w where w.id in ${waitingLineSql(5)} and w.state = 'open')`,
-      [...phoneParams(t), t.itemIds],
+      `select 1 from push_devices d where ${unchangedPhone(1)} and exists (select 1 from external_waiting c where c.agent_id = $5 and c.state = 'waiting')`,
+      [...phoneParams(t), t.agentId],
     );
     return (rowCount ?? 0) > 0;
   },

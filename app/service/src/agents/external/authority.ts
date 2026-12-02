@@ -432,13 +432,13 @@ export interface WaitingCall {
 export interface WaitingNotice {
   ownerId: string;
   agentId: string;
-  /** S4's `external_waiting` row. */
-  itemId: string;
+  /** S4's `external_waiting_notices` row: a notice of the Agent's inbox (S4R: never of a group, which has no identity). */
+  noticeId: string;
 }
 
 /**
- * What S4 did with a `WaitingCall`: kept (a new item or an append; `notice` the owner's notice it stored, to push after commit, null when
- * none is due), or refused `too_often` (200 open items, §2.6 Overflow).
+ * What S4 did with a `WaitingCall`: kept (one waiting row per call; `notice` the owner's notice it stored, to push after commit, null when
+ * none is due), or refused `too_often` (200 waiting calls, §2.6 Overflow: fresh calls only).
  */
 export type WaitingResult = { outcome: "kept"; notice: WaitingNotice | null } | { outcome: "too_often" };
 
