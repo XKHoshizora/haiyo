@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import type { ExternalProfile } from "../../src/agents/external/profile.ts";
 import { issueRunToken, type RunLedger } from "../../src/agents/external/tokens.ts";
 import { OVER_CAP, UNUSABLE } from "../../src/agents/runtime/loop.ts";
-import { CALL_FILE_MAX_CHARS } from "../../src/agents/runtime/context.ts";
+import { CALL_FILE_MAX_CHARS, IMAGES_PER_CALL } from "../../src/agents/runtime/context.ts";
+import type { BlobStore } from "../../src/attachments/blob.ts";
 import { ASK_NOTES } from "../../src/agents/tools/ask.ts";
 import { CANNOT_READ, FILE_NOT_SEEN, NO_SUCH_FILE } from "../../src/agents/tools/file.ts";
 import {
@@ -73,7 +74,7 @@ interface Fixture {
  * generation 1, socket 3), its token issued with the plan's refs (f1 the group's file, f2 a file of a group the Agent is not in, f3 an
  * image), then accepted (running, leased).
  */
-async function fixture(o: { mayAsk?: boolean; spentChars?: number } = {}): Promise<Fixture> {
+async function fixture(o: { mayAsk?: boolean; spentChars?: number; spentImages?: number } = {}): Promise<Fixture> {
   const owner = await person();
   const ned = await person();
   const kim = await person();
@@ -122,7 +123,7 @@ async function fixture(o: { mayAsk?: boolean; spentChars?: number } = {}): Promi
       expiresAt: new Date(Date.now() + 10 * 60_000),
       offered: { f1: file, f2: away, f3: image, f4: early, f5: late },
       shownFrom: covers,
-      spent: { images: 0, chars: o.spentChars ?? 0, bytes: 0 },
+      spent: { images: o.spentImages ?? 0, chars: o.spentChars ?? 0, bytes: 0 },
     }),
   );
   await db.query("update agent_runs set status = 'running', started_at = now(), accepted_at = now(), lease_until = now() + interval '45 seconds' where id = $1", [run.id]);
@@ -316,6 +317,28 @@ describe("read_attachment (§3.2): only the plan's refs, re-checked, under the r
     const second = await tool(s, f.token, READ_ATTACHMENT, { ref: "f1", from: 5 });
     expect(second).toMatchObject({ out: { error: ALLOWANCE_SPENT }, isError: true });
     expect(await ledger(f.runId)).toMatchObject({ chars: CALL_FILE_MAX_CHARS, refused: 1, results: 2 });
+  });
+
+  it("two fetches in flight at once, one image left: the allowance is charged under the run's row lock — one served, one refused", async () => {
+    const f = await fixture({ spentImages: IMAGES_PER_CALL - 1 });
+    // Both blob reads start before either fetch is charged.
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    let started = 0;
+    const real = app.deps.blobs;
+    const blobs: BlobStore = {
+      ...real,
+      get: async (key, range) => {
+        if (++started === 2) open();
+        await gate;
+        return real.get(key, range);
+      },
+    };
+    const seeing: ExternalProfile = { contextTokens: 64_000, vision: true, pdf: true, call: { maxOutputTokens: 4_000 } };
+    const s = await server({ blobs, profile: () => seeing });
+    const both = await Promise.all([tool(s, f.token, READ_ATTACHMENT, { ref: "f3" }), tool(s, f.token, READ_ATTACHMENT, { ref: "f3" })]);
+    expect(both.map((b) => (b.isError ? b.out.error : b.content[1].type)).sort()).toEqual([ALLOWANCE_SPENT, "image"].sort());
+    expect(await ledger(f.runId)).toMatchObject({ images: IMAGES_PER_CALL, bytes: PNG.length, refused: 1, results: 2 });
   });
 });
 
