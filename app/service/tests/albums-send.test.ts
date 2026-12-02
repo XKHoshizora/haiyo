@@ -373,7 +373,7 @@ describe("the album route, switch at its shipped value (ATTACHMENTS_PER_MESSAGE 
     expect((await h.send(a, dm, { clientTxn: key(), attachmentId: ids[2] })).status).toBe(201);
   });
 
-  it("a repeated clientTxn answers exactly as before step 1: the stored message, whatever the retry carries — the fingerprint is stored, not yet held to", async () => {
+  it("the fingerprint is held to at the shipped switch too (§4.3, step 1, both routes): a changed repeat is 409, a same one a duplicate, a row without one keeps today's answer", async () => {
     const [a, b] = [await signUp(app, "alice"), await signUp(app, "bob")];
     const { conversationId: dm } = await befriend(app, a, b);
     const k = key();
@@ -382,7 +382,21 @@ describe("the album route, switch at its shipped value (ATTACHMENTS_PER_MESSAGE 
     expect((await db.query("select client_fingerprint from messages where conversation_id = $1 and seq = $2", [dm, first.json.message.seq])).rows[0].client_fingerprint).toBe(
       fingerprint("once", [], null, []),
     );
-    expect(await h.send(a, dm, { clientTxn: k, text: "changed" })).toEqual({ status: 200, json: { duplicate: true, message: first.json.message } });
+    expect(await h.send(a, dm, { clientTxn: k, text: "changed" })).toEqual({ status: 409, json: { error: "client_txn_reused" } });
+    expect(await h.send(a, dm, { clientTxn: k, text: "once" })).toEqual({ status: 200, json: { duplicate: true, message: first.json.message } });
     expect(await h.messages(dm)).toBe(1);
+
+    // File A sent, then file B under the same key: B is refused, not silently left unsent.
+    const [fa, fb] = await h.uploads(a, dm, 2);
+    const t = key();
+    const sentA = await h.send(a, dm, { clientTxn: t, attachmentId: fa! });
+    expect(sentA.status).toBe(201);
+    expect(await h.send(a, dm, { clientTxn: t, attachmentId: fb! })).toEqual({ status: 409, json: { error: "client_txn_reused" } });
+    expect(await h.links([fb!])).toEqual({ [fb!]: null });
+
+    // An older row (no fingerprint) answers as before step 1, whatever the retry carries.
+    await db.query("update messages set client_fingerprint = null where conversation_id = $1 and seq = $2", [dm, first.json.message.seq]);
+    expect(await h.send(a, dm, { clientTxn: k, text: "changed" })).toEqual({ status: 200, json: { duplicate: true, message: first.json.message } });
+    expect(await h.messages(dm)).toBe(2);
   });
 });

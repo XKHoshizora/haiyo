@@ -54,10 +54,9 @@ export function sendFingerprint(input: Pick<SendInput, "text" | "attachmentId" |
  *
  * A repeated `clientTxn` returns the stored message with `duplicate: true` and writes nothing — even if
  * sending is no longer allowed or its attachment is linked by now — provided the sender can still read
- * it and — while albums are on (`attachmentsPerMessage` 10) — the request is the one it was stored for (`sendFingerprint`,
- * stored with every message; a message stored without one, by older code, is returned whatever the repeat carries; at the
- * shipped switch, 1, a repeat answers exactly as before step 1); otherwise 409 `client_txn_reused`. `lock` is what the transaction holds (for the
- * reply trigger).
+ * it and the request is the one it was stored for (`sendFingerprint`, stored with every message, held to at any switch;
+ * a message stored without one, by older code, is returned whatever the repeat carries); otherwise 409
+ * `client_txn_reused`. `lock` is what the transaction holds (for the reply trigger).
  *
  * An album (`attachmentIds`): every file is claimed or the send fails with nothing stored — 400 `attachment_unavailable`
  * `{ids:[{id, state}]}` for the ids that could not be (`unclaimableStates`), and 400 if any link fails.
@@ -72,7 +71,7 @@ export async function sendMessage(
   conversationId: string,
   senderId: string,
   input: SendInput,
-  config: Pick<Config, "social" | "attachmentsPerMessage">,
+  config: Pick<Config, "social">,
 ): Promise<{ message: StoredMessage; duplicate: boolean; lock: WriteLock }> {
   const lock = await lockForWrite(t, conversationId, senderId);
   const fingerprint = sendFingerprint(input);
@@ -84,9 +83,9 @@ export async function sendMessage(
   if (prior.rows[0]) {
     const readable = await t.query(`select 1 from messages m ${VISIBLE_JOIN} where m.id = $2`, [senderId, prior.rows[0].id]);
     if (readable.rowCount === 0) throw clientTxnReused();
-    // Held to its request only while albums are on: at the shipped switch (1) a repeat answers exactly as before step 1.
+    // §4.3: a repeat is held to its request at any switch; a row without a fingerprint (older code) keeps today's answer.
     const stored = prior.rows[0].client_fingerprint;
-    if (config.attachmentsPerMessage > 1 && stored !== null && stored !== fingerprint) throw clientTxnReused();
+    if (stored !== null && stored !== fingerprint) throw clientTxnReused();
     return { message: toStored(prior.rows[0]), duplicate: true, lock };
   }
 

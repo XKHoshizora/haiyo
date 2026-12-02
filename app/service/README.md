@@ -465,7 +465,9 @@ stored. Step 0 changes nothing that exists: a one-file message is read, sent and
 
 **Several attachments in one message: step 1 and the switch-on checklist.** Step 1 adds the album route
 (`POST /api/conversations/:id/albums`), the send fingerprint on both send routes, the crash-safe upload sweep with its expiry
-tombstones, and uploads at 200 an hour; it ships with `ATTACHMENTS_PER_MESSAGE` unset (1), where the album route answers 409
+tombstones, and uploads at 200 an hour. The fingerprint is held to at once, at either switch: from step 1 a repeated
+`clientTxn` whose request differs from the one stored is 409 `client_txn_reused` (a message stored before step 1 has none and is
+answered as before). It ships with `ATTACHMENTS_PER_MESSAGE` unset (1), where the album route answers 409
 `albums_unavailable` and nothing can store an album. Turning albums on, in this order:
 1. Step 0 has been deployed for at least **7 days** (a tab older than step 0 must have had time to be reloaded; the iOS shell's
    web view keeps a page as such a tab).
@@ -689,7 +691,7 @@ Feature codes (`handle_taken`, `invalid_invite`, `already_member`, `request_not_
 2026-12-01 §4.4; Messages, `POST /api/conversations/:id/albums`): 400 `attachment_unavailable` with
 `ids: [{"id", "state": "sent" | "expired" | "not_yours"}]` (the second exception to string details), 409 `albums_unavailable`
 (the album route while the site allows one file a message), and 409 `client_txn_reused` — a repeated `clientTxn` whose
-message you can no longer read, or, while albums are on, whose request differs from the one it was stored for (both send routes). An album as a run's newest message (design §6.2): its speaker, every
+message you can no longer read, or whose request differs from the one it was stored for (both send routes). An album as a run's newest message (design §6.2): its speaker, every
 file's label and its whole caption must fit, or the run ends `context_too_small` as above. Every route can also answer 400, 403 (cross-site),
 503 and 500 as above; the route sections list what else it answers.
 
@@ -3170,9 +3172,8 @@ owner also removes their Agent.
   `{"message": <the stored message>, "duplicate": true}` — even if you could no longer send there now (you
   must still be a member) — provided the retry is the same request. The same
   `clientTxn` in another conversation is a new message there. 409 `client_txn_reused` when the message stored
-  under it is no longer visible to you (you left and were added again), or — while albums are on (`ATTACHMENTS_PER_MESSAGE`
-  10; at 1 a repeat is answered as described first, whatever it carries) — when the retry differs from the request it was
-  stored for: each message keeps the sha-256 of `[text ?? "", ids, replyToSeq ?? null, [[id, start, length]…]]` (the text as
+  under it is no longer visible to you (you left and were added again), or — at either `ATTACHMENTS_PER_MESSAGE` — when the
+  retry differs from the request it was stored for: each message keeps the sha-256 of `[text ?? "", ids, replyToSeq ?? null, [[id, start, length]…]]` (the text as
   parsed — trimmed, the removals above; the file ids in order: none, `[attachmentId]`, or an album's `attachmentIds`; the picked
   `mentions` as you sent them, ids lower-cased), so a different text, file, quote or picked mention under a used key is refused
   and nothing is stored. A message stored before this rule (no fingerprint) is returned as before, whatever the retry carries.
