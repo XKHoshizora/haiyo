@@ -12,7 +12,7 @@ import type { Built, QueueClamp } from "../src/errands/basis.ts";
 import { keepOwed, lateMessage, oweFinals, postTurn, refuseReport, runEnded } from "../src/errands/engine.ts";
 import { loadReport } from "../src/errands/loaders.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
-import { addReport, endErrand, lockErrand, oweFinal, oweds, queueSummary, queueTurn, readErrand, settleErrand, takeOwed } from "../src/errands/store.ts";
+import { addReport, endErrand, lockErrand, oweFinal, oweds, queueSummary, queueTurn, readErrand, refuseOwed, settleErrand, takeOwed } from "../src/errands/store.ts";
 import { sweep } from "../src/errands/sweep.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
@@ -1232,33 +1232,8 @@ describe("R1S S5: the lock-order oracle, extended — switch-off cancellation an
   });
 });
 
-describe("R1S S4: the owner's press of a final refused for points — the ROUTE's answer", () => {
-  test("pressed while A's points still cannot pay: 402 no_quota inline (the app's usual points error), nothing queued, still refused; others' presses 404; once payable, queued as A's own run", async () => {
-    const t0 = await thread("s4");
-    await settledFinal(t0);
-    await withModel([t0.x], PAID);
-    const r = rig(LIFTED);
-    expect(await r.worker.runOnce()).toBe(true);
-    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.refusedAt !== null])).toEqual([["final", true]]);
-    const runsBefore = (await runsOf(t0.errand.id)).length;
-    const version = Number((await readErrand(db, t0.errand.id))!.version);
-    const press = (who: Actor, v = version) => api(app, who, "POST", `/api/errands/${t0.errand.id}/summary`, { version: v });
-    // The repeated press (the first was the refusal at the thread's end): answered inline, as admission answers a paid model with no balance.
-    expect(await press(t0.a)).toEqual({ status: 402, json: { error: "no_quota", reason: "balance" } });
-    expect(await press(t0.a)).toEqual({ status: 402, json: { error: "no_quota", reason: "balance" } });
-    expect((await runsOf(t0.errand.id)).length).toBe(runsBefore);
-    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.refusedAt !== null, o.tries])).toEqual([["final", true, 1]]);
-    // Not A, or not the card's version: 404.
-    expect((await press(t0.b)).status).toBe(404);
-    expect((await press(t0.a, version + 1)).status).toBe(404);
-    // A's model can be paid now: queued, A's own run, covering the frozen end.
-    await withModel([t0.x], FAST);
-    expect(await press(t0.a)).toEqual({ status: 200, json: { ok: true } });
-    const queued = (await runsOf(t0.errand.id)).at(-1)!;
-    expect([queued.status, queued.lane, queued.caller_id, queued.covers]).toEqual(["queued", "own", t0.a.id, String((await readErrand(db, t0.errand.id))!.endSeq)]);
-    await dropQueued(t0.errand.id);
-  });
-});
+// (R1S S4's route test — the press answered 402 inline — moved to tests/errands-m2-r2-press.test.ts by R2's carried C3: the route is
+// registered only once built, so its app is built as after the flip there.)
 
 describe("R1S S2: late obligations are derived after every discharge, never merged (lifted)", () => {
   const lastSeq = async (s: string) => Number((await db.query<{ s: string }>("select max(seq)::text as s from messages where conversation_id = $1", [s])).rows[0]!.s);
@@ -1291,7 +1266,9 @@ describe("R1S S2: late obligations are derived after every discharge, never merg
     const w = createAgentWorker({ port, models: gateway, runTimeoutMs: config().agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: config().tools });
     expect(await w.runOnce()).toBe(true);
     const post = into.find((sent) => sent.some((s) => /^insert into errand_reports/.test(flat(s.text))))!;
-    expect(post.some((s) => /^delete from errand_owed o where/.test(flat(s.text)))).toBe(true);
+    // (R2, carried C1: the discharge names the report — `report_id` — and only then is the row deleted.)
+    expect(post.some((s) => /^with p as \(select id, upto_seq from errand_reports .* update errand_owed o set report_id = p\.id/.test(flat(s.text)))).toBe(true);
+    expect(post.some((s) => /^delete from errand_owed where .* report_id is not null/.test(flat(s.text)))).toBe(true);
     expect(post.some((s) => /^insert into errand_owed \(errand_id, side, kind, revision, upto_seq\)/.test(flat(s.text)))).toBe(true);
     expect((await reportsOf(t0.errand.id)).map((x) => [x.kind, x.upto])).toEqual([["final", expect.any(String)], ["late", String(first)]]);
     // The second words are owed (fixed to them) — and queued at the run's end.
@@ -1351,5 +1328,176 @@ describe("R1S S2: late obligations are derived after every discharge, never merg
     expect(await oweds(db, t0.errand.id)).toEqual([]);
     expect((await linesOf(t0.errand.id)).map((l) => l.code)).toEqual(["done", "late_spent"]);
     expect((await runsOf(t0.errand.id)).filter((x) => x.status === "queued")).toEqual([]);
+  });
+});
+
+describe("R2, carried C2: a discharge keeps the listening cutoff it needs (lifted)", () => {
+  const lastSeq = async (s: string) => Number((await db.query<{ s: string }>("select max(seq)::text as s from messages where conversation_id = $1", [s])).rows[0]!.s);
+
+  test("B speaks twice while listening, then the access is shut at the late one's post: A is told of BOTH messages (each by its own refusal), and only then does the thread stop listening", async () => {
+    const t0 = await thread("c2shut");
+    await settledFinal(t0);
+    const r = rig(LIFTED);
+    r.gateway.reply("对方说周六可以。");
+    expect(await r.worker.runOnce()).toBe(true);
+    await socialSay(t0, t0.b, "还有一件事。", "c2-1", LIFTED);
+    const first = await lastSeq(t0.s);
+    await socialSay(t0, t0.b, "再补充一句。", "c2-2", LIFTED);
+    const second = await lastSeq(t0.s);
+    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.uptoSeq])).toEqual([["late", first]]);
+    // The social switch goes off while the late one runs (after its begin, before its post): its access ended at the post.
+    const c = config();
+    const off = rig(LIFTED, c);
+    const hold = off.gateway.hang();
+    const running = off.worker.runOnce();
+    await hold.reached;
+    (c as { social: Config["social"] }).social = { ...c.social, enabled: false };
+    hold.release("对方还说了一件事。");
+    expect(await running).toBe(true);
+    expect(await reportsOf(t0.errand.id)).toHaveLength(1);
+    // The first words refused, told; the second (past its endpoint, written while listening) owed by derivation, refused and told too.
+    const told = (await db.query<{ code: string; n: string }>("select code, n::text as n from errand_deliveries where errand_id = $1 and kind = 'line' and code = 'late_spent' order by n", [t0.errand.id])).rows;
+    expect(told).toEqual([{ code: "late_spent", n: String(first) }, { code: "late_spent", n: String(second) }]);
+    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.uptoSeq, o.refusedAt !== null])).toEqual([["late", second, true]]);
+    expect((await readErrand(db, t0.errand.id))!.listeningUntil).toBeNull();
+  });
+
+  test("store.refuseOwed derives too: a late one refused through it re-derives B's later words (owed anew, fixed to them), its line written for it", async () => {
+    const t0 = await thread("c2owed");
+    await settledFinal(t0);
+    const r = rig(LIFTED);
+    r.gateway.reply("对方说周六可以。");
+    expect(await r.worker.runOnce()).toBe(true);
+    await socialSay(t0, t0.b, "还有一件事。", "c2o-1", LIFTED);
+    const first = await lastSeq(t0.s);
+    await socialSay(t0, t0.b, "再补充一句。", "c2o-2", LIFTED);
+    const second = await lastSeq(t0.s);
+    const late = (await runsOf(t0.errand.id)).at(-1)!;
+    expect([late.status, late.errand_report, late.covers]).toEqual(["queued", "late", String(first)]);
+    await db.query("update agent_runs set status = 'failed', error = 'no_quota', finished_at = now() where id = $1", [late.id]);
+    expect(await db.tx((t) => refuseOwed(t, late.id, { code: "late_spent", n: first }, { config: { errands: { lateReports: 2 } }, clamp: LIFT20 }))).toBe(true);
+    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.uptoSeq, o.refusedAt])).toEqual([["late", second, null]]);
+    const told = await db.query<{ n: string; owed: boolean }>("select n::text as n, owed_id is not null as owed from errand_deliveries where errand_id = $1 and code = 'late_spent'", [t0.errand.id]);
+    expect(told.rows).toEqual([{ n: String(first), owed: true }]);
+  });
+});
+
+describe("R2, carried C1: the table accepts as discharge only what names it", () => {
+  const refusal = /a report obligation ends only by its report or a told refusal/;
+  /** A settled thread with X's final owed by obligation, fixed to `end_seq`: the errand, the row's id, its endpoint. */
+  async function owedFinal(tag: string) {
+    const t0 = await thread(tag, [LINES[0], LINES[1]]);
+    await db.tx(async (t) => {
+      await lockConversation(t, t0.s);
+      await settleErrand(t, t0.errand.id, 72);
+      expect(await oweFinal(t, t0.errand.id, "initiator")).toBe(true);
+    });
+    const row = (await db.query<{ id: string; upto: string }>("select id, upto_seq::text as upto from errand_owed where errand_id = $1", [t0.errand.id])).rows[0]!;
+    return { t0, owedId: row.id, upto: Number(row.upto) };
+  }
+  const line = async (t0: Thread, code: string, n: number, owedId: string | null, ownerId = t0.a.id) =>
+    (
+      await db.query<{ id: string }>(
+        "insert into errand_deliveries (errand_id, owner_id, agent_id, kind, code, n, owed_id) values ($1, $2, $3, 'line', $4, $5, $6) returning id",
+        [t0.errand.id, ownerId, t0.x, code, n, owedId],
+      )
+    ).rows[0]!.id;
+  const report = async (t0: Thread, upto: number, delivered: boolean) => {
+    const id = (
+      await db.query<{ id: string }>(
+        "insert into errand_reports (errand_id, side, n, kind, text, upto_seq) values ($1, 'initiator', (select count(*) + 1 from errand_reports where errand_id = $1), 'final', '转述', $2) returning id",
+        [t0.errand.id, upto],
+      )
+    ).rows[0]!.id;
+    if (delivered) {
+      await db.query("insert into errand_deliveries (errand_id, owner_id, agent_id, kind, code, n, report_id) values ($1, $2, $3, 'report', 'initiator', 1, $4)", [t0.errand.id, t0.a.id, t0.x, id]);
+    }
+    return id;
+  };
+  const owed = async (errandId: string) => (await db.query("select 1 from errand_owed where errand_id = $1", [errandId])).rowCount;
+
+  test("a post: only a report of its errand, side and kind, DELIVERED to that owner, whose endpoint reaches the obligation's; never a bare delete", async () => {
+    const { t0, owedId, upto } = await owedFinal("c1post");
+    await expect(db.query("delete from errand_owed where id = $1", [owedId])).rejects.toThrow(refusal);
+    // A report that falls short of the endpoint (delivered): refused.
+    const short = await report(t0, upto - 1, true);
+    await expect(db.query("update errand_owed set report_id = $2 where id = $1", [owedId, short])).rejects.toThrow(refusal);
+    // A report reaching it but never delivered to A: refused; its row standing beside does not let a delete through.
+    await db.query("delete from errand_deliveries where report_id = $1", [short]);
+    await db.query("delete from errand_reports where id = $1", [short]);
+    const undelivered = await report(t0, upto, false);
+    await expect(db.query("update errand_owed set report_id = $2 where id = $1", [owedId, undelivered])).rejects.toThrow(refusal);
+    await expect(db.query("delete from errand_owed where id = $1", [owedId])).rejects.toThrow(refusal);
+    // Delivered to A: named, it discharges; then (only then) the row may go.
+    await db.query("insert into errand_deliveries (errand_id, owner_id, agent_id, kind, code, n, report_id) values ($1, $2, $3, 'report', 'initiator', 1, $4)", [t0.errand.id, t0.a.id, t0.x, undelivered]);
+    await db.query("update errand_owed set report_id = $2 where id = $1", [owedId, undelivered]);
+    await expect(db.query("update errand_owed set report_id = null where id = $1", [owedId])).rejects.toThrow(refusal);
+    await db.query("delete from errand_owed where id = $1", [owedId]);
+    expect(await owed(t0.errand.id)).toBe(0);
+  });
+
+  test("a refusal: only the line written FOR THIS obligation, to that owner — never an ending line of the same errand and owner, nor another obligation's", async () => {
+    const { t0, owedId } = await owedFinal("c1line");
+    const ending = await line(t0, "unavailable_self", 0, null);
+    await expect(db.query("update errand_owed set refused_at = now(), line_id = $2 where id = $1", [owedId, ending])).rejects.toThrow(refusal);
+    const others = await line(t0, "late_spent", 7, "00000000-0000-4000-8000-000000000000");
+    await expect(db.query("update errand_owed set refused_at = now(), line_id = $2 where id = $1", [owedId, others])).rejects.toThrow(refusal);
+    const toB = await line(t0, "done", 1, owedId, t0.b.id);
+    await expect(db.query("update errand_owed set refused_at = now(), line_id = $2 where id = $1", [owedId, toB])).rejects.toThrow(refusal);
+    const mine = await line(t0, "done", 0, owedId);
+    await db.query("update errand_owed set refused_at = now(), line_id = $2 where id = $1", [owedId, mine]);
+    // Told: the line cannot be swapped, the refusal not taken back.
+    await expect(db.query("update errand_owed set line_id = $2 where id = $1", [owedId, ending])).rejects.toThrow(refusal);
+    await expect(db.query("update errand_owed set refused_at = null where id = $1", [owedId])).rejects.toThrow(refusal);
+    await db.query("delete from errand_owed where id = $1", [owedId]);
+    expect(await owed(t0.errand.id)).toBe(0);
+  });
+
+  test("binding and refusing a row with no endpoint in ONE update is checked the same way; a row becoming an obligation by its kind too", async () => {
+    const t0 = await thread("c1bind");
+    await db.tx(async (t) => {
+      await lockConversation(t, t0.s);
+      await settleErrand(t, t0.errand.id, 72);
+    });
+    await db.query("insert into errand_owed (errand_id, side, kind, revision) values ($1, 'initiator', 'final', 0)", [t0.errand.id]);
+    const id = (await db.query<{ id: string }>("select id from errand_owed where errand_id = $1", [t0.errand.id])).rows[0]!.id;
+    const ending = await line(t0, "done", 0, null);
+    await expect(db.query("update errand_owed set upto_seq = 3, refused_at = now(), line_id = $2 where id = $1", [id, ending])).rejects.toThrow(refusal);
+    const mine = await line(t0, "done", 1, id);
+    await db.query("update errand_owed set upto_seq = 3, refused_at = now(), line_id = $2 where id = $1", [id, mine]);
+    await db.query("delete from errand_owed where id = $1", [id]);
+    // A step row turned into a refused final in one update: its line must be its own.
+    await db.query("insert into errand_owed (errand_id, side, kind, revision) values ($1, 'initiator', 'step', 0)", [t0.errand.id]);
+    const step = (await db.query<{ id: string }>("select id from errand_owed where errand_id = $1", [t0.errand.id])).rows[0]!.id;
+    await expect(db.query("update errand_owed set kind = 'late', upto_seq = 3, refused_at = now(), line_id = $2 where id = $1", [step, ending])).rejects.toThrow(refusal);
+    // An insert already refused names its own line too.
+    await db.query("delete from errand_owed where id = $1", [step]);
+    await expect(
+      db.query("insert into errand_owed (errand_id, side, kind, revision, upto_seq, refused_at, line_id) values ($1, 'initiator', 'late', 0, 3, now(), $2)", [t0.errand.id, ending]),
+    ).rejects.toThrow(refusal);
+  });
+
+  test("TRUNCATE is refused while an errand stands; an errand deleted with its obligation in one statement is no exception (no cascade reaches the table)", async () => {
+    const { t0, owedId } = await owedFinal("c1trunc");
+    await expect(db.query("truncate errand_owed")).rejects.toThrow(refusal);
+    await expect(db.query("truncate errand_owed cascade")).rejects.toThrow(refusal);
+    await expect(db.query("with gone as (delete from errands where id = $1) delete from errand_owed where id = $2", [t0.errand.id, owedId])).rejects.toThrow(refusal);
+    expect(await owed(t0.errand.id)).toBe(1);
+    // (The harness's own clean-up — every table in one TRUNCATE, `errands` with them — leaves no errand: allowed. The next test runs on it.)
+  });
+
+  test("the told refusals the engine writes name a line written for that obligation (`owed_id`)", async () => {
+    const t0 = await thread("c1eng");
+    await settledFinal(t0);
+    const r = rig(LIFTED);
+    r.gateway.fail("provider_unavailable", { status: 503 });
+    expect(await r.worker.runOnce()).toBe(true);
+    r.gateway.fail("provider_unavailable", { status: 503 });
+    expect(await r.worker.runOnce()).toBe(true);
+    const told = await db.query<{ same: boolean; code: string }>(
+      "select d.owed_id = o.id as same, d.code from errand_owed o join errand_deliveries d on d.id = o.line_id where o.errand_id = $1",
+      [t0.errand.id],
+    );
+    expect(told.rows).toEqual([{ same: true, code: "done" }]);
   });
 });

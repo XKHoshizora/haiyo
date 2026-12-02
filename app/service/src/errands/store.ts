@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { EndedRuns } from "../agents/group-leave.ts";
 import { lockActiveRuns, RUN_COLUMNS, toWireRun, type RunRow } from "../agents/runs.ts";
 import type { Queryable, Tx } from "../db.ts";
@@ -699,24 +700,69 @@ export async function oweFinal(t: Tx, errandId: string, side: Side): Promise<boo
  * owner's press, `queueSummary`, which leaves it), updated in place, its endpoint and revision kept (fix round 1, finding 4). It stays owed
  * and refused: the sweep never runs it (`owedSql`), the owner's card offers 「让 {Agent} 总结一下」. True iff recorded; false for a run that
  * is no report of a party to its errand, or a final once that side's final is written. One statement after the errand's row (`for update`).
- * R1S (migration 082's trigger: a report obligation ends only by its report or a TOLD refusal): `lineId` names the `line` delivery that
- * tells that side's owner of it (`errand_owed.line_id`); the table refuses a refusal of an obligation with an endpoint that names none.
+ * R1S (migration 082's trigger: a report obligation ends only by its report or a TOLD refusal): the `line` delivery `told` (its code and
+ * number) is written here FOR this obligation (`lineFor`: its id on the line) to that side's owner, and the refusal names it
+ * (`errand_owed.line_id`) — the table refuses a refusal naming any other line. Refused before: one try more, its line kept, no new line.
+ * C2 (R1S review): a late one refused is discharged, so what B said past its endpoint is re-derived in this transaction (engine.ts
+ * `deriveLate`, under `late`: the cap and the clamp; without them the cap is 0 and those words are told).
  */
-export async function refuseOwed(t: Tx, runId: string, lineId: string): Promise<boolean> {
+export async function refuseOwed(
+  t: Tx,
+  runId: string,
+  told: { code: LineCode; n?: number },
+  late: { config?: { errands: { lateReports: number } }; clamp?: QueueClamp } = {},
+): Promise<boolean> {
   await t.query("select 1 from errands e join agent_runs r on r.errand_id = e.id where r.id = $1 for update of e", [runId]);
-  const { rowCount } = await t.query(
-    `insert into errand_owed as o (errand_id, side, kind, revision, upto_seq, tries, refused_at, line_id)
-     select e.id, case when r.agent_id = e.initiator_id then 'initiator' else 'target' end, r.errand_report, r.errand_revision, r.covers_seq,
-            1, now(), $2
+  const { rows } = await t.query<{ errand_id: string; side: Side; kind: ReportKind; owner_id: string; agent_id: string; id: string | null; refused: boolean | null }>(
+    `select e.id as errand_id, s.side, r.errand_report as kind,
+            case when s.side = 'initiator' then e.owner_id else e.target_owner_id end as owner_id, r.agent_id, o.id, o.refused_at is not null as refused
        from agent_runs r join errands e on e.id = r.errand_id
+      cross join lateral (select case when r.agent_id = e.initiator_id then 'initiator' else 'target' end as side) s
+       left join errand_owed o on o.errand_id = e.id and o.side = s.side and o.kind = r.errand_report
       where r.id = $1 and r.errand_step = 'report' and r.errand_report is not null and r.agent_id in (e.initiator_id, e.target_id)
-        and not (r.errand_report = 'final' and exists (select 1 from errand_reports p where p.errand_id = e.id and p.kind = 'final'
-                   and p.side = case when r.agent_id = e.initiator_id then 'initiator' else 'target' end))
-     on conflict (errand_id, side, kind) do update set refused_at = now(), tries = o.tries + 1, upto_seq = coalesce(o.upto_seq, excluded.upto_seq),
-                                                       line_id = coalesce(o.line_id, excluded.line_id)`,
-    [runId, lineId],
+        and not (r.errand_report = 'final' and exists (select 1 from errand_reports p where p.errand_id = e.id and p.kind = 'final' and p.side = s.side))`,
+    [runId],
   );
-  return (rowCount ?? 0) > 0;
+  const at = rows[0];
+  if (at === undefined) return false;
+  if (at.refused === true) {
+    await t.query("update errand_owed set tries = tries + 1 where id = $1", [at.id]);
+    return true;
+  }
+  const owedId = at.id ?? randomUUID();
+  const lineId = await lineFor(t, { errandId: at.errand_id, ownerId: at.owner_id, agentId: at.agent_id, code: told.code, n: told.n ?? 0, owedId });
+  await t.query(
+    `insert into errand_owed as o (id, errand_id, side, kind, revision, upto_seq, tries, refused_at, line_id)
+     select $3, r.errand_id, $4, r.errand_report, r.errand_revision, r.covers_seq, 1, now(), $2 from agent_runs r where r.id = $1
+     on conflict (errand_id, side, kind) do update set refused_at = now(), tries = o.tries + 1, upto_seq = coalesce(o.upto_seq, excluded.upto_seq),
+                                                       line_id = excluded.line_id`,
+    [runId, lineId, owedId, at.side],
+  );
+  return true;
+}
+
+/**
+ * R1S (C1): the `line` delivery to `ownerId` telling `code` (number `n`) FOR the obligation `owedId` (`errand_owed.id`, recorded on the
+ * line: `errand_deliveries.owed_id`) — its id, which that obligation's told refusal names (`errand_owed.line_id`; migration 082's trigger
+ * accepts no other line). Written, or found when written for this obligation before under the same key (`addDelivery`'s key: once per
+ * errand, owner, code and number). A line of that key written for something else (another obligation, or none) is never taken for it:
+ * this one is then numbered past every line of its code. One statement.
+ */
+export async function lineFor(t: Tx, l: { errandId: string; ownerId: string; agentId: string; code: LineCode; n: number; owedId: string }): Promise<string> {
+  const { rows } = await t.query<{ id: string }>(
+    `with ins as (insert into errand_deliveries (errand_id, owner_id, agent_id, kind, code, n, owed_id) values ($1, $2, $3, 'line', $4, $5, $6)
+                  on conflict (errand_id, owner_id, kind, code, n) do nothing returning id),
+          mine as (select id from errand_deliveries where errand_id = $1 and owner_id = $2 and kind = 'line' and code = $4 and n = $5 and owed_id = $6),
+          past as (insert into errand_deliveries (errand_id, owner_id, agent_id, kind, code, n, owed_id)
+                   select $1, $2, $3, 'line', $4,
+                          (select coalesce(max(d.n), 0) + 1 from errand_deliveries d where d.errand_id = $1 and d.owner_id = $2 and d.kind = 'line' and d.code = $4), $6
+                    where not exists (select 1 from ins) and not exists (select 1 from mine)
+                   returning id)
+     select id from ins union all select id from mine union all select id from past
+     limit 1`,
+    [l.errandId, l.ownerId, l.agentId, l.code, l.n, l.owedId],
+  );
+  return rows[0]!.id;
 }
 
 /**

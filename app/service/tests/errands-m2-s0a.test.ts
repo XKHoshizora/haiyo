@@ -59,15 +59,8 @@ const owedKinds = async (id: string) => (await oweds(db, id)).map((o) => `${o.si
  * R1S (migration 082's trigger: a report obligation ends only by its report or a told refusal): a `line` delivery telling `side`'s owner —
  * what a refusal names (`refuseOwed`'s `lineId`). Its id.
  */
-const told = async (s: SeededErrand, side: "initiator" | "target", code = "no_summary") =>
-  (
-    await db.query<{ id: string }>(
-      `insert into errand_deliveries (errand_id, owner_id, agent_id, kind, code, n)
-       select id, case when $2 = 'initiator' then owner_id else target_owner_id end, case when $2 = 'initiator' then initiator_id else target_id end,
-              'line', $3, (select count(*) from errand_deliveries) from errands where id = $1 returning id`,
-      [s.errand.id, side, code],
-    )
-  ).rows[0]!.id;
+// (R2, carried C1: `refuseOwed` writes the line itself, FOR the obligation it refuses — the test names only its code.)
+const told = async (_s: SeededErrand, _side: "initiator" | "target", code: LineCode = "no_summary"): Promise<{ code: LineCode }> => ({ code });
 /** Once reports go by obligation (R1S): a ticket never takes a report obligation fixed to its endpoint (`takeOwed`'s clamp). */
 const LIFTED = { built: { steps: true, extensions: true }, turnsPerSide: 1 };
 

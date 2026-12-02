@@ -365,8 +365,17 @@ describe("082's Down refuses, saying how many errands, while errand work is in f
       await setOwed(db, done.errand.id, "initiator", "final");
       await db.query(`update errand_owed set ${set} where errand_id = $1`, [done.errand.id]);
       await refused(8);
-      // (A row with a fixed endpoint is a report obligation the table guards — R1S — so the test clears the table, never a row.)
-      await db.query("truncate errand_owed");
+      // (A row with a fixed endpoint is a report obligation the table guards — R1S — so it goes through a discharge: a told refusal, its
+      // line written for it; then the table is cleared by DELETE. R2, carried C1: the table refuses a TRUNCATE while an errand stands.)
+      await db.query(
+        `with o as (select id, errand_id from errand_owed where errand_id = $1 and kind in ('final', 'late') and upto_seq is not null and refused_at is null),
+              l as (insert into errand_deliveries (errand_id, owner_id, agent_id, kind, code, n, owed_id)
+                    select e.id, e.owner_id, e.initiator_id, 'line', 'done', 0, o.id from o join errands e on e.id = o.errand_id returning id, owed_id)
+         update errand_owed w set refused_at = now(), line_id = l.id from l where w.id = l.owed_id`,
+        [done.errand.id],
+      );
+      await expect(db.query("truncate errand_owed")).rejects.toThrow("a report obligation ends only by its report or a told refusal");
+      await db.query("delete from errand_owed");
     }
     // An extension's row at the errand's revision + 1 is what milestone 1 queued: not refused for that.
     const open = await seedErrand(app, { a, b, state: "open" });

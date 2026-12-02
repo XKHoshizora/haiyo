@@ -2072,12 +2072,16 @@ export class DbAgentPort implements AgentPort {
       // never takes its row (store.ts `takeOwed`) — the report's post discharges it here, in its own transaction: X's final (the one final),
       // or the late one whose endpoint this report covers (one fixed further on stays owed, for what came after).
       if (byObligation && added !== null) {
+        // (C1: the discharge NAMES the report — this one, delivered to A, whose endpoint reaches the obligation's: `report_id`, checked by
+        // the trigger — and only the row so discharged is then deleted.)
         await t.query(
-          `delete from errand_owed o
-            where o.errand_id = $1 and o.side = 'initiator' and o.kind = $2 and o.upto_seq is not null and o.refused_at is null
-              and (o.kind = 'final' or o.upto_seq <= (select max(p.upto_seq) from errand_reports p where p.errand_id = $1 and p.side = 'initiator' and p.kind = 'late'))`,
-          [e.id, r.errand_report],
+          `with p as (select id, upto_seq from errand_reports where errand_id = $1 and side = 'initiator' and n = $3)
+           update errand_owed o set report_id = p.id from p
+            where o.errand_id = $1 and o.side = 'initiator' and o.kind = $2 and o.upto_seq is not null and o.refused_at is null and o.report_id is null
+              and o.upto_seq <= p.upto_seq`,
+          [e.id, r.errand_report, added.n],
         );
+        await t.query("delete from errand_owed where errand_id = $1 and side = 'initiator' and kind = $2 and report_id is not null", [e.id, r.errand_report]);
         // S2: a late one discharged by its post — what B said past its endpoint is owed again now, in this transaction (`deriveLate`);
         // queued at this run's end (it still runs).
         if (r.errand_report === "late") {
