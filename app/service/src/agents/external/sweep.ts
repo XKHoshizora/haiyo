@@ -1,0 +1,213 @@
+import type { FastifyBaseLogger } from "fastify";
+import type { Db, Queryable, Tx } from "../../db.ts";
+import type { RunEnd, RunTicket } from "../runtime/port.ts";
+import type { Announced } from "../runs.ts";
+import { asksOf, leaveAsks, type ExternalSeam, type WaitingNotice } from "./authority.ts";
+import { sweepWaiting } from "./waiting.ts";
+
+/**
+ * External Agents (design 2026-12-01 revision 4, §2.4 ruling G; task S2): DEADLINES AS STORED OUTCOMES. A queued external run gets its
+ * `deadline_at` and `outcome_at_deadline` — absolute, anchored at the run's queueing (`created_at`), from §2.4's table — the first time the
+ * hub or this sweep sees it (`stampDeadlines`); its acceptance replaces them by the reply time (300 s after acceptance, `agent_no_answer`).
+ * `sweepExternal` applies every overdue row, every 30 s and FIRST AT BOOT, BEFORE ANY OFFER, so a restart changes no outcome:
+ *  - an accepted run whose lease (45 s) is lost → `failed agent_lost` (never repeated automatically: the owner's 重试);
+ *  - an accepted run past its reply time → `failed agent_no_answer` (its product told `run.cancel {timeout}`);
+ *  - a queued run past its deadline → its stored outcome: `failed agent_offline` (the owner's own run, 12 h), `failed agent_no_answer`
+ *    (a hosted run never claimed, 30 min), or — others' run on a key, never accepted in 10 min — `cancelled`, its calls ONE 留言 (§8.3's
+ *    neutral receipt to its sender, the owner's notice);
+ *  - the 留言 themselves (S4's `sweepWaiting`: 7 days, an errand's end; released calls started again).
+ * Every end goes through the port's ONE external end (`ExternalEnds.end`: `recordIn` under `finish`'s locks, its 留言 settled), its deadline
+ * re-read under the run's lock with the clock read after it — a run accepted, posted or heartbeated meanwhile is left as it is.
+ */
+
+/** §2.4's numbers. */
+export const DEADLINES = {
+  /** Local, offered, not accepted: the offer holds this long (S3's `OFFER_EXPIRES_SECONDS`), then it is offered again. */
+  offerSeconds: 60,
+  /** At most this many offers while online; then only the next `ready` offers it again. */
+  offersOnline: 3,
+  /** Local, accepted: the lease a heartbeat renews. */
+  leaseSeconds: 45,
+  /** Local reply time, after acceptance. */
+  replySeconds: 300,
+  /** The owner's own run, bound, not done: after queueing. */
+  ownHours: 12,
+  /** Others' run on a key, not accepted: after queueing. */
+  othersKeyMinutes: 10,
+  /** A hosted run, not claimed: after queueing. */
+  hostedMinutes: 30,
+  /** A hosted run, claimed, not posted: after the claim (M1 writes it with its claim). */
+  hostedClaimedMinutes: 10,
+} as const;
+
+/** How often the sweep runs (§2.4: every 30 s, and first at boot). */
+export const SWEEP_EVERY_MS = 30_000;
+
+/**
+ * An external run's failure (design §1, Errors: `agent_offline`, `agent_no_answer`, `agent_lost`, `agent_error`), typed here ONCE: the
+ * codes are not yet in runtime/port.ts `RunErrorCode` (not this row's file: a written need of S2's report). `agent_runs.error` has no check;
+ * none is ever transient (`RunEnd.transient` absent), so no automatic retry follows (§4.2: `agent_lost` only by the owner's 重试).
+ */
+export type AgentErrorCode = "agent_offline" | "agent_no_answer" | "agent_lost" | "agent_error";
+const agentFailed = (error: AgentErrorCode): RunEnd => ({ status: "failed", error }) as unknown as RunEnd;
+
+/** The stored outcomes (`outcome_at_deadline`, migration 087's check) and the end each is. */
+export type DeadlineOutcome = "agent_offline" | "agent_no_answer" | "waiting";
+export const OUTCOME_END: Readonly<Record<DeadlineOutcome, RunEnd>> = {
+  agent_offline: agentFailed("agent_offline"),
+  agent_no_answer: agentFailed("agent_no_answer"),
+  waiting: { status: "cancelled" },
+};
+/** A lease lost after acceptance: the outcome is unknown. */
+export const LOST: RunEnd = agentFailed("agent_lost");
+/** The product reported it could not answer, or answered nothing to post. */
+export const AGENT_ERROR: RunEnd = agentFailed("agent_error");
+
+/**
+ * Stamps the deadline of every queued external run that has none (or only run `runId`'s): its class read from its Agent's family and its
+ * rows (S3's asks) — hosted: 30 min, `agent_no_answer`; others' run asked under the KEY standing alone (lane `others`, a `key` row, no
+ * owner's act): 10 min, `waiting`; anything else (the owner's own acts: a message, an errand, a release, a 重试…): 12 h, `agent_offline` —
+ * each from `created_at`, so it is the same absolute time whenever it is stamped. One statement; nothing for an in-site run.
+ */
+export async function stampDeadlines(q: Queryable, runId: string | null = null): Promise<number> {
+  const { rowCount } = await q.query(
+    `update agent_runs r
+        set deadline_at = r.created_at + case
+              when x.hosted then make_interval(mins => $2)
+              when x.others_key then make_interval(mins => $3)
+              else make_interval(hours => $4) end,
+            outcome_at_deadline = case when x.hosted then 'agent_no_answer' when x.others_key then 'waiting' else 'agent_offline' end
+       from (select q.id,
+                    coalesce((select xa.family = 'hosted' from external_agents xa where xa.agent_id = q.agent_id), false) as hosted,
+                    q.lane = 'others'
+                      and exists (select 1 from external_run_asks k where k.run_id = q.id and k.kind = 'key')
+                      and not exists (select 1 from external_run_asks k where k.run_id = q.id and k.kind not in ('key', 'hosted')) as others_key
+               from agent_runs q
+              where q.producer = 'external' and q.status = 'queued' and q.deadline_at is null and ($1::uuid is null or q.id = $1)) x
+      where r.id = x.id`,
+    [runId, DEADLINES.hostedMinutes, DEADLINES.othersKeyMinutes, DEADLINES.ownHours],
+  );
+  return rowCount ?? 0;
+}
+
+/** The port's ends the sweep and the hub use (agents/port-impl.ts `DbAgentPort.endExternalRun`). */
+export interface ExternalEnds {
+  /**
+   * Ends external run `run` from `from` as `end`, in ONE transaction under `finish`'s locks; `still` is asked after the run's row is locked
+   * (the clock read then) and the run is left as it is unless it says true; `then` runs in that transaction after the end. True when ended.
+   */
+  endExternalRun(run: RunTicket, end: RunEnd, from: "queued" | "running", still?: (t: Tx) => Promise<boolean>, then?: (t: Tx) => Promise<void>): Promise<boolean>;
+  /** Announces runs queued or ended outside the port (S4's started runs). */
+  announce(a: Announced): void;
+}
+
+/** What the sweep may tell the hub: a running run's product to be told `run.cancel` (its reply time is over, or its lease lost). */
+export type CancelRun = (runId: string, why: "timeout" | "lost") => void;
+
+interface Overdue {
+  id: string;
+  agent_id: string;
+  owner_id: string;
+  conversation_id: string;
+  status: "queued" | "running";
+  outcome: DeadlineOutcome | null;
+  lost: boolean;
+}
+
+/**
+ * At an overdue key run's deadline (`waiting`): its rows LEAVE it (S3's `leaveAsks`, kept as its history) and become ONE 留言 of its caller
+ * with its errand turn (S4 through the seam, `converted`: counted nothing more), as an offer's rows that may not run do (runs.ts
+ * `authoriseRows`); the owner's notices it is due are pushed after commit.
+ */
+async function leaveAsWaiting(t: Tx, seam: ExternalSeam | undefined, runId: string, notices: WaitingNotice[]): Promise<void> {
+  const asks = (await asksOf(t, [runId])).get(runId) ?? [];
+  if (asks.length === 0 || seam === undefined) return;
+  const { rows } = await t.query<{ agent_id: string; owner_id: string; conversation_id: string; caller_id: string | null; lane: "own" | "others"; asker_ids: string[] | null }>(
+    "select r.agent_id, p.owner_id, r.conversation_id, r.caller_id, r.lane, r.asker_ids::text[] as asker_ids from agent_runs r join principals p on p.id = r.agent_id where r.id = $1",
+    [runId],
+  );
+  const r = rows[0]!;
+  await leaveAsks(
+    t,
+    runId,
+    asks.map((a) => a.seq),
+  );
+  const kept = await seam.leaveWaiting(t, {
+    agent: { id: r.agent_id, ownerId: r.owner_id },
+    conversationId: r.conversation_id,
+    seqs: asks.map((a) => a.seq),
+    caller: { id: r.caller_id, lane: r.lane },
+    triggeredBy: asks.some((a) => a.via === "human") ? "human" : "agent",
+    askers: r.asker_ids,
+    errand: asks[0]!.errand,
+    converted: true,
+  });
+  if (kept.outcome === "kept") notices.push(...kept.notices);
+}
+
+/**
+ * ONE pass of the sweep: the queued runs without a deadline stamped, then each overdue run ended by its stored outcome (each in a
+ * transaction of its own, re-checked under its lock), then the 留言 (S4). How many runs it ended.
+ */
+export async function sweepExternal(
+  db: Db,
+  ends: ExternalEnds,
+  seam: ExternalSeam | undefined,
+  o: { log: Pick<FastifyBaseLogger, "info" | "error">; cancel?: CancelRun },
+): Promise<number> {
+  await stampDeadlines(db);
+  const { rows } = await db.query<Overdue>(
+    `select r.id, r.agent_id, r.owner_id, r.conversation_id, r.status, r.outcome_at_deadline as outcome,
+            (r.status = 'running' and r.lease_until is not null and r.lease_until <= clock_timestamp()) as lost
+       from agent_runs r
+      where r.producer = 'external' and r.status in ('queued', 'running')
+        and ((r.deadline_at is not null and r.deadline_at <= clock_timestamp())
+          or (r.status = 'running' and r.lease_until is not null and r.lease_until <= clock_timestamp()))
+      order by r.created_at, r.id`,
+  );
+  let ended = 0;
+  for (const r of rows) {
+    const run: RunTicket = { id: r.id, agentId: r.agent_id, ownerId: r.owner_id, conversationId: r.conversation_id };
+    const notices: WaitingNotice[] = [];
+    try {
+      let done: boolean;
+      if (r.status === "running" && r.lost) {
+        done = await ends.endExternalRun(run, LOST, "running", stillOverdue("lease", run.id));
+        if (done) o.cancel?.(run.id, "lost");
+      } else if (r.outcome !== null) {
+        const outcome = r.outcome;
+        const end = r.status === "running" ? OUTCOME_END.agent_no_answer : OUTCOME_END[outcome];
+        const then = r.status === "queued" && outcome === "waiting" ? (t: Tx) => leaveAsWaiting(t, seam, run.id, notices) : undefined;
+        done = await ends.endExternalRun(run, end, r.status, stillOverdue("deadline", run.id), then);
+        if (done && r.status === "running") o.cancel?.(run.id, "timeout");
+      } else done = false;
+      if (done) {
+        ended += 1;
+        o.log.info({ metric: "external_deadline", outcome: r.lost ? "agent_lost" : r.status === "running" ? "agent_no_answer" : r.outcome }, "external run: its deadline's stored outcome applied");
+      }
+      if (notices.length > 0) void seam?.pushAfterCommit(notices);
+    } catch {
+      o.log.error({ runId: run.id, code: "external_deadline" }, "external run: its deadline could not be applied now; the next sweep tries again");
+    }
+  }
+  try {
+    const waited = await sweepWaiting(db, seam);
+    for (const a of waited.started) ends.announce(a);
+  } catch {
+    o.log.error({ code: "external_waiting_sweep" }, "external Agents: the 留言 sweep failed now; the next sweep tries again");
+  }
+  return ended;
+}
+
+/** The deadline re-read under the run's lock, the clock read after it: still overdue (`lease`: its lease lost; `deadline`: its deadline). */
+function stillOverdue(which: "lease" | "deadline", runId: string): (t: Tx) => Promise<boolean> {
+  return async (t) => {
+    const { rows } = await t.query<{ due: boolean }>(
+      which === "lease"
+        ? "select (lease_until is not null and lease_until <= clock_timestamp()) as due from agent_runs where id = $1"
+        : "select (deadline_at is not null and deadline_at <= clock_timestamp()) as due from agent_runs where id = $1",
+      [runId],
+    );
+    return rows[0]?.due === true;
+  };
+}
