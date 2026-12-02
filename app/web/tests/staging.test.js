@@ -833,6 +833,23 @@ describe("finishing", () => {
     expect(env.model().pending).toEqual({});
   });
 
+  it("C the album's answer and the lookup were both lost, then its push came: the failed card is replaced by the message, never shown beside it", async () => {
+    const env = await loaded({ sendAlbum: vi.fn(async () => Promise.reject(lost())) });
+    env.api.sentByTxn.mockImplementation(async () => Promise.reject(lost()));
+    const files = await stagedDone(env, D1, ["a", "b"]);
+    await expect(env.actions.sendStaged(D1, "两个")).resolves.toMatchObject({ ok: false });
+    expect(env.last(D1)).toMatchObject({ id: "tx:tx-1", status: "failed" });
+    env.transport.socket.emit({ type: "message", message: album(D1, 4, ME_ID, files, "两个") });
+    await settle();
+    expect(env.messages(D1).map((m) => [m.id, m.status])).toEqual([
+      ["m1", "sent"],
+      ["m2", "sent"],
+      ["m3", "sent"],
+      ["m4", "sent"],
+    ]);
+    expect(env.model().pending).toEqual({});
+  });
+
   /** A browser's sessionStorage, as far as the data layer uses it. */
   const memoryStorage = () => {
     const items = new Map();

@@ -610,6 +610,8 @@ export function applySync(state, sync) {
   for (const id of Object.keys(next.groupRuns)) next = pruneGroupSlots(next, id);
   // The Agent's reply may have come with this snapshot (its push then reads as a duplicate).
   for (const id of new Set([...Object.keys(runs), ...Object.keys(next.groupRuns)])) next = notePosted(next, id, windows.get(id) ?? [], false);
+  // (A failed album of mine the snapshot shows stored is that message: `settleFailedAlbums`.)
+  for (const id of new Set(Object.values(next.pending).map((p) => p.conversationId))) next = settleFailedAlbums(next, id);
   return next;
 }
 
@@ -633,7 +635,33 @@ export function applyMessage(state, wire, { pushed = true } = {}) {
   const unread = conv.unread + (wire.seq > conv.readSeq && countsAsUnread(wire, state.me?.id, state.socialOn) ? 1 : 0);
   const next = notePosted(putConversation(state, { ...conv, position, lastSeq: Math.max(conv.lastSeq, position), unread }, list), id, [wire], pushed);
   // (Only a push is in order with the run pushes: a catch-up page may hold a leave from before the Agent came back.)
-  return { state: pushed ? dropLeaver(next, id, wire) : next };
+  return { state: settleFailedAlbums(pushed ? dropLeaver(next, id, wire) : next, id) };
+}
+
+/**
+ * A failed album of mine whose message is held after all (its push, a sync or a catch-up brought it after its answer and the lookup were
+ * both lost): the entry goes — it is that message, never a failed card beside it (finishing T7). The same files in the same order, my
+ * message, no clientTxn of this page, after the entry was made: only that album can carry those ids.
+ */
+function settleFailedAlbums(state, conversationId) {
+  const failedHere = Object.values(state.pending).filter((p) => p.conversationId === conversationId && p.status === "failed" && Array.isArray(p.attachments));
+  if (failedHere.length === 0) return state;
+  const meId = state.me?.id;
+  const held = state.messages[conversationId] ?? [];
+  let pending = state.pending;
+  for (const p of failedHere) {
+    const twin = held.some(
+      (m) =>
+        m.senderId === meId &&
+        !m.clientTxn &&
+        m.seq > p.afterSeq &&
+        Array.isArray(m.attachments) &&
+        m.attachments.length === p.attachments.length &&
+        m.attachments.every((f, i) => f?.id === p.attachments[i].id),
+    );
+    if (twin) pending = without(pending, p.clientTxn);
+  }
+  return pending === state.pending ? state : { ...state, pending };
 }
 
 /**
