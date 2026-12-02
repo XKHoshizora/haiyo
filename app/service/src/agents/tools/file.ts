@@ -33,8 +33,8 @@ export const FROM_TOO_FAR = "这个文件太长了，只能读前 100 万个字�
 export const READ_ON = "只读了一部分，可以用 from 接着读。";
 
 /**
- * `read_file` as every request is offered it: its text as before albums (40fd7def), character for character. A request whose context
- * shows an album is sent `albumFileSpec` instead (port-impl.ts `begin`).
+ * `read_file` as every request is offered it: its text as before albums (40fd7def), character for character. A request whose rendered
+ * context shows an album is sent `albumFileSpec` instead (`withReadFileWording`, port-impl.ts `begin`).
  */
 export const fileSpec: ToolSpec = {
   name: READ_FILE,
@@ -61,6 +61,13 @@ export const albumFileSpec: ToolSpec = {
   description:
     "读对话里一个文本文件的内容，用文件编号（对话里文件名前面的那个，或查找结果里 file 或 files 的 ref，原样照抄；只写 f1、f2 也行）。图片和 PDF 读不了。一次读一部分：还有没读的时候会给出 next，用 from 接着读。",
 };
+
+/**
+ * The tools a request is sent: `read_file` in its album wording (`albumFileSpec`) when what the request RENDERS holds an album
+ * (agents/context.ts `BuiltContext.albums`; T2 rereview 3, item B), else every tool as it is. The same bytes either way.
+ */
+export const withReadFileWording = (tools: readonly ToolSpec[], albums: boolean): ToolSpec[] =>
+  tools.map((tool) => (albums && tool.name === READ_FILE ? albumFileSpec : tool));
 
 interface FileInput {
   file: string;

@@ -176,6 +176,11 @@ export async function readPairSummary(
 export interface LoadedContext {
   /** The run's system text, with its notes passage known apart (what the budget and the estimate measure). */
   system: SystemText;
+  /**
+   * When `system` carries `ALBUM_NOTE` (an album was read: `loadContext`), the same text without it — what the call is sent when its
+   * final plan renders no album after all (`buildContext`, `BuiltContext.system`; T2 rereview 3, item B). Absent otherwise.
+   */
+  systemWithoutAlbumNote?: SystemText;
   /** Who spoke in what was read and is in the group now (`speakersOf`), as `system`'s roster lists them; none in the Agent's own conversation. */
   speakers: Speaker[];
   /**
@@ -261,6 +266,17 @@ export interface BuiltContext {
    * record's schema takes (port-impl.ts `begin`) and finalises it when the reply posts.
    */
   coverage: AttachmentCoverage;
+  /**
+   * Whether what the call renders holds an album (`ContextPlan.showsAlbum`; T2 rereview 3, item B): then, and only then, its system
+   * text carries `ALBUM_NOTE` (`system`), the text it is sent without tools too, and `read_file` its album wording (port-impl.ts).
+   */
+  albums: boolean;
+  /**
+   * The system text the call is sent and weighed by: `LoadedContext.system`, but without `ALBUM_NOTE` when an album was read and
+   * the plan renders none (`LoadedContext.systemWithoutAlbumNote`) — so an older album the budget drops leaves the request as it was
+   * before albums. Its plan was made with the sentence's room: only text is taken away.
+   */
+  system: SystemText;
 }
 
 /**
@@ -518,16 +534,17 @@ export const toAttachment = (a: AttachmentRef, seq: number, conversationId: stri
   ...withRef(refs !== null && own !== null && isUuid(a.id) && own.has(a.id.toLowerCase()) ? refs.file(a.id, { conversationId, seq }) : null),
 });
 
+/** `text` with `ALBUM_NOTE` after it when `albums`, else exactly as it was (`withAlbumNote`). */
+export const albumNoted = (text: string, albums: boolean): string => (albums ? `${text}\n\n${ALBUM_NOTE}` : text);
+
 /**
- * A system text as a call is sent it (design 2026-12-01 §6.2): with `ALBUM_NOTE` after it when the call shows an album (`albums`;
- * `loadContext`, from what it read: `hasAlbum`), else exactly as it was. Every system text of the call goes through it — the one it
- * is planned with and the one it is sent when its tools are not (port-impl.ts `begin`, `ModelCall.systemWithoutTools`).
+ * A system text as a call is sent it (design 2026-12-01 §6.2): with `ALBUM_NOTE` after it when the call shows an album (`albums`),
+ * else exactly as it was. `loadContext` plans with it once an album was READ; what the call is sent follows what its final plan
+ * RENDERS (`BuiltContext.albums`, `BuiltContext.system`), and so does the text it is sent when its tools are not (port-impl.ts
+ * `begin`, `ModelCall.systemWithoutTools`).
  */
 export const withAlbumNote = (text: SystemText, albums: boolean): SystemText =>
-  albums ? { ...text, text: `${text.text}\n\n${ALBUM_NOTE}`, rest: `${text.rest}\n\n${ALBUM_NOTE}` } : text;
-
-/** Whether what a context shows holds an album (`withAlbumNote`). */
-export const hasAlbum = (loaded: Pick<LoadedContext, "entries">): boolean => loaded.entries.some(isAlbumEntry);
+  albums ? { ...text, text: albumNoted(text.text, true), rest: albumNoted(text.rest, true) } : text;
 
 /** A quoted album with no caption, as its quote shows it (design §8 S11): how many files, and the first one's name. */
 export const quotedAlbumLabel = (files: readonly Pick<AttachmentRef, "name">[]): string => `[${files.length} 个附件：${files[0]!.name} 等]`;
@@ -1020,8 +1037,18 @@ export async function loadContext(
   }
   const places = ordered.map((l) => l.answers);
   // What the stopping page found unread counts only when no reply of the Agent's is among what is kept (the turn reaches past it).
-  const turnUnread = more && !kept.some((l) => l.entry.role === "assistant") ? (unreadTurn ?? []) : [];  return {
+  const turnUnread = more && !kept.some((l) => l.entry.role === "assistant") ? (unreadTurn ?? []) : [];
+  // The same system text without the album's sentence (`text` is `carrying(...)(mark, speakers)` with it), for a call whose final plan
+  // renders no album after all (`buildContext`; T2 rereview 3, item B).
+  let withoutNote: SystemText | undefined;
+  if (albums) {
+    albums = false;
+    withoutNote = carrying(carried === null ? null : pair.shown)(mark ?? "", speakers);
+    albums = true;
+  }
+  return {
     system: text,
+    ...(withoutNote !== undefined ? { systemWithoutAlbumNote: withoutNote } : {}),
     speakers,
     mark,
     budget,
@@ -1297,5 +1324,9 @@ export async function buildContext(
   // The record: what the turn left unread, then the plan's — of the messages addressed to the run alone (`LoadedContext.recorded`).
   const recorded = loaded.recorded;
   const coverage = [...(loaded.unread ?? []), ...plan.coverage()].filter((e) => recorded === undefined || recorded.includes(e.seq));
-  return { messages, inputTokensEstimate: systemTokens(loaded.system) + tokens, fixedTokens: fixed, shownFrom, coverage };
+  // What the call says about albums follows what it renders, never what was read (T2 rereview 3, item B): an album read but left out
+  // (an older one the budget drops) leaves its system text as it was before albums.
+  const albums = plan.showsAlbum();
+  const system = !albums && loaded.systemWithoutAlbumNote !== undefined ? loaded.systemWithoutAlbumNote : loaded.system;
+  return { messages, inputTokensEstimate: systemTokens(system) + tokens, fixedTokens: fixed, shownFrom, coverage, albums, system };
 }

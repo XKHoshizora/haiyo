@@ -465,6 +465,30 @@ describe("the coverage record", () => {
     expect(gateway.calls[next]!.systemWithoutTools).toContain(ALBUM_NOTE);
   });
 
+  // T2 rereview 3, item B (fixed at T4 part 2): what was READ is not what is sent. An older album the budget drops leaves the request
+  // as it was before albums: no sentence in either system text, read_file's 40fd7def wording.
+  it("an older album the plan drops (behind a reply longer than the budget): the request is sent no album sentence and read_file as 40fd7def had it", async () => {
+    const { owner, conv } = await owned("recdropped", "tiny");
+    await sendAlbum(owner, conv, [["旧甲.txt", "甲"], ["旧乙.txt", "乙"]], "旧的两个");
+    // The Agent's reply to it: longer than the tiny model's whole context (7000 characters of 3 bytes, 7000 tokens; 6000 tokens).
+    gateway.reply("长".repeat(7000));
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text: "你好", clientTxn: `cr${++txn}` })).status).toBe(201);
+    const before = gateway.calls.length;
+    gateway.reply("你好。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const call = gateway.calls[before]!;
+    // The album was on the page read (one page holds all three), but the plan renders only the newest message.
+    const shown = JSON.stringify(call.messages);
+    expect([shown.includes("你好"), shown.includes("旧甲.txt"), shown.includes("长长长")]).toEqual([true, false, false]);
+    // Tools were offered (else nothing below is asked): read_file in its 40fd7def text; neither system text has the sentence.
+    expect(call.tools?.length ?? 0).toBeGreaterThan(0);
+    expect(call.tools!.find((t) => t.name === READ_FILE)!.description).toBe(BEFORE_ALBUMS);
+    expect(call.system).not.toContain(ALBUM_NOTE);
+    expect(call.systemWithoutTools).toBeDefined();
+    expect(call.systemWithoutTools).not.toContain(ALBUM_NOTE);
+  });
+
   it("read_file's description is 40fd7def's text, character for character; an album's wording (files[].ref) takes exactly its bytes", () => {
     expect(fileSpec.description).toBe(BEFORE_ALBUMS);
     expect(Buffer.byteLength(BEFORE_ALBUMS, "utf8")).toBe(288);

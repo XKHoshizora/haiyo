@@ -22,7 +22,7 @@ import type { ToolCall, ToolSpec } from "../models/gateway.ts";
 import { resolveModel, type Resolved } from "../models/resolve.ts";
 import { ASK_AGENT } from "./tools/ask.ts";
 import { toldHits, toldPassage } from "./tools/elsewhere.ts";
-import { albumFileSpec, READ_FILE } from "./tools/file.ts";
+import { withReadFileWording } from "./tools/file.ts";
 import { RunRefs } from "./tools/refs.ts";
 import type { RunScope } from "./tools/index.ts";
 import { KeyUnreadableError } from "../providers/crypto.ts";
@@ -30,6 +30,7 @@ import { markToolsOff, markToolsOn } from "../providers/store.ts";
 import type { Hub } from "../sync/hub.ts";
 import { createWhisper, type WhisperBody } from "../whispers/store.ts";
 import {
+  albumNoted,
   askedByOf,
   askerLine,
   BlobStoreDown,
@@ -37,12 +38,10 @@ import {
   callsSeen,
   readPairSummary,
   GROUP_CONTEXT_MESSAGES,
-  hasAlbum,
   hasOwnerTurn,
   loadContext,
   loadGroupScene,
   loadSocialScene,
-  withAlbumNote,
   withRoster,
   type BuiltContext,
   type LeftOut,
@@ -1386,11 +1385,9 @@ export class DbAgentPort implements AgentPort {
       // A reply offered tools also carries the text a reply offered none is sent (the same mark and roster), for whenever
       // its tools are not sent: an upstream that refuses them, or the ordinary call after a later round it refused
       // (`ModelCall.systemWithoutTools`). Its plan holds it: the tools' definitions it leaves out are larger.
-      // With the album's sentence when the call shows an album, as its own system text has it (`withAlbumNote`).
-      const withoutTools = offer === null ? null : withAlbumNote(system(false)(loaded.mark ?? "", loaded.speakers), hasAlbum(loaded)).text;
-      // And `read_file` in its album wording (tools/file.ts `albumFileSpec`: the same bytes, so the same reservation); a call with no
-      // album is sent it as before albums, text for text.
-      if (offer !== null && hasAlbum(loaded)) offer = { ...offer, tools: offer.tools.map((tool) => (tool.name === READ_FILE ? albumFileSpec : tool)) };
+      // Without the album's sentence here: it is added, and `read_file` given its album wording, only once the built context says the
+      // call RENDERS an album (`BuiltContext.albums`, at admission below; T2 rereview 3, item B) — never from what was read.
+      const withoutTools = offer === null ? null : system(false)(loaded.mark ?? "", loaded.speakers).text;
       // How far its tools reach (`RunScope.heardTo`): its assignment's last call, as what it is shown; nothing later.
       const heardTo = offer === null ? null : covers;
       // A reply offered the web search keeps what it was shown of its notes and hearsay for its query guard (tools/web).
@@ -1470,16 +1467,19 @@ export class DbAgentPort implements AgentPort {
       // reply nobody asked for off.
       const told = refusedAtAdmission(agent, state.lane);
       if (told) return { end: ENDED_QUIETLY, told };
-      const { resolved, loaded, covers, key, ratio, offer, reserved, withoutTools, forOthers } = first;
-      // The tools the reply is offered (step 1).
-      const tools = offer?.tools ?? [];
+      const { resolved, loaded, covers, key, ratio, offer, reserved, forOthers } = first;
+      // The tools the reply is offered (step 1): `read_file` in its album wording when what the call renders holds an album (tools/file.ts
+      // `withReadFileWording`: the same bytes, so the same reservation and hold); else as before albums, text for text. And the text it is
+      // sent when its tools are not, with the album's sentence on the same condition, as its own system text has it (`context.system`).
+      const tools = withReadFileWording(offer?.tools ?? [], context.albums);
+      const withoutTools = first.withoutTools === null ? null : albumNoted(first.withoutTools, context.albums);
       // What admission holds for the input: the most it can cost — its text at its utf-8 bytes, at most what the context
       // leaves beside the output limit (`holdTokens`), images and PDFs at their constants — whatever the model's ratio.
       // Offered tools go with the call too: their definitions are held at their bytes as well, and what providers add
       // around them. Every part is held at the bytes of the text the plan weighed it as (`partText`): an earlier reply's
       // replayed calls and results with the rest, once, and never among the images' and PDFs' constants.
       const messageTexts = context.messages.flatMap((m) => m.parts.flatMap((p) => partText(p) ?? []));
-      const texts = [loaded.system.text, ...messageTexts];
+      const texts = [context.system.text, ...messageTexts];
       const held =
         tools.length === 0
           ? holdTokens(texts, resolved.contextTokens, resolved.call.maxOutputTokens) + context.fixedTokens
@@ -1583,7 +1583,7 @@ export class DbAgentPort implements AgentPort {
         prepared: {
           call: {
             ...resolved.call,
-            system: loaded.system.text,
+            system: context.system.text,
             ...(tools.length > 0 && withoutTools !== null ? { systemWithoutTools: withoutTools } : {}),
             messages: context.messages,
             reasoning,

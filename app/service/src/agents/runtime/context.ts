@@ -624,6 +624,15 @@ export class ContextPlan {
     return true;
   }
 
+  /**
+   * Whether what `build` renders holds an album with a file of it (its label at least): what decides the request's album sentence
+   * (`ALBUM_NOTE`) and `read_file`'s album wording (agents/context.ts `buildContext`; T2 rereview 3, item B). Never what was read: an
+   * older album the budget leaves out, or one kept with none of its files, renders none. Asked once the plan is complete.
+   */
+  showsAlbum(): boolean {
+    return this.kept.some((k) => isAlbumEntry(k.entry) && filesOf(k.entry).some((_, at) => !k.dropped[at]));
+  }
+
   /** Whether `noteNotShown` has run: it spends what is left once. */
   private notesMade = false;
 
