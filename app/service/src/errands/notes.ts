@@ -307,9 +307,16 @@ export async function notesPass(
   // The lease and its identity (ruling d): the exact time it was taken, read in the transaction that took it. Only the holder of THIS
   // lease may finish; a worker whose lease ran out and was taken over writes nothing and clears nothing.
   const lease = await deps.db.tx(async (t) => {
+    // An extension's (S3 fix round 1, #7): leased only while its thread is open at R (= revision − 1) — a thread ended, settled or moved
+    // on is never judged, however often a recovery comes back after the lease ran out.
+    if (extension) {
+      const open = await t.query("select 1 from errands where id = $1 and state = 'open' and revision = $2::int - 1 for update", [errandId, revision]);
+      if ((open.rowCount ?? 0) === 0) return "lost" as const;
+    }
     if (!(await leaseNotesPass(t, errandId, revision, E.notesLeaseSeconds))) return null;
     return (await t.query<{ token: string }>(`select ${exactTs("notes_started_at")} as token from errands where id = $1`, [errandId])).rows[0]!.token;
   });
+  if (lease === "lost") return "lost";
   if (lease === null) return "leased";
   const e = await readErrand(deps.db, errandId);
   if (!e) return "lost";
@@ -449,16 +456,20 @@ export async function notesPass(
       if (s === undefined || s.version !== n.version || s.vault !== n.vault) listed.delete(n);
     }
     const rows = [...listed];
+    /** Whether a `related` row of THIS revision was written (an extension's card is built from what was persisted: fix round 1, #8). */
+    let offered = rows.some(([, h]) => h === "related");
     if (rows.length > 0) {
-      await t.query(
-        `insert into errand_notes (errand_id, revision, note_kind, note_id, note_version, vault, how)
+      const params = [errandId, revision, rows.map(([n]) => n.kind), rows.map(([n]) => n.id), rows.map(([n]) => n.version), rows.map(([n]) => n.vault), rows.map(([, h]) => h)];
+      const insert = `insert into errand_notes (errand_id, revision, note_kind, note_id, note_version, vault, how)
          select $1, $2, k, i, v, f, h from unnest($3::text[], $4::uuid[], $5::text[], $6::boolean[], $7::text[]) as r (k, i, v, f, h)
-         on conflict (errand_id, note_kind, note_id) do nothing`,
-        [errandId, revision, rows.map(([n]) => n.kind), rows.map(([n]) => n.id), rows.map(([n]) => n.version), rows.map(([n]) => n.vault), rows.map(([, h]) => h)],
-      );
+         on conflict (errand_id, note_kind, note_id) do nothing`;
+      // An extension's: a note listed at an earlier revision keeps its row (the conflict), so only a `related` row it wrote makes a card of
+      // R + 1 — never a vault card that lists nothing. (The opening's pass is the errand's first: as at milestone 1.)
+      if (extension) offered = (await t.query<{ how: string }>(`${insert} returning how`, params)).rows.some((r) => r.how === "related");
+      else await t.query(insert, params);
     }
     // The vault card (`vault`, keyed by the revision): A is offered the related notes; nothing waits for an answer.
-    if (rows.some(([, h]) => h === "related")) await addDelivery(t, { errandId, ownerId: now.ownerId, agentId: now.initiatorId, kind: "vault", n: revision });
+    if (offered) await addDelivery(t, { errandId, ownerId: now.ownerId, agentId: now.initiatorId, kind: "vault", n: revision });
     // (The errand's row is held and was checked above, so this records; false — a later pass recorded — rolls everything back.)
     if (!(await setNotesRevision(t, errandId, revision))) throw LOST;
     if (extension) {
@@ -493,12 +504,16 @@ export async function notesPass(
  * Not staged (passed, posted, none) → `lost`, nothing done. The sweep re-runs a staged row through it (S6).
  */
 export async function extensionPass(deps: NotesDeps, errandId: string, revision: number): Promise<"done" | "leased" | "lost"> {
+  // Fix round 1, #7: nothing — not a statement, no judge call — until extensions are built, whoever calls it.
+  if (!extensionsBuilt(deps.built)) return "lost";
   const x = await readExtension(deps.db, errandId, revision);
   if (x === null || x.state !== "staged") return "lost";
+  // The report as it was DELIVERED to A (its message's text: links and calls stripped; fix round 1, #4), never the raw row.
   const { rows } = await deps.db.query<{ text: string | null; report: string | null }>(
     `select (select string_agg(coalesce(m.body ->> 'text', ''), E'\\n' order by m.seq)
                from messages m where m.conversation_id = e.own_conversation_id and m.seq = any($2::bigint[]) and m.sender_id = e.owner_id and m.kind = 'text') as text,
-            (select r.text from errand_reports r where r.id = $3 and r.errand_id = e.id) as report
+            (select m.body ->> 'text' from errand_deliveries d join messages m on m.id = d.message_id
+              where d.errand_id = e.id and d.report_id = $3 and d.kind = 'report' order by m.seq limit 1) as report
        from errands e where e.id = $1`,
     [errandId, x.callSeqs, x.reportId],
   );
