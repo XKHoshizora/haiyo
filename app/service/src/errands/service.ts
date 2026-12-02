@@ -9,7 +9,8 @@ import { createGuardText } from "./guard.ts";
 import { askerAdmissible } from "./limits.ts";
 import { startNotesPass } from "./notes.ts";
 import { acceptOpening, postOpening, withdraw, type PostDeps, type PostOutcome } from "./opening.ts";
-import { errandsNotBuilt, type ErrandsDeps } from "./seams.ts";
+import { askRouteNotBuilt, createRouteChecks } from "./route.ts";
+import { errandsNotBuilt, type AskRoute, type ErrandsDeps } from "./seams.ts";
 import { sweep } from "./sweep.ts";
 import type { QueuedTurn } from "./types.ts";
 
@@ -34,6 +35,8 @@ export type ErrandsServiceDeps = Omit<AskToolDeps, "started" | "push"> & {
   now?: () => number;
   /** Milestone 2, S0b (basis.ts): what is built — default the constants, which app.ts passes; the sweep queues under its clamp. */
   built?: Built;
+  /** Milestone 2, S1: J1's routing judgement (`AskRoute`); until it lands, `askRouteNotBuilt` (no answer: every routing unsure). */
+  askRoute?: AskRoute;
 };
 
 /** How long a post found early (its `hold_until` not reached on this clock) waits before it is tried again. */
@@ -102,6 +105,8 @@ export function createErrands(deps: ErrandsServiceDeps): Errands {
     guardText: createGuardText(deps),
     acceptOpening: (runId, cleanedText) => acceptOpening({ ...deps, afterCommit, held, now, ...(deps.realtime ? { realtime: deps.realtime } : {}) }, runId, cleanedText),
     afterCommit,
+    // Milestone 2, S1 (D2): a post's routing, for R3's post; over J1's judgement when given.
+    routeChecks: createRouteChecks({ db: deps.db, config: deps.config, log: deps.log, askRoute: deps.askRoute ?? askRouteNotBuilt }),
     withdraw: (errandId, byId) => withdraw(postDeps, errandId, byId),
     idle: async () => {
       while (pending.size > 0) await Promise.allSettled([...pending]);
