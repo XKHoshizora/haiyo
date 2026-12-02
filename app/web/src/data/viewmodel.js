@@ -1273,6 +1273,8 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     avatarVersions: versions,
     /** The site's Agent social switch (the sync's `social`): nothing of Agent social is shown, and no route of it called, while `enabled` is false. */
     social: { enabled: model.socialOn === true },
+    /** My external Agent's id → how many `waiting` pushes came (model.js `waiting`): its 留言 tab's 新 and its open list follow it. */
+    waitingNews: model.waiting ?? {},
   };
 }
 

@@ -437,6 +437,41 @@ describe("the 留言 list (§8.4)", () => {
     expect(within(waitingSection()).getAllByRole("button", { name: "让它处理" })).toHaveLength(1);
   });
 
+  it("an open list shows a new 留言 when the 留言 push comes, with no press and no reload (W1 carried K3)", async () => {
+    let groups = listOf().groups.slice(0, 1);
+    fakeFetch({ [`GET ${WAITING}`]: () => listOf({ groups }) });
+    const app = await openApp1();
+    fireRail();
+    await flush();
+    await click(inList().getByText("小助手", { selector: ".row-name" }));
+    await openWaiting();
+    expect(waitingSection().querySelectorAll("li")).toHaveLength(1);
+    groups = listOf().groups;
+    await push(app.transport, { type: "waiting", agentId: AG1 });
+    await flush();
+    expect(waitingSection().querySelectorAll("li")).toHaveLength(2);
+    // (Another Agent's 留言 is not this list's: it is not read again for it.)
+    groups = [];
+    await push(app.transport, { type: "waiting", agentId: OAG });
+    await flush();
+    expect(waitingSection().querySelectorAll("li")).toHaveLength(2);
+  });
+
+  it("the 留言 tab carries 新 when that same push comes while another tab is open; opening the list clears it (W1 carried K3)", async () => {
+    fakeFetch({ [`GET ${WAITING}`]: listOf() });
+    const app = await openApp1();
+    fireRail();
+    await flush();
+    await click(inList().getByText("小助手", { selector: ".row-name" }));
+    const tab = () => inMain().getByRole("tab", { name: /^留言/ });
+    expect(tab().textContent).toBe("留言");
+    await push(app.transport, { type: "waiting", agentId: AG1 });
+    await flush();
+    expect(tab().textContent).toBe("留言新");
+    await click(tab());
+    expect(tab().textContent).toBe("留言");
+  });
+
   it("a list read again that fails after a press offers 重新读取 (fix round 1, finding 4)", async () => {
     let fail = false;
     fakeFetch({

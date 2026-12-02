@@ -132,7 +132,19 @@ export function initial() {
     groupRuns: {},
     /** conversation id → whisper id → my whisper there (see the header). */
     whispers: {},
+    /**
+     * My external Agent's id → how many `waiting` pushes came for it (its 留言 inbox changed: a 留言 left, expired or handled; external
+     * Agents, W1 carried K3). A count, never content: the 留言 tab's 新 and the open list's reading again both follow it.
+     */
+    waiting: {},
   };
+}
+
+/** A `waiting` push for my Agent `agentId`: its count goes up by one (`waiting`). Anything but an id changes nothing. */
+export function applyWaiting(state, agentId) {
+  if (typeof agentId !== "string" || agentId === "") return state;
+  const waiting = state.waiting ?? {};
+  return { ...state, waiting: { ...waiting, [agentId]: (waiting[agentId] ?? 0) + 1 } };
 }
 
 /** Which of my stays in a conversation this is; changes whenever I leave it (or am found to have left). */

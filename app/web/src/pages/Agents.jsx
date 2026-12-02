@@ -195,6 +195,7 @@ function waitingRefusal(agentName, error) {
  * Agent's inbox is shown with it.
  */
 export function WaitingList({ agent, routes = WAITING_ROUTES }) {
+  const { state } = useStore();
   const [list, setList] = useState(null);
   const [failure, setFailure] = useState(null);
   const [busy, setBusy] = useState(null);
@@ -220,9 +221,12 @@ export function WaitingList({ agent, routes = WAITING_ROUTES }) {
   // online, or its form — so 让它处理 is offered (or not) as the service would now answer.
   const x = agent.external ?? {};
   const eligibility = `${Boolean(agent.paused)}|${x.bound}|${x.online}|${x.form}`;
+  // …and whenever the 留言 push comes for this Agent (its inbox changed: a 留言 left, expired or handled — the push the tab's 新 follows
+  // too; W1 carried K3), so an open list shows what arrived with no press and no reload.
+  const news = state.waitingNews?.[agent.id] ?? 0;
   useEffect(() => {
     load();
-  }, [load, eligibility]);
+  }, [load, eligibility, news]);
 
   const press = async (key, kind, calls) => {
     if (busy !== null) return;
@@ -543,10 +547,26 @@ function AgentDetail({ agent }) {
   // 留言 is for a live external Agent of the local family (§8.4): a hosted assistant has none (fix round 1, finding 9).
   const external = agent.external ?? null;
   const waitingOn = live && external?.family === "local";
+  // 新 on the 留言 tab: a 留言 push came for this Agent since its list was last shown on this page (W1 carried K3). The list open is seen.
+  const news = state.waitingNews?.[agent.id] ?? 0;
+  // (Per Agent: this page shows one Agent at a time, and an Agent first shown here has nothing new yet.)
+  const [seen, setSeen] = useState({ id: agent.id, n: news });
+  const seenNews = seen.id === agent.id ? seen.n : news;
   // The memory tab is for a live Agent: one deleted while it is open falls back to the profile, as a tab not offered does (so does 「别人」).
   const tab =
     (nav.agentTab === "memory" && !live) || (nav.agentTab === "others" && !othersOn) || (nav.agentTab === "waiting" && !waitingOn) ? "profile" : (nav.agentTab ?? "profile");
   const note = nav.agentNote?.agentId === agent.id ? nav.agentNote.text : null;
+  const listShown = tab === "waiting" && waitingOn;
+  useEffect(() => {
+    if (listShown || seen.id !== agent.id) setSeen({ id: agent.id, n: news });
+  }, [listShown, news, agent.id, seen.id]);
+  const waitingLabel = news > seenNews && !listShown ? (
+    <>
+      留言<span className="badge inline">新</span>
+    </>
+  ) : (
+    "留言"
+  );
   const toggle = () => run("pause", () => settled(agent.paused ? actions.resumeAgent(agent.id) : actions.pauseAgent(agent.id)), refusalText);
   // 思考程度 is the level it runs at, which depends on what its model lists: a provider's model is looked up in my providers, read
   // once when they are not held here (its saved level shows until then, and stays when the provider is gone).
@@ -613,7 +633,7 @@ function AgentDetail({ agent }) {
               ["convs", "参与的会话"],
               ...(live ? [["memory", "记忆宫殿"]] : []),
               ...(othersOn ? [["others", "别人"]] : []),
-              ...(waitingOn ? [["waiting", "留言"]] : []),
+              ...(waitingOn ? [["waiting", waitingLabel]] : []),
             ]}
           />
           <div className="page-body">
