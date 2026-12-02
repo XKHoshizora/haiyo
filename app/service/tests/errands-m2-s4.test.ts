@@ -8,6 +8,7 @@ import { bumpCard, cardPushKey, deliver, markCardPush, ownerCardOf, type Deliver
 import { acceptExtension, type ExtensionDeps } from "../src/errands/extension.ts";
 import { NAMED_QUESTION } from "../src/errands/judge.ts";
 import { extensionPass, type NotesDeps } from "../src/errands/notes.ts";
+import { answerVault, type PostDeps } from "../src/errands/opening.ts";
 import { addDelivery, addExtension, claimTurn, passExtension, readErrand, refuseOwed } from "../src/errands/store.ts";
 import { exactTs } from "../src/memory/write.ts";
 import { Hub } from "../src/sync/hub.ts";
@@ -322,5 +323,163 @@ describe("K5: the extension's pass — every named vault note offered, use ≤ 3
     judge.answer(passScript({ use: (t) => (t.startsWith("喜欢的菜") ? 0.9 : undefined) }));
     expect(await extensionPass(notesDeps(config({ extensionUse: 4 })), s.errand.id, 1)).toBe("done");
     expect((await listed(s.errand.id)).filter((r) => r.how === "use")).toHaveLength(3);
+  });
+});
+
+// ---------- S4 (D8): the vault card's exact consent — 说 / 都说 send `{notes: [{kind, id, version}], revision}` as displayed; the service
+// applies exactly those at those versions, else `not_found` (the card refetches). And (D7, D9) 说 while the thread is open → an extension.
+
+const NOT_FOUND = { status: 404, json: { error: "not_found" } };
+const post = async (who: Actor, path: string, body: unknown) => {
+  const r = await api(app, who, "POST", path, body);
+  return { status: r.status, json: r.json };
+};
+let minutes = 0;
+async function vaultNote(text: string): Promise<{ kind: "owner"; id: string; version: string }> {
+  minutes++;
+  const n = (
+    await db.query<{ id: string; version: string }>(
+      `insert into owner_notes (owner_id, text, vault, updated_at) values ($1, $2, true, now() - interval '1 day' + make_interval(mins => $3)) returning id, ${exactTs("updated_at")} as version`,
+      [a.id, text, minutes],
+    )
+  ).rows[0]!;
+  return { kind: "owner", ...n };
+}
+const offer = (errandId: string, revision: number, n: { id: string; version: string }, how = "related") =>
+  db.query("insert into errand_notes (errand_id, revision, note_kind, note_id, note_version, vault, how) values ($1, $2, 'owner', $3, $4, true, $5)", [errandId, revision, n.id, n.version, how]);
+const rowsOf = async (errandId: string) =>
+  (await db.query<{ note_id: string; how: string; revision: number }>("select note_id, how, revision from errand_notes where errand_id = $1 order by note_id", [errandId])).rows;
+const exts = async (errandId: string) =>
+  (await db.query<{ revision: number; state: string; call_seqs: string[] }>("select revision, state, call_seqs::text[] as call_seqs from errand_extensions where errand_id = $1 order by revision", [errandId])).rows;
+/** An open thread (A's card delivered, the opening's pass done) with two vault notes offered on the vault card of revision 0. */
+async function offered() {
+  const s = await delivered();
+  await db.query("update errands set notes_revision = 0 where id = $1", [s.errand.id]);
+  const n1 = await vaultNote("我下个月要搬家");
+  const n2 = await vaultNote("我在准备换工作");
+  await offer(s.errand.id, 0, n1);
+  await offer(s.errand.id, 0, n2);
+  return { ...s, n1, n2 };
+}
+const shown = (n: { kind: "owner"; id: string; version: string }) => ({ kind: n.kind, id: n.id, version: n.version });
+
+describe("S4: the vault card's exact consent (D8, lifted)", () => {
+  test("说 of one note as displayed while open → 200 {applied: true}: said at R + 1, an extension staged and passed at R + 1 (no call seqs) with its run queued in S, the card's version raised and its push marked — A's card does not list it before the extension's post", async () => {
+    const s = await offered();
+    const before = await versionOf(s.errand.id);
+    const url = `/api/errands/${s.errand.id}/notes/owner/${s.n1.id}`;
+    expect(await post(a, url, { say: true, notes: [shown(s.n1)], revision: 0 })).toEqual({ status: 200, json: { applied: true } });
+    expect(await rowsOf(s.errand.id)).toEqual(expect.arrayContaining([{ note_id: s.n1.id, how: "said", revision: 1 }, { note_id: s.n2.id, how: "related", revision: 0 }]));
+    expect(await exts(s.errand.id)).toEqual([{ revision: 1, state: "passed", call_seqs: [] }]);
+    expect((await readErrand(db, s.errand.id))!).toMatchObject({ state: "open", revision: 0, notesRevision: 1 });
+    expect((await db.query("select conversation_id, errand_step, errand_revision, status from agent_runs where errand_id = $1 and agent_id = $2", [s.errand.id, s.x])).rows).toEqual([
+      { conversation_id: s.s, errand_step: "extension", errand_revision: 1, status: "queued" },
+    ]);
+    expect(await versionOf(s.errand.id)).toBeGreaterThan(before);
+    // Publish before use (D7): A's card lists nothing of R + 1 until the extension's post raises the revision.
+    expect((await ownerCardOf(db, s.errand.id, { errandsOn: true, socialOn: true, built: LIFTED }))!.notes).toEqual([]);
+    // Answered already: nothing to change.
+    expect(await post(a, url, { say: true, notes: [shown(s.n1)], revision: 0 })).toEqual(NOT_FOUND);
+  });
+
+  test("说 without the displayed notes and revision (milestone 1's body), by B, or for a note the body does not name → 404, nothing changed", async () => {
+    const s = await offered();
+    const url = `/api/errands/${s.errand.id}/notes/owner/${s.n1.id}`;
+    expect(await post(a, url, { say: true })).toEqual(NOT_FOUND);
+    expect(await post(a, `/api/errands/${s.errand.id}/notes`, { say: true })).toEqual(NOT_FOUND);
+    expect(await post(b, url, { say: true, notes: [shown(s.n1)], revision: 0 })).toEqual(NOT_FOUND);
+    expect(await post(a, url, { say: true, notes: [shown(s.n2)], revision: 0 })).toEqual(NOT_FOUND);
+    expect(await post(a, url, { say: true, notes: [shown(s.n1), shown(s.n2)], revision: 0 })).toEqual(NOT_FOUND);
+    expect((await rowsOf(s.errand.id)).map((r) => r.how)).toEqual(["related", "related"]);
+    expect(await exts(s.errand.id)).toEqual([]);
+  });
+
+  test("a stale card → 404, nothing changed: the note edited since it was displayed, a version that is not the listed one, a revision whose card did not show it", async () => {
+    const s = await offered();
+    const url = `/api/errands/${s.errand.id}/notes/owner/${s.n1.id}`;
+    expect(await post(a, url, { say: true, notes: [{ ...shown(s.n1), version: s.n2.version }], revision: 0 })).toEqual(NOT_FOUND);
+    expect(await post(a, url, { say: true, notes: [shown(s.n1)], revision: 1 })).toEqual(NOT_FOUND);
+    await db.query("update owner_notes set text = '我下个月要搬去上海', updated_at = now() where id = $1", [s.n1.id]);
+    expect(await post(a, url, { say: true, notes: [shown(s.n1)], revision: 0 })).toEqual(NOT_FOUND);
+    expect((await rowsOf(s.errand.id)).map((r) => r.how)).toEqual(["related", "related"]);
+    expect(await exts(s.errand.id)).toEqual([]);
+  });
+
+  test("都说 applies exactly the notes sent (C3): a note offered on that card after it was displayed is not said; one note of the body not answerable → nothing at all", async () => {
+    const s = await offered();
+    const late = await vaultNote("我最近在看房子");
+    await offer(s.errand.id, 0, late);
+    const url = `/api/errands/${s.errand.id}/notes`;
+    // One of the sent notes is no longer answerable as sent (a wrong version): nothing applied.
+    expect(await post(a, url, { say: true, notes: [shown(s.n1), { ...shown(s.n2), version: late.version }], revision: 0 })).toEqual(NOT_FOUND);
+    expect(await exts(s.errand.id)).toEqual([]);
+    expect(await post(a, url, { say: true, notes: [shown(s.n1), shown(s.n2)], revision: 0 })).toEqual({ status: 200, json: { applied: true } });
+    const rows = await rowsOf(s.errand.id);
+    expect(rows.find((r) => r.note_id === late.id)).toEqual({ note_id: late.id, how: "related", revision: 0 });
+    expect(rows.filter((r) => r.how === "said").map((r) => r.note_id).sort()).toEqual([s.n1.id, s.n2.id].sort());
+    expect(await exts(s.errand.id)).toHaveLength(1);
+  });
+
+  test("不说 with the displayed notes: exactly those unsaid; without them, milestone 1's 不说", async () => {
+    const s = await offered();
+    expect(await post(a, `/api/errands/${s.errand.id}/notes`, { say: false, notes: [shown(s.n2)], revision: 0 })).toEqual({ status: 200, json: { applied: false } });
+    expect(await rowsOf(s.errand.id)).toEqual(expect.arrayContaining([{ note_id: s.n1.id, how: "related", revision: 0 }, { note_id: s.n2.id, how: "unsaid", revision: 0 }]));
+    expect(await post(a, `/api/errands/${s.errand.id}/notes`, { say: false })).toEqual({ status: 200, json: { applied: false } });
+    expect((await rowsOf(s.errand.id)).map((r) => r.how)).toEqual(["unsaid", "unsaid"]);
+    expect(await exts(s.errand.id)).toEqual([]);
+  });
+
+  test("说 while the opening is held (not open): exact, said staged at R + 1, {applied: false}, no extension", async () => {
+    const s = await seedErrand(app, { a, b, state: "holding" });
+    const n = await vaultNote("我下个月要搬家");
+    await offer(s.errand.id, 0, n);
+    expect(await post(a, `/api/errands/${s.errand.id}/notes/owner/${n.id}`, { say: true, notes: [shown(n)], revision: 0 })).toEqual({ status: 200, json: { applied: false } });
+    expect(await rowsOf(s.errand.id)).toEqual([{ note_id: n.id, how: "said", revision: 1 }]);
+    expect(await exts(s.errand.id)).toEqual([]);
+  });
+
+  test("说 while an extension is already staged at R + 1 (A's ask): the note joins it — said at R + 1, {applied: true}, no second row, the ask's pass still to run", async () => {
+    const s = await offered();
+    await db.tx((t) => addExtension(t, { errandId: s.errand.id, revision: 1, callSeqs: [], reportId: null }));
+    expect(await post(a, `/api/errands/${s.errand.id}/notes/owner/${s.n1.id}`, { say: true, notes: [shown(s.n1)], revision: 0 })).toEqual({ status: 200, json: { applied: true } });
+    expect(await exts(s.errand.id)).toEqual([{ revision: 1, state: "staged", call_seqs: [] }]);
+    expect((await readErrand(db, s.errand.id))!.notesRevision).toBe(0);
+    expect(await rowsOf(s.errand.id)).toEqual(expect.arrayContaining([{ note_id: s.n1.id, how: "said", revision: 1 }]));
+  });
+
+  test("the extension 说 made, once posted: A's card lists the said note from that commit (D7)", async () => {
+    const s = await offered();
+    expect((await post(a, `/api/errands/${s.errand.id}/notes/owner/${s.n1.id}`, { say: true, notes: [shown(s.n1)], revision: 0 })).status).toBe(200);
+    const run = (await db.query<{ id: string }>("select id from agent_runs where errand_id = $1 and agent_id = $2 and errand_step = 'extension'", [s.errand.id, s.x])).rows[0]!.id;
+    await db.query("update agent_runs set status = 'running', started_at = now() where id = $1", [run]);
+    // The extension's own text is guarded against R (D7): it does not carry the note yet.
+    judge.answer(() => ({ "reveals*": 0.1 }));
+    expect(await acceptExtension(extDeps(), run, "我主人同意多说一点情况")).toBe("posted");
+    const card = (await ownerCardOf(db, s.errand.id, { errandsOn: true, socialOn: true, built: LIFTED }))!;
+    expect(card.notes).toEqual([expect.objectContaining({ id: s.n1.id, how: "said", version: s.n1.version })]);
+  });
+});
+
+describe("S4 as shipped, and with steps alone built", () => {
+  const postDeps = (built?: Built): PostDeps => ({ db, config: app.deps.config, log, ...(built ? { built } : {}) });
+
+  test("as shipped (the constants): a 说 is milestone 1's — the displayed notes ignored, staged at R + 1, {applied: false}, no extension, the card version raised", async () => {
+    const s = await offered();
+    const before = await versionOf(s.errand.id);
+    expect(await answerVault(postDeps(), s.errand.id, a.id, "all", true, { notes: [shown(s.n1)], revision: 7 })).toEqual({ applied: false });
+    expect((await rowsOf(s.errand.id)).map((r) => [r.how, r.revision])).toEqual([["said", 1], ["said", 1]]);
+    expect(await exts(s.errand.id)).toEqual([]);
+    expect(await versionOf(s.errand.id)).toBeGreaterThan(before);
+    expect(await pushMark(s.errand.id)).toBeNull();
+  });
+
+  test("steps built, extensions not: exact consent required, but a 说 while open stays staged ({applied: false}, no extension)", async () => {
+    const s = await offered();
+    const steps: Built = { steps: true, extensions: false };
+    expect(await answerVault(postDeps(steps), s.errand.id, a.id, { kind: "owner", id: s.n1.id }, true)).toBe("not_found");
+    expect(await answerVault(postDeps(steps), s.errand.id, a.id, { kind: "owner", id: s.n1.id }, true, { notes: [shown(s.n1)], revision: 0 })).toEqual({ applied: false });
+    expect(await exts(s.errand.id)).toEqual([]);
+    // The answer's commit marked the push (bumpCard), left for the outbox (none here) or the sweep.
+    expect(await pushMark(s.errand.id)).not.toBeNull();
   });
 });
