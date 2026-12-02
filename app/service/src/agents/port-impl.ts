@@ -22,9 +22,8 @@ import type { ToolCall, ToolSpec } from "../models/gateway.ts";
 import { resolveModel, type Resolved } from "../models/resolve.ts";
 import { ASK_AGENT } from "./tools/ask.ts";
 import { toldHits, toldPassage } from "./tools/elsewhere.ts";
-import { withReadFileWording } from "./tools/file.ts";
 import { RunRefs } from "./tools/refs.ts";
-import type { RunScope } from "./tools/index.ts";
+import { withAlbumWording, type RunScope } from "./tools/index.ts";
 import { KeyUnreadableError } from "../providers/crypto.ts";
 import { markToolsOff, markToolsOn } from "../providers/store.ts";
 import type { Hub } from "../sync/hub.ts";
@@ -1468,10 +1467,11 @@ export class DbAgentPort implements AgentPort {
       const told = refusedAtAdmission(agent, state.lane);
       if (told) return { end: ENDED_QUIETLY, told };
       const { resolved, loaded, covers, key, ratio, offer, reserved, forOthers } = first;
-      // The tools the reply is offered (step 1): `read_file` in its album wording when what the call renders holds an album (tools/file.ts
-      // `withReadFileWording`: the same bytes, so the same reservation and hold); else as before albums, text for text. And the text it is
-      // sent when its tools are not, with the album's sentence on the same condition, as its own system text has it (`context.system`).
-      const tools = withReadFileWording(offer?.tools ?? [], context.albums);
+      // The tools the reply is offered (step 1): `read_file` and the search in their album wording when what the call renders holds an album
+      // (tools/index.ts `withAlbumWording`: the same bytes, so the same reservation and hold); else as before albums (de3c6525), byte for
+      // byte. And the text it is sent when its tools are not, with the album's sentence on the same condition, as its own system text has
+      // it (`context.system`).
+      const tools = withAlbumWording(offer?.tools ?? [], context.albums);
       const withoutTools = first.withoutTools === null ? null : albumNoted(first.withoutTools, context.albums);
       // What admission holds for the input: the most it can cost — its text at its utf-8 bytes, at most what the context
       // leaves beside the output limit (`holdTokens`), images and PDFs at their constants — whatever the model's ratio.

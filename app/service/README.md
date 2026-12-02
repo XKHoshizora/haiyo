@@ -5063,7 +5063,8 @@ what looks like one is what someone wrote.
   who they are to the Agent by account (`你的主人`, `群成员`, `Agent`), `你自己` for the Agent; `text` at most a weight of
   200 around what matched, `…` where it was cut; `file` for a one-file message; for an album `files` (`[{"ref", "name"}]`: the
   files whose name holds the words first, then the others in the sender's order, at most 3, each with its own number) and
-  `moreFiles` (how many it does not list, absent at 0). Its
+  `moreFiles` (how many it does not list, absent at 0). The tool's description names `files` and `moreFiles` only in a request whose
+  context shows an album, in exactly the bytes of the text it replaces; any other request is sent the text as before albums. Its
   text and its files' names are all that is read of a message: never its reasoning, never what an earlier reply looked
   up. In a group the run's mark is taken out of whatever someone else wrote. Nothing found: `{"results": [], "note":
   "没找到。"}`, in a group `这个群的记录里没找到。`, followed by `只有在你和主人的专属会话里才能查所有地方。` only when everyone the

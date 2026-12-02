@@ -516,6 +516,9 @@ describe("the coverage record", () => {
     expect(read.description).toBe(BEFORE_ALBUMS);
     const album = await sentTools("recreservealbum", (owner, conv) => sendAlbum(owner, conv, [["a.txt", "甲"], ["b.txt", "乙"]], "看看"));
     expect(album.find((t) => t.name === READ_FILE)!.description).toBe(albumFileSpec.description);
+    // And the search names an album's files only then (T4 part 3, item 1): a request about no album is sent de3c6525's text.
+    expect(album.find((t) => t.name === "search_messages")!.description).toContain("moreFiles");
+    expect(plain.find((t) => t.name === "search_messages")!.description).not.toContain("moreFiles");
     // What the definitions reserve (`begin`: estimateTokens of them, at the plan's ratio) is the same for both, and 40fd7def's.
     const then = plain.map((t) => (t.name === READ_FILE ? { ...t, description: BEFORE_ALBUMS } : t));
     for (const ratio of [1, 1.5]) {

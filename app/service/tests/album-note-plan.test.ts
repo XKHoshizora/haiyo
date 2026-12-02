@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { buildContext, type LoadedContext } from "../src/agents/context.ts";
 import { ALBUM_NOTE, type ContextEntry } from "../src/agents/runtime/context.ts";
 import { systemTokens, type SystemText } from "../src/agents/runtime/prompt.ts";
-import { albumFileSpec, fileSpec, READ_FILE, withReadFileWording } from "../src/agents/tools/file.ts";
+import { albumFileSpec, fileSpec, READ_FILE } from "../src/agents/tools/file.ts";
+import { withAlbumWording } from "../src/agents/tools/index.ts";
 import type { BlobStore } from "../src/attachments/blob.ts";
 import { estimateTokens } from "../src/metering/tokens.ts";
 
@@ -75,9 +76,9 @@ describe("the album sentence and read_file's wording follow the rendered plan", 
   it("read_file's wording: the album's only when the plan renders an album; every other tool as it is, the same bytes", () => {
     const clock = { name: "current_time", description: "时间", parameters: { type: "object", properties: {} } };
     const tools = [clock, fileSpec];
-    expect(withReadFileWording(tools, false)).toEqual([clock, fileSpec]);
-    expect(withReadFileWording(tools, true)).toEqual([clock, albumFileSpec]);
-    expect(withReadFileWording(tools, true).find((t) => t.name === READ_FILE)).toBe(albumFileSpec);
-    expect(Buffer.byteLength(JSON.stringify(withReadFileWording(tools, true)), "utf8")).toBe(Buffer.byteLength(JSON.stringify(tools), "utf8"));
+    expect(withAlbumWording(tools, false)).toEqual([clock, fileSpec]);
+    expect(withAlbumWording(tools, true)).toEqual([clock, albumFileSpec]);
+    expect(withAlbumWording(tools, true).find((t) => t.name === READ_FILE)).toBe(albumFileSpec);
+    expect(Buffer.byteLength(JSON.stringify(withAlbumWording(tools, true)), "utf8")).toBe(Buffer.byteLength(JSON.stringify(tools), "utf8"));
   });
 });

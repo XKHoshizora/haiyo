@@ -47,15 +47,43 @@ export const ASK_ME_AT_HOME = "只有在你和主人的专属会话里才能查�
 /** Who wrote a result that the Agent itself wrote. */
 export const BY_YOU = "你自己";
 
+/**
+ * What every place's search description says of its results before albums (de3c6525, byte for byte), and what a request whose final plan
+ * shows an album is told instead (`albumSearchWording`): an album's `files` and `moreFiles` beside a single file's `file`, in
+ * EXACTLY the bytes of the text it replaces — so what a request reserves (its weight, ceil(bytes / 3)) and holds for its tools, decided
+ * before its context is read, never depends on albums (T4 part 3, item 1; tests/tool-wording-base.test.ts).
+ */
+const RESULTS_BEFORE_ALBUMS = "找包含这些字的消息，不是按意思找。返回最新的几条，每条有编号 ref（引用时把它原样照抄进回复）、谁说的 who、什么时候 when、原文片段 text；";
+const RESULTS_WITH_ALBUMS = "找包含这些字的消息。返回最新几条，各有编号 ref（引用时原样照抄进回复）、谁说的 who、什么时候 when、原文片段 text；";
+const FILES_BEFORE_ALBUMS = "文件消息还有 file（文件编号和文件名，可以用 read_file 读）。more 为 true 时还有更早的，可以换词或加日期再查。";
+const FILES_WITH_ALBUMS = "文件消息有 file，多文件的有 files（3 个以内）和 moreFiles（没列的个数），可以用 read_file 读。more 为 true 有更早的，可换词或加日期再查。";
+/** The search's own pointer to `read_file`, in every place's description (taken out where `read_file` is not offered: index.ts `withoutFileTool`). */
+export const FILE_POINTER = "，可以用 read_file 读";
+
+/**
+ * A search description (`searchSpec`'s, with or without its `FILE_POINTER`) as a request whose final plan shows an album is sent it:
+ * the same bytes. Throws on any other text (a wording changed without its album twin).
+ */
+export function albumSearchWording(description: string): string {
+  for (const pointer of [FILE_POINTER, ""]) {
+    const files = FILES_BEFORE_ALBUMS.replace(FILE_POINTER, pointer);
+    if (description.includes(RESULTS_BEFORE_ALBUMS) && description.includes(files)) {
+      return description.replace(RESULTS_BEFORE_ALBUMS, RESULTS_WITH_ALBUMS).replace(files, FILES_WITH_ALBUMS.replace(FILE_POINTER, pointer));
+    }
+  }
+  throw new Error("albumSearchWording: not a search description as searchSpec writes it");
+}
+
+/** The search as every request is offered it: its text as before albums (de3c6525), character for character. */
 export function searchSpec(place: Place): ToolSpec {
   return {
     name: SEARCH_MESSAGES,
     description:
       place === "social"
-        ? "在这段对话的聊天记录里按原文查找消息：找包含这些字的消息，不是按意思找。返回最新的几条，每条有编号 ref（引用时把它原样照抄进回复）、谁说的 who、什么时候 when、原文片段 text；文件消息还有 file（文件编号和文件名，可以用 read_file 读）；一条消息带了几个文件时是 files（名字里有这些字的排在前面，最多列 3 个），没列出的个数是 moreFiles。more 为 true 时还有更早的，可以换词或加日期再查。"
+        ? "在这段对话的聊天记录里按原文查找消息：找包含这些字的消息，不是按意思找。返回最新的几条，每条有编号 ref（引用时把它原样照抄进回复）、谁说的 who、什么时候 when、原文片段 text；文件消息还有 file（文件编号和文件名，可以用 read_file 读）。more 为 true 时还有更早的，可以换词或加日期再查。"
         : place === "group"
-      ? "在这个群的聊天记录里按原文查找消息：找包含这些字的消息，不是按意思找。返回最新的几条，每条有编号 ref（引用时把它原样照抄进回复）、谁说的 who、什么时候 when、原文片段 text；文件消息还有 file（文件编号和文件名，可以用 read_file 读）；一条消息带了几个文件时是 files（名字里有这些字的排在前面，最多列 3 个），没列出的个数是 moreFiles。more 为 true 时还有更早的，可以换词或加日期再查。"
-      : "在我们的对话和你所在的群里按原文查找消息：找包含这些字的消息，不是按意思找。返回最新的几条，每条有编号 ref（引用时把它原样照抄进回复）、谁说的 who、什么时候 when、原文片段 text；在群里说的有 where（群名），没有 where 的就是我们之间说的；文件消息还有 file（文件编号和文件名，可以用 read_file 读）；一条消息带了几个文件时是 files（名字里有这些字的排在前面，最多列 3 个），没列出的个数是 moreFiles。more 为 true 时还有更早的，可以换词或加日期再查。",
+      ? "在这个群的聊天记录里按原文查找消息：找包含这些字的消息，不是按意思找。返回最新的几条，每条有编号 ref（引用时把它原样照抄进回复）、谁说的 who、什么时候 when、原文片段 text；文件消息还有 file（文件编号和文件名，可以用 read_file 读）。more 为 true 时还有更早的，可以换词或加日期再查。"
+      : "在我们的对话和你所在的群里按原文查找消息：找包含这些字的消息，不是按意思找。返回最新的几条，每条有编号 ref（引用时把它原样照抄进回复）、谁说的 who、什么时候 when、原文片段 text；在群里说的有 where（群名），没有 where 的就是我们之间说的；文件消息还有 file（文件编号和文件名，可以用 read_file 读）。more 为 true 时还有更早的，可以换词或加日期再查。",
     parameters: {
       type: "object",
       properties: {
