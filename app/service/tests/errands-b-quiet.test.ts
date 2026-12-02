@@ -150,6 +150,11 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     "r.source = ?",
     "external Agents S1 (carried K3): others' use today reads THE one counting predicate (metering/others.ts countsNominalSql) — a provider's chain, or an external one on a key or a vendor",
   ],
+  [
+    " q.purpose = ? and q.producer = ? and",
+    " q.purpose = ? and",
+    "external Agents S1: the claim never takes an external Agent's run (agent_runs.producer, migration 086) — its product produces the reply",
+  ],
 ];
 // Integration part 2, seam 7 (measured on the integrated tree, both lanes merged, 2026-11-29): the eight scenarios make exactly 070c83b's
 // statements, locks and shapes with no entry more — lane A's rewordings (A10's `notReport`, A13a's endings select, A13b's `mine`, fix round
