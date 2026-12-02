@@ -12,9 +12,9 @@ import type { RunEnd } from "../agents/runtime/port.ts";
 import type { Tx } from "../db.ts";
 import { BUILT, type Built, type QueueClamp } from "./basis.ts";
 import { unreadInThread, unreportedSpeech } from "./loaders.ts";
-import type { RunEnded } from "./seams.ts";
-import { addDelivery, cardVersion, endErrand, lineFor, lockErrand, oweFinal, owedKey, queueSummary, queueTurn, requeueOnce, settleErrand, takeOwed } from "./store.ts";
-import type { EndCause, ErrandRow, ErrandStep, LineCode, Owed, QueuedTurn, ReportKind, RunErrand, Side } from "./types.ts";
+import type { Route, RunEnded } from "./seams.ts";
+import { addDelivery, cardVersion, endErrand, lineFor, lockErrand, owe, oweFinal, owedKey, queueSummary, queueTurn, requeueOnce, settleErrand, takeOwed } from "./store.ts";
+import type { CounterChange, EndCause, ErrandRow, ErrandStep, Fuse, LineCode, Owed, QueuedTurn, ReportKind, RouteOutcome, RunErrand, Side } from "./types.ts";
 
 /**
  * Errands (托办), lane B: the thread engine (docs/design/2026-11-28-errands-plan.md, B2b; v2 §3.3). Every function takes the caller's
@@ -64,6 +64,81 @@ export interface TurnPosted {
   n: number;
   settled: boolean;
   queued: QueuedTurn | null;
+  /** Milestone 2 (R3, D3): the thread finished at this post — its counts, for `errand_thread_turns` (numbers only). */
+  thread?: ThreadTurns;
+}
+
+// ---------- milestone 2, R3: routing at the post (D2), the far fuse (D3), consulting an owner (D4)
+
+/** How a thread finished at a post (R3): settled by a confident outcome, provisionally (D2), or by the far fuse (D3). */
+export type ThreadOutcome = "done" | "provisional" | "fuse_turns" | "fuse_hours";
+/** `errand_thread_turns {outcome, x, y}` (D3: every finished thread, numbers only): how, and each side's turns. */
+export interface ThreadTurns {
+  outcome: ThreadOutcome;
+  x: number;
+  y: number;
+}
+
+/**
+ * What a turn's post is handed of its routing (R3): the route asked BEFORE the post's transaction (conversation.ts `routeBeforePost`,
+ * through the `RouteChecks` seam), whether its run called `consult_owner` and was told `noted` (`consulted`: the port knows), and the hand
+ * that tells B Y is asking (`asksYou`: B's `asks_you` line linked to the message's S seq — S2's `addAsksYou`, which the port passes).
+ */
+export interface RoutedPost {
+  route: Route;
+  consulted?: boolean;
+  asksYou?: (t: Tx, errandId: string, seq: number) => Promise<unknown>;
+}
+
+/** D2: a side's unanswered consultations that settle the thread provisionally. A rule of the design, not a configured number. */
+export const CONSULTS_SETTLE = 2;
+
+/** D2: the four confident outcomes (each resets `unsure_run`); the rest are unsure (bounded continuation). */
+const CONFIDENT: ReadonlySet<RouteOutcome> = new Set(["reply", "owner", "done", "circles"]);
+
+/** D2, D4: whether a post of this route consults its writer's owner — an `owner` outcome, J2's `consults`, or a `consult_owner` call. */
+export const consults = (r: RoutedPost): boolean => r.route.outcome === "owner" || r.route.consults || r.consulted === true;
+
+/**
+ * D2 (R3): the counters a routed post writes IN ITS CLAIM (store.ts `claimTurn`): `unsure_run` reset by a confident outcome, + 1 by an
+ * unsure one; the writer's side's unanswered consultations + 1 — once a message, however many things say so — and `consulting` that side.
+ * (The writer's fuse is the claim's own.) Nothing else: the other side's count is answered only by its own owner (R4).
+ */
+export function routeCounters(r: RoutedPost, side: Side): Omit<CounterChange, "fuse"> {
+  const asks = consults(r);
+  return { unsure: CONFIDENT.has(r.route.outcome) ? "reset" : "add", ...(asks ? { consults: { [side]: "add" as const }, consulting: side } : {}) };
+}
+
+/** D3: the far fuse is reached — either side's counted acts at `turnsPerSide` (the cap, once steps are built). */
+export const fuseReached = (e: Pick<ErrandRow, "initiatorFuse" | "targetFuse">, cap: number): boolean => e.initiatorFuse >= cap || e.targetFuse >= cap;
+
+/** D3: `lifetimeHours` (72) from `opened_at` have passed on this clock (the caller reads it after its last lock). */
+export const pastLifetime = (e: Pick<ErrandRow, "openedAt">, lifetimeHours: number, now = Date.now()): boolean =>
+  e.openedAt !== null && e.openedAt.getTime() + lifetimeHours * 3_600_000 <= now;
+
+/**
+ * D3 at the queue's and the admission's statements (R3; for the port's `ADMITTED` and the sweep — their writers wire it): SQL on errands
+ * row `e`, the fuse not reached and the 72 hours not passed, `cap` and `hours` parameter references (`$n::int`).
+ */
+export const fuseOpenSql = (cap: string, hours: string): string =>
+  `(e.initiator_fuse < ${cap} and e.target_fuse < ${cap} and (e.opened_at is null or e.opened_at + make_interval(hours => ${hours}) > clock_timestamp()))`;
+
+/**
+ * R3 (D2, D3): an open thread finishes `how` at a post, in the post's transaction (the caller holds S's row, both Agents' and the errand's):
+ * settled (`settleErrand`: `done`, `end_seq` frozen, listening; `provisional` and `fuse` recorded for the cards) and X's final owed at the
+ * frozen endpoint and queued when X has no run in S (`oweFinals`). Its counts for `errand_thread_turns`. Null when it no longer settles.
+ */
+export async function settleAtPost(
+  t: Tx,
+  e: Pick<ErrandRow, "id" | "initiatorTurns" | "targetTurns">,
+  how: ThreadOutcome,
+  config: { errands: { lifetimeHours: number } },
+  clamp: QueueClamp,
+): Promise<{ queued: QueuedTurn | null; thread: ThreadTurns } | null> {
+  const fuse: Fuse | undefined = how === "fuse_turns" ? "turns" : how === "fuse_hours" ? "hours" : undefined;
+  const settled = await settleErrand(t, e.id, config.errands.lifetimeHours, { provisional: how === "provisional", ...(fuse ? { fuse } : {}) });
+  if (!settled) return null;
+  return { queued: await oweFinals(t, e.id, clamp), thread: { outcome: how, x: e.initiatorTurns, y: e.targetTurns } };
 }
 
 /**
@@ -73,17 +148,63 @@ export interface TurnPosted {
  * and taken at once (`queueTurn(initiator, 'final')`: queued in this transaction when X has no run in S, else left as the marker for that
  * run's end). No routing check is ever asked at the cap. Under the cap nothing is queued here: what follows a turn under the cap is
  * routing (B7b, M2) — at M1 `turnsPerSide` is 1 and both sides are at their cap after Y's answer. Y's own report (B9y, M2) is not owed.
+ *
+ * Milestone 2, R3 (D2, D3, D4), once steps are built (`clamp.built`; clamped none of this is read, milestone 1's statements exactly). The
+ * claim has already counted the post on its side's fuse and, with `routed`, written the route's counters (`routeCounters`). Then the first
+ * that applies (D2's pre-emption: an End, privacy and the budget were met before the claim):
+ *   1. the far fuse — either side's counted acts at `turnsPerSide` → settled `fuse_turns` (with or without a route: D3 is no routing);
+ *   2. consultations — either side's at `CONSULTS_SETTLE` → settled provisionally;
+ *   3. the grace — `unsure_run` at `routeGrace` + 2 → settled provisionally;
+ *   4. a confident `done` or `circles` → settled;
+ *   5. otherwise the thread goes on: the writer's owner consulted when the post consults (Y: B's `asks_you` at the message's seq, `seq`,
+ *      through `routed.asksYou`; X: an interim report owed, taken at X's run's end), and the other side's turn queued (`queueTurn`).
+ * Each settling owes X's final at the frozen endpoint (`settleAtPost`) and hands back the thread's counts (`thread`).
  */
 export async function postTurn(
   t: Tx,
-  claim: { errandId: string; turn: number },
-  config: { errands: { turnsPerSide: number; lifetimeHours: number } },
+  claim: { errandId: string; turn: number; side?: Side },
+  config: { errands: { turnsPerSide: number; lifetimeHours: number; routeGrace?: number } },
   clamp: QueueClamp = {},
+  routed?: RoutedPost & { seq: number },
 ): Promise<TurnPosted> {
   const e = await lockErrand(t, claim.errandId);
   const posted: TurnPosted = { errandId: claim.errandId, n: claim.turn, settled: false, queued: null };
   if (!e || e.state !== "open") return posted;
   const cap = config.errands.turnsPerSide;
+  if (reportsBuilt(clamp.built)) {
+    const routing = routed !== undefined && claim.side !== undefined ? routed : undefined;
+    const grace = config.errands.routeGrace;
+    if (routing !== undefined && grace === undefined) throw new Error("errands: a routed post needs ERRANDS.routeGrace");
+    const how: ThreadOutcome | null = fuseReached(e, cap)
+      ? "fuse_turns"
+      : routing === undefined
+        ? null
+        : e.initiatorConsults >= CONSULTS_SETTLE || e.targetConsults >= CONSULTS_SETTLE
+          ? "provisional"
+          : e.unsureRun >= grace! + 2
+            ? "provisional"
+            : routing.route.outcome === "done" || routing.route.outcome === "circles"
+              ? "done"
+              : null;
+    if (how !== null) {
+      const done = await settleAtPost(t, e, how, config, clamp);
+      if (done === null) return posted;
+      return { ...posted, settled: true, queued: done.queued, thread: done.thread };
+    }
+    if (routing !== undefined && claim.side !== undefined) {
+      const side = claim.side;
+      if (consults(routing)) {
+        if (side === "target") await routing.asksYou?.(t, e.id, routing.seq);
+        else await owe(t, e.id, "initiator", "interim", { keep: true, ...clamp });
+      }
+      const other: Side = side === "initiator" ? "target" : "initiator";
+      if (e.nextSide === other) {
+        const queued = await queueTurn(t, e.id, other, other === "target" ? "answer" : "step", clamp);
+        posted.queued = queued === "deferred" ? null : queued;
+      }
+      return posted;
+    }
+  }
   if (e.initiatorTurns < cap || e.targetTurns < cap) return posted;
   posted.settled = await settleErrand(t, e.id, config.errands.lifetimeHours);
   if (!posted.settled) return posted;

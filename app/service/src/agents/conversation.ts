@@ -4,9 +4,10 @@ import type { Config } from "../config.ts";
 import type { Change } from "../conversations/events.ts";
 import { currentMembership, lockConversation, VISIBLE_JOIN } from "../conversations/store.ts";
 import { basisHash, BUILT, effectiveTurns, lockContacts, lockForPost, lockMemoryOf, queueClamp, type Built } from "../errands/basis.ts";
-import { oweFinals, postTurn, type TurnPosted } from "../errands/engine.ts";
+import { fuseReached, oweFinals, pastLifetime, postTurn, routeCounters, settleAtPost, type RoutedPost, type ThreadTurns, type TurnPosted } from "../errands/engine.ts";
 import { guardHit, guardState } from "../errands/guard.ts";
-import { claimTurn, endClosed, endErrand, lockErrand } from "../errands/store.ts";
+import type { Route, RouteChecks } from "../errands/seams.ts";
+import { claimTurn, endClosed, endErrand, errandOfRun, lockErrand } from "../errands/store.ts";
 import type { ErrandStep, QueuedTurn } from "../errands/types.ts";
 import type { EndedRuns } from "./group-leave.ts";
 import { appendSystem } from "../conversations/system.ts";
@@ -64,6 +65,27 @@ import type { ProactiveLevel, ReasoningLevel } from "../config.ts";
  * called for; an errand's turn also what its post did to the thread (`errand`, errands/engine.ts `postTurn`).
  */
 export type PostedReply = { message: StoredMessage; duplicate: boolean; triggered: Triggered; errand?: TurnPosted };
+
+export type { RoutedPost } from "../errands/engine.ts";
+
+/**
+ * Errands milestone 2, R3 (D2): the route of an errand turn's post, asked BEFORE the post's transaction — the port calls this with the
+ * text the post will write (`turnText`: a step's checked text, an answer's) and hands the route to `postAsAgent` (`routed`). Only once
+ * steps are built (`built`; clamped nothing is asked: undefined), only for a turn in S (`step`, `answer`: never the opening, a report or an
+ * extension) with visible text. The judge (`checks`, S1's `RouteChecks` behind the seam) runs outside any transaction; when it cannot
+ * answer at all (it threw, or is not built) the route is `unsure_failed` — bounded continuation, the post still goes (O2: nothing parks).
+ * Nothing of the text is logged.
+ */
+export async function routeBeforePost(q: Queryable, checks: RouteChecks, runId: string, text: string | null, built?: Built): Promise<Route | undefined> {
+  if (!(built ?? BUILT).steps || text === null) return undefined;
+  const errand = await errandOfRun(q, runId);
+  if (errand === null || (errand.step !== "step" && errand.step !== "answer")) return undefined;
+  try {
+    return await checks(errand, text);
+  } catch {
+    return { outcome: "unsure_failed", consults: false };
+  }
+}
 
 /** The most of a reply's reasoning that is stored; the rest is cut (it is never shown to a model again). */
 export const REASONING_MAX = 32_000;
@@ -310,6 +332,8 @@ export interface AgentReply extends LookupFields {
  * held to as it is sent, messages/send.ts): then without a quote.
  *
  * `built` (errands milestone 2, S0b; errands/basis.ts): what of the errands is built, for an errand's turn — default the constants.
+ * `routed` (milestone 2, R3; D2): an errand turn's route, asked before this transaction (`routeBeforePost`) — read only once steps are
+ * built: its counters go into the claim, and what follows the post (`postTurn`) acts on it. Clamped it is not read at all.
  */
 export async function postAsAgent(
   t: Tx,
@@ -323,7 +347,9 @@ export async function postAsAgent(
   known?: string | null,
   built?: Built,
   step?: StepPost,
+  routed?: RoutedPost,
 ): Promise<PostedReply | null | ErrandRefused | { refused: "access_ended" }> {
+  if (!(built ?? BUILT).steps) routed = undefined;
   // A run that serves an errand (`errand_id`, written once with its row): its post takes the conversation's row, then BOTH of its
   // Agents' rows in one statement (`lockAgentsOf`: the lock order of a post in S), in place of `lockAgent`'s one, then the errand's.
   // `known`: what the caller read of that row already (the port's claim, fix round 1 ruling a: an ordinary post makes no statement for
@@ -390,7 +416,7 @@ export async function postAsAgent(
   let claim: ErrandClaim | null = null;
   if (errandId !== null) {
     if (ack) return null;
-    const checked = await errandRefusal(t, agentId, conversationId, runId, errandId, run.rows[0], config, built, step && parties ? { ...step, parties } : undefined);
+    const checked = await errandRefusal(t, agentId, conversationId, runId, errandId, run.rows[0], config, built, step && parties ? { ...step, parties } : undefined, routed);
     if ("refused" in checked) return checked;
     claim = checked;
   }
@@ -573,7 +599,9 @@ export async function postAsAgent(
     const capped = { errands: { ...config.errands, turnsPerSide: effectiveTurns(config.errands.turnsPerSide, built) } };
     // (Errands milestone 2, R1 fix round 2, finding 2: the clamp too — once reports go by obligation the settling owes X's final at the
     // endpoint it froze, `oweFinals`; clamped, `postTurn` owes it as milestone 1 did, the same statements.)
-    return { message, duplicate: false, triggered, errand: await postTurn(t, claim, capped, queueClamp(config.errands.turnsPerSide, built)) };
+    // (Milestone 2, R3: the route, once steps are built — what follows the post acts on it, B's `asks_you` linked to this message's seq.)
+    const routing = routed === undefined ? undefined : { ...routed, seq: Number(message.seq) };
+    return { message, duplicate: false, triggered, errand: await postTurn(t, claim, capped, queueClamp(config.errands.turnsPerSide, built), routing) };
   }
   return { message, duplicate: false, triggered };
 }
@@ -583,7 +611,12 @@ export async function postAsAgent(
  * its claim found zero rows (counted `errand_stale_post`). `ended`: an errand this refusal ended (a switch off, `reach` refused), for
  * after commit.
  */
-export type ErrandRefused = { refused: "access_ended" | "errand_ended"; stale?: true; ended?: { errandId: string; ended: EndedRuns | null; queued?: QueuedTurn | null } };
+export type ErrandRefused = {
+  refused: "access_ended" | "errand_ended";
+  stale?: true;
+  /** `thread` (milestone 2, R3): the thread finished here by the far fuse — its counts, for `errand_thread_turns`. */
+  ended?: { errandId: string; ended: EndedRuns | null; queued?: QueuedTurn | null; thread?: ThreadTurns };
+};
 
 /** The four parties of an errand (written once with it): what basis.ts's locks are taken by. */
 type Parties = { ownerId: string; targetOwnerId: string; initiatorId: string; targetId: string };
@@ -711,7 +744,9 @@ async function errandRefusal(
   config: Pick<Config, "errands" | "social">,
   built?: Built,
   step?: StepPost & { parties: Parties },
+  routed?: RoutedPost,
 ): Promise<ErrandClaim | ErrandRefused> {
+  const lifted = (built ?? BUILT).steps;
   // Milestone 2, R2 (D6): a lifted step — the contacts before the errand (basis.ts `lockContacts`), then the errand, then the asking side's
   // memory (`lockMemoryOf`), every lock before the clock below.
   if (step !== undefined) await lockContacts(t, step.parties);
@@ -754,7 +789,8 @@ async function errandRefusal(
   // every lock this post takes (the rooms' just above; S0b fix round 1, finding 6), so a wait for one never lets an expired turn through;
   // and it is decided BEFORE a changed note (S0b fix round 2, item B): an expired thread ends `expired` whatever else also changed, as at
   // milestone 1, where the sweep ended it so.
-  if (e.state === "open" && e.openedAt !== null && e.openedAt.getTime() + config.errands.lifetimeHours * 3_600_000 <= Date.now()) {
+  // (Milestone 2, R3: once steps are built the 72 hours are the far fuse, D3 — decided below, after privacy: never `expired`.)
+  if (!lifted && e.state === "open" && e.openedAt !== null && e.openedAt.getTime() + config.errands.lifetimeHours * 3_600_000 <= Date.now()) {
     await mark("errand_ended");
     return { refused: "errand_ended", ended: { errandId: e.id, ended: await endErrand(t, e.id, "expired") } };
   }
@@ -789,6 +825,19 @@ async function errandRefusal(
       return { refused: "errand_ended", ended: { errandId: e.id, ended, queued } };
     }
   }
+  // Milestone 2, R3 (D3; D2's pre-emption: after an End and privacy, above): the far fuse at the post, once steps are built. Either side's
+  // counted acts at `turnsPerSide`, or 72 hours from `opened_at` on this clock (read after every lock, as the lifetime was) → nothing is
+  // posted: the run marked `errand_ended`, the thread settled with that fuse (never `expired`), X's final owed at the frozen endpoint and
+  // queued when X has no run in S (`settleAtPost`); its counts handed back for `errand_thread_turns`. Decided before a changed note, as the
+  // lifetime was (S0b fix round 2, item B).
+  if (lifted && e.state === "open") {
+    const fuse = pastLifetime(e, config.errands.lifetimeHours) ? "fuse_hours" : fuseReached(e, turns) ? "fuse_turns" : null;
+    if (fuse !== null) {
+      await mark("errand_ended");
+      const settled = await settleAtPost(t, e, fuse, config, queueClamp(config.errands.turnsPerSide, built));
+      return { refused: "errand_ended", ended: { errandId: e.id, ended: null, queued: settled?.queued ?? null, ...(settled ? { thread: settled.thread } : {}) } };
+    }
+  }
   // A changed note, the thread live → nothing is posted; the run is marked `notes_changed`, and its end queues the turn again once
   // (errands/engine.ts: the second time it is lost).
   if (notesChanged) {
@@ -805,6 +854,8 @@ async function errandRefusal(
     threadSeq: Number(run.errand_thread_seq),
     next: otherTurns < turns ? other : null,
     idle: false,
+    // Milestone 2, R3 (D2): the route's counters, written by the claim itself (store.ts `claimTurn`) — once steps are built, with a route.
+    ...(lifted && routed !== undefined ? { counters: routeCounters(routed, side) } : {}),
   };
 }
 
