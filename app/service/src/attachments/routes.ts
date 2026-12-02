@@ -16,8 +16,12 @@ import { discardBlob, holdBlob } from "./pending.ts";
 import type { UploadSlots } from "./slots.ts";
 import { findDownloadable, insertAttachment, quotaExceeded, usedBytes, type Downloadable } from "./store.ts";
 
-/** Uploads per principal per hour, times `RATE_LIMIT_SCALE`. (At most 3 at once: `slots.ts`.) */
-export const UPLOADS_PER_HOUR = 60;
+/**
+ * Uploads per principal per hour, times `RATE_LIMIT_SCALE` (design 2026-12-01 §9: 200, was 60 — an album is up to ten uploads).
+ * Counted once the request holds one of its principal's slots (at most 3 at once: `slots.ts`), so an upload refused `busy` is
+ * not counted.
+ */
+export const UPLOADS_PER_HOUR = 200;
 export const FILE_NAME_MAX_CHARS = 120;
 /** The one multipart part an upload consists of. */
 export const FILE_FIELD = "file";
@@ -267,7 +271,9 @@ function claimSlot(req: FastifyRequest, slots: UploadSlots) {
   return {
     take(principalId: string): void {
       if (gone || socket?.destroyed || req.raw.destroyed) throw invalid(); // nobody is left to answer
-      if (slots.take(principalId) !== "taken") throw new AppError(429, "rate_limited");
+      // Every slot of the person's in use (by any of their tabs): `busy`, apart from the hourly limit's plain 429 — a client
+      // waits for one of its own uploads to end and tries again; nothing was counted.
+      if (slots.take(principalId) !== "taken") throw new AppError(429, "rate_limited", { reason: "busy" });
       holder = principalId;
     },
     done(): void {
@@ -359,8 +365,9 @@ export function registerAttachmentRoutes(app: FastifyInstance): void {
         const slot = claimSlot(req, uploads); // before the first await
         try {
           const me = await requirePrincipal(req);
-          await uploadLimit(req, me.id);
+          // The slot first, then the hour (design 2026-12-01 §4.4): a `busy` refusal costs nothing of the hourly budget.
           slot.take(me.id);
+          await uploadLimit(req, me.id);
           return await acceptUpload(req, reply, req.params.id, me.id);
         } finally {
           slot.done();
