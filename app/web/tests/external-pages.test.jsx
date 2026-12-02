@@ -435,7 +435,11 @@ describe("my external Agent's page", () => {
     expect(document.querySelector(".main-col form, .main-col [aria-label]")).not.toBeNull();
   });
   it("editing an external Agent does not ask for a model, nor offer what the site would generate", async () => {
-    await openPage();
+    // (The site offers proactive replies and web search here: an in-site Agent's form would show both.)
+    await openApp1({ handlers: { models: () => ({ ...MODELS, proactiveAvailable: true, webSearchAvailable: true }) } });
+    fireRail();
+    await flush();
+    await click(inList().getByText("小助手", { selector: ".row-name" }));
     await click(inMain().getByRole("button", { name: /编辑/ }));
     const main = document.querySelector(".main-col").textContent;
     for (const text of ["请先选择一个模型", "还没有可用的模型", "正在读取可用的模型", "思考程度", "主动参与群聊", "群里没找到时悄悄告诉我", "联网搜索", "帮我起草"]) expect(main).not.toContain(text);
