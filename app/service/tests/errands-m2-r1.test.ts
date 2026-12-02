@@ -1022,6 +1022,21 @@ describe("R1 fix round 2: a report obligation goes only with its post or a recor
       ["target", "late", null, false],
     ]);
   });
+
+  test("R2 fix round 1, finding 4 (carried C5): switched back on, the lifted sweep leaves the target's legacy report rows owed — not taken, not deleted, nothing queued for them", async () => {
+    const t0 = await thread("c5on");
+    await db.tx(async (t) => {
+      await lockConversation(t, t0.s);
+      await settleErrand(t, t0.errand.id, 72);
+    });
+    await db.query("insert into errand_owed (errand_id, side, kind, revision) values ($1, 'target', 'final', 0), ($1, 'target', 'late', 0)", [t0.errand.id]);
+    await sweep({ db, config: config(), log, built: LIFTED, notesPass: () => {}, post: async () => {} });
+    expect((await oweds(db, t0.errand.id)).map((o) => [o.side, o.kind, o.refusedAt])).toEqual([
+      ["target", "final", null],
+      ["target", "late", null],
+    ]);
+    expect((await db.query("select 1 from agent_runs where errand_id = $1 and agent_id = $2", [t0.errand.id, t0.y])).rowCount).toBe(0);
+  });
 });
 
 describe("R1 fix round 2, finding 2: real settlement owes the final at end_seq (lifted)", () => {
@@ -1489,6 +1504,46 @@ describe("R2, carried C2: a discharge keeps the listening cutoff it needs (lifte
     expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.uptoSeq, o.refusedAt])).toEqual([["late", second, null]]);
     const told = await db.query<{ n: string; owed: boolean }>("select n::text as n, owed_id is not null as owed from errand_deliveries where errand_id = $1 and code = 'late_spent'", [t0.errand.id]);
     expect(told.rows).toEqual([{ n: String(first), owed: true }]);
+  });
+
+  test("R2 fix round 1, finding 3: the listening runs out and the sweep comes before the late one is discharged — B's second message is still owed when it is", async () => {
+    const t0 = await thread("c2sweep");
+    await settledFinal(t0);
+    const r = rig(LIFTED);
+    r.gateway.reply("对方说周六可以。");
+    expect(await r.worker.runOnce()).toBe(true);
+    await socialSay(t0, t0.b, "还有一件事。", "c2s-1", LIFTED);
+    const first = await lastSeq(t0.s);
+    await socialSay(t0, t0.b, "再补充一句。", "c2s-2", LIFTED);
+    const second = await lastSeq(t0.s);
+    const late = (await runsOf(t0.errand.id)).at(-1)!;
+    // The listening runs out (after both messages); the lifted sweep runs while the late one is still owed.
+    await db.query("update errands set listening_until = clock_timestamp() where id = $1", [t0.errand.id]);
+    // (The sweep's clock an hour on: past the cutoff whatever the two clocks say.)
+    await sweep({ db, config: config(), log, built: LIFTED, notesPass: () => {}, post: async () => {}, now: () => Date.now() + 3_600_000 });
+    await db.query("update agent_runs set status = 'failed', error = 'no_quota', finished_at = now() where id = $1", [late.id]);
+    expect(await db.tx((t) => refuseOwed(t, late.id, { code: "late_spent", n: first }, { config: { errands: { lateReports: 2 } }, clamp: LIFT20 }))).toBe(true);
+    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.uptoSeq, o.refusedAt])).toEqual([["late", second, null]]);
+  });
+
+  test("R2 fix round 1, finding 3: refuseOwed for the first late run, retried after its refusal derived the second, refuses nothing of the second", async () => {
+    const t0 = await thread("c2retry");
+    await settledFinal(t0);
+    const r = rig(LIFTED);
+    r.gateway.reply("对方说周六可以。");
+    expect(await r.worker.runOnce()).toBe(true);
+    await socialSay(t0, t0.b, "还有一件事。", "c2r-1", LIFTED);
+    const first = await lastSeq(t0.s);
+    await socialSay(t0, t0.b, "再补充一句。", "c2r-2", LIFTED);
+    const second = await lastSeq(t0.s);
+    const late = (await runsOf(t0.errand.id)).at(-1)!;
+    await db.query("update agent_runs set status = 'failed', error = 'no_quota', finished_at = now() where id = $1", [late.id]);
+    const refuse = () => db.tx((t) => refuseOwed(t, late.id, { code: "late_spent", n: first }, { config: { errands: { lateReports: 2 } }, clamp: LIFT20 }));
+    expect(await refuse()).toBe(true);
+    expect(await refuse()).toBe(false);
+    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.uptoSeq, o.refusedAt, o.tries])).toEqual([["late", second, null, 0]]);
+    const told = await db.query<{ n: string }>("select n::text as n from errand_deliveries where errand_id = $1 and code = 'late_spent'", [t0.errand.id]);
+    expect(told.rows).toEqual([{ n: String(first) }]);
   });
 });
 

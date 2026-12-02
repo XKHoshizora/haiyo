@@ -246,15 +246,19 @@ async function notesPasses(deps: SweepDeps, swept: Swept): Promise<void> {
 /**
  * 3. Every obligation (`errand_owed`, 082; was a marker) whose Agent's slot in that obligation's conversation is free: that conversation's
  * row (L3), then `takeOwed`.
+ * R2 fix round 1, finding 4 (carried C5): once reports go by obligation, the target's report obligations (Y's `final` and `late`, R5's) are
+ * not swept into a ticket — taking one would delete a legacy row (no endpoint) and its run would be refused at admission: it stays owed,
+ * untouched, until Y's reports are built. Clamped: the statement as before.
  */
 async function owedRuns(deps: SweepDeps, swept: Swept): Promise<void> {
+  const target = reportsBuilt(deps.built) ? "o.side = 'target' and o.kind not in ('final', 'late')" : "o.side = 'target'";
   const { rows } = await deps.db.query<{ agent_id: string; conversation_id: string }>(
     `select distinct x.agent_id, x.conversation_id from (
        select e.initiator_id as agent_id,
               case when o.kind in ('opening', 'rewrite') then e.own_conversation_id else e.conversation_id end as conversation_id
          from errand_owed o join errands e on e.id = o.errand_id where o.side = 'initiator'
        union all
-       select e.target_id, e.conversation_id from errand_owed o join errands e on e.id = o.errand_id where o.side = 'target'
+       select e.target_id, e.conversation_id from errand_owed o join errands e on e.id = o.errand_id where ${target}
      ) x
      where x.conversation_id is not null
        and not exists (select 1 from agent_runs r where r.agent_id = x.agent_id and r.conversation_id = x.conversation_id and r.status in ('queued', 'running'))
@@ -361,9 +365,20 @@ async function dueTurns(deps: SweepDeps, swept: Swept): Promise<void> {
   }
 }
 
-/** 8. A done thread's listening that ran out: cleared (one statement; nothing else is read or locked). */
+/**
+ * 8. A done thread's listening that ran out: cleared (one statement; nothing else is read or locked).
+ * R2 fix round 1, finding 3 (carried C2): once reports go by obligation, NOT while a late report of X's stands undischarged — its discharge
+ * re-derives B's words past its endpoint against the cutoff they were written under (`listening_until`, engine.ts `deriveLate`), so that
+ * cutoff stays until then (a past one admits no new words: every arrival reads `listening_until > now()`). Clamped: the statement as before.
+ */
 async function stopListening(deps: SweepDeps, now: Date, swept: Swept): Promise<void> {
-  const { rowCount } = await deps.db.query("update errands set listening_until = null where listening_until is not null and listening_until <= $1", [now]);
+  const { rowCount } = reportsBuilt(deps.built)
+    ? await deps.db.query(
+        `update errands e set listening_until = null where e.listening_until is not null and e.listening_until <= $1
+            and not exists (select 1 from errand_owed o where o.errand_id = e.id and o.side = 'initiator' and o.kind = 'late' and o.refused_at is null)`,
+        [now],
+      )
+    : await deps.db.query("update errands set listening_until = null where listening_until is not null and listening_until <= $1", [now]);
   swept.listening += rowCount ?? 0;
 }
 

@@ -720,9 +720,12 @@ export async function refuseOwed(
       cross join lateral (select case when r.agent_id = e.initiator_id then 'initiator' else 'target' end as side) s
        left join errand_owed o on o.errand_id = e.id and o.side = s.side and o.kind = r.errand_report
       where r.id = $1 and r.errand_step = 'report' and r.errand_report is not null and r.agent_id in (e.initiator_id, e.target_id)
-        and not (r.errand_report = 'final' and exists (select 1 from errand_reports p where p.errand_id = e.id and p.kind = 'final' and p.side = s.side))`,
+        and not (r.errand_report = 'final' and exists (select 1 from errand_reports p where p.errand_id = e.id and p.kind = 'final' and p.side = s.side))
+        and not (r.errand_report = 'late' and o.upto_seq is not null and o.upto_seq <> r.covers_seq)`,
     [runId],
   );
+  // R2 fix round 1, finding 3: a late run's obligation is the one fixed to what it covers (`upto_seq` = its `covers_seq`). A late row fixed
+  // elsewhere is ANOTHER obligation — derived from this one's discharge (B's later words) — never refused for this run: nothing recorded.
   const at = rows[0];
   if (at === undefined) return false;
   if (at.refused === true) {
