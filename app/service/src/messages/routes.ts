@@ -1,18 +1,18 @@
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { actOnTriggered, maybeTrigger, noneTriggered, type Triggered } from "../agents/runs.ts";
-import { notFound } from "../errors.ts";
+import { albumsUnavailable, notFound } from "../errors.ts";
 import { perPrincipalLimit } from "../limits.ts";
 import { hasVisibleText, messageText, positiveInt, positiveIntString, searchTerm, uuidParam } from "../schemas.ts";
 import type { Tx } from "../db.ts";
 import { requirePrincipal } from "../session.ts";
 import { withSlot } from "../slots.ts";
-import { wireMessageSchema } from "./model.ts";
+import { ALBUM_MIN, ATTACHMENTS_MAX, wireMessageSchema } from "./model.ts";
 import { principalMapSchema, principalsOf } from "./principals.ts";
 import { getMessage, getSentByTxn, listMessages, markRead, toWireFor } from "./read.ts";
 import { decodeSearchCursor, inSearchBudget, searchAll, searchConversation } from "./search.ts";
-import { MESSAGE_TEXT_MAX, sendMessage } from "./send.ts";
+import { MESSAGE_TEXT_MAX, sendMessage, type SendInput } from "./send.ts";
 
 const empty = z.object({});
 const idParams = z.object({ id: uuidParam });
@@ -43,6 +43,23 @@ const sendBody = z
     "a text message needs a visible character; a file message an attachmentId",
   );
 
+/**
+ * An album's send (design 2026-12-01 §4.2): strict — an unknown key (`attachmentId` too) is 400, never stripped; 2–10 ids, each
+ * lower-cased by `uuidParam`, and a repeat refused AFTER that (so ids differing only in case are one), all before any lock is
+ * taken. The text is a caption: optional, may be empty or invisible.
+ */
+const albumBody = z.strictObject({
+  text: messageText(0, MESSAGE_TEXT_MAX).optional(),
+  attachmentIds: z
+    .array(uuidParam)
+    .min(ALBUM_MIN)
+    .max(ATTACHMENTS_MAX)
+    .refine((ids) => new Set(ids).size === ids.length, "an attachment id given twice"),
+  replyToSeq: positiveInt.optional(),
+  clientTxn: clientTxnParam,
+  mentions: z.array(z.strictObject({ id: uuidParam, start: z.number().int(), length: z.number().int() })).max(100).optional(),
+});
+
 // Search terms (schemas.ts `searchTerm`): `%`, `_` and `\` are ordinary characters (see search.ts).
 const searchLimit = positiveIntString(50);
 const searchCursor = z
@@ -68,41 +85,62 @@ export function registerMessageRoutes(app: FastifyInstance): void {
   /** Reads of one message: what a reply's lookups open, a row each, and a jump to a message. */
   const oneMessageLimit = perPrincipalLimit(app, 120);
 
+  /**
+   * One send, by either route: stored, its calls decided, rendered for its sender; then published, its runs announced, the
+   * proactive note. The album route's answer is the same shape as today's.
+   */
+  async function send(req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply, input: SendInput) {
+    const me = await requirePrincipal(req);
+    await sendLimit(req, me.id);
+
+    // Rendered inside the transaction, under the locks that just proved the sender may read it. An owner's
+    // message to their Agent, and a message in a group whose mentions (decided in the send) mean Agent members, queue their replies in the
+    // same transaction (agents/runs.ts `maybeTrigger`; over an owner's replies a minute, a failed `rate_limited` run
+    // instead). Each is announced to its own Agent's owner. A call a LIMIT refuses — over its sender's calls a minute on other
+    // people's Agents, over the owner's others' replies a minute, or the owner's one number for others' use reached — is told
+    // to its sender alone, on their copy of the message (`refused`: in this answer, rendered after the calls were decided, and
+    // in every later read of theirs); the owner whose number refused is told once a day. Nothing is told the group.
+    // An album is one message: one trigger, one publish, one note, whatever its number of files (design 2026-12-01 §6.1).
+    const { message, duplicate, wire, triggered, lock } = await db.tx(async (t) => {
+      const sent = await sendMessage(t, req.params.id, me.id, input, config);
+      const triggered = sent.duplicate ? noneTriggered() : await maybeTrigger(t, sent.lock, sent.message, config);
+      const [rendered] = await toWireFor(t, me.id, [sent.message], config);
+      if (!rendered) throw new Error("sendMessage: sender cannot read the message it just stored");
+      return { ...sent, wire: rendered, triggered };
+    });
+    if (!duplicate) conversations.publish({ messages: [message, ...triggered.notices], conversations: [] }, req.log);
+    // (The message itself, published now, is rendered for its sender with what was refused: it is not pushed to them again.)
+    const own = { ...triggered, refused: triggered.refused.filter((r) => !(r.conversationId === message.conversationId && r.seq === message.seq)) };
+    actOnTriggered(own, { announce: (run) => app.agentPort.announce(run), log: req.log, interrupt: (ids) => app.agentPort.interruptRuns(ids), tell: (told) => app.agentPort.actOnTold(told) });
+    // A person's message in a group may be answered unasked: the scheduler waits for people to stop, then has the latest
+    // judged (agents/proactive/scheduler.ts); one that called an Agent cancels the wait instead. Without a judgement
+    // model there is no scheduler.
+    if (!duplicate && proactive !== null && lock.conversation.type === "group") {
+      proactive.noted(message.conversationId, message.seq, message.senderId, calledAnAgent(triggered));
+    }
+    return reply.code(duplicate ? 200 : 201).send({ message: wire, duplicate });
+  }
+
   api.post(
     "/api/conversations/:id/messages",
     {
       schema: { params: idParams, querystring: empty, body: sendBody, response: { 200: sendResult, 201: sendResult } },
     },
-    async (req, reply) => {
-      const me = await requirePrincipal(req);
-      await sendLimit(req, me.id);
+    (req, reply) => send(req, reply, req.body),
+  );
 
-      // Rendered inside the transaction, under the locks that just proved the sender may read it. An owner's
-      // message to their Agent, and a message in a group whose mentions (decided in the send) mean Agent members, queue their replies in the
-      // same transaction (agents/runs.ts `maybeTrigger`; over an owner's replies a minute, a failed `rate_limited` run
-      // instead). Each is announced to its own Agent's owner. A call a LIMIT refuses — over its sender's calls a minute on other
-      // people's Agents, over the owner's others' replies a minute, or the owner's one number for others' use reached — is told
-      // to its sender alone, on their copy of the message (`refused`: in this answer, rendered after the calls were decided, and
-      // in every later read of theirs); the owner whose number refused is told once a day. Nothing is told the group.
-      const { message, duplicate, wire, triggered, lock } = await db.tx(async (t) => {
-        const sent = await sendMessage(t, req.params.id, me.id, req.body, config);
-        const triggered = sent.duplicate ? noneTriggered() : await maybeTrigger(t, sent.lock, sent.message, config);
-        const [rendered] = await toWireFor(t, me.id, [sent.message], config);
-        if (!rendered) throw new Error("sendMessage: sender cannot read the message it just stored");
-        return { ...sent, wire: rendered, triggered };
-      });
-      if (!duplicate) conversations.publish({ messages: [message, ...triggered.notices], conversations: [] }, req.log);
-      // (The message itself, published now, is rendered for its sender with what was refused: it is not pushed to them again.)
-      const own = { ...triggered, refused: triggered.refused.filter((r) => !(r.conversationId === message.conversationId && r.seq === message.seq)) };
-      actOnTriggered(own, { announce: (run) => app.agentPort.announce(run), log: req.log, interrupt: (ids) => app.agentPort.interruptRuns(ids), tell: (told) => app.agentPort.actOnTold(told) });
-      // A person's message in a group may be answered unasked: the scheduler waits for people to stop, then has the latest
-      // judged (agents/proactive/scheduler.ts); one that called an Agent cancels the wait instead. Without a judgement
-      // model there is no scheduler.
-      if (!duplicate && proactive !== null && lock.conversation.type === "group") {
-        proactive.noted(message.conversationId, message.seq, message.senderId, calledAnAgent(triggered));
-      }
-      return reply.code(duplicate ? 200 : 201).send({ message: wire, duplicate });
+  // Several attachments in one message (design 2026-12-01 §4.2): 2–10 of your own unsent uploads here, all linked or none. With
+  // the switch at 1 (`ATTACHMENTS_PER_MESSAGE`, `GET /api/site`) it answers 409 `albums_unavailable` to any request, before
+  // its body is read for anything else — a tab then re-reads the site and gives the draft back. One file is today's route only.
+  api.post(
+    "/api/conversations/:id/albums",
+    {
+      schema: { params: idParams, querystring: empty, body: albumBody, response: { 200: sendResult, 201: sendResult } },
+      preValidation: async () => {
+        if (config.attachmentsPerMessage < ALBUM_MIN) throw albumsUnavailable();
+      },
     },
+    (req, reply) => send(req, reply, req.body),
   );
 
   api.get(

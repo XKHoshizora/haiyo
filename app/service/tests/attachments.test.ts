@@ -88,6 +88,9 @@ const backdate = (id: string, minutes: number) =>
 const held = async () => (await db.query<{ key: string }>("select key from pending_blobs order by key")).rows.map((r) => r.key);
 const backdateHeld = (key: string, ms: number) =>
   db.query("update pending_blobs set created_at = now() - $2::double precision * interval '1 millisecond' where key = $1", [key, ms]);
+/** The sweep's tombstones of retired unsent uploads (`attachment_expiries`). */
+const tombstones = async () =>
+  (await db.query<{ attachment_id: string; conversation_id: string; uploader_id: string }>("select attachment_id, conversation_id, uploader_id from attachment_expiries order by expired_at, attachment_id")).rows;
 const sweepHeld = (log?: { error: (details: { err: unknown; key: string }, msg: string) => void }) =>
   sweepPendingBlobs({ db, blobs }, abandonedAfterMs(app.deps.config), log);
 
@@ -548,26 +551,79 @@ describe("who can download", () => {
     expect(await sweepOrphans({ db, blobs }, 60)).toBe(0);
   });
 
-  it("sweep keeps a row whose blob could not be deleted and retries it next time", async () => {
+  it("the sweep retires a row before its bytes: row and tombstone committed, nothing left held; tombstones older than 7 days go", async () => {
+    const [a, b] = await people("alice", "bob");
+    const { conversationId: dm } = await befriend(app, a, b);
+    const x = (await upload(a, dm, opaque(5))).json.id;
+    await backdate(x, 90);
+    expect(await sweepOrphans({ db, blobs }, 60)).toBe(1);
+    expect(await count("select count(*) n from attachments")).toBe(0);
+    expect(await tombstones()).toEqual([{ attachment_id: x, conversation_id: dm, uploader_id: a.id }]);
+    expect(blobFiles()).toEqual([]);
+    expect(await held()).toEqual([]);
+
+    // Seven days on, the tombstone goes with the next sweep; a younger one stays.
+    const y = (await upload(a, dm, opaque(5))).json.id;
+    await backdate(y, 90);
+    expect(await sweepOrphans({ db, blobs }, 60)).toBe(1);
+    await db.query("update attachment_expiries set expired_at = now() - interval '7 days 1 minute' where attachment_id = $1", [x]);
+    await db.query("update attachment_expiries set expired_at = now() - interval '6 days 23 hours' where attachment_id = $1", [y]);
+    expect(await sweepOrphans({ db, blobs }, 60)).toBe(0);
+    expect((await tombstones()).map((t) => t.attachment_id)).toEqual([y]);
+  });
+
+  it("a crash after the sweep's commit, before the blob delete: no row, a tombstone, the blob held — and deleted later by the held-blob sweep", async () => {
+    const [a, b] = await people("alice", "bob");
+    const { conversationId: dm } = await befriend(app, a, b);
+    const x = (await upload(a, dm, opaque(5))).json.id;
+    const key = (await db.query("select blob_key from attachments where id = $1", [x])).rows[0].blob_key as string;
+    await backdate(x, 90);
+
+    // The process dies at the blob delete: it never returns.
+    let reached!: () => void;
+    const atDelete = new Promise<void>((r) => (reached = r));
+    const dying = { ...blobs, delete: () => (reached(), new Promise<void>(() => {})) };
+    void sweepOrphans({ db, blobs: dying }, 60);
+    await atDelete;
+
+    expect(await count("select count(*) n from attachments")).toBe(0);
+    expect((await tombstones()).map((t) => t.attachment_id)).toEqual([x]);
+    expect(await held()).toEqual([key]);
+    expect(blobFiles()).toEqual([key]);
+    // Nothing can claim it now; nothing serves it.
+    expect((await download(a, x)).body).toBe(NOT_FOUND_BODY);
+
+    expect(await sweepHeld()).toBe(0); // still within the upload deadline
+    await backdateHeld(key, abandonedAfterMs(app.deps.config) + 1000);
+    expect(await sweepHeld()).toBe(1);
+    expect(blobFiles()).toEqual([]);
+    expect(await held()).toEqual([]);
+  });
+
+  it("a failing blob delete: the row is retired all the same (logged), the blob stays held and the held-blob sweep deletes it later", async () => {
     const [a, b] = await people("alice", "bob");
     const { conversationId: dm } = await befriend(app, a, b);
     const [x, y] = [(await upload(a, dm, opaque(5))).json.id, (await upload(a, dm, opaque(5))).json.id];
     await backdate(x, 90);
     await backdate(y, 90);
-    const key = (await db.query("select blob_key from attachments where id = $1", [x])).rows[0].blob_key;
+    const key = (await db.query("select blob_key from attachments where id = $1", [x])).rows[0].blob_key as string;
     probe.failDelete.add(key);
 
     const errors: unknown[] = [];
     const log = { error: (details: unknown) => void errors.push(details) };
-    expect(await sweepOrphans({ db, blobs }, 60, log)).toBe(1);
+    expect(await sweepOrphans({ db, blobs }, 60, log)).toBe(2);
     expect(errors).toEqual([expect.objectContaining({ attachmentId: x })]);
-    expect((await db.query("select id from attachments")).rows).toEqual([{ id: x }]);
+    expect(await count("select count(*) n from attachments")).toBe(0);
+    expect((await tombstones()).map((t) => t.attachment_id).sort()).toEqual([x, y].sort());
     expect(blobFiles()).toEqual([key]);
+    expect(await held()).toEqual([key]);
 
     probe.failDelete.clear();
-    expect(await sweepOrphans({ db, blobs }, 60, log)).toBe(1);
-    expect(await count("select count(*) n from attachments")).toBe(0);
+    expect(await sweepOrphans({ db, blobs }, 60, log)).toBe(0); // nothing left for this sweep
+    await backdateHeld(key, abandonedAfterMs(app.deps.config) + 1000);
+    expect(await sweepHeld()).toBe(1);
     expect(blobFiles()).toEqual([]);
+    expect(await held()).toEqual([]);
   });
 
   it("the attachments:sweep CLI removes unsent uploads older than --older-than minutes (default 60) and abandoned blobs", async () => {

@@ -1,11 +1,11 @@
 import type { Config } from "../config.ts";
 import { assertCanSend, lockForWrite, VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Db, Queryable, Tx } from "../db.ts";
-import { AppError } from "../errors.ts";
+import { AppError, type AttachmentState } from "../errors.ts";
 import type { AttachmentRef } from "../messages/model.ts";
 import { socialPlaceSql } from "../social/place.ts";
 import type { BlobStore } from "./blob.ts";
-import { releaseBlob } from "./pending.ts";
+import { discardBlob, holdBlob, releaseBlob } from "./pending.ts";
 
 /**
  * Class of the per-uploader quota lock. Two-key advisory locks live in a key space of their own, so this
@@ -125,47 +125,120 @@ export async function linkAttachment(t: Tx, attachmentId: string, messageId: str
   return res.rowCount === 1;
 }
 
+/**
+ * For an album's send (design 2026-12-01 §4.2; inside its transaction, under the conversation lock): the sender's own unsent
+ * attachments in this conversation among `ids`, row-locked until commit IN ID ORDER (two sends of the same files never wait in a
+ * circle), returned in `ids`' order — the picker's — with each id present at most once. Ids that are not claimable are simply
+ * absent: the caller compares the count and asks `unclaimableStates` why. A row the sweep is retiring is waited for and, once
+ * the sweep commits, is gone (never claimed without its bytes).
+ */
+export async function claimAttachments(t: Tx, ids: readonly string[], conversationId: string, senderId: string): Promise<AttachmentRef[]> {
+  const { rows } = await t.query<{ id: string; name: string; size: string; inline: boolean; mime: string }>(
+    `select id, name, size, inline, mime from attachments
+      where id = any($1::uuid[]) and conversation_id = $2 and uploader_id = $3 and message_id is null
+      order by id
+      for update`,
+    [ids, conversationId, senderId],
+  );
+  const byId = new Map(rows.map((r) => [r.id, { id: r.id, name: r.name, size: Number(r.size), inline: r.inline, mime: r.mime }]));
+  return ids.flatMap((id) => byId.get(id) ?? []);
+}
+
+/**
+ * Why each of `ids` could not be claimed, in `ids`' order, decided as §4.2 says: `sent` (the sender's upload here, already in a
+ * message), `expired` (the sweep's tombstone of the sender's upload here), else `not_yours` — unknown, someone else's, another
+ * conversation's, one answer, so nothing about others' rows is told. One statement, in the send's transaction.
+ */
+export async function unclaimableStates(
+  t: Tx,
+  ids: readonly string[],
+  conversationId: string,
+  senderId: string,
+): Promise<Array<{ id: string; state: AttachmentState }>> {
+  const { rows } = await t.query<{ id: string; state: AttachmentState }>(
+    `select x.id::text as id,
+            case when exists (select 1 from attachments a
+                               where a.id = x.id and a.conversation_id = $2 and a.uploader_id = $3 and a.message_id is not null) then 'sent'
+                 when exists (select 1 from attachment_expiries e
+                               where e.attachment_id = x.id and e.conversation_id = $2 and e.uploader_id = $3) then 'expired'
+                 else 'not_yours' end as state
+       from unnest($1::uuid[]) with ordinality as x(id, n)
+      order by x.n`,
+    [ids, conversationId, senderId],
+  );
+  return rows;
+}
+
+/** Links an album's claimed attachments to its message: how many were linked (anything but all of them: the send must fail). */
+export async function linkAttachments(t: Tx, ids: readonly string[], messageId: string): Promise<number> {
+  const res = await t.query("update attachments set message_id = $2 where id = any($1::uuid[]) and message_id is null", [ids, messageId]);
+  return res.rowCount ?? 0;
+}
+
+/** How long the sweep keeps the tombstone of an upload it retired (`attachment_expiries`): the `expired` answer of an album's send. */
+export const EXPIRY_TOMBSTONE_DAYS = 7;
+
 export interface SweepLog {
   error(details: { err: unknown; attachmentId: string }, msg: string): void;
 }
 
 /**
- * Deletes attachments no message carries that are older than `olderThanMinutes`, blob first, then row.
- * Each in its own transaction that holds the row lock across the blob delete: a send cannot link it
- * meanwhile (rows a send holds are skipped), and if the blob delete fails the transaction rolls back, the
- * row stays, and the next sweep retries it (deleting a missing blob is not an error, so a retry after a
- * half-done attempt also succeeds). Failures are logged and do not stop the sweep. Returns how many were
- * deleted.
+ * Retires attachments no message carries that are older than `olderThanMinutes` — crash-safe (design 2026-12-01 §4.2): per
+ * row, one transaction locks it (`skip locked`: a row a send holds is passed over), records its blob as possibly unreferenced
+ * (`holdBlob`, pending.ts), writes the `attachment_expiries` tombstone, deletes the row and COMMITS; only then is the blob
+ * deleted (`discardBlob`). A crash or a failing delete after the commit leaves a held blob, which `sweepPendingBlobs` deletes
+ * after the upload deadline; a failure before it leaves the row and its bytes as they were (retried next time). So a claimable
+ * row never points at missing bytes. Then tombstones older than `EXPIRY_TOMBSTONE_DAYS` are deleted. Failures are logged (by
+ * attachment id) and do not stop the sweep. Returns how many rows were retired.
  */
 export async function sweepOrphans(
   deps: { db: Db; blobs: BlobStore },
   olderThanMinutes: number,
   log: SweepLog = { error: (details, msg) => console.error(msg, details) },
 ): Promise<number> {
-  const { rows } = await deps.db.query<{ id: string }>(
-    `select id from attachments
+  const { rows } = await deps.db.query<{ id: string; conversation_id: string; uploader_id: string }>(
+    `select id, conversation_id, uploader_id from attachments
       where message_id is null and created_at < now() - $1::double precision * interval '1 minute'
       order by created_at`,
     [olderThanMinutes],
   );
   let swept = 0;
-  for (const { id } of rows) {
+  for (const { id, conversation_id: conversationId, uploader_id: uploaderId } of rows) {
+    let key: string | undefined;
     try {
-      const deleted = await deps.db.tx(async (t) => {
+      key = await deps.db.tx(async (t) => {
+        // The tombstone's foreign keys share-lock its conversation and uploader rows. Taken FIRST, in a send's order (its
+        // conversation, then its attachments): holding the attachment row while waiting for the conversation a send holds
+        // `for update` — the send itself waiting for that attachment — would be a deadlock.
+        await t.query("select 1 from conversations where id = $1 for key share", [conversationId]);
+        await t.query("select 1 from principals where id = $1 for key share", [uploaderId]);
         const found = await t.query<{ blob_key: string }>(
           "select blob_key from attachments where id = $1 and message_id is null for update skip locked",
           [id],
         );
-        const key = found.rows[0]?.blob_key;
-        if (key === undefined) return false; // just sent, being sent, or already swept
-        await deps.blobs.delete(key);
+        const row = found.rows[0];
+        if (!row) return undefined; // just sent, being sent, or already swept
+        await holdBlob(t, row.blob_key);
+        await t.query(
+          `insert into attachment_expiries (attachment_id, conversation_id, uploader_id) values ($1, $2, $3)
+           on conflict (attachment_id) do nothing`,
+          [id, conversationId, uploaderId],
+        );
         await t.query("delete from attachments where id = $1", [id]);
-        return true;
+        return row.blob_key;
       });
-      if (deleted) swept++;
     } catch (err) {
-      log.error({ err, attachmentId: id }, "attachment sweep: could not delete; it stays and is retried next time");
+      log.error({ err, attachmentId: id }, "attachment sweep: could not retire; it stays and is retried next time");
+      continue;
     }
+    if (key === undefined) continue;
+    swept++;
+    await discardBlob(deps, key, { error: ({ err }, msg) => log.error({ err, attachmentId: id }, msg) });
+  }
+  try {
+    await deps.db.query("delete from attachment_expiries where expired_at < now() - make_interval(days => $1)", [EXPIRY_TOMBSTONE_DAYS]);
+  } catch (err) {
+    log.error({ err, attachmentId: "" }, "attachment sweep: could not delete old expiry tombstones; retried next time");
   }
   return swept;
 }
