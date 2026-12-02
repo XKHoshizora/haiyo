@@ -518,6 +518,16 @@ describe("showing attachments", () => {
         expect(timeline().querySelectorAll("[data-cited]")).toHaveLength(0);
       }
     });
+
+    it("a file's card marked, then a citation of the message alone before the moment is over: the card is no longer marked", async () => {
+      await openAgent();
+      fireEvent.click(citeLinks()[1]);
+      await flush();
+      expect(timeline().querySelectorAll("[data-cited]")).toHaveLength(1);
+      fireEvent.click(citeLinks()[3]);
+      await flush();
+      expect(timeline().querySelectorAll("[data-cited]")).toHaveLength(0);
+    });
   });
 
   it("a pushed image message from the other side is shown as an image", async () => {

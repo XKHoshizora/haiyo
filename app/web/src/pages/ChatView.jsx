@@ -408,6 +408,9 @@ export function ChatView({ conv }) {
     const node = [...(listRef.current?.children ?? [])].find((li) => li.dataset.msg === `m${focus.seq}`);
     if (!node) return;
     dispatch({ type: "nav", patch: { focus: null } });
+    // (A card an earlier jump marked is not this jump's: its mark goes first, whatever this jump opens.)
+    citedCard.current?.removeAttribute("data-cited");
+    citedCard.current = null;
     node.scrollIntoView({ block: "center" });
     setFlash(focus.seq);
     const msg = focus.attachmentId ? messages.find((m) => m.seq === focus.seq && m.kind === "album") : null;
@@ -420,7 +423,6 @@ export function ChatView({ conv }) {
     // (The album's other files are its cards, in its order: AlbumBody, pages/Messages.jsx.)
     const card = node.querySelectorAll(".album-files > li")[msg.attachments.filter((a) => !a.inline).indexOf(item)];
     if (!card) return;
-    citedCard.current?.removeAttribute("data-cited");
     card.setAttribute("data-cited", "");
     citedCard.current = card;
     card.scrollIntoView({ block: "center" });
