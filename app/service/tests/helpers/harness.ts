@@ -94,13 +94,18 @@ async function tablesChildrenFirst(c: Pick<Db, "query">): Promise<string[]> {
   return out;
 }
 
+/** Tables the clean-up never deletes from itself: their rows go by the stated cascade of a parent it deletes (R2S D5). */
+const BY_CASCADE: ReadonlySet<string> = new Set(["errand_obligations"]);
+
 /**
  * Empties every table but the migrations' by DELETE, children first (`tablesChildrenFirst`), and restarts every sequence — in ONE
  * statement (several in one simple query), in one transaction. Not TRUNCATE (R2 fix round 2, F1): migration 082 refuses every TRUNCATE
  * that reaches `errand_owed` — and a TRUNCATE of `errands`, `errand_reports`, `errand_deliveries` or any table they reference reaches it by
- * its cascade. A report obligation a test left owed would be refused its DELETE too ("a report obligation ends only by its report or a
- * told refusal"): the clean-up, the table's owner, sets that row trigger aside for its own DELETE of the table, in this transaction only
- * (`alter table … disable trigger`, enabled again before the commit; the lock it takes keeps every other transaction off the table meanwhile).
+ * its cascade. A report obligation (`errand_obligations`) is refused its own DELETE too ("a report obligation ends only by its report or
+ * a told refusal") but for its errand's cascade (R2S D5): the clean-up deletes no obligation itself and sets no trigger aside — it deletes
+ * the errands, and every obligation goes with its errand (`errand_id … on delete cascade`, which the trigger lets through once the errand
+ * is gone). Its other references (the outbox row, the report, the message it names) are deferred to the commit, so the children-first
+ * order deletes those before the errands, as it does every other table.
  */
 async function truncateAll(db: Db): Promise<void> {
   await db.tx(async (c) => {
@@ -123,11 +128,7 @@ async function truncateAll(db: Db): Promise<void> {
       )
     ).rows;
     const q = (t: string): string => `"${t.replace(/"/g, '""')}"`;
-    const statements = tables.flatMap((t) =>
-      t === "errand_obligations"
-        ? ["alter table errand_obligations disable trigger errand_owed_discharge", "delete from errand_obligations", "alter table errand_obligations enable trigger errand_owed_discharge"]
-        : [`delete from public.${q(t)}`],
-    );
+    const statements = tables.filter((t) => !BY_CASCADE.has(t)).map((t) => `delete from public.${q(t)}`);
     await c.query(`${CLEAN_UP_MARK} ${[...statements, ...sequences.map((r) => `alter sequence ${r.s} restart`)].join("; ")}`);
   });
 }
