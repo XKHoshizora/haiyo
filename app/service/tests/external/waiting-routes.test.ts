@@ -90,7 +90,7 @@ async function leave(w: World, text = "帮我查一下\n第二行", who: Actor =
       { warn: () => {} } as never,
     );
     const id = (await t.query<{ id: string }>("select id from external_waiting where agent_id = $1 and seq = $2", [w.x.id, seq])).rows[0]!.id;
-    return { seq, id, notice: r.outcome === "kept" ? r.notice : null };
+    return { seq, id, notice: r.outcome === "kept" ? (r.notices[0] ?? null) : null };
   });
 }
 type Group = { sender: { id: string; displayName: string } | null; firstLine: string; conversation: { id: string; title: string | null }; calls: Array<{ id: string; seq: number; text: string; retry: boolean }> };
@@ -343,6 +343,28 @@ describe("deadlines and races across two connections", () => {
     expect(made).toBeNull();
     expect((await db.query("select state, expired_why as why from external_waiting where id = $1", [id])).rows).toEqual([{ state: "expired", why: "errand" }]);
     expect((await db.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and id <> $3", [w.x.id, e.s!, busy])).rowCount).toBe(0);
+  });
+
+  it("NOTICES ARE SERIALISED PER AGENT (review Important 5, R7): two hand-overs of the same sender's calls in TWO places racing on two connections — the second waits for the first's notice and stores none: ONE notice", async () => {
+    const w = await world();
+    const g2 = await group(app, w.owner, "另一个群", [w.mia, w.ned]);
+    expect((await api(app, w.owner, "POST", `/api/conversations/${g2}/members`, { principalId: w.x.id })).status).toBe(201);
+    let first!: () => void;
+    const noticed = new Promise<void>((r) => (first = r));
+    const a = db.tx(async (t) => {
+      const seq = (await insertMessage(t, g2, w.mia.id, "text", { text: "一" }, null)).seq;
+      await leaveWaiting(
+        t,
+        { agent: { id: w.x.id, ownerId: w.owner.id }, conversationId: g2, seqs: [seq], caller: { id: w.mia.id, lane: "others" }, triggeredBy: "human", askers: [w.mia.id], errand: null, converted: true },
+        { warn: () => {} } as never,
+      );
+      first();
+      await new Promise((r) => setTimeout(r, 1500));
+    });
+    await noticed;
+    const [, second] = await Promise.all([a, leave(w, "二")]);
+    expect(second.notice).toBeNull();
+    expect((await db.query("select 1 from external_waiting_notices where agent_id = $1", [w.x.id])).rowCount).toBe(1);
   });
 
   it("a call arriving while an earlier call's row is held neither waits for it nor renews it: it is a row of its own, and the earlier expires on its own clock", async () => {

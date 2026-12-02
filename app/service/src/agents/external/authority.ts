@@ -440,7 +440,7 @@ export interface WaitingNotice {
  * What S4 did with a `WaitingCall`: kept (one waiting row per call; `notice` the owner's notice it stored, to push after commit, null when
  * none is due), or refused `too_often` (200 waiting calls, §2.6 Overflow: fresh calls only).
  */
-export type WaitingResult = { outcome: "kept"; notice: WaitingNotice | null } | { outcome: "too_often" };
+export type WaitingResult = { outcome: "kept"; notices: WaitingNotice[] } | { outcome: "too_often" };
 
 /**
  * The seam runs.ts reaches external Agents through (`config.external`). Absent — as today, and for every in-site deployment's tests — the

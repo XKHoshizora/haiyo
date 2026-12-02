@@ -1332,7 +1332,7 @@ function seamOf(config: WithExternal): ExternalSeam {
 async function leaveWaiting(t: Tx, config: WithExternal, call: WaitingCall, told: Pick<Told, "refused" | "waiting">): Promise<void> {
   const kept = await seamOf(config).leaveWaiting(t, call);
   if (kept.outcome === "kept") {
-    if (kept.notice !== null) (told.waiting ??= []).push(kept.notice);
+    if (kept.notices.length > 0) (told.waiting ??= []).push(...kept.notices);
     return;
   }
   told.refused.push(...(await recordRefusal(t, call.conversationId, call.seqs, call.agent.id, "too_often", call.caller.id)));

@@ -409,17 +409,29 @@ describe("calls, the list's groups, overflow, the fuse, the minute, the owner's 
     });
   });
 
+  it("A BATCH OF SEVERAL SENDERS (review Important 5, R7): one hand-over whose calls' receipts go to two people (mia's and ned's messages, no caller) notices the owner of EACH sender, each pushed", async () => {
+    const w = await world();
+    await withExt(async (t) => {
+      const [a, b] = [await say(t, w.g, w.mia.id), await say(t, w.g, w.ned.id)];
+      const kept = await leaveWaiting(t, callOf(w, { seqs: [a, b], caller: { id: null, lane: "others" }, converted: true }), log);
+      expect(kept.outcome === "kept" ? kept.notices.length : -1).toBe(2);
+      expect((await t.query<{ sender: string }>("select sender_id as sender from external_waiting_notices where agent_id = $1 order by sender_id", [w.x.id])).rows.map((r) => r.sender)).toEqual(
+        [w.mia.id, w.ned.id].sort(),
+      );
+    });
+  });
+
   it("the owner's notices are of the Agent's inbox: one per sender per 10 minutes (a second place within them adds none); past six pushed notices of the Agent in an hour the notice is the fold line, not pushed", async () => {
     const w = await world();
     await withExt(async (t) => {
       const e = await seedErrand(app, { a: w.owner, b: w.mia, state: "open", x: w.x.id });
       const inGroup = await leaveWaiting(t, callOf(w, { seqs: [await say(t, w.g, w.mia.id)], caller: others(w.mia) }), log);
       const elsewhere = await leaveWaiting(t, callOf(w, { seqs: [await say(t, e.s!, w.mia.id)], caller: others(w.mia), conv: e.s! }), log);
-      expect([inGroup, elsewhere].map((r) => r.outcome === "kept" && r.notice !== null)).toEqual([true, false]);
+      expect([inGroup, elsewhere].map((r) => r.outcome === "kept" && r.notices.length > 0)).toEqual([true, false]);
       expect(await noticesOf(t, w.x.id)).toHaveLength(1);
       await t.query("insert into external_waiting_notices (owner_id, agent_id, sender_id, text, pushed) select $2, $1, null, 'x', true from generate_series(1, 5)", [w.x.id, w.owner.id]);
       const ned = await leaveWaiting(t, callOf(w, { seqs: [await say(t, w.g, w.ned.id)], caller: others(w.ned) }), log);
-      expect(ned).toEqual({ outcome: "kept", notice: null });
+      expect(ned).toEqual({ outcome: "kept", notices: [] });
       expect((await noticesOf(t, w.x.id)).at(-1)).toEqual({ text: "3 人给 你的 外接助手 留了言", pushed: false, owner: w.owner.id });
     });
   });

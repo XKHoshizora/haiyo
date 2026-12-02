@@ -127,7 +127,7 @@ function fakeSeam(o: { full?: boolean; appendsSql?: boolean } = {}) {
          values ($1, $2, $3::bigint[], $4, $5, $6, $7, $8, $9, $10, $11) returning id`,
         [c.agent.id, c.conversationId, [...c.seqs], c.caller.id, c.caller.lane, c.triggeredBy, c.errand?.id ?? null, c.errand?.step ?? null, c.errand?.turn ?? null, c.errand?.revision ?? null, c.converted],
       );
-      return { outcome: "kept", notice: { ownerId: c.agent.ownerId, agentId: c.agent.id, noticeId: rows[0]!.id } };
+      return { outcome: "kept", notices: [{ ownerId: c.agent.ownerId, agentId: c.agent.id, noticeId: rows[0]!.id }] };
     },
     // S4's rule: a conversion counts nothing (§2.6).
     appendsLastMinute: async (t, callerId) =>

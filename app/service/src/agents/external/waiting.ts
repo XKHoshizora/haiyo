@@ -181,7 +181,7 @@ export async function leaveWaiting(t: Tx, call: WaitingCall, log: Pick<FastifyBa
     );
     const done = new Set(left.rows.map((r) => Number(r.seq)));
     seqs = seqs.filter((s) => !done.has(s));
-    if (seqs.length === 0) return { outcome: "kept", notice: null };
+    if (seqs.length === 0) return { outcome: "kept", notices: [] };
   } else {
     const { rows } = await t.query<{ n: number }>("select count(*)::int as n from external_waiting where agent_id = $1 and state = 'waiting'", [call.agent.id]);
     if (rows[0]!.n >= WAITING_FUSE) {
@@ -222,25 +222,35 @@ export async function leaveWaiting(t: Tx, call: WaitingCall, log: Pick<FastifyBa
     ],
   );
   await errandCallsSettled(t, made.rows, "waiting");
-  if (made.rows.length === 0) return { outcome: "kept", notice: null };
-  return { outcome: "kept", notice: await noticeOf(t, call.agent, call.conversationId, made.rows[0]!.receipt_to) };
+  if (made.rows.length === 0) return { outcome: "kept", notices: [] };
+  // R7: the owner's notices are SERIALISED per Agent — its row, which every caller holds already (`lockAgent`: re-taken here, it never
+  // waits then), is the one lock two hand-overs in two places meet on — and decided for EACH distinct sender of the calls kept, in order,
+  // by the clock read after that lock.
+  await t.query("select 1 from agents where principal_id = $1 for update", [call.agent.id]);
+  const notices: WaitingNotice[] = [];
+  for (const sender of [...new Set(made.rows.map((r) => r.receipt_to))]) {
+    const one = await noticeOf(t, call.agent, call.conversationId, sender);
+    if (one !== null) notices.push(one);
+  }
+  return { outcome: "kept", notices };
 }
 
 /**
  * The owner's notice of a 留言 of `sender` (§8.3 "Owner (notice + push)"), of the Agent's INBOX: stored now in the exact copy — who,
  * where (a group's name), the Agent — unless this sender has a notice of this Agent in the last `NOTICE_SENDER_QUIET_MINUTES` (one per
  * sender per window: a burst is one notice, a call after the window is news). Pushed (returned) unless `NOTICE_AGENT_PER_HOUR` notices of
- * this Agent were pushed in the last hour: then it is the fold line, not pushed. Names as they are now.
+ * this Agent were pushed in the last hour: then it is the fold line, not pushed. Names as they are now. The caller holds the Agent's row;
+ * every window is measured by the clock now (`clock_timestamp()`, after that lock — never the transaction's start).
  */
 async function noticeOf(t: Tx, agent: { id: string; ownerId: string }, conversationId: string, sender: string | null): Promise<WaitingNotice | null> {
   const { rows } = await t.query<{ recent: boolean; sender_name: string | null; agent_name: string | null; type: string; title: string | null; hour: number; senders: number }>(
     `select exists (select 1 from external_waiting_notices n where n.agent_id = $1 and n.sender_id is not distinct from $3::uuid
-                      and n.created_at > now() - interval '${NOTICE_SENDER_QUIET_MINUTES} minutes') as recent,
+                      and n.created_at > clock_timestamp() - interval '${NOTICE_SENDER_QUIET_MINUTES} minutes') as recent,
             (select display_name from principals where id = $3::uuid) as sender_name, (select display_name from principals where id = $1) as agent_name,
             cv.type, cv.title,
-            (select count(*)::int from external_waiting_notices n where n.agent_id = $1 and n.pushed and n.created_at > now() - interval '1 hour') as hour,
+            (select count(*)::int from external_waiting_notices n where n.agent_id = $1 and n.pushed and n.created_at > clock_timestamp() - interval '1 hour') as hour,
             (select count(distinct coalesce(n.sender_id::text, ''))::int from external_waiting_notices n
-              where n.agent_id = $1 and n.created_at > now() - interval '1 hour' and n.sender_id is distinct from $3::uuid) + 1 as senders
+              where n.agent_id = $1 and n.created_at > clock_timestamp() - interval '1 hour' and n.sender_id is distinct from $3::uuid) + 1 as senders
        from conversations cv where cv.id = $2`,
     [agent.id, conversationId, sender],
   );
