@@ -652,7 +652,7 @@ function askedOf(f: AskRow, asked: boolean): AskedFacts {
  * `more`: as many as `limit` (there may be older ones).
  * `unread` (the Agent's own conversation, a run that answers its owner, no reply of the Agent's kept yet — one read that answered a
  * message before the oldest seq read is not kept): when the page is full, the
- * same statement gives the owner's file messages of the current turn older than it (`unreadSql`, on its oldest row) — every one,
+ * same statement gives the owner's file messages the run was addressed (`ContextRun.addressed`) older than it (`unreadSql`, on its oldest row) — every one,
  * however many — for the coverage record of a reading that stops here (`loadContext`). No statement more, for any turn.
  */
 async function loadPage(
@@ -714,6 +714,7 @@ async function loadPage(
       only === null ? null : [...only],
       unread,
       run.refs !== undefined,
+      run.addressed ?? [],
     ],
   );
   const quotedSeqs = [...new Set(rows.flatMap((r) => (typeof r.reply_to === "number" && Number.isSafeInteger(r.reply_to) ? [r.reply_to] : [])))];
@@ -806,16 +807,16 @@ async function loadPage(
 
 /**
  * SQL, the scalar `loadPage` reads on a full page's oldest row (`before`: its seq): the owner's (`$6`) file messages the Agent (`$1`)
- * can see in this conversation (`$2`) after `from` (`$3`) and before `before` that are of the current turn — after every reply of the
- * Agent's there, each placed at what its run covered, as `ContextPlan` ends a turn at the Agent's latest — oldest first, each
- * `{seq, attachments}` (`attachmentsSql`). Never an errand's report. Every one: nothing is left out for a count.
+ * can see in this conversation (`$2`) after `from` (`$3`) and before `before` that the run was addressed — its calls, by seq (`$15`,
+ * `ContextRun.addressed`: fetched directly, never bounded by the Agent's latest message, which may be an errand's notice or report; T4
+ * part 3, item 4) — oldest first, each `{seq, attachments}` (`attachmentsSql`). Never an errand's report. Every one: nothing is left
+ * out for a count.
  */
 const unreadSql = (before: string): string =>
   `select coalesce(jsonb_agg(jsonb_build_object('seq', m.seq, 'attachments', ${attachmentsSql("m")}) order by m.seq), '[]'::jsonb)
      from messages m ${VISIBLE_JOIN}
     where m.conversation_id = $2 and m.sender_id = $6 and m.kind = 'file' and m.seq > $3 and m.seq < ${before} and ${notReport("m")}
-      and m.seq > coalesce((select max(coalesce(r.covers_seq, a.seq)) from messages a left join agent_runs r on ${postingRun("a", "r")}
-                             where a.conversation_id = $2 and a.sender_id = $1), 0)`;
+      and m.seq = any($15::bigint[])`;
 
 /** What `unreadSql` found, as the coverage record has it (`LoadedContext.unread`): each file `omitted` for the budget. */
 const unreadCoverage = (run: ContextRun, found: ReadonlyArray<{ seq: number; attachments: AttachmentRef[] }>): AttachmentCoverage =>

@@ -291,6 +291,32 @@ describe("the coverage record", () => {
     }
   });
 
+  // T4 part 3, item 4 (review finding 4): an errand's notice or report the Agent authored is no reply — the unread files the run was
+  // addressed are fetched by their seqs, never bounded by the Agent's latest message.
+  it("an addressed album behind an errand notice or report of the Agent's and 200 long lines is still recorded as the budget's", async () => {
+    for (const [name, kind, body] of [
+      ["recnotice", "system", { event: "errand_line", text: "（托办进展）" }],
+      ["recreport", "text", { text: "对方回话了。", report: true }],
+    ] as const) {
+      const { owner, agent, conv } = await owned(name, "tiny");
+      const { ids, seq } = await sendAlbum(owner, conv, [["a.txt", "甲"], ["b.txt", "乙"]], "先看这两个");
+      // The Agent's own message after it, written as errands/deliver.ts writes one (sender the Agent; a notice's kind, or a report's body).
+      await db.query(
+        `with c as (update conversations set seq = seq + 1 where id = $1 returning seq)
+         insert into messages (conversation_id, seq, sender_id, kind, body) select $1, c.seq, $2, $3, $4::jsonb from c`,
+        [conv, agent.id, kind, JSON.stringify(body)],
+      );
+      await lines(conv, owner, 200);
+      expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text: "好了，回答吧", clientTxn: `cr${++txn}` })).status).toBe(201);
+      gateway.reply("好。");
+      expect(await app.agentWorker.runOnce()).toBe(true);
+      expect([name, await recordOf(conv)]).toEqual([
+        name,
+        [{ seq, senderId: owner.id, n: 2, items: [{ i: 1, id: ids[0], state: "omitted", reason: "budget" }, { i: 2, id: ids[1], state: "omitted", reason: "budget" }] }],
+      ]);
+    }
+  });
+
   it("an unread album behind more than 200 unread file messages of the same turn is still recorded (nothing is cut at a count)", async () => {
     const { owner, conv } = await owned("recdeep", "tiny");
     const { ids, seq } = await sendAlbum(owner, conv, [["a.txt", "甲"], ["b.txt", "乙"]], "最早的两个");

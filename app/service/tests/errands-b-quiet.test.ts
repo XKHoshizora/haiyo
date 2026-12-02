@@ -180,11 +180,10 @@ const MULTIATTACH_KNOWN: ReadonlyArray<readonly [now: string, before: string, wh
             case when $13::boolean and count(*) over () = $7 and p.seq::bigint = min(p.seq::bigint) over () then (select coalesce(jsonb_agg(jsonb_build_object('seq', m.seq, 'attachments', ${attachmentsSql("m")}) order by m.seq), '[]'::jsonb)
      from messages m ${VISIBLE_JOIN}
     where m.conversation_id = $2 and m.sender_id = $6 and m.kind = 'file' and m.seq > $3 and m.seq < p.seq::bigint and ${notReport("m")}
-      and m.seq > coalesce((select max(coalesce(r.covers_seq, a.seq)) from messages a left join agent_runs r on ${postingRun("a", "r")}
-                             where a.conversation_id = $2 and a.sender_id = $1), 0)) end as unread
+      and m.seq = any($15::bigint[])) end as unread
        from (`)}`,
     "",
-    "multiattach T2 fix 2-3: the page is wrapped; a full page's oldest row carries the owner's unread file messages of the turn ($13)",
+    "multiattach T2 fix 2-3, T4 part 3 item 4: the page is wrapped; a full page's oldest row carries the owner's unread file messages the run was addressed ($13, its calls $15)",
   ],
   [" limit $7) p order by p.seq::bigint desc", " limit $7", "multiattach T2 fix 2: the wrapped page keeps its order"],
   // T2, agents/port-impl.ts `begin`: the admission's update.
