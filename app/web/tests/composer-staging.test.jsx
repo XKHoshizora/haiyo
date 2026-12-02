@@ -231,13 +231,28 @@ describe("a failed chip's 重试 and × are each hit 44 px, and the two hit area
     return { top: -top, right: -right, bottom: -bottom, left: -left };
   };
 
-  it("×: 24 px drawn, 44 px hit; 重试: at least 24 px high, 44 px hit high", () => {
+  /**
+   * The height a control is hit over, at its smallest (`height`, else `min-height`), as a browser lays it out: every box is border-box
+   * (styles.css `*`), so that height includes the borders; an absolutely placed `::after` is placed from the padding box (inside the
+   * borders) and reaches `inset` past it; the hit box is the union of the button's own border box and its `::after`.
+   */
+  const hitHeight = (selector) => {
+    const body = rule(selector);
+    const global = readFileSync(path.join(import.meta.dirname, "..", "src", "styles.css"), "utf8");
+    expect(global).toMatch(/(?:^|\n)\*\s*\{[^}]*box-sizing:\s*border-box/);
+    const outer = px(body, "height")?.[0] ?? px(body, "min-height")?.[0] ?? 0;
+    const borderValue = body.match(/(?:^|[;\s])border\s*:\s*([^;]+)/)?.[1].trim() ?? "0";
+    const border = borderValue === "0" || borderValue === "none" ? 0 : parseFloat(borderValue.split(/\s+/).find((v) => /px$/.test(v)) ?? "0");
+    const r = reach(selector);
+    return Math.max(outer, outer - 2 * border + r.top + r.bottom);
+  };
+
+  it("×: 24 px drawn, 44 px hit; 重试: at least 24 px high, and hit at least 44 px high with its borders counted", () => {
     const x = reach(".staging-remove");
     expect(24 + x.left + x.right).toBeGreaterThanOrEqual(44);
-    expect(24 + x.top + x.bottom).toBeGreaterThanOrEqual(44);
-    const r = reach(".staging-retry");
+    expect(hitHeight(".staging-remove")).toBeGreaterThanOrEqual(44);
     expect(px(rule(".staging-retry"), "min-height")?.[0]).toBeGreaterThanOrEqual(24);
-    expect(24 + r.top + r.bottom).toBeGreaterThanOrEqual(44);
+    expect(hitHeight(".staging-retry")).toBeGreaterThanOrEqual(44);
   });
 
   it("what 重试's hit area reaches to its right and ×'s to its left fit in the space between them", () => {
