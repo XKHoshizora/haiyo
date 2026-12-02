@@ -155,7 +155,7 @@ describe("086: the external Agents' records", () => {
 
   it("Down on a populated database drops what 086 made and nothing else (an external Agent becomes an ordinary Agent with no model; its runs remain); Up puts the schema back", async () => {
     expect(DOWN_REMOVES["086_external_agents"]).toMatch(/external_agents/);
-    expect(await last()).toBe("086_external_agents");
+    expect(await last()).toBe("087_external_hub");
     const owner = await person();
     const x = await agent(owner);
     await external(x.id);
@@ -166,6 +166,8 @@ describe("086: the external Agents' records", () => {
     // `offered_at` is 086's only where 086's Up added it (the fact on the column, as 085's `billing`): then its Down drops it.
     const offeredOwned = (await offeredOwner(url)).length === 1 && (await offeredOwner(url))[0]!.owner === OFFERED_OWNER;
     try {
+      // The hub's (087) comes after 086: taken back first.
+      await undoMigration(url, "087_external_hub", sure);
       await undoMigration(url, "086_external_agents", sure);
       expect(await last()).toBe("085_external_billing");
       expect([
@@ -182,7 +184,7 @@ describe("086: the external Agents' records", () => {
       expect((await db.query("select model_source from agents where principal_id = $1", [x.id])).rows).toEqual([{ model_source: null }]);
       expect((await db.query("select status from agent_runs where id = $1", [r.id])).rows).toEqual([{ status: "queued" }]);
       await runMigrations(url, { quiet: true });
-      expect(await last()).toBe("086_external_agents");
+      expect(await last()).toBe("087_external_hub");
       // Every Agent and run there was is `site` again: no route makes one external.
       expect((await db.query("select producer from agents where principal_id = $1", [x.id])).rows).toEqual([{ producer: "site" }]);
       expect((await db.query("select producer from agent_runs where id = $1", [r.id])).rows).toEqual([{ producer: "site" }]);
@@ -215,12 +217,14 @@ describe("086 from zero: offered_at is 086's only when 086 added it (fix round 1
     try {
       await runMigrations(at, { quiet: true });
       expect(await offeredOwner(at)).toEqual([{ owner: OFFERED_OWNER }]);
+      await undoMigration(at, "087_external_hub", sure);
       await undoMigration(at, "086_external_agents", sure);
       expect(await offeredOwner(at)).toEqual([]);
       // An `offered_at` made before 086 (S3's and S4's tests add it `if not exists`): 086 keeps it, records nothing, and its Down leaves it.
       await on(at, "alter table agent_runs add column offered_at timestamptz");
       await runMigrations(at, { quiet: true });
       expect(await offeredOwner(at)).toEqual([{ owner: null }]);
+      await undoMigration(at, "087_external_hub", sure);
       await undoMigration(at, "086_external_agents", sure);
       expect(await offeredOwner(at)).toEqual([{ owner: null }]);
       await on(at, "alter table agent_runs drop column offered_at");
