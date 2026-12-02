@@ -137,7 +137,12 @@ function connectionRefusal(error) {
  */
 export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = CONNECT_ROUTES, pollMs = 2000 }) {
   const { actions: store } = useStore();
-  const x = agent.external;
+  // What a confirmed press changed (断开: not bound; 重新连接: bound to that machine), shown until a record read again says otherwise, so a
+  // read that fails never leaves 已连接 beside 已断开 (fix round 1, finding 9).
+  const [applied, setApplied] = useState(null);
+  const [stale, setStale] = useState(null); // the record could not be read again: why
+  useEffect(() => setApplied(null), [agent.external]);
+  const x = applied ? { ...agent.external, ...applied } : agent.external;
   const local = x.family === "local";
   const hosted = x.family === "hosted";
   const [open, setOpen] = useState(null); // null | "disconnect" | "schedule" | "doorbell" | "reconnect"
@@ -173,22 +178,30 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
     ...(doorbelled ? [["门铃 key", x.doorbell ? "已设置" : "未设置"]] : []),
   ];
 
-  /** One press: its route, what came of it said (or why not), the record read again after a change. */
-  const press = async (work, done) => {
+  /** The record read again after a change; a read that fails is said, with 重新读取. */
+  const reread = async () => {
+    const res = await store.loadAgents();
+    if (alive.current) setStale(res?.ok === false ? (res.text ?? commonErrorText(null)) : null);
+  };
+  /** One press: its route, what came of it said (or why not) and applied (`change`), the record read again after a change. */
+  const press = async (work, done, change = null) => {
     if (busy) return;
     setBusy(true);
     setSaid(null);
+    let ok = false;
     try {
       const answer = await work();
       if (!alive.current) return;
       setSaid({ tone: "status", text: done(answer) });
+      if (change) setApplied(change);
       setOpen(null);
-      store.loadAgents();
+      ok = true;
     } catch (err) {
       if (alive.current) setSaid({ tone: "alert", text: connectionRefusal(err) });
     } finally {
       if (alive.current) setBusy(false);
     }
+    if (ok) await reread();
   };
   const openSchedule = () => {
     setSaid(null);
@@ -273,7 +286,8 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
           onPaired={({ machine }) => {
             setOpen(null);
             setSaid({ tone: "status", text: CONNECTION_COPY.reconnected(machine) });
-            store.loadAgents();
+            setApplied({ bound: true, ...(typeof machine === "string" && machine !== "" ? { machine } : {}) });
+            reread();
           }}
         />
       )}
@@ -281,6 +295,11 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
         <p className="field-msg" role={said.tone}>
           {said.text}
         </p>
+      )}
+      {stale && (
+        <Notice tone="warn" action={<Btn small onClick={reread}>重新读取</Btn>}>
+          {stale}
+        </Notice>
       )}
       {buttons.length > 0 && open !== "schedule" && open !== "doorbell" && (
         <div className="stack-actions row-actions">
@@ -300,7 +319,11 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
               <Btn data-autofocus onClick={() => setOpen(null)}>
                 取消
               </Btn>
-              <Btn variant="danger" disabled={busy} onClick={() => press(() => actions.disconnect(agent.id), () => CONNECTION_COPY.disconnected(agent.name))}>
+              <Btn
+                variant="danger"
+                disabled={busy}
+                onClick={() => press(() => actions.disconnect(agent.id), () => CONNECTION_COPY.disconnected(agent.name), { bound: false, online: undefined })}
+              >
                 {busy ? "处理中…" : "确认断开"}
               </Btn>
             </>
@@ -841,7 +864,8 @@ function AgentDetail({ agent }) {
                     ...appellationRows(agent),
                   ]}
                 />
-                {external && <ConnectionCard agent={agent} />}
+                {/* (Keyed by the Agent: nothing open on one Agent's card is carried to another's — fix round 1, finding 3.) */}
+                {external && <ConnectionCard key={agent.id} agent={agent} />}
                 <Reason>人格文档只影响回复的方式，不授予任何权限。</Reason>
                 {live && (
                   <div className="stack-actions row-actions">

@@ -7,7 +7,7 @@ import "./markdown-ready.js";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { A1, AG1, ANN, G1, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, group, notice, runOf, syncOf, wire } from "./fixtures.js";
+import { A1, AG1, AG2, ANN, G1, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, group, notice, runOf, syncOf, wire } from "./fixtures.js";
 import { click, elapse, flush, installBrowser, openApp, push } from "./harness.jsx";
 import { StoreProvider, emptyState } from "../src/data/store.jsx";
 import { AgentCard } from "../src/pages/AgentCard.jsx";
@@ -547,6 +547,50 @@ describe("the 连接 card's handlers (§8.4; W1 carried K8): against the design'
     expect(sent.find((s) => s.key === `PUT ${EXT}/doorbell`).body).toEqual({ key: "sk-new" });
     expect(card().textContent).toContain("门铃 key 已更换。");
     expect(card().textContent).not.toContain("sk-new");
+  });
+
+  it("one Agent's open 定时处理 is not carried to another: selecting B shows B's card, and a save sends B's own (fix round 1, finding 3)", async () => {
+    const EXT2 = `/api/agents/${AG2}/external`;
+    const sent = fakeFetch({ [`PUT ${EXT}/schedule`]: (body) => ({ schedule: body.times }), [`PUT ${EXT2}/schedule`]: (body) => ({ schedule: body.times }) });
+    const two = { ...agentOf(AG2, { model: null, external: { ...LOCAL, schedule: ["20:00"] } }), handle: "two", name: "二号" };
+    await openApp1({ external: { ...LOCAL, schedule: ["09:00"] }, principals: [{ ...agentPrincipal(AG2, "two", "二号"), ownerId: ME_ID }], handlers: { agents: () => ({ agents: [{ ...agentOf(AG1, { model: null, external: { ...LOCAL, schedule: ["09:00"] } }) }, two] }) } });
+    fireRail();
+    await flush();
+    await click(inList().getByText("小助手", { selector: ".row-name" }));
+    await click(inCard().getByRole("button", { name: "定时处理…" }));
+    fireEvent.change(inCard().getAllByLabelText(/^时间/)[0], { target: { value: "07:15" } });
+    await click(inList().getByText("二号", { selector: ".row-name" }));
+    expect(inCard().queryByRole("button", { name: "保存" })).toBeNull();
+    await click(inCard().getByRole("button", { name: "定时处理…" }));
+    await click(inCard().getByRole("button", { name: "保存" }));
+    expect(sent.some((s) => s.key === `PUT ${EXT}/schedule`)).toBe(false);
+    expect(sent.find((s) => s.key === `PUT ${EXT2}/schedule`).body).toEqual({ times: ["20:00"] });
+  });
+
+  it("断开 confirmed while the record cannot be read again: the card says 未连接 (not 已连接), and offers to read it again (fix round 1, finding 9)", async () => {
+    // (The card's record read, `actions.loadAgents`: refused until `failing` is cleared.)
+    let failing = true;
+    fakeFetch({ [`POST ${EXT}/disconnect`]: {} });
+    const listAgents = async () => {
+      if (failing) throw Object.assign(new Error("internal"), { status: 500, code: "internal" });
+      return { agents: [agentOf(AG1, { model: null, external: { ...LOCAL, bound: false, online: false } })] };
+    };
+    await openApp1({ api: { listAgents } });
+    fireRail();
+    await flush();
+    await click(inList().getByText("小助手", { selector: ".row-name" }));
+    await click(inCard().getByRole("button", { name: "断开" }));
+    await click(within(document.querySelector('[role="dialog"]')).getByRole("button", { name: "确认断开" }));
+    await flush();
+    expect(card().textContent).toContain("已断开。");
+    expect(card().textContent).toContain("未连接");
+    expect(card().textContent).not.toContain("已连接");
+    failing = false;
+    await click(inCard().getByRole("button", { name: "重新读取" }));
+    await flush();
+    expect(inCard().queryByRole("button", { name: "重新读取" })).toBeNull();
+    // (The record read again is what the card shows now.)
+    expect(card().textContent).toContain("未连接 · 不在线");
   });
 
   it("重新连接: the pairing again for this Agent — its code, the check code, 确认 — and what came of it", async () => {
