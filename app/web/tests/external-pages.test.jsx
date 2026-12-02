@@ -95,6 +95,26 @@ describe("my external Agent's own conversation (§2.5)", () => {
     expect(externalLine()).toBeNull();
   });
 
+  it("a completed reply shows its owner-only `via`: who replied and what paid, no model switch (W1 carried K5)", async () => {
+    await openOwnChat({ extraMessages: [wire(A1, 3, AG1, "回好了", { via: { source: "external", product: "claude_code", billing: "subscription" } })] });
+    const via = [...timeline().querySelectorAll(".msg-via")].map((el) => el.textContent);
+    expect(via).toEqual(["由你自己的 Claude Code 回复 · 用你的订阅"]);
+    expect(within(timeline()).queryByRole("button", { name: /模型/ })).toBeNull();
+  });
+
+  it("a failed reply of my external Agent says why in its own words, with 重试 (W1 carried K5)", async () => {
+    await openOwnChat({ run: runOf(R1, "failed", { error: "agent_lost", retryable: true }) });
+    const line = timeline().querySelector(".run-status");
+    expect(line.textContent).toContain("和 Claude Code 的连接断了，不知道它回完没有，这次没有回复。可以重试。");
+    expect(line.textContent).not.toContain("这次没有回复成功");
+    expect(within(line).getByRole("button", { name: "重试" })).toBeTruthy();
+  });
+
+  it("an in-site Agent's failure keeps its words", async () => {
+    await openOwnChat({ external: null, run: runOf(R1, "failed", { error: "busy", retryable: true }) });
+    expect(timeline().querySelector(".run-status").textContent).toContain("服务出了点问题，这次没有回复，也没有扣费。可以重试。");
+  });
+
   it("the header carries the mark and no model switch; an in-site Agent's header its model, no mark", async () => {
     await openOwnChat();
     expect(within(header()).getByText("外接 · Claude Code", { selector: ".tag" })).toBeTruthy();

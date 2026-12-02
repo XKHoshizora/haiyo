@@ -7,6 +7,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { MODEL_GONE, runFailureText } from "../data/errorTexts.js";
+import { externalFailureText } from "../data/viewmodel.js";
 import { ACTIVITY_ASK } from "../data/errandCopy.js";
 import { nameOf, ownerOf, publishBlock } from "../state/selectors.js";
 import { GrowingText, StreamingAgentText } from "../ui/AgentText.jsx";
@@ -489,7 +490,8 @@ export function RunStatusLine({ conv, run, agentId = null }) {
             <strong>{nameOf(state, agentId)}</strong>：
           </>
         )}
-        {runFailureText(run, now, source)}
+        {/* (My external Agent's failure in its own words; the site's model words would be false for it — W1 carried K5.) */}
+        {externalFailureText(state.agents[agent], run) ?? runFailureText(run, now, source)}
         {note && <span className="notice-sub">{note}</span>}
       </Notice>
     </li>

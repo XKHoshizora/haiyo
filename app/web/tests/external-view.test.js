@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import * as M from "../src/data/model.js";
-import { EXTERNAL_COPY, externalRunLine, externalView, productLabel, runActive, toView } from "../src/data/viewmodel.js";
+import { EXTERNAL_COPY, externalFailureText, externalRunLine, externalView, productLabel, runActive, toView } from "../src/data/viewmodel.js";
 import { ME } from "../src/data/identities.js";
 import { A1, AG1, AG2, ANN, BO, G1, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, group, notice, runOf, syncOf, wire } from "./fixtures.js";
 
@@ -144,6 +144,37 @@ describe("running-only `replying` (§2.5)", () => {
     expect(line({ external: { ...LOCAL, product: "grok", family: "hosted", route: "mcp", online: false } }, runOf("r1", "queued"))).toBeNull();
     expect(line({}, runOf("r1", "queued"))).toBeNull();
     expect(line({}, runOf("r1", "running"))).toBeNull();
+  });
+});
+
+describe("an external reply's `via` and an external failure's words (W1 carried K5)", () => {
+  const ownWith = (via, agent = { external: LOCAL }) => {
+    const m = M.applySync(M.initial(), syncOf([agentConv(A1, AG1, { lastSeq: 1, readSeq: 1 })], [wire(A1, 1, AG1, "好的", { via })], [...PRINCIPALS, agentPrincipal(AG1)]));
+    return toView(M.applyAgents(m, [agentOf(AG1, agent)]), { now: NOW }).convs[A1].messages[0].via;
+  };
+
+  it("a completed external reply carries its owner-only `via`: the product and what paid", () => {
+    expect(ownWith({ source: "external", product: "claude_code", billing: "subscription" })).toEqual({ external: { product: "claude_code", productLabel: "Claude Code", billing: "subscription" } });
+    expect(ownWith({ source: "external", product: "grok", billing: "vendor" })).toEqual({ external: { product: "grok", productLabel: "Grok Bot", billing: "vendor" } });
+    // (A billing of another shape is left out; no product is no `via`.)
+    expect(ownWith({ source: "external", product: "codex", billing: "free" })).toEqual({ external: { product: "codex", productLabel: "Codex" } });
+    expect(ownWith({ source: "external", product: 3 })).toBeNull();
+  });
+
+  it("an in-site reply's `via` is as before", () => {
+    expect(ownWith({ model: { source: "site", id: "free-1", label: "小模型" }, reasoning: "none", points: "1" }, {})).toEqual({ model: { source: "site", id: "free-1", label: "小模型" }, reasoning: "none", points: "1" });
+  });
+
+  it("each external failure has its own words; anything else none (the in-site words stay)", () => {
+    const agent = { name: "小助手", external: { productLabel: "Claude Code", family: "local" } };
+    expect(externalFailureText(agent, runOf("r", "failed", { error: "agent_offline" }))).toBe("你的电脑一直不在线，小助手 这次没有回复。可以重试。");
+    expect(externalFailureText(agent, runOf("r", "failed", { error: "agent_no_answer" }))).toBe("Claude Code 没有在时限内回复。可以重试。");
+    expect(externalFailureText(agent, runOf("r", "failed", { error: "agent_lost" }))).toBe("和 Claude Code 的连接断了，不知道它回完没有，这次没有回复。可以重试。");
+    expect(externalFailureText(agent, runOf("r", "failed", { error: "agent_error" }))).toBe("Claude Code 出错了，这次没有回复。可以重试。");
+    expect(externalFailureText(agent, runOf("r", "failed", { error: "agent_config" }))).toBe("Claude Code 的设置有问题，这次没有回复。请检查电脑上的 Claude Code。");
+    expect(externalFailureText(agent, runOf("r", "failed", { error: "busy" }))).toBeNull();
+    expect(externalFailureText({ name: "x" }, runOf("r", "failed", { error: "agent_lost" }))).toBeNull();
+    expect(externalFailureText(agent, runOf("r", "done"))).toBeNull();
   });
 });
 

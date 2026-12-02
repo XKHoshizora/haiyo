@@ -343,6 +343,8 @@ const isText = (v) => typeof v === "string" && v.length > 0;
  * points, proactive?: true}`.
  */
 function viaView(via) {
+  // An external Agent's reply (W1 carried K5): who replied — the owner's own product — and what paid, for its owner alone as any `via`.
+  if (via && typeof via === "object" && via.source === "external") return externalViaView(via);
   if (!via || typeof via !== "object" || !VIA_LEVELS.has(via.reasoning) || typeof via.points !== "string") return null;
   const m = via.model;
   let model = null;
@@ -862,6 +864,21 @@ export const EXTERNAL_COPY = Object.freeze({
    * both): the 留言 list shows the service's own (`formLine`).
    */
   ownerOnly: "暂时只回复主人：还没能确认它不会读到你电脑上的私人设置。",
+  /** A completed reply's owner-only line (W1 carried K5; the design has no exact text: for the owner's review). */
+  via: (product) => `由你自己的 ${product} 回复`,
+  /** What paid it, after `via` (the same words as for review). */
+  viaBilling: Object.freeze({ subscription: "用你的订阅", key: "用你的 key", vendor: null }),
+  /**
+   * Why a reply failed (§2.1's codes, §2.4's outcomes), the owner's line (W1 carried K5; the design gives no exact text: for the owner's
+   * review). 重试 is offered by the run's `retryable`, as for any reply.
+   */
+  failed: Object.freeze({
+    agent_offline: (agent) => `你的电脑一直不在线，${agent} 这次没有回复。可以重试。`,
+    agent_no_answer: (_agent, product) => `${product} 没有在时限内回复。可以重试。`,
+    agent_lost: (_agent, product) => `和 ${product} 的连接断了，不知道它回完没有，这次没有回复。可以重试。`,
+    agent_error: (_agent, product) => `${product} 出错了，这次没有回复。可以重试。`,
+    agent_config: (_agent, product) => `${product} 的设置有问题，这次没有回复。请检查电脑上的 ${product}。`,
+  }),
 });
 
 const EXTERNAL_FAMILIES = new Set(["local", "hosted"]);
@@ -903,6 +920,26 @@ const externalKey = (raw) => {
   const external = externalView(raw);
   return external ? { external } : {};
 };
+
+/**
+ * An external reply's `via` (`{source: "external", product, billing}`, the owner-only field of messages/read.ts, S8): `{external: {product,
+ * productLabel, billing?}}`, `billing` only when it has its shape; null without a product.
+ */
+function externalViaView(via) {
+  const label = productLabel(via.product);
+  if (label === null) return null;
+  return { external: { product: via.product, productLabel: label, ...(EXTERNAL_BILLINGS.has(via.billing) ? { billing: via.billing } : {}) } };
+}
+
+/**
+ * Why my external Agent's reply failed (§2.1's codes, §2.4), in its own words — the site's model words would be false for it —, or null
+ * for an Agent that is not external, a run that did not fail, or a code of the site's (its words stay `runFailureText`'s).
+ */
+export function externalFailureText(agent, run) {
+  const x = agent?.external;
+  if (!x || run?.status !== "failed" || !Object.hasOwn(EXTERNAL_COPY.failed, run.error ?? "")) return null;
+  return EXTERNAL_COPY.failed[run.error](agent.name, x.productLabel);
+}
 
 /**
  * The line the owner reads in their external Agent's own conversation about the reply under way (§2.5, §8.3), or null: once its run is

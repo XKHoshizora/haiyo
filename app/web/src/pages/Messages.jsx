@@ -3,7 +3,7 @@ import { useStore } from "../data/store.jsx";
 import { ME } from "../data/identities.js";
 import { drawnTextOf, isAgent, isMyAgent, nameOf, ownerOf, publishBlock, senderName } from "../state/selectors.js";
 import { supervisorLabel } from "../state/social.js";
-import { formatSize, namesAgent, replyPoints } from "../data/viewmodel.js";
+import { EXTERNAL_COPY, formatSize, namesAgent, replyPoints } from "../data/viewmodel.js";
 import { REPORT_QUOTE } from "../data/errandCopy.js";
 import { useShowReplyPoints } from "../data/prefs.js";
 import { failureText, retryHopeless } from "../data/uploadErrors.js";
@@ -162,6 +162,11 @@ const levelWords = (level) => (level === "none" ? "不思考" : `思考：${leve
 function ReplyVia({ via, agentId = null }) {
   const { state } = useStore();
   const withPoints = useShowReplyPoints();
+  // An external Agent's reply: its owner's own product replied — no model of the site's to switch; what paid it (W1 carried K5).
+  if (via.external) {
+    const paid = EXTERNAL_COPY.viaBilling[via.external.billing];
+    return <p className="msg-via">{`${EXTERNAL_COPY.via(via.external.productLabel)}${paid ? ` · ${paid}` : ""}`}</p>;
+  }
   const { model } = via;
   const name = model.source === "site" ? model.label : model.model;
   const lab = model.source === "site" ? labOfModel(model.id) ?? labOfModel(model.label) : labOfModel(model.model);
