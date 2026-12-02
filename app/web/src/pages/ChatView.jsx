@@ -211,6 +211,13 @@ export function ChatView({ conv }) {
   // The header's Agent (mine, or the one I talk to in a social conversation) carries its mark when it is external (§3.5).
   const headAgentId = agentChat ? conv.agentId : isSocialConv(conv) && !isObserved(conv) ? socialEnds(state, conv).agentId : null;
   const headMark = headAgentId ? state.agents[headAgentId]?.external?.mark ?? null : null;
+  // A social conversation I watch (my Agent and the other end): each external end's mark, by name (fix round 1, finding 1).
+  const watchedMarks = isObserved(conv)
+    ? Object.values(socialEnds(state, conv)).flatMap((id) => {
+        const mark = id ? state.agents[id]?.external?.mark : null;
+        return mark ? [{ id, text: `${nameOf(state, id)} · ${mark}` }] : [];
+      })
+    : [];
   const failedRun = run?.status === "failed" ? run : null;
   const paused = agentChat && !block && Boolean(agent ? agent.paused : conv.agent?.paused);
   // A reply whose stored message came while its bubble still had some of what it had received to reveal: the bubble
@@ -274,7 +281,7 @@ export function ChatView({ conv }) {
   const live = state.connection === "live";
   /** What changes at the end of the list besides messages: the bubble growing, the status lines coming or going. */
   const tail = `${replying ? `${run.id}:${conv.stream?.text.length ?? 0}:${conv.stream?.reasoning.length ?? 0}:${run.activity ?? ""}` : ""}|${finishing ? `finishing:${finishing.runId}` : ""}|${failedRun?.id ?? ""}|${groupRows
-    .map((r) => `${r.agentId}:${r.kind}:${r.run?.id ?? ""}:${r.activity ?? ""}`)
+    .map((r) => `${r.agentId}:${r.kind}:${r.run?.id ?? ""}:${r.activity ?? ""}${r.line ? `:${r.line}` : ""}`)
     .join(",")}|${whispers.map((w) => `${w.id}:${w.status}`).join(",")}${externalLine ? `|${externalLine}` : ""}`;
   // A group with Agents: what their replies are now is fetched when it opens, and again when the connection comes back
   // (the pushes of a break are not sent again).
@@ -576,6 +583,12 @@ export function ChatView({ conv }) {
                 )}
               </>
             )}
+            {watchedMarks.map((m) => (
+              <React.Fragment key={m.id}>
+                {" "}
+                <Tag>{m.text}</Tag>
+              </React.Fragment>
+            ))}
           </h2>
           {(subtitle || counts || agentChat) && (
             <p>
@@ -676,7 +689,20 @@ export function ChatView({ conv }) {
             )}
             {groupRows.map((row) =>
               row.kind === "replying" ? (
-                <GroupReplying key={`${row.agentId}:replying`} conv={conv} row={row} />
+                <React.Fragment key={`${row.agentId}:replying`}>
+                  <GroupReplying conv={conv} row={row} />
+                  {/* My external Agent's reply under way (§2.5): the owner's line, under its row; an in-site row has none. */}
+                  {row.line && (
+                    <li className="msg-system" data-testid="external-run-line">
+                      <span>{row.line}</span>
+                    </li>
+                  )}
+                </React.Fragment>
+              ) : row.kind === "external" ? (
+                // Queued while my computer is offline (§8.3): no reply being written, the owner's line alone.
+                <li key={`${row.agentId}:external`} className="msg-system" data-testid="external-run-line">
+                  <span>{row.line}</span>
+                </li>
               ) : row.kind === "status" ? (
                 <RunStatusLine key={`${row.agentId}:${row.run.id}`} conv={conv} run={row.run} agentId={row.agentId} />
               ) : (

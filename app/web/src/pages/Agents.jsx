@@ -216,9 +216,13 @@ export function WaitingList({ agent, routes = WAITING_ROUTES }) {
       if (alive.current) setFailure(commonErrorText(err));
     }
   }, [agent.id, routes]);
+  // Read again whenever what decides the service's answer changes on this page (fix round 1, finding 4): paused or resumed, bound,
+  // online, or its form — so 让它处理 is offered (or not) as the service would now answer.
+  const x = agent.external ?? {};
+  const eligibility = `${Boolean(agent.paused)}|${x.bound}|${x.online}|${x.form}`;
   useEffect(() => {
     load();
-  }, [load]);
+  }, [load, eligibility]);
 
   const press = async (key, kind, calls) => {
     if (busy !== null) return;
@@ -250,9 +254,9 @@ export function WaitingList({ agent, routes = WAITING_ROUTES }) {
           {list.formLine && <Notice tone="info">{list.formLine}</Notice>}
           {list.notice && <p className="muted">{list.notice}</p>}
           {failure && (
-            <p className="field-msg" role="alert">
-              {`留言没能重新读取：${failure}`}
-            </p>
+            <Notice tone="warn" action={<Btn small onClick={load}>重新读取</Btn>}>
+              <span role="alert">{`留言没能重新读取：${failure}`}</span>
+            </Notice>
           )}
           {said && (
             <p className="field-msg" role={said.tone}>
@@ -283,6 +287,8 @@ export function WaitingList({ agent, routes = WAITING_ROUTES }) {
                           {n > 1 ? ` · ${n} 条` : ""}
                         </span>
                         <p>{g.firstLine}</p>
+                        {/* (A reduced form: each 留言 says why it can only be ignored — §8.3 "page and each 留言", the service's line.) */}
+                        {!list.releasable && list.formLine && <p className="muted">{list.formLine}</p>}
                       </div>
                       <div className="member-actions">
                         {list.releasable && (
@@ -534,9 +540,9 @@ function AgentDetail({ agent }) {
   const live = agent.loaded && !agent.deleted;
   // The 「别人」 tab is for a live Agent, and only while the site's Agent social switch is on.
   const othersOn = live && socialOn(state);
-  // 留言 is for a live external Agent (§8.4).
+  // 留言 is for a live external Agent of the local family (§8.4): a hosted assistant has none (fix round 1, finding 9).
   const external = agent.external ?? null;
-  const waitingOn = live && external !== null;
+  const waitingOn = live && external?.family === "local";
   // The memory tab is for a live Agent: one deleted while it is open falls back to the profile, as a tab not offered does (so does 「别人」).
   const tab =
     (nav.agentTab === "memory" && !live) || (nav.agentTab === "others" && !othersOn) || (nav.agentTab === "waiting" && !waitingOn) ? "profile" : (nav.agentTab ?? "profile");
