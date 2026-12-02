@@ -1,0 +1,374 @@
+// @vitest-environment jsdom
+// The composer's staged files (design 2026-12-01 §5; T8): every picked, pasted or dropped file waits as a chip above the text box
+// until 发送, a single one too; the chips and the quote stay with their conversation; 发送 waits for the uploads and says why; one chip
+// goes by today's route with today's body, two or more by the album route once the site allows it. Over the real data layer (T7's
+// staging) with the fake transport and fake routes, as a person drives the page.
+import React from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { App } from "../src/App.jsx";
+import { createDataLayer } from "../src/data/store.jsx";
+import { ANN, ATT, D1, G1, ME, ME_ID, apiError, direct, emptySocial, fakeFile, fakeTimers, fakeTransport, fakeUploads, group, range, syncOf, wire } from "./fixtures.js";
+import { album } from "./albums.js";
+
+const NOW = new Date(2026, 11, 3, 12, 0).getTime();
+const GIB = 1024 * 1024 * 1024;
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+  vi.setSystemTime(NOW);
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  vi.spyOn(Element.prototype, "getClientRects").mockImplementation(() => [{ top: 0 }]);
+  Element.prototype.scrollIntoView = () => {};
+  Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+  history.replaceState(null, "", "/");
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+const flush = () =>
+  act(async () => {
+    for (let i = 0; i < 8; i += 1) await vi.advanceTimersByTimeAsync(0);
+  });
+
+const baseSync = () => syncOf([direct(D1, ANN, { lastSeq: 3, readSeq: 3 }), group(G1, { lastSeq: 12, readSeq: 12 })], [...range(D1, 1, 3), ...range(G1, 11, 12)]);
+
+/** The app, signed in, its site allowing `perMessage` files a message (1: as shipped; 10: albums on). */
+async function openApp({ perMessage = 1, sync = baseSync, api = {} } = {}) {
+  const uploads = fakeUploads();
+  const transport = fakeTransport({ sync, social: emptySocial });
+  transport.getSite = async () => ({ attachmentsPerMessage: perMessage });
+  const calls = {
+    sendMessage: vi.fn(() => new Promise(() => {})),
+    sendAlbum: vi.fn(() => new Promise(() => {})),
+    sentByTxn: vi.fn(async () => {
+      throw apiError(404, "not_found");
+    }),
+    getSite: vi.fn(async () => ({ attachmentsPerMessage: perMessage })),
+    markRead: vi.fn(async (_id, seq) => ({ readSeq: seq })),
+    listMessages: vi.fn(async () => ({ messages: [], nextBefore: null })),
+    uploadAttachment: uploads.uploadAttachment,
+    ...api,
+  };
+  let n = 0;
+  const layer = createDataLayer({ transport, api: calls, timers: fakeTimers(), now: () => NOW, random: () => 0.5, uuid: () => `tx-${++n}` });
+  render(<App api={{ getMe: async () => ME }} createLayer={() => layer} />);
+  await flush();
+  return { layer, transport, api: calls, uploads };
+}
+
+const openChat = async (name) => {
+  fireEvent.click(screen.getByText(name, { selector: ".list-col .row-name" }));
+  await flush();
+};
+const pick = async (files, label = "选择文件") => {
+  fireEvent.change(screen.getByLabelText(label), { target: { files } });
+  await flush();
+};
+const box = () => screen.getByLabelText("消息内容");
+const type = async (text) => {
+  fireEvent.change(box(), { target: { value: text } });
+  await flush();
+};
+const chipRow = () => document.querySelector(".composer ul.staging-chips");
+const chips = () => [...(chipRow()?.querySelectorAll(":scope > li") ?? [])];
+/** Each chip as a screen reader names it. */
+const chipNames = () => chips().map((li) => li.querySelector(".sr-only").textContent);
+const sendButton = () => screen.getByRole("button", { name: "发送" });
+const said = () => document.querySelector(".composer p.sr-only[aria-live]").textContent;
+const hints = () => [...document.querySelectorAll(".composer .composer-hint")].map((p) => p.textContent);
+const timeline = () => document.querySelector("ol.messages");
+const mine = () => [...timeline().querySelectorAll("li.msg.mine")];
+
+describe("picking, pasting and dropping stage chips; nothing is sent before 发送", () => {
+  it("each picked file is a chip, in order, uploading at once; no message is made; 已添加 N 个附件 is said", async () => {
+    const { api, uploads } = await openApp();
+    await openChat("小安");
+    await pick([fakeFile("一.txt", 100), fakeFile("二.txt", 100)]);
+    expect(chipRow().getAttribute("aria-label")).toBe("待发送的附件，共 2 个");
+    expect(chips().map((li) => li.querySelector(".staging-name").textContent)).toEqual(["一.txt", "二.txt"]);
+    expect(uploads.calls.map((c) => c.file.name)).toEqual(["一.txt", "二.txt"]);
+    expect(mine()).toHaveLength(0);
+    expect(api.sendMessage).not.toHaveBeenCalled();
+    expect(said()).toBe("已添加 2 个附件");
+  });
+
+  it("a chip's name says what it is, its size and where its upload is: queued, uploading with its percent, uploaded, failed with why", async () => {
+    const { uploads } = await openApp();
+    await openChat("小安");
+    await pick([fakeFile("photo.jpg", 2.1 * 1024 * 1024, "image/jpeg"), fakeFile("a.pdf", 2048, "application/pdf"), fakeFile("b.txt", 10), fakeFile("c.txt", 10)], "选择图片或视频");
+    expect(chipNames()).toEqual(["图片 photo.jpg，2.1 MB，上传中 0%", "文件 a.pdf，2 KB，上传中 0%", "文件 b.txt，10 B，上传中 0%", "文件 c.txt，10 B，等待上传"]);
+    act(() => uploads.progress(0, 0.4));
+    await act(async () => uploads.finish(1));
+    await act(async () => uploads.fail(2, apiError(429, "rate_limited")));
+    await flush();
+    expect(chipNames().slice(0, 3)).toEqual(["图片 photo.jpg，2.1 MB，上传中 40%", "文件 a.pdf，2 KB，已上传", "文件 b.txt，10 B，上传失败：上传太频繁，稍后重试"]);
+    expect(chips()[2].classList.contains("failed")).toBe(true);
+  });
+
+  it("a file over 1 GB is a failed chip 超过 1 GB, never uploaded and never offered 重试; 1 GB itself uploads", async () => {
+    const { uploads } = await openApp();
+    await openChat("小安");
+    await pick([fakeFile("巨大.iso", GIB + 1), fakeFile("刚好.bin", GIB)]);
+    expect(chipNames()).toEqual(["文件 巨大.iso，1 GB，上传失败：超过 1 GB", "文件 刚好.bin，1 GB，上传中 0%"]);
+    expect(uploads.calls.map((c) => c.file.name)).toEqual(["刚好.bin"]);
+    expect(within(chips()[0]).queryByRole("button", { name: /重试/ })).toBeNull();
+    expect(within(chips()[0]).getByRole("button", { name: "移除 巨大.iso" })).toBeTruthy();
+  });
+
+  it("past 10 the rest are not staged, and a line says so (and is said)", async () => {
+    await openApp();
+    await openChat("小安");
+    await pick(Array.from({ length: 12 }, (_, i) => fakeFile(`f${i + 1}.txt`, 5)));
+    expect(chips()).toHaveLength(10);
+    expect(hints()).toContain("一条消息最多 10 个附件，已忽略 2 个");
+    expect(said()).toContain("一条消息最多 10 个附件，已忽略 2 个");
+  });
+
+  it("pasting any file stages it (a PDF too); a paste that also holds text lets the text paste", async () => {
+    await openApp();
+    await openChat("小安");
+    const onlyFile = fireEvent.paste(box(), { clipboardData: { files: [fakeFile("报告.pdf", 5, "application/pdf")], getData: () => "" } });
+    expect(onlyFile).toBe(false);
+    const withText = fireEvent.paste(box(), { clipboardData: { files: [fakeFile("图.png", 5, "image/png")], getData: () => "网页上的文字" } });
+    expect(withText).toBe(true);
+    const plain = fireEvent.paste(box(), { clipboardData: { files: [], getData: () => "纯文字" } });
+    expect(plain).toBe(true);
+    await flush();
+    expect(chips().map((li) => li.querySelector(".staging-name").textContent)).toEqual(["报告.pdf", "图.png"]);
+  });
+
+  it("a dropped empty untyped file is staged (the service takes 0 bytes); what the browser says is a folder is not", async () => {
+    await openApp();
+    await openChat("小安");
+    const chat = document.querySelector("section.chat");
+    fireEvent.drop(chat, { dataTransfer: { types: ["Files"], files: [fakeFile("空", 0, ""), fakeFile("a.txt", 5, "text/plain")] } });
+    await flush();
+    const entry = (isDirectory) => ({ kind: "file", webkitGetAsEntry: () => ({ isDirectory }) });
+    fireEvent.drop(chat, { dataTransfer: { types: ["Files"], files: [fakeFile("相册", 0, ""), fakeFile("b.txt", 5, "text/plain")], items: [entry(true), entry(false)] } });
+    await flush();
+    expect(chips().map((li) => li.querySelector(".staging-name").textContent)).toEqual(["空", "a.txt", "b.txt"]);
+  });
+});
+
+describe("a chip's buttons", () => {
+  it("× removes it and aborts its upload; the focus goes to the next ×, and after the last to the text box", async () => {
+    const { uploads } = await openApp();
+    await openChat("小安");
+    await pick([fakeFile("a.txt", 5), fakeFile("b.txt", 5)]);
+    fireEvent.click(screen.getByRole("button", { name: "移除 a.txt" }));
+    await flush();
+    expect(uploads.calls[0].signal.aborted).toBe(true);
+    expect(chipNames()).toEqual(["文件 b.txt，5 B，上传中 0%"]);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "移除 b.txt" }));
+    fireEvent.click(screen.getByRole("button", { name: "移除 b.txt" }));
+    await flush();
+    expect(chipRow()).toBeNull();
+    expect(document.activeElement).toBe(box());
+  });
+
+  it("重试 on a failed chip uploads it again; the others went on meanwhile", async () => {
+    const { uploads } = await openApp();
+    await openChat("小安");
+    await pick([fakeFile("a.txt", 5), fakeFile("b.txt", 5)]);
+    await act(async () => uploads.fail(0, apiError(0, "network_error")));
+    await act(async () => uploads.finish(1));
+    await flush();
+    fireEvent.click(within(chips()[0]).getByRole("button", { name: "重试 a.txt" }));
+    await flush();
+    expect(uploads.calls.map((c) => c.file.name)).toEqual(["a.txt", "b.txt", "a.txt"]);
+    expect(chipNames()).toEqual(["文件 a.txt，5 B，上传中 0%", "文件 b.txt，5 B，已上传"]);
+  });
+
+  it("an image chip shows its picture; a file chip its kind", async () => {
+    const made = [];
+    URL.createObjectURL = (f) => (made.push(f.name), `blob:${f.name}`);
+    URL.revokeObjectURL = () => {};
+    try {
+      await openApp();
+      await openChat("小安");
+      await pick([fakeFile("p.png", 5, "image/png"), fakeFile("q.pdf", 5, "application/pdf")], "选择图片或视频");
+      expect(chips()[0].querySelector("img").getAttribute("src")).toBe("blob:p.png");
+      expect(chips()[1].querySelector("img")).toBeNull();
+      expect(chips()[1].querySelector(".staging-icon")).not.toBeNull();
+    } finally {
+      delete URL.createObjectURL;
+      delete URL.revokeObjectURL;
+    }
+  });
+});
+
+describe("发送 and why it waits", () => {
+  it("disabled while a chip uploads (附件还在上传（d/n）), and while one has failed (有 1 个附件上传失败…), the reason under it", async () => {
+    const { uploads } = await openApp();
+    await openChat("小安");
+    await pick([fakeFile("a.txt", 5)]);
+    expect(sendButton().disabled).toBe(true);
+    expect(hints()).toContain("附件还在上传（0/1）");
+    await act(async () => uploads.fail(0, apiError(0, "network_error")));
+    await flush();
+    expect(sendButton().disabled).toBe(true);
+    expect(hints()).toContain("有 1 个附件上传失败：重试或移除后再发送");
+    await type("有字也不行");
+    expect(sendButton().disabled).toBe(true);
+  });
+
+  it("one chip, no words: 发送 sends today's body by today's route, the composer clears, and 已发送 is said once it is stored", async () => {
+    const answer = ATT(1, { name: "报告.pdf", size: 2048 });
+    const { api, uploads } = await openApp({ api: { sendMessage: vi.fn(async () => ({ message: wire(D1, 4, ME_ID, "", { kind: "file", attachment: answer }), duplicate: false })) } });
+    await openChat("小安");
+    await pick([fakeFile("报告.pdf", 2048)]);
+    await act(async () => uploads.finish(0, answer));
+    await flush();
+    expect(sendButton().disabled).toBe(false);
+    fireEvent.click(sendButton());
+    await flush();
+    expect(api.sendMessage.mock.calls.map((c) => c[1])).toEqual([{ clientTxn: "tx-1", attachmentId: answer.id }]);
+    expect(api.sendAlbum).not.toHaveBeenCalled();
+    expect(chipRow()).toBeNull();
+    expect(within(mine()[0]).getByText("已发送")).toBeTruthy();
+    expect(said()).toBe("已发送");
+  });
+
+  it("one chip and words, by Enter: the words are its caption", async () => {
+    const { api, uploads } = await openApp();
+    await openChat("小安");
+    await pick([fakeFile("a.txt", 5)]);
+    await act(async () => uploads.finish(0));
+    await flush();
+    await type("看看这个");
+    fireEvent.keyDown(box(), { key: "Enter" });
+    await flush();
+    expect(api.sendMessage.mock.calls.map((c) => c[1])).toEqual([{ clientTxn: "tx-1", attachmentId: ATT(1).id, text: "看看这个" }]);
+    expect(box().value).toBe("");
+  });
+
+  it("two chips where the site allows one file a message: 发送 waits, 现在一条消息只能带 1 个附件", async () => {
+    const { api, uploads } = await openApp({ perMessage: 1 });
+    await openChat("小安");
+    await pick([fakeFile("a.txt", 5), fakeFile("b.txt", 5)]);
+    await act(async () => (uploads.finish(0), uploads.finish(1)));
+    await flush();
+    expect(sendButton().disabled).toBe(true);
+    expect(hints()).toContain("现在一条消息只能带 1 个附件");
+    fireEvent.keyDown(box(), { key: "Enter" });
+    await flush();
+    expect(api.sendMessage).not.toHaveBeenCalled();
+    expect(api.sendAlbum).not.toHaveBeenCalled();
+  });
+
+  it("two chips where the site allows ten: one album, the files in the order picked, the words, the quote; the composer clears at once", async () => {
+    const { api, uploads } = await openApp({ perMessage: 10 });
+    await openChat("小安");
+    fireEvent.click(within(timeline().querySelector("li[data-msg='m2'] .msg-foot")).getByRole("button", { name: /回复/ }));
+    await flush();
+    await pick([fakeFile("a.png", 5, "image/png"), fakeFile("b.pdf", 5, "application/pdf")], "选择图片或视频");
+    await act(async () => (uploads.finish(1), uploads.finish(0)));
+    await flush();
+    await type("这些都是什么文件？");
+    fireEvent.click(sendButton());
+    await flush();
+    expect(api.sendAlbum.mock.calls.map((c) => [c[0], c[1]])).toEqual([[D1, { clientTxn: "tx-1", text: "这些都是什么文件？", attachmentIds: [ATT(1).id, ATT(2).id], replyToSeq: 2 }]]);
+    expect(chipRow()).toBeNull();
+    expect(document.querySelector(".reply-chip")).toBeNull();
+    expect(box().value).toBe("");
+    // A paste meanwhile starts the next draft.
+    fireEvent.paste(box(), { clipboardData: { files: [fakeFile("next.txt", 5)], getData: () => "" } });
+    await flush();
+    expect(chipNames()).toEqual(["文件 next.txt，5 B，上传中 0%"]);
+  });
+
+  it("Backspace in an empty box removes no chip", async () => {
+    await openApp();
+    await openChat("小安");
+    await pick([fakeFile("a.txt", 5)]);
+    fireEvent.keyDown(box(), { key: "Backspace" });
+    await flush();
+    expect(chips()).toHaveLength(1);
+  });
+
+  it("words alone go as before, with the quote", async () => {
+    const { api } = await openApp();
+    await openChat("小安");
+    fireEvent.click(within(timeline().querySelector("li[data-msg='m3'] .msg-foot")).getByRole("button", { name: /回复/ }));
+    await flush();
+    await type("好的");
+    fireEvent.click(sendButton());
+    await flush();
+    expect(api.sendMessage.mock.calls.map((c) => c[1])).toEqual([{ clientTxn: "tx-1", text: "好的", replyToSeq: 3 }]);
+    expect(document.querySelector(".reply-chip")).toBeNull();
+  });
+});
+
+describe("the chips and the quote belong to their conversation", () => {
+  it("another conversation opened and this one again: the chips (still uploading), the quote and the words are as they were", async () => {
+    const { uploads } = await openApp();
+    await openChat("小安");
+    fireEvent.click(within(timeline().querySelector("li[data-msg='m2'] .msg-foot")).getByRole("button", { name: /回复/ }));
+    await flush();
+    await pick([fakeFile("a.txt", 5)]);
+    await type("草稿");
+    await openChat("周末小组");
+    expect(chipRow()).toBeNull();
+    expect(document.querySelector(".reply-chip")).toBeNull();
+    act(() => uploads.progress(0, 0.5));
+    await openChat("小安");
+    expect(chipNames()).toEqual(["文件 a.txt，5 B，上传中 50%"]);
+    expect(document.querySelector(".reply-chip").textContent).toBe("回复 小安：m2");
+    expect(box().value).toBe("草稿");
+  });
+
+  it("取消回复 lets the quote go", async () => {
+    await openApp();
+    await openChat("小安");
+    fireEvent.click(within(timeline().querySelector("li[data-msg='m2'] .msg-foot")).getByRole("button", { name: /回复/ }));
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "取消回复" }));
+    await flush();
+    expect(document.querySelector(".reply-chip")).toBeNull();
+  });
+
+  it("the quote of an album: its caption, or how many files when it has none", async () => {
+    const sync = () => syncOf([direct(D1, ANN, { lastSeq: 2, readSeq: 2 })], [album(D1, 1, ANN, [{ id: ATT(7).id, name: "x.pdf", size: 1, inline: false }, { id: ATT(8).id, name: "y.pdf", size: 1, inline: false }], ""), album(D1, 2, ANN, [{ id: ATT(9).id, name: "z.pdf", size: 1, inline: false }, { id: ATT(10).id, name: "w.pdf", size: 1, inline: false }], "两份")]);
+    await openApp({ sync });
+    await openChat("小安");
+    fireEvent.click(within(timeline().querySelector("li[data-msg='m1'] .msg-foot")).getByRole("button", { name: /回复/ }));
+    await flush();
+    expect(document.querySelector(".reply-chip span").textContent).toBe("回复 小安：2 个附件");
+    fireEvent.click(within(timeline().querySelector("li[data-msg='m2'] .msg-foot")).getByRole("button", { name: /回复/ }));
+    await flush();
+    expect(document.querySelector(".reply-chip span").textContent).toBe("回复 小安：两份");
+  });
+});
+
+describe("a failed album found stored after signing in again", () => {
+  it("the sender's lookup is asked once the conversations have loaded again: the album becomes the message", async () => {
+    const stored = album(D1, 4, ME_ID, [{ ...ATT(1), name: "a.txt", size: 5 }, { ...ATT(2), name: "b.txt", size: 5 }], "两个");
+    let lookupFinds = false;
+    const sentByTxn = vi.fn(async () => {
+      if (lookupFinds) return { message: stored };
+      throw apiError(0, "network_error");
+    });
+    const { layer, uploads } = await openApp({ perMessage: 10, api: { sendAlbum: vi.fn(async () => Promise.reject(apiError(0, "network_error"))), sentByTxn } });
+    await openChat("小安");
+    await pick([fakeFile("a.txt", 5), fakeFile("b.txt", 5)]);
+    await act(async () => (uploads.finish(0), uploads.finish(1)));
+    await flush();
+    await type("两个");
+    fireEvent.click(sendButton());
+    await flush();
+    expect(within(mine()[0]).getByText(/发送失败/)).toBeTruthy();
+    lookupFinds = true;
+    await act(async () => {
+      layer.stop();
+      layer.start();
+    });
+    await flush();
+    expect(sentByTxn.mock.calls.at(-1)).toEqual([D1, "tx-1"]);
+    expect(timeline().querySelector("li[data-msg='m4']")).not.toBeNull();
+    expect(timeline().querySelector("li[data-msg='tx:tx-1']")).toBeNull();
+  });
+});

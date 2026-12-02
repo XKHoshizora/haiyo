@@ -1,0 +1,38 @@
+/* The files staged for the next message (design 2026-12-01 §5; pages/Composer.jsx `StagedChips`): one row of chips above the text box,
+   scrolling sideways when it is longer than the composer. Each chip: a 64 px thumbnail (56 px under 400 px) or a file's mark, its name
+   and where its upload is, a thin bar while it uploads; a failed one in the error colour. Its × is drawn 24 px and hit 44 px (`::after`).
+   (The row is one of the boxes that scroll: styles.css names it among those a layer holds still.) */
+.staging-chips {
+  display: flex; gap: 8px; margin: 0 0 6px; padding: 2px 10px 4px 0; list-style: none;
+  overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: thin; min-width: 0;
+}
+.staging-chip {
+  position: relative; flex: 0 0 auto; display: flex; align-items: center; gap: 8px; max-width: 240px; padding: 4px 6px 4px 4px;
+  border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface-solid);
+}
+.staging-thumb {
+  flex: none; display: grid; place-items: center; width: 64px; height: 64px; border-radius: 8px; overflow: hidden;
+  background: var(--purple-tint); color: var(--purple-dark);
+}
+.staging-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center; }
+.staging-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.staging-name { font-size: 13px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 120px; }
+.staging-state { font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 120px; }
+.staging-chip.failed { border-color: var(--warn); background: var(--warn-bg); }
+.staging-chip.failed .staging-state { color: var(--warn); white-space: normal; }
+.staging-progress { position: absolute; left: 4px; right: 4px; bottom: 2px; width: auto; height: 3px; accent-color: var(--purple); }
+.staging-retry {
+  flex: none; padding: 2px 8px; border: 1px solid var(--warn); border-radius: 8px; background: var(--surface-solid);
+  color: var(--warn); font-size: 12px;
+}
+.staging-remove {
+  position: relative; flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 0;
+  border: 0; border-radius: 50%; background: rgba(29, 27, 46, 0.08); color: var(--ink-2);
+}
+.staging-remove::after { content: ""; position: absolute; inset: -10px; }
+@media (hover: hover) { .staging-remove:hover { background: rgba(29, 27, 46, 0.16); } }
+@media (max-width: 399px) { .staging-thumb { width: 56px; height: 56px; } }
+
+/* One file of an album that a reply cites, opened from its citation (design §7.1; pages/ChatView.jsx): marked for the moment its
+   message flashes. */
+.album-files > li[data-cited] { outline: 2px solid var(--purple); outline-offset: 2px; border-radius: 12px; }

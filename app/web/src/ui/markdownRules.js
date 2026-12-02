@@ -100,7 +100,7 @@ export const KATEX_CLASS = /^[A-Za-z][\w-]{0,40}$/;
 export const isKatexRootClass = (name) => name === "katex" || name === "katex-display" || name === "katex-error";
 
 /**
- * The classes the app's own stylesheets (styles.css, styles/album.css) style: one in KaTeX's output would take the app's look (KaTeX's
+ * The classes the app's own stylesheets (styles.css, styles/album.css, styles/staging.css) style: one in KaTeX's output would take the app's look (KaTeX's
  * `\tag` made a `tag`). Dropped there. tests/markdown.test.jsx checks this list against those stylesheets.
  */
 export const APP_CLASSES = new Set(
@@ -138,5 +138,6 @@ export const APP_CLASSES = new Set(
   composer-field composer-field-off composer-mirror mention mention-agent mention-self mention-gone mention-card mention-card-body mention-card-name mention-card-handle mention-chip
   cite-web cite-link web-sources web-source-n web-source-title web-source-host web-sources-more sources-toggle sources-block proposal-card md-link-plain quiet row-chevron row-more danger-row auth-stack chat-sub head-counts head-count head-counts-sep attachment-media attachment-audio attachment-video media-frame media-meta media-name media-save file-card-meta
   auth-legal check-field legal-page legal-top legal-brand legal-lang legal-doc legal-version legal-todo legal-nav
-  album album-grid album-cell album-files msg-coverage`.split(/\s+/),
+  album album-grid album-cell album-files msg-coverage
+  staging-chips staging-chip staging-thumb staging-icon staging-text staging-name staging-state staging-progress staging-retry staging-remove`.split(/\s+/),
 );
