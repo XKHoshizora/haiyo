@@ -1,11 +1,12 @@
 import type { FastifyBaseLogger } from "fastify";
 import { lockConversation } from "../../conversations/store.ts";
 import type { Db, Queryable, Tx } from "../../db.ts";
-import { AppError } from "../../errors.ts";
+import { AppError, notFound } from "../../errors.ts";
+import { lockAgent } from "../store.ts";
 import { owedOf } from "../../errands/engine.ts";
 import type { ErrandStep, ReportKind } from "../../errands/types.ts";
 import { queueRun, RUN_COLUMNS, toWireRun, type Announced, type Askers, type Caller, type RunRow, type TriggeredBy } from "../runs.ts";
-import { parseStanding, writeAsks, type Ask, type ErrandTuple, type ExternalSeam, type ExternalStanding, type WaitingCall, type WaitingNotice, type WaitingResult } from "./authority.ts";
+import { parseStanding, standingOf, writeAsks, type Ask, type ErrandTuple, type ExternalSeam, type ExternalStanding, type WaitingCall, type WaitingNotice, type WaitingResult } from "./authority.ts";
 
 /**
  * 留言 — a call to an external Agent that will not run automatically (external Agents design 2026-12-01, revision 4, §2.6, §2.3, §8.3,
@@ -394,27 +395,44 @@ async function takeShown(t: Tx, it: ItemRow, shown: number, state: "claimed" | "
 
 /**
  * 让它处理 / 全部让它处理 / a schedule tick (§2.3 `owner_release` / `owner_schedule`, §8.4): owner `ownerId` releases the items `shown` of
- * their Agent `agentId`, whose standing now is `standing` — exactly those items at the revisions shown (`takeShown`). Refused in a reduced
- * form (409 `owner_only`: §2.3 "仅主人 binds every release" — this function refuses, not only the button) and while the Agent is not
- * bound (409 `agent_offline`: it cannot reply, §2.2). Each item released is recorded (`external_releases`, `external_release_items`: the
- * revision and the calls authorised) and its run made at once when the Agent has no active run in that conversation (`startRelease`),
- * else when that run ends (`startPendingIn`). An errand's item whose errand no longer listens expires instead. In-site Agents (`standing`
- * null) have no items: every one is `gone`. The caller holds no conversation's row (taken here first, in id order).
+ * their Agent `agentId` — exactly those items at the revisions shown (`takeShown`). Everything that decides whether it may is read UNDER
+ * the Agent's row (the conversations' rows first, in id order, then `lockAgent`: the lock order), so nothing that changes it — a pause, a
+ * deletion, a reduction of the form, an unbinding (S1 changes the standing under that row) — can commit between the check and the
+ * release: not this owner's Agent → 404; deleted → 409 `agent_deleted`; paused → 409 `agent_paused`; a reduced form → 409 `owner_only`
+ * (§2.3 "仅主人 binds every release" — this function refuses, not only the button, and so does a schedule tick); not bound → 409
+ * `agent_offline` (it cannot reply, §2.2). The standing is the locked row's (`standingOf`, S1's `lockAgent`), never one handed in.
+ * Each item released is recorded (`external_releases`, made with the first item it takes; `external_release_items`: the revision, the
+ * calls authorised, the history shown) and its run made at once when the Agent has no active run in that conversation (`startRelease`),
+ * else when that run ends (`startPendingIn`). An item past its seven days, or an errand's whose errand no longer listens, expires
+ * instead. Without a seam, or for an in-site Agent, there are no items: every one is `gone`, nothing locked or written. The caller holds no
+ * conversation's row.
  */
 export async function releaseWaiting(
   t: Tx,
   ownerId: string,
   agentId: string,
-  standing: ExternalStanding | null,
+  seam: ExternalSeam | undefined,
   shown: readonly Shown[],
   act: ReleaseAct,
 ): Promise<{ items: ItemResult[]; queued: Announced[] }> {
-  if (standing !== null && standing.form !== "full") throw new AppError(409, "owner_only");
-  if (standing !== null && !standing.bound) throw new AppError(409, "agent_offline");
+  const gone = (): { items: ItemResult[]; queued: Announced[] } => ({ items: [...new Set(shown.map((s) => s.id))].map((id) => ({ id, outcome: "gone", runId: null })), queued: [] });
+  if (seam === undefined) return gone();
+  const convs = await t.query<{ conversation_id: string }>(
+    "select distinct conversation_id from external_waiting where id = any($1::uuid[]) and agent_id = $2 order by conversation_id",
+    [[...new Set(shown.map((s) => s.id))], agentId],
+  );
+  for (const c of convs.rows) await lockConversation(t, c.conversation_id);
+  const agent = await lockAgent(t, agentId, convs.rows[0]?.conversation_id);
+  if (agent.ownerId !== ownerId) throw notFound();
+  if (agent.deleted) throw new AppError(409, "agent_deleted");
+  if (agent.paused) throw new AppError(409, "agent_paused");
+  const standing = standingOf(agent, seam);
+  if (standing === null) return gone();
+  if (standing.form !== "full") throw new AppError(409, "owner_only");
+  if (!standing.bound) throw new AppError(409, "agent_offline");
   if (shown.length === 0) return { items: [], queued: [] };
-  if (standing === null) return { items: shown.map((s) => ({ id: s.id, outcome: "gone", runId: null })), queued: [] };
   const items = await lockShown(t, agentId, ownerId, shown);
-  const release = (await t.query<{ id: string }>("insert into external_releases (owner_id, agent_id, act) values ($1, $2, $3) returning id", [ownerId, agentId, act])).rows[0]!.id;
+  let release: string | null = null;
   const out: ItemResult[] = [];
   const queued: Announced[] = [];
   const seen = new Set<string>();
@@ -440,6 +458,7 @@ export async function releaseWaiting(
       out.push({ id: s.id, outcome: "stale", runId: null });
       continue;
     }
+    release ??= (await t.query<{ id: string }>("insert into external_releases (owner_id, agent_id, act) values ($1, $2, $3) returning id", [ownerId, agentId, act])).rows[0]!.id;
     await t.query("insert into external_release_items (release_id, item_id, revision, seqs, covers_seq) values ($1, $2, $3, $4::bigint[], $5)", [
       release,
       it.id,
@@ -456,14 +475,15 @@ export async function releaseWaiting(
 
 /**
  * 全部让它处理 by a schedule tick (`owner_schedule`, §8.3: "处理当时所有的留言，就像你按了全部让它处理"): every open item of the Agent at
- * its revision now. The same refusals as `releaseWaiting` (a reduced form: 409 `owner_only`). For S2's tick.
+ * its revision now. The same refusals as `releaseWaiting`, read under the Agent's row (paused, deleted, a reduced form: 409). For S2's
+ * tick.
  */
-export async function releaseAllNow(t: Tx, ownerId: string, agentId: string, standing: ExternalStanding | null, act: ReleaseAct = "schedule"): Promise<{ items: ItemResult[]; queued: Announced[] }> {
+export async function releaseAllNow(t: Tx, ownerId: string, agentId: string, seam: ExternalSeam | undefined, act: ReleaseAct = "schedule"): Promise<{ items: ItemResult[]; queued: Announced[] }> {
   const { rows } = await t.query<{ id: string; revision: number }>("select id, revision from external_waiting where agent_id = $1 and owner_id = $2 and state = 'open' order by created_at, id", [
     agentId,
     ownerId,
   ]);
-  return releaseWaiting(t, ownerId, agentId, standing, rows, act);
+  return releaseWaiting(t, ownerId, agentId, seam, rows, act);
 }
 
 /** 忽略 (§8.4): the items shown, at the revisions shown, set aside — allowed in every form. A later call stays waiting (`takeShown`). */

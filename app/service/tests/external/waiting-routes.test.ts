@@ -1,5 +1,5 @@
 import { generateKeyPairSync, randomBytes } from "node:crypto";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ExternalSeam, ExternalStanding, WaitingNotice, WithExternal } from "../../src/agents/external/authority.ts";
 import { createWaitingSeam, leaveWaiting, WAITING_COPY } from "../../src/agents/external/waiting.ts";
 import { insertMessage } from "../../src/messages/model.ts";
@@ -44,16 +44,30 @@ beforeEach(() => {
   app.push.flush();
 });
 
-const standings = new Map<string, ExternalStanding>();
+/** S1's standings: in the seam's expression, and on the Agent's locked row (a mock of `lockAgent` attaches them while the seam is installed). */
+const h = vi.hoisted(() => ({ standings: new Map<string, unknown>(), on: false }));
+vi.mock("../../src/agents/store.ts", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../src/agents/store.ts")>();
+  return {
+    ...real,
+    lockAgent: async (...args: Parameters<typeof real.lockAgent>) => {
+      const row = await real.lockAgent(...args);
+      return h.on ? { ...row, external: h.standings.get(row.id) ?? null } : row;
+    },
+  };
+});
+const standings = h.standings;
 const standingSql = (id: string): string => `(('${JSON.stringify(Object.fromEntries(standings))}'::jsonb) -> ((${id})::text))`;
 const pushed: WaitingNotice[] = [];
 const seam: ExternalSeam = createWaitingSeam(standingSql, { push: { waitingLeft: (n) => void pushed.push(n) }, log: { warn: () => {} } as never });
 /** `fn` with the seam installed on the app's config (S1/S8's wiring stand-in), taken off after. */
 async function withSeam<T>(fn: () => Promise<T>): Promise<T> {
   (app.deps.config as WithExternal).external = seam;
+  h.on = true;
   try {
     return await fn();
   } finally {
+    h.on = false;
     delete (app.deps.config as WithExternal).external;
   }
 }
@@ -153,6 +167,11 @@ describe("让它处理 through the route", () => {
     const r = await post(w.owner, w.x.id, "release", [{ id: item.id, revision: 1 }]);
     expect([r.status, (r.json as unknown as { error: string }).error]).toEqual([409, "agent_offline"]);
     expect((await withSeam(() => api(app, w.owner, "POST", `/api/agents/${w.x.id}/waiting/release`, { items: [{ id: item.id, revision: 0 }] }))).status).toBe(400);
+    standings.set(w.x.id, standing());
+    await db.query("update agents set paused = true where principal_id = $1", [w.x.id]);
+    const paused = await post(w.owner, w.x.id, "release", [{ id: item.id, revision: 1 }]);
+    expect([paused.status, (paused.json as unknown as { error: string }).error]).toEqual([409, "agent_paused"]);
+    expect((await db.query("select state from external_waiting where id = $1", [item.id])).rows).toEqual([{ state: "open" }]);
   });
 });
 

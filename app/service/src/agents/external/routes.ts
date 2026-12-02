@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
-import { AppError, notFound } from "../../errors.ts";
+import { notFound } from "../../errors.ts";
 import { perPrincipalLimit } from "../../limits.ts";
 import { uuidParam } from "../../schemas.ts";
 import { requirePrincipal } from "../../session.ts";
@@ -74,9 +74,8 @@ export function registerExternalRoutes(app: FastifyInstance, o: { seam?: () => E
     const result = await db.tx(async (t) => {
       const agent = await readOwnedAgent(t, me.id, req.params.id);
       if (!agent) throw notFound();
-      if (agent.deleted) throw new AppError(409, "agent_deleted");
-      if (agent.paused) throw new AppError(409, "agent_paused");
-      return releaseWaiting(t, me.id, agent.id, await standingNow(t, seamOf(), agent.id), req.body.items, "release");
+      // Deleted, paused, the form and the binding: read by `releaseWaiting` under the Agent's row (nothing can change them meanwhile).
+      return releaseWaiting(t, me.id, agent.id, seamOf(), req.body.items, "release");
     });
     for (const run of result.queued) app.agentPort.announce(run);
     return { items: result.items };

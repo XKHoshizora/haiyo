@@ -192,8 +192,20 @@ async function throwsWith(t: Tx, fn: () => Promise<unknown>): Promise<string | n
   await t.query("rollback to savepoint th");
   return err;
 }
-/** Releases items as the route does: the conversations' rows are taken inside. */
-const release = (t: Tx, w: World, s: ExternalStanding | null, shown: Array<{ id: string; revision: number }>) => releaseWaiting(t, w.owner.id, w.x.id, s, shown, "release");
+/** X's standing now `s` (S1's, on its locked row and in the seam's expression); null: an in-site Agent. */
+const standAs = (w: World, s: ExternalStanding | null) => void (s === null ? h.standings.delete(w.x.id) : h.standings.set(w.x.id, s));
+/**
+ * Releases items as the route does, X's standing `s` (the release reads it on X's locked row): the conversations' rows are taken inside.
+ */
+const release = (t: Tx, w: World, s: ExternalStanding | null, shown: Array<{ id: string; revision: number }>) => {
+  standAs(w, s);
+  return releaseWaiting(t, w.owner.id, w.x.id, realSeam().seam, shown, "release");
+};
+/** A schedule tick of X's, its standing `s`. */
+const releaseAll = (t: Tx, w: World, s: ExternalStanding) => {
+  standAs(w, s);
+  return releaseAllNow(t, w.owner.id, w.x.id, realSeam().seam, "schedule");
+};
 
 describe("a call no act covers is KEPT: an item, the owner told at once, the sender's one receipt", () => {
   it("through runs.ts: a member's mention of a subscription Agent is an item (its caller, lane, the call), the owner's notice stored in the exact group line and pushed after commit; the sender reads the neutral receipt", async () => {
@@ -429,7 +441,7 @@ describe("让它处理: exactly the items shown at the revisions shown, as the o
       for (const s of [OWNER_ONLY, UNCONFINED]) {
         expect(await appError(t, () => release(t, w, s, [{ id: item!.id, revision: 1 }]))).toEqual([409, "owner_only"]);
         expect(await appError(t, () => release(t, w, s, []))).toEqual([409, "owner_only"]);
-        expect(await appError(t, () => releaseAllNow(t, w.owner.id, w.x.id, s, "schedule"))).toEqual([409, "owner_only"]);
+        expect(await appError(t, () => releaseAll(t, w, s))).toEqual([409, "owner_only"]);
       }
       expect(await appError(t, () => release(t, w, standing({ bound: false }), [{ id: item!.id, revision: 1 }]))).toEqual([409, "agent_offline"]);
       expect(await itemsOf(t, w.x.id)).toMatchObject([{ state: "open", run: null }]);
@@ -443,20 +455,41 @@ describe("让它处理: exactly the items shown at the revisions shown, as the o
     await withExt(async (t) => {
       const a = await say(t, w.g, w.mia.id);
       await leaveWaiting(t, callOf(w, { seqs: [a], caller: others(w.mia) }), log);
-      const out = await releaseAllNow(t, w.owner.id, w.x.id, SUBSCRIPTION, "schedule");
+      const out = await releaseAll(t, w, SUBSCRIPTION);
       expect((await runOf(t, out.queued[0]!.run.id)).asks).toEqual([{ seq: a, kind: "owner_schedule", by: w.owner.id, rev: 1, via: "human" }]);
     });
   });
 
-  it("only another owner's Agent's items are not the owner's: someone else's ids are `gone`; an in-site Agent (no standing) has none", async () => {
+  it("only another owner's Agent's items are not the owner's: someone else's ids are `gone`; another owner's Agent → 404 and no release recorded; an in-site Agent (no standing, or no seam) has none", async () => {
     const w = await world();
     const v = await world();
     await withExt(async (t) => {
       await leaveWaiting(t, callOf(w, { seqs: [await say(t, w.g, w.mia.id)], caller: others(w.mia) }), log);
       const [item] = await itemsOf(t, w.x.id);
-      expect((await releaseWaiting(t, v.owner.id, v.x.id, SUBSCRIPTION, [{ id: item!.id, revision: 1 }], "release")).items[0]!.outcome).toBe("gone");
+      h.standings.set(v.x.id, SUBSCRIPTION);
+      expect((await releaseWaiting(t, v.owner.id, v.x.id, realSeam().seam, [{ id: item!.id, revision: 1 }], "release")).items[0]!.outcome).toBe("gone");
+      expect(await appError(t, () => releaseWaiting(t, v.owner.id, w.x.id, realSeam().seam, [{ id: item!.id, revision: 1 }], "release"))).toEqual([404, "not_found"]);
+      expect(await appError(t, () => releaseWaiting(t, v.owner.id, w.x.id, realSeam().seam, [], "release"))).toEqual([404, "not_found"]);
       expect((await release(t, w, null, [{ id: item!.id, revision: 1 }])).items[0]!.outcome).toBe("gone");
+      expect((await releaseWaiting(t, w.owner.id, w.x.id, undefined, [{ id: item!.id, revision: 1 }], "release")).items[0]!.outcome).toBe("gone");
       expect(await itemsOf(t, w.x.id)).toMatchObject([{ state: "open" }]);
+      expect((await t.query("select 1 from external_releases where agent_id in ($1, $2)", [w.x.id, v.x.id])).rowCount).toBe(0);
+    });
+  });
+
+  it("paused or deleted, read under the Agent's row: 让它处理 and a schedule tick are refused 409 agent_paused / agent_deleted, nothing written", async () => {
+    const w = await world();
+    await withExt(async (t) => {
+      await leaveWaiting(t, callOf(w, { seqs: [await say(t, w.g, w.mia.id)], caller: others(w.mia) }), log);
+      const [item] = await itemsOf(t, w.x.id);
+      await t.query("update agents set paused = true where principal_id = $1", [w.x.id]);
+      expect(await appError(t, () => release(t, w, SUBSCRIPTION, [{ id: item!.id, revision: 1 }]))).toEqual([409, "agent_paused"]);
+      expect(await appError(t, () => releaseAll(t, w, SUBSCRIPTION))).toEqual([409, "agent_paused"]);
+      await t.query("update agents set paused = false, deleted_at = now() where principal_id = $1", [w.x.id]);
+      expect(await appError(t, () => release(t, w, SUBSCRIPTION, [{ id: item!.id, revision: 1 }]))).toEqual([409, "agent_deleted"]);
+      expect(await appError(t, () => releaseAll(t, w, SUBSCRIPTION))).toEqual([409, "agent_deleted"]);
+      expect(await itemsOf(t, w.x.id)).toMatchObject([{ state: "open", run: null }]);
+      expect((await t.query("select 1 from external_releases where agent_id = $1", [w.x.id])).rowCount).toBe(0);
     });
   });
 
