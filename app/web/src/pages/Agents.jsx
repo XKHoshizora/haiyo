@@ -729,6 +729,21 @@ function DeleteModal({ agent, onClose }) {
   );
 }
 
+/**
+ * What the owner has seen of each Agent's 留言 pushes (`state.waitingNews`): per data layer (its `actions`; a new account is a new layer), per
+ * Agent, the count when its list was last open — kept beyond this page, so leaving it and coming back neither loses nor invents a 新.
+ */
+const waitingSeenBy = new WeakMap();
+/** The count seen of Agent `agentId`'s pushes; 0 when the store's count started again below it. */
+function waitingSeen(actions, agentId, news) {
+  const n = waitingSeenBy.get(actions)?.get(agentId) ?? 0;
+  return n > news ? 0 : n;
+}
+function markWaitingSeen(actions, agentId, news) {
+  if (!waitingSeenBy.has(actions)) waitingSeenBy.set(actions, new Map());
+  waitingSeenBy.get(actions).set(agentId, news);
+}
+
 function AgentDetail({ agent }) {
   const { state, dispatch, actions } = useStore();
   const up = useUp();
@@ -741,19 +756,18 @@ function AgentDetail({ agent }) {
   // 留言 is for a live external Agent of the local family (§8.4): a hosted assistant has none (fix round 1, finding 9).
   const external = agent.external ?? null;
   const waitingOn = live && external?.family === "local";
-  // 新 on the 留言 tab: a 留言 push came for this Agent since its list was last shown on this page (W1 carried K3). The list open is seen.
+  // 新 on the 留言 tab: a 留言 push came for this Agent since its list was last open (W1 carried K3). Only the list open advances what was
+  // seen, per Agent — opening the Agent's page does not (fix round 1, finding 11).
   const news = state.waitingNews?.[agent.id] ?? 0;
-  // (Per Agent: this page shows one Agent at a time, and an Agent first shown here has nothing new yet.)
-  const [seen, setSeen] = useState({ id: agent.id, n: news });
-  const seenNews = seen.id === agent.id ? seen.n : news;
+  const seenNews = waitingSeen(actions, agent.id, news);
   // The memory tab is for a live Agent: one deleted while it is open falls back to the profile, as a tab not offered does (so does 「别人」).
   const tab =
     (nav.agentTab === "memory" && !live) || (nav.agentTab === "others" && !othersOn) || (nav.agentTab === "waiting" && !waitingOn) ? "profile" : (nav.agentTab ?? "profile");
   const note = nav.agentNote?.agentId === agent.id ? nav.agentNote.text : null;
   const listShown = tab === "waiting" && waitingOn;
   useEffect(() => {
-    if (listShown || seen.id !== agent.id) setSeen({ id: agent.id, n: news });
-  }, [listShown, news, agent.id, seen.id]);
+    if (listShown) markWaitingSeen(actions, agent.id, news);
+  }, [listShown, news, agent.id, actions]);
   const waitingLabel = news > seenNews && !listShown ? (
     <>
       留言<span className="badge inline">新</span>

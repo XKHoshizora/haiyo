@@ -731,6 +731,23 @@ describe("the 留言 list (§8.4)", () => {
     expect(tab().textContent).toBe("留言");
   });
 
+  it("a 留言 that came before the Agent's page was opened still carries 新; leaving and coming back after the list was read, none (fix round 1, finding 11)", async () => {
+    fakeFetch({ [`GET ${WAITING}`]: listOf() });
+    const app = await openApp1();
+    await push(app.transport, { type: "waiting", agentId: AG1 });
+    await flush();
+    fireRail();
+    await flush();
+    await click(inList().getByText("小助手", { selector: ".row-name" }));
+    const tab = () => inMain().getByRole("tab", { name: /^留言/ });
+    expect(tab().textContent).toBe("留言新");
+    await click(tab());
+    expect(tab().textContent).toBe("留言");
+    // (Away to the profile tab and back: what was read stays read.)
+    await click(inMain().getByRole("tab", { name: "资料" }));
+    expect(tab().textContent).toBe("留言");
+  });
+
   it("a list read again that fails after a press offers 重新读取 (fix round 1, finding 4)", async () => {
     let fail = false;
     fakeFetch({
