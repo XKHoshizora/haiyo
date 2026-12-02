@@ -278,6 +278,9 @@ to boot because of a push key (a malformed Team or bundle id also turns the univ
 `ATTACHMENT_MAX_BYTES` (the largest file one upload may carry, default 1 GiB; 1 MiB to 5 GiB, and never more than
 `ATTACHMENT_QUOTA_BYTES`, else start-up fails naming both), `ATTACHMENT_QUOTA_BYTES` (attachment bytes one principal
 may store in all, default 20 GiB),
+`ATTACHMENTS_PER_MESSAGE` (the switch of several attachments in one message: `1`, the default — one file a message, the album
+route answers 409 `albums_unavailable` — or `10`, albums of 2 to 10 files; any other value stops the start; advertised by
+`GET /api/site`; set `10` only by the switch-on checklist under Deployment),
 `SWEEP_INTERVAL_MINUTES` (how often the server runs the attachment sweep, whole minutes, default 15, `0` turns it off, at most 1440),
 `UPLOAD_IDLE_TIMEOUT_MS` / `UPLOAD_TOTAL_TIMEOUT_MS` (an upload is cut off after this long without body bytes, default
 45 s, or in all, default 60 minutes; see Attachments), `HTTP_BODY_TIMEOUT_MS` (the body deadline, default 30 s: a request with a body must have arrived
@@ -459,6 +462,21 @@ words (the step-0 code searches text messages only, in the statement, and checks
 this (the service is one instance, deployed by hand): the operator keeps it. Rolling back to step 0 itself is safe —
 `/api/site` says `attachmentsPerMessage: 1`, there is no album route (404), and every reader handles the albums already
 stored. Step 0 changes nothing that exists: a one-file message is read, sent and serialised exactly as before.
+
+**Several attachments in one message: step 1 and the switch-on checklist.** Step 1 adds the album route
+(`POST /api/conversations/:id/albums`), the send fingerprint on both send routes, the crash-safe upload sweep with its expiry
+tombstones, and uploads at 200 an hour; it ships with `ATTACHMENTS_PER_MESSAGE` unset (1), where the album route answers 409
+`albums_unavailable` and nothing can store an album. Turning albums on, in this order:
+1. Step 0 has been deployed for at least **7 days** (a tab older than step 0 must have had time to be reloaded; the iOS shell's
+   web view keeps a page as such a tab).
+2. Step 1 is deployed (switch unset) and is the only code running.
+3. Set `ATTACHMENTS_PER_MESSAGE=10` and restart. The restart closes every socket; every signed-in tab reconnects and re-reads
+   `/api/site` (it assumes 1 until it has the answer).
+4. **From now on the rollback floor holds** (above): never run code older than step 0, even with the switch set back to 1 —
+   the stored albums stay. Rolling back to step 0, or setting the switch back to 1, is safe: the album route then 404s or
+   answers 409, and a step-1 tab gives its draft back after asking the sender's lookup whether its send was stored.
+Retiring the album's compatibility field `attachment` is not part of this list: only by a recorded decision, no earlier than
+30 days after switch-on and after the web ships a version check (design 2026-12-01 §3).
 
 **Rehearse before the deploy**, against the site's database, from where the take-back would be run:
 `node dist/cli.js migrate:down --name 076_others_reasoning` with NO confirmation flag must print what 076's Down removes and
@@ -667,11 +685,11 @@ Every error body is `{"error": "<snake_case_code>"}`, sometimes with details nex
 | 503 | `busy` | A database statement ran past its timeout (the pool's or a search's), no database connection was free in time (`DB_ACQUIRE_TIMEOUT_MS`), or the site-wide search cap is reached. Nothing was changed; try again later |
 
 Feature codes (`handle_taken`, `invalid_invite`, `already_member`, `request_not_pending`, Better Auth's
-`invalid_email_or_password`, …) are listed with their routes. Three are declared for several attachments in one message and
-answered by no route of this release (step 0; the album route of step 1 answers them, design 2026-12-01 §4.4): 400
-`attachment_unavailable` with `ids: [{"id", "state": "sent" | "expired" | "not_yours"}]` (the second exception to string details),
-409 `albums_unavailable`, and 409 `client_txn_reused` for a repeated key with a different payload (today answered only for a repeat
-you can no longer read, `POST /api/conversations/:id/messages`). An album as a run's newest message (design §6.2): its speaker, every
+`invalid_email_or_password`, …) are listed with their routes. Three belong to several attachments in one message (design
+2026-12-01 §4.4; Messages, `POST /api/conversations/:id/albums`): 400 `attachment_unavailable` with
+`ids: [{"id", "state": "sent" | "expired" | "not_yours"}]` (the second exception to string details), 409 `albums_unavailable`
+(the album route while the site allows one file a message), and 409 `client_txn_reused` — a repeated `clientTxn` whose
+message you can no longer read, or, while albums are on, whose request differs from the one it was stored for (both send routes). An album as a run's newest message (design §6.2): its speaker, every
 file's label and its whole caption must fit, or the run ends `context_too_small` as above. Every route can also answer 400, 403 (cross-site),
 503 and 500 as above; the route sections list what else it answers.
 
@@ -703,7 +721,7 @@ ones the route then refuses. Over a limit: 429 `rate_limited`. Only
 | `PUT` + `DELETE /api/blocks/:principalId` | 20 together | principal |
 | `POST /api/conversations` | 10 | principal |
 | `PATCH /api/conversations/:id`, `POST /api/conversations/:id/members`, `DELETE /api/conversations/:id/members/:principalId`, `PUT`, `DELETE /api/conversations/:id/avatar` | 20 together | principal |
-| `POST /api/conversations/:id/messages` | 120 | principal |
+| `POST /api/conversations/:id/messages` + `POST /api/conversations/:id/albums` | 120 together (an album is one send, whatever its number of files) | principal |
 | Replies started (each message that queues a reply of one of your Agents — yours, or anyone's or an Agent's in a group the Agent is in —, each call that waits for one of your Agents' replies under way, and `POST …/runs/retry`) | Counted for you in two lanes, under your account's lock (so exactly, also for messages to two of your Agents at the same moment) and not scaled by `RATE_LIMIT_SCALE`: 20 for the replies you called for yourself — your own lane: your messages to your Agents, in their conversations and in groups, your Agents' calls on each other that you are behind, retries (`AGENT_RUNS_PER_MINUTE`) — and 20 together for every reply someone else called for on your Agents (`AGENT_OTHERS_RUNS_PER_MINUTE`), so that others' mentions cannot use up your own minute. Each lane counts the replies started in the last minute (the stored runs); the others' lane also counts the calls of someone else's that wait for one of your Agents' replies under way, each as it was accepted (`deferred_calls.accepted_at`: a call is met by the minute as it is made, never later). A run is `own` when you called for it — yourself, or through an Agent's message you are behind — else `others` (a third lane, `proactive`, is for replies nobody called for — an Agent answering in a group unasked — and counts with `others` toward `AGENT_OTHERS_RUNS_PER_MINUTE`), and keeps its lane and its caller for ever (Agents and runs, One identity per reply). An Agent's message is the call of whoever called for the reply that posted it, unless that reply was its owner's own: then its owner's (Agents and runs, In a group); so a member's call that one of your Agents relays to another of yours is the member's, not yours. Neither lane nor caller is ever on the wire. Over the count of your own lane a message of yours starts no reply: the message is still sent, and a `failed` run with error `rate_limited` (retryable) is recorded instead, so you see it (`run` push, `GET …/run`, in a group `GET …/runs`) and can retry — it started nothing and is not counted; in a group one such run per Agent stands for every one of your mentions over the limit while it is the Agent's latest there and you have not dismissed it; a retry over it is 429. Your own call that waits for a reply under way is not held to your minute (it starts nothing now; the waiting calls are bounded, 8 per Agent and conversation). Someone else's call over the others' count starts nothing either — it is not queued, folded or left waiting — and no run records it: the one person it is for reads a line on their copy of the message (`refused`, reason `too_often`: Messages, `WireMessage`), the one outward result — you see nothing of it, nor do the other members. A reply queued later for calls that waited is not met by any minute again: each call was, as it was made. A reply that ended `model_gone` called nothing and is not counted either; and someone else's call on an Agent of yours whose model is not there to call (`modelUsable` false) starts no reply at all: a `failed` run with error `model_gone` is recorded at once (the group shows its one 暂时无法回复 line), not counted toward your minute — so such calls cannot crowd out calls on your other Agents — and counted toward the caller's own (below) | owner |
 | Calls on other people's Agents (a mention in a group that would start a reply of an Agent whose owner is someone else, made by a person or by an Agent's message they are behind: their own Agent's, or one relaying their call) | 5 together per person (`AGENT_CALLER_RUNS_PER_MINUTE`), counted under the caller's account lock, so exactly, and not scaled by `RATE_LIMIT_SCALE`: the replies they called for started in the last minute, and their calls that wait for a reply under way, each as it was accepted; calls on the caller's own Agents never count. It is met by EVERY such call as it is made — one that would start a reply, one that would be folded into a reply not begun yet (which is not counted), and one that would wait. Over it the mention starts nothing — no run, no `rate_limited` run, no notice to the group or to the Agent's owner (the message is sent as any), only one log line (Metrics in the log) and a line for the person the call is for on their copy of the message (`refused`, reason `too_often`: Messages, `WireMessage`): the sender of a person's message, or the person behind an Agent's relay (on the Agent's message; a relay nobody is behind records nothing). It is checked after the owner's number for others' use (Agents and runs, The owner's number for others' use) and before the owner's replies a minute | caller |
 | `GET /api/agents`, `GET /api/agents/:id`, `GET /api/providers`, `GET /api/conversations/:id/run`, `GET /api/conversations/:id/runs` | 120 together | principal |
@@ -712,7 +730,7 @@ ones the route then refuses. Over a limit: 429 `rate_limited`. Only
 | `GET /api/conversations/:id/whispers` | 120 (a budget of its own) | principal |
 | `POST /api/whispers/:id/accept` + `POST /api/whispers/:id/decline` | 30 together | principal |
 | `GET /api/conversations/:id/search` + `GET /api/search` | 30 together; at most 2 in progress per principal (429) and 4 site-wide (503 `busy`) | principal |
-| `POST /api/conversations/:id/attachments` | 60 per hour; at most 3 in progress | principal |
+| `POST /api/conversations/:id/attachments` | 200 per hour; at most 3 in progress, shared by all of your tabs (a 4th: 429 `{"error":"rate_limited","reason":"busy"}`). The slot is taken first and only an upload that holds one is counted toward the hour, so a `busy` refusal costs nothing of it; one refused later (too large, quota) is counted | principal |
 | `GET /api/sync` | 60 | principal |
 | `GET /api/conversations/:id` | 120 | principal |
 | `POST /api/sync/catchup` | 60 | principal |
@@ -2578,9 +2596,9 @@ gets. → 200 `{"siteModels": [{"id", "label", "tier": "free" | "paid", "vision"
 #### `GET /api/site`
 
 *Session: none.* → 200 `{"mailDelivered": boolean, "termsRequired": boolean, "attachmentsPerMessage": number}`.
-`attachmentsPerMessage`: how many files one message may carry on this server — this release answers `1` (a literal: it has no route
-that sends an album, so it never says more; design 2026-12-01 §3). A signed-in web reads it on every (re)connect of its sync layer
-and assumes 1 until it has an answer. `termsRequired`: whether registration asks
+`attachmentsPerMessage`: how many files one message may carry on this server — the switch `ATTACHMENTS_PER_MESSAGE`, `1` (the
+default: one file, sent by `POST …/messages`) or `10` (albums of 2 to 10 by `POST …/albums`; design 2026-12-01 §3). A signed-in web
+reads it on every (re)connect of its sync layer and on any refusal of the album route, and assumes 1 until it has an answer. `termsRequired`: whether registration asks
 for the terms, the privacy policy and the 18+ declaration (`LEGAL.required`; Accounts and sessions, Terms): the registration
 page shows its two boxes only when it is true; when this answer has not come or could not be read it shows none and lets
 the service decide (`POST /api/register` answers 400 `terms_required` when they were needed, and the page then shows them). `mailDelivered`: whether this site really delivers mail (`MAIL_MODE=resend`;
@@ -3150,9 +3168,15 @@ owner also removes their Agent.
   stop, removed, owner-only, paused), which stays quiet.
 - Retries: the same `clientTxn` again (same sender, same conversation) stores nothing and answers 200
   `{"message": <the stored message>, "duplicate": true}` — even if you could no longer send there now (you
-  must still be a member). The same
+  must still be a member) — provided the retry is the same request. The same
   `clientTxn` in another conversation is a new message there. 409 `client_txn_reused` when the message stored
-  under it is no longer visible to you (you left and were added again).
+  under it is no longer visible to you (you left and were added again), or — while albums are on (`ATTACHMENTS_PER_MESSAGE`
+  10; at 1 a repeat is answered as described first, whatever it carries) — when the retry differs from the request it was
+  stored for: each message keeps the sha-256 of `[text ?? "", ids, replyToSeq ?? null, [[id, start, length]…]]` (the text as
+  parsed — trimmed, the removals above; the file ids in order: none, `[attachmentId]`, or an album's `attachmentIds`; the picked
+  `mentions` as you sent them, ids lower-cased), so a different text, file, quote or picked mention under a used key is refused
+  and nothing is stored. A message stored before this rule (no fingerprint) is returned as before, whatever the retry carries.
+  A refused send stored nothing: its key is free for a corrected request.
 - Errors: 404 `not_found` (not a current member, closed, unknown), 403 `cannot_send` with `reason`
   `blocked` or `not_friends` (direct chats), 400 `invalid_request` (empty text without attachment, a
   `replyToSeq` you cannot see, an attachment that is not your unsent upload here), 400 `bad_mentions` (above).
@@ -3161,6 +3185,30 @@ owner also removes their Agent.
   group, so may a message whose mentions mean an Agent member (Mentions; Agents and runs, In a group).
 - Limit: 120 per minute. Pushes: `message` to every member who can see it; a reply it queues, `run` to that Agent's
   owner.
+
+#### `POST /api/conversations/:id/albums`
+
+*Session: required.* Sends 2 to 10 of your uploads as ONE `file` message, an album (design 2026-12-01 §4.2): its files in the
+order you give them, `text` its caption. One file, or none, is `POST …/messages` only.
+
+- While the site allows one file a message (`ATTACHMENTS_PER_MESSAGE` 1, `GET /api/site` `attachmentsPerMessage: 1`): 409
+  `albums_unavailable` to any request, nothing read or stored. A server without this route (step 0) answers 404.
+- Body (strict: an unknown key, `attachmentId` included, is 400): `clientTxn` (required, as for a send), `attachmentIds` (2–10
+  ids; ids are compared lower-cased, and an id given twice — also in another case — is 400 `invalid_request` before anything
+  else is done), `text` (optional caption, the rules of a caption above: may be empty or invisible), `replyToSeq`, `mentions`
+  (as for a send; checked against the caption).
+- All or nothing, in one transaction under the conversation's lock: every id must be your own upload in this conversation that
+  no message carries yet; the rows are locked in id order (two sends of the same files never deadlock; one waits and then
+  finds them sent). Otherwise 400 `{"error": "attachment_unavailable", "ids": [{"id", "state"}]}` — one entry per id that
+  could not be taken, in your order: `sent` (your upload here, already in a message), `expired` (your upload here that the
+  sweep deleted, for 7 days after: see Attachments, Unsent uploads — upload it again and send under the same key with only
+  those ids replaced), `not_yours` (unknown, someone else's, another conversation's: one answer, nothing about others' files
+  is told). Nothing is stored and nothing linked; the key stays free.
+- 201 `{"message": WireMessage, "duplicate": false}`: the album (Wire shapes, Albums) as you read it, `refused` as for a send.
+  Retries and 409 `client_txn_reused` exactly as for `POST …/messages` (one fingerprint rule for both routes). Other errors as
+  for a send: 404 `not_found`, 403 `cannot_send`, 400 `invalid_request` (a quote you cannot see), 400 `bad_mentions`.
+- It is one message: the trigger, the pushes and the unread count are those of one message, whatever its number of files; the
+  send budget is shared with `POST …/messages` (120 per minute together).
 
 #### `GET /api/conversations/:id/messages`
 
@@ -3223,11 +3271,13 @@ The rules (types, names, limits, deadlines, cleanup) are under Attachments below
 #### `POST /api/conversations/:id/attachments`
 
 *Session: required.* `multipart/form-data` with exactly one part, a file named `file`. → 201
-`{"id", "name", "size", "inline"}`; send it with `POST /api/conversations/:id/messages`.
+`{"id", "name", "size", "inline"}`; send it with `POST /api/conversations/:id/messages`, or with others as an album
+(`POST /api/conversations/:id/albums`).
 Errors: 404 `not_found` and 403 `cannot_send` exactly as for a send (checked before the body is read and
 again after it is stored), 400 `invalid_request` (any other shape, a broken or stalled body), 413
 `too_large` (over `ATTACHMENT_MAX_BYTES`, default 1 GiB) or `{"error":"too_large","reason":"quota"}` (over
-`ATTACHMENT_QUOTA_BYTES` stored, default 20 GiB), 429 `rate_limited` (60 per hour, 3 at once).
+`ATTACHMENT_QUOTA_BYTES` stored, default 20 GiB), 429 `{"error":"rate_limited","reason":"busy"}` (3 of your uploads already
+in progress, from any tab: not counted; try again when one ends) or 429 `rate_limited` (200 per hour).
 
 #### `GET /api/attachments/:id`
 
@@ -6212,7 +6262,8 @@ was stored — an upload that finishes after you were unfriended or removed is r
 server decides the type from the first bytes (the declared `Content-Type` and file name are ignored):
 `inline: true` only for PNG, JPEG, WebP and GIF. The name is for display only (NFC; path, control,
 bidi and zero-width characters removed; at most 120 characters; `file` when empty). Limits per
-principal: 60 uploads per hour and 3 at a time (429 `rate_limited`). The largest file one upload may carry is
+principal: 3 at a time, shared by all of their tabs (a 4th: 429 `rate_limited` with `reason: "busy"`, not counted), and 200
+uploads per hour counted once an upload holds one of the three (429 `rate_limited`). The largest file one upload may carry is
 `ATTACHMENT_MAX_BYTES` (default 1 GiB; allowed 1 MiB to 5 GiB, and never more than `ATTACHMENT_QUOTA_BYTES`): over
 it 413 `too_large`, enforced while streaming. Each person may store `ATTACHMENT_QUOTA_BYTES` of attachments in all
 (default 20 GiB), sent or not (413 `{"error": "too_large", "reason": "quota"}`). An upload is cut off after
@@ -6227,7 +6278,8 @@ signed-out upload cannot keep a connection busy.
 **Send.** `POST /api/conversations/:id/messages {"attachmentId": "…", "text"?: "caption", "clientTxn": "…"}`
 makes a `file` message (caption 0–8000 characters, the rules of message text — bidi overrides and isolates
 removed, control characters other than tab and line breaks refused — except that it may be empty or invisible). The attachment must be your own upload in this
-conversation that no message carries yet (400 otherwise); each upload can be sent once.
+conversation that no message carries yet (400 otherwise); each upload can be sent once. Two to ten uploads go in one message
+through `POST /api/conversations/:id/albums` (Messages), all or none.
 
 **Download.** `GET /api/attachments/:id` serves the bytes iff a message carrying the attachment is
 visible to you now (the same rule as for reading the message); everything else — unknown, never sent
@@ -6245,8 +6297,12 @@ its own process (the service is one process by design): once a minute after star
 `SWEEP_INTERVAL_MINUTES` (default 15; `0` disables it). Runs never overlap, a failing run is logged at warn
 and the next one still happens, and one info line (counts) is logged per run that deleted something. The
 timer stops on shutdown. `npm run attachments:sweep:prod -- [--older-than <minutes>]` runs the same sweep by
-hand (default 60). Send an upload within that time. A blob that cannot be deleted keeps its
-row and is retried on the next sweep.
+hand (default 60). Send an upload within that time. Each unsent upload is retired in its own transaction that
+share-locks its conversation and uploader (the rows a send locks first), passes over a row a send holds, records the blob as
+possibly unreferenced (`pending_blobs`, below), writes a tombstone (`attachment_expiries`: an album's send then answers that id
+`expired`) and deletes the row, and commits; only then is the blob deleted. So no row that a send can claim ever points at
+missing bytes: a crash or a failed delete after the commit leaves a held blob, deleted by the same sweep once past the upload
+deadline. Tombstones older than 7 days are deleted by the sweep (the id then reads `not_yours`).
 
 **Blobs nothing references.** Every blob key (attachment or avatar) is recorded in `pending_blobs`, and
 committed, before its bytes are written; the record is deleted in the transaction that makes a row
