@@ -8,7 +8,7 @@ import type { Built, QueueClamp } from "../src/errands/basis.ts";
 import { oweFinals, postTurn, runEnded } from "../src/errands/engine.ts";
 import { loadReport } from "../src/errands/loaders.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
-import { addReport, endErrand, oweds, queueSummary, queueTurn, readErrand, settleErrand, takeOwed } from "../src/errands/store.ts";
+import { addReport, endErrand, oweds, queueSummary, queueTurn, readErrand, refuseOwed, settleErrand, takeOwed } from "../src/errands/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
@@ -68,10 +68,10 @@ type Thread = SeededErrand & { s: string; a: Actor; b: Actor; seqs: number[] };
  * A cross-owner thread of A's X with B's Y, `open`, X next at 1/1: X's opening then `lines` alternating Y, X, Y … (the opening is
  * LINES-free: "你好。"). Nothing owed, no run.
  */
-async function thread(tag: string, lines: readonly string[] = [LINES[0]]): Promise<Thread> {
+async function thread(tag: string, lines: readonly string[] = [LINES[0]], o: { sameOwner?: boolean } = {}): Promise<Thread> {
   const a = await signUp(app, `r1a_${tag}`);
-  const b = await signUp(app, `r1b_${tag}`);
-  const seeded = await seedErrand(app, { a, b, state: "open", nextSide: "target" });
+  const b = o.sameOwner ? a : await signUp(app, `r1b_${tag}`);
+  const seeded = await seedErrand(app, { a, ...(o.sameOwner ? {} : { b }), state: "open", nextSide: "target" });
   const s = seeded.s!;
   await withModel([seeded.x, seeded.y], FAST);
   const seqs = [await say(s, seeded.x, "你好。", `errand:${seeded.errand.id}:opening`)];
@@ -102,6 +102,8 @@ const reportsOf = async (errandId: string) =>
   (await db.query<{ side: string; kind: string; text: string; upto: string }>("select side, kind, text, upto_seq::text as upto from errand_reports where errand_id = $1 order by n", [errandId])).rows;
 const linesOf = async (errandId: string) =>
   (await db.query<{ owner_id: string; code: string }>("select owner_id, code from errand_deliveries where errand_id = $1 and kind = 'line' order by created_at, id", [errandId])).rows;
+/** A test that leaves a run of its errand queued (an outcome it asserts, not runs) drops it: the next test's worker would take it first. */
+const dropQueued = (errandId: string) => db.query("update agent_runs set status = 'cancelled', finished_at = now() where errand_id = $1 and status = 'queued'", [errandId]);
 const requestOf = (g: ScriptedGateway, i: number) => JSON.stringify({ system: g.calls[i]!.system, messages: g.calls[i]!.messages });
 
 describe("R1: loadReport(side, whole)", () => {
@@ -148,6 +150,7 @@ describe("R1: X's final by obligation (lifted)", () => {
     });
     expect(q?.errand.step).toBe("final");
     expect((await runsOf(t0.errand.id)).at(-1)!.covers).toBe(String(e.endSeq));
+    await dropQueued(t0.errand.id);
   });
 
   test("paged: each page one call carrying the running summary as X's own earlier answer; only the last call's text is the report", async () => {
@@ -206,6 +209,29 @@ describe("R1: X's final by obligation (lifted)", () => {
     expect((await reportsOf(t0.errand.id)).map((x) => x.text)).toEqual(["最后的转述"]);
   });
 
+  test("the owner's press, paged: a page posted then lost continues as the owner's own run (its obligation, refused, still stands)", async () => {
+    const t0 = await thread("presslost", LINES.slice(0, 3));
+    const first = await settledFinal(t0);
+    await db.query("update agent_runs set status = 'failed', error = 'no_quota', finished_at = now() where id = $1", [first]);
+    expect(await db.tx((t) => refuseOwed(t, first))).toBe(true);
+    const pressed = await db.tx(async (t) => {
+      await lockConversation(t, t0.s);
+      return queueSummary(t, t0.errand.id, "initiator");
+    });
+    const press = pressed!.run.id;
+    await db.query("update agent_runs set status = 'running', started_at = now(), errand_basis = '摘要一', errand_thread_seq = $2 where id = $1", [press, t0.seqs[1]]);
+    await recoverRuns(db, config({ stepThreadWeight: 22 }), log, () => new Date(), LIFTED);
+    const runs = await runsOf(t0.errand.id);
+    expect(runs.map((x) => [x.status, x.lane, x.caller_id, x.covers])).toEqual([
+      ["failed", "own", t0.a.id, runs[0]!.covers],
+      ["failed", "own", t0.a.id, runs[0]!.covers],
+      ["queued", "own", t0.a.id, runs[0]!.covers],
+    ]);
+    // Still refused (the button stays until a final is written).
+    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.refusedAt !== null])).toEqual([["final", true]]);
+    await dropQueued(t0.errand.id);
+  });
+
   test("an empty suffix never suppresses a final: an interim covered everything, the final is still written, from the opening", async () => {
     const t0 = await thread("empty", [LINES[0]]);
     await db.tx((t) => addReport(t, { errandId: t0.errand.id, side: "initiator", kind: "interim", text: "进展", uptoSeq: t0.seqs.at(-1)! }));
@@ -260,6 +286,35 @@ describe("R1: X's final by obligation (lifted)", () => {
       } else {
         expect(r.gateway.calls.length).toBe(0);
         expect(await reportsOf(t0.errand.id)).toEqual([]);
+      }
+    }
+  });
+
+  test("an ending at a run's end (Y's answer unpaid: money) owes X's final at end_seq and queues it; clamped, nothing but the ending", async () => {
+    for (const [tag, built] of [["moneyL", LIFTED], ["moneyC", CLAMPED]] as const) {
+      // (Same owner: Y's answer is A's own run, refused by A's points — `no_quota`, as errands-b-post has it.)
+      const t0 = await thread(tag, [], { sameOwner: true });
+      await db.query("update errands set initiator_turns = 1, target_turns = 0, thread_seq = 1, next_side = 'target' where id = $1", [t0.errand.id]);
+      const q = await db.tx(async (t) => {
+        await lockConversation(t, t0.s);
+        return queueTurn(t, t0.errand.id, "target", "answer", LIFT20);
+      });
+      expect(q).not.toBe("deferred");
+      await withModel([t0.y], PAID);
+      const r = rig(built);
+      expect(await r.worker.runOnce()).toBe(true);
+      expect((await runsOf(t0.errand.id)).map((x) => [x.status, x.error])[0]).toEqual(["failed", "no_quota"]);
+      const e = (await readErrand(db, t0.errand.id))!;
+      expect([e.state, e.endReason, e.endCause, e.endSide, e.endSeq]).toEqual(["ended", "unavailable", "money", "target", t0.seqs[0]]);
+      const runs = await runsOf(t0.errand.id);
+      if (built === LIFTED) {
+        expect(runs.map((x) => [x.status, x.errand_report, x.covers])).toEqual([
+          ["failed", null, runs[0]!.covers],
+          ["queued", "final", String(e.endSeq)],
+        ]);
+        await dropQueued(t0.errand.id);
+      } else {
+        expect(runs.map((x) => x.status)).toEqual(["failed"]);
       }
     }
   });

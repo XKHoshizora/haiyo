@@ -395,10 +395,8 @@ export async function reportEnded(
   const cause = causeOf(end, run.step);
   const final = run.report === "final";
   if (cause === "money" && final) {
-    const before = await t.query("select 1 from errand_owed where errand_id = $1 and side = 'initiator' and kind = 'final' and refused_at is not null", [e.id]);
-    if ((await refuseOwed(t, run.id)) && (before.rowCount ?? 0) === 0) {
-      await addDelivery(t, { errandId: e.id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: "no_summary" });
-    }
+    // (A line is delivered once per errand, owner and code — store.ts `addDelivery` — so a refusal of the owner's press says nothing more.)
+    if (await refuseOwed(t, run.id)) await addDelivery(t, { errandId: e.id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: "no_summary" });
     return { queued: await owedOfX(), ended: null };
   }
   // (An ended errand's final that cannot run for another cause: the ending's line stands, no `done` line.)
