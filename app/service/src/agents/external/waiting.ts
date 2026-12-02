@@ -367,9 +367,10 @@ async function lockShown(t: Tx, agentId: string, ownerId: string, shown: readonl
 
 /**
  * Item `it` (locked, open) taken at the revision `shown`: the calls the act covers (≤ that revision, the newest 20, ascending), the item
- * moved to `state`, and the later calls moved to a new open item of the same key (revision 1). Null when it covers no call.
+ * moved to `state`, and the later calls moved to a new open item of the same key (revision 1). Null when it covers no call. `upTo`: the
+ * item's newest call at the act, asked or not — what a release's run is shown (its history), apart from what it is asked.
  */
-async function takeShown(t: Tx, it: ItemRow, shown: number, state: "claimed" | "dismissed"): Promise<number[] | null> {
+async function takeShown(t: Tx, it: ItemRow, shown: number, state: "claimed" | "dismissed"): Promise<{ asked: number[]; upTo: number } | null> {
   // Ordered by the bigint column (`c.seq`), never by the text it is read as: 100 comes after 99.
   const { rows } = await t.query<{ seq: string; revision: number }>("select c.seq::text as seq, c.revision from external_waiting_calls c where c.item_id = $1 order by c.seq", [it.id]);
   const covered = rows.filter((c) => c.revision <= shown).map((c) => Number(c.seq));
@@ -388,7 +389,7 @@ async function takeShown(t: Tx, it: ItemRow, shown: number, state: "claimed" | "
     );
     await t.query("update external_waiting_calls set item_id = $2, revision = 1 where item_id = $1 and seq = any($3::bigint[])", [it.id, moved.rows[0]!.id, later]);
   }
-  return asked;
+  return { asked, upTo: Number(rows.at(-1)!.seq) };
 }
 
 /**
@@ -434,12 +435,18 @@ export async function releaseWaiting(
       out.push({ id: s.id, outcome: "expired", runId: null });
       continue;
     }
-    const asked = await takeShown(t, it, s.revision, "claimed");
-    if (asked === null) {
+    const taken = await takeShown(t, it, s.revision, "claimed");
+    if (taken === null) {
       out.push({ id: s.id, outcome: "stale", runId: null });
       continue;
     }
-    await t.query("insert into external_release_items (release_id, item_id, revision, seqs) values ($1, $2, $3, $4::bigint[])", [release, it.id, s.revision, asked]);
+    await t.query("insert into external_release_items (release_id, item_id, revision, seqs, covers_seq) values ($1, $2, $3, $4::bigint[], $5)", [
+      release,
+      it.id,
+      s.revision,
+      taken.asked,
+      taken.upTo,
+    ]);
     const run = await startRelease(t, it.id);
     if (run !== null) queued.push(run);
     out.push({ id: s.id, outcome: run === null ? "pending" : "queued", runId: run?.run.id ?? null });
@@ -487,8 +494,8 @@ export async function dismissWaiting(t: Tx, ownerId: string, agentId: string, sh
  * revision shown, signed by the owner who released). The caller holds the conversation's row.
  */
 async function startRelease(t: Tx, itemId: string): Promise<Announced | null> {
-  const { rows } = await t.query<ItemRow & { release_id: string; shown: number; authorised: string[]; act: ReleaseAct; signer: string }>(
-    `select ${ITEM_COLUMNS}, ri.release_id, ri.revision as shown, ri.seqs::text[] as authorised, rl.act, rl.owner_id as signer
+  const { rows } = await t.query<ItemRow & { release_id: string; shown: number; authorised: string[]; up_to: string; act: ReleaseAct; signer: string }>(
+    `select ${ITEM_COLUMNS}, ri.release_id, ri.revision as shown, ri.seqs::text[] as authorised, ri.covers_seq::text as up_to, rl.act, rl.owner_id as signer
        from external_waiting w
        join external_release_items ri on ri.item_id = w.id and ri.run_id is null
        join external_releases rl on rl.id = ri.release_id
@@ -510,7 +517,8 @@ async function startRelease(t: Tx, itemId: string): Promise<Announced | null> {
   const askers: Askers = calls.rows.every((c) => c.askers === null) ? null : [...new Set(named)];
   const caller: Caller = { id: it.sender_id, lane: it.lane };
   const agent = { id: it.agent_id, ownerId: it.owner_id };
-  const covers = Math.max(...seqs);
+  // Shown through the item's newest call at the press (a later call still waiting stays in its history, unasked); asked exactly `seqs`.
+  const covers = Math.max(Number(it.up_to), ...seqs);
   const errand = errandOf(it);
   let run: Announced;
   if (errand === null) run = await queueRun(t, agent, it.conversation_id, covers, triggeredBy, caller, askers, seqs);

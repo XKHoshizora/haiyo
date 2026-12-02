@@ -400,6 +400,8 @@ describe("让它处理: exactly the items shown at the revisions shown, as the o
       await leaveWaiting(t, callOf(w, { seqs: [b], caller: others(w.mia) }), log);
       const out = await release(t, w, SUBSCRIPTION, [{ id: shown.id, revision: shown.revision }]);
       expect((await runOf(t, out.queued[0]!.run.id)).asks.map((x) => [x.seq, x.rev])).toEqual([[a, 1]]);
+      // Asked a alone, but SHOWN through b: the call still waiting stays in the run's history (the ask is narrowed, never the context).
+      expect(await runOf(t, out.queued[0]!.run.id)).toMatchObject({ calls: [a], covers: b });
       // What the act is recorded as authorising, and what the claimed item asks: a alone.
       expect((await t.query("select revision, seqs::int[] as seqs from external_release_items where item_id = $1", [shown.id])).rows).toEqual([{ revision: 1, seqs: [a] }]);
       expect((await itemsOf(t, w.x.id))[0]!.seqs).toEqual([a]);
@@ -487,7 +489,7 @@ describe("让它处理: exactly the items shown at the revisions shown, as the o
       expect(await throwsWith(t, () => raw(run, w.g, b, 1))).toMatch(evidence);
       // A release of the forged run's own at revision 1 of a: another revision, or another act, refused; its own pair taken.
       const rel = (await t.query<{ id: string }>("insert into external_releases (owner_id, agent_id, act) values ($1, $2, 'release') returning id", [w.owner.id, w.x.id])).rows[0]!.id;
-      await t.query("insert into external_release_items (release_id, item_id, revision, seqs, run_id) values ($1, $2, 1, array[$3::bigint], $4)", [rel, item!.id, a, forged]);
+      await t.query("insert into external_release_items (release_id, item_id, revision, seqs, covers_seq, run_id) values ($1, $2, 1, array[$3::bigint], $3, $4)", [rel, item!.id, a, forged]);
       expect(await throwsWith(t, () => raw(forged, w.x.conversationId, a, 2))).toMatch(evidence);
       expect(await throwsWith(t, () => raw(forged, w.x.conversationId, a, 1, "owner_schedule"))).toMatch(evidence);
       expect(await throwsWith(t, () => raw(forged, w.x.conversationId, a, 1))).toBeNull();

@@ -301,7 +301,7 @@ async function releasedFor(t: Tx, w: World, runId: string, seq: number, rev: num
     )
   ).rows[0]!.id;
   const release = (await t.query<{ id: string }>("insert into external_releases (owner_id, agent_id, act) values ($1, $2, 'release') returning id", [w.owner.id, w.x.id])).rows[0]!.id;
-  await t.query("insert into external_release_items (release_id, item_id, revision, seqs, run_id) values ($1, $2, $3, array[$4::bigint], $5)", [release, item, rev, seq, runId]);
+  await t.query("insert into external_release_items (release_id, item_id, revision, seqs, covers_seq, run_id) values ($1, $2, $3, array[$4::bigint], $4, $5)", [release, item, rev, seq, runId]);
 }
 const age = (t: Tx, id: string, secs: number) => t.query("update agent_runs set created_at = now() - make_interval(secs => $2) where id = $1", [id, secs]);
 const fail = (t: Tx, id: string) => t.query("update agent_runs set status = 'failed', error = 'agent_lost', finished_at = now() where id = $1", [id]);

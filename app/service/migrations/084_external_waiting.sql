@@ -109,7 +109,12 @@ create table external_release_items (
   -- The revision the owner was shown, and exactly the calls of it the act authorises (≤ that revision, newest 20).
   revision integer not null check (revision >= 1),
   seqs bigint[] not null check (cardinality(seqs) between 1 and 20),
+  -- What its run is SHOWN (`agent_runs.covers_seq`), apart from what it is asked: through the item's newest call at the press, so a call
+  -- that came after the revision shown — still waiting, not asked — stays in the history the Agent reads (§2.3: the ask is narrowed,
+  -- never the context).
+  covers_seq bigint not null,
   run_id uuid references agent_runs (id) on delete set null,
+  check (covers_seq >= all (seqs)),
   primary key (release_id, item_id)
 );
 create unique index external_release_items_run_idx on external_release_items (run_id) where run_id is not null;
