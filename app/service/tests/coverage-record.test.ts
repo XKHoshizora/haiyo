@@ -339,6 +339,36 @@ describe("the coverage record", () => {
     expect([read.status, read.json.message.coverage]).toEqual([200, { n: 203, shown: 0, truncated: 0, reasons: { budget: 203 } }]);
   });
 
+  // T4 part 4, item B (rereview): the files of the run's addressed calls are its assignment's (`call_seqs`, the same for every attempt),
+  // never bounded by an Agent message among what is read — a failed attempt's acknowledgement included.
+  it("a retry after an acknowledgement then a failure records the same files as the attempt did — an addressed single file older than the first 200 rows included — and its reply says the same line", async () => {
+    const { owner, conv } = await owned("recackretry", "tiny");
+    const id = await upload(owner, conv, "old.bin", Buffer.from([0, 1, 2, 0xff, 0]));
+    const sent = await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { attachmentId: id, clientTxn: `cr${++txn}` });
+    expect(sent.status).toBe(201);
+    const seq = sent.json.message.seq as number;
+    await lines(conv, owner, 200);
+    expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text: "好了，回答吧", clientTxn: `cr${++txn}` })).status).toBe(201);
+    const expected = [{ seq, senderId: owner.id, n: 1, items: [{ i: 1, id, state: "omitted", reason: "budget" }] }];
+    // Attempt 1: it says something before a tool call (posted at once: the acknowledgement), then its next round fails.
+    gateway.callTools([{ name: "current_time", input: {} }], { text: "我看一下。" }).fail("provider_unavailable", { status: 502 });
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const failed = await latestRunId(db, conv);
+    expect((await db.query<{ status: string }>("select status from agent_runs where id = $1", [failed])).rows[0]!.status).toBe("failed");
+    expect(await recordOf(conv)).toEqual(expected);
+    const ack = await db.query<{ body: { ack?: boolean } }>("select m.body from messages m join agents a on a.principal_id = m.sender_id where m.conversation_id = $1", [conv]);
+    expect(ack.rows.map((r) => r.body.ack)).toEqual([true]);
+    // The retry: the acknowledgement stands and is read with the turn; the assignment is the same, and so is the record.
+    expect((await api(app, owner, "POST", `/api/conversations/${conv}/runs/retry`, { runId: failed })).status).toBe(201);
+    gateway.reply("好。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(await latestRunId(db, conv)).not.toBe(failed);
+    expect(await recordOf(conv)).toEqual(expected);
+    const reply = (await db.query<{ seq: string }>("select seq::text as seq from messages where client_txn = $1", [await latestRunId(db, conv)])).rows[0]!.seq;
+    const read = await api(app, owner, "GET", `/api/conversations/${conv}/messages/${reply}`);
+    expect([read.status, read.json.message.coverage]).toEqual([200, { n: 1, shown: 0, truncated: 0, reasons: { budget: 1 } }]);
+  });
+
   it("a late reply of the Agent's on the first page, to a message before what is kept, does not stop the second page recovering the turn's unread albums", async () => {
     const { owner, conv } = await owned("reclate", "tiny");
     // The Agent's reply to the owner's first line…

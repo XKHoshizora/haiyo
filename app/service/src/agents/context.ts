@@ -670,8 +670,8 @@ function askedOf(f: AskRow, asked: boolean): AskedFacts {
  * report shows its own text only, as a quote the Agent cannot see does): a report is inert, never the Agent's own words to a later
  * run (errands; it returns only inside a replayed `ask_agent` call, B11).
  * `more`: as many as `limit` (there may be older ones).
- * `unread` (the Agent's own conversation, a run that answers its owner, no reply of the Agent's kept yet — one read that answered a
- * message before the oldest seq read is not kept): when the page is full, the
+ * `unread` (the Agent's own conversation, a run that answers its owner; whatever of the Agent's is read — T4 part 4, item B): when the
+ * page is full, the
  * same statement gives the owner's file messages the run was addressed (`ContextRun.addressed`) older than it (`unreadSql`, on its oldest row) — every one,
  * however many — for the coverage record of a reading that stops here (`loadContext`). No statement more, for any turn.
  */
@@ -973,15 +973,16 @@ export async function loadContext(
   let oldest = Number.POSITIVE_INFINITY;
   let more = true;
   let before: number | null = null;
-  // In its own conversation, a reading that stops at the budget with no reply of the Agent's kept may leave part of the current turn
-  // unread: what of it carries files is recorded too, as the budget's (design 2026-12-01 §6.2) — given by the page that stops (`loadPage`
+  // In its own conversation, a reading that stops at the budget may leave calls of the run unread: what of them carries files is
+  // recorded too, as the budget's (design 2026-12-01 §6.2) — given by the page that stops (`loadPage`
   // `unread`), so no turn, with files or without, makes a statement more. Not for a run that answers no call: it records nothing.
   let unreadTurn: AttachmentCoverage | null = null;
   while (more) {
     // A group's latest `maxMessages` are one page, read whatever the budget; what is older is not read: it counts as
-    // more left unread. The page asks for the unread turn while no reply of the Agent's falls within what is kept so far (answering at or
-    // after the oldest seq read): a late reply on an earlier page that answered a message before it is not kept, and stops nothing.
-    const asks = run.group === null && run.answersNoCall !== true && !loaded.some((l) => l.entry.role === "assistant" && l.answers >= oldest);
+    // more left unread. Every page asks for the unread files of the run's addressed calls (`unreadSql`: its assignment, `call_seqs`, the
+    // same for every attempt), whatever of the Agent's is read with it — a reply, a notice, or a failed attempt's acknowledgement a
+    // retry reads (T4 part 4, item B): the seqs bound it, never an Agent message.
+    const asks = run.group === null && run.answersNoCall !== true;
     const page = await loadPage(q, run, from, before, run.group === null ? PAGE : run.group.maxMessages, null, asks);
     loaded.push(...page.loaded);
     unreadTurn = page.unread;
@@ -1066,8 +1067,9 @@ export async function loadContext(
     if (found) attachments.set(fileKey(seq, a.id), found);
   }
   const places = ordered.map((l) => l.answers);
-  // What the stopping page found unread counts only when no reply of the Agent's is among what is kept (the turn reaches past it).
-  const turnUnread = more && !kept.some((l) => l.entry.role === "assistant") ? (unreadTurn ?? []) : [];
+  // What the stopping page found unread of the run's addressed calls: every one older than what is read (item B: an Agent message kept,
+  // such as the acknowledgement a retry reads, removes none of them).
+  const turnUnread = more ? (unreadTurn ?? []) : [];
   // The calls whose files the line keeps from the model, each once, oldest first: recorded, never shown (`LoadedContext.hidden`).
   const hidden: AttachmentCoverage = [...new Map(kept.flatMap((l) => (l.hidden === null ? [] : [[l.seq, l.hidden] as const]))).entries()]
     .sort(([a], [b]) => a - b)
