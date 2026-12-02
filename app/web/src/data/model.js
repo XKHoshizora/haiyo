@@ -56,6 +56,7 @@
 import { isMemoryLanguage } from "./memoryLanguages.js";
 import { mentionsIn } from "./mentions.js";
 import { reportedOf } from "./reported.js";
+import { lostFilesText } from "./uploadErrors.js";
 
 /**
  * Conversations whose Agents' replies are held per Agent (`groupRuns`) and whose others' Agents lose their private fields: a group, and a
@@ -1072,20 +1073,24 @@ export function replaceAlbumIds(state, clientTxn, replaced) {
 /**
  * A refused album goes back to its (empty) composer: its files as chips (uploaded, with their ids), its quote, its caption and picked
  * mentions (`refills`, as a refused text's), and the unsent entry goes. With a refusal's `ids`: a file sent elsewhere or not mine is
- * left out; an expired one comes back failed, to be uploaded again from the file kept.
+ * left out; an expired one comes back failed, to be uploaded again from the file kept — `kept(key)` says whether it still is. One whose
+ * file is no longer kept (let go at a sign-out, or never held since a reload) cannot go up again: it is left out too, and the composer's
+ * line says how many must be picked again (finishing T7, F1).
  */
-export function refillAlbum(state, clientTxn) {
+export function refillAlbum(state, clientTxn, kept = () => true) {
   const p = state.pending[clientTxn];
   if (!p?.attachments || p.status !== "failed") return state;
   const refused = new Map((p.error?.ids ?? []).map((x) => [x.id, x.state]));
+  const lost = p.attachments.filter((a) => refused.get(a.id) === "expired" && !kept(a.key)).length;
   const items = p.attachments
-    .filter((a) => refused.get(a.id) !== "sent" && refused.get(a.id) !== "not_yours")
+    .filter((a) => refused.get(a.id) !== "sent" && refused.get(a.id) !== "not_yours" && !(refused.get(a.id) === "expired" && !kept(a.key)))
     .map((a) =>
       refused.get(a.id) === "expired"
         ? { key: a.key, name: a.name, size: a.size, mime: a.mime ?? null, thumb: a.thumb ?? null, status: "failed", progress: 0, id: null, inline: false, error: { code: "expired", reason: null, status: 0 } }
         : { key: a.key, name: a.name, size: a.size, mime: a.mime ?? null, thumb: a.thumb ?? null, status: "done", progress: 1, id: a.id, inline: Boolean(a.inline), error: null },
     );
-  return refillWith(state, p, items);
+  const next = refillWith(state, p, items);
+  return lost > 0 ? setStagedNotice(next, p.conversationId, lostFilesText(lost)) : next;
 }
 
 /** The unsent entry `p` goes back to its composer: `items` as chips after those staged, its quote, its caption and picked mentions. */

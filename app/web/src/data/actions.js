@@ -434,6 +434,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       }
     }
   };
+  /** Whether the file of chip `key` is still held here (a sign-out lets every one go). */
+  const keptFile = (key) => stagedFiles.has(key);
   /** The keys a chip or an unsent album still holds. */
   const heldKeys = () => {
     const model = getModel();
@@ -703,7 +705,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     const result = albumFailed(clientTxn, conversationId, token, error);
     if (result.ok) return result;
     if (found.error || lostAnswer(error) || !composerEmpty(getModel(), conversationId)) return result;
-    setModel(refillAlbum(getModel(), clientTxn));
+    setModel(refillAlbum(getModel(), clientTxn, keptFile));
     if (albumsOff(error)) setModel(setStagedNotice(getModel(), conversationId, ALBUMS_OFF_REFILL_TEXT));
     sweepFiles();
     return { ...result, refilled: true };
@@ -765,7 +767,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     if (found.message) return { ...albumSent(clientTxn, found.message), sent: true };
     if (found.error) return { ok: false, error: found.error };
     if (!composerEmpty(getModel(), p.conversationId)) return { ok: false, error: dropped("composer_busy") };
-    setModel(refillAlbum(getModel(), clientTxn));
+    setModel(refillAlbum(getModel(), clientTxn, keptFile));
     sweepFiles();
     return { ok: true };
   }

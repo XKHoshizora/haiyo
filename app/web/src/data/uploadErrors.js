@@ -66,6 +66,8 @@ export function albumRefusalText(error) {
 
 /** Said when a refused album came back into the composer whole (the route is off here, or not there). */
 export const ALBUMS_OFF_REFILL_TEXT = "暂时不能一次发多个附件，内容都还在";
+/** Said when a refused album came back without files that expired and are no longer kept here (a sign-out let them go): pick them again. */
+export const lostFilesText = (n) => `${n} 个附件已失效，请重新选择文件`;
 /** Said where 2+ files are staged and the site allows one file a message. */
 export const ONE_FILE_ONLY_TEXT = "现在一条消息只能带 1 个附件";
 /** Said when more files were picked than one message may carry. */

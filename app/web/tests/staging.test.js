@@ -797,3 +797,25 @@ describe("fix round 1", () => {
     expect(env.last(D1)).toMatchObject({ status: "failed", failure: "暂时不能一次发多个附件，内容都还在" });
   });
 });
+
+// ───────── finishing T7 and T8 (the re-reviews' BLOCK findings left open)
+
+describe("finishing", () => {
+  it("A after a sign-out and back, 编辑 never gives back an expired file as if it could go up again: it is left out, and a line says so", async () => {
+    const env = await loaded({ sendAlbum: vi.fn() });
+    const files = await stagedDone(env, D1, ["a", "b", "c"]);
+    const ids = [
+      { id: files[0].id, state: "sent" },
+      { id: files[2].id, state: "expired" },
+    ];
+    env.api.sendAlbum.mockRejectedValueOnce(apiError(400, "attachment_unavailable", null, { ids }));
+    await env.actions.sendStaged(D1, "看");
+    env.layer.stop();
+    env.layer.start();
+    await settle();
+    await expect(env.actions.reviseFailed("tx-1")).resolves.toMatchObject({ ok: true });
+    expect(env.staged(D1).items.map((i) => [i.name, i.status])).toEqual([["b", "done"]]);
+    expect(env.staged(D1).notice).toMatchObject({ text: "1 个附件已失效，请重新选择文件" });
+    expect(env.view().refills[D1]).toMatchObject({ text: "看" });
+  });
+});
