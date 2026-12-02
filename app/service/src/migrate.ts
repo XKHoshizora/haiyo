@@ -26,7 +26,7 @@ export async function runMigrations(databaseUrl: string, opts: { quiet?: boolean
 /**
  * What a migration's Down removes, in words an operator can weigh before running it (`migrate:down` prints it). Declared for the
  * migrations a deploy may have to take back (ring 1a's three, 074 to 076, deploy together, and 073 under them; 077 and 078, the
- * limits redesign's; 079 and 080, the errands'; 083 and 084, the external Agents' asks and 留言); for any other the operator is told to read the
+ * limits redesign's; 079 and 080, the errands'; 083, 084 and 085, the external Agents' asks, 留言 and billing); for any other the operator is told to read the
  * file's Down.
  */
 export const DOWN_REMOVES: Readonly<Record<string, string>> = {
@@ -50,6 +50,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "083's Down drops the tables external_run_asks, external_run_asks_left and external_deferred_asks (with their guard triggers and functions): who authorised each external Agent's run, what it was asked to answer, which of its asks left it as a 留言, and the authority of each call waiting for an external Agent are lost for good. Nothing of any other table changes. It must be undone before 080 can be.",
   "084_external_waiting":
     "084's Down drops the tables external_waiting, external_waiting_notices and external_releases (with their guard triggers and functions), and the trigger external_run_asks_release_evidence it put on 083's external_run_asks: every 留言 kept for an external Agent (each call, its sender's receipt, the owner's notices) and the record of every release are lost for good; those calls are never answered. Nothing of any other table changes. It must be undone before 083 can be.",
+  "085_external_billing":
+    "085's Down drops agent_runs.billing and puts back the two checks that knew only site and provider runs: every external Agent's run admitted so far is left as never admitted (its source and billing cleared), so what pays for each of them is lost for good and the nominal 6 points of each chain on a key or a hosted vendor no longer count toward its owner's daily number for others' use. No other row changes. It must be undone before 084 can be.",
 };
 
 /**
