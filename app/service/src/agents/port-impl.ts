@@ -2260,24 +2260,26 @@ export class DbAgentPort implements AgentPort {
         const page = await t.query("update agent_runs set errand_basis = $2 where id = $1 and errand_thread_seq < covers_seq returning id", [run.id, text]);
         if ((page.rowCount ?? 0) > 0) return { page: true };
       }
-      const added = await addReport(t, { errandId: e.id, side, kind: r.errand_report, text });
+      const added = await addReport(t, { errandId: e.id, side, kind: r.errand_report, text, ...(byObligation ? { byObligation } : {}) });
       // R1S (migration 082's trigger: a report obligation ends only by its report or a told refusal): once reports go by obligation a ticket
       // never takes its row (store.ts `takeOwed`). R2 fix round 2, F1: the post does NOT discharge it — the report reaches A through the
       // outbox, and a pending outbox row is no evidence that A was told. The post NAMES its report on the obligation (`report_id`: this
       // one, with its delivery to A, whose endpoint reaches the obligation's — checked by the trigger), which binds the obligation to that
-      // outbox row: no run takes it again (`takeOwed`), nothing refuses it. The row goes — and a late one's later words are derived
-      // (`deriveLate`) — in the transaction that stores the report's message in A's own conversation (deliver.ts `storeDelivery`), and
-      // by nothing earlier.
+      // outbox row: no run takes it again (`takeOwed`), nothing refuses it. The row is DISCHARGED (R2S: never deleted — its
+      // `report_message_id` set to the stored message, which carries the obligation's delivery key) — and a late one's later words are
+      // derived (`deriveLate`) — in the transaction that stores the report's message in A's own conversation (deliver.ts
+      // `storeDelivery`), and by nothing earlier.
       if (byObligation && added !== null) {
-        // (The report's outbox row records the obligation it was written for, `owed_id`: the delivery that stores its message discharges
-        // that one — and only a delivery so written makes a statement more there.)
+        // (The report's outbox row records the obligation it was written for — its delivery key, `owed_key` (R2S): the outbox stores its
+        // message with that key as its `client_txn` and discharges that obligation by it, and only a delivery so written makes a statement
+        // more there.)
         await t.query(
           `with p as (select id, upto_seq from errand_reports where errand_id = $1 and side = 'initiator' and n = $3),
                 o as (update errand_owed o set report_id = p.id from p
                        where o.errand_id = $1 and o.side = 'initiator' and o.kind = $2 and o.upto_seq is not null and o.refused_at is null and o.report_id is null
                          and o.upto_seq <= p.upto_seq
-                      returning o.id, o.report_id)
-           update errand_deliveries d set owed_id = o.id from o where d.report_id = o.report_id and d.kind = 'report' and d.message_id is null`,
+                      returning o.report_id, errand_owed_key(o.errand_id, o.side, o.kind, o.upto_seq) as key)
+           update errand_deliveries d set owed_key = o.key from o where d.report_id = o.report_id and d.kind = 'report' and d.message_id is null`,
           [e.id, r.errand_report, added.n],
         );
       }

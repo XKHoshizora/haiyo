@@ -34,6 +34,16 @@ const silent = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {
 const last = async () => (await db.query<{ name: string }>("select name from pgmigrations order by run_on desc, id desc limit 1")).rows[0]!.name;
 const column = async (table: string, name: string) =>
   (await db.query<{ data_type: string }>("select data_type from information_schema.columns where table_schema = 'public' and table_name = $1 and column_name = $2", [table, name])).rows[0]?.data_type ?? null;
+/**
+ * R2S: errand `id` deleted with what it has — its outbox rows, reports, notes, extensions, instructions and runs, then the errand itself,
+ * whose cascade takes its obligations (the one delete migration 082 lets reach a report obligation). One transaction.
+ */
+const dropErrand = (id: string) =>
+  db.tx(async (t) => {
+    for (const table of ["errand_deliveries", "errand_reports", "errand_notes", "errand_extensions", "errand_instructions"]) await t.query(`delete from ${table} where errand_id = $1`, [id]);
+    await t.query("delete from agent_runs where errand_id = $1", [id]);
+    await t.query("delete from errands where id = $1", [id]);
+  });
 const sweepDeps = (): SweepDeps => ({
   db,
   config: app.deps.config,
@@ -365,17 +375,11 @@ describe("082's Down refuses, saying how many errands, while errand work is in f
       await setOwed(db, done.errand.id, "initiator", "final");
       await db.query(`update errand_owed set ${set} where errand_id = $1`, [done.errand.id]);
       await refused(8);
-      // (A row with a fixed endpoint is a report obligation the table guards — R1S — so it goes through a discharge: a told refusal, its
-      // line written for it; then the table is cleared by DELETE. R2, carried C1: the table refuses a TRUNCATE while an errand stands.)
-      await db.query(
-        `with o as (select id, errand_id from errand_owed where errand_id = $1 and kind in ('final', 'late') and upto_seq is not null and refused_at is null),
-              l as (insert into errand_deliveries (errand_id, owner_id, agent_id, kind, code, n, owed_id)
-                    select e.id, e.owner_id, e.initiator_id, 'line', 'done', 0, o.id from o join errands e on e.id = o.errand_id returning id, owed_id)
-         update errand_owed w set refused_at = now(), line_id = l.id from l where w.id = l.owed_id`,
-        [done.errand.id],
-      );
-      await expect(db.query("truncate errand_owed")).rejects.toThrow("a report obligation ends only by its report or a told refusal");
-      await db.query("delete from errand_owed");
+      // (A row with a fixed endpoint is a report obligation the table guards — R1S — and R2S: no statement deletes one but its errand's own
+      // cascade; nor is it TRUNCATEd. So the errand goes, with what it has: its obligations by the cascade.)
+      await expect(db.query("truncate errand_obligations")).rejects.toThrow("a report obligation ends only by its report or a told refusal");
+      await dropErrand(done.errand.id);
+      expect((await db.query("select 1 from errand_obligations where errand_id = $1", [done.errand.id])).rowCount).toBe(0);
     }
     // An extension's row at the errand's revision + 1 is what milestone 1 queued: not refused for that.
     const open = await seedErrand(app, { a, b, state: "open" });

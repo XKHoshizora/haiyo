@@ -104,7 +104,8 @@ describe("079: errands", () => {
     await expect(owe("target", "opening")).rejects.toThrow(/errand_owed_side_kind/);
     await expect(owe("initiator", "surprise")).rejects.toThrow(/errand_owed_kind_check/);
     await owe("initiator", "opening");
-    await expect(owe("initiator", "opening")).rejects.toThrow(/errand_owed_pkey/);
+    // (R2S: once per errand, side and kind while owed — `errand_owed_open`; the rows' own key is their id.)
+    await expect(owe("initiator", "opening")).rejects.toThrow(/errand_owed_open/);
     await owe("target", "answer");
   });
 

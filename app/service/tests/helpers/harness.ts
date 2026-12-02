@@ -124,8 +124,8 @@ async function truncateAll(db: Db): Promise<void> {
     ).rows;
     const q = (t: string): string => `"${t.replace(/"/g, '""')}"`;
     const statements = tables.flatMap((t) =>
-      t === "errand_owed"
-        ? ["alter table errand_owed disable trigger errand_owed_discharge", "delete from errand_owed", "alter table errand_owed enable trigger errand_owed_discharge"]
+      t === "errand_obligations"
+        ? ["alter table errand_obligations disable trigger errand_owed_discharge", "delete from errand_obligations", "alter table errand_obligations enable trigger errand_owed_discharge"]
         : [`delete from public.${q(t)}`],
     );
     await c.query(`${CLEAN_UP_MARK} ${[...statements, ...sequences.map((r) => `alter sequence ${r.s} restart`)].join("; ")}`);

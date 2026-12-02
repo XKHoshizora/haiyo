@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import type { EndedRuns } from "../agents/group-leave.ts";
 import { lockActiveRuns, RUN_COLUMNS, toWireRun, type RunRow } from "../agents/runs.ts";
 import type { Queryable, Tx } from "../db.ts";
@@ -94,6 +93,13 @@ export async function bindTargetReports(q: Queryable): Promise<number> {
   );
   return rowCount ?? 0;
 }
+
+/**
+ * R2S (migration 082, `errand_owed_key`): the DELIVERY KEY of report obligation (`final`, `late`) of `side` on errand `errandId` fixed to
+ * `upto` — what its report's message carries as its `client_txn` and its refusal's line as `errand_deliveries.owed_key`; the table checks
+ * both by equality with its generated `delivery_key`. The same text as the SQL function.
+ */
+export const owedKey = (errandId: string, side: Side, kind: "final" | "late", upto: number): string => `errand:${errandId}:report:${side}-${kind}:${upto}`;
 
 type Raw = Record<string, any>;
 
@@ -637,7 +643,7 @@ export async function stopListening(t: Tx, x: string, y: string): Promise<void> 
  * the errand's row first (`for update`; a no-op when the caller holds it, as the lock order has it), so the number and the one-final check
  * are never read stale by two writers at once.
  */
-export async function addReport(t: Tx, r: { errandId: string; side: Side; kind: ReportKind; text: string; uptoSeq?: number }): Promise<{ n: number } | null> {
+export async function addReport(t: Tx, r: { errandId: string; side: Side; kind: ReportKind; text: string; uptoSeq?: number; byObligation?: boolean }): Promise<{ n: number } | null> {
   const s = prefix(r.side);
   await t.query("select 1 from errands where id = $1 for update", [r.errandId]);
   const seen = await t.query<{ n: number; finals: number }>(
@@ -663,8 +669,10 @@ export async function addReport(t: Tx, r: { errandId: string; side: Side; kind: 
   );
   const count = r.kind === "interim" ? `${s}_reports = ${s}_reports + 1, ${s}_fuse = ${s}_fuse + 1, ` : r.kind === "late" ? `${s}_late = ${s}_late + 1, ` : "";
   // A final written: that side's refused final, kept for its owner's press (`queueSummary`), is owed no more (fix round 1, finding 4) —
-  // in the same statement. At milestone 1 nothing is refused: it deletes nothing.
-  const gone = r.kind === "final" ? `with gone as (delete from errand_owed where errand_id = $1 and side = '${s}' and kind = 'final' and refused_at is not null) ` : "";
+  // in the same statement. At milestone 1 nothing is refused: it deletes nothing. R2S (`r.byObligation`, reports by obligation): no
+  // statement deletes a report obligation — the refused final stays as it is, discharged (or to be) by its told line, and its owner's
+  // press reads that this final is written (`queueSummary`).
+  const gone = r.kind === "final" && r.byObligation !== true ? `with gone as (delete from errand_owed where errand_id = $1 and side = '${s}' and kind = 'final' and refused_at is not null) ` : "";
   await t.query(`${gone}update errands set ${count}requeued = false where id = $1`, [r.errandId]);
   const who = await t.query<{ owner_id: string; agent_id: string }>(
     s === "initiator"
@@ -673,8 +681,7 @@ export async function addReport(t: Tx, r: { errandId: string; side: Side; kind: 
     [r.errandId],
   );
   const to = who.rows[0]!;
-  await addDelivery(t, { errandId: r.errandId, ownerId: to.owner_id, agentId: to.agent_id, kind: "report", code: s, n, reportId: inserted.rows[0]!.id });
-  if (r.kind === "final" && s === "initiator") await addDelivery(t, { errandId: r.errandId, ownerId: to.owner_id, agentId: to.agent_id, kind: "line", code: "done" });
+  await addDelivery(t, { errandId: r.errandId, ownerId: to.owner_id, agentId: to.agent_id, kind: "report", code: s, n, reportId: inserted.rows[0]!.id });  if (r.kind === "final" && s === "initiator") await addDelivery(t, { errandId: r.errandId, ownerId: to.owner_id, agentId: to.agent_id, kind: "line", code: "done" });
   return { n };
 }
 
@@ -732,24 +739,28 @@ export async function oweFinal(t: Tx, errandId: string, side: Side): Promise<boo
  * and refused: the sweep never runs it (`owedSql`), the owner's card offers 「让 {Agent} 总结一下」. True iff recorded; false for a run that
  * is no report of a party to its errand, or a final once that side's final is written. One statement after the errand's row (`for update`).
  * R1S (migration 082's trigger: a report obligation ends only by its report or a TOLD refusal): the `line` delivery `told` (its code and
- * number) is written here FOR this obligation (`lineFor`: its id on the line) to that side's owner, and the refusal names it
- * (`errand_owed.line_id`) — the table refuses a refusal naming any other line. Refused before: one try more, its line kept, no new line.
- * C2 (R1S review): a late one refused is discharged, so what B said past its endpoint is re-derived in this transaction (engine.ts
- * `deriveLate`, under `late`: the cap and the clamp; without them the cap is 0 and those words are told).
+ * number) is written here FOR this obligation (`lineFor`: its delivery key on the line, R2S) to that side's owner, and the refusal names
+ * it (`line_id`) — the table refuses a refusal naming any other line. Refused before (told or not yet): one try more, its line kept, no new
+ * line. R2S (D2): the refusal is NOT its discharge — the obligation is discharged, and a late one's later words re-derived (C2), in the
+ * transaction that stores that line in the owner's chat (deliver.ts `storeDelivery`); `_late` is no longer read here.
  */
 export async function refuseOwed(
   t: Tx,
   runId: string,
   told: { code: LineCode; n?: number },
-  late: { config?: { errands: { lateReports: number } }; clamp?: QueueClamp } = {},
+  _late: { config?: { errands: { lateReports: number } }; clamp?: QueueClamp } = {},
 ): Promise<boolean> {
   await t.query("select 1 from errands e join agent_runs r on r.errand_id = e.id where r.id = $1 for update of e", [runId]);
-  const { rows } = await t.query<{ errand_id: string; side: Side; kind: ReportKind; owner_id: string; agent_id: string; id: string | null; refused: boolean | null }>(
+  // (R2S: its obligation is the row of its kind that is owed — or, discharged already, a final's, or the late one fixed to what the run
+  // covers: a refusal told before counts a try on it. `errand_obligations`, every row: a discharged one is no longer in `errand_owed`.)
+  const { rows } = await t.query<{ errand_id: string; side: Side; kind: ReportKind; owner_id: string; agent_id: string; id: string | null; refused: boolean | null; upto: string | null }>(
     `select e.id as errand_id, s.side, r.errand_report as kind,
-            case when s.side = 'initiator' then e.owner_id else e.target_owner_id end as owner_id, r.agent_id, o.id, o.refused_at is not null as refused
+            case when s.side = 'initiator' then e.owner_id else e.target_owner_id end as owner_id, r.agent_id, o.id, o.refused_at is not null as refused,
+            coalesce(o.upto_seq, r.covers_seq)::text as upto
        from agent_runs r join errands e on e.id = r.errand_id
       cross join lateral (select case when r.agent_id = e.initiator_id then 'initiator' else 'target' end as side) s
-       left join errand_owed o on o.errand_id = e.id and o.side = s.side and o.kind = r.errand_report
+       left join errand_obligations o on o.errand_id = e.id and o.side = s.side and o.kind = r.errand_report
+                                     and ((o.report_message_id is null and o.refusal_line_id is null) or o.kind = 'final' or o.upto_seq = r.covers_seq)
       where r.id = $1 and r.errand_step = 'report' and r.errand_report is not null and r.agent_id in (e.initiator_id, e.target_id)
         and not (r.errand_report = 'final' and exists (select 1 from errand_reports p where p.errand_id = e.id and p.kind = 'final' and p.side = s.side))
         and not (r.errand_report = 'late' and o.upto_seq is not null and o.upto_seq <> r.covers_seq)
@@ -763,47 +774,50 @@ export async function refuseOwed(
   const at = rows[0];
   if (at === undefined) return false;
   if (at.refused === true) {
-    await t.query("update errand_owed set tries = tries + 1 where id = $1", [at.id]);
+    await t.query("update errand_obligations set tries = tries + 1 where id = $1", [at.id]);
     return true;
   }
-  const owedId = at.id ?? randomUUID();
-  const lineId = await lineFor(t, { errandId: at.errand_id, ownerId: at.owner_id, agentId: at.agent_id, code: told.code, n: told.n ?? 0, owedId });
-  await t.query(
-    `insert into errand_owed as o (id, errand_id, side, kind, revision, upto_seq, tries, refused_at, line_id)
-     select $3, r.errand_id, $4, r.errand_report, r.errand_revision, r.covers_seq, 1, now(), $2 from agent_runs r where r.id = $1
-     on conflict (errand_id, side, kind) do update set refused_at = now(), tries = o.tries + 1, upto_seq = coalesce(o.upto_seq, excluded.upto_seq),
-                                                       line_id = excluded.line_id`,
-    [runId, lineId, owedId, at.side],
-  );
-  if (at.kind === "late") {
-    const upto = await t.query<{ upto: string | null }>("select upto_seq::text as upto from errand_owed where id = $1", [owedId]);
-    const e = await lockErrand(t, at.errand_id);
-    const { deriveLate } = await import("./engine.ts");
-    if (e && upto.rows[0]?.upto != null) await deriveLate(t, e, Number(upto.rows[0].upto), late);
+  if (at.upto === null) return false;
+  // (R2S: the line carries the obligation's delivery key; the refusal is told — and the obligation discharged, and a late one's later words
+  // derived — in the transaction that STORES that line in the owner's chat, deliver.ts `storeDelivery`. Nothing is derived here.)
+  const key = owedKey(at.errand_id, at.side, at.kind as "final" | "late", Number(at.upto));
+  const lineId = await lineFor(t, { errandId: at.errand_id, ownerId: at.owner_id, agentId: at.agent_id, code: told.code, n: told.n ?? 0, owedKey: key });
+  if (at.id !== null) {
+    await t.query("update errand_obligations set refused_at = now(), tries = tries + 1, upto_seq = coalesce(upto_seq, $3::bigint), line_id = $2 where id = $1", [
+      at.id,
+      lineId,
+      at.upto,
+    ]);
+  } else {
+    await t.query(
+      `insert into errand_obligations (errand_id, side, kind, revision, upto_seq, tries, refused_at, line_id)
+       select r.errand_id, $3, r.errand_report, r.errand_revision, $4::bigint, 1, now(), $2 from agent_runs r where r.id = $1`,
+      [runId, lineId, at.side, at.upto],
+    );
   }
   return true;
 }
 
 /**
- * R1S (C1): the `line` delivery to `ownerId` telling `code` (number `n`) FOR the obligation `owedId` (`errand_owed.id`, recorded on the
- * line: `errand_deliveries.owed_id`) — its id, which that obligation's told refusal names (`errand_owed.line_id`; migration 082's trigger
- * accepts no other line). Written, or found when written for this obligation before under the same key (`addDelivery`'s key: once per
- * errand, owner, code and number). A line of that key written for something else (another obligation, or none) is never taken for it:
- * this one is then numbered past every line of its code. One statement.
+ * R1S (C1), R2S: the `line` delivery to `ownerId` telling `code` (number `n`) FOR the obligation whose delivery key is `owedKey` (`owedKey`,
+ * recorded on the line: `errand_deliveries.owed_key`) — its id, which that obligation's refusal names (`line_id`; migration 082 accepts no
+ * line of another key, and discharges the obligation only once this line is stored). Written, or the one line written for this key before
+ * (one line a key). A line of the same outbox key (`addDelivery`'s: errand, owner, code and number) written for something else is never
+ * taken for it: this one is then numbered past every line of its code. One statement.
  */
-export async function lineFor(t: Tx, l: { errandId: string; ownerId: string; agentId: string; code: LineCode; n: number; owedId: string }): Promise<string> {
+export async function lineFor(t: Tx, l: { errandId: string; ownerId: string; agentId: string; code: LineCode; n: number; owedKey: string }): Promise<string> {
   const { rows } = await t.query<{ id: string }>(
-    `with ins as (insert into errand_deliveries (errand_id, owner_id, agent_id, kind, code, n, owed_id) values ($1, $2, $3, 'line', $4, $5, $6)
+    `with ins as (insert into errand_deliveries (errand_id, owner_id, agent_id, kind, code, n, owed_key) values ($1, $2, $3, 'line', $4, $5, $6)
                   on conflict (errand_id, owner_id, kind, code, n) do nothing returning id),
-          mine as (select id from errand_deliveries where errand_id = $1 and owner_id = $2 and kind = 'line' and code = $4 and n = $5 and owed_id = $6),
-          past as (insert into errand_deliveries (errand_id, owner_id, agent_id, kind, code, n, owed_id)
+          mine as (select id from errand_deliveries where errand_id = $1 and owner_id = $2 and kind = 'line' and owed_key = $6),
+          past as (insert into errand_deliveries (errand_id, owner_id, agent_id, kind, code, n, owed_key)
                    select $1, $2, $3, 'line', $4,
                           (select coalesce(max(d.n), 0) + 1 from errand_deliveries d where d.errand_id = $1 and d.owner_id = $2 and d.kind = 'line' and d.code = $4), $6
                     where not exists (select 1 from ins) and not exists (select 1 from mine)
                    returning id)
      select id from ins union all select id from mine union all select id from past
      limit 1`,
-    [l.errandId, l.ownerId, l.agentId, l.code, l.n, l.owedId],
+    [l.errandId, l.ownerId, l.agentId, l.code, l.n, l.owedKey],
   );
   return rows[0]!.id;
 }
@@ -812,22 +826,28 @@ export async function lineFor(t: Tx, l: { errandId: string; ownerId: string; age
  * D12: the owner of `side` pressed 「让 {Agent} 总结一下」 — that side's refused `final` queued as THE OWNER'S OWN run (lane `own`, caller and
  * owner that side's owner: on the owner's own points, never the others' share), covering what the obligation was fixed to (`upto_seq`,
  * else the frozen `end_seq`, else S's last seq), at the obligation's revision. The obligation is NOT taken (fix round 1, finding 4): it
- * stays, refused, so that a second refusal of this run counts on it (`refuseOwed`) and a run that ends otherwise leaves the button; it goes
- * when that side's final is written (`addReport`). Null, doing nothing, when the side owes no refused final, the errand has no S, or that
- * side's Agent has an active run in S (pressed again while it runs). The caller holds S's row (L3), as for `takeOwed`.
+ * stays, refused, so that a second refusal of this run counts on it (`refuseOwed`) and a run that ends otherwise leaves the button; it is
+ * pressed no more once that side's final is written. Null, doing nothing, when the side has no refused final whose final is unwritten, the
+ * errand has no S, or that side's Agent has an active run in S (pressed again while it runs). The caller holds S's row (L3), as for
+ * `takeOwed`. R2S: a refused final is DISCHARGED once its told line is in its owner's chat (migration 082) — no longer in `errand_owed`,
+ * what is owed — so the press reads every obligation row (`errand_obligations`); only reports by obligation reach this (the route).
  */
 export async function queueSummary(t: Tx, errandId: string, side: Side): Promise<QueuedTurn | null> {
   const s = prefix(side);
   const e = await lockErrand(t, errandId);
   if (!e || e.conversationId === null) return null;
-  const owed = await t.query("select 1 from errand_owed where errand_id = $1 and side = $2 and kind = 'final' and refused_at is not null", [e.id, s]);
+  const owed = await t.query(
+    `select 1 from errand_obligations o where o.errand_id = $1 and o.side = $2 and o.kind = 'final' and o.refused_at is not null
+        and not exists (select 1 from errand_reports p where p.errand_id = o.errand_id and p.side = o.side and p.kind = 'final')`,
+    [e.id, s],
+  );
   if ((owed.rowCount ?? 0) === 0) return null;
   const agentId = s === "initiator" ? e.initiatorId : e.targetId;
   const ownerId = s === "initiator" ? e.ownerId : e.targetOwnerId;
   const active = await t.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running') limit 1", [agentId, e.conversationId]);
   if ((active.rowCount ?? 0) > 0) return null;
   const inserted = await t.query<RunRow>(
-    `with o as (select o.upto_seq, o.revision from errand_owed o where o.errand_id = $4 and o.side = $6 and o.kind = 'final'),
+    `with o as (select o.upto_seq, o.revision from errand_obligations o where o.errand_id = $4 and o.side = $6 and o.kind = 'final'),
           c as (select coalesce((select upto_seq from o), (select end_seq from errands where id = $4),
                                 (select coalesce(max(m.seq), 0) from messages m where m.conversation_id = $1)) as seq)
      insert into agent_runs as r (purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, covers_seq, call_seqs,

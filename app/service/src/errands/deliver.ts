@@ -64,12 +64,12 @@ interface DeliveryRow {
   code: string;
   n: number;
   report_id: string | null;
-  /** The obligation this row was written for (082; a refusal's line, or — R2 fix round 2, F1 — a report by obligation). */
-  owed_id: string | null;
+  /** The delivery key of the obligation this row was written for (082, R2S: a refusal's line, or a report by obligation). */
+  owed_key: string | null;
 }
 // (`n` is a `bigint` since 082 — an `asks_you` line's is the S message seq — which the driver gives as text: read as a JavaScript number,
 // exact below 2^53, as the `smallint` was, so that a notice's body still carries it as a number.)
-const DELIVERY_COLUMNS = "d.id, d.errand_id, d.owner_id, d.agent_id, d.kind, d.code, d.n::float8 as n, d.report_id, d.owed_id";
+const DELIVERY_COLUMNS = "d.id, d.errand_id, d.owner_id, d.agent_id, d.kind, d.code, d.n::float8 as n, d.report_id, d.owed_key";
 
 /** What one delivery transaction stored: the messages (in order) and, for counters and pushes after commit, what each was. */
 interface Delivered {
@@ -88,7 +88,8 @@ const switchedOn = (deps: Pick<DeliverDeps, "config">): boolean => deps.config?.
  * `revision`, for a line `code` and `n`.
  */
 async function messageOf(t: Tx, conversationId: string, d: DeliveryRow): Promise<{ message: StoredMessage; reportKind?: ReportKind }> {
-  const txn = deliveryTxn({ errandId: d.errand_id, kind: d.kind, code: d.code, n: d.n });
+  // (R2S: a report written for an obligation is stored under that obligation's delivery key — what migration 082 discharges it by.)
+  const txn = d.kind === "report" && d.owed_key !== null ? d.owed_key : deliveryTxn({ errandId: d.errand_id, kind: d.kind, code: d.code, n: d.n });
   if (d.kind === "report") {
     const { rows } = await t.query<{ text: string; kind: ReportKind; conversation_id: string | null }>(
       "select r.text, r.kind, e.conversation_id from errand_reports r join errands e on e.id = r.errand_id where r.id = $1",
@@ -246,7 +247,7 @@ async function storeDelivery(t: Tx, conversationId: string, d: DeliveryRow, late
   const { message, reportKind } = await messageOf(t, conversationId, d);
   await t.query("update errand_deliveries set message_id = $2 where id = $1", [d.id, message.id]);
   await t.query("insert into errand_marks (key) values ($1) on conflict (key) do nothing", [unpublishedKey(d.id)]);
-  const derived = d.kind === "report" && d.report_id !== null && d.owed_id !== null && (await dischargeReported(t, d as DeliveryRow & { report_id: string; owed_id: string }, late));
+  const derived = d.kind === "report" && d.report_id !== null && d.owed_key !== null && (await dischargeReported(t, d as DeliveryRow & { report_id: string; owed_key: string }, message.id, late));
   return { message, kind: d.kind, code: d.code, deliveryId: d.id, ...(reportKind ? { reportKind } : {}), ...(derived ? { derived } : {}) };
 }
 
@@ -259,21 +260,22 @@ interface LateCap {
 /**
  * R2 fix round 2, F1 (D12: "a report obligation is discharged only by its report or a recorded refusal that tells its owner" — and a report
  * tells its owner only once its message is in the owner's chat): in the transaction that has just STORED report delivery `d`'s message, the
- * report obligation it was written for (`d.owed_id`; the obligation names the report, `errand_owed.report_id` — both written by its post,
- * port-impl.ts `postReport`) is discharged — deleted, which migration 082's trigger accepts only on that stored message — and, for a late
+ * report obligation it was written for (`d.owed_key`, its delivery key; the obligation names the report, `report_id` — both written by its
+ * post, port-impl.ts `postReport`) is discharged — never deleted (R2S): its `report_message_id` set to that message, which migration 082
+ * accepts only when the message carries the obligation's key as its `client_txn` and lies in the owner's own chat — and, for a late
  * one, what B said past its endpoint is owed again here (engine.ts `deriveLate`; S2). Nothing earlier discharges it: a worker that dies
  * between the outbox row and its message leaves it owed, and the sweep delivers that same outbox row (`deliverPending`), so no second
  * message is ever written. Only a delivery written for an obligation gets here (milestone 1's reports, an interim: none, no statement).
  * Locks: the errand's row (after the own conversation and its Agent, the outbox's order), then the obligation.
  */
-async function dischargeReported(t: Tx, d: DeliveryRow & { report_id: string; owed_id: string }, late: LateCap): Promise<boolean> {
+async function dischargeReported(t: Tx, d: DeliveryRow & { report_id: string; owed_key: string }, messageId: string, late: LateCap): Promise<boolean> {
   const e = await lockErrand(t, d.errand_id);
   if (!e) return false;
   const gone = await t.query<{ kind: string; upto: string }>(
-    `delete from errand_owed o using errand_reports p
-      where o.id = $1 and o.report_id = $2 and p.id = o.report_id
+    `update errand_owed o set report_message_id = $3 from errand_reports p
+      where o.delivery_key = $1 and o.report_id = $2 and p.id = o.report_id
       returning o.kind, p.upto_seq::text as upto`,
-    [d.owed_id, d.report_id],
+    [d.owed_key, d.report_id, messageId],
   );
   // S2: a report obligation discharged — what B said past its endpoint is owed again now (queued once this delivery has committed:
   // `queueDerived`). (A final's too: its run's end no longer reads past it — `oweUnread` finds the obligation still standing then, named — so

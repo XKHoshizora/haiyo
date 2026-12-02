@@ -570,8 +570,10 @@ export async function interruptRuns(
       continue;
     }
     if (e.state === "done") {
-      // Its report runs are the Agent's: cancelled below with the pause's reason. Nothing of this side is owed any more.
-      await t.query("delete from errand_owed where errand_id = $1 and side = $2", [e.id, e.side]);
+      // Its report runs are the Agent's: cancelled below with the pause's reason. Nothing of this side is owed any more. (R2S, migration
+      // 082: once reports go by obligation the target's report obligations — Y's, R5's — are never deleted; the rest of that side goes.)
+      if (byObligation && e.side === "target") await t.query("delete from errand_owed where errand_id = $1 and side = 'target' and kind not in ('final', 'late')", [e.id]);
+      else await t.query("delete from errand_owed where errand_id = $1 and side = $2", [e.id, e.side]);
       if (e.final_due) {
         await addDelivery(t, { errandId: e.id, ownerId: agent.ownerId, agentId: agent.id, kind: "line", code: "done" });
         touched.push(e.id);

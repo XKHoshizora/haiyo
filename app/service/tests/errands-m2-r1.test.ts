@@ -13,7 +13,7 @@ import { deliverPending } from "../src/errands/deliver.ts";
 import { keepOwed, lateMessage, oweFinals, postTurn, refuseReport, runEnded } from "../src/errands/engine.ts";
 import { loadReport } from "../src/errands/loaders.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
-import { addReport, endErrand, lockErrand, oweFinal, oweds, queueSummary, queueTurn, readErrand, refuseOwed, settleErrand, takeOwed } from "../src/errands/store.ts";
+import { addReport, endErrand, lockErrand, oweFinal, oweds, owedKey, queueSummary, queueTurn, readErrand, refuseOwed, settleErrand, takeOwed } from "../src/errands/store.ts";
 import { sweep } from "../src/errands/sweep.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
@@ -1637,9 +1637,9 @@ describe("R2, carried C2: a discharge keeps the listening cutoff it needs (lifte
   });
 });
 
-describe("R2, carried C1: the table accepts as discharge only what names it", () => {
+describe("R2, carried C1; R2S: the table accepts as discharge only a pointer to the stored evidence carrying the obligation's key", () => {
   const refusal = /a report obligation ends only by its report or a told refusal/;
-  /** A settled thread with X's final owed by obligation, fixed to `end_seq`: the errand, the row's id, its endpoint. */
+  /** A settled thread with X's final owed by obligation, fixed to `end_seq`: the errand, the row's id, its endpoint and its delivery key. */
   async function owedFinal(tag: string) {
     const t0 = await thread(tag, [LINES[0], LINES[1]]);
     await db.tx(async (t) => {
@@ -1647,14 +1647,15 @@ describe("R2, carried C1: the table accepts as discharge only what names it", ()
       await settleErrand(t, t0.errand.id, 72);
       expect(await oweFinal(t, t0.errand.id, "initiator")).toBe(true);
     });
-    const row = (await db.query<{ id: string; upto: string }>("select id, upto_seq::text as upto from errand_owed where errand_id = $1", [t0.errand.id])).rows[0]!;
-    return { t0, owedId: row.id, upto: Number(row.upto) };
+    const row = (await db.query<{ id: string; upto: string; key: string }>("select id, upto_seq::text as upto, delivery_key as key from errand_owed where errand_id = $1", [t0.errand.id])).rows[0]!;
+    expect(row.key).toBe(owedKey(t0.errand.id, "initiator", "final", Number(row.upto)));
+    return { t0, owedId: row.id, upto: Number(row.upto), key: row.key };
   }
-  const line = async (t0: Thread, code: string, n: number, owedId: string | null, ownerId = t0.a.id) =>
+  const line = async (t0: Thread, code: string, n: number, key: string | null, ownerId = t0.a.id) =>
     (
       await db.query<{ id: string }>(
-        "insert into errand_deliveries (errand_id, owner_id, agent_id, kind, code, n, owed_id) values ($1, $2, $3, 'line', $4, $5, $6) returning id",
-        [t0.errand.id, ownerId, t0.x, code, n, owedId],
+        "insert into errand_deliveries (errand_id, owner_id, agent_id, kind, code, n, owed_key) values ($1, $2, $3, 'line', $4, $5, $6) returning id",
+        [t0.errand.id, ownerId, t0.x, code, n, key],
       )
     ).rows[0]!.id;
   const report = async (t0: Thread, upto: number, delivered: boolean) => {
@@ -1669,11 +1670,21 @@ describe("R2, carried C1: the table accepts as discharge only what names it", ()
     }
     return id;
   };
+  /** A message of X's in A's own chat with X, its `client_txn` `txn`: its id. */
+  const inOwnChat = (t0: Thread, txn: string) =>
+    db.tx(async (t) => {
+      await lockConversation(t, t0.errand.ownConversationId!);
+      return (await insertMessage(t, t0.errand.ownConversationId!, t0.x, "text", { text: "转述", report: true }, txn)).id;
+    });
+  /** What is owed (the view) of the errand, and every obligation row (`errand_obligations`). */
   const owed = async (errandId: string) => (await db.query("select 1 from errand_owed where errand_id = $1", [errandId])).rowCount;
+  const rows = async (errandId: string) =>
+    (await db.query<{ message: string | null; line: string | null }>("select report_message_id::text as message, refusal_line_id as line from errand_obligations where errand_id = $1", [errandId])).rows;
 
-  test("a post: only a report of its errand, side and kind, with its delivery to that owner, whose endpoint reaches the obligation's, is named; the row goes only on that report's STORED message in A's own chat with X — never on a pending outbox row (R2 fix round 2, F1)", async () => {
-    const { t0, owedId, upto } = await owedFinal("c1post");
+  test("a post: the report is named only with its delivery to that owner reaching the endpoint; the row is DISCHARGED (never deleted) only by a pointer to that report's STORED message whose client_txn is the obligation's key — never a pending row, a message in S, or X's message in A's chat under another key (R2S, D1)", async () => {
+    const { t0, owedId, upto, key } = await owedFinal("c1post");
     await expect(db.query("delete from errand_owed where id = $1", [owedId])).rejects.toThrow(refusal);
+    await expect(db.query("delete from errand_obligations where id = $1", [owedId])).rejects.toThrow(refusal);
     // A report that falls short of the endpoint (with its delivery): refused.
     const short = await report(t0, upto - 1, true);
     await expect(db.query("update errand_owed set report_id = $2 where id = $1", [owedId, short])).rejects.toThrow(refusal);
@@ -1682,32 +1693,43 @@ describe("R2, carried C1: the table accepts as discharge only what names it", ()
     await db.query("delete from errand_reports where id = $1", [short]);
     const reported = await report(t0, upto, false);
     await expect(db.query("update errand_owed set report_id = $2 where id = $1", [owedId, reported])).rejects.toThrow(refusal);
-    // Its delivery to A written (the outbox row, pending): named — the name binds the obligation to that row; it is no discharge.
+    // Its delivery to A written (the outbox row, pending, bound to the key): named — no discharge.
     const delivery = (
       await db.query<{ id: string }>(
-        "insert into errand_deliveries (errand_id, owner_id, agent_id, kind, code, n, report_id, owed_id) values ($1, $2, $3, 'report', 'initiator', 1, $4, $5) returning id",
-        [t0.errand.id, t0.a.id, t0.x, reported, owedId],
+        "insert into errand_deliveries (errand_id, owner_id, agent_id, kind, code, n, report_id, owed_key) values ($1, $2, $3, 'report', 'initiator', 1, $4, $5) returning id",
+        [t0.errand.id, t0.a.id, t0.x, reported, key],
       )
     ).rows[0]!.id;
     await db.query("update errand_owed set report_id = $2 where id = $1", [owedId, reported]);
     await expect(db.query("update errand_owed set report_id = null where id = $1", [owedId])).rejects.toThrow(refusal);
-    // THE PENDING OUTBOX ROW IS NO EVIDENCE: the delete is refused while the report's message is not stored.
+    // Discharge needs a pointer — no delete, named or not.
     await expect(db.query("delete from errand_owed where id = $1", [owedId])).rejects.toThrow(refusal);
-    // A message stored somewhere else (S, the thread — not A's own chat with X): refused.
+    // A message of X's in S (the thread, not A's own chat), pointed to by the outbox row: refused.
     const inS = (await db.query<{ id: string }>("select id from messages where conversation_id = $1 and sender_id = $2 order by seq limit 1", [t0.s, t0.x])).rows[0]!.id;
     await db.query("update errand_deliveries set message_id = $2 where id = $1", [delivery, inS]);
-    await expect(db.query("delete from errand_owed where id = $1", [owedId])).rejects.toThrow(refusal);
-    // X's message in A's own chat with X, but the outbox row written for ANOTHER obligation: refused.
-    const own = await db.tx(async (t) => {
-      await lockConversation(t, t0.errand.ownConversationId!);
-      return (await insertMessage(t, t0.errand.ownConversationId!, t0.x, "text", { text: "转述", report: true }, `c1post-own`)).id;
-    });
-    await db.query("update errand_deliveries set message_id = $2, owed_id = $3 where id = $1", [delivery, own, "00000000-0000-4000-8000-000000000000"]);
-    await expect(db.query("delete from errand_owed where id = $1", [owedId])).rejects.toThrow(refusal);
-    // That message, for THIS obligation: the row goes.
-    await db.query("update errand_deliveries set owed_id = $2 where id = $1", [delivery, owedId]);
-    await db.query("delete from errand_owed where id = $1", [owedId]);
+    await expect(db.query("update errand_owed set report_message_id = $2 where id = $1", [owedId, inS])).rejects.toThrow(refusal);
+    // X's report message in A's own chat, but under an UNRELATED client_txn (what round 2's trigger accepted): refused.
+    const unrelated = await inOwnChat(t0, "c1post-own");
+    await db.query("update errand_deliveries set message_id = $2 where id = $1", [delivery, unrelated]);
+    await expect(db.query("update errand_owed set report_message_id = $2 where id = $1", [owedId, unrelated])).rejects.toThrow(refusal);
+    // The right key in A's chat, while the outbox row points at another message: refused (the pointer must be that row's message).
+    const keyed = await inOwnChat(t0, key);
+    await expect(db.query("update errand_owed set report_message_id = $2 where id = $1", [owedId, keyed])).rejects.toThrow(refusal);
+    // The outbox row bound to another key: refused.
+    await db.query("update errand_deliveries set message_id = $2, owed_key = $3 where id = $1", [delivery, keyed, `${key}0`]);
+    await expect(db.query("update errand_owed set report_message_id = $2 where id = $1", [owedId, keyed])).rejects.toThrow(refusal);
+    await db.query("update errand_deliveries set owed_key = $2 where id = $1", [delivery, key]);
+    // The stored message carrying the key, the outbox row's own, in A's own chat by X: DISCHARGED — out of what is owed, its row kept.
+    await db.query("update errand_owed set report_message_id = $2 where id = $1", [owedId, keyed]);
     expect(await owed(t0.errand.id)).toBe(0);
+    expect(await rows(t0.errand.id)).toEqual([{ message: String(keyed), line: null }]);
+    // Discharged: immutable, and still never deleted.
+    await expect(db.query("update errand_obligations set report_message_id = $2 where id = $1", [owedId, unrelated])).rejects.toThrow(refusal);
+    await expect(db.query("update errand_obligations set report_message_id = null where id = $1", [owedId])).rejects.toThrow(refusal);
+    await expect(db.query("update errand_obligations set refused_at = now(), line_id = $2 where id = $1", [owedId, await line(t0, "done", 5, key)])).rejects.toThrow();
+    await expect(db.query("delete from errand_obligations where id = $1", [owedId])).rejects.toThrow(refusal);
+    // One message discharges one obligation only.
+    await expect(db.query("insert into errand_obligations (errand_id, side, kind, revision, upto_seq, report_message_id) values ($1, 'initiator', 'late', 0, $2, $3)", [t0.errand.id, upto + 1, keyed])).rejects.toThrow();
   });
 
   test("R2 fix round 2, F1: the worker dies between the outbox row and its message — the obligation stays owed, no run takes it again, and the sweep's outbox delivers that SAME row once: one message, then discharged", async () => {
@@ -1798,27 +1820,26 @@ describe("R2, carried C1: the table accepts as discharge only what names it", ()
     ).rejects.toThrow(refusal);
   });
 
-  test("TRUNCATE is refused outright — of the table, or by a cascade from `errands` that would leave no errand, or from the outbox; an errand deleted with its obligation in one statement is no exception (R2 fix round 2, F1)", async () => {
+  test("TRUNCATE is refused outright — of the table or by any cascade; a DELETE of an obligation, owed or discharged, is refused but for its errand's own cascade (R2S, D1)", async () => {
     const { t0, owedId } = await owedFinal("c1trunc");
-    await expect(db.query("truncate errand_owed")).rejects.toThrow(refusal);
-    await expect(db.query("truncate errand_owed cascade")).rejects.toThrow(refusal);
-    // `errands` with everything that references it, in one statement — the shape of a harness's clean-up, leaving no errand: refused too.
+    await expect(db.query("truncate errand_obligations")).rejects.toThrow(refusal);
+    await expect(db.query("truncate errand_obligations cascade")).rejects.toThrow(refusal);
+    // `errands` with everything that references it, in one statement — the shape of a clean-up, leaving no errand: refused too.
     await expect(db.query("truncate errands cascade")).rejects.toThrow(refusal);
     await expect(db.query("truncate errand_deliveries cascade")).rejects.toThrow(refusal);
     await expect(db.query("truncate errand_reports cascade")).rejects.toThrow(refusal);
-    await expect(db.query("with gone as (delete from errands where id = $1) delete from errand_owed where id = $2", [t0.errand.id, owedId])).rejects.toThrow(refusal);
+    // A DELETE naming the obligation beside its errand's delete in one statement is no cascade: the errand still stands when it is read.
+    await expect(db.query("with gone as (delete from errands where id = $1) delete from errand_obligations where id = $2", [t0.errand.id, owedId])).rejects.toThrow(refusal);
     expect(await owed(t0.errand.id)).toBe(1);
-    // An empty table is no exception either: nothing tells a clean-up from any other statement. (The harness clears by DELETE.)
+    // The errand's own delete (with what references it, in one transaction): its obligations go by the cascade, owed or not.
     await db.tx(async (t) => {
-      const line = await t.query<{ id: string }>(
-        "insert into errand_deliveries (errand_id, owner_id, agent_id, kind, code, n, owed_id) values ($1, $2, $3, 'line', 'done', 0, $4) returning id",
-        [t0.errand.id, t0.a.id, t0.x, owedId],
-      );
-      await t.query("update errand_owed set refused_at = now(), line_id = $2 where id = $1", [owedId, line.rows[0]!.id]);
-      await t.query("delete from errand_owed where id = $1", [owedId]);
+      for (const table of ["errand_deliveries", "errand_reports", "errand_notes", "errand_extensions", "errand_instructions"]) await t.query(`delete from ${table} where errand_id = $1`, [t0.errand.id]);
+      await t.query("delete from agent_runs where errand_id = $1", [t0.errand.id]);
+      await t.query("delete from errands where id = $1", [t0.errand.id]);
     });
-    expect(await owed(t0.errand.id)).toBe(0);
-    await expect(db.query("truncate errand_owed")).rejects.toThrow(refusal);
+    expect(await rows(t0.errand.id)).toEqual([]);
+    // An empty table is no exception either.
+    await expect(db.query("truncate errand_obligations")).rejects.toThrow(refusal);
   });
 
   test("the told refusals the engine writes name a line written for that obligation (`owed_id`)", async () => {
