@@ -804,6 +804,47 @@ export async function receiptsFor(q: Queryable, readerId: string, conversationId
   });
 }
 
+/** How many open items the owner's own envelope carries (§2.6 「今天谁找过我？」: newest 20). */
+export const ENVELOPE_ITEMS = 20;
+
+/** An open item as the owner's own envelope carries it (§2.6): where, who, and the WHOLE text of each call it asks. */
+export interface WaitingForEnvelope {
+  id: string;
+  conversation: { id: string; type: string; title: string | null };
+  sender: { id: string; displayName: string } | null;
+  /** Its calls asked (its newest 20), oldest first, each message's text whole. */
+  calls: Array<{ seq: number; text: string }>;
+  at: string;
+}
+
+/**
+ * The open items of Agent `agentId` its owner's own envelope carries inside the system part (§2.6 「今天谁找过我？」 — it replaces the
+ * answers an in-site Agent would have given itself): the newest `ENVELOPE_ITEMS`, newest first, each with the whole text of the calls it
+ * asks. One statement. For the envelope's task (fitting it with the notes, dropped before history when tight, is the envelope's).
+ */
+export async function waitingForEnvelope(q: Queryable, agentId: string): Promise<WaitingForEnvelope[]> {
+  const { rows } = await q.query<{ id: string; conversation_id: string; type: string; title: string | null; sender_id: string | null; sender_name: string | null; calls: Array<{ seq: number; text: string | null }>; at: Date }>(
+    `select w.id, w.conversation_id, cv.type, cv.title, s.receipt_to as sender_id, ps.display_name as sender_name, w.updated_at as at,
+            coalesce((select json_agg(json_build_object('seq', m.seq, 'text', m.body->>'text') order by m.seq)
+                        from messages m where m.conversation_id = w.conversation_id and m.seq = any(w.seqs)), '[]') as calls
+       from external_waiting w
+       join conversations cv on cv.id = w.conversation_id
+       left join lateral (select c.receipt_to from external_waiting_calls c where c.item_id = w.id order by c.seq desc limit 1) s on true
+       left join principals ps on ps.id = s.receipt_to
+      where w.agent_id = $1 and w.state = 'open'
+      order by w.updated_at desc, w.id desc
+      limit ${ENVELOPE_ITEMS}`,
+    [agentId],
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    conversation: { id: r.conversation_id, type: r.type, title: r.title },
+    sender: r.sender_id === null ? null : { id: r.sender_id, displayName: r.sender_name ?? SOMEONE },
+    calls: r.calls.map((c) => ({ seq: Number(c.seq), text: c.text ?? "" })),
+    at: r.at.toISOString(),
+  }));
+}
+
 /** An item of the owner's 留言 list (§8.4). */
 export interface WaitingItemView {
   id: string;

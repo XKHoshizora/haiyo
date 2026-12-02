@@ -4,6 +4,7 @@ import {
   appendsLastMinute,
   createWaitingSeam,
   dismissWaiting,
+  ENVELOPE_ITEMS,
   expireWaiting,
   ITEM_CALLS,
   leaveWaiting,
@@ -15,6 +16,7 @@ import {
   settleWaitingRun,
   startPendingIn,
   WAITING_COPY,
+  waitingForEnvelope,
 } from "../../src/agents/external/waiting.ts";
 import { actOnTriggered, maybeTrigger, offerRun, type Caller, type RunLimits, type Triggered } from "../../src/agents/runs.ts";
 import { lockConversation } from "../../src/conversations/store.ts";
@@ -852,6 +854,42 @@ describe("errand items: the identity kept, released unchanged; expired with the 
       const [item] = await itemsOf(t, w.x.id);
       await dismissWaiting(t, w.owner.id, w.x.id, [{ id: item!.id, revision: 1 }]);
       expect(await marker(t, e.errand.id)).toBeNull();
+    });
+  });
+});
+
+describe("the owner's envelope (§2.6 「今天谁找过我？」)", () => {
+  it(`carries the newest ${ENVELOPE_ITEMS} OPEN items, newest first, each with the whole text of the calls it asks (no preview cut)`, async () => {
+    const w = await world();
+    await withExt(async (t) => {
+      const long = `第一行\n${"很长的一句话".repeat(60)}`;
+      const a = await say(t, w.g, w.mia.id, long);
+      const b = await say(t, w.g, w.mia.id, "再问一句");
+      await leaveWaiting(t, callOf(w, { seqs: [a], caller: others(w.mia) }), log);
+      await leaveWaiting(t, callOf(w, { seqs: [b], caller: others(w.mia) }), log);
+      const c = await say(t, w.g, w.ned.id, "我也找它");
+      await leaveWaiting(t, callOf(w, { seqs: [c], caller: others(w.ned) }), log);
+      const [mias, neds] = await itemsOf(t, w.x.id);
+      await t.query("update external_waiting set updated_at = now() + interval '1 second' where id = $1", [neds!.id]);
+      const got = await waitingForEnvelope(t, w.x.id);
+      expect(got.map((i) => [i.id, i.sender?.id, i.conversation.title, i.calls])).toEqual([
+        [neds!.id, w.ned.id, "外接的群", [{ seq: c, text: "我也找它" }]],
+        [mias!.id, w.mia.id, "外接的群", [{ seq: a, text: long }, { seq: b, text: "再问一句" }]],
+      ]);
+      // Not open any more: not carried.
+      await dismissWaiting(t, w.owner.id, w.x.id, [{ id: neds!.id, revision: 1 }]);
+      expect((await waitingForEnvelope(t, w.x.id)).map((i) => i.id)).toEqual([mias!.id]);
+      // At most the newest 20.
+      await t.query(
+        `with p as (insert into principals (kind, handle, display_name, auth_user_id)
+                    select 'human', 'we' || $4 || g, '某', 'we' || $4 || g from generate_series(1, $5) g returning id)
+         insert into external_waiting (agent_id, owner_id, conversation_id, sender_id, lane, seqs, expires_at, updated_at)
+         select $1, $2, $3, p.id, 'others', array[1::bigint], now() + interval '7 days', now() + interval '1 hour' from p`,
+        [w.x.id, w.owner.id, w.g, w.tag, ENVELOPE_ITEMS],
+      );
+      const full = await waitingForEnvelope(t, w.x.id);
+      expect(full).toHaveLength(ENVELOPE_ITEMS);
+      expect(full.map((i) => i.id)).not.toContain(mias!.id);
     });
   });
 });
