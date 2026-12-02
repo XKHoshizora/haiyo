@@ -1,6 +1,6 @@
 import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import pg from "pg";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { ExternalSeam, ExternalStanding, WaitingNotice, WithExternal } from "../../src/agents/external/authority.ts";
 import { createWaitingSeam, leaveWaiting, releaseWaiting, WAITING_COPY } from "../../src/agents/external/waiting.ts";
 import { insertMessage } from "../../src/messages/model.ts";
@@ -9,13 +9,17 @@ import { PUSH_BODY, pushPayload } from "../../src/push/notify.ts";
 import { api, group, signUp, type Actor } from "../helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "../helpers/agents.ts";
 import { fakeApns, type FakeApns } from "../helpers/apns.ts";
+import { seedErrand } from "../helpers/errands.ts";
 import { useApp } from "../helpers/harness.ts";
 
 /**
- * External Agents, task S4 — the owner's 留言 routes (agents/external/routes.ts; README "External Agents' 留言") and the owner's push
- * (push/notify.ts `waitingLeft`), through the app: what the owner reads, what a release and a dismissal answer and do, the refusals,
- * and the APNs request the fake receives. The standing is S1's expression over an in-memory map (a JSON literal); the seam is installed
- * on the app's config only around the calls that use it (`withSeam`), so every other route of the app runs as it does today.
+ * External Agents, tasks S4 and S4R — the owner's 留言 routes (agents/external/routes.ts; README "External Agents' 留言") and the owner's
+ * push (push/notify.ts `waitingLeft`), through the app: what the owner reads (the waiting calls, grouped when read), what a press naming
+ * calls answers and does, the refusals, the deadlines and races across two connections, and the APNs request the fake receives.
+ *
+ * The standing is S1's expression over an in-memory map (a JSON literal), and NOTHING is injected into any row: the routes read it with
+ * their own owner query (`readOwnedAgent` with the seam's `standingSql`), and a release reads it under the Agent's lock. The seam is
+ * installed on the app's config only around the calls that use it (`withSeam`), so every other route runs as it does today.
  */
 
 const fake: { apns?: FakeApns } = {};
@@ -45,37 +49,16 @@ beforeEach(() => {
   app.push.flush();
 });
 
-/**
- * S1's standings: in the seam's expression, and on the Agent's row as read (`readOwnedAgent`) and locked (`lockAgent`) — a mock of both
- * attaches them while the seam is installed (S1 selects the standing in the one SELECT both share).
- */
-const h = vi.hoisted(() => ({ standings: new Map<string, unknown>(), on: false }));
-vi.mock("../../src/agents/store.ts", async (importOriginal) => {
-  const real = await importOriginal<typeof import("../../src/agents/store.ts")>();
-  return {
-    ...real,
-    lockAgent: async (...args: Parameters<typeof real.lockAgent>) => {
-      const row = await real.lockAgent(...args);
-      return h.on ? { ...row, external: h.standings.get(row.id) ?? null } : row;
-    },
-    readOwnedAgent: async (...args: Parameters<typeof real.readOwnedAgent>) => {
-      const row = await real.readOwnedAgent(...args);
-      return h.on && row !== null ? { ...row, external: h.standings.get(row.id) ?? null } : row;
-    },
-  };
-});
-const standings = h.standings;
+const standings = new Map<string, ExternalStanding>();
 const standingSql = (id: string): string => `(('${JSON.stringify(Object.fromEntries(standings))}'::jsonb) -> ((${id})::text))`;
 const pushed: WaitingNotice[] = [];
 const seam: ExternalSeam = createWaitingSeam(standingSql, { push: { waitingLeft: (n) => void pushed.push(n) }, log: { warn: () => {} } as never });
 /** `fn` with the seam installed on the app's config (S1/S8's wiring stand-in), taken off after. */
 async function withSeam<T>(fn: () => Promise<T>): Promise<T> {
   (app.deps.config as WithExternal).external = seam;
-  h.on = true;
   try {
     return await fn();
   } finally {
-    h.on = false;
     delete (app.deps.config as WithExternal).external;
   }
 }
@@ -92,106 +75,105 @@ async function world() {
   await db.query("update agents set model_source = null, site_model_id = null, provider_id = null, provider_model = null where principal_id = $1", [x.id]);
   expect((await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: x.id })).status).toBe(201);
   standings.set(x.id, standing());
-  return { owner, mia, g, x };
+  return { owner, mia, ned, g, x };
 }
 type World = Awaited<ReturnType<typeof world>>;
 
-/** mia writes in the group and her call is kept as a 留言 for X (committed), as runs.ts hands it over. */
-async function leave(w: World, text = "帮我查一下\n第二行"): Promise<{ seq: number; notice: WaitingNotice | null }> {
+/** `who` writes in the group and the call is kept as a 留言 for X (committed), as runs.ts hands it over: its seq, id and notice. */
+async function leave(w: World, text = "帮我查一下\n第二行", who: Actor = w.mia): Promise<{ seq: number; id: string; notice: WaitingNotice | null }> {
   return db.tx(async (t) => {
-    const seq = (await insertMessage(t, w.g, w.mia.id, "text", { text }, null)).seq;
+    const seq = (await insertMessage(t, w.g, who.id, "text", { text }, null)).seq;
     const r = await leaveWaiting(
       t,
-      { agent: { id: w.x.id, ownerId: w.owner.id }, conversationId: w.g, seqs: [seq], caller: { id: w.mia.id, lane: "others" }, triggeredBy: "human", askers: [w.mia.id], errand: null, converted: false },
+      { agent: { id: w.x.id, ownerId: w.owner.id }, conversationId: w.g, seqs: [seq], caller: { id: who.id, lane: "others" }, triggeredBy: "human", askers: [who.id], errand: null, converted: false },
       { warn: () => {} } as never,
     );
-    return { seq, notice: r.outcome === "kept" ? r.notice : null };
+    const id = (await t.query<{ id: string }>("select id from external_waiting where agent_id = $1 and seq = $2", [w.x.id, seq])).rows[0]!.id;
+    return { seq, id, notice: r.outcome === "kept" ? r.notice : null };
   });
 }
-type ListReply = { form: string | null; releasable: boolean; formLine: string | null; items: Array<{ id: string; revision: number; state: string; sender: { id: string; displayName: string } | null; firstLine: string; notice: string | null; conversation: { id: string; title: string | null } }> };
+type Group = { sender: { id: string; displayName: string } | null; firstLine: string; conversation: { id: string; title: string | null }; calls: Array<{ id: string; seq: number; text: string; retry: boolean }> };
+type ListReply = { form: string | null; releasable: boolean; formLine: string | null; notice: string | null; groups: Group[] };
+type Results = { calls: Array<{ id: string; outcome: string; runId: string | null }> };
 const list = (who: Actor, agentId: string) => withSeam(() => api<ListReply>(app, who, "GET", `/api/agents/${agentId}/waiting`));
-const post = (who: Actor, agentId: string, what: "release" | "dismiss", items: Array<{ id: string; revision: number }>) =>
-  withSeam(() => api<{ items: Array<{ id: string; outcome: string; runId: string | null }> }>(app, who, "POST", `/api/agents/${agentId}/waiting/${what}`, { items }));
+const post = (who: Actor, agentId: string, what: "release" | "dismiss", calls: string[]) => withSeam(() => api<Results>(app, who, "POST", `/api/agents/${agentId}/waiting/${what}`, { calls }));
+const stateOf = async (id: string) => (await db.query<{ state: string }>("select state from external_waiting where id = $1", [id])).rows[0]!.state;
 
 describe("the owner's 留言 list", () => {
-  it("lists X's open items for its owner — sender, where, first line, revision, the stored notice; anyone else and an unknown id get the 404 of a thing that does not exist; an in-site Agent has none", async () => {
+  it("lists X's waiting calls grouped as read — sender, where, first line, each call's id; the Agent's notice; anyone else and an unknown id get the 404 of a thing that does not exist; an in-site Agent has none", async () => {
     const w = await world();
-    await leave(w);
+    const a = await leave(w);
+    const b = await leave(w, "再问一句");
     const got = await list(w.owner, w.x.id);
     expect(got.status).toBe(200);
     expect(got.json).toMatchObject({
       form: "full",
       releasable: true,
       formLine: null,
-      items: [{ revision: 1, state: "open", sender: { id: w.mia.id, displayName: "米娅" }, firstLine: "帮我查一下", notice: "米娅 在「外接的群」里找 你的 外接助手", conversation: { id: w.g, title: "外接的群" } }],
+      notice: "米娅 在「外接的群」里找 你的 外接助手",
+      groups: [{ sender: { id: w.mia.id, displayName: "米娅" }, firstLine: "再问一句", conversation: { id: w.g, title: "外接的群" }, calls: [{ id: a.id, seq: a.seq, retry: false }, { id: b.id, seq: b.seq }] }],
     });
     expect((await list(w.mia, w.x.id)).status).toBe(404);
     expect((await list(w.owner, "00000000-0000-4000-8000-000000000000")).status).toBe(404);
     const z = (await mustCreateAgent(app, w.owner, { handle: `wrz${n}${Math.floor(Math.random() * 1e6)}` })) as { id: string };
-    expect((await list(w.owner, z.id)).json).toEqual({ form: null, releasable: false, formLine: null, items: [] });
+    expect((await list(w.owner, z.id)).json).toEqual({ form: null, releasable: false, formLine: null, notice: null, groups: [] });
   });
 
   it("仅主人: the page carries the 仅主人 line and offers no release; the release route itself refuses 409 owner_only (also for an empty list); 忽略 works", async () => {
     const w = await world();
-    const { seq } = await leave(w);
+    const { id } = await leave(w);
     standings.set(w.x.id, standing({ form: "owner_only" }));
     const got = await list(w.owner, w.x.id);
     expect(got.json).toMatchObject({ form: "owner_only", releasable: false, formLine: WAITING_COPY.ownerOnly });
-    const item = got.json.items[0]!;
-    for (const items of [[{ id: item.id, revision: 1 }], []]) {
-      const r = await post(w.owner, w.x.id, "release", items);
+    for (const calls of [[id], []]) {
+      const r = await post(w.owner, w.x.id, "release", calls);
       expect([r.status, (r.json as unknown as { error: string }).error]).toEqual([409, "owner_only"]);
     }
-    expect((await db.query("select state from external_waiting where id = $1", [item.id])).rows).toEqual([{ state: "open" }]);
-    const dismissed = await post(w.owner, w.x.id, "dismiss", [{ id: item.id, revision: 1 }]);
-    expect(dismissed.json).toEqual({ items: [{ id: item.id, outcome: "dismissed", runId: null }] });
-    expect((await list(w.owner, w.x.id)).json.items).toEqual([]);
-    expect(seq).toBeGreaterThan(0);
+    expect(await stateOf(id)).toBe("waiting");
+    expect((await post(w.owner, w.x.id, "dismiss", [id])).json).toEqual({ calls: [{ id, outcome: "dismissed", runId: null }] });
+    expect((await list(w.owner, w.x.id)).json.groups).toEqual([]);
   });
 });
 
 describe("让它处理 through the route", () => {
-  it("releases the item shown: 200 queued with its run, which asks the call by the owner's release row; someone else gets 404 and nothing changes; again: gone", async () => {
+  it("releases the calls named: 200 queued with its run, which asks them by the owner's release rows; someone else gets 404 and nothing changes; again: gone", async () => {
     const w = await world();
-    const { seq } = await leave(w);
-    const item = (await list(w.owner, w.x.id)).json.items[0]!;
-    expect((await post(w.mia, w.x.id, "release", [{ id: item.id, revision: 1 }])).status).toBe(404);
-    const r = await post(w.owner, w.x.id, "release", [{ id: item.id, revision: 1 }]);
+    const { seq, id } = await leave(w);
+    expect((await post(w.mia, w.x.id, "release", [id])).status).toBe(404);
+    const r = await post(w.owner, w.x.id, "release", [id]);
     expect(r.status).toBe(200);
-    const runId = r.json.items[0]!.runId!;
-    expect(r.json.items).toEqual([{ id: item.id, outcome: "queued", runId }]);
-    expect(
-      (await db.query("select seq::int, kind, authorised_by as by, rev from external_run_asks where run_id = $1", [runId])).rows,
-    ).toEqual([{ seq, kind: "owner_release", by: w.owner.id, rev: 1 }]);
+    const runId = r.json.calls[0]!.runId!;
+    expect(r.json.calls).toEqual([{ id, outcome: "queued", runId }]);
+    expect((await db.query("select seq::int, kind, authorised_by as by, rev from external_run_asks where run_id = $1", [runId])).rows).toEqual([{ seq, kind: "owner_release", by: w.owner.id, rev: null }]);
     expect((await db.query("select status, caller_id as caller, lane from agent_runs where id = $1", [runId])).rows).toEqual([{ status: "queued", caller: w.mia.id, lane: "others" }]);
-    expect((await post(w.owner, w.x.id, "release", [{ id: item.id, revision: 1 }])).json.items[0]!.outcome).toBe("gone");
+    expect((await post(w.owner, w.x.id, "release", [id])).json.calls[0]!.outcome).toBe("gone");
   });
 
-  it("not connected: 409 agent_offline; a malformed body: 400", async () => {
+  it("not connected: 409 agent_offline; a malformed body: 400; paused: 409 agent_paused — the call still waits", async () => {
     const w = await world();
-    await leave(w);
-    const item = (await list(w.owner, w.x.id)).json.items[0]!;
+    const { id } = await leave(w);
     standings.set(w.x.id, standing({ bound: false }));
-    const r = await post(w.owner, w.x.id, "release", [{ id: item.id, revision: 1 }]);
+    const r = await post(w.owner, w.x.id, "release", [id]);
     expect([r.status, (r.json as unknown as { error: string }).error]).toEqual([409, "agent_offline"]);
-    expect((await withSeam(() => api(app, w.owner, "POST", `/api/agents/${w.x.id}/waiting/release`, { items: [{ id: item.id, revision: 0 }] }))).status).toBe(400);
+    expect((await withSeam(() => api(app, w.owner, "POST", `/api/agents/${w.x.id}/waiting/release`, { calls: ["not-an-id"] }))).status).toBe(400);
+    expect((await withSeam(() => api(app, w.owner, "POST", `/api/agents/${w.x.id}/waiting/release`, { items: [{ id, revision: 1 }] }))).status).toBe(400);
     standings.set(w.x.id, standing());
     await db.query("update agents set paused = true where principal_id = $1", [w.x.id]);
-    const paused = await post(w.owner, w.x.id, "release", [{ id: item.id, revision: 1 }]);
+    const paused = await post(w.owner, w.x.id, "release", [id]);
     expect([paused.status, (paused.json as unknown as { error: string }).error]).toEqual([409, "agent_paused"]);
-    expect((await db.query("select state from external_waiting where id = $1", [item.id])).rows).toEqual([{ state: "open" }]);
+    expect(await stateOf(id)).toBe("waiting");
   });
 });
 
-describe("IN-SITE AGENTS ARE UNTOUCHED by the release route", () => {
-  /** Every statement sent to the database while `fn` runs (ids masked), and its result. */
+describe("IN-SITE AGENTS ARE UNTOUCHED (re-review 1 #2, re-review 2 #2)", () => {
+  /** Every statement sent to the database while `fn` runs, and its result. */
   async function recorded<T>(fn: () => Promise<T>): Promise<{ texts: string[]; out: T }> {
     const texts: string[] = [];
     const original = pg.Client.prototype.query;
     pg.Client.prototype.query = function (this: pg.Client, ...args: unknown[]) {
       const q = args[0] as string | { text?: string } | undefined;
       const text = typeof q === "string" ? q : q?.text;
-      if (typeof text === "string") texts.push(text.replace(/s+/g, " ").trim());
+      if (typeof text === "string") texts.push(text);
       return (original as (...a: unknown[]) => unknown).apply(this, args);
     } as typeof original;
     try {
@@ -201,102 +183,138 @@ describe("IN-SITE AGENTS ARE UNTOUCHED by the release route", () => {
     }
   }
 
-  it("a release addressed to a PAUSED in-site Agent answers 200, every item gone — the same statements, text for text and as many row locks, with the seam absent and installed; none touches a 留言 table or the Agent's row lock", async () => {
+  it("a release, a dismissal and the list addressed to a PAUSED in-site Agent answer as before — the same statements and row locks with the seam absent and installed, but for the ONE owner query carrying the standing column; none touches a 留言 table", async () => {
     const w = await world();
-    await leave(w);
-    const item = (await list(w.owner, w.x.id)).json.items[0]!;
+    const { id } = await leave(w);
     const z = (await mustCreateAgent(app, w.owner, { handle: `wrq${n}${Math.floor(Math.random() * 1e6)}` })) as { id: string };
     await db.query("update agents set paused = true where principal_id = $1", [z.id]);
-    const body = { items: [{ id: item.id, revision: 1 }, { id: randomUUID(), revision: 1 }] };
-    const press = () => api<{ items: Array<{ id: string; outcome: string }> }>(app, w.owner, "POST", `/api/agents/${z.id}/waiting/release`, body);
-    await press(); // warm (sessions, limits): the two compared presses start alike
-    const absent = await recorded(press);
-    const installed = await recorded(() => withSeam(press));
-    const gone = { items: body.items.map((i) => ({ id: i.id, outcome: "gone", runId: null })) };
-    expect([absent.out.status, absent.out.json]).toEqual([200, gone]);
-    expect([installed.out.status, installed.out.json]).toEqual([200, gone]);
-    expect(installed.texts).toEqual(absent.texts);
-    expect(installed.texts.filter((s) => /for update|for share|for key share/i.test(s))).toEqual(absent.texts.filter((s) => /for update|for share|for key share/i.test(s)));
-    expect(installed.texts.some((s) => s.includes("external_waiting") || s.includes("external_release"))).toBe(false);
-    // The list too: the same statements and the same answer.
-    const read = () => api<ListReply>(app, w.owner, "GET", `/api/agents/${z.id}/waiting`);
-    await read();
-    const listAbsent = await recorded(read);
-    const listInstalled = await recorded(() => withSeam(read));
-    expect(listInstalled.out.json).toEqual({ form: null, releasable: false, formLine: null, items: [] });
-    expect(listAbsent.out.json).toEqual(listInstalled.out.json);
-    expect(listInstalled.texts).toEqual(listAbsent.texts);
-    // X's item, addressed to Z, untouched.
-    expect((await db.query("select state from external_waiting where id = $1", [item.id])).rows).toEqual([{ state: "open" }]);
+    const column = `, ${standingSql("p.id")} as external`;
+    const stranger = randomUUID();
+    const calls: Array<[string, () => Promise<{ status: number; json: unknown }>, ListReply | null]> = [
+      ["release", () => api<Results>(app, w.owner, "POST", `/api/agents/${z.id}/waiting/release`, { calls: [id, stranger] }), null],
+      ["dismiss", () => api<Results>(app, w.owner, "POST", `/api/agents/${z.id}/waiting/dismiss`, { calls: [id] }), null],
+      ["list", () => api<ListReply>(app, w.owner, "GET", `/api/agents/${z.id}/waiting`), { form: null, releasable: false, formLine: null, notice: null, groups: [] }],
+    ];
+    for (const [what, call, answer] of calls) {
+      await call(); // warm (sessions, limits): the two compared calls start alike
+      const absent = await recorded(call);
+      const installed = await recorded(() => withSeam(call));
+      expect([what, absent.out.status, installed.out.status]).toEqual([what, 200, 200]);
+      expect(installed.out.json).toEqual(absent.out.json);
+      if (answer !== null) expect(installed.out.json).toEqual(answer);
+      else expect((installed.out.json as Results).calls.every((c) => c.outcome === "gone")).toBe(true);
+      const differing = installed.texts.filter((s, i) => s !== absent.texts[i]);
+      expect([what, installed.texts.length, differing.length]).toEqual([what, absent.texts.length, 1]);
+      expect(installed.texts.map((s) => s.replace(column, ""))).toEqual(absent.texts);
+      const locks = (texts: string[]) => texts.filter((s) => /for update|for share|for key share|for no key update/i.test(s));
+      expect(locks(installed.texts)).toEqual(locks(absent.texts));
+      expect(installed.texts.some((s) => /external_waiting|external_release/.test(s))).toBe(false);
+    }
+    expect(await stateOf(id)).toBe("waiting");
   });
 });
 
-describe("deadlines are read by the clock AFTER the locks are held (two connections)", () => {
-  /** Connection A holds item `itemId`'s row for `ms`; resolves `locked` once it holds it. */
-  const hold = (itemId: string, ms: number, locked: () => void) =>
+describe("deadlines and races across two connections", () => {
+  /** Connection A holds call `id`'s row for `ms`; resolves `locked` once it holds it. */
+  const hold = (id: string, ms: number, locked: () => void) =>
     db.tx(async (a) => {
-      await a.query("select 1 from external_waiting where id = $1 for update", [itemId]);
+      await a.query("select 1 from external_waiting where id = $1 for update", [id]);
       locked();
       await new Promise((r) => setTimeout(r, ms));
     });
-  /** X's one item, set to lapse one second from now. */
-  const lapsingItem = async (w: World): Promise<string> => {
-    await leave(w);
-    const id = (await db.query<{ id: string }>("select id from external_waiting where agent_id = $1", [w.x.id])).rows[0]!.id;
-    await db.query("update external_waiting set expires_at = clock_timestamp() + interval '1 second' where id = $1", [id]);
-    return id;
+  const lapsing = async (w: World) => {
+    const call = await leave(w);
+    await db.query("update external_waiting set expires_at = clock_timestamp() + interval '1 second' where id = $1", [call.id]);
+    return call;
   };
-  const itemsOfX = async (w: World) =>
-    (
-      await db.query<{ id: string; state: string; why: string | null; calls: number[] }>(
-        `select w.id, w.state, w.expired_why as why, array(select c.seq::int from external_waiting_calls c where c.item_id = w.id order by c.seq) as calls
-           from external_waiting w where w.agent_id = $1 order by w.created_at, w.id`,
-        [w.x.id],
-      )
-    ).rows;
+  const press = (w: World, ids: string[]) => withSeam(() => db.tx((t) => releaseWaiting(t, w.owner.id, { id: w.x.id, external: standing() }, seam, ids, "release")));
 
-  it("a call that began before the item's expiry and waited for its lock past it does NOT renew it: the item expires, the call opens a new item", async () => {
+  it("A CALL EXPIRING WHILE A PRESS WAITS ON A LOCK: a press begun before the call's expiry, waiting for its row past it, releases nothing — the call expires, no run", async () => {
     const w = await world();
-    const first = await lapsingItem(w);
+    const { id } = await lapsing(w);
     let locked!: () => void;
     const holding = new Promise<void>((r) => (locked = r));
-    const a = hold(first, 2500, locked);
+    const a = hold(id, 2500, locked);
     await holding;
-    // B's transaction starts now, before the expiry, and waits for A's lock until after it.
-    const b = db.tx(async (t) => {
-      const seq = (await insertMessage(t, w.g, w.mia.id, "text", { text: "又来了" }, null)).seq;
-      await leaveWaiting(
-        t,
-        { agent: { id: w.x.id, ownerId: w.owner.id }, conversationId: w.g, seqs: [seq], caller: { id: w.mia.id, lane: "others" }, triggeredBy: "human", askers: [w.mia.id], errand: null, converted: false },
-        { warn: () => {} } as never,
-      );
-      return seq;
-    });
-    const [, seq] = await Promise.all([a, b]);
-    const items = await itemsOfX(w);
-    expect(items.map((i) => [i.id === first, i.state, i.why])).toEqual([
-      [true, "expired", "days"],
-      [false, "open", null],
-    ]);
-    expect(items[1]!.calls).toEqual([seq]);
+    const [, out] = await Promise.all([a, press(w, [id])]);
+    expect(out).toEqual({ calls: [{ id, outcome: "expired", runId: null }], queued: [] });
+    expect((await db.query("select state, expired_why as why from external_waiting where id = $1", [id])).rows).toEqual([{ state: "expired", why: "days" }]);
+    expect((await db.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2", [w.x.id, w.g])).rowCount).toBe(0);
   });
 
-  it("a release that began before the item's expiry and waited for its lock past it releases nothing: the item expires, no run is made", async () => {
+  it("THE CLOCK IS READ AFTER EVERY LOCK (re-review 2 #5): a press of an errand's call whose ERRAND row is held past the call's expiry releases nothing — no marker update can wait after the decision", async () => {
     const w = await world();
-    const first = await lapsingItem(w);
+    const y = (await mustCreateAgent(app, w.mia, { handle: `wry${n}${Math.floor(Math.random() * 1e6)}` })).id as string;
+    const e = await seedErrand(app, { a: w.owner, b: w.mia, state: "done", x: w.x.id, y });
+    await db.query("update errands set listening_until = now() + interval '1 hour', initiator_owed = 'late' where id = $1", [e.errand.id]);
+    const id = await db.tx(async (t) => {
+      const seq = (await insertMessage(t, e.s!, y, "text", { text: "补充一句" }, null)).seq;
+      const errand = { id: e.errand.id, step: "report" as const, report: "late" as const, turn: null, revision: e.errand.revision };
+      await leaveWaiting(
+        t,
+        { agent: { id: w.x.id, ownerId: w.owner.id }, conversationId: e.s!, seqs: [seq], caller: { id: w.owner.id, lane: "own" }, triggeredBy: "agent", askers: [w.owner.id], errand, converted: true },
+        { warn: () => {} } as never,
+      );
+      return (await t.query<{ id: string }>("update external_waiting set expires_at = clock_timestamp() + interval '1 second' where agent_id = $1 and seq = $2 returning id", [w.x.id, seq])).rows[0]!.id;
+    });
     let locked!: () => void;
     const holding = new Promise<void>((r) => (locked = r));
-    const a = hold(first, 2500, locked);
+    const a = db.tx(async (t) => {
+      await t.query("select 1 from errands where id = $1 for update", [e.errand.id]);
+      locked();
+      await new Promise((r) => setTimeout(r, 2500));
+    });
     await holding;
-    const b = withSeam(() => db.tx((t) => releaseWaiting(t, w.owner.id, { id: w.x.id, external: standing() }, seam, [{ id: first, revision: 1 }], "release")));
-    const [, out] = await Promise.all([a, b]);
-    expect(out).toEqual({ items: [{ id: first, outcome: "expired", runId: null }], queued: [] });
-    expect((await itemsOfX(w)).map((i) => [i.state, i.why])).toEqual([["expired", "days"]]);
-    expect((await db.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2", [w.x.id, w.g])).rowCount).toBe(0);
+    const [, out] = await Promise.all([a, press(w, [id])]);
+    expect(out).toEqual({ calls: [{ id, outcome: "expired", runId: null }], queued: [] });
+    expect((await db.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2", [w.x.id, e.s!])).rowCount).toBe(0);
+  });
+
+  it("a call arriving while an earlier call's row is held neither waits for it nor renews it: it is a row of its own, and the earlier expires on its own clock", async () => {
+    const w = await world();
+    const first = await lapsing(w);
+    const was = (await db.query<{ e: string }>("select expires_at::text as e from external_waiting where id = $1", [first.id])).rows[0]!.e;
+    let locked!: () => void;
+    const holding = new Promise<void>((r) => (locked = r));
+    const a = hold(first.id, 2500, locked);
+    await holding;
+    const started = Date.now();
+    const second = await leave(w, "又来了");
+    expect(Date.now() - started).toBeLessThan(2000);
+    await a;
+    const rows = (await db.query<{ id: string; e: string }>("select id, expires_at::text as e from external_waiting where agent_id = $1 order by arrived_at", [w.x.id])).rows;
+    expect(rows.map((r) => r.id)).toEqual([first.id, second.id]);
+    expect(rows[0]!.e).toBe(was);
+  });
+
+  it("TWO PRESSES RACING over overlapping lists ({a, b} and {b, c}): each call is released exactly once and asked by exactly one run; the later press finds b gone, and c — the pair's run still active — pending", async () => {
+    const w = await world();
+    const [a, b, c] = [await leave(w, "一"), await leave(w, "二"), await leave(w, "三")];
+    let pressed!: () => void;
+    const first = new Promise<void>((r) => (pressed = r));
+    const one = withSeam(() =>
+      db.tx(async (t) => {
+        const out = await releaseWaiting(t, w.owner.id, { id: w.x.id, external: standing() }, seam, [a.id, b.id], "release");
+        pressed();
+        await new Promise((r) => setTimeout(r, 1500));
+        return out;
+      }),
+    );
+    await first;
+    const [outOne, outTwo] = await Promise.all([one, press(w, [b.id, c.id])]);
+    expect(outOne.calls.map((x) => x.outcome)).toEqual(["queued", "queued"]);
+    expect(outTwo.calls.map((x) => [x.id, x.outcome])).toEqual([
+      [b.id, "gone"],
+      [c.id, "pending"],
+    ]);
+    const asked = (await db.query<{ seq: number }>("select k.seq::int as seq from external_run_asks k join agent_runs r on r.id = k.run_id where r.agent_id = $1 order by k.seq", [w.x.id])).rows;
+    expect(asked.map((r) => r.seq)).toEqual([a.seq, b.seq]);
+    expect((await db.query("select state from external_waiting where agent_id = $1 order by seq", [w.x.id])).rows.map((r) => r.state)).toEqual(["released", "released", "released"]);
+    expect((await db.query("select count(*)::int as n from external_releases where agent_id = $1", [w.x.id])).rows[0]!.n).toBe(2);
   });
 });
 
-describe("the owner's push (push/notify.ts `waitingLeft`)", () => {
+describe("the owner's push (push/notify.ts `waitingLeft`): of the Agent's inbox", () => {
   const phone = async (who: Actor): Promise<string> => {
     const token = randomBytes(32).toString("hex");
     expect((await api(app, who, "POST", "/api/push/devices", { token, env: "production" })).status).toBe(200);
@@ -308,8 +326,7 @@ describe("the owner's push (push/notify.ts `waitingLeft`)", () => {
     const owners = await phone(w.owner);
     await phone(w.mia);
     const { notice } = await leave(w, "CanaryText");
-    expect(notice).not.toBeNull();
-    // The seam's after-commit hook, wired to the app's notifier.
+    expect(notice).toEqual({ ownerId: w.owner.id, agentId: w.x.id, noticeId: expect.any(String) });
     createWaitingSeam(standingSql, { push: app.push, log: { warn: () => {} } as never }).pushAfterCommit([notice!]);
     await app.push.idle();
     const requests = fake.apns!.requests;
@@ -322,19 +339,15 @@ describe("the owner's push (push/notify.ts `waitingLeft`)", () => {
     expect(app.push.flush()).toMatchObject({ sent: 1 });
   });
 
-  it("a SPLIT never retires an alert not yet sent: a call's notice whose item is released at an older revision before the push goes out is carried to the item its call moved to — pushed, and that item shows it", async () => {
+  it("A NOTICE NEVER LOSES ITS TARGET (review 1 #4, re-review 1 #6, re-review 2 #6): a call after the quiet window is noticed; before its push goes out the owner releases the FIRST call — the push still reaches the owner (a call waits) and the list shows the notice", async () => {
     const w = await world();
     const owners = await phone(w.owner);
-    await leave(w, "第一句");
-    const item = (await list(w.owner, w.x.id)).json.items[0]!;
-    // A call after the sender's quiet window: noticed again, its push due after commit.
-    await db.query("update external_waiting_notices set created_at = created_at - interval '11 minutes' where item_id = $1", [item.id]);
+    const first = await leave(w, "第一句");
+    await db.query("update external_waiting_notices set created_at = created_at - interval '11 minutes' where agent_id = $1", [w.x.id]);
     const { notice } = await leave(w, "第二句");
-    expect(notice).toEqual({ ownerId: w.owner.id, agentId: w.x.id, itemId: item.id });
-    // Before it goes out, the owner releases what they saw (revision 1): the first call is claimed, the second leaves for a new item.
-    expect((await post(w.owner, w.x.id, "release", [{ id: item.id, revision: 1 }])).json.items[0]!.outcome).toBe("queued");
-    const split = (await list(w.owner, w.x.id)).json.items.find((i) => i.state === "open")!;
-    expect(split).toMatchObject({ firstLine: "第二句", notice: "米娅 在「外接的群」里找 你的 外接助手" });
+    expect(notice).not.toBeNull();
+    expect((await post(w.owner, w.x.id, "release", [first.id])).json.calls[0]!.outcome).toBe("queued");
+    expect((await list(w.owner, w.x.id)).json).toMatchObject({ notice: "米娅 在「外接的群」里找 你的 外接助手", groups: [{ firstLine: "第二句" }] });
     fake.apns!.reset();
     app.push.waitingLeft(notice!);
     await app.push.idle();
@@ -342,12 +355,11 @@ describe("the owner's push (push/notify.ts `waitingLeft`)", () => {
     app.push.flush();
   });
 
-  it("an item no longer waiting (ignored before the push went out) pushes nothing", async () => {
+  it("nothing of the Agent waiting any more (ignored before the push went out) pushes nothing", async () => {
     const w = await world();
     await phone(w.owner);
-    const { notice } = await leave(w);
-    const item = (await list(w.owner, w.x.id)).json.items[0]!;
-    await post(w.owner, w.x.id, "dismiss", [{ id: item.id, revision: 1 }]);
+    const { id, notice } = await leave(w);
+    await post(w.owner, w.x.id, "dismiss", [id]);
     app.push.waitingLeft(notice!);
     await app.push.idle();
     expect(fake.apns!.requests).toEqual([]);

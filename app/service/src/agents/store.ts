@@ -115,13 +115,15 @@ interface AgentDbRow {
   created_at: Date;
 }
 
-const SELECT = `select p.id, p.owner_id, ${handleOf("p")} as handle, p.handle::text as name_part, p.display_name as name, p.avatar_version, a.intro, a.field, a.persona,
+const COLUMNS = `select p.id, p.owner_id, ${handleOf("p")} as handle, p.handle::text as name_part, p.display_name as name, p.avatar_version, a.intro, a.field, a.persona,
        a.persona_version, a.reply_mode, a.group_mentions, a.chain_budget_micro::text,
        a.proactive, a.proactive_level, a.memory, a.memory_ask, a.shared_notes, a.whisper_elsewhere, a.web_search, a.owner_appellation, a.reasoning, a.others_reasoning, a.proactive_reasoning, a.model_source, a.site_model_id, a.provider_id, a.provider_model,
-       a.paused, a.deleted_at is not null as deleted, a.disabled_at is not null as operator_disabled, ac.conversation_id, a.created_at
+       a.paused, a.deleted_at is not null as deleted, a.disabled_at is not null as operator_disabled, ac.conversation_id, a.created_at`;
+const FROM = `
   from agents a
   join principals p on p.id = a.principal_id
   join agent_conversations ac on ac.agent_id = a.principal_id`;
+const SELECT = `${COLUMNS}${FROM}`;
 
 /** An Agent's model from its `agents` columns (any query that reads them: `model_source`, `site_model_id`, `provider_id`, `provider_model`). */
 export const agentModelOf = (r: {
@@ -245,9 +247,19 @@ export async function liveAgent(q: Queryable, agentId: string): Promise<AgentRow
   return agent && !agent.paused && !agent.deleted ? agent : null;
 }
 
-export async function readOwnedAgent(q: Queryable, ownerId: string, agentId: string): Promise<AgentRow | null> {
-  const { rows } = await q.query<AgentDbRow>(`${SELECT} where a.principal_id = $2 and p.owner_id = $1`, [ownerId, agentId]);
-  return rows[0] ? toAgent(rows[0]) : null;
+/**
+ * Agent `agentId` when it is `ownerId`'s, else null. `standingSql` (external Agents, the seam's `standingSql`): the same one statement
+ * also selects the Agent's external standing (raw, `external`: null for an in-site Agent) — so a route that has the seam knows whether
+ * the Agent is external with no statement more. Without it the statement is exactly as before.
+ */
+export async function readOwnedAgent(q: Queryable, ownerId: string, agentId: string): Promise<AgentRow | null>;
+export async function readOwnedAgent(q: Queryable, ownerId: string, agentId: string, standingSql: (agentId: string) => string): Promise<(AgentRow & { external: unknown }) | null>;
+export async function readOwnedAgent(q: Queryable, ownerId: string, agentId: string, standingSql?: (agentId: string) => string): Promise<(AgentRow & { external?: unknown }) | null> {
+  const extra = standingSql === undefined ? "" : `, ${standingSql("p.id")} as external`;
+  const { rows } = await q.query<AgentDbRow & { external?: unknown }>(`${COLUMNS}${extra}${FROM} where a.principal_id = $2 and p.owner_id = $1`, [ownerId, agentId]);
+  const r = rows[0];
+  if (!r) return null;
+  return standingSql === undefined ? toAgent(r) : { ...toAgent(r), external: r.external ?? null };
 }
 
 /** The owner's Agents, deleted ones included (flagged), oldest first. */

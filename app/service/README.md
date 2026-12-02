@@ -1379,40 +1379,42 @@ An external Agent (external Agents design, 2026-12-01) whose run no act of its o
 subscription, any call but the owner's own words in a reduced form — does not answer it automatically: the call is kept as a
 **留言** (`src/agents/external/waiting.ts`, migration 084). Nothing is refused for that and nothing costs anything: the owner is
 told at once by the site (a stored notice 「{发送者} 给 你的 {Agent} 留了言」, in a group 「{发送者} 在「{群名}」里找 你的 {Agent}」, and a
-content-free push — one per sender and Agent per 10 minutes, six per Agent an hour, then 「{n} 人给 你的 {Agent} 留了言」); the sender
-reads one neutral receipt, 「{Agent} 暂时不能自动回复，已告诉 {主人}。」, whatever the owner's device or billing; an item not released
-seven days after its newest call expires and its sender reads 「{主人} 7 天内没有处理这条留言，{Agent} 不会回复它了。」. One open item
-per sender, place and errand; a later call is appended to it (its `revision` + 1) and an item asks its newest 20 calls (older ones
-stay in the history). The far fuse: at 200 open items of one Agent a new one is refused `too_often` (the sender's ordinary refusal
-line) and the log says so (`external_waiting_fuse`); it holds back fresh calls only — a call accepted already (a reply's calls
-that may not run at its offer, calls that waited) is always kept, even past 200, since a 留言 is never lost. Every route here is owner only: anyone else, and an id that is no Agent, gets
-the 404 of an id that does not exist. An in-site Agent has no 留言. Limit: 60 a minute for the list, 60 for release and dismiss.
+content-free push — one notice per sender and Agent per 10 minutes, a later call after them is news again; past six pushed in an
+hour, 「{n} 人给 你的 {Agent} 留了言」, not pushed); the sender reads one neutral receipt, 「{Agent} 暂时不能自动回复，已告诉 {主人}。」,
+whatever the owner's device or billing; a call not released seven days after it arrived expires and its sender reads 「{主人} 7 天内
+没有处理这条留言，{Agent} 不会回复它了。」. Each call is kept on its own, with its own seven days, which nothing renews; what the list
+shows as one 留言 (a sender in a place) is the waiting calls grouped when the list is read, and a press names the calls by id. A
+release asks a sender's newest 20 calls of those named (the others are in the history the reply is shown). The far fuse: at 200
+waiting calls of one Agent a new call is refused `too_often` (the sender's ordinary refusal line) and the log says so
+(`external_waiting_fuse`); it holds back fresh calls only — a call accepted already (a reply's calls that may not run at its offer,
+calls that waited) is always kept, even past 200, since a 留言 is never lost. Every route here is owner only: anyone else, and an id
+that is no Agent, gets the 404 of an id that does not exist. An in-site Agent has no 留言. Limit: 60 a minute for the list, 60 for
+release and dismiss.
 
 #### `GET /api/agents/:id/waiting`
 
 *Session: required.* → 200 `{"form": "full" | "owner_only" | "unconfined" | null, "releasable": boolean, "formLine": string | null,
-"items": [{"id", "revision", "state": "open" | "claimed", "conversation": {"id", "type", "title"}, "sender": {"id", "displayName"} |
-null, "firstLine", "calls", "retry", "errand", "at", "expiresAt", "notice"}]}`, newest first. `releasable` false (a reduced form, not
-connected, paused or deleted): 忽略 only; in a reduced form `formLine` is the 仅主人 line. `claimed`: released, its reply made or
-waiting for the Agent's reply there to end. `retry`: its last release's reply did not post — the item waits again (重试 is
-releasing it again).
+"notice": string | null, "groups": [{"conversation": {"id", "type", "title"}, "sender": {"id", "displayName"} | null, "lane", "errand",
+"calls": [{"id", "seq", "text", "at", "expiresAt", "retry"}], "firstLine", "at", "retry"}]}`: the newest 20 groups of waiting calls,
+newest first, each group's calls by number. `releasable` false (a reduced form, not connected, paused or deleted): 忽略 only; in a
+reduced form `formLine` is the 仅主人 line. `notice`: the Agent's newest notice while a call waits. `retry`: the reply a release made
+of this call did not post — it waits again under a new id (重试 is releasing it again).
 
 #### `POST /api/agents/:id/waiting/release`
 
-*Session: required.* Body: `{"items": [{"id", "revision"}]}` (at most 200) — 让它处理 sends one item, 全部让它处理 every item shown, each
-at the revision shown: exactly those calls are answered (a call appended after the revision shown stays waiting, as a new item).
-Each item released makes one reply of the Agent, with the item's own caller, lane and errand, recorded as the owner's act
-(`owner_release`). → 200 `{"items": [{"id", "outcome": "queued" | "pending" | "gone" | "stale" | "expired", "runId"}]}` —
-`pending`: made once the Agent's reply in that conversation ends; `gone`: not open (released, ignored, expired) or not this Agent's;
-`stale`: a revision that names no content of the item it holds now (an item's revision only ever rises: an append, a split, a
-reopening each give a new one, so an old press never takes calls it was not shown); `expired`: its seven days or its errand ended.
+*Session: required.* Body: `{"calls": [id]}` (at most 200) — 让它处理 sends one group's calls, 全部让它处理 every call shown: exactly
+those that still wait are answered (a call that arrived since is not named and stays waiting). The calls of one sender, place and
+errand turn make one reply of the Agent, with their own caller, lane and errand, recorded as the owner's act (`owner_release`). → 200
+`{"calls": [{"id", "outcome": "queued" | "pending" | "gone" | "expired", "runId"}]}` — `pending`: made once the Agent's reply in that
+conversation ends; `gone`: not waiting (released already — a second press of the same calls makes nothing —, ignored, expired, or
+waiting again under a new id after its reply did not post) or not this Agent's; `expired`: its seven days or its errand ended.
 409 `owner_only` in a reduced form (仅主人, unconfined: no 留言 is released, whatever is sent); 409 `agent_offline` while the Agent
-is not connected; 409 `agent_paused` / `agent_deleted`. For an in-site Agent: 200, every item `gone`, nothing else read.
+is not connected; 409 `agent_paused` / `agent_deleted`. For an in-site Agent: 200, every call `gone`, nothing else read.
 
 #### `POST /api/agents/:id/waiting/dismiss`
 
-*Session: required.* 忽略. Body as for release. → 200 `{"items": [{"id", "outcome": "dismissed" | "gone" | "stale", "runId": null}]}`.
-Allowed in every form. The sender keeps the neutral receipt until seven days after the item's newest call, then reads the expiry line.
+*Session: required.* 忽略. Body as for release. → 200 `{"calls": [{"id", "outcome": "dismissed" | "gone" | "expired", "runId": null}]}`.
+Allowed in every form. The sender keeps the neutral receipt until the call's seven days are over, then reads the expiry line.
 
 ### An Agent's memory
 
