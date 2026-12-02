@@ -235,9 +235,22 @@ describe("deadlines and races across two connections", () => {
       locked();
       await new Promise((r) => setTimeout(r, ms));
     });
+  /**
+   * The test's clock: waiting call `id` re-kept, under the same id, as if it had arrived (7 days − 1 second) ago — 084 derives its expiry
+   * from that arrival. No path of S4 moves a call's arrival or expiry and 084 refuses any update of either (R8): the row is deleted and
+   * born again instead, the only way the table allows.
+   */
+  const lapseSoon = (id: string) => {
+    const cols = "id, agent_id, owner_id, conversation_id, seq, caller_id, lane, via, askers, receipt_to, converted, errand_id, errand_step, errand_report, errand_turn, errand_revision";
+    return db.query(
+      `with gone as (delete from external_waiting where id = $1 and state = 'waiting' returning *)
+       insert into external_waiting (${cols}, arrived_at) select ${cols}, clock_timestamp() + interval '1 second' - interval '7 days' from gone`,
+      [id],
+    );
+  };
   const lapsing = async (w: World) => {
     const call = await leave(w);
-    await db.query("update external_waiting set expires_at = clock_timestamp() + interval '1 second' where id = $1", [call.id]);
+    await lapseSoon(call.id);
     return call;
   };
   const press = (w: World, ids: string[]) => withSeam(() => db.tx((t) => releaseWaiting(t, w.owner.id, { id: w.x.id, external: standing() }, seam, ids, "release")));
@@ -268,8 +281,9 @@ describe("deadlines and races across two connections", () => {
         { agent: { id: w.x.id, ownerId: w.owner.id }, conversationId: e.s!, seqs: [seq], caller: { id: w.owner.id, lane: "own" }, triggeredBy: "agent", askers: [w.owner.id], errand, converted: true },
         { warn: () => {} } as never,
       );
-      return (await t.query<{ id: string }>("update external_waiting set expires_at = clock_timestamp() + interval '1 second' where agent_id = $1 and seq = $2 returning id", [w.x.id, seq])).rows[0]!.id;
+      return (await t.query<{ id: string }>("select id from external_waiting where agent_id = $1 and seq = $2", [w.x.id, seq])).rows[0]!.id;
     });
+    await lapseSoon(id);
     let locked!: () => void;
     const holding = new Promise<void>((r) => (locked = r));
     const a = db.tx(async (t) => {

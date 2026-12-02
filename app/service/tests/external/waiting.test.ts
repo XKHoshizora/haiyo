@@ -228,6 +228,20 @@ const releaseAll = (t: Tx, w: World, s: ExternalStanding) => {
   standAs(w, s);
   return releaseAllNow(t, w.owner.id, { id: w.x.id, external: s }, realSeam().seam, "schedule");
 };
+/**
+ * The test's clock: the WAITING call rows `where` (params `params`) re-kept, under the same ids, as if they had arrived `by` earlier — 084
+ * derives the expiry from that arrival. No path of S4 moves a call's arrival or expiry, and 084 refuses any update of either (R8): a
+ * row is deleted and born again instead, the only way the table allows.
+ */
+async function age(t: Tx, where: string, params: unknown[], by: string): Promise<void> {
+  const cols = "id, agent_id, owner_id, conversation_id, seq, caller_id, lane, via, askers, receipt_to, converted, errand_id, errand_step, errand_report, errand_turn, errand_revision";
+  await t.query(
+    `with gone as (delete from external_waiting where state = 'waiting' and retry_of is null and (${where}) returning *)
+     insert into external_waiting (${cols}, arrived_at) select ${cols}, arrived_at - interval '${by}' from gone`,
+    params,
+  );
+}
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const fail = (t: Tx, runId: string, status = "failed") => t.query("update agent_runs set status = $2, error = case when $2 = 'failed' then 'agent_lost' end, finished_at = now() where id = $1", [runId, status]);
 const finish = (t: Tx, runId: string) => t.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [runId]);
 
@@ -404,7 +418,7 @@ describe("calls, the list's groups, overflow, the fuse, the minute, the owner's 
       const second = await send(t, w.mia, w.g, `${w.at} 第二句`, config);
       expect(await refusalsOf(t, w.x.id)).toEqual([{ seq: second.seq, reason: "too_often" }]);
       expect((await callsOf(t, w.x.id)).map((c) => c.seq)).toEqual([s1, first.seq]);
-      await t.query("update external_waiting set arrived_at = now() - interval '61 seconds' where caller_id = $1", [w.mia.id]);
+      await age(t, "caller_id = $1", [w.mia.id], "2 minutes");
       expect(await appendsLastMinute(t, w.mia.id)).toBe(0);
     });
   });
@@ -608,7 +622,19 @@ describe("让它处理 names CALLS: exactly those still waiting, as the owner's 
       expect(await refused("update external_waiting set seq = seq + 1 where id = $1")).toMatch(/identity never changes/);
       expect(await refused("update external_waiting set caller_id = null where id = $1")).toMatch(/identity never changes/);
       expect(await refused("update external_waiting set errand_revision = 9 where id = $1")).toMatch(/identity never changes/);
-      expect(await refused("update external_waiting set expires_at = expires_at + interval '1 second' where id = $1")).toMatch(/never renewed/);
+      // R8 (review Important 7): arrival and expiry are immutable, the expiry derived from the arrival — renewing, shortening and backdating
+      // are all refused, and an insert's own expiry is ignored for arrival + 7 days.
+      const fixed = /arrival and expiry never change/;
+      expect(await refused("update external_waiting set expires_at = expires_at + interval '1 second' where id = $1")).toMatch(fixed);
+      expect(await refused("update external_waiting set expires_at = expires_at - interval '1 second' where id = $1")).toMatch(fixed);
+      expect(await refused("update external_waiting set arrived_at = arrived_at - interval '1 day' where id = $1")).toMatch(fixed);
+      const derived = await t.query<{ days: number }>(
+        `insert into external_waiting (agent_id, owner_id, conversation_id, seq, caller_id, lane, via, converted, expires_at)
+         select agent_id, owner_id, conversation_id, seq + 2000, caller_id, lane, via, converted, arrived_at + interval '1 minute' from external_waiting where id = $1
+         returning extract(epoch from expires_at - arrived_at) / 86400 as days`,
+        [a.id],
+      );
+      expect(Number(derived.rows[0]!.days)).toBe(7);
       await release(t, w, SUBSCRIPTION, [a.id]);
       expect(await refused("update external_waiting set state = 'waiting' where id = $1")).toMatch(/forward only/);
       const other = (
@@ -715,6 +741,8 @@ describe("a released call's run, its end, and the one active run of a pair", () 
     for (const via of ["end", "sweep"] as const) {
       await withExt(async (t) => {
         const a = await miaCalls(t, w);
+        // Its seven days end two seconds from now (the test's clock, `age`): released before, answered — then waited out below.
+        await age(t, "id = $1", [a.id], "6 days 23:59:58");
         const run = (await release(t, w, SUBSCRIPTION, [a.id])).queued[0]!.run.id;
         await t.query("update agent_runs set status = 'running' where id = $1", [run]);
         await insertMessage(t, w.g, w.x.id, "text", { text: "答复" }, run);
@@ -723,7 +751,7 @@ describe("a released call's run, its end, and the one active run of a pair", () 
         expect((await callsOf(t, w.x.id)).map((c) => [c.id, c.state])).toEqual([[a.id, "answered"]]);
         expect(await listWaiting(t, w.owner.id, w.x.id)).toEqual([]);
         expect(await receiptsFor(t, w.mia.id, w.g)).toEqual([]);
-        await t.query("update external_waiting set arrived_at = arrived_at - interval '8 days', expires_at = expires_at - interval '8 days' where agent_id = $1", [w.x.id]);
+        await sleep(2200);
         expect(await expireWaiting(t)).toBe(0);
         expect(await receiptsFor(t, w.mia.id, w.g)).toEqual([]);
         expect((await release(t, w, SUBSCRIPTION, [a.id])).calls[0]!.outcome).toBe("gone");
@@ -807,10 +835,12 @@ describe("expiry: each call its own seven days, never renewed; never silently un
     await withExt(async (t) => {
       const a = await miaCalls(t, w);
       const b = await miaCalls(t, w, "在吗", w.ned);
+      // Both arrived seven days less two seconds ago (the test's clock, `age`); b is ignored before its days are over.
+      await age(t, "agent_id = $1", [w.x.id], "6 days 23:59:58");
       await dismiss(t, w, [b.id]);
       expect(await expireWaiting(t)).toBe(0);
       expect((await receiptsFor(t, w.ned.id, w.g))[0]!.text).toBe("外接助手 暂时不能自动回复，已告诉 主人甲。");
-      await t.query("update external_waiting set expires_at = now() - interval '1 second' where agent_id = $1", [w.x.id]);
+      await sleep(2200);
       expect(await expireWaiting(t)).toBe(1);
       expect((await callsOf(t, w.x.id)).map((c) => [c.id, c.state, c.why])).toEqual([
         [a.id, "expired", "days"],
@@ -827,11 +857,11 @@ describe("expiry: each call its own seven days, never renewed; never silently un
     const w = await world();
     await withExt(async (t) => {
       const a = await miaCalls(t, w);
-      await t.query("update external_waiting set expires_at = now() + interval '1 hour' where id = $1", [a.id]);
+      await age(t, "id = $1", [a.id], "6 days 23 hours");
       const was = (await callAt(t, w, a.seq)).expires;
       const b = await miaCalls(t, w);
       expect((await callAt(t, w, a.seq)).expires).toBe(was);
-      await t.query("update external_waiting set expires_at = now() - interval '1 second' where id = $1", [a.id]);
+      await age(t, "id = $1", [a.id], "1 hour 1 second");
       expect(await release(t, w, SUBSCRIPTION, [a.id, b.id])).toMatchObject({ calls: [{ id: a.id, outcome: "expired" }, { id: b.id, outcome: "queued" }] });
       expect((await runOf(t, (await callAt(t, w, b.seq)).run!)).asks.map((x) => x.seq)).toEqual([b.seq]);
       expect((await receiptsFor(t, w.mia.id, w.g)).map((r) => [r.seq, r.state])).toEqual([

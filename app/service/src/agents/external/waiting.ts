@@ -41,7 +41,10 @@ import {
  * `owner_schedule`), and 084's trigger binds each such row to one released call of its run.
  */
 
-/** A call expires this many days after it arrived (§2.4's table; the sender's line says "7 天"). Never renewed. */
+/**
+ * A call expires this many days after it arrived (§2.4's table; the sender's line says "7 天"). 084's insert trigger derives the expiry
+ * from the arrival with this number, and neither ever changes (R8).
+ */
 export const WAITING_DAYS = 7;
 /** A run made by a release asks at most this many of its calls, the newest (§2.6 Overflow; the others are in the history it is shown). */
 export const ITEM_CALLS = 20;
@@ -193,8 +196,8 @@ export async function leaveWaiting(t: Tx, call: WaitingCall, log: Pick<FastifyBa
   const e = call.errand;
   const made = await t.query<ErrandCallRow & { receipt_to: string | null }>(
     `insert into external_waiting (agent_id, owner_id, conversation_id, seq, caller_id, lane, via, askers, receipt_to, converted,
-                                   errand_id, errand_step, errand_report, errand_turn, errand_revision, expires_at)
-     select $1, $2, $3, x.seq, $4, $5, $6, $7::uuid[], x.receipt_to, $8, $9, $10, $11, $12, $13, clock_timestamp() + interval '${WAITING_DAYS} days'
+                                   errand_id, errand_step, errand_report, errand_turn, errand_revision)
+     select $1, $2, $3, x.seq, $4, $5, $6, $7::uuid[], x.receipt_to, $8, $9, $10, $11, $12, $13
        from unnest($14::bigint[], $15::uuid[]) with ordinality as x (seq, receipt_to, n)
       where not exists (select 1 from external_waiting o
                          where o.agent_id = $1 and o.conversation_id = $3 and o.seq = x.seq and o.state = 'waiting'
@@ -793,7 +796,7 @@ export interface Receipt {
  */
 export async function receiptsFor(q: Queryable, readerId: string, conversationId: string): Promise<Receipt[]> {
   const { rows } = await q.query<{ seq: string; agent_id: string; state: CallState; why: string | null; lapsed: boolean; ended: boolean; agent: string | null; owner: string | null }>(
-    `select c.seq::text as seq, c.agent_id, c.state, c.expired_why as why, c.expires_at <= now() as lapsed,
+    `select c.seq::text as seq, c.agent_id, c.state, c.expired_why as why, c.expires_at <= clock_timestamp() as lapsed,
             (c.errand_id is not null and not ${ERRAND_LIVE("c.errand_id")}) as ended, pa.display_name as agent, po.display_name as owner
        from external_waiting c
        join principals pa on pa.id = c.agent_id

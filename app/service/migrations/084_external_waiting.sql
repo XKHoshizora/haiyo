@@ -53,7 +53,8 @@ create table external_waiting (
   errand_turn smallint,
   errand_revision integer,
   arrived_at timestamptz not null default clock_timestamp(),
-  -- Seven days after it arrived (§2.4's table: the sender's line says "7 天"). Never renewed: it never moves later.
+  -- Seven days after it arrived (§2.4's table: the sender's line says "7 天"), DERIVED by the insert trigger from `arrived_at`. Neither
+  -- ever changes (R8): nothing renews, shortens or backdates a call.
   expires_at timestamptz not null,
   -- The released call whose run did not post, this row waits in place of: the same call (identity, arrival, expiry) under a new id.
   retry_of uuid unique references external_waiting (id) on delete cascade,
@@ -93,6 +94,8 @@ begin
     raise exception 'external_waiting: a call is born waiting' using errcode = 'check_violation';
   end if;
   new.root_call_id := case when new.retry_of is null then new.id else (select p.root_call_id from external_waiting p where p.id = new.retry_of) end;
+  -- R8: the expiry is DERIVED from the arrival (whatever the insert gave): seven days after it.
+  new.expires_at := new.arrived_at + interval '7 days';
   if new.retry_of is not null and not exists (
        select 1 from external_waiting p
         where p.id = new.retry_of and p.state = 'converted'
@@ -119,20 +122,21 @@ end $$;
 create constraint trigger external_waiting_retired after update on external_waiting deferrable initially immediate
   for each row execute function external_waiting_retired();
 
--- A call never changes what it is: its identity is fixed; its arrival and expiry never move later (nothing renews it); its state moves
--- forward only (waiting → released | dismissed | expired; released → converted, or → expired while its run is not made); its release
+-- A call never changes what it is: its identity and lineage are fixed; its arrival and expiry never change at all (R8: nothing renews,
+-- shortens or backdates it); its state moves forward only (waiting → released | dismissed | expired; released → converted | answered,
+-- or → expired while its run is not made); its release
 -- and its run are set once (the run may only be cleared by the run's deletion).
 create function external_waiting_forward_only() returns trigger language plpgsql as $$
 begin
   if (new.id, new.agent_id, new.owner_id, new.conversation_id, new.seq, new.caller_id, new.lane, new.via, new.askers, new.receipt_to, new.converted,
-      new.errand_id, new.errand_step, new.errand_report, new.errand_turn, new.errand_revision, new.retry_of)
+      new.errand_id, new.errand_step, new.errand_report, new.errand_turn, new.errand_revision, new.retry_of, new.root_call_id)
      is distinct from
      (old.id, old.agent_id, old.owner_id, old.conversation_id, old.seq, old.caller_id, old.lane, old.via, old.askers, old.receipt_to, old.converted,
-      old.errand_id, old.errand_step, old.errand_report, old.errand_turn, old.errand_revision, old.retry_of) then
+      old.errand_id, old.errand_step, old.errand_report, old.errand_turn, old.errand_revision, old.retry_of, old.root_call_id) then
     raise exception 'external_waiting: a call''s identity never changes' using errcode = 'check_violation';
   end if;
-  if new.arrived_at > old.arrived_at or new.expires_at > old.expires_at then
-    raise exception 'external_waiting: a call''s expiry is never renewed' using errcode = 'check_violation';
+  if new.arrived_at is distinct from old.arrived_at or new.expires_at is distinct from old.expires_at then
+    raise exception 'external_waiting: a call''s arrival and expiry never change' using errcode = 'check_violation';
   end if;
   if new.state <> old.state and not (
        (old.state = 'waiting' and new.state in ('released', 'dismissed', 'expired'))
