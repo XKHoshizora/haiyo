@@ -156,6 +156,10 @@ begin
        or (old.report_id is not null and new.report_id is distinct from old.report_id)) then
     raise exception 'a report obligation ends only by its report or a told refusal';
   end if;
+  -- (R2 fix round 1, finding 2: a refusal and its line are named together, in the same statement — never a line set ahead of its refusal.)
+  if (new.line_id is null) <> (new.refused_at is null) then
+    raise exception 'a report obligation ends only by its report or a told refusal';
+  end if;
   -- A refusal named now (newly, or on a row that becomes an obligation here): its line, written for this obligation, to that side's owner.
   if new.refused_at is not null and (not guarded or old.refused_at is null) and not exists (
        select 1 from errand_deliveries d join errands e on e.id = d.errand_id
@@ -180,7 +184,7 @@ create trigger errand_owed_change before update on errand_owed
   for each row when ((old.kind in ('final', 'late') and old.upto_seq is not null) or (new.kind in ('final', 'late') and new.upto_seq is not null))
   execute function errand_owed_discharge();
 create trigger errand_owed_told before insert on errand_owed
-  for each row when (new.kind in ('final', 'late') and new.upto_seq is not null and (new.refused_at is not null or new.report_id is not null))
+  for each row when (new.kind in ('final', 'late') and new.upto_seq is not null and (new.refused_at is not null or new.line_id is not null or new.report_id is not null))
   execute function errand_owed_discharge();
 create function errand_owed_truncate() returns trigger language plpgsql as $$
 begin

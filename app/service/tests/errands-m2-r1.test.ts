@@ -1618,6 +1618,22 @@ describe("R2, carried C1: the table accepts as discharge only what names it", ()
     expect(await owed(t0.errand.id)).toBe(0);
   });
 
+  test("R2 fix round 1, finding 2: a refusal and its line are named together — a line set ahead (then a refusal naming none), or a refused row's line alone, is refused", async () => {
+    const { t0, owedId } = await owedFinal("c1pair");
+    const mine = await line(t0, "done", 0, owedId);
+    // The line set ahead of any refusal: refused at once (a later bare `refused_at` could otherwise lean on it).
+    await expect(db.query("update errand_owed set line_id = $2 where id = $1", [owedId, mine])).rejects.toThrow(refusal);
+    // An obligation inserted with a line and no refusal: refused.
+    await db.query("delete from errand_deliveries where id = $1", [mine]);
+    await expect(
+      db.query("insert into errand_owed (errand_id, side, kind, revision, upto_seq, line_id) select errand_id, 'initiator', 'late', revision, upto_seq, $2 from errand_owed where id = $1", [owedId, await line(t0, "late_spent", 3, owedId)]),
+    ).rejects.toThrow(refusal);
+    // Both in one statement: accepted.
+    const told = await line(t0, "done", 1, owedId);
+    await db.query("update errand_owed set refused_at = now(), line_id = $2 where id = $1", [owedId, told]);
+    expect((await db.query("select line_id from errand_owed where id = $1", [owedId])).rows[0]!.line_id).toBe(told);
+  });
+
   test("binding and refusing a row with no endpoint in ONE update is checked the same way; a row becoming an obligation by its kind too", async () => {
     const t0 = await thread("c1bind");
     await db.tx(async (t) => {
