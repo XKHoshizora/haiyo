@@ -64,6 +64,43 @@ const ENDING: ReadonlySet<string> = new Set<LineCode>([
   "unavailable_self",
 ]);
 
+/**
+ * Milestone 2 (D12, S2 fix round 1, finding 1): the closing lines — an ending's, a settling's, a stop's, to A or to B — delivered only after
+ * that side's final report row or its recorded refusal.
+ */
+const CLOSING: ReadonlySet<string> = new Set<LineCode>([
+  ...(ENDING as ReadonlySet<LineCode>),
+  "too_long",
+  "provisional",
+  "provisional_b",
+  "fuse_turns",
+  "fuse_hours",
+  "done_b",
+  "ended_b",
+  "points_self",
+  "share_self",
+  "privacy_spent",
+  "peer_stopped",
+  "stopped_b",
+]);
+
+/**
+ * SQL, a condition of `deliver`'s statement on delivery `d` (with `m2Wire` only; `$3` the `CLOSING` codes): not a closing line whose side's
+ * final is still to come. A line's side is its Agent's (X: the initiator's, Y: the target's). It is held while that side has no final report
+ * and no refused final, AND its final is owed (unrefused) or a final run of that Agent is queued or running (the obligation taken). A final
+ * neither owed nor running — never owed (a thread that never opened, a same-owner thread's one final), or a run that failed — holds nothing:
+ * the line is never lost. Released by the `deliver` after the report's commit (or the refusal's), and by the sweep.
+ */
+const CLOSING_HELD = `
+          and not (d.kind = 'line' and d.code = any($3::text[]) and exists (
+                select 1 from errands e, lateral (select case when d.agent_id = e.initiator_id then 'initiator' else 'target' end as side) w
+                 where e.id = d.errand_id
+                   and not exists (select 1 from errand_reports p where p.errand_id = e.id and p.side = w.side and p.kind = 'final')
+                   and not exists (select 1 from errand_owed o where o.errand_id = e.id and o.side = w.side and o.kind = 'final' and o.refused_at is not null)
+                   and (exists (select 1 from errand_owed o where o.errand_id = e.id and o.side = w.side and o.kind = 'final')
+                        or exists (select 1 from agent_runs r where r.errand_id = e.id and r.agent_id = d.agent_id and r.errand_step = 'report'
+                                     and r.errand_report = 'final' and r.status in ('queued', 'running')))))`;
+
 /** A delivery's `client_txn`: `errand:<id>:<kind>:<code>:<n>` (v2 §3.5), unique per sender and conversation. */
 export const deliveryTxn = (d: { errandId: string; kind: DeliveryKind; code: string; n: number }): string => `errand:${d.errandId}:${d.kind}:${d.code}:${d.n}`;
 
@@ -317,21 +354,23 @@ async function afterDelivered(deps: DeliverDeps, errandId: string, done: Deliver
  *
  * Milestone 2 (S2, `m2Wire`): then the errand's delivered cards are pushed again, unless an ending's line did so already — `AfterCommit`
  * runs this after every commit of an errand run's end, so after every claim, and the cards' turns, `nextSide`, `consulting` and `summary`
- * are read anew. As shipped nothing more is pushed.
+ * are read anew. As shipped nothing more is pushed. And a closing line waits for its side's final or its refusal (`CLOSING_HELD`, D12): as
+ * shipped the statement is milestone 1's text and every line goes at once.
  */
 export async function deliver(deps: DeliverDeps, errandId: string): Promise<number> {
   // Errands off: nothing leaves the outbox (fix round 3, ruling 9); the rows wait, as they are.
   if (!switchedOn(deps)) return 0;
+  const m2 = m2Wire(deps.built);
   let stored = 0;
   let republished = false;
   const stuck: string[] = [];
   for (;;) {
     const { rows } = await deps.db.query<DeliveryRow>(
       `select ${DELIVERY_COLUMNS} from errand_deliveries d
-        where d.errand_id = $1 and d.message_id is null and not (d.id = any($2::uuid[]))
+        where d.errand_id = $1 and d.message_id is null and not (d.id = any($2::uuid[]))${m2 ? CLOSING_HELD : ""}
         order by d.created_at, d.kind = 'line', d.n, d.id
         limit 1`,
-      [errandId, stuck],
+      m2 ? [errandId, stuck, [...CLOSING]] : [errandId, stuck],
     );
     const row = rows[0];
     if (!row) {
