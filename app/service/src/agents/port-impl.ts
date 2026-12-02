@@ -49,7 +49,7 @@ import {
   type Speaker,
 } from "./context.ts";
 import { maxCallsOf } from "./replay.ts";
-import type { WithExternal, WithStanding } from "./external/authority.ts";
+import type { ExternalStanding, WithExternal, WithStanding } from "./external/authority.ts";
 import type { ExternalProfile } from "./external/profile.ts";
 import { admitExternal, type Billing } from "./external/admit.ts";
 import { canReply, lockStanding, standingSql } from "./external/kind.ts";
@@ -600,7 +600,7 @@ export interface ExternalAdmitPlan {
  * admitted by another) — nothing done.
  */
 export type ExternalAdmitted =
-  | { admitted: true; billing: Billing }
+  | { admitted: true; billing: Billing; offered?: unknown }
   | { admitted: false; end: RunEnd }
   | { admitted: false; stale: true }
   | { admitted: false; withheld: RunEnd }
@@ -629,14 +629,25 @@ export type ExternalPlanned =
   | { planned: false; taken: true };
 /**
  * An external run planned and admitted (`prepareExternalRun`), or how it ended (recorded and announced), or — nothing served — withheld
- * (this preparer's admitted run, refused now) or taken (another preparer's).
+ * (this preparer's admitted run, refused now) or taken (another preparer's). `offered`: what the caller's `offer` made of the admitted plan in
+ * the admission's own transaction (S2's hub: its offer), null without one.
  */
-export type ExternalPrepared =
-  | { prepared: true; plan: Extract<ExternalPlanned, { planned: true }>; billing: Billing }
+export type ExternalPrepared<O = null> =
+  | { prepared: true; plan: Extract<ExternalPlanned, { planned: true }>; billing: Billing; offered: O | null }
   | { prepared: false; end: RunEnd }
   | { prepared: false; withheld: RunEnd }
   | { prepared: false; taken: true };
 
+/**
+ * (S2, carried K1) What the caller of `prepareExternalRun` does with an ADMITTED plan, in the admission step's own transaction, under its
+ * locks (the run's conversation, the Agent's row, its standing `for share`, the errand's row, the run's row; the owner's account taken by
+ * admission): S2's hub makes its offer here — so nothing of a run leaves the service but through an offer made in the transaction that
+ * admitted the very plan offered. Its result is `ExternalPrepared.offered`.
+ */
+export type ExternalOffer<O> = (
+  t: Tx,
+  admitted: { plan: Extract<ExternalPlanned, { planned: true }>; billing: Billing; standing: ExternalStanding; agent: AgentRow },
+) => Promise<O>;
 /**
  * External Agents (S1, design §3.2): what the plan reads of the model it is planned for — its room (`contextTokens`), its output limit
  * (`call.maxOutputTokens`) and whether it is shown images and PDFs (`vision`, `pdf`). A site model (`Resolved`) and an external Agent's
@@ -1898,8 +1909,10 @@ export class DbAgentPort implements AgentPort {
    * the ticket's, the Agent's standing by kind.ts `standingSql`; a row that is another preparer's is not planned: `taken`); a run that ends at
    * its plan is ended from `queued` in that transaction — never this preparer's admitted run (`withheld`, everything rolled back). Step 2,
    * no transaction: its attachments read (`buildContext`). Nothing here admits or counts: `admitExternalRun` does, on this plan.
+   * (S2, carried K1) PRIVATE to the port (an ES private member: not on its surface at all): what it loaded is a CANDIDATE, handed out only by
+   * `prepareExternalRun` once the admission step admitted it — never before, to anyone.
    */
-  async planRun(run: RunTicket, profile: ExternalProfile, preparer: string = this.preparer): Promise<ExternalPlanned> {
+  async #planRun(run: RunTicket, profile: ExternalProfile, preparer: string = this.preparer): Promise<ExternalPlanned> {
     const { db, blobs, log } = this.deps;
     // (S1 fix round 2, I1) Only flags THIS call made are forgotten at its end: a ticket refused here (an in-site run's, live in this
     // process — an errand's report among them) leaves that run's flags exactly as they were.
@@ -1991,11 +2004,16 @@ export class DbAgentPort implements AgentPort {
    * `withheld`: nothing served, nothing ended (its deadline's). Admitted: the run stays `queued`, `source` external with its billing, the
    * notes a social run was shown written, the read marker moved (published after commit). Nothing logged but metrics and ids.
    */
-  private async admissionStep(run: RunTicket, plan: ExternalAdmitPlan | { giveUp: RunEnd }, preparer: string): Promise<ExternalAdmitted> {
+  private async admissionStep(
+    run: RunTicket,
+    plan: ExternalAdmitPlan | { giveUp: RunEnd },
+    preparer: string,
+    then?: (t: Tx, admitted: { billing: Billing; standing: ExternalStanding; agent: AgentRow }) => Promise<unknown>,
+  ): Promise<ExternalAdmitted> {
     const { db, config } = this.deps;
     type Ended = { end: RunEnd; told?: Told; recordedEnd: Recorded | null; errandEnded?: ErrandNext | null; due?: boolean };
     const waiting: Pick<Told, "refused" | "waiting"> = { refused: [], waiting: [] };
-    const result = await db.tx(async (t): Promise<Ended | { stale: true } | { taken: true } | { withheld: RunEnd } | { billing: Billing; read: number | null }> => {
+    const result = await db.tx(async (t): Promise<Ended | { stale: true } | { taken: true } | { withheld: RunEnd } | { billing: Billing; read: number | null; offered: unknown }> => {
       // 1. The locks.
       const locked = await lockAgent(t, run.agentId, run.conversationId, standingSql);
       const standing = await lockStanding(t, locked.id);
@@ -2075,7 +2093,9 @@ export class DbAgentPort implements AgentPort {
       }
       await writeShownNotes(t, run.id, plan.social);
       const marked = state.errand_step === "opening" || state.errand_step === "report" ? null : await markRead(t, agent.id, run.conversationId, plan.covers);
-      return { billing, read: marked && marked.readSeq > marked.previous ? marked.readSeq : null };
+      // (S2, carried K1) The caller's offer of THIS admitted plan, under these locks, in this transaction: last.
+      const offered = then ? await then(t, { billing, standing, agent }) : null;
+      return { billing, read: marked && marked.readSeq > marked.previous ? marked.readSeq : null, offered };
     });
     // After commit: the 留言 a split made, their owner's notices (S4's, pushed after commit as at the offer), and the senders refused.
     if (waiting.refused.length > 0) this.actOnTold({ ...noneTold(), refused: waiting.refused });
@@ -2091,7 +2111,7 @@ export class DbAgentPort implements AgentPort {
       return { admitted: false, end: result.end };
     }
     if (result.read !== null) this.deps.reads.publish({ conversationId: run.conversationId, principalId: run.agentId, seq: result.read }, this.deps.log);
-    return { admitted: true, billing: result.billing };
+    return then ? { admitted: true, billing: result.billing, offered: result.offered } : { admitted: true, billing: result.billing };
   }
 
   /**
@@ -2099,13 +2119,17 @@ export class DbAgentPort implements AgentPort {
    * plan; a plan its admission finds stale is thrown away whole and made again from the row as it is, at most `PLANS_AT_MOST` times, then
    * the run ends `BUSY` from `queued` (recorded, its 留言 settled, announced). What S2 offers is the plan returned with its admission.
    */
-  async prepareExternalRun(run: RunTicket, profile: ExternalProfile, preparer: string = this.preparer): Promise<ExternalPrepared> {
+  async prepareExternalRun<O = null>(run: RunTicket, profile: ExternalProfile, preparer: string = this.preparer, offer?: ExternalOffer<O>): Promise<ExternalPrepared<O>> {
     for (let n = 0; n < PLANS_AT_MOST; n += 1) {
-      const plan = await this.planRun(run, profile, preparer);
+      const plan = await this.#planRun(run, profile, preparer);
       if (!plan.planned) return { prepared: false, ...("end" in plan ? { end: plan.end } : "withheld" in plan ? { withheld: plan.withheld } : { taken: true as const }) };
-      const admitted = await this.admitExternalRun(run, plan.admit, preparer);
-      if (admitted.admitted) return { prepared: true, plan, billing: admitted.billing };
-      if (!("stale" in admitted)) return { prepared: false, ...admitted };
+      // (S2, carried K1) The plan leaves the port only admitted, and the caller's offer of it is made in the admission's own transaction.
+      const admitted = await this.admissionStep(run, plan.admit, preparer, offer ? (t, a) => offer(t, { ...a, plan }) : undefined);
+      if (admitted.admitted) return { prepared: true, plan, billing: admitted.billing, offered: offer ? (admitted.offered as O) : null };
+      if (!("stale" in admitted)) {
+        const { admitted: _no, ...why } = admitted;
+        return { prepared: false, ...why };
+      }
       this.deps.log.info({ metric: "stale_plan" }, "external run: its calls or its Agent's settings changed while it was prepared; its plan is made again");
     }
     // Given up: ended `BUSY` by the admission step itself — under its locks, and only while the row is still this preparer's and not

@@ -61,12 +61,6 @@ async function queued(a: External, ownerId: string, c: string, caller: string, s
   return { id: rows[0]!.id, agentId: a.id, ownerId, conversationId: c };
 }
 
-/** The admission part of the run's plan (`planRun` with Claude Code's profile); the plan must be made. */
-async function planOf(run: RunTicket): Promise<ExternalAdmitPlan> {
-  const planned = await app.agentPort.planRun(run, profileOf("claude_code"));
-  if (!planned.planned) throw new Error(`not planned: ${JSON.stringify(planned)}`);
-  return planned.admit;
-}
 
 /** One statement on a connection of its own (what another process, or the service after a restart, reads). */
 async function fresh<T extends Record<string, unknown>>(sql: string, params: unknown[]): Promise<T[]> {
@@ -94,8 +88,8 @@ describe("the shared admission step of an external run (admitExternalRun)", () =
     const { conversationId: s } = await seedSocial(app, { owner, agentId: x.id, visitor });
     const seq = await said(s, visitor.id, "在吗？");
     const run = await queued(x, owner.id, s, visitor.id, seq);
-    const out = await app.agentPort.admitExternalRun(run, await planOf(run));
-    expect(out).toMatchObject({ admitted: false, end: { status: "cancelled" } });
+    const out = await app.agentPort.prepareExternalRun(run, profileOf("claude_code"));
+    expect(out).toMatchObject({ prepared: false, end: { status: "cancelled" } });
     expect(
       await fresh<{ status: string; error: string | null; source: string | null; admitted: boolean; finished: boolean }>(
         "select status, error, source, admitted_at is not null as admitted, finished_at is not null as finished from agent_runs where id = $1",
@@ -114,7 +108,7 @@ describe("the shared admission step of an external run (admitExternalRun)", () =
     const { conversationId: s } = await seedSocial(app, { owner, agentId: x.id, visitor });
     const seq = await said(s, visitor.id, "你好");
     const run = await queued(x, owner.id, s, visitor.id, seq);
-    expect(await app.agentPort.admitExternalRun(run, await planOf(run))).toMatchObject({ admitted: true, billing: "key" });
+    expect(await app.agentPort.prepareExternalRun(run, profileOf("claude_code"))).toMatchObject({ prepared: true, billing: "key" });
     expect(
       await fresh<{ status: string; source: string | null; billing: string | null; admitted: boolean }>(
         "select status, source, billing, admitted_at is not null as admitted from agent_runs where id = $1",
@@ -125,26 +119,27 @@ describe("the shared admission step of an external run (admitExternalRun)", () =
   });
 });
 
-describe("the plan of an external run (planRun with the product's profile)", () => {
-  it("plans the queued run as an in-site one is planned — the system text and the owner's words as its last turn — and changes nothing of the run; then admitted on that plan", async () => {
+describe("the plan of an external run (planned from the product's profile; had only with its admission, S2 K1)", () => {
+  it("plans the queued run as an in-site one is planned — the system text and the owner's words as its last turn — admitted on that plan, the run still queued and nothing settled", async () => {
     const owner = await person();
     const x = await externalAgent(owner);
     await db.query("update agents set persona = 'A careful helper.' where principal_id = $1", [x.id]);
     const seq = await said(x.conversationId, owner.id, "明天提醒我买牛奶");
     const run = await queued(x, owner.id, x.conversationId, owner.id, seq);
     await db.query("update agent_runs set lane = 'own' where id = $1", [run.id]);
-    const planned = await app.agentPort.planRun(run, profileOf("claude_code"));
-    if (!planned.planned) throw new Error(`not planned: ${JSON.stringify(planned)}`);
+    const prepared = await app.agentPort.prepareExternalRun(run, profileOf("claude_code"));
+    if (!prepared.prepared) throw new Error(`not prepared: ${JSON.stringify(prepared)}`);
+    const planned = prepared.plan;
     expect(planned.admit).toMatchObject({ covers: seq, social: null, forOthers: false });
     expect(planned.system.length).toBeGreaterThan(0);
     expect(JSON.stringify(planned.messages.at(-1))).toContain("明天提醒我买牛奶");
+    expect(prepared.billing).toBe("key");
     expect(
       await fresh<{ status: string; source: string | null; admitted: boolean; settled: boolean }>(
         "select status, source, admitted_at is not null as admitted, exists (select 1 from usage_records u where u.run_id = r.id) as settled from agent_runs r where id = $1",
         [run.id],
       ),
-    ).toEqual([{ status: "queued", source: null, admitted: false, settled: false }]);
-    expect(await app.agentPort.admitExternalRun(run, planned.admit)).toMatchObject({ admitted: true, billing: "key" });
+    ).toEqual([{ status: "queued", source: "external", admitted: true, settled: false }]);
   });
 
   it("a run that ends at its plan (its Agent paused) is ended from queued in that transaction, never thrown: a second connection reads it", async () => {
@@ -154,7 +149,7 @@ describe("the plan of an external run (planRun with the product's profile)", () 
     const run = await queued(x, owner.id, x.conversationId, owner.id, seq);
     await db.query("update agent_runs set lane = 'own' where id = $1", [run.id]);
     await db.query("update agents set paused = true where principal_id = $1", [x.id]);
-    expect(await app.agentPort.planRun(run, profileOf("codex"))).toEqual({ planned: false, end: { status: "cancelled", error: "agent_paused" } });
+    expect(await app.agentPort.prepareExternalRun(run, profileOf("codex"))).toEqual({ prepared: false, end: { status: "cancelled", error: "agent_paused" } });
     expect(await fresh<{ status: string; error: string | null; finished: boolean }>("select status, error, finished_at is not null as finished from agent_runs where id = $1", [run.id])).toEqual([
       { status: "cancelled", error: "agent_paused", finished: true },
     ]);

@@ -1,6 +1,8 @@
 import pg from "pg";
 import { describe, expect, it } from "vitest";
+import { writeAsks, type Ask } from "../../src/agents/external/authority.ts";
 import { profileOf, type ExternalProfile } from "../../src/agents/external/profile.ts";
+import type { ErrandStep, ReportKind } from "../../src/errands/types.ts";
 import { createAgentPort, type DbAgentPort } from "../../src/agents/port-impl.ts";
 import type { RunTicket } from "../../src/agents/runtime/port.ts";
 import type { Config } from "../../src/config.ts";
@@ -64,6 +66,31 @@ async function opening(external: boolean): Promise<RunTicket & { instruction: st
 }
 
 /**
+ * The external errand turn's own row(s), as S7's writer will write them for an owner's errand (`owner_errand`, S3's one writer): one for each
+ * call the run answers, else for the last message it covers. An external run's plan is had only with its admission (S2, K1), and admission
+ * re-authorises every call by its rows.
+ */
+async function errandAsks(runId: string): Promise<void> {
+  const { rows } = await db.query<{ calls: string[] | null; covers: string | null; caller_id: string; lane: "own" | "others"; owner_id: string; errand_id: string; errand_step: string; errand_report: string | null; errand_turn: number | null; errand_revision: number | null }>(
+    `select r.call_seqs::text[] as calls, r.covers_seq::text as covers, r.caller_id, r.lane, p.owner_id, r.errand_id, r.errand_step, r.errand_report, r.errand_turn, r.errand_revision
+       from agent_runs r join principals p on p.id = r.agent_id where r.id = $1`,
+    [runId],
+  );
+  const r = rows[0]!;
+  const seqs = r.calls !== null && r.calls.length > 0 ? r.calls.map(Number) : [Number(r.covers)];
+  const errand = { id: r.errand_id, step: r.errand_step as ErrandStep, report: r.errand_report as ReportKind | null, turn: r.errand_turn, revision: r.errand_revision };
+  const asks: Ask[] = seqs.map((seq) => ({ seq, rev: null, kind: "owner_errand", authorisedBy: r.owner_id, caller: { id: r.caller_id, lane: r.lane }, via: "human", errand }));
+  await db.tx((t) => writeAsks(t, runId, asks, "new"));
+}
+
+/** An external run prepared (planned and admitted, S2 K1): its plan. */
+async function preparedPlan(p: DbAgentPort, run: RunTicket, profile: ExternalProfile) {
+  const out = await p.prepareExternalRun(run, profile);
+  if (!out.prepared) throw new Error(`not prepared: ${JSON.stringify(out)}`);
+  return out.plan;
+}
+
+/**
  * `text` with the names of `people` (A, X, Y of one errand: each one's name and handle) put as their role: two errands made alike differ in
  * nothing else, so the texts of their plans are compared byte for byte once their people are named alike.
  */
@@ -84,8 +111,8 @@ describe("an external Agent's errand opening (I2)", () => {
   it("is planned by the opening's own loader from the profile — the instruction its one turn, the run still queued — as the in-site opening is", async () => {
     const p = port();
     const ext = await opening(true);
-    const planned = await p.planRun(ext, profileOf("claude_code"));
-    if (!planned.planned) throw new Error(`not planned: ${JSON.stringify(planned)}`);
+    await errandAsks(ext.id);
+    const planned = await preparedPlan(p, ext, profileOf("claude_code"));
     expect(planned.messages).toHaveLength(1);
     expect(JSON.stringify(planned.messages[0])).toContain(ext.instruction);
     expect(planned.system).toContain("A careful helper.");
@@ -93,7 +120,7 @@ describe("an external Agent's errand opening (I2)", () => {
     const c = new pg.Client({ connectionString: testDatabaseUrl() });
     await c.connect();
     try {
-      expect((await c.query("select status, source from agent_runs where id = $1", [ext.id])).rows).toEqual([{ status: "queued", source: null }]);
+      expect((await c.query("select status, source from agent_runs where id = $1", [ext.id])).rows).toEqual([{ status: "queued", source: "external" }]);
     } finally {
       await c.end();
     }
@@ -142,8 +169,8 @@ describe("planner parity (fix round 2, I2): an external run is planned as the in
   it("an errand's REPORT: the same turns and the same system text as the in-site report", async () => {
     const p = port();
     const ext = await report(true);
-    const planned = await p.planRun(ext, profileOf("claude_code"));
-    if (!planned.planned) throw new Error(`not planned: ${JSON.stringify(planned)}`);
+    await errandAsks(ext.id);
+    const planned = await preparedPlan(p, ext, profileOf("claude_code"));
     const site = await report(false);
     await db.query("update agent_runs set status = 'running', started_at = now() where id = $1", [site.id]);
     const prepared = await p.begin(site);
@@ -184,8 +211,8 @@ describe("planner parity (fix round 2, I2): an external run is planned as the in
       [own, agent.id, owner.id, seq],
     );
     const ext: RunTicket = { id: made.rows[0]!.id, agentId: agent.id as string, ownerId: owner.id, conversationId: own };
-    const planned = await p.planRun(ext, FAST_PROFILE);
-    if (!planned.planned) throw new Error(`not planned: ${JSON.stringify(planned)}`);
+    await db.tx((t) => writeAsks(t, ext.id, [{ seq, rev: null, kind: "owner_message", authorisedBy: owner.id, caller: { id: owner.id, lane: "own" }, via: "human", errand: null }], "new"));
+    const planned = await preparedPlan(p, ext, FAST_PROFILE);
     expect(JSON.stringify(planned.messages)).toContain("photo.png");
     expect(JSON.stringify(planned.messages)).toBe(JSON.stringify(prepared.call.messages));
     expect(planned.system).toBe(prepared.call.system);

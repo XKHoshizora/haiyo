@@ -2,16 +2,18 @@ import pg from "pg";
 import { describe, expect, it } from "vitest";
 import { writeAsks, type Ask } from "../../src/agents/external/authority.ts";
 import { standingSql } from "../../src/agents/external/kind.ts";
-import { profileOf } from "../../src/agents/external/profile.ts";
+import { profileOf, type ExternalProfile } from "../../src/agents/external/profile.ts";
 import { createWaitingSeam } from "../../src/agents/external/waiting.ts";
-import { createAgentPort, type DbAgentPort, type ExternalPlanned } from "../../src/agents/port-impl.ts";
+import { createAgentPort, type DbAgentPort } from "../../src/agents/port-impl.ts";
 import type { RunTicket } from "../../src/agents/runtime/port.ts";
+import type { BlobStore } from "../../src/attachments/blob.ts";
 import type { Config } from "../../src/config.ts";
 import type { Db } from "../../src/db.ts";
 import { api, group, signUp, type Actor } from "../helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "../helpers/agents.ts";
 import { testDatabaseUrl } from "../helpers/env.ts";
 import { useApp } from "../helpers/harness.ts";
+import { MULTIPART, multipart } from "../helpers/multipart.ts";
 import { setOwnerLimit } from "../helpers/others.ts";
 import { seedSocial, SOCIAL_ON } from "../helpers/social.ts";
 
@@ -26,15 +28,17 @@ import { seedSocial, SOCIAL_ON } from "../helpers/social.ts";
 const { app, db } = useApp({ env: SITE_ENV, config: SOCIAL_ON, agentWorker: false });
 const quiet = { info: () => {}, warn: () => {}, error: () => {} };
 const POINT = 1_000_000n;
-const PLANS_AT_MOST = 5;
 
 /** A port of its own (a preparer: its own identity), with the external seam wired as it is once external Agents are switched on. */
-function port(o: { db?: Db } = {}): DbAgentPort {
+function port(o: { db?: Db; blobs?: BlobStore } = {}): DbAgentPort {
   const seam = createWaitingSeam(standingSql, { push: { waitingLeft: () => {} }, log: quiet as never, db: app.deps.db });
   const config: Config = { ...app.deps.config, external: seam } as Config;
-  const { blobs, conversations, reads } = app.deps;
-  return createAgentPort({ db: o.db ?? app.deps.db, config, blobs, realtime: app.realtime, conversations, reads, log: quiet });
+  const { conversations, reads } = app.deps;
+  return createAgentPort({ db: o.db ?? app.deps.db, config, blobs: o.blobs ?? app.deps.blobs, realtime: app.realtime, conversations, reads, log: quiet });
 }
+/** A profile shown images: its plan READS an image's bytes (`buildContext`). */
+const SEEING: ExternalProfile = { contextTokens: 64_000, vision: true, pdf: true, call: { maxOutputTokens: 4_000 } };
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgAAACAAAB4iG8MwAAAABJRU5ErkJggg==", "base64");
 
 let n = 0;
 const person = (): Promise<Actor> => signUp(app, `exat${++n}x${Math.floor(Math.random() * 1e6)}`);
@@ -91,13 +95,9 @@ const runRow = async (id: string) =>
       [id],
     )
   )[0]!;
-const planned = (p: ExternalPlanned): Extract<ExternalPlanned, { planned: true }> => {
-  if (!p.planned) throw new Error(`not planned: ${JSON.stringify(p)}`);
-  return p;
-};
 
 /** A group of `owner`'s with mia and ned, `owner`'s external Agent in it, and a run answering mia's and ned's words for mia. */
-async function groupRun(): Promise<{ owner: Actor; mia: Actor; run: RunTicket; ned: number }> {
+async function groupRun(o: { photo?: boolean } = {}): Promise<{ owner: Actor; mia: Actor; run: RunTicket; ned: number }> {
   const owner = await person();
   const mia = await person();
   const ned = await person();
@@ -105,7 +105,20 @@ async function groupRun(): Promise<{ owner: Actor; mia: Actor; run: RunTicket; n
   const made = (await mustCreateAgent(app, owner)) as { id: string; conversationId: string };
   expect((await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: made.id })).status).toBe(201);
   await makeExternal(made.id, owner);
-  const m = await said(g, mia.id, "MIA-WORDS 账对了吗？");
+  let m: number;
+  if (o.photo) {
+    // Mia's words with a photo (sent as she would; the Agent, external now, is called by nothing in-site).
+    const uploaded = await app.inject({
+      method: "POST",
+      url: `/api/conversations/${g}/attachments`,
+      headers: { cookie: mia.cookie, "content-type": MULTIPART },
+      payload: multipart([{ name: "file", filename: "mia-photo.png", type: "image/png", data: PNG }]),
+    });
+    expect(uploaded.statusCode).toBe(201);
+    const sent = await api(app, mia, "POST", `/api/conversations/${g}/messages`, { attachmentId: uploaded.json().id, clientTxn: `exat-p-${n}` });
+    expect(sent.status).toBe(201);
+    m = sent.json.message.seq as number;
+  } else m = await said(g, mia.id, "MIA-WORDS 账对了吗？");
   const nd = await said(g, ned.id, "NED-WORDS 我也问");
   return { owner, mia, run: await queued(made.id, owner, g, mia.id, [m, nd], "others"), ned: nd };
 }
@@ -114,9 +127,11 @@ describe("C2: a RETRY of an admitted run is admission again, in full, before its
   it("admitted, then one caller blocked: the retry finds the plan stale (never the stored billing); prepared again, the blocked caller's words are in nothing served, and nothing is counted again", async () => {
     const p = port();
     const { owner, mia, run, ned } = await groupRun();
-    const first = planned(await p.planRun(run, profileOf("claude_code")));
+    const prepared = await p.prepareExternalRun(run, profileOf("claude_code"));
+    if (!prepared.prepared) throw new Error(`not prepared: ${JSON.stringify(prepared)}`);
+    const first = prepared.plan;
     expect(JSON.stringify(first.messages)).toContain("MIA-WORDS");
-    expect(await p.admitExternalRun(run, first.admit)).toEqual({ admitted: true, billing: "key" });
+    expect(prepared.billing).toBe("key");
     const at = (await runRow(run.id)).admitted_at;
     expect((await api(app, owner, "PUT", `/api/blocks/${mia.id}`)).status).toBe(200);
     // The retry (a restart before the offer): the call taken out, so the plan is stale — not the stored `key`.
@@ -140,20 +155,20 @@ describe("C3: the connection is read under lock, and every call is authorised be
     const connection = await makeExternal(made.id, owner);
     const seq = await said(made.conversationId, owner.id, "在吗");
     const run = await queued(made.id, owner, made.conversationId, owner.id, [seq], "own");
-    const plan = planned(await p.planRun(run, profileOf("claude_code")));
     const other = new pg.Client({ connectionString: testDatabaseUrl() });
     await other.connect();
     try {
       await other.query("begin");
       await other.query("update external_connections set revoked_at = now() where id = $1", [connection]);
       let done = false;
-      const admitting = p.admitExternalRun(run, plan.admit).finally(() => {
+      // (S2, K1: planned and admitted only together.) The plan reads the committed standing (bound); its admission waits for the 断开.
+      const admitting = p.prepareExternalRun(run, profileOf("claude_code")).finally(() => {
         done = true;
       });
       await new Promise((r) => setTimeout(r, 400));
       expect(done).toBe(false);
       await other.query("commit");
-      expect(await admitting).toEqual({ admitted: false, end: { status: "failed", error: "model_gone" } });
+      expect(await admitting).toEqual({ prepared: false, end: { status: "failed", error: "model_gone" } });
     } finally {
       await other.end();
     }
@@ -169,37 +184,38 @@ describe("C3: the connection is read under lock, and every call is authorised be
     const { conversationId: s } = await seedSocial(app, { owner, agentId: made.id, visitor });
     const seq = await said(s, visitor.id, "VISITOR-WORDS 在吗？");
     const run = await queued(made.id, owner, s, visitor.id, [seq], "others");
-    const plan = planned(await p.planRun(run, profileOf("claude_code")));
+    // The self-check reads otherwise before the admission (S2, K1: a plan is never had without its admission; the plan reads no ask).
     await db.query("update external_agents set billing_seen = 'unknown' where agent_id = $1", [made.id]);
-    const out = await p.admitExternalRun(run, plan.admit);
-    expect(out).toMatchObject({ admitted: false, end: { status: "cancelled" } });
+    const out = await p.prepareExternalRun(run, profileOf("claude_code"));
+    expect(out).toMatchObject({ prepared: false, end: { status: "cancelled" } });
     expect(await runRow(run.id)).toMatchObject({ status: "cancelled", source: null, admitted_at: null });
     expect(await fresh<{ state: string }>("select state from external_waiting where agent_id = $1 and seq = $2", [made.id, seq])).toEqual([{ state: "waiting" }]);
   });
 });
 
 describe("I3: a refusal ends only an unadmitted row of this preparer's", () => {
-  it("preparer B's plans keep going stale; preparer A admits the run before B gives up: B's give-up ends nothing, and B serves nothing", async () => {
+  it("preparer B still reading the run's attachments; preparer A admits the run meanwhile: B ends nothing, and B serves nothing", async () => {
     const a = port();
-    const b = port();
-    const { run } = await groupRun();
-    const real = b.planRun.bind(b);
-    b.planRun = async (r, profile) => {
-      const x = await real(r, profile);
-      return x.planned ? { ...x, admit: { ...x.admit, basis: { ...x.admit.basis, settings: "stale" } } } : x;
-    };
-    const admit = b.admitExternalRun.bind(b);
-    let tries = 0;
-    b.admitExternalRun = async (r, plan) => {
-      const out = await admit(r, plan);
-      if (++tries === PLANS_AT_MOST) {
-        const byA = await a.prepareExternalRun(run, profileOf("claude_code"));
-        expect(byA.prepared).toBe(true);
-      }
-      return out;
-    };
-    const byB = await b.prepareExternalRun(run, profileOf("claude_code"));
-    expect(byB.prepared).toBe(false);
+    const { run } = await groupRun({ photo: true });
+    // B's attachment read waits for A's whole preparation (S2, K1: no plan is had but through `prepareExternalRun`).
+    const real = app.deps.blobs;
+    let held = false;
+    const b = port({
+      blobs: {
+        ...real,
+        get: async (key, range) => {
+          if (!held) {
+            held = true;
+            const byA = await a.prepareExternalRun(run, profileOf("claude_code"));
+            expect(byA.prepared).toBe(true);
+          }
+          return real.get(key, range);
+        },
+      },
+    });
+    const byB = await b.prepareExternalRun(run, SEEING);
+    expect(held).toBe(true);
+    expect(byB).toEqual({ prepared: false, taken: true });
     expect(await runRow(run.id)).toMatchObject({ status: "queued", error: null, source: "external" });
     // Admitted by A: B, asked again, is told it is taken — it serves nothing and writes nothing.
     expect(await b.prepareExternalRun(run, profileOf("claude_code"))).toEqual({ prepared: false, taken: true });
@@ -230,10 +246,13 @@ describe("I5: the owner's notice of a refusal is recorded with the refusal", () 
     const { conversationId: s } = await seedSocial(app, { owner, agentId: made.id, visitor });
     const seq = await said(s, visitor.id, "在吗？");
     const run = await queued(made.id, owner, s, visitor.id, [seq], "others");
-    const plan = planned(await port().planRun(run, profileOf("claude_code")));
-    const dying = port({ db: crashing });
-    // The admission's own transaction commits; every one after it fails (the process is gone).
-    await dying.admitExternalRun(run, plan.admit).catch(() => null);
+    // Armed once the plan's own transaction has committed: the admission's transaction commits; every one after it fails (the process is
+    // gone). (S2, K1: a plan is had only with its admission, so the dying port plans too.)
+    let txs = 0;
+    const dying = port({
+      db: { ...crashing, tx: (fn) => (++txs === 1 ? real.tx(fn) : crashing.tx(fn)) },
+    });
+    await dying.prepareExternalRun(run, profileOf("claude_code")).catch(() => null);
     expect(await runRow(run.id)).toMatchObject({ status: "cancelled", source: null });
     expect(await fresh<{ owner_id: string; agent_id: string }>("select owner_id, agent_id from external_notices_due where run_id = $1", [run.id])).toEqual([
       { owner_id: owner.id, agent_id: made.id },

@@ -49,7 +49,7 @@ describe("I1: a ticket planRun refuses leaves another run's flags alone", () => 
     const run = await reportRun();
     const live = { errand: "report", errandId: run.errandId, place: "social" };
     flagsOf(p).set(run.id, live);
-    await expect(p.planRun(run, profileOf("claude_code"))).rejects.toThrow();
+    await expect(p.prepareExternalRun(run, profileOf("claude_code"))).rejects.toThrow();
     expect(flagsOf(p).get(run.id)).toBe(live);
   });
 });
