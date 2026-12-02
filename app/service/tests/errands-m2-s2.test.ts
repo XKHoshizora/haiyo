@@ -353,6 +353,8 @@ describe("the cards pushed again after every claim (lifted)", () => {
     });
     const older = await pushMark(e.id);
     expect(older).not.toBeNull();
+    // S4 K2: what the older push renders carries the older claim's version; the newer claim, scheduled through `markCardPush`, advances it.
+    const olderCopy = (await ownerCardOf(db, e.id, { errandsOn: true, socialOn: true, built: LIFTED }))!;
     // The older push's delivery: just before it lets its mark go, a newer claim commits on another connection and marks again.
     let newer: string | null = null;
     const racing: Db = {
@@ -381,7 +383,10 @@ describe("the cards pushed again after every claim (lifted)", () => {
     await deliverPending(deps(LIFTED));
     expect(pushedAgain).toEqual(expect.arrayContaining([{ conversationId: s.own, ownerId: a.id, seq: (await noticeIn(s.own, "errand")).seq }]));
     expect(await pushMark(e.id)).toBeNull();
-    expect(await aCard(s, LIFTED)).toMatchObject({ turns: { initiator: 1, target: 1 }, nextSide: "target" });
+    const newerCopy = await aCard(s, LIFTED);
+    expect(newerCopy).toMatchObject({ turns: { initiator: 1, target: 1 }, nextSide: "target" });
+    // A delayed copy of the older push (equal to what it rendered) is strictly older than the newer claim's: it can never restore turns 0/1.
+    expect(olderCopy.version).toBeLessThan(newerCopy.version as number);
   });
 
   test("fix round 2, #3: a delayed response read before a claim never overwrites the claim's card (bumpCard in the claim's transaction)", async () => {

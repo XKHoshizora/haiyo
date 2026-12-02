@@ -422,11 +422,14 @@ export const cardPushKey = (errandId: string): string => `${CARD_PUSH}${errandId
  * commit and the `deliver` after it: the sweep's `deliverPending` finds the mark. The mark carries a GENERATION (`errand_marks.at`), raised
  * by every call — strictly, even when the clock does not move — so that a push lets go only the generation it read before it pushed
  * (`pushMarked`): a change committed after that read leaves a newer generation, which survives and is pushed by the next `deliver` or the
- * sweep. Called through `bumpCard` (the one way a card change becomes visible). One statement — none, writing nothing, until
+ * sweep. And (S4 K2, S2 #3) it raises the card version, exactly once (store.ts `bumpVersion`, strictly): a refresh is never scheduled at
+ * the version a copy read before the change already carries, so a delayed copy of equal version can never put older turns back (web
+ * `staleErrandCopy`: stale iff `incoming < held`). The caller holds the errand's row. Two statements — none, writing nothing, until
  * `m2Wire(built)`.
  */
 export async function markCardPush(t: Tx, errandId: string, built: Built = BUILT): Promise<void> {
   if (!m2Wire(built)) return;
+  await bumpVersion(t, errandId);
   await t.query(
     `insert into errand_marks as k (key, at) values ($1, clock_timestamp())
      on conflict (key) do update set at = greatest(clock_timestamp(), k.at + interval '1 microsecond')`,
@@ -440,11 +443,10 @@ export async function markCardPush(t: Tx, errandId: string, built: Built = BUILT
  * page — carries an older version and a client never lets it replace the newer one (web `staleErrandCopy`: `incoming < held`); and the push
  * marked (`markCardPush`, a new generation), so that the newer copy reaches both owners even across a crash. Every S2 writer calls it when
  * it writes (`addTargetLine`, `addAsksYou`, `closeOpenedErrand`); the R lane's claim and summary transactions must (the report's "NEED FOR
- * I3"). The caller holds the errand's row (every writer of the errand takes it first). Two statements — none, until `m2Wire(built)`.
+ * I3"). The caller holds the errand's row (every writer of the errand takes it first). `markCardPush` itself (S4 K2): the version raised
+ * once and the push marked — two statements, none until `m2Wire(built)`.
  */
 export async function bumpCard(t: Tx, errandId: string, built: Built = BUILT): Promise<void> {
-  if (!m2Wire(built)) return;
-  await bumpVersion(t, errandId);
   await markCardPush(t, errandId, built);
 }
 

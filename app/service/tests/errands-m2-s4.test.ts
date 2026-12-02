@@ -3,8 +3,8 @@ import type { WebSocket } from "ws";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { Db } from "../src/db.ts";
 import type { Built } from "../src/errands/basis.ts";
-import { cardPushKey, deliver, markCardPush, type DeliverDeps } from "../src/errands/deliver.ts";
-import { addDelivery } from "../src/errands/store.ts";
+import { bumpCard, cardPushKey, deliver, markCardPush, ownerCardOf, type DeliverDeps } from "../src/errands/deliver.ts";
+import { addDelivery, claimTurn, readErrand } from "../src/errands/store.ts";
 import { exactTs } from "../src/memory/write.ts";
 import { Hub } from "../src/sync/hub.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
@@ -111,12 +111,43 @@ describe("K1: the push is complete before its mark goes", () => {
     expect(await pushMark(s.errand.id)).toBeNull();
   });
 
-  test("a fake realtime that completes nothing (no promise) still counts as pushed (the outbox's tests' doubles)", async () => {
+  test("a fake realtime that completes nothing (no promise) still counts as pushed (the outbox's tests' doubles) [K1]", async () => {
     const s = await delivered();
     await db.tx((t) => markCardPush(t, s.errand.id, LIFTED));
     const pushed: number[] = [];
     await deliver({ db, log, realtime: { pushNoticeAgain: (_c, _o, seq) => void pushed.push(seq) }, built: LIFTED }, s.errand.id);
     expect(pushed.length).toBeGreaterThan(0);
     expect(await pushMark(s.errand.id)).toBeNull();
+  });
+});
+
+// ---------- K2 (S2 re-review #3): every exported path that schedules a changed card's refresh advances the version exactly once.
+
+/** The card version (`errands.version`) as a number (set far above the clock's microseconds, a raise is exactly + 1). */
+const versionOf = async (errandId: string): Promise<number> => Number((await db.query<{ v: string }>("select version::text as v from errands where id = $1", [errandId])).rows[0]!.v);
+const FAR = 4_000_000_000_000_000;
+
+describe("K2: a refresh is never scheduled at the old version", () => {
+  test("markCardPush and bumpCard each raise the version exactly once (and mark the push)", async () => {
+    const s = await delivered();
+    await db.query("update errands set version = $2 where id = $1", [s.errand.id, FAR]);
+    await db.tx((t) => markCardPush(t, s.errand.id, LIFTED));
+    expect(await versionOf(s.errand.id)).toBe(FAR + 1);
+    expect(await pushMark(s.errand.id)).not.toBeNull();
+    await db.tx((t) => bumpCard(t, s.errand.id, LIFTED));
+    expect(await versionOf(s.errand.id)).toBe(FAR + 2);
+  });
+
+  test("a claim scheduled through markCardPush: a copy read before it (a delayed response) carries a strictly older version, so it can never restore the older turns", async () => {
+    const s = await delivered();
+    const e = (await readErrand(db, s.errand.id))!;
+    const delayed = (await ownerCardOf(db, e.id, { errandsOn: true, socialOn: true, built: LIFTED }))!;
+    await db.tx(async (t) => {
+      expect(await claimTurn(t, { errandId: e.id, side: "target", turn: 1, revision: e.revision, threadSeq: e.threadSeq, next: "initiator", idle: false })).toBe(true);
+      await markCardPush(t, e.id, LIFTED);
+    });
+    const now = (await ownerCardOf(db, e.id, { errandsOn: true, socialOn: true, built: LIFTED }))!;
+    expect(now).toMatchObject({ turns: { initiator: 0, target: 1 }, nextSide: "initiator" });
+    expect(delayed.version).toBeLessThan(now.version);
   });
 });
