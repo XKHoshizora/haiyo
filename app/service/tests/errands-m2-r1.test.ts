@@ -1149,6 +1149,89 @@ describe("R1S S3: a refusal tells the person, and the floor never refuses what s
   }, 300_000);
 });
 
+describe("R1S S5: the lock-order oracle, extended — switch-off cancellation and opening recovery take every errand lock before the run row and the account", () => {
+  const PRELOCK = /^select e\.id from errands e where e\.id in \(select r\.errand_id from agent_runs r .* for update skip locked$/;
+  const RUNS_LOCK = /^select r\.id from agent_runs r where r\.status in \('queued', 'running'\) and .* for update of r$/;
+
+  test("the owner's words with the errands switch off: the cancelled ticket's errand locked before any run row; the ticket refused told; clamped, no such statement", async () => {
+    for (const [tag, built] of [["s5iL", LIFTED], ["s5iC", CLAMPED]] as const) {
+      const t0 = await thread(tag);
+      // (Clamped, milestone 1's final: queued as milestone 1 queues it — a lifted obligation is never on milestone 1's path.)
+      if (built === LIFTED) await settledFinal(t0);
+      else
+        await db.tx(async (t) => {
+          await lockConversation(t, t0.s);
+          await settleErrand(t, t0.errand.id, 72);
+          await queueTurn(t, t0.errand.id, "initiator", "final");
+        });
+      const off = { ...config(), errands: { ...config().errands, enabled: false } };
+      const into: Seen[][] = [];
+      await recording(into).tx(async (t) => {
+        const lock = await lockForWrite(t, t0.s, t0.a.id);
+        const message = await insertMessage(t, t0.s, t0.a.id, "text", { text: "等等。" }, `${tag}-a`);
+        return triggerInSocial(t, lock, message, off, built);
+      });
+      const sent = into.find((s) => s.some((x) => RUNS_LOCK.test(flat(x.text))))!;
+      const prelock = sent.findIndex((s) => PRELOCK.test(flat(s.text)));
+      const runs = sent.findIndex((s) => RUNS_LOCK.test(flat(s.text)));
+      if (built === CLAMPED) {
+        expect(prelock).toBe(-1);
+        continue;
+      }
+      expect(prelock).toBeGreaterThanOrEqual(0);
+      expect(runs).toBeGreaterThan(prelock);
+      const held = sent[prelock]!.rows.map((r) => String(r.id));
+      expect(held).toEqual([t0.errand.id]);
+      // Every errand taken after the run rows (`endCancelled`'s `skip locked`, `lockErrand`) is one held before them.
+      for (const s of sent.slice(runs)) {
+        const t = flat(s.text);
+        if (ERRAND_LOCK.test(t)) expect(held).toContain(String(s.values[0]));
+        if (/from errands where id = any\(\$1::uuid\[\]\) order by id for update skip locked$/.test(t)) for (const r of s.rows) expect(held).toContain(String(r.id));
+      }
+      expect((await runsOf(t0.errand.id)).map((x) => [x.status, x.error])).toEqual([["cancelled", "owner_spoke"]]);
+      expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.refusedAt !== null])).toEqual([["final", true]]);
+      expect((await linesOf(t0.errand.id)).map((l) => l.code)).toEqual(["done"]);
+    }
+  });
+
+  test("an opening's recovery: X's other errand owing an opening in A's own conversation is locked with the thread, before the run row and the account", async () => {
+    const a = await signUp(app, "r1a_s5o");
+    const first = await seedErrand(app, { a, state: "drafting" });
+    const second = await seedErrand(app, { a, x: first.x, state: "drafting" });
+    expect(second.own).toBe(first.own);
+    // The first one's opening is running and cannot be tried again (spent): its recovery ends it, then takes what X owes in its own
+    // conversation — the second one's opening.
+    await db.query("update errands set notes_revision = 0 where id = any($1::uuid[])", [[first.errand.id, second.errand.id]]);
+    await db.query("update errands set requeued = true where id = $1", [first.errand.id]);
+    await db.query("insert into errand_owed (errand_id, side, kind, revision) values ($1, 'initiator', 'opening', 0)", [second.errand.id]);
+    await db.query(
+      `insert into agent_runs (purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, covers_seq, call_seqs, asker_ids,
+                               errand_id, errand_step, errand_revision, started_at)
+       values ('reply', 'running', $1, $2, $3, $3, 'own', 'human', 0, '{}', array[$3::uuid], $4, 'opening', 0, now())`,
+      [first.own, first.x, a.id, first.errand.id],
+    );
+    const into: Seen[][] = [];
+    await recoverRuns(recording(into), config(), log, () => new Date(), LIFTED);
+    // (A run holding nothing settles without the account's row: the order is held against the run's row, which every account lock follows.)
+    const recovery = into.find((sent) => sent.some((s) => THREAD_LOCK.test(flat(s.text))) && sent.some((s) => RUN_ROW_LOCK.test(flat(s.text))))!;
+    const thread = recovery.findIndex((s) => THREAD_LOCK.test(flat(s.text)));
+    const runRow = recovery.findIndex((s) => RUN_ROW_LOCK.test(flat(s.text)));
+    expect(runRow).toBeGreaterThan(thread);
+    const held = recovery[thread]!.rows.map((r) => String(r.id));
+    expect(held).toEqual([first.errand.id, second.errand.id].sort());
+    let taken = 0;
+    for (const s of recovery.slice(runRow)) {
+      const t = flat(s.text);
+      if (ERRAND_LOCK.test(t)) expect(held).toContain(String(s.values[0]));
+      if (/ from errands e .* for update of e skip locked$/.test(t)) for (const r of s.rows) (expect(held).toContain(String(r.id)), taken++);
+    }
+    expect(taken).toBeGreaterThan(0);
+    // And it did take the second one's opening.
+    expect((await db.query("select errand_step, status from agent_runs where errand_id = $1", [second.errand.id])).rows).toEqual([{ errand_step: "opening", status: "queued" }]);
+    await db.query("update agent_runs set status = 'cancelled', finished_at = now() where errand_id = $1 and status = 'queued'", [second.errand.id]);
+  });
+});
+
 describe("R1S S4: the owner's press of a final refused for points — the ROUTE's answer", () => {
   test("pressed while A's points still cannot pay: 402 no_quota inline (the app's usual points error), nothing queued, still refused; others' presses 404; once payable, queued as A's own run", async () => {
     const t0 = await thread("s4");

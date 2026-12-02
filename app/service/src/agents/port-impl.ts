@@ -673,9 +673,13 @@ async function lockOwedHere(t: Tx, agentId: string, conversationId: string): Pro
  */
 async function lockThreadOf(t: Tx, conversationId: string, errandId: string | null | undefined, built?: Built): Promise<void> {
   if (!reportsBuilt(built) || errandId === null || errandId === undefined) return;
+  // (R1S S5: and, for a run in its owner's own conversation — an opening, whose end and recovery take what X owes THERE: another errand's
+  // opening or rewrite — every errand owing X something there, `own_conversation_id`. Without it, recovery took that errand's row after the
+  // account.)
   await t.query(
     `select e.id from errands e
       where e.id = $2 or (e.conversation_id = $1 and (${owedSql("initiator")} is not null or ${owedSql("target")} is not null))
+         or (e.own_conversation_id = $1 and ${owedSql("initiator")} is not null)
       order by e.id for update`,
     [conversationId, errandId],
   );
@@ -910,12 +914,22 @@ export class DbAgentPort implements AgentPort {
         await endCancelled(t, cancelling.rows, "switch", { withSide: false, ...(lifted ? { built: this.deps.built, lateReports: this.deps.config.errands.lateReports } : {}) });
         for (const id of new Set(cancelling.rows.map((c) => c.errand_id!))) errands.push({ errandId: id });
       }
-      const ended = await t.query<RunRow & { owner_id: string; conversation_id: string }>(
-        `update agent_runs r set status = 'cancelled', error = 'access_ended', finished_at = now() where r.id = any($1::uuid[]) and r.status = 'queued'
-            and ($2::boolean or r.errand_id is null)
-          returning ${RUN_COLUMNS}, r.owner_id, r.conversation_id`,
-        [ids, withErrands],
-      );
+      // R1S S5: once reports go by obligation, an errand run is cancelled here only when its errand was locked above, BEFORE the run rows —
+      // one queued after that look (its errand never locked here) is left queued for the next cleanup or the sweep, never cancelled with
+      // its errand's lock taken after the run's. Clamped: the statement as it was.
+      const ended = reportsBuilt(this.deps.built)
+        ? await t.query<RunRow & { owner_id: string; conversation_id: string }>(
+            `update agent_runs r set status = 'cancelled', error = 'access_ended', finished_at = now() where r.id = any($1::uuid[]) and r.status = 'queued'
+                and (r.errand_id is null or r.errand_id = any($2::uuid[]))
+              returning ${RUN_COLUMNS}, r.owner_id, r.conversation_id`,
+            [ids, errandIds],
+          )
+        : await t.query<RunRow & { owner_id: string; conversation_id: string }>(
+            `update agent_runs r set status = 'cancelled', error = 'access_ended', finished_at = now() where r.id = any($1::uuid[]) and r.status = 'queued'
+                and ($2::boolean or r.errand_id is null)
+              returning ${RUN_COLUMNS}, r.owner_id, r.conversation_id`,
+            [ids, withErrands],
+          );
       await dropWaiting(t, waitingSocial, []);
       return { rows: ended.rows, errands };
     });

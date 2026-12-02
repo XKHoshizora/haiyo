@@ -528,6 +528,21 @@ export async function interruptRuns(
             order by e.id for update of e`,
           [agent.id],
         );
+  // R1S S5 (errands off, once reports go by obligation): the errands its queued tickets name locked BEFORE the run rows (`skip locked`), and
+  // only those tickets cancelled below — one of an errand not locked here stays queued (its `begin` refuses the paused Agent; the sweep
+  // has the rest). Clamped, or errands on: nothing read.
+  const offEarly = config !== undefined && !config.errands.enabled;
+  const prelocked =
+    byObligation && offEarly
+      ? (
+          await t.query<{ id: string }>(
+            `select e.id from errands e
+              where e.id in (select r.errand_id from agent_runs r where r.agent_id = $1 and r.status = 'queued' and r.errand_id is not null)
+              order by e.id for update skip locked`,
+            [agent.id],
+          )
+        ).rows.map((e) => e.id)
+      : null;
   // Nothing follows these: an Agent paused or deleted answers nothing. (A run made active after the lock is ended by its `begin`.)
   const ids =
     errands.rows.length === 0
@@ -575,8 +590,8 @@ export async function interruptRuns(
   const off = config !== undefined && !config.errands.enabled;
   const queued = await t.query<RunRow & CancelledRun & { conversation_id: string }>(
     `update agent_runs as r set status = 'cancelled', error = $2, finished_at = now()
-      where r.id = any($1::uuid[]) and r.status = 'queued' and r.agent_id = $3 returning ${RUN_COLUMNS}, r.conversation_id${off ? ", r.agent_id, r.errand_id, r.errand_step, r.errand_report" : ""}`,
-    [ids, reason, agent.id],
+      where r.id = any($1::uuid[]) and r.status = 'queued' and r.agent_id = $3${prelocked === null ? "" : " and (r.errand_id is null or r.errand_id = any($4::uuid[]))"} returning ${RUN_COLUMNS}, r.conversation_id${off ? ", r.agent_id, r.errand_id, r.errand_step, r.errand_report" : ""}`,
+    prelocked === null ? [ids, reason, agent.id] : [ids, reason, agent.id, prelocked],
   );
   if (off) {
     for (const done of await endCancelled(t, queued.rows, reason === "agent_paused" ? "paused" : "deleted", {
@@ -1991,12 +2006,32 @@ async function interjection(t: Tx, conversationId: string, agentIds: readonly st
         [conversationId],
       )
     : { rowCount: 0 };
+  // R1S S5 (the switch off, once reports go by obligation): the errands its queued tickets name — in S or in an owner's own conversation —
+  // locked BEFORE the run rows (`skip locked`: one held elsewhere is that holder's, or the sweep's), and only a ticket whose errand was
+  // locked here is cancelled (`endCancelled` then gives it its outcome under that lock); one of an errand not locked stays queued for the
+  // sweep. Clamped, or errands on: nothing read, the statements as they were.
+  const prelocked =
+    byObligation && !config.errands.enabled
+      ? (
+          await t.query<{ id: string }>(
+            `select e.id from errands e
+              where e.id in (select r.errand_id from agent_runs r where r.conversation_id = $1 and r.agent_id = any($2::uuid[]) and r.purpose = 'reply'
+                                                                  and r.status = 'queued' and r.errand_id is not null)
+              order by e.id for update skip locked`,
+            [conversationId, [...agentIds]],
+          )
+        ).rows.map((e) => e.id)
+      : null;
   const ids = await lockActiveRuns(t, "r.conversation_id = $1 and r.agent_id = any($2::uuid[]) and r.purpose = 'reply'", [conversationId, [...agentIds]]);
   const queued = await t.query<RunRow & { owner_id: string; agent_id: string; errand_id: string | null; errand_step: ErrandStep | null; errand_report: ReportKind | null }>(
-    `update agent_runs r set status = 'cancelled', error = 'owner_spoke', finished_at = now()
-      where r.id = any($1::uuid[]) and r.status = 'queued'
-      returning ${RUN_COLUMNS}, r.owner_id, r.agent_id, r.errand_id, r.errand_step, r.errand_report`,
-    [ids],
+    prelocked === null
+      ? `update agent_runs r set status = 'cancelled', error = 'owner_spoke', finished_at = now()
+          where r.id = any($1::uuid[]) and r.status = 'queued'
+          returning ${RUN_COLUMNS}, r.owner_id, r.agent_id, r.errand_id, r.errand_step, r.errand_report`
+      : `update agent_runs r set status = 'cancelled', error = 'owner_spoke', finished_at = now()
+          where r.id = any($1::uuid[]) and r.status = 'queued' and (r.errand_id is null or r.errand_id = any($2::uuid[]))
+          returning ${RUN_COLUMNS}, r.owner_id, r.agent_id, r.errand_id, r.errand_step, r.errand_report`,
+    prelocked === null ? [ids] : [ids, prelocked],
   );
   const running = await t.query<{ id: string }>(
     "update agent_runs r set interrupted = coalesce(r.interrupted, 'owner_spoke') where r.id = any($1::uuid[]) and r.status = 'running' returning r.id",
