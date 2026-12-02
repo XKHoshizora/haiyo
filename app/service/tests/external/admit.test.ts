@@ -4,6 +4,7 @@ import { admitExternal, billingOf } from "../../src/agents/external/admit.ts";
 import type { Tx } from "../../src/db.ts";
 import { askerAdmissible } from "../../src/errands/limits.ts";
 import { OWN_KEY_NOMINAL_MICRO, othersByPerson, OthersLimit, othersUseToday } from "../../src/metering/others.ts";
+import { settle } from "../../src/metering/settle.ts";
 import { signUp, type Actor } from "../helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "../helpers/agents.ts";
 import { seedErrand } from "../helpers/errands.ts";
@@ -193,6 +194,22 @@ describe("admission (admitExternal)", () => {
     const proactive = await run(p, { lane: "proactive" });
     expect(await thrown(() => admit(p, proactive, KEY))).toBeInstanceOf(Error);
     for (const r of [theirs, ended, proactive]) expect(await rowOf(r)).toEqual(NOT_ADMITTED);
+  });
+
+  it("an admitted external run settles at its end as §7 says (settle with no usage): one usage row, source external and no model, nothing charged", async () => {
+    const p = await placed();
+    const id = await run(p, { caller: (await person()).id, status: "running" });
+    await admit(p, id, KEY);
+    const before = await balance(p.owner.id);
+    const settled = await db.tx((t) => settle(t, config(), id, null, { inputChars: 0, outputChars: 0 }, "done", new Date(), { log: app.log }));
+    expect(settled).toMatchObject({ cls: null, balanceMicro: 0n, debtMicro: 0n });
+    const usage = await db.query("select source, model, cost_micro::text as cost, free_micro::text as free, balance_micro::text as bal, memory_micro::text as mem from usage_records where run_id = $1", [id]);
+    expect(usage.rows).toEqual([{ source: "external", model: null, cost: "0", free: "0", bal: "0", mem: "0" }]);
+    expect(await balance(p.owner.id)).toBe(before);
+    // Counted once still (the nominal), charged nothing.
+    expect(await used(p.owner)).toBe(OWN_KEY_NOMINAL_MICRO);
+    // Only an external row may go without a model.
+    await expect(db.query("update usage_records set source = 'site' where run_id = $1", [id])).rejects.toThrow();
   });
 
   it("the table holds it: billing is set on exactly the external runs (migration 085), and an external run has no model", async () => {
