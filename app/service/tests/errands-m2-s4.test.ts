@@ -2,15 +2,15 @@ import type { FastifyBaseLogger } from "fastify";
 import type { WebSocket } from "ws";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { Config } from "../src/config.ts";
-import type { Db } from "../src/db.ts";
+import type { Db, Tx } from "../src/db.ts";
 import type { Built } from "../src/errands/basis.ts";
 import { bumpCard, cardPushKey, deliver, markCardPush, ownerCardOf, type DeliverDeps } from "../src/errands/deliver.ts";
 import { acceptExtension, type ExtensionDeps } from "../src/errands/extension.ts";
 import { NAMED_QUESTION } from "../src/errands/judge.ts";
 import { extensionPass, type NotesDeps } from "../src/errands/notes.ts";
-import { answerVault, type PostDeps } from "../src/errands/opening.ts";
+import { answerVault, endThread, type PostDeps } from "../src/errands/opening.ts";
 import { addDelivery, addExtension, claimTurn, passExtension, readErrand, refuseOwed } from "../src/errands/store.ts";
-import { exactTs } from "../src/memory/write.ts";
+import { exactTs, lockRoom } from "../src/memory/write.ts";
 import { Hub } from "../src/sync/hub.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
@@ -67,8 +67,9 @@ async function delivered(): Promise<SeededErrand> {
 
 // ---------- K1 (S2 re-review #2, Critical): a card-push mark is let go only once the hub has COMPLETED the push.
 
-/** A socket that takes whatever it is sent. */
-const socket = (): WebSocket => ({ on: () => {}, readyState: 1, OPEN: 1, bufferedAmount: 0, send: () => {}, close: () => {} }) as unknown as WebSocket;
+/** A socket that takes whatever it is sent (into `frames` when given). */
+const socket = (frames?: string[]): WebSocket =>
+  ({ on: () => {}, readyState: 1, OPEN: 1, bufferedAmount: 0, send: (f: unknown) => void frames?.push(String(f)), close: () => {} }) as unknown as WebSocket;
 /** A hub of its own over `query` (the app's otherwise), A and B connected. */
 function hubOver(query: Db["query"] = db.query.bind(db)): Hub {
   const hub = new Hub({ db: { ...db, query } as Db, config: app.deps.config, conversations: app.deps.conversations, social: app.deps.social, reads: app.deps.reads, log });
@@ -116,12 +117,20 @@ describe("K1: the push is complete before its mark goes", () => {
     expect(await pushMark(s.errand.id)).toBeNull();
   });
 
-  test("a fake realtime that completes nothing (no promise) still counts as pushed (the outbox's tests' doubles) [K1]", async () => {
+  test("a realtime that only enqueues (returns no completion) is no completed push: the mark stays for the sweep; the hub's push, rendered and sent to A's socket, lets it go [fix round 1, #1]", async () => {
     const s = await delivered();
     await db.tx((t) => markCardPush(t, s.errand.id, LIFTED));
+    const marked = await pushMark(s.errand.id);
     const pushed: number[] = [];
     await deliver({ db, log, realtime: { pushNoticeAgain: (_c, _o, seq) => void pushed.push(seq) }, built: LIFTED }, s.errand.id);
     expect(pushed.length).toBeGreaterThan(0);
+    expect(await pushMark(s.errand.id)).toBe(marked);
+    // The real hub: the frame rendered and sent to A's socket, then the mark goes.
+    const frames: string[] = [];
+    const hub = new Hub({ db, config: app.deps.config, conversations: app.deps.conversations, social: app.deps.social, reads: app.deps.reads, log });
+    hub.attach(socket(frames), { principalId: a.id, sessionId: "sa" });
+    await deliver({ db, log, realtime: hub, built: LIFTED }, s.errand.id);
+    expect(frames.length).toBeGreaterThan(0);
     expect(await pushMark(s.errand.id)).toBeNull();
   });
 });
@@ -351,14 +360,20 @@ const rowsOf = async (errandId: string) =>
   (await db.query<{ note_id: string; how: string; revision: number }>("select note_id, how, revision from errand_notes where errand_id = $1 order by note_id", [errandId])).rows;
 const exts = async (errandId: string) =>
   (await db.query<{ revision: number; state: string; call_seqs: string[] }>("select revision, state, call_seqs::text[] as call_seqs from errand_extensions where errand_id = $1 order by revision", [errandId])).rows;
-/** An open thread (A's card delivered, the opening's pass done) with two vault notes offered on the vault card of revision 0. */
-async function offered() {
+/** The vault card of `revision` delivered to A (`errand_vault`, as the notes pass writes it), its message stored. */
+async function vaultCard(s: SeededErrand, revision: number): Promise<void> {
+  await db.tx((t) => addDelivery(t, { errandId: s.errand.id, ownerId: a.id, agentId: s.x, kind: "vault", n: revision }));
+  await deliver({ db, log }, s.errand.id);
+}
+/** An open thread (A's card delivered, the opening's pass done) with two vault notes offered on the vault card of revision 0 (delivered, unless `card` is false). */
+async function offered(o: { card?: boolean } = {}) {
   const s = await delivered();
   await db.query("update errands set notes_revision = 0 where id = $1", [s.errand.id]);
   const n1 = await vaultNote("我下个月要搬家");
   const n2 = await vaultNote("我在准备换工作");
   await offer(s.errand.id, 0, n1);
   await offer(s.errand.id, 0, n2);
+  if (o.card !== false) await vaultCard(s, 0);
   return { ...s, n1, n2 };
 }
 const shown = (n: { kind: "owner"; id: string; version: string }) => ({ kind: n.kind, id: n.id, version: n.version });
@@ -433,6 +448,7 @@ describe("S4: the vault card's exact consent (D8, lifted)", () => {
     const s = await seedErrand(app, { a, b, state: "holding" });
     const n = await vaultNote("我下个月要搬家");
     await offer(s.errand.id, 0, n);
+    await vaultCard(s, 0);
     expect(await post(a, `/api/errands/${s.errand.id}/notes/owner/${n.id}`, { say: true, notes: [shown(n)], revision: 0 })).toEqual({ status: 200, json: { applied: false } });
     expect(await rowsOf(s.errand.id)).toEqual([{ note_id: n.id, how: "said", revision: 1 }]);
     expect(await exts(s.errand.id)).toEqual([]);
@@ -481,5 +497,128 @@ describe("S4 as shipped, and with steps alone built", () => {
     expect(await exts(s.errand.id)).toEqual([]);
     // The answer's commit marked the push (bumpCard), left for the outbox (none here) or the sweep.
     expect(await pushMark(s.errand.id)).not.toBeNull();
+  });
+});
+
+// ---------- Fix round 1 (errm2-S4-review-codex.md): each test shows its finding first.
+
+describe("fix round 1", () => {
+  test("#3 the body as milestone 2 reads it: notes and revision both or neither, notes never empty → 400 (never milestone 1's 不说 of every note)", async () => {
+    const s = await offered();
+    const all = `/api/errands/${s.errand.id}/notes`;
+    expect((await post(a, all, { say: false, notes: [shown(s.n2)] })).status).toBe(400);
+    expect((await post(a, all, { say: false, revision: 0 })).status).toBe(400);
+    expect((await post(a, all, { say: true, notes: [], revision: 0 })).status).toBe(400);
+    expect((await rowsOf(s.errand.id)).map((r) => r.how)).toEqual(["related", "related"]);
+  });
+
+  test("#4 a note edited under its memory room's lock while 说 waits: the answer reads it after the edit commits → 404, nothing said", async () => {
+    const s = await offered();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let locked!: () => void;
+    const holding = new Promise<void>((r) => (locked = r));
+    // A memory edit (memory/write.ts: the room's lock, then the note written), not yet committed.
+    const edit = db.tx(async (t) => {
+      await lockRoom(t, { kind: "owner", ownerId: a.id });
+      await t.query("update owner_notes set text = '我下个月要搬去上海', updated_at = now() where id = $1", [s.n1.id]);
+      locked();
+      await gate;
+    });
+    await holding;
+    const answer = answerVault({ db, config: app.deps.config, log, built: LIFTED }, s.errand.id, a.id, { kind: "owner", id: s.n1.id }, true, { notes: [shown(s.n1)], revision: 0 });
+    const early = await Promise.race([answer, new Promise((r) => setTimeout(() => r("waiting"), 400))]);
+    release();
+    await edit;
+    expect(early).toBe("waiting");
+    expect(await answer).toBe("not_found");
+    expect((await rowsOf(s.errand.id)).map((r) => r.how)).toEqual(["related", "related"]);
+    expect(await exts(s.errand.id)).toEqual([]);
+  });
+
+  test("#5 the card answered is a vault card delivered to A at that revision: none delivered → 404; a released note's 这次别说 with an invented revision → 404, with the card's → applied", async () => {
+    const bare = await offered({ card: false });
+    expect(await post(a, `/api/errands/${bare.errand.id}/notes/owner/${bare.n1.id}`, { say: true, notes: [shown(bare.n1)], revision: 0 })).toEqual(NOT_FOUND);
+    expect(await exts(bare.errand.id)).toEqual([]);
+    const s = await seedErrand(app, { a, b, state: "holding" });
+    const n = await vaultNote("我下个月要搬家");
+    await offer(s.errand.id, 0, n, "typed");
+    await vaultCard(s, 0);
+    const url = `/api/errands/${s.errand.id}/notes/owner/${n.id}`;
+    expect(await post(a, url, { say: false, notes: [shown(n)], revision: 99 })).toEqual(NOT_FOUND);
+    expect(await rowsOf(s.errand.id)).toEqual([{ note_id: n.id, how: "typed", revision: 0 }]);
+    expect(await post(a, url, { say: false, notes: [shown(n)], revision: 0 })).toEqual({ status: 200, json: { applied: true } });
+  });
+
+  test("#5 不说 from an older vault card keeps the note on that card: unsaid at the card's revision, not the errand's", async () => {
+    const s = await offered();
+    await db.query("update errands set revision = 1, notes_revision = 1 where id = $1", [s.errand.id]);
+    expect(await post(a, `/api/errands/${s.errand.id}/notes/owner/${s.n1.id}`, { say: false, notes: [shown(s.n1)], revision: 0 })).toEqual({ status: 200, json: { applied: false } });
+    expect((await rowsOf(s.errand.id)).find((r) => r.note_id === s.n1.id)).toEqual({ note_id: s.n1.id, how: "unsaid", revision: 0 });
+  });
+
+  test("#6 an extension's pass with 21 vault candidates, each named: every one offered — the one past the vault question's 20 too", async () => {
+    const s = await staged("告诉他我旅行要注意的事");
+    const named: string[] = [];
+    for (let i = 1; i <= 21; i++) named.push(await note(`旅行注意 ${i}`, true));
+    judge.answer(passScript({ use: () => undefined, related: () => 0.1, vault: () => pointed(0.95) }));
+    expect(await extensionPass(notesDeps(), s.errand.id, 1)).toBe("done");
+    expect((await listed(s.errand.id)).filter((r) => r.how === "related").map((r) => r.note_id).sort()).toEqual([...named].sort());
+  });
+
+  test("#7 one version raise per commit: the extension's post from a fixed high version raises it once; 说 while open once", async () => {
+    const p = await passedWithRun();
+    await db.query("update errands set initiator_fuse = 1, version = $2 where id = $1", [p.errand.id, FAR]);
+    expect(await acceptExtension(extDeps(), p.runId, "我主人说 5 月 2 号到 6 号都有空")).toBe("posted");
+    expect(await versionOf(p.errand.id)).toBe(FAR + 1);
+    const s = await offered();
+    await db.query("update errands set version = $2 where id = $1", [s.errand.id, FAR]);
+    expect(await post(a, `/api/errands/${s.errand.id}/notes/owner/${s.n1.id}`, { say: true, notes: [shown(s.n1)], revision: 0 })).toEqual({ status: 200, json: { applied: true } });
+    expect(await versionOf(s.errand.id)).toBe(FAR + 1);
+  });
+
+  test("#8 as shipped, the vault answer's SELECT and UPDATE are milestone 1's text, character for character", async () => {
+    const s = await offered();
+    const statements: string[] = [];
+    const recording = {
+      ...db,
+      query: db.query.bind(db),
+      tx: <T>(fn: (t: Tx) => Promise<T>) =>
+        db.tx((t) => fn(new Proxy(t, { get: (o, k) => (k === "query" ? (sql: string, p?: unknown[]) => (statements.push(sql), o.query(sql, p)) : Reflect.get(o, k)) }))),
+    } as Db;
+    expect(await answerVault({ db: recording, config: app.deps.config, log }, s.errand.id, a.id, "all", true)).toEqual({ applied: false });
+    expect(statements).toContain(
+      "select note_kind as kind, note_id::text as id, how, revision from errand_notes\n        where errand_id = $1 and vault and ($2::text is null or (note_kind = $2 and note_id = $3::uuid))\n        order by note_kind, note_id for update",
+    );
+    expect(statements).toContain("update errand_notes en set how = $4, revision = $5 from unnest($2::text[], $3::uuid[]) as x (kind, id)\n        where en.errand_id = $1 and en.note_kind = x.kind and en.note_id = x.id");
+  });
+
+  test("#8 B presses End: both closing lines delivered, the ending counted errand_ended once", async () => {
+    const s = await delivered();
+    expect(await endThread({ db, config: app.deps.config, log, built: LIFTED }, s.errand.id, b.id)).toBe("ended");
+    await app.errandsSweep.run();
+    const finals = (await db.query<{ id: string }>("select id from agent_runs where errand_id = $1 and errand_report = 'final'", [s.errand.id])).rows;
+    expect(finals).toHaveLength(2);
+    await db.tx(async (t) => {
+      for (const r of finals) expect(await refuseOwed(t, r.id)).toBe(true);
+    });
+    const metrics: unknown[] = [];
+    const counting = { ...log, info: (o: unknown) => void metrics.push(o) } as unknown as FastifyBaseLogger;
+    await deliver({ db, log: counting, built: LIFTED }, s.errand.id);
+    expect(await shownTo(s.errand.id, a.id)).toEqual(["ended_other"]);
+    expect(await shownTo(s.errand.id, b.id)).toEqual(["ended_self"]);
+    expect(metrics.filter((m) => (m as { metric?: string }).metric === "errand_ended")).toEqual([{ metric: "errand_ended", reason: "cancelled" }]);
+  });
+
+  // #2 (D9) belongs to S6 / R1 (a written need): X's extension run dies before its post, its obligation taken by its queueing — nothing
+  // brings it back, and another 说 joins the dead extension with {applied: true}. Expected to fail until S6 or R1 restores it.
+  test.fails("#2 NEED FOR S6/R1: X's extension run failed before posting — a later 说 still leaves the extension owed or its run queued", async () => {
+    const s = await offered();
+    expect((await post(a, `/api/errands/${s.errand.id}/notes/owner/${s.n1.id}`, { say: true, notes: [shown(s.n1)], revision: 0 })).status).toBe(200);
+    await db.query("update agent_runs set status = 'failed', finished_at = now() where errand_id = $1 and errand_step = 'extension'", [s.errand.id]);
+    expect(await post(a, `/api/errands/${s.errand.id}/notes/owner/${s.n2.id}`, { say: true, notes: [shown(s.n2)], revision: 0 })).toEqual({ status: 200, json: { applied: true } });
+    const owed = await count("errand_owed where errand_id = $1 and kind = 'extension'", [s.errand.id]);
+    const runs = await count("agent_runs where errand_id = $1 and errand_step = 'extension' and status in ('queued', 'running')", [s.errand.id]);
+    expect(owed + runs).toBeGreaterThan(0);
   });
 });
