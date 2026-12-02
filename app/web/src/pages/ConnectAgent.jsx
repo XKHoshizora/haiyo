@@ -12,7 +12,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { request } from "../api/http.js";
 import { PRODUCT_NAME } from "../brand.js";
-import { commonErrorText } from "../data/errorTexts.js";
+import { agentErrorText, commonErrorText } from "../data/errorTexts.js";
 import { EXTERNAL_COPY, productLabel } from "../data/viewmodel.js";
 import { agentName as agentNameProblem, namePart as namePartProblem } from "../auth/validation.js";
 import { Btn, Field, Notice, Reason, Switch, focusInvalid } from "../ui/primitives.jsx";
@@ -29,7 +29,8 @@ const enc = encodeURIComponent;
  * - `pairing(code)`: GET /api/external/pairings/:code → `{state: "waiting" | "claimed" | "confirmed" | "expired", machine?, os?, check?,
  *   products?: [{product, version?, form, formWhy?, billingSeen?, processor?}]}` — once the machine claimed it: the name its person gave it, its
  *   system, the 6-digit check code (derived from the code and the key's fingerprint), and the products found with their self-check (§4.5).
- * - `confirm(code)`: POST /api/external/pairings/:code/confirm → `{connectionId}` — only the owner's 确认 binds it.
+ * - `confirm(code, body)`: POST /api/external/pairings/:code/confirm `{contextChoice?}` → `{connectionId}` — only the owner's 确认 binds it;
+ *   `contextChoice` (`all` | `owner_words`, §4.5) on a re-pair onto an unconfined product (fix round 1, finding 1).
  * - `create(body)`: POST /api/external/agents `{connectionId, product, namePart, name, intro?, field?, persona?, memory?, memoryAsk?, sharedNotes?,
  *   billing, logs?, contextChoice?}` → the Agent's record as `GET /api/agents` lists it (with `external` and `conversationId`).
  * - `test(agentId)`: POST /api/external/agents/:id/test → `{runId}` — the test turn (authority `test`, §2.3).
@@ -38,7 +39,7 @@ const enc = encodeURIComponent;
 export const CONNECT_ROUTES = {
   pair: (agentId = null) => request("POST", "/api/external/pairings", agentId ? { agentId } : {}),
   pairing: (code) => request("GET", `/api/external/pairings/${enc(code)}`),
-  confirm: (code) => request("POST", `/api/external/pairings/${enc(code)}/confirm`, {}),
+  confirm: (code, body = {}) => request("POST", `/api/external/pairings/${enc(code)}/confirm`, body),
   create: (body) => request("POST", "/api/external/agents", body),
   test: (agentId) => request("POST", `/api/external/agents/${enc(agentId)}/test`, {}),
   testRun: (agentId, runId) => request("GET", `/api/external/agents/${enc(agentId)}/test/${enc(runId)}`),
@@ -96,6 +97,9 @@ export const CONNECT_COPY = Object.freeze({
   hostedLater: "一直在线的助手还不能连接，开放后会在这里。",
   testing: "正在发一条测试消息…",
   testFailed: "测试消息没有收到回复。",
+  testUnread: "还不知道测试消息有没有收到回复。",
+  /** A key declared, the self-check not yet agreeing (§2.3: others' calls are 留言 until it reads `key`; fix round 1, finding 7). */
+  billingUnverified: (product) => `还没检测到 ${product} 在用 key。检测到之前，别人找它会先给你留言。`,
 });
 
 /** The form its experiment earned, as the connect screen says it (§4.5, §8.1 step 6). */
@@ -104,19 +108,38 @@ const FORM_WORDS = { full: "全部功能", owner_only: "仅主人", unconfined: 
 /** One product's entry (`LOCAL_PRODUCTS`), or null. */
 const localOf = (product) => LOCAL_PRODUCTS.find((p) => p.product === product) ?? null;
 
+/** §4.5's sentence for an unconfined product and its two choices (`all` / `owner_words`): the connect flow's step 6 and a re-pair's 确认. */
+function ContextChoice({ label, choice, onChoose }) {
+  return (
+    <fieldset className="form-section connect-choice">
+      <legend>{CONNECT_COPY.unconfined(label)}</legend>
+      <label className="check">
+        <input type="radio" name="context" checked={choice === "all"} onChange={() => onChoose("all")} />
+        {CONNECT_COPY.choiceAll}
+      </label>
+      <label className="check">
+        <input type="radio" name="context" checked={choice === "owner_words"} onChange={() => onChoose("owner_words")} />
+        {CONNECT_COPY.choiceOwn}
+      </label>
+    </fieldset>
+  );
+}
+
 // ───────── (2) pairing, with the check code (§4.1) — also the 连接 card's 重新连接
 
 /**
  * The pairing of a machine: a code to type there, then — once the machine claimed it — the same 6-digit check code on both screens and the
  * owner's 确认, the only act that binds it. `product`: what is being connected (its name in the steps; a native plugin says it can pair too);
- * `agentId`: a re-pair of this Agent (重新连接). `onPaired({connectionId, machine, os, found})`: bound — `found` is the product's self-check on
- * that machine, or null when it was not found there. Every refusal is said, with a way on.
+ * `agentId`: a re-pair of this Agent (重新连接; an unconfined product's §4.5 choice is asked before 确认 and sent with it).
+ * `onPaired({connectionId, machine, os, found})`: bound — `found` is the product's self-check on that machine (a machine without the product is
+ * said, never offered to confirm, never bound). Every refusal is said, with a way on.
  */
 export function PairingStep({ product, agentId = null, routes = CONNECT_ROUTES, pollMs = 2000, onPaired }) {
   const [pairing, setPairing] = useState(null); // {code, expiresAt}
   const [claim, setClaim] = useState(null); // the claimed answer
   const [line, setLine] = useState(null); // {tone, text}
   const [busy, setBusy] = useState(false);
+  const [choice, setChoice] = useState(null); // a re-pair onto an unconfined product: §4.5's choice
   const alive = useRef(true);
   const timer = useRef(null);
   const label = productLabel(product) ?? product;
@@ -130,6 +153,7 @@ export function PairingStep({ product, agentId = null, routes = CONNECT_ROUTES, 
     stopPolling();
     setClaim(null);
     setPairing(null);
+    setChoice(null);
     try {
       const answer = await routes.pair(agentId);
       if (alive.current) setPairing(answer);
@@ -177,17 +201,30 @@ export function PairingStep({ product, agentId = null, routes = CONNECT_ROUTES, 
     };
   }, [pairing, claim, routes, pollMs]);
 
+  // The product's self-check on the claiming machine, read BEFORE anything is bound (fix round 1, finding 1): a machine without it is said
+  // and nothing is offered to confirm. A re-pair (`agentId`) onto an unconfined product asks §4.5's choice here, before 确认 (the new
+  // connect flow asks it at its own step 6 and sends it with the Agent).
+  const found = claim ? ((Array.isArray(claim.products) ? claim.products : []).find((p) => p?.product === product) ?? null) : null;
+  const choiceAsked = agentId !== null && found?.form === "unconfined";
+  useEffect(() => {
+    if (claim && !found) setLine({ tone: "alert", text: CONNECT_COPY.notFound(label, claim.machine) });
+  }, [claim, found, label]);
   const confirm = async () => {
-    if (busy) return;
+    if (busy || !found || (choiceAsked && choice === null)) return;
     setBusy(true);
     setLine(null);
     try {
-      const answer = await routes.confirm(pairing.code);
+      const answer = await routes.confirm(pairing.code, choiceAsked ? { contextChoice: choice } : {});
       if (!alive.current) return;
-      const found = (Array.isArray(claim.products) ? claim.products : []).find((p) => p?.product === product) ?? null;
       onPaired({ connectionId: answer?.connectionId ?? null, machine: claim.machine, os: claim.os, found });
     } catch (err) {
-      if (alive.current) setLine({ tone: "alert", text: err?.code === "expired" ? CONNECT_COPY.expired : commonErrorText(err) });
+      if (!alive.current) return;
+      if (err?.code === "expired") {
+        // (The claim is gone with its code: 确认 is not offered again, a new code is — fix round 1, finding 8.)
+        setClaim(null);
+        setPairing(null);
+        setLine({ tone: "alert", text: CONNECT_COPY.expired });
+      } else setLine({ tone: "alert", text: commonErrorText(err) });
     } finally {
       if (alive.current) setBusy(false);
     }
@@ -212,13 +249,14 @@ export function PairingStep({ product, agentId = null, routes = CONNECT_ROUTES, 
           </p>
         </>
       )}
-      {claim && (
+      {claim && found && (
         <>
           <p className="connect-check" role="status">
             {CONNECT_COPY.check(claim.check, claim.machine, claim.os)}
           </p>
+          {choiceAsked && <ContextChoice label={label} choice={choice} onChoose={setChoice} />}
           <div className="stack-actions">
-            <Btn variant="primary" disabled={busy} onClick={confirm}>
+            <Btn variant="primary" disabled={busy || (choiceAsked && choice === null)} onClick={confirm}>
               {busy ? "处理中…" : "确认"}
             </Btn>
             <Btn disabled={busy} onClick={notThis}>
@@ -232,7 +270,7 @@ export function PairingStep({ product, agentId = null, routes = CONNECT_ROUTES, 
           {line.text}
         </p>
       )}
-      {!pairing && !claim && line?.tone === "alert" && (
+      {((!pairing && !claim && line?.tone === "alert") || (claim && !found)) && (
         <div className="stack-actions">
           <Btn onClick={start}>重新获取配对码</Btn>
         </div>
@@ -267,12 +305,14 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack })
   const [created, setCreated] = useState(null); // the Agent's record
   const [said, setSaid] = useState(null); // {tone, text}
   const [busy, setBusy] = useState(false);
-  const [test, setTest] = useState(null); // {status, error?}
+  const [test, setTest] = useState(null); // {status, error?, text?, runId?, unread?}
   const alive = useRef(true);
+  const testTimer = useRef(null);
   useEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
+      if (testTimer.current !== null) clearTimeout(testTimer.current);
     };
   }, []);
 
@@ -348,35 +388,46 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack })
       sendTest(agent);
     } catch (err) {
       if (!alive.current) return;
-      // (The account name taken: back to where it is typed, saying so.)
-      if (err?.code === "handle_taken") {
-        setStep("profile");
-        setSaid({ tone: "alert", text: commonErrorText(err) });
-      } else setSaid({ tone: "alert", text: commonErrorText(err) });
+      // Said as creating any Agent says it (`agentErrorText("create")`: handle_taken, agent_limit, …; fix round 1, finding 8); the account
+      // name taken goes back to where it is typed.
+      if (err?.code === "handle_taken") setStep("profile");
+      setSaid({ tone: "alert", text: agentErrorText("create", err) });
     } finally {
       if (alive.current) setBusy(false);
     }
   };
 
-  // ── (8) the test message: sent, then asked about until it is answered or failed.
+  // ── (8) the test message: sent, then its run asked about while it is queued or running (fix round 1, finding 5). Any other state is an
+  // end: done, or failed / cancelled / one this page does not know — said, and 重试 sends a new test. A read that is refused is said too
+  // (not known whether it answered), the run kept: 重试 reads that same run again, it sends no second test.
+  const readTest = async (agent, runId) => {
+    try {
+      const run = await routes.testRun(agent.id, runId);
+      if (!alive.current) return;
+      if (run?.status === "queued" || run?.status === "running") {
+        setTest({ status: run.status, runId });
+        testTimer.current = setTimeout(() => readTest(agent, runId), pollMs);
+      } else if (run?.status === "done") setTest({ status: "done", runId });
+      else setTest({ status: "failed", error: typeof run?.error === "string" ? run.error : null, runId });
+    } catch (err) {
+      if (alive.current) setTest({ status: "failed", unread: true, text: `${CONNECT_COPY.testUnread}${commonErrorText(err)}`, runId });
+    }
+  };
   const sendTest = async (agent = created) => {
     setTest({ status: "queued" });
+    let runId;
     try {
-      const { runId } = await routes.test(agent.id);
-      const ask = async () => {
-        const run = await routes.testRun(agent.id, runId);
-        if (!alive.current) return;
-        if (run?.status === "done" || run?.status === "failed") {
-          setTest(run);
-          return;
-        }
-        setTest(run ?? { status: "queued" });
-        setTimeout(ask, pollMs);
-      };
-      await ask();
+      ({ runId } = await routes.test(agent.id));
     } catch (err) {
       if (alive.current) setTest({ status: "failed", text: commonErrorText(err) });
+      return;
     }
+    if (alive.current) await readTest(agent, runId);
+  };
+  const retryTest = () => {
+    if (!test?.unread) return sendTest();
+    setTest({ status: "queued", runId: test.runId });
+    return readTest(created, test.runId);
   };
   const testLine = (run) => run.text ?? (Object.hasOwn(EXTERNAL_COPY.failed, run.error ?? "") ? EXTERNAL_COPY.failed[run.error](created?.name ?? name, label) : CONNECT_COPY.testFailed);
   const openChat = () => {
@@ -422,6 +473,7 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack })
                         setProduct(p.product);
                         setBilling(null);
                         setChoice(null);
+                        setLogs(false);
                         setStep("pair");
                       }}
                     >
@@ -459,9 +511,12 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack })
               routes={routes}
               pollMs={pollMs}
               onPaired={(p) => {
+                // (Only a machine with the product is ever bound: PairingStep says the rest before 确认.) What this pairing's self-check
+                // decides is chosen again for it: the log consent, off by default, and §4.5's choice (fix round 1, finding 4).
                 setPaired(p);
-                if (p.found) next();
-                else setSaid({ tone: "alert", text: CONNECT_COPY.notFound(label, p.machine) });
+                setLogs(false);
+                setChoice(null);
+                next();
               }}
             />
           </>
@@ -567,19 +622,11 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack })
             {found.formWhy && <Reason>{found.formWhy}</Reason>}
             {found.form !== "full" && <Notice tone="info">{EXTERNAL_COPY.ownerOnly}</Notice>}
             {(keyOnly ? "key" : billing) === "key" && found.billingSeen === "subscription" && <Notice tone="warn">{EXTERNAL_COPY.billingMismatch(label)}</Notice>}
-            {found.form === "unconfined" && (
-              <fieldset className="form-section connect-choice">
-                <legend>{CONNECT_COPY.unconfined(label)}</legend>
-                <label className="check">
-                  <input type="radio" name="context" checked={choice === "all"} onChange={() => setChoice("all")} />
-                  {CONNECT_COPY.choiceAll}
-                </label>
-                <label className="check">
-                  <input type="radio" name="context" checked={choice === "owner_words"} onChange={() => setChoice("owner_words")} />
-                  {CONNECT_COPY.choiceOwn}
-                </label>
-              </fieldset>
+            {/* (§2.3: a key runs others' calls only once the self-check reads `key`; key-only products read it by construction.) */}
+            {!keyOnly && billing === "key" && found.billingSeen !== "key" && found.billingSeen !== "subscription" && (
+              <Notice tone="info">{CONNECT_COPY.billingUnverified(label)}</Notice>
             )}
+            {found.form === "unconfined" && <ContextChoice label={label} choice={choice} onChoose={setChoice} />}
             <div className="form-actions">
               <Btn variant="primary" disabled={!formOk} onClick={next}>
                 下一步
@@ -624,7 +671,7 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack })
                   {testLine(test)}
                 </p>
                 <div className="form-actions">
-                  <Btn variant="primary" onClick={() => sendTest()}>
+                  <Btn variant="primary" onClick={retryTest}>
                     重试
                   </Btn>
                   <Btn onClick={() => dispatch({ type: "nav", replace: true, patch: { agentView: "detail", agentId: created.id, agentTab: "profile", pane: "main" } })}>稍后再试</Btn>
