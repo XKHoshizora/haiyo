@@ -1,16 +1,18 @@
 import type { FastifyBaseLogger } from "fastify";
 import { beforeEach, describe, expect, test } from "vitest";
-import { lockAccount } from "../src/accounts/store.ts";
+import { lockAccount, siteDay, siteDayStart } from "../src/accounts/store.ts";
+import { lockAgents } from "../src/agents/store.ts";
 import type { Config } from "../src/config.ts";
+import { lockConversation } from "../src/conversations/store.ts";
 import type { Db, Tx } from "../src/db.ts";
 import { createAskTool } from "../src/errands/ask.ts";
 import type { Built } from "../src/errands/basis.ts";
-import { cardPushKey, deliver, errandWireOf, ownerCardOf } from "../src/errands/deliver.ts";
+import { cardPushKey, deliver, errandWireOf, ownerCardOf, vaultOfferPrefix } from "../src/errands/deliver.ts";
 import { acceptExtension, type ExtensionDeps } from "../src/errands/extension.ts";
 import { INTENT_QUESTION } from "../src/errands/judge.ts";
-import { askerAdmissible, stepCovered, stopByLimit } from "../src/errands/limits.ts";
+import { askerAdmissible, stepCovered, stopByLimit, summaryPress } from "../src/errands/limits.ts";
 import { endThread } from "../src/errands/opening.ts";
-import { addDelivery, addExtension, passExtension, readErrand } from "../src/errands/store.ts";
+import { addDelivery, addExtension, addReport, lockErrand, passExtension, readErrand } from "../src/errands/store.ts";
 import { exactTs } from "../src/memory/write.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../src/messages/model.ts";
 import type { Resolved } from "../src/models/resolve.ts";
@@ -58,6 +60,36 @@ const post = async (who: Actor, path: string, body: unknown) => {
   return { status: r.status, json: r.json };
 };
 const NOT_FOUND = { status: 404, json: { error: "not_found" } };
+
+/** Until a backend of this database waits on a row lock (another transaction of the test blocked behind the one holding it). */
+async function waitForLockWait(): Promise<void> {
+  for (let i = 0; i < 200; i++) {
+    const { rows } = await db.query<{ n: number }>("select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'");
+    if (rows[0]!.n > 0) return;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  throw new Error("no transaction came to wait on the lock");
+}
+
+/** A transaction that runs `fn` and then holds its locks until `end()` (which commits it); rejects at once if `fn` fails. */
+async function holding(fn: (t: Tx) => Promise<void>): Promise<{ end: () => Promise<void> }> {
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  let ready!: () => void;
+  const isReady = new Promise<void>((r) => (ready = r));
+  const done = db.tx(async (t) => {
+    await fn(t);
+    ready();
+    await held;
+  });
+  await Promise.race([isReady, done]);
+  return {
+    end: async () => {
+      release();
+      await done;
+    },
+  };
+}
 
 /** An open two-owner thread with A's card and B's card delivered. */
 async function delivered(): Promise<SeededErrand> {
@@ -115,6 +147,24 @@ describe("K1: the vault card's offer revision", () => {
     expect(await post(a, `/api/errands/${s.errand.id}/notes/owner/${n1.id}`, { say: true, notes: [shown(n1)], revision: 0 })).toEqual(NOT_FOUND);
     expect(await post(a, `/api/errands/${s.errand.id}/notes/owner/${n1.id}`, { say: false, notes: [shown(n1)], revision: 0 })).toEqual({ status: 200, json: { applied: false } });
     expect((await vaultCards(s)).get(0)).toEqual(expect.arrayContaining([{ id: n1.id, answer: "unsaid" }]));
+  });
+
+  test("fix round 1 #10: 说 on card 0 at revision 1, then 不说 sent without the card's revision: unsaid on card 0 (the card that offered it), its offer record gone", async () => {
+    const s = await delivered();
+    await db.query("update errands set notes_revision = 0 where id = $1", [s.errand.id]);
+    const n1 = await vaultNote("我下个月要搬家");
+    await db.query("insert into errand_notes (errand_id, revision, note_kind, note_id, note_version, vault, how) values ($1, 0, 'owner', $2, $3, true, 'related')", [s.errand.id, n1.id, n1.version]);
+    await db.tx((t) => addDelivery(t, { errandId: s.errand.id, ownerId: a.id, agentId: s.x, kind: "vault", n: 0 }));
+    await db.query("update errands set revision = 1, notes_revision = 1 where id = $1", [s.errand.id]);
+    await db.tx((t) => addDelivery(t, { errandId: s.errand.id, ownerId: a.id, agentId: s.x, kind: "vault", n: 1 }));
+    await deliver({ db, log }, s.errand.id);
+    expect(await post(a, `/api/errands/${s.errand.id}/notes/owner/${n1.id}`, { say: true, notes: [shown(n1)], revision: 0 })).toEqual({ status: 200, json: { applied: true } });
+    expect(await post(a, `/api/errands/${s.errand.id}/notes/owner/${n1.id}`, { say: false })).toEqual({ status: 200, json: { applied: false } });
+    expect((await rowsOf(s.errand.id)).find((r) => r.note_id === n1.id)).toEqual({ note_id: n1.id, how: "unsaid", revision: 0 });
+    const cards = await vaultCards(s);
+    expect(cards.get(0)).toEqual([{ id: n1.id, answer: "unsaid" }]);
+    expect(cards.get(1)).toEqual([]);
+    expect((await db.query("select 1 from errand_marks where starts_with(key, $1)", [vaultOfferPrefix(s.errand.id, "owner", n1.id)])).rowCount).toBe(0);
   });
 });
 
@@ -188,13 +238,18 @@ const owedOf = async (errandId: string) =>
   )).rows;
 
 /** A run of Y's (target side) of errand `e`, admitted now — an answer (or Y's final) — that settled `micro` on B's site model, or none (`provider`: B's own key). */
-async function yRun(e: { id: string; targetId: string; targetOwnerId: string; ownerId: string }, s: string, o: { step?: "answer" | "report"; micro?: bigint; provider?: boolean } = {}) {
+async function yRun(
+  e: { id: string; targetId: string; targetOwnerId: string; ownerId: string },
+  s: string,
+  o: { step?: "answer" | "report"; micro?: bigint; provider?: boolean; ownPress?: boolean } = {},
+) {
   const step = o.step ?? "answer";
+  // `ownPress`: B's own run of Y's final (B's 「让 {Y} 总结一下」: lane own, caller B, on B's own points).
   const run = await db.query<{ id: string }>(
     `insert into agent_runs (purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, admitted_at, finished_at, source, model,
                              errand_id, errand_step, errand_report)
-     values ('reply', 'done', $1, $2, $3, $4, 'others', 'agent', now(), now(), $5, case when $5::text is not null then 'b-own-model' end, $6, $7, $8) returning id`,
-    [s, e.targetId, e.targetOwnerId, e.ownerId, o.provider ? "provider" : null, e.id, step, step === "report" ? "final" : null],
+     values ('reply', 'done', $1, $2, $3, $4, $9, 'agent', now(), now(), $5, case when $5::text is not null then 'b-own-model' end, $6, $7, $8) returning id`,
+    [s, e.targetId, e.targetOwnerId, o.ownPress ? e.targetOwnerId : e.ownerId, o.provider ? "provider" : null, e.id, step, step === "report" ? "final" : null, o.ownPress ? "own" : "others"],
   );
   if (o.micro !== undefined) {
     await db.query(
@@ -232,6 +287,15 @@ describe("S5: B's answer threshold and report admission (§5)", () => {
     expect(await admitted(s.errand, "report", LIFTED)).toBe("asker_share");
   });
 
+  test("fix round 1 #4, lifted: B's own press of Y's final (lane own, caller B, B's points) is no use of A's share — at 126, B's 6-point own run leaves A's answer admitted", async () => {
+    const s = await seedErrand(app, { a, b, state: "open" });
+    await yRun(s.errand, s.s!, { micro: 126n * POINT });
+    await yRun(s.errand, s.s!, { step: "report", micro: 6n * POINT, ownPress: true });
+    await yRun(s.errand, s.s!, { step: "report", provider: true, ownPress: true });
+    expect(await admitted(s.errand, "answer", LIFTED)).toBe("ok");
+    expect(await admitted(s.errand, "report", LIFTED)).toBe("ok");
+  });
+
   test("as shipped the count of answers is milestone 1's: the 9th answer of the day is asker_turns", async () => {
     const s = await seedErrand(app, { a, b, state: "open" });
     for (let i = 0; i < 8; i++) await yRun(s.errand, s.s!, { provider: true });
@@ -249,10 +313,12 @@ const model = (o: { source?: "site" | "provider"; tier?: "free" | "paid" } = {})
     "source" | "tier" | "price" | "call" | "contextTokens"
   >;
 /**
- * One final page's hold on `model()` (config: `stepThreadWeight` 6000, `reportOutputTokens` 600): its thread at most 3 bytes a weight unit
- * (18 000 tokens at 1) and its output min(1000, 600) = 600 at 2 → 19 200.
+ * One final page's hold on `model()` (config: `reportOutputTokens` 600): fix round 1 #3 — its input is bounded by what one call of the model
+ * can carry beside the page's output (the persona, D5's set, the running summary and a page of the thread together: 100 000 − 600 = 99 400
+ * tokens at 1), its output min(1000, 600) = 600 at 2 → 100 600. (Was 19 200: the thread page alone, which a page with a 1 000-byte persona
+ * already exceeded.)
  */
-const PAGE = 19_200n;
+const PAGE = 100_600n;
 const STEP = 10_000n;
 const setBalance = async (ownerId: string, micro: bigint) => {
   await db.tx((t) => lockAccount(t, ownerId));
@@ -364,6 +430,46 @@ describe("S5: a limit that stops the thread (stopByLimit)", () => {
     expect(await owedOf(s.errand.id)).toEqual([]);
   });
 
+  test("fix round 1 #2: as shipped a pending points_self line (written lifted) is no ending of milestone 1's — delivered with the constants it counts no errand_ended", async () => {
+    const s = await delivered();
+    await db.tx((t) => stopByLimit(t, s.errand.id, "points", LIFTED));
+    const metrics: Array<Record<string, unknown>> = [];
+    const counting = { ...log, info: (o: Record<string, unknown>) => void metrics.push(o) } as unknown as FastifyBaseLogger;
+    await deliver({ db, log: counting }, s.errand.id);
+    expect((await db.query("select 1 from errand_deliveries where errand_id = $1 and code = 'points_self' and message_id is not null", [s.errand.id])).rowCount).toBe(1);
+    expect(metrics.filter((m) => m.metric === "errand_ended")).toEqual([]);
+  });
+
+  test("fix round 1 #6 (not a defect): a post that holds S, the Agents and the errand (basis.ts's order) commits before the stop reads the end — its message is inside end_seq", async () => {
+    const s = await delivered();
+    let seq = 0;
+    const poster = await holding(async (t) => {
+      await lockConversation(t, s.s!);
+      await lockAgents(t, [s.x, s.y]);
+      await lockErrand(t, s.errand.id);
+      seq = Number((await t.query<{ seq: string }>("update conversations set seq = seq + 1 where id = $1 returning seq::text", [s.s])).rows[0]!.seq);
+      await t.query("insert into messages (conversation_id, seq, sender_id, kind, body) values ($1, $2, $3, 'text', $4::jsonb)", [s.s, seq, s.y, JSON.stringify({ text: "好的" })]);
+    });
+    let stop: Promise<unknown> = Promise.resolve(null);
+    try {
+      stop = db.tx((t) => stopByLimit(t, s.errand.id, "points", LIFTED));
+      await waitForLockWait();
+    } finally {
+      await poster.end();
+    }
+    expect(await stop).not.toBeNull();
+    expect((await readErrand(db, s.errand.id))!.endSeq).toBe(seq);
+  });
+
+  // Written need (fix round 1 #7; store.ts `addReport`, frozen, and deliver.ts): X's final written after a limit's ending adds the generic
+  // `done` line — A reads two endings and both count errand_ended. Fails while the need stands.
+  test.fails("fix round 1 #7 (written need): after points_self, X's final written — A has one ending line", async () => {
+    const s = await delivered();
+    await db.tx((t) => stopByLimit(t, s.errand.id, "points", LIFTED));
+    await db.tx((t) => addReport(t, { errandId: s.errand.id, side: "initiator", kind: "final", text: "（总结）" }));
+    expect((await linesOf(s.errand.id)).filter((l) => l.owner_id === a.id)).toEqual([{ owner_id: a.id, code: "points_self" }]);
+  });
+
   test("an errand no longer live: null, nothing written", async () => {
     const s = await delivered();
     await db.query("update errands set state = 'done' where id = $1", [s.errand.id]);
@@ -441,6 +547,38 @@ describe("S5: POST /api/errands/:id/summary (lifted)", () => {
     ]);
     expect(await versionOf(s.errand.id)).toBe(v);
   });
+
+  test("fix round 1 #8: an open thread with a refused final row (no frozen endpoint) → 404, nothing queued", async () => {
+    const s = await delivered();
+    await db.query("insert into errand_owed (errand_id, side, kind, revision, tries, refused_at) values ($1, 'initiator', 'final', 0, 1, now())", [s.errand.id]);
+    expect(await press(a, s.errand.id, await versionOf(s.errand.id))).toEqual(NOT_FOUND);
+    expect(await runsOf(s.errand.id)).toEqual([]);
+  });
+
+  test("fix round 1 #9: a press waiting on the presser's account across midnight reads the new day's allowance (the clock read under the account lock)", async () => {
+    const s = await endedWithRefused(["initiator"]);
+    await db.query("update agents set model_source = 'site', site_model_id = 'fast', provider_id = null, provider_model = null where principal_id = $1", [s.x]);
+    await setBalance(a.id, 0n);
+    const config = app.deps.config;
+    const yesterday = new Date(siteDayStart(new Date(), config.siteTimezone, 0).getTime() - 60_000);
+    // Yesterday's allowance spent whole (today's untouched); the model X's free-tier `fast`.
+    await db.query("insert into free_usage (owner_id, day, used_micro) values ($1, $2::date, $3)", [a.id, siteDay(yesterday, config.siteTimezone), config.freeDailyMicro.toString()]);
+    let midnight = false;
+    const version = await versionOf(s.errand.id);
+    const holder = await holding(async (t) => {
+      await lockAccount(t, a.id);
+    });
+    let pressed: Promise<unknown> = Promise.resolve(null);
+    try {
+      pressed = db.tx((t) => summaryPress(t, config, { errandId: s.errand.id, by: a.id, version, now: () => (midnight ? new Date() : yesterday), built: LIFTED }));
+      await waitForLockWait();
+      midnight = true;
+    } finally {
+      await holder.end();
+    }
+    expect(await pressed).not.toBeNull();
+    expect(await runsOf(s.errand.id)).toEqual([expect.objectContaining({ agent_id: s.x, status: "queued" })]);
+  });
 });
 
 // ---------- The ask reads B's answer threshold (lifted): no thread is started, or extended, that Y could not answer.
@@ -486,7 +624,9 @@ describe("S5: the ask and B's answer threshold (lifted)", () => {
     expect((await asked(x, `问问 @${y.handle} 周六有没有空`)).state).toBe("started");
   });
 
-  test("an extension of X's own open thread while the share is at the threshold → limit, no extension staged", async () => {
+  // Fix round 1 #5: an extension is X's (A's points), not Y's: A's instruction is never discarded with the daily thread count's answer while
+  // an admitted answer of Y's may still run — the share is enforced where Y's next answer is admitted (which then stops the thread, saying so).
+  test("an extension of X's own open thread while the share is at the threshold → extended, its extension staged (the share read at Y's next answer)", async () => {
     judge.answer(() => ({ intent: intentIs(0.9) }));
     const x = await agentOf(a, "xa", "小记");
     const y = await agentOf(b, "amo", "阿默");
@@ -494,8 +634,8 @@ describe("S5: the ask and B's answer threshold (lifted)", () => {
     const open = await seedErrand(app, { a, b, state: "open", x: x.id, y: y.id, nextSide: "target" });
     await db.query("update errands set notes_revision = 0 where id = $1", [open.errand.id]);
     await shareReached(x, y);
-    expect((await asked(x, `跟 @${y.handle} 说我 5 月 2 号到 6 号有空`, LIFTED)).state).toBe("limit");
-    expect((await db.query<{ n: number }>("select count(*)::int as n from errand_extensions where errand_id = $1", [open.errand.id])).rows[0]!.n).toBe(0);
+    expect((await asked(x, `跟 @${y.handle} 说我 5 月 2 号到 6 号有空`, LIFTED)).state).toBe("extended");
+    expect((await db.query<{ n: number }>("select count(*)::int as n from errand_extensions where errand_id = $1", [open.errand.id])).rows[0]!.n).toBe(1);
   });
 });
 
