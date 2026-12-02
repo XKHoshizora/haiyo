@@ -99,17 +99,31 @@ interface ItemRow {
   revision: number;
   state: string;
   run_id: string | null;
-  /** Its seven days are over (`expires_at` passed), read as it is locked: whatever reaches it first expires it, not only the sweep. */
-  lapsed: boolean;
 }
+/**
+ * An item locked by this transaction, with whether its seven days are over (`expires_at` passed) — read by `lapsedNow` AFTER the lock is
+ * held: whatever reaches it first expires it, not only the sweep.
+ */
+type LockedItem = ItemRow & { lapsed: boolean };
 const ITEM_COLUMNS = `w.id, w.agent_id, w.owner_id, w.conversation_id, w.sender_id, w.lane, w.errand_id, w.errand_step, w.errand_report, w.errand_turn,
-  w.errand_revision, w.seqs::text[] as seqs, w.revision, w.state, w.run_id, w.expires_at <= now() as lapsed`;
+  w.errand_revision, w.seqs::text[] as seqs, w.revision, w.state, w.run_id`;
 
 const errandOf = (r: Pick<ItemRow, "errand_id" | "errand_step" | "errand_report" | "errand_turn" | "errand_revision">): ErrandTuple | null =>
   r.errand_id === null ? null : { id: r.errand_id, step: r.errand_step!, report: r.errand_report, turn: r.errand_turn, revision: r.errand_revision };
 
+/**
+ * Which of items `ids` (locked by the caller) are past their seven days, by the clock read NOW — in a statement of its own, after the locks
+ * are held. Never the transaction's start (`now()`), and never in the locking statement itself (its row is read before it waits): a
+ * lock wait that crosses the expiry must not renew the item or release it.
+ */
+async function lapsedNow(t: Tx, ids: readonly string[]): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const { rows } = await t.query<{ id: string }>("select id from external_waiting where id = any($1::uuid[]) and expires_at <= clock_timestamp()", [[...ids]]);
+  return new Set(rows.map((r) => r.id));
+}
+
 /** The open item of `call`'s key, locked (`for update`), or none. */
-async function openItemOf(t: Tx, call: WaitingCall): Promise<ItemRow | null> {
+async function openItemOf(t: Tx, call: WaitingCall): Promise<LockedItem | null> {
   const { rows } = await t.query<ItemRow>(
     `select ${ITEM_COLUMNS} from external_waiting w
       where w.agent_id = $1 and w.conversation_id = $2 and w.sender_id is not distinct from $3::uuid and w.lane = $4
@@ -117,7 +131,8 @@ async function openItemOf(t: Tx, call: WaitingCall): Promise<ItemRow | null> {
         for update`,
     [call.agent.id, call.conversationId, call.caller.id, call.caller.lane, call.errand?.id ?? null],
   );
-  return rows[0] ?? null;
+  const it = rows[0];
+  return it === undefined ? null : { ...it, lapsed: (await lapsedNow(t, [it.id])).has(it.id) };
 }
 
 /** The item's `seqs`: its newest `ITEM_CALLS` calls, ascending (one statement, written back). */
@@ -134,7 +149,7 @@ async function trimSeqs(t: Tx, itemId: string): Promise<void> {
 /** Item `itemId` at `revision`, its expiry seven days from now (an append, a merge); with `failedRunId`, 重试 on it. */
 async function raise(t: Tx, itemId: string, revision: number, failedRunId: string | null = null): Promise<void> {
   await t.query(
-    `update external_waiting set revision = $2, failed_run_id = coalesce($3::uuid, failed_run_id), expires_at = now() + interval '${WAITING_DAYS} days', updated_at = clock_timestamp()
+    `update external_waiting set revision = $2, failed_run_id = coalesce($3::uuid, failed_run_id), expires_at = clock_timestamp() + interval '${WAITING_DAYS} days', updated_at = clock_timestamp()
       where id = $1`,
     [itemId, revision, failedRunId],
   );
@@ -241,7 +256,7 @@ export async function leaveWaiting(t: Tx, call: WaitingCall, log: Pick<FastifyBa
     const e = call.errand;
     const made = await t.query<{ id: string }>(
       `insert into external_waiting (agent_id, owner_id, conversation_id, sender_id, lane, errand_id, errand_step, errand_report, errand_turn, errand_revision, seqs, expires_at)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::bigint[], now() + interval '${WAITING_DAYS} days')
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::bigint[], clock_timestamp() + interval '${WAITING_DAYS} days')
        on conflict (agent_id, conversation_id, coalesce(sender_id, '${NO_ID}'::uuid), lane, coalesce(errand_id, '${NO_ID}'::uuid)) where state = 'open' do nothing
        returning id`,
       [call.agent.id, call.agent.ownerId, call.conversationId, call.caller.id, call.caller.lane, e?.id ?? null, e?.step ?? null, e?.report ?? null, e?.turn ?? null, e?.revision ?? null, seqs.slice(-ITEM_CALLS)],
@@ -369,7 +384,7 @@ export interface ItemResult {
 /** Whether errand `errandId` still listens (drafting, open, or done while `listening_until` is ahead). */
 async function errandLive(t: Tx, errandId: string): Promise<boolean> {
   const { rows } = await t.query<{ live: boolean }>(
-    "select coalesce(bool_or(e.state in ('drafting', 'open') or (e.state = 'done' and e.listening_until > now())), false) as live from errands e where e.id = $1",
+    "select coalesce(bool_or(e.state in ('drafting', 'open') or (e.state = 'done' and e.listening_until > clock_timestamp())), false) as live from errands e where e.id = $1",
     [errandId],
   );
   return rows[0]?.live === true;
@@ -380,7 +395,7 @@ async function errandLive(t: Tx, errandId: string): Promise<boolean> {
  * Agent's runs holds), then the items (`for update`). Per item: what the act covers is exactly its calls of revision ≤ the one shown
  * (newest 20); a call that came after (a higher revision) leaves for a new open item of the same key, still waiting.
  */
-async function lockShown(t: Tx, agentId: string, ownerId: string, shown: readonly Shown[]): Promise<Map<string, ItemRow>> {
+async function lockShown(t: Tx, agentId: string, ownerId: string, shown: readonly Shown[]): Promise<Map<string, LockedItem>> {
   const ids = [...new Set(shown.map((s) => s.id))];
   const convs = await t.query<{ conversation_id: string }>(
     "select distinct conversation_id from external_waiting where id = any($1::uuid[]) and agent_id = $2 order by conversation_id",
@@ -392,7 +407,11 @@ async function lockShown(t: Tx, agentId: string, ownerId: string, shown: readonl
     agentId,
     ownerId,
   ]);
-  return new Map(rows.map((r) => [r.id, r]));
+  const lapsed = await lapsedNow(
+    t,
+    rows.map((r) => r.id),
+  );
+  return new Map(rows.map((r) => [r.id, { ...r, lapsed: lapsed.has(r.id) }]));
 }
 
 /**
@@ -417,7 +436,7 @@ async function takeShown(t: Tx, it: ItemRow, shown: number, state: "claimed" | "
     const moved = await t.query<{ id: string }>(
       `insert into external_waiting (agent_id, owner_id, conversation_id, sender_id, lane, errand_id, errand_step, errand_report, errand_turn, errand_revision, seqs, expires_at)
        select agent_id, owner_id, conversation_id, sender_id, lane, errand_id, errand_step, errand_report, errand_turn, errand_revision, $2::bigint[],
-              now() + interval '${WAITING_DAYS} days'
+              clock_timestamp() + interval '${WAITING_DAYS} days'
          from external_waiting where id = $1 returning id`,
       [it.id, later.slice(-ITEM_CALLS)],
     );
@@ -653,7 +672,7 @@ async function reopen(t: Tx, itemId: string, failedRunId: string | null): Promis
       // finds it `stale`; only what the owner is shown now — 重试 — releases it again.
       const reopened = await t.query<{ revision: number }>(
         `update external_waiting set state = 'open', run_id = null, failed_run_id = coalesce($2::uuid, failed_run_id), revision = revision + 1,
-                updated_at = clock_timestamp(), expires_at = now() + interval '${WAITING_DAYS} days' where id = $1 returning revision`,
+                updated_at = clock_timestamp(), expires_at = clock_timestamp() + interval '${WAITING_DAYS} days' where id = $1 returning revision`,
         [itemId, failedRunId],
       );
       await t.query("update external_waiting_calls set revision = $2 where item_id = $1", [itemId, reopened.rows[0]!.revision]);
@@ -738,7 +757,7 @@ export async function expireWaiting(t: Tx): Promise<number> {
     `select w.id from external_waiting w
       where w.errand_id is not null and (w.state = 'open' or (w.state = 'claimed' and w.run_id is null))
         and not exists (select 1 from errands e where e.id = w.errand_id
-                         and (e.state in ('drafting', 'open') or (e.state = 'done' and e.listening_until > now())))
+                         and (e.state in ('drafting', 'open') or (e.state = 'done' and e.listening_until > clock_timestamp())))
       order by w.id for update of w skip locked`,
   );
   await expireItems(
@@ -746,7 +765,7 @@ export async function expireWaiting(t: Tx): Promise<number> {
     errand.rows.map((r) => r.id),
     "errand",
   );
-  const days = await t.query<{ id: string }>("select id from external_waiting where state = 'open' and expires_at <= now() order by id for update skip locked");
+  const days = await t.query<{ id: string }>("select id from external_waiting where state = 'open' and expires_at <= clock_timestamp() order by id for update skip locked");
   await expireItems(
     t,
     days.rows.map((r) => r.id),

@@ -2,7 +2,7 @@ import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ExternalSeam, ExternalStanding, WaitingNotice, WithExternal } from "../../src/agents/external/authority.ts";
-import { createWaitingSeam, leaveWaiting, WAITING_COPY } from "../../src/agents/external/waiting.ts";
+import { createWaitingSeam, leaveWaiting, releaseWaiting, WAITING_COPY } from "../../src/agents/external/waiting.ts";
 import { insertMessage } from "../../src/messages/model.ts";
 import { createApnsClient, type ApnsClient } from "../../src/push/apns.ts";
 import { PUSH_BODY, pushPayload } from "../../src/push/notify.ts";
@@ -228,6 +228,71 @@ describe("IN-SITE AGENTS ARE UNTOUCHED by the release route", () => {
     expect(listInstalled.texts).toEqual(listAbsent.texts);
     // X's item, addressed to Z, untouched.
     expect((await db.query("select state from external_waiting where id = $1", [item.id])).rows).toEqual([{ state: "open" }]);
+  });
+});
+
+describe("deadlines are read by the clock AFTER the locks are held (two connections)", () => {
+  /** Connection A holds item `itemId`'s row for `ms`; resolves `locked` once it holds it. */
+  const hold = (itemId: string, ms: number, locked: () => void) =>
+    db.tx(async (a) => {
+      await a.query("select 1 from external_waiting where id = $1 for update", [itemId]);
+      locked();
+      await new Promise((r) => setTimeout(r, ms));
+    });
+  /** X's one item, set to lapse one second from now. */
+  const lapsingItem = async (w: World): Promise<string> => {
+    await leave(w);
+    const id = (await db.query<{ id: string }>("select id from external_waiting where agent_id = $1", [w.x.id])).rows[0]!.id;
+    await db.query("update external_waiting set expires_at = clock_timestamp() + interval '1 second' where id = $1", [id]);
+    return id;
+  };
+  const itemsOfX = async (w: World) =>
+    (
+      await db.query<{ id: string; state: string; why: string | null; calls: number[] }>(
+        `select w.id, w.state, w.expired_why as why, array(select c.seq::int from external_waiting_calls c where c.item_id = w.id order by c.seq) as calls
+           from external_waiting w where w.agent_id = $1 order by w.created_at, w.id`,
+        [w.x.id],
+      )
+    ).rows;
+
+  it("a call that began before the item's expiry and waited for its lock past it does NOT renew it: the item expires, the call opens a new item", async () => {
+    const w = await world();
+    const first = await lapsingItem(w);
+    let locked!: () => void;
+    const holding = new Promise<void>((r) => (locked = r));
+    const a = hold(first, 2500, locked);
+    await holding;
+    // B's transaction starts now, before the expiry, and waits for A's lock until after it.
+    const b = db.tx(async (t) => {
+      const seq = (await insertMessage(t, w.g, w.mia.id, "text", { text: "又来了" }, null)).seq;
+      await leaveWaiting(
+        t,
+        { agent: { id: w.x.id, ownerId: w.owner.id }, conversationId: w.g, seqs: [seq], caller: { id: w.mia.id, lane: "others" }, triggeredBy: "human", askers: [w.mia.id], errand: null, converted: false },
+        { warn: () => {} } as never,
+      );
+      return seq;
+    });
+    const [, seq] = await Promise.all([a, b]);
+    const items = await itemsOfX(w);
+    expect(items.map((i) => [i.id === first, i.state, i.why])).toEqual([
+      [true, "expired", "days"],
+      [false, "open", null],
+    ]);
+    expect(items[1]!.calls).toEqual([seq]);
+  });
+
+  it("a release that began before the item's expiry and waited for its lock past it releases nothing: the item expires, no run is made", async () => {
+    const w = await world();
+    const first = await lapsingItem(w);
+    let locked!: () => void;
+    const holding = new Promise<void>((r) => (locked = r));
+    const a = hold(first, 2500, locked);
+    await holding;
+    const b = withSeam(() => db.tx((t) => releaseWaiting(t, w.owner.id, { id: w.x.id, external: standing() }, seam, [{ id: first, revision: 1 }], "release")));
+    const [, out] = await Promise.all([a, b]);
+    expect(out).toEqual({ items: [{ id: first, outcome: "expired", runId: null }], queued: [] });
+    expect((await itemsOfX(w)).map((i) => [i.state, i.why])).toEqual([["expired", "days"]]);
+    expect((await db.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2", [w.x.id, w.g])).rowCount).toBe(0);
   });
 });
 
