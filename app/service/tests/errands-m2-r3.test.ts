@@ -5,7 +5,11 @@ import { lockConversation } from "../src/conversations/store.ts";
 import type { Tx } from "../src/db.ts";
 import { basisHash, type Built, type QueueClamp } from "../src/errands/basis.ts";
 import { guardState } from "../src/errands/guard.ts";
-import type { RouteChecks } from "../src/errands/seams.ts";
+import { createAgentPort } from "../src/agents/port-impl.ts";
+import { createAgentWorker } from "../src/agents/runtime/worker.ts";
+import { runEnded } from "../src/errands/engine.ts";
+import { errandsNotBuilt, type ErrandsDeps, type RouteChecks } from "../src/errands/seams.ts";
+import { scriptedGateway } from "./helpers/models.ts";
 import { addDelivery, oweds, queueTurn, readErrand } from "../src/errands/store.ts";
 import type { RouteOutcome } from "../src/errands/types.ts";
 import { insertMessage } from "../src/messages/model.ts";
@@ -368,6 +372,38 @@ describe("R3: the route is asked before the post's transaction (routeBeforePost)
     expect(await routeBeforePost(db, never, th.run, null, LIFTED)).toBeUndefined();
     await db.query("update agent_runs set errand_step = 'report', errand_report = 'interim', errand_turn = null where id = $1", [th.run]);
     expect(await routeBeforePost(db, never, th.run, REPLY.text, LIFTED)).toBeUndefined();
+  });
+});
+
+describe("R3 fix round 1, findings 1 and 6: through the worker (FAIL until the port's written needs W1 and W2 land — port-impl.ts is not this row's)", () => {
+  /** Y's answer left queued (as the app leaves it), a port with the seam's double, and a by-hand worker. */
+  async function viaWorker(tag: string, checks: RouteChecks) {
+    const th = await answering(tag, {});
+    await db.query("update agent_runs set status = 'queued', started_at = null, errand_thread_seq = null where id = $1", [th.run]);
+    await db.query("update agents set model_source = 'site', site_model_id = 'fast', provider_id = null, provider_model = null where principal_id = any($1::uuid[])", [[th.x, th.y]]);
+    const { blobs, conversations, reads } = app.deps;
+    const c = config();
+    const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, askerAdmissible: async () => "ok", afterCommit: () => {}, routeChecks: checks };
+    const port = createAgentPort({ db, config: c, blobs, realtime: app.realtime, conversations, reads, log: app.log, errands, built: LIFTED });
+    const gateway = scriptedGateway();
+    gateway.reply(REPLY.text);
+    const worker = createAgentWorker({ port, models: gateway, runTimeoutMs: c.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: c.tools });
+    return { th, gateway, worker };
+  }
+
+  test.fails("W1 (finding 1): Y's answer posted by the worker is routed — a confident `done` from the seam settles the thread", async () => {
+    const { th, worker } = await viaWorker("w1", async () => ({ outcome: "done", consults: false }));
+    expect(await worker.runOnce()).toBe(true);
+    expect(await textsOf(th.s, th.y)).toEqual([REPLY.text]);
+    expect((await errandOf(th.errand.id)).state).toBe("done");
+  });
+
+  test.fails("W2 (finding 6): a thread 73 hours from opened_at admits no turn — the model is never called", async () => {
+    const { th, gateway, worker } = await viaWorker("w2", async () => ({ outcome: "reply", consults: false }));
+    await db.query("update errands set opened_at = now() - interval '73 hours' where id = $1", [th.errand.id]);
+    await worker.runOnce();
+    // (Today the model IS called — paid work — and only the post then settles the thread `hours`.)
+    expect(gateway.calls).toHaveLength(0);
   });
 });
 
