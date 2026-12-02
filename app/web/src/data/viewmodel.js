@@ -417,7 +417,7 @@ const CITES_MAX = 20;
 const isLowSurrogate = (code) => code >= 0xdc00 && code <= 0xdfff;
 
 /**
- * A reply's `cites` (its citations, beside its text: those whose message I can see) as `[{at, kind, conversationId, seq}]`
+ * A reply's `cites` (its citations, beside its text: those whose message I can see) as `[{at, kind, conversationId, seq, attachmentId?}]`
  * — each that fits its `text`: a place in it (UTF-16 code units, not inside a surrogate pair), no earlier than the one
  * before, a kind, a message; at most CITES_MAX. [] for anything else (a reply from before citations were kept beside the
  * text has none: what looks like one in its text is text).
@@ -430,7 +430,11 @@ function citesView(cites, text) {
     const at = c?.at;
     if (!Number.isSafeInteger(at) || at < last || at > text.length || (c.kind !== "m" && c.kind !== "f")) continue;
     if (typeof c.ref?.conversationId !== "string" || !isCountAbove0(c.ref.seq) || (at > 0 && isLowSurrogate(text.charCodeAt(at)))) continue;
-    out.push({ at, kind: c.kind, conversationId: c.ref.conversationId, seq: c.ref.seq });
+    const cite = { at, kind: c.kind, conversationId: c.ref.conversationId, seq: c.ref.seq };
+    // A file citation names the file it cites (design 2026-12-01 §7.1): kept end to end, so the chat opens an album at that file. An old
+    // citation has none, and reads as before (no key).
+    if (c.kind === "f" && typeof c.ref.attachmentId === "string" && c.ref.attachmentId !== "") cite.attachmentId = c.ref.attachmentId;
+    out.push(cite);
     last = at;
   }
   return out;
