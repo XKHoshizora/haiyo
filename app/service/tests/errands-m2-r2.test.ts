@@ -283,6 +283,23 @@ describe("R2 (D6): one snapshot, errand_basis, the checks outside the transactio
     }
   });
 
+  /**
+   * Fix round 1, finding 6 (verified; a WRITTEN NEED, not fixable in R2's files): A's judge count used up, a step's `reveals` cannot run —
+   * §4 says A reads `privacy_spent`. The step ends `unavailable (judge)` and the store's `endErrand` writes A's line from the reason and cause
+   * alone (store.ts `endLine`: `unavailable_self`); the frozen store needs a way to say `privacy_spent` for a step. Marked `fails` until then.
+   */
+  test.fails("finding 6: A's judge count used up at a step's reveals → A is told privacy_spent (fails until store.ts endLine can say it)", async () => {
+    const st = await stepReady("spent");
+    await db.query("insert into errand_judge_usage (owner_id, day, calls) select $1, current_date + d, 1000000 from generate_series(-1, 1) d", [st.a.id]);
+    const r = rig(LIFTED);
+    r.gateway.reply("主人那天要去看病，所以改到周六。");
+    expect(await r.worker.runOnce()).toBe(true);
+    const e = (await readErrand(db, st.errand.id))!;
+    expect([e.state, e.endReason, e.endCause]).toEqual(["ended", "unavailable", "judge"]);
+    const lines = (await db.query<{ code: string }>("select code from errand_deliveries where errand_id = $1 and kind = 'line'", [st.errand.id])).rows.map((l) => l.code);
+    expect(lines).toContain("privacy_spent");
+  });
+
   test("the basis moved during the call → nothing posted, regenerated ONCE free; moved again → a lost turn (the one retry spent)", async () => {
     const st = await stepReady("moved");
     const moveVault = (text: string) => db.query("update owner_notes set text = $2, updated_at = clock_timestamp() where owner_id = $1 and vault", [st.a.id, text]);
