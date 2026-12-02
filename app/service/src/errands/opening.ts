@@ -12,7 +12,7 @@ import { addContact } from "../social/agent-contacts.ts";
 import type { SocialEvents } from "../social/events.ts";
 import { closedBySubject, reach } from "../social/reach.ts";
 import { acceptedPrefix, basisHash, BUILT, extensionsBuilt, lockContacts, lockForPost, lockMemoryOf, queueClamp, type Built } from "./basis.ts";
-import { bumpCard, closeOpenedErrand, deliverCardIn, m2Wire, publishDelivered, republishCards, type DeliverDeps } from "./deliver.ts";
+import { bumpCard, closeOpenedErrand, deliverCardIn, m2Wire, publishDelivered, republishCards, VAULT_OFFER, vaultOfferKey, vaultOfferPrefix, type DeliverDeps } from "./deliver.ts";
 import { latestReportOf, stageExtension } from "./extension.ts";
 import { guardHit, guardState, reveals, type GuardDeps, type GuardItem } from "./guard.ts";
 import type { AfterCommit } from "./seams.ts";
@@ -458,9 +458,11 @@ export async function answerVault(
         // D8: every note sent, exactly as the card of `sent.revision` displayed it and as it still is — else nothing at all.
         const card = sent.revision;
         // (Fix round 1, #5: and a 这次别说 of a released note only from a card not above the errand's revision.)
-        const onCard = (r: { how: string; revision: number }) =>
+        // (S5 K1: a `said` is on the card that offered it — its offer recorded apart from the revision that releases it — else, with no
+        // offer recorded, on the card of its revision or the one below.)
+        const onCard = (r: { how: string; revision: number; offer?: number | null }) =>
           ((r.how === "related" || r.how === "unsaid") && r.revision === card) ||
-          (r.how === "said" && (r.revision === card || r.revision === card + 1)) ||
+          (r.how === "said" && (r.offer != null ? r.offer === card : r.revision === card || r.revision === card + 1)) ||
           (!say && released(r) && r.revision <= card && card <= e.revision);
         const byKey = new Map(rows.map((r) => [`${r.kind}:${r.id}`, r]));
         const all = sent.notes.every((n) => {
@@ -476,6 +478,16 @@ export async function answerVault(
       // `unsaid` at its own revision only). A 说 is staged above the errand's revision (published by the extension's post, D7).
       const at = say ? e.revision + 1 : sent !== null ? sent.revision : e.revision;
       await t.query(VAULT_ANSWER, [errandId, targets.map((r) => r.kind), targets.map((r) => r.id), say ? "said" : "unsaid", at]);
+      // S5 K1 (S4 re-review #5): with the consent, the card a 说 was pressed on is recorded apart from `at` (the revision that releases it,
+      // which is above that card's + 1 once the thread moved on), so the `said` stays on the card it was answered from; a 不说 (`unsaid` at
+      // the card's own revision) needs none. Any older record of these notes goes. One statement.
+      if (sent !== null) {
+        await t.query(
+          `with gone as (delete from errand_marks k using unnest($1::text[]) as p (prefix) where starts_with(k.key, p.prefix) and not (k.key = any($2::text[])))
+           insert into errand_marks (key) select unnest($2::text[]) on conflict (key) do nothing`,
+          [targets.map((r) => vaultOfferPrefix(errandId, r.kind, r.id)), say ? targets.map((r) => vaultOfferKey(errandId, r.kind, r.id, sent.revision)) : []],
+        );
+      }
       changed = targets.length;
       // What the cards show changed (a vault note's answer; with a redraft, A's card too): their version rises — at milestone 2 with the
       // push marked (`bumpCard`, one raise), as shipped as milestone 1 did.
@@ -537,7 +549,11 @@ function consentOf(consent: VaultConsent | undefined, note: { kind: "owner" | "s
  * D8 (S4): the vault rows of errand `e` that `sent` names, `for update` (the errand's row is held), each with the version it was listed at
  * (`listed`) and the note's version now (`now`; null when the note is gone or no longer A's or X's).
  */
-async function lockConsented(t: Tx, e: ErrandRow, sent: VaultConsent): Promise<{ rows: Array<{ kind: "owner" | "self"; id: string; how: string; revision: number; listed: string; now: string | null }> }> {
+async function lockConsented(
+  t: Tx,
+  e: ErrandRow,
+  sent: VaultConsent,
+): Promise<{ rows: Array<{ kind: "owner" | "self"; id: string; how: string; revision: number; listed: string; now: string | null; offer: number | null }> }> {
   // Fix round 1, #5: the card answered is one A was shown — the vault card of that revision, delivered to A (its message stored).
   const card = await t.query("select 1 from errand_deliveries where errand_id = $1 and owner_id = $2 and kind = 'vault' and n = $3 and message_id is not null", [
     e.id,
@@ -547,12 +563,15 @@ async function lockConsented(t: Tx, e: ErrandRow, sent: VaultConsent): Promise<{
   if ((card.rowCount ?? 0) === 0) return { rows: [] };
   const kinds = sent.notes.map((n) => n.kind);
   const ids = sent.notes.map((n) => n.id);
-  const locked = await t.query<{ kind: "owner" | "self"; id: string; how: string; revision: number; listed: string }>(
-    `select en.note_kind as kind, en.note_id::text as id, en.how, en.revision, en.note_version as listed
+  // (S5 K1: each with the vault card its 说 was answered from, when one is recorded: `vaultOfferKey`.)
+  const locked = await t.query<{ kind: "owner" | "self"; id: string; how: string; revision: number; listed: string; offer: number | null }>(
+    `select en.note_kind as kind, en.note_id::text as id, en.how, en.revision, en.note_version as listed,
+            (select split_part(k.key, ':', 5)::int from errand_marks k
+              where starts_with(k.key, $4 || en.errand_id::text || ':' || en.note_kind || ':' || en.note_id::text || ':') limit 1) as offer
        from errand_notes en join unnest($2::text[], $3::uuid[]) as x (kind, id) on en.note_kind = x.kind and en.note_id = x.id
       where en.errand_id = $1 and en.vault
       order by en.note_kind, en.note_id for update of en`,
-    [e.id, kinds, ids],
+    [e.id, kinds, ids, VAULT_OFFER],
   );
   if (locked.rows.length === 0) return { rows: [] };
   const now = await t.query<{ kind: string; id: string; now: string | null }>(

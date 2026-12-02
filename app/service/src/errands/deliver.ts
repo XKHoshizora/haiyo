@@ -430,6 +430,17 @@ const RAISED = "haiyo.errand_versions_raised";
 export async function versionRaised(t: Tx, errandId: string): Promise<void> {
   await t.query(`select set_config('${RAISED}', coalesce(current_setting('${RAISED}', true), '') || ' ' || $1::text, true)`, [errandId]);
 }
+/** The `errand_marks` key prefix of every `vaultOfferKey`. */
+export const VAULT_OFFER = "errand-vault-offer:";
+/**
+ * Milestone 2 (S5 K1, S4 re-review #5): `errand_marks` key recording that vault note (`kind`, `id`) of errand `errandId` was answered 说 from
+ * the vault card of `revision` — the revision it was OFFERED at, kept apart from the revision its `said` row is released at (the errand's
+ * R + 1, which may be above that card's + 1 once the thread moved on). At most one a note (opening.ts `answerVault` replaces it); the vault
+ * card lists a `said` on the card the mark names (`vaultNotesOf`). The revision is the key's fifth `:`-part.
+ */
+export const vaultOfferKey = (errandId: string, kind: "owner" | "self", id: string, revision: number): string => `${vaultOfferPrefix(errandId, kind, id)}${revision}`;
+/** The prefix of every `vaultOfferKey` of one note. */
+export const vaultOfferPrefix = (errandId: string, kind: "owner" | "self", id: string): string => `${VAULT_OFFER}${errandId}:${kind}:${id.toLowerCase()}:`;
 /** `errand_marks` key of an errand whose cards a committed change asks to be pushed again (`markCardPush`). */
 export const cardPushKey = (errandId: string): string => `${CARD_PUSH}${errandId}`;
 
@@ -945,18 +956,26 @@ async function cardNotesOf(q: Queryable, ids: readonly string[]): Promise<Map<st
  *    or a later one (`errand_revision`), holding the note's text as the verbatim guard reads it (`guardHit`);
  *  - `"said"`: any other 说 — recorded, not (yet) told; at milestone 1 always (a 说 recorded with `applied: false` is never told).
  * `withVersion` (milestone 2, D8; `m2Wire`): each note also carries its version as listed (`en.note_version`) — the version 说 / 都说
- * send back (S4 applies exactly those); without it the statement and the notes are milestone 1's.
+ * send back (S4 applies exactly those); and a `said` is listed on the card its 说 was pressed on when that is recorded (`vaultOfferKey`,
+ * S5 K1), whatever revision releases it. Without it the statement and the notes are milestone 1's.
  */
 async function vaultNotesOf(q: Queryable, cards: readonly StoredMessage[], withVersion = false): Promise<Map<string, VaultCardWire["notes"]>> {
   const out = new Map<string, VaultCardWire["notes"]>();
   if (cards.length === 0) return out;
+  // Milestone 2 (S5 K1, S4 #5): a `said` is on the card that offered it (`vaultOfferKey`'s revision) whatever revision releases it; a `said`
+  // with no offer recorded, on the card of its revision or the one below (milestone 1's rule, the only one as shipped).
+  const said = withVersion
+    ? `(en.how = 'said' and coalesce((select split_part(k.key, ':', 5)::int = x.revision from errand_marks k
+                                       where starts_with(k.key, '${VAULT_OFFER}' || e.id::text || ':' || en.note_kind || ':' || en.note_id::text || ':') limit 1),
+                                     en.revision in (x.revision, x.revision + 1)))`
+    : "(en.how = 'said' and en.revision in (x.revision, x.revision + 1))";
   const { rows } = await q.query<{ i: string; kind: "owner" | "self"; id: string; how: "related" | "said" | "unsaid"; text: string | null; released: boolean; listed: number; errand_id: string; version?: string }>(
     `select x.i::text, en.note_kind as kind, en.note_id as id, en.how, case when n.version = en.note_version then n.text end as text,
             (en.revision <= e.revision) as released, en.revision as listed, e.id as errand_id${withVersion ? ", en.note_version as version" : ""}
        from unnest($1::uuid[], $2::int[]) with ordinality as x (errand_id, revision, i)
        join errands e on e.id = x.errand_id
        join errand_notes en on en.errand_id = e.id and en.vault
-                           and ((en.how in ('related', 'unsaid') and en.revision = x.revision) or (en.how = 'said' and en.revision in (x.revision, x.revision + 1)))
+                           and ((en.how in ('related', 'unsaid') and en.revision = x.revision) or ${said})
        left join lateral (
          select o.text, ${exactTs("o.updated_at")} as version from owner_notes o where en.note_kind = 'owner' and o.id = en.note_id and o.owner_id = e.owner_id
          union all
