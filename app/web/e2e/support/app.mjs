@@ -109,10 +109,14 @@ export async function saveAvatarDialog(dialog) {
   await expect(dialog).toBeHidden();
 }
 
-/** Picks `file` in the open conversation's image or file picker; resolves once sent. */
+/**
+ * Picks `file` in the open conversation's image or file picker and sends it; resolves once sent. Since albums' step 1 (design
+ * 2026-12-01 §5) a picked file is STAGED as a chip and goes with 发送, which is enabled once its upload is done (the click waits for that).
+ */
 export async function sendFile(page, title, file, picker = "选择文件") {
   const chat = chatPane(page, title);
   await chat.getByLabel(picker).setInputFiles(file);
+  await chat.getByRole("button", { name: "发送", exact: true }).click();
   await expectStored(chat, file.name);
 }
 
