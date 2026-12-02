@@ -6,10 +6,12 @@ import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
 import { postAsAgent, type RoutedPost, type StepPost } from "../src/agents/conversation.ts";
 import { basisHash, type Built, type QueueClamp } from "../src/errands/basis.ts";
-import { runEnded, type NextAdmissible } from "../src/errands/engine.ts";
+import { resetsBy, runEnded, type NextAdmissible } from "../src/errands/engine.ts";
 import { guardState } from "../src/errands/guard.ts";
+import { triggerInSocial } from "../src/agents/runs.ts";
+import { lockForWrite } from "../src/conversations/store.ts";
 import { errandsNotBuilt, type ErrandsDeps, type RouteChecks } from "../src/errands/seams.ts";
-import { owe, oweds, queueTurn, readErrand } from "../src/errands/store.ts";
+import { addReport, countRoute, owe, oweds, queueTurn, readErrand } from "../src/errands/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
@@ -374,5 +376,171 @@ describe("K1 (R3 finding 1): the worker's post is routed (lifted)", () => {
     expect(await linesOf(th.errand.id)).toEqual([]);
     expect(await queuedOf(th.errand.id)).toEqual([["report", "final"]]);
     expect(metrics.filter((m) => m.metric === "errand_thread_turns")).toEqual([]);
+  });
+});
+
+// ---------- R4 itself: owners in S (D10) and the resets of D2
+
+/** A message of `who` in S as the send route stores and triggers it (runs.ts `triggerInSocial`), `built` lifted unless said. */
+const ownerSays = (s: string, who: Actor, text: string, txn: string, built: Built | undefined = LIFTED) =>
+  db.tx(async (t) => {
+    const lock = await lockForWrite(t, s, who.id);
+    const message = await insertMessage(t, s, who.id, "text", { text }, txn);
+    return { seq: Number(message.seq), triggered: await triggerInSocial(t, lock, message, config(), built) };
+  });
+const runOf = async (id: string) =>
+  (await db.query<{ status: string; error: string | null; interrupted: string | null; covers: string }>("select status, error, interrupted, covers_seq::text as covers from agent_runs where id = $1", [id])).rows[0]!;
+const queuedRuns = async (errandId: string) =>
+  (await db.query<{ id: string; step: string; turn: number | null; covers: string; agent: string }>(
+    "select id, errand_step as step, errand_turn as turn, covers_seq::text as covers, agent_id as agent from agent_runs where errand_id = $1 and status = 'queued' order by created_at, id",
+    [errandId],
+  )).rows;
+const counts = (e: Awaited<ReturnType<typeof errandOf>>) => ({
+  turns: [e.initiatorTurns, e.targetTurns],
+  fuse: [e.initiatorFuse, e.targetFuse],
+  next: e.nextSide,
+  unsure: e.unsureRun,
+  consults: [e.initiatorConsults, e.targetConsults],
+  consulting: e.consulting,
+});
+
+/** A cross-owner open thread, X's opening and Y's answer 1 said, X's step 2 queued (Y consulted B: `set`). */
+async function stepQueued(tag: string, set: Record<string, number | string | null> = {}) {
+  const a = await signUp(app, `r4a_${tag}`);
+  const b = await signUp(app, `r4b_${tag}`);
+  const e = await seedErrand(app, { a, b, state: "open", nextSide: "initiator" });
+  const s = e.s!;
+  await say(s, e.x, "你好。", `errand:${e.errand.id}:opening`);
+  await say(s, e.y, "我问问主人再回你。", `y-${tag}`);
+  const sets = Object.entries({ initiator_turns: 1, target_turns: 1, initiator_fuse: 1, target_fuse: 1, thread_seq: 2, next_side: "initiator", ...set });
+  await db.query(`update errands set ${sets.map(([k], i) => `${k} = $${i + 2}`).join(", ")} where id = $1`, [e.errand.id, ...sets.map(([, v]) => v)]);
+  const q = await db.tx(async (t) => {
+    await lockConversation(t, s);
+    return queueTurn(t, e.errand.id, "initiator", "step", LIFT20);
+  });
+  if (q === "deferred") throw new Error("step not queued");
+  return { ...e, s, a, b, run: q.run.id };
+}
+
+describe("R4 (D10): an owner's message in an open thread (lifted)", () => {
+  test("B answers Y's consultation in S while X's step is queued: counted once on Y's side; Y's consultations, `consulting` and unsure_run reset; X's queued step reads B's words (covers_seq refreshed) — nothing more queued", async () => {
+    const th = await stepQueued("d10b", { target_consults: 1, consulting: "target", unsure_run: 2 });
+    const { seq } = await ownerSays(th.s, th.b, "周六中午可以。", "d10b-b");
+    const e = await errandOf(th.errand.id);
+    expect(counts(e)).toEqual({ turns: [1, 2], fuse: [1, 2], next: "initiator", unsure: 0, consults: [0, 0], consulting: null });
+    expect(e.threadSeq).toBe(3);
+    const q = await queuedRuns(th.errand.id);
+    expect(q.map((r) => [r.id, r.step, r.turn, Number(r.covers)])).toEqual([[th.run, "step", 2, seq]]);
+  });
+
+  test("B speaks while Y's answer is due: B's message is Y's side's act — Y's queued answer cancelled and not owed again; X's step queued, reading B's words", async () => {
+    const th = await answerQueued("d10due");
+    const { seq } = await ownerSays(th.s, th.b, "我来说吧，周六可以。", "d10due-b");
+    expect((await runOf(th.run)).status).toBe("cancelled");
+    const e = await errandOf(th.errand.id);
+    expect(counts(e)).toEqual({ turns: [1, 1], fuse: [1, 1], next: "initiator", unsure: 0, consults: [0, 0], consulting: null });
+    const q = await queuedRuns(th.errand.id);
+    expect(q.map((r) => [r.agent === th.x ? "X" : "Y", r.step, r.turn, Number(r.covers)])).toEqual([["X", "step", 2, seq]]);
+    expect(await oweds(db, th.errand.id)).toEqual([]);
+  });
+
+  test("A speaks while Y's answer is RUNNING (stale: it read S before A's words): counted on X's side, Y's run interrupted and returned to be stopped; at its end its successor is queued, free, reading A's words", async () => {
+    const th = await answerQueued("d10stale");
+    await db.query("update agent_runs r set status = 'running', started_at = now(), errand_thread_seq = e.thread_seq from errands e where r.id = $1 and e.id = r.errand_id", [th.run]);
+    const { seq, triggered } = await ownerSays(th.s, th.a, "顺便问下能不能带狗。", "d10stale-a");
+    const e = await errandOf(th.errand.id);
+    expect(counts(e)).toEqual({ turns: [2, 0], fuse: [2, 0], next: "target", unsure: 0, consults: [0, 0], consulting: null });
+    expect((await runOf(th.run)).interrupted).toBe("owner_spoke");
+    expect(triggered.stopped).toContain(th.run);
+    expect(await queuedRuns(th.errand.id)).toEqual([]);
+    await db.query("update agent_runs set status = 'cancelled', error = 'owner_spoke', finished_at = now() where id = $1", [th.run]);
+    const next = await db.tx(async (t) => {
+      await lockConversation(t, th.s);
+      const ran = { errandId: th.errand.id, step: "answer" as const, report: null, side: "target" as const, turn: 1, revision: 0, threadSeq: 1, id: th.run };
+      return (await runEnded(t, ran, { status: "cancelled", error: "owner_spoke" }, LIFT20, config())).queued;
+    });
+    expect(next?.errand.step).toBe("answer");
+    expect((await queuedRuns(th.errand.id)).map((r) => [r.id, r.step, r.turn, Number(r.covers)])).toEqual([[next!.run.id, "answer", 1, seq]]);
+    expect((await errandOf(th.errand.id)).requeued).toBe(false);
+  });
+
+  test("A speaks while Y's answer is queued: X's side counted; Y's queued answer reads A's words (covers_seq refreshed), the same run", async () => {
+    const th = await answerQueued("d10q");
+    const { seq } = await ownerSays(th.s, th.a, "补充一句：要订位。", "d10q-a");
+    const q = await queuedRuns(th.errand.id);
+    expect(q.map((r) => [r.id, r.step, r.turn, Number(r.covers)])).toEqual([[th.run, "answer", 1, seq]]);
+    expect(counts(await errandOf(th.errand.id)).turns).toEqual([2, 0]);
+  });
+
+  test("the same owner: counted on the initiator's side, both Agents interrupted, Y woken (its answer queued with the owner's words)", async () => {
+    const a = await signUp(app, "r4a_d10same");
+    const e = await seedErrand(app, { a, state: "open", nextSide: "initiator" });
+    const s = e.s!;
+    await say(s, e.x, "你好。", `errand:${e.errand.id}:opening`);
+    await say(s, e.y, "好的。", "d10same-y");
+    await db.query("update errands set initiator_turns = 1, target_turns = 1, initiator_fuse = 1, target_fuse = 1, thread_seq = 2, next_side = 'initiator' where id = $1", [e.errand.id]);
+    const q = await db.tx(async (t) => {
+      await lockConversation(t, s);
+      return queueTurn(t, e.errand.id, "initiator", "step", LIFT20);
+    });
+    if (q === "deferred") throw new Error("step not queued");
+    await db.query("update agent_runs set status = 'running', started_at = now(), errand_thread_seq = 2 where id = $1", [q.run.id]);
+    const { seq, triggered } = await ownerSays(s, a, "你们周六中午定下来吧。", "d10same-a");
+    const after = await errandOf(e.errand.id);
+    expect(counts(after)).toEqual({ turns: [2, 1], fuse: [2, 1], next: "target", unsure: 0, consults: [0, 0], consulting: null });
+    expect((await runOf(q.run.id)).interrupted).toBe("owner_spoke");
+    expect(triggered.stopped).toContain(q.run.id);
+    const queued = await queuedRuns(e.errand.id);
+    expect(queued.map((r) => [r.agent === e.y ? "Y" : "X", r.step, r.turn, Number(r.covers)])).toEqual([["Y", "answer", 2, seq]]);
+  });
+
+  test("the side that must act next cannot (an owner's words bring their side to the fuse): the thread settles `turns`, both finals owed, no turn queued", async () => {
+    const th = await stepQueued("d10fuse", { target_fuse: 19 });
+    await ownerSays(th.s, th.b, "就这样吧。", "d10fuse-b");
+    const e = await errandOf(th.errand.id);
+    expect([e.state, e.fuse, e.targetFuse]).toEqual(["done", "turns", 20]);
+    expect((await oweds(db, th.errand.id)).map((o) => [o.side, o.kind])).toEqual([
+      ["initiator", "final"],
+      ["target", "final"],
+    ]);
+  });
+
+  test("clamped (milestone 1): an owner's message in an open thread counts and resets nothing — the interjection as before (Y's queued answer cancelled and owed again, free)", async () => {
+    const th = await answerQueued("d10m1", { set: { unsure_run: 1, target_consults: 1 }, queue: { turnsPerSide: 1 } });
+    await ownerSays(th.s, th.b, "我来说。", "d10m1-b", CLAMPED);
+    const e = await errandOf(th.errand.id);
+    expect(counts(e)).toEqual({ turns: [1, 0], fuse: [1, 0], next: "target", unsure: 1, consults: [0, 1], consulting: null });
+    expect((await runOf(th.run)).status).toBe("cancelled");
+    expect((await queuedRuns(th.errand.id)).map((r) => [r.step, r.turn])).toEqual([["answer", 1]]);
+  });
+});
+
+describe("R4 (D2): the resets — what answers a consultation and ends an unsure run, and what does not (lifted)", () => {
+  test("the other owner's words reset unsure_run but never answer a side's consultation: A speaks, Y's consultation stands", async () => {
+    const th = await answerQueued("d2other", { set: { target_consults: 1, consulting: "target", unsure_run: 2 } });
+    await ownerSays(th.s, th.a, "不急。", "d2other-a");
+    const e = await errandOf(th.errand.id);
+    expect([e.unsureRun, e.targetConsults, e.consulting]).toEqual([0, 1, "target"]);
+  });
+
+  test("an extension's post resets unsure_run and X's consultations, and counts on X's fuse (`resetsBy`, for R7/S3's post)", async () => {
+    const th = await answerQueued("d2ext", { set: { initiator_consults: 1, consulting: "initiator", unsure_run: 3, target_consults: 1 } });
+    await db.tx((t) => countRoute(t, th.errand.id, resetsBy({ extension: true })));
+    const e = await errandOf(th.errand.id);
+    expect([e.unsureRun, e.initiatorConsults, e.targetConsults, e.consulting, e.initiatorFuse]).toEqual([0, 0, 1, null, 2]);
+  });
+
+  test("NOT reset by an interim report or a lost turn requeued: unsure_run and the consultations stand", async () => {
+    const th = await answerQueued("d2not", { set: { unsure_run: 2, initiator_consults: 1, consulting: "initiator" } });
+    await db.tx((t) => addReport(t, { errandId: th.errand.id, side: "initiator", kind: "interim", text: "我在问对方。" }));
+    await db.query("update agent_runs set status = 'cancelled', finished_at = now() where id = $1", [th.run]);
+    await db.tx(async (t) => {
+      await lockConversation(t, th.s);
+      const lost = { errandId: th.errand.id, step: "answer" as const, report: null, side: "target" as const, turn: 1, revision: 0, threadSeq: 1, id: th.run };
+      return runEnded(t, lost, { status: "cancelled" }, LIFT20, config());
+    });
+    const e = await errandOf(th.errand.id);
+    expect([e.unsureRun, e.initiatorConsults, e.consulting]).toEqual([2, 1, "initiator"]);
+    expect((await queuedRuns(th.errand.id)).map((r) => [r.step, r.turn])).toEqual([["answer", 1]]);
   });
 });

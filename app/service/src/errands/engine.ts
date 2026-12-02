@@ -1,5 +1,5 @@
 import type { EndedRuns } from "../agents/group-leave.ts";
-import { RUN_COLUMNS, toWireRun, type RunRow } from "../agents/runs.ts";
+import { lockActiveRuns, RUN_COLUMNS, toWireRun, type RunRow } from "../agents/runs.ts";
 import { nextSiteMidnight } from "../accounts/store.ts";
 import { lockAgent, lockAgentsOf } from "../agents/store.ts";
 import type { Config } from "../config.ts";
@@ -13,7 +13,7 @@ import type { Tx } from "../db.ts";
 import { BUILT, type Built, type QueueClamp } from "./basis.ts";
 import { unreadInThread, unreportedSpeech } from "./loaders.ts";
 import type { Route, RunEnded } from "./seams.ts";
-import { addDelivery, cardVersion, endErrand, lineFor, lockErrand, owe, oweFinal, owedKey, queueSummary, queueTurn, requeueOnce, settleErrand, takeOwed } from "./store.ts";
+import { addDelivery, cardVersion, countMessage, countRoute, endErrand, lineFor, lockErrand, owe, oweFinal, owedKey, queueSummary, queueTurn, requeueOnce, settleErrand, takeOwed } from "./store.ts";
 import type { CounterChange, EndCause, ErrandRow, ErrandStep, Fuse, LineCode, Owed, QueuedTurn, ReportKind, RouteOutcome, RunErrand, Side } from "./types.ts";
 
 /**
@@ -275,6 +275,92 @@ export async function postTurn(
   const queued = await queueTurn(t, e.id, "initiator", "final");
   posted.queued = queued === "deferred" ? null : queued;
   return posted;
+}
+
+// ---------- milestone 2, R4: owners in S (D10) and the resets of D2
+
+/**
+ * D2's resets (R4) as one counter change (store.ts `countRoute`), by what happened:
+ *  - an OWNER's message in S on `side` (`{ owner: side }`): `unsure_run` → 0, that side's unanswered consultations answered (B's words
+ *    answer Y's, A's X's) and `consulting` cleared when it was that side; the other side's consultations stand (the other owner's words
+ *    answer nothing of them). The same owner (`{ owner: "initiator", same: true }`) is both sides' owner: both answered;
+ *  - an EXTENSION's post (`{ extension: true }`, R7 / S3's post): `unsure_run` → 0, X's consultations answered (A answered), counted on
+ *    X's fuse (D3: an extension counts only toward the fuse);
+ * and nothing else resets (an interim, a search, a regeneration, a lost turn requeued, `consults` alone, a vault answer, the day turning).
+ * The owner's message's own count (`*_turns`, `*_fuse`) is `countMessage`'s, not this.
+ */
+export function resetsBy(what: { owner: Side; same?: boolean; consulting?: Side | null } | { extension: true; consulting?: Side | null }): CounterChange {
+  if ("extension" in what) {
+    return { unsure: "reset", consults: { initiator: "reset" }, fuse: "initiator", ...(what.consulting !== "target" ? { consulting: null } : {}) };
+  }
+  if (what.same === true) return { unsure: "reset", consults: { initiator: "reset", target: "reset" }, consulting: null };
+  return { unsure: "reset", consults: { [what.owner]: "reset" }, ...(what.consulting === what.owner ? { consulting: null } : {}) };
+}
+
+/** What an owner's message did to an open thread (`ownerInThread`), for after commit. */
+export interface OwnerSpoke {
+  /** The turn queued for the side that acts next (announced), or null. */
+  queued: QueuedTurn | null;
+  /** The other side's stale running turn, interrupted (`owner_spoke`): its calls to be abandoned. */
+  stopped: string[];
+  /** The thread finished here at a fuse: its counts (`errand_thread_turns`). */
+  thread?: ThreadTurns;
+}
+
+/**
+ * D10 (R4): an OWNER's message in S while an errand there is `open`, in the send's transaction (it holds S's row and both Agents'; the
+ * caller's interjection has already stopped the owner's own Agents' runs — runs.ts `interjection`, which owes again only a turn of the side
+ * that acts next). Once steps are built (clamped: null, nothing read — milestone 1's interjection alone):
+ *  1. the message counts ONCE on its owner's side (`countMessage`: `*_turns`, `*_fuse`, `thread_seq`) and the turn passes to the other
+ *     side (`next_side`); the same owner's counts on the initiator's side and wakes Y (`next_side` target). D2's resets with it (`resetsBy`);
+ *  2. the side that must act next cannot — either side at the fuse, or the 72 hours — → the thread settles with that fuse
+ *     (`settleAtPost`: both finals owed), nothing queued;
+ *  3. the other side's queued turn reads the owner's words (its `covers_seq` refreshed to the message); its running turn read S before
+ *     them (stale) → interrupted (`owner_spoke`: its end queues its successor, free — an owner's words never cost the thread its retry);
+ *  4. with no turn of the next side active, its turn is owed and queued (`queueTurn`; owed, when that Agent has another run in S).
+ * Null when S holds no open errand, or the writer is neither owner. Takes the errand's row before any run's (L2).
+ */
+export async function ownerInThread(
+  t: Tx,
+  conversationId: string,
+  senderId: string,
+  seq: number,
+  config: { errands: { lifetimeHours: number } },
+  clamp: QueueClamp,
+): Promise<OwnerSpoke | null> {
+  if (!reportsBuilt(clamp.built)) return null;
+  const open = await t.query<{ id: string }>("select id from errands where conversation_id = $1 and state = 'open' order by created_at desc, id desc limit 1", [conversationId]);
+  const id = open.rows[0]?.id;
+  if (id === undefined) return null;
+  const e = await lockErrand(t, id);
+  if (!e || e.state !== "open" || e.conversationId !== conversationId) return null;
+  const same = e.ownerId === e.targetOwnerId;
+  const side: Side | null = senderId === e.ownerId ? "initiator" : senderId === e.targetOwnerId ? "target" : null;
+  if (side === null) return null;
+  const next: Side = side === "initiator" ? "target" : "initiator";
+  await countMessage(t, e.id, side, next);
+  await countRoute(t, e.id, resetsBy({ owner: side, same, consulting: e.consulting }));
+  const now = (await lockErrand(t, e.id))!;
+  const fuse = fuseMet(now, clamp.turnsPerSide ?? 1, config.errands.lifetimeHours);
+  if (fuse !== null) {
+    const settled = await settleAtPost(t, now, fuse, config, clamp);
+    return { queued: settled?.queued ?? null, stopped: [], ...(settled ? { thread: settled.thread } : {}) };
+  }
+  const agent = next === "initiator" ? now.initiatorId : now.targetId;
+  const ids = await lockActiveRuns(t, "r.errand_id = $1 and r.agent_id = $2 and r.errand_step in ('step', 'answer')", [e.id, agent]);
+  await t.query(
+    `update agent_runs set covers_seq = $2, call_seqs = case when call_seqs = array[covers_seq] then array[$2::bigint] else call_seqs end
+      where id = any($1::uuid[]) and status = 'queued' and covers_seq < $2`,
+    [ids, seq],
+  );
+  const stale = await t.query<{ id: string }>(
+    "update agent_runs set interrupted = coalesce(interrupted, 'owner_spoke') where id = any($1::uuid[]) and status = 'running' returning id",
+    [ids],
+  );
+  const stopped = stale.rows.map((r) => r.id);
+  if (ids.length > 0) return { queued: null, stopped };
+  const q = await queueTurn(t, e.id, next, next === "target" ? "answer" : "step", clamp);
+  return { queued: q === "deferred" ? null : q, stopped };
 }
 
 /**

@@ -17,7 +17,7 @@ import { modelsUsable, modelUsable } from "../models/resolve.ts";
 import type { RunEnd } from "./runtime/port.ts";
 import { agentModelOf, lockAgent, type AgentRow } from "./store.ts";
 import { mayTell, tellableRuns } from "../whispers/store.ts";
-import { endCancelled, keepOwed, lateMessage, owedOf, refuseReport, refuseReports, reportsBuilt, requeueReport, type CancelledRun } from "../errands/engine.ts";
+import { endCancelled, keepOwed, lateMessage, owedOf, ownerInThread, refuseReport, refuseReports, reportsBuilt, requeueReport, type CancelledRun } from "../errands/engine.ts";
 import { addDelivery, endErrand, lockErrand, owedSql, requeueOnce } from "../errands/store.ts";
 import { queueClamp, type Built } from "../errands/basis.ts";
 import type { ErrandStep, ReportKind } from "../errands/types.ts";
@@ -1953,7 +1953,22 @@ export async function triggerInSocial(t: Tx, lock: WriteLock, message: StoredMes
       const late = await lateMessage(t, conversationId, sender, config, ...(built === undefined ? [] : [queueClamp(config.errands.turnsPerSide, built)]));
       if (late !== null) return { ...noneTriggered(), runs: late.queued ? [{ ownerId: late.queued.ownerId, conversationId: late.queued.conversationId, run: late.queued.run }] : [] };
     }
-    return interjection(t, conversationId, owned.map((a) => a.id), config, built);
+    const interjected = await interjection(t, conversationId, owned.map((a) => a.id), config, built);
+    // Errands milestone 2, R4 (D10): once steps are built, an owner's message in an OPEN thread counts once on its side, resets what D2
+    // says, refreshes or stops the other side's turn and queues the side that acts next (errands/engine.ts `ownerInThread`) — after the
+    // interjection stopped the owner's own Agents. Clamped: nothing read (milestone 1's interjection alone).
+    if (config.errands.enabled && agents.length === 2 && reportsBuilt(built)) {
+      const spoke = await ownerInThread(t, conversationId, sender, Number(message.seq), config, queueClamp(config.errands.turnsPerSide, built));
+      if (spoke !== null) {
+        const q = spoke.queued;
+        return {
+          ...interjected,
+          runs: [...interjected.runs, ...(q ? [{ ownerId: q.ownerId, conversationId: q.conversationId, run: q.run }] : [])],
+          stopped: [...interjected.stopped, ...spoke.stopped.filter((id) => !interjected.stopped.includes(id))],
+        };
+      }
+    }
+    return interjected;
   }
   // The visitor's: a person participant of a person-to-Agent conversation.
   const visitor = parts.find((p) => p.kind === "human" && p.id === sender);
@@ -2070,6 +2085,14 @@ async function interjection(t: Tx, conversationId: string, agentIds: readonly st
       }
       if (!e || !(e.state === "open" || (e.state === "done" && r.errand_step === "report" && r.errand_report !== "interim"))) continue;
       const side = r.agent_id === e.initiatorId ? "initiator" : "target";
+      // Errands milestone 2, R4 (D10): once steps are built, the owner's message in an open thread is its side's act and passes the turn to
+      // the other side (the same owner's wakes Y): a turn of a side that no longer acts next is not owed again (engine.ts `ownerInThread`
+      // queues the next side's). Clamped: owed again as before.
+      if (byObligation && e.state === "open" && (r.errand_step === "step" || r.errand_step === "answer")) {
+        const both = agentIds.includes(e.initiatorId) && agentIds.includes(e.targetId);
+        const acts: "initiator" | "target" = both || agentIds.includes(e.initiatorId) ? "target" : "initiator";
+        if (side !== acts) continue;
+      }
       // (The clamp, S0b fix round 2 item C: the one override, `queueClamp`, on `ERRANDS.turnsPerSide`; this route's path has no `built`
       // dependency, so it is the constants — what app.ts passes everywhere.)
       // (R1S: once reports go by obligation, the lane's `built` — `takeOwed` then never takes a report obligation's row of an older errand.)
