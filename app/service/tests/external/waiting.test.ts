@@ -575,6 +575,10 @@ describe("让它处理: exactly the items shown at the revisions shown, as the o
       expect(await throwsWith(t, () => raw(inGroup, w.g, a, 2))).toMatch(evidence);
       expect(await throwsWith(t, () => raw(inGroup, w.g, a, 1, "owner_schedule"))).toMatch(evidence);
       expect(await throwsWith(t, () => raw(inGroup, w.g, b, 1))).toMatch(evidence);
+      // The call's revision: a call the item took AFTER the revision released (here: at 2) is not what revision 1 held — refused.
+      await t.query("update external_waiting_calls set revision = 2 where item_id = $1 and seq = $2", [item!.id, a]);
+      expect(await throwsWith(t, () => raw(inGroup, w.g, a, 1))).toMatch(evidence);
+      await t.query("update external_waiting_calls set revision = 1 where item_id = $1 and seq = $2", [item!.id, a]);
       expect(await throwsWith(t, () => raw(inGroup, w.g, a, 1))).toBeNull();
     });
   });
@@ -855,6 +859,31 @@ describe("errand items: the identity kept, released unchanged; expired with the 
       const run = (await release(t, w, SUBSCRIPTION, [{ id: item!.id, revision: 1 }])).queued[0]!.run.id;
       expect(await marker(t, e.errand.id)).toBeNull();
       expect(await runOf(t, run)).toMatchObject({ calls: [seq], covers: since, step: "report" });
+    });
+  });
+
+  it("the table binds a release's row to the item's errand TURN, not only its errand: a run of the same errand at another revision, linked to the item's release, is refused its row (084's trigger); the item's own turn is taken", async () => {
+    const w = await world();
+    await withExt(async (t) => {
+      const { e, seq, errand } = await lateReport(t, w);
+      const [item] = await itemsOf(t, w.x.id);
+      const forge = async (revision: number) => {
+        await t.query("update agent_runs set status = 'done', finished_at = now() where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running')", [w.x.id, e.s!]);
+        const run = (
+          await t.query<{ id: string }>(
+            `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, covers_seq, triggered_by, caller_id, lane, asker_ids, call_seqs,
+                                     errand_id, errand_step, errand_report, errand_turn, errand_revision)
+             values ('reply', $1, $2, $3, 'queued', $4, 'agent', $3, 'own', array[$3::uuid], array[$4::bigint], $5, 'report', 'late', null, $6) returning id`,
+            [e.s!, w.x.id, w.owner.id, seq, e.errand.id, revision],
+          )
+        ).rows[0]!.id;
+        const rel = (await t.query<{ id: string }>("insert into external_releases (owner_id, agent_id, act) values ($1, $2, 'release') returning id", [w.owner.id, w.x.id])).rows[0]!.id;
+        await t.query("insert into external_release_items (release_id, item_id, revision, seqs, covers_seq, run_id) values ($1, $2, 1, array[$3::bigint], $3, $4)", [rel, item!.id, seq, run]);
+        const row: Ask = { seq, rev: 1, kind: "owner_release", authorisedBy: w.owner.id, caller: { id: w.owner.id, lane: "own" }, via: "agent", errand: { ...errand, revision } };
+        return throwsWith(t, () => writeAsks(t, run, [row], "new"));
+      };
+      expect(await forge(errand.revision + 1)).toMatch(/a release's row no release of its run authorised/);
+      expect(await forge(errand.revision)).toBeNull();
     });
   });
 
