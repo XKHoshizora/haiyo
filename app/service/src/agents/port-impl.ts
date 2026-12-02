@@ -47,6 +47,7 @@ import {
   type Speaker,
 } from "./context.ts";
 import { maxCallsOf } from "./replay.ts";
+import type { WithExternal } from "./external/authority.ts";
 import { contextBudget, holdsNewest, minimalTokens, partText, type ContextEntry } from "./runtime/context.ts";
 import { loadOpening, loadReport, type OpeningLoad } from "../errands/loaders.ts";
 import { FINAL_LINE, RESULT_FRAMING_BYTES } from "./runtime/loop.ts";
@@ -951,7 +952,7 @@ export class DbAgentPort implements AgentPort {
    * the run's row, and reads them. `errand`: null for a run with none.
    */
   private async lockRun(t: Tx, run: RunTicket): Promise<{ agent: AgentRow; state: RunState; errand: ErrandRow | null }> {
-    const agent = await lockAgent(t, run.agentId, run.conversationId);
+    const agent = await lockAgent(t, run.agentId, run.conversationId, (this.deps.config as WithExternal).external?.standingSql);
     const errand = await this.errandOf(t, run);
     const state = await t.query<RunState>(`select ${RUN_STATE} from agent_runs where id = $1 for update`, [run.id]);
     // Ended elsewhere meanwhile (another instance's recovery, or the stale-run sweep): nothing more of it is done here.
@@ -2289,7 +2290,7 @@ export class DbAgentPort implements AgentPort {
 
     const { config } = this.deps;
     {
-      const agent = await lockAgent(t, run.agentId, run.conversationId);
+      const agent = await lockAgent(t, run.agentId, run.conversationId, (config as WithExternal).external?.standingSql);
       // A run that serves an errand: the errand's row before the run's (L2). The reply that asked (`ask_agent`): what an errand owes of
       // its Agent here, before the run's (and the account's, which settlement takes), taken at its end below. Any other run: nothing.
       const errand = await this.errandOf(t, run);
@@ -2563,7 +2564,7 @@ async function recoverRun(t: Tx, config: Config, runId: string, log: Pick<Fastif
   // A reply has its Agent and conversation; a persona draft has neither.
   const reply =
     of.agent_id !== null && of.conversation_id !== null
-      ? { agent: await lockAgent(t, of.agent_id, of.conversation_id), conversationId: of.conversation_id }
+      ? { agent: await lockAgent(t, of.agent_id, of.conversation_id, (config as WithExternal).external?.standingSql), conversationId: of.conversation_id }
       : null;
   // A run that serves an errand: the errand's row before the run's (L2). Any other reply, while errands are on: what an errand owes of
   // its Agent here (it may be the asking reply, lost before its end took it), locked before the run's row too.

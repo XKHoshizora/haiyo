@@ -1340,7 +1340,14 @@ describe("an in-site Agent with the external seam installed is unchanged", () =>
       return out;
     };
     const without = await run(undefined);
-    const withSeam = await run(fakeSeam().seam);
+    const seen = await run(fakeSeam().seam);
+    // S4R fix round 1 R4: the ONE difference the seam makes is the standing column of the locked Agent query (`lockAgent`, S1's
+    // expression), never another statement; folded out, the statements are those without the seam, text for text.
+    const column = ", (select es.standing from ext_standing es where es.agent_id = p.id) as external";
+    const lockedOnly = (xs: string[]) => xs.filter((x) => x.includes(column)).every((x) => x.endsWith("for update of a"));
+    expect([seen.own, seen.social, seen.mention, seen.relay, seen.retry].every(lockedOnly)).toBe(true);
+    const fold = (xs: string[]) => xs.map((x) => x.replace(column, ""));
+    const withSeam: Seen = { ...seen, own: fold(seen.own), social: fold(seen.social), mention: fold(seen.mention), relay: fold(seen.relay), retry: fold(seen.retry) };
     expect(withSeam.own).toEqual(without.own);
     // The visitor's call and the member's mention: no 留言-count read for an in-site Agent.
     expect(withSeam.social).toEqual(without.social);

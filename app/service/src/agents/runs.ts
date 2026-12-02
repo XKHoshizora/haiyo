@@ -1586,7 +1586,7 @@ async function triggerInGroup(t: Tx, conversationId: string, message: StoredMess
   // The calls whose owner's number looks reached: decided in `reachAgents`, under the accounts' locks.
   const doubtful: Call[] = [];
   for (const { id } of rows) {
-    const agent = await lockAgent(t, id, conversationId);
+    const agent = await lockAgent(t, id, conversationId, config.external?.standingSql);
     // An external Agent (only with the external seam): its standing comes with the row just locked (`standingOf`: no statement), and it
     // is able to reply while bound (`canReply`), not by a model.
     const standing = standingOf(agent, config.external);
@@ -2020,7 +2020,7 @@ async function decideWaited(
 export async function consumeIdle(t: Tx, agentId: string, conversationId: string, config: RunLimits): Promise<Next | null> {
   let agent: AgentRow;
   try {
-    agent = await lockAgent(t, agentId, conversationId);
+    agent = await lockAgent(t, agentId, conversationId, config.external?.standingSql);
   } catch (err) {
     if (err instanceof AppError && err.status === 404) return null;
     throw err;
@@ -2083,7 +2083,7 @@ export async function haltAgents(t: Tx, conversationId: string, actorId: string,
     [conversationId],
   );
   const agents = new Map<string, AgentRow>();
-  for (const { agent_id } of waiting.rows) agents.set(agent_id, await lockAgent(t, agent_id, conversationId));
+  for (const { agent_id } of waiting.rows) agents.set(agent_id, await lockAgent(t, agent_id, conversationId, config.external?.standingSql));
   const ids = await lockActiveRuns(t, "r.conversation_id = $1 and (r.triggered_by = 'agent' or r.lane = 'proactive')", [conversationId]);
   const queued = await t.query<RunRow & { owner_id: string; agent_id: string; covers: string | null }>(
     `update agent_runs as r set status = 'cancelled', error = 'halted', finished_at = now()
@@ -2138,7 +2138,7 @@ export async function maybeTrigger(t: Tx, lock: WriteLock, message: StoredMessag
   const conversationId = lock.conversation.id;
   const found = await t.query<{ agent_id: string }>("select agent_id from agent_conversations where conversation_id = $1", [conversationId]);
   if (!found.rows[0]) return noneTriggered();
-  const agent = await lockAgent(t, found.rows[0].agent_id, conversationId);
+  const agent = await lockAgent(t, found.rows[0].agent_id, conversationId, config.external?.standingSql);
   if (message.senderId !== agent.ownerId || agent.paused || agent.deleted) return noneTriggered();
   // An external Agent (with the external seam; its standing on its row) replies while it is bound (`canReply`), each reply here by its
   // owner's message.
@@ -2217,7 +2217,7 @@ export async function triggerInSocial(t: Tx, lock: WriteLock, message: StoredMes
   // The visitor's: a person participant of a person-to-Agent conversation.
   const visitor = parts.find((p) => p.kind === "human" && p.id === sender);
   if (!visitor || agents.length !== 1) return noneTriggered();
-  const agent = await lockAgent(t, agents[0]!.id, conversationId);
+  const agent = await lockAgent(t, agents[0]!.id, conversationId, config.external?.standingSql);
   if ((await reach(t, sender, agent.id, "social", config)) !== "ok") return noneTriggered();
   if (agent.deleted || agent.paused) return noneTriggered();
   // An external Agent (with the external seam; its standing on its row): able to reply while bound (`canReply`); the visitor's call by
@@ -2608,7 +2608,7 @@ export async function tellFromWhisper(
 ): Promise<Announced | null> {
   const hits = (whisper.body.detail as { hits?: unknown } | null | undefined)?.hits;
   if (!Array.isArray(hits) || hits.length === 0) return null;
-  const agent = await lockAgent(t, whisper.agentId, whisper.conversationId);
+  const agent = await lockAgent(t, whisper.agentId, whisper.conversationId, config.external?.standingSql);
   if (agent.paused) throw new AppError(409, "agent_paused");
   // An external Agent tells no whisper (external Agents design §2.1: `whisper_elsewhere` is not offered to it), stated by its standing —
   // not left to its having no model: 400 as for an Agent without one.
@@ -2705,7 +2705,7 @@ export async function retryRun(
   } else if (agentId === undefined || (await ownedAgentOf(t, ownerId, conversationId)) !== agentId) {
     throw notFound();
   }
-  const agent = await lockAgent(t, agentId, conversationId);
+  const agent = await lockAgent(t, agentId, conversationId, seam?.standingSql);
   if (agent.deleted) throw new AppError(409, "agent_deleted");
   if (agent.paused) throw new AppError(409, "agent_paused");
   const active = await t.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running') limit 1", [
@@ -2858,7 +2858,7 @@ export async function stopRun(
   // (A run that serves an errand is stopped by no one here: the 404 of a run that does not exist; its errand ends it, errands B4a.)
   const peek = (await t.query<{ agent_id: string }>("select agent_id from agent_runs where id = $1 and conversation_id = $2 and owner_id = $3 and purpose = 'reply' and errand_id is null", [runId, conversationId, ownerId])).rows[0];
   if (!peek) throw notFound();
-  const agent = await lockAgent(t, peek.agent_id, conversationId);
+  const agent = await lockAgent(t, peek.agent_id, conversationId, config.external?.standingSql);
   const { rows } = await t.query<{ status: RunStatus; covers: string | null }>(
     "select status, covers_seq::text as covers from agent_runs where id = $1 and conversation_id = $2 and owner_id = $3 and purpose = 'reply' for update",
     [runId, conversationId, ownerId],

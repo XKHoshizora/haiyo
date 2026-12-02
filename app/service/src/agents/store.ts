@@ -7,6 +7,7 @@ import { handleOf } from "../principals/store.ts";
 import { sendableLevels } from "../models/resolve.ts";
 import { lockProviderModels } from "../providers/store.ts";
 import { forgetSummaries } from "./summary/store.ts";
+import { parseStanding, type WithStanding } from "./external/authority.ts";
 
 export type ReplyMode = "always" | "mention";
 
@@ -218,8 +219,11 @@ export async function lockAgentsOf(t: Tx, conversationId: string): Promise<strin
  * and `postAsAgent` go through it, so the row it returns cannot change until the transaction ends. 404 for an unknown
  * Agent (or conversation). Whose Agent it is is not checked here: `lockOwnedAgent` does that for the owner's routes;
  * nor whether the Agent is in that conversation: its caller knows why it acts there.
+ * `standingSql` (external Agents, the seam's `standingSql`, S4R fix round 1 R4): the same locked statement also selects the Agent's
+ * external standing, parsed (`external`: null for an in-site Agent) — what `standingOf` reads, with no statement more. Without it the
+ * statement is exactly as before.
  */
-export async function lockAgent(t: Tx, agentId: string, conversationId?: string): Promise<AgentRow> {
+export async function lockAgent(t: Tx, agentId: string, conversationId?: string, standingSql?: (agentId: string) => string): Promise<AgentRow & WithStanding> {
   let target = conversationId;
   if (target === undefined) {
     const found = await t.query<{ conversation_id: string }>("select conversation_id from agent_conversations where agent_id = $1", [agentId]);
@@ -227,9 +231,10 @@ export async function lockAgent(t: Tx, agentId: string, conversationId?: string)
     target = found.rows[0].conversation_id;
   }
   if (!(await lockConversation(t, target))) throw notFound();
-  const { rows } = await t.query<AgentDbRow>(`${SELECT} where a.principal_id = $1 for update of a`, [agentId]);
+  const extra = standingSql === undefined ? "" : `, ${standingSql("p.id")} as external`;
+  const { rows } = await t.query<AgentDbRow & { external?: unknown }>(`${COLUMNS}${extra}${FROM} where a.principal_id = $1 for update of a`, [agentId]);
   if (!rows[0]) throw notFound();
-  return toAgent(rows[0]);
+  return standingSql === undefined ? toAgent(rows[0]) : { ...toAgent(rows[0]), external: parseStanding(rows[0].external ?? null) };
 }
 
 /** `lockAgent` for its owner's routes: 404, exactly as for an unknown id, when it is anybody else's. */

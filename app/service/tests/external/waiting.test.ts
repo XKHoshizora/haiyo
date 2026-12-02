@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { writeAsks, type Ask, type ExternalSeam, type ExternalStanding, type WaitingCall, type WaitingNotice } from "../../src/agents/external/authority.ts";
 import {
   appendsLastMinute,
@@ -43,21 +43,11 @@ import { hermetic } from "../errands-b-config.ts";
  *
  * Each test runs in ONE transaction, rolled back at the end, that adds the columns of other features' migrations a few paths read (S6's
  * `billing`, `source` admitting `external`, S1's `offered_at`, as S3's tests do). The standing is S1's: in the seam's expression
- * (`standingSql`, a JSON literal of `h.standings`: no table), which S4 reads under the Agent's lock; runs.ts (S3) reads it on the Agent's
- * locked row, which a mock of `lockAgent` attaches — S1's precondition for runs.ts, not S4's (S4's own paths read the expression).
+ * (`standingSql`, a JSON literal of `h.standings`: no table), which S4 reads under the Agent's lock and runs.ts reads in the locked Agent
+ * query itself (`lockAgent` with the seam's `standingSql`, fix round 1 R4). NOTHING is mocked or injected into any row.
  */
 
-const h = vi.hoisted(() => ({ standings: new Map<string, unknown>(), on: false }));
-vi.mock("../../src/agents/store.ts", async (importOriginal) => {
-  const real = await importOriginal<typeof import("../../src/agents/store.ts")>();
-  return {
-    ...real,
-    lockAgent: async (...args: Parameters<typeof real.lockAgent>) => {
-      const row = await real.lockAgent(...args);
-      return h.on ? { ...row, external: h.standings.get(row.id) ?? null } : row;
-    },
-  };
-});
+const h = { standings: new Map<string, unknown>() };
 
 const gateway = scriptedGateway();
 const { app, db } = useApp({ ...hermetic({ ...SITE_ENV }, { social: { enabled: true } }), models: gateway, agentWorker: false });
@@ -69,7 +59,6 @@ const DDL = `
 
 class Rollback extends Error {}
 async function withExt(fn: (t: Tx) => Promise<void>): Promise<void> {
-  h.on = true;
   h.standings.clear();
   try {
     await db.tx(async (t) => {
@@ -79,8 +68,6 @@ async function withExt(fn: (t: Tx) => Promise<void>): Promise<void> {
     });
   } catch (err) {
     if (!(err instanceof Rollback)) throw err;
-  } finally {
-    h.on = false;
   }
 }
 
@@ -1039,8 +1026,8 @@ describe("the owner's envelope (§2.6 「今天谁找过我？」)", () => {
   });
 });
 
-describe("in-site Agents: nothing changes with the seam installed", () => {
-  it("an in-site Agent's calls (own conversation, a group mention) make the same statements, text for text, with S4's real seam installed as without it, and touch no 留言 table", async () => {
+describe("in-site Agents: nothing changes with the seam installed (review Critical 3, fix round 1 R4)", () => {
+  it("an in-site Agent's calls (an ORDINARY own-chat send, a group mention) do not throw with the seam installed, make the same statements — the locked Agent query carrying the standing column, nothing more — and give the same answer as without it; no 留言 table is touched; nothing is injected into the row", async () => {
     const recorded = async (t: Tx, fn: () => Promise<unknown>): Promise<string[]> => {
       const texts: string[] = [];
       const original = t.query.bind(t);
@@ -1061,17 +1048,27 @@ describe("in-site Agents: nothing changes with the seam installed", () => {
       const z = (await mustCreateAgent(app, w.owner, { handle: `wtz${w.tag}`, name: "小Z", model: { source: "site", id: "fast" } })) as { id: string; conversationId: string };
       expect((await api(app, w.owner, "POST", `/api/conversations/${w.g}/members`, { principalId: z.id })).status).toBe(201);
       let out: string[][] = [];
+      const answers: unknown[] = [];
       await withExt(async (t) => {
         h.standings.set(w.x.id, SUBSCRIPTION);
         const config = configWith(seam);
-        out = [await recorded(t, () => send(t, w.owner, z.conversationId, "你好", config)), await recorded(t, () => send(t, w.mia, w.g, `@wtz${w.tag} 你好`, config))];
+        const shape = (r: { triggered: Triggered }) => ({ runs: r.triggered.runs.map((x) => x.run.status), waiting: r.triggered.waiting ?? [], refused: r.triggered.refused ?? [] });
+        const own = await recorded(t, async () => answers.push(shape(await send(t, w.owner, z.conversationId, "你好", config))));
+        const mention = await recorded(t, async () => answers.push(shape(await send(t, w.mia, w.g, `@wtz${w.tag} 你好`, config))));
+        out = [own, mention];
         expect(await callsOf(t, z.id)).toEqual([]);
       });
-      return out.map((list) => list.map((s) => s.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, "<id>")));
+      // The one difference the seam may make: the standing column of the locked Agent query (S1's expression, a literal here).
+      const column = /, \(\('\{.*?\}'::jsonb\) -> \(\(p\.id\)::text\)\) as external/g;
+      return { answers, texts: out.map((list) => list.map((s) => s.replace(column, "").replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, "<id>"))), raw: out.flat() };
     };
     const without = await runWith(undefined);
     const withSeam = await runWith(realSeam().seam);
-    expect(withSeam).toEqual(without);
-    expect(withSeam.flat().some((s) => s.includes("external_waiting"))).toBe(false);
+    expect(withSeam.answers).toEqual(without.answers);
+    expect((without.answers[0] as { runs: unknown[] }).runs).toEqual(["queued"]);
+    expect(withSeam.texts).toEqual(without.texts);
+    expect(withSeam.raw.length).toBe(without.raw.length);
+    expect(withSeam.raw.filter((s) => s.includes("as external")).every((s) => /for update of a/.test(s))).toBe(true);
+    expect(withSeam.raw.flat().some((s) => s.includes("external_waiting"))).toBe(false);
   });
 });
