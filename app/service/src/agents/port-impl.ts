@@ -8,7 +8,8 @@ import { currentMembership, lockConversation } from "../conversations/store.ts";
 import type { Db, Tx } from "../db.ts";
 import { AppError } from "../errors.ts";
 import { admitRun, classSql, HeldBack, olderMarkSql, raiseHold, type ChargeTo } from "../metering/admit.ts";
-import { placeOf, type Place } from "../social/place.ts";
+import { placeOf, placeOfType, type Place } from "../social/place.ts";
+import type { ConversationType } from "../conversations/store.ts";
 import { reach } from "../social/reach.ts";
 import { OthersLimit, othersLimitOf, othersWanted } from "../metering/others.ts";
 import { assertCount, costMicro, isCount, maxCostMicro, type Price } from "../metering/prices.ts";
@@ -1900,6 +1901,9 @@ export class DbAgentPort implements AgentPort {
    */
   async planRun(run: RunTicket, profile: ExternalProfile, preparer: string = this.preparer): Promise<ExternalPlanned> {
     const { db, blobs, log } = this.deps;
+    // (S1 fix round 2, I1) Only flags THIS call made are forgotten at its end: a ticket refused here (an in-site run's, live in this
+    // process — an errand's report among them) leaves that run's flags exactly as they were.
+    const before = this.flags.get(run.id);
     try {
       // Step 1, under `lockRun` (the run `queued`, its row the ticket's; the Agent's standing by kind.ts `standingSql`): THE plan
       // (`planIn`), from the profile. A row that is another preparer's (offered, or admitted by another) is not planned at all.
@@ -1956,8 +1960,9 @@ export class DbAgentPort implements AgentPort {
         mayAsk: first.mayAsk,
       };
     } finally {
-      // `planIn` keeps where the run is in this process's flags; nothing of an external run is worked on here.
-      this.flags.delete(run.id);
+      // `planIn` keeps where the run is in this process's flags; nothing of an external run is worked on here. Flags there before this
+      // call are another's work in this process, never touched (S1 fix round 2, I1).
+      if (before === undefined) this.flags.delete(run.id);
     }
   }
 
@@ -2612,12 +2617,32 @@ export class DbAgentPort implements AgentPort {
   }
 
   /**
+   * (S1 fix round 2, I1) What a post is routed by, from the run's ROW — for a run this process holds no flags of: the errand step it serves
+   * (`agent_runs.errand_step`: an opening's post is `postOpening`'s, a report's `postReport`'s — nothing else writes either), its errand,
+   * and where it is (`placeOfType`). One statement, made only when the flags are absent; undefined for a run that is not there (its post
+   * refused as before). No mark (a mark is never stored: a group reply without one is posted as before) and no tools' numbers.
+   */
+  private async postStateOf(run: RunTicket): Promise<RunFlags | undefined> {
+    const { rows } = await this.deps.db.query<{ errand_step: ErrandStep | null; errand_id: string | null; type: ConversationType; own: string }>(
+      `select r.errand_step, r.errand_id, c.type, ac.conversation_id as own
+         from agent_runs r join conversations c on c.id = r.conversation_id join agent_conversations ac on ac.agent_id = r.agent_id
+        where r.id = $1 and r.agent_id = $2 and r.conversation_id = $3`,
+      [run.id, run.agentId, run.conversationId],
+    );
+    const r = rows[0];
+    if (!r) return undefined;
+    return { ...freshFlags(), place: placeOfType(r.type, run.conversationId, { conversationId: r.own }), errand: r.errand_step, errandId: r.errand_id };
+  }
+
+  /**
    * `post` and `acknowledge`: `postAsAgent` with the run's mark and, for a reply offered tools, its numbers — the port's
    * own copies, kept from `begin` (`RunFlags`), never what the worker could hand it: its text and reasoning lose their
    * run's tokens, its text's kept beside it as citations — announced after commit, its refusals told apart.
    */
   private async posting(run: RunTicket, said: Reply, as: "reply" | "ack"): Promise<"posted" | "refused" | "empty"> {
-    const flags = this.flags.get(run.id);
+    // (S1 fix round 2, I1) A run this process holds no flags of (an external run posted after a restart: its plan was made by a process
+    // gone since) has what its post is routed by read from its row — never posted as a plain message for want of flags.
+    const flags = this.flags.get(run.id) ?? (await this.postStateOf(run));
     // A social conversation has no acknowledgement MESSAGE. What the reply says before it calls a tool is kept as the beginning of the
     // one reply that is posted: "refused" is the answer that leaves the worker's stream alone (it restarts it on anything else) and sets
     // no stop flag (only the catch below does). If nothing follows the tool round, that text is the reply.
@@ -2726,7 +2751,8 @@ export class DbAgentPort implements AgentPort {
     if (end === HELD_BACK || end === ENDED_AT_ADMISSION) return;
     const leftOut = this.flags.get(run.id)?.leftOut ?? null;
     // A social conversation is never reviewed or summarised (memory is the owner's own, and what a stranger said never becomes a note).
-    const social = this.flags.get(run.id)?.place === "social";
+    // Without flags in this process (a run posted after a restart), its row says so (`Recorded.social`, S1 fix round 2, I1).
+    const known = this.flags.get(run.id);
     let result: Recorded | null | undefined;
     try {
       result = await this.record(run, end, usage, fallback, this.now());
@@ -2738,7 +2764,7 @@ export class DbAgentPort implements AgentPort {
       this.flags.delete(run.id);
     }
     if (!result) return;
-    await this.afterRecorded(run, result, { leftOut, social });
+    await this.afterRecorded(run, result, { leftOut, social: known !== undefined ? known.place === "social" : result.social === true });
   }
 
   /** What `finish` does once the run's end (`recordIn`) has committed: its pushes, the next reply's announcement, memory, a reminder. */
@@ -2800,7 +2826,7 @@ export class DbAgentPort implements AgentPort {
   private async afterEndedHere(run: RunTicket, recorded: Recorded | null): Promise<void> {
     const flags = this.flags.get(run.id);
     this.flags.delete(run.id);
-    if (recorded) await this.afterRecorded(run, recorded, { leftOut: flags?.leftOut ?? null, social: flags?.place === "social" });
+    if (recorded) await this.afterRecorded(run, recorded, { leftOut: flags?.leftOut ?? null, social: flags !== undefined ? flags.place === "social" : recorded.social === true });
   }
 
   /** `open`: the status the run is ended from — `running` (every in-site end), or `queued` (an external run refused at its admission step). */
@@ -2874,6 +2900,7 @@ export class DbAgentPort implements AgentPort {
         retried,
         reminder,
         errand: errandNext,
+        social: state.rows[0].social,
       };
     }
   }
@@ -2959,6 +2986,11 @@ interface Recorded {
   retried: AutoRetry;
   /** What its end did of errands (`errandAfterEnd`); null: nothing. */
   errand: ErrandNext | null;
+  /**
+   * (S1 fix round 2, I1) The run is in a social conversation, as its row read under its lock says (`RUN_STATE`): what `finish` goes by when
+   * this process holds no flags of the run (never reviewed nor summarised). Absent for a run found ended.
+   */
+  social?: boolean;
 }
 
 /**
