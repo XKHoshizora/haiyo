@@ -258,7 +258,9 @@ describe("S6: due turns by effectiveTurns and the counters, lifted", () => {
   });
 
   test("a side's fuse at turnsPerSide: settled by the fuse — fuse turns, A and B read fuse_turns, both finals owed, no answer queued", async () => {
-    const s = await due("initiator_fuse = 20");
+    const s = await due("unsure_run = 0");
+    // X's fuse at 20 (its interims, extensions and A's words in S count too), Y's turn due.
+    await db.query("update errands set initiator_fuse = 20 where id = $1", [s.errand.id]);
     await sweep(deps());
     expect(await stateOf(s.errand.id)).toMatchObject({ state: "done", fuse: "turns", provisional: false });
     expect(await linesOf(s.errand.id)).toEqual(pair({ owner_id: a.id, code: "fuse_turns" }, { owner_id: b.id, code: "fuse_turns" }));
