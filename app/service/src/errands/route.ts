@@ -72,8 +72,9 @@ export function decideRoute(e: Thresholds, s: RouteScores): Route {
 }
 
 /**
- * The thread's messages before the post (§2 J1), oldest first: at most `PREVIOUS` of errand `e`'s thread in S after its opening message
- * (the opening is the topic) and before the next opening posted in S (another errand's thread), by message sequence — text messages and
+ * The thread's messages before the post (§2 J1), oldest first: at most `PREVIOUS` of errand `e`'s thread in S from its opening message
+ * (also the topic; among the last four it is shown again, so a post repeating it reads as `circles`, fix round 1) and before the next
+ * opening posted in S (another errand's thread), by message sequence — text messages and
  * file captions of the errand's four principals, never fixed or system ones; each through `withoutLinksAndCalls`, an empty one passed over.
  * None while the opening is not in S.
  */
@@ -90,7 +91,7 @@ async function previousOf(q: Queryable, e: ErrandRow): Promise<string[]> {
                     where n.conversation_id = $2 and n.id <> $1::uuid and m.seq > (select seq from o))
        select m.seq::text as seq, m.body ->> 'text' as text
          from messages m
-        where m.conversation_id = $2 and m.seq > (select seq from o)
+        where m.conversation_id = $2 and m.seq >= (select seq from o)
           and m.seq < coalesce((select seq from nx), 9223372036854775807)
           and ($5::bigint is null or m.seq < $5::bigint)
           and m.kind in ('text', 'file') and (m.body -> 'fixed') is distinct from 'true'::jsonb
@@ -191,10 +192,10 @@ export function routeEnd(
   return route.outcome === "done" || route.outcome === "circles" ? "settled" : null;
 }
 
-/** §2: the one count of a routed post, `errand_route {outcome, consults?, end?}` (`end` only for a provisional ending) — codes only. */
+/** §2: the one count of a routed post, `errand_route {outcome, end?}` exactly (`end` only for a provisional ending) — codes only. */
 export function logRoute(log: Pick<FastifyBaseLogger, "info">, route: Route, end: "consults" | "grace" | "settled" | null): void {
   log.info(
-    { metric: "errand_route", outcome: route.outcome, ...(route.consults ? { consults: true } : {}), ...(end === "grace" || end === "consults" ? { end } : {}) },
+    { metric: "errand_route", outcome: route.outcome, ...(end === "grace" || end === "consults" ? { end } : {}) },
     "an errand's post was routed",
   );
 }

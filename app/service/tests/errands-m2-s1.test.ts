@@ -179,11 +179,11 @@ describe("D2: unsure when the judge cannot answer — and nothing asked while ev
 // ---------- what the judge is shown (§2 J1: topic, previous ≤ 4, text; never notes or own-conversation text)
 
 describe("§2 J1: the judge is shown the opening as displayed, the last ≤ 4 cleaned messages of this thread before the post, and the post", () => {
-  test("Y's answer: counted on A's day; the opening is the topic, not a previous message", async () => {
+  test("Y's answer: counted on A's day; the opening is the topic, and (among the last four) a previous message too", async () => {
     const { e, a } = await openThread("first");
     const j = judge(scores({ reply: 0.9 }));
     await checks(j.askRoute)(runOf(e), "可以呀，周六走？");
-    expect(j.shown).toEqual([{ ownerId: a, state: { topic: OPENING, previous: [], text: "可以呀，周六走？" } }]);
+    expect(j.shown).toEqual([{ ownerId: a, state: { topic: OPENING, previous: [withoutLinksAndCalls(OPENING).trim()], text: "可以呀，周六走？" } }]);
   });
 
   test("X's step: the last four readable messages, oldest first, cleaned — owners' too; fixed, system, empty and others' messages never", async () => {
@@ -217,7 +217,7 @@ describe("§2 J1: the judge is shown the opening as displayed, the last ≤ 4 cl
     await say(S, e.y, { text: "另一件事的回答" });
     const j = judge(scores({ reply: 0.9 }));
     await checks(j.askRoute)(runOf(e, "step", "initiator"), "好。");
-    expect(j.shown[0]!.state.previous).toEqual(["第一件事的回答"]);
+    expect(j.shown[0]!.state.previous).toEqual([withoutLinksAndCalls(OPENING).trim(), "第一件事的回答"]);
   });
 
   test("an extension's post is routed too; the opening and reports are not (rejected: R3 never asks for them)", async () => {
@@ -285,7 +285,7 @@ describe("errand_route: counts only", () => {
     logRoute(log, { outcome: "reply", consults: true }, null);
     expect(lines).toEqual([
       { metric: "errand_route", outcome: "unsure_low", end: "grace" },
-      { metric: "errand_route", outcome: "reply", consults: true },
+      { metric: "errand_route", outcome: "reply" },
     ]);
   });
 
@@ -405,7 +405,7 @@ describe("fix round 1", () => {
     await say(e.s!, e.y, { text: "可以，周六走。" });
     const j = judge(scores({ circles: 0.9 }));
     await checks(j.askRoute)(runOf(e, "step", "initiator"), OPENING);
-    expect(j.shown[0]!.state.previous).toEqual([withoutLinksAndCalls(OPENING).trim(), "可以，周六走。"]);
+    expect(j.shown[0]!.state.previous).toEqual([OPENING, "可以，周六走。"].map((t) => withoutLinksAndCalls(t).trim()));
   });
 
   test("errand_route is {outcome, end?} exactly (§2): no consults field", () => {
