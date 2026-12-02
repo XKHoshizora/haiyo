@@ -882,6 +882,18 @@ export function markSent(state, clientTxn, wire) {
 }
 
 /**
+ * An unsent album the sender's lookup found stored (§4.3): it becomes that message — unless it is older than the messages held while
+ * older ones are not loaded yet (the lookup after a sign-in, 30 newer since). Then the entry only goes: put above them it would make
+ * 加载更早 ask before it and skip those between (fix round 1, F3); paging back reaches it.
+ */
+export function markFound(state, clientTxn, wire) {
+  const conv = state.conversations[wire.conversationId];
+  const held = state.messages[wire.conversationId] ?? [];
+  if (conv?.hasOlder && held.length > 0 && wire.seq < held[0].seq) return discardPending(state, clientTxn);
+  return markSent(state, clientTxn, wire);
+}
+
+/**
  * A message of mine that an HTTP answer returned (a send, the new-topic notice): held at once, also beyond a gap (the
  * pushes before it follow); the position advances only when it is next.
  */

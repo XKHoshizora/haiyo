@@ -57,6 +57,7 @@ import {
   dropWhisper,
   forgetShownNote,
   markFailed,
+  markFound,
   markReadDone,
   markReading,
   markSending,
@@ -592,9 +593,9 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     }
   }
 
-  /** The album is stored: it becomes the service's message, and its files are let go. */
+  /** The album is stored: it becomes the service's message (one found older than those held only goes, F3), and its files are let go. */
   function albumSent(clientTxn, message, duplicate = false) {
-    setModel(markSent(getModel(), clientTxn, message));
+    setModel(markFound(getModel(), clientTxn, message));
     sweepFiles();
     return { ok: true, clientTxn, duplicate };
   }
