@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { postAsAgent, type StepPost } from "../src/agents/conversation.ts";
 import { createAgentPort } from "../src/agents/port-impl.ts";
 import { STEP_TURN } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker } from "../src/agents/runtime/worker.ts";
@@ -253,6 +254,45 @@ describe("R2 (D6): one snapshot, errand_basis, the checks outside the transactio
     r.gateway.reply("好的，周六见。");
     expect(await r.worker.runOnce()).toBe(true);
     expect(await xMessages(st.s, st.x)).toEqual([ALWAYS.opening, "好的，周六见。"]);
+  });
+});
+
+describe("R2 fix round 1, finding 1: a lifted step posts only with its checks and the basis written with its admission", () => {
+  /** X's step of `stepReady`, admitted by hand (running, the thread position read), its `errand_basis` as `basis` says. */
+  async function admitted(tag: string, basis: (real: string) => string | null) {
+    const st = await stepReady(tag);
+    const real = basisHash(await guardState(db, st.errand.id, 1));
+    await db.query("update agent_runs set status = 'running', started_at = now(), errand_thread_seq = 2, errand_basis = $2 where id = $1", [st.run, basis(real)]);
+    return { st, real };
+  }
+  const post = (st: Step, step?: StepPost) =>
+    db.tx((t) => postAsAgent(t, st.x, st.s, st.run, { text: "那周六中午？", reasoning: "", stopped: false, truncated: false }, "k7f2ab", config(), "reply", st.errand.id, LIFTED, step));
+  const unposted = async (st: Step) => {
+    expect(await xMessages(st.s, st.x)).toEqual([ALWAYS.opening]);
+    const e = (await readErrand(db, st.errand.id))!;
+    expect([e.state, e.initiatorTurns, e.nextSide]).toEqual(["open", 1, "initiator"]);
+    expect((await db.query("select interrupted from agent_runs where id = $1", [st.run])).rows[0]!.interrupted).toBe("errand_ended");
+  };
+
+  test("lifted, a step handed to the post without its checks (no StepPost) posts nothing and claims nothing", async () => {
+    const { st } = await admitted("nocheck", (real) => real);
+    expect(await post(st)).toEqual({ refused: "errand_ended" });
+    await unposted(st);
+  });
+
+  test("lifted, a StepPost whose basis is not the one written with the run's admission posts nothing", async () => {
+    for (const [tag, stored] of [["otherbasis", () => "0".repeat(64)], ["nobasis", () => null]] as const) {
+      const { st, real } = await admitted(tag, stored);
+      expect(await post(st, { basis: real, revision: 1, text: "那周六中午？", verdict: "clean" })).toEqual({ refused: "errand_ended" });
+      await unposted(st);
+    }
+  });
+
+  test("lifted, the same step with its checks and its admitted basis posts", async () => {
+    const { st, real } = await admitted("checked", (r) => r);
+    const posted = await post(st, { basis: real, revision: 1, text: "那周六中午？", verdict: "clean" });
+    expect(posted !== null && "message" in posted).toBe(true);
+    expect(await xMessages(st.s, st.x)).toEqual([ALWAYS.opening, "那周六中午？"]);
   });
 });
 

@@ -3,7 +3,7 @@ import { lockAccount } from "../accounts/store.ts";
 import type { Config } from "../config.ts";
 import type { Change } from "../conversations/events.ts";
 import { currentMembership, lockConversation, VISIBLE_JOIN } from "../conversations/store.ts";
-import { basisHash, effectiveTurns, lockContacts, lockForPost, lockMemoryOf, queueClamp, type Built } from "../errands/basis.ts";
+import { basisHash, BUILT, effectiveTurns, lockContacts, lockForPost, lockMemoryOf, queueClamp, type Built } from "../errands/basis.ts";
 import { oweFinals, postTurn, type TurnPosted } from "../errands/engine.ts";
 import { guardHit, guardState } from "../errands/guard.ts";
 import { claimTurn, endClosed, endErrand, lockErrand } from "../errands/store.ts";
@@ -726,6 +726,12 @@ async function errandRefusal(
     await mark("errand_ended");
     return { refused: "errand_ended" };
   }
+  // R2 fix round 1, finding 1: once steps are built a step posts ONLY as D6 says — handed its checks (`StepPost`: the guard and `reveals` run
+  // on its text) and posted under basis.ts's order (above). A step without them (any caller but the port's lifted step) posts nothing.
+  if (run.errand_step === "step" && (built ?? BUILT).steps && step === undefined) {
+    await mark("errand_ended");
+    return { refused: "errand_ended" };
+  }
   if (!config.errands.enabled || !config.social.enabled || (e.targetOwnerId !== e.ownerId && !config.errands.crossOwner)) {
     await mark("access_ended");
     return { refused: "access_ended", ended: { errandId: e.id, ended: await endErrand(t, e.id, "unavailable", { cause: "switch" }) } };
@@ -762,6 +768,12 @@ async function errandRefusal(
     if (e.state !== "open" || e.nextSide !== side || turns !== run.errand_turn - 1 || e.revision !== run.errand_revision || e.threadSeq !== Number(run.errand_thread_seq)) {
       await mark("errand_ended");
       return { refused: "errand_ended", stale: true };
+    }
+    // (Fix round 1, finding 1: the basis handed in must be the one written with the run's admission, `errand_basis` — else nothing.)
+    const admitted = await t.query<{ basis: string | null }>("select errand_basis as basis from agent_runs where id = $1", [runId]);
+    if (admitted.rows[0]?.basis !== step.basis) {
+      await mark("errand_ended");
+      return { refused: "errand_ended" };
     }
     const held = await guardState(t, errandId, step.revision);
     if (basisHash(held) !== step.basis) {
