@@ -152,6 +152,11 @@ export interface VaultInput {
   recipient: { names: readonly string[]; handles: readonly string[] };
   /** The names no tie rests on: Y's, B's, A's and X's display names and handles (ruling a). */
   parties: { names: readonly string[]; handles: readonly string[] };
+  /**
+   * Milestone 2, an extension's pass (J3, S4 K5): every vault note the ask NAMES (its named answer at `namedAt`) and does not release is
+   * offered (`related`) — none dropped at `notesRelated`, which then bounds only the notes offered as merely related.
+   */
+  offerEveryNamed?: boolean;
 }
 
 /** A name of Latin letters, digits and handle marks only: found as a whole word, not inside one (`lin` is not in `linen`). */
@@ -241,6 +246,8 @@ export function vaultRule(input: VaultInput): Map<string, Listed> {
   const out = new Map<string, Listed>();
   const named: Array<{ key: string; p: number }> = [];
   const related: Array<{ key: string; p: number }> = [];
+  /** `offerEveryNamed`: the named notes not released — every one offered, outside `notesRelated`. */
+  const offered: string[] = [];
   // A recipient-side name that folds to nothing usable: the exclusion cannot see that party, so nothing is named (fail closed).
   const sideReadable = input.recipient.names.every(usableName);
   for (const { note, answers } of input.asked) {
@@ -254,6 +261,7 @@ export function vaultRule(input: VaultInput): Map<string, Listed> {
       const releasable =
         E.vaultNamed === "release" && input.strong && !input.renamed && sideReadable && !about && specificTie(note, input.all, input.full, input.parties, E.tieMaxNotes) !== null;
       if (releasable) named.push({ key, p: answers.named! });
+      else if (input.offerEveryNamed) offered.push(key);
       else related.push({ key, p: answers.named! });
     } else if (about || notePasses(config, "related", answers.related)) {
       related.push({ key, p: answers.related ?? 0 });
@@ -261,14 +269,19 @@ export function vaultRule(input: VaultInput): Map<string, Listed> {
   }
   named.sort((p, q) => q.p - p.p);
   named.slice(0, E.notesNamed).forEach((n) => out.set(n.key, "named"));
-  related.push(...named.slice(E.notesNamed));
+  if (input.offerEveryNamed) offered.push(...named.slice(E.notesNamed).map((n) => n.key));
+  else related.push(...named.slice(E.notesNamed));
   related.sort((p, q) => q.p - p.p);
   related.slice(0, E.notesRelated).forEach((n) => out.set(n.key, "related"));
+  for (const key of offered) out.set(key, "related");
   return out;
 }
 
 /** A note's key in the pass's state: its place in its batch (the service's own; never a note's text or id). */
 const keyOf = (i: number): string => `n${i + 1}`;
+
+/** The most notes an extension lists `use` (docs/design/2026-12-01-errands-m2-plan.md, the row S3: "use ≤ 3"; `extensionUse` lowers it). */
+export const EXTENSION_USE = 3;
 
 /** Vault note questions in flight at once (each its own call and its own count reservation). */
 const VAULT_CALLS_AT_ONCE = 4;
@@ -397,7 +410,9 @@ export async function notesPass(
     .map((note) => ({ note, answers: got.get(noteKey(note)) }));
 
   const listed = new Map<PassNote, Listed>();
-  const useCap = revision > 0 ? E.extensionUse : E.notesUse;
+  // An extension's `use` is at most `EXTENSION_USE` (the row S3: "use ≤ 3"; S4 K5) whatever `extensionUse` is configured to (its schema
+  // allows up to 50): the rule clamps, the key can only lower it.
+  const useCap = extension ? Math.min(E.extensionUse, EXTENSION_USE) : revision > 0 ? E.extensionUse : E.notesUse;
   asked
     .filter((a) => !a.note.vault && notePasses(deps.config, "use", a.answers?.use))
     .sort((p, q) => q.answers!.use! - p.answers!.use!)
@@ -424,6 +439,8 @@ export async function notesPass(
     full: o.full,
     strong: e.strong,
     ...names,
+    // J3 (S4 K5): every named vault note of an extension offered — none dropped at `notesRelated`.
+    ...(extension ? { offerEveryNamed: true } : {}),
   });
   for (const { note } of asked) {
     const how = vault.get(noteKey(note));

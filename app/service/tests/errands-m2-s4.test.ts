@@ -6,6 +6,8 @@ import type { Db } from "../src/db.ts";
 import type { Built } from "../src/errands/basis.ts";
 import { bumpCard, cardPushKey, deliver, markCardPush, ownerCardOf, type DeliverDeps } from "../src/errands/deliver.ts";
 import { acceptExtension, type ExtensionDeps } from "../src/errands/extension.ts";
+import { NAMED_QUESTION } from "../src/errands/judge.ts";
+import { extensionPass, type NotesDeps } from "../src/errands/notes.ts";
 import { addDelivery, addExtension, claimTurn, passExtension, readErrand, refuseOwed } from "../src/errands/store.ts";
 import { exactTs } from "../src/memory/write.ts";
 import { Hub } from "../src/sync/hub.ts";
@@ -13,7 +15,7 @@ import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
-import { scriptedJudge } from "./helpers/judge.ts";
+import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
 
 /**
@@ -261,5 +263,64 @@ describe("K4: the extension's post at the fuse", () => {
     expect(await acceptExtension(extDeps(), s.runId, "我主人说 5 月 2 号到 6 号都有空")).toBe("posted");
     expect((await readErrand(db, s.errand.id))!).toMatchObject({ state: "open", initiatorFuse: 19, nextSide: "target" });
     expect(await count("agent_runs where errand_id = $1 and agent_id = $2 and errand_step = 'answer'", [s.errand.id, s.y])).toBe(1);
+  });
+});
+
+// ---------- K5 (S3 re-review #8): an extension's pass offers EVERY vault note the ask names (no list cap drops one), and its `use` is at
+// most 3 whatever `extensionUse` is configured to.
+
+/** The script of an extension's pass: `use` by text, the vault note question by text (a choice), RELATED by text. */
+const passScript =
+  (o: { use: (t: string) => number | undefined; related?: (t: string) => number | undefined; vault?: (t: string) => Record<string, number> | undefined }) =>
+  (state: string, questions: readonly { key: string }[]): ScriptedAnswers => {
+    const out: ScriptedAnswers = {};
+    if (state.startsWith("{")) {
+      const notes = (JSON.parse(state) as { notes: Record<string, string> }).notes;
+      for (const q of questions) {
+        const [question, key] = q.key.split("_") as [string, string];
+        const p = question === "use" ? o.use(notes[key]!) : o.related?.(notes[key]!);
+        if (p !== undefined) out[q.key] = p;
+      }
+      return out;
+    }
+    const v = o.vault?.(state.slice(state.lastIndexOf("\n") + 1));
+    if (v !== undefined) out[NAMED_QUESTION.key] = v;
+    return out;
+  };
+const pointed = (p: number): Record<string, number> => Object.fromEntries(Object.keys(NAMED_QUESTION.options).map((k) => [k, k === "pointed" ? p : k === "unrelated" ? 1 - p : 0]));
+async function note(text: string, vault = false): Promise<string> {
+  return (await db.query<{ id: string }>("insert into owner_notes (owner_id, text, vault, vault_by) values ($1, $2, $3, 'auto') returning id", [a.id, text, vault])).rows[0]!.id;
+}
+const listed = async (errandId: string) =>
+  (await db.query<{ note_id: string; how: string; revision: number }>("select note_id, how, revision from errand_notes where errand_id = $1 order by how, note_id", [errandId])).rows;
+/** An open thread whose extension is staged at R + 1 from A's words `text`. */
+async function staged(text: string): Promise<SeededErrand> {
+  const s = await delivered();
+  await db.query("update errands set notes_revision = 0 where id = $1", [s.errand.id]);
+  const seq = Number((await db.query<{ seq: string }>("update conversations set seq = seq + 1 where id = $1 returning seq::text", [s.own])).rows[0]!.seq);
+  await db.query("insert into messages (conversation_id, seq, sender_id, kind, body) values ($1, $2, $3, 'text', $4::jsonb)", [s.own, seq, a.id, JSON.stringify({ text })]);
+  await db.tx((t) => addExtension(t, { errandId: s.errand.id, revision: 1, callSeqs: [seq], reportId: null }));
+  return s;
+}
+const notesDeps = (c: Config = config()): NotesDeps => ({ db, judge, config: c, log, built: LIFTED });
+
+describe("K5: the extension's pass — every named vault note offered, use ≤ 3", () => {
+  test("seven vault notes named (notesRelated 5): all seven offered on the vault card of R + 1, none dropped", async () => {
+    const s = await staged("告诉他我旅行要注意的事");
+    const named: string[] = [];
+    for (let i = 1; i <= 7; i++) named.push(await note(`旅行注意 ${i}`, true));
+    judge.answer(passScript({ use: () => undefined, related: () => 0.1, vault: () => pointed(0.95) }));
+    expect(await extensionPass(notesDeps(config({ notesRelated: 5 })), s.errand.id, 1)).toBe("done");
+    const got = await listed(s.errand.id);
+    expect(got.filter((r) => r.how === "related").map((r) => r.note_id).sort()).toEqual([...named].sort());
+    expect(got.every((r) => r.revision === 1)).toBe(true);
+  });
+
+  test("extensionUse configured 4 (above the rule's 3), five notes pass `use`: three listed `use`", async () => {
+    const s = await staged("告诉他我喜欢吃的菜");
+    for (let i = 1; i <= 5; i++) await note(`喜欢的菜 ${i}`);
+    judge.answer(passScript({ use: (t) => (t.startsWith("喜欢的菜") ? 0.9 : undefined) }));
+    expect(await extensionPass(notesDeps(config({ extensionUse: 4 })), s.errand.id, 1)).toBe("done");
+    expect((await listed(s.errand.id)).filter((r) => r.how === "use")).toHaveLength(3);
   });
 });
