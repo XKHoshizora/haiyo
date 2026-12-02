@@ -50,6 +50,30 @@ describe("the site's worker passes an external Agent's run by", () => {
     await db.query("update agent_runs set status = 'cancelled', finished_at = now() where id = any($1::uuid[])", [[x, s]]);
   });
 
+  it("an owner's external runs RUNNING (the product's slots, §4.4) take none of the site's slots: the owner's in-site run is claimed beside as many as the site's numbers (fix round 1, I8)", async () => {
+    const x = await agentOf("external");
+    const s = (await mustCreateAgent(app, x.owner)) as { id: string; conversationId: string };
+    await db.query("update agents set model_source = 'site', site_model_id = 'fast', provider_id = null, provider_model = null where principal_id = $1", [s.id]);
+    const busy: string[] = [];
+    for (let i = 0; i < Math.max(app.deps.config.agentMaxConcurrentRuns, app.deps.config.agentMaxConcurrentOthersRuns); i++) {
+      // (One active run per Agent and conversation: each running run another external Agent of the owner's.)
+      const e = (await mustCreateAgent(app, x.owner)) as { id: string; conversationId: string };
+      await db.query("update agents set producer = 'external', model_source = null, site_model_id = null, provider_id = null, provider_model = null where principal_id = $1", [e.id]);
+      const { rows } = await db.query<{ id: string }>(
+        `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, lane, caller_id, triggered_by, started_at)
+         values ('reply', $1, $2, $3, 'running', 'others', $3, 'human', now()) returning id`,
+        [e.conversationId, e.id, x.owner.id],
+      );
+      busy.push(rows[0]!.id);
+    }
+    const { rows } = await db.query<{ id: string }>(
+      `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, lane, caller_id, triggered_by) values ('reply', $1, $2, $3, 'queued', 'others', $3, 'human') returning id`,
+      [s.conversationId, s.id, x.owner.id],
+    );
+    expect((await app.agentPort.claimNext())?.id).toBe(rows[0]!.id);
+    await db.query("update agent_runs set status = 'cancelled', finished_at = now() where id = any($1::uuid[])", [[...busy, rows[0]!.id]]);
+  });
+
   it("start-up recovery leaves an external running run as it is; an in-site one is recovered", async () => {
     const x = await runOf(await agentOf("external"), "running");
     const s = await runOf(await agentOf("site"), "running");

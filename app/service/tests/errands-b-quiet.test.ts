@@ -155,6 +155,16 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     " q.purpose = ? and",
     "external Agents S1: the claim never takes an external Agent's run (agent_runs.producer, migration 086) — its product produces the reply",
   ],
+  [
+    "x.status = ? and x.producer = ?) < $1",
+    "x.status = ?) < $1",
+    "external Agents S1 fix round 1 (I8): the claim's count of the owner's running runs is of site runs — an external run running takes its product's slot, none of the site's",
+  ],
+  [
+    "x.lane <> ? and x.producer = ?) < $2",
+    "x.lane <> ?) < $2",
+    "external Agents S1 fix round 1 (I8): the same for the count of the owner's running runs for others",
+  ],
 ];
 // Integration part 2, seam 7 (measured on the integrated tree, both lanes merged, 2026-11-29): the eight scenarios make exactly 070c83b's
 // statements, locks and shapes with no entry more — lane A's rewordings (A10's `notReport`, A13a's endings select, A13b's `mine`, fix round

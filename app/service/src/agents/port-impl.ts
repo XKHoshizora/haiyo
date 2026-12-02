@@ -997,7 +997,8 @@ export class DbAgentPort implements AgentPort {
    * run's flags afresh. A first claim is announced (`announce`) and its wait logged (`run_wait_ms`, once per reply); a
    * reply claimed again after it was held back is told to its owner alone — the other members of a group, who were told it
    * is replying, are told nothing more. An external Agent's run (`producer` `external`, migration 086: its owner's product produces the
-   * reply) is never claimed: its admission step is `admitExternalRun`, its delivery the External hub's (S2).
+   * reply) is never claimed: its admission step is `admitExternalRun`, its delivery the External hub's (S2) — and, running, it takes none
+   * of the site's slots (its product's are its own, §4.4: S1 fix round 1, I8), so the owner's running counts here are of site runs.
    */
   async claimNext(): Promise<RunTicket | null> {
     const { config } = this.deps;
@@ -1032,9 +1033,9 @@ export class DbAgentPort implements AgentPort {
           where q.status = 'queued' and q.purpose = 'reply' and q.producer = 'site'
             and (q.not_before is null or q.not_before <= $7::timestamptz)
             and ($8::boolean or not exists (select 1 from conversations sc where sc.id = q.conversation_id and sc.type = 'agent_social'))
-            and (select count(*) from agent_runs x where x.owner_id = q.owner_id and x.status = 'running') < $1
+            and (select count(*) from agent_runs x where x.owner_id = q.owner_id and x.status = 'running' and x.producer = 'site') < $1
             and (q.lane = 'own'
-              or (select count(*) from agent_runs x where x.owner_id = q.owner_id and x.status = 'running' and x.lane <> 'own') < $2)
+              or (select count(*) from agent_runs x where x.owner_id = q.owner_id and x.status = 'running' and x.lane <> 'own' and x.producer = 'site') < $2)
             and not ${waiting("q")}
             and not exists (select 1 from agent_runs o where ${olderMarkSql("o", "q")} and ${sharesWithQ})
           order by q.created_at, q.id
