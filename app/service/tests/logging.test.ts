@@ -112,6 +112,20 @@ describe("request logging", () => {
     // The sender's lookup (multiattach step 0): its last segment is a key the client minted, kept out of the log as `[key]`.
     expect(redactUrl("/api/conversations/abc/sent/k3J-x?y=1", "/api/conversations/:id/sent/:clientTxn")).toBe("/api/conversations/abc/sent/[key]?[redacted]");
     expect(redactUrl("/api/conversations/abc/sent/k3J-x", "/api/conversations/:id/sent/:clientTxn")).toBe("/api/conversations/abc/sent/[key]");
+    // T4 part 3, item 6: a path under the lookup's prefix that matched no route (a 404) is logged by its pattern too — never its key.
+    expect(redactUrl("/api/conversations/abc/sent/k3J-x/more")).toBe("/api/conversations/abc/sent/[key]");
+    expect(redactUrl("/api/conversations/abc/sent/k3J-x/more?y=1")).toBe("/api/conversations/abc/sent/[key]?[redacted]");
+    expect(redactUrl("/api/conversations/abc/sent/k3J-x")).toBe("/api/conversations/abc/sent/[key]");
+    expect(redactUrl("/api/conversations/abc/sent")).toBe("/api/conversations/abc/sent");
+  });
+
+  it("never writes a retry key under the lookup's prefix that matched no route (T4 part 3, item 6)", async () => {
+    const [a] = [await signUp(app, "dorb")];
+    const agent = (await mustCreateAgent(app, a)) as { conversationId: string };
+    lines.length = 0;
+    expect((await api(app, a, "GET", `/api/conversations/${agent.conversationId}/sent/lookupKey-Unmatched/extra`)).status).toBe(404);
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.join("")).not.toContain("lookupKey");
   });
 
   it("never writes a looked-up send's key: the sender's lookup is logged as its pattern, found or not (multiattach step 0)", async () => {

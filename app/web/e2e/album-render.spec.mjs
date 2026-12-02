@@ -8,8 +8,13 @@ import { test, expect } from "./support/fixtures.mjs";
 import { befriend, signInApi, uniq } from "./support/accounts.mjs";
 import { agentMessagesWith, listRow, messageList, messagesWith, openChat, rail, searchEverywhere } from "./support/app.mjs";
 import { albumHint, legacyAnswer, storeAgentReply, storeAlbum, storeOneFile, uploadApi } from "./support/albums.mjs";
+import { REMOTE } from "./support/env.mjs";
 import { png } from "./support/files.mjs";
 import { agentApi } from "./support/tools.mjs";
+
+// Local mode only, decided before any test seeds anything: remotely (E2E_REMOTE_ALL=1 runs untagged specs) no account is made and no
+// file uploaded only for the database helper to refuse afterwards (T4 part 3, item 6).
+test.skip(REMOTE, "stores albums straight in the suite's database (support/albums.mjs): local mode only");
 
 const PHONE_360 = { viewport: { width: 360, height: 780 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 };
 const PHONE_402 = { viewport: { width: 402, height: 874 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 };

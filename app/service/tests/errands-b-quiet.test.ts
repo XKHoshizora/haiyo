@@ -168,6 +168,14 @@ const MULTIATTACH_KNOWN: ReadonlyArray<readonly [now: string, before: string, wh
     "multiattach T1 (S6): searchRows returns every file's id and name (attachmentsSql) in place of the one attachment",
   ],
   ["or message_file_names(m.body) ilike $", "or ((m.body -> ?) ->> ?) ilike $", "multiattach T1 (S5): the names are matched through 081's message_file_names"],
+  [
+    `conversation_type, ${shapeOf(`coalesce((m.body ->> 'text') ilike $3 escape '\\', false) as text_matched,
+            (select coalesce(jsonb_agg(f ->> 'id' order by o), '[]'::jsonb)
+               from jsonb_array_elements(${attachmentsSql("m")}) with ordinality as af (f, o)
+              where (f ->> 'name') ilike $3 escape '\\') as matched_files`)}`,
+    "conversation_type",
+    "multiattach T4 part 3 item 6: the search tool's statement also says what it matched of each row (searchRows `matched`), read-only",
+  ],
   // T2, agents/context.ts `loadPage`: the context's page read.
   [
     ` as text, ${shapeOf(attachmentsSql("m"))} as attachments,`,

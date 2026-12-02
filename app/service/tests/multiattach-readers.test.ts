@@ -165,6 +165,21 @@ describe("an Agent's search", () => {
     const two = (await search(agent.id, owner.id, conv, "TWO-zq8")).results;
     expect(two.map((r) => [r.files.map((f: any) => f.name), "moreFiles" in r, "file" in r])).toEqual([[["a.png", "b.png"], false, false]]);
   });
+
+  // T4 part 3, item 6 (review minor 7): which files hold the words is what the statement matched (`matched_files`), as Elsewhere has it —
+  // never JavaScript's case folding, for which ſ is s.
+  it("the file the search matched leads, never one only JavaScript's folding finds (ſ for s)", async () => {
+    const owner = await signUp(app, "olga");
+    const agent = (await mustCreateAgent(app, owner)) as { id: string; conversationId: string };
+    const conv = agent.conversationId;
+    const names = ["ſales-zq9-1.txt", "ſales-zq9-2.txt", "ſales-zq9-3.txt", "sales-zq9.pdf"];
+    const files: AttachmentRef[] = names.map((name, k) => ({ id: `0b200000-0000-4000-8000-00000000000${k}`, name, size: 1, inline: false }));
+    await album(owner, conv, files, "");
+    expect(/sales-zq9/iu.test("ſales-zq9-1.txt")).toBe(true);
+    const { output, scope } = await searchIn(agent.id, owner.id, conv, "sales-zq9");
+    expect(output.results.map((r) => [r.files.map((f: any) => f.name), r.moreFiles])).toEqual([[["sales-zq9.pdf", names[0], names[1]], 1]]);
+    expect(scope.refs.fileOf(output.results[0].files[0].ref)).toBe(files[3]!.id);
+  });
 });
 
 describe("found elsewhere: a whisper's hit on an album", () => {

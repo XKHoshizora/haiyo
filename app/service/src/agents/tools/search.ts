@@ -1,6 +1,6 @@
 import type { Tx } from "../../db.ts";
 import type { MessageRef } from "../../messages/lookups.ts";
-import { inSearchBudget, searchRows, type SearchRow } from "../../messages/search.ts";
+import { inSearchBudget, searchRows, type MatchedSearchRow } from "../../messages/search.ts";
 import { cutToWeight, lastToWeight, weight } from "../../metering/tokens.ts";
 import type { ToolSpec } from "../../models/gateway.ts";
 import { askerLine } from "../context.ts";
@@ -189,18 +189,20 @@ interface Result {
 }
 
 /**
- * An album's files as a result lists them: those whose name holds `term` first (the one a search by a file's name found leads), then the
+ * An album's files as a result lists them: those whose name the search matched first (`matched`: their ids, the statement's
+ * `matched_files` — never JavaScript's case folding; T4 part 3, item 6), so the one a search by a file's name found leads; then the
  * others, each group in the sender's order; at most `RESULT_FILES_MAX`, and how many are left out.
  */
-export function listedFiles<F extends { name: string }>(files: readonly F[], term: string): { listed: F[]; more: number } {
-  const matched = files.filter((f) => matchAt(f.name, term) >= 0);
-  const listed = [...matched, ...files.filter((f) => !matched.includes(f))].slice(0, RESULT_FILES_MAX);
+export function listedFiles<F extends { id: string }>(files: readonly F[], matched: readonly string[]): { listed: F[]; more: number } {
+  const hit = files.filter((f) => matched.includes(f.id));
+  const listed = [...hit, ...files.filter((f) => !hit.includes(f))].slice(0, RESULT_FILES_MAX);
   return { listed, more: files.length - listed.length };
 }
 
 /** What the search read in its transaction. */
 interface Found {
-  rows: SearchRow[];
+  /** With what the statement matched of each (`matched_files`), so an album's matched files lead (`listedFiles`). */
+  rows: MatchedSearchRow[];
   /** In a group: whether everyone the reply answers is the Agent's owner (rule 3's hint). */
   ownerAsked: boolean;
 }
@@ -297,7 +299,7 @@ async function look(t: Tx, deps: ToolDeps, scope: RunScope, o: { term: string; f
   // match itself (item E). Left out in the same statement, so the page and `more` count what is left.
   const answering = { runId: scope.id, conversationId: scope.conversationId, shownFrom: scope.shownFrom ?? null };
   // Never an errand's report (`withoutReports`): a report is inert and in no Agent search (errands B3, T9).
-  const rows = await searchRows(t, scope.agentId, { conversationIds, ...o, timeZone: deps.config.siteTimezone, window, answering, withoutReports: true, limit: SEARCH_RESULTS_MAX + 1 });
+  const rows = await searchRows(t, scope.agentId, { conversationIds, ...o, timeZone: deps.config.siteTimezone, window, answering, withoutReports: true, matched: true, limit: SEARCH_RESULTS_MAX + 1 });
   let ownerAsked = false;
   if (scope.place === "group" && rows.length === 0) {
     const asked = await t.query<{ only: boolean | null }>("select coalesce(asker_ids, '{}') = array[$2::uuid] as only from agent_runs where id = $1", [scope.id, scope.ownerId]);
@@ -331,7 +333,7 @@ function fit(found: Found, deps: ToolDeps, scope: RunScope, term: string): { res
     // A one-file message's file (`file`, as before albums); an album's (`files`, matched first, at most RESULT_FILES_MAX, `moreFiles`).
     const all = row.attachments.map((f) => ({ id: f.id, name: clean(f.name) }));
     const file = all.length === 1 ? all[0]! : null;
-    const { listed, more: moreFiles } = all.length > 1 ? listedFiles(all, term) : { listed: [], more: 0 };
+    const { listed, more: moreFiles } = all.length > 1 ? listedFiles(all, row.matched_files) : { listed: [], more: 0 };
     const result: Result = {
       ref: scope.refs.token(WIDEST_MESSAGE),
       ...(elsewhere ? { where: oneLine(clean(cleanText(row.title ?? ""))) || NO_GROUP_TITLE } : {}),

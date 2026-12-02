@@ -347,8 +347,8 @@ export function redactUrl(url: string, route?: string): string {
     const cut = path.lastIndexOf("/");
     return `${path.slice(0, cut)}/${last}${q < 0 ? "" : redacted.slice(q)}`;
   }
-  // (Any other path under the attachments prefix, a 404: by its pattern.)
-  return redacted.replace(/^(\/api\/attachments\/[^/?]+)\/[^?]*/, "$1/[name]");
+  // (Any other path under the attachments prefix, or under the lookup's — a 404 — by its pattern: never a name, never a retry key.)
+  return redacted.replace(/^(\/api\/attachments\/[^/?]+)\/[^?]*/, "$1/[name]").replace(/^(\/api\/conversations\/[^/?]+\/sent)\/[^?]*/, "$1/[key]");
 }
 
 /** Fastify's default request serializer, minus the query string and a file name. */
