@@ -1698,13 +1698,13 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       waiting.length = 0;
       uploading = 0;
       slotEpoch += 1;
-      // Staged chips go with the model (`resetKeepingDrafts`): their uploads end, their files and thumbnails are let go. An unsent
-      // album keeps its files, as an unsent file does (a retry after start may need them).
+      // Staged chips go with the model (`resetKeepingDrafts`): their uploads end, their files and thumbnails are let go — an unsent
+      // album's too (§5: sign-out releases every File and object URL; fix round 1, F1). Its entry stays (the model drops its previews);
+      // 重试 sends the same ids, and a file that expired meanwhile can no longer go up again by itself.
       for (const key of [...stagedJobs.keys()]) stopChipJob(key);
       for (const controller of keptUploads) controller.abort();
       keptUploads.clear();
-      const kept = new Set(Object.values(getModel().pending).flatMap((p) => (p.attachments ?? []).map((a) => a.key)));
-      for (const key of [...stagedFiles.keys()]) if (!kept.has(key)) releaseFile(key);
+      for (const key of [...stagedFiles.keys()]) releaseFile(key);
     },
   };
 }

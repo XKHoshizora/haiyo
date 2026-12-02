@@ -1169,7 +1169,11 @@ export function setDraft(state, conversationId, text, mentions = []) {
  */
 export function resetKeepingDrafts(state) {
   const pending = {};
-  for (const [k, p] of Object.entries(state.pending)) pending[k] = p.status === "sending" ? failedEntry(p, { code: "network_error" }) : p;
+  for (const [k, p] of Object.entries(state.pending)) {
+    const kept = p.status === "sending" ? failedEntry(p, { code: "network_error" }) : p;
+    // An album's previews were object URLs, revoked at sign-out (actions.js `reset`): none is kept (fix round 1, F1).
+    pending[k] = kept.attachments ? { ...kept, attachments: kept.attachments.map((a) => (a.thumb ? { ...a, thumb: null } : a)) } : kept;
+  }
   return { ...initial(), owner: state.owner, drafts: state.drafts, pending };
 }
 
