@@ -1,5 +1,6 @@
 import pg from "pg";
 import { describe, expect, it } from "vitest";
+import { profileOf } from "../../src/agents/external/profile.ts";
 import type { RunTicket } from "../../src/agents/runtime/port.ts";
 import { signUp, type Actor } from "../helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "../helpers/agents.ts";
@@ -110,5 +111,41 @@ describe("the shared admission step of an external run (admitExternalRun)", () =
       ),
     ).toEqual([{ status: "queued", source: "external", billing: "key", admitted: true }]);
     expect((await db.query("select 1 from call_refusals where conversation_id = $1", [s])).rowCount).toBe(0);
+  });
+});
+
+describe("the plan of an external run (planRun with the product's profile)", () => {
+  it("plans the queued run as an in-site one is planned — the system text and the owner's words as its last turn — and changes nothing of the run; then admitted on that plan", async () => {
+    const owner = await person();
+    const x = await externalAgent(owner);
+    await db.query("update agents set persona = 'A careful helper.' where principal_id = $1", [x.id]);
+    const seq = await said(x.conversationId, owner.id, "明天提醒我买牛奶");
+    const run = await queued(x, owner.id, x.conversationId, owner.id, seq);
+    await db.query("update agent_runs set lane = 'own' where id = $1", [run.id]);
+    const planned = await app.agentPort.planRun(run, profileOf("claude_code"));
+    if (!planned.planned) throw new Error(`not planned: ${JSON.stringify(planned.end)}`);
+    expect(planned.admit).toEqual({ covers: seq, social: null });
+    expect(planned.system.length).toBeGreaterThan(0);
+    expect(JSON.stringify(planned.messages.at(-1))).toContain("明天提醒我买牛奶");
+    expect(
+      await fresh<{ status: string; source: string | null; admitted: boolean; settled: boolean }>(
+        "select status, source, admitted_at is not null as admitted, exists (select 1 from usage_records u where u.run_id = r.id) as settled from agent_runs r where id = $1",
+        [run.id],
+      ),
+    ).toEqual([{ status: "queued", source: null, admitted: false, settled: false }]);
+    expect(await app.agentPort.admitExternalRun(run, planned.admit)).toMatchObject({ admitted: true, billing: "key" });
+  });
+
+  it("a run that ends at its plan (its Agent paused) is ended from queued in that transaction, never thrown: a second connection reads it", async () => {
+    const owner = await person();
+    const x = await externalAgent(owner);
+    const seq = await said(x.conversationId, owner.id, "在吗");
+    const run = await queued(x, owner.id, x.conversationId, owner.id, seq);
+    await db.query("update agent_runs set lane = 'own' where id = $1", [run.id]);
+    await db.query("update agents set paused = true where principal_id = $1", [x.id]);
+    expect(await app.agentPort.planRun(run, profileOf("codex"))).toEqual({ planned: false, end: { status: "cancelled", error: "agent_paused" } });
+    expect(await fresh<{ status: string; error: string | null; finished: boolean }>("select status, error, finished_at is not null as finished from agent_runs where id = $1", [run.id])).toEqual([
+      { status: "cancelled", error: "agent_paused", finished: true },
+    ]);
   });
 });

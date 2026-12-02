@@ -47,7 +47,8 @@ import {
   type Speaker,
 } from "./context.ts";
 import { maxCallsOf } from "./replay.ts";
-import type { WithExternal } from "./external/authority.ts";
+import type { WithExternal, WithStanding } from "./external/authority.ts";
+import type { ExternalProfile } from "./external/profile.ts";
 import { admitExternal, type Billing } from "./external/admit.ts";
 import { standingSql } from "./external/kind.ts";
 import { settleWaitingRun } from "./external/waiting.ts";
@@ -523,6 +524,53 @@ export interface ExternalAdmitPlan {
 }
 /** What the admission step did: admitted on `billing` (the run still `queued`, for its offer), or ended (`end`, recorded and told). */
 export type ExternalAdmitted = { admitted: true; billing: Billing } | { admitted: false; end: RunEnd };
+/**
+ * External Agents (S1): an external run's plan (`DbAgentPort.planRun`) — what its admission step writes (`admit`), and what its product is
+ * served (S2): the system text, the turns, the run's mark — or how it ended at its plan (`end`, recorded and announced).
+ */
+export type ExternalPlanned =
+  | { planned: true; admit: ExternalAdmitPlan; system: string; messages: BuiltContext["messages"]; mark: string | null }
+  | { planned: false; end: RunEnd };
+
+/**
+ * External Agents (S1, design §3.2): what the plan reads of the model it is planned for — its room (`contextTokens`), its output limit
+ * (`call.maxOutputTokens`) and whether it is shown images and PDFs (`vision`, `pdf`). A site model (`Resolved`) and an external Agent's
+ * product profile (agents/external/profile.ts `ExternalProfile`) both are.
+ */
+export interface Plannable {
+  contextTokens: number;
+  vision: boolean;
+  pdf: boolean;
+  call: { maxOutputTokens: number };
+}
+/**
+ * Where `planIn` reads its model: `resolve` it (null: none — `model_gone`), its learned ratio and that ratio's key, and whether it may be
+ * offered tools. `site`: a site model's source (only it plans an errand's opening or report).
+ */
+interface PlanSource<M extends Plannable> {
+  site: boolean;
+  resolve(t: Tx, agent: AgentRow, level: AgentRow["reasoning"]): Promise<M | null>;
+  ratio(t: Tx, m: M): Promise<{ key: string; ratio: number }>;
+  tools(m: M): boolean;
+}
+/** An external run's plan source: its product's profile, at ratio 1 (nothing is learned of a model the site cannot see), offered no tools. */
+const profileSource = (profile: ExternalProfile): PlanSource<ExternalProfile> => ({
+  site: false,
+  resolve: async () => profile,
+  ratio: async () => ({ key: "", ratio: 1 }),
+  tools: () => false,
+});
+/**
+ * The plan's model as context.ts `loadContext` types it (`Pick<Resolved, …"call">`): it reads only `call.maxOutputTokens` of the call
+ * (written need, S1: narrow that parameter to `Plannable` and drop this).
+ */
+const asPlanned = (m: Plannable): Pick<Resolved, "contextTokens" | "vision" | "call"> => m as unknown as Pick<Resolved, "contextTokens" | "vision" | "call">;
+/** An errand's opening or report is planned by a site model's source only (an external Agent has none in S1: no tools, no `ask_agent`). */
+function siteOnly<M extends Plannable>(source: PlanSource<M>, plan: () => Promise<{ end: RunEnd } | FirstPlan>): Promise<{ end: RunEnd } | FirstPlanOf<M>> {
+  if (!source.site) throw new Error("planRun: an external Agent's errand opening or report is not planned in S1");
+  // A site source's model is `Resolved`: the plan is the one `FirstPlanOf<M>` names.
+  return plan() as unknown as Promise<{ end: RunEnd } | FirstPlanOf<M>>;
+}
 
 /** What `begin`'s first step plans (`beginOnce`; an errand's opening: `openingPlan`), for its third to admit. */
 interface FirstPlan {
@@ -543,6 +591,8 @@ interface FirstPlan {
   /** A social run: the notes it was shown, to be written to the run with its admission (B7c). */
   social: { shown: readonly ShownNote[] } | null;
 }
+/** The first step's plan for a model of kind `M` (`planIn`): a site model's is `FirstPlan`. */
+type FirstPlanOf<M extends Plannable> = Omit<FirstPlan, "resolved"> & { resolved: M };
 
 /**
  * What a transaction did of errands, for after commit (`DbAgentPort.afterErrand`): `errandId` the errand an ending ended (`ended`, what
@@ -735,6 +785,16 @@ export class DbAgentPort implements AgentPort {
    */
   private readonly flags = new Map<string, RunFlags>();
   private wakeWorker: () => void = () => {};
+  /** An in-site run's plan source (`planIn`): its resolved model (`resolveModel`), its learned ratio (`ratioKey`, `readRatio`), `Resolved.tools`. */
+  private readonly siteModel: PlanSource<Resolved> = {
+    site: true,
+    resolve: (t, agent, level) => resolveModel(t, this.deps.config, { ...agent, reasoning: level }),
+    ratio: async (t, m) => {
+      const key = ratioKey(m);
+      return { key, ratio: await readRatio(t, key) };
+    },
+    tools: (m) => m.tools,
+  };
 
   constructor(private readonly deps: AgentPortDeps) {}
 
@@ -962,12 +1022,18 @@ export class DbAgentPort implements AgentPort {
    * row (`lockErrand`: the lock order, L2: a transaction that holds a run row and will touch an errand took the errand first), then
    * the run's row, and reads them. `errand`: null for a run with none.
    */
-  private async lockRun(t: Tx, run: RunTicket): Promise<{ agent: AgentRow; state: RunState; errand: ErrandRow | null }> {
-    const agent = await lockAgent(t, run.agentId, run.conversationId, (this.deps.config as WithExternal).external?.standingSql);
+  private async lockRun(
+    t: Tx,
+    run: RunTicket,
+    open: "running" | "queued" = "running",
+    standing: ((agentId: string) => string) | undefined = (this.deps.config as WithExternal).external?.standingSql,
+  ): Promise<{ agent: AgentRow & WithStanding; state: RunState; errand: ErrandRow | null }> {
+    const agent = await lockAgent(t, run.agentId, run.conversationId, standing);
     const errand = await this.errandOf(t, run);
     const state = await t.query<RunState>(`select ${RUN_STATE} from agent_runs where id = $1 for update`, [run.id]);
-    // Ended elsewhere meanwhile (another instance's recovery, or the stale-run sweep): nothing more of it is done here.
-    if (state.rows[0]?.status !== "running") throw new RunNotRunning(run.id, state.rows[0]?.status ?? null);
+    // Ended elsewhere meanwhile (another instance's recovery, or the stale-run sweep): nothing more of it is done here. (An external
+    // run's plan, `planRun`, locks it `queued`: the worker never claims it.)
+    if (state.rows[0]?.status !== open) throw new RunNotRunning(run.id, state.rows[0]?.status ?? null);
     this.sameErrand(run, state.rows[0]);
     return { agent, state: state.rows[0], errand };
   }
@@ -1145,8 +1211,31 @@ export class DbAgentPort implements AgentPort {
     const now = new Date();
     // This attempt's flags (`claimNext` started them): a later attempt of the same run has flags of its own.
     const mine = this.flagsOf(run.id);
-    const first = await db.tx(async (t): Promise<{ end: RunEnd; recordedEnd?: Recorded | null; errandEnded?: ErrandNext | null } | FirstPlan> => {
+    const first = await db.tx(async (t) => {
       const { agent, state, errand } = await this.lockRun(t, run);
+      return this.planIn(t, run, agent, state, errand, now, this.siteModel);
+    });
+    return this.afterPlan(run, first, mine, closing);
+  }
+
+  /**
+   * `begin`'s first step under `lockRun` (`beginOnce`), and an external run's plan (`planRun`): THE plan, reading the model it is planned
+   * for through `source` alone (`PlanSource`: an in-site run's resolved model, `siteModel`; an external run's product profile,
+   * `profileSource`, at ratio 1, offered no tools). In-site it makes the statements it always made, in the same order (`siteModel` is
+   * `resolveModel`, `ratioKey` and `readRatio`, `Resolved.tools`). `open`: the status a run it ends here is ended from (`endHere`).
+   */
+  private async planIn<M extends Plannable>(
+    t: Tx,
+    run: RunTicket,
+    agent: AgentRow & WithStanding,
+    state: RunState,
+    errand: ErrandRow | null,
+    now: Date,
+    source: PlanSource<M>,
+    open: "running" | "queued" = "running",
+  ): Promise<{ end: RunEnd; recordedEnd?: Recorded | null; errandEnded?: ErrandNext | null } | FirstPlanOf<M>> {
+    const { config, log } = this.deps;
+    {
       const halted = this.halted(run, agent, state);
       if (halted) return { end: halted };
       // Where the run is, read once for this attempt: the Agent's own conversation (no query), a group, or a social conversation. Not
@@ -1164,9 +1253,9 @@ export class DbAgentPort implements AgentPort {
         if (refused) return { end: refused.end, errandEnded: refused.ended };
         this.flagsOf(run.id).errand = state.errand_step;
         // An errand's opening (B4a): a run of its own kind in the owner's own conversation, its request `loadOpening`'s alone.
-        if (state.errand_step === "opening") return this.openingPlan(t, run, agent, state, errand!, now);
+        if (state.errand_step === "opening") return siteOnly(source, () => this.openingPlan(t, run, agent, state, errand!, now));
         // An Agent's report (B9): a run of its own kind in S, for its owner alone, its request `loadReport`'s alone.
-        if (state.errand_step === "report") return this.reportPlan(t, run, agent, state, errand!, now);
+        if (state.errand_step === "report") return siteOnly(source, () => this.reportPlan(t, run, agent, state, errand!, now));
       } else if (social && (await runAccess(t, agent, state, this.deps.config)) !== "ok") return { end: ACCESS_ENDED };
       // In a group: the Agent must still be a member there (nothing else may have marked the run yet); the same in a social conversation.
       const scene = group ? await loadGroupScene(t, agent, run.conversationId) : null;
@@ -1181,7 +1270,7 @@ export class DbAgentPort implements AgentPort {
       // covers is merely the group's latest message then, anyone's).
       if (group && !state.told && !originOnly(state)) {
         const kept = await dropRefusedCalls(t, run.id);
-        if (kept === null) return { end: ENDED_AT_ADMISSION, recordedEnd: await this.endHere(t, run, BLOCKED_SINCE) };
+        if (kept === null) return { end: ENDED_AT_ADMISSION, recordedEnd: await this.endHere(t, run, BLOCKED_SINCE, open) };
         Object.assign(state, kept);
       }
       // A reply somebody other than its owner caused: every social run (its caller is never the owner: `runAccess`), and any other run
@@ -1209,7 +1298,7 @@ export class DbAgentPort implements AgentPort {
 
       let resolved;
       try {
-        resolved = await resolveModel(t, config, { ...agent, reasoning: levelOf(agent, state.lane, forOthers) });
+        resolved = await source.resolve(t, agent, levelOf(agent, state.lane, forOthers));
 
       } catch (err) {
         if (!(err instanceof KeyUnreadableError)) throw err;
@@ -1226,8 +1315,7 @@ export class DbAgentPort implements AgentPort {
       const bare = group && !unasked && (await namePartCalls(t, run.conversationId, agent.namePart, agent.id)) ? agent.namePart : null;
       // The model's learned ratio, read once for the run: the context is planned at it when it is above 1 (`planRatio`),
       // and step 3 corrects by it the input estimate settlement falls back on (never the hold).
-      const key = ratioKey(resolved);
-      const ratio = await readRatio(t, key);
+      const { key, ratio } = await source.ratio(t, resolved);
       const planned = planRatio(ratio);
 
 
@@ -1328,7 +1416,7 @@ export class DbAgentPort implements AgentPort {
       // bring back (below).
       // (A social run is offered the tools scoped to its conversation alone: `RunScope.place`.)
       let offer: Offer | null =
-        told === null && !state.greets && config.tools.enabled && resolved.tools && this.deps.toolbox
+        told === null && !state.greets && config.tools.enabled && source.tools(resolved) && this.deps.toolbox
           ? this.deps.toolbox.offer(run, { place, ...(mayWeb ? { web: true } : {}), ...(ask ? { ask: true } : {}), ...(answering ? { errand: "answer" as const } : {}) })
           : null;
       if (offer !== null && offer.tools.length === 0) offer = null;
@@ -1357,7 +1445,7 @@ export class DbAgentPort implements AgentPort {
       const planOf = async (numbered: boolean, reserved: number): Promise<{ loaded: LoadedContext; refs: RunRefs | null }> => {
         const refs = numbered ? new RunRefs({}, web === "offered") : null;
         const replay = refs !== null && place === "own" && offer !== null ? { replay: { tools: new Set(offer.tools.map((tool) => tool.name)), timeZone: config.siteTimezone, maxCalls: maxCallsOf(config.tools) } } : {};
-        return { loaded: await loadContext(t, { ...plan, reserved, ...(refs ? { refs } : {}), ...replay }, resolved, system(refs !== null), this.deps.drawMark), refs };
+        return { loaded: await loadContext(t, { ...plan, reserved, ...(refs ? { refs } : {}), ...replay }, asPlanned(resolved), system(refs !== null), this.deps.drawMark), refs };
       };
       const definitions = offer === null ? 0 : estimateTokens(JSON.stringify(offer.tools), planned * TOOL_TEXT_FACTOR) + TOOL_PREAMBLE_TOKENS;
       let reserved = definitions;
@@ -1393,7 +1481,17 @@ export class DbAgentPort implements AgentPort {
       const shown = offer?.web === "offered" ? { shown: shownTexts(notes), ownerAsked: ownerWrote } : {};
       const tools = heardTo === null || refs === null ? null : { refs, heardTo, ...shown };
       return { basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, ratio, offer, reserved, withoutTools, tools, told: told !== null, forOthers, social: socialNotes };
-    });
+    }
+  }
+
+  /** `begin`'s second and third steps (`beginOnce`), for what its first planned (`first`). */
+  private async afterPlan(
+    run: RunTicket,
+    first: { end: RunEnd; recordedEnd?: Recorded | null; errandEnded?: ErrandNext | null } | FirstPlan,
+    mine: RunFlags,
+    closing?: AbortSignal,
+  ): Promise<Prepared | RunEnd | typeof STALE_PLAN> {
+    const { db, config, blobs, log } = this.deps;
     if ("end" in first) {
       // Ended in that transaction (every call refused): what `finish` does once its transaction has committed, done here.
       if (first.recordedEnd !== undefined) await this.afterEndedHere(run, first.recordedEnd);
@@ -1706,6 +1804,53 @@ export class DbAgentPort implements AgentPort {
    * `source` external with its billing, the notes a social run was shown written, the read marker moved (announced after commit).
    * Nothing logged but metrics.
    */
+  async planRun(run: RunTicket, profile: ExternalProfile): Promise<ExternalPlanned> {
+    const { db, blobs, log } = this.deps;
+    const now = new Date();
+    try {
+      // Step 1, under `lockRun` (the run `queued`; the Agent's standing by kind.ts `standingSql`): THE plan (`planIn`), from the profile.
+      const first = await db.tx(async (t) => {
+        const { agent, state, errand } = await this.lockRun(t, run, "queued", standingSql);
+        const planned = await this.planIn(t, run, agent, state, errand, now, profileSource(profile), "queued");
+        if (!("end" in planned) || planned.recordedEnd !== undefined) return planned;
+        // Ended at its plan: recorded here, from `queued`, as `finish` records an in-site run's end.
+        const recordedEnd = await this.endHere(t, run, planned.end, "queued");
+        await settleWaitingRun(t, run.id);
+        return { ...planned, recordedEnd };
+      });
+      if ("end" in first) {
+        if (first.recordedEnd !== undefined) await this.afterEndedHere(run, first.recordedEnd);
+        await this.afterErrand(first.errandEnded);
+        return { planned: false, end: first.end };
+      }
+      // Step 2, no transaction: the attachments read and the turns assembled (`buildContext`), the profile's media as a model's.
+      let context: BuiltContext;
+      try {
+        context = await buildContext(blobs, first.loaded, profile, log, { signal: AbortSignal.timeout(this.deps.config.agentRunTimeoutMs), stop: () => false });
+      } catch (err) {
+        if (!(err instanceof BlobStoreDown) && !(err instanceof DOMException)) throw err;
+        log.error({ err, runId: run.id }, "external run: its attachments could not be read");
+        const recorded = await db.tx(async (t) => {
+          const r = await this.endHere(t, run, BUSY, "queued");
+          await settleWaitingRun(t, run.id);
+          return r;
+        });
+        await this.afterEndedHere(run, recorded);
+        return { planned: false, end: BUSY };
+      }
+      return {
+        planned: true,
+        admit: { covers: first.covers, social: first.social },
+        system: first.loaded.system.text,
+        messages: context.messages,
+        mark: first.loaded.mark ?? null,
+      };
+    } finally {
+      // `planIn` keeps where the run is in this process's flags; nothing of an external run is worked on here.
+      this.flags.delete(run.id);
+    }
+  }
+
   async admitExternalRun(run: RunTicket, plan: ExternalAdmitPlan): Promise<ExternalAdmitted> {
     const { db, config } = this.deps;
     const result = await db.tx(async (t): Promise<{ end: RunEnd; told?: Told; recordedEnd: Recorded | null; errandEnded?: ErrandNext | null } | { billing: Billing; read: number | null }> => {
