@@ -119,6 +119,18 @@ describe("picking, pasting and dropping stage chips; nothing is sent before 发�
     expect(within(chips()[0]).getByRole("button", { name: "移除 巨大.iso" })).toBeTruthy();
   });
 
+  it("two picks one after the other, each of one file: each is said, the second as a new line of the live region", async () => {
+    await openApp();
+    await openChat("小安");
+    const region = () => document.querySelector(".composer p.sr-only[aria-live]");
+    await pick([fakeFile("a.txt", 5)]);
+    expect(said()).toBe("已添加 1 个附件");
+    const first = region().firstChild;
+    await pick([fakeFile("b.txt", 5)]);
+    expect(said()).toBe("已添加 1 个附件");
+    expect(region().firstChild).not.toBe(first);
+  });
+
   it("past 10 the rest are not staged, and a line says so (and is said)", async () => {
     await openApp();
     await openChat("小安");
@@ -279,6 +291,42 @@ describe("发送 and why it waits", () => {
     fireEvent.paste(box(), { clipboardData: { files: [fakeFile("next.txt", 5)], getData: () => "" } });
     await flush();
     expect(chipNames()).toEqual(["文件 next.txt，5 B，上传中 0%"]);
+  });
+
+  it("an album refused while the next words are being typed (before they are saved): the words stay alone, the album stays failed in the list", async () => {
+    let refuse;
+    const sendAlbum = vi.fn(() => new Promise((_, reject) => (refuse = reject)));
+    const { uploads } = await openApp({ perMessage: 10, api: { sendAlbum } });
+    await openChat("小安");
+    await pick([fakeFile("a.txt", 5), fakeFile("b.txt", 5)]);
+    await act(async () => (uploads.finish(0), uploads.finish(1)));
+    await flush();
+    await type("第一条");
+    fireEvent.click(sendButton());
+    await flush();
+    await type("下一条");
+    await act(async () => refuse(apiError(409, "albums_unavailable")));
+    await flush();
+    expect(box().value).toBe("下一条");
+    expect(chipRow()).toBeNull();
+    expect(within(mine()[0]).getByText(/发送失败/)).toBeTruthy();
+  });
+
+  it("sent here, another conversation opened before it is stored: 已发送 is not said there", async () => {
+    let store;
+    const answer = ATT(1, { name: "a.txt", size: 5 });
+    const sendMessage = vi.fn(() => new Promise((resolve) => (store = () => resolve({ message: wire(D1, 4, ME_ID, "", { kind: "file", attachment: answer }), duplicate: false }))));
+    const { uploads } = await openApp({ api: { sendMessage } });
+    await openChat("小安");
+    await pick([fakeFile("a.txt", 5)]);
+    await act(async () => uploads.finish(0, answer));
+    await flush();
+    fireEvent.click(sendButton());
+    await flush();
+    await openChat("周末小组");
+    await act(async () => store());
+    await flush();
+    expect(said()).not.toContain("已发送");
   });
 
   it("Backspace in an empty box removes no chip", async () => {

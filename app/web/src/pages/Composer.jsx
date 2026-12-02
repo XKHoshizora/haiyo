@@ -86,7 +86,12 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
   const [mention, setMention] = useState(null);
   const [active, setActive] = useState(0);
   const [height, setHeight] = useState(64);
-  const [told, setTold] = useState("");
+  // What the live region says now; each line a new node (`n`), so the same words said twice are heard twice (fix round 1, F5).
+  const [told, setToldState] = useState({ n: 0, text: "" });
+  const setTold = (text) => setToldState((was) => ({ n: was.n + 1, text }));
+  /** The conversation shown now (a send's 已发送 is said only where it was sent: fix round 1, F4). */
+  const shown = useRef(conv.id);
+  shown.current = conv.id;
   const [staleNote, setStaleNote] = useState("");
   const inputRef = useRef(null);
   const mirrorRef = useRef(null);
@@ -130,12 +135,16 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
   const memberKey = conv.members.join(",");
   const refill = state.refills?.[conv.id] ?? null;
 
-  // Drafts live in the data layer per conversation: written after a pause, and at once when the chat changes or closes.
+  // Drafts live in the data layer per conversation: written after a pause, and at once when the chat changes or closes — and at
+  // once when the box goes from empty to holding words or back, so the data layer always knows whether the composer is occupied
+  // (an album refused meanwhile is given back only to an empty one: data/model.js `composerEmpty`; fix round 1, F1).
+  const publishedEmpty = useRef(draft.text === "");
   const saveDraft = useCallback(() => {
     const kept = unsaved.current;
     if (!kept) return;
     clearTimeout(kept.timer);
     unsaved.current = null;
+    publishedEmpty.current = kept.text === "";
     actions.setDraft(kept.convId, kept.text, kept.tags);
   }, [actions]);
   const setDraft = next => {
@@ -144,12 +153,14 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     setDraftState(held);
     if (unsaved.current) clearTimeout(unsaved.current.timer);
     unsaved.current = { convId: conv.id, text: held.text, tags: held.tags.filter(t => !t.broken), timer: setTimeout(saveDraft, DRAFT_SAVE_MS) };
+    if ((held.text === "") !== publishedEmpty.current) saveDraft();
   };
   useEffect(() => saveDraft, [conv.id, saveDraft]);
 
   useEffect(() => {
     const next = draftOf(state.drafts?.[conv.id]);
     current.current = next;
+    publishedEmpty.current = next.text === "";
     setDraftState(next);
     picking.current = null;
     setTold("");
@@ -324,7 +335,8 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     const ready = settleEdits(current.current);
     // The words, their picked mentions, the quote and the chips: one message (the chips and the quote clear at once, in the data layer).
     const sending = actions.sendStaged(conv.id, ready.text, { mentions: ready.tags.filter(t => !t.broken) });
-    if (chips.length > 0) Promise.resolve(sending).then((res) => { if (res?.ok) setTold("已发送"); });
+    const from = conv.id;
+    if (chips.length > 0) Promise.resolve(sending).then((res) => { if (res?.ok && shown.current === from) setTold("已发送"); });
     picking.current = null;
     // (The box is empty now: whatever composition was open is over, whether or not the browser says so. m-9.)
     composition.current = false;
@@ -431,7 +443,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
             onKeyUp={e=>{const from=keyFrom.current;keyFrom.current=null;if(!composing(e) && ["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Home","End","PageUp","PageDown"].includes(e.key))settleCaret(e.currentTarget,from);}}/>
         </div>
         <ul className="sr-only" id={tagsId}>{tags.map(t=><li key={`${t.start}:${t.id}`}>{`提到 ${mentionName(text.slice(t.start,t.start+t.length))}`}</li>)}</ul>
-        <p className="sr-only" aria-live="polite">{told}</p>
+        <p className="sr-only" aria-live="polite"><span key={told.n}>{told.text}</span></p>
       </div>
       <Btn variant="primary" className="send" disabled={!canSend} reason={block?.text ?? sendNote ?? chipsHold} onClick={()=>send()}>发送</Btn>
     </div>
