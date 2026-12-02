@@ -1098,3 +1098,97 @@ describe("R1 fix round 2, finding 10: the lock-order oracle — admission and th
     expect(into.flat().filter((s) => THREAD_LOCK.test(flat(s.text)))).toEqual([]);
   });
 });
+
+describe("R1S S2: late obligations are derived after every discharge, never merged (lifted)", () => {
+  const lastSeq = async (s: string) => Number((await db.query<{ s: string }>("select max(seq)::text as s from messages where conversation_id = $1", [s])).rows[0]!.s);
+  /** A settled thread whose final is written: listening, nothing owed. */
+  async function afterFinal(tag: string): Promise<{ t0: Thread; r: ReturnType<typeof rig> }> {
+    const t0 = await thread(tag);
+    await settledFinal(t0);
+    const r = rig(LIFTED);
+    r.gateway.reply("对方说周六可以。");
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(await oweds(db, t0.errand.id)).toEqual([]);
+    return { t0, r };
+  }
+
+  test("B speaks while a late one is owed: the late one keeps its endpoint; its POST re-derives B's later words as a new late one, in the post's transaction", async () => {
+    const { t0, r } = await afterFinal("s2p");
+    await socialSay(t0, t0.b, "还有一件事。", "s2p-1", LIFTED);
+    const first = await lastSeq(t0.s);
+    await socialSay(t0, t0.b, "再补充一句。", "s2p-2", LIFTED);
+    const second = await lastSeq(t0.s);
+    // One late obligation, fixed to the first words: the second is past it, owed once it is discharged.
+    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.uptoSeq])).toEqual([["late", first]]);
+    // The first late one written, through a port whose transactions are recorded: the post's OWN transaction (the one writing the report)
+    // discharges it and owes the second words — not only the run's end after it.
+    const into: Seen[][] = [];
+    const { blobs, conversations, reads } = app.deps;
+    const port = createAgentPort({ db: recording(into), config: config(), blobs, realtime: app.realtime, conversations, reads, log, errands: errandsDeps, built: LIFTED });
+    const gateway = scriptedGateway();
+    gateway.reply("对方还说了一件事。");
+    const w = createAgentWorker({ port, models: gateway, runTimeoutMs: config().agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: config().tools });
+    expect(await w.runOnce()).toBe(true);
+    const post = into.find((sent) => sent.some((s) => /^insert into errand_reports/.test(flat(s.text))))!;
+    expect(post.some((s) => /^delete from errand_owed o where/.test(flat(s.text)))).toBe(true);
+    expect(post.some((s) => /^insert into errand_owed \(errand_id, side, kind, revision, upto_seq\)/.test(flat(s.text)))).toBe(true);
+    expect((await reportsOf(t0.errand.id)).map((x) => [x.kind, x.upto])).toEqual([["final", expect.any(String)], ["late", String(first)]]);
+    // The second words are owed (fixed to them) — and queued at the run's end.
+    const owed = await oweds(db, t0.errand.id);
+    const queued = (await runsOf(t0.errand.id)).at(-1)!;
+    expect(owed.map((o) => [o.kind, o.uptoSeq, o.refusedAt])).toEqual([["late", second, null]]);
+    expect([queued.status, queued.errand_report, queued.covers]).toEqual(["queued", "late", String(second)]);
+    r.gateway.reply("对方最后补充了一句。");
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(requestOf(r.gateway, 1)).toContain("再补充一句");
+    expect(requestOf(r.gateway, 1)).not.toContain("还有一件事");
+    expect(await oweds(db, t0.errand.id)).toEqual([]);
+  });
+
+  test("a late one lost twice beside newer words: its told refusal re-derives the NEWER words (the merge loses nothing), owed fixed to them and written", async () => {
+    const { t0, r } = await afterFinal("s2l");
+    await socialSay(t0, t0.b, "还有一件事。", "s2l-1", LIFTED);
+    const first = await lastSeq(t0.s);
+    await socialSay(t0, t0.b, "再补充一句。", "s2l-2", LIFTED);
+    const second = await lastSeq(t0.s);
+    r.gateway.fail("provider_unavailable", { status: 503 });
+    expect(await r.worker.runOnce()).toBe(true);
+    // Lost once: the same obligation, its endpoint unmoved, one try.
+    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.uptoSeq, o.tries])).toEqual([["late", first, 1]]);
+    r.gateway.fail("provider_unavailable", { status: 503 });
+    expect(await r.worker.runOnce()).toBe(true);
+    // Lost twice: refused, told (`late_spent` numbered by its endpoint) — and the newer words owed anew, fixed to them.
+    expect((await linesOf(t0.errand.id)).map((l) => l.code)).toEqual(["done", "late_spent"]);
+    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.uptoSeq, o.refusedAt])).toEqual([["late", second, null]]);
+    r.gateway.reply("对方后来说了两件事。");
+    expect(await r.worker.runOnce()).toBe(true);
+    // It reads from what the reports cover (the final's endpoint): the refused words too, nothing lost.
+    expect(requestOf(r.gateway, 3)).toContain("还有一件事");
+    expect(requestOf(r.gateway, 3)).toContain("再补充一句");
+    expect((await reportsOf(t0.errand.id)).map((x) => [x.kind, x.upto])).toEqual([["final", expect.any(String)], ["late", String(second)]]);
+    expect(await oweds(db, t0.errand.id)).toEqual([]);
+  });
+
+  test("past the cap, the re-derived words are TOLD (`late_spent`), never owed; with nothing past the endpoint, nothing", async () => {
+    const t0 = await thread("s2c");
+    await settledFinal(t0);
+    const c = config({ lateReports: 1 });
+    const r = rig(LIFTED, c);
+    r.gateway.reply("对方说周六可以。");
+    expect(await r.worker.runOnce()).toBe(true);
+    const sayB = (text: string, txn: string) =>
+      db.tx(async (t) => {
+        const lock = await lockForWrite(t, t0.s, t0.b.id);
+        const message = await insertMessage(t, t0.s, t0.b.id, "text", { text }, txn);
+        return triggerInSocial(t, lock, message, c, LIFTED);
+      });
+    await sayB("还有一件事。", "s2c-1");
+    await sayB("再补充一句。", "s2c-2");
+    r.gateway.reply("对方还说了一件事。");
+    expect(await r.worker.runOnce()).toBe(true);
+    // The cap (1) spent by the late one written: the second words are told, nothing owed, nothing queued.
+    expect(await oweds(db, t0.errand.id)).toEqual([]);
+    expect((await linesOf(t0.errand.id)).map((l) => l.code)).toEqual(["done", "late_spent"]);
+    expect((await runsOf(t0.errand.id)).filter((x) => x.status === "queued")).toEqual([]);
+  });
+});

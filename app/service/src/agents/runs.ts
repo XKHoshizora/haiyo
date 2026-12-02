@@ -547,8 +547,10 @@ export async function interruptRuns(
         "select id, errand_report from agent_runs where errand_id = $1 and agent_id = $2 and status = 'queued' and errand_step = 'report' and errand_report in ('final', 'late') order by id",
         [e.id, agent.id],
       );
-      for (const r of tickets.rows) await refuseReport(t, row, { id: r.id, report: r.errand_report });
-      await refuseReports(t, row);
+      // (R1S, S2: a late one refused re-derives B's later words — under the cap, else told; a caller with no configuration: told.)
+      const late = { clamp: { built: built!, turnsPerSide: 1 }, ...(config ? { config } : {}) };
+      for (const r of tickets.rows) await refuseReport(t, row, { id: r.id, report: r.errand_report }, late);
+      await refuseReports(t, row, late);
       touched.push(e.id);
       continue;
     }
@@ -577,7 +579,10 @@ export async function interruptRuns(
     [ids, reason, agent.id],
   );
   if (off) {
-    for (const done of await endCancelled(t, queued.rows, reason === "agent_paused" ? "paused" : "deleted", { withSide: true, ...(byObligation ? { built } : {}) })) {
+    for (const done of await endCancelled(t, queued.rows, reason === "agent_paused" ? "paused" : "deleted", {
+      withSide: true,
+      ...(byObligation ? { built, ...(config ? { lateReports: config.errands.lateReports } : {}) } : {}),
+    })) {
       if (done.ended === null) continue;
       ended.push(...done.ended.cancelled);
       endedRunning.push(...done.ended.running);
@@ -2007,7 +2012,7 @@ async function interjection(t: Tx, conversationId: string, agentIds: readonly st
   // errands/engine.ts `endCancelled`: nothing is read unless a cancelled run names an errand).
   const stoppedToo: string[] = [];
   if (!config.errands.enabled) {
-    for (const done of await endCancelled(t, queued.rows, "switch", { withSide: false, ...(byObligation ? { built } : {}) })) {
+    for (const done of await endCancelled(t, queued.rows, "switch", { withSide: false, ...(byObligation ? { built, lateReports: config.errands.lateReports } : {}) })) {
       if (done.ended === null) continue;
       requeued.push(...done.ended.cancelled);
       stoppedToo.push(...done.ended.running);

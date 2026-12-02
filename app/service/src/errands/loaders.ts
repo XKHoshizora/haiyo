@@ -342,6 +342,36 @@ export async function pageBefore(q: Queryable, runId: string): Promise<{ after: 
 }
 
 /**
+ * R1S (S2: late obligations are derived, never merged): whether errand `errandId`'s thread holds words of B's (the target's owner, across
+ * owners: `lateMessage`'s writer of a late one) that no report covers — past `after` (the endpoint of the late obligation just discharged;
+ * null: none) and past what the reports cover (`coveredSince`) — written while the thread listened (`created_at` at or before
+ * `listening_until`; a thread that stopped listening, `null`, has none), readable as a report reads them (`READABLE`, `IN_THREAD`, a cleaned
+ * text not empty).
+ */
+export async function unreportedSpeech(q: Queryable, errandId: string, after: number | null): Promise<boolean> {
+  const covered = await coveredSince(q, errandId);
+  let from = Math.max(after ?? -1, covered ?? -1);
+  for (;;) {
+    const { rows } = await q.query<{ seq: string; text: string | null }>(
+      `select m.seq::text as seq, m.body ->> 'text' as text
+         from errands e
+         join messages m on m.conversation_id = e.conversation_id
+        where e.id = $1 and m.seq > $2::bigint and e.owner_id <> e.target_owner_id and m.sender_id = e.target_owner_id
+          and m.created_at <= e.listening_until
+          and nullif(btrim(m.body ->> 'text'), '') is not null
+          and ${READABLE("m")}
+          and ${IN_THREAD("m")}
+        order by m.seq
+        limit 100`,
+      [errandId, from],
+    );
+    if (rows.some((m) => withoutLinksAndCalls(m.text ?? "").trim() !== "")) return true;
+    if (rows.length < 100) return false;
+    from = Number(rows.at(-1)!.seq);
+  }
+}
+
+/**
  * Fix round 4, items 4 and 5: whether the initiator's thread still holds something to read past its latest report's endpoint (none
  * written: from the opening) — a message of the thread whose cleaned text is not empty, in what the run that just ended was to cover
  * (`upTo`: a part it was not given) or, while the thread still listens, after it (a message that came while that run was queued or

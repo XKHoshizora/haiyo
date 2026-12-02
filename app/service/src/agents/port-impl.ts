@@ -108,7 +108,7 @@ import { originOnly } from "./origin.ts";
 import { lockAgent, lockAgentsOf, type AgentRow } from "./store.ts";
 import type { ErrandsDeps } from "../errands/seams.ts";
 import { clampForbids, clampForbidsSql, clampParams, effectiveTurns, extensionsBuilt, queueClamp, type Built } from "../errands/basis.ts";
-import { endCancelled, oweFinals, oweUnread, reportEnded, reportsBuilt, runEnded, type CancelledRun } from "../errands/engine.ts";
+import { deriveLate, endCancelled, oweFinals, oweUnread, reportEnded, reportsBuilt, runEnded, type CancelledRun } from "../errands/engine.ts";
 import { addReport, endClosed, endErrand, lockErrand, owedSql, reportWritten, takeOwed } from "../errands/store.ts";
 import { ownerMayErrand } from "../errands/owners.ts";
 import { withoutLinksAndCalls } from "../errands/text.ts";
@@ -598,8 +598,10 @@ async function errandAfterEnd(
     // recorded, a retry per obligation); everything else, and everything clamped, by milestone 1's `runEnded`.
     const byObligation = reportsBuilt(built) && state.errand_step === "report" && (state.errand_report === "final" || state.errand_report === "late") && side === "initiator";
     const r = byObligation
-      ? await reportEnded(t, { ...ran, id: run.id, report: state.errand_report as "final" | "late", side: "initiator" }, wrote ? { status: "done" } : end, clamp)
-      : await runEnded(t, reportsBuilt(built) ? { ...ran, id: run.id } : ran, wrote ? { status: "done" } : end, clamp);
+      ? await reportEnded(t, { ...ran, id: run.id, report: state.errand_report as "final" | "late", side: "initiator" }, wrote ? { status: "done" } : end, clamp, config)
+      : reportsBuilt(built)
+        ? await runEnded(t, { ...ran, id: run.id }, wrote ? { status: "done" } : end, clamp, config)
+        : await runEnded(t, ran, wrote ? { status: "done" } : end, clamp);
     // Fix round 4, items 4 and 5: X's final or late report that did all it was for (its row, or nothing new) — what of the thread it
     // left unread is owed as a late report, under the cap (`oweUnread`).
     if ((wrote || end.status === "done") && state.errand_step === "report" && state.errand_report !== "interim" && side === "initiator") {
@@ -895,7 +897,7 @@ export class DbAgentPort implements AgentPort {
           `select ${lifted ? "r.id, " : ""}r.agent_id, r.errand_id, r.errand_step, r.errand_report from agent_runs r where r.id = any($1::uuid[]) and r.errand_id = any($2::uuid[]) and r.status = 'queued'`,
           [ids, settled],
         );
-        await endCancelled(t, cancelling.rows, "switch", { withSide: false, ...(lifted ? { built: this.deps.built } : {}) });
+        await endCancelled(t, cancelling.rows, "switch", { withSide: false, ...(lifted ? { built: this.deps.built, lateReports: this.deps.config.errands.lateReports } : {}) });
         for (const id of new Set(cancelling.rows.map((c) => c.errand_id!))) errands.push({ errandId: id });
       }
       const ended = await t.query<RunRow & { owner_id: string; conversation_id: string }>(
@@ -2047,6 +2049,15 @@ export class DbAgentPort implements AgentPort {
               and (o.kind = 'final' or o.upto_seq <= (select max(p.upto_seq) from errand_reports p where p.errand_id = $1 and p.side = 'initiator' and p.kind = 'late'))`,
           [e.id, r.errand_report],
         );
+        // S2: a late one discharged by its post — what B said past its endpoint is owed again now, in this transaction (`deriveLate`);
+        // queued at this run's end (it still runs).
+        if (r.errand_report === "late") {
+          const upto = await t.query<{ upto: string }>(
+            "select max(upto_seq)::text as upto from errand_reports where errand_id = $1 and side = 'initiator' and kind = 'late'",
+            [e.id],
+          );
+          await deriveLate(t, e, Number(upto.rows[0]!.upto), { config, clamp: queueClamp(config.errands.turnsPerSide, this.deps.built) });
+        }
       }
       // Fix round 1, finding 8: an ENDED errand's final closes with its ending's line, delivered as it ended — the `done` line the store's
       // `addReport` queues with every final of X's is for a settled thread, and is taken back here, in its own transaction, before anyone
