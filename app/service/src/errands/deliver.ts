@@ -11,7 +11,7 @@ import { AGENT_CARD_COLUMNS, agentCardOf, type AgentCard, type AgentCardRow } fr
 import { discoverableSql } from "../social/reach.ts";
 import { BUILT, type Built } from "./basis.ts";
 import { guardHit } from "./guard.ts";
-import { bumpVersion, oweFinal } from "./store.ts";
+import { oweFinal } from "./store.ts";
 import { withoutLinksAndCalls } from "./text.ts";
 import type { DeliveryKind, EndCause, EndReason, ErrandCardM2, ErrandState, Fuse, LineCode, ReceivedCardM2, ReportKind, Side, VaultCardWire as FrozenVaultCardWire } from "./types.ts";
 
@@ -420,6 +420,16 @@ export async function deliverPending(deps: DeliverDeps): Promise<number> {
 }
 
 const CARD_PUSH = "errand-cards-stale:";
+/** The transaction-local setting naming the errands whose card version this transaction raised already (`markCardPush`, `versionRaised`). */
+const RAISED = "haiyo.errand_versions_raised";
+
+/**
+ * S4 fix round 1, #7: errand `errandId`'s card version was raised in the caller's transaction by a writer outside this file (store.ts
+ * `postExtension`), so a `markCardPush` later in the same transaction marks the push without raising it again. One statement.
+ */
+export async function versionRaised(t: Tx, errandId: string): Promise<void> {
+  await t.query(`select set_config('${RAISED}', coalesce(current_setting('${RAISED}', true), '') || ' ' || $1::text, true)`, [errandId]);
+}
 /** `errand_marks` key of an errand whose cards a committed change asks to be pushed again (`markCardPush`). */
 export const cardPushKey = (errandId: string): string => `${CARD_PUSH}${errandId}`;
 
@@ -436,7 +446,15 @@ export const cardPushKey = (errandId: string): string => `${CARD_PUSH}${errandId
  */
 export async function markCardPush(t: Tx, errandId: string, built: Built = BUILT): Promise<void> {
   if (!m2Wire(built)) return;
-  await bumpVersion(t, errandId);
+  // The raise (store.ts `bumpVersion`'s) at most once a transaction (S4 fix round 1, #7): the errands raised are kept in a transaction-local
+  // setting, so a second mark in the same commit — a line, the closing — raises nothing more; the readers see one commit either way.
+  await t.query(
+    `with raised as (select coalesce(current_setting('${RAISED}', true), '') as ids),
+          up as (update errands set version = greatest((extract(epoch from clock_timestamp()) * 1000000)::bigint, version + 1)
+                  where id = $1 and position($1::text in (select ids from raised)) = 0)
+     select set_config('${RAISED}', (select ids from raised) || ' ' || $1::text, true)`,
+    [errandId],
+  );
   await t.query(
     `insert into errand_marks as k (key, at) values ($1, clock_timestamp())
      on conflict (key) do update set at = greatest(clock_timestamp(), k.at + interval '1 microsecond')`,

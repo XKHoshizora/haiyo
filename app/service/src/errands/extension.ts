@@ -6,7 +6,7 @@ import { insertMessage, type StoredMessage } from "../messages/model.ts";
 import type { EndedRuns } from "../agents/group-leave.ts";
 import { reach } from "../social/reach.ts";
 import { basisHash, BUILT, extensionsBuilt, lockContacts, lockForPost, lockMemoryOf, queueClamp, type Built } from "./basis.ts";
-import { closeOpenedErrand, markCardPush, republishCards, type DeliverDeps } from "./deliver.ts";
+import { closeOpenedErrand, markCardPush, republishCards, versionRaised, type DeliverDeps } from "./deliver.ts";
 import { guardHit, guardState, reveals, type GuardDeps } from "./guard.ts";
 import type { AcceptExtension, AfterCommit } from "./seams.ts";
 import { addDelivery, addExtension, endClosed, endErrand, errandOfRun, lockErrand, postExtension, queueTurn, readErrand, settleErrand } from "./store.ts";
@@ -247,6 +247,8 @@ export async function acceptExtension(deps: ExtensionDeps, runId: string, cleane
       }
       if (basisHash(await guardState(t, e.id, revision)) !== basis) return "moved";
       if (!(await postExtension(t, e.id, revision + 1))) return "refused";
+      // `postExtension` raised the card version: the mark below raises it no more (S4 fix round 1, #7: one raise a commit).
+      await versionRaised(t, e.id);
       await markCardPush(t, e.id, built);
       const message = await insertMessage(t, s, e.initiatorId, "text", { text: cleanedText }, runId, null);
       await addDelivery(t, { errandId: e.id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: "said", n: message.seq });
