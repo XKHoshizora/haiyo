@@ -2006,6 +2006,42 @@ describe("R2S D3: when the access ends, a report awaiting delivery keeps the lis
     expect((await db.query("select 1 from errand_obligations where delivery_key = $1 and report_message_id is not null", [owedKey(t0.errand.id, "initiator", "late", first)])).rowCount).toBe(1);
     await dropQueued(t0.errand.id);
   });
+
+  test("R3, carried K3 [D3]: two connections — the closing transaction begins, B's words are posted and committed on another connection BEFORE it takes the errand's row; its cutoff is read after that lock, so those words are inside the report", async () => {
+    const t0 = await thread("k3cut");
+    await settledFinal(t0);
+    const r = rig(LIFTED);
+    r.gateway.reply("对方说周六可以。");
+    expect(await r.worker.runOnce()).toBe(true);
+    await socialSay(t0, t0.b, "还有一件事。", "k3-1", LIFTED);
+    const first = await lastSeq(t0.s);
+    const late = (await runsOf(t0.errand.id)).at(-1)!;
+    // The late report written through a port with no outbox after it: named, still in the outbox.
+    const { blobs, conversations, reads } = app.deps;
+    const port = createAgentPort({ db, config: config(), blobs, realtime: app.realtime, conversations, reads, log, errands: errandsDeps, built: LIFTED });
+    const gateway = scriptedGateway();
+    gateway.reply("对方后来补充了一件事。");
+    const w = createAgentWorker({ port, models: gateway, runTimeoutMs: config().agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: config().tools });
+    expect(await w.runOnce()).toBe(true);
+    await db.query("update agent_runs set interrupted = 'access_ended' where id = $1", [late.id]);
+    let second = 0;
+    // Connection 1: the closing transaction BEGINS (its `now()` fixed here) …
+    await db.tx(async (t) => {
+      await t.query("select now()");
+      // … connection 2: B speaks past the late one's endpoint while the thread still listens, and commits — before connection 1 has
+      // taken the errand's row.
+      await new Promise((res) => setTimeout(res, 20));
+      await socialSay(t0, t0.b, "再补充一句。", "k3-2", LIFTED);
+      second = await lastSeq(t0.s);
+      // Connection 1 then ends the access: the errand's row, then the cutoff.
+      await reportEnded(t, { errandId: t0.errand.id, step: "report", report: "late", side: "initiator", turn: null, revision: 0, threadSeq: null, id: late.id }, { status: "cancelled", error: "access_ended" }, LIFT20, { errands: { lateReports: 2 } });
+    });
+    expect(second).toBeGreaterThan(first);
+    // B's words came before the cutoff: the late report's discharge owes them (they are inside, never lost to the transaction's start).
+    await deliverPending({ db, config: config({ lateReports: 2 }), log });
+    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.uptoSeq])).toEqual([["late", second]]);
+    await dropQueued(t0.errand.id);
+  });
 });
 
 describe("R2S D4: a delivery that discharges a report obligation takes the errand's row BEFORE its outbox rows, as every post does (lifted)", () => {

@@ -824,11 +824,13 @@ export const DERIVES_LATER = `exists (select 1 from errand_owed o where o.errand
  * listening is not cleared but HELD AT NOW (`least`: a cutoff already past stays as it was): every word written while it listened stays
  * readable for that derivation, and none written later is owed (every arrival reads `listening_until > now()`). With none standing it is
  * cleared, as before. The sweep clears a held cutoff once nothing stands (sweep.ts `stopListening`). The caller holds the errand's row.
+ * R3, carried K3 (R2S review, D3): "now" is the clock read HERE, after the errand's row is held (`clock_timestamp()`), never the
+ * transaction's start (`now()`): words B posted and committed after this transaction began but before it took the row are inside.
  */
 async function closeReports(t: Tx, e: ErrandRow, late?: LateCtx): Promise<void> {
   await refuseReports(t, e, late);
   await t.query(
-    `update errands e set listening_until = case when e.listening_until is not null and ${DERIVES_LATER} then least(e.listening_until, now()) end where e.id = $1`,
+    `update errands e set listening_until = case when e.listening_until is not null and ${DERIVES_LATER} then least(e.listening_until, clock_timestamp()) end where e.id = $1`,
     [e.id],
   );
 }
