@@ -4,7 +4,7 @@ import type { Queryable, Tx } from "../db.ts";
 import { exactTs } from "../memory/write.ts";
 import { handleOf } from "../principals/store.ts";
 import { closedBySubject } from "../social/reach.ts";
-import { clampParams, heldBackSql, type QueueClamp } from "./basis.ts";
+import { BUILT, clampParams, heldBackSql, type QueueClamp } from "./basis.ts";
 import type {
   CounterChange,
   DeliveryKind,
@@ -424,7 +424,16 @@ export async function takeOwed(t: Tx, at: { agentId: string; conversationId: str
       marker,
     ],
   );
-  await t.query("delete from errand_owed where errand_id = $1 and side = $2 and kind = $3", [e.id, side, marker]);
+  // R1S (migration 082's trigger: a report obligation ends only by its report or a told refusal): once reports go by obligation (X's step
+  // built, `clamp.built`), a ticket never takes a final or a late fixed to its endpoint — it is an attempt at it; the row stands until the
+  // report's post or a told refusal discharges it, so a ticket cancelled or lost leaves it owed (the sweep or the next run's end queues it
+  // again). Everything else is taken as it was; clamped, milestone 1's statement exactly.
+  if ((clamp.built ?? BUILT).steps) {
+    await t.query(
+      "delete from errand_owed where errand_id = $1 and side = $2 and kind = $3 and not (kind in ('final', 'late') and upto_seq is not null)",
+      [e.id, side, marker],
+    );
+  } else await t.query("delete from errand_owed where errand_id = $1 and side = $2 and kind = $3", [e.id, side, marker]);
   return {
     ownerId: initiator ? e.ownerId : e.targetOwnerId,
     conversationId: (own ? e.ownConversationId : e.conversationId)!,
@@ -690,19 +699,22 @@ export async function oweFinal(t: Tx, errandId: string, side: Side): Promise<boo
  * owner's press, `queueSummary`, which leaves it), updated in place, its endpoint and revision kept (fix round 1, finding 4). It stays owed
  * and refused: the sweep never runs it (`owedSql`), the owner's card offers 「让 {Agent} 总结一下」. True iff recorded; false for a run that
  * is no report of a party to its errand, or a final once that side's final is written. One statement after the errand's row (`for update`).
+ * R1S (migration 082's trigger: a report obligation ends only by its report or a TOLD refusal): `lineId` names the `line` delivery that
+ * tells that side's owner of it (`errand_owed.line_id`); the table refuses a refusal of an obligation with an endpoint that names none.
  */
-export async function refuseOwed(t: Tx, runId: string): Promise<boolean> {
+export async function refuseOwed(t: Tx, runId: string, lineId: string): Promise<boolean> {
   await t.query("select 1 from errands e join agent_runs r on r.errand_id = e.id where r.id = $1 for update of e", [runId]);
   const { rowCount } = await t.query(
-    `insert into errand_owed as o (errand_id, side, kind, revision, upto_seq, tries, refused_at)
+    `insert into errand_owed as o (errand_id, side, kind, revision, upto_seq, tries, refused_at, line_id)
      select e.id, case when r.agent_id = e.initiator_id then 'initiator' else 'target' end, r.errand_report, r.errand_revision, r.covers_seq,
-            1, now()
+            1, now(), $2
        from agent_runs r join errands e on e.id = r.errand_id
       where r.id = $1 and r.errand_step = 'report' and r.errand_report is not null and r.agent_id in (e.initiator_id, e.target_id)
         and not (r.errand_report = 'final' and exists (select 1 from errand_reports p where p.errand_id = e.id and p.kind = 'final'
                    and p.side = case when r.agent_id = e.initiator_id then 'initiator' else 'target' end))
-     on conflict (errand_id, side, kind) do update set refused_at = now(), tries = o.tries + 1, upto_seq = coalesce(o.upto_seq, excluded.upto_seq)`,
-    [runId],
+     on conflict (errand_id, side, kind) do update set refused_at = now(), tries = o.tries + 1, upto_seq = coalesce(o.upto_seq, excluded.upto_seq),
+                                                       line_id = coalesce(o.line_id, excluded.line_id)`,
+    [runId, lineId],
   );
   return (rowCount ?? 0) > 0;
 }

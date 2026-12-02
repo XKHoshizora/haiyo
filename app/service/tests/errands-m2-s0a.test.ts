@@ -55,6 +55,21 @@ async function say(s: SeededErrand, sender: string, n = 1): Promise<number> {
   return seq;
 }
 const owedKinds = async (id: string) => (await oweds(db, id)).map((o) => `${o.side}:${o.kind}`);
+/**
+ * R1S (migration 082's trigger: a report obligation ends only by its report or a told refusal): a `line` delivery telling `side`'s owner —
+ * what a refusal names (`refuseOwed`'s `lineId`). Its id.
+ */
+const told = async (s: SeededErrand, side: "initiator" | "target", code = "no_summary") =>
+  (
+    await db.query<{ id: string }>(
+      `insert into errand_deliveries (errand_id, owner_id, agent_id, kind, code, n)
+       select id, case when $2 = 'initiator' then owner_id else target_owner_id end, case when $2 = 'initiator' then initiator_id else target_id end,
+              'line', $3, (select count(*) from errand_deliveries) from errands where id = $1 returning id`,
+      [s.errand.id, side, code],
+    )
+  ).rows[0]!.id;
+/** Once reports go by obligation (R1S): a ticket never takes a report obligation fixed to its endpoint (`takeOwed`'s clamp). */
+const LIFTED = { built: { steps: true, extensions: true }, turnsPerSide: 1 };
 
 const NEW_CODES: LineCode[] = [
   "provisional", "provisional_b", "fuse_turns", "fuse_hours", "done_b", "ended_b", "points_self", "share_self", "privacy_spent",
@@ -174,10 +189,11 @@ describe("what an errand owes (errand_owed)", () => {
     expect(await covers(first!.run.id)).toBe(last);
     await db.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [first!.run.id]);
     await db.query("update errand_owed set upto_seq = $2 where errand_id = $1", [id, last - 2]);
-    const second = await tx((t) => takeOwed(t, { agentId: s.x, conversationId: s.s! }));
+    // (R1S: a late one fixed to its endpoint is a report obligation — once reports go by obligation its ticket never takes its row.)
+    const second = await tx((t) => takeOwed(t, { agentId: s.x, conversationId: s.s! }, LIFTED));
     expect(second?.errand.step).toBe("late");
     expect(await covers(second!.run.id)).toBe(last - 2);
-    expect(await owedKinds(id)).toEqual([]);
+    expect(await owedKinds(id)).toEqual(["initiator:late"]);
   });
 
   test("refuseOwed records a refused final on its obligation, which stays owed; queueSummary queues it as the owner's own run", async () => {
@@ -193,7 +209,7 @@ describe("what an errand owes (errand_owed)", () => {
     await db.query("delete from errand_owed where errand_id = $1", [id]);
     // The final's run refused at admission (the run took its obligation when queued): recorded from the run.
     const refusedRun = await reportRun(s, "target", "final", { covers: endSeq, status: "cancelled" });
-    expect(await tx((t) => refuseOwed(t, refusedRun))).toBe(true);
+    expect(await tx(async (t) => refuseOwed(t, refusedRun, await told(s, "target", "no_summary_b")))).toBe(true);
     expect((await oweds(db, id))[0]).toMatchObject({ side: "target", kind: "final", tries: 1, uptoSeq: endSeq });
     expect((await oweds(db, id))[0]!.refusedAt).toBeInstanceOf(Date);
     const queued = await tx((t) => queueSummary(t, id, "target"));
@@ -376,13 +392,14 @@ describe("fix round 1, finding 3: a final owed after an ending (D12) is queued t
       ["initiator", "final", endSeq, 0],
       ["target", "final", endSeq, 0],
     ]);
-    // The obligation's own revision is the run's, whatever the row says now.
-    await db.query("update errand_owed set revision = 2 where errand_id = $1 and side = 'initiator'", [id]);
-    const queued = await tx((t) => takeOwed(t, { agentId: s.x, conversationId: s.s! }));
+    // The obligation's own revision is the run's, whatever the errand's says now. (R1S: the table never lets an obligation's revision
+    // change, so it is the errand's that moves here; and its ticket never takes its row.)
+    await db.query("update errands set revision = 2 where id = $1", [id]);
+    const queued = await tx((t) => takeOwed(t, { agentId: s.x, conversationId: s.s! }, LIFTED));
     expect(queued?.errand.step).toBe("final");
     const run = (await db.query("select errand_step, errand_report, errand_revision, covers_seq::int as covers from agent_runs where id = $1", [queued!.run.id])).rows[0];
-    expect(run).toEqual({ errand_step: "report", errand_report: "final", errand_revision: 2, covers: endSeq });
-    expect(await owedKinds(id)).toEqual(["target:final"]);
+    expect(run).toEqual({ errand_step: "report", errand_report: "final", errand_revision: 0, covers: endSeq });
+    expect(await owedKinds(id)).toEqual(["initiator:final", "target:final"]);
     // That side's final written: owed no more.
     const other = await seedErrand(app, { a, b, state: "done", nextSide: null });
     await db.query("update errands set end_seq = 0 where id = $1", [other.errand.id]);
@@ -398,18 +415,19 @@ describe("fix round 1, finding 3: a final owed after an ending (D12) is queued t
 });
 
 describe("fix round 1, finding 4: a refused final is kept, never run by the sweep, and queued only by its owner's press", () => {
-  test("refused after takeOwed took it: recreated from the run; skipped by takeOwed; kept through the press and a second refusal; gone with the final", async () => {
+  test("refused while its ticket ran: recorded on the obligation, which the ticket never took; skipped by takeOwed; kept through the press and a second refusal; gone with the final", async () => {
     const s = await seedErrand(app, { a, b, state: "open", nextSide: "target" });
     const id = s.errand.id;
     await say(s, s.x, 2);
     await tx((t) => settleErrand(t, id, 72));
     const endSeq = (await readErrand(db, id))!.endSeq!;
     await tx((t) => oweFinal(t, id, "target"));
-    const taken = await tx((t) => takeOwed(t, { agentId: s.y, conversationId: s.s! }));
+    const taken = await tx((t) => takeOwed(t, { agentId: s.y, conversationId: s.s! }, LIFTED));
     expect(taken?.errand.step).toBe("final");
-    expect(await owedKinds(id)).toEqual([]);
-    // Its admission refused (R1/R5's call, in the begin's transaction): the obligation is back, refused, with the run's endpoint and revision.
-    expect(await tx((t) => refuseOwed(t, taken!.run.id))).toBe(true);
+    // R1S: the ticket is an attempt at the obligation; its row stands until its report or a told refusal.
+    expect(await owedKinds(id)).toEqual(["target:final"]);
+    // Its admission refused (R1/R5's call, in the begin's transaction): refused on the obligation, with the run's endpoint and revision.
+    expect(await tx(async (t) => refuseOwed(t, taken!.run.id, await told(s, "target", "no_summary_b")))).toBe(true);
     await db.query("update agent_runs set status = 'cancelled', finished_at = now() where id = $1", [taken!.run.id]);
     expect(await oweds(db, id)).toMatchObject([{ side: "target", kind: "final", uptoSeq: endSeq, revision: 0, tries: 1 }]);
     // Not the sweep's: no automatic run, no marker.
@@ -419,7 +437,7 @@ describe("fix round 1, finding 4: a refused final is kept, never run by the swee
     const press = await tx((t) => queueSummary(t, id, "target"));
     expect(press).not.toBeNull();
     expect(await oweds(db, id)).toMatchObject([{ kind: "final", tries: 1 }]);
-    expect(await tx((t) => refuseOwed(t, press!.run.id))).toBe(true);
+    expect(await tx(async (t) => refuseOwed(t, press!.run.id, await told(s, "target", "no_summary_b")))).toBe(true);
     expect(await oweds(db, id)).toMatchObject([{ kind: "final", tries: 2 }]);
     await db.query("update agent_runs set status = 'cancelled', finished_at = now() where id = $1", [press!.run.id]);
     const again = await tx((t) => queueSummary(t, id, "target"));
@@ -427,7 +445,7 @@ describe("fix round 1, finding 4: a refused final is kept, never run by the swee
     await tx((t) => addReport(t, { errandId: id, side: "target", kind: "final", text: "谈好了" }));
     expect(await oweds(db, id)).toEqual([]);
     // A run that is no report, or none at all: nothing.
-    expect(await tx((t) => refuseOwed(t, "00000000-0000-4000-8000-000000000000"))).toBe(false);
+    expect(await tx(async (t) => refuseOwed(t, "00000000-0000-4000-8000-000000000000", await told(s, "target", "no_summary_b")))).toBe(false);
   });
 
   test("a refused final while the side also owes a late: takeOwed queues the late, never the refused final", async () => {
@@ -435,7 +453,7 @@ describe("fix round 1, finding 4: a refused final is kept, never run by the swee
     const id = s.errand.id;
     await db.query("update errands set end_seq = 0 where id = $1", [id]);
     const run = await reportRun(s, "initiator", "final", { status: "cancelled" });
-    expect(await tx((t) => refuseOwed(t, run))).toBe(true);
+    expect(await tx(async (t) => refuseOwed(t, run, await told(s, "initiator")))).toBe(true);
     await tx((t) => owe(t, id, "initiator", "late", { keep: true }));
     expect((await readErrand(db, id))!.initiatorOwed).toBe("late");
     expect((await tx((t) => takeOwed(t, { agentId: s.x, conversationId: s.s! })))?.errand.step).toBe("late");

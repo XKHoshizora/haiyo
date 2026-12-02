@@ -365,7 +365,8 @@ describe("082's Down refuses, saying how many errands, while errand work is in f
       await setOwed(db, done.errand.id, "initiator", "final");
       await db.query(`update errand_owed set ${set} where errand_id = $1`, [done.errand.id]);
       await refused(8);
-      await db.query("delete from errand_owed");
+      // (A row with a fixed endpoint is a report obligation the table guards — R1S — so the test clears the table, never a row.)
+      await db.query("truncate errand_owed");
     }
     // An extension's row at the errand's revision + 1 is what milestone 1 queued: not refused for that.
     const open = await seedErrand(app, { a, b, state: "open" });

@@ -206,7 +206,9 @@ async function switches(deps: SweepDeps, on: boolean, swept: Swept): Promise<voi
         // milestone 1's outcome, the same statements.
         if (reportsBuilt(deps.built)) {
           await refuseReports(t, e);
-          await t.query("delete from errand_owed where errand_id = $1 and side = 'target'", [e.id]);
+          // (R1S, migration 082's trigger: the target's side's report obligations fixed to an endpoint — Y's reports, R5 — are never deleted
+          // here: they stay owed for R5's refusal with its line to B. Anything else of that side goes, as before.)
+          await t.query("delete from errand_owed where errand_id = $1 and side = 'target' and not (kind in ('final', 'late') and upto_seq is not null)", [e.id]);
           return true;
         }
         await t.query("delete from errand_owed where errand_id = $1", [e.id]);

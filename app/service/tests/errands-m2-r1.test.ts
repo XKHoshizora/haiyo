@@ -9,10 +9,10 @@ import type { Config } from "../src/config.ts";
 import { lockConversation, lockForWrite } from "../src/conversations/store.ts";
 import type { Db, Tx } from "../src/db.ts";
 import type { Built, QueueClamp } from "../src/errands/basis.ts";
-import { keepOwed, lateMessage, oweFinals, postTurn, runEnded } from "../src/errands/engine.ts";
+import { keepOwed, lateMessage, oweFinals, postTurn, refuseReport, runEnded } from "../src/errands/engine.ts";
 import { loadReport } from "../src/errands/loaders.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
-import { addReport, endErrand, oweFinal, oweds, queueSummary, queueTurn, readErrand, refuseOwed, settleErrand, takeOwed } from "../src/errands/store.ts";
+import { addReport, endErrand, lockErrand, oweFinal, oweds, queueSummary, queueTurn, readErrand, settleErrand, takeOwed } from "../src/errands/store.ts";
 import { sweep } from "../src/errands/sweep.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
@@ -218,7 +218,9 @@ describe("R1: X's final by obligation (lifted)", () => {
     const t0 = await thread("presslost", LINES.slice(0, 3));
     const first = await settledFinal(t0);
     await db.query("update agent_runs set status = 'failed', error = 'no_quota', finished_at = now() where id = $1", [first]);
-    expect(await db.tx((t) => refuseOwed(t, first))).toBe(true);
+    // (R1S: a refusal tells A — the table refuses one that names no line.)
+    await db.tx(async (t) => refuseReport(t, (await lockErrand(t, t0.errand.id))!, { id: first, report: "final" }));
+    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.refusedAt !== null])).toEqual([["final", true]]);
     const pressed = await db.tx(async (t) => {
       await lockConversation(t, t0.s);
       return queueSummary(t, t0.errand.id, "initiator");
@@ -690,7 +692,7 @@ describe("R1 fix round 1 (the task review's findings; lifted unless said)", () =
     expect((await linesOf(t0.errand.id)).map((l) => l.code)).toEqual(before);
   });
 
-  test("#9: owing X's final twice before it posts queues one run and leaves nothing owed behind it", async () => {
+  test("#9: owing X's final twice before it posts queues one run; its one obligation stands behind its ticket (R1S), no second", async () => {
     const t0 = await thread("f9");
     await settledFinal(t0);
     const again = await db.tx(async (t) => {
@@ -698,7 +700,9 @@ describe("R1 fix round 1 (the task review's findings; lifted unless said)", () =
       return oweFinals(t, t0.errand.id, LIFT20);
     });
     expect(again).toBe(null);
-    expect(await oweds(db, t0.errand.id)).toEqual([]);
+    expect((await runsOf(t0.errand.id)).map((x) => x.status)).toEqual(["queued"]);
+    const endSeq = (await readErrand(db, t0.errand.id))!.endSeq;
+    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.uptoSeq, o.refusedAt])).toEqual([["final", endSeq, null]]);
     await dropQueued(t0.errand.id);
   });
 
@@ -841,7 +845,7 @@ describe("R1 fix round 2: a report obligation goes only with its post or a recor
     expect((await reportsOf(t0.errand.id)).map((x) => [x.kind, x.upto])).toEqual([["final", endSeq]]);
   });
 
-  test("#5: an ENDED errand's final that hits context_too_small is recorded refused (the owner's button), never a bare done — the ending's line alone", async () => {
+  test("#5: an ENDED errand's final that hits context_too_small is recorded refused (the owner's button) WITH its own line to A (R1S: never the ending's line alone), never a bare done", async () => {
     const t0 = await thread("g5e", LINES.slice(0, 3));
     const run = await db.tx(async (t) => {
       await lockConversation(t, t0.s);
@@ -858,8 +862,14 @@ describe("R1 fix round 2: a report obligation goes only with its post or a recor
     const endSeq = (await readErrand(db, t0.errand.id))!.endSeq;
     expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.uptoSeq, o.refusedAt !== null])).toEqual([["final", endSeq, true]]);
     expect(await reportsOf(t0.errand.id)).toEqual([]);
-    expect((await linesOf(t0.errand.id)).map((l) => l.code)).toEqual(before);
+    // Its own line (`unavailable_self`, numbered by its endpoint), after the ending's; the refusal names it.
+    expect((await linesOf(t0.errand.id)).map((l) => l.code)).toEqual([...before, "unavailable_self"]);
     expect(before).not.toContain("done");
+    const named = await db.query<{ code: string; n: string }>(
+      "select d.code, d.n::text as n from errand_owed o join errand_deliveries d on d.id = o.line_id where o.errand_id = $1",
+      [t0.errand.id],
+    );
+    expect(named.rows).toEqual([{ code: "unavailable_self", n: String(endSeq) }]);
   });
 
   test("#5: a page too heavy for its model's context is shrunk (half the weight, again) until it fits — the final is written, nothing ends context_too_small", async () => {
@@ -890,9 +900,11 @@ describe("R1 fix round 2: a report obligation goes only with its post or a recor
     });
     const endSeq = (await readErrand(db, t0.errand.id))!.endSeq;
     await socialSay(t0, t0.b, "其实周日更好。", "g6-b", LIFTED);
+    // (R1S: the late one is fixed to S's last seq as it is owed — B's message.)
+    const bSeq = Number((await db.query<{ s: string }>("select max(seq)::text as s from messages where conversation_id = $1", [t0.s])).rows[0]!.s);
     expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.uptoSeq, o.refusedAt !== null])).toEqual([
       ["final", endSeq, false],
-      ["late", null, false],
+      ["late", bSeq, false],
     ]);
     // X's run ends; the final is queued, and refused for A's points.
     await db.query("update agent_runs set status = 'cancelled', finished_at = now() where id = $1", [busyId]);
@@ -914,7 +926,7 @@ describe("R1 fix round 2: a report obligation goes only with its post or a recor
     expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.refusedAt !== null])).toEqual([["final", true]]);
   });
 
-  test("#6: a lost late report owed again beside a newer late obligation keeps the EARLIEST endpoint and the tries (the insert conflict loses nothing)", async () => {
+  test("#6, R1S: a lost late report beside a newer late obligation never moves that one's endpoint (it reads from what the reports cover, so nothing of the older range is lost); the table refuses any move", async () => {
     const t0 = await thread("g6k");
     await db.tx(async (t) => {
       await lockConversation(t, t0.s);
@@ -928,15 +940,24 @@ describe("R1 fix round 2: a report obligation goes only with its post or a recor
     const lostId = (late as { run: { id: string } }).run.id;
     const lostCovers = Number((await runsOf(t0.errand.id)).at(-1)!.covers);
     await db.query("update agent_runs set status = 'failed', error = 'provider_unavailable', finished_at = now() where id = $1", [lostId]);
-    // B's newer words were owed meanwhile (no endpoint: to S's last seq when queued).
-    await say(t0.s, t0.b.id, "再补充一句。", "g6k-2");
-    await db.query("insert into errand_owed (errand_id, side, kind, revision) values ($1, 'initiator', 'late', 0)", [t0.errand.id]);
+    // B's newer words were owed meanwhile, fixed to their endpoint (R1S: `oweLate` fixes it).
+    const newer = await say(t0.s, t0.b.id, "再补充一句。", "g6k-2");
+    await db.query("insert into errand_owed (errand_id, side, kind, revision, upto_seq) values ($1, 'initiator', 'late', 0, $2)", [t0.errand.id, newer]);
     expect(await db.tx((t) => keepOwed(t, lostId))).toBe(true);
-    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.uptoSeq, o.tries])).toEqual([["late", lostCovers, 1]]);
-    // An earlier endpoint owed already stays, and its greater tries.
-    await db.query("update errand_owed set upto_seq = $2, tries = 3 where errand_id = $1", [t0.errand.id, lostCovers - 1]);
+    // The newer endpoint stands (the late one reads from what the reports cover to it: the lost range is inside), the lost try counted.
+    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.uptoSeq, o.tries])).toEqual([["late", newer, 1]]);
+    expect(newer).toBeGreaterThan(lostCovers);
+    // Greater tries stay.
+    await db.query("update errand_owed set tries = 3 where errand_id = $1", [t0.errand.id]);
     expect(await db.tx((t) => keepOwed(t, lostId))).toBe(true);
-    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.uptoSeq, o.tries])).toEqual([["late", lostCovers - 1, 3]]);
+    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.uptoSeq, o.tries])).toEqual([["late", newer, 3]]);
+    // The table: its endpoint never moves, its kind never changes, it is never deleted without its report or a told refusal.
+    const refusal = /a report obligation ends only by its report or a told refusal/;
+    await expect(db.query("update errand_owed set upto_seq = $2 where errand_id = $1", [t0.errand.id, lostCovers])).rejects.toThrow(refusal);
+    await expect(db.query("update errand_owed set kind = 'final' where errand_id = $1", [t0.errand.id])).rejects.toThrow(refusal);
+    await expect(db.query("delete from errand_owed where errand_id = $1", [t0.errand.id])).rejects.toThrow(refusal);
+    await expect(db.query("update errand_owed set refused_at = now() where errand_id = $1", [t0.errand.id])).rejects.toThrow(refusal);
+    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.uptoSeq, o.refusedAt])).toEqual([["late", newer, null]]);
   });
 
   test("#6: a late report lost twice is recorded refused and A is told `late_spent`; B's next message owes it again", async () => {
@@ -973,7 +994,9 @@ describe("R1 fix round 2: a report obligation goes only with its post or a recor
       await db.tx(async (t) => {
         await lockConversation(t, t0.s);
         await settleErrand(t, t0.errand.id, 72);
-        await oweFinal(t, t0.errand.id, "initiator");
+        // (Lifted, the final by obligation, fixed to `end_seq`; clamped, milestone 1's marker — no endpoint: milestone 1 never fixes one.)
+        if (built === LIFTED) await oweFinal(t, t0.errand.id, "initiator");
+        else await t.query("insert into errand_owed (errand_id, side, kind, revision) values ($1, 'initiator', 'final', 0)", [t0.errand.id]);
       });
       const off = { ...config(), errands: { ...config().errands, enabled: false } };
       await sweep({ db, config: off, log, built, notesPass: () => {}, post: async () => {} });
@@ -1056,7 +1079,8 @@ describe("R1 fix round 2, finding 10: the lock-order oracle — admission and th
     const into: Seen[][] = [];
     expect(await recordedRig(into, LIFTED, errandsDeps).runOnce()).toBe(true);
     expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.refusedAt !== null])).toEqual([["final", true]]);
-    const admission = into.find((sent) => sent.some((s) => ACCOUNT_LOCK.test(flat(s.text))) && sent.some((s) => /^insert into errand_owed as o \(errand_id, side, kind, revision, upto_seq, tries, refused_at\)/.test(flat(s.text))));
+    // (R1S: the refusal recorded on the obligation, naming its line.)
+    const admission = into.find((sent) => sent.some((s) => ACCOUNT_LOCK.test(flat(s.text))) && sent.some((s) => /^update errand_owed set refused_at = now\(\), tries = tries \+ 1, line_id = \$3/.test(flat(s.text))));
     expect(admission).toBeDefined();
     expect(holdsLockOrder(admission!)).toEqual(all);
     await dropAll(all);

@@ -599,7 +599,7 @@ async function errandAfterEnd(
     const byObligation = reportsBuilt(built) && state.errand_step === "report" && (state.errand_report === "final" || state.errand_report === "late") && side === "initiator";
     const r = byObligation
       ? await reportEnded(t, { ...ran, id: run.id, report: state.errand_report as "final" | "late", side: "initiator" }, wrote ? { status: "done" } : end, clamp)
-      : await runEnded(t, ran, wrote ? { status: "done" } : end, clamp);
+      : await runEnded(t, reportsBuilt(built) ? { ...ran, id: run.id } : ran, wrote ? { status: "done" } : end, clamp);
     // Fix round 4, items 4 and 5: X's final or late report that did all it was for (its row, or nothing new) — what of the thread it
     // left unread is owed as a late report, under the cap (`oweUnread`).
     if ((wrote || end.status === "done") && state.errand_step === "report" && state.errand_report !== "interim" && side === "initiator") {
@@ -2037,6 +2037,17 @@ export class DbAgentPort implements AgentPort {
         if ((page.rowCount ?? 0) > 0) return { page: true };
       }
       const added = await addReport(t, { errandId: e.id, side, kind: r.errand_report, text });
+      // R1S (migration 082's trigger: a report obligation ends only by its report or a told refusal): once reports go by obligation a ticket
+      // never takes its row (store.ts `takeOwed`) — the report's post discharges it here, in its own transaction: X's final (the one final),
+      // or the late one whose endpoint this report covers (one fixed further on stays owed, for what came after).
+      if (byObligation && added !== null) {
+        await t.query(
+          `delete from errand_owed o
+            where o.errand_id = $1 and o.side = 'initiator' and o.kind = $2 and o.upto_seq is not null and o.refused_at is null
+              and (o.kind = 'final' or o.upto_seq <= (select max(p.upto_seq) from errand_reports p where p.errand_id = $1 and p.side = 'initiator' and p.kind = 'late'))`,
+          [e.id, r.errand_report],
+        );
+      }
       // Fix round 1, finding 8: an ENDED errand's final closes with its ending's line, delivered as it ended — the `done` line the store's
       // `addReport` queues with every final of X's is for a settled thread, and is taken back here, in its own transaction, before anyone
       // could be given it. (A need for the frozen store: an option to `addReport`.)

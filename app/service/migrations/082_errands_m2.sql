@@ -119,6 +119,46 @@ update errand_reports p set upto_seq = coalesce(
 alter table agent_runs add column errand_basis text;
 alter table errand_deliveries alter column n type bigint;
 
+-- 6. R1S (D12, "a report obligation is discharged only by its report or a recorded refusal that tells its owner"), made by the table: a
+-- REPORT OBLIGATION BY D12 — a `final` or a `late` row with a fixed endpoint (`upto_seq` not null; milestone 1 never fixes one, so none of
+-- its rows is one and none of its statements reaches this trigger's body) — leaves the owed state only:
+--   * by its report: deleted once a report row of its errand, side and kind covers its endpoint (a final: that side's one final);
+--   * by a told refusal: `refused_at` set together with `line_id`, which names the `line` delivery to that side's owner that tells them
+--     (a refused final stays, refused, for its owner's press; a told row may then be deleted).
+-- Anything else — a delete, a change of its errand, side, kind, endpoint or revision, a refusal naming no line, a refusal taken back — is
+-- refused ("a report obligation ends only by its report or a told refusal"). The one exception: a row whose errand row is gone (a cascade).
+-- No cascade reaches this table today (its key and every errand key are NO ACTION, and nothing deletes an errand), so the exception is
+-- empty; it is stated so that a future cascade is the only door.
+alter table errand_owed add column line_id uuid references errand_deliveries(id);
+create function errand_owed_discharge() returns trigger language plpgsql as $$
+begin
+  if tg_op = 'DELETE' then
+    if old.refused_at is not null and old.line_id is not null then return old; end if;
+    if exists (select 1 from errand_reports p where p.errand_id = old.errand_id and p.side = old.side and p.kind = old.kind
+                and (old.kind = 'final' or p.upto_seq >= old.upto_seq)) then return old; end if;
+    if not exists (select 1 from errands e where e.id = old.errand_id) then return old; end if;
+    raise exception 'a report obligation ends only by its report or a told refusal';
+  end if;
+  if tg_op = 'UPDATE' then
+    if (new.errand_id, new.side, new.kind, new.upto_seq, new.revision) is distinct from (old.errand_id, old.side, old.kind, old.upto_seq, old.revision)
+       or (old.refused_at is not null and new.refused_at is null) then
+      raise exception 'a report obligation ends only by its report or a told refusal';
+    end if;
+    if new.refused_at is null or (old.refused_at is not null and new.line_id is not distinct from old.line_id) then return new; end if;
+  end if;
+  if new.refused_at is not null and not exists (
+       select 1 from errand_deliveries d join errands e on e.id = d.errand_id
+        where d.id = new.line_id and d.errand_id = new.errand_id and d.kind = 'line'
+          and d.owner_id = case when new.side = 'initiator' then e.owner_id else e.target_owner_id end) then
+    raise exception 'a report obligation ends only by its report or a told refusal';
+  end if;
+  return new;
+end $$;
+create trigger errand_owed_discharge before update or delete on errand_owed
+  for each row when (old.kind in ('final', 'late') and old.upto_seq is not null) execute function errand_owed_discharge();
+create trigger errand_owed_told before insert on errand_owed
+  for each row when (new.kind in ('final', 'late') and new.upto_seq is not null and new.refused_at is not null) execute function errand_owed_discharge();
+
 -- Down Migration
 -- REFUSES, naming how many errands (never a row's contents), unless every errand is in a state milestone 1 could have produced AND no
 -- errand work is in flight (nothing is changed then); otherwise it restores both markers from the owed rows, the version and the names
@@ -184,7 +224,7 @@ begin
   --    its last seq instead), a refusal or a try (`refused_at`, `tries`: milestone 1 would run a refused final by itself, and forget the
   --    tries), or a revision other than the one milestone 1 queues it at (the errand's, + 1 for an extension).
   select count(distinct o.errand_id) into bad from errand_owed o join errands e on e.id = o.errand_id
-   where o.upto_seq is not null or o.refused_at is not null or o.tries <> 0
+   where o.upto_seq is not null or o.refused_at is not null or o.line_id is not null or o.tries <> 0
       or o.revision <> e.revision + case when o.kind = 'extension' then 1 else 0 end;
   if bad > 0 then
     raise exception '082 Down refused (8: an obligation with a fixed endpoint, a refusal or a try, or another revision): % errand(s)', bad;
@@ -221,6 +261,7 @@ alter table agent_runs drop column errand_basis;
 alter table errand_reports drop column upto_seq;
 drop table errand_extensions;
 drop table errand_owed;
+drop function if exists errand_owed_discharge();
 alter table errands
   drop constraint errands_names_all_or_none,
   drop column end_seq, drop column provisional, drop column fuse, drop column consulting,
