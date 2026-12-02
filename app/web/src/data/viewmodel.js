@@ -149,9 +149,27 @@ export function noticeText(system, fallback, nameOf, where = {}) {
       text = `${n(system.actorId)}创建了群聊「${title}」，并邀请${listed}${more}加入`;
       break;
     }
-    case "member_joined":
+    case "member_joined": {
       text = `${n(system.actorId)}邀请${n(system.principalId)}加入了群聊`;
+      // An external Agent joining: the line naming the company that processes what it reads (§3.5).
+      const company = companyLineOf(system, n);
+      if (company !== null) text = `${text}。${company}`;
       break;
+    }
+    case "social_opened": {
+      // Shown by the conversation's disclosure, not as a notice — but an external Agent's first contact says its company (§3.5).
+      const company = companyLineOf(system, n);
+      if (company === null) return null;
+      text = company;
+      break;
+    }
+    case "external_processor": {
+      // The company changed, or a later joiner's first open (§3.5): the line with the company now.
+      const company = companyLineOf(system, n);
+      if (company === null) return fallback;
+      text = company;
+      break;
+    }
     case "member_left":
       text = `${n(system.principalId)}退出了群聊${system.newCreatorId ? `，${n(system.newCreatorId)}成为新的创建者` : ""}`;
       break;
@@ -596,7 +614,8 @@ function messageView(m, { alias, meId, pair, peerReadSeq, now, nameOf, agentId, 
         : [],
     // The Agents a limit kept a call of it from, and why: the service sends `refused` to the one person it is for alone — a
     // person's message to its sender, an Agent's relay to the person behind it (Messages.jsx draws it under mine and under an Agent's).
-    refused: Array.isArray(m.refused) ? refusedLines(m.refused, nameOf) : [],
+    // Then the 留言 receipts of its calls to external Agents (§2.5: one neutral line; its expiry), the service's own lines.
+    refused: [...(Array.isArray(m.refused) ? refusedLines(m.refused, nameOf) : []), ...receiptLines(m.receipts)],
     // What a social reply of my own Agent could refer to of my notes (ring 1b): only there, only mine, whatever a message carries.
     shownNotes: m.kind === "text" && socialChat && keepsOwners(m.senderId) ? shownNotesView(m.shownNotes) : [],
   };
@@ -631,8 +650,11 @@ function messageView(m, { alias, meId, pair, peerReadSeq, now, nameOf, agentId, 
   return view;
 }
 
-/** Whether a run is queued or running. */
-const runActive = (status) => status === "queued" || status === "running";
+/**
+ * Whether a run shows as a reply being written: queued or running — an external Agent's (`external`) only once it is running, accepted
+ * or claimed (§2.5: a queued one may wait for the owner's computer or an offer for minutes).
+ */
+export const runActive = (status, external = false) => (external ? status === "running" : status === "queued" || status === "running");
 /** How a reply in a group ended that its owner is told of, though it did not fail: halted, or its Agent taken out. */
 const ENDED_IN_GROUP = new Set(["halted", "agent_removed"]);
 
@@ -642,13 +664,13 @@ const ENDED_IN_GROUP = new Set(["halted", "agent_removed"]);
  * - `status`: my Agent's reply failed, was halted, or its Agent was taken out — the status line, with `run`;
  * - `unavailable`: someone else's Agent could not reply (no reason is known, nor shown).
  */
-function groupRunRow(agentId, slot, offersAt) {
+function groupRunRow(agentId, slot, offersAt, external = false) {
   // A reply being written that runs a tool now: what kind of thing it looks at (its status line); no key otherwise.
   const activity = slot.activity ? { activity: slot.activity } : {};
   if ("run" in slot) {
     const run = offerAsOf(slot.run, offersAt);
     if (!run) return null;
-    if (runActive(run.status)) return slot.posted || slot.unknown ? null : { agentId, mine: true, kind: "replying", run, ...activity };
+    if (runActive(run.status, external)) return slot.posted || slot.unknown ? null : { agentId, mine: true, kind: "replying", run, ...activity };
     if (run.status === "failed" || (run.status === "cancelled" && ENDED_IN_GROUP.has(run.error))) return { agentId, mine: true, kind: "status", run };
     return null;
   }
@@ -681,12 +703,12 @@ export function deadlinesOf(model) {
   return out.filter((ms) => Number.isFinite(ms));
 }
 
-/** A group's rows, one per Agent with something to show, in the group's member order (then by id). */
-function groupRunRows(conv, slots, offersAt) {
+/** A group's rows, one per Agent with something to show, in the group's member order (then by id). `external(id)`: the Agent is external. */
+function groupRunRows(conv, slots, offersAt, external) {
   const at = new Map(conv.members.map((m, i) => [m.id, i]));
   const place = (id) => at.get(id) ?? Number.MAX_SAFE_INTEGER;
   return Object.entries(slots ?? {})
-    .map(([agentId, slot]) => groupRunRow(agentId, slot, offersAt))
+    .map(([agentId, slot]) => groupRunRow(agentId, slot, offersAt, external(agentId)))
     .filter(Boolean)
     .sort((a, b) => place(a.agentId) - place(b.agentId) || (a.agentId < b.agentId ? -1 : 1));
 }
@@ -787,6 +809,130 @@ function personView(p, version) {
   };
 }
 
+// ───────── External Agents (design 2026-12-01 revision 4, §2.5, §3.5, §8.3, §8.4; task W2)
+//
+// An external Agent is an ordinary Agent whose replies its owner's own product produces. Everywhere it appears it carries the mark
+// 「外接 · {产品}」 — from the owner's record (`GET /api/agents`, agents/routes.ts `toView`'s `external`) or, for anyone else, from its public
+// profile (a principal's `external {product}`, messages/principals.ts `agentProfile`). An in-site Agent's view gets no key at all.
+
+/** The products of §9 by the service's ids (agents/external/kind.ts `PRODUCTS`), as people read them. */
+export const EXTERNAL_PRODUCTS = Object.freeze({
+  claude_code: "Claude Code",
+  codex: "Codex",
+  opencode: "OpenCode",
+  antigravity: "Antigravity",
+  deepseek_harness: "DeepSeek Harness",
+  hermes: "Hermes Agent",
+  dots: "dots",
+  grok: "Grok Bot",
+  muse: "Muse",
+});
+
+/** A product's name (`EXTERNAL_PRODUCTS`); one this client does not know yet by its id; null for anything that is no id. */
+export const productLabel = (id) => (typeof id === "string" && id !== "" ? (Object.hasOwn(EXTERNAL_PRODUCTS, id) ? EXTERNAL_PRODUCTS[id] : id) : null);
+
+/** The lines of the design that the web says (§3.5, §8.2, §8.3, §4.7), verbatim. System wording, in no Agent's voice. */
+export const EXTERNAL_COPY = Object.freeze({
+  /** Everywhere the Agent appears (§3.5). */
+  mark: (product) => `外接 · ${product}`,
+  /** The company line (§3.5, §8.3): join, first contact, errand notice, later joiners, a changed processor. */
+  company: (agent, product, company) => `${agent} 是外接的 ${product}，它读到的内容会交给 ${company ?? EXTERNAL_COPY.someCompany(product)} 处理和保存。`,
+  /** `{公司}` when the self-check could not read the processor (§3.5). */
+  someCompany: (product) => `${product} 和它所用的模型服务商`,
+  /** The card (§3.5). */
+  repliedBy: (owner, product) => `由 ${owner} 自己的 ${product} 回复`,
+  /** The owner, once their run was accepted (§2.5). */
+  handedOver: (product) => `已交给 ${product}，可能要几分钟`,
+  /** The owner, their own message while the computer is offline (§8.3). */
+  offline: (agent) => `你的电脑现在不在线，${agent} 上线后会接着回复。`,
+  /** The 连接 card of a local Agent not online (§4.7). */
+  asleep: (agent) => `电脑睡眠或关机时，${agent} 不在线。`,
+  /** The self-check read a subscription where a key was declared (§8.2). */
+  billingMismatch: (product) => `检测到 ${product} 正在用订阅登录，别人找它会先给你留言，直到改用 key。`,
+  /**
+   * §4.5's 仅主人 line, for the Agent's page (§8.3 "page and each 留言"). The service's `WAITING_COPY.ownerOnly` word for word (a test reads
+   * both): the 留言 list shows the service's own (`formLine`).
+   */
+  ownerOnly: "暂时只回复主人：还没能确认它不会读到你电脑上的私人设置。",
+});
+
+const EXTERNAL_FAMILIES = new Set(["local", "hosted"]);
+const EXTERNAL_ROUTES = new Set(["cli", "acp", "plugin", "mcp", "pap"]);
+const EXTERNAL_FORMS = new Set(["full", "owner_only", "unconfined"]);
+const EXTERNAL_BILLINGS = new Set(["subscription", "key", "vendor"]);
+const EXTERNAL_SEEN = new Set(["subscription", "key", "unknown"]);
+
+/**
+ * An Agent's `external` as the service sends it, or null when it is not external (no object, no product): `{product, productLabel, mark}`
+ * and, from the owner's record only, each of `family`, `route`, `form`, `formWhy`, `billing`, `billingSeen`, `bound`, `online`, `processor`
+ * (null: unreadable), `version`, `machine`, `schedule` that has its shape — anything else is left out, never defaulted.
+ */
+export function externalView(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const label = productLabel(raw.product);
+  if (label === null) return null;
+  const out = { product: raw.product, productLabel: label, mark: EXTERNAL_COPY.mark(label) };
+  const keep = (key, ok) => {
+    if (Object.hasOwn(raw, key) && ok(raw[key])) out[key] = raw[key];
+  };
+  keep("family", (v) => EXTERNAL_FAMILIES.has(v));
+  keep("route", (v) => EXTERNAL_ROUTES.has(v));
+  keep("form", (v) => EXTERNAL_FORMS.has(v));
+  keep("formWhy", (v) => typeof v === "string" && v !== "");
+  keep("billing", (v) => EXTERNAL_BILLINGS.has(v));
+  keep("billingSeen", (v) => EXTERNAL_SEEN.has(v));
+  keep("bound", (v) => typeof v === "boolean");
+  keep("online", (v) => typeof v === "boolean");
+  keep("processor", (v) => v === null || (typeof v === "string" && v !== ""));
+  keep("version", (v) => typeof v === "string" && v !== "");
+  keep("machine", (v) => typeof v === "string" && v !== "");
+  keep("schedule", (v) => Array.isArray(v) && v.every((t) => typeof t === "string" && /^\d{2}:\d{2}$/.test(t)));
+  return out;
+}
+
+/** `{external}` for a view when `raw` is an external Agent's, else nothing (an in-site Agent's view is as it was). */
+const externalKey = (raw) => {
+  const external = externalView(raw);
+  return external ? { external } : {};
+};
+
+/**
+ * The line the owner reads in their external Agent's own conversation about the reply under way (§2.5, §8.3), or null: once its run is
+ * running (accepted or claimed), 「已交给 {产品}，可能要几分钟」; while it is queued and the owner's computer is offline (a local Agent), 「你的电脑
+ * 现在不在线，{Agent} 上线后会接着回复。」. Never for an in-site Agent, someone else's, or a run that posted or ended.
+ */
+export function externalRunLine(agent, run) {
+  const x = agent?.external;
+  if (!x || agent.mine !== true || !run || run.posted) return null;
+  if (run.status === "running") return EXTERNAL_COPY.handedOver(x.productLabel);
+  if (run.status === "queued" && x.family === "local" && x.online === false) return EXTERNAL_COPY.offline(agent.name);
+  return null;
+}
+
+/**
+ * The company line a notice carries (`system.external`: `{agentId, product, processor}`, the Agent and its company as S8 stored them at
+ * that moment), its Agent named as it is now (`n`); null when it carries none of that shape.
+ */
+function companyLineOf(system, n) {
+  const x = system.external;
+  if (!x || typeof x !== "object" || typeof x.agentId !== "string") return null;
+  const product = productLabel(x.product);
+  if (product === null) return null;
+  return EXTERNAL_COPY.company(n(x.agentId), product, typeof x.processor === "string" && x.processor !== "" ? x.processor : null);
+}
+
+/**
+ * The 留言 receipts of a message (`receipts`, sent by the service to the one reader they are for: agents/external/waiting.ts `receiptsFor`
+ * through messages/read.ts, S8): the service's own line of each, once, in order. Anything of another shape says nothing.
+ */
+function receiptLines(receipts) {
+  if (!Array.isArray(receipts)) return [];
+  const lines = receipts
+    .filter((r) => r && typeof r.agentId === "string" && (r.state === "waiting" || r.state === "expired") && typeof r.text === "string" && r.text !== "")
+    .map((r) => r.text);
+  return [...new Set(lines)];
+}
+
 /** 话多话少 by the service's `proactiveLevel`, with their labels (the second is the default). */
 export const PROACTIVE_LEVELS = [
   ["less", "少说"],
@@ -854,6 +1000,8 @@ function agentView(a, version, loaded) {
     createdAt: a.createdAt ?? null,
     avatar: avatarUrl(a.id, version),
     loaded,
+    /** An external Agent's mark and, loaded, what its owner sees of its connection (`externalView`); absent for an in-site Agent. */
+    ...externalKey(a.external),
   };
 }
 
@@ -875,6 +1023,8 @@ function othersAgentView(p, version, ownerId) {
     mine: false,
     avatar: avatarUrl(p.id, version),
     loaded: false,
+    /** An external Agent's mark, from its public profile (`external {product}`); absent for an in-site one. */
+    ...externalKey(p.external),
   };
 }
 
@@ -951,6 +1101,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
       conversationId: conv?.id ?? null,
       paused: conv?.agent?.paused,
       deleted: conv?.agent?.deleted,
+      external: p.external,
     };
     agents[p.id] = agentView(known, versions[p.id], false);
   }
@@ -1018,7 +1169,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     const run = heldRun && !heldRun.unknown ? offerAsOf(heldRun, offersAt) : null;
     const streamed = run && run.status === "running" && !run.posted && !run.joined ? model.streams?.[run.id] : null;
     // A group, or a social conversation: each Agent's reply in progress or failed (never streamed), and (a group only) whether its Agents are talking.
-    const agentRuns = conv.type === "group" || socialChat ? groupRunRows(conv, model.groupRuns?.[conv.id], offersAt) : [];
+    const agentRuns = conv.type === "group" || socialChat ? groupRunRows(conv, model.groupRuns?.[conv.id], offersAt, (id) => Boolean(agents[id]?.external)) : [];
     // My whispers here, where they sit (`placeWhispers` interleaves them with the messages shown); an open one past its
     // `openUntil` reads expired (`whisperAsOf`).
     const whispers = Object.values(model.whispers?.[conv.id] ?? {})
