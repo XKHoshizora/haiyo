@@ -1977,3 +1977,84 @@ describe("R2S D3: when the access ends, a report awaiting delivery keeps the lis
     await dropQueued(t0.errand.id);
   });
 });
+
+describe("R2S D4: a delivery that discharges a report obligation takes the errand's row BEFORE its outbox rows, as every post does (lifted)", () => {
+  const DELIVERY_ROWS_LOCK = /^select .* from errand_deliveries d where d\.id = any\(\$1::uuid\[\]\) and d\.message_id is null order by d\.id for update$/;
+  const DISCHARGE = /^update errand_owed o set report_message_id = \$3/;
+
+  /** A settled thread whose final report is written through a port with no outbox after it: named, its message still in the outbox. */
+  async function writtenFinal(tag: string): Promise<Thread> {
+    const t0 = await thread(tag);
+    await settledFinal(t0);
+    const { blobs, conversations, reads } = app.deps;
+    const port = createAgentPort({ db, config: config(), blobs, realtime: app.realtime, conversations, reads, log, errands: errandsDeps, built: LIFTED });
+    const gateway = scriptedGateway();
+    gateway.reply("对方说周六可以。");
+    const w = createAgentWorker({ port, models: gateway, runTimeoutMs: config().agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: config().tools });
+    expect(await w.runOnce()).toBe(true);
+    expect((await db.query("select 1 from errand_owed where errand_id = $1 and kind = 'final' and report_id is not null", [t0.errand.id])).rowCount).toBe(1);
+    expect((await db.query("select 1 from errand_deliveries where errand_id = $1 and kind = 'report' and message_id is null and owed_key is not null", [t0.errand.id])).rowCount).toBe(1);
+    return t0;
+  }
+
+  test("the oracle, over the delivery's transaction: the errand's row before the outbox rows, the discharge after; a line written for no obligation (milestone 1's) takes no errand lock", async () => {
+    const t0 = await writtenFinal("d4o");
+    const sent: Seen[][] = [];
+    await deliverPending({ db: recording(sent), config: config(), log });
+    const stored = sent.find((tx) => tx.some((s) => DISCHARGE.test(flat(s.text))))!;
+    expect(stored).toBeDefined();
+    const at = (re: RegExp) => stored.findIndex((s) => re.test(flat(s.text)));
+    const errand = at(ERRAND_LOCK);
+    const rows = at(DELIVERY_ROWS_LOCK);
+    expect(errand).toBeGreaterThanOrEqual(0);
+    expect(String(stored[errand]!.values[0])).toBe(t0.errand.id);
+    expect(rows).toBeGreaterThan(errand);
+    expect(at(DISCHARGE)).toBeGreaterThan(rows);
+    // Every errand lock after the outbox rows is that errand's own, already held (a re-lock: no wait).
+    for (const s of stored.slice(rows)) if (ERRAND_LOCK.test(flat(s.text))) expect(String(s.values[0])).toBe(t0.errand.id);
+    expect((await db.query("select 1 from errand_obligations where errand_id = $1 and kind = 'final' and report_message_id is not null", [t0.errand.id])).rowCount).toBe(1);
+    // A line written for no obligation (every milestone-1 line): its delivery's statements as before — no errand lock.
+    const t1 = await thread("d4m");
+    await db.query("insert into errand_deliveries (errand_id, owner_id, agent_id, kind, code, n) values ($1, $2, $3, 'line', 'done', 1)", [t1.errand.id, t1.a.id, t1.x]);
+    const plain: Seen[][] = [];
+    await deliverPending({ db: recording(plain), config: config(), log });
+    const line = plain.find((tx) => tx.some((s) => DELIVERY_ROWS_LOCK.test(flat(s.text))))!;
+    expect(line).toBeDefined();
+    expect(line.some((s) => ERRAND_LOCK.test(flat(s.text)))).toBe(false);
+    expect((await db.query("select 1 from errand_deliveries where errand_id = $1 and message_id is not null", [t1.errand.id])).rowCount).toBe(1);
+    await dropQueued(t0.errand.id);
+  });
+
+  test("two connections: a post holding the errand, then taking its outbox row, is never crossed by a delivery holding that row and waiting for the errand", async () => {
+    const t0 = await writtenFinal("d4c");
+    const pending = (await db.query<{ id: string }>("select id from errand_deliveries where errand_id = $1 and kind = 'report' and message_id is null", [t0.errand.id])).rows[0]!.id;
+    const c = await db.pool.connect();
+    try {
+      await c.query("begin");
+      // Connection 1, as a post does (port-impl.ts `postReport`): the errand's row first.
+      await c.query("select id from errands where id = $1 for update", [t0.errand.id]);
+      const pid = (await c.query<{ pid: number }>("select pg_backend_pid() as pid")).rows[0]!.pid;
+      // Connection 2: the delivery. It waits for the errand — holding no outbox row.
+      const delivering = deliverPending({ db, config: config(), log });
+      let waiting = false;
+      for (let i = 0; i < 100 && !waiting; i++) {
+        waiting = ((await db.query("select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))", [pid])).rowCount ?? 0) > 0;
+        if (!waiting) await new Promise((r) => setTimeout(r, 50));
+      }
+      expect(waiting).toBe(true);
+      // Connection 1 then takes the outbox row, as a post's statements do after the errand: free (nowait) — the delivery does not hold it.
+      expect((await c.query("select id from errand_deliveries where id = $1 for update nowait", [pending])).rowCount).toBe(1);
+      await c.query("commit");
+      await delivering;
+    } catch (err) {
+      await c.query("rollback").catch(() => undefined);
+      throw err;
+    } finally {
+      c.release();
+    }
+    // Once the post's transaction ends, the delivery stores the report and discharges its obligation.
+    expect((await db.query("select 1 from errand_deliveries where id = $1 and message_id is not null", [pending])).rowCount).toBe(1);
+    expect((await db.query("select 1 from errand_obligations where errand_id = $1 and kind = 'final' and report_message_id is not null", [t0.errand.id])).rowCount).toBe(1);
+    await dropQueued(t0.errand.id);
+  });
+});

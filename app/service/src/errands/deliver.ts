@@ -190,7 +190,8 @@ export async function noticeWithAskNames(t: Queryable, e: Extract<SystemEvent, {
 }
 
 /**
- * One delivery, in its own transaction: that owner's own conversation of the row's Agent → that Agent → the row `for update` (and, for a
+ * One delivery, in its own transaction: that owner's own conversation of the row's Agent → that Agent → (R2S D4: the errand's row, when a
+ * row discharges a report obligation) → the row `for update` (and, for a
  * `line`, first that errand's and owner's pending `report` rows, delivered before it in the same transaction: a line never overtakes a
  * report) → the messages → `message_id`. Null when there is nothing to do (delivered meanwhile by another connection) or nowhere to put
  * it (the Agent or its own conversation is gone: left to the sweep, which finds it in the same state).
@@ -208,18 +209,23 @@ async function deliverOne(db: Db, row: DeliveryRow, late: LateCap = {}): Promise
     await lockAgents(t, [row.agent_id]);
     // A line first takes the pending reports of the SAME Agent to the same owner (fix round 3, ruling 7): of a same-owner errand the other
     // Agent's report goes to that Agent's own conversation, by that Agent, never drained into this one.
-    const ids =
+    const before =
       row.kind === "line"
         ? (
-            await t.query<{ id: string }>(
-              `select d.id from errand_deliveries d
+            await t.query<{ id: string; owed_key: string | null }>(
+              `select d.id, d.owed_key from errand_deliveries d
                 where d.errand_id = $1 and d.owner_id = $2 and d.agent_id = $3 and d.kind = 'report' and d.message_id is null
                 order by d.created_at, d.n, d.id`,
               [row.errand_id, row.owner_id, row.agent_id],
             )
-          ).rows.map((r) => r.id)
+          ).rows
         : [];
+    const ids = before.map((r) => r.id);
     ids.push(row.id);
+    // R2S (D4): a delivery that discharges a report obligation (a row written for one: `owed_key`, fixed as the row is written) takes the
+    // errand's row BEFORE the outbox rows, as every post does (port-impl.ts `postReport`: the errand, then its outbox rows) — never an
+    // outbox row and then the errand. Milestone 1 writes no such row: no statement more.
+    if (row.owed_key !== null || before.some((r) => r.owed_key !== null)) await lockErrand(t, row.errand_id);
     const locked = await t.query<DeliveryRow>(
       `select ${DELIVERY_COLUMNS} from errand_deliveries d where d.id = any($1::uuid[]) and d.message_id is null order by d.id for update`,
       [ids],
@@ -275,7 +281,8 @@ interface LateCap {
  * one, what B said past its endpoint is owed again here (engine.ts `deriveLate`; S2). Nothing earlier discharges it: a worker that dies
  * between the outbox row and its message leaves it owed, and the sweep delivers that same outbox row (`deliverPending`), so no second
  * message is ever written. Only a delivery written for an obligation gets here (milestone 1's reports, an interim: none, no statement).
- * Locks: the errand's row (after the own conversation and its Agent, the outbox's order), then the obligation.
+ * Locks: the errand's row (already held: `deliverOne` took it after the own conversation and its Agent, before the outbox rows — D4), then
+ * the obligation.
  */
 async function dischargeReported(t: Tx, d: DeliveryRow & { report_id: string; owed_key: string }, messageId: string, late: LateCap): Promise<boolean> {
   const e = await lockErrand(t, d.errand_id);
@@ -304,7 +311,7 @@ async function dischargeReported(t: Tx, d: DeliveryRow & { report_id: string; ow
  * here (engine.ts `deriveLate`; S2, C2) — against the listening cutoff those words were written under, which is kept while the late one
  * stands (engine.ts `DERIVES_LATER`). Nothing earlier discharges a refusal: a line still in the outbox leaves its obligation owed, refused
  * (no run takes it), and the sweep's outbox stores that same line once. A line written for none (every milestone-1 line): not reached.
- * Locks: the errand's row, then the obligation.
+ * Locks: the errand's row (already held, taken before the outbox rows — D4), then the obligation.
  */
 async function dischargeTold(t: Tx, d: DeliveryRow & { owed_key: string }, late: LateCap): Promise<boolean> {
   const e = await lockErrand(t, d.errand_id);
