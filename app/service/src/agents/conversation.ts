@@ -669,18 +669,22 @@ async function errandRefusal(
     await mark("errand_ended");
     return { refused: "errand_ended" };
   }
-  // Y's answer (B6b, the vault recheck): a note it was shown (`shown_notes`, written at its admission) put in the vault or edited since →
-  // nothing is posted; the run is marked `notes_changed`, and its end queues the turn again once (errands/engine.ts: the second time it is
-  // lost). The rooms' locks it takes are held until the message is in (fix round 2, ruling 1).
-  if (run.errand_step === "answer" && (await shownNoteChanged(t, runId, e.targetOwnerId, e.targetId))) {
-    await t.query("update agent_runs set interrupted = coalesce(interrupted, 'notes_changed') where id = $1", [runId]);
-    return { refused: "errand_ended" };
-  }
+  // Y's answer (B6b, the vault recheck): whether a note it was shown (`shown_notes`, written at its admission) was put in the vault or
+  // edited since. Read here, under the rooms' locks it takes (held until the message is in: fix round 2, ruling 1) — the post's last locks.
+  const notesChanged = run.errand_step === "answer" && (await shownNoteChanged(t, runId, e.targetOwnerId, e.targetId));
   // The thread's lifetime (S0b): past it nothing more is posted; it ends `expired`, as the sweep would end it. The clock is read after
-  // every lock this post takes (the rooms' just above; S0b fix round 1, finding 6), so a wait for one never lets an expired turn through.
+  // every lock this post takes (the rooms' just above; S0b fix round 1, finding 6), so a wait for one never lets an expired turn through;
+  // and it is decided BEFORE a changed note (S0b fix round 2, item B): an expired thread ends `expired` whatever else also changed, as at
+  // milestone 1, where the sweep ended it so.
   if (e.state === "open" && e.openedAt !== null && e.openedAt.getTime() + config.errands.lifetimeHours * 3_600_000 <= Date.now()) {
     await mark("errand_ended");
     return { refused: "errand_ended", ended: { errandId: e.id, ended: await endErrand(t, e.id, "expired") } };
+  }
+  // A changed note, the thread live → nothing is posted; the run is marked `notes_changed`, and its end queues the turn again once
+  // (errands/engine.ts: the second time it is lost).
+  if (notesChanged) {
+    await t.query("update agent_runs set interrupted = coalesce(interrupted, 'notes_changed') where id = $1", [runId]);
+    return { refused: "errand_ended" };
   }
   const other = side === "initiator" ? "target" : "initiator";
   const otherTurns = other === "initiator" ? e.initiatorTurns : e.targetTurns;

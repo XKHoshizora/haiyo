@@ -627,3 +627,34 @@ describe("fix round 2, item A: a ticket the clamp forbids is never started (turn
     expect(await owedOf(t.errand.id)).toEqual({ initiator_owed: "step", target_owed: null });
   });
 });
+
+/**
+ * Fix round 2, item B: the answer's post decides the thread's lifetime (its clock read after its last lock, B's notes room) before a
+ * changed note. Milestone 1's outcomes of the same case (expired → `expired`; live → `notes_changed`) are pinned in
+ * errands-m2-s0b-m1.test.ts, which runs on the commit before S0b too.
+ */
+describe("fix round 2, item B: the answer's post — an expired thread ends expired whatever else changed", () => {
+  test("expired AND a shown note changed → the post ends the errand expired at once, the run marked errand_ended (not notes_changed)", async () => {
+    const t = await thread("b-post-exp");
+    const b = (await readErrand(db, t.errand.id))!.targetOwnerId;
+    const note = (
+      await db.query<{ id: string; v: string }>(`insert into owner_notes (owner_id, text, vault) values ($1, '周末有空', false) returning id, ${exactTs("updated_at")} as v`, [b])
+    ).rows[0]!;
+    const q = await queue(t.errand.id, "target", "answer");
+    if (q === "deferred") throw new Error("deferred");
+    await db.query("update agent_runs set status = 'running', started_at = now(), errand_thread_seq = 1, shown_notes = $2::jsonb where id = $1", [
+      q.run.id,
+      JSON.stringify([{ kind: "owner", id: note.id, version: note.v }]),
+    ]);
+    await db.query("update owner_notes set vault = true where id = $1", [note.id]);
+    await db.query("update errands set opened_at = now() - interval '73 hours' where id = $1", [t.errand.id]);
+    const posted = await db.tx((tx) =>
+      postAsAgent(tx, t.y, t.s, q.run.id, { text: "周六可以。", reasoning: "", stopped: false, truncated: false }, "k7f2ab", twenty(), "reply", t.errand.id, { ...BUILT }),
+    );
+    expect(posted).toMatchObject({ refused: "errand_ended" });
+    expect((await db.query("select interrupted from agent_runs where id = $1", [q.run.id])).rows[0]).toEqual({ interrupted: "errand_ended" });
+    expect(await textsOf(t.s, t.y)).toEqual([]);
+    const e = (await readErrand(db, t.errand.id))!;
+    expect([e.state, e.endReason, e.targetTurns]).toEqual(["ended", "expired", 0]);
+  });
+});
