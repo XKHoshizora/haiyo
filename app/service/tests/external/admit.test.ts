@@ -125,6 +125,23 @@ describe("admission (admitExternal)", () => {
     expect(await db.tx(async (t) => othersAdmissible(t, config(), p.owner.id, new Date()))).toBe(false);
   });
 
+  // Carried K4 (review I4, fix round 1): §2.7 counts a provider's nominal only in lane `others`; as shipped, `countsNominalSql` counts a
+  // proactive provider chain too, so it blocks the first external visitor. Marked `fails` while the controller's ruling on K4 is
+  // awaited (it changes in-site numbers as shipped: S1 report, "Fix round 1"). The ruling in, the `fails` goes.
+  it.fails("K4: an earlier PROACTIVE provider chain does not block the owner's first external visitor (a provider's nominal counts only toward others)", async () => {
+    const p = await placed();
+    await setOwnerLimit(db, p.owner.id, 6n * POINT);
+    const site = (await mustCreateAgent(app, p.owner)) as { id: string; conversationId: string };
+    await db.query(
+      `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, lane, source, model, admitted_at, started_at, finished_at)
+       values ('reply', $1, $2, $3, 'done', 'proactive', 'provider', 'own-key-model', now(), now(), now())`,
+      [site.conversationId, site.id, p.owner.id],
+    );
+    const id = await run(p, { caller: (await person()).id });
+    expect(await thrown(() => admit(p, id, KEY))).toBeNull();
+    expect(await rowOf(id)).toMatchObject({ source: "external", billing: "key", admitted: true });
+  });
+
   it("the billing persisted is what pays the product: a hosted vendor; the self-check's reading once it has one; the declared billing until then — and only key and vendor count", async () => {
     const cases: Array<[ExternalStanding, "subscription" | "key" | "vendor", bigint]> = [
       [KEY, "key", OWN_KEY_NOMINAL_MICRO],
