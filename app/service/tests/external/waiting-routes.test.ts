@@ -2,7 +2,8 @@ import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { ExternalSeam, ExternalStanding, WaitingNotice, WithExternal } from "../../src/agents/external/authority.ts";
-import { createWaitingSeam, leaveWaiting, releaseWaiting, WAITING_COPY } from "../../src/agents/external/waiting.ts";
+import { createWaitingSeam, leaveWaiting, releaseWaiting, startPendingIn, WAITING_COPY } from "../../src/agents/external/waiting.ts";
+import { lockConversation } from "../../src/conversations/store.ts";
 import { insertMessage } from "../../src/messages/model.ts";
 import { createApnsClient, type ApnsClient } from "../../src/push/apns.ts";
 import { PUSH_BODY, pushPayload } from "../../src/push/notify.ts";
@@ -268,6 +269,68 @@ describe("deadlines and races across two connections", () => {
     const [, out] = await Promise.all([a, press(w, [id])]);
     expect(out).toEqual({ calls: [{ id, outcome: "expired", runId: null }], queued: [] });
     expect((await db.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2", [w.x.id, e.s!])).rowCount).toBe(0);
+  });
+
+  it("THE CLOCK IS READ AFTER EVERY LOCK, FOREIGN KEYS TOO (review Important 1, R5): an avatar update holding the OWNER's principal row past the call's expiry — the press waits for it BEFORE reading the clock, and releases nothing: the call expires, no run, no release recorded", async () => {
+    const w = await world();
+    const { id } = await lapsing(w);
+    let locked!: () => void;
+    const holding = new Promise<void>((r) => (locked = r));
+    const a = db.tx(async (t) => {
+      await t.query("select avatar_key from principals where id = $1 for update", [w.owner.id]);
+      locked();
+      await new Promise((r) => setTimeout(r, 2500));
+      await t.query("update principals set avatar_version = avatar_version + 1 where id = $1", [w.owner.id]);
+    });
+    await holding;
+    const [, out] = await Promise.all([a, press(w, [id])]);
+    expect(out).toEqual({ calls: [{ id, outcome: "expired", runId: null }], queued: [] });
+    expect((await db.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2", [w.x.id, w.g])).rowCount).toBe(0);
+    expect((await db.query("select 1 from external_releases where agent_id = $1", [w.x.id])).rowCount).toBe(0);
+  });
+
+  it("THE PENDING START READS ITS ERRAND AFTER ITS LOCK (review Important 1, R5): a released errand call waits for X's run there; that run ends while the errand's row is held by its ending — the start waits for it, then finds the errand no longer listening: the call expires, no run", async () => {
+    const w = await world();
+    const y = (await mustCreateAgent(app, w.mia, { handle: `wrp${n}${Math.floor(Math.random() * 1e6)}` })).id as string;
+    const e = await seedErrand(app, { a: w.owner, b: w.mia, state: "done", x: w.x.id, y });
+    await db.query("update errands set listening_until = now() + interval '1 hour', initiator_owed = 'late' where id = $1", [e.errand.id]);
+    const id = await db.tx(async (t) => {
+      const seq = (await insertMessage(t, e.s!, y, "text", { text: "补充一句" }, null)).seq;
+      const errand = { id: e.errand.id, step: "report" as const, report: "late" as const, turn: null, revision: e.errand.revision };
+      await leaveWaiting(
+        t,
+        { agent: { id: w.x.id, ownerId: w.owner.id }, conversationId: e.s!, seqs: [seq], caller: { id: w.owner.id, lane: "own" }, triggeredBy: "agent", askers: [w.owner.id], errand, converted: true },
+        { warn: () => {} } as never,
+      );
+      return (await t.query<{ id: string }>("select id from external_waiting where agent_id = $1 and seq = $2", [w.x.id, seq])).rows[0]!.id;
+    });
+    const busy = (
+      await db.query<{ id: string }>(
+        `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, covers_seq, triggered_by, caller_id, lane) values ('reply', $1, $2, $3, 'queued', 1, 'human', $3, 'own') returning id`,
+        [e.s!, w.x.id, w.owner.id],
+      )
+    ).rows[0]!.id;
+    expect((await press(w, [id])).calls).toEqual([{ id, outcome: "pending", runId: null }]);
+    await db.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [busy]);
+    let locked!: () => void;
+    const holding = new Promise<void>((r) => (locked = r));
+    const a = db.tx(async (t) => {
+      await t.query("select 1 from errands where id = $1 for update", [e.errand.id]);
+      await t.query("update errands set listening_until = now() - interval '1 second' where id = $1", [e.errand.id]);
+      locked();
+      await new Promise((r) => setTimeout(r, 2500));
+    });
+    await holding;
+    const [, made] = await Promise.all([
+      a,
+      db.tx(async (t) => {
+        await lockConversation(t, e.s!);
+        return startPendingIn(t, w.x.id, e.s!);
+      }),
+    ]);
+    expect(made).toBeNull();
+    expect((await db.query("select state, expired_why as why from external_waiting where id = $1", [id])).rows).toEqual([{ state: "expired", why: "errand" }]);
+    expect((await db.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and id <> $3", [w.x.id, e.s!, busy])).rowCount).toBe(0);
   });
 
   it("a call arriving while an earlier call's row is held neither waits for it nor renews it: it is a row of its own, and the earlier expires on its own clock", async () => {

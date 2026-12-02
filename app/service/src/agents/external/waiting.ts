@@ -331,9 +331,24 @@ async function lockForAct(t: Tx, agentId: string, ids: readonly string[]) {
 }
 
 type LockedCall = CallRow & { lapsed: boolean; ended: boolean };
+
 /**
- * (3) the named calls of the owner's Agent, `for update`, one statement in id order; (4) the errands rows of their errand calls (a marker
- * update never waits after the clock is read); (5) only then the clock, in a statement of its own: whether each call's seven days are
+ * THE ROWS A RELEASE REACHES THROUGH FOREIGN KEYS, locked before the clock is read (S4R fix round 1, R5), in one stated order: (a) the
+ * errands rows of the errand calls, `for no key update`, by id (an errand's ending holds its row: the liveness read after it is the
+ * truth); (b) the principals rows the release's writes point at — the owner and the Agent (`external_releases`, `agent_runs`) and each
+ * caller (`agent_runs.caller_id`) — `for key share`, by id (an avatar update holds the owner's row: an insert's foreign key would wait
+ * on it AFTER the decision). Every later insert's key check then finds its row held already: nothing waits after the clock.
+ */
+async function lockReached(t: Tx, errandIds: readonly (string | null)[], principalIds: readonly (string | null)[]): Promise<void> {
+  const errands = [...new Set(errandIds.filter((x): x is string => x !== null))];
+  if (errands.length > 0) await t.query("select id from errands where id = any($1::uuid[]) order by id for no key update", [errands]);
+  const principals = [...new Set(principalIds.filter((x): x is string => x !== null))];
+  if (principals.length > 0) await t.query("select id from principals where id = any($1::uuid[]) order by id for key share", [principals]);
+}
+
+/**
+ * (3) the named calls of the owner's Agent, `for update`, one statement in id order; (4) the rows reached through foreign keys
+ * (`lockReached`: errands, then principals); (5) only then the clock, in a statement of its own: whether each call's seven days are
  * over (`lapsed`) and its errand no longer listens (`ended`). Nothing after waits on a row the decision depends on.
  */
 async function lockCalls(t: Tx, agentId: string, ownerId: string, ids: readonly string[]): Promise<Map<string, LockedCall>> {
@@ -342,8 +357,11 @@ async function lockCalls(t: Tx, agentId: string, ownerId: string, ids: readonly 
     agentId,
     ownerId,
   ]);
-  const errands = [...new Set(rows.flatMap((r) => (r.errand_id === null ? [] : [r.errand_id])))];
-  if (errands.length > 0) await t.query("select id from errands where id = any($1::uuid[]) order by id for no key update", [errands]);
+  await lockReached(
+    t,
+    rows.map((r) => r.errand_id),
+    [ownerId, agentId, ...rows.map((r) => r.caller_id)],
+  );
   const clock = await t.query<{ id: string; lapsed: boolean; ended: boolean }>(
     `select c.id, c.expires_at <= clock_timestamp() as lapsed, (c.errand_id is not null and not ${ERRAND_LIVE("c.errand_id")}) as ended
        from external_waiting c where c.id = any($1::uuid[])`,
@@ -485,8 +503,8 @@ export async function dismissWaiting(t: Tx, ownerId: string, held: { id: string 
  * never the context). The caller holds the conversation's row.
  */
 async function startGroup(t: Tx, ids: readonly string[]): Promise<Announced | "busy" | "expired"> {
-  const { rows } = await t.query<CallRow & { act: ReleaseAct; signer: string; live: boolean }>(
-    `select ${CALL_COLUMNS}, rl.act, rl.owner_id as signer, (c.errand_id is null or ${ERRAND_LIVE("c.errand_id")}) as live
+  const { rows } = await t.query<CallRow & { act: ReleaseAct; signer: string }>(
+    `select ${CALL_COLUMNS}, rl.act, rl.owner_id as signer
        from external_waiting c join external_releases rl on rl.id = c.release_id
       where c.id = any($1::uuid[]) and c.state = 'released' and c.run_id is null
       order by c.seq`,
@@ -494,7 +512,11 @@ async function startGroup(t: Tx, ids: readonly string[]): Promise<Announced | "b
   );
   const it = rows[0];
   if (it === undefined) return "expired";
-  if (!it.live) {
+  // R5: the rows the run's writes reach (its errand, its owner, Agent and caller) locked BEFORE its errand's liveness is read — a pending
+  // start never decides on an errand whose ending holds its row.
+  await lockReached(t, [it.errand_id], [it.owner_id, it.agent_id, it.caller_id, ...rows.map((r) => r.signer)]);
+  const live = it.errand_id === null || (await t.query<{ live: boolean }>(`select ${ERRAND_LIVE("$1::uuid")} as live`, [it.errand_id])).rows[0]!.live;
+  if (!live) {
     await expireCalls(
       t,
       rows.map((r) => r.id),
