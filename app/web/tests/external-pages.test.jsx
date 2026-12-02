@@ -6,7 +6,7 @@
 import "./markdown-ready.js";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { A1, AG1, ANN, G1, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, group, runOf, syncOf, wire } from "./fixtures.js";
 import { click, flush, installBrowser, openApp, push } from "./harness.jsx";
 import { StoreProvider, emptyState } from "../src/data/store.jsx";
@@ -48,7 +48,7 @@ const inMain = () => within(document.querySelector(".main-col"));
 const inList = () => within(document.querySelector(".list-col"));
 
 /** My Agent 小助手 (`external`: its owner's view of it, none for an in-site one), its conversation, and `run` as `GET .../run` answers. */
-async function openApp1({ external = LOCAL, run = null, extra = [], extraMessages = [], principals = [], fields = () => ({}), handlers = {} } = {}) {
+async function openApp1({ external = LOCAL, run = null, extra = [], extraMessages = [], principals = [], fields = () => ({}), handlers = {}, api = {} } = {}) {
   // (`fields()`: read at each answer, so a test changes the record and an `agent` push brings it.)
   const record = () => ({ ...agentOf(AG1, external ? { model: null, external } : { model: { source: "site", id: "free-1" } }), ...fields() });
   const conv = agentConv(A1, AG1, { lastSeq: 2, readSeq: 2 });
@@ -58,7 +58,9 @@ async function openApp1({ external = LOCAL, run = null, extra = [], extraMessage
     api: {
       listProviders: vi.fn(async () => ({ providers: [] })),
       getAgentContacts: vi.fn(async () => ({ policy: "ask", picked: false, picks: [], rows: [], conversations: [] })),
-      getOthersUse: vi.fn(async () => ({ limit: "300", used: "0", proactive: "0", ownKeyPoints: "6", reached: false, byPerson: [], stopped: [], notice: false })) },
+      getOthersUse: vi.fn(async () => ({ limit: "300", used: "0", proactive: "0", ownKeyPoints: "6", reached: false, byPerson: [], stopped: [], notice: false })),
+      ...api,
+    },
     handlers: { agents: () => ({ agents: [record()] }), agent: () => record(), run: () => ({ run }), models: () => MODELS, ...handlers },
   });
 }
@@ -329,17 +331,32 @@ describe("my external Agent's page", () => {
     expect(main).not.toContain("在线");
   });
 
-  // Finding 5, verified here: 编辑 opens AgentForm, which asks for a model before it saves anything (W1's file, written need 10 of the
-  // report). This test turns red once an external Agent's edit needs none.
+  // W1 carried K4 (W2 re-review #5): 编辑 of an external Agent asks for no model, offers none of what generates a reply on the site's side
+  // (§2.1: proactive, whisper elsewhere, web search; the model, its levels, 帮我起草), and a rename saves the name alone.
   it("(编辑 opens the editor)", async () => {
     await openPage();
     await click(inMain().getByRole("button", { name: /编辑/ }));
     expect(document.querySelector(".main-col form, .main-col [aria-label]")).not.toBeNull();
   });
-  it.fails("editing an external Agent does not ask for a model (AgentForm.jsx, written need 10)", async () => {
+  it("editing an external Agent does not ask for a model, nor offer what the site would generate", async () => {
     await openPage();
     await click(inMain().getByRole("button", { name: /编辑/ }));
-    expect(document.querySelector(".main-col").textContent).not.toMatch(/请先选择一个模型|还没有可用的模型/);
+    const main = document.querySelector(".main-col").textContent;
+    for (const text of ["请先选择一个模型", "还没有可用的模型", "正在读取可用的模型", "思考程度", "主动参与群聊", "群里没找到时悄悄告诉我", "联网搜索", "帮我起草"]) expect(main).not.toContain(text);
+    expect(main).toContain("由你自己的 Claude Code 回复");
+    expect(inMain().getByRole("button", { name: "保存" }).disabled).toBe(false);
+  });
+  it("a renamed external Agent saves its name alone", async () => {
+    const sent = [];
+    await openApp1({ api: { patchAgent: async (id, body) => (sent.push([id, body]), { ...agentOf(AG1, { model: null, external: LOCAL }), name: body.name }) } });
+    fireRail();
+    await flush();
+    await click(inList().getByText("小助手", { selector: ".row-name" }));
+    await click(inMain().getByRole("button", { name: /编辑/ }));
+    const name = inMain().getByLabelText("名称");
+    fireEvent.change(name, { target: { value: "新名字" } });
+    await click(inMain().getByRole("button", { name: "保存" }));
+    expect(sent).toEqual([[AG1, { name: "新名字" }]]);
   });
 
   it("a hosted assistant has no 留言 tab (fix round 1, finding 9)", async () => {

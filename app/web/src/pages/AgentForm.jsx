@@ -228,6 +228,12 @@ export function AgentForm({ agent = null }) {
   current.current = f;
   const [changedElsewhere, setChangedElsewhere] = useState(false);
   const editing = agent !== null;
+  /**
+   * An external Agent (design 2026-12-01 revision 4, §2.1, §9; task W1): its owner's own product replies, so its form asks for no model and
+   * offers nothing that generates a reply on the site's side — no model, levels, 帮我起草, proactive replies, whisper elsewhere or web
+   * search. Its ordinary settings (name, avatar, intro, field, persona, reply settings, appellations, memory) are edited as any Agent's.
+   */
+  const external = agent?.external ?? null;
   /** 记忆 turned back on for an Agent that has had it off: the question whether to look back is open (nothing is on until it is answered). */
   const [askCatchUp, setAskCatchUp] = useState(false);
   const catchUpRef = useRef(null);
@@ -295,10 +301,10 @@ export function AgentForm({ agent = null }) {
   // 主动参与群聊 is offered (and sent) only while the site has a judgement model; its level and amount only while it is on.
   // Without one, an Agent that has it on still shows the switch alone, saying why, so that it can be turned off: never on.
   // Before the site's models have answered (null) neither is shown.
-  const proactiveOffered = state.proactiveAvailable === true;
+  const proactiveOffered = !external && state.proactiveAvailable === true;
   // 联网搜索: only while the site offers web search; otherwise neither shown nor sent.
-  const webOffered = state.webSearchAvailable === true;
-  const proactiveOffOnly = state.proactiveAvailable === false && record.proactive;
+  const webOffered = !external && state.webSearchAvailable === true;
+  const proactiveOffOnly = !external && state.proactiveAvailable === false && record.proactive;
   const proactiveAsked = proactiveOffered && f.proactive;
 
   const name = f.name.trim();
@@ -319,15 +325,16 @@ export function AgentForm({ agent = null }) {
   const shown = (key) => (touched ? errors[key] : "");
   const handleError = shown("handle") || (refusal?.code === "handle_taken" ? refusal.text : "");
 
-  const blockReason =
-    sources.status === "loading"
+  const blockReason = external
+    ? ""
+    : sources.status === "loading"
       ? "正在读取可用的模型…"
       : choice
         ? ""
         : sources.nothing
           ? "还没有可用的模型，需要先添加模型供应商"
           : "请先选择一个模型，否则不会回复";
-  const canDraft = !errors.name && !errors.intro && !errors.field && Boolean(choice) && !choice.stale;
+  const canDraft = !external && !errors.name && !errors.intro && !errors.field && Boolean(choice) && !choice.stale;
 
   /** A setting chosen (a Select's value) or typed (`set`: an input's change). */
   const setValue = (key) => (value) => {
@@ -475,16 +482,16 @@ export function AgentForm({ agent = null }) {
       if (mine("proactive")) patch.proactive = f.proactive;
       if (proactiveAsked && mine("proactiveLevel")) patch.proactiveLevel = storedValue("proactiveLevel", f);
     }
-    if (mine("whisperElsewhere")) patch.whisperElsewhere = f.whisperElsewhere;
+    if (!external && mine("whisperElsewhere")) patch.whisperElsewhere = f.whisperElsewhere;
     if (webOffered && mine("webSearch")) patch.webSearch = f.webSearch;
     // 它怎么称呼你: cleared (emptied) is null, which the service reads as none.
     if (mine("ownerAppellation")) patch.ownerAppellation = ownerAppellation || null;
     for (const key of MEMORY_KEYS) if (mine(key)) patch[key] = f[key];
     // The service checks the model and the reasoning level together: a new model goes with its level. The level alone
     // is sent only when I changed it (a stored level the model no longer takes is not reset behind my back).
-    const modelChanged = mine("model") && !choice.stale;
+    const modelChanged = !external && mine("model") && !choice.stale;
     if (modelChanged) patch.model = choice.model;
-    if (modelChanged || (edited.current.has("reasoning") && reasoning !== record.reasoning)) patch.reasoning = reasoning;
+    if (!external && (modelChanged || (edited.current.has("reasoning") && reasoning !== record.reasoning))) patch.reasoning = reasoning;
     // The two levels of replies for others: sent only when I picked one (the service runs the effective level of what is saved).
     if (thinks && edited.current.has("othersReasoning") && othersReasoning !== record.othersReasoning) patch.othersReasoning = othersReasoning;
     if (thinks && proactiveAsked && edited.current.has("proactiveReasoning") && proactiveReasoning !== record.proactiveReasoning) patch.proactiveReasoning = proactiveReasoning;
@@ -608,15 +615,22 @@ export function AgentForm({ agent = null }) {
         <Field label="擅长领域" error={shown("field")}>
           <input value={f.field} onChange={set("field")} autoComplete="off" placeholder="例如：旅行规划" />
         </Field>
-        <ModelPicker
-          sources={sources}
-          options={options}
-          value={f.model}
-          onChange={setModel}
-          focus={state.nav.agentFocus === "model"}
-          onFocused={() => dispatch({ type: "nav", patch: { agentFocus: null } })}
-        />
-        {choice && levels.length > 1 && (
+        {external ? (
+          <div className="field">
+            <span className="field-label">回复</span>
+            <p className="readonly">{`由你自己的 ${external.productLabel} 回复`}</p>
+          </div>
+        ) : (
+          <ModelPicker
+            sources={sources}
+            options={options}
+            value={f.model}
+            onChange={setModel}
+            focus={state.nav.agentFocus === "model"}
+            onFocused={() => dispatch({ type: "nav", patch: { agentFocus: null } })}
+          />
+        )}
+        {!external && choice && levels.length > 1 && (
           <Field label="思考程度" hint="思考越多，回复越慢，用量也越多。">
             <Select
               value={reasoning}
@@ -638,16 +652,18 @@ export function AgentForm({ agent = null }) {
             aria-describedby={describedBy}
           />
           <div className="member-actions">
-            <Btn small disabled={!canDraft || busy !== null} reason="填写名称并选择模型后可以起草" onClick={askDraft}>
-              {busy === "draft" ? "起草中…" : "帮我起草"}
-            </Btn>
+            {!external && (
+              <Btn small disabled={!canDraft || busy !== null} reason="填写名称并选择模型后可以起草" onClick={askDraft}>
+                {busy === "draft" ? "起草中…" : "帮我起草"}
+              </Btn>
+            )}
             <span id={`${personaId}-count`} className="field-hint">{chars(persona)} / {PERSONA_MAX}</span>
           </div>
           {personaError && <p id={`${personaId}-error`} className="field-msg" role="alert">{personaError}</p>}
           {draftNote?.error && <p id={`${personaId}-draft`} className="field-msg" role="alert">{draftNote.error}</p>}
           {draftNote?.done && <p className="field-hint" role="status">{agent ? "已填入起草的内容，保存后才会生效。" : "已填入起草的内容，创建后才会生效。"}</p>}
           <p id={`${personaId}-hint`} className="field-hint">
-            决定 Agent 是谁、怎么说话、擅长什么。只影响回复的方式，不授予任何权限。{!canDraft && "填写名称并选择模型后，可以帮你起草。"}留空时，会先在会话里问你几个问题。
+            决定 Agent 是谁、怎么说话、擅长什么。只影响回复的方式，不授予任何权限。{!external && !canDraft && "填写名称并选择模型后，可以帮你起草。"}留空时，会先在会话里问你几个问题。
           </p>
         </div>
         <Field label="私聊回复方式" hint="“点名”就是在消息里 @ 这个 Agent。">
@@ -663,7 +679,7 @@ export function AgentForm({ agent = null }) {
         >
           {budgetBox("chainBudget")}
         </Field>
-        {thinks && (
+        {!external && thinks && (
           <Field label={OTHERS_LEVEL_LABEL} hint={levelHint(othersReasoning)}>
             <Select value={othersReasoning} onChange={setValue("othersReasoning")} listLabel={OTHERS_LEVEL_LABEL} options={levelOptions} />
           </Field>
@@ -687,9 +703,11 @@ export function AgentForm({ agent = null }) {
             )}
           </>
         )}
+        {!external && (
         <div className="field">
           <Switch checked={f.whisperElsewhere} onChange={setSwitch("whisperElsewhere")} label={ELSEWHERE_LABEL} hint={ELSEWHERE_HELPER} hintClass="field-hint" />
         </div>
+        )}
         {webOffered && (
           <div className="field">
             <Switch checked={f.webSearch} onChange={setSwitch("webSearch")} label={WEB_LABEL} hint={webHelper(state.webSearchPoints)} hintClass="field-hint" />
