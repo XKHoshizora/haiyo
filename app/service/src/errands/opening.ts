@@ -352,6 +352,13 @@ export interface VaultConsent {
   revision: number;
 }
 
+// The vault answer's two statements, milestone 1's text character for character (S4 fix round 1, #8: as shipped, the same statements).
+const VAULT_ROWS = `select note_kind as kind, note_id::text as id, how, revision from errand_notes
+        where errand_id = $1 and vault and ($2::text is null or (note_kind = $2 and note_id = $3::uuid))
+        order by note_kind, note_id for update`;
+const VAULT_ANSWER = `update errand_notes en set how = $4, revision = $5 from unnest($2::text[], $3::uuid[]) as x (kind, id)
+        where en.errand_id = $1 and en.note_kind = x.kind and en.note_id = x.id`;
+
 /** Thrown inside `answerVault`'s transaction to roll back everything it wrote (an extension that could not pass). */
 const UNANSWERED = new Error("errands: the vault answer could not be applied");
 
@@ -378,7 +385,10 @@ const UNANSWERED = new Error("errands: the vault answer could not be applied");
  *    the card of `consent.revision` shows (`related` / `unsaid` at that revision, `said` at it or the next; for 这次别说 of a released note,
  *    listed at that revision or below), listed at the version sent AND still at that version now (not edited since it was displayed), and
  *    answerable as asked (the rules above; the one-note route's note must be the one sent). Anything else → `not_found`, nothing changed (the
- *    card refetches);
+ *    card refetches). Fix round 1: the card of `consent.revision` must be one A was shown (its `errand_vault` delivered to A, #5; a
+ *    这次别说 of a released note only from a card not above the errand's revision); A's and X's memory locks are taken after the errand's
+ *    (basis.ts's order) before the versions are read, so no edit commits between that read and the answer (#4); a 不说 writes `unsaid` at
+ *    the card's revision, so the note stays on the card it was answered from (#5);
  *  - a 说 while the thread is `open`, once extensions are built (D7, D9: 说 while open → an extension): in the same transaction the thread's
  *    extension at R + 1 — the `errand_extensions` row staged (`stageExtension`, no call seqs, bound to the latest delivered report) and, its
  *    notes being the 说 itself (no judge pass), at once `passed` with its obligation (`passExtension`), the pass recorded for R + 1
@@ -424,14 +434,16 @@ export async function answerVault(
       const e = await lockErrand(t, errandId);
       if (!e) return "not_found";
       if (!(e.state === "drafting" || e.state === "holding" || e.state === "open")) return "lapsed";
+      // D8 (fix round 1, #4): A's and X's memory locks after the errand's (basis.ts's order), so no note edit commits between the version
+      // read below and this answer's commit.
+      if (sent !== null) await lockMemoryOf(t, e);
       const { rows } =
         sent === null
-          ? await t.query<{ kind: "owner" | "self"; id: string; how: string; revision: number; listed: string; now: string | null }>(
-              `select note_kind as kind, note_id::text as id, how, revision from errand_notes
-                where errand_id = $1 and vault and ($2::text is null or (note_kind = $2 and note_id = $3::uuid))
-                order by note_kind, note_id for update`,
-              [errandId, note === "all" ? null : note.kind, note === "all" ? null : note.id],
-            )
+          ? await t.query<{ kind: "owner" | "self"; id: string; how: string; revision: number; listed: string; now: string | null }>(VAULT_ROWS, [
+              errandId,
+              note === "all" ? null : note.kind,
+              note === "all" ? null : note.id,
+            ])
           : await lockConsented(t, e, sent);
       const released = (r: { how: string; revision: number }) => (r.how === "typed" || r.how === "named" || r.how === "said") && r.revision <= e.revision;
       // What this answer changes, note by note (`all`: the vault cards' notes — related, unsaid, said — never a typed or named one).
@@ -445,10 +457,11 @@ export async function answerVault(
       if (sent !== null) {
         // D8: every note sent, exactly as the card of `sent.revision` displayed it and as it still is — else nothing at all.
         const card = sent.revision;
+        // (Fix round 1, #5: and a 这次别说 of a released note only from a card not above the errand's revision.)
         const onCard = (r: { how: string; revision: number }) =>
           ((r.how === "related" || r.how === "unsaid") && r.revision === card) ||
           (r.how === "said" && (r.revision === card || r.revision === card + 1)) ||
-          (!say && released(r) && r.revision <= card);
+          (!say && released(r) && r.revision <= card && card <= e.revision);
         const byKey = new Map(rows.map((r) => [`${r.kind}:${r.id}`, r]));
         const all = sent.notes.every((n) => {
           const r = byKey.get(`${n.kind}:${n.id}`);
@@ -459,11 +472,10 @@ export async function answerVault(
       }
       if (targets.length === 0) return "not_found";
       redrafted = !say && targets.some(released);
-      await t.query(
-        `update errand_notes en set how = $4, revision = $5 from unnest($2::text[], $3::uuid[]) as x (kind, id)
-          where en.errand_id = $1 and en.note_kind = x.kind and en.note_id = x.id`,
-        [errandId, targets.map((r) => r.kind), targets.map((r) => r.id), say ? "said" : "unsaid", say ? e.revision + 1 : e.revision],
-      );
+      // A 不说 with the consent stays on the card it was answered from (fix round 1, #5: `unsaid` at that card's revision; the card lists
+      // `unsaid` at its own revision only). A 说 is staged above the errand's revision (published by the extension's post, D7).
+      const at = say ? e.revision + 1 : sent !== null ? sent.revision : e.revision;
+      await t.query(VAULT_ANSWER, [errandId, targets.map((r) => r.kind), targets.map((r) => r.id), say ? "said" : "unsaid", at]);
       changed = targets.length;
       // What the cards show changed (a vault note's answer; with a redraft, A's card too): their version rises — at milestone 2 with the
       // push marked (`bumpCard`, one raise), as shipped as milestone 1 did.
@@ -526,6 +538,13 @@ function consentOf(consent: VaultConsent | undefined, note: { kind: "owner" | "s
  * (`listed`) and the note's version now (`now`; null when the note is gone or no longer A's or X's).
  */
 async function lockConsented(t: Tx, e: ErrandRow, sent: VaultConsent): Promise<{ rows: Array<{ kind: "owner" | "self"; id: string; how: string; revision: number; listed: string; now: string | null }> }> {
+  // Fix round 1, #5: the card answered is one A was shown — the vault card of that revision, delivered to A (its message stored).
+  const card = await t.query("select 1 from errand_deliveries where errand_id = $1 and owner_id = $2 and kind = 'vault' and n = $3 and message_id is not null", [
+    e.id,
+    e.ownerId,
+    sent.revision,
+  ]);
+  if ((card.rowCount ?? 0) === 0) return { rows: [] };
   const kinds = sent.notes.map((n) => n.kind);
   const ids = sent.notes.map((n) => n.id);
   const locked = await t.query<{ kind: "owner" | "self"; id: string; how: string; revision: number; listed: string }>(
