@@ -1571,7 +1571,14 @@ export class DbAgentPort implements AgentPort {
         }
         if (!(err instanceof AppError) || err.code !== "no_quota") throw err;
         const resetsAt = err.details.resetsAt;
-        return { end: { status: "failed", error: "no_quota", ...(typeof resetsAt === "string" ? { resetsAt } : {}) } };
+        const unpaid: RunEnd = { status: "failed", error: "no_quota", ...(typeof resetsAt === "string" ? { resetsAt } : {}) };
+        // Milestone 2 (R1, D12; fix round 1, finding 1): X's final its owner's points cannot pay is ended HERE, in admission's transaction
+        // (`endHere`: the run failed `no_quota` with its reset — the app's usual points error — its refusal recorded on its obligation and
+        // `no_summary`, engine.ts `reportEnded`), so a process lost before `finish` leaves no running row for recovery to count as lost.
+        if (reportsBuilt(this.deps.built) && errand !== null && state.errand_step === "report" && state.errand_report === "final" && run.agentId === errand.initiatorId) {
+          return { end: ENDED_AT_ADMISSION, recordedEnd: await this.endHere(t, run, unpaid) };
+        }
+        return { end: unpaid };
       }
       // What a social reply was shown of its owner's notes: written with the admission, in this transaction (null when empty, also over
       // an earlier attempt's). (`withheld_notes`, ring 1b's old design, is never written: it stays null.)
