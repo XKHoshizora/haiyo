@@ -127,7 +127,7 @@ function fakeSeam(o: { full?: boolean; appendsSql?: boolean } = {}) {
          values ($1, $2, $3::bigint[], $4, $5, $6, $7, $8, $9, $10, $11) returning id`,
         [c.agent.id, c.conversationId, [...c.seqs], c.caller.id, c.caller.lane, c.triggeredBy, c.errand?.id ?? null, c.errand?.step ?? null, c.errand?.turn ?? null, c.errand?.revision ?? null, c.converted],
       );
-      return { outcome: "kept", notice: { ownerId: c.agent.ownerId, agentId: c.agent.id, itemId: rows[0]!.id } };
+      return { outcome: "kept", notice: { ownerId: c.agent.ownerId, agentId: c.agent.id, noticeId: rows[0]!.id } };
     },
     // S4's rule: a conversion counts nothing (§2.6).
     appendsLastMinute: async (t, callerId) =>
@@ -288,27 +288,22 @@ async function writerRefuses(t: Tx, fn: () => Promise<unknown>): Promise<boolean
   return err instanceof Error && err.message.startsWith("external: ");
 }
 /**
- * The release behind an `owner_release` row (task S4, migration 084: such a row is accepted only for a (seq, revision) a release of ITS run
- * authorised, where its item is): a 留言 item of the run's conversation, caller, lane and errand holding the call, the owner's release of
- * it at `rev`, linked to run `runId`. The rows' other checks (083's) are then the only ones that can refuse.
+ * The release behind an `owner_release` row (tasks S4, S4R, migration 084: such a row is accepted only for ONE released call of ITS run):
+ * the call (a 留言 of the run's conversation, caller, lane and errand tuple at `seq`), released by the owner's act and made part of run
+ * `runId`. The rows' other checks (083's) are then the only ones that can refuse. (`rev` is the row's, which 084 does not bind.)
  */
-async function releasedFor(t: Tx, w: World, runId: string, seq: number, rev: number): Promise<void> {
-  const item = (
+async function releasedFor(t: Tx, w: World, runId: string, seq: number, _rev: number): Promise<void> {
+  const call = (
     await t.query<{ id: string }>(
-      `insert into external_waiting (agent_id, owner_id, conversation_id, sender_id, lane, errand_id, errand_step, errand_report, errand_turn, errand_revision, seqs, revision, state, expires_at)
-       select r.agent_id, $2, r.conversation_id, r.caller_id, r.lane, r.errand_id, r.errand_step, r.errand_report, r.errand_turn, r.errand_revision,
-              array[$3::bigint], $4, 'claimed', now() + interval '7 days' from agent_runs r where r.id = $1 returning id`,
-      [runId, w.owner.id, seq, rev],
+      `insert into external_waiting (agent_id, owner_id, conversation_id, seq, caller_id, lane, via, askers, receipt_to, converted,
+                                     errand_id, errand_step, errand_report, errand_turn, errand_revision, expires_at)
+       select r.agent_id, $2, r.conversation_id, $3, r.caller_id, r.lane, 'human', null, r.caller_id, false,
+              r.errand_id, r.errand_step, r.errand_report, r.errand_turn, r.errand_revision, now() + interval '7 days' from agent_runs r where r.id = $1 returning id`,
+      [runId, w.owner.id, seq],
     )
   ).rows[0]!.id;
-  // The call itself, of the item (084's trigger: a release's row is one of its item's calls).
-  await t.query(
-    `insert into external_waiting_calls (item_id, seq, revision, via, askers, caller_id, lane, receipt_to, converted)
-     select $1, $2, $3, 'human', null, r.caller_id, r.lane, r.caller_id, false from agent_runs r where r.id = $4`,
-    [item, seq, rev, runId],
-  );
   const release = (await t.query<{ id: string }>("insert into external_releases (owner_id, agent_id, act) values ($1, $2, 'release') returning id", [w.owner.id, w.x.id])).rows[0]!.id;
-  await t.query("insert into external_release_items (release_id, item_id, revision, seqs, covers_seq, run_id) values ($1, $2, $3, array[$4::bigint], $4, $5)", [release, item, rev, seq, runId]);
+  await t.query("update external_waiting set state = 'released', release_id = $2, run_id = $3 where id = $1", [call, release, runId]);
 }
 const age = (t: Tx, id: string, secs: number) => t.query("update agent_runs set created_at = now() - make_interval(secs => $2) where id = $1", [id, secs]);
 const fail = (t: Tx, id: string) => t.query("update agent_runs set status = 'failed', error = 'agent_lost', finished_at = now() where id = $1", [id]);

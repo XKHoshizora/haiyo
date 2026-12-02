@@ -49,7 +49,7 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
   "083_external_run_asks":
     "083's Down drops the tables external_run_asks, external_run_asks_left and external_deferred_asks (with their guard triggers and functions): who authorised each external Agent's run, what it was asked to answer, which of its asks left it as a 留言, and the authority of each call waiting for an external Agent are lost for good. Nothing of any other table changes. It must be undone before 080 can be.",
   "084_external_waiting":
-    "084's Down drops the tables external_waiting, external_waiting_calls, external_waiting_notices, external_releases and external_release_items, and the trigger external_run_asks_release_evidence it put on 083's external_run_asks: every 留言 kept for an external Agent (its calls, its senders' receipts, the owner's notices) and the record of every release are lost for good; those calls are never answered. Nothing of any other table changes. It must be undone before 083 can be.",
+    "084's Down drops the tables external_waiting, external_waiting_notices and external_releases (with their guard triggers and functions), and the trigger external_run_asks_release_evidence it put on 083's external_run_asks: every 留言 kept for an external Agent (each call, its sender's receipt, the owner's notices) and the record of every release are lost for good; those calls are never answered. Nothing of any other table changes. It must be undone before 083 can be.",
 };
 
 /**

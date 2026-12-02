@@ -1,116 +1,22 @@
 -- Up Migration
--- External Agents (design 2026-12-01 revision 4, §2.6, §2.3 "仅主人 binds every release", §8.3, §8.4; task S4): the 留言. A call to an
--- external Agent that no act lets run (src/agents/external/authority.ts `partition`) is KEPT here — never refused for it, never lost:
--- its owner is told at once by the site (a stored notice and a content-free push), its sender reads one neutral receipt, and the owner
--- releases it (让它处理, 全部让它处理, a schedule tick) — exactly the items shown at the revisions shown — or it expires after seven
--- days (or when its errand stops listening), its sender told so.
+-- External Agents (design 2026-12-01 revision 4, §2.6, §2.3 "仅主人 binds every release", §8.3, §8.4; tasks S4 and S4R): the 留言. A
+-- call to an external Agent that no act lets run (src/agents/external/authority.ts `partition`) is KEPT here — never refused for it,
+-- never lost: its owner is told at once by the site (a stored notice and a content-free push), its sender reads one neutral receipt,
+-- and the owner releases it (让它处理, 全部让它处理, a schedule tick) — exactly the calls the owner was shown, named by id — or it
+-- expires seven days after it arrived (or when its errand stops listening), its sender told so.
 --
--- Five tables and one trigger:
--- - `external_waiting`: an item — one OPEN item per (Agent, conversation, sender, lane, errand); a call for an open item is APPENDED to
---   it (revision + 1). `seqs` the newest 20 calls (older ones stay in the history the Agent is shown).
--- - `external_waiting_calls`: every call an item ever took, with the revision it came at: what a release at revision r authorises is
---   the item's calls of revision ≤ r (newest 20); `converted` a call counted in its caller's minute already when it was made.
--- - `external_waiting_notices`: the owner's notice of each new item, stored in the send's transaction (its text in the exact copy), and
---   whether it is pushed (one push per sender and Agent per 10 minutes, six per Agent per hour; past six, the fold line).
--- - `external_releases`, `external_release_items`: each release (the owner's act: 让它处理 or a schedule tick) and exactly what it
---   authorised per item (revision, seqs) and the run it made — the evidence an `owner_release` / `owner_schedule` row is bound to.
--- - the trigger `external_run_asks_release_evidence` on 083's `external_run_asks`: such a row is accepted only for a (seq, revision) a
---   release item of ITS run authorised, signed by that release's owner, of the matching act.
+-- THE UNIT IS THE CALL (S4R, the root redesign): one row per waiting call, its identity and its expiry fixed at insertion, its state
+-- moving forward only. There is no container: what the owner sees as a group (a sender in a place) is computed when the list is read.
+-- - `external_waiting`: the calls. waiting → released (a press or a tick named it) | dismissed (忽略) | expired (7 days, or its errand
+--   ended); released → converted (its run did not post: a SUCCESSOR row, `retry_of` it, waits in its place under a new id — a press
+--   that named the old id finds it spent) | expired (released but its run not yet made, and its errand ended meanwhile).
+-- - `external_waiting_notices`: the owner's notices, stored in the send's transaction (its text in the exact copy) — of the Agent's
+--   inbox, never of a group (one per sender and Agent per 10 minutes; past six pushed an hour, the fold line).
+-- - `external_releases`: each owner's act that released calls (让它处理 or a schedule tick): who, which Agent, which act.
+-- - the trigger `external_run_asks_release_evidence` on 083's `external_run_asks`: an `owner_release` / `owner_schedule` row is accepted
+--   only for ONE released call of ITS run (the call's own conversation, caller, lane and errand tuple), released by that owner's act.
 --
 -- Depends on 079 (`errands`) and 083 (`external_run_asks`); nothing of 081 or 082. It changes no other table.
-create table external_waiting (
-  id uuid primary key default gen_random_uuid(),
-  agent_id uuid not null references principals (id) on delete cascade,
-  -- The Agent's owner (the principal's) as the item was made: whose list it is in.
-  owner_id uuid not null references principals (id) on delete cascade,
-  conversation_id uuid not null references conversations (id) on delete cascade,
-  -- The calls' caller (runs.ts `Caller`): the person behind a relay; null for nobody. With `lane`, the identity its run will have.
-  sender_id uuid references principals (id) on delete cascade,
-  lane text not null check (lane in ('own', 'others')),
-  -- The errand turn it keeps (§2.3 Identity kept: a late report owed to an external Agent), or none.
-  errand_id uuid references errands (id) on delete cascade,
-  errand_step text check (errand_step in ('opening', 'extension', 'step', 'answer', 'report')),
-  errand_report text check (errand_report in ('interim', 'final', 'late')),
-  errand_turn smallint,
-  errand_revision integer,
-  -- The newest 20 calls, ascending (§2.6 Overflow).
-  seqs bigint[] not null check (cardinality(seqs) between 1 and 20),
-  revision integer not null default 1 check (revision >= 1),
-  -- open → claimed (released: its run made, or pending while another run of the Agent there is active) → handled (its run posted);
-  -- claimed → open again when its run failed (or merged into a newer open item of the same key); open → dismissed (忽略) or expired.
-  state text not null default 'open' check (state in ('open', 'claimed', 'handled', 'dismissed', 'expired', 'merged')),
-  expired_why text check (expired_why in ('days', 'errand')),
-  run_id uuid references agent_runs (id) on delete set null,
-  -- The run of its last release that failed: the owner's list shows 重试 on it.
-  failed_run_id uuid references agent_runs (id) on delete set null,
-  merged_into uuid references external_waiting (id) on delete cascade,
-  -- The item its later calls left when it was taken at an older revision (a split): an owner's alert that named that item, not yet sent,
-  -- goes to the part still waiting (push/notify.ts follows this line), and the notices those calls caused moved with them.
-  split_from uuid references external_waiting (id) on delete set null,
-  created_at timestamptz not null default clock_timestamp(),
-  updated_at timestamptz not null default clock_timestamp(),
-  -- Seven days after its newest call: the sender's expiry line is true of every call it holds.
-  expires_at timestamptz not null,
-  check ((errand_id is null) = (errand_step is null)),
-  check ((state = 'expired') = (expired_why is not null)),
-  check ((state = 'merged') = (merged_into is not null))
-);
--- REVISIONS NEVER GO BACK: for one item, a revision number names ONE content for ever — `revision` is the highest ever issued (an append,
--- a split, a reopening after a failed run each issue a new, higher one), so a delayed press of an old number can never meet a content
--- the owner was not shown. The table refuses any update that lowers it.
-create function external_waiting_revision_never_back() returns trigger language plpgsql as $$
-begin
-  if new.revision < old.revision then
-    raise exception 'external_waiting: a revision never goes back' using errcode = 'check_violation';
-  end if;
-  return new;
-end $$;
-create trigger external_waiting_revision_never_back before update of revision on external_waiting
-  for each row execute function external_waiting_revision_never_back();
-create unique index external_waiting_one_open on external_waiting
-  (agent_id, conversation_id, coalesce(sender_id, '00000000-0000-0000-0000-000000000000'::uuid), lane,
-   coalesce(errand_id, '00000000-0000-0000-0000-000000000000'::uuid))
-  where state = 'open';
-create index external_waiting_agent_idx on external_waiting (agent_id, state, created_at desc);
-create index external_waiting_run_idx on external_waiting (run_id) where run_id is not null;
-create index external_waiting_expiry_idx on external_waiting (expires_at) where state = 'open';
-create index external_waiting_errand_idx on external_waiting (errand_id) where errand_id is not null;
-create index external_waiting_split_idx on external_waiting (split_from) where split_from is not null;
-
-create table external_waiting_calls (
-  item_id uuid not null references external_waiting (id) on delete cascade,
-  seq bigint not null check (seq > 0),
-  -- The item's revision this call came at (a call merged in from a failed item: the revision of the merge).
-  revision integer not null check (revision >= 1),
-  -- Whose message the call is: a person's, or an Agent's (a relay) — the run's row keeps it (`external_run_asks.via`).
-  via text not null check (via in ('human', 'agent')),
-  askers uuid[],
-  caller_id uuid,
-  lane text not null check (lane in ('own', 'others')),
-  -- Who reads the receipt: the caller, or — when the caller is the Agent's owner (an errand's late report, the owner's own Agent's
-  -- relay) — the person who wrote the message (an Agent's message: its owner).
-  receipt_to uuid,
-  -- Counted in its caller's minute already when it was made (a run's rows at its offer, calls that waited): counted nothing here.
-  converted boolean not null,
-  created_at timestamptz not null default clock_timestamp(),
-  primary key (item_id, seq)
-);
-create index external_waiting_calls_minute_idx on external_waiting_calls (caller_id, created_at) where not converted;
-create index external_waiting_calls_receipt_idx on external_waiting_calls (receipt_to);
-
-create table external_waiting_notices (
-  id uuid primary key default gen_random_uuid(),
-  item_id uuid not null references external_waiting (id) on delete cascade,
-  owner_id uuid not null references principals (id) on delete cascade,
-  agent_id uuid not null references principals (id) on delete cascade,
-  -- The person the notice names (the first call's `receipt_to`).
-  sender_id uuid,
-  text text not null,
-  pushed boolean not null,
-  created_at timestamptz not null default clock_timestamp()
-);
-create index external_waiting_notices_agent_idx on external_waiting_notices (agent_id, created_at);
-
 create table external_releases (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null references principals (id) on delete cascade,
@@ -119,41 +25,140 @@ create table external_releases (
   created_at timestamptz not null default clock_timestamp()
 );
 
-create table external_release_items (
-  release_id uuid not null references external_releases (id) on delete cascade,
-  item_id uuid not null references external_waiting (id) on delete cascade,
-  -- The revision the owner was shown, and exactly the calls of it the act authorises (≤ that revision, newest 20).
-  revision integer not null check (revision >= 1),
-  seqs bigint[] not null check (cardinality(seqs) between 1 and 20),
-  -- What its run is SHOWN (`agent_runs.covers_seq`), apart from what it is asked: through the item's newest call at the press, so a call
-  -- that came after the revision shown — still waiting, not asked — stays in the history the Agent reads (§2.3: the ask is narrowed,
-  -- never the context).
-  covers_seq bigint not null,
+create table external_waiting (
+  id uuid primary key default gen_random_uuid(),
+  agent_id uuid not null references principals (id) on delete cascade,
+  -- The Agent's owner (the principal's) as the call was kept: whose list it is in.
+  owner_id uuid not null references principals (id) on delete cascade,
+  conversation_id uuid not null references conversations (id) on delete cascade,
+  seq bigint not null check (seq > 0),
+  -- The call's caller (runs.ts `Caller`): the person behind a relay; null for nobody. With `lane`, the identity its run will have.
+  caller_id uuid,
+  lane text not null check (lane in ('own', 'others')),
+  -- Whose message the call is: a person's, or an Agent's (a relay) — the run's row keeps it (`external_run_asks.via`).
+  via text not null check (via in ('human', 'agent')),
+  askers uuid[],
+  -- Who reads the receipt: the caller, or — when the caller is the Agent's owner (an errand's late report, the owner's own Agent's
+  -- relay) or nobody — the person who wrote the message (an Agent's message: its owner).
+  receipt_to uuid,
+  -- Counted in its caller's minute already when it was made (a run's rows at its offer, calls that waited): counted nothing here.
+  converted boolean not null,
+  -- The errand turn THIS call is (§2.3 Identity kept: a late report owed to an external Agent), or none — its own, never another's.
+  errand_id uuid references errands (id) on delete cascade,
+  errand_step text check (errand_step in ('opening', 'extension', 'step', 'answer', 'report')),
+  errand_report text check (errand_report in ('interim', 'final', 'late')),
+  errand_turn smallint,
+  errand_revision integer,
+  arrived_at timestamptz not null default clock_timestamp(),
+  -- Seven days after it arrived (§2.4's table: the sender's line says "7 天"). Never renewed: it never moves later.
+  expires_at timestamptz not null,
+  -- The released call whose run did not post, this row waits in place of: the same call (identity, arrival, expiry) under a new id.
+  retry_of uuid unique references external_waiting (id) on delete cascade,
+  state text not null default 'waiting' check (state in ('waiting', 'released', 'dismissed', 'expired', 'converted')),
+  expired_why text check (expired_why in ('days', 'errand')),
+  -- The owner's act that released it, and the run it was made part of (none yet: pending, the Agent's run there still active).
+  release_id uuid references external_releases (id) on delete cascade,
   run_id uuid references agent_runs (id) on delete set null,
-  check (covers_seq >= all (seqs)),
-  primary key (release_id, item_id)
+  check ((errand_id is null) = (errand_step is null)),
+  check ((state = 'expired') = (expired_why is not null)),
+  check (state not in ('released', 'converted') or release_id is not null),
+  check (run_id is null or release_id is not null)
 );
-create unique index external_release_items_run_idx on external_release_items (run_id) where run_id is not null;
+-- One waiting row per message of an Agent (a seq handed over twice is kept once).
+create unique index external_waiting_one_waiting on external_waiting (agent_id, conversation_id, seq) where state = 'waiting';
+-- A run's released call at a seq is ONE row: what 084's evidence trigger binds a release's row to.
+create unique index external_waiting_run_seq on external_waiting (run_id, seq) where run_id is not null;
+create index external_waiting_agent_idx on external_waiting (agent_id, state, arrived_at desc);
+create index external_waiting_expiry_idx on external_waiting (expires_at) where state = 'waiting';
+create index external_waiting_errand_idx on external_waiting (errand_id) where errand_id is not null;
+create index external_waiting_minute_idx on external_waiting (caller_id, arrived_at) where not converted and retry_of is null;
+create index external_waiting_receipt_idx on external_waiting (receipt_to, conversation_id);
+create index external_waiting_pending_idx on external_waiting (agent_id, conversation_id) where state = 'released' and run_id is null;
 
--- An owner's release or schedule row on a run: only for what a release of that run authorised (S3 left this binding to S4) — and only
--- where that release's item IS: the run's Agent (the release's too), the row's conversation, caller, lane and errand TURN (errand, step,
--- report, turn, revision) the item's, the seq one of the item's own calls that it held at the revision released (the call came at that
--- revision or before). A release item linked to a run elsewhere — or of another turn of the same errand — authorises nothing there.
+-- A row is born waiting, of nobody's release; a successor (`retry_of`) only of a RELEASED call, and the same call: every identity column,
+-- its arrival and its expiry equal to its predecessor's.
+create function external_waiting_born() returns trigger language plpgsql as $$
+begin
+  if new.state <> 'waiting' or new.release_id is not null or new.run_id is not null or new.expired_why is not null then
+    raise exception 'external_waiting: a call is born waiting' using errcode = 'check_violation';
+  end if;
+  if new.retry_of is not null and not exists (
+       select 1 from external_waiting p
+        where p.id = new.retry_of and p.state = 'released'
+          and (p.agent_id, p.owner_id, p.conversation_id, p.seq, p.caller_id, p.lane, p.via, p.askers, p.receipt_to, p.converted,
+               p.errand_id, p.errand_step, p.errand_report, p.errand_turn, p.errand_revision, p.arrived_at, p.expires_at)
+              is not distinct from
+              (new.agent_id, new.owner_id, new.conversation_id, new.seq, new.caller_id, new.lane, new.via, new.askers, new.receipt_to, new.converted,
+               new.errand_id, new.errand_step, new.errand_report, new.errand_turn, new.errand_revision, new.arrived_at, new.expires_at)) then
+    raise exception 'external_waiting: a successor is the same call as a released one' using errcode = 'check_violation';
+  end if;
+  return new;
+end $$;
+create trigger external_waiting_born before insert on external_waiting for each row execute function external_waiting_born();
+
+-- A call never changes what it is: its identity is fixed; its arrival and expiry never move later (nothing renews it); its state moves
+-- forward only (waiting → released | dismissed | expired; released → converted, or → expired while its run is not made); its release
+-- and its run are set once (the run may only be cleared by the run's deletion).
+create function external_waiting_forward_only() returns trigger language plpgsql as $$
+begin
+  if (new.id, new.agent_id, new.owner_id, new.conversation_id, new.seq, new.caller_id, new.lane, new.via, new.askers, new.receipt_to, new.converted,
+      new.errand_id, new.errand_step, new.errand_report, new.errand_turn, new.errand_revision, new.retry_of)
+     is distinct from
+     (old.id, old.agent_id, old.owner_id, old.conversation_id, old.seq, old.caller_id, old.lane, old.via, old.askers, old.receipt_to, old.converted,
+      old.errand_id, old.errand_step, old.errand_report, old.errand_turn, old.errand_revision, old.retry_of) then
+    raise exception 'external_waiting: a call''s identity never changes' using errcode = 'check_violation';
+  end if;
+  if new.arrived_at > old.arrived_at or new.expires_at > old.expires_at then
+    raise exception 'external_waiting: a call''s expiry is never renewed' using errcode = 'check_violation';
+  end if;
+  if new.state <> old.state and not (
+       (old.state = 'waiting' and new.state in ('released', 'dismissed', 'expired'))
+       or (old.state = 'released' and new.state = 'converted')
+       or (old.state = 'released' and new.state = 'expired' and old.run_id is null)) then
+    raise exception 'external_waiting: a call''s state moves forward only' using errcode = 'check_violation';
+  end if;
+  if old.release_id is not null and new.release_id is distinct from old.release_id
+     or old.release_id is null and new.release_id is not null and not (old.state = 'waiting' and new.state = 'released') then
+    raise exception 'external_waiting: a call is released once' using errcode = 'check_violation';
+  end if;
+  if old.run_id is not null and new.run_id is not null and new.run_id <> old.run_id
+     or old.run_id is null and new.run_id is not null and new.state <> 'released' then
+    raise exception 'external_waiting: a released call is made part of one run' using errcode = 'check_violation';
+  end if;
+  return new;
+end $$;
+create trigger external_waiting_forward_only before update on external_waiting for each row execute function external_waiting_forward_only();
+
+create table external_waiting_notices (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null references principals (id) on delete cascade,
+  -- The inbox it is of: the Agent's (never a group, which has no identity). A notice can never lose its target.
+  agent_id uuid not null references principals (id) on delete cascade,
+  -- The person the notice names (the call's `receipt_to`), and where the call was.
+  sender_id uuid,
+  conversation_id uuid references conversations (id) on delete cascade,
+  text text not null,
+  pushed boolean not null,
+  created_at timestamptz not null default clock_timestamp()
+);
+create index external_waiting_notices_agent_idx on external_waiting_notices (agent_id, created_at);
+
+-- An owner's release or schedule row on a run: only for ONE released call of THAT run at that seq (`external_waiting_run_seq`) — of the
+-- run's Agent, in the row's conversation, of the row's caller and lane, of the call's OWN errand tuple — released by an act of the row's
+-- kind signed by the row's signer (S3 left this binding to S4). A 留言 has no revision: S4 writes none (`rev` is not what binds the row).
 create function external_run_asks_release_evidence() returns trigger language plpgsql as $$
 begin
-  if new.kind in ('owner_release', 'owner_schedule') and not exists (
-       select 1 from external_release_items ri
-         join external_releases rl on rl.id = ri.release_id
-         join external_waiting w on w.id = ri.item_id
+  if new.kind in ('owner_release', 'owner_schedule') and not (exists (
+       select 1 from external_waiting c
+         join external_releases rl on rl.id = c.release_id
          join agent_runs r on r.id = new.run_id
-        where ri.run_id = new.run_id and ri.revision is not distinct from new.rev and new.seq = any(ri.seqs)
-          and rl.owner_id = new.authorised_by
-          and rl.act = case new.kind when 'owner_release' then 'release' else 'schedule' end
-          and rl.agent_id = r.agent_id and w.agent_id = r.agent_id and w.conversation_id = new.conversation_id
-          and w.sender_id is not distinct from new.caller_id and w.lane = new.lane
-          and (w.errand_id, w.errand_step, w.errand_report, w.errand_turn, w.errand_revision)
+        where c.run_id = new.run_id and c.seq = new.seq and c.state = 'released'
+          and c.agent_id = r.agent_id and rl.agent_id = r.agent_id and c.conversation_id = new.conversation_id
+          and c.caller_id is not distinct from new.caller_id and c.lane = new.lane
+          and (c.errand_id, c.errand_step, c.errand_report, c.errand_turn, c.errand_revision)
               is not distinct from (new.errand_id, new.errand_step, new.errand_report, new.errand_turn, new.errand_revision)
-          and exists (select 1 from external_waiting_calls c where c.item_id = w.id and c.seq = new.seq and c.revision <= ri.revision)) then
+          and rl.owner_id = new.authorised_by
+          and rl.act = case new.kind when 'owner_release' then 'release' else 'schedule' end)) then
     raise exception 'external_run_asks: a release''s row no release of its run authorised' using errcode = 'check_violation';
   end if;
   return new;
@@ -163,13 +168,12 @@ create trigger external_run_asks_release_evidence before insert on external_run_
   for each row execute function external_run_asks_release_evidence();
 
 -- Down Migration
--- (Every 留言 — the items, their calls, the owner's notices — and the record of each release are lost. Only 084's own objects go: the
--- trigger it put on 083's external_run_asks, and nothing of any other table.)
+-- (Every 留言 — the calls, the owner's notices — and the record of each release are lost. Only 084's own objects go: the trigger it put
+-- on 083's external_run_asks, and nothing of any other table.)
 drop trigger external_run_asks_release_evidence on external_run_asks;
 drop function external_run_asks_release_evidence();
-drop table external_release_items;
-drop table external_releases;
 drop table external_waiting_notices;
-drop table external_waiting_calls;
 drop table external_waiting;
-drop function external_waiting_revision_never_back();
+drop function external_waiting_forward_only();
+drop function external_waiting_born();
+drop table external_releases;
