@@ -247,7 +247,16 @@ async function storeDelivery(t: Tx, conversationId: string, d: DeliveryRow, late
   const { message, reportKind } = await messageOf(t, conversationId, d);
   await t.query("update errand_deliveries set message_id = $2 where id = $1", [d.id, message.id]);
   await t.query("insert into errand_marks (key) values ($1) on conflict (key) do nothing", [unpublishedKey(d.id)]);
-  const derived = d.kind === "report" && d.report_id !== null && d.owed_key !== null && (await dischargeReported(t, d as DeliveryRow & { report_id: string; owed_key: string }, message.id, late));
+  // (R2S: a delivery written for a report obligation — its report, or its refusal's line — discharges it here, in the transaction that
+  // stored its message: `dischargeReported`, `dischargeTold`. Milestone 1 writes none: no statement more.)
+  const derived =
+    d.owed_key === null
+      ? false
+      : d.kind === "report" && d.report_id !== null
+        ? await dischargeReported(t, d as DeliveryRow & { report_id: string; owed_key: string }, message.id, late)
+        : d.kind === "line"
+          ? await dischargeTold(t, d as DeliveryRow & { owed_key: string }, late)
+          : false;
   return { message, kind: d.kind, code: d.code, deliveryId: d.id, ...(reportKind ? { reportKind } : {}), ...(derived ? { derived } : {}) };
 }
 
@@ -283,6 +292,29 @@ async function dischargeReported(t: Tx, d: DeliveryRow & { report_id: string; ow
   // report exists only once reports go by obligation: the derivation is that build's.
   const row = gone.rows[0];
   if (row === undefined) return false;
+  const { deriveLate } = await import("./engine.ts");
+  return deriveLate(t, e, Number(row.upto), { config: { errands: { lateReports: late.lateReports ?? 0 } }, clamp: liftedClamp(late) });
+}
+
+/**
+ * R2S (D2: a refusal tells its owner only once its line is in the owner's chat): in the transaction that has just STORED `line` delivery
+ * `d`'s message, the report obligation it was written for (`d.owed_key`, its delivery key) — refused naming this line (`line_id`) — is
+ * discharged: its `refusal_line_id` set to the line, which migration 082 accepts only when that line carries the obligation's key and its
+ * message is stored in the owner's own chat under the line's own `client_txn`. For a late one, what B said past its endpoint is owed again
+ * here (engine.ts `deriveLate`; S2, C2) — against the listening cutoff those words were written under, which is kept while the late one
+ * stands (engine.ts `DERIVES_LATER`). Nothing earlier discharges a refusal: a line still in the outbox leaves its obligation owed, refused
+ * (no run takes it), and the sweep's outbox stores that same line once. A line written for none (every milestone-1 line): not reached.
+ * Locks: the errand's row, then the obligation.
+ */
+async function dischargeTold(t: Tx, d: DeliveryRow & { owed_key: string }, late: LateCap): Promise<boolean> {
+  const e = await lockErrand(t, d.errand_id);
+  if (!e) return false;
+  const told = await t.query<{ kind: string; upto: string }>(
+    "update errand_owed o set refusal_line_id = $2 where o.delivery_key = $1 and o.line_id = $2 returning o.kind, o.upto_seq::text as upto",
+    [d.owed_key, d.id],
+  );
+  const row = told.rows[0];
+  if (row === undefined || row.kind !== "late") return false;
   const { deriveLate } = await import("./engine.ts");
   return deriveLate(t, e, Number(row.upto), { config: { errands: { lateReports: late.lateReports ?? 0 } }, clamp: liftedClamp(late) });
 }
