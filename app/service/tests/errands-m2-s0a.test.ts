@@ -415,9 +415,11 @@ describe("fix round 1, finding 4: a refused final is kept, never run by the swee
     await tx((t) => settleErrand(t, id, 72));
     const endSeq = (await readErrand(db, id))!.endSeq!;
     await tx((t) => oweFinal(t, id, "target"));
-    const taken = await tx((t) => takeOwed(t, { agentId: s.y, conversationId: s.s! }, LIFTED));
-    expect(taken?.errand.step).toBe("final");
-    // R1S: the ticket is an attempt at the obligation; its row stands until its report or a told refusal.
+    // R2 fix round 2, F2: lifted, no ticket is ever queued for the target's final (Y's reports are R5's) — takeOwed leaves it owed.
+    expect(await tx((t) => takeOwed(t, { agentId: s.y, conversationId: s.s! }, LIFTED))).toBeNull();
+    // A ticket of Y's final as R5 will queue it (its run row, at the obligation's endpoint and revision): an attempt at the obligation,
+    // whose row stands until its report or a told refusal.
+    const taken = { run: { id: await reportRun(s, "target", "final", { covers: endSeq, status: "running" }) } };
     expect(await owedKinds(id)).toEqual(["target:final"]);
     // Its admission refused (R1/R5's call, in the begin's transaction): refused on the obligation, with the run's endpoint and revision.
     expect(await tx(async (t) => refuseOwed(t, taken!.run.id, await told(s, "target", "no_summary_b")))).toBe(true);
