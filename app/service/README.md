@@ -3698,6 +3698,16 @@ posted already — by the timer, the sweep or an earlier press —, ended, 撤�
 else → 404 `not_found`, nothing changed — what a late 撤回 is answered. The timer, the sweep, 撤回 and a press take the errand's row in
 the same order, so one of them acts and the others find it no longer `holding`: the opening is posted at most once.
 
+#### `POST /api/errands/:id/summary`
+
+*Session: required.* Body `{"version": number}`, the card version A's card shows. 「让 {X} 总结一下」 (D12; errands milestone 2): A, while
+X's final stands refused (it could not be paid when the thread ended) and X has no run in the thread → X's final is queued as A's own run
+(lane `own`, on A's own points), covering the thread to its frozen end; 200 `{"ok": true}`. When A's points cannot pay it now (a site
+model, nothing left of what it may use), the press is answered at once with the app's usual points error — 402 `no_quota` with `reason`
+(`free_and_balance` with `resetsAt`, or `balance`) — and nothing is queued: the final stays refused, the button stays. Anything else (B,
+anyone else, another card version, no refused final, X busy there) → 404 `not_found`. Only reports by obligation record a refused final,
+so until they are built nothing can be pressed.
+
 #### `POST /api/errands/:id/end`
 
 *Session: required.* Body `{}`. 结束: A or B, while the errand is `open` → 200 `{"ok": true}`; it ends `cancelled`, the turn under way stops,

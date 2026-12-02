@@ -1,12 +1,19 @@
 import type { EndedRuns } from "../agents/group-leave.ts";
 import { RUN_COLUMNS, toWireRun, type RunRow } from "../agents/runs.ts";
-import { lockAgentsOf } from "../agents/store.ts";
+import { nextSiteMidnight } from "../accounts/store.ts";
+import { lockAgent, lockAgentsOf } from "../agents/store.ts";
+import type { Config } from "../config.ts";
+import { lockConversation } from "../conversations/store.ts";
+import { AppError } from "../errors.ts";
+import { classOfCall } from "../metering/admit.ts";
+import { lockPots } from "../metering/wallet.ts";
+import { resolveModel } from "../models/resolve.ts";
 import type { RunEnd } from "../agents/runtime/port.ts";
 import type { Tx } from "../db.ts";
 import { BUILT, type Built, type QueueClamp } from "./basis.ts";
 import { unreadInThread, unreportedSpeech } from "./loaders.ts";
 import type { RunEnded } from "./seams.ts";
-import { addDelivery, endErrand, lockErrand, oweFinal, queueSummary, queueTurn, requeueOnce, settleErrand, takeOwed } from "./store.ts";
+import { addDelivery, cardVersion, endErrand, lockErrand, oweFinal, queueSummary, queueTurn, requeueOnce, settleErrand, takeOwed } from "./store.ts";
 import type { EndCause, ErrandRow, ErrandStep, LineCode, Owed, QueuedTurn, ReportKind, RunErrand, Side } from "./types.ts";
 
 /**
@@ -642,6 +649,45 @@ export async function requeueReport(t: Tx, e: ErrandRow, runId: string, report: 
   if (e.conversationId === null) return null;
   const refused = report === "final" && ((await t.query("select 1 from errand_owed where errand_id = $1 and side = 'initiator' and kind = 'final' and refused_at is not null", [e.id])).rowCount ?? 0) > 0;
   return (refused ? await queueSummary(t, e.id, "initiator") : null) ?? (await takeOwed(t, { agentId: e.initiatorId, conversationId: e.conversationId }, clamp));
+}
+
+/**
+ * R1S (S4; D12: "Refused again → the app's usual inline points error, the button stays"): A's press of 「让 {X} 总结一下」 — X's refused
+ * final queued as A's own run (store.ts `queueSummary`) and, in the same transaction, held to what admission will ask of it: on a site
+ * model, A's pots (by the model's class, under the account lock: metering/admit.ts's rule, `classOfCall`) must have something left, else
+ * the press is answered at once with the app's usual points error — 402 `no_quota` with `reason` and, on a free-tier model, `resetsAt`, as
+ * admission throws it — and nothing of it stays (the transaction rolls back: the obligation stays refused, the button stays). On A's own
+ * provider key nothing is checked. Null for anything else (not A, not the card's version, no refused final, X busy in S): the route's
+ * `not_found`. Only reports by obligation ever record a refused final, so clamped (milestone 1) there is none to press: always null.
+ * Locks: S's row, both Agents', the errand's (`queueSummary`), the run it writes, then the account.
+ */
+export async function pressSummary(
+  t: Tx,
+  config: Pick<Config, "siteModels" | "providerKeySecret" | "providerDefaultMaxOutputTokens" | "reasoningAllowanceTokens" | "freeDailyMicro" | "siteTimezone">,
+  o: { errandId: string; by: string; version: number; now: Date },
+): Promise<QueuedTurn | null> {
+  const head = await t.query<{ conversation_id: string | null }>("select conversation_id from errands where id = $1", [o.errandId]);
+  const s = head.rows[0]?.conversation_id ?? null;
+  if (s === null) return null;
+  if (!(await lockConversation(t, s))) return null;
+  await lockAgentsOf(t, s);
+  const e = await lockErrand(t, o.errandId);
+  if (!e || e.ownerId !== o.by || (await cardVersion(t, e.id)) !== o.version) return null;
+  const queued = await queueSummary(t, e.id, "initiator");
+  if (queued === null) return null;
+  let resolved: Awaited<ReturnType<typeof resolveModel>> = null;
+  try {
+    resolved = await resolveModel(t, config, { ...(await lockAgent(t, e.initiatorId, s)), reasoning: "none" });
+  } catch {
+    return queued; // (A key that cannot be read: the run's own begin says so.)
+  }
+  if (resolved === null || resolved.source === "provider") return queued;
+  const tier = resolved.tier === "free" ? "free" : "paid";
+  const { pots } = await lockPots(t, config, e.ownerId, o.now);
+  if ((await classOfCall(t, { freeTier: tier === "free", freeLeft: pots.A, balance: pots.B })) === null) {
+    throw new AppError(402, "no_quota", tier === "free" ? { reason: "free_and_balance", resetsAt: nextSiteMidnight(o.now, config.siteTimezone).toISOString() } : { reason: "balance" });
+  }
+  return queued;
 }
 
 /**

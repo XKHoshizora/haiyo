@@ -15,7 +15,7 @@ import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
 import { addReport, endErrand, lockErrand, oweFinal, oweds, queueSummary, queueTurn, readErrand, settleErrand, takeOwed } from "../src/errands/store.ts";
 import { sweep } from "../src/errands/sweep.ts";
 import { insertMessage } from "../src/messages/model.ts";
-import { signUp, type Actor } from "./helpers/actors.ts";
+import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
@@ -1147,6 +1147,34 @@ describe("R1S S3: a refusal tells the person, and the floor never refuses what s
     // `context_too_small` here).
     expect(await probe(not)).toBe(1);
   }, 300_000);
+});
+
+describe("R1S S4: the owner's press of a final refused for points — the ROUTE's answer", () => {
+  test("pressed while A's points still cannot pay: 402 no_quota inline (the app's usual points error), nothing queued, still refused; others' presses 404; once payable, queued as A's own run", async () => {
+    const t0 = await thread("s4");
+    await settledFinal(t0);
+    await withModel([t0.x], PAID);
+    const r = rig(LIFTED);
+    expect(await r.worker.runOnce()).toBe(true);
+    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.refusedAt !== null])).toEqual([["final", true]]);
+    const runsBefore = (await runsOf(t0.errand.id)).length;
+    const version = Number((await readErrand(db, t0.errand.id))!.version);
+    const press = (who: Actor, v = version) => api(app, who, "POST", `/api/errands/${t0.errand.id}/summary`, { version: v });
+    // The repeated press (the first was the refusal at the thread's end): answered inline, as admission answers a paid model with no balance.
+    expect(await press(t0.a)).toEqual({ status: 402, json: { error: "no_quota", reason: "balance" } });
+    expect(await press(t0.a)).toEqual({ status: 402, json: { error: "no_quota", reason: "balance" } });
+    expect((await runsOf(t0.errand.id)).length).toBe(runsBefore);
+    expect((await oweds(db, t0.errand.id)).map((o) => [o.kind, o.refusedAt !== null, o.tries])).toEqual([["final", true, 1]]);
+    // Not A, or not the card's version: 404.
+    expect((await press(t0.b)).status).toBe(404);
+    expect((await press(t0.a, version + 1)).status).toBe(404);
+    // A's model can be paid now: queued, A's own run, covering the frozen end.
+    await withModel([t0.x], FAST);
+    expect(await press(t0.a)).toEqual({ status: 200, json: { ok: true } });
+    const queued = (await runsOf(t0.errand.id)).at(-1)!;
+    expect([queued.status, queued.lane, queued.caller_id, queued.covers]).toEqual(["queued", "own", t0.a.id, String((await readErrand(db, t0.errand.id))!.endSeq)]);
+    await dropQueued(t0.errand.id);
+  });
 });
 
 describe("R1S S2: late obligations are derived after every discharge, never merged (lifted)", () => {

@@ -6,6 +6,7 @@ import { perPrincipalLimit } from "../limits.ts";
 import { uuidParam } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
 import { ownerCardOf } from "./deliver.ts";
+import { pressSummary } from "./engine.ts";
 import { answerVault, endThread, postOpening, withdraw, type PostDeps } from "./opening.ts";
 
 // Errands (托办), lane A's route plugin (docs/design/2026-11-28-errands-plan.md, Step 0, Task 0.4; A11). Every route asks for a session
@@ -67,6 +68,20 @@ export function registerErrandRoutes(app: FastifyInstance): void {
     const card = await ownerCardOf(db, req.params.id, { errandsOn: config.errands.enabled, socialOn: config.social.enabled });
     const outcome = out === "posted" ? ("posted" as const) : out === "redrafted" ? ("redrafting" as const) : ("ended" as const);
     return { outcome, card };
+  });
+
+  /**
+   * 让 {X} 总结一下 (D12; R1S S4): A, while X's final stands refused, at the card version A's card shows — X's final queued as A's own run
+   * (engine.ts `pressSummary`), announced after commit. A's points cannot pay it now: the app's usual inline points error (402 `no_quota`),
+   * nothing queued, the button stays. Anything else: 404.
+   */
+  api.post("/api/errands/:id/summary", { schema: { params: errandParams, querystring: empty, body: sendNow } }, async (req) => {
+    const me = await admit(req);
+    const { config, db } = app.deps;
+    const queued = await db.tx((t) => pressSummary(t, config, { errandId: req.params.id, by: me, version: req.body.version, now: new Date() }));
+    if (queued === null) throw notFound();
+    app.deps.errands.afterCommit(req.params.id, { queued });
+    return { ok: true as const };
   });
 
   /** 结束: A or B, while the thread is `open` (opening.ts `endThread`). */
