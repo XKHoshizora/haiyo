@@ -384,9 +384,11 @@ export type TargetLineCode = "provisional_b" | "fuse_turns" | "fuse_hours" | "do
 /**
  * B's line `code` of errand `errandId` (D8: B's lines exist only for an errand that opened — `opened_at` set — B having been told of it by
  * B's card): a `line` delivery to the target's owner B, by Y, in the caller's transaction, once per code. Never for a same-owner thread (B is
- * A, who reads A's own line; B's card is never delivered there, opening.ts). True iff written. One statement.
+ * A, who reads A's own line; B's card is never delivered there, opening.ts). True iff written. One statement — none, writing nothing, until
+ * milestone 2's wire is built (`m2Wire(built)`; fix round 1, finding 5: a caller on a path milestone 1 also runs, End's, changes nothing).
  */
-export async function addTargetLine(t: Tx, errandId: string, code: TargetLineCode): Promise<boolean> {
+export async function addTargetLine(t: Tx, errandId: string, code: TargetLineCode, built: Built = BUILT): Promise<boolean> {
+  if (!m2Wire(built)) return false;
   const { rowCount } = await t.query(
     `insert into errand_deliveries (errand_id, owner_id, agent_id, kind, code, n)
      select e.id, e.target_owner_id, e.target_id, 'line', $2, 0 from errands e
@@ -400,14 +402,18 @@ export async function addTargetLine(t: Tx, errandId: string, code: TargetLineCod
 /**
  * D4: Y asked B (`consult_owner`, or J2's `consults` on Y's message) — B's line `asks_you` linked to that exact message of S: `n` = its seq
  * in S (`errand_deliveries.n`, `bigint` since 082), so that B's 去回复 opens S at it (the line's `conversationId` and its `n`). Only for a
- * message of Y's in the errand's S, once the errand opened; once per message. Unlike B's other lines it is written for a same-owner thread
- * too: Y's owner is the one asked. In the caller's transaction; true iff written. One statement.
+ * message of Y's in the errand's S posted by a run of THIS errand (its `client_txn` the run's id; fix round 1, finding 6: a pair's errands
+ * share S, so Y's message of an earlier errand is never linked), once the errand opened; once per message. Unlike B's other lines it is
+ * written for a same-owner thread too: Y's owner is the one asked. In the caller's transaction; true iff written. One statement — none,
+ * writing nothing, until milestone 2's wire is built (`m2Wire(built)`, finding 5).
  */
-export async function addAsksYou(t: Tx, errandId: string, seq: number): Promise<boolean> {
+export async function addAsksYou(t: Tx, errandId: string, seq: number, built: Built = BUILT): Promise<boolean> {
+  if (!m2Wire(built)) return false;
   const { rowCount } = await t.query(
     `insert into errand_deliveries (errand_id, owner_id, agent_id, kind, code, n)
      select e.id, e.target_owner_id, e.target_id, 'line', 'asks_you', m.seq from errands e
        join messages m on m.conversation_id = e.conversation_id and m.seq = $2::bigint and m.sender_id = e.target_id
+       join agent_runs r on r.id::text = m.client_txn and r.agent_id = m.sender_id and r.conversation_id = m.conversation_id and r.errand_id = e.id
       where e.id = $1 and e.opened_at is not null
      on conflict (errand_id, owner_id, kind, code, n) do nothing`,
     [errandId, seq],
