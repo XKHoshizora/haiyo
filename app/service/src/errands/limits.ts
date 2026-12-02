@@ -267,9 +267,21 @@ export async function summaryPress(
   if (!e || e.conversationId === null || !(e.state === "done" || e.state === "ended") || e.endSeq === null) return null;
   const side: Side | null = o.by === e.ownerId ? "initiator" : o.by === e.targetOwnerId ? "target" : null;
   if (side === null || (await cardVersion(t, e.id)) !== o.version) return null;
-  const queued = await queueSummary(t, e.id, side);
-  if (queued === null) return null;
   const agentId = side === "initiator" ? e.initiatorId : e.targetId;
+  const queued = await queueSummary(t, e.id, side);
+  if (queued === null) {
+    // S6 K5 (S5 re-review #8): an eligible press (that side's owner, its final refused, the card's version) that `queueSummary` could not
+    // queue because that side's Agent is busy in S with an UNRELATED run is no 404: the retryable 503 `busy` (the button stays; pressed
+    // again once the Agent is free it queues). Busy with the final this press queues (pressed again while it runs) stays 404. One statement.
+    const busy = await t.query(
+      `select 1 from errand_owed o where o.errand_id = $1 and o.side = $2 and o.kind = 'final' and o.refused_at is not null
+          and exists (select 1 from agent_runs r where r.agent_id = $3 and r.conversation_id = $4 and r.status in ('queued', 'running')
+                        and not coalesce(r.errand_id = $1 and r.errand_step = 'report' and r.errand_report = 'final', false))`,
+      [e.id, side, agentId, e.conversationId],
+    );
+    if ((busy.rowCount ?? 0) > 0) throw new AppError(503, "busy");
+    return null;
+  }
   let resolved: Resolved | null = null;
   try {
     resolved = await resolveModel(t, config, { ...(await lockAgent(t, agentId, e.conversationId)), reasoning: "none" });

@@ -596,6 +596,28 @@ describe("S5: POST /api/errands/:id/summary (lifted)", () => {
     expect(await versionOf(s.errand.id)).toBe(v);
   });
 
+  test("S6 K5 (S5 re-review #8): an eligible press while X is busy in S with an UNRELATED run → the retryable 503 busy (never 404), nothing changed; pressed again once X is free → 200, queued", async () => {
+    const s = await endedWithRefused(["initiator"]);
+    const other = (
+      await db.query<{ id: string }>(
+        `insert into agent_runs (purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, covers_seq, call_seqs)
+         values ('reply', 'running', $1, $2, $3, $4, 'own', 'agent', 0, '{}') returning id`,
+        [s.s, s.x, a.id, b.id],
+      )
+    ).rows[0]!.id;
+    const v = await versionOf(s.errand.id);
+    expect(await press(a, s.errand.id, v)).toEqual({ status: 503, json: { error: "busy" } });
+    expect(await runsOf(s.errand.id)).toEqual([]);
+    expect(await owedOf(s.errand.id)).toEqual([
+      { side: "initiator", kind: "final", refused: true, tries: 1 },
+      { side: "target", kind: "final", refused: false, tries: 0 },
+    ]);
+    expect(await versionOf(s.errand.id)).toBe(v);
+    await db.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [other]);
+    expect(await press(a, s.errand.id, v)).toEqual({ status: 200, json: { ok: true } });
+    expect(await runsOf(s.errand.id)).toEqual([expect.objectContaining({ agent_id: s.x, status: "queued", errand_report: "final" })]);
+  });
+
   test("fix round 1 #8: an open thread with a refused final row (no frozen endpoint) → 404, nothing queued", async () => {
     const s = await delivered();
     await db.query("insert into errand_owed (errand_id, side, kind, revision, tries, refused_at) values ($1, 'initiator', 'final', 0, 1, now())", [s.errand.id]);
