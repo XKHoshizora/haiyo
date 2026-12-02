@@ -5,11 +5,12 @@ import type { Config } from "../config.ts";
 import { lockConversation } from "../conversations/store.ts";
 import type { Db, Tx } from "../db.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../messages/model.ts";
-import { clampParams, heldBackSql, queueClamp, type Built, type QueueClamp } from "./basis.ts";
-import { deliverPending, republishCards, type DeliverDeps } from "./deliver.ts";
+import { BUILT, clampParams, extensionsBuilt, heldBackSql, queueClamp, type Built, type QueueClamp } from "./basis.ts";
+import { bumpCard, deliverPending, m2Wire, republishCards, type DeliverDeps } from "./deliver.ts";
+import { endLostExtension, EXTENSION_RETRY, recoverExtension } from "./extension.ts";
 import type { AfterCommit } from "./seams.ts";
-import { addDelivery, endErrand, lockErrand, owedSql, requeueOnce, takeOwed } from "./store.ts";
-import type { EndCause, EndReason, ErrandRow, Side } from "./types.ts";
+import { addDelivery, endErrand, lockErrand, oweFinal, owedSql, requeueOnce, takeOwed } from "./store.ts";
+import type { EndCause, EndReason, ErrandRow, QueuedTurn, Side } from "./types.ts";
 
 /**
  * Errands (托办), lane A, A12: the sweep's row conditions (docs/design/2026-11-28-errands-plan.md, A12 and its added sentences; fix round
@@ -55,6 +56,12 @@ export interface Swept {
   listening: number;
   delivered: number;
   republished: number;
+  /**
+   * Milestone 2 (S6), present only once something is built (as shipped the log line is milestone 1's, key for key): obligations owed again
+   * after their run died (`recovered`: an extension `passed`, a final), finals recorded refused after their one retry (`refused`).
+   */
+  recovered?: number;
+  refused?: number;
 }
 
 const LIVE = ["drafting", "holding", "open"] as const;
@@ -83,7 +90,10 @@ export async function sweep(deps: SweepDeps): Promise<Swept> {
   const E = deps.config.errands;
   const on = E.enabled && deps.config.social.enabled;
   const now = new Date((deps.now ?? Date.now)());
-  const swept: Swept = { switched: 0, settled: 0, passes: 0, owed: 0, posted: 0, lost: 0, expired: 0, requeued: 0, listening: 0, delivered: 0, republished: 0 };  let failure: { err: unknown } | null = null;
+  const swept: Swept = { switched: 0, settled: 0, passes: 0, owed: 0, posted: 0, lost: 0, expired: 0, requeued: 0, listening: 0, delivered: 0, republished: 0 };
+  const lifted = m2Wire(deps.built);
+  if (lifted) Object.assign(swept, { recovered: 0, refused: 0 });
+  let failure: { err: unknown } | null = null;
   const step = async (work: () => Promise<void>): Promise<void> => {
     try {
       await work();
@@ -98,6 +108,11 @@ export async function sweep(deps: SweepDeps): Promise<Swept> {
       // Expiry first (fix round 5, item 3): a thread past its lifetime is ended before any work owed on it could be admitted below.
       await step(() => expiredThreads(deps, now, swept));
       await step(() => notesPasses(deps, swept));
+      if (lifted) {
+        // Milestone 2 (S6 K1, K2): obligations whose run died, owed again once (or closed so the owners see it) before the owed runs below.
+        await step(() => deadExtensions(deps, swept));
+        await step(() => deadFinals(deps, swept));
+      }
       await step(() => owedRuns(deps, swept));
       await step(() => dueHolds(deps, now, swept));
       await step(() => lostDrafts(deps, swept));
@@ -107,6 +122,7 @@ export async function sweep(deps: SweepDeps): Promise<Swept> {
     await step(async () => void (swept.delivered += await deliverPending(deliverDeps(deps))));
     await step(() => unpublished(deps, swept));
     await step(() => housekeeping(deps, now));
+    if (lifted) await step(() => retryHousekeeping(deps));
   }
   if (Object.values(swept).some((n) => n > 0)) deps.log.info({ metric: "errands_swept", ...swept }, "the errands' sweep acted");
   if (failure !== null) throw (failure as { err: unknown }).err;
@@ -257,6 +273,127 @@ async function owedRuns(deps: SweepDeps, swept: Swept): Promise<void> {
     swept.owed++;
     deps.afterCommit?.(queued.errand.errandId ?? "", { queued });
   }
+}
+
+/** Adds one to milestone 2's count `key` (present once lifted). */
+const count = (swept: Swept, key: "recovered" | "refused"): void => void (swept[key] = (swept[key] ?? 0) + 1);
+
+/**
+ * 2b. Milestone 2 (S6 K1; D9), once extensions are built: an extension `passed` on an open thread at R whose run died — nothing owed and
+ * no extension run of X's at R + 1 queued or running — under the ending's locks (S → both Agents → the errand): owed again EXACTLY ONCE and
+ * queued in S when X is free there (extension.ts `recoverExtension`); its second death ends the thread so that A and B see it
+ * (`endLostExtension`: `unavailable (lost)`, A `unavailable_self`, B `peer_stopped`, both finals owed). Never both, never neither.
+ */
+async function deadExtensions(deps: SweepDeps, swept: Swept): Promise<void> {
+  const built = deps.built ?? BUILT;
+  if (!extensionsBuilt(built)) return;
+  const { rows } = await deps.db.query<Head>(
+    `select e.id, e.conversation_id as "conversationId", e.initiator_id as "initiatorId", e.target_id as "targetId"
+       from errand_extensions x join errands e on e.id = x.errand_id
+      where x.state = 'passed' and e.state = 'open' and e.revision = x.revision - 1 and e.conversation_id is not null
+        and not exists (select 1 from errand_owed o where o.errand_id = e.id and o.side = 'initiator' and o.kind = 'extension')
+        and not exists (select 1 from agent_runs r where r.errand_id = e.id and r.agent_id = e.initiator_id and r.errand_step = 'extension'
+                          and r.errand_revision = x.revision and r.status in ('queued', 'running'))
+      order by x.created_at, e.id`,
+  );
+  for (const h of rows) {
+    let ended: EndedRuns | null = null;
+    let queued: QueuedTurn | null = null;
+    const out = await deps.db.tx(async (t) => {
+      ended = null;
+      queued = null;
+      const e = await lockForEnding(t, h);
+      if (!e || e.conversationId === null) return null;
+      const got = await recoverExtension(t, e, built);
+      if (got === "restored") {
+        queued = await takeOwed(t, { agentId: e.initiatorId, conversationId: e.conversationId }, clampOf(deps));
+        return got;
+      }
+      if (got !== "spent") return null;
+      ended = await endLostExtension(t, e.id, built);
+      return ended === null ? null : got;
+    });
+    if (out === "restored") {
+      count(swept, "recovered");
+      deps.afterCommit?.(h.id, { queued: queued as QueuedTurn | null });
+    } else if (out === "spent") {
+      swept.lost++;
+      await afterEnding(deps, h.id, ended);
+    }
+  }
+}
+
+/** `errand_marks` key: side `side`'s final of errand `errandId` was owed again once after its run died (`deadFinals`). */
+const finalRetryKey = (errandId: string, side: Side): string => `${FINAL_RETRY}${errandId}:${side}`;
+const FINAL_RETRY = "errand-final-retry:";
+
+/** SQL (`errands e`, the side `w.side` whose Agent is `w.agent_id`): that side's final was run and died — no report, nothing owed, no run live. */
+const FINAL_DIED = `e.state in ('done', 'ended') and e.end_seq is not null and e.conversation_id is not null
+  and exists (select 1 from agent_runs r where r.errand_id = e.id and r.agent_id = w.agent_id and r.errand_step = 'report' and r.errand_report = 'final')
+  and not exists (select 1 from agent_runs r where r.errand_id = e.id and r.agent_id = w.agent_id and r.errand_step = 'report' and r.errand_report = 'final'
+                    and r.status in ('queued', 'running'))
+  and not exists (select 1 from errand_reports p where p.errand_id = e.id and p.side = w.side and p.kind = 'final')
+  and not exists (select 1 from errand_owed o where o.errand_id = e.id and o.side = w.side and o.kind = 'final')`;
+const SIDES = `cross join lateral (values ('initiator'::text, e.initiator_id), ('target'::text, e.target_id)) as w (side, agent_id)`;
+
+/**
+ * 2c. Milestone 2 (S6 K2; D12), once its wire is built: a final of a `done` or `ended` thread whose run died (failed, cancelled, or ended with
+ * neither a report nor a recorded refusal) holds its side's closing line (deliver.ts `CLOSING_HELD`) — under the ending's locks: owed again
+ * EXACTLY ONCE at the frozen endpoint (store.ts `oweFinal`) and queued in S when that side's Agent is free there; its second death recorded
+ * as a REFUSAL (`refused_at`, one try): the closing line released, the owner's card showing `no_summary` with 「让 {Agent} 总结一下」 (the
+ * card's version raised, its push marked) — a refused final runs only when its owner presses.
+ */
+async function deadFinals(deps: SweepDeps, swept: Swept): Promise<void> {
+  const built = deps.built ?? BUILT;
+  const { rows } = await deps.db.query<Head & { side: Side }>(
+    `select e.id, e.conversation_id as "conversationId", e.initiator_id as "initiatorId", e.target_id as "targetId", w.side
+       from errands e ${SIDES} where ${FINAL_DIED} order by e.ended_at nulls last, e.id, w.side`,
+  );
+  for (const h of rows) {
+    let queued: QueuedTurn | null = null;
+    const out = await deps.db.tx(async (t) => {
+      queued = null;
+      const e = await lockForEnding(t, h);
+      if (!e || e.conversationId === null) return null;
+      const still = await t.query(`select 1 from errands e ${SIDES} where e.id = $1 and w.side = $2 and ${FINAL_DIED}`, [e.id, h.side]);
+      if ((still.rowCount ?? 0) === 0) return null;
+      const retry = await t.query("insert into errand_marks (key) values ($1) on conflict (key) do nothing", [finalRetryKey(e.id, h.side)]);
+      if ((retry.rowCount ?? 0) > 0) {
+        if (!(await oweFinal(t, e.id, h.side))) return null;
+        queued = await takeOwed(t, { agentId: h.side === "initiator" ? e.initiatorId : e.targetId, conversationId: e.conversationId }, clampOf(deps));
+        return "recovered" as const;
+      }
+      await t.query(
+        `insert into errand_owed (errand_id, side, kind, revision, upto_seq, tries, refused_at)
+         select id, $2, 'final', revision, end_seq, 1, now() from errands where id = $1
+         on conflict do nothing`,
+        [e.id, h.side],
+      );
+      await bumpCard(t, e.id, built);
+      return "refused" as const;
+    });
+    if (out === null) continue;
+    count(swept, out);
+    deps.afterCommit?.(h.id, out === "recovered" ? { queued: queued as QueuedTurn | null } : undefined);
+  }
+}
+
+/**
+ * 10b. Milestone 2 (S6): the retry records nothing reads any more — an extension's once its errand is no longer open at the revision
+ * below it, a final's once that side's final is written or refused (or its errand is gone). One statement.
+ */
+async function retryHousekeeping(deps: SweepDeps): Promise<void> {
+  await deps.db.query(
+    `delete from errand_marks k
+      where (starts_with(k.key, '${EXTENSION_RETRY}')
+             and not exists (select 1 from errands e where e.id::text = split_part(k.key, ':', 2) and e.state = 'open'
+                               and e.revision = split_part(k.key, ':', 3)::int - 1))
+         or (starts_with(k.key, '${FINAL_RETRY}')
+             and not exists (select 1 from errands e where e.id::text = split_part(k.key, ':', 2)
+                               and not exists (select 1 from errand_reports p where p.errand_id = e.id and p.side = split_part(k.key, ':', 3) and p.kind = 'final')
+                               and not exists (select 1 from errand_owed o where o.errand_id = e.id and o.side = split_part(k.key, ':', 3) and o.kind = 'final'
+                                                 and o.refused_at is not null)))`,
+  );
 }
 
 /** 4. Held openings that fell due while nothing posted them (a restart lost the timer): the service's post. */

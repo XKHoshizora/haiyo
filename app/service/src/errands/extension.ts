@@ -300,6 +300,56 @@ export async function acceptExtension(deps: ExtensionDeps, runId: string, cleane
   return "refused";
 }
 
+// ---------- S6 K1 / K2 (S3 re-review #3, S4 re-review #2): an extension `passed` whose run died.
+
+/**
+ * `errand_marks` key: errand `errandId`'s extension at `revision` (R + 1) was owed again once after its run died (`recoverExtension`) —
+ * its one retry spent. Gone with the housekeeping once the errand moved past it (sweep.ts).
+ */
+export const extensionRetryKey = (errandId: string, revision: number): string => `${EXTENSION_RETRY}${errandId}:${revision}`;
+/** The prefix of every `extensionRetryKey`. */
+export const EXTENSION_RETRY = "errand-extension-retry:";
+
+/**
+ * D9 (S6 K1, K2): open errand `e` (its row held by the caller, who holds S's row before it, so `takeOwed` may follow) with its extension at
+ * R + 1 `passed` — the obligation taken by the run's queueing (store.ts `takeOwed`) — and NOTHING keeping it: no `extension` owed and no
+ * extension run of X's at R + 1 queued or running (the run died: failed, cancelled, or ended without its post). The obligation is owed again
+ * EXACTLY ONCE (`restored`: the row inserted beside what X owes, one statement, and the retry recorded, `extensionRetryKey`); a second death
+ * is `spent`: the caller ends the thread so that both owners see it (`endLostExtension`) — never an obligation and an ending both, never
+ * neither. `live` while something keeps it (owed, or a run queued or running); `none` for anything else (no such row, not `passed`, the
+ * thread not open, extensions not built — then not one statement). Two statements at most, three when restored.
+ */
+export async function recoverExtension(t: Tx, e: Pick<ErrandRow, "id" | "state" | "revision" | "initiatorId">, built: Built): Promise<"none" | "live" | "restored" | "spent"> {
+  if (!extensionsBuilt(built) || e.state !== "open") return "none";
+  const revision = e.revision + 1;
+  const { rows } = await t.query<{ state: string; kept: boolean }>(
+    `select x.state,
+            exists (select 1 from errand_owed o where o.errand_id = x.errand_id and o.side = 'initiator' and o.kind = 'extension')
+            or exists (select 1 from agent_runs r where r.errand_id = x.errand_id and r.agent_id = $3 and r.errand_step = 'extension'
+                         and r.errand_revision = x.revision and r.status in ('queued', 'running')) as kept
+       from errand_extensions x where x.errand_id = $1 and x.revision = $2`,
+    [e.id, revision, e.initiatorId],
+  );
+  const x = rows[0];
+  if (!x || x.state !== "passed") return "none";
+  if (x.kept) return "live";
+  const retry = await t.query("insert into errand_marks (key) values ($1) on conflict (key) do nothing", [extensionRetryKey(e.id, revision)]);
+  if ((retry.rowCount ?? 0) === 0) return "spent";
+  await t.query("insert into errand_owed (errand_id, side, kind, revision) values ($1, 'initiator', 'extension', $2) on conflict do nothing", [e.id, revision]);
+  return "restored";
+}
+
+/**
+ * S6 K1: the extension's retry spent (`recoverExtension` → `spent`) — in the caller's transaction, under the ending's locks (S → both Agents →
+ * the errand): ended `unavailable (lost)` on X's side (A reads `unavailable_self`), and the closing (deliver.ts `closeOpenedErrand`): both
+ * finals owed, B told `peer_stopped`. What the ending ended, for `AfterCommit`.
+ */
+export async function endLostExtension(t: Tx, errandId: string, built: Built): Promise<EndedRuns | null> {
+  const ended = await endErrand(t, errandId, "unavailable", { cause: "lost", side: "initiator" });
+  if (ended !== null) await closeOpenedErrand(t, errandId, { line: "peer_stopped", built });
+  return ended;
+}
+
 /** The `AcceptExtension` seam over `deps` (service.ts wires it: a written need of S3). */
 export function createAcceptExtension(deps: ExtensionDeps): AcceptExtension {
   return (runId, cleanedText) => acceptExtension(deps, runId, cleanedText);

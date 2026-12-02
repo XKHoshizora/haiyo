@@ -610,15 +610,31 @@ describe("fix round 1", () => {
     expect(metrics.filter((m) => (m as { metric?: string }).metric === "errand_ended")).toEqual([{ metric: "errand_ended", reason: "cancelled" }]);
   });
 
-  // #2 (D9) belongs to S6 / R1 (a written need): X's extension run dies before its post, its obligation taken by its queueing — nothing
-  // brings it back, and another 说 joins the dead extension with {applied: true}. Expected to fail until S6 or R1 restores it.
-  test.fails("#2 NEED FOR S6/R1: X's extension run failed before posting — a later 说 still leaves the extension owed or its run queued", async () => {
+  // #2 (D9; S6 K2): X's extension run dies before its post, its obligation taken by its queueing — another 说 restores it once under the
+  // errand's lock (its run queued again) and only then answers {applied: true}.
+  test("#2 (S6 K2): X's extension run failed before posting — a later 说 still leaves the extension owed or its run queued", async () => {
     const s = await offered();
     expect((await post(a, `/api/errands/${s.errand.id}/notes/owner/${s.n1.id}`, { say: true, notes: [shown(s.n1)], revision: 0 })).status).toBe(200);
     await db.query("update agent_runs set status = 'failed', finished_at = now() where errand_id = $1 and errand_step = 'extension'", [s.errand.id]);
     expect(await post(a, `/api/errands/${s.errand.id}/notes/owner/${s.n2.id}`, { say: true, notes: [shown(s.n2)], revision: 0 })).toEqual({ status: 200, json: { applied: true } });
     const owed = await count("errand_owed where errand_id = $1 and kind = 'extension'", [s.errand.id]);
     const runs = await count("agent_runs where errand_id = $1 and errand_step = 'extension' and status in ('queued', 'running')", [s.errand.id]);
-    expect(owed + runs).toBeGreaterThan(0);
+    expect(owed + runs).toBe(1);
+  });
+
+  test("S6 K2: the restored run dies too — the next 说 is not applied: the thread ends as A and B see it (unavailable_self, peer_stopped, both finals owed), no extension owed", async () => {
+    const s = await offered();
+    const n3 = await vaultNote("我最近在看房子");
+    await offer(s.errand.id, 0, n3);
+    const say = (n: { kind: "owner"; id: string; version: string }) => post(a, `/api/errands/${s.errand.id}/notes/owner/${n.id}`, { say: true, notes: [shown(n)], revision: 0 });
+    const fail = () => db.query("update agent_runs set status = 'failed', finished_at = now() where errand_id = $1 and errand_step = 'extension' and status in ('queued', 'running')", [s.errand.id]);
+    expect((await say(s.n1)).status).toBe(200);
+    await fail();
+    expect(await say(s.n2)).toEqual({ status: 200, json: { applied: true } });
+    await fail();
+    expect(await say(n3)).toEqual({ status: 200, json: { applied: false } });
+    expect((await readErrand(db, s.errand.id))!).toMatchObject({ state: "ended", endReason: "unavailable", endCause: "lost", endSide: "initiator" });
+    expect(await linesOf(s.errand.id)).toEqual(expect.arrayContaining([{ owner_id: a.id, code: "unavailable_self" }, { owner_id: b.id, code: "peer_stopped" }]));
+    expect(await owedOf(s.errand.id)).toEqual([{ side: "initiator", kind: "final" }, { side: "target", kind: "final" }]);
   });
 });

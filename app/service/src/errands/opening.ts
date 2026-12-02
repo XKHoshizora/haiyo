@@ -13,7 +13,7 @@ import type { SocialEvents } from "../social/events.ts";
 import { closedBySubject, reach } from "../social/reach.ts";
 import { acceptedPrefix, basisHash, BUILT, extensionsBuilt, lockContacts, lockForPost, lockMemoryOf, queueClamp, type Built } from "./basis.ts";
 import { bumpCard, closeOpenedErrand, deliverCardIn, m2Wire, publishDelivered, republishCards, VAULT_OFFER, vaultOfferKey, vaultOfferPrefix, type DeliverDeps } from "./deliver.ts";
-import { latestReportOf, stageExtension } from "./extension.ts";
+import { endLostExtension, latestReportOf, recoverExtension, stageExtension } from "./extension.ts";
 import { guardHit, guardState, reveals, type GuardDeps, type GuardItem } from "./guard.ts";
 import type { AfterCommit } from "./seams.ts";
 import {
@@ -430,12 +430,14 @@ export async function answerVault(
   let redrafted = false;
   let extended = false;
   let queued: QueuedTurn | null = null;
+  let ended: EndedRuns | null = null;
   const outcome = await deps.db
     .tx(async (t): Promise<VaultAnswer | "lapsed"> => {
       changed = 0;
       redrafted = false;
       extended = false;
       queued = null;
+      ended = null;
       await lockForPost(t, head);
       const e = await lockErrand(t, errandId);
       if (!e) return "not_found";
@@ -522,6 +524,17 @@ export async function answerVault(
           if (!(await passExtension(t, e.id, e.revision + 1))) throw UNANSWERED;
           await setNotesRevision(t, e.id, e.revision + 1);
           queued = await takeOwed(t, { agentId: e.initiatorId, conversationId: e.conversationId }, queueClamp(deps.config.errands.turnsPerSide, built));
+        } else {
+          // S6 K2 (S4 re-review #2): the unposted extension this 说 joins must still be kept — owed, or its run queued or running. One whose
+          // run died is owed again here, once, under the errand's lock, and queued (extension.ts `recoverExtension`); dead a second time, the
+          // thread ends as A and B see it (`endLostExtension`) and the 说 is not applied — never `{applied: true}` with nothing to publish it.
+          const kept = await recoverExtension(t, e, built);
+          if (kept === "restored") {
+            queued = await takeOwed(t, { agentId: e.initiatorId, conversationId: e.conversationId }, queueClamp(deps.config.errands.turnsPerSide, built));
+          } else if (kept === "spent") {
+            ended = await endLostExtension(t, e.id, built);
+            return { applied: false };
+          }
         }
         extended = true;
       }
@@ -535,6 +548,8 @@ export async function answerVault(
   if (outcome === "not_found") return outcome;
   deps.log.info({ metric: "errand_vault_card", answer: say ? "said" : "unsaid", n: changed }, "a vault card was answered");
   if (extended) deps.afterCommit?.(errandId, { queued: queued as QueuedTurn | null });
+  // S6 K2: the dead extension's retry was spent — the thread ended in this commit (its lines, its finals): told after commit.
+  else if (ended !== null) deps.afterCommit?.(errandId, { ended: ended as EndedRuns | null });
   if (redrafted) {
     // The rewrite owed, queued in A's own conversation in a transaction of its own (L1: never under S's row). A crash before leaves the
     // marker for the next run end there or the sweep (A12).
