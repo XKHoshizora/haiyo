@@ -108,7 +108,7 @@ import { originOnly } from "./origin.ts";
 import { lockAgent, lockAgentsOf, type AgentRow } from "./store.ts";
 import type { ErrandsDeps } from "../errands/seams.ts";
 import { clampForbids, clampForbidsSql, clampParams, effectiveTurns, extensionsBuilt, queueClamp, type Built } from "../errands/basis.ts";
-import { endCancelled, oweUnread, reportEnded, reportsBuilt, runEnded, type CancelledRun } from "../errands/engine.ts";
+import { endCancelled, oweFinals, oweUnread, reportEnded, reportsBuilt, runEnded, type CancelledRun } from "../errands/engine.ts";
 import { addReport, endClosed, endErrand, lockErrand, owedSql, reportWritten, takeOwed } from "../errands/store.ts";
 import { ownerMayErrand } from "../errands/owners.ts";
 import { withoutLinksAndCalls } from "../errands/text.ts";
@@ -638,6 +638,25 @@ async function lockOwedHere(t: Tx, agentId: string, conversationId: string): Pro
          or (e.target_id = $1 and ${owedSql("target")} is not null and e.conversation_id = $2)
       order by e.id for update`,
     [agentId, conversationId],
+  );
+  return (rowCount ?? 0) > 0;
+}
+
+/**
+ * Milestone 2 (R1, D12; fix round 1, finding 10): a run of errand `errand`'s TARGET in its thread `conversationId` may end the errand, and
+ * an ending owes X's final and queues it (engine.ts `oweFinals` → `takeOwed` for X there). So, once reports go by obligation, the errands
+ * that owe X something in S are locked here too — with the run's own Agent's (`lockOwedHere`'s reading, both Agents in one statement, in id
+ * order), before the run's row and the account — and `takeOwed` finds them held, never taken after the account. Otherwise `lockOwedHere`.
+ */
+async function lockOwedOfRun(t: Tx, agentId: string, conversationId: string, errand: ErrandRow | null, built?: Built): Promise<boolean> {
+  if (errand === null || !reportsBuilt(built) || agentId !== errand.targetId || errand.conversationId !== conversationId) return lockOwedHere(t, agentId, conversationId);
+  // (What it returns is read only for a run of no errand, `errandAfterEnd`: here any row.)
+  const { rowCount } = await t.query(
+    `select e.id from errands e
+      where (e.initiator_id = any($3::uuid[]) and ${owedSql("initiator")} is not null and (e.own_conversation_id = $2 or e.conversation_id = $2))
+         or (e.target_id = $1 and ${owedSql("target")} is not null and e.conversation_id = $2)
+      order by e.id for update`,
+    [agentId, conversationId, [agentId, errand.initiatorId]],
   );
   return (rowCount ?? 0) > 0;
 }
@@ -1529,6 +1548,9 @@ export class DbAgentPort implements AgentPort {
       let admission;
       // Errands (B6a): Y's answer for another owner's errand meets its asker's numbers too (`askerAdmissible`, under B's account lock).
       const asker = state.errand_step === "answer" && state.lane === "others" && errand !== null ? this.askerHook(t, errand) : undefined;
+      // (Fix round 1, finding 10: a refusal of that answer below ends the errand and owes X's final — X's owed errands in S are locked
+      // now, before the account admission takes.)
+      if (asker !== undefined && errand !== null && reportsBuilt(this.deps.built)) await lockOwedOfRun(t, run.agentId, run.conversationId, errand, this.deps.built);
       try {
         // (The day its owner's number is read for is the day it is under the account lock, not the day `begin` started on.)
         admission = await admitRun(t, config, run.id, run.ownerId, resolved, held, () => new Date(), lastCall, asker);
@@ -1541,7 +1563,9 @@ export class DbAgentPort implements AgentPort {
           const ended = await endErrand(t, errand.id, "unavailable", { cause, side: "target" });
           if (cause !== "others_limit") log.info({ metric: "errand_per_asker_refused", cause }, "errand turn: its asker's number is reached; the errand ended");
           else log.info({ metric: "others_limit_refused", at: "admission" }, "agent run: its owner's number for others' use is reached; the errand ended");
-          return { end: ENDED_AT_ADMISSION, recordedEnd: await this.endHere(t, run, { status: "cancelled", error: "errand_ended" }), errandEnded: { errandId: errand.id, ended } };
+          // Milestone 2 (R1, D12; fix round 1, finding 4): this ending owes X's final at the endpoint it froze (a no-op clamped).
+          const queued = await oweFinals(t, errand.id, queueClamp(config.errands.turnsPerSide, this.deps.built));
+          return { end: ENDED_AT_ADMISSION, recordedEnd: await this.endHere(t, run, { status: "cancelled", error: "errand_ended" }), errandEnded: { errandId: errand.id, ended, queued } };
         }
         if (err instanceof OthersLimit) {
           // Others' use of its owner's Agents today has reached the owner's one number: no call, nothing held or charged. Each person
@@ -2376,7 +2400,7 @@ export class DbAgentPort implements AgentPort {
       // its Agent here, before the run's (and the account's, which settlement takes), taken at its end below. Any other run: nothing.
       const errand = await this.errandOf(t, run);
       // (Fix round 2, ruling 5: an errand run's end locks them too, before its run and the account, for the engine's `takeOwed`.)
-      const owes = (errand !== null || this.flags.get(run.id)?.asked === true) && config.errands.enabled ? await lockOwedHere(t, run.agentId, run.conversationId) : false;
+      const owes = (errand !== null || this.flags.get(run.id)?.asked === true) && config.errands.enabled ? await lockOwedOfRun(t, run.agentId, run.conversationId, errand, this.deps.built) : false;
       const state = await t.query<RunState>(`select ${RUN_STATE} from agent_runs where id = $1 for update`, [run.id]);
       if (state.rows[0]) this.sameErrand(run, state.rows[0]);
       if (state.rows[0]?.status !== "running") {
@@ -2703,6 +2727,8 @@ async function recoverRun(t: Tx, config: Config, runId: string, log: Pick<Fastif
   // its Agent here (it may be the asking reply, lost before its end took it), locked before the run's row too.
   const errand = reply === null ? null : await lockErrandOf(t, runId, of.errand_id);
   const owes = reply !== null && of.errand_id === null && config.errands.enabled ? await lockOwedHere(t, reply.agent.id, reply.conversationId) : false;
+  // (Fix round 1, finding 10: a target's errand run whose end may owe X's final, X's owed errands in S first — once reports are built.)
+  if (reply !== null && errand !== null && config.errands.enabled && reportsBuilt(built) && reply.agent.id === errand.targetId) await lockOwedOfRun(t, reply.agent.id, reply.conversationId, errand, built);
   const state = (await t.query<RunState>(`select ${RUN_STATE} from agent_runs where id = $1 for update`, [runId])).rows[0];
   if (state?.status !== "running") return null;
   const posted =

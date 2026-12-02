@@ -108,6 +108,13 @@ export async function oweFinals(t: Tx, errandId: string, clamp: QueueClamp = {})
   if (!reportsBuilt(clamp.built)) return null;
   const e = await lockErrand(t, errandId);
   if (!e || e.conversationId === null || e.openedAt === null) return null;
+  // Fix round 1, finding 9: a final of X's already queued or running for this errand (it took the obligation as it was queued) is that
+  // obligation — owed again beside it, it would run a second paid call whose report the one-final rule then drops.
+  const active = await t.query(
+    "select 1 from agent_runs where errand_id = $1 and agent_id = $2 and errand_step = 'report' and errand_report = 'final' and status in ('queued', 'running') limit 1",
+    [e.id, e.initiatorId],
+  );
+  if ((active.rowCount ?? 0) > 0) return null;
   await oweFinal(t, e.id, "initiator");
   return takeOwed(t, { agentId: e.initiatorId, conversationId: e.conversationId }, clamp);
 }
@@ -354,8 +361,10 @@ export const runEnded = (async (t: Tx, run: RunErrand, end: RunEnd, clamp: Queue
   }
   // Milestone 2 (R1, D12): an ending here (for a cause, or a turn lost twice) owes X's final at the frozen endpoint — unless X itself is
   // what cannot run (paused, deleted, its model gone). Never from a report's own end. Clamped: nothing (`oweFinals`).
+  // (Fix round 1, finding 4: an interim's end too — X's interim unpaid ends the errand for A's points, and X's final is owed all the same:
+  // refused in its turn, it is recorded with `no_summary` and the owner's button.)
   const xCannot = run.side === "initiator" && (cause === "paused" || cause === "deleted" || cause === "model" || cause === "too_long");
-  if (ended !== null && run.step !== "report" && !xCannot) queued ??= await oweFinals(t, e.id, clamp);
+  if (ended !== null && (run.step !== "report" || run.report === "interim") && !xCannot) queued ??= await oweFinals(t, e.id, clamp);
   const conversationId = run.step === "opening" ? e.ownConversationId : e.conversationId;
   if (conversationId !== null) queued ??= await takeOwed(t, { agentId: run.side === "initiator" ? e.initiatorId : e.targetId, conversationId }, clamp);
   return { queued, ended };
