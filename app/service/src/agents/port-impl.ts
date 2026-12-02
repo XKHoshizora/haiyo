@@ -255,20 +255,13 @@ const NOTHING_NEW: RunEnd = { status: "done" };
 /** The model's context cannot hold the owner's newest message (`holdsNewest`): no call is made. */
 const TOO_SMALL: RunEnd = { status: "failed", error: "context_too_small" };
 /**
- * Errands milestone 2 (R1 fix round 2, finding 5): the smallest page X's report by obligation is shrunk to (weight; `stepThreadWeight` when
- * that is smaller) before it is given up as `context_too_small` (`pagedReportPlan`). Its running summary is at most `reportOutputTokens`: a
- * model that cannot hold this page beside it and the disclosed set cannot make the report at all.
+ * R1S (S3), R2 carried C4: the weight a report page that did not fit is read at next — half, down to weight 1, whatever the page held: a
+ * page of several messages is split to one, and a single message (whole, or a part of one too heavy alone: loaders.ts `reportPage`'s parts
+ * rule, whose smallest part is one character) is split into smaller parts while a smaller part could still fit. Null only at weight 1:
+ * the smallest possible part did not fit, and only then is the page given up (`context_too_small`, the obligation refused with its line).
  */
-const REPORT_PAGE_FLOOR = 500;
-
-/**
- * R1S (S3): the weight a report page that did not fit is read at next — half, as before; a page of several messages (`items` > 1) at any
- * weight down to 1, so the floor never refuses what splitting would make fit; a page of a single message (or a part of one) not below
- * `floor`. Null when there is no smaller page to try: a single message at the floor (or a page at weight 1).
- */
-export function nextPageWeight(weight: number, floor: number, items: number): number | null {
-  if (items > 1) return weight <= 1 ? null : Math.floor(weight / 2);
-  return weight <= floor ? null : Math.max(floor, Math.floor(weight / 2));
+export function nextPageWeight(weight: number): number | null {
+  return weight <= 1 ? null : Math.floor(weight / 2);
 }
 /** The provider's saved key cannot be opened (`KeyUnreadableError`): as a refused key, its owner must save it again. */
 const KEY_UNREADABLE: RunEnd = { status: "failed", error: "provider_rejected" };
@@ -1912,8 +1905,8 @@ export class DbAgentPort implements AgentPort {
    * `pageBefore`), carrying what the pages before came to (the running summary, given WHOLE: context assembly would drop the older entry
    * first, and the page would be summarised as if it were the first — fix round 1, finding 5).
    * Fix round 2, finding 5 (a report obligation is never dropped): a page whose request does not fit its model's context is SHRUNK — read
-   * again at half the weight, down to the smallest page (`REPORT_PAGE_FLOOR`, or `stepThreadWeight` when that is smaller); only when even
-   * that cannot fit does it end `context_too_small`, and then its obligation is recorded refused with its line (engine.ts `reportEnded`),
+   * again at half the weight, down to the smallest part of a message (`nextPageWeight`, C4); only when even that cannot fit does it end
+   * `context_too_small`, and then its obligation is recorded refused with its line (engine.ts `reportEnded`),
    * never ended bare. An empty range never suppresses a final (the opening is its own item); a late one with nothing new ends `NOTHING_NEW`.
    */
   private async pagedReportPlan(
@@ -1938,7 +1931,6 @@ export class DbAgentPort implements AgentPort {
     const { resolved, planned, covers, kind, range, before } = p;
     const after = before !== null ? before.after : kind === "final" ? null : await coveredSince(t, errand.id);
     const owner = await t.query<{ display_name: string }>("select display_name from principals where id = $1", [agent.ownerId]);
-    const floor = Math.min(range.maxWeight, REPORT_PAGE_FLOOR);
     for (let weight = range.maxWeight; ; ) {
       const input = await loadReport(t, { ...range, maxWeight: weight, whole: true, after, from: before?.from ?? null });
       // (By obligation a late one reads past what the reports cover even before X's first is written — its final refused: nothing new.)
@@ -1954,10 +1946,10 @@ export class DbAgentPort implements AgentPort {
         const basis = basisOf(state, agent, levelOf(agent, state.lane, false));
         return { basis, resolved, key: p.key, ratio: p.ratio, covers, loaded, offer: null, reserved: 0, withoutTools: null, tools: null, told: false, forOthers: false, social: null };
       }
-      // R1S (S3): the floor never refuses a page that further splitting would make fit — a page of SEVERAL messages is halved again
-      // below it, until it holds a single message; only a single message (whole, or a part of one too heavy alone: the parts rule) is held
-      // to the floor, and only one that cannot fit even there ends `context_too_small` (then refused with its line, `reportEnded`).
-      const next = nextPageWeight(weight, floor, input.thread.length);
+      // R1S (S3), C4: nothing refuses a page that further splitting would make fit — halved again, a page of several messages down to
+      // one, a single message into smaller parts, down to the smallest part; only when even that cannot fit does it end
+      // `context_too_small` (then refused with its line, `reportEnded`).
+      const next = nextPageWeight(weight);
       if (next === null) return { end: TOO_SMALL };
       weight = next;
     }

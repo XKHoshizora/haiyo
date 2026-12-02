@@ -1100,14 +1100,54 @@ describe("R1 fix round 2, finding 10: the lock-order oracle — admission and th
 });
 
 describe("R1S S3: a refusal tells the person, and the floor never refuses what splitting would make fit (lifted)", () => {
-  test("nextPageWeight: several messages are halved below the floor down to one; a single message only to the floor", () => {
-    expect(nextPageWeight(22, 22, 2)).toBe(11);
-    expect(nextPageWeight(11, 22, 2)).toBe(5);
-    expect(nextPageWeight(1, 22, 3)).toBeNull();
-    expect(nextPageWeight(22, 22, 1)).toBeNull();
-    expect(nextPageWeight(1000, 500, 1)).toBe(500);
-    expect(nextPageWeight(600, 500, 0)).toBe(500);
+  test("nextPageWeight (R2, carried C4): halved down to weight 1 whatever the page held; null only at the smallest part", () => {
+    expect(nextPageWeight(22)).toBe(11);
+    expect(nextPageWeight(11)).toBe(5);
+    expect(nextPageWeight(500)).toBe(250);
+    expect(nextPageWeight(2)).toBe(1);
+    expect(nextPageWeight(1)).toBeNull();
   });
+
+  test("R2, carried C4: a single message too heavy alone, at the edge where its 500-weight part no longer fits beside the running summary, is given in a SMALLER part and made — never context_too_small (bisected)", async () => {
+    const heavy = "字".repeat(3000);
+    const t0 = await thread("c4", [heavy]);
+    const first = await settledFinal(t0);
+    const c = config({ stepThreadWeight: 500 });
+    // Page 1 gave the opening; page 2 is the heavy message alone, beside page 1's running summary.
+    await db.query("update agent_runs set status = 'done', finished_at = now(), started_at = now(), errand_thread_seq = $2, errand_basis = '' where id = $1", [first, t0.seqs[0]]);
+    /** One page run made with a summary of `n` characters: how much of the heavy message its request held (0: none made). */
+    const probe = async (n: number): Promise<number> => {
+      await db.query("update agent_runs set errand_basis = $2 where id = $1", [first, "摘".repeat(n)]);
+      await db.query(
+        `insert into agent_runs (purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, covers_seq, call_seqs, asker_ids,
+                                 errand_id, errand_step, errand_report, errand_revision)
+         select purpose, 'queued', conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, covers_seq, '{}', asker_ids, errand_id, 'report', 'final', errand_revision
+           from agent_runs where id = $1`,
+        [first],
+      );
+      const r = rig(LIFTED, c);
+      r.gateway.reply("页");
+      expect(await r.worker.runOnce()).toBe(true);
+      await db.query("update agent_runs set status = 'cancelled', finished_at = now() where errand_id = $1 and status = 'queued'", [t0.errand.id]);
+      // (A probe's own page — posted, its part's summary on it — is no page the next probe continues: only page 1 is.)
+      await db.query("update agent_runs set errand_basis = null where errand_id = $1 and id <> $2", [t0.errand.id, first]);
+      if (r.gateway.calls.length === 0) return 0;
+      return Math.max(0, ...[...requestOf(r.gateway, 0).matchAll(/字+/g)].map((m) => m[0].length));
+    };
+    expect(await probe(0)).toBe(500);
+    let fits = 0;
+    let not = 200_000;
+    expect(await probe(not)).toBe(0);
+    while (not - fits > 1) {
+      const mid = Math.floor((fits + not) / 2);
+      if ((await probe(mid)) === 500) fits = mid;
+      else not = mid;
+    }
+    // At the edge the 500-weight part does not fit: a smaller part does, and is made (R1S's floor ended it `context_too_small` here).
+    const part = await probe(not);
+    expect(part).toBeGreaterThan(0);
+    expect(part).toBeLessThan(500);
+  }, 300_000);
 
   test("a page of two messages at the floor that cannot fit is split to one message and made — never context_too_small (bisected at the edge)", async () => {
     // Lines of weight 10; a page of weight 22 (the floor too, as `stepThreadWeight` 22 is below 500) holds the two left after the first
