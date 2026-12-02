@@ -135,20 +135,22 @@ async function receiptTargets(t: Tx, call: WaitingCall, seqs: readonly number[])
  * Released calls `ids` whose run did not post (failed, stopped, cancelled, or their rows left it at its offer): each gets a SUCCESSOR —
  * the same call (identity, errand tuple, arrival, expiry: 084 checks it) under a new id, waiting — and becomes `converted`. A press that
  * named the old id finds it spent: one press makes one run; another needs the owner to press what they are shown now (重试). Never twice
- * for one call. How many.
+ * for one call.
+ * ONE LINEAGE, ONE LIVE ROW (fix round 1, R1): the predecessor is retired in the ONE statement that inserts its successor (the retired
+ * rows ARE the insert's source: a row not retired gets no successor, a row retired always gets one — 084 checks both); nothing is
+ * deduplicated by message, so another call of the same message never suppresses it. The successors' ids, in their predecessors' order.
  */
-async function succeed(t: Tx, ids: readonly string[]): Promise<number> {
-  if (ids.length === 0) return 0;
-  await t.query(
-    `insert into external_waiting (${SAME_CALL}, retry_of)
-     select ${SAME_CALL}, id from external_waiting c
-      where c.id = any($1::uuid[]) and c.state = 'released' and not exists (select 1 from external_waiting s where s.retry_of = c.id)
-      order by c.id
-     on conflict do nothing`,
+async function succeed(t: Tx, ids: readonly string[]): Promise<string[]> {
+  if (ids.length === 0) return [];
+  const { rows } = await t.query<{ id: string }>(
+    `with retired as (
+       update external_waiting c set state = 'converted' where c.id = any($1::uuid[]) and c.state = 'released' returning c.*)
+     insert into external_waiting (${SAME_CALL}, retry_of)
+     select ${SAME_CALL}, id from retired order by id
+     returning id`,
     [[...ids]],
   );
-  const { rowCount } = await t.query("update external_waiting set state = 'converted' where id = any($1::uuid[]) and state = 'released'", [[...ids]]);
-  return rowCount ?? 0;
+  return rows.map((r) => r.id);
 }
 
 /**
@@ -194,8 +196,12 @@ export async function leaveWaiting(t: Tx, call: WaitingCall, log: Pick<FastifyBa
                                    errand_id, errand_step, errand_report, errand_turn, errand_revision, expires_at)
      select $1, $2, $3, x.seq, $4, $5, $6, $7::uuid[], x.receipt_to, $8, $9, $10, $11, $12, $13, clock_timestamp() + interval '${WAITING_DAYS} days'
        from unnest($14::bigint[], $15::uuid[]) with ordinality as x (seq, receipt_to, n)
+      where not exists (select 1 from external_waiting o
+                         where o.agent_id = $1 and o.conversation_id = $3 and o.seq = x.seq and o.state = 'waiting'
+                           and o.caller_id is not distinct from $4::uuid and o.lane = $5::text and o.errand_id is not distinct from $9::uuid
+                           and o.errand_step is not distinct from $10::text and o.errand_report is not distinct from $11::text
+                           and o.errand_turn is not distinct from $12::smallint and o.errand_revision is not distinct from $13::int)
       order by x.n
-     on conflict (agent_id, conversation_id, seq) where state = 'waiting' do nothing
      returning receipt_to`,
     [
       call.agent.id,
@@ -573,10 +579,12 @@ export async function settleWaitingRun(t: Tx, runId: string): Promise<number> {
     [runId],
   );
   if (rows.length === 0 || !["failed", "stopped", "cancelled"].includes(rows[0]!.status)) return 0;
-  return succeed(
-    t,
-    rows.map((r) => r.id),
-  );
+  return (
+    await succeed(
+      t,
+      rows.map((r) => r.id),
+    )
+  ).length;
 }
 
 /**

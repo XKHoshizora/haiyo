@@ -54,6 +54,10 @@ create table external_waiting (
   expires_at timestamptz not null,
   -- The released call whose run did not post, this row waits in place of: the same call (identity, arrival, expiry) under a new id.
   retry_of uuid unique references external_waiting (id) on delete cascade,
+  -- The call's LINEAGE (S4R fix round 1, R1): the first row of the call (its own id), carried by every successor (set by the insert
+  -- trigger, never written by anyone). At most one row of a lineage is live — waiting, or released and not settled — whatever message
+  -- it refers to: another call of the same message is another lineage and never suppresses a successor.
+  root_call_id uuid not null,
   state text not null default 'waiting' check (state in ('waiting', 'released', 'dismissed', 'expired', 'converted')),
   expired_why text check (expired_why in ('days', 'errand')),
   -- The owner's act that released it, and the run it was made part of (none yet: pending, the Agent's run there still active).
@@ -64,8 +68,8 @@ create table external_waiting (
   check (state not in ('released', 'converted') or release_id is not null),
   check (run_id is null or release_id is not null)
 );
--- One waiting row per message of an Agent (a seq handed over twice is kept once).
-create unique index external_waiting_one_waiting on external_waiting (agent_id, conversation_id, seq) where state = 'waiting';
+-- ONE LINEAGE, ONE LIVE ROW (R1): uniqueness is on the call's lineage, never on the message.
+create unique index external_waiting_one_live on external_waiting (root_call_id) where state in ('waiting', 'released');
 -- A run's released call at a seq is ONE row: what 084's evidence trigger binds a release's row to.
 create unique index external_waiting_run_seq on external_waiting (run_id, seq) where run_id is not null;
 create index external_waiting_agent_idx on external_waiting (agent_id, state, arrived_at desc);
@@ -75,16 +79,18 @@ create index external_waiting_minute_idx on external_waiting (caller_id, arrived
 create index external_waiting_receipt_idx on external_waiting (receipt_to, conversation_id);
 create index external_waiting_pending_idx on external_waiting (agent_id, conversation_id) where state = 'released' and run_id is null;
 
--- A row is born waiting, of nobody's release; a successor (`retry_of`) only of a RELEASED call, and the same call: every identity column,
--- its arrival and its expiry equal to its predecessor's.
+-- A row is born waiting, of nobody's release; a successor (`retry_of`) only of a released call RETIRED in the same statement (its state
+-- `converted` — the one statement that retires a predecessor inserts its successor: R1), and the same call: every identity column, its
+-- arrival and its expiry equal to its predecessor's. Its lineage is its predecessor's; a first row's lineage is its own id.
 create function external_waiting_born() returns trigger language plpgsql as $$
 begin
   if new.state <> 'waiting' or new.release_id is not null or new.run_id is not null or new.expired_why is not null then
     raise exception 'external_waiting: a call is born waiting' using errcode = 'check_violation';
   end if;
+  new.root_call_id := case when new.retry_of is null then new.id else (select p.root_call_id from external_waiting p where p.id = new.retry_of) end;
   if new.retry_of is not null and not exists (
        select 1 from external_waiting p
-        where p.id = new.retry_of and p.state = 'released'
+        where p.id = new.retry_of and p.state = 'converted'
           and (p.agent_id, p.owner_id, p.conversation_id, p.seq, p.caller_id, p.lane, p.via, p.askers, p.receipt_to, p.converted,
                p.errand_id, p.errand_step, p.errand_report, p.errand_turn, p.errand_revision, p.arrived_at, p.expires_at)
               is not distinct from
@@ -95,6 +101,18 @@ begin
   return new;
 end $$;
 create trigger external_waiting_born before insert on external_waiting for each row execute function external_waiting_born();
+
+-- R1: a predecessor is retired (`converted`) only by the statement that inserts its successor — checked at the end of that statement:
+-- a call converted with no successor would be a call lost.
+create function external_waiting_retired() returns trigger language plpgsql as $$
+begin
+  if new.state = 'converted' and old.state <> 'converted' and not exists (select 1 from external_waiting s where s.retry_of = new.id) then
+    raise exception 'external_waiting: a call is retired only with its successor' using errcode = 'check_violation';
+  end if;
+  return null;
+end $$;
+create constraint trigger external_waiting_retired after update on external_waiting deferrable initially immediate
+  for each row execute function external_waiting_retired();
 
 -- A call never changes what it is: its identity is fixed; its arrival and expiry never move later (nothing renews it); its state moves
 -- forward only (waiting → released | dismissed | expired; released → converted, or → expired while its run is not made); its release
@@ -174,6 +192,7 @@ drop trigger external_run_asks_release_evidence on external_run_asks;
 drop function external_run_asks_release_evidence();
 drop table external_waiting_notices;
 drop table external_waiting;
+drop function external_waiting_retired();
 drop function external_waiting_forward_only();
 drop function external_waiting_born();
 drop table external_releases;

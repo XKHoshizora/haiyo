@@ -614,11 +614,12 @@ describe("让它处理 names CALLS: exactly those still waiting, as the owner's 
            select agent_id, owner_id, conversation_id, seq + 1000, caller_id, lane, via, converted, expires_at, 'released' from external_waiting where id = $1`,
         ),
       ).toMatch(/born waiting/);
-      // A successor of another seq (another call) is refused; of this one, accepted.
+      // A successor of another seq (another call) is refused; of this one, retired in the same statement (R1), accepted.
       const copy = (seqPlus: number) =>
         refused(
-          `insert into external_waiting (agent_id, owner_id, conversation_id, seq, caller_id, lane, via, askers, receipt_to, converted, arrived_at, expires_at, retry_of)
-           select agent_id, owner_id, conversation_id, seq + ${seqPlus}, caller_id, lane, via, askers, receipt_to, converted, arrived_at, expires_at, id from external_waiting where id = $1`,
+          `with r as (update external_waiting set state = 'converted' where id = $1 returning id)
+           insert into external_waiting (agent_id, owner_id, conversation_id, seq, caller_id, lane, via, askers, receipt_to, converted, arrived_at, expires_at, retry_of)
+           select agent_id, owner_id, conversation_id, seq + ${seqPlus}, caller_id, lane, via, askers, receipt_to, converted, arrived_at, expires_at, id from external_waiting where id = (select id from r)`,
         );
       expect(await copy(1)).toMatch(/same call/);
       expect(await copy(0)).toBeNull();
@@ -936,6 +937,37 @@ describe("errand calls: each call its own turn, released unchanged; expired with
         }
       });
     }
+  });
+
+  it("ONE LINEAGE, ONE LIVE ROW (review Critical 1, R1): a released errand call's run fails; before it is settled ANOTHER errand turn referring to the SAME message waits — the failed call still gets its successor (another lineage never suppresses it), both wait; a second live row of one lineage is refused by the table", async () => {
+    const w = await world();
+    await withExt(async (t) => {
+      const { e, seq, errand, id } = await lateReport(t, w);
+      const run1 = (await release(t, w, SUBSCRIPTION, [id])).queued[0]!.run.id;
+      await leaveWaiting(t, callOf(w, { seqs: [seq], caller: { id: w.owner.id, lane: "own" }, conv: e.s!, via: "agent", errand: { ...errand, revision: errand.revision + 1 }, converted: true }), log);
+      const other = (await callsOf(t, w.x.id)).find((c) => c.seq === seq && c.state === "waiting")!;
+      expect(other.errandRevision).toBe(errand.revision + 1);
+      await fail(t, run1);
+      expect(await settleWaitingRun(t, run1)).toBe(1);
+      const rows = await callsOf(t, w.x.id);
+      expect(rows.find((c) => c.id === id)).toMatchObject({ state: "converted" });
+      const successor = rows.find((c) => c.retryOf === id);
+      expect(successor).toMatchObject({ seq, state: "waiting", errandRevision: errand.revision });
+      expect(rows.filter((c) => c.state === "waiting").map((c) => c.id).sort()).toEqual([other.id, successor!.id].sort());
+      // The table (084): the successor is of the call's lineage; a released call is retired only by the statement inserting its successor;
+      // a successor of a call still live (two live rows of one lineage) is refused.
+      const lineage = async (id: string) => (await t.query<{ r: string }>("select root_call_id as r from external_waiting where id = $1", [id])).rows[0]!.r;
+      expect([await lineage(successor!.id), await lineage(other.id)]).toEqual([id, other.id]);
+      const rel = (await t.query<{ id: string }>("insert into external_releases (owner_id, agent_id, act) values ($1, $2, 'release') returning id", [w.owner.id, w.x.id])).rows[0]!.id;
+      await t.query("update external_waiting set state = 'released', release_id = $2 where id = $1", [successor!.id, rel]);
+      expect(await throwsWith(t, () => t.query("update external_waiting set state = 'converted' where id = $1", [successor!.id]))).toMatch(/retired only with its successor/);
+      const copy = `insert into external_waiting (agent_id, owner_id, conversation_id, seq, caller_id, lane, via, askers, receipt_to, converted, errand_id, errand_step,
+                      errand_report, errand_turn, errand_revision, arrived_at, expires_at, retry_of)
+                    select agent_id, owner_id, conversation_id, seq, caller_id, lane, via, askers, receipt_to, converted, errand_id, errand_step, errand_report,
+                      errand_turn, errand_revision, arrived_at, expires_at, id from external_waiting where id = $1`;
+      expect(await throwsWith(t, () => t.query(copy, [successor!.id]))).toMatch(/same call/);
+      expect(await throwsWith(t, () => t.query(`with r as (update external_waiting set state = 'converted' where id = $1 returning id) ${copy.replace("where id = $1", "where id = (select id from r)")}`, [successor!.id]))).toBeNull();
+    });
   });
 
   it("its errand stops listening → the call expires at once (`errand`), the errand's owed marker is cleared in the same transaction, and B reads that it will not be answered", async () => {
