@@ -611,6 +611,21 @@ describe("让它处理 names CALLS: exactly those still waiting, as the owner's 
       await t.query("update external_waiting set state = 'released', release_id = $2, run_id = $3 where id = $1", [b.id, rel, forged]);
       expect(await throwsWith(t, () => raw(forged, w.x.conversationId, b.seq))).toMatch(evidence);
       expect(await throwsWith(t, () => raw(forged, w.x.conversationId, b.seq, "owner_schedule"))).toMatch(evidence);
+      // R9 (the mutation table's rows 44 and 47): ONE thing varied at a time. c is a released call of `run` with no row yet; a row for it
+      // on ANOTHER run of the same Agent, place, caller and lane is refused (only the run differs); on its own run as the schedule's act
+      // is refused (only the act differs); the very row — its run, its act — is accepted.
+      const c = await miaCalls(t, w);
+      await t.query("update external_waiting set state = 'released', release_id = (select release_id from external_waiting where id = $2), run_id = $3 where id = $1", [c.id, a.id, run]);
+      const other = (
+        await t.query<{ id: string }>(
+          `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, covers_seq, triggered_by, caller_id, lane, asker_ids, call_seqs)
+           values ('reply', $1, $2, $3, 'done', $4, 'human', $5, 'others', array[$5::uuid], array[$4::bigint]) returning id`,
+          [w.g, w.x.id, w.owner.id, c.seq, w.mia.id],
+        )
+      ).rows[0]!.id;
+      expect(await throwsWith(t, () => raw(other, w.g, c.seq))).toMatch(evidence);
+      expect(await throwsWith(t, () => raw(run, w.g, c.seq, "owner_schedule"))).toMatch(evidence);
+      expect(await throwsWith(t, () => raw(run, w.g, c.seq))).toBeNull();
     });
   });
 
