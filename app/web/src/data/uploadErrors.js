@@ -59,7 +59,7 @@ export function albumRefusalText(error) {
       .join("，");
   }
   // A 404 from the album route is a service without it, as actions.js `albumsOff` reads it, not a conversation gone (whose unsent
-  // messages go with it at the next sync). A failed entry keeps the code, not the status (model.js `failedEntry`).
+  // messages go with it at the next sync). A failed album's entry keeps the status too (model.js `failedEntry`).
   if (error?.code === "albums_unavailable" || error?.code === "not_found" || error?.status === 404) return ALBUMS_OFF_REFILL_TEXT;
   return failureText(error);
 }

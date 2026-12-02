@@ -180,13 +180,20 @@ function startNewStay(state, conversationId) {
 
 /**
  * An unsent entry that failed: no longer sending or uploading; its attachment (if the upload finished) stays. A refused album keeps
- * the refusal's `ids` (`attachment_unavailable`: which of its files, and why); no other error has the key.
+ * the refusal's `ids` (`attachment_unavailable`: which of its files, and why); no other error has the key. An album's also keeps the
+ * refusal's HTTP `status` (a 404 whose body names no code is still the route missing: what it offers and says depend on it, finishing
+ * T7); a text's or a file's entry keeps its shape as before.
  */
 const failedEntry = (p, error) => ({
   ...p,
   status: "failed",
   upload: null,
-  error: { code: error?.code ?? "unknown", reason: error?.reason ?? null, ...(Array.isArray(error?.ids) ? { ids: error.ids.map(({ id, state }) => ({ id, state })) } : {}) },
+  error: {
+    code: error?.code ?? "unknown",
+    reason: error?.reason ?? null,
+    ...(Array.isArray(p.attachments) && Number.isSafeInteger(error?.status) && error.status > 0 ? { status: error.status } : {}),
+    ...(Array.isArray(error?.ids) ? { ids: error.ids.map(({ id, state }) => ({ id, state })) } : {}),
+  },
 });
 
 const without = (obj, key) => {

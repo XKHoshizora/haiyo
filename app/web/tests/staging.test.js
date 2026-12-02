@@ -617,7 +617,7 @@ describe("an album whose answer is lost, or refused", () => {
     env.api.sendAlbum.mockRejectedValueOnce(apiError(400, "attachment_unavailable", null, { ids }));
     await expect(env.actions.sendStaged(D1, "看", {})).resolves.toMatchObject({ ok: false, error: { code: "attachment_unavailable", ids } });
     expect(env.up.calls).toHaveLength(3);
-    expect(env.model().pending["tx-1"].error).toEqual({ code: "attachment_unavailable", reason: null, ids });
+    expect(env.model().pending["tx-1"].error).toEqual({ code: "attachment_unavailable", reason: null, status: 400, ids });
     expect(env.last(D1)).toMatchObject({ status: "failed", error: { ids }, offers: ["revise", "discard"], failure: "1 个附件已在另一条消息里发出，1 个附件已失效" });
     await expect(env.actions.retrySend("tx-1")).resolves.toMatchObject({ ok: false });
     await expect(env.actions.reviseFailed("tx-1")).resolves.toMatchObject({ ok: true });
@@ -848,6 +848,16 @@ describe("finishing", () => {
       ["m4", "sent"],
     ]);
     expect(env.model().pending).toEqual({});
+  });
+
+  it("D a 404 whose body names no code (`unknown`) keeps its status: the album says albums cannot be sent now and offers 编辑, not 重试", async () => {
+    const env = await loaded({ sendAlbum: vi.fn(async () => Promise.reject(apiError(404, "unknown"))) });
+    await stagedDone(env, D1, ["a", "b"]);
+    const sent = env.actions.sendStaged(D1, "看");
+    env.actions.setDraft(D1, "下一句");
+    await sent;
+    expect(env.model().pending["tx-1"].error).toMatchObject({ code: "unknown", status: 404 });
+    expect(env.last(D1)).toMatchObject({ status: "failed", failure: "暂时不能一次发多个附件，内容都还在", offers: ["revise", "discard"] });
   });
 
   /** A browser's sessionStorage, as far as the data layer uses it. */
