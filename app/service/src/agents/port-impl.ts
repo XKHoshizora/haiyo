@@ -2209,16 +2209,19 @@ export class DbAgentPort implements AgentPort {
       return { end: KEY_UNREADABLE };
     }
     if (!found) return { end: MODEL_GONE };
-    const resolved: Resolved = { ...found, call: { ...found.call, maxOutputTokens: Math.min(found.call.maxOutputTokens, config.errands.reportOutputTokens) } };
-    const key = ratioKey(resolved);
-    const ratio = await readRatio(t, key);
-    const planned = planRatio(ratio);
-    const covers = Number(state.covers_seq ?? 0);
     // Fix round 4, item 2: the asker's disclosed set is X's alone; a run of any other Agent is never given it (admission refused it).
     // Milestone 2 (R5, D12): across owners, Y's final and late reports use `loadEndReport` + `endReportSystemText` (persona & thread only).
     const lifted = reportsBuilt(this.deps.built);
     const side: Side | null = run.agentId === errand.initiatorId ? "initiator" : run.agentId === errand.targetId ? "target" : null;
     const kind = state.errand_report ?? "final";
+    // (R5 fix round 1, finding 5: Y's report is held to `ERRANDS.endReportOutputTokens` — its call and its hold, both read from `resolved`.
+    // The ratio is read before the refusal below, as it always was: milestone 1's statements for a refused ticket unchanged.)
+    const outputCap = side === "target" ? config.errands.endReportOutputTokens : config.errands.reportOutputTokens;
+    const resolved: Resolved = { ...found, call: { ...found.call, maxOutputTokens: Math.min(found.call.maxOutputTokens, outputCap) } };
+    const key = ratioKey(resolved);
+    const ratio = await readRatio(t, key);
+    const planned = planRatio(ratio);
+    const covers = Number(state.covers_seq ?? 0);
     if (side === null || (side === "target" && (!lifted || errand.ownerId === errand.targetOwnerId || (kind !== "final" && kind !== "late")))) {
       return { end: ACCESS_ENDED };
     }

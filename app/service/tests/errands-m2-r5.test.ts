@@ -5,7 +5,7 @@ import { createAgentWorker } from "../src/agents/runtime/worker.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
 import { deliverPending } from "../src/errands/deliver.ts";
-import { closingLine, endCancelled, lateMessage, oweTargetFinal, pressSummary, runEnded, settleAtPost, takeTargetReport } from "../src/errands/engine.ts";
+import { closingLine, endCancelled, lateMessage, oweFinals, oweTargetFinal, pressSummary, runEnded, settleAtPost, takeTargetReport } from "../src/errands/engine.ts";
 import { askerAdmissible } from "../src/errands/limits.ts";
 import { coveredSince, loadEndReport, loadReport } from "../src/errands/loaders.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
@@ -322,7 +322,7 @@ describe("R5: Y's final on done and ended (lifted)", () => {
     const runId = await settledTargetFinal(t0);
     const endSeq = (await readErrand(db, t0.errand.id))!.endSeq!;
     // Speech in S after settling must never enter Y's final.
-    await say(t0.s, t0.a.id, "结算之后才说的话。", "r5-after-done");
+    const afterDone = await say(t0.s, t0.a.id, "结算之后才说的话。", "r5-after-done");
     const r = rig(LIFTED, config({ stepThreadWeight: 26 }));
     r.gateway.reply("Y摘要一").reply("Y摘要二").reply("Y最后的转述");
     for (let i = 0; i < 3; i++) expect(await r.worker.runOnce()).toBe(true);
@@ -350,8 +350,10 @@ describe("R5: Y's final on done and ended (lifted)", () => {
       ["done", "others", t0.a.id, "final", String(endSeq)],
     ]);
     // Obligation discharged by the stored report message in B's chat; report arrives before done_b; A gets nothing.
-    expect(await oweds(db, t0.errand.id)).toEqual([]);
-    expect(await owedOrRefused(t0.errand.id)).toEqual([{ side: "target", kind: "final", uptoSeq: endSeq, tries: 0, refusedAt: null, told: false, reported: true }]);
+    // (Fix round 1, finding 3: its discharge derives for Y's side — A's words past `end_seq` while the thread listened, which no
+    // `lateMessage` owed here, are owed to Y as a late one.)
+    expect((await oweds(db, t0.errand.id)).map((o) => [o.side, o.kind, o.uptoSeq])).toEqual([["target", "late", afterDone]]);
+    expect((await owedOrRefused(t0.errand.id)).filter((o) => o.kind === "final")).toEqual([{ side: "target", kind: "final", uptoSeq: endSeq, tries: 0, refusedAt: null, told: false, reported: true }]);
     const bChat = await chatOf(t0.y, t0.b.id);
     expect(bChat.map((m) => [m.kind, m.body.report === true ? "report" : m.body.code])).toEqual([
       ["text", "report"],
@@ -360,12 +362,13 @@ describe("R5: Y's final on done and ended (lifted)", () => {
     expect(bChat[0]!.client_txn).toBe(owedKey(t0.errand.id, "target", "final", endSeq));
     expect(await chatOf(t0.x, t0.a.id)).toEqual([]);
 
-    // One final per owner: a second oweTargetFinal writes nothing.
+    // One final per owner: a second oweTargetFinal owes no final (what it queues is the late one derived above, never a final).
     const again = await db.tx(async (t) => {
       await lockConversation(t, t0.s);
       return oweTargetFinal(t, t0.errand.id, LIFT20);
     });
-    expect(again).toBeNull();
+    expect(again?.errand.step).toBe("late");
+    expect((await owedOrRefused(t0.errand.id)).filter((o) => o.kind === "final")).toHaveLength(1);
   });
 
   test("B's closing lines match the recorded settling cause: provisional_b, fuse_turns, fuse_hours, done_b", async () => {
@@ -1009,5 +1012,25 @@ describe("R5 fix round 1 (task review)", () => {
     // (The same 30 on lane `others` — Y's final paid under A's share — counts.)
     await seedUsageToday(t0, 30, { step: "report" });
     expect(await admit("answer")).toBe("asker_share");
+  });
+
+  test("finding 5: Y's final is called with at most ERRANDS.endReportOutputTokens; X's with at most reportOutputTokens", async () => {
+    const t0 = await thread("f5cap");
+    await settledTargetFinal(t0);
+    const cfg = config({ endReportOutputTokens: 40, reportOutputTokens: 600 });
+    const r = rig(LIFTED, cfg);
+    r.gateway.reply("Y的总结。");
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(r.gateway.calls).toHaveLength(1);
+    expect(r.gateway.calls[0]!.maxOutputTokens).toBe(40);
+    // X's final in the same configuration keeps `reportOutputTokens` (or its model's own smaller limit).
+    await db.tx(async (t) => {
+      await lockConversation(t, t0.s);
+      await oweFinals(t, t0.errand.id, LIFT20);
+    });
+    r.gateway.reply("X的总结。");
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(r.gateway.calls).toHaveLength(2);
+    expect(r.gateway.calls[1]!.maxOutputTokens).toBeGreaterThan(40);
   });
 });
