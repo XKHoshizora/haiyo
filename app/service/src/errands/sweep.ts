@@ -343,6 +343,8 @@ async function fusedThreads(deps: SweepDeps, swept: Swept): Promise<void> {
     swept.settled++;
     await republishCards(deliverDeps(deps), h.id);
     deps.afterCommit?.(h.id, { queued: out.queued });
+    // D3: a thread finished — its counts, numbers only (as port-impl.ts logs a thread finished at a post).
+    deps.log.info({ metric: "errand_thread_turns", outcome: out.thread.outcome, x: out.thread.x, y: out.thread.y }, "errand thread: finished");
   }
 }
 
