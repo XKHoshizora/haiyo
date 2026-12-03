@@ -1963,7 +1963,7 @@ export async function triggerInSocial(t: Tx, lock: WriteLock, message: StoredMes
         const q = spoke.queued;
         return {
           ...interjected,
-          runs: [...interjected.runs, ...(q ? [{ ownerId: q.ownerId, conversationId: q.conversationId, run: q.run }] : [])],
+          runs: [...interjected.runs, ...spoke.cancelled, ...(q ? [{ ownerId: q.ownerId, conversationId: q.conversationId, run: q.run }] : [])],
           stopped: [...interjected.stopped, ...spoke.stopped.filter((id) => !interjected.stopped.includes(id))],
         };
       }

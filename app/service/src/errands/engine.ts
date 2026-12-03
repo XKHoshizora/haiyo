@@ -1,5 +1,5 @@
 import type { EndedRuns } from "../agents/group-leave.ts";
-import { lockActiveRuns, RUN_COLUMNS, toWireRun, type RunRow } from "../agents/runs.ts";
+import { lockActiveRuns, RUN_COLUMNS, toWireRun, type Announced, type RunRow } from "../agents/runs.ts";
 import { nextSiteMidnight } from "../accounts/store.ts";
 import { lockAgent, lockAgentsOf } from "../agents/store.ts";
 import type { Config } from "../config.ts";
@@ -255,10 +255,17 @@ export async function postTurn(
       }
       const other: Side = side === "initiator" ? "target" : "initiator";
       if (e.nextSide === other && e.conversationId !== null) {
+        const otherAgent = other === "target" ? e.targetId : e.initiatorId;
+        const unavail = await endIfUnavailable(t, e, other, otherAgent, clamp);
+        if (unavail !== null) {
+          posted.ended = unavail.ended;
+          posted.queued = unavail.queued;
+          return posted;
+        }
         // Fix round 1, finding 5: the other side's turn is owed BESIDE what it owes (`keep`), never in place of it — X's interim owed by
         // its consultation and not yet taken (its run not ended when Y's answer posts) is not replaced by the higher-ranked step.
         await owe(t, e.id, other, other === "target" ? "answer" : "step", { keep: true, ...clamp });
-        posted.queued = await takeOwed(t, { agentId: other === "target" ? e.targetId : e.initiatorId, conversationId: e.conversationId }, clamp);
+        posted.queued = await takeOwed(t, { agentId: otherAgent, conversationId: e.conversationId }, clamp);
       }
       return posted;
     }
@@ -297,11 +304,46 @@ export function resetsBy(what: { owner: Side; same?: boolean; consulting?: Side 
   return { unsure: "reset", consults: { [what.owner]: "reset" }, ...(what.consulting === what.owner ? { consulting: null } : {}) };
 }
 
+/**
+ * R4 review 6: availability check before queueing a turn for `side`'s Agent `agentId` (paused, deleted, or disabled — read under the
+ * caller's Agent lock). If unavailable, ends the errand with the matching cause (`unavailable` paused/deleted or `declined` for disabled),
+ * owes the other side's final (`oweFinals` when target is unavailable; `oweFinal(target)` when cross-owner initiator is unavailable), and
+ * returns `{ ended, queued }`; null when `agentId` is available.
+ */
+async function endIfUnavailable(
+  t: Tx,
+  e: Pick<ErrandRow, "id" | "ownerId" | "targetOwnerId">,
+  side: Side,
+  agentId: string,
+  clamp: QueueClamp,
+): Promise<{ ended: EndedRuns; queued: QueuedTurn | null } | null> {
+  const ag = (
+    await t.query<{ paused: boolean; deleted: boolean; disabled: boolean }>(
+      "select paused, deleted_at is not null as deleted, disabled_at is not null as disabled from agents where principal_id = $1",
+      [agentId],
+    )
+  ).rows[0];
+  if (ag && !ag.deleted && !ag.paused && !ag.disabled) return null;
+  const ended =
+    !ag || ag.deleted
+      ? await endErrand(t, e.id, "unavailable", { cause: "deleted", side })
+      : ag.disabled
+        ? await endErrand(t, e.id, "declined", { side })
+        : await endErrand(t, e.id, "unavailable", { cause: "paused", side });
+  if (ended === null) return null;
+  let queued: QueuedTurn | null = null;
+  if (side === "target") queued = await oweFinals(t, e.id, clamp);
+  else if (e.ownerId !== e.targetOwnerId) await oweFinal(t, e.id, "target");
+  return { ended, queued };
+}
+
 /** What an owner's message did to an open thread (`ownerInThread`), for after commit. */
 export interface OwnerSpoke {
   /** The turn queued for the side that acts next (announced), or null. */
   queued: QueuedTurn | null;
-  /** The other side's stale running turn, interrupted (`owner_spoke`): its calls to be abandoned. */
+  /** Obsolete queued runs of this errand cancelled by a fuse settling or unavailability ending here (announced). */
+  cancelled: Announced[];
+  /** The other side's stale running turn, interrupted (`owner_spoke`), or an obsolete running turn interrupted on settling/ending: its calls to be abandoned. */
   stopped: string[];
   /** The thread finished here at a fuse: its counts (`errand_thread_turns`). */
   thread?: ThreadTurns;
@@ -346,10 +388,35 @@ export async function ownerInThread(
   const now = (await lockErrand(t, e.id))!;
   const fuse = fuseMet(now, clamp.turnsPerSide ?? 1, config.errands.lifetimeHours);
   if (fuse !== null) {
+    // R4 review 6: cancel queued obsolete turns/interims/extensions and interrupt running ones BEFORE `settleAtPost` calls `oweFinals`,
+    // so an obsolete queued step cannot occupy X's final-report slot.
+    const obsolete = await lockActiveRuns(
+      t,
+      "r.errand_id = $1 and (r.errand_step in ('step', 'answer', 'extension') or (r.errand_step = 'report' and r.errand_report = 'interim'))",
+      [e.id],
+    );
+    const cancelledRows = await t.query<RunRow & { owner_id: string; conversation_id: string }>(
+      `update agent_runs as r set status = 'cancelled', error = 'errand_ended', finished_at = now()
+        where r.id = any($1::uuid[]) and r.status = 'queued'
+        returning ${RUN_COLUMNS}, r.owner_id, r.conversation_id`,
+      [obsolete],
+    );
+    const interruptedRows = await t.query<{ id: string }>(
+      "update agent_runs set interrupted = coalesce(interrupted, 'errand_ended') where id = any($1::uuid[]) and status = 'running' returning id",
+      [obsolete],
+    );
     const settled = await settleAtPost(t, now, fuse, config, clamp);
-    return { queued: settled?.queued ?? null, stopped: [], ...(settled ? { thread: settled.thread } : {}) };
+    return {
+      queued: settled?.queued ?? null,
+      cancelled: cancelledRows.rows.map((r) => ({ ownerId: r.owner_id, conversationId: r.conversation_id, run: toWireRun(r) })),
+      stopped: interruptedRows.rows.map((r) => r.id),
+      ...(settled ? { thread: settled.thread } : {}),
+    };
   }
   const agent = next === "initiator" ? now.initiatorId : now.targetId;
+  // R4 review 6: availability check before touching or queueing the next side's turn — a paused/deleted/disabled Y (or X) is never queued.
+  const unavail = await endIfUnavailable(t, now, next, agent, clamp);
+  if (unavail !== null) return { queued: unavail.queued, cancelled: unavail.ended.cancelled, stopped: unavail.ended.running };
   const ids = await lockActiveRuns(t, "r.errand_id = $1 and r.agent_id = $2 and r.errand_step in ('step', 'answer')", [e.id, agent]);
   await t.query(
     `update agent_runs set covers_seq = $2, call_seqs = case when call_seqs = array[covers_seq] then array[$2::bigint] else call_seqs end
@@ -361,9 +428,9 @@ export async function ownerInThread(
     [ids],
   );
   const stopped = stale.rows.map((r) => r.id);
-  if (ids.length > 0) return { queued: null, stopped };
+  if (ids.length > 0) return { queued: null, cancelled: [], stopped };
   const q = await queueTurn(t, e.id, next, next === "target" ? "answer" : "step", clamp);
-  return { queued: q === "deferred" ? null : q, stopped };
+  return { queued: q === "deferred" ? null : q, cancelled: [], stopped };
 }
 
 /**

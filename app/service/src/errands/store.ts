@@ -59,14 +59,16 @@ export const owedSql = (side: Side, e = "e"): string =>
 const ERRAND_COLUMNS = `e.*, ${owedSql("initiator")} as initiator_owed, ${owedSql("target")} as target_owed`;
 
 /**
- * Milestone 2 (R4 review 4; D3): once lifted, neither far fuse lets a COUNTED piece of work (`extension`, `step`, `answer`, `interim`)
- * queue — finals and late reports (and drafting openings/rewrites) are never blocked by a fuse. `cap` and `hours` are parameter
- * references (`$3::int`, `$5::int`). Clamped (milestone 1): never spliced into the statement.
+ * Milestone 2 (R4 review 4 & 6; D3): once lifted, neither far fuse nor an unavailable Agent (paused, deleted, disabled) lets a COUNTED
+ * piece of work (`extension`, `step`, `answer`, `interim`) queue — finals and late reports (and drafting openings/rewrites) are never
+ * blocked here. `cap` and `hours` are parameter references (`$3::int`, `$5::int`); `$1` is the Agent id. Clamped (milestone 1): never
+ * spliced into the statement.
  */
 const fuseBlockedSql = (kind: string, cap: string, hours: string): string =>
   `(${kind} in ('extension', 'step', 'answer', 'interim')
      and (e.initiator_fuse >= ${cap} or e.target_fuse >= ${cap}
-          or (e.opened_at is not null and e.opened_at + make_interval(hours => ${hours}) <= clock_timestamp())))`;
+          or (e.opened_at is not null and e.opened_at + make_interval(hours => ${hours}) <= clock_timestamp())
+          or exists (select 1 from agents a where a.principal_id = $1 and (a.paused or a.deleted_at is not null or a.disabled_at is not null))))`;
 
 /**
  * SQL (S0b fix round 1, finding 1): `owedSql` of `errands e` for `takeOwed`, ranking only what the clamp lets run (basis.ts `heldBackSql`,

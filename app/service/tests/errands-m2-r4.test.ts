@@ -635,15 +635,105 @@ describe("R4 (D10): an owner's message in an open thread (lifted)", () => {
     expect(queued.map((r) => [r.agent === e.y ? "Y" : "X", r.step, r.turn, Number(r.covers)])).toEqual([["Y", "answer", 2, seq]]);
   });
 
-  test("the side that must act next cannot (an owner's words bring their side to the fuse): the thread settles `turns`, both finals owed, no turn queued", async () => {
+  test("the side that must act next cannot (an owner's words bring their side to the fuse): the thread settles `turns`, obsolete queued step cancelled, both finals owed and X's final queued", async () => {
     const th = await stepQueued("d10fuse", { target_fuse: 19 });
-    await ownerSays(th.s, th.b, "就这样吧。", "d10fuse-b");
+    const { triggered } = await ownerSays(th.s, th.b, "就这样吧。", "d10fuse-b");
     const e = await errandOf(th.errand.id);
     expect([e.state, e.fuse, e.targetFuse]).toEqual(["done", "turns", 20]);
+    expect((await runOf(th.run)).status).toBe("cancelled");
+    expect((await runOf(th.run)).error).toBe("errand_ended");
+    expect(await queuedOf(th.errand.id)).toEqual([["report", "final"]]);
+    expect(triggered.runs.map((r) => [r.run.id === th.run ? "step" : "final", r.run.status])).toEqual([
+      ["step", "cancelled"],
+      ["final", "queued"],
+    ]);
     expect((await oweds(db, th.errand.id)).map((o) => [o.side, o.kind])).toEqual([
       ["initiator", "final"],
       ["target", "final"],
     ]);
+  });
+
+  test("R4 review 6: B's message trips the fuse while X's step is RUNNING — settlement interrupts X's obsolete step and returns it in stopped; X's final queues at its end", async () => {
+    const th = await stepQueued("f6run", { target_fuse: 19 });
+    await db.query("update agent_runs set status = 'running', started_at = now(), errand_thread_seq = 2 where id = $1", [th.run]);
+    const { triggered } = await ownerSays(th.s, th.b, "就这样吧。", "f6run-b");
+    const e = await errandOf(th.errand.id);
+    expect([e.state, e.fuse]).toEqual(["done", "turns"]);
+    expect((await runOf(th.run)).interrupted).toBe("errand_ended");
+    expect(triggered.stopped).toContain(th.run);
+    expect(await queuedOf(th.errand.id)).toEqual([]);
+    await db.query("update agent_runs set status = 'cancelled', error = 'errand_ended', finished_at = now() where id = $1", [th.run]);
+    const next = await db.tx(async (t) => {
+      await lockConversation(t, th.s);
+      const ran = { errandId: th.errand.id, step: "step" as const, report: null, side: "initiator" as const, turn: 2, revision: 0, threadSeq: 2, id: th.run };
+      return (await runEnded(t, ran, { status: "cancelled", error: "errand_ended" }, LIFT20, config())).queued;
+    });
+    expect(next?.errand.step).toBe("final");
+    expect(await queuedOf(th.errand.id)).toEqual([["report", "final"]]);
+  });
+
+  test("R4 review 6: a single owner pauses idle Y then speaks during X's turn — paused Y is never queued, the errand ends unavailable (paused), and X's final is owed/queued", async () => {
+    const a = await signUp(app, "r4a_f6pause");
+    const e = await seedErrand(app, { a, state: "open", nextSide: "initiator" });
+    const s = e.s!;
+    await say(s, e.x, "你好。", `errand:${e.errand.id}:opening`);
+    await say(s, e.y, "好的。", "f6pause-y");
+    await db.query("update errands set initiator_turns = 1, target_turns = 1, initiator_fuse = 1, target_fuse = 1, thread_seq = 2, next_side = 'initiator' where id = $1", [e.errand.id]);
+    const q = await db.tx(async (t) => {
+      await lockConversation(t, s);
+      return queueTurn(t, e.errand.id, "initiator", "step", LIFT20);
+    });
+    if (q === "deferred") throw new Error("step not queued");
+    await db.query("update agents set paused = true where principal_id = $1", [e.y]);
+
+    await ownerSays(s, a, "周六中午定下来吧。", "f6pause-a");
+
+    // Paused Y was NEVER queued.
+    const yRuns = await db.query("select id from agent_runs where errand_id = $1 and agent_id = $2", [e.errand.id, e.y]);
+    expect(yRuns.rowCount).toBe(0);
+    const after = await errandOf(e.errand.id);
+    expect([after.state, after.endReason, after.endCause, after.endSide]).toEqual(["ended", "unavailable", "paused", "target"]);
+    expect((await linesOf(e.errand.id)).map((l) => l.code)).toEqual(["unavailable_other"]);
+    expect(await queuedOf(e.errand.id)).toEqual([["report", "final"]]);
+  });
+
+  test("R4 review 6: availability checked when a turn is queued for Y (postTurn and common queue) — a paused Y is never queued", async () => {
+    // 1. postTurn: X posts a lifted step while idle Y is paused -> Y is never queued, errand ends unavailable (paused), X's final owed.
+    const a = await signUp(app, "r4a_f6pt");
+    const b = await signUp(app, "r4b_f6pt");
+    const e = await seedErrand(app, { a, b, state: "open", nextSide: "initiator" });
+    const s = e.s!;
+    await say(s, e.x, "你好。", `errand:${e.errand.id}:opening`);
+    await say(s, e.y, "周六可以。", "f6pt-y");
+    await db.query("update errands set initiator_turns = 1, target_turns = 1, initiator_fuse = 1, target_fuse = 1, thread_seq = 2, next_side = 'initiator' where id = $1", [e.errand.id]);
+    const q = await db.tx(async (t) => {
+      await lockConversation(t, s);
+      return queueTurn(t, e.errand.id, "initiator", "step", LIFT20);
+    });
+    if (q === "deferred") throw new Error("step not queued");
+    const basis = basisHash(await guardState(db, e.errand.id, 0));
+    await db.query("update agent_runs set status = 'running', started_at = now(), errand_thread_seq = 2, errand_basis = $2 where id = $1", [q.run.id, basis]);
+    await db.query("update agents set paused = true where principal_id = $1", [e.y]);
+    const step: StepPost = { basis, revision: 0, text: "那周六中午？", verdict: "clean" };
+    const routed: RoutedPost = { route: { outcome: "reply", consults: false }, asksYou: async () => {} };
+    await db.tx((t) => postAsAgent(t, e.x, s, q.run.id, { text: "那周六中午？", reasoning: "", stopped: false, truncated: false }, "k7f2ab", config(), "reply", e.errand.id, LIFTED, step, routed));
+    expect((await db.query("select id from agent_runs where errand_id = $1 and agent_id = $2", [e.errand.id, e.y])).rowCount).toBe(0);
+    const after = await errandOf(e.errand.id);
+    expect([after.state, after.endReason, after.endCause, after.endSide]).toEqual(["ended", "unavailable", "paused", "target"]);
+    expect((await runOf(q.run.id)).interrupted).toBeNull();
+    expect((await oweds(db, e.errand.id)).map((o) => [o.side, o.kind])).toEqual([["initiator", "final"]]);
+
+    // 2. Common queue (takeOwed / queueTurn, lifted): refuses to queue an answer for a paused Y.
+    const e2 = await seedErrand(app, { a, b, state: "open", nextSide: "target" });
+    await say(e2.s!, e2.x, "你好。", `errand:${e2.errand.id}:opening`);
+    await db.query("update errands set initiator_turns = 1, initiator_fuse = 1, thread_seq = 1 where id = $1", [e2.errand.id]);
+    await db.query("update agents set paused = true where principal_id = $1", [e2.y]);
+    const res = await db.tx(async (t) => {
+      await lockConversation(t, e2.s!);
+      return queueTurn(t, e2.errand.id, "target", "answer", LIFT20);
+    });
+    expect(res).toBe("deferred");
+    expect((await db.query("select id from agent_runs where errand_id = $1 and agent_id = $2", [e2.errand.id, e2.y])).rowCount).toBe(0);
   });
 
   test("clamped (milestone 1): an owner's message in an open thread counts and resets nothing — the interjection as before (Y's queued answer cancelled and owed again, free)", async () => {
