@@ -333,9 +333,10 @@ async function endIfUnavailable(
         ? await endErrand(t, e.id, "declined", { side })
         : await endErrand(t, e.id, "unavailable", { cause: "paused", side });
   if (ended === null) return null;
-  let queued: QueuedTurn | null = null;
-  if (side === "target") queued = await oweFinals(t, e.id, clamp);
-  else if (e.ownerId !== e.targetOwnerId) await oweFinal(t, e.id, "target");
+  // (R4 re-review 2) X's final is owed whichever side cannot go on — as every other ending owes it (`stopForBudget`, `settleAtPost`): an
+  // unavailable X's final is refused at its admission with that cause recorded, which is what lets A ask for the summary once X is back.
+  if (side === "initiator" && e.ownerId !== e.targetOwnerId) await oweFinal(t, e.id, "target");
+  const queued = await oweFinals(t, e.id, clamp);
   return { ended, queued };
 }
 

@@ -9,6 +9,7 @@ import { basisHash, type Built, type QueueClamp } from "../src/errands/basis.ts"
 import { resetsBy, runEnded, type NextAdmissible } from "../src/errands/engine.ts";
 import { guardState } from "../src/errands/guard.ts";
 import { triggerInSocial } from "../src/agents/runs.ts";
+import { sweep } from "../src/errands/sweep.ts";
 import { lockForWrite } from "../src/conversations/store.ts";
 import { errandsNotBuilt, type ErrandsDeps, type RouteChecks } from "../src/errands/seams.ts";
 import { addExtension, addReport, countRoute, owe, oweds, passExtension, postExtension, queueTurn, readErrand } from "../src/errands/store.ts";
@@ -695,6 +696,52 @@ describe("R4 (D10): an owner's message in an open thread (lifted)", () => {
     expect([after.state, after.endReason, after.endCause, after.endSide]).toEqual(["ended", "unavailable", "paused", "target"]);
     expect((await linesOf(e.errand.id)).map((l) => l.code)).toEqual(["unavailable_other"]);
     expect(await queuedOf(e.errand.id)).toEqual([["report", "final"]]);
+  });
+
+  test("R4 re-review 2: a thread left open at the turns fuse with only a counted step owed and no run is settled by the sweep — both finals owed, X's queued", async () => {
+    const a = await signUp(app, "r4a_rr2fuse");
+    const b = await signUp(app, "r4b_rr2fuse");
+    const e = await seedErrand(app, { a, b, state: "open", nextSide: "initiator" });
+    const s = e.s!;
+    await say(s, e.x, "你好。", `errand:${e.errand.id}:opening`);
+    await say(s, e.y, "周六可以。", "rr2fuse-y");
+    await db.query("update errands set initiator_turns = 1, target_turns = 1, initiator_fuse = 20, target_fuse = 1, thread_seq = 2, next_side = 'initiator' where id = $1", [e.errand.id]);
+    await db.tx((t) => owe(t, e.errand.id, "initiator", "step", { keep: true, ...LIFT20 }));
+    // Under the fuse nothing is touched by the sweep's catch-all (cap 20; a thread at 19 goes on).
+    const under = await seedErrand(app, { a, b, state: "open", nextSide: "initiator" });
+    await db.query("update errands set initiator_turns = 1, target_turns = 1, initiator_fuse = 19, target_fuse = 1, thread_seq = 2 where id = $1", [under.errand.id]);
+    await db.tx((t) => owe(t, under.errand.id, "initiator", "step", { keep: true, ...LIFT20 }));
+
+    // Clamped (milestone 1): the catch-all reads nothing — the thread at the fuse stays as it is.
+    expect((await sweep({ db, config: config(), log, notesPass: () => {}, post: async () => {} })).settled).toBe(0);
+    expect((await errandOf(e.errand.id)).state).toBe("open");
+    const swept = await sweep({ db, config: config(), log, built: LIFTED, notesPass: () => {}, post: async () => {} });
+    expect(swept.settled).toBe(1);
+    const after = await errandOf(e.errand.id);
+    expect(after.state).toBe("done");
+    expect(await queuedOf(e.errand.id)).toEqual([["report", "final"]]);
+    expect((await oweds(db, e.errand.id)).map((o) => [o.side, o.kind])).toEqual([["initiator", "final"], ["target", "final"]]);
+    expect((await errandOf(under.errand.id)).state).toBe("open");
+  });
+
+  test("R4 re-review 2: B speaks while X, who acts next, is paused — the errand ends unavailable (paused, initiator) and BOTH finals are owed, X's queued", async () => {
+    const a = await signUp(app, "r4a_rr2px");
+    const b = await signUp(app, "r4b_rr2px");
+    const e = await seedErrand(app, { a, b, state: "open", nextSide: "target" });
+    const s = e.s!;
+    await say(s, e.x, "你好。", `errand:${e.errand.id}:opening`);
+    await db.query("update errands set initiator_turns = 1, initiator_fuse = 1, thread_seq = 1, next_side = 'target' where id = $1", [e.errand.id]);
+    await db.query("update agents set paused = true where principal_id = $1", [e.x]);
+
+    await ownerSays(s, b, "周六不行，改周日。", "rr2px-b");
+
+    const after = await errandOf(e.errand.id);
+    expect([after.state, after.endReason, after.endCause, after.endSide]).toEqual(["ended", "unavailable", "paused", "initiator"]);
+    const owed = (await oweds(db, e.errand.id)).map((o) => [o.side, o.kind]);
+    const queued = await queuedOf(e.errand.id);
+    // X's final: owed (still the marker) or already taken into its queued run; Y's stays owed (never run before R5).
+    expect(owed).toContainEqual(["target", "final"]);
+    expect(owed.some(([side, kind]) => side === "initiator" && kind === "final") || queued.some(([step, what]) => step === "report" && what === "final")).toBe(true);
   });
 
   test("R4 review 6: availability checked when a turn is queued for Y (postTurn and common queue) — a paused Y is never queued", async () => {

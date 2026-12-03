@@ -7,7 +7,7 @@ import type { Db, Tx } from "../db.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../messages/model.ts";
 import { clampParams, heldBackSql, queueClamp, type Built, type QueueClamp } from "./basis.ts";
 import { deliverPending, republishCards, type DeliverDeps } from "./deliver.ts";
-import { DERIVES_LATER, refuseReports, reportsBuilt } from "./engine.ts";
+import { DERIVES_LATER, refuseReports, reportsBuilt, settleAtPost } from "./engine.ts";
 import type { AfterCommit } from "./seams.ts";
 import { addDelivery, bindTargetReports, endErrand, lockErrand, owedSql, requeueOnce, takeOwed } from "./store.ts";
 import type { EndCause, EndReason, ErrandRow, Side } from "./types.ts";
@@ -98,6 +98,7 @@ export async function sweep(deps: SweepDeps): Promise<Swept> {
     if (on) {
       // Expiry first (fix round 5, item 3): a thread past its lifetime is ended before any work owed on it could be admitted below.
       await step(() => expiredThreads(deps, now, swept));
+      await step(() => fusedThreads(deps, swept));
       await step(() => notesPasses(deps, swept));
       await step(() => owedRuns(deps, swept));
       await step(() => dueHolds(deps, now, swept));
@@ -314,6 +315,35 @@ async function expiredThreads(deps: SweepDeps, now: Date, swept: Swept): Promise
   );
   const due = (e: ErrandRow) => e.state === "open" && e.openedAt !== null && e.openedAt.getTime() + hours * 3_600_000 <= now.getTime();
   for (const h of rows) if (await endUnder(deps, h, due, "expired")) swept.expired++;
+}
+
+/**
+ * 6b (R4 re-review 2; lifted only): THE catch-all for a far fuse — an `open` thread on which either side's fuse has reached the cap and
+ * no run of the errand is active can never go on (the queue refuses every counted piece of work there, store.ts `fuseBlockedSql`), so
+ * whatever road led to that state (an interim that counted last, a lost run) it settles here as a post at the fuse does (`settleAtPost`,
+ * `fuse_turns`: both finals owed, what is not a report dropped). No road that reaches a fuse needs its own ending for the owners to be told.
+ */
+async function fusedThreads(deps: SweepDeps, swept: Swept): Promise<void> {
+  if (!reportsBuilt(deps.built)) return;
+  const clamp = clampOf(deps);
+  const [cap] = clampParams(clamp);
+  const FUSED = `e.state = 'open' and e.conversation_id is not null and (e.initiator_fuse >= $1::int or e.target_fuse >= $1::int)
+    and not exists (select 1 from agent_runs r where r.errand_id = e.id and r.status in ('queued', 'running'))`;
+  const { rows } = await deps.db.query<Head>(
+    `select e.id, e.conversation_id as "conversationId", e.initiator_id as "initiatorId", e.target_id as "targetId" from errands e where ${FUSED} order by e.created_at, e.id`,
+    [cap],
+  );
+  for (const h of rows) {
+    const out = await deps.db.tx(async (t) => {
+      const e = await lockForEnding(t, h);
+      if (!e || (await t.query(`select 1 from errands e where e.id = $2 and ${FUSED}`, [cap, e.id])).rowCount !== 1) return null;
+      return settleAtPost(t, e, "fuse_turns", deps.config, clamp);
+    });
+    if (out === null) continue;
+    swept.settled++;
+    await republishCards(deliverDeps(deps), h.id);
+    deps.afterCommit?.(h.id, { queued: out.queued });
+  }
 }
 
 /**
