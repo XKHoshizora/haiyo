@@ -187,10 +187,16 @@ const agentView = z.object({
       billingSeen: z.enum(["subscription", "key", "unknown"]),
       /** §2.2: its connection's generation is live (`canReply`). */
       bound: z.boolean(),
-      /** §2.2: bound, and a socket of that generation is authenticated now (the hub's memory). */
+      /** §2.2: bound, and a socket of that generation is authenticated now (the hub's memory, by connectionId). */
       online: z.boolean(),
       /** §3.5 `{公司}`: the company its company line names (conversations/system.ts `companyOf`). */
       processor: z.string(),
+      /** §8.4 连接 card: connector / plugin version last reported on the connection; null when none (or hosted). */
+      version: z.string().nullable(),
+      /** §8.4 连接 card: the machine the owner named at pairing; null for hosted assistants. */
+      machine: z.string().nullable(),
+      /** §8.4 定时处理: daily times configured on the Agent (empty array when unset). */
+      schedule: z.array(z.string()),
     })
     .optional(),
 });
@@ -200,22 +206,35 @@ type ExternalView = NonNullable<z.infer<typeof agentView>["external"]>;
 /**
  * SQL (S8): what the owner's view reads of the Agent whose id is the SQL expression `agentId` — S1's standing (agents/external/kind.ts
  * `standingSql`: the one rule of `bound`, form and billing, only the owner's own connection) joined with what the 连接 card shows of its
- * `external_agents` row; null for an in-site Agent. Spliced as ONE column into the owner query and the locked query the routes make anyway
+ * `external_agents` and `external_connections` rows (plus `connectionId`, passed internally to `hub.online(connectionId)` and never sent on
+ * the wire); null for an in-site Agent. Spliced as ONE column into the owner query and the locked query the routes make anyway
  * (agents/store.ts `readOwnedAgent`, `lockAgent`), only with S8's switch on.
  */
 export const externalViewSql = (agentId: string): string =>
-  `(${standingSql(agentId)} || (select jsonb_build_object('product', xv.product, 'family', xv.family, 'route', xv.route, 'formWhy', xv.form_why, 'processor', xv.processor)
-      from external_agents xv where xv.agent_id = ${agentId}))`;
+  `(${standingSql(agentId)} || (select jsonb_build_object('product', xv.product, 'family', xv.family, 'route', xv.route, 'formWhy', xv.form_why, 'processor', xv.processor, 'connectionId', xv.connection_id, 'version', xvc.client_version, 'machine', xvc.machine, 'schedule', xv.schedule)
+      from external_agents xv join principals xvp on xvp.id = xv.agent_id join external_connections xvc on xvc.id = xv.connection_id and xvc.owner_id = xvp.owner_id
+     where xv.agent_id = ${agentId}))`;
 
 /**
  * The owner's view of an external Agent from what `externalViewSql` read (`raw`), its standing as the locked row carries it where the
- * route holds that row (`locked`: what is true now under the lock), and whether its computer is connected (`online`).
+ * route holds that row (`locked`: what is true now under the lock), and whether its computer is connected (`online`, by `connectionId`).
  */
-function externalViewOf(raw: unknown, locked: ExternalStanding | null | undefined, online: (agentId: string) => boolean, agentId: string): ExternalView | undefined {
+function externalViewOf(raw: unknown, locked: ExternalStanding | null | undefined, online: (connectionId: string) => boolean): ExternalView | undefined {
   // Not external (any more, under the lock): no view.
   if (raw === null || raw === undefined || locked === null) return undefined;
-  const r = raw as { product: Product; family: ExternalView["family"]; route: ExternalView["route"]; formWhy: string | null; processor: string | null };
+  const r = raw as {
+    product: Product;
+    family: ExternalView["family"];
+    route: ExternalView["route"];
+    formWhy: string | null;
+    processor: string | null;
+    connectionId: string;
+    version: string | null;
+    machine: string | null;
+    schedule: unknown;
+  };
   const s = locked ?? parseStanding(raw)!;
+  const schedule = Array.isArray(r.schedule) ? r.schedule.filter((t): t is string => typeof t === "string") : [];
   return {
     product: r.product,
     mark: markOf(r.product),
@@ -226,8 +245,11 @@ function externalViewOf(raw: unknown, locked: ExternalStanding | null | undefine
     billing: s.billing,
     billingSeen: s.billingSeen,
     bound: s.bound,
-    online: s.bound && online(agentId),
+    online: s.bound && online(r.connectionId),
     processor: companyOf({ product: r.product, processor: r.processor }),
+    version: r.version ?? null,
+    machine: r.machine ?? null,
+    schedule,
   };
 }
 
@@ -319,7 +341,7 @@ export function registerAgentRoutes(
     const seen = await readOwnedAgent(t, ownerId, agentId, externalViewSql);
     if (!seen) throw notFound();
     const agent = await lockAgent(t, agentId, undefined, externalViewSql);
-    return { agent, external: externalViewOf(seen.external, agent.external, w.online, agentId) };
+    return { agent, external: externalViewOf(seen.external, agent.external, w.online) };
   };
 
   // Create, edit, pause, resume, delete, avatar, new topics and confirming or discarding a proposal share one budget.
@@ -435,7 +457,22 @@ export function registerAgentRoutes(
       const ids = agents.map((a) => a.id);
       const named = await appellationEntriesOf(db, ids);
       const usable = await modelsUsable(db, config, me.id, agents.map((a) => a.model));
-      return { agents: agents.map((a, i) => toView(a, named.get(a.id)!, usable[i]!, web)) };
+      // With S8's switch on, attach the owner external view for model-less Agents (every external Agent has model === null by
+      // `agents_external_no_model`, so an owner whose Agents all have site/provider models pays zero extra statements).
+      const w = externalWire();
+      const noModel = w === null ? [] : agents.filter((a) => a.model === null).map((a) => a.id);
+      const extBy = new Map<string, ExternalView>();
+      if (w !== null && noModel.length > 0) {
+        const { rows } = await db.query<{ id: string; external: unknown }>(
+          `select p.id, ${externalViewSql("p.id")} as external from principals p where p.id = any($1::uuid[]) and p.owner_id = $2`,
+          [noModel, me.id],
+        );
+        for (const r of rows) {
+          const v = externalViewOf(r.external, undefined, w.online);
+          if (v !== undefined) extBy.set(r.id, v);
+        }
+      }
+      return { agents: agents.map((a, i) => toView(a, named.get(a.id)!, usable[i]!, web, extBy.get(a.id))) };
     },
   );
 
@@ -449,7 +486,7 @@ export function registerAgentRoutes(
       const w = externalWire();
       const agent = w === null ? await readOwnedAgent(db, me.id, req.params.id) : await readOwnedAgent(db, me.id, req.params.id, externalViewSql);
       if (!agent) throw notFound();
-      return viewOf(agent, w === null ? undefined : externalViewOf((agent as { external?: unknown }).external, undefined, w.online, agent.id));
+      return viewOf(agent, w === null ? undefined : externalViewOf((agent as { external?: unknown }).external, undefined, w.online));
     },
   );
 

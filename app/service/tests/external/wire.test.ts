@@ -8,12 +8,13 @@ import { writeAsks, type Ask } from "../../src/agents/external/authority.ts";
 import { lockConversation } from "../../src/conversations/store.ts";
 import { appendSystem, companyLine, discloseProcessor, externalLines, renderNotice } from "../../src/conversations/system.ts";
 import { insertMessage } from "../../src/messages/model.ts";
-import { AGENT_PROFILE_COLUMNS, AGENT_PROFILE_JOIN, setExternalWire, type ExternalWire } from "../../src/messages/principals.ts";
+import { AGENT_PROFILE_COLUMNS, AGENT_PROFILE_JOIN, externalCardColumn, externalMarkOf, setExternalWire, type ExternalWire } from "../../src/messages/principals.ts";
+import { findAgentCard } from "../../src/principals/search.ts";
 import { api, befriend, group, signUp, type Actor } from "../helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "../helpers/agents.ts";
 import { useApp } from "../helpers/harness.ts";
 import { seedErrand } from "../helpers/errands.ts";
-import { seedSocial } from "../helpers/social.ts";
+import { seedSocial, SOCIAL_ON } from "../helpers/social.ts";
 
 /**
  * External Agents, task S8 (design 2026-12-01 revision 4, §3.5, §7, §8.3): what everyone is shown of an external Agent — the mark on its
@@ -269,9 +270,11 @@ describe("the processor notice (§3.5: event `external_processor`, once in each 
 describe("the owner's view (`agents/routes.ts` toView: `external {…, form, billingSeen, bound, online, processor}`)", () => {
   const view = (who: Actor, id: string) => api<Record<string, unknown>>(app, who, "GET", `/api/agents/${id}`);
 
-  it("GET carries what the 连接 card shows: product, mark, family, route, form and why, billing declared and seen, bound, online (the hub's), the company; revoked: not bound, not online; off: no key", async () => {
+  it("GET carries what the 连接 card shows: product, mark, family, route, form and why, billing declared and seen, bound, online (by connectionId, never agentId), processor, version, machine, schedule; revoked: not bound, not online; off: no key (Finding 4)", async () => {
     const owner = await signUp(app, `vo${tag()}`);
     const x = await external(owner, "阿外", { processor: "Anthropic" });
+    await db.query("update external_connections set client_version = '0.4.2', machine = 'MacBook-Pro' where id = $1", [x.connectionId]);
+    await db.query("update external_agents set schedule = '[\"09:00\",\"21:00\"]'::jsonb where agent_id = $1", [x.id]);
     const expected = {
       product: "claude_code",
       mark: "外接 · Claude Code",
@@ -284,13 +287,90 @@ describe("the owner's view (`agents/routes.ts` toView: `external {…, form, bil
       bound: true,
       online: false,
       processor: "Anthropic",
+      version: "0.4.2",
+      machine: "MacBook-Pro",
+      schedule: ["09:00", "21:00"],
     };
-    expect((await on(() => view(owner, x.id))).json.external).toEqual(expected);
+    const first = (await on(() => view(owner, x.id))).json.external as Record<string, unknown>;
+    expect(first).toEqual(expected);
+    expect("connectionId" in first).toBe(false);
+    // Passing agentId into online must NOT mark the Agent online: S2's hub.online takes connectionId.
     online.add(x.id);
+    expect((await on(() => view(owner, x.id))).json.external).toEqual({ ...expected, online: false });
+    online.clear();
+    online.add(x.connectionId);
     expect((await on(() => view(owner, x.id))).json.external).toEqual({ ...expected, online: true });
     await db.query("update external_connections set revoked_at = now() where id = $1", [x.connectionId]);
     expect((await on(() => view(owner, x.id))).json.external).toEqual({ ...expected, bound: false, online: false });
     expect("external" in (await view(owner, x.id)).json).toBe(false);
+    // Hosted Agent: version/machine null, schedule [].
+    const h = await external(owner, "阿托管", { product: "grok" });
+    expect((await on(() => view(owner, h.id))).json.external).toMatchObject({
+      product: "grok",
+      family: "hosted",
+      processor: "xAI",
+      version: null,
+      machine: null,
+      schedule: [],
+    });
+  });
+
+  it("Finding 7a — GET /api/agents carries the owner external projection for external Agents and omits it for in-site Agents; off, none; in-site list statements unchanged", async () => {
+    const owner = await signUp(app, `vl${tag()}`);
+    const x = await external(owner, "阿外", { processor: "Anthropic" });
+    await db.query("update external_connections set client_version = '0.5.0', machine = 'Workstation' where id = $1", [x.connectionId]);
+    await db.query("update external_agents set schedule = '[\"10:00\"]'::jsonb where agent_id = $1", [x.id]);
+    const z = (await mustCreateAgent(app, owner, { handle: `wz${tag()}`, model: { source: "site", id: "fast" } })) as { id: string };
+    online.add(x.connectionId);
+    const listOn = (await on(() => api<{ agents: Array<Record<string, unknown>> }>(app, owner, "GET", "/api/agents"))).json.agents;
+    const xRow = listOn.find((a) => a.id === x.id)!;
+    const zRow = listOn.find((a) => a.id === z.id)!;
+    expect(xRow.external).toMatchObject({
+      product: "claude_code",
+      mark: "外接 · Claude Code",
+      online: true,
+      version: "0.5.0",
+      machine: "Workstation",
+      schedule: ["10:00"],
+    });
+    expect("external" in zRow).toBe(false);
+    const listOff = (await api<{ agents: Array<Record<string, unknown>> }>(app, owner, "GET", "/api/agents")).json.agents;
+    expect("external" in listOff.find((a) => a.id === x.id)!).toBe(false);
+
+    // Pure in-site owner list with a model: exact same answer, statements and locks with S8 off and on.
+    const siteOwner = await signUp(app, `vs${tag()}`);
+    await mustCreateAgent(app, siteOwner, { handle: `wz${tag()}`, model: { source: "site", id: "fast" } });
+    const call = () => api(app, siteOwner, "GET", "/api/agents");
+    await call();
+    const off = await recorded(call);
+    const onn = await on(() => recorded(call));
+    expect([onn.out.status, onn.out.json]).toEqual([200, off.out.json]);
+    expect(onn.texts).toEqual(off.texts);
+    expect(locks(onn.texts)).toEqual(locks(off.texts));
+  });
+
+  it("Finding 7b helpers (principals.ts): externalCardColumn + externalMarkOf project an external Agent's mark with S8 on and add no SQL with S8 off", async () => {
+    const owner = await signUp(app, `vh${tag()}`);
+    const x = await external(owner, "阿外", { product: "codex" });
+    const z = (await mustCreateAgent(app, owner, { handle: `wz${tag()}` })) as { id: string };
+    expect(externalCardColumn("a")).toBe("");
+    expect(externalMarkOf(null)).toEqual({});
+    expect(externalMarkOf("codex")).toEqual({ external: { product: "codex", mark: "外接 · Codex" } });
+    const rows = await on(async () =>
+      (await db.query<{ id: string; agent_product: "codex" | null }>(`select a.principal_id as id${externalCardColumn("a")} from agents a where a.principal_id = any($1::uuid[])`, [[x.id, z.id]])).rows,
+    );
+    expect(externalMarkOf(rows.find((r) => r.id === x.id)?.agent_product)).toEqual({ external: { product: "codex", mark: "外接 · Codex" } });
+    expect(externalMarkOf(rows.find((r) => r.id === z.id)?.agent_product)).toEqual({});
+  });
+
+  it.fails("Finding 7b (written need: principals/store.ts + principals/routes.ts) — public Agent card carries external mark", async () => {
+    const owner = await signUp(app, `vc${tag()}`);
+    const viewer = await signUp(app, `vv${tag()}`);
+    await befriend(app, owner, viewer);
+    const x = await external(owner, "阿外");
+    await db.query("update agents set contact_policy = 'contacts' where principal_id = $1", [x.id]);
+    const card = await on(() => findAgentCard(db, x.id, viewer.id, SOCIAL_ON));
+    expect((card as unknown as Record<string, unknown>)?.external).toEqual({ product: "claude_code", mark: "外接 · Claude Code" });
   });
 
   it("PATCH, pause and appellations answer the view with `external`; what an external Agent is not offered (a model, proactive, 悄悄告诉我, 联网搜索) is refused 409 not_offered and nothing changes", async () => {

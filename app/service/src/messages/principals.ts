@@ -43,6 +43,20 @@ export const PRODUCT_NAMES: Readonly<Record<Product, string>> = {
 /** §3.5: the mark 「外接 · {产品}」 — the one place it is spelt. */
 export const markOf = (product: Product): string => `外接 · ${PRODUCT_NAMES[product]}`;
 
+/** Public external mark object for an Agent profile or card: `{ external: { product, mark } }` when external, else `{}`. */
+export const externalMarkOf = (product: Product | null | undefined): { external?: ExternalMark } =>
+  product == null ? {} : { external: { product, mark: markOf(product) } };
+
+/**
+ * SQL: correlated scalar subquery reading `external_agents.product` for an `agents` alias `agentAlias` (null for in-site Agents).
+ * For `principals/store.ts` (`AGENT_CARD_COLUMNS`) and any public card query that cannot join `external_agents` directly.
+ */
+export const externalProductSql = (agentAlias: string): string =>
+  `(select agx.product from external_agents agx where ${agentAlias}.producer = 'external' and agx.agent_id = ${agentAlias}.principal_id)`;
+
+/** SQL fragment for public card queries: empty while S8's switch is off, `, <externalProductSql> as agent_product` while on. */
+export const externalCardColumn = (agentAlias: string): string => (wire === null ? "" : `, ${externalProductSql(agentAlias)} as agent_product`);
+
 /** The `AgentProfile` keys of a response schema: optional, as people lack them (and an in-site Agent `external`). */
 export const agentProfileShape = {
   ownerId: z.string().optional(),
@@ -60,8 +74,8 @@ export const agentProfileShape = {
  * (the External hub's memory, S2: §2.2 "Online"). The integration turns it on where it installs the external seam (`config.external`).
  */
 export interface ExternalWire {
-  /** §2.2: a socket of the Agent's live generation is authenticated now (S2's hub). */
-  online(agentId: string): boolean;
+  /** §2.2: a socket of connection `connectionId`'s live generation is authenticated now (S2's `ExternalHub.online(connectionId)`). */
+  online(connectionId: string): boolean;
 }
 
 /**
@@ -105,8 +119,7 @@ export interface AgentProfileRow {
 /** The `AgentProfile` keys of one row read with `AGENT_PROFILE_COLUMNS`: none for a person; `external` only for an external Agent. */
 export function agentProfile(r: AgentProfileRow): Partial<AgentProfile> {
   if (r.kind !== "agent" || r.owner_id === null) return {};
-  const product = r.agent_product ?? null;
-  return { ownerId: r.owner_id, intro: r.agent_intro ?? "", field: r.agent_field ?? "", ...(product === null ? {} : { external: { product, mark: markOf(product) } }) };
+  return { ownerId: r.owner_id, intro: r.agent_intro ?? "", field: r.agent_field ?? "", ...externalMarkOf(r.agent_product) };
 }
 
 /** A principal as `GET /api/sync` lists it (and as message reads list the ones their messages name). */
