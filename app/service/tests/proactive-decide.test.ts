@@ -1212,7 +1212,7 @@ describe.each([false, true])("the rows it locks, and a proactive reply someone a
     await decide(w.g, await say(w.member, w.g, "第三个问题"));
     await say(w.owner, w.g, "@carl_bot 就你了");
     const ends = async (agentId: string) =>
-      (await db.query("select status, error, interrupted, lane from agent_runs where agent_id = $1 and conversation_id = $2", [agentId, w.g])).rows;
+      (await db.query("select status, error, interrupted, lane from agent_runs where agent_id = $1 and conversation_id = $2 order by created_at, id", [agentId, w.g])).rows;
     expect([await ends(anna.id), await ends(bob.id), await ends(carl.id)]).toEqual([
       [{ status: "queued", error: null, interrupted: null, lane: "proactive" }],
       [{ status: "running", error: null, interrupted: null, lane: "proactive" }],

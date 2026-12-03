@@ -3,7 +3,7 @@ import { createAgentPort, type Toolbox } from "../src/agents/port-impl.ts";
 import { createAgentWorker } from "../src/agents/runtime/worker.ts";
 import { createToolbox, SEARCH_WEB } from "../src/agents/tools/index.ts";
 import type { WebEngine, WebResult } from "../src/agents/tools/web/engine.ts";
-import { WEB_LANE_BUDGET, WEB_NO_RESULTS, WEB_QUERY_PRIVATE, WEB_SITE_DAY, WEB_UNAVAILABLE, webSpec } from "../src/agents/tools/web/tool.ts";
+import { WEB_LANE_BUDGET, WEB_NO_RESULTS, WEB_QUERY_PRIVATE, WEB_SITE_DAY, WEB_UNAVAILABLE } from "../src/agents/tools/web/tool.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
 import type { Built, QueueClamp } from "../src/errands/basis.ts";
@@ -74,21 +74,6 @@ function engineOf(results: WebResult[] = []): { engine: WebEngine; queries: stri
   return { queries, engine: { name: "fake", searchWeb: async (q) => (queries.push(q), { results }) } };
 }
 
-/**
- * The toolbox, with one double (a WRITTEN NEED of R6, tools/index.ts — not R6's file): X's lifted step offered `search_web` beside
- * `consult_owner` when its Agent has the web search (`where.web`), as D5's "only augmentation". Everything it runs is the real toolbox's.
- */
-function stepWebToolbox(real: Toolbox, perReply: number): Toolbox {
-  return {
-    offer: (run, where) => {
-      const base = real.offer(run, where);
-      if (where.errand !== "step" || where.web !== true) return base;
-      return { ...base, tools: [...base.tools, webSpec], perTool: { ...base.perTool, [SEARCH_WEB]: perReply }, kinds: { ...base.kinds, [SEARCH_WEB]: "web" }, web: "offered" };
-    },
-    run: real.run,
-  };
-}
-
 /** A gateway that runs `before` (once) as the run's first model call starts — after the run's begin, before any tool call of it. */
 function withBefore(g: ScriptedGateway, before: () => Promise<unknown>): ModelGateway {
   let first = true;
@@ -113,7 +98,7 @@ function rig(built: Built, o: { limits?: Limits; gateway?: ScriptedGateway; befo
   const { engine, queries } = engineOf(o.results);
   const gateway = o.gateway ?? scriptedGateway();
   const { blobs, conversations, reads, searches } = app.deps;
-  const toolbox = stepWebToolbox(createToolbox({ db, blobs, searches, config: c, log, errands, webEngine: engine }), c.tools.web.perReply);
+  const toolbox = createToolbox({ db, blobs, searches, config: c, log, errands, webEngine: engine });
   const port = createAgentPort({ db, config: c, blobs, realtime: app.realtime, conversations, reads, log, errands, built, toolbox, judge: scriptedJudge().answer(() => ({ "reveals_*": 0.1 })) });
   const models = o.before ? withBefore(gateway, o.before) : gateway;
   const worker = createAgentWorker({ port, models, runTimeoutMs: c.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: c.tools });

@@ -237,7 +237,15 @@ export function createToolbox(deps: ToolDeps): Toolbox {
       // Milestone 2, R2 (D4): `consult_owner` where `begin` found the run may consult (`where.consult`: a lifted step or answer) and the
       // toolbox has errands to ask. X's step (D5): that tool alone — its one augmentation besides the guarded web search (R6's).
       const consult = where.consult === true && deps.errands !== undefined;
-      if (where.errand === "step") return consult ? { tools: [consultSpec], perTool: { [CONSULT_OWNER]: CONSULT_PER_REPLY }, kinds: {} } : { tools: [], perTool: {}, kinds: {} };
+      if (where.errand === "step") {
+        const step = consult ? { tools: [consultSpec], perTool: { [CONSULT_OWNER]: CONSULT_PER_REPLY } } : { tools: [] as ToolSpec[], perTool: {} as Record<string, number> };
+        // R6 (D5, D11): the guarded web search, where the site has an engine and X's Agent has the switch on. The act's limit
+        // (`stepSearches`, over every attempt at the turn) is the hold's — it answers in the search's own words and counts its refusal;
+        // the offer is a reply's ordinary number, and none at all when `stepSearches` is 0.
+        const searches = web !== null && where.web === true && deps.config.errands.stepSearches > 0 ? web.perReply : 0;
+        if (searches <= 0) return { ...step, kinds: {} };
+        return { tools: [...step.tools, webSpec], perTool: { ...step.perTool, [SEARCH_WEB]: searches }, kinds: { [SEARCH_WEB]: "web" as const }, web: "offered" };
+      }
       // `ask_agent` (errands): only where `begin` found the run may ask (`where.ask`) and the toolbox has errands to ask. Otherwise
       // every part of the offer is exactly what it was before errands.
       const ask = where.ask === true && deps.errands !== undefined;
