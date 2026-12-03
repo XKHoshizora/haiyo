@@ -150,8 +150,10 @@ export function mentionedIn(m: WireMessage): string[] {
   const ids: unknown[] = [m.senderId];
   if (m.replyTo?.visible) ids.push(m.replyTo.senderId);
   if (m.system) {
-    const { actorId, principalId, newCreatorId, memberIds } = m.system as Record<string, unknown>;
-    ids.push(actorId, principalId, newCreatorId, ...(Array.isArray(memberIds) ? memberIds : []));
+    const { actorId, principalId, newCreatorId, memberIds, agentId, external } = m.system as Record<string, unknown>;
+    ids.push(actorId, principalId, newCreatorId, agentId, ...(Array.isArray(memberIds) ? memberIds : []));
+    const exts = Array.isArray(external) ? external : external && typeof external === "object" ? [external] : [];
+    for (const x of exts) if (x && typeof x === "object") ids.push((x as { agentId?: unknown }).agentId);
   }
   return ids.filter((id): id is string => typeof id === "string" && UUID.test(id)).map((id) => id.toLowerCase());
 }

@@ -6,7 +6,8 @@ import { createWaitingSeam } from "../../src/agents/external/waiting.ts";
 import { externalViewSql } from "../../src/agents/routes.ts";
 import { writeAsks, type Ask } from "../../src/agents/external/authority.ts";
 import { lockConversation } from "../../src/conversations/store.ts";
-import { appendSystem, companyLine, discloseProcessor, externalLines, renderNotice } from "../../src/conversations/system.ts";
+import { appendSystem, companyLine, discloseErrandReceived, discloseProcessor, externalLines, renderNotice } from "../../src/conversations/system.ts";
+import { deliver, storeAskNames } from "../../src/errands/deliver.ts";
 import { insertMessage } from "../../src/messages/model.ts";
 import { AGENT_PROFILE_COLUMNS, AGENT_PROFILE_JOIN, externalCardColumn, externalMarkOf, setExternalWire, type ExternalWire } from "../../src/messages/principals.ts";
 import { findAgentCard } from "../../src/principals/search.ts";
@@ -181,6 +182,41 @@ describe("the company line (§3.5, §8.3: 「{Agent} 是外接的 {产品}，它
     expect(await notices(s2.conversationId, "social_opened")).toEqual(["这是主人乙的 Agent。主人乙能看到你们的对话，也可能插话。"]);
   });
 
+  it("Finding 1 — member_joined and social_opened carry system.external {agentId, product, processor} (and array when two external Agents share a social_opened); in-site notices carry no external key", async () => {
+    const w = await world();
+    const x = await external(w.owner, "阿外", { processor: "Anthropic" });
+    const u = await external(w.owner, "阿未", { product: "codex", processor: null });
+    const z = (await mustCreateAgent(app, w.owner, { handle: `wz${tag()}`, name: "小内" })) as { id: string };
+    await on(async () => {
+      await addMember(w.owner, w.g, x.id);
+      await addMember(w.owner, w.g, u.id);
+      await addMember(w.owner, w.g, z.id);
+    });
+    const page = (await api<{ messages: Array<{ text: string; system?: Record<string, unknown> }> }>(app, w.mia, "GET", `/api/conversations/${w.g}/messages`)).json.messages;
+    const joins = page.filter((m) => m.system?.event === "member_joined").slice(-3);
+    expect(joins[0]!.system?.external).toEqual({ agentId: x.id, product: "claude_code", processor: "Anthropic" });
+    expect(joins[1]!.system?.external).toEqual({ agentId: u.id, product: "codex", processor: null });
+    expect("external" in (joins[2]!.system ?? {})).toBe(false);
+
+    const visitor = await signUp(app, `sv1${tag()}`);
+    const gHosted = await external(w.owner, "阿托", { product: "grok" });
+    const s1 = await on(() => seedSocial(app, { owner: w.owner, agentId: gHosted.id, visitor }));
+    const s1Msgs = (await api<{ messages: Array<{ system?: Record<string, unknown> }> }>(app, visitor, "GET", `/api/conversations/${s1.conversationId}/messages`)).json.messages;
+    expect(s1Msgs.find((m) => m.system?.event === "social_opened")?.system?.external).toEqual({ agentId: gHosted.id, product: "grok", processor: "xAI" });
+
+    // Two external Agents in one social_opened (an errand thread): metadata for BOTH affected Agents.
+    const both = await on(() =>
+      db.tx(async (t) => {
+        await lockConversation(t, w.g);
+        return appendSystem(t, w.g, { event: "social_opened", actorId: x.id, agentIds: [x.id, u.id], ownerIds: [w.owner.id] });
+      }),
+    );
+    expect(both.body.external).toEqual([
+      { agentId: x.id, product: "claude_code", processor: "Anthropic" },
+      { agentId: u.id, product: "codex", processor: null },
+    ]);
+  });
+
   it("errand_received (B's card, rendered by system.ts): the line beside an external initiator; an in-site errand's card as before; off, nothing is added", async () => {
     const [a, b] = [await signUp(app, `ea${tag()}`), await signUp(app, `eb${tag()}`)];
     await named(a, "甲");
@@ -193,6 +229,70 @@ describe("the company line (§3.5, §8.3: 「{Agent} 是外接的 {产品}，它
     expect(await renderNotice(db, y.conversationId, card)).toBe("甲 的 阿外 替 甲 来找 乙助 谈一件事");
     const plain = await seedErrand(app, { a, b, state: "open", y: y.id });
     expect(await on(() => renderNotice(db, y.conversationId, { ...card, errandId: plain.errand.id }))).toMatch(/^甲 的 .+ 替 甲 来找 乙助 谈一件事$/);
+  });
+
+  it("Finding 2 (S8 formatter for S7) — discloseErrandReceived retains saved ask names after rename, omits deleted Agents, supports two external Agents, returns system.external metadata, and makes zero queries when S8 is off", async () => {
+    const [a, b] = [await signUp(app, `ef1${tag()}`), await signUp(app, `ef2${tag()}`)];
+    await named(a, "甲");
+    await named(b, "乙");
+    const x = await external(a, "旧阿外", { product: "codex", processor: "OpenAI" });
+    const y = await external(b, "旧乙外", { product: "grok" });
+    const e = await seedErrand(app, { a, b, state: "open", x: x.id, y: y.id });
+    await db.query("update principals set display_name = '新阿外' where id = $1", [x.id]);
+    await db.query("update principals set display_name = '新乙外' where id = $1", [y.id]);
+    const sentence = "甲 的 旧阿外 替 甲 来找 旧乙外 谈一件事";
+
+    // S8 off: zero statements, sentence unchanged, no external metadata.
+    const off = await recorded(() => discloseErrandReceived(db, e.errand.id, sentence, { x: "旧阿外", y: "旧乙外" }));
+    expect(off.texts).toEqual([]);
+    expect(off.out).toEqual({ text: sentence });
+
+    // S8 on with both external and saved names: retains 旧阿外 and 旧乙外 (NOT the renamed names).
+    const both = await on(() => discloseErrandReceived(db, e.errand.id, sentence, { x: "旧阿外", y: "旧乙外" }));
+    expect(both).toEqual({
+      text: `${sentence}。旧阿外 是外接的 Codex，它读到的内容会交给 OpenAI 处理和保存。旧乙外 是外接的 Grok Bot，它读到的内容会交给 xAI 处理和保存。`,
+      external: [
+        { agentId: x.id, product: "codex", processor: "OpenAI" },
+        { agentId: y.id, product: "grok", processor: "xAI" },
+      ],
+    });
+
+    // Deleted initiator (`x: null`): omits initiator line, keeps target line and single-object metadata.
+    const onlyY = await on(() => discloseErrandReceived(db, e.errand.id, "甲 的 某人 替 甲 来找 旧乙外 谈一件事", { x: null, y: "旧乙外" }));
+    expect(onlyY).toEqual({
+      text: "甲 的 某人 替 甲 来找 旧乙外 谈一件事。旧乙外 是外接的 Grok Bot，它读到的内容会交给 xAI 处理和保存。",
+      external: { agentId: y.id, product: "grok", processor: "xAI" },
+    });
+
+    // appendSystem for errand_received also carries system.external.
+    const appended = await on(() =>
+      db.tx(async (t) => {
+        await lockConversation(t, y.conversationId);
+        return appendSystem(t, y.conversationId, { event: "errand_received", actorId: y.id, errandId: e.errand.id });
+      }),
+    );
+    expect(appended.body.external).toEqual([
+      { agentId: x.id, product: "codex", processor: "OpenAI" },
+      { agentId: y.id, product: "grok", processor: "xAI" },
+    ]);
+  });
+
+  it.fails("Finding 2 (written need: S7 errands/deliver.ts:108) — actual errand delivery with saved ask names carries the company line", async () => {
+    const [a, b] = [await signUp(app, `ed1${tag()}`), await signUp(app, `ed2${tag()}`)];
+    await named(a, "甲");
+    await named(b, "乙");
+    const x = await external(a, "旧阿外", { product: "codex", processor: "OpenAI" });
+    const y = (await mustCreateAgent(app, b, { handle: `wy${tag()}`, name: "乙助" })) as { id: string; conversationId: string };
+    const e = await seedErrand(app, { a, b, state: "open", x: x.id, y: y.id });
+    await storeAskNames(db, e.errand.id);
+    await db.query("update principals set display_name = '新阿外' where id = $1", [x.id]);
+    await db.query(
+      "insert into errand_deliveries (errand_id, owner_id, agent_id, kind, code, n) values ($1, $2, $3, 'received', '', 0)",
+      [e.errand.id, b.id, y.id],
+    );
+    await on(() => deliver({ db, log: { info: () => {}, error: () => {} } }, e.errand.id));
+    const got = await notices(y.conversationId, "errand_received");
+    expect(got.at(-1)).toBe("甲 的 旧阿外 替 甲 来找 乙助 谈一件事。旧阿外 是外接的 Codex，它读到的内容会交给 OpenAI 处理和保存。");
   });
 
   it("externalLines (for an errand's card, S7): the lines of the external Agents among the ids, in the order given; none for in-site Agents and people", async () => {
@@ -229,7 +329,10 @@ describe("the processor notice (§3.5: event `external_processor`, once in each 
     const posted = await discloseProcessor(db, x.id, "OpenAI");
     const line = "阿外 是外接的 Codex，它读到的内容会交给 OpenAI 处理和保存。";
     expect(posted.map((m) => m.conversationId).sort()).toEqual([w.g, x.conversationId].sort());
-    expect(posted.map((m) => [m.body.event, m.body.agentId, m.body.company, m.body.text])).toEqual(posted.map(() => ["external_processor", x.id, "OpenAI", line]));
+    expect(posted.map((m) => [m.body.event, m.body.agentId, m.body.external, m.body.text])).toEqual(
+      posted.map(() => ["external_processor", x.id, { agentId: x.id, product: "codex", processor: "OpenAI" }, line]),
+    );
+    expect("company" in posted[0]!.body || "product" in posted[0]!.body).toBe(false);
     expect((await db.query("select processor from external_agents where agent_id = $1", [x.id])).rows).toEqual([{ processor: "OpenAI" }]);
     expect(await discloseProcessor(db, x.id, "OpenAI")).toEqual([]);
     expect(await notices(w.g, "external_processor")).toEqual([line]);
@@ -262,7 +365,19 @@ describe("the processor notice (§3.5: event `external_processor`, once in each 
     await addMember(w.owner, w.g, x.id);
     await discloseProcessor(db, x.id, "OpenAI");
     const page = (await api<{ messages: Array<{ text: string; system?: Record<string, unknown> }> }>(app, w.mia, "GET", `/api/conversations/${w.g}/messages`)).json.messages;
-    expect(page.at(-1)).toMatchObject({ text: "阿外 是外接的 Codex，它读到的内容会交给 OpenAI 处理和保存。", system: { event: "external_processor", agentId: x.id, product: "codex", company: "OpenAI" } });
+    expect(page.at(-1)).toMatchObject({
+      text: "阿外 是外接的 Codex，它读到的内容会交给 OpenAI 处理和保存。",
+      system: { event: "external_processor", actorId: x.id, agentId: x.id, external: { agentId: x.id, product: "codex", processor: "OpenAI" } },
+    });
+    expect("company" in (page.at(-1)?.system ?? {}) || "product" in (page.at(-1)?.system ?? {})).toBe(false);
+    // Changing back to unreadable (null) emits processor: null and the fallback company line.
+    const unreadable = await discloseProcessor(db, x.id, null);
+    expect(unreadable.find((m) => m.conversationId === w.g)?.body).toMatchObject({
+      event: "external_processor",
+      agentId: x.id,
+      external: { agentId: x.id, product: "codex", processor: null },
+      text: "阿外 是外接的 Codex，它读到的内容会交给 Codex 和它所用的模型服务商 处理和保存。",
+    });
     expect(await renderNotice(db, w.g, { event: "member_joined", actorId: w.owner.id, principalId: w.mia.id })).toBe("主人甲邀请米娅加入了群聊");
   });
 });
