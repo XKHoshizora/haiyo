@@ -397,7 +397,8 @@ function fakeFetch(answers) {
   vi.spyOn(globalThis, "fetch").mockImplementation(async (path, init = {}) => {
     const key = `${init.method ?? "GET"} ${path}`;
     sent.push({ key, body: init.body ? JSON.parse(init.body) : undefined });
-    const answer = typeof answers[key] === "function" ? answers[key](sent[sent.length - 1].body) : answers[key];
+    // (An answer may be a promise: held until the test lets it go.)
+    const answer = await (typeof answers[key] === "function" ? answers[key](sent[sent.length - 1].body) : answers[key]);
     const status = answer?.status ?? (answer === undefined ? 404 : 200);
     const body = answer?.status ? { error: answer.error } : answer ?? { error: "not_found" };
     return { ok: status < 300, status, headers: { get: () => null }, text: async () => JSON.stringify(body) };
@@ -624,6 +625,136 @@ describe("the 连接 card's handlers (§8.4; W1 carried K8): against the design'
     await click(inCard().getByRole("button", { name: "保存" }));
     expect(sent.some((s) => s.key === `PUT ${EXT}/schedule`)).toBe(false);
     expect(sent.find((s) => s.key === `PUT ${EXT2}/schedule`).body).toEqual({ times: ["20:00"] });
+  });
+
+  it("save A's schedule, select B before the answer: A's record is still updated and the store still refreshes (W1/W2 finishing, C / #3)", async () => {
+    let releaseSchedule;
+    let savedSchedule = ["09:00"];
+    let reads = 0;
+    fakeFetch({
+      [`PUT ${EXT}/schedule`]: (body) =>
+        new Promise((resolve) => {
+          releaseSchedule = () => {
+            savedSchedule = body.times;
+            resolve({ schedule: body.times });
+          };
+        }),
+    });
+    const makeAgents = () => [
+      agentOf(AG1, { model: null, external: { ...LOCAL, schedule: savedSchedule } }),
+      { ...agentOf(AG2, { model: null, external: { ...LOCAL, schedule: ["20:00"] } }), handle: "two", name: "二号" },
+    ];
+    const listAgents = async () => {
+      reads += 1;
+      return { agents: makeAgents() };
+    };
+    await openApp1({
+      external: { ...LOCAL, schedule: ["09:00"] },
+      principals: [{ ...agentPrincipal(AG2, "two", "二号"), ownerId: ME_ID }],
+      handlers: { agents: () => ({ agents: makeAgents() }) },
+      api: { listAgents },
+    });
+    fireRail();
+    await flush();
+    await click(inList().getByText("小助手", { selector: ".row-name" }));
+    await click(inCard().getByRole("button", { name: "定时处理…" }));
+    fireEvent.change(inCard().getAllByLabelText(/^时间/)[0], { target: { value: "07:15" } });
+    await click(inCard().getByRole("button", { name: "保存" }));
+    // Select B before A's save answers: A's ConnectionCard unmounts while its request is in flight.
+    await click(inList().getByText("二号", { selector: ".row-name" }));
+    expect(card().textContent).toContain("20:00");
+    expect(reads).toBe(0);
+    releaseSchedule();
+    await flush();
+    expect(reads).toBe(1);
+    await click(inList().getByText("小助手", { selector: ".row-name" }));
+    expect(card().textContent).toContain("07:15");
+    expect(card().textContent).not.toContain("09:00");
+  });
+
+  it("save A's schedule, select B before the answer, and the refresh fails: A's record still holds the confirmed schedule (W1/W2 finishing, C / #3)", async () => {
+    let releaseSchedule;
+    let reads = 0;
+    fakeFetch({
+      [`PUT ${EXT}/schedule`]: (body) =>
+        new Promise((resolve) => {
+          releaseSchedule = () => resolve({ schedule: body.times });
+        }),
+    });
+    const two = { ...agentOf(AG2, { model: null, external: { ...LOCAL, schedule: ["20:00"] } }), handle: "two", name: "二号" };
+    const listAgents = async () => {
+      reads += 1;
+      throw Object.assign(new Error("internal"), { status: 500, code: "internal" });
+    };
+    await openApp1({
+      external: { ...LOCAL, schedule: ["09:00"] },
+      principals: [{ ...agentPrincipal(AG2, "two", "二号"), ownerId: ME_ID }],
+      handlers: { agents: () => ({ agents: [agentOf(AG1, { model: null, external: { ...LOCAL, schedule: ["09:00"] } }), two] }) },
+      api: { listAgents },
+    });
+    fireRail();
+    await flush();
+    await click(inList().getByText("小助手", { selector: ".row-name" }));
+    await click(inCard().getByRole("button", { name: "定时处理…" }));
+    fireEvent.change(inCard().getAllByLabelText(/^时间/)[0], { target: { value: "07:15" } });
+    await click(inCard().getByRole("button", { name: "保存" }));
+    await click(inList().getByText("二号", { selector: ".row-name" }));
+    releaseSchedule();
+    await flush();
+    expect(reads).toBe(1);
+    await click(inList().getByText("小助手", { selector: ".row-name" }));
+    expect(card().textContent).toContain("07:15");
+    expect(card().textContent).not.toContain("09:00");
+  });
+
+  it("re-pair A, select B before 确认 answers, and refresh fails: A's record still takes the confirmed self-check and refreshes (W1/W2 finishing, C / #3)", async () => {
+    let polled = 0;
+    let releaseConfirm;
+    let reads = 0;
+    fakeFetch({
+      "POST /api/external/pairings": { code: "UNMT9999", expiresAt: "2026-12-03T10:10:00.000Z" },
+      "GET /api/external/pairings/UNMT9999": () =>
+        polled++ === 0
+          ? { state: "waiting" }
+          : {
+              state: "claimed",
+              machine: "Mei 的新电脑",
+              os: "macOS",
+              check: "551203",
+              products: [{ product: "claude_code", version: "2.2.0", form: "unconfined", formWhy: "还没做过隔离实验", billingSeen: "unknown", processor: "Anthropic" }],
+            },
+      "POST /api/external/pairings/UNMT9999/confirm": () =>
+        new Promise((resolve) => {
+          releaseConfirm = () => resolve({ connectionId: "00000000-0000-4000-8000-00000000cc09" });
+        }),
+    });
+    const two = { ...agentOf(AG2, { model: null, external: { ...LOCAL, schedule: ["20:00"] } }), handle: "two", name: "二号" };
+    const listAgents = async () => {
+      reads += 1;
+      throw Object.assign(new Error("internal"), { status: 500, code: "internal" });
+    };
+    await openApp1({
+      external: { ...LOCAL, schedule: ["09:00"] },
+      principals: [{ ...agentPrincipal(AG2, "two", "二号"), ownerId: ME_ID }],
+      handlers: { agents: () => ({ agents: [agentOf(AG1, { model: null, external: { ...LOCAL, schedule: ["09:00"] } }), two] }) },
+      api: { listAgents },
+    });
+    fireRail();
+    await flush();
+    await click(inList().getByText("小助手", { selector: ".row-name" }));
+    await click(inCard().getByRole("button", { name: "重新连接" }));
+    await elapse(2000);
+    await elapse(2000);
+    await click(inCard().getByRole("radio", { name: "只给它看我自己说的话" }));
+    await click(inCard().getByRole("button", { name: "确认" }));
+    await click(inList().getByText("二号", { selector: ".row-name" }));
+    releaseConfirm();
+    await flush();
+    expect(reads).toBe(1);
+    await click(inList().getByText("小助手", { selector: ".row-name" }));
+    expect(card().textContent).toContain("Mei 的新电脑");
+    expect(card().textContent).toContain("仅主人（还没确认它碰不到电脑上的文件和命令）");
+    expect(inCard().queryByRole("button", { name: "定时处理…" })).toBeNull();
   });
 
   it("断开 confirmed while the record cannot be read again: the card says 未连接 (not 已连接), and offers to read it again (fix round 1, finding 9)", async () => {

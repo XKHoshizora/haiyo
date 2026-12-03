@@ -217,15 +217,18 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
     let answer;
     try {
       answer = await work();
-      if (!alive.current) return;
-      setSaid({ tone: "status", text: done(answer) });
-      setOpen(null);
     } catch (err) {
       if (alive.current) setSaid({ tone: "alert", text: connectionRefusal(err) });
       return;
     } finally {
       if (alive.current) setBusy(false);
     }
+    if (alive.current) {
+      setSaid({ tone: "status", text: done(answer) });
+      setOpen(null);
+    }
+    // Even if this card unmounted (another Agent selected before the answer came), keep the confirmed change in the shared record
+    // and refresh the store (W1/W2 finishing, C / #3).
     await confirmed(change ? change(answer) : null);
   };
   const openSchedule = () => {
@@ -236,7 +239,11 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
   const saveSchedule = () => {
     // (Each time once, in the day's order; an empty box is no time.)
     const chosen = [...new Set(times.filter((t) => /^\d{2}:\d{2}$/.test(t)))].sort();
-    return press(() => actions.schedule(agent.id, chosen), () => CONNECTION_COPY.scheduleSaved(chosen));
+    return press(
+      () => actions.schedule(agent.id, chosen),
+      () => CONNECTION_COPY.scheduleSaved(chosen),
+      (answer) => ({ schedule: Array.isArray(answer?.schedule) ? answer.schedule : chosen }),
+    );
   };
   const buttons = [
     ...(schedulable ? [["schedule", "定时处理…", openSchedule]] : []),
@@ -291,6 +298,10 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
                     setKey("");
                     return CONNECTION_COPY.doorbellRotated;
                   },
+                  (answer) => ({
+                    doorbell: true,
+                    ...(typeof answer?.rotatedAt === "string" && answer.rotatedAt !== "" ? { doorbellRotatedAt: answer.rotatedAt } : {}),
+                  }),
                 )
               }
             >
@@ -309,8 +320,10 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
           routes={connect}
           pollMs={pollMs}
           onPaired={({ machine, found }) => {
-            setOpen(null);
-            setSaid({ tone: "status", text: CONNECTION_COPY.reconnected(machine) });
+            if (alive.current) {
+              setOpen(null);
+              setSaid({ tone: "status", text: CONNECTION_COPY.reconnected(machine) });
+            }
             confirmed(repairedExternal(machine, found));
           }}
         />

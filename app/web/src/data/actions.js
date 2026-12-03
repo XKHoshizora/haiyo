@@ -793,6 +793,12 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       setModel(applyExternal(getModel(), agentId, patch));
       return agentActions.loadAgents();
     },
+    /** A newly connected external Agent: held in the store at once, then the records read again (even if the connect page unmounted). */
+    confirmExternalAgent: (agent) => {
+      agentsVersion += 1;
+      setModel(applyAgent(getModel(), agent));
+      return agentActions.loadAgents();
+    },
     /**
      * body: {handle, name, intro?, field?, persona?, replyMode?, groupMentions?, reasoning?, model?} → value: the Agent. Its
      * conversation follows by sync.

@@ -215,7 +215,7 @@ export function PairingStep({ product, agentId = null, routes = CONNECT_ROUTES, 
     setLine(null);
     try {
       const answer = await routes.confirm(pairing.code, choiceAsked ? { contextChoice: choice } : {});
-      if (!alive.current) return;
+      // Always report a confirmed pairing, even if unmounted before confirm answered, so a re-pair still updates the store (W1/W2 finishing, C / #3).
       onPaired({ connectionId: answer?.connectionId ?? null, machine: claim.machine, os: claim.os, found });
     } catch (err) {
       if (!alive.current) return;
@@ -374,13 +374,13 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack })
     if (found?.form === "unconfined") body.contextChoice = choice;
     try {
       const agent = await routes.create(body);
-      if (!alive.current) return;
       let avatarText = null;
-      if (avatarFile && agent?.id) {
+      if (alive.current && avatarFile && agent?.id) {
         const upload = await actions.uploadAgentAvatar(agent.id, avatarFile);
         if (!upload.ok) avatarText = upload.text;
       }
-      actions.loadAgents();
+      // Keep the confirmed Agent record in the store and refresh even if the connect page unmounted before create answered (W1/W2 finishing, C / #3).
+      actions.confirmExternalAgent(agent);
       if (!alive.current) return;
       setCreated(agent);
       if (avatarText) setSaid({ tone: "alert", text: `Agent 已连接，但头像没有上传成功：${avatarText}可以在「编辑」里重新上传。` });
@@ -513,6 +513,7 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack })
               routes={routes}
               pollMs={pollMs}
               onPaired={(p) => {
+                if (!alive.current) return;
                 // (Only a machine with the product is ever bound: PairingStep says the rest before 确认.) What this pairing's self-check
                 // decides is chosen again for it: the log consent, off by default, and §4.5's choice (fix round 1, finding 4).
                 setPaired(p);
