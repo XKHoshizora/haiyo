@@ -291,14 +291,16 @@ export async function postTurn(
  *  - an OWNER's message in S on `side` (`{ owner: side }`): `unsure_run` → 0, that side's unanswered consultations answered (B's words
  *    answer Y's, A's X's) and `consulting` cleared when it was that side; the other side's consultations stand (the other owner's words
  *    answer nothing of them). The same owner (`{ owner: "initiator", same: true }`) is both sides' owner: both answered;
- *  - an EXTENSION's post (`{ extension: true }`, R7 / S3's post): `unsure_run` → 0, X's consultations answered (A answered), counted on
- *    X's fuse (D3: an extension counts only toward the fuse);
+ *  - an EXTENSION's post (`{ extension: true }`): `unsure_run` → 0, X's consultations answered (A answered), `consulting` cleared only when
+ *    it was `'initiator'` (never B's `'target'`), counted on X's fuse (D3: an extension counts only toward the fuse). Note (R4 review 7):
+ *    store.ts `postExtension` ALREADY performs these writes in the extension post's commit — R7 / S3 must call `postExtension` alone and
+ *    must NOT also call `countRoute(t, id, resetsBy({ extension: true }))` (which would count the extension twice);
  * and nothing else resets (an interim, a search, a regeneration, a lost turn requeued, `consults` alone, a vault answer, the day turning).
  * The owner's message's own count (`*_turns`, `*_fuse`) is `countMessage`'s, not this.
  */
 export function resetsBy(what: { owner: Side; same?: boolean; consulting?: Side | null } | { extension: true; consulting?: Side | null }): CounterChange {
   if ("extension" in what) {
-    return { unsure: "reset", consults: { initiator: "reset" }, fuse: "initiator", ...(what.consulting !== "target" ? { consulting: null } : {}) };
+    return { unsure: "reset", consults: { initiator: "reset" }, fuse: "initiator", ...(what.consulting === "initiator" ? { consulting: null } : {}) };
   }
   if (what.same === true) return { unsure: "reset", consults: { initiator: "reset", target: "reset" }, consulting: null };
   return { unsure: "reset", consults: { [what.owner]: "reset" }, ...(what.consulting === what.owner ? { consulting: null } : {}) };

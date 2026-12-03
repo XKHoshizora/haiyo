@@ -955,9 +955,9 @@ export async function passExtension(t: Tx, errandId: string, revision: number): 
 /**
  * D7: the extension's post — in the post's transaction: the row `posted`, the errand's revision raised to the row's (R + 1, so A's card
  * lists its notes from this commit: deliver.ts lists `revision ≤ e.revision`), its count and the initiator's fuse raised (D3), the unsure
- * run and the initiator's unanswered consultations reset (D2: A answered), and the card version bumped. True iff it posted: the row
- * `passed`, its errand `open` at revision R (fix round 1, finding 6: an errand ended or settled since publishes nothing). Takes the errand's
- * row first (a no-op when the post holds it).
+ * run and the initiator's unanswered consultations reset (D2: A answered) with `consulting` cleared only when it was `'initiator'` (never
+ * B's `'target'`), and the card version bumped. True iff it posted: the row `passed`, its errand `open` at revision R (fix round 1,
+ * finding 6: an errand ended or settled since publishes nothing). Takes the errand's row first (a no-op when the post holds it).
  */
 export async function postExtension(t: Tx, errandId: string, revision: number): Promise<boolean> {
   if (!(await openBefore(t, errandId, revision))) return false;
@@ -966,7 +966,7 @@ export async function postExtension(t: Tx, errandId: string, revision: number): 
                  where errand_id = $1 and revision = $2 and state = 'passed'
                  returning revision)
      update errands set revision = x.revision, extensions = extensions + 1, initiator_fuse = initiator_fuse + 1, unsure_run = 0,
-            initiator_consults = 0
+            initiator_consults = 0, consulting = case when consulting = 'initiator' then null else consulting end
        from x
       where errands.id = $1
      returning errands.id`,

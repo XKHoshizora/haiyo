@@ -11,7 +11,7 @@ import { guardState } from "../src/errands/guard.ts";
 import { triggerInSocial } from "../src/agents/runs.ts";
 import { lockForWrite } from "../src/conversations/store.ts";
 import { errandsNotBuilt, type ErrandsDeps, type RouteChecks } from "../src/errands/seams.ts";
-import { addReport, countRoute, owe, oweds, queueTurn, readErrand } from "../src/errands/store.ts";
+import { addExtension, addReport, countRoute, owe, oweds, passExtension, postExtension, queueTurn, readErrand } from "../src/errands/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
@@ -831,11 +831,38 @@ describe("R4 (D2): the resets — what answers a consultation and ends an unsure
     expect([e.unsureRun, e.targetConsults, e.consulting]).toEqual([0, 1, "target"]);
   });
 
-  test("an extension's post resets unsure_run and X's consultations, and counts on X's fuse (`resetsBy`, for R7/S3's post)", async () => {
-    const th = await answerQueued("d2ext", { set: { initiator_consults: 1, consulting: "initiator", unsure_run: 3, target_consults: 1 } });
-    await db.tx((t) => countRoute(t, th.errand.id, resetsBy({ extension: true })));
-    const e = await errandOf(th.errand.id);
-    expect([e.unsureRun, e.initiatorConsults, e.targetConsults, e.consulting, e.initiatorFuse]).toEqual([0, 0, 1, null, 2]);
+  test("R4 review 7: postExtension counts the extension ONCE, resets unsure_run and X's consultations, and clears consulting ONLY for X (preserving B's); resetsBy({ extension: true }) never clears B's consulting", async () => {
+    // 1. postExtension when X was consulting A: clears consulting to null, counts initiator_fuse once (1 -> 2).
+    const thX = await answerQueued("d2extX", { set: { initiator_consults: 1, consulting: "initiator", unsure_run: 3, target_consults: 1 } });
+    await db.tx(async (t) => {
+      expect(await addExtension(t, { errandId: thX.errand.id, revision: 1, callSeqs: [1], reportId: null })).toBe(true);
+      expect(await passExtension(t, thX.errand.id, 1)).toBe(true);
+      expect(await postExtension(t, thX.errand.id, 1)).toBe(true);
+    });
+    const eX = await errandOf(thX.errand.id);
+    expect([eX.revision, eX.extensions, eX.unsureRun, eX.initiatorConsults, eX.targetConsults, eX.consulting, eX.initiatorFuse]).toEqual([1, 1, 0, 0, 1, null, 2]);
+
+    // 2. postExtension when Y was consulting B: preserves consulting = "target", counts initiator_fuse once (1 -> 2).
+    const thB = await answerQueued("d2extB", { set: { initiator_consults: 1, consulting: "target", unsure_run: 3, target_consults: 1 } });
+    await db.tx(async (t) => {
+      expect(await addExtension(t, { errandId: thB.errand.id, revision: 1, callSeqs: [1], reportId: null })).toBe(true);
+      expect(await passExtension(t, thB.errand.id, 1)).toBe(true);
+      expect(await postExtension(t, thB.errand.id, 1)).toBe(true);
+    });
+    const eB = await errandOf(thB.errand.id);
+    expect([eB.revision, eB.extensions, eB.unsureRun, eB.initiatorConsults, eB.targetConsults, eB.consulting, eB.initiatorFuse]).toEqual([1, 1, 0, 0, 1, "target", 2]);
+
+    // 3. resetsBy({ extension: true }) without consulting (or with consulting: "target") MUST NOT clear B's outstanding consultation flag;
+    // only consulting: "initiator" clears it.
+    const thR = await answerQueued("d2extR", { set: { initiator_consults: 1, consulting: "target", unsure_run: 3, target_consults: 1 } });
+    await db.tx((t) => countRoute(t, thR.errand.id, resetsBy({ extension: true })));
+    const eR1 = await errandOf(thR.errand.id);
+    expect([eR1.unsureRun, eR1.initiatorConsults, eR1.targetConsults, eR1.consulting, eR1.initiatorFuse]).toEqual([0, 0, 1, "target", 2]);
+
+    await db.query("update errands set consulting = 'initiator', initiator_consults = 1, unsure_run = 2 where id = $1", [thR.errand.id]);
+    await db.tx((t) => countRoute(t, thR.errand.id, resetsBy({ extension: true, consulting: "initiator" })));
+    const eR2 = await errandOf(thR.errand.id);
+    expect([eR2.unsureRun, eR2.initiatorConsults, eR2.targetConsults, eR2.consulting, eR2.initiatorFuse]).toEqual([0, 0, 1, null, 3]);
   });
 
   test("NOT reset by an interim report or a lost turn requeued: unsure_run and the consultations stand", async () => {
