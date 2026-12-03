@@ -647,16 +647,39 @@ export interface LateCtx {
  * unreported (loaders.ts `unreportedSpeech`: past what `side`'s reports cover too, written while the thread listened), and if so a NEW late
  * obligation for them, fixed to S's last seq, under the cap (`oweLate`). Only once reports go by obligation, on a `done` errand. True iff a
  * late one is owed now.
+ *
+ * R5 fix round 1, finding 3: with no `side` given (the outbox's discharge, deliver.ts, which names only the endpoint), the side is the one
+ * whose obligation at `after` stands discharged (`dischargedSides`) — Y's late one discharged derives A's words for Y, never B's for X; two
+ * finals at the same `end_seq` derive for each side discharged there (a derivation owes only what no report of that side covers).
  */
 export async function deriveLate(t: Tx, e: ErrandRow, after: number, late: LateCtx = {}): Promise<boolean> {
   const clamp = late.clamp ?? {};
-  const side = late.side ?? "initiator";
   if (!reportsBuilt(clamp.built)) return false;
   const now = await lockErrand(t, e.id);
   if (!now || now.state !== "done" || now.conversationId === null) return false;
-  if (side === "target" && now.ownerId === now.targetOwnerId) return false;
-  if (!(await unreportedSpeech(t, e.id, after, side))) return false;
-  return oweLate(t, now, late.config ?? { errands: { lateReports: 0 } }, clamp, side);
+  const sides: Side[] = late.side !== undefined ? [late.side] : await dischargedSides(t, e.id, after);
+  let owed = false;
+  for (const side of sides) {
+    if (side === "target" && now.ownerId === now.targetOwnerId) continue;
+    if (!(await unreportedSpeech(t, e.id, after, side))) continue;
+    if (await oweLate(t, now, late.config ?? { errands: { lateReports: 0 } }, clamp, side)) owed = true;
+  }
+  return owed;
+}
+
+/**
+ * R5 fix round 1, finding 3: the sides whose final or late obligation of errand `errandId` fixed to `after` stands discharged (its report in
+ * its owner's chat, or its refusal's line) — the obligation an outbox discharge just closed. None found: the initiator's (milestone 2's
+ * earlier rule).
+ */
+async function dischargedSides(t: Tx, errandId: string, after: number): Promise<Side[]> {
+  const { rows } = await t.query<{ side: Side }>(
+    `select distinct side from errand_obligations
+      where errand_id = $1 and upto_seq = $2 and kind in ('final', 'late') and (report_message_id is not null or refusal_line_id is not null)
+      order by side`,
+    [errandId, after],
+  );
+  return rows.length === 0 ? ["initiator"] : rows.map((r) => r.side);
 }
 
 /** Milestone 1's `oweLate` statement, exactly. */

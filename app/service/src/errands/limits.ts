@@ -51,12 +51,14 @@ export async function threadsReached(
 /** What the runs of the target's side of A's errands toward B did in the site day: admitted answers, and settled micro-points. */
 async function askerUseToday(q: Queryable, config: Pick<Config, "siteTimezone">, ownerId: string, targetOwnerId: string, now: Date): Promise<{ turns: number; micro: bigint }> {
   const [from, to] = today(config, now);
-  // A run of the target's side: the run's Agent is the errand's target (so the same owner's own Agent asking is never counted as B's side).
+  // A run of the target's side: the run's Agent is the errand's target (so the same owner's own Agent asking is never counted as B's side),
+  // on lane `others` — what A's errand asked of B's Agent (milestone 2, R5 fix round 1, finding 4: B's own press of 「让 {Y} 总结一下」 runs
+  // on lane `own`, on B's points, and is no use of A's share; at milestone 1 every such run is lane `others`).
   const { rows } = await q.query<{ turns: number; micro: string }>(
     `with mine as (
        select r.id, r.errand_step, r.admitted_at, r.source, coalesce(r.retry_of, r.id) as chain
          from agent_runs r join errands e on e.id = r.errand_id
-        where e.owner_id = $1 and e.target_owner_id = $2 and r.agent_id = e.target_id and r.purpose = 'reply')
+        where e.owner_id = $1 and e.target_owner_id = $2 and r.agent_id = e.target_id and r.purpose = 'reply' and r.lane = 'others')
      select (select count(*) from mine where errand_step = 'answer' and admitted_at >= $3 and admitted_at < $4)::int as turns,
             ((select coalesce(sum(u.free_micro + u.balance_micro), 0) from usage_records u join mine m on m.id = u.run_id
                where u.created_at >= $3 and u.created_at < $4)

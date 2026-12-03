@@ -146,17 +146,18 @@ const dropQueued = (errandId: string) => db.query("update agent_runs set status 
 const requestOf = (g: ScriptedGateway, i: number) => JSON.stringify({ system: g.calls[i]!.system, messages: g.calls[i]!.messages });
 
 /** Seeds settled micro-points usage today on B's Agent Y for errands started by `askerOwnerId` (for `askerAdmissible` & `othersAdmissible`). */
-async function seedUsageToday(t0: Thread, points: number, o: { caller?: string; errandId?: string | null } = {}) {
+async function seedUsageToday(t0: Thread, points: number, o: { caller?: string; errandId?: string | null; lane?: "others" | "own"; step?: "answer" | "report" } = {}) {
   const micro = BigInt(points) * 1_000_000n;
   const caller = o.caller ?? t0.a.id;
   const errandId = o.errandId === undefined ? t0.errand.id : o.errandId;
+  const step = o.step ?? "answer";
   const run = (
     await db.query<{ id: string }>(
       `insert into agent_runs (purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, covers_seq, call_seqs,
-                               asker_ids, errand_id, errand_step, source, model, charge_to, admitted_at, finished_at)
-       values ('reply', 'done', $1, $2, $3, $4, 'others', 'agent', 1, '{}'::bigint[], array[$4::uuid], $5, $6, 'site', 'fast', 'free', now(), now())
+                               asker_ids, errand_id, errand_step, errand_report, source, model, charge_to, admitted_at, finished_at)
+       values ('reply', 'done', $1, $2, $3, $4, $7, 'agent', 1, '{}'::bigint[], array[$4::uuid], $5, $6, $8, 'site', 'fast', 'free', now(), now())
        returning id`,
-      [t0.s, t0.y, t0.b.id, caller, errandId, errandId === null ? null : "answer"],
+      [t0.s, t0.y, t0.b.id, caller, errandId, errandId === null ? null : step, o.lane ?? "others", errandId !== null && step === "report" ? "final" : null],
     )
   ).rows[0]!.id;
   await db.query(
@@ -955,5 +956,58 @@ describe("R5: edge cases — paging beside X's final, access ended, context_too_
     await deliverPending({ db, config: config(), log });
     expect(await oweds(db, tEnd.errand.id)).toEqual([]);
     expect((await linesOf(tEnd.errand.id)).filter((l) => l.owner_id === tEnd.b.id).map((l) => l.code)).toEqual(["stopped_b"]);
+  });
+});
+
+describe("R5 fix round 1 (task review)", () => {
+  /** Y's final written and in B's chat, then A's two follow-ups while Y's first late one is still queued. */
+  async function twoFollowUps(tag: string, o: { shareSpent?: boolean } = {}) {
+    const t0 = await thread(tag);
+    await settledTargetFinal(t0);
+    const r = rig(LIFTED);
+    r.gateway.reply("总结。");
+    expect(await r.worker.runOnce()).toBe(true);
+    if (o.shareSpent) await seedUsageToday(t0, 150);
+    const late = async (text: string, txn: string) => {
+      const seq = await say(t0.s, t0.a.id, text, txn);
+      await db.tx(async (t) => {
+        await lockConversation(t, t0.s);
+        await lateMessage(t, t0.s, t0.a.id, config(), LIFT20);
+      });
+      return seq;
+    };
+    const seq1 = await late("对了，周六改下午三点。", `r5f3-${tag}-1`);
+    const seq2 = await late("地点在西门。", `r5f3-${tag}-2`);
+    return { t0, r, seq1, seq2 };
+  }
+
+  test("finding 3: A's second follow-up is owed to Y once Y's first late report is in B's chat", async () => {
+    const { t0, r, seq1, seq2 } = await twoFollowUps("f3rep");
+    r.gateway.reply("对方说改到三点。");
+    expect(await r.worker.runOnce()).toBe(true);
+    expect((await reportsOf(t0.errand.id)).filter((p) => p.kind === "late").map((p) => p.upto)).toEqual([String(seq1)]);
+    expect((await oweds(db, t0.errand.id)).map((x) => [x.side, x.kind, x.uptoSeq])).toEqual([["target", "late", seq2]]);
+  });
+
+  test("finding 3: A's second follow-up is owed to Y once Y's refused first late report is told to B (no_summary_b)", async () => {
+    const { t0, r, seq1, seq2 } = await twoFollowUps("f3ref", { shareSpent: true });
+    expect(await r.worker.runOnce()).toBe(true);
+    expect((await linesOf(t0.errand.id)).map((l) => [l.owner_id === t0.b.id ? "B" : "A", l.code, l.n])).toEqual([
+      ["B", "done_b", "0"],
+      ["B", "no_summary_b", String(seq1)],
+    ]);
+    expect((await oweds(db, t0.errand.id)).map((x) => [x.side, x.kind, x.uptoSeq])).toEqual([["target", "late", seq2]]);
+  });
+
+  test("finding 4: B's press of 「让 {Y} 总结一下」 (lane own, caller B, B's own points) never counts toward A's share", async () => {
+    const t0 = await thread("f4share");
+    // A's share: 150 of N = 300; the answer threshold 127.5. A's errands used 100 today; B's own press of Y's final settled 30.
+    await seedUsageToday(t0, 100);
+    await seedUsageToday(t0, 30, { caller: t0.b.id, lane: "own", step: "report" });
+    const admit = (kind: "answer" | "report") => db.tx(async (t) => askerAdmissible(t, config(), (await lockErrand(t, t0.errand.id))!, new Date(), { kind }));
+    expect(await admit("answer")).toBe("ok");
+    // (The same 30 on lane `others` — Y's final paid under A's share — counts.)
+    await seedUsageToday(t0, 30, { step: "report" });
+    expect(await admit("answer")).toBe("asker_share");
   });
 });
