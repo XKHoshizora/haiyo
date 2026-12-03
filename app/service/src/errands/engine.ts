@@ -465,14 +465,102 @@ export async function oweFinals(t: Tx, errandId: string, clamp: QueueClamp = {})
 }
 
 /**
- * A message written in S while a `done` errand there listens (plan B8a; v2 §3.5), in the message's own transaction, under S's row: null
- * when S holds no such errand (`listening_until` ahead) — the caller goes on as before (the owner's interjection). Otherwise both Agents'
- * rows are locked (`lockAgentsOf`), then the listening errand's (the newest, should there be more), and the message is a late one: its
- * writer's side is the side whose owner wrote it (an owner of both sides — the same owner's errand — is no one's other side: nothing),
- * and the OTHER side is owed a `late` report (`queueTurn`: queued at once when that Agent has no run in S, else the marker for its run's
- * end) only while that side's late reports — written (`<side>_late`), queued or running, and the marker if it is `late` — are under
- * `lateReports`. At M1 only X reports: a message of A's side owes nothing (Y's reports are B9y, M2). It queues no turn, stops nothing
- * and is counted nowhere. `{ queued }`: the run it queued (null when owed, capped, or nothing).
+ * Milestone 2, R5 (D12): takes the oldest runnable target report obligation (`final` or `late`) of Agent `at.agentId` in S
+ * (`at.conversationId`) and queues a run for it (lane `others`, caller A, covering `upto_seq`, obligation row kept — never deleted).
+ * Only when lifted (`reportsBuilt(clamp.built)`) and cross-owner (`e.owner_id <> e.target_owner_id`: a same-owner thread has X's final
+ * alone). Fallback after `store.takeOwed` while frozen `store.ts` `LIFTED_RUNNABLE` excludes target reports (written need). Null clamped
+ * or when Y has an active run in S.
+ */
+export async function takeTargetReport(t: Tx, at: { agentId: string; conversationId: string }, clamp: QueueClamp = {}): Promise<QueuedTurn | null> {
+  if (!reportsBuilt(clamp.built)) return null;
+  const { rows } = await t.query<{
+    id: string;
+    owner_id: string;
+    target_owner_id: string;
+    target_id: string;
+    conversation_id: string;
+    revision: number;
+    kind: "final" | "late";
+    upto_seq: string | null;
+  }>(
+    `select e.id, e.owner_id, e.target_owner_id, e.target_id, e.conversation_id, e.revision, o.kind, o.upto_seq::text as upto_seq
+       from errands e
+       join lateral (
+         select o.kind, o.upto_seq from errand_owed o
+          where o.errand_id = e.id and o.side = 'target' and o.kind in ('final', 'late')
+            and o.refused_at is null and o.report_id is null
+            and ((o.kind = 'final' and e.state in ('done', 'ended') and (o.upto_seq is not null or e.end_seq is not null))
+              or (o.kind = 'late' and e.state = 'done'))
+          order by case o.kind when 'final' then 1 else 2 end
+          limit 1
+       ) o on true
+      where e.target_id = $1 and e.conversation_id = $2 and e.owner_id <> e.target_owner_id
+      order by e.created_at, e.id
+      limit 1
+      for update of e skip locked`,
+    [at.agentId, at.conversationId],
+  );
+  const row = rows[0];
+  if (!row) return null;
+  const active = await t.query(
+    "select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running') limit 1",
+    [at.agentId, at.conversationId],
+  );
+  if ((active.rowCount ?? 0) > 0) return null;
+  if (row.upto_seq === null) {
+    await t.query(
+      `update errand_owed o set upto_seq = case when o.kind = 'final' then coalesce(e.end_seq, s.seq) else s.seq end
+         from errands e, (select coalesce(max(m.seq), 0) as seq from messages m where m.conversation_id = $3) s
+        where o.errand_id = $1 and o.side = 'target' and o.kind = $2 and o.upto_seq is null and e.id = o.errand_id`,
+      [row.id, row.kind, row.conversation_id],
+    );
+  }
+  const inserted = await t.query<RunRow>(
+    `with o as (select o.upto_seq, o.revision from errand_owed o where o.errand_id = $4 and o.side = 'target' and o.kind = $5),
+          c as (select coalesce((select upto_seq from o), (select coalesce(max(m.seq), 0) from messages m where m.conversation_id = $1)) as seq)
+     insert into agent_runs as r (purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, covers_seq, call_seqs,
+                                  asker_ids, errand_id, errand_step, errand_report, errand_turn, errand_revision, errand_thread_seq)
+     select 'reply', 'queued', $1, $2, $3, $6, 'others', 'agent', c.seq, '{}'::bigint[],
+            array[$6::uuid], $4, 'report', $5, null, coalesce((select revision from o), $7), null
+       from c
+     returning ${RUN_COLUMNS}`,
+    [row.conversation_id, row.target_id, row.target_owner_id, row.id, row.kind, row.owner_id, row.revision],
+  );
+  return {
+    ownerId: row.target_owner_id,
+    conversationId: row.conversation_id,
+    run: toWireRun(inserted.rows[0]!),
+    errand: { step: row.kind, own: false, errandId: row.id },
+  };
+}
+
+/**
+ * Milestone 2, R5 (D12): after an ending or settling (`end_seq` frozen; the caller holds S's row and may hold the errand's), Y's final owed
+ * by obligation (`oweFinal`: at `end_seq`, once, never after Y's final is written, cross-owner only — a same-owner thread has X's final
+ * alone) and queued when Y has no run in S (`takeOwed` ?? `takeTargetReport`). Clamped, same-owner, or never opened: null, writes nothing.
+ */
+export async function oweTargetFinal(t: Tx, errandId: string, clamp: QueueClamp = {}): Promise<QueuedTurn | null> {
+  if (!reportsBuilt(clamp.built)) return null;
+  const e = await lockErrand(t, errandId);
+  if (!e || e.conversationId === null || e.openedAt === null || e.ownerId === e.targetOwnerId) return null;
+  const active = await t.query(
+    "select 1 from agent_runs where errand_id = $1 and agent_id = $2 and errand_step = 'report' and errand_report = 'final' and status in ('queued', 'running') limit 1",
+    [e.id, e.targetId],
+  );
+  if ((active.rowCount ?? 0) > 0) return null;
+  await oweFinal(t, e.id, "target");
+  return (await takeOwed(t, { agentId: e.targetId, conversationId: e.conversationId }, clamp)) ?? (await takeTargetReport(t, { agentId: e.targetId, conversationId: e.conversationId }, clamp));
+}
+
+/**
+ * A message written in S while a `done` errand there listens (plan B8a; v2 §3.5; milestone 2, R5: both sides), in the message's own
+ * transaction, under S's row: null when S holds no such errand (`listening_until` ahead) — the caller goes on as before (the owner's
+ * interjection). Otherwise both Agents' rows are locked (`lockAgentsOf`), then the listening errand's (the newest, should there be more),
+ * and the message is a late one: its writer's side is the side whose owner wrote it (an owner of both sides — the same owner's errand — is
+ * no one's other side: nothing), and the OTHER side is owed a `late` report only while that side's late reports are under `lateReports`.
+ * Clamped (M1): only X reports (only B's message owes one). Lifted (R5, D12): A's message owes Y a `late` report too (never after an End:
+ * only `done` threads listen). It queues no turn, stops nothing and is counted nowhere. `{ queued }`: the run it queued (null when owed,
+ * capped, or nothing).
  */
 export async function lateMessage(
   t: Tx,
@@ -494,81 +582,81 @@ export async function lateMessage(
   const still = e ? (await t.query<{ on: boolean }>("select coalesce(listening_until > now(), false) as on from errands where id = $1", [id])).rows[0]?.on === true : false;
   if (!e || e.state !== "done" || e.conversationId !== conversationId || !still) return { queued: null };
   const writer: Side | null = e.ownerId === e.targetOwnerId ? null : senderId === e.ownerId ? "initiator" : senderId === e.targetOwnerId ? "target" : null;
-  // At M1 only the initiator writes reports: only a message of the target's side owes one.
-  if (writer !== "target") return { queued: null };
-  // Fix round 3, ruling 2: the count and the marker in ONE statement, each late report counted once. Written (`initiator_late`, raised with
-  // the report's row) + X's late runs queued or running that have NOT written their row yet (a row of this errand's late kind made since
-  // the run began — the store's `reportWritten` rule: a run whose row stands is no longer counted beside it) + the marker when it already
-  // owes a late one (which then covers this message too: its run reads S as it is when queued). Under the cap the marker is set (kept when
-  // it owes more: a final, queued after this message, reads it). The report run's post takes this errand's row before its row is written,
-  // as this transaction holds it: the two never see each other half done.
+  const lifted = reportsBuilt(clamp.built);
+  // At M1 (clamped) only the initiator writes reports: only a message of the target's side owes one. Lifted (R5), both sides do.
+  if (writer === null || (!lifted && writer !== "target")) return { queued: null };
+  const reportSide: Side = writer === "target" ? "initiator" : "target";
   // R1S: once reports go by obligation, a message with nothing a report could relay (a file without a caption) owes nothing — a late one
   // owed for it would only end with nothing to tell.
-  if (reportsBuilt(clamp.built) && !(await unreportedSpeech(t, e.id, null))) return { queued: null };
-  if (!(await oweLate(t, e, config, clamp))) return { queued: null };
-  // Queued at once when X has no run in S, else left for that run's end.
-  return { queued: await takeOwed(t, { agentId: e.initiatorId, conversationId }, clamp) };
+  if (lifted && !(await unreportedSpeech(t, e.id, null, reportSide))) return { queued: null };
+  if (!(await oweLate(t, e, config, clamp, reportSide))) return { queued: null };
+  const agentId = reportSide === "initiator" ? e.initiatorId : e.targetId;
+  // Queued at once when that side's Agent has no run in S, else left for that run's end.
+  const queued =
+    (await takeOwed(t, { agentId, conversationId }, clamp)) ??
+    (reportSide === "target" ? await takeTargetReport(t, { agentId, conversationId }, clamp) : null);
+  return { queued };
 }
 
 /**
- * Fix round 3, ruling 2 (`lateMessage`'s statement): X's late report owed under the cap, each late report counted once. Whether it is.
- * Milestone 2 (R1; fix round 1, finding 6), once reports go by obligation (`clamp`'s `built`): a REFUSED final (D12: waiting for its
+ * Fix round 3, ruling 2 (`lateMessage`'s statement): `side`'s late report owed under the cap, each late report counted once. Whether it is.
+ * Milestone 2 (R1, R5; fix round 1, finding 6), once reports go by obligation (`clamp`'s `built`): a REFUSED final (D12: waiting for its
  * owner's press) does not keep the late one from being owed beside it — it covers only to `end_seq`, the late one what came after — and a
- * late message past the cap says so to A once (`late_spent`, §4), instead of nothing.
+ * late message past the cap says so to A once (`late_spent`, §4), and says nothing to B (§4: B reads `—`).
  */
-async function oweLate(t: Tx, e: ErrandRow, config: { errands: { lateReports: number } }, clamp: QueueClamp = {}): Promise<boolean> {
+async function oweLate(t: Tx, e: ErrandRow, config: { errands: { lateReports: number } }, clamp: QueueClamp = {}, side: Side = "initiator"): Promise<boolean> {
   if (!reportsBuilt(clamp.built)) return oweLateM1(t, e.id, config);
-  // Fix round 2 (findings 3, 5, 6): the late one is owed BESIDE whatever else X owes — a final by obligation covers only to `end_seq`, the
-  // late one what came after, so a final owed and then refused never takes B's later words with it.
+  if (side === "target" && e.ownerId === e.targetOwnerId) return false;
+  // Fix round 2 (findings 3, 5, 6): the late one is owed BESIDE whatever else the side owes — a final by obligation covers only to `end_seq`,
+  // the late one what came after, so a final owed and then refused never takes later words with it.
   // R1S (migration 082's trigger): a late obligation is FIXED to S's last seq as it is owed (`upto_seq`: under S's row, the message that
-  // owes it is the last), and that endpoint never moves. While one stands unrefused (or a late ticket of X's runs or waits), this message
-  // is past its endpoint: it is owed when that one is discharged (S2), never merged into it. R2S: a late one REFUSED stands too until its
-  // line is stored in A's chat — its discharge then derives these words (deliver.ts `storeDelivery`); only once it is discharged (out of
-  // `errand_owed`, never deleted) is a new obligation owed for words past it.
-  // (Only the ROW: a ticket is never the obligation once reports go by obligation — one cancelled in this transaction, a pause's, must not
-  // keep these words from being owed.)
-  const pending = await t.query("select 1 from errand_owed o where o.errand_id = $1 and o.side = 'initiator' and o.kind = 'late'", [e.id]);
+  // owes it is the last), and that endpoint never moves. While one stands (or is refused awaiting delivery of its line), this message is
+  // past its endpoint: derived when that one is discharged (deliver.ts `storeDelivery`), never merged into it.
+  const pending = await t.query("select 1 from errand_owed o where o.errand_id = $1 and o.side = $2 and o.kind = 'late'", [e.id, side]);
   if ((pending.rowCount ?? 0) > 0) return true;
-  const under = await t.query("select 1 from errands where id = $1 and state in ('open', 'done') and initiator_late < $2", [e.id, config.errands.lateReports]);
+  const col = side === "initiator" ? "initiator_late" : "target_late";
+  const states = side === "initiator" ? "state in ('open', 'done')" : "state = 'done' and owner_id <> target_owner_id";
+  const under = await t.query(`select 1 from errands where id = $1 and ${states} and ${col} < $2`, [e.id, config.errands.lateReports]);
   if ((under.rowCount ?? 0) > 0) {
     await t.query(
       `insert into errand_owed (errand_id, side, kind, revision, upto_seq)
-       select e.id, 'initiator', 'late', e.revision, (select coalesce(max(m.seq), 0) from messages m where m.conversation_id = e.conversation_id)
+       select e.id, $2, 'late', e.revision, (select coalesce(max(m.seq), 0) from messages m where m.conversation_id = e.conversation_id)
          from errands e where e.id = $1`,
-      [e.id],
+      [e.id, side],
     );
     return true;
   }
-  await addDelivery(t, { errandId: e.id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: "late_spent" });
+  if (side === "initiator") await addDelivery(t, { errandId: e.id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: "late_spent" });
   return false;
 }
 
 /**
- * R1S (S2): what re-deriving a late report after a discharge needs — the cap (`lateReports`) and the clamp. A caller without the
- * configuration (a test's pause) passes none: the cap is then 0, so B's words past the endpoint are TOLD (`late_spent`), never owed beyond
- * a cap nobody gave.
+ * R1S (S2), R5: what re-deriving a late report after a discharge needs — the cap (`lateReports`), the clamp, and which side (`side`,
+ * default `"initiator"`). A caller without the configuration (a test's pause) passes none: the cap is then 0, so words past the endpoint
+ * are TOLD (`late_spent` for A, nothing for B), never owed beyond a cap nobody gave.
  */
 export interface LateCtx {
   config?: { errands: { lateReports: number } };
   clamp?: QueueClamp;
+  side?: Side;
 }
 
 /**
- * R1S (S2: late obligations are derived, never merged): right after a late obligation of errand `e` was DISCHARGED — its report posted, or
- * refused with its line — in that transaction: whether B's words past `after` (its endpoint) are still unreported (loaders.ts
- * `unreportedSpeech`: past what the reports cover too, written while the thread listened), and if so a NEW late obligation for them, fixed
- * to S's last seq, under the cap (`oweLate`; past it, `late_spent` told). A failed late merged with a newer one can never lose the newer
- * words: no late's endpoint ever moves (migration 082's trigger), and whatever lies past a discharged one is owed again here. Nothing is
- * queued here (the caller's run end, the next claim or the sweep queues it). Only once reports go by obligation, on a `done` errand. True
- * iff a late one is owed now.
+ * R1S (S2: late obligations are derived, never merged), R5 (both sides): right after a report obligation of errand `e` was DISCHARGED —
+ * its report posted, or refused with its line — in that transaction: whether the other owner's words past `after` (its endpoint) are still
+ * unreported (loaders.ts `unreportedSpeech`: past what `side`'s reports cover too, written while the thread listened), and if so a NEW late
+ * obligation for them, fixed to S's last seq, under the cap (`oweLate`). Only once reports go by obligation, on a `done` errand. True iff a
+ * late one is owed now.
  */
 export async function deriveLate(t: Tx, e: ErrandRow, after: number, late: LateCtx = {}): Promise<boolean> {
   const clamp = late.clamp ?? {};
+  const side = late.side ?? "initiator";
   if (!reportsBuilt(clamp.built)) return false;
   const now = await lockErrand(t, e.id);
   if (!now || now.state !== "done" || now.conversationId === null) return false;
-  if (!(await unreportedSpeech(t, e.id, after))) return false;
-  return oweLate(t, now, late.config ?? { errands: { lateReports: 0 } }, clamp);
+  if (side === "target" && now.ownerId === now.targetOwnerId) return false;
+  if (!(await unreportedSpeech(t, e.id, after, side))) return false;
+  return oweLate(t, now, late.config ?? { errands: { lateReports: 0 } }, clamp, side);
 }
 
 /** Milestone 1's `oweLate` statement, exactly. */
@@ -605,24 +693,37 @@ async function oweLateM1(t: Tx, errandId: string, config: { errands: { lateRepor
  * report, under the cap (`oweLate`), and queued when X has no run in S. With the cap spent nothing more is written: the plan has no
  * third late report and no line for one (B8a: "the third → none"). The run of `runId` is no longer active, so it is not counted.
  */
-export async function oweUnread(t: Tx, errandId: string, runId: string, config: { errands: { lateReports: number } }, clamp: QueueClamp = {}): Promise<QueuedTurn | null> {
+export async function oweUnread(
+  t: Tx,
+  errandId: string,
+  runId: string,
+  config: { errands: { lateReports: number } },
+  clamp: QueueClamp = {},
+  side: Side = "initiator",
+): Promise<QueuedTurn | null> {
   const e = await lockErrand(t, errandId);
   if (!e || e.state !== "done" || e.conversationId === null) return null;
+  const byObligation = reportsBuilt(clamp.built);
+  if (side === "target" && (!byObligation || e.ownerId === e.targetOwnerId)) return null;
   // A report already owed (the marker) or queued or running (it reads S up to its own `covers_seq`, taken as it was queued, and a message
   // after that is `lateMessage`'s, counted against it) reads what is unread now: nothing more to owe.
-  if (e.initiatorOwed === "late" || e.initiatorOwed === "final") return null;
+  const owed = side === "initiator" ? e.initiatorOwed : e.targetOwed;
+  if (owed === "late" || owed === "final") return null;
+  const agentId = side === "initiator" ? e.initiatorId : e.targetId;
   const busy = await t.query(
     "select 1 from agent_runs where errand_id = $1 and agent_id = $2 and errand_step = 'report' and status in ('queued', 'running') limit 1",
-    [errandId, e.initiatorId],
+    [errandId, agentId],
   );
   if ((busy.rowCount ?? 0) > 0) return null;
   const run = await t.query<{ covers: string | null }>("select covers_seq::text as covers from agent_runs where id = $1", [runId]);
-  // (By obligation, fix round 1, findings 6 and 7: unread past what the reports cover; past the cap, `late_spent`.)
-  const byObligation = reportsBuilt(clamp.built);
-  if (!(await unreadInThread(t, { errandId, upTo: Number(run.rows[0]?.covers ?? 0), ...(byObligation ? { byObligation } : {}) }))) return null;
-  if (!(await oweLate(t, e, config, clamp))) return null;
+  // (By obligation, fix round 1, findings 6 and 7: unread past what the reports cover; past the cap, `late_spent` for A, nothing for B.)
+  if (!(await unreadInThread(t, { errandId, upTo: Number(run.rows[0]?.covers ?? 0), ...(byObligation ? { byObligation } : {}), ...(side === "target" ? { side } : {}) }))) return null;
+  if (!(await oweLate(t, e, config, clamp, side))) return null;
   // (R1S: under the same clamp — once reports go by obligation a ticket never takes the late one's row.)
-  return takeOwed(t, { agentId: e.initiatorId, conversationId: e.conversationId }, ...(byObligation ? [clamp] : []));
+  return (
+    (await takeOwed(t, { agentId, conversationId: e.conversationId }, ...(byObligation ? [clamp] : []))) ??
+    (side === "target" ? await takeTargetReport(t, { agentId, conversationId: e.conversationId }, clamp) : null)
+  );
 }
 
 /** A queued run a bulk path cancelled, as its cancelling statement returned it (`returning r.agent_id, r.errand_id, …`). */
@@ -668,8 +769,12 @@ export async function endCancelled(
     // errand and on an `ended` one alike — never dropped. The owner's button asks for the final again once the switch is back.
     if (reportsBuilt(o.built) && (e.state === "done" || e.state === "ended")) {
       // (Re-deriving a late one reads only `built`: nothing is queued here, so no turn cap is needed.)
-      const late: LateCtx = { clamp: { built: o.built!, turnsPerSide: 1 }, ...(o.lateReports !== undefined ? { config: { errands: { lateReports: o.lateReports } } } : {}) };
-      for (const r of mine) if (r.id !== undefined && isReportOfX(r, e)) await refuseReport(t, e, { id: r.id, report: r.errand_report as "final" | "late" }, late);
+      for (const r of mine) {
+        if (r.id === undefined || !isReportOfParty(r, e)) continue;
+        const side: Side = r.agent_id === e.initiatorId ? "initiator" : "target";
+        const late: LateCtx = { clamp: { built: o.built!, turnsPerSide: 1 }, side, ...(o.lateReports !== undefined ? { config: { errands: { lateReports: o.lateReports } } } : {}) };
+        await refuseReport(t, e, { id: r.id, report: r.errand_report as "final" | "late", side }, late);
+      }
       continue;
     }
     if (e.state === "done") {
@@ -838,12 +943,14 @@ export const runEnded = (async (
         break;
     }
   }
-  // Milestone 2 (R1, D12): an ending here (for a cause, or a turn lost twice) owes X's final at the frozen endpoint — unless X itself is
-  // what cannot run (paused, deleted, its model gone). Never from a report's own end. Clamped: nothing (`oweFinals`).
-  // (Fix round 1, finding 4: an interim's end too — X's interim unpaid ends the errand for A's points, and X's final is owed all the same:
-  // refused in its turn, it is recorded with `no_summary` and the owner's button.)
+  // Milestone 2 (R1, R5; D12): an ending here (for a cause, or a turn lost twice) owes X's final at the frozen endpoint — unless X itself is
+  // what cannot run (paused, deleted, its model gone) — and, across owners, Y's final beside it (`oweFinal(target)`). Never from a report's
+  // own end (except an interim, fix round 1 finding 4). Clamped: nothing (`reportsBuilt` / `oweFinals`).
   const xCannot = run.side === "initiator" && (cause === "paused" || cause === "deleted" || cause === "model" || cause === "too_long");
-  if (ended !== null && (run.step !== "report" || run.report === "interim") && !xCannot) queued ??= await oweFinals(t, e.id, clamp);
+  if (ended !== null && (run.step !== "report" || run.report === "interim")) {
+    if (reportsBuilt(clamp.built) && e.ownerId !== e.targetOwnerId && e.conversationId !== null && e.openedAt !== null) await oweFinal(t, e.id, "target");
+    if (!xCannot) queued ??= await oweFinals(t, e.id, clamp);
+  }
   const conversationId = run.step === "opening" ? e.ownConversationId : e.conversationId;
   if (conversationId !== null) queued ??= await takeOwed(t, { agentId: run.side === "initiator" ? e.initiatorId : e.targetId, conversationId }, clamp);
   return thread === undefined ? { queued, ended } : { queued, ended, thread };
@@ -871,97 +978,105 @@ export const runEnded = (async (
  */
 export async function reportEnded(
   t: Tx,
-  run: RunErrand & { id: string; report: "final" | "late"; side: "initiator" },
+  run: RunErrand & { id: string; report: "final" | "late"; side: Side },
   end: RunEnd,
   clamp: QueueClamp = {},
   config?: { errands: { lateReports: number } },
 ): Promise<RunEndedResult> {
   const e = await lockErrand(t, run.errandId);
   if (!e || e.conversationId === null) return { queued: null, ended: null };
-  const owedOfX = () => takeOwed(t, { agentId: e.initiatorId, conversationId: e.conversationId! }, clamp);
-  // (R1S, S2: what a late one's refusal re-derives with — the cap and this clamp.)
-  const late: LateCtx = { clamp, ...(config ? { config } : {}) };
+  const side = run.side;
+  const agentId = side === "initiator" ? e.initiatorId : e.targetId;
+  const owedOfSide = async () =>
+    (await takeOwed(t, { agentId, conversationId: e.conversationId! }, clamp)) ??
+    (side === "target" ? await takeTargetReport(t, { agentId, conversationId: e.conversationId! }, clamp) : null);
+  // (R1S, S2: what a late one's refusal re-derives with — the cap, this side and this clamp.)
+  const late: LateCtx = { clamp, side, ...(config ? { config } : {}) };
   const page = await t.query<{ paged: boolean }>(
     "select (errand_basis is not null and errand_thread_seq < covers_seq) as paged from agent_runs where id = $1",
     [run.id],
   );
-  if (page.rows[0]?.paged === true) return { queued: (await nextPage(t, run.id)) ?? (await owedOfX()), ended: null };
+  if (page.rows[0]?.paged === true) return { queued: (await nextPage(t, run.id)) ?? (await owedOfSide()), ended: null };
   if (end.status === "done") {
-    // R1S: a late one that ended with nothing to tell (`NOTHING_NEW`: nothing readable in its range — a message there was taken back since
-    // it was owed) wrote no report, so its obligation still stands — and would be queued again for ever. Recorded refused, told
-    // (`late_spent`): nothing of it is relayed. (A report written took its obligation with it: port-impl.ts `postReport`.)
+    // R1S, R5: a late one that ended with nothing to tell (`NOTHING_NEW`: nothing readable in its range — a message there was taken back
+    // since it was owed) wrote no report, so its obligation still stands — and would be queued again for ever. Recorded refused, told
+    // (`late_spent` for A, `stopped_b` for B): nothing of it is relayed.
     if (run.report === "late") {
       const stands = await t.query(
         `select 1 from errand_owed o join agent_runs r on r.id = $2
-          where o.errand_id = $1 and o.side = 'initiator' and o.kind = 'late' and o.refused_at is null and o.report_id is null
+          where o.errand_id = $1 and o.side = $3 and o.kind = 'late' and o.refused_at is null and o.report_id is null
             and o.upto_seq is not null and o.upto_seq <= r.covers_seq`,
-        [e.id, run.id],
+        [e.id, run.id, side],
       );
-      if ((stands.rowCount ?? 0) > 0) await refuseTold(t, e, "late");
+      if ((stands.rowCount ?? 0) > 0) await refuseTold(t, e, "late", { side });
     }
-    return { queued: await owedOfX(), ended: null };
+    return { queued: await owedOfSide(), ended: null };
   }
   const cause = causeOf(end, run.step);
   const final = run.report === "final";
   if (cause === "money" && final) {
-    // Fix round 2, finding 1 (§5: "X's final is refused, A reads `points_self` and `no_summary`"): A's own points are spent — said first —
-    // and the refusal names `no_summary`, the line that tells A of it (R1S). A refusal of the owner's press, refused already, counts a try
-    // and says nothing more (`refuseTold`).
+    // Fix round 2, finding 1 (§5) & R5 (D12): X's final refused for A's points → `points_self` + `no_summary`; Y's final refused for A's
+    // share, B's N or B's own points → `no_summary_b` (nothing to A, no `done_b`). A refusal of the owner's press, refused already, counts
+    // a try and says nothing more (`refuseTold`).
     await refuseTold(t, e, "final", {
+      side,
       from: run.id,
-      line: async (key) => {
-        await addDelivery(t, { errandId: e.id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: "points_self" });
-        return lineTo(t, e, "no_summary", 0, key);
-      },
+      line:
+        side === "initiator"
+          ? async (key) => {
+              await addDelivery(t, { errandId: e.id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: "points_self" });
+              return lineTo(t, e, "initiator", "no_summary", 0, key);
+            }
+          : (key) => lineTo(t, e, "target", "no_summary_b", 0, key),
     });
-    return { queued: await owedOfX(), ended: null };
+    return { queued: await owedOfSide(), ended: null };
   }
-  // A live errand (none of X's reports by obligation runs on one; a stray ticket): `runEnded`'s rule, which ends it for the cause.
+  if (cause === "money" && !final && side === "target" && e.state === "done") {
+    await refuseTold(t, e, "late", {
+      side: "target",
+      from: run.id,
+      line: (key, upto) => lineTo(t, e, "target", "no_summary_b", upto, key),
+    });
+    return { queued: await owedOfSide(), ended: null };
+  }
+  // A live errand (stray ticket): `runEnded`'s rule, which ends it for the cause.
   // (Its access ended: a switch or `reach` found closed at its begin or its post, which mark the run `access_ended` — not a ticket its
-  // errand did not admit as it is, `no_access`, unmarked: that one is no access ending, it goes by the loss rule below, owed again at its
-  // own endpoint held to `end_seq`, once.)
+  // errand did not admit as it is, `no_access`, unmarked: that one goes by the loss rule below, owed again at its own endpoint held to
+  // `end_seq`, once.)
   const access =
     end.status === "cancelled" &&
     end.error === "access_ended" &&
     (await t.query<{ marked: boolean }>("select interrupted = 'access_ended' as marked from agent_runs where id = $1", [run.id])).rows[0]?.marked === true;
   if ((cause !== null || access) && (e.state === "drafting" || e.state === "holding" || e.state === "open")) return runEnded(t, run, end, clamp, config);
-  // Fix round 2 (findings 3, 5, 6: a report obligation goes only with its post or a recorded refusal that tells its owner): a report that
-  // cannot be made — its Agent paused or deleted, its model gone or its context too small even for its smallest page (`reportPlan`), its
-  // access ended, a late one's owner's points spent — is recorded REFUSED on its obligation with its line (`refuseReport`: a final of a
-  // `done` errand the `done` line, of an `ended` one the ending's line that stands; a late one `late_spent`), never dropped. Its access
-  // ended on a `done` errand: it stops listening too (no later message owes a report), and what else it owes is refused with it.
   if (cause !== null || access) {
     await refuseReport(t, e, run, late);
     // (C2, R1S review; R2S D3: the listening stops here, its cutoff HELD while anything whose discharge derives stands — `closeReports`.)
-    if (access && e.state === "done") await closeReports(t, e, late);
-    return { queued: await owedOfX(), ended: null };
+    if (access && e.state === "done") await closeReports(t, e, late, side);
+    return { queued: await owedOfSide(), ended: null };
   }
   const runs = final ? e.state === "done" || e.state === "ended" : e.state === "done";
-  if (!runs) return { queued: await owedOfX(), ended: null };
-  // This obligation's lost runs, this one included: its runs share its endpoint (`covers_seq`); a posted page is no loss, nor (fix round 1,
-  // finding 8) a refusal for its owner's points (recorded on the obligation, not lost) or a run its owner's words stopped (D10: an owner's
-  // message never costs a second try).
+  if (!runs) return { queued: await owedOfSide(), ended: null };
   const lost = await t.query<{ n: number }>(`select ${LOST_RUNS} as n from agent_runs r where r.id = $1`, [run.id]);
   const n = lost.rows[0]?.n ?? 1;
   // A final its owner's press ran (its obligation stands, refused: store.ts `queueSummary` leaves it): tried again once as that press — the
-  // owner's own run — and lost again, left for the button (the refused obligation and its `no_summary` stand; no other line).
-  const refused = final && ((await t.query(REFUSED_FINAL, [e.id])).rowCount ?? 0) > 0;
-  if (refused) return { queued: (n < 2 ? await queueSummary(t, e.id, "initiator") : null) ?? (await owedOfX()), ended: null };
+  // owner's own run — and lost again, left for the button (the refused obligation and its `no_summary`/`no_summary_b` stand; no other line).
+  const refused = final && ((await t.query(REFUSED_FINAL, [e.id, side])).rowCount ?? 0) > 0;
+  if (refused) return { queued: (n < 2 ? await queueSummary(t, e.id, side) : null) ?? (await owedOfSide()), ended: null };
   if (n >= 2) {
-    // Lost twice (fix round 1, finding 8): recorded on its obligation as one that could not be made (`refuseReport`: a final's owner's
-    // button asks for it again, nothing made up), and only then does a `done` errand close with its `done` line (D12: a closing line only
-    // after a report or a recorded refusal). Fix round 2: a late one too, with `late_spent` — never dropped without a word.
     await refuseReport(t, e, run, late);
-    return { queued: await owedOfX(), ended: null };
+    return { queued: await owedOfSide(), ended: null };
   }
-  // Still owed at its own endpoint (R1S: its row stands — a ticket never takes it — its tries brought up to its lost runs).
   await keepOwed(t, run.id);
-  return { queued: await owedOfX(), ended: null };
+  return { queued: await owedOfSide(), ended: null };
 }
 
-/** Whether a run of errand `e` is X's final or late report (the reports that go by obligation). */
-function isReportOfX(r: Pick<CancelledRun, "agent_id" | "errand_step" | "errand_report">, e: Pick<ErrandRow, "initiatorId">): boolean {
-  return r.agent_id === e.initiatorId && r.errand_step === "report" && (r.errand_report === "final" || r.errand_report === "late");
+/** Whether a run of errand `e` is a party's final or late report (the reports that go by obligation: X's always, Y's across owners). */
+function isReportOfParty(
+  r: Pick<CancelledRun, "agent_id" | "errand_step" | "errand_report">,
+  e: Pick<ErrandRow, "initiatorId" | "targetId" | "ownerId" | "targetOwnerId">,
+): boolean {
+  if (r.errand_step !== "report" || (r.errand_report !== "final" && r.errand_report !== "late")) return false;
+  return r.agent_id === e.initiatorId || (r.agent_id === e.targetId && e.ownerId !== e.targetOwnerId);
 }
 
 /**
@@ -974,12 +1089,11 @@ const LOST_RUNS = `(select count(*)::int from agent_runs p
     and p.error is distinct from 'no_quota' and p.error is distinct from 'owner_spoke')`;
 
 /**
- * SQL (`$1` the errand): X's final stands refused, waiting for its owner's press — refused, told or about to be, and not written since.
- * R2S: read from every obligation row (`errand_obligations`): a refused final is discharged once its told line is stored in A's chat, and
- * leaves what is owed (`errand_owed`), but its press stays (store.ts `queueSummary`, the same reading).
+ * SQL (`$1` the errand, `$2` the side): `side`'s final stands refused, waiting for its owner's press — refused, told or about to be, and
+ * not written since. R2S: read from every obligation row (`errand_obligations`).
  */
-const REFUSED_FINAL = `select 1 from errand_obligations o where o.errand_id = $1 and o.side = 'initiator' and o.kind = 'final' and o.refused_at is not null
-  and not exists (select 1 from errand_reports p where p.errand_id = o.errand_id and p.side = 'initiator' and p.kind = 'final')`;
+const REFUSED_FINAL = `select 1 from errand_obligations o where o.errand_id = $1 and o.side = $2 and o.kind = 'final' and o.refused_at is not null
+  and not exists (select 1 from errand_reports p where p.errand_id = o.errand_id and p.side = $2 and p.kind = 'final')`;
 
 /**
  * SQL: the endpoint report run `r` (of errand row `e`) works to — what its obligation is fixed to: a final's held to its errand's frozen
@@ -988,27 +1102,24 @@ const REFUSED_FINAL = `select 1 from errand_obligations o where o.errand_id = $1
 const RUN_ENDPOINT = "case when r.errand_report = 'final' then least(r.covers_seq, e.end_seq) else r.covers_seq end";
 
 /**
- * Milestone 2 (R1S: the table refuses to lose a report obligation — migration 082's trigger `errand_owed_discharge`): X's final or late
- * report ticket `runId` that ended without its post and without a refusal — stopped by its owner's words, lost once, cancelled before it
- * began — leaves its obligation owed. Once reports go by obligation a ticket never takes its row (store.ts `takeOwed`), so it STANDS: only
- * its tries are brought up to the ticket's lost runs (`LOST_RUNS`). Its endpoint, kind and revision are never changed (the table refuses
- * it). A ticket whose row is not there (one queued as milestone 1 queued it, which took its row) owes it again from the ticket — its kind,
- * revision, endpoint (`RUN_ENDPOINT`) and tries; beside a row of its kind that stands, that row is kept as it is (a late one reads from what
- * the reports cover to ITS endpoint, which is the later: nothing of the older range is lost). Only while its errand still runs it (a final:
- * `done` or `ended`, its side's final not written; a late: `done`). Takes the errand's row first. True iff owed now. R2S: an obligation
- * of its key DISCHARGED already (its report or its told refusal stored) is never owed again; the statement reads every obligation row.
+ * Milestone 2 (R1S, R5; migration 082's trigger `errand_owed_discharge`): X's or Y's final or late report ticket `runId` that ended
+ * without its post and without a refusal leaves its obligation owed — its tries brought up to `LOST_RUNS`, its endpoint/kind/revision
+ * immutable. Only while its errand still runs it (a final: `done` or `ended`, its side's final not written; a late: `done`; Y's across
+ * owners only). Takes the errand's row first. True iff owed now.
  */
 export async function keepOwed(t: Tx, runId: string): Promise<boolean> {
   await t.query("select 1 from errands e join agent_runs r on r.errand_id = e.id where r.id = $1 for update of e", [runId]);
   const { rowCount } = await t.query(
     `insert into errand_obligations as o (errand_id, side, kind, revision, upto_seq, tries)
-     select r.errand_id, 'initiator', r.errand_report, r.errand_revision, ${RUN_ENDPOINT}, ${LOST_RUNS}
+     select r.errand_id, s.side, r.errand_report, r.errand_revision, ${RUN_ENDPOINT}, ${LOST_RUNS}
        from agent_runs r join errands e on e.id = r.errand_id
-      where r.id = $1 and r.errand_step = 'report' and r.errand_report in ('final', 'late') and r.agent_id = e.initiator_id
+      cross join lateral (select case when r.agent_id = e.initiator_id then 'initiator' else 'target' end as side) s
+      where r.id = $1 and r.errand_step = 'report' and r.errand_report in ('final', 'late')
+        and (r.agent_id = e.initiator_id or (r.agent_id = e.target_id and e.owner_id <> e.target_owner_id))
         and (e.state = 'done' or (e.state = 'ended' and r.errand_report = 'final'))
-        and not (r.errand_report = 'final' and exists (select 1 from errand_reports p where p.errand_id = e.id and p.side = 'initiator' and p.kind = 'final'))
+        and not (r.errand_report = 'final' and exists (select 1 from errand_reports p where p.errand_id = e.id and p.side = s.side and p.kind = 'final'))
         and not exists (select 1 from errand_obligations x
-                         where x.delivery_key = errand_owed_key(r.errand_id, 'initiator', r.errand_report, ${RUN_ENDPOINT})
+                         where x.delivery_key = errand_owed_key(r.errand_id, s.side, r.errand_report, ${RUN_ENDPOINT})
                            and (x.report_message_id is not null or x.refusal_line_id is not null))
      on conflict (errand_id, side, kind) where kind <> 'late' or (report_message_id is null and refusal_line_id is null)
      do update set tries = greatest(o.tries, excluded.tries) where o.refused_at is null`,
@@ -1018,25 +1129,29 @@ export async function keepOwed(t: Tx, runId: string): Promise<boolean> {
 }
 
 /**
- * Fix round 2: X's report ticket `runId` that its owner's words cancelled before it began (runs.ts `interjection`) — free, as D10 has it —
- * still owed (`keepOwed`) and queued at once: the owner's own press again while the final stands refused (store.ts `queueSummary`), else
- * what X owes in S (`takeOwed`, under `clamp`). The run queued, or null (the obligation then stays for the next run's end or the sweep).
+ * Fix round 2, R5: a side's report ticket `runId` that its owner's words cancelled before it began (runs.ts `interjection`) — free, as D10
+ * has it — still owed (`keepOwed`) and queued at once: the owner's own press again while the final stands refused (`queueSummary`), else
+ * what that side's Agent owes in S (`takeOwed` / `takeTargetReport`, under `clamp`).
  */
-export async function requeueReport(t: Tx, e: ErrandRow, runId: string, report: "final" | "late", clamp: QueueClamp = {}): Promise<QueuedTurn | null> {
+export async function requeueReport(t: Tx, e: ErrandRow, runId: string, report: "final" | "late", clamp: QueueClamp = {}, side: Side = "initiator"): Promise<QueuedTurn | null> {
   await keepOwed(t, runId);
   if (e.conversationId === null) return null;
-  const refused = report === "final" && ((await t.query(REFUSED_FINAL, [e.id])).rowCount ?? 0) > 0;
-  return (refused ? await queueSummary(t, e.id, "initiator") : null) ?? (await takeOwed(t, { agentId: e.initiatorId, conversationId: e.conversationId }, clamp));
+  const refused = report === "final" && ((await t.query(REFUSED_FINAL, [e.id, side])).rowCount ?? 0) > 0;
+  const agentId = side === "initiator" ? e.initiatorId : e.targetId;
+  return (
+    (refused ? await queueSummary(t, e.id, side) : null) ??
+    (await takeOwed(t, { agentId, conversationId: e.conversationId }, clamp)) ??
+    (side === "target" ? await takeTargetReport(t, { agentId, conversationId: e.conversationId }, clamp) : null)
+  );
 }
 
 /**
- * R1S (S4; D12: "Refused again → the app's usual inline points error, the button stays"): A's press of 「让 {X} 总结一下」 — X's refused
- * final queued as A's own run (store.ts `queueSummary`) and, in the same transaction, held to what admission will ask of it: on a site
- * model, A's pots (by the model's class, under the account lock: metering/admit.ts's rule, `classOfCall`) must have something left, else
- * the press is answered at once with the app's usual points error — 402 `no_quota` with `reason` and, on a free-tier model, `resetsAt`, as
- * admission throws it — and nothing of it stays (the transaction rolls back: the obligation stays refused, the button stays). On A's own
- * provider key nothing is checked. Null for anything else (not A, not the card's version, no refused final, X busy in S): the route's
- * `not_found`. Only reports by obligation ever record a refused final, so clamped (milestone 1) there is none to press: always null.
+ * R1S (S4), R5 (D12: "A press queues that final as the owner's own run: lane `own`, caller that owner, on the owner's own points — B's
+ * press is B's points, not the share"): A's press of 「让 {X} 总结一下」 or B's press of 「让 {Y} 总结一下」 — that owner's side's refused
+ * final queued as that owner's own run (store.ts `queueSummary`) and, in the same transaction, held to what admission will ask of it: on a
+ * site model, that owner's pots (`classOfCall`) must have something left, else 402 `no_quota` inline (rolling back; the button stays). On
+ * the owner's own provider key nothing is checked. Null for anything else (stranger, stale version, no refused final on that owner's side,
+ * Agent busy in S): the route's `not_found`. Same-owner matches initiator (one final in all: X's).
  * Locks: S's row, both Agents', the errand's (`queueSummary`), the run it writes, then the account.
  */
 export async function pressSummary(
@@ -1050,18 +1165,22 @@ export async function pressSummary(
   if (!(await lockConversation(t, s))) return null;
   await lockAgentsOf(t, s);
   const e = await lockErrand(t, o.errandId);
-  if (!e || e.ownerId !== o.by || (await cardVersion(t, e.id)) !== o.version) return null;
-  const queued = await queueSummary(t, e.id, "initiator");
+  if (!e) return null;
+  const side: Side | null = e.ownerId === o.by ? "initiator" : e.targetOwnerId === o.by ? "target" : null;
+  if (side === null || (await cardVersion(t, e.id)) !== o.version) return null;
+  const queued = await queueSummary(t, e.id, side);
   if (queued === null) return null;
+  const agentId = side === "initiator" ? e.initiatorId : e.targetId;
+  const ownerId = side === "initiator" ? e.ownerId : e.targetOwnerId;
   let resolved: Awaited<ReturnType<typeof resolveModel>> = null;
   try {
-    resolved = await resolveModel(t, config, { ...(await lockAgent(t, e.initiatorId, s)), reasoning: "none" });
+    resolved = await resolveModel(t, config, { ...(await lockAgent(t, agentId, s)), reasoning: "none" });
   } catch {
     return queued; // (A key that cannot be read: the run's own begin says so.)
   }
   if (resolved === null || resolved.source === "provider") return queued;
   const tier = resolved.tier === "free" ? "free" : "paid";
-  const { pots } = await lockPots(t, config, e.ownerId, o.now);
+  const { pots } = await lockPots(t, config, ownerId, o.now);
   if ((await classOfCall(t, { freeTier: tier === "free", freeLeft: pots.A, balance: pots.B })) === null) {
     throw new AppError(402, "no_quota", tier === "free" ? { reason: "free_and_balance", resetsAt: nextSiteMidnight(o.now, config.siteTimezone).toISOString() } : { reason: "balance" });
   }
@@ -1069,74 +1188,83 @@ export async function pressSummary(
 }
 
 /**
- * R1S, R2S: the `line` delivery that tells errand `e`'s owner A `code` (number `n`) FOR the obligation whose delivery key is `owedKey`
- * (store.ts `lineFor`: the key on the line) — its id, which that obligation's refusal names (`line_id`). One statement.
+ * R1S, R2S, R5: the `line` delivery that tells errand `e`'s `side` owner (A for initiator, B for target) `code` (number `n`) FOR the
+ * obligation whose delivery key is `owedKey` (store.ts `lineFor`) — its id, which that obligation's refusal names (`line_id`). One statement.
  */
-function lineTo(t: Tx, e: Pick<ErrandRow, "id" | "ownerId" | "initiatorId">, code: LineCode, n: number, owedKey: string): Promise<string> {
-  return lineFor(t, { errandId: e.id, ownerId: e.ownerId, agentId: e.initiatorId, code, n, owedKey });
+function lineTo(
+  t: Tx,
+  e: Pick<ErrandRow, "id" | "ownerId" | "initiatorId" | "targetOwnerId" | "targetId">,
+  side: Side,
+  code: LineCode,
+  n: number,
+  owedKey: string,
+): Promise<string> {
+  const ownerId = side === "initiator" ? e.ownerId : e.targetOwnerId;
+  const agentId = side === "initiator" ? e.initiatorId : e.targetId;
+  return lineFor(t, { errandId: e.id, ownerId, agentId, code, n, owedKey });
 }
 
 /**
- * R1S (S3: a refusal tells the person, every time): the line a refused report of X's tells A, and its number — a late one `late_spent`
- * (「{Y} 那边后来又说了几句，这次不再转述了」), numbered by its endpoint so that each refused late is told by a line of its own; a final of a `done`
- * errand the `done` line (the thread closes on A's screen; the card offers 「让 {X} 总结一下」); a final of an `ended` errand its OWN line,
- * `unavailable_self` (「{X} 现在没法继续，这次已结束。」) numbered by its endpoint — never the ending's line delivered before (number 0).
+ * R1S (S3), R5: the line a refused report of `side` tells its owner, and its number —
+ *  - initiator (X → A): late → `late_spent` (n = upto); done final → `closingLine(e, "initiator")` (n = 0); ended final → `unavailable_self` (n = upto);
+ *  - target (Y → B): late → `stopped_b` (n = upto; frozen table has no `late_spent_b`); done final → `closingLine(e, "target")` (n = 0); ended final → `stopped_b` (n = upto).
  */
-function refusedLine(e: Pick<ErrandRow, "state" | "provisional" | "fuse">, kind: "final" | "late", upto: number): { code: LineCode; n: number } {
+function refusedLine(e: Pick<ErrandRow, "state" | "provisional" | "fuse">, side: Side, kind: "final" | "late", upto: number): { code: LineCode; n: number } {
+  if (side === "target") {
+    if (kind === "late") return { code: "stopped_b", n: upto };
+    return e.state === "done" ? { code: closingLine(e, "target"), n: 0 } : { code: "stopped_b", n: upto };
+  }
   if (kind === "late") return { code: "late_spent", n: upto };
-  // (R4, carried K2: a settled thread closes with the RECORDED cause of its settling — `closingLine` — never `done` for a provisional or a
-  // fuse ending.)
-  return e.state === "done" ? { code: closingLine(e), n: 0 } : { code: "unavailable_self", n: upto };
+  return e.state === "done" ? { code: closingLine(e, "initiator"), n: 0 } : { code: "unavailable_self", n: upto };
 }
 
 /**
- * Milestone 2 (R4, carried K2; D2, D3, §4): the line A's thread closes with once it SETTLED (`done`), chosen from the cause the settling
- * recorded on the row: provisionally (the grace, two unanswered consultations) `provisional`; by the far fuse `fuse_turns` / `fuse_hours`;
- * otherwise — a confident `done`/`circles`, or milestone 1's cap — `done`. At milestone 1 nothing records either: always `done`.
+ * Milestone 2 (R4, carried K2; R5 W7; D2, D3, §4): the line `side`'s thread closes with once it SETTLED (`done`), chosen from the cause
+ * the settling recorded on the row: by the far fuse `fuse_turns` / `fuse_hours` (both sides); provisionally `provisional` (A) /
+ * `provisional_b` (B); otherwise `done` (A) / `done_b` (B). At milestone 1 nothing records either: always `done` for initiator.
  */
-export function closingLine(e: Pick<ErrandRow, "provisional" | "fuse">): LineCode {
+export function closingLine(e: Pick<ErrandRow, "provisional" | "fuse">, side: Side = "initiator"): LineCode {
   if (e.fuse === "turns") return "fuse_turns";
   if (e.fuse === "hours") return "fuse_hours";
+  if (side === "target") return e.provisional ? "provisional_b" : "done_b";
   return e.provisional ? "provisional" : "done";
 }
 
 /**
- * R1S, R2S (migration 082: a report obligation ends only by its report or a TOLD refusal): X's obligation of `kind` on errand `e` recorded
- * refused, naming the line that tells A (`line`: else `refusedLine`'s), written for its delivery key — one try more. The refusal is NOT its
- * discharge (R2S, D2): the obligation stays, refused (no run takes it), until that line is STORED in A's chat — the delivery's transaction
- * discharges it (`refusal_line_id`) and, for a late one, derives what B said past its endpoint (deliver.ts `storeDelivery`). Refused
- * before (the owner's press of a refused final, run and refused again — told already or not yet): one try more and no new line. Its row,
- * when it is not there (a ticket queued as milestone 1 queued it, `from`), is written from that run — kind, revision, endpoint
- * (`RUN_ENDPOINT`). Nothing once X's final is written, for a late one whose obligation at that endpoint is discharged already, nor for a run
- * that is no report of X's on this errand. The caller holds the errand's row. True iff refused now.
+ * R1S, R2S, R5 (migration 082: a report obligation ends only by its report or a TOLD refusal): `side`'s obligation of `kind` on errand `e`
+ * recorded refused, naming the line that tells its owner (`line`: else `refusedLine`'s), written for its delivery key — one try more.
+ * Discharged in the transaction that STORES that line in the owner's chat (deliver.ts `storeDelivery`). Refused before: one try more and no
+ * new line. The caller holds the errand's row. True iff refused now.
  */
-async function refuseTold(t: Tx, e: ErrandRow, kind: "final" | "late", o: { from?: string; line?: (owedKey: string) => Promise<string> } = {}): Promise<boolean> {
-  if (kind === "final" && ((await t.query("select 1 from errand_reports where errand_id = $1 and side = 'initiator' and kind = 'final'", [e.id])).rowCount ?? 0) > 0) return false;
-  // (A final: its one row, told or not — a refused final discharged by its told line is no longer owed, and refused all the same. A late
-  // one: the one owed.)
+async function refuseTold(
+  t: Tx,
+  e: ErrandRow,
+  kind: "final" | "late",
+  o: { side?: Side; from?: string; line?: (owedKey: string, upto: number) => Promise<string> } = {},
+): Promise<boolean> {
+  const side: Side = o.side ?? "initiator";
+  if (kind === "final" && ((await t.query("select 1 from errand_reports where errand_id = $1 and side = $2 and kind = 'final'", [e.id, side])).rowCount ?? 0) > 0) return false;
   const row = await t.query<{ id: string; refused: boolean; upto: string | null; named: boolean }>(
     `select id, refused_at is not null as refused, upto_seq::text as upto, report_id is not null as named
-       from ${kind === "final" ? "errand_obligations" : "errand_owed"} where errand_id = $1 and side = 'initiator' and kind = $2`,
-    [e.id, kind],
+       from ${kind === "final" ? "errand_obligations" : "errand_owed"} where errand_id = $1 and side = $2 and kind = $3`,
+    [e.id, side, kind],
   );
   const at = row.rows[0];
-  // (R2 fix round 2, F1: its report written — named, its message on its way to A — it is no refusal's: it goes when that message is stored.)
   if (at?.named === true) return false;
   if (at?.refused === true) {
     await t.query("update errand_obligations set tries = tries + 1 where id = $1", [at.id]);
     return false;
   }
-  // The endpoint it is refused at: its row's; a row with none (milestone 1's shape) or no row, the run's (`RUN_ENDPOINT`).
   let upto = at?.upto ?? null;
   if (upto === null && o.from !== undefined) {
     const r = await t.query<{ upto: string | null }>(
       `select (${RUN_ENDPOINT})::text as upto from agent_runs r join errands e on e.id = r.errand_id
-        where r.id = $1 and r.errand_id = $2 and r.agent_id = e.initiator_id and r.errand_step = 'report' and r.errand_report = $3`,
-      [o.from, e.id, kind],
+        where r.id = $1 and r.errand_id = $2 and r.agent_id = case when $4 = 'initiator' then e.initiator_id else e.target_id end
+          and r.errand_step = 'report' and r.errand_report = $3`,
+      [o.from, e.id, kind, side],
     );
     upto = r.rows[0]?.upto ?? null;
   }
-  // (A row with no endpoint and no run — milestone 1's shape: a final its frozen `end_seq`, a late one S's last seq.)
   if (upto === null && at !== undefined) {
     upto =
       kind === "final"
@@ -1144,9 +1272,8 @@ async function refuseTold(t: Tx, e: ErrandRow, kind: "final" | "late", o: { from
         : (await t.query<{ s: string }>("select coalesce(max(seq), 0)::text as s from messages where conversation_id = $1", [e.conversationId])).rows[0]!.s;
   }
   if (upto === null) return false;
-  const key = owedKey(e.id, "initiator", kind, Number(upto));
+  const key = owedKey(e.id, side, kind, Number(upto));
   if (at === undefined) {
-    // (R2S: the obligation of this key ended already — its report or its told refusal stored: a refused one counts a try, nothing more.)
     const ended = await t.query<{ id: string; refused: boolean }>("select id, refused_at is not null as refused from errand_obligations where delivery_key = $1", [key]);
     const was = ended.rows[0];
     if (was !== undefined) {
@@ -1154,66 +1281,58 @@ async function refuseTold(t: Tx, e: ErrandRow, kind: "final" | "late", o: { from
       return false;
     }
   }
-  const told = refusedLine(e, kind, Number(upto));
-  // (C1, R2S: the line is written FOR this obligation — its delivery key on the line — and the refusal names it.)
-  const line = o.line ? await o.line(key) : await lineTo(t, e, told.code, told.n, key);
+  const told = refusedLine(e, side, kind, Number(upto));
+  const line = o.line ? await o.line(key, Number(upto)) : await lineTo(t, e, side, told.code, told.n, key);
   if (at !== undefined) {
     await t.query("update errand_obligations set refused_at = now(), tries = tries + 1, line_id = $2, upto_seq = coalesce(upto_seq, $3::bigint) where id = $1", [at.id, line, upto]);
   } else {
     await t.query(
       `insert into errand_obligations (errand_id, side, kind, revision, upto_seq, tries, refused_at, line_id)
-       select r.errand_id, 'initiator', r.errand_report, r.errand_revision, $3::bigint, 1, now(), $4 from agent_runs r where r.id = $1 and r.errand_id = $2`,
-      [o.from, e.id, upto, line],
+       select r.errand_id, $5, r.errand_report, r.errand_revision, $3::bigint, 1, now(), $4 from agent_runs r where r.id = $1 and r.errand_id = $2`,
+      [o.from, e.id, upto, line, side],
     );
   }
   return true;
 }
 
 /**
- * Fix round 2 (the one rule: a report obligation goes only with its post or a RECORDED REFUSAL THAT TELLS ITS OWNER), R1S: X's final or late
- * report run `run` that cannot be made is recorded refused on its obligation with the line that tells A (`refuseTold`: the trigger of
- * migration 082 refuses a refusal naming no line); the sweep and `takeOwed` never run a refused obligation. Nothing once X's final is
- * written; a refusal of a refused one counts a try and tells nothing new. A late one refused: B's words past it re-derived (`late`, S2).
+ * Fix round 2, R1S, R5: a party's final or late report run `run` that cannot be made is recorded refused on its obligation with the line
+ * that tells its owner (`refuseTold`).
  */
-export async function refuseReport(t: Tx, e: ErrandRow, run: { id: string; report: "final" | "late" }, _late?: LateCtx): Promise<void> {
-  await refuseTold(t, e, run.report, { from: run.id });
+export async function refuseReport(t: Tx, e: ErrandRow, run: { id: string; report: "final" | "late"; side?: Side }, _late?: LateCtx): Promise<void> {
+  await refuseTold(t, e, run.report, { side: run.side ?? "initiator", from: run.id });
 }
 
 /**
- * Fix round 2, R1S: every final or late report errand `e` owes X and no run can make now (its Agent paused or deleted, a switch off, its
- * access ended) recorded refused where it stands (its endpoint and revision kept, one try more), each told by its own line (`refuseTold`).
- * The caller holds the errand's row. None of it is dropped: a refused final waits for its owner's press.
+ * Fix round 2, R1S, R5: every final or late report errand `e` owes `side` (default `"initiator"`, preserving pre-R5 sweep callers; `"target"`
+ * or `"both"` for R5/S6) and no run can make now recorded refused where it stands, each told by its own line (`refuseTold`).
  */
-export async function refuseReports(t: Tx, e: ErrandRow, _late?: LateCtx): Promise<void> {
-  const { rows } = await t.query<{ kind: "final" | "late" }>(
-    "select kind from errand_owed where errand_id = $1 and side = 'initiator' and kind in ('final', 'late') and refused_at is null and report_id is null order by kind",
-    [e.id],
+export async function refuseReports(t: Tx, e: ErrandRow, _late?: LateCtx, side: Side | "both" = "initiator"): Promise<void> {
+  const { rows } = await t.query<{ side: Side; kind: "final" | "late" }>(
+    `select side, kind from errand_owed
+      where errand_id = $1 and ${side === "both" ? "side in ('initiator', 'target')" : "side = $2"}
+        and kind in ('final', 'late') and refused_at is null and report_id is null
+      order by side, kind`,
+    side === "both" ? [e.id] : [e.id, side],
   );
-  for (const r of rows) await refuseTold(t, e, r.kind);
+  for (const r of rows) await refuseTold(t, e, r.kind, { side: r.side });
 }
 
 /**
- * SQL (`errands e`): X still has a report on its way whose DISCHARGE derives B's words past its endpoint (engine.ts `deriveLate`, read
- * against the cutoff those words were written under, `listening_until`) — a late one owed (refused or not: its told line not stored yet),
- * or a final whose report is written and not yet in A's chat (R2S: a discharge happens where its report's message or its refusal's line
- * is STORED, deliver.ts `storeDelivery`). While one stands the listening cutoff is kept (sweep.ts `stopListening`, `closeReports`).
+ * SQL (`errands e`): either side still has a report on its way whose DISCHARGE derives the other owner's words past its endpoint (engine.ts
+ * `deriveLate`, read against the cutoff those words were written under, `listening_until`) — a late one owed (refused or not: its told line
+ * not stored yet), or a final whose report is written and not yet in its owner's chat. While one stands the listening cutoff is kept.
  */
-export const DERIVES_LATER = `exists (select 1 from errand_owed o where o.errand_id = e.id and o.side = 'initiator'
+export const DERIVES_LATER = `exists (select 1 from errand_owed o where o.errand_id = e.id and o.side in ('initiator', 'target')
   and (o.kind = 'late' or (o.kind = 'final' and o.report_id is not null)))`;
 
 /**
- * C2 (R1S review: a discharge keeps the listening cutoff it needs), R2S (D3): a `done` errand `e` whose access ended — every report X owes
- * and nobody wrote refused with its line (`refuseReports`) — stops listening: no later message of B's owes a report. Each such obligation
- * is discharged, and a late one's later words derived, only where its line (or a written report's message) is stored in A's chat
- * (deliver.ts `storeDelivery`), against the cutoff those words were written under. So while one of them stands (`DERIVES_LATER`) the
- * listening is not cleared but HELD AT NOW (`least`: a cutoff already past stays as it was): every word written while it listened stays
- * readable for that derivation, and none written later is owed (every arrival reads `listening_until > now()`). With none standing it is
- * cleared, as before. The sweep clears a held cutoff once nothing stands (sweep.ts `stopListening`). The caller holds the errand's row.
- * R3, carried K3 (R2S review, D3): "now" is the clock read HERE, after the errand's row is held (`clock_timestamp()`), never the
- * transaction's start (`now()`): words B posted and committed after this transaction began but before it took the row are inside.
+ * C2 (R1S review), R2S (D3), R3 (K3), R5: a `done` errand `e` whose access ended — every report `side` owes refused with its line
+ * (`refuseReports`) — stops listening, holding `listening_until` at `clock_timestamp()` while anything whose discharge derives stands
+ * (`DERIVES_LATER`). The caller holds the errand's row.
  */
-async function closeReports(t: Tx, e: ErrandRow, late?: LateCtx): Promise<void> {
-  await refuseReports(t, e, late);
+async function closeReports(t: Tx, e: ErrandRow, late?: LateCtx, side: Side = "initiator"): Promise<void> {
+  await refuseReports(t, e, late, side);
   await t.query(
     `update errands e set listening_until = case when e.listening_until is not null and ${DERIVES_LATER} then least(e.listening_until, clock_timestamp()) end where e.id = $1`,
     [e.id],
@@ -1221,10 +1340,10 @@ async function closeReports(t: Tx, e: ErrandRow, late?: LateCtx): Promise<void> 
 }
 
 /**
- * Milestone 2 (R1, D12): the next page of the report obligation whose page run `runId` posted — a run of the same kind, Agent, owner,
+ * Milestone 2 (R1, R5; D12): the next page of the report obligation whose page run `runId` posted — a run of the same kind, Agent, owner,
  * caller and lane (the owner's own press stays the owner's own), the same endpoint (`covers_seq`) and revision, queued in this transaction
  * (its page begins where `runId`'s ended: loaders.ts `pageBefore`). Only while its errand still runs it (a final: `done` or `ended`; a late:
- * `done`), its side's final not written, and that Agent has no run in S (the run that ended was its one). Null otherwise.
+ * `done`; Y's across owners only), its side's final not written, and that Agent has no run in S. Null otherwise.
  */
 async function nextPage(t: Tx, runId: string): Promise<QueuedTurn | null> {
   const { rows } = await t.query<RunRow & { owner_id: string; conversation_id: string; errand_id: string; errand_report: "final" | "late" }>(
@@ -1234,8 +1353,11 @@ async function nextPage(t: Tx, runId: string): Promise<QueuedTurn | null> {
             o.asker_ids, o.errand_id, 'report', o.errand_report, null, o.errand_revision, null
        from agent_runs o join errands e on e.id = o.errand_id
       where o.id = $1 and o.errand_step = 'report' and o.errand_report in ('final', 'late')
+        and (o.agent_id = e.initiator_id or (o.agent_id = e.target_id and e.owner_id <> e.target_owner_id))
         and (e.state = 'done' or (e.state = 'ended' and o.errand_report = 'final'))
-        and not exists (select 1 from errand_reports p where p.errand_id = e.id and p.side = 'initiator' and p.kind = 'final' and o.errand_report = 'final')
+        and not exists (select 1 from errand_reports p
+                         where p.errand_id = e.id and p.side = case when o.agent_id = e.initiator_id then 'initiator' else 'target' end
+                           and p.kind = 'final' and o.errand_report = 'final')
         and not exists (select 1 from agent_runs a where a.agent_id = o.agent_id and a.conversation_id = o.conversation_id and a.status in ('queued', 'running'))
      returning ${RUN_COLUMNS}, r.owner_id, r.conversation_id, r.errand_id, r.errand_report`,
     [runId],

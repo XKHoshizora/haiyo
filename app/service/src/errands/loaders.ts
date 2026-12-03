@@ -1,9 +1,10 @@
 import { stayOf } from "../agents/summary/store.ts";
 import type { Queryable } from "../db.ts";
 import { cutToWeight, lastToWeight, weight } from "../metering/tokens.ts";
+import { handleOf } from "../principals/store.ts";
 import { disclosedSet } from "./store.ts";
 import { withoutLinksAndCalls, withoutQuoted } from "./text.ts";
-import type { Disclosed } from "./types.ts";
+import type { Disclosed, Side } from "./types.ts";
 
 /**
  * Errands (托办), lane B: what a run of an errand is given to read (docs/design/2026-11-28-errands-plan.md, B4a, B9; v2 §3.2, §3.5). SQL
@@ -134,17 +135,29 @@ export async function initiatorSince(q: Queryable, errandId: string): Promise<nu
   return prev.rows[0] ? Number(prev.rows[0].since) : null;
 }
 
-/**
- * Milestone 2 (R1; fix round 1, findings 6 and 7): how far the initiator's reports cover, once reports go by obligation — the GREATEST
- * endpoint of its reports (`reportEndSql`), never below its errand's frozen `end_seq` once one stands (a final covers the thread to it, and a
- * late report only what came after: also while X's final is refused and not written yet). A final the owner asks for after a late report
- * is written after it with a lower endpoint: it never rewinds where the next late report reads from. Null with neither.
- */
-export async function coveredSince(q: Queryable, errandId: string): Promise<number | null> {
-  const { rows } = await q.query<{ since: string | null }>(
-    `select greatest(e.end_seq, (select max(${reportEndSql("p")}) from errand_reports p where p.errand_id = e.id and p.side = 'initiator'))::text as since
-       from errands e where e.id = $1`,
+/** Where the target's latest report ended (`reportEndSql`); null when Y has written none. */
+export async function targetSince(q: Queryable, errandId: string): Promise<number | null> {
+  const prev = await q.query<{ since: string }>(
+    `select ${reportEndSql("p")}::text as since
+       from errands e join errand_reports p on p.errand_id = e.id and p.side = 'target'
+      where e.id = $1
+      order by p.n desc limit 1`,
     [errandId],
+  );
+  return prev.rows[0] ? Number(prev.rows[0].since) : null;
+}
+
+/**
+ * Milestone 2 (R1, R5; fix round 1, findings 6 and 7): how far `side`'s reports cover, once reports go by obligation — the GREATEST
+ * endpoint of its reports (`reportEndSql`), never below its errand's frozen `end_seq` once one stands (a final covers the thread to it, and a
+ * late report only what came after: also while the side's final is refused and not written yet). A final the owner asks for after a late
+ * report is written after it with a lower endpoint: it never rewinds where the next late report reads from. Null with neither.
+ */
+export async function coveredSince(q: Queryable, errandId: string, side: Side = "initiator"): Promise<number | null> {
+  const { rows } = await q.query<{ since: string | null }>(
+    `select greatest(e.end_seq, (select max(${reportEndSql("p")}) from errand_reports p where p.errand_id = e.id and p.side = $2))::text as since
+       from errands e where e.id = $1`,
+    [errandId, side],
   );
   const since = rows[0]?.since ?? null;
   return since === null ? null : Number(since);
@@ -232,11 +245,77 @@ export interface ReportRange {
   maxWeight: number;
 }
 
+/** What `loadEndReport` read (milestone 2, R5; D12; v2 §3.6): Y's report input — the thread only, labels reversed, never `disclosedSet`. */
+export interface EndReportLoad {
+  /** Who X (the asking Agent) and A (the asking owner) are — from `errands` + `principals`, never `disclosedSet`. */
+  from: { name: string; handle: string; owner: string };
+  /** One page of this errand's thread, oldest first, labels from Y's perspective (`you` = Y, `them` = X, `your_owner` = B, `their_owner` = A). */
+  thread: ReportTurn[];
+  /** Where the target's latest report ended (`reportEndSql`); null when Y has written none. */
+  since: number | null;
+  /** The highest seq such that every message of the range up to it was given (`reportPage`'s rule). */
+  endpoint: number;
+  /** Nothing readable is left of the range after `endpoint` (then `endpoint` is `upTo`) — this page is the report's last. */
+  last: boolean;
+  /** This page ends inside the message just after `endpoint` (too heavy alone), having given its cleaned text up to this many characters; null otherwise. */
+  cut: number | null;
+}
+
+/** What `loadEndReport` is asked for: an errand's Y report (`final` or `late`), one page of its whole range up to `upTo` to `maxWeight`. */
+export interface EndReportRange {
+  errandId: string;
+  conversationId: string;
+  upTo: number;
+  maxWeight: number;
+  after: number | null;
+  from?: number | null;
+}
+
+/**
+ * Milestone 2, R5 (D12; v2 §3.6): Y's report input — and NOTHING else: who X (the asking Agent) and A (its owner) are, and one page of
+ * THIS errand's thread (`IN_THREAD`, `READABLE`, through `withoutLinksAndCalls`) after `o.after` (null: from the opening; a late report:
+ * after `coveredSince("target")`; a later page: `pageBefore`) up to `o.upTo`, oldest first to `o.maxWeight`, with LABELS REVERSED from Y's
+ * perspective (`you` = Y, `them` = X, `your_owner` = B, `their_owner` = A). NEVER reads `disclosedSet`, A's or B's notes, A's instructions,
+ * `opening_text`, hearsay, summaries, replays, files or other conversations. SQL only; nothing logged.
+ */
+export async function loadEndReport(q: Queryable, o: EndReportRange): Promise<EndReportLoad> {
+  const head = await q.query<{ x: string; x_handle: string; a: string }>(
+    `select coalesce(e.initiator_name, px.display_name) as x, ${handleOf("px")} as x_handle,
+            coalesce(e.owner_name, pa.display_name) as a
+       from errands e
+       join principals px on px.id = e.initiator_id
+       join principals pa on pa.id = e.owner_id
+      where e.id = $1`,
+    [o.errandId],
+  );
+  const h = head.rows[0];
+  if (!h) throw new Error("errands: no such errand");
+  const since = await targetSince(q, o.errandId);
+  const page = await reportPage(q, {
+    errandId: o.errandId,
+    conversationId: o.conversationId,
+    side: "target",
+    upTo: o.upTo,
+    maxWeight: o.maxWeight,
+    after: o.after,
+    from: o.from ?? null,
+  });
+  return { from: { name: h.x, handle: h.x_handle, owner: h.a }, since, ...page };
+}
+
 /** A page of a report's range (`reportPage`): its messages, the endpoint of what it gave, whether it is the range's last. */
 type Page = Pick<ReportLoad, "thread" | "endpoint" | "last" | "cut">;
 
+/** SQL: sender label of message `m` from `side`'s perspective (X's vs Y's reversed labels, D12). */
+const whoSql = (side: Side): string =>
+  side === "initiator"
+    ? `case when m.sender_id = e.initiator_id then 'you' when m.sender_id = e.target_id then 'them'
+            when m.sender_id = e.owner_id then 'your_owner' else 'their_owner' end`
+    : `case when m.sender_id = e.target_id then 'you' when m.sender_id = e.initiator_id then 'them'
+            when m.sender_id = e.target_owner_id then 'your_owner' else 'their_owner' end`;
+
 /**
- * Milestone 2 (R1; D12, "the whole outcome, paged"): ONE page of report range `o` — the thread's readable messages (as milestone 1 reads
+ * Milestone 2 (R1, R5; D12, "the whole outcome, paged"): ONE page of report range `o` — the thread's readable messages (as milestone 1 reads
  * them: `READABLE`, `IN_THREAD`, through `withoutLinksAndCalls`) after `o.after` (null: from the errand's opening) up to `o.upTo`, oldest
  * first, until their weight reaches `o.maxWeight`. `endpoint` never passes a message the page was not given; `last` when nothing readable
  * is left after it to `upTo` (then the endpoint is `upTo`: the report covers its whole range). Read in batches, so no row cap cuts a range.
@@ -244,7 +323,10 @@ type Page = Pick<ReportLoad, "thread" | "endpoint" | "last" | "cut">;
  * weight (`cut`: how far, its endpoint just before it), the next page on from there (`o.from`), until its end. (A message is at most
  * `MESSAGE_TEXT_MAX` characters; past `CUT_MAX`, should one ever be longer, the rest of it is passed over.)
  */
-async function reportPage(q: Queryable, o: ReportRange & { after: number | null; from?: number | null }): Promise<Page> {
+async function reportPage(
+  q: Queryable,
+  o: { errandId: string; conversationId: string; side: Side; upTo: number; maxWeight: number; after: number | null; from?: number | null },
+): Promise<Page> {
   const BATCH = 200;
   const thread: ReportTurn[] = [];
   let used = 0;
@@ -253,8 +335,7 @@ async function reportPage(q: Queryable, o: ReportRange & { after: number | null;
   for (;;) {
     const { rows } = await q.query<{ seq: string; who: ReportTurn["from"]; text: string | null; caption: boolean }>(
       `select m.seq::text as seq, m.body ->> 'text' as text, m.kind = 'file' as caption,
-              case when m.sender_id = e.initiator_id then 'you' when m.sender_id = e.target_id then 'them'
-                   when m.sender_id = e.owner_id then 'your_owner' else 'their_owner' end as who
+              ${whoSql(o.side)} as who
          from errands e
          join messages m on m.conversation_id = e.conversation_id
         where e.id = $1 and m.conversation_id = $2 and m.seq <= $3 and ($4::bigint is null or m.seq > $4::bigint)
@@ -298,7 +379,7 @@ async function reportPage(q: Queryable, o: ReportRange & { after: number | null;
 }
 
 /** Whether report range `o` holds a readable message with something in it after `seq` (to `o.upTo`): `reportPage`'s reading. */
-async function readableAfter(q: Queryable, o: ReportRange, seq: number): Promise<boolean> {
+async function readableAfter(q: Queryable, o: { errandId: string; conversationId: string; upTo: number }, seq: number): Promise<boolean> {
   let after = seq;
   for (;;) {
     const { rows } = await q.query<{ seq: string; text: string | null }>(
@@ -342,21 +423,22 @@ export async function pageBefore(q: Queryable, runId: string): Promise<{ after: 
 }
 
 /**
- * R1S (S2: late obligations are derived, never merged): whether errand `errandId`'s thread holds words of B's (the target's owner, across
- * owners: `lateMessage`'s writer of a late one) that no report covers — past `after` (the endpoint of the late obligation just discharged;
- * null: none) and past what the reports cover (`coveredSince`) — written while the thread listened (`created_at` at or before
- * `listening_until`; a thread that stopped listening, `null`, has none), readable as a report reads them (`READABLE`, `IN_THREAD`, a cleaned
- * text not empty).
+ * R1S (S2: late obligations are derived, never merged), R5 (both sides): whether errand `errandId`'s thread holds words of the OTHER
+ * owner (`target_owner_id` B for `side` `"initiator"`, `owner_id` A for `side` `"target"`, across owners: `lateMessage`'s writer of a late
+ * one) that no report of `side` covers — past `after` (the endpoint of the late obligation just discharged; null: none) and past what
+ * `side`'s reports cover (`coveredSince`) — written while the thread listened (`created_at` at or before `listening_until`; a thread that
+ * stopped listening, `null`, has none), readable as a report reads them (`READABLE`, `IN_THREAD`, a cleaned text not empty).
  */
-export async function unreportedSpeech(q: Queryable, errandId: string, after: number | null): Promise<boolean> {
-  const covered = await coveredSince(q, errandId);
+export async function unreportedSpeech(q: Queryable, errandId: string, after: number | null, side: Side = "initiator"): Promise<boolean> {
+  const covered = await coveredSince(q, errandId, side);
+  const writer = side === "initiator" ? "e.target_owner_id" : "e.owner_id";
   let from = Math.max(after ?? -1, covered ?? -1);
   for (;;) {
     const { rows } = await q.query<{ seq: string; text: string | null }>(
       `select m.seq::text as seq, m.body ->> 'text' as text
          from errands e
          join messages m on m.conversation_id = e.conversation_id
-        where e.id = $1 and m.seq > $2::bigint and e.owner_id <> e.target_owner_id and m.sender_id = e.target_owner_id
+        where e.id = $1 and m.seq > $2::bigint and e.owner_id <> e.target_owner_id and m.sender_id = ${writer}
           and m.created_at <= e.listening_until
           and nullif(btrim(m.body ->> 'text'), '') is not null
           and ${READABLE("m")}
@@ -372,15 +454,18 @@ export async function unreportedSpeech(q: Queryable, errandId: string, after: nu
 }
 
 /**
- * Fix round 4, items 4 and 5: whether the initiator's thread still holds something to read past its latest report's endpoint (none
- * written: from the opening) — a message of the thread whose cleaned text is not empty, in what the run that just ended was to cover
- * (`upTo`: a part it was not given) or, while the thread still listens, after it (a message that came while that run was queued or
- * running and was not owed then: e.g. behind an empty late run that was counted against the cap). By the same reading as `loadReport`, so
- * what it finds a next report is given.
+ * Fix round 4, items 4 and 5 (and R5 for `side: "target"`): whether `side`'s thread still holds something to read past its latest report's
+ * endpoint (none written: from the opening) — a message of the thread whose cleaned text is not empty, in what the run that just ended was
+ * to cover (`upTo`: a part it was not given) or, while the thread still listens, after it (a message that came while that run was queued or
+ * running and was not owed then: e.g. behind an empty late run that was counted against the cap). By the same reading as `loadReport` /
+ * `loadEndReport`, so what it finds a next report is given. For `side: "target"`, only A's own words across owners (B never needs Y to
+ * relay B's own words).
  */
-export async function unreadInThread(q: Queryable, o: { errandId: string; upTo: number; byObligation?: boolean }): Promise<boolean> {
+export async function unreadInThread(q: Queryable, o: { errandId: string; upTo: number; byObligation?: boolean; side?: Side }): Promise<boolean> {
+  const side = o.side ?? "initiator";
   // (By obligation, fix round 1: past what the reports cover, `coveredSince`.)
-  const since = o.byObligation === true ? await coveredSince(q, o.errandId) : await initiatorSince(q, o.errandId);
+  const since = o.byObligation === true ? await coveredSince(q, o.errandId, side) : side === "initiator" ? await initiatorSince(q, o.errandId) : await targetSince(q, o.errandId);
+  const onlyOtherOwner = side === "target" ? " and e.owner_id <> e.target_owner_id and m.sender_id = e.owner_id" : "";
   let after = since;
   for (;;) {
     const { rows } = await q.query<{ seq: string; text: string | null }>(
@@ -389,7 +474,7 @@ export async function unreadInThread(q: Queryable, o: { errandId: string; upTo: 
          join messages m on m.conversation_id = e.conversation_id
         where e.id = $1 and ($2::bigint is null or m.seq > $2::bigint)
           and (m.seq <= $3 or coalesce(e.listening_until > now(), false))
-          and nullif(btrim(m.body ->> 'text'), '') is not null
+          and nullif(btrim(m.body ->> 'text'), '') is not null${onlyOtherOwner}
           and ${READABLE("m")}
           and ${IN_THREAD("m")}
         order by m.seq
