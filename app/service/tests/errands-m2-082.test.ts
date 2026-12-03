@@ -75,6 +75,12 @@ async function m1StartUp(): Promise<() => Promise<void>> {
   if (!existsSync(join(root, "app", "service", "src", "agents", "port-impl.ts"))) {
     mkdirSync(root, { recursive: true });
     const repo = execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: here, encoding: "utf8" }).trim();
+    // A shallow checkout (the cloud's) does not hold milestone 1's commit: it is fetched by its id, alone.
+    try {
+      execFileSync("git", ["cat-file", "-e", `${M1_COMMIT}^{commit}`], { cwd: repo, stdio: "ignore" });
+    } catch {
+      execFileSync("git", ["fetch", "--quiet", "--depth=1", "origin", M1_COMMIT], { cwd: repo });
+    }
     execFileSync("git", ["archive", "--format=tar", "-o", join(root, "m1.tar"), M1_COMMIT, "app/service/src"], { cwd: repo });
     // Relative names only: Git's tar and Windows' tar both read them (a drive letter is a remote host to one of them).
     execFileSync("tar", ["-xf", "m1.tar"], { cwd: root });

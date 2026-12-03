@@ -154,7 +154,8 @@ alter table errand_deliveries alter column n type bigint;
 -- revision or fixed endpoint, a report or line taken back or swapped, a refusal naming no line or another obligation's, a discharge without
 -- its stored evidence or with another key — is refused ("a report obligation ends only by its report or a told refusal"). A row that
 -- BECOMES one (its endpoint fixed, or its kind changed, in an update) is checked the same way in that update. TRUNCATE of the table is
--- refused outright, by a statement trigger, whatever names it (a trigger cannot tell a harness's clean-up from any other statement).
+-- refused by a statement trigger, whatever names it, while it holds any report obligation (a trigger cannot tell a harness's clean-up from
+-- any other statement); empty of them, it loses nothing: a suite's reset deletes its errands first (their cascade), then truncates.
 create function errand_owed_key(p_errand uuid, p_side text, p_kind text, p_upto bigint) returns text language sql immutable parallel safe as $$
   select case when p_kind in ('final', 'late') and p_upto is not null
               then 'errand:' || p_errand::text || ':report:' || p_side || '-' || p_kind || ':' || p_upto::text end
@@ -280,7 +281,10 @@ create trigger errand_owed_told before insert on errand_obligations
   execute function errand_owed_discharge();
 create function errand_owed_truncate() returns trigger language plpgsql as $$
 begin
-  raise exception 'a report obligation ends only by its report or a told refusal';
+  if exists (select 1 from errand_obligations where kind in ('final', 'late')) then
+    raise exception 'a report obligation ends only by its report or a told refusal';
+  end if;
+  return null;
 end $$;
 create trigger errand_owed_truncate before truncate on errand_obligations for each statement execute function errand_owed_truncate();
 -- R3, carried K2 (R2S review, D2): the evidence a discharge was checked against stays what it was. ONE STORED CHAT MESSAGE IS THE MESSAGE

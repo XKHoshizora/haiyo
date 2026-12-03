@@ -163,6 +163,9 @@ async function freshDatabase() {
     const { rows } = await client.query(
       "select format('%I.%I', schemaname, tablename) as t from pg_tables where schemaname = 'public' and tablename <> 'pgmigrations'",
     );
+    // Migration 082 refuses a TRUNCATE that reaches report obligations (errands' milestone 2): the errands go first, by DELETE — their
+    // obligations with them, by the errand's own cascade — and the emptied table then truncates with the rest.
+    if (rows.some((r) => r.t === "public.errands")) await client.query("delete from errands");
     if (rows.length > 0) await client.query(`truncate ${rows.map((r) => r.t).join(", ")} restart identity cascade`);
   } finally {
     await client.end();
