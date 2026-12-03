@@ -1892,7 +1892,7 @@ describe("R2, carried C1; R2S: the table accepts as discharge only a pointer to 
     ).rejects.toThrow(refusal);
   });
 
-  test("TRUNCATE is refused outright — of the table or by any cascade; a DELETE of an obligation, owed or discharged, is refused but for its errand's own cascade (R2S, D1)", async () => {
+  test("TRUNCATE is refused while the table holds a report obligation — of the table or by any cascade; a DELETE of an obligation, owed or discharged, is refused but for its errand's own cascade (R2S, D1)", async () => {
     const { t0, owedId } = await owedFinal("c1trunc");
     await expect(db.query("truncate errand_obligations")).rejects.toThrow(refusal);
     await expect(db.query("truncate errand_obligations cascade")).rejects.toThrow(refusal);
@@ -1910,8 +1910,8 @@ describe("R2, carried C1; R2S: the table accepts as discharge only a pointer to 
       await t.query("delete from errands where id = $1", [t0.errand.id]);
     });
     expect(await rows(t0.errand.id)).toEqual([]);
-    // An empty table is no exception either.
-    await expect(db.query("truncate errand_obligations")).rejects.toThrow(refusal);
+    // (A table that holds NO report obligation may be truncated: the browser suite's reset deletes its errands, then truncates — its start
+    // is that case's test, app/web/e2e/support/system.mjs. Other tests' obligations stand in this table, so it is not tried here.)
   });
 
   test("the told refusals the engine writes name a line written for that obligation's key, and are discharged by it only once it is stored (R2S, D2)", async () => {
