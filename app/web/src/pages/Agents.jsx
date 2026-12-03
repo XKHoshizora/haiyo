@@ -129,6 +129,30 @@ function connectionRefusal(error) {
 }
 
 /**
+ * What a confirmed re-pair tells of the Agent's `external`: bound to this machine, and the product's self-check read on it
+ * (`form`, `formWhy`, `billingSeen`, `version`, `processor`). Fields the old machine held that this self-check did not supply
+ * (`online`, old `formWhy`, old `billingSeen`, old `version`, old `processor`) are cleared rather than carried over (W1/W2 finishing, B / #1).
+ */
+function repairedExternal(machine, found) {
+  const f = found && typeof found === "object" ? found : null;
+  return {
+    bound: true,
+    online: null,
+    ...(typeof machine === "string" && machine !== "" ? { machine } : {}),
+    ...(f
+      ? {
+          ...(typeof f.form === "string" && f.form !== "" ? { form: f.form } : {}),
+          formWhy: typeof f.formWhy === "string" && f.formWhy !== "" ? f.formWhy : null,
+          billingSeen: typeof f.billingSeen === "string" ? f.billingSeen : null,
+          version: typeof f.version === "string" && f.version !== "" ? f.version : null,
+          processor: Object.hasOwn(f, "processor") ? f.processor : undefined,
+          ...(typeof f.route === "string" ? { route: f.route } : {}),
+        }
+      : {}),
+  };
+}
+
+/**
  * The 连接 card of my external Agent (§8.4): product and version, route, the device (or 「托管在 {公司}」), 已连接 / 未连接 and 在线 / 不在线,
  * the form and why (a reduced form with §4.5's 仅主人 line), 付费方式 declared and seen (§8.2's line when they disagree), 定时处理 (local, full
  * form, not Antigravity: at most four times a day, with §8.3's line), Grok's doorbell key (set or not, never shown; 更换), 断开 (asked first),
@@ -284,10 +308,10 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
           agentId={agent.id}
           routes={connect}
           pollMs={pollMs}
-          onPaired={({ machine }) => {
+          onPaired={({ machine, found }) => {
             setOpen(null);
             setSaid({ tone: "status", text: CONNECTION_COPY.reconnected(machine) });
-            confirmed({ bound: true, ...(typeof machine === "string" && machine !== "" ? { machine } : {}) });
+            confirmed(repairedExternal(machine, found));
           }}
         />
       )}

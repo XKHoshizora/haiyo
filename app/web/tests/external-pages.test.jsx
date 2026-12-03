@@ -703,6 +703,91 @@ describe("the 连接 card's handlers (§8.4; W1 carried K8): against the design'
     expect(sent.some((s) => s.key === "POST /api/external/pairings/WXYZ6789/confirm")).toBe(true);
     expect(card().textContent).toContain("已重新连接到「Mei 的新电脑」。");
   });
+
+  it("re-pairing a full Agent to an unconfined machine, then a failed refresh: the card shows the reduced form from the confirmed self-check and does not offer 定时处理 (W1/W2 finishing, B / #1)", async () => {
+    let polled = 0;
+    const sent = fakeFetch({
+      "POST /api/external/pairings": { code: "UNCF1234", expiresAt: "2026-12-03T10:10:00.000Z" },
+      "GET /api/external/pairings/UNCF1234": () =>
+        polled++ === 0
+          ? { state: "waiting" }
+          : {
+              state: "claimed",
+              machine: "Mei 的新电脑",
+              os: "macOS",
+              check: "904211",
+              products: [{ product: "claude_code", version: "2.2.0", form: "unconfined", formWhy: "还没做过隔离实验", billingSeen: "subscription", processor: "Anthropic" }],
+            },
+      "POST /api/external/pairings/UNCF1234/confirm": { connectionId: "00000000-0000-4000-8000-00000000cc03" },
+    });
+    const listAgents = async () => {
+      throw Object.assign(new Error("internal"), { status: 500, code: "internal" });
+    };
+    const { transport } = await openApp1({ external: { ...LOCAL, schedule: ["09:00"] }, api: { listAgents } });
+    fireRail();
+    await flush();
+    await click(inList().getByText("小助手", { selector: ".row-name" }));
+    expect(card().textContent).toContain("全部功能");
+    expect(inCard().getByRole("button", { name: "定时处理…" })).toBeTruthy();
+    await click(inCard().getByRole("button", { name: "重新连接" }));
+    await elapse(2000);
+    await elapse(2000);
+    await click(inCard().getByRole("radio", { name: "只给它看我自己说的话" }));
+    await click(inCard().getByRole("button", { name: "确认" }));
+    await flush();
+    expect(sent.find((s) => s.key === "POST /api/external/pairings/UNCF1234/confirm").body).toEqual({ contextChoice: "owner_words" });
+    const check = () => {
+      expect(card().textContent).toContain("仅主人（还没确认它碰不到电脑上的文件和命令）");
+      expect(card().textContent).toContain("还没做过隔离实验");
+      expect(card().textContent).toContain("暂时只回复主人：还没能确认它不会读到你电脑上的私人设置。");
+      expect(card().textContent).toContain("Claude Code 2.2.0");
+      expect(card().textContent).toContain("Mei 的新电脑");
+      expect(card().textContent).toContain("检测到 Claude Code 正在用订阅登录，别人找它会先给你留言，直到改用 key。");
+      expect(card().textContent).not.toContain("全部功能");
+      expect(inCard().queryByRole("button", { name: "定时处理…" })).toBeNull();
+    };
+    check();
+    expect(inCard().getByRole("button", { name: "重新读取" })).toBeTruthy();
+    push(transport, { type: "waiting", agentId: AG1 });
+    await flush();
+    check();
+  });
+
+  it("re-pairing a reduced Agent to a full machine, then a failed refresh: 全部功能 is shown, the old reason is cleared, and 定时处理 is offered (W1/W2 finishing, B / #1)", async () => {
+    let polled = 0;
+    fakeFetch({
+      "POST /api/external/pairings": { code: "FULL5678", expiresAt: "2026-12-03T10:10:00.000Z" },
+      "GET /api/external/pairings/FULL5678": () =>
+        polled++ === 0
+          ? { state: "waiting" }
+          : {
+              state: "claimed",
+              machine: "Mei 的台式机",
+              os: "Linux",
+              check: "318405",
+              products: [{ product: "claude_code", version: "2.3.0", form: "full", billingSeen: "key", processor: "Anthropic" }],
+            },
+      "POST /api/external/pairings/FULL5678/confirm": { connectionId: "00000000-0000-4000-8000-00000000cc04" },
+    });
+    const listAgents = async () => {
+      throw Object.assign(new Error("internal"), { status: 500, code: "internal" });
+    };
+    await openApp1({ external: { ...LOCAL, form: "owner_only", formWhy: "旧的隔离原因", billingSeen: "subscription" }, api: { listAgents } });
+    fireRail();
+    await flush();
+    await click(inList().getByText("小助手", { selector: ".row-name" }));
+    expect(inCard().queryByRole("button", { name: "定时处理…" })).toBeNull();
+    await click(inCard().getByRole("button", { name: "重新连接" }));
+    await elapse(2000);
+    await elapse(2000);
+    await click(inCard().getByRole("button", { name: "确认" }));
+    await flush();
+    expect(card().textContent).toContain("全部功能");
+    expect(card().textContent).not.toContain("旧的隔离原因");
+    expect(card().textContent).not.toContain("暂时只回复主人");
+    expect(card().textContent).not.toContain("检测到 Claude Code 正在用订阅登录");
+    expect(inCard().getByRole("button", { name: "定时处理…" })).toBeTruthy();
+  });
 });
 
 describe("the 留言 list (§8.4)", () => {
