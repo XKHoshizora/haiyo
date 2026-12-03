@@ -18,11 +18,12 @@ const ok = z.object({ ok: z.literal(true) });
 /** Retry and dismiss: which Agent's run, in a group (required there); in an Agent's own conversation it plays no part. */
 const agentBody = z.object({ agentId: uuidParam.optional() }).nullish();
 /**
- * `POST …/runs/retry`: the failed run to answer again. `agentId` (External Agents, S8; optional): in a social conversation, the owner's own
- * external Agent whose failure it is — the owner observes there, so the route is told which Agent (runs.ts `retryRun`'s
- * `social.externalAgentId`); anywhere else, and for an in-site Agent, it changes nothing.
+ * `POST …/runs/retry`: the failed run to answer again. `agentId` (External Agents, S8; optional): in a social conversation with S8's
+ * switch on, the owner's own external Agent whose failure it is — the owner observes there, so the route is told which Agent
+ * (runs.ts `retryRun`'s `social.externalAgentId`). Accepted as `unknown` here and parsed only when consumed, so with S8 off — and for
+ * any in-site retry — `{ runId, agentId: null }` or an extra `agentId` answers exactly as before this branch (never 400).
  */
-const retryBody = z.object({ runId: uuidParam, agentId: uuidParam.optional() });
+const retryBody = z.object({ runId: uuidParam, agentId: z.unknown().optional() });
 
 /**
  * The owner's view of their Agent's replies, per conversation (README "Replies"). For anyone else, and for a
@@ -107,8 +108,10 @@ export function registerRunRoutes(app: FastifyInstance, { readLimit }: { readLim
       const me = await requirePrincipal(req);
       await writeLimit(req, me.id);
       // The failure the owner was shown, by its id (runs.ts `retryRun`).
-      // (Named, an external Agent's failure in a social conversation is its owner's to retry; unnamed, exactly the call it always was.)
-      const named = req.body.agentId;
+      // (With S8's switch on, a valid UUID `agentId` names an external Agent's failure in a social conversation; with S8 off, or when
+      // absent / null / not a UUID, it is ignored so an in-site retry answers exactly as before this branch.)
+      const parsed = externalWire() !== null ? uuidParam.safeParse(req.body.agentId) : null;
+      const named = parsed?.success ? parsed.data : undefined;
       const queued = await db.tx((t) =>
         named === undefined ? retryRun(t, me.id, req.params.id, req.body.runId, config) : retryRun(t, me.id, req.params.id, req.body.runId, config, { externalAgentId: named }),
       );

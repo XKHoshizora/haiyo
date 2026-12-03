@@ -381,7 +381,24 @@ describe("the run routes (`agents/run-routes.ts`)", () => {
     expect(onn.texts.map((s) => s.replace(column, ""))).toEqual(off.texts);
   });
 
-  it("POST …/runs/retry in a social conversation names the owner's external Agent (`agentId`): its failure is retried, the visitor's call kept; without the name, or naming an in-site Agent, the 404 it always was", async () => {
+  it("Finding 5 — with S8 off, an in-site Agent's POST …/runs/retry carrying agentId: null (or non-uuid) answers 201 exactly as before this branch; with S8 on, in-site retry with agentId: null also succeeds", async () => {
+    const owner = await signUp(app, `r5${tag()}`);
+    const z = (await mustCreateAgent(app, owner, { handle: `wz${tag()}`, model: { source: "site", id: "fast" } })) as { id: string; conversationId: string };
+    const seq = await say(z.conversationId, owner.id, "你好");
+    const run1 = await failed(z.id, owner, z.conversationId, seq);
+    const rNullOff = await api<{ run: { id: string; status: string } }>(app, owner, "POST", `/api/conversations/${z.conversationId}/runs/retry`, { runId: run1, agentId: null });
+    expect([rNullOff.status, rNullOff.json.run?.status]).toEqual([201, "queued"]);
+    await db.query("update agent_runs set status = 'failed', error = 'busy', finished_at = now() where id = $1", [rNullOff.json.run.id]);
+
+    const rBadOff = await api<{ run: { id: string; status: string } }>(app, owner, "POST", `/api/conversations/${z.conversationId}/runs/retry`, { runId: rNullOff.json.run.id, agentId: "not-a-uuid" });
+    expect([rBadOff.status, rBadOff.json.run?.status]).toEqual([201, "queued"]);
+    await db.query("update agent_runs set status = 'failed', error = 'busy', finished_at = now() where id = $1", [rBadOff.json.run.id]);
+
+    const rNullOn = await on(() => api<{ run: { id: string; status: string } }>(app, owner, "POST", `/api/conversations/${z.conversationId}/runs/retry`, { runId: rBadOff.json.run.id, agentId: null }));
+    expect([rNullOn.status, rNullOn.json.run?.status]).toEqual([201, "queued"]);
+  });
+
+  it("POST …/runs/retry in a social conversation names the owner's external Agent (`agentId`): its failure is retried, the visitor's call kept; without the name, with null/malformed agentId, naming an in-site Agent, or with S8 off, the 404 it always was", async () => {
     const owner = await signUp(app, `rs${tag()}`);
     const visitor = await signUp(app, `rv${tag()}`);
     const x = await external(owner, "阿外");
@@ -391,16 +408,22 @@ describe("the run routes (`agents/run-routes.ts`)", () => {
     const retry = (body: Record<string, unknown>) => api<{ run: { id: string; status: string } }>(app, owner, "POST", `/api/conversations/${s.conversationId}/runs/retry`, body);
     (app.deps.config as WithExternal).external = seam;
     try {
-      expect((await retry({ runId })).status).toBe(404);
-      const z = (await mustCreateAgent(app, owner, { handle: `wz${tag()}` })) as { id: string };
-      expect((await retry({ runId, agentId: z.id })).status).toBe(404);
-      const r = await retry({ runId, agentId: x.id });
-      expect([r.status, r.json.run.status]).toEqual([201, "queued"]);
-      expect((await db.query("select caller_id, lane from agent_runs where id = $1", [r.json.run.id])).rows).toEqual([{ caller_id: visitor.id, lane: "others" }]);
+      // With S8's switch off, even with the seam installed, social retry stays 404.
+      expect((await retry({ runId, agentId: x.id })).status).toBe(404);
+      await on(async () => {
+        expect((await retry({ runId })).status).toBe(404);
+        expect((await retry({ runId, agentId: null })).status).toBe(404);
+        expect((await retry({ runId, agentId: "not-a-uuid" })).status).toBe(404);
+        const z = (await mustCreateAgent(app, owner, { handle: `wz${tag()}` })) as { id: string };
+        expect((await retry({ runId, agentId: z.id })).status).toBe(404);
+        const r = await retry({ runId, agentId: x.id });
+        expect([r.status, r.json.run.status]).toEqual([201, "queued"]);
+        expect((await db.query("select caller_id, lane from agent_runs where id = $1", [r.json.run.id])).rows).toEqual([{ caller_id: visitor.id, lane: "others" }]);
+      });
     } finally {
       delete (app.deps.config as WithExternal).external;
     }
-    expect((await retry({ runId, agentId: x.id })).status).toBe(404);
+    expect((await on(() => retry({ runId, agentId: x.id }))).status).toBe(404);
   });
 });
 
