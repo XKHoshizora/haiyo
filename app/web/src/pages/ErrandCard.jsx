@@ -357,15 +357,18 @@ export function ErrandCard({ msg, conv }) {
   // Y as A may find Y now, or else by the name stored with the errand (`targetName`); with neither, nothing to name: not drawn.
   if (!drawn) return null;
   const names = cardNames(state, conv, card);
-  // Y external (§3.5; W1 carried K1): its mark beside it, and the company line — the card's own `external` ({agentId, product, processor})
-  // only when it is Y's, never X's (this conversation's Agent) said of Y (fix round 1, finding 2).
-  const yExternal = cardExternalFor(card.external, typeof card.target?.id === "string" ? card.target.id : null, conv.agentId ?? null);
-  const targetExternal = externalOf(state, typeof card.target?.id === "string" ? card.target.id : null, card.target?.external ?? yExternal);
-  const company = companyLine(yExternal, names.y);
+  const targetId = typeof card.target?.id === "string" ? card.target.id : null;
+  const ownId = typeof conv.agentId === "string" ? conv.agentId : null;
+  // External disclosure (§3.5; W1 carried K1; W1/W2 finishing, D / #2): Y's mark stands beside Y only when Y is external; the card's
+  // supplied `external` ({agentId, product, processor}) is attributed to Y when it names Y, or to X (this conversation's own Agent) when
+  // it names X — never attributed to an in-site recipient and never dropped when X is external.
+  const yExternal = cardExternalFor(card.external, targetId, ownId);
+  const ownExternal = !yExternal && ownId !== null ? cardExternalFor(card.external, ownId) : null;
+  const targetExternal = externalOf(state, targetId, card.target?.external ?? yExternal);
+  const company = yExternal ? companyLine(yExternal, names.y) : ownExternal ? companyLine(ownExternal, names.x || "Agent") : null;
   const notes = notesOf(card);
   const vaultCount = notes.filter((n) => n.vault).length;
   const memoryCount = notes.length - vaultCount;
-  const targetId = typeof card.target?.id === "string" ? card.target.id : null;
   const mineY = (targetId !== null && isMyAgent(state, targetId)) || (typeof card.target?.ownerId === "string" && card.target.ownerId === state.account?.id);
   // The ending's own sentence (its line held here, else the card's reason when that is a line's code), said in the footer.
   const endingCode = ended ? (endingCodeOf(conv, errandId) ?? (ENDING_LINES.has(card.reason) ? card.reason : null)) : null;

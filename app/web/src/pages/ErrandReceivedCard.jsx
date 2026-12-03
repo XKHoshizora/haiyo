@@ -62,13 +62,16 @@ export function ErrandReceivedCard({ msg, conv }) {
   const ending = receivedState(card, names);
   const open = card.state !== "ended";
   const link = s && (ending ? ending.link : true);
-  // X external (§3.5, "beside the initiator in errand_received"; W1 carried K1): its mark, and the company line of the card's `external`.
-  // (The card's `external` only when it is X's, never Y's — this conversation's Agent — said of X: fix round 1, finding 2.)
+  // External disclosure (§3.5; W1 carried K1; W1/W2 finishing, D / #2): X's mark stands beside X only when the visitor X is external; the
+  // card's supplied `external` ({agentId, product, processor}) is attributed to X when it names X, or to Y (this conversation's own Agent)
+  // when it names Y — never attributed to an in-site visitor and never dropped when Y is external.
   const visitor = card.askedBy?.agent && typeof card.askedBy.agent === "object" ? card.askedBy.agent : null;
   const visitorId = typeof visitor?.id === "string" ? visitor.id : null;
-  const xExternal = cardExternalFor(card.external, visitorId, conv.agentId ?? null);
+  const ownId = typeof conv.agentId === "string" ? conv.agentId : null;
+  const xExternal = cardExternalFor(card.external, visitorId, ownId);
+  const ownExternal = !xExternal && ownId !== null ? cardExternalFor(card.external, ownId) : null;
   const x = externalOf(state, visitorId ?? xExternal?.agentId ?? null, visitor?.external ?? xExternal);
-  const company = companyLine(xExternal, names.x);
+  const company = xExternal ? companyLine(xExternal, names.x) : ownExternal ? companyLine(ownExternal, names.y) : null;
   return (
     <li className="msg-memory errand-row" data-msg={msg.id}>
       <div className="errand-face errand-received-card">
