@@ -13,8 +13,8 @@ const box = async (locator) => {
   return b;
 };
 
-/** The part of a message that is its body: the bubble, an image, or a file card (the first one). */
-const bodyOf = (item) => item.locator(".bubble, .attachment-image, .file-card").first();
+/** The part of a message that is its body: the bubble, an image, a file card, or an album (the first one). */
+const bodyOf = (item) => item.locator(".bubble, .attachment-image, .file-card, .album").first();
 
 /** Two friends with their chats open; the first's name is long, so its name-and-time line is wide. */
 async function pair(people) {

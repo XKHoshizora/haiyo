@@ -171,11 +171,13 @@ async function freshDatabase() {
 
 /**
  * What a spec may set for the next start of the service (`restart(extra)`): small brakes (`TOOLS`: a reply's tool bounds, JSON),
- * `LEGAL` (the terms required: legal.spec.mjs runs with them on, every other spec with the default, off), and `SOCIAL` (the Agent
- * social switch: social.spec.mjs runs with it on, every other spec with the default, off), and `ERRANDS` (errands, on by default with
- * the measured thresholds: a spec sets it only to try a value other than the shipped one), nothing else.
+ * `LEGAL` (the terms required: legal.spec.mjs runs with them on, every other spec with the default, off), `SOCIAL` (the Agent
+ * social switch: social.spec.mjs runs with it on, every other spec with the default, off), `ERRANDS` (errands, on by default with
+ * the measured thresholds: a spec sets it only to try a value other than the shipped one), and `ATTACHMENTS_PER_MESSAGE` (albums'
+ * step-1 switch: albums.spec.mjs runs with `"10"` and restores `{}` in afterAll, every other spec runs with the shipped default,
+ * `1`), nothing else.
  */
-const ADJUSTABLE = new Set(["AGENT_CHAIN_LIMIT", "MEMORY", "TOOLS", "LEGAL", "SOCIAL", "ERRANDS"]);
+const ADJUSTABLE = new Set(["AGENT_CHAIN_LIMIT", "MEMORY", "TOOLS", "LEGAL", "SOCIAL", "ERRANDS", "ATTACHMENTS_PER_MESSAGE"]);
 
 /**
  * The service process. `start()` spawns it (same environment every time, plus what the last `restart(extra)` set) and

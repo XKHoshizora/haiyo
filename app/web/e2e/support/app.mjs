@@ -109,6 +109,23 @@ export async function saveAvatarDialog(dialog) {
   await expect(dialog).toBeHidden();
 }
 
+/** The staged-attachments chip list above the composer (`待发送的附件，共 N 个`). */
+export const stagedList = (chat) => chat.getByRole("list", { name: /^待发送的附件，共 \d+ 个$/ });
+
+/** The staged-attachment chips in the open conversation's composer, in order. */
+export const stagedChips = (chat) => chat.locator(".staging-chips > .staging-chip");
+
+/** Picks `files` (one file or an array) in the open conversation's picker so they stage as chips, without clicking 发送. */
+export async function stageFiles(page, title, files, picker = "选择文件") {
+  const chat = chatPane(page, title);
+  await chat.getByLabel(picker).setInputFiles(files);
+}
+
+/** Waits until the open conversation holds `count` staged chips and every one of them has finished uploading (`已上传`). */
+export async function waitStagedDone(chat, count) {
+  await expect(chat.locator(".staging-chips > .staging-chip.done")).toHaveCount(count);
+}
+
 /**
  * Picks `file` in the open conversation's image or file picker and sends it; resolves once sent. Since albums' step 1 (design
  * 2026-12-01 §5) a picked file is STAGED as a chip and goes with 发送, which is enabled once its upload is done (the click waits for that).

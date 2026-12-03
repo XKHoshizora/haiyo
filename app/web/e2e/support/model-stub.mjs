@@ -5,6 +5,7 @@
 // app/service/tests/helpers/models.ts `protocolStub()`. Tests script it through the control endpoint (control.mjs):
 // what the next calls answer, and what each call was sent. A step may end in tool calls (`toolCalls`: an OpenAI `tool_calls`
 // delta, an Anthropic `tool_use` block), which is how a spec makes an Agent look something up (`modelStub.callTools`).
+import { createHash } from "node:crypto";
 import http from "node:http";
 import { expect } from "@playwright/test";
 import { controlCall } from "./control.mjs";
@@ -43,11 +44,76 @@ const MEMORY_MARKS = { review: "记忆整理员", hearsay: "听说整理员" };
 /** What a memory call answers when no rule matches it: nothing worth keeping. */
 const MEMORY_DEFAULTS = { review: '{"ops":[]}', hearsay: '{"entries":[],"drop":[]}' };
 
-/** The system text and the user messages of a call, as strings (either protocol). */
+/** Decodes a base64 `data:` URL into `{mime, bytes, sha256}` (null when not a base64 data URL). */
+function decodeDataUrl(url) {
+  const match = typeof url === "string" ? /^data:([^;,]+);base64,([A-Za-z0-9+/=\s]+)$/.exec(url) : null;
+  if (!match) return null;
+  const buf = Buffer.from(match[2], "base64");
+  return { mime: match[1], bytes: buf.length, sha256: createHash("sha256").update(buf).digest("hex") };
+}
+
+/** Decodes raw base64 payload + media type (Anthropic's `source`) into `{mime, bytes, sha256}` (null if missing). */
+function decodeBase64(mime, data) {
+  if (typeof mime !== "string" || typeof data !== "string") return null;
+  const buf = Buffer.from(data, "base64");
+  return { mime, bytes: buf.length, sha256: createHash("sha256").update(buf).digest("hex") };
+}
+
+/**
+ * Normalises one message's `content` (OpenAI Chat Completions, Anthropic Messages, or Responses) into ordered parts that
+ * preserve binary payloads alongside text (`{type: "text", text}`, `{type: "image", mime, bytes, sha256}`,
+ * `{type: "file", name, mime, bytes, sha256}`). Unlike `textsOf`, nothing binary is dropped.
+ */
+function contentParts(content) {
+  if (typeof content === "string") return [{ type: "text", text: content }];
+  if (!Array.isArray(content)) return [];
+  const out = [];
+  for (const part of content) {
+    if (!part || typeof part !== "object") continue;
+    if (part.type === "text" || part.type === "input_text") {
+      out.push({ type: "text", text: String(part.text ?? "") });
+    } else if (part.type === "image_url") {
+      const decoded = decodeDataUrl(part.image_url?.url);
+      out.push({ type: "image", ...(decoded ?? { mime: null, bytes: 0, sha256: null }) });
+    } else if (part.type === "input_image") {
+      const decoded = decodeDataUrl(part.image_url);
+      out.push({ type: "image", ...(decoded ?? { mime: null, bytes: 0, sha256: null }) });
+    } else if (part.type === "image" && part.source?.type === "base64") {
+      const decoded = decodeBase64(part.source.media_type, part.source.data);
+      out.push({ type: "image", ...(decoded ?? { mime: null, bytes: 0, sha256: null }) });
+    } else if (part.type === "file" && part.file) {
+      const decoded = decodeDataUrl(part.file.file_data);
+      out.push({ type: "file", name: part.file.filename ?? null, ...(decoded ?? { mime: null, bytes: 0, sha256: null }) });
+    } else if (part.type === "input_file") {
+      const decoded = decodeDataUrl(part.file_data);
+      out.push({ type: "file", name: part.filename ?? null, ...(decoded ?? { mime: null, bytes: 0, sha256: null }) });
+    } else if (part.type === "document" && part.source?.type === "base64") {
+      const decoded = decodeBase64(part.source.media_type, part.source.data);
+      out.push({ type: "file", name: part.title ?? null, ...(decoded ?? { mime: null, bytes: 0, sha256: null }) });
+    } else {
+      out.push({ type: String(part.type ?? "unknown") });
+    }
+  }
+  return out;
+}
+
+/** Each `user` turn's normalised parts (text and binary alike, in wire order), for OpenAI and Anthropic request bodies. */
+export function userPartsOf(body) {
+  const messages = Array.isArray(body?.messages) ? body.messages : [];
+  return messages.filter((m) => m?.role === "user").map((m) => contentParts(m.content));
+}
+
+/** Every binary part (`image` or `file`) carried in `body.messages`, in wire order. */
+export function binaryPartsOf(body) {
+  const messages = Array.isArray(body?.messages) ? body.messages : [];
+  return messages.flatMap((m) => contentParts(m?.content)).filter((p) => p.type === "image" || p.type === "file");
+}
+
+/** The system text and the user messages of a call, as strings (either protocol; drops binary parts — use `userPartsOf`/`binaryPartsOf` for those). */
 function textsOf(body) {
   const flat = (content) => (typeof content === "string" ? content : Array.isArray(content) ? content.map((c) => c?.text ?? "").join("") : "");
   const messages = Array.isArray(body?.messages) ? body.messages : [];
-  const system = [flat(body?.system), ...messages.filter((m) => m?.role === "system").map((m) => flat(m.content))].join("\n");
+  const system = [flat(body?.system), ...messages.filter((m) => m?.role === "system" || m?.role === "developer").map((m) => flat(m.content))].join("\n");
   const user = messages.filter((m) => m?.role === "user").map((m) => flat(m.content)).join("\n");
   return { system, user };
 }
@@ -224,6 +290,8 @@ export function startModelStub() {
         path,
         authorization: req.headers.authorization ?? req.headers["x-api-key"] ?? null,
         body,
+        userParts: userPartsOf(body),
+        binaryParts: binaryPartsOf(body),
         aborted: false,
       };
       requests.push(record);
