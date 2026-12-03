@@ -9,6 +9,7 @@ import { lockConversation } from "../../src/conversations/store.ts";
 import { appendSystem, companyLine, discloseErrandReceived, discloseProcessor, externalLines, renderNotice } from "../../src/conversations/system.ts";
 import { deliver, storeAskNames } from "../../src/errands/deliver.ts";
 import { insertMessage } from "../../src/messages/model.ts";
+import { LATER_JOINER_DISCLOSE_COLUMN } from "../../src/messages/read.ts";
 import { AGENT_PROFILE_COLUMNS, AGENT_PROFILE_JOIN, externalCardColumn, externalMarkOf, setExternalWire, type ExternalWire } from "../../src/messages/principals.ts";
 import { findAgentCard } from "../../src/principals/search.ts";
 import { api, befriend, group, signUp, type Actor } from "../helpers/actors.ts";
@@ -135,7 +136,9 @@ describe("the mark: the public profile carries 「外接 · {产品}」 (§3.5)"
       expect([path, onn.out.status, onn.out.json]).toEqual([path, 200, off.out.json]);
       expect([path, onn.texts.length]).toEqual([path, off.texts.length]);
       expect(locks(onn.texts)).toEqual(locks(off.texts));
-      const back = onn.texts.map((s) => s.split(turnedOn.columns).join(base.columns).split(turnedOn.join).join(base.join));
+      const back = onn.texts.map((s) =>
+        s.split(turnedOn.columns).join(base.columns).split(turnedOn.join).join(base.join).split(LATER_JOINER_DISCLOSE_COLUMN).join(""),
+      );
       expect(back).toEqual(off.texts);
     }
   });
@@ -149,7 +152,7 @@ describe("the company line (§3.5, §8.3: 「{Agent} 是外接的 {产品}，它
     expect(companyLine("阿外", { product: "grok", processor: null })).toBe("阿外 是外接的 Grok Bot，它读到的内容会交给 xAI 处理和保存。");
   });
 
-  it("member_joined: the external Agent's own join carries its line; a person joining later is told of every external Agent there; an in-site Agent's join is as before; off, nothing is added", async () => {
+  it("member_joined: the external Agent's own join carries its line; a person joining later does NOT repeat the line to existing members; an in-site Agent's join is as before; off, nothing is added", async () => {
     const w = await world();
     const x = await external(w.owner, "阿外", { processor: "Anthropic" });
     const z = (await mustCreateAgent(app, w.owner, { handle: `wz${tag()}`, name: "小内" })) as { id: string };
@@ -162,11 +165,77 @@ describe("the company line (§3.5, §8.3: 「{Agent} 是外接的 {产品}，它
       await addMember(w.owner, w.g, z.id);
       await addMember(w.owner, w.g, ned.id);
     });
-    expect((await notices(w.g, "member_joined")).slice(-3)).toEqual([`主人甲邀请阿外加入了群聊。${line}`, "主人甲邀请小内加入了群聊", `主人甲邀请奈德加入了群聊。${line}`]);
+    expect((await notices(w.g, "member_joined")).slice(-3)).toEqual([`主人甲邀请阿外加入了群聊。${line}`, "主人甲邀请小内加入了群聊", "主人甲邀请奈德加入了群聊"]);
     const g2 = await group(app, w.owner, "关着的群", [w.mia, w.ned]);
     await addMember(w.owner, g2, x.id);
     await addMember(w.owner, g2, ned.id);
     expect((await notices(g2, "member_joined")).slice(-2)).toEqual(["主人甲邀请阿外加入了群聊", "主人甲邀请奈德加入了群聊"]);
+  });
+
+  it("Finding 6 — later human joiner receives external_processor disclosure ONCE on first open even after 50+ newer messages; existing members see no repeat; rejoining gets it once again", async () => {
+    const w = await world();
+    const x = await external(w.owner, "阿外", { processor: "Anthropic" });
+    const line = "阿外 是外接的 Claude Code，它读到的内容会交给 Anthropic 处理和保存。";
+    await on(() => addMember(w.owner, w.g, x.id));
+
+    const newcomer = await signUp(app, `wj${tag()}`);
+    await named(newcomer, "新成员");
+    await befriend(app, w.owner, newcomer);
+    await on(() => addMember(w.owner, w.g, newcomer.id));
+
+    // Human's member_joined carries NO repeated company line and NO system.external.
+    const miaBefore = (await on(() => api<{ messages: Array<{ text: string; system?: Record<string, unknown> }> }>(app, w.mia, "GET", `/api/conversations/${w.g}/messages`))).json.messages;
+    const humanJoin = miaBefore.filter((m) => m.system?.event === "member_joined").at(-1)!;
+    expect(humanJoin.text).toBe("主人甲邀请新成员加入了群聊");
+    expect("external" in (humanJoin.system ?? {})).toBe(false);
+    expect(miaBefore.filter((m) => m.system?.event === "external_processor")).toEqual([]);
+
+    // 55 newer messages push newcomer's member_joined off the default 50-message first page.
+    await db.tx(async (t) => {
+      await lockConversation(t, w.g);
+      for (let i = 1; i <= 55; i++) await insertMessage(t, w.g, w.owner.id, "text", { text: `msg-${i}` }, null);
+    });
+
+    // Existing member mia still gets no first-open disclosure.
+    const miaAfter = (await on(() => api<{ messages: Array<{ system?: Record<string, unknown> }> }>(app, w.mia, "GET", `/api/conversations/${w.g}/messages`))).json.messages;
+    expect(miaAfter.filter((m) => m.system?.event === "external_processor")).toEqual([]);
+
+    // Newcomer's FIRST open: receives external_processor for X, principals[x.id] carries its mark, and nextBefore points at the first real message.
+    const open1 = (
+      await on(() =>
+        api<{ messages: Array<{ seq: number; text: string; system?: Record<string, unknown> }>; nextBefore: number | null; principals: Record<string, Record<string, unknown>> }>(
+          app,
+          newcomer,
+          "GET",
+          `/api/conversations/${w.g}/messages`,
+        ),
+      )
+    ).json;
+    const disclosed1 = open1.messages.filter((m) => m.system?.event === "external_processor");
+    expect(disclosed1).toHaveLength(1);
+    expect(disclosed1[0]).toMatchObject({
+      text: line,
+      system: { event: "external_processor", actorId: x.id, agentId: x.id, external: { agentId: x.id, product: "claude_code", processor: "Anthropic" } },
+    });
+    expect(open1.principals[x.id]?.external).toEqual({ product: "claude_code", mark: "外接 · Claude Code" });
+    const firstReal = open1.messages.find((m) => m.system?.event !== "external_processor")!;
+    expect(open1.nextBefore).toBe(firstReal.seq);
+
+    // Second open of the SAME membership: NOT delivered again.
+    const open2 = (await on(() => api<{ messages: Array<{ system?: Record<string, unknown> }> }>(app, newcomer, "GET", `/api/conversations/${w.g}/messages`))).json;
+    expect(open2.messages.filter((m) => m.system?.event === "external_processor")).toEqual([]);
+
+    // Leave and rejoin: a NEW membership receives the disclosure ONCE on its first open (even after 55 newer messages).
+    expect((await api(app, newcomer, "DELETE", `/api/conversations/${w.g}/members/${newcomer.id}`)).status).toBe(200);
+    await on(() => addMember(w.owner, w.g, newcomer.id));
+    await db.tx(async (t) => {
+      await lockConversation(t, w.g);
+      for (let i = 1; i <= 55; i++) await insertMessage(t, w.g, w.owner.id, "text", { text: `rejoin-${i}` }, null);
+    });
+    const reopen1 = (await on(() => api<{ messages: Array<{ text: string; system?: Record<string, unknown> }> }>(app, newcomer, "GET", `/api/conversations/${w.g}/messages`))).json;
+    expect(reopen1.messages.filter((m) => m.system?.event === "external_processor").map((m) => m.text)).toEqual([line]);
+    const reopen2 = (await on(() => api<{ messages: Array<{ system?: Record<string, unknown> }> }>(app, newcomer, "GET", `/api/conversations/${w.g}/messages`))).json;
+    expect(reopen2.messages.filter((m) => m.system?.event === "external_processor")).toEqual([]);
   });
 
   it("social_opened carries the line of each external Agent of the conversation; an in-site one's disclosure is as before", async () => {

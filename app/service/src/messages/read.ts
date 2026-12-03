@@ -2,6 +2,7 @@ import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import { formatPoints } from "../accounts/store.ts";
 import type { Config, ReasoningLevel } from "../config.ts";
 import { VISIBLE_JOIN, visibleJoin, type ConversationType } from "../conversations/store.ts";
+import { laterJoinerDisclosures } from "../conversations/system.ts";
 import type { Queryable } from "../db.ts";
 import type { ErrandWire } from "../errands/deliver.ts";
 import type { StoredOp } from "../memory/apply.ts";
@@ -9,7 +10,7 @@ import { dreamLines, linesOf } from "../memory/lines.ts";
 import { exactTs } from "../memory/write.ts";
 import { citesOf, foundOf, handedWebPages, lookupsOf, queriesOf, webCitesOf, webSourcesOf, type Cite, type MessageRef } from "./lookups.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage, type WireMessage } from "./model.ts";
-import { principalsOf, type SyncPrincipal } from "./principals.ts";
+import { externalWire, principalsOf, type SyncPrincipal } from "./principals.ts";
 
 /**
  * What rendering a message needs of the configuration: the site models, whose labels `via` names them by when a message
@@ -587,9 +588,55 @@ export interface MessagePage {
 }
 
 /**
+ * SQL (S8, `listMessages` when `externalWire() !== null` and `before === undefined`): detects whether this membership is a later human
+ * joiner in a group that still has an undisclosed external Agent who joined earlier (`xm.joined_seq < me.joined_seq`). Null for every
+ * in-site group, founding member, non-group, or already-disclosed membership — so zero extra queries run for them.
+ */
+export const LATER_JOINER_DISCLOSE_COLUMN = `, case when exists (select 1 from conversations c where c.id = me.conversation_id and c.type = 'group') and exists (select 1 from principals p where p.id = me.principal_id and p.kind = 'human') and not exists (select 1 from external_member_disclosures d where d.membership_id = me.id) and exists (select 1 from memberships xm join agents xa on xa.principal_id = xm.principal_id and xa.producer = 'external' where xm.conversation_id = me.conversation_id and xm.left_seq is null and xm.joined_seq < me.joined_seq) then jsonb_build_object('id', me.id, 'joinedSeq', me.joined_seq) end as disclose`;
+
+/**
+ * Claims and builds the one-time first-open `external_processor` disclosure wire messages for a later-joining membership in
+ * `conversationId` (§3.5, S8). Atomic via `external_member_disclosures`: concurrent first opens deliver it exactly once. Skips any
+ * Agent whose real `external_processor` notice is already on `existing`.
+ */
+async function claimLaterJoinerDisclosures(
+  q: Queryable,
+  conversationId: string,
+  membershipId: string,
+  joinedSeq: number,
+  existing: readonly WireMessage[],
+): Promise<WireMessage[]> {
+  const claimed = await q.query("insert into external_member_disclosures (membership_id) values ($1) on conflict (membership_id) do nothing returning membership_id", [membershipId]);
+  if (claimed.rowCount === 0) return [];
+  const already = new Set(existing.filter((m) => m.system?.event === "external_processor" && typeof m.system.agentId === "string").map((m) => String(m.system!.agentId)));
+  const due = (await laterJoinerDisclosures(q, conversationId, joinedSeq)).filter((d) => !already.has(d.agentId));
+  if (due.length === 0) return [];
+  const now = new Date().toISOString();
+  const used = new Set<number>();
+  return due.map((d) => {
+    // Each Agent's own join notice lay at `d.joinedSeq + 1 <= joinedSeq`, strictly below every real message visible to this membership.
+    let seq = d.joinedSeq + 1;
+    while (used.has(seq)) seq -= 1;
+    used.add(seq);
+    return {
+      conversationId,
+      seq,
+      senderId: null,
+      kind: "system" as const,
+      text: d.text,
+      system: { event: "external_processor", actorId: d.agentId, agentId: d.agentId, external: d.external },
+      createdAt: now,
+    };
+  });
+}
+
+/**
  * Up to `limit` visible messages with seq < `before`, newest page first. Null when not a current member.
  * Membership and messages come from one statement; rendering re-checks visibility, so a concurrent
  * removal can only hide messages, never reveal them.
+ * External Agents (S8, switch on): on the first page (`before === undefined`) of a later human joiner's group membership, delivers the
+ * one-time `external_processor` disclosure for every current external Agent who joined before them (`claimLaterJoinerDisclosures`), even
+ * when 50+ newer messages have pushed their `member_joined` off the page.
  */
 export async function listMessages(
   q: Queryable,
@@ -598,8 +645,9 @@ export async function listMessages(
   { before, limit }: { before?: number; limit: number },
   config: ReadConfig,
 ): Promise<MessagePage | null> {
-  const { rows } = await q.query<MessageRow | { [K in keyof MessageRow]: null }>(
-    `select ${MESSAGE_COLUMNS}
+  const checkDisclose = externalWire() !== null && before === undefined;
+  const { rows } = await q.query<(MessageRow | { [K in keyof MessageRow]: null }) & { disclose?: { id: string; joinedSeq: number } | null }>(
+    `select ${MESSAGE_COLUMNS}${checkDisclose ? LATER_JOINER_DISCLOSE_COLUMN : ""}
        from memberships me
        left join lateral (
          select m.* from messages m ${VISIBLE_JOIN}
@@ -613,7 +661,10 @@ export async function listMessages(
   if (rows.length === 0) return null; // not a current member
   const found = rows.filter((r): r is MessageRow => r.id !== null);
   const page = found.slice(0, limit).reverse().map(toStored);
-  const messages = await toWireFor(q, readerId, page, config);
+  const rendered = await toWireFor(q, readerId, page, config);
+  const disclose = checkDisclose ? rows[0]?.disclose ?? null : null;
+  const firstOpen = disclose ? await claimLaterJoinerDisclosures(q, conversationId, disclose.id, disclose.joinedSeq, rendered) : [];
+  const messages = firstOpen.length === 0 ? rendered : [...firstOpen, ...rendered];
   return {
     messages,
     nextBefore: found.length > limit ? page[0]!.seq : null,

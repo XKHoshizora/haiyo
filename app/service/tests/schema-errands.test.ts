@@ -163,10 +163,11 @@ async function schemaNow(): Promise<unknown> {
 
 describe("080: principals.name_changed_at", () => {
   test("after 080 every existing principal's name_changed_at is its created_at (12 and 105 principals); one made after has now()", async () => {
-    // The external Agents' asks, 留言, billing, records and hub (083 to 087) are applied after 080: taken back first.
-    expect(await last()).toBe("087_external_hub");
+    // The external Agents' asks, 留言, billing, records, hub and disclosures (083 to 088) are applied after 080: taken back first.
+    expect(await last()).toBe("088_external_disclosures");
     try {
       for (const count of [12, 105]) {
+        await undoMigration(url, "088_external_disclosures", sure);
         await undoMigration(url, "087_external_hub", sure);
         await undoMigration(url, "086_external_agents", sure);
         await undoMigration(url, "085_external_billing", sure);
@@ -192,7 +193,7 @@ describe("080: principals.name_changed_at", () => {
   }, 120_000);
 
   test("Up, Down, Up of 080 then 079 on a populated database leaves the schema as the first Up left it", async () => {
-    expect(await last()).toBe("087_external_hub");
+    expect(await last()).toBe("088_external_disclosures");
     try {
       const before = await schemaNow();
       // Populated: an errand with every child row, a run that served it, a delivery.
@@ -205,6 +206,7 @@ describe("080: principals.name_changed_at", () => {
       await db.query("insert into errand_deliveries (errand_id, owner_id, agent_id, kind, code, n, report_id) values ($1, $2, $3, 'report', 'initiator', 1, $4)", [e, w.a, w.x, rep]);
       await db.query("insert into errand_judge_usage (owner_id, day) values ($1, current_date)", [w.a]);
       await db.query("insert into errand_marks (key) values ('sweep')");
+      await undoMigration(url, "088_external_disclosures", sure);
       await undoMigration(url, "087_external_hub", sure);
       await undoMigration(url, "086_external_agents", sure);
       await undoMigration(url, "085_external_billing", sure);
@@ -217,7 +219,7 @@ describe("080: principals.name_changed_at", () => {
       // The run that served the errand is still there, as an ordinary run.
       expect((await db.query("select 1 from agent_runs where id = $1", [r])).rowCount).toBe(1);
       await runMigrations(url, { quiet: true });
-      expect(await last()).toBe("087_external_hub");
+      expect(await last()).toBe("088_external_disclosures");
       expect(await schemaNow()).toEqual(before);
     } finally {
       await runMigrations(url, { quiet: true });

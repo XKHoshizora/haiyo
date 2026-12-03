@@ -81,17 +81,45 @@ const withLines = (sentence: string, lines: readonly string[]): string => (lines
 /** The names statement of `renderNotice` as it always was (S8's switch off). */
 const NAMES = "select id, display_name from principals where id = any($1::uuid[])";
 /**
- * The names statement with S8's switch on: the same names, and of each principal what the company line reads; for a `member_joined`
- * (`$2`: its conversation) also the external Agents that are current members there — a person joining later is told of them (§3.5
- * "once to each later joiner"). One statement, as before.
+ * The names statement with S8's switch on: the same names, plus what the company line reads of each principal (`externalOfSql`).
+ * One statement, as before. Later human joiners are disclosed once on first open (messages/read.ts `listMessages`), not repeated on
+ * every human's `member_joined`.
  */
-const NAMES_EXTERNAL = `select p.id, p.display_name, p.kind, ${externalOfSql("p")} as external
-  from principals p
- where p.id = any($1::uuid[])
-    or p.id in (select ms.principal_id from memberships ms join agents ag on ag.principal_id = ms.principal_id and ag.producer = 'external'
-                 where ms.conversation_id = $2::uuid and ms.left_seq is null)`;
+const NAMES_EXTERNAL = `select p.id, p.display_name, ${externalOfSql("p")} as external from principals p where p.id = any($1::uuid[])`;
 
-type NamedRow = { id: string; display_name: string; kind?: "human" | "agent"; external?: ExternalOf | null };
+type NamedRow = { id: string; display_name: string; external?: ExternalOf | null };
+
+/** One external Agent already in a group when a later joiner joined: its first-open `external_processor` disclosure (§3.5; S8). */
+export interface LaterJoinerDisclosure {
+  agentId: string;
+  joinedSeq: number;
+  text: string;
+  external: ExternalNoticeMeta;
+}
+
+/**
+ * Current external Agents in group `conversationId` that joined BEFORE a later joiner (`xm.joined_seq < joinedSeq`), ordered by join seq
+ * and id: the one-time first-open `external_processor` disclosures `messages/read.ts` delivers to that later joiner.
+ */
+export async function laterJoinerDisclosures(q: Queryable, conversationId: string, joinedSeq: number): Promise<LaterJoinerDisclosure[]> {
+  const { rows } = await q.query<{ id: string; display_name: string; joined_seq: string; external: ExternalOf }>(
+    `select p.id, p.display_name, xm.joined_seq::text, ${externalOfSql("p")} as external
+       from memberships xm
+       join agents xa on xa.principal_id = xm.principal_id and xa.producer = 'external'
+       join principals p on p.id = xm.principal_id
+      where xm.conversation_id = $1 and xm.left_seq is null and xm.joined_seq < $2::bigint
+      order by xm.joined_seq, xm.principal_id`,
+    [conversationId, joinedSeq],
+  );
+  return rows
+    .filter((r) => r.external !== null)
+    .map((r) => ({
+      agentId: r.id,
+      joinedSeq: Number(r.joined_seq),
+      text: companyLine(r.display_name, r.external),
+      external: { agentId: r.id, product: r.external.product, processor: processorOf(r.external) },
+    }));
+}
 
 /**
  * The company lines of the external Agents among `ids` (§3.5), in the order given; none for an in-site Agent or a person. One statement.
@@ -176,9 +204,7 @@ async function renderNoticeDetail(
   e: SystemEvent,
 ): Promise<{ text: string; external?: ExternalNoticeMeta | ExternalNoticeMeta[] }> {
   const on = externalWire() !== null;
-  const { rows } = on
-    ? await q.query<NamedRow>(NAMES_EXTERNAL, [idsIn(e), e.event === "member_joined" ? conversationId : null])
-    : await q.query<NamedRow>(NAMES, [idsIn(e)]);
+  const { rows } = await q.query<NamedRow>(on ? NAMES_EXTERNAL : NAMES, [idsIn(e)]);
   const names = new Map(rows.map((r) => [r.id, r.display_name]));
   const n = (id: string) => names.get(id) ?? "某人";
   /** The company lines and structured metadata of the external Agents among `ids` (S8; none with the switch off). */
@@ -204,10 +230,9 @@ async function renderNoticeDetail(
     case "member_joined": {
       const sentence = `${n(e.actorId)}邀请${n(e.principalId)}加入了群聊`;
       if (!on) return { text: sentence };
-      // The Agent joining says what it is; a person joining is told of every external Agent there (in id order).
-      const joining = rows.find((r) => r.id === e.principalId);
-      const told = joining?.kind === "human" ? rows.filter((r) => r.id !== e.principalId && r.external).map((r) => r.id).sort() : [e.principalId];
-      const { lines, external } = disclose(told);
+      // Only an external Agent's OWN join carries its company line; a human joining later is disclosed once on first open
+      // (messages/read.ts `listMessages`), never repeating the lines to existing members.
+      const { lines, external } = disclose([e.principalId]);
       return { text: withLines(sentence, lines), ...(external === undefined ? {} : { external }) };
     }
     case "member_left":

@@ -29,7 +29,9 @@ async function cli(args: string[], extra: Record<string, string> = {}): Promise<
 }
 const last = async () => (await db.query<{ name: string }>("select name from pgmigrations order by run_on desc, id desc limit 1")).rows[0]!.name;
 /** The last migration applied, and the one under it. */
-const LAST = "087_external_hub";
+const LAST = "088_external_disclosures";
+/** The external Agents' hub (087), under the disclosures' (088). */
+const HUB = "087_external_hub";
 /** The external Agents' records (086), under the hub's (087). */
 const RECORDS = "086_external_agents";
 /** The external Agents' runs' billing (085), under their records (086). */
@@ -56,8 +58,8 @@ const hasBilling = async () => ((await db.query("select 1 from information_schem
 const hasLevels = async () => ((await db.query("select 1 from information_schema.columns where table_name = 'agents' and column_name = 'others_reasoning'")).rowCount ?? 0) > 0;
 
 describe("what a Down removes is declared", () => {
-  it("for 073 to 080 and 083 to 087, in words an operator can weigh: 075's names the stops, the reports and the policies, 076's the two thinking levels, 077's the senders' lines, 078's the waiting calls, 079's the errands' tables, 080's the names' dates, 083's the external runs' asks, 084's the 留言, 085's the runs' billing, 086's the external Agents' records, 087's the hub's marks", () => {
-    for (const name of ["073_others_columns_and_social_skeleton", "074_others_step_l", ACCESS, LEVELS, CALLS, DEFERRED, ERRANDS, UNDER, ASKS, WAITING, BILLING, RECORDS, LAST]) expect(DOWN_REMOVES[name]?.length ?? 0, name).toBeGreaterThan(40);
+  it("for 073 to 080 and 083 to 088, in words an operator can weigh: 075's names the stops, the reports and the policies, 076's the two thinking levels, 077's the senders' lines, 078's the waiting calls, 079's the errands' tables, 080's the names' dates, 083's the external runs' asks, 084's the 留言, 085's the runs' billing, 086's the external Agents' records, 087's the hub's marks, 088's the later-joiner disclosures", () => {
+    for (const name of ["073_others_columns_and_social_skeleton", "074_others_step_l", ACCESS, LEVELS, CALLS, DEFERRED, ERRANDS, UNDER, ASKS, WAITING, BILLING, RECORDS, HUB, LAST]) expect(DOWN_REMOVES[name]?.length ?? 0, name).toBeGreaterThan(40);
     expect(DOWN_REMOVES[ACCESS]).toMatch(/停止往来|stop/);
     expect(DOWN_REMOVES[ACCESS]).toMatch(/report/);
     expect(DOWN_REMOVES[ACCESS]).toMatch(/polic/);
@@ -72,7 +74,8 @@ describe("what a Down removes is declared", () => {
     expect(DOWN_REMOVES[BILLING]).toMatch(/agent_runs.billing/);
     expect(DOWN_REMOVES[RECORDS]).toMatch(/external_agents/);
     expect(DOWN_REMOVES[RECORDS]).toMatch(/agents.producer/);
-    expect(DOWN_REMOVES[LAST]).toMatch(/external_mark/);
+    expect(DOWN_REMOVES[HUB]).toMatch(/external_mark/);
+    expect(DOWN_REMOVES[LAST]).toMatch(/external_member_disclosures/);
     expect(DOWN_REMOVES["074_others_step_l"]).toMatch(/20/);
   });
 });
@@ -82,8 +85,8 @@ describe("undoMigration refuses by default", () => {
     expect(await last()).toBe(LAST);
     await expect(undoMigration(url, LAST, { quiet: true })).rejects.toThrow(/--i-understand-this-deletes-data/);
     await expect(undoMigration(url, LAST, { quiet: true, confirmed: true, nodeEnv: "production" })).rejects.toThrow(/--in-production/);
-    await expect(undoMigration(url, "074_others_step_l", { quiet: true, confirmed: true })).rejects.toThrow(/last migration applied is 087_external_hub/);
-    await expect(undoMigration(url, UNDER, { quiet: true, confirmed: true })).rejects.toThrow(/last migration applied is 087_external_hub/);
+    await expect(undoMigration(url, "074_others_step_l", { quiet: true, confirmed: true })).rejects.toThrow(/last migration applied is 088_external_disclosures/);
+    await expect(undoMigration(url, UNDER, { quiet: true, confirmed: true })).rejects.toThrow(/last migration applied is 088_external_disclosures/);
     await expect(undoMigration(url, "074_others_step_l", { quiet: true, confirmed: true, nodeEnv: "production", inProduction: true })).rejects.toThrow(/last migration applied/);
     expect(await last()).toBe(LAST);
     expect([await exists("access_bars"), await exists("call_refusals"), await exists("deferred_calls"), await exists("errands")]).toEqual([true, true, true, true]);
@@ -102,7 +105,7 @@ describe("the command", () => {
     expect(prod.stderr).toContain("--in-production");
     const wrong = await cli(["migrate:down", "--name", "074_others_step_l", "--i-understand-this-deletes-data"]);
     expect(wrong.code).not.toBe(0);
-    expect(wrong.stderr).toContain("the last migration applied is 087_external_hub");
+    expect(wrong.stderr).toContain("the last migration applied is 088_external_disclosures");
     expect(await last()).toBe(LAST);
   }, 120_000);
 });
@@ -148,9 +151,9 @@ describe("two operators at once (fix round 3, point 5)", () => {
     pause.restore();
     try {
       expect(both.map((r) => r.status)).toEqual(["fulfilled", "rejected"]);
-      expect(String((both[1] as PromiseRejectedResult).reason)).toMatch(/last migration applied is 086_external_agents, not 087_external_hub/);
-      expect(await last()).toBe(RECORDS);
-      expect([await hasProducer(), await exists("external_agents"), await hasBilling()]).toEqual([true, true, true]);
+      expect(String((both[1] as PromiseRejectedResult).reason)).toMatch(/last migration applied is 087_external_hub, not 088_external_disclosures/);
+      expect(await last()).toBe(HUB);
+      expect([await hasProducer(), await exists("external_agents"), await hasBilling(), await exists("external_member_disclosures")]).toEqual([true, true, true, false]);
     } finally {
       await runMigrations(url, { quiet: true });
     }
@@ -159,8 +162,9 @@ describe("two operators at once (fix round 3, point 5)", () => {
 });
 
 describe("a Down and a deploy's Up at once (fix round 4, F6)", () => {
-  it("the Down has checked that 076 is the last and has not begun; a deploy's Up (077 to 087) starts: it is refused, not interleaved — the Down undoes 076, the one it named, never the 077 an Up slipped under it", async () => {
+  it("the Down has checked that 076 is the last and has not begun; a deploy's Up (077 to 088) starts: it is refused, not interleaved — the Down undoes 076, the one it named, never the 077 an Up slipped under it", async () => {
     await undoMigration(url, LAST, { quiet: true, confirmed: true });
+    await undoMigration(url, HUB, { quiet: true, confirmed: true });
     await undoMigration(url, RECORDS, { quiet: true, confirmed: true });
     await undoMigration(url, BILLING, { quiet: true, confirmed: true });
     await undoMigration(url, WAITING, { quiet: true, confirmed: true });

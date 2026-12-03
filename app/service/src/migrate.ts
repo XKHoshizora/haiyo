@@ -56,6 +56,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "086's Down drops the tables external_connections, external_pairings, external_agents, external_sessions, external_tokens, external_wakes and external_notices_due, the column agents.producer and the columns of agent_runs it added (producer, offered_at only when 086 added it, offer_id, attempt, offers, generation, socket_seq, accepted_at, lease_until, deadline_at, outcome_at_deadline, claimed_by, claimed_at, fetched, prepared_by) with their checks and triggers: every paired computer, pairing code, external Agent's product, billing, form and schedule, every product session, run or hosted token and wake, every owner's notice still due, and every run's delivery, claim and preparer state are lost for good; an external Agent left behind is an ordinary Agent with no model, which replies to nothing until its owner chooses one. No other row changes. It must be undone before 085 can be.",
   "087_external_hub":
     "087's Down drops agent_runs.external_mark and agent_runs.may_ask with their checks (and the check on the deadline outcomes): every external run's stored mark and whether it may ask another Agent are lost for good, so a group reply of an external Agent admitted but not yet posted is refused at its post and its deadline ends it. No other row changes. It must be undone before 086 can be.",
+  "088_external_disclosures":
+    "088's Down drops the table external_member_disclosures: which later-joining group memberships have already received their one-time first-open external-Agent processor disclosure is lost, so the next open of such a membership with S8 on would deliver it again. No other row changes. It must be undone before 087 can be.",
 };
 
 /**
