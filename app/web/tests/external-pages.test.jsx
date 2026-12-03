@@ -652,6 +652,39 @@ describe("the 连接 card's handlers (§8.4; W1 carried K8): against the design'
     expect(card().textContent).toContain("未连接 · 不在线");
   });
 
+  it("断开 confirmed, the record read again refused: the header and the card both say it is not connected — never 可回复 — and an unrelated model update brings 已连接 back to neither (W1/W2 finishing, A / #9)", async () => {
+    fakeFetch({ [`POST ${EXT}/disconnect`]: {} });
+    const listAgents = async () => {
+      throw Object.assign(new Error("internal"), { status: 500, code: "internal" });
+    };
+    const { transport } = await openApp1({ api: { listAgents } });
+    fireRail();
+    await flush();
+    await click(inList().getByText("小助手", { selector: ".row-name" }));
+    const head = () => document.querySelector(".main-col h2");
+    expect(head().textContent).toContain("可回复");
+    await click(inCard().getByRole("button", { name: "断开" }));
+    await click(within(document.querySelector('[role="dialog"]')).getByRole("button", { name: "确认断开" }));
+    await flush();
+    const check = () => {
+      expect(head().textContent).toContain("未连接");
+      expect(head().textContent).not.toContain("可回复");
+      expect(card().textContent).toContain("已断开。");
+      expect(card().textContent).toContain("未连接");
+      expect(card().textContent).not.toContain("已连接");
+      expect(card().textContent).not.toContain("在线");
+      // (The list row too: one record, read by all.)
+      const rowText = inList().getByText("小助手", { selector: ".row-name" }).closest("button").textContent;
+      expect(rowText).toContain("未连接");
+      expect(rowText).not.toContain("可回复");
+    };
+    check();
+    // (Something else in the model changes: a 留言 push for this Agent.)
+    push(transport, { type: "waiting", agentId: AG1 });
+    await flush();
+    check();
+  });
+
   it("重新连接: the pairing again for this Agent — its code, the check code, 确认 — and what came of it", async () => {
     let polled = 0;
     const sent = fakeFetch({

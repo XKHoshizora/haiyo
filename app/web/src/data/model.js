@@ -1082,6 +1082,23 @@ export function applyAgent(state, agent) {
   return nameAgent({ ...state, agents: { ...state.agents, [agent.id]: agent } }, agent);
 }
 
+/**
+ * What a confirmed answer of an external Agent's connection says (断开, 重新连接, 定时处理, 门铃 — W1/W2 finishing): merged into its held
+ * record's `external`, the one place its connection state is kept (the page's header, list row and 连接 card all read it). A key set to
+ * `undefined` is cleared (no longer known); `null` is kept (meaningful for `processor: null`, unreadable). Nothing for an Agent not held,
+ * or not external.
+ */
+export function applyExternal(state, agentId, patch) {
+  const agent = state.agents[agentId];
+  if (!agent || !agent.external || typeof agent.external !== "object" || !patch || typeof patch !== "object") return state;
+  const external = { ...agent.external };
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === undefined) delete external[k];
+    else external[k] = v;
+  }
+  return { ...state, agents: { ...state.agents, [agentId]: { ...agent, external } } };
+}
+
 /** An Agent the service no longer knows as mine. */
 export function dropAgent(state, agentId) {
   return agentId in state.agents ? { ...state, agents: without(state.agents, agentId) } : state;

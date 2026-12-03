@@ -137,12 +137,11 @@ function connectionRefusal(error) {
  */
 export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = CONNECT_ROUTES, pollMs = 2000 }) {
   const { actions: store } = useStore();
-  // What a confirmed press changed (断开: not bound; 重新连接: bound to that machine), shown until a record read again says otherwise, so a
-  // read that fails never leaves 已连接 beside 已断开 (fix round 1, finding 9).
-  const [applied, setApplied] = useState(null);
+  // The Agent's record in the store is the only source of its connection state: each press writes what its answer confirmed there
+  // (`store.confirmExternal`), and the card, like the page's header and list row, only reads it — no copy of its own, so a read again that
+  // fails, or any later model update, never shows 已连接 beside 已断开 (W1/W2 finishing).
   const [stale, setStale] = useState(null); // the record could not be read again: why
-  useEffect(() => setApplied(null), [agent.external]);
-  const x = applied ? { ...agent.external, ...applied } : agent.external;
+  const x = agent.external;
   const local = x.family === "local";
   const hosted = x.family === "hosted";
   const [open, setOpen] = useState(null); // null | "disconnect" | "schedule" | "doorbell" | "reconnect"
@@ -178,30 +177,32 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
     ...(doorbelled ? [["门铃 key", x.doorbell ? "已设置" : "未设置"]] : []),
   ];
 
-  /** The record read again after a change; a read that fails is said, with 重新读取. */
-  const reread = async () => {
-    const res = await store.loadAgents();
+  /** A read of the records (after a change, or 重新读取): one that fails is said, with 重新读取. */
+  const reading = async (read) => {
+    const res = await read;
     if (alive.current) setStale(res?.ok === false ? (res.text ?? commonErrorText(null)) : null);
   };
-  /** One press: its route, what came of it said (or why not) and applied (`change`), the record read again after a change. */
+  const reread = () => reading(store.loadAgents());
+  /** What a confirmed answer changed (`patch`), written into the Agent's record, then the records read again. */
+  const confirmed = (patch) => reading(patch ? store.confirmExternal(agent.id, patch) : store.loadAgents());
+  /** One press: its route, what came of it said (or why not), what its answer confirmed (`change(answer)`) held, the records read again. */
   const press = async (work, done, change = null) => {
     if (busy) return;
     setBusy(true);
     setSaid(null);
-    let ok = false;
+    let answer;
     try {
-      const answer = await work();
+      answer = await work();
       if (!alive.current) return;
       setSaid({ tone: "status", text: done(answer) });
-      if (change) setApplied(change);
       setOpen(null);
-      ok = true;
     } catch (err) {
       if (alive.current) setSaid({ tone: "alert", text: connectionRefusal(err) });
+      return;
     } finally {
       if (alive.current) setBusy(false);
     }
-    if (ok) await reread();
+    await confirmed(change ? change(answer) : null);
   };
   const openSchedule = () => {
     setSaid(null);
@@ -286,8 +287,7 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
           onPaired={({ machine }) => {
             setOpen(null);
             setSaid({ tone: "status", text: CONNECTION_COPY.reconnected(machine) });
-            setApplied({ bound: true, ...(typeof machine === "string" && machine !== "" ? { machine } : {}) });
-            reread();
+            confirmed({ bound: true, ...(typeof machine === "string" && machine !== "" ? { machine } : {}) });
           }}
         />
       )}
@@ -322,7 +322,7 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
               <Btn
                 variant="danger"
                 disabled={busy}
-                onClick={() => press(() => actions.disconnect(agent.id), () => CONNECTION_COPY.disconnected(agent.name), { bound: false, online: undefined })}
+                onClick={() => press(() => actions.disconnect(agent.id), () => CONNECTION_COPY.disconnected(agent.name), () => ({ bound: false, online: undefined }))}
               >
                 {busy ? "处理中…" : "确认断开"}
               </Btn>
