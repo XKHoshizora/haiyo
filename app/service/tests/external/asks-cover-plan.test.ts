@@ -2,8 +2,9 @@ import pg from "pg";
 import { describe, expect, it } from "vitest";
 import { writeAsks } from "../../src/agents/external/authority.ts";
 import { profileOf } from "../../src/agents/external/profile.ts";
+import type { ExternalAdmitPlan } from "../../src/agents/port-impl.ts";
 import type { RunTicket } from "../../src/agents/runtime/port.ts";
-import { signUp, type Actor } from "../helpers/actors.ts";
+import { api, group, signUp, type Actor } from "../helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "../helpers/agents.ts";
 import { testDatabaseUrl } from "../helpers/env.ts";
 import { useApp } from "../helpers/harness.ts";
@@ -87,5 +88,92 @@ describe("K2: every planned sequence is an authorised one", () => {
       ),
     );
     expect(await app.agentPort.prepareExternalRun(run, profileOf("claude_code"))).toMatchObject({ prepared: true, billing: "key" });
+  });
+
+  it("with null call_seqs in a group, planning pins covers_seq: a runnable ask for ANOTHER sequence refuses the run (never admitted or counted)", async () => {
+    const owner = await person();
+    const mia = await person();
+    const g = await group(app, owner, "楼里的群", [mia, await person()]);
+    const made = (await mustCreateAgent(app, owner)) as { id: string; conversationId: string };
+    expect((await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: made.id })).status).toBe(201);
+    await db.query("update agents set producer = 'external', model_source = null, site_model_id = null, provider_id = null, provider_model = null where principal_id = $1", [made.id]);
+    const c = await db.query<{ id: string }>("insert into external_connections (owner_id, kind, machine, public_key) values ($1, 'connector', 'laptop', 'pk') returning id", [owner.id]);
+    await db.query("insert into external_agents (agent_id, connection_id, product, family, route, billing, billing_seen, form) values ($1, $2, 'claude_code', 'local', 'cli', 'key', 'key', 'full')", [made.id, c.rows[0]!.id]);
+    const a = await said(g, owner.id, "OWNER-A 这条授权了");
+    const b = await said(g, mia.id, "MIA-B 这条没授权");
+    const { rows } = await db.query<{ id: string }>(
+      `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, lane, caller_id, call_seqs, covers_seq, triggered_by)
+       values ('reply', $1, $2, $3, 'queued', 'own', $3, null, $4, 'human') returning id`,
+      [g, made.id, owner.id, b],
+    );
+    const run: RunTicket = { id: rows[0]!.id, agentId: made.id, ownerId: owner.id, conversationId: g };
+    // Only `a` has a runnable ask; `covers_seq` (`b`), which `callsSeen` pins when `call_seqs` is null, has none.
+    await db.tx((t) => writeAsks(t, run.id, [{ seq: a, rev: null, kind: "owner_message", authorisedBy: owner.id, caller: { id: owner.id, lane: "own" }, via: "human", errand: null }], "new"));
+    const out = await app.agentPort.prepareExternalRun(run, profileOf("claude_code"));
+    expect(out).toEqual({ prepared: false, end: { status: "cancelled" } });
+    expect(
+      await fresh<{ status: string; source: string | null; billing: string | null; admitted: boolean }>(
+        "select status, source, billing, admitted_at is not null as admitted from agent_runs where id = $1",
+        [run.id],
+      ),
+    ).toEqual([{ status: "cancelled", source: null, billing: null, admitted: false }]);
+  });
+
+  it("with null call_seqs in a group, when covers_seq IS authorised by a runnable ask, preparation admits it", async () => {
+    const owner = await person();
+    const mia = await person();
+    const g = await group(app, owner, "楼里的群", [mia, await person()]);
+    const made = (await mustCreateAgent(app, owner)) as { id: string; conversationId: string };
+    expect((await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: made.id })).status).toBe(201);
+    await db.query("update agents set producer = 'external', model_source = null, site_model_id = null, provider_id = null, provider_model = null where principal_id = $1", [made.id]);
+    const c = await db.query<{ id: string }>("insert into external_connections (owner_id, kind, machine, public_key) values ($1, 'connector', 'laptop', 'pk') returning id", [owner.id]);
+    await db.query("insert into external_agents (agent_id, connection_id, product, family, route, billing, billing_seen, form) values ($1, $2, 'claude_code', 'local', 'cli', 'key', 'key', 'full')", [made.id, c.rows[0]!.id]);
+    const a = await said(g, owner.id, "OWNER-A 帮我看看");
+    const { rows } = await db.query<{ id: string }>(
+      `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, lane, caller_id, call_seqs, covers_seq, triggered_by)
+       values ('reply', $1, $2, $3, 'queued', 'own', $3, null, $4, 'human') returning id`,
+      [g, made.id, owner.id, a],
+    );
+    const run: RunTicket = { id: rows[0]!.id, agentId: made.id, ownerId: owner.id, conversationId: g };
+    await db.tx((t) => writeAsks(t, run.id, [{ seq: a, rev: null, kind: "owner_message", authorisedBy: owner.id, caller: { id: owner.id, lane: "own" }, via: "human", errand: null }], "new"));
+    expect(await app.agentPort.prepareExternalRun(run, profileOf("claude_code"))).toMatchObject({ prepared: true, billing: "key" });
+  });
+
+  it("public re-admission via admitExternalRun ignores caller-supplied mayAsk and mark: both are derived from the private plan / locked row", async () => {
+    const owner = await person();
+    const mia = await person();
+    const g = await group(app, owner, "楼里的群", [mia, await person()]);
+    const made = (await mustCreateAgent(app, owner)) as { id: string; conversationId: string };
+    expect((await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: made.id })).status).toBe(201);
+    await db.query("update agents set producer = 'external', model_source = null, site_model_id = null, provider_id = null, provider_model = null where principal_id = $1", [made.id]);
+    const c = await db.query<{ id: string }>("insert into external_connections (owner_id, kind, machine, public_key) values ($1, 'connector', 'laptop', 'pk') returning id", [owner.id]);
+    await db.query("insert into external_agents (agent_id, connection_id, product, family, route, billing, billing_seen, form) values ($1, $2, 'claude_code', 'local', 'cli', 'key', 'key', 'full')", [made.id, c.rows[0]!.id]);
+    const a = await said(g, owner.id, "OWNER-GROUP 帮我看下");
+    const { rows } = await db.query<{ id: string }>(
+      `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, lane, caller_id, call_seqs, covers_seq, triggered_by)
+       values ('reply', $1, $2, $3, 'queued', 'own', $3, array[$4::bigint], $4, 'human') returning id`,
+      [g, made.id, owner.id, a],
+    );
+    const run: RunTicket = { id: rows[0]!.id, agentId: made.id, ownerId: owner.id, conversationId: g };
+    await db.tx((t) => writeAsks(t, run.id, [{ seq: a, rev: null, kind: "owner_message", authorisedBy: owner.id, caller: { id: owner.id, lane: "own" }, via: "human", errand: null }], "new"));
+    const prepared = await app.agentPort.prepareExternalRun(run, profileOf("claude_code"));
+    if (!prepared.prepared) throw new Error(`not prepared: ${JSON.stringify(prepared)}`);
+    const realMark = prepared.plan.mark;
+    expect(realMark).toBeTruthy();
+    expect(
+      await fresh<{ external_mark: string | null; may_ask: boolean | null }>("select external_mark, may_ask from agent_runs where id = $1", [run.id]),
+    ).toEqual([{ external_mark: realMark, may_ask: false }]);
+    // Tampered caller-supplied mark & mayAsk on public re-admission must NOT overwrite the stored private-plan mark or forge may_ask=true.
+    const tampered = { ...prepared.plan.admit, mark: "FORGED-MARK", mayAsk: true } as unknown as ExternalAdmitPlan;
+    expect(await app.agentPort.admitExternalRun(run, tampered)).toEqual({ admitted: true, billing: "key" });
+    expect(
+      await fresh<{ external_mark: string | null; may_ask: boolean | null }>("select external_mark, may_ask from agent_runs where id = $1", [run.id]),
+    ).toEqual([{ external_mark: realMark, may_ask: false }]);
+    // Nulling mark on public re-admission must ALSO leave the private-plan mark intact.
+    const nulled = { ...prepared.plan.admit, mark: null, mayAsk: true } as unknown as ExternalAdmitPlan;
+    expect(await app.agentPort.admitExternalRun(run, nulled)).toEqual({ admitted: true, billing: "key" });
+    expect(
+      await fresh<{ external_mark: string | null; may_ask: boolean | null }>("select external_mark, may_ask from agent_runs where id = $1", [run.id]),
+    ).toEqual([{ external_mark: realMark, may_ask: false }]);
   });
 });

@@ -600,13 +600,6 @@ export interface ExternalAdmitPlan {
   social: { shown: readonly ShownNote[] } | null;
   basis: PlanBasis;
   forOthers: boolean;
-  /**
-   * (S2, carried K4) The plan's group mark (null elsewhere) and whether its owner's own reply may be offered `ask_agent` (§4.4): stored
-   * with every admission of this plan (`agent_runs.external_mark`, `may_ask`, migration 087), so whoever posts it — after a restart
-   * too — takes out the mark the product was given.
-   */
-  mark: string | null;
-  mayAsk: boolean;
 }
 /**
  * What the admission step did (S1 fix round 2: one atomic step, run in full on every attempt): admitted on `billing` (the run still `queued`,
@@ -884,6 +877,17 @@ async function errandAccess(
   if (!config.errands.enabled || !config.social.enabled) return "switch";
   if (e.conversationId !== null && (await reach(t, e.initiatorId, e.targetId, "social", config)) !== "ok") return "reach";
   return "ok";
+}
+
+/**
+ * The sequences a plan effectively pins/answers (matching context.ts `callsSeen`: `origin_seq` for an origin-only run, `call_seqs` when
+ * present, else `[covers_seq]` when `call_seqs` is null). Used by external admission (K2) so a null `call_seqs` still authorises its
+ * `covers_seq` against runnable asks.
+ */
+function effectivePlannedSeqs(state: Pick<RunState, "call_seqs" | "covers_seq" | "origin_seq">): string[] {
+  if (originOnly(state)) return state.origin_seq !== null ? [state.origin_seq] : [];
+  if (state.call_seqs !== null) return state.call_seqs;
+  return state.covers_seq !== null ? [state.covers_seq] : [];
 }
 
 /**
@@ -1989,7 +1993,7 @@ export class DbAgentPort implements AgentPort {
       const mark = first.loaded.mark ?? null;
       return {
         planned: true,
-        admit: { covers: first.covers, social: first.social, basis: first.basis, forOthers: first.forOthers, mark, mayAsk: first.mayAsk },
+        admit: { covers: first.covers, social: first.social, basis: first.basis, forOthers: first.forOthers },
         system: first.loaded.system.text,
         messages: context.messages,
         mark,
@@ -2031,6 +2035,7 @@ export class DbAgentPort implements AgentPort {
     plan: ExternalAdmitPlan | { giveUp: RunEnd },
     preparer: string,
     then?: (t: Tx, admitted: { billing: Billing; standing: ExternalStanding; agent: AgentRow }) => Promise<unknown>,
+    privatePlan?: { mark: string | null; mayAsk: boolean },
   ): Promise<ExternalAdmitted> {
     const { db, config } = this.deps;
     type Ended = { end: RunEnd; told?: Told; recordedEnd: Recorded | null; errandEnded?: ErrandNext | null; due?: boolean };
@@ -2078,18 +2083,22 @@ export class DbAgentPort implements AgentPort {
       const rows = { agent_id: agent.id, owner_id: agent.ownerId, conversation_id: run.conversationId, caller_id: state.caller_id, lane: state.lane, asker_ids: state.asker_ids };
       const split = await authoriseRows(t, run.id, rows, standing, config as WithExternal, waiting);
       if (split === null || split.run.length === 0) return ended({ end: UNAUTHORISED });
-      // (S2, carried K2) EVERY planned sequence has its authority: a call the run is asked (`call_seqs`) with no row among the asks
-      // evaluated (to run, or to wait) was never authorised — the run is refused, also when no ask waits.
+      // (S2, carried K2; fix round 1) EVERY effective planned sequence (`call_seqs`, or `covers_seq` when `call_seqs` is null, or
+      // `origin_seq` when origin-only — matching `callsSeen`) must be authorised by the asks evaluated: any planned sequence without a row
+      // refuses the run, also when no ask waits.
+      const plannedSeqs = effectivePlannedSeqs(state);
       const asked = new Set([...split.run, ...split.wait].map((a) => String(a.seq)));
-      if ((state.call_seqs ?? []).some((s) => !asked.has(String(s)))) return ended({ end: UNAUTHORISED });
+      if (plannedSeqs.some((s) => !asked.has(String(s)))) return ended({ end: UNAUTHORISED });
       if (split.wait.length > 0) {
         // Asked exactly the rows that run (as the offer sets it); the plan was made for more: plan again.
-        const left = await t.query<{ call_seqs: string[] | null }>("update agent_runs set call_seqs = $2::bigint[] where id = $1 returning call_seqs::text[] as call_seqs", [
-          run.id,
-          split.run.map((a) => a.seq),
-        ]);
+        const left = await t.query<{ call_seqs: string[] | null }>(
+          "update agent_runs set call_seqs = $2::bigint[], triggered_by = $3 where id = $1 returning call_seqs::text[] as call_seqs",
+          [run.id, split.run.map((a) => a.seq), split.run.some((a) => a.via === "human") ? "human" : "agent"],
+        );
         Object.assign(state, left.rows[0]);
       }
+      const runnable = new Set(split.run.map((a) => String(a.seq)));
+      if (effectivePlannedSeqs(state).some((s) => !runnable.has(String(s)))) return ended({ end: UNAUTHORISED });
       // The plan is admitted only for what it was made for (in-site step 3's `basisOf`): a call taken out or left since (its attachments may
       // be in the plan) or the Agent's settings changed — the plan is stale, nothing of it admitted or served; plan again.
       if (!sameBasis(plan.basis, basisOf(state, agent, levelOf(agent, state.lane, plan.forOthers)))) return { stale: true };
@@ -2118,9 +2127,15 @@ export class DbAgentPort implements AgentPort {
           return { ...refusal, ...(refusal.told ? { told: { ...refusal.told, reached: [] } } : {}), due: reached.length > 0 };
         }
       }
-      // Its preparer (held since its plan, K3), and (S2, carried K4) what this admitted plan is posted by: its mark and whether it may
-      // ask — on every admission (a plan made again draws a mark of its own).
-      await t.query("update agent_runs set prepared_by = $2, external_mark = $3, may_ask = $4 where id = $1", [run.id, preparer, plan.mark, plan.mayAsk]);
+      // Its preparer (held since its plan, K3), and (S2, carried K4; fix round 1, K2) what this admitted plan is posted by: `may_ask` is
+      // ALWAYS derived from the private plan / locked row (never trusted from caller-supplied `ExternalAdmitPlan`), and `external_mark` is
+      // written ONLY from the private plan (`prepareExternalRun`), never overwritten by public re-admission (`admitExternalRun`).
+      const canAsk = privatePlan !== undefined ? privatePlan.mayAsk && mayAsk(config, agent, place, state) : mayAsk(config, agent, place, state);
+      if (privatePlan !== undefined) {
+        await t.query("update agent_runs set prepared_by = $2, external_mark = $3, may_ask = $4 where id = $1", [run.id, preparer, privatePlan.mark, canAsk]);
+      } else {
+        await t.query("update agent_runs set prepared_by = $2, may_ask = $3 where id = $1", [run.id, preparer, canAsk]);
+      }
       await writeShownNotes(t, run.id, plan.social);
       const marked = state.errand_step === "opening" || state.errand_step === "report" ? null : await markRead(t, agent.id, run.conversationId, plan.covers);
       // (S2, carried K1) The caller's offer of THIS admitted plan, under these locks, in this transaction: last.
@@ -2160,7 +2175,7 @@ export class DbAgentPort implements AgentPort {
       const plan = await this.#planRun(run, profile, preparer);
       if (!plan.planned) return { prepared: false, ...("end" in plan ? { end: plan.end } : "withheld" in plan ? { withheld: plan.withheld } : { taken: true as const }) };
       // (S2, carried K1) The plan leaves the port only admitted, and the caller's offer of it is made in the admission's own transaction.
-      const admitted = await this.admissionStep(run, plan.admit, preparer, offer ? (t, a) => offer(t, { ...a, plan }) : undefined);
+      const admitted = await this.admissionStep(run, plan.admit, preparer, offer ? (t, a) => offer(t, { ...a, plan }) : undefined, { mark: plan.mark, mayAsk: plan.mayAsk });
       if (admitted.admitted) return { prepared: true, plan, billing: admitted.billing, offered: offer ? (admitted.offered as O) : null };
       if (!("stale" in admitted)) {
         const { admitted: _no, ...why } = admitted;
