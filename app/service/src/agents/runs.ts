@@ -2043,7 +2043,7 @@ async function interjection(t: Tx, conversationId: string, agentIds: readonly st
   const queued = await t.query<RunRow & { owner_id: string; agent_id: string; errand_id: string | null; errand_step: ErrandStep | null; errand_report: ReportKind | null }>(
     prelocked === null
       ? `update agent_runs r set status = 'cancelled', error = 'owner_spoke', finished_at = now()
-          where r.id = any($1::uuid[]) and r.status = 'queued'
+          where r.id = any($1::uuid[]) and r.status = 'queued'${byObligation ? " and not (r.errand_step = 'report' and r.errand_report = 'interim' and exists (select 1 from errands e where e.id = r.errand_id and e.state = 'open'))" : ""}
           returning ${RUN_COLUMNS}, r.owner_id, r.agent_id, r.errand_id, r.errand_step, r.errand_report`
       : `update agent_runs r set status = 'cancelled', error = 'owner_spoke', finished_at = now()
           where r.id = any($1::uuid[]) and r.status = 'queued' and (r.errand_id is null or r.errand_id = any($2::uuid[]))
@@ -2085,13 +2085,16 @@ async function interjection(t: Tx, conversationId: string, agentIds: readonly st
       }
       if (!e || !(e.state === "open" || (e.state === "done" && r.errand_step === "report" && r.errand_report !== "interim"))) continue;
       const side = r.agent_id === e.initiatorId ? "initiator" : "target";
-      // Errands milestone 2, R4 (D10): once steps are built, the owner's message in an open thread is its side's act and passes the turn to
-      // the other side (the same owner's wakes Y): a turn of a side that no longer acts next is not owed again (engine.ts `ownerInThread`
-      // queues the next side's). Clamped: owed again as before.
-      if (byObligation && e.state === "open" && (r.errand_step === "step" || r.errand_step === "answer")) {
+      // Errands milestone 2, R4 (D10; R4 review 5): once steps are built, the owner's message in an open thread is its side's act and
+      // passes the turn to the other side (the same owner's wakes Y): any owed turn of the superseded side is removed before requeueing
+      // anything else, and a cancelled turn of that side is not owed again (engine.ts `ownerInThread` queues the next side's). Clamped:
+      // owed again as before.
+      if (byObligation && e.state === "open") {
         const both = agentIds.includes(e.initiatorId) && agentIds.includes(e.targetId);
         const acts: "initiator" | "target" = both || agentIds.includes(e.initiatorId) ? "target" : "initiator";
-        if (side !== acts) continue;
+        const superseded: "initiator" | "target" = acts === "target" ? "initiator" : "target";
+        await t.query("delete from errand_owed where errand_id = $1 and side = $2 and kind = $3", [e.id, superseded, superseded === "initiator" ? "step" : "answer"]);
+        if ((r.errand_step === "step" || r.errand_step === "answer") && side !== acts) continue;
       }
       // (The clamp, S0b fix round 2 item C: the one override, `queueClamp`, on `ERRANDS.turnsPerSide`; this route's path has no `built`
       // dependency, so it is the constants — what app.ts passes everywhere.)

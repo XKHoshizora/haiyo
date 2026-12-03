@@ -339,6 +339,9 @@ export async function ownerInThread(
   if (side === null) return null;
   const next: Side = side === "initiator" ? "target" : "initiator";
   await countMessage(t, e.id, side, next);
+  // R4 review 5: the owner's message is this side's act — remove any superseded turn obligation of this side (e.g. X's step owed behind
+  // an interim when A speaks) so it cannot suppress the interim or be queued after the turn passed.
+  await t.query("delete from errand_owed where errand_id = $1 and side = $2 and kind = $3", [e.id, side, side === "initiator" ? "step" : "answer"]);
   await countRoute(t, e.id, resetsBy({ owner: side, same, consulting: e.consulting }));
   const now = (await lockErrand(t, e.id))!;
   const fuse = fuseMet(now, clamp.turnsPerSide ?? 1, config.errands.lifetimeHours);
@@ -734,6 +737,16 @@ export const runEnded = (async (
             if (settled) thread = settled.thread;
             break;
           }
+          // R4 review 5: a running interim interrupted by its owner's message re-queues free (`keep: true` so no higher-ranked obligation
+          // can suppress A's question).
+          const ownerSpoke = end.status === "cancelled" && end.error === "owner_spoke";
+          if (!ownerSpoke) {
+            const spent = await t.query("update errands set requeued = true where id = $1 and not requeued", [e.id]);
+            if ((spent.rowCount ?? 0) === 0) break;
+          }
+          await owe(t, e.id, "initiator", "interim", { keep: true, ...clamp });
+          if (e.conversationId !== null) queued = await takeOwed(t, { agentId: e.initiatorId, conversationId: e.conversationId }, clamp);
+          break;
         }
         // A late report owed behind this final (B's message while it ran: `lateMessage`). One marker a side, and the final outranks the
         // late (Step 0's `owe`): queuing the final again would drop it. Both are owed — the final is outside the report cap, B's message is

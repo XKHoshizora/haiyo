@@ -654,6 +654,83 @@ describe("R4 (D10): an owner's message in an open thread (lifted)", () => {
     expect((await runOf(th.run)).status).toBe("cancelled");
     expect((await queuedRuns(th.errand.id)).map((r) => [r.step, r.turn])).toEqual([["answer", 1]]);
   });
+
+  test("R4 review 5: X's interim is queued and its step owed; A speaks — the interim is preserved, the superseded step is removed, and Y's answer is queued", async () => {
+    const a = await signUp(app, "r4a_f5q");
+    const b = await signUp(app, "r4b_f5q");
+    const e = await seedErrand(app, { a, b, state: "open", nextSide: "initiator" });
+    const s = e.s!;
+    await db.query("update agents set model_source = 'site', site_model_id = 'fast', provider_id = null, provider_model = null where principal_id = any($1::uuid[])", [[e.x, e.y]]);
+    await say(s, e.x, "你好。", `errand:${e.errand.id}:opening`);
+    await say(s, e.y, "你主人周六几点方便？", "f5q-y");
+    await db.query("update errands set initiator_turns = 1, target_turns = 1, initiator_fuse = 1, target_fuse = 1, thread_seq = 2, next_side = 'initiator', initiator_consults = 1, consulting = 'initiator' where id = $1", [
+      e.errand.id,
+    ]);
+    await db.tx(async (t) => {
+      await owe(t, e.errand.id, "initiator", "interim", { keep: true, ...LIFT20 });
+      await owe(t, e.errand.id, "initiator", "step", { keep: true, ...LIFT20 });
+    });
+    const qInterim = await db.tx(async (t) => {
+      await lockConversation(t, s);
+      return queueTurn(t, e.errand.id, "initiator", "interim", LIFT20);
+    });
+    if (qInterim === "deferred") throw new Error("interim not queued");
+    expect(qInterim.errand.step).toBe("interim");
+    expect((await oweds(db, e.errand.id)).map((o) => o.kind)).toEqual(["step"]);
+
+    const { seq } = await ownerSays(s, a, "顺便问下能不能带狗。", "f5q-a");
+
+    // Superseded step is gone; X's interim is preserved (queued) and Y's answer is queued reading A's words.
+    expect(await oweds(db, e.errand.id)).toEqual([]);
+    const queued = await queuedRuns(e.errand.id);
+    expect(queued.map((r) => [r.agent === e.x ? "X" : "Y", r.step, r.turn]).sort()).toEqual([
+      ["X", "report", null],
+      ["Y", "answer", 2],
+    ]);
+    expect(Number(queued.find((r) => r.agent === e.y)!.covers)).toBe(seq);
+    expect(await queuedOf(e.errand.id)).toContainEqual(["report", "interim"]);
+
+    // The preserved interim runs and writes its report to A (A's question is not lost).
+    const r = rig(async () => ({ outcome: "reply", consults: false }));
+    r.gateway.reply("对方在问你周六几点方便。");
+    expect(await r.worker.runOnce()).toBe(true);
+    expect((await db.query<{ kind: string }>("select kind from errand_reports where errand_id = $1", [e.errand.id])).rows.map((x) => x.kind)).toEqual(["interim"]);
+  });
+
+  test("R4 review 5 (running interim): X's interim is running and its step owed; A speaks — the superseded step is removed so the interrupted interim re-queues free at its end", async () => {
+    const a = await signUp(app, "r4a_f5r");
+    const b = await signUp(app, "r4b_f5r");
+    const e = await seedErrand(app, { a, b, state: "open", nextSide: "initiator" });
+    const s = e.s!;
+    await say(s, e.x, "你好。", `errand:${e.errand.id}:opening`);
+    await say(s, e.y, "你主人周六几点方便？", "f5r-y");
+    await db.query("update errands set initiator_turns = 1, target_turns = 1, initiator_fuse = 1, target_fuse = 1, thread_seq = 2, next_side = 'initiator', requeued = true where id = $1", [
+      e.errand.id,
+    ]);
+    await db.tx(async (t) => {
+      await owe(t, e.errand.id, "initiator", "interim", { keep: true, ...LIFT20 });
+      await owe(t, e.errand.id, "initiator", "step", { keep: true, ...LIFT20 });
+    });
+    const qInterim = await db.tx(async (t) => {
+      await lockConversation(t, s);
+      return queueTurn(t, e.errand.id, "initiator", "interim", LIFT20);
+    });
+    if (qInterim === "deferred") throw new Error("interim not queued");
+    await db.query("update agent_runs set status = 'running', started_at = now() where id = $1", [qInterim.run.id]);
+
+    await ownerSays(s, a, "顺便问下能不能带狗。", "f5r-a");
+    expect(await oweds(db, e.errand.id)).toEqual([]);
+    expect((await runOf(qInterim.run.id)).interrupted).toBe("owner_spoke");
+
+    await db.query("update agent_runs set status = 'cancelled', error = 'owner_spoke', finished_at = now() where id = $1", [qInterim.run.id]);
+    const next = await db.tx(async (t) => {
+      await lockConversation(t, s);
+      const ran = { errandId: e.errand.id, step: "report" as const, report: "interim" as const, side: "initiator" as const, turn: null, revision: 0, threadSeq: null, id: qInterim.run.id };
+      return (await runEnded(t, ran, { status: "cancelled", error: "owner_spoke" }, LIFT20, config())).queued;
+    });
+    expect(next?.errand.step).toBe("interim");
+    expect(await queuedOf(e.errand.id)).toContainEqual(["report", "interim"]);
+  });
 });
 
 describe("R4 (D2): the resets — what answers a consultation and ends an unsure run, and what does not (lifted)", () => {
