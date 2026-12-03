@@ -601,7 +601,7 @@ export async function postAsAgent(
     // endpoint it froze, `oweFinals`; clamped, `postTurn` owes it as milestone 1 did, the same statements.)
     // (Milestone 2, R3: the route, once steps are built — what follows the post acts on it, B's `asks_you` linked to this message's seq.)
     const routing = routed === undefined ? undefined : { ...routed, seq: Number(message.seq), ...(claim.budget !== undefined ? { budget: claim.budget } : {}) };
-    const turn = await postTurn(t, claim, capped, queueClamp(config.errands.turnsPerSide, built), routing);
+    const turn = await postTurn(t, claim, capped, queueClamp(config.errands.turnsPerSide, built, config.errands.lifetimeHours), routing);
     // (R4, carried K4: a thread ended at this post for its next turn's budget — this run's post stands: the ending's mark on it, made as
     // it marked every running run of the errand, is taken back, and it is no run the ending stops.)
     if (turn.ended) {
@@ -834,7 +834,7 @@ async function errandRefusal(
       // (R2 fix round 2, F3: A's judge count used up — §4: A is told `privacy_spent`, the reason and cause milestone 1's opening ends with.)
       const ended =
         step.verdict === "no_count" ? await endErrand(t, e.id, "unavailable", { cause: "judge", line: "privacy_spent" }) : await endErrand(t, e.id, "private");
-      const queued = await oweFinals(t, e.id, queueClamp(config.errands.turnsPerSide, built));
+      const queued = await oweFinals(t, e.id, queueClamp(config.errands.turnsPerSide, built, config.errands.lifetimeHours));
       return { refused: "errand_ended", ended: { errandId: e.id, ended, queued } };
     }
   }
@@ -855,7 +855,7 @@ async function errandRefusal(
     const fuse = pastLifetime(e, config.errands.lifetimeHours, clock) ? "fuse_hours" : fuseReached(e, turns) ? "fuse_turns" : null;
     if (fuse !== null) {
       await mark("errand_ended");
-      const settled = await settleAtPost(t, e, fuse, config, queueClamp(config.errands.turnsPerSide, built));
+      const settled = await settleAtPost(t, e, fuse, config, queueClamp(config.errands.turnsPerSide, built, config.errands.lifetimeHours));
       return { refused: "errand_ended", ended: { errandId: e.id, ended: null, queued: settled?.queued ?? null, ...(settled ? { thread: settled.thread } : {}) } };
     }
   }

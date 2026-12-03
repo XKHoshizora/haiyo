@@ -59,12 +59,23 @@ export const owedSql = (side: Side, e = "e"): string =>
 const ERRAND_COLUMNS = `e.*, ${owedSql("initiator")} as initiator_owed, ${owedSql("target")} as target_owed`;
 
 /**
+ * Milestone 2 (R4 review 4; D3): once lifted, neither far fuse lets a COUNTED piece of work (`extension`, `step`, `answer`, `interim`)
+ * queue — finals and late reports (and drafting openings/rewrites) are never blocked by a fuse. `cap` and `hours` are parameter
+ * references (`$3::int`, `$5::int`). Clamped (milestone 1): never spliced into the statement.
+ */
+const fuseBlockedSql = (kind: string, cap: string, hours: string): string =>
+  `(${kind} in ('extension', 'step', 'answer', 'interim')
+     and (e.initiator_fuse >= ${cap} or e.target_fuse >= ${cap}
+          or (e.opened_at is not null and e.opened_at + make_interval(hours => ${hours}) <= clock_timestamp())))`;
+
+/**
  * SQL (S0b fix round 1, finding 1): `owedSql` of `errands e` for `takeOwed`, ranking only what the clamp lets run (basis.ts `heldBackSql`,
- * on `takeOwed`'s parameters `$3` the cap and `$4` extensions built): a held-back step, answer or extension hides no report beside it.
+ * on `takeOwed`'s parameters `$3` the cap and `$4` extensions built; lifted, R4 review 4, also neither far fuse on counted work, `$5`
+ * `lifetimeHours`): a held-back or fuse-blocked step, answer, interim or extension hides no report beside it.
  */
 const runnableOwedSql = (side: Side, lifted = false): string =>
   `(select o.kind from errand_owed o where o.errand_id = e.id and o.side = '${prefix(side)}' and o.refused_at is null${lifted ? LIFTED_RUNNABLE(side) : ""}
-     and not ${heldBackSql("o.kind", "$3::int", "$4::boolean")} order by strpos('${lifted ? LIFTED_TAKE_TEXT : RANK_TEXT}', o.kind) limit 1)`;
+     and not ${heldBackSql("o.kind", "$3::int", "$4::boolean")}${lifted ? ` and not ${fuseBlockedSql("o.kind", "$3::int", "$5::int")}` : ""} order by strpos('${lifted ? LIFTED_TAKE_TEXT : RANK_TEXT}', o.kind) limit 1)`;
 
 /**
  * Milestone 2 (R4, carried K3; D4): the order a lifted ticket TAKES a side's obligations in — `OWED_RANK` with X's `interim` ahead of its
@@ -423,7 +434,7 @@ export async function takeOwed(t: Tx, at: { agentId: string; conversationId: str
       order by e.created_at, e.id
       limit 1
       for update of e skip locked`,
-    [at.agentId, at.conversationId, ...clampParams(clamp)],
+    lifted ? [at.agentId, at.conversationId, ...clampParams(clamp), clamp.lifetimeHours ?? 72] : [at.agentId, at.conversationId, ...clampParams(clamp)],
   );
   if (!rows[0]) return null;
   const e = toErrand(rows[0]);

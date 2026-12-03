@@ -221,7 +221,8 @@ describe("R3 (D2): the route's outcome and counters in the claim; continuation (
       ]);
     }
     // At the post's fuse (nothing posted) too.
-    const at = await answering("f4-at", { set: { initiator_fuse: 20 } });
+    const at = await answering("f4-at");
+    await db.query("update errands set initiator_fuse = 20 where id = $1", [at.errand.id]);
     await post(at, routed("reply"));
     expect((await oweds(db, at.errand.id)).map((o) => [o.side, o.kind])).toEqual([
       ["initiator", "final"],
@@ -263,7 +264,8 @@ describe("R3 (D2, D3): pre-emption and the far fuse at the post (lifted)", () =>
   });
 
   test("a side already at the fuse (its owner's words, an interim counted it): Y's turn is never posted — the run marked, the thread settled `turns`, X's final owed and queued", async () => {
-    const th = await answering("fuse-at", { set: { initiator_fuse: 20 } });
+    const th = await answering("fuse-at");
+    await db.query("update errands set initiator_fuse = 20 where id = $1", [th.errand.id]);
     const p = await post(th, routed("reply"));
     expect(p).toMatchObject({ refused: "errand_ended", ended: { errandId: th.errand.id, thread: { outcome: "fuse_turns", x: 1, y: 0 } } });
     expect(await textsOf(th.s, th.y)).toEqual([]);
@@ -291,12 +293,13 @@ describe("R3 (D2, D3): pre-emption and the far fuse at the post (lifted)", () =>
     const s = e.s!;
     await say(s, e.x, "你好。", `errand:${e.errand.id}:opening`);
     await say(s, e.y, "周六可以。", "priv-y");
-    await db.query("update errands set initiator_turns = 1, target_turns = 1, initiator_fuse = 19, target_fuse = 20, thread_seq = 2, next_side = 'initiator' where id = $1", [e.errand.id]);
+    await db.query("update errands set initiator_turns = 1, target_turns = 1, initiator_fuse = 19, target_fuse = 1, thread_seq = 2, next_side = 'initiator' where id = $1", [e.errand.id]);
     const q = await db.tx(async (t) => {
       await lockConversation(t, s);
       return queueTurn(t, e.errand.id, "initiator", "step", LIFT20);
     });
     if (q === "deferred") throw new Error("step not queued");
+    await db.query("update errands set target_fuse = 20 where id = $1", [e.errand.id]);
     const basis = basisHash(await guardState(db, e.errand.id, 0));
     await db.query("update agent_runs set status = 'running', started_at = now(), errand_thread_seq = 2, errand_basis = $2 where id = $1", [q.run.id, basis]);
     const step: StepPost = { basis, revision: 0, text: "那周六中午？", verdict: "hit" };

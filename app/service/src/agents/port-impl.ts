@@ -650,7 +650,7 @@ async function errandAfterEnd(
   const side = errand === null ? null : run.agentId === errand.initiatorId ? "initiator" : run.agentId === errand.targetId ? "target" : null;
   // The clamp every queue below is held to (S0b fix round 2, item C): this port's `built` and `ERRANDS.turnsPerSide` (basis.ts
   // `queueClamp`) — the engine's requeue and owed run as the direct queue.
-  const clamp = queueClamp(config.errands.turnsPerSide, built);
+  const clamp = queueClamp(config.errands.turnsPerSide, built, config.errands.lifetimeHours);
   if (state.errand_id !== null && errand !== null && state.errand_step !== null && side !== null) {
     // A report run is recognised by what it durably wrote (fix round 1, ruling f; the store's `reportWritten`, Step 0 fix round 3): its
     // report's row stands — a restart between that row's commit and the run's end (no message is a report's post) leaves it `done` to the
@@ -1195,20 +1195,26 @@ export class DbAgentPort implements AgentPort {
   }
 
   /**
-   * Milestone 2 (R4, carried K4; D3: "no turn is admitted, queued or posted" past the far fuse): under `lockRun`, a lifted `step` or
-   * `answer` its errand admitted, on a thread past 72 hours from `opened_at` (the clock read here, after every lock) or with either side's
-   * counted acts at `turnsPerSide`, starts no paid work: the run is marked `errand_ended` and ends before any call, and the thread settles
-   * with that fuse (engine.ts `settleAtPost`: both finals owed, X's queued when X has no run in S); its counts logged after commit. Null:
-   * it may go on (clamped, always: milestone 1's admission exactly). An answer already admitted (past this point) runs to its end.
+   * Milestone 2 (R4, carried K4; R4 review 4; D3: "no turn is admitted, queued or posted" past the far fuse): under `lockRun`, any lifted
+   * COUNTED work (`step`, `answer`, `extension`, or `interim` report — never `final` or `late`) its errand admitted, on a thread past 72
+   * hours from `opened_at` (the clock read here, after every lock) or with either side's counted acts at `turnsPerSide`, starts no paid
+   * work: the run is marked `errand_ended` and ends before any call, and the thread settles with that fuse (engine.ts `settleAtPost`: both
+   * finals owed, X's queued when X has no run in S); its counts logged after commit. Null: it may go on (clamped, always: milestone 1's
+   * admission exactly). An answer already admitted (past this point) runs to its end.
    */
   private async fuseAtAdmission(t: Tx, run: RunTicket, state: RunState, errand: ErrandRow | null): Promise<{ end: RunEnd; ended: ErrandNext | null } | null> {
     if (!reportsBuilt(this.deps.built) || errand === null || errand.state !== "open") return null;
-    if (state.errand_step !== "step" && state.errand_step !== "answer") return null;
+    const counted =
+      state.errand_step === "step" ||
+      state.errand_step === "answer" ||
+      state.errand_step === "extension" ||
+      (state.errand_step === "report" && state.errand_report === "interim");
+    if (!counted) return null;
     const { config } = this.deps;
     const fuse = fuseMet(errand, effectiveTurns(config.errands.turnsPerSide, this.deps.built), config.errands.lifetimeHours);
     if (fuse === null) return null;
     await t.query("update agent_runs set interrupted = coalesce(interrupted, 'errand_ended') where id = $1", [run.id]);
-    const settled = await settleAtPost(t, errand, fuse, config, queueClamp(config.errands.turnsPerSide, this.deps.built));
+    const settled = await settleAtPost(t, errand, fuse, config, queueClamp(config.errands.turnsPerSide, this.deps.built, config.errands.lifetimeHours));
     this.deps.log.info({ metric: "errand_fuse_admission", fuse }, "errand run: refused at its admission; the thread met its far fuse");
     return { end: { status: "cancelled", error: "errand_ended" }, ended: { errandId: errand.id, queued: settled?.queued ?? null, ...(settled ? { thread: settled.thread } : {}) } };
   }
@@ -1741,7 +1747,7 @@ export class DbAgentPort implements AgentPort {
           if (cause !== "others_limit") log.info({ metric: "errand_per_asker_refused", cause }, "errand turn: its asker's number is reached; the errand ended");
           else log.info({ metric: "others_limit_refused", at: "admission" }, "agent run: its owner's number for others' use is reached; the errand ended");
           // Milestone 2 (R1, D12; fix round 1, finding 4): this ending owes X's final at the endpoint it froze (a no-op clamped).
-          const queued = await oweFinals(t, errand.id, queueClamp(config.errands.turnsPerSide, this.deps.built));
+          const queued = await oweFinals(t, errand.id, queueClamp(config.errands.turnsPerSide, this.deps.built, config.errands.lifetimeHours));
           return { end: ENDED_AT_ADMISSION, recordedEnd: await this.endHere(t, run, { status: "cancelled", error: "errand_ended" }), errandEnded: { errandId: errand.id, ended, queued } };
         }
         if (err instanceof OthersLimit) {

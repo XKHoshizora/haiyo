@@ -1950,7 +1950,7 @@ export async function triggerInSocial(t: Tx, lock: WriteLock, message: StoredMes
     // side's Agent a late report and stops nothing (errands/engine.ts `lateMessage`). Read only while errands are on and only between
     // two Agents (the only place an errand's thread is): no other message makes a statement for it (fix round 1, ruling a).
     if (config.errands.enabled && agents.length === 2) {
-      const late = await lateMessage(t, conversationId, sender, config, ...(built === undefined ? [] : [queueClamp(config.errands.turnsPerSide, built)]));
+      const late = await lateMessage(t, conversationId, sender, config, ...(built === undefined ? [] : [queueClamp(config.errands.turnsPerSide, built, config.errands.lifetimeHours)]));
       if (late !== null) return { ...noneTriggered(), runs: late.queued ? [{ ownerId: late.queued.ownerId, conversationId: late.queued.conversationId, run: late.queued.run }] : [] };
     }
     const interjected = await interjection(t, conversationId, owned.map((a) => a.id), config, built);
@@ -1958,7 +1958,7 @@ export async function triggerInSocial(t: Tx, lock: WriteLock, message: StoredMes
     // says, refreshes or stops the other side's turn and queues the side that acts next (errands/engine.ts `ownerInThread`) — after the
     // interjection stopped the owner's own Agents. Clamped: nothing read (milestone 1's interjection alone).
     if (config.errands.enabled && agents.length === 2 && reportsBuilt(built)) {
-      const spoke = await ownerInThread(t, conversationId, sender, Number(message.seq), config, queueClamp(config.errands.turnsPerSide, built));
+      const spoke = await ownerInThread(t, conversationId, sender, Number(message.seq), config, queueClamp(config.errands.turnsPerSide, built, config.errands.lifetimeHours));
       if (spoke !== null) {
         const q = spoke.queued;
         return {
@@ -2079,7 +2079,7 @@ async function interjection(t: Tx, conversationId: string, agentIds: readonly st
       // words), revision and tries, free (`keepOwed`) — and queued again at once (the owner's own press again while the final stands
       // refused), on a `done` errand and an `ended` one alike. Never left for nobody.
       if (byObligation && e !== null && r.agent_id === e.initiatorId && r.errand_step === "report" && (r.errand_report === "final" || r.errand_report === "late")) {
-        const again = await requeueReport(t, e, r.id, r.errand_report, queueClamp(config.errands.turnsPerSide, built));
+        const again = await requeueReport(t, e, r.id, r.errand_report, queueClamp(config.errands.turnsPerSide, built, config.errands.lifetimeHours));
         if (again !== null) requeued.push({ ownerId: again.ownerId, conversationId: again.conversationId, run: again.run });
         continue;
       }
@@ -2096,7 +2096,7 @@ async function interjection(t: Tx, conversationId: string, agentIds: readonly st
       // (The clamp, S0b fix round 2 item C: the one override, `queueClamp`, on `ERRANDS.turnsPerSide`; this route's path has no `built`
       // dependency, so it is the constants — what app.ts passes everywhere.)
       // (R1S: once reports go by obligation, the lane's `built` — `takeOwed` then never takes a report obligation's row of an older errand.)
-      const again = await requeueOnce(t, e.id, side, owedOf({ step: r.errand_step, report: r.errand_report }, e), { free: true, ...queueClamp(config.errands.turnsPerSide, byObligation ? built : undefined) });
+      const again = await requeueOnce(t, e.id, side, owedOf({ step: r.errand_step, report: r.errand_report }, e), { free: true, ...queueClamp(config.errands.turnsPerSide, byObligation ? built : undefined, config.errands.lifetimeHours) });
       if (again !== "deferred" && again !== "spent") requeued.push({ ownerId: again.ownerId, conversationId: again.conversationId, run: again.run });
     }
   }

@@ -220,13 +220,153 @@ describe("K4 (R3 finding 6): both fuses at admission and at queue; the next turn
     expect(metrics.filter((m) => m.metric === "errand_thread_turns")).toEqual([{ metric: "errand_thread_turns", outcome: "fuse_hours", x: 1, y: 0 }]);
   });
 
-  test("admission: a side at the fuse (its owner's words counted it) admits no turn — no model call; settled `turns`", async () => {
-    const th = await answerQueued("k4turns", { set: { initiator_fuse: 20 } });
+  test("admission: a side at the fuse (its owner's words counted it) admits no turn — settled `turns` and X's final queued", async () => {
+    const th = await answerQueued("k4turns");
+    await db.query("update errands set initiator_fuse = 20 where id = $1", [th.errand.id]);
     const r = rig(async () => ({ outcome: "reply", consults: false }));
     expect(await r.worker.runOnce()).toBe(true);
-    expect(r.gateway.calls).toHaveLength(0);
+    expect(await textsOf(th.s, th.y)).toEqual([]);
+    expect((await runOf(th.run)).status).toBe("cancelled");
+    expect((await runOf(th.run)).error).toBe("errand_ended");
     const e = await errandOf(th.errand.id);
     expect([e.state, e.fuse]).toEqual(["done", "turns"]);
+    expect(await queuedOf(th.errand.id)).toEqual([["report", "final"]]);
+  });
+
+  test("common queue (R4 review 4): neither fuse lets counted work queue (step, answer, interim, extension), and a completed interim that reaches the turns fuse queues no owed step; finals are never blocked", async () => {
+    // 1. A completed interim bumps initiator_fuse 19 -> 20: X's owed step is NOT queued at the interim's end.
+    const a = await signUp(app, "r4a_f4int");
+    const b = await signUp(app, "r4b_f4int");
+    const e = await seedErrand(app, { a, b, state: "open", nextSide: "initiator" });
+    const s = e.s!;
+    await db.query("update agents set model_source = 'site', site_model_id = 'fast', provider_id = null, provider_model = null where principal_id = any($1::uuid[])", [[e.x, e.y]]);
+    await say(s, e.x, "你好。", `errand:${e.errand.id}:opening`);
+    await say(s, e.y, "周六可以。", "f4int-y");
+    await db.query("update errands set initiator_turns = 1, target_turns = 1, initiator_fuse = 19, target_fuse = 1, thread_seq = 2, next_side = 'initiator' where id = $1", [e.errand.id]);
+    await db.tx(async (t) => {
+      await owe(t, e.errand.id, "initiator", "interim", { keep: true, ...LIFT20 });
+      await owe(t, e.errand.id, "initiator", "step", { keep: true, ...LIFT20 });
+    });
+    const qInterim = await db.tx(async (t) => {
+      await lockConversation(t, s);
+      return queueTurn(t, e.errand.id, "initiator", "interim", LIFT20);
+    });
+    expect(qInterim).not.toBe("deferred");
+    const r = rig(async () => ({ outcome: "reply", consults: false }));
+    r.gateway.reply("对方问周六能不能吃饭。");
+    expect(await r.worker.runOnce()).toBe(true);
+    const reports = await db.query<{ kind: string }>("select kind from errand_reports where errand_id = $1", [e.errand.id]);
+    expect(reports.rows.map((x) => x.kind)).toEqual(["interim"]);
+    expect((await errandOf(e.errand.id)).initiatorFuse).toBe(20);
+    // The turns fuse (20) is reached: the owed step MUST NOT be queued.
+    expect(await queuedOf(e.errand.id)).toEqual([]);
+    expect((await oweds(db, e.errand.id)).map((o) => o.kind)).toEqual(["step"]);
+
+    // 2. Direct queueTurn refuses counted work at fuse 20 and past 72h (step, answer, interim, extension).
+    await db.query("update errands set notes_revision = 1 where id = $1", [e.errand.id]);
+    for (const [side, what] of [
+      ["initiator", "step"],
+      ["initiator", "interim"],
+      ["initiator", "extension"],
+      ["target", "answer"],
+    ] as const) {
+      const res = await db.tx(async (t) => {
+        await lockConversation(t, s);
+        return queueTurn(t, e.errand.id, side, what, LIFT20);
+      });
+      expect(res).toBe("deferred");
+    }
+    expect(await queuedOf(e.errand.id)).toEqual([]);
+
+    const e72 = await seedErrand(app, { a, b, state: "open", nextSide: "target" });
+    await say(e72.s!, e72.x, "你好。", `errand:${e72.errand.id}:opening`);
+    await db.query("update errands set initiator_turns = 1, initiator_fuse = 1, thread_seq = 1, notes_revision = 1, opened_at = now() - interval '73 hours' where id = $1", [e72.errand.id]);
+    for (const [side, what] of [
+      ["initiator", "step"],
+      ["initiator", "interim"],
+      ["initiator", "extension"],
+      ["target", "answer"],
+    ] as const) {
+      const res = await db.tx(async (t) => {
+        await lockConversation(t, e72.s!);
+        return queueTurn(t, e72.errand.id, side, what, LIFT20);
+      });
+      expect(res).toBe("deferred");
+    }
+    expect(await queuedOf(e72.errand.id)).toEqual([]);
+  });
+
+  test("admission (R4 review 4): a queued interim past 72h or at turns fuse starts no paid work and settles; a queued extension past 72h starts no paid work; finals still queue and run past both fuses", async () => {
+    // 1. Queued interim past 72h: refused at admission (no interim written), settles `hours`, X's final queued and runs to completion!
+    const a = await signUp(app, "r4a_f4adm");
+    const b = await signUp(app, "r4b_f4adm");
+    const e1 = await seedErrand(app, { a, b, state: "open", nextSide: "initiator" });
+    await db.query("update agents set model_source = 'site', site_model_id = 'fast', provider_id = null, provider_model = null where principal_id = any($1::uuid[])", [[e1.x, e1.y]]);
+    await say(e1.s!, e1.x, "你好。", `errand:${e1.errand.id}:opening`);
+    await say(e1.s!, e1.y, "周六可以。", "f4adm-y1");
+    await db.query("update errands set initiator_turns = 1, target_turns = 1, initiator_fuse = 1, target_fuse = 1, thread_seq = 2 where id = $1", [e1.errand.id]);
+    const q1 = await db.tx(async (t) => {
+      await lockConversation(t, e1.s!);
+      return queueTurn(t, e1.errand.id, "initiator", "interim", LIFT20);
+    });
+    if (q1 === "deferred") throw new Error("interim not queued");
+    await db.query("update errands set opened_at = now() - interval '73 hours' where id = $1", [e1.errand.id]);
+    const r1 = rig(async () => ({ outcome: "reply", consults: false }));
+    expect(await r1.worker.runOnce()).toBe(true);
+    expect((await runOf(q1.run.id)).status).toBe("cancelled");
+    expect((await runOf(q1.run.id)).error).toBe("errand_ended");
+    expect((await db.query("select 1 from errand_reports where errand_id = $1", [e1.errand.id])).rowCount).toBe(0);
+    expect([(await errandOf(e1.errand.id)).state, (await errandOf(e1.errand.id)).fuse]).toEqual(["done", "hours"]);
+    // Final is queued and runs even past both 72h and turns fuse!
+    await db.query("update errands set initiator_fuse = 20 where id = $1", [e1.errand.id]);
+    expect(await queuedOf(e1.errand.id)).toEqual([["report", "final"]]);
+    r1.gateway.reply(SUMMARY);
+    expect(await r1.worker.runOnce()).toBe(true);
+    expect((await db.query<{ kind: string }>("select kind from errand_reports where errand_id = $1", [e1.errand.id])).rows.map((x) => x.kind)).toEqual(["final"]);
+    expect((await linesOf(e1.errand.id)).filter((l) => l.owner_id === a.id).map((l) => l.code)).toEqual(["fuse_hours"]);
+
+    // 2. Queued interim at turns fuse (20): refused at admission, settles `turns`, X's final queued.
+    const e2 = await seedErrand(app, { a, b, state: "open", nextSide: "initiator" });
+    await db.query("update agents set model_source = 'site', site_model_id = 'fast', provider_id = null, provider_model = null where principal_id = any($1::uuid[])", [[e2.x, e2.y]]);
+    await say(e2.s!, e2.x, "你好。", `errand:${e2.errand.id}:opening`);
+    await db.query("update errands set initiator_turns = 1, initiator_fuse = 1, target_fuse = 1, thread_seq = 1 where id = $1", [e2.errand.id]);
+    const q2 = await db.tx(async (t) => {
+      await lockConversation(t, e2.s!);
+      return queueTurn(t, e2.errand.id, "initiator", "interim", LIFT20);
+    });
+    if (q2 === "deferred") throw new Error("interim2 not queued");
+    await db.query("update errands set target_fuse = 20 where id = $1", [e2.errand.id]);
+    const r2 = rig(async () => ({ outcome: "reply", consults: false }));
+    expect(await r2.worker.runOnce()).toBe(true);
+    expect((await runOf(q2.run.id)).status).toBe("cancelled");
+    expect((await runOf(q2.run.id)).error).toBe("errand_ended");
+    expect((await db.query("select 1 from errand_reports where errand_id = $1", [e2.errand.id])).rowCount).toBe(0);
+    expect([(await errandOf(e2.errand.id)).state, (await errandOf(e2.errand.id)).fuse]).toEqual(["done", "turns"]);
+    expect(await queuedOf(e2.errand.id)).toEqual([["report", "final"]]);
+    r2.gateway.reply(SUMMARY);
+    expect(await r2.worker.runOnce()).toBe(true);
+    expect((await linesOf(e2.errand.id)).filter((l) => l.owner_id === a.id).map((l) => l.code)).toEqual(["fuse_turns"]);
+
+    // 3. Queued extension past 72h: refused at admission, settles `hours`, X's final queued.
+    const e3 = await seedErrand(app, { a, b, state: "open", nextSide: "initiator" });
+    await db.query("update agents set model_source = 'site', site_model_id = 'fast', provider_id = null, provider_model = null where principal_id = any($1::uuid[])", [[e3.x, e3.y]]);
+    await say(e3.s!, e3.x, "你好。", `errand:${e3.errand.id}:opening`);
+    await db.query("update errands set initiator_turns = 1, initiator_fuse = 1, notes_revision = 1, thread_seq = 1 where id = $1", [e3.errand.id]);
+    const q3 = await db.tx(async (t) => {
+      await lockConversation(t, e3.s!);
+      return queueTurn(t, e3.errand.id, "initiator", "extension", LIFT20);
+    });
+    if (q3 === "deferred") throw new Error("extension not queued");
+    await db.query("update errands set opened_at = now() - interval '73 hours' where id = $1", [e3.errand.id]);
+    const r3 = rig(async () => ({ outcome: "reply", consults: false }));
+    expect(await r3.worker.runOnce()).toBe(true);
+    expect((await runOf(q3.run.id)).status).toBe("cancelled");
+    expect((await runOf(q3.run.id)).error).toBe("errand_ended");
+    expect([(await errandOf(e3.errand.id)).state, (await errandOf(e3.errand.id)).fuse]).toEqual(["done", "hours"]);
+    expect(await queuedOf(e3.errand.id)).toEqual([["report", "final"]]);
+    r3.gateway.reply(SUMMARY);
+    expect(await r3.worker.runOnce()).toBe(true);
+    expect((await linesOf(e3.errand.id)).filter((l) => l.owner_id === a.id).map((l) => l.code)).toEqual(["fuse_hours"]);
   });
 
   test("queue: a lost answer of a thread past 72 hours is not queued again — the thread settles `hours` (both finals owed)", async () => {
@@ -301,7 +441,8 @@ describe("K4 (R3 finding 6): both fuses at admission and at queue; the next turn
   });
 
   test("budget before the fuse: a side at the fuse AND the next turn unpaid — the ending is the budget's (D2's pre-emption)", async () => {
-    const st = await stepRunning("k4first", { target_fuse: 20 });
+    const st = await stepRunning("k4first");
+    await db.query("update errands set target_fuse = 20 where id = $1", [st.e.errand.id]);
     await postStep(st, async () => "asker_share");
     const e = await errandOf(st.e.errand.id);
     expect([e.state, e.endCause, e.fuse]).toEqual(["ended", "asker_share", null]);

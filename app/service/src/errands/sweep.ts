@@ -115,7 +115,7 @@ export async function sweep(deps: SweepDeps): Promise<Swept> {
 }
 
 /** The clamp the sweep queues under (S0b): its `built`, and the configured `turnsPerSide` (basis.ts `queueClamp`, the one override). */
-const clampOf = (deps: SweepDeps): QueueClamp => queueClamp(deps.config.errands.turnsPerSide, deps.built);
+const clampOf = (deps: SweepDeps): QueueClamp => queueClamp(deps.config.errands.turnsPerSide, deps.built, deps.config.errands.lifetimeHours);
 
 const deliverDeps = (deps: SweepDeps): DeliverDeps => ({
   db: deps.db,

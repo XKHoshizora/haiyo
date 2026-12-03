@@ -668,7 +668,7 @@ export const runEnded = (async (
         if (e.state !== "open" || e.nextSide !== run.side) break;
         // R4, carried K4 (D3: "no turn is admitted, queued or posted" past a fuse): lifted, a turn still due on a thread past either fuse is
         // not queued again — the thread settles with that fuse here, both finals owed (`settleAtPost`).
-        const hours = config?.errands.lifetimeHours;
+        const hours = config?.errands.lifetimeHours ?? clamp.lifetimeHours;
         const fuse = reportsBuilt(clamp.built) && hours !== undefined ? fuseMet(e, clamp.turnsPerSide ?? 1, hours) : null;
         if (fuse !== null) {
           const settled = await settleAtPost(t, e, fuse, { errands: { lifetimeHours: hours! } }, clamp);
@@ -724,6 +724,17 @@ export const runEnded = (async (
         }
         const admits = run.report === "interim" ? e.state === "open" : e.state === "open" || e.state === "done";
         if (!admits) break;
+        // R4 review 4 (D3): a lost interim on a thread past either fuse is not queued again — the thread settles with that fuse here.
+        if (run.report === "interim" && reportsBuilt(clamp.built)) {
+          const hours = config?.errands.lifetimeHours ?? clamp.lifetimeHours ?? 72;
+          const fuse = fuseMet(e, clamp.turnsPerSide ?? 1, hours);
+          if (fuse !== null) {
+            const settled = await settleAtPost(t, e, fuse, { errands: { lifetimeHours: hours } }, clamp);
+            queued = settled?.queued ?? null;
+            if (settled) thread = settled.thread;
+            break;
+          }
+        }
         // A late report owed behind this final (B's message while it ran: `lateMessage`). One marker a side, and the final outranks the
         // late (Step 0's `owe`): queuing the final again would drop it. Both are owed — the final is outside the report cap, B's message is
         // reported (fix round 2, ruling 9a) — so once the final is queued again (its marker cleared as its run is queued), the late is

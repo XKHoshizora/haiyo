@@ -58,7 +58,9 @@ export function extensionsBuilt(built: Pick<Built, "extensions"> = BUILT): boole
  * `BUILT`) and `ERRANDS.turnsPerSide`. A caller that lifts the clamp (`built` given) names the cap too (fix round 1, finding 7); without
  * `turnsPerSide` the cap is 1 whatever is built — a queue that does not know the configuration never queues past the first turn.
  */
-export type QueueClamp = { built?: undefined; turnsPerSide?: number } | { built: Built; turnsPerSide: number };
+export type QueueClamp =
+  | { built?: undefined; turnsPerSide?: number; lifetimeHours?: number }
+  | { built: Built; turnsPerSide: number; lifetimeHours?: number };
 
 /**
  * THE override every queue site passes (fix round 2, item C): `ERRANDS.turnsPerSide` and the caller's `built` (absent: the constants).
@@ -66,8 +68,9 @@ export type QueueClamp = { built?: undefined; turnsPerSide?: number } | { built:
  * (port-impl.ts `recoverRun`, `recoverRuns`, `releaseRun`), the claim (`claimNext`'s cleanup), the sweep (sweep.ts `clampOf`) and the
  * owner's interjection (runs.ts `interjection`) all build their clamp here.
  */
-export function queueClamp(turnsPerSide: number, built?: Built): QueueClamp {
-  return built ? { built, turnsPerSide } : { turnsPerSide };
+export function queueClamp(turnsPerSide: number, built?: Built, lifetimeHours?: number): QueueClamp {
+  const hours = lifetimeHours === undefined ? {} : { lifetimeHours };
+  return built ? { built, turnsPerSide, ...hours } : { turnsPerSide, ...hours };
 }
 
 /** The clamp's two parameters as the SQL of `heldBackSql` takes them: the cap (`effectiveTurns`), and whether extensions run. */
