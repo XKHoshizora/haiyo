@@ -2631,7 +2631,11 @@ export class DbAgentPort implements AgentPort {
       // Milestone 2 (R4, carried K1; D2): a lifted turn's route, asked HERE, outside any transaction, on the text the post writes (a step's
       // checked text, an answer's `turnText`), handed to the claim with whether the run consulted its owner (`consult_owner` noted) and the
       // hand that tells B (`asksYouLine`). Clamped, or no turn: nothing is asked (`routeBeforePost` answers undefined).
-      const routed = await this.routedPost(run, flags, as, step?.text ?? (as === "reply" ? turnText(reply, mark) : null));
+      // Only a text that may be posted is routed: a step the guard or `reveals` refused (`hit`, `no_count`) goes to no further model call —
+      // its post refuses it under its locks — so a quoted vault note never reaches the route's judge (R4 review 1). And only a lifted turn
+      // has its text taken out here: every other reply (all of milestone 1) is not parsed a second time.
+      const routable = as === "reply" && reportsBuilt(this.deps.built) && (flags?.errand === "step" || flags?.errand === "answer");
+      const routed = !routable || (step !== undefined && step.verdict !== "clean") ? undefined : await this.routedPost(run, flags, as, step?.text ?? turnText(reply, mark));
       const posted = await this.deps.db.tx(async (t) =>
         postAsAgent(t, run.agentId, run.conversationId, run.id, reply, mark, this.deps.config, as, flags?.errandId, this.deps.built, step, routed),
       );

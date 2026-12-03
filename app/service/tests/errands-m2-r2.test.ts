@@ -54,7 +54,7 @@ const cleanJudge = (): ScriptedJudge => scriptedJudge().answer(() => ({ "reveals
 type Consulted = Array<{ runId: string; about: string }>;
 function rig(
   built: Built,
-  o: { gateway?: ScriptedGateway; judge?: Judge | null; db?: Db; consulted?: Consulted; tools?: boolean } = {},
+  o: { gateway?: ScriptedGateway; judge?: Judge | null; db?: Db; consulted?: Consulted; tools?: boolean; routeAsked?: { n: number } } = {},
 ) {
   const c = config();
   const consulted = o.consulted ?? [];
@@ -64,6 +64,8 @@ function rig(
     askerAdmissible: async () => "ok",
     afterCommit: () => {},
     consultOwner: async (run, about) => (consulted.push({ runId: run.runId, about }), "noted"),
+    // How often the route's judge was handed a text (R4 review 1): a refused step's text must never reach it.
+    routeChecks: (...args) => ((o.routeAsked ?? { n: 0 }).n++, errandsNotBuilt.routeChecks(...args)),
   };
   const gateway = o.gateway ?? scriptedGateway();
   const { blobs, conversations, reads, searches } = app.deps;
@@ -260,10 +262,13 @@ describe("R2 (D6): one snapshot, errand_basis, the checks outside the transactio
 
   test("the verbatim guard holds the post: a vault note's words → nothing posted, the thread ends private, X's final owed", async () => {
     const st = await stepReady("guard");
-    const r = rig(LIFTED);
+    const routeAsked = { n: 0 };
+    const r = rig(LIFTED, { routeAsked });
     r.gateway.reply("我主人下周三去医院复查，所以周六可以。");
     expect(await r.worker.runOnce()).toBe(true);
     expect(await xMessages(st.s, st.x)).toEqual([ALWAYS.opening]);
+    // The refused text (it quotes a vault note) went to no further model call: the route's judge was never asked.
+    expect(routeAsked.n).toBe(0);
     const e = (await readErrand(db, st.errand.id))!;
     expect([e.state, e.endReason]).toEqual(["ended", "private"]);
     expect((await runsOf(st.errand.id))[0]!.error).toBe("errand_ended");
@@ -274,10 +279,12 @@ describe("R2 (D6): one snapshot, errand_basis, the checks outside the transactio
   test("reveals holds it too (outside the transaction): judged revealed → private; with no judge, fail closed → private", async () => {
     for (const [tag, judge] of [["rev", scriptedJudge().answer(() => ({ "reveals_*": 0.9 }))], ["nojudge", null]] as const) {
       const st = await stepReady(tag);
-      const r = rig(LIFTED, { judge });
+      const routeAsked = { n: 0 };
+      const r = rig(LIFTED, { judge, routeAsked });
       r.gateway.reply("主人那天要去看病，所以改到周六。");
       expect(await r.worker.runOnce()).toBe(true);
       expect(await xMessages(st.s, st.x)).toEqual([ALWAYS.opening]);
+      expect(routeAsked.n).toBe(0);
       expect((await readErrand(db, st.errand.id))!.endReason).toBe("private");
       await dropQueued(st.errand.id);
     }
