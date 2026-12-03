@@ -1,15 +1,26 @@
 import pg from "pg";
 import { afterEach, describe, expect, it } from "vitest";
-import type { WithExternal } from "../../src/agents/external/authority.ts";
+import { admitExternal } from "../../src/agents/external/admit.ts";
+import { parseStanding, writeAsks, type Ask, type WithExternal } from "../../src/agents/external/authority.ts";
 import { standingSql } from "../../src/agents/external/kind.ts";
-import { createWaitingSeam } from "../../src/agents/external/waiting.ts";
+import { createWaitingSeam, expireWaiting, releaseWaiting, WAITING_COPY } from "../../src/agents/external/waiting.ts";
+import { postAsAgent } from "../../src/agents/conversation.ts";
+import { actOnTriggered, maybeTrigger } from "../../src/agents/runs.ts";
 import { externalViewSql } from "../../src/agents/routes.ts";
-import { writeAsks, type Ask } from "../../src/agents/external/authority.ts";
+import { lockAgent, readOwnedAgent } from "../../src/agents/store.ts";
 import { lockConversation } from "../../src/conversations/store.ts";
 import { appendSystem, companyLine, discloseErrandReceived, discloseProcessor, externalLines, renderNotice } from "../../src/conversations/system.ts";
 import { deliver, storeAskNames } from "../../src/errands/deliver.ts";
 import { insertMessage } from "../../src/messages/model.ts";
-import { LATER_JOINER_DISCLOSE_COLUMN } from "../../src/messages/read.ts";
+import {
+  EXTERNAL_RECEIPT_COLUMN,
+  EXTERNAL_VIA_INNER,
+  EXTERNAL_VIA_OUTER,
+  hasReceiptUpdate,
+  LATER_JOINER_DISCLOSE_COLUMN,
+  toWireFor,
+} from "../../src/messages/read.ts";
+import { sendMessage } from "../../src/messages/send.ts";
 import { AGENT_PROFILE_COLUMNS, AGENT_PROFILE_JOIN, externalCardColumn, externalMarkOf, setExternalWire, type ExternalWire } from "../../src/messages/principals.ts";
 import { findAgentCard } from "../../src/principals/search.ts";
 import { api, befriend, group, signUp, type Actor } from "../helpers/actors.ts";
@@ -137,7 +148,19 @@ describe("the mark: the public profile carries 「外接 · {产品}」 (§3.5)"
       expect([path, onn.texts.length]).toEqual([path, off.texts.length]);
       expect(locks(onn.texts)).toEqual(locks(off.texts));
       const back = onn.texts.map((s) =>
-        s.split(turnedOn.columns).join(base.columns).split(turnedOn.join).join(base.join).split(LATER_JOINER_DISCLOSE_COLUMN).join(""),
+        s
+          .split(turnedOn.columns)
+          .join(base.columns)
+          .split(turnedOn.join)
+          .join(base.join)
+          .split(LATER_JOINER_DISCLOSE_COLUMN)
+          .join("")
+          .split(EXTERNAL_VIA_OUTER)
+          .join("")
+          .split(EXTERNAL_VIA_INNER)
+          .join("")
+          .split(EXTERNAL_RECEIPT_COLUMN)
+          .join(""),
       );
       expect(back).toEqual(off.texts);
     }
@@ -698,5 +721,153 @@ describe("appendSystem is unchanged for every event it had", () => {
     const z = (await mustCreateAgent(app, owner, { handle: `wz${tag()}` })) as { id: string; conversationId: string };
     const text = await on(() => db.tx(async (t) => (await lockConversation(t, z.conversationId), (await appendSystem(t, z.conversationId, { event: "social_opened", actorId: z.id, agentIds: [z.id], ownerIds: [owner.id] })).body.text)));
     expect(text).toBe("这是主人丙的 Agent。主人丙能看到你们的对话，也可能插话。");
+  });
+});
+
+describe("Finding 3 — 留言 receipts on the sender's messages (`messages/read.ts`, S4 `receiptsFor`)", () => {
+  it("subscription-backed mention becomes a 留言: sender sees waiting receipt on send & reads, non-senders see none, expiry updates it to expired, and answering clears it to [] (with postAsAgent reporting receiptsChanged); off, none", async () => {
+    const w = await world();
+    const x = await external(w.owner, "阿外", { billing: "subscription", processor: "Anthropic" });
+    await addMember(w.owner, w.g, x.id);
+    const seam = createWaitingSeam(standingSql, { push: { waitingLeft: () => {} }, log: { warn: () => {} } as never, db });
+    (app.deps.config as WithExternal).external = seam;
+    try {
+      // Helper mirroring messages/routes.ts:86-95 with pushAfterCommit wired (messages/routes.ts is not S8's file).
+      const sendWaiting = async (text: string) => {
+        const res = await on(() =>
+          db.tx(async (t) => {
+            const sent = await sendMessage(t, w.g, w.mia.id, { text, clientTxn: `r3${tag()}`, mentions: [{ id: x.id, start: 0, length: 3 }] }, app.deps.config);
+            const triggered = await maybeTrigger(t, sent.lock, sent.message, app.deps.config);
+            const [rendered] = await toWireFor(t, w.mia.id, [sent.message], app.deps.config);
+            return { message: rendered!, triggered };
+          }),
+        );
+        actOnTriggered(res.triggered, { announce: () => {}, log: app.log, interrupt: () => {}, tell: () => {}, pushAfterCommit: seam.pushAfterCommit });
+        return res.message as { seq: number; receipts?: Array<{ agentId: string; state: string; text: string }> };
+      };
+      // 1. Send mentioning subscription-backed external Agent -> becomes a 留言; sender's copy carries waiting receipt right away.
+      const sent1 = await sendWaiting("@阿外 帮我看看");
+      const seq1 = sent1.seq;
+      const waitingLine = WAITING_COPY.receipt("阿外", "主人甲");
+      expect(sent1.receipts).toEqual([{ agentId: x.id, state: "waiting", text: waitingLine }]);
+
+      // Sender sees waiting receipt on GET /messages; owner and ned do NOT receive receipts.
+      const miaPage = (await on(() => api<{ messages: Array<{ seq: number; receipts?: unknown }> }>(app, w.mia, "GET", `/api/conversations/${w.g}/messages`))).json.messages;
+      expect(miaPage.find((m) => m.seq === seq1)?.receipts).toEqual([{ agentId: x.id, state: "waiting", text: waitingLine }]);
+      const nedPage = (await on(() => api<{ messages: Array<{ seq: number; receipts?: unknown }> }>(app, w.ned, "GET", `/api/conversations/${w.g}/messages`))).json.messages;
+      expect("receipts" in (nedPage.find((m) => m.seq === seq1) ?? {})).toBe(false);
+      const ownerPage = (await on(() => api<{ messages: Array<{ seq: number; receipts?: unknown }> }>(app, w.owner, "GET", `/api/conversations/${w.g}/messages`))).json.messages;
+      expect("receipts" in (ownerPage.find((m) => m.seq === seq1) ?? {})).toBe(false);
+
+      // With S8 off: sender gets NO receipts key.
+      const offPage = (await api<{ messages: Array<{ seq: number; receipts?: unknown }> }>(app, w.mia, "GET", `/api/conversations/${w.g}/messages`)).json.messages;
+      expect("receipts" in (offPage.find((m) => m.seq === seq1) ?? {})).toBe(false);
+
+      // 2. Owner releases and external Agent posts reply -> postAsAgent reports receiptsChanged, and sender's copy clears to [].
+      const waitingRow = (await db.query<{ id: string }>("select id from external_waiting where agent_id = $1 and seq = $2", [x.id, seq1])).rows[0]!;
+      const released = await db.tx(async (t) => {
+        const held = (await readOwnedAgent(t, w.owner.id, x.id, standingSql))!;
+        return releaseWaiting(t, w.owner.id, { id: held.id, external: parseStanding(held.external) }, seam, [waitingRow.id], "release");
+      });
+      const runId = released.calls[0]!.runId!;
+      await db.query("update agent_runs set status = 'running', started_at = now() where id = $1", [runId]);
+      const posted = await on(() =>
+        db.tx((t) =>
+          postAsAgent(t, x.id, w.g, runId, { text: "好的，看完了。", reasoning: "", stopped: false, truncated: false }, "MARK1234", app.deps.config),
+        ),
+      );
+      expect(posted && "message" in posted ? (posted as { receiptsChanged?: unknown }).receiptsChanged : null).toEqual([
+        { conversationId: w.g, readerId: w.mia.id, seq: seq1 },
+      ]);
+      const afterAnswer = (await on(() => api<{ messages: Array<{ seq: number; receipts?: unknown }> }>(app, w.mia, "GET", `/api/conversations/${w.g}/messages`))).json.messages;
+      expect(afterAnswer.find((m) => m.seq === seq1)?.receipts).toEqual([]);
+
+      // 3. A second 留言 that expires after 7 days -> sender sees the expired receipt.
+      const sent2 = await sendWaiting("@阿外 再问一句");
+      const seq2 = sent2.seq;
+      const old = (await db.query<Record<string, unknown>>("select * from external_waiting where agent_id = $1 and seq = $2", [x.id, seq2])).rows[0]!;
+      await db.query("delete from external_waiting where id = $1", [old.id]);
+      await db.query(
+        `insert into external_waiting (id, agent_id, owner_id, conversation_id, seq, caller_id, lane, via, askers, receipt_to, converted, arrived_at)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now() - interval '8 days')`,
+        [old.id, old.agent_id, old.owner_id, old.conversation_id, old.seq, old.caller_id, old.lane, old.via, old.askers, old.receipt_to, old.converted],
+      );
+      await db.tx((t) => expireWaiting(t));
+      const expiredPage = (await on(() => api<{ messages: Array<{ seq: number; receipts?: unknown }> }>(app, w.mia, "GET", `/api/conversations/${w.g}/messages`))).json.messages;
+      expect(expiredPage.find((m) => m.seq === seq2)?.receipts).toEqual([
+        { agentId: x.id, state: "expired", text: WAITING_COPY.expired("主人甲", "阿外") },
+      ]);
+      // hasReceiptUpdate helper recognizes waiting, expired, and cleared `[]` copies alike (for sync/hub.ts pushCharged).
+      const clearedMsg = (await on(() => api<{ messages: Array<{ seq: number; receipts?: unknown }> }>(app, w.mia, "GET", `/api/conversations/${w.g}/messages`))).json.messages.find((m) => m.seq === seq1);
+      expect(hasReceiptUpdate(clearedMsg as never)).toBe(true);
+      expect(hasReceiptUpdate(nedPage.find((m) => m.seq === seq1) as never)).toBe(false);
+    } finally {
+      delete (app.deps.config as WithExternal).external;
+    }
+  });
+});
+
+describe("Finding 8 — owner-only `via` on a completed external reply (`messages/read.ts:112`, `messages/model.ts`)", () => {
+  it("completed external reply (no model, no usage_records) carries external via to its owner in own chat and groups; non-owners get none; hosted uses vendor; unadmitted and S8-off get none", async () => {
+    const w = await world();
+    const x = await external(w.owner, "阿外", { product: "claude_code", processor: "Anthropic", billing: "key" });
+    const h = await external(w.owner, "阿托", { product: "grok" });
+    await addMember(w.owner, w.g, x.id);
+    await addMember(w.owner, w.g, h.id);
+
+    async function postExternalReply(agent: Ext, convId: string, text: string, admit: boolean): Promise<number> {
+      const promptSeq = await db.tx(async (t) => {
+        await lockConversation(t, convId);
+        return (await insertMessage(t, convId, w.owner.id, "text", { text: "问一句" }, null)).seq;
+      });
+      const runId = (
+        await db.query<{ id: string }>(
+          `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, lane, caller_id, call_seqs, covers_seq, triggered_by)
+           values ('reply', $1, $2, $3, 'running', 'own', $3, $4::bigint[], $4[1], 'human') returning id`,
+          [convId, agent.id, w.owner.id, [promptSeq]],
+        )
+      ).rows[0]!.id;
+      if (admit) {
+        await db.tx(async (t) => {
+          const locked = await lockAgent(t, agent.id, convId, standingSql);
+          await admitExternal(t, app.deps.config, runId, locked, null, () => new Date());
+        });
+      }
+      const replySeq = await db.tx(async (t) => {
+        await lockConversation(t, convId);
+        return (await insertMessage(t, convId, agent.id, "text", { text }, runId)).seq;
+      });
+      await db.query("update agent_runs set status = 'done', started_at = now(), finished_at = now() where id = $1", [runId]);
+      return replySeq;
+    }
+
+    const ownSeq = await postExternalReply(x, x.conversationId, "私聊回复", true);
+    const groupSeq = await postExternalReply(x, w.g, "群里回复", true);
+    const hostedSeq = await postExternalReply(h, w.g, "托管回复", true);
+    const unadmittedSeq = await postExternalReply(x, x.conversationId, "未准入回复", false);
+
+    // Confirm zero usage_records exist for these external runs.
+    expect((await db.query("select 1 from usage_records where owner_id = $1", [w.owner.id])).rowCount).toBe(0);
+
+    const expectedLocal = { source: "external", product: "claude_code", label: "Claude Code", billing: "key", processor: "Anthropic" };
+    const expectedHosted = { source: "external", product: "grok", label: "Grok Bot", billing: "vendor", processor: "xAI" };
+
+    // Owner sees external via in own chat and group; unadmitted gets none.
+    const ownMsgs = (await on(() => api<{ messages: Array<{ seq: number; via?: unknown }> }>(app, w.owner, "GET", `/api/conversations/${x.conversationId}/messages`))).json.messages;
+    expect(ownMsgs.find((m) => m.seq === ownSeq)?.via).toEqual(expectedLocal);
+    expect("via" in (ownMsgs.find((m) => m.seq === unadmittedSeq) ?? {})).toBe(false);
+
+    const groupOwnerMsgs = (await on(() => api<{ messages: Array<{ seq: number; via?: unknown }> }>(app, w.owner, "GET", `/api/conversations/${w.g}/messages`))).json.messages;
+    expect(groupOwnerMsgs.find((m) => m.seq === groupSeq)?.via).toEqual(expectedLocal);
+    expect(groupOwnerMsgs.find((m) => m.seq === hostedSeq)?.via).toEqual(expectedHosted);
+
+    // Non-owner in the same group receives NO via.
+    const groupMiaMsgs = (await on(() => api<{ messages: Array<{ seq: number; via?: unknown }> }>(app, w.mia, "GET", `/api/conversations/${w.g}/messages`))).json.messages;
+    expect("via" in (groupMiaMsgs.find((m) => m.seq === groupSeq) ?? {})).toBe(false);
+    expect("via" in (groupMiaMsgs.find((m) => m.seq === hostedSeq) ?? {})).toBe(false);
+
+    // With S8 off: even owner gets no external via.
+    const offMsgs = (await api<{ messages: Array<{ seq: number; via?: unknown }> }>(app, w.owner, "GET", `/api/conversations/${w.g}/messages`)).json.messages;
+    expect("via" in (offMsgs.find((m) => m.seq === groupSeq) ?? {})).toBe(false);
   });
 });

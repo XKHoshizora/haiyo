@@ -2,7 +2,7 @@ import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import { formatPoints } from "../accounts/store.ts";
 import type { Config, ReasoningLevel } from "../config.ts";
 import { VISIBLE_JOIN, visibleJoin, type ConversationType } from "../conversations/store.ts";
-import { laterJoinerDisclosures } from "../conversations/system.ts";
+import { companyOf, externalOfSql, laterJoinerDisclosures, type ExternalOf } from "../conversations/system.ts";
 import type { Queryable } from "../db.ts";
 import type { ErrandWire } from "../errands/deliver.ts";
 import type { StoredOp } from "../memory/apply.ts";
@@ -10,7 +10,7 @@ import { dreamLines, linesOf } from "../memory/lines.ts";
 import { exactTs } from "../memory/write.ts";
 import { citesOf, foundOf, handedWebPages, lookupsOf, queriesOf, webCitesOf, webSourcesOf, type Cite, type MessageRef } from "./lookups.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage, type WireMessage } from "./model.ts";
-import { externalWire, principalsOf, type SyncPrincipal } from "./principals.ts";
+import { externalWire, principalsOf, PRODUCT_NAMES, type SyncPrincipal } from "./principals.ts";
 
 /**
  * What rendering a message needs of the configuration: the site models, whose labels `via` names them by when a message
@@ -87,13 +87,46 @@ function toWireProposal(r: ProposalRow): WireProposal {
 }
 
 type WireVia = NonNullable<WireMessage["via"]>;
+type SiteOrProviderVia = Extract<WireVia, { model: unknown }>;
+type WireReceipt = NonNullable<WireMessage["receipts"]>[number];
+
+/** One `(conversationId, readerId, seq)` whose rendered `receipts` changed and should be re-pushed to `readerId`. */
+export interface ReceiptTarget {
+  conversationId: string;
+  readerId: string;
+  seq: number;
+}
+
+/**
+ * Distinct `(conversationId, readerId, seq)` messages whose 留言 calls belonged to `runId`: for callers (`agents/conversation.ts`
+ * `postAsAgent`, S2 `hub.ts`, S4 `waiting.ts`) to push a refreshed copy to each sender once the run answers or settles.
+ */
+export async function receiptTargetsOfRun(q: Queryable, runId: string): Promise<ReceiptTarget[]> {
+  const { rows } = await q.query<{ conversation_id: string; receipt_to: string; seq: string }>(
+    "select distinct conversation_id, receipt_to, seq::text from external_waiting where run_id = $1 order by conversation_id, receipt_to, seq::text",
+    [runId],
+  );
+  return rows.map((r) => ({ conversationId: r.conversation_id, readerId: r.receipt_to, seq: Number(r.seq) }));
+}
+
+/** Whether rendered message `m` carries a `receipts` state (waiting, expired, or cleared `[]`) that a re-push (`Hub.pushCharged`) must deliver. */
+export const hasReceiptUpdate = (m: WireMessage | undefined): boolean => m?.receipts !== undefined;
+
+/**
+ * SQL fragments spliced into `toWireForReaders`'s visibility query ONLY when S8's switch (`externalWire`) is on — zero extra statements
+ * for in-site messages, and byte-for-byte unchanged SQL when S8 is off.
+ */
+export const EXTERNAL_VIA_OUTER = ", posting.billing as via_billing, posting.ext as via_ext";
+export const EXTERNAL_VIA_INNER = `, run.billing as billing, case when run.source = 'external' then ${externalOfSql("sender")} end as ext`;
+export const EXTERNAL_RECEIPT_COLUMN =
+  ", exists (select 1 from external_waiting ew where ew.conversation_id = m.conversation_id and ew.receipt_to = r.reader_id and ew.seq = m.seq) as has_receipts";
 
 /**
  * What the visibility query of `toWireForReaders` reads of the run that posted a message, for the reader who owns the
  * Agent that sent it (every column null for anyone else, and when any of the run's records is missing).
  */
 interface ViaRow {
-  via_source: "site" | "provider" | null;
+  via_source: "site" | "provider" | "external" | null;
   via_model: string | null;
   via_reasoning: ReasoningLevel | null;
   /** Micro-points charged for the run (free allowance plus balance), as text. */
@@ -102,17 +135,30 @@ interface ViaRow {
   via_proactive: boolean | null;
   /** The web searches its points include (usage record `web_searches`, migration 064). */
   via_web: number | null;
+  /** Only with S8's switch on: persisted billing and external Agent metadata for `via_source = 'external'`. */
+  via_billing?: "subscription" | "key" | "vendor" | null;
+  via_ext?: ExternalOf | null;
 }
 
 /**
- * `via` from what the query read: a site model by its id and its configured label now (its id when it is no longer
- * configured; never its upstream name, address, key variable or prices), a provider model by the name its owner saved;
- * `webSearches` only when its run searched the web.
+ * `via` from what the query read: for an external reply (S8, switch on), `{source: "external", product, label, billing, processor}`
+ * without requiring a site model or usage record; for a site model its id and configured label now (id when no longer configured; never
+ * upstream name, address, key variable or prices); for a provider model the name its owner saved; `webSearches` only when its run searched the web.
  */
 function toWireVia(r: ViaRow, config: ReadConfig): WireVia | null {
+  if (r.via_source === "external") {
+    if (r.via_billing == null || r.via_ext == null) return null;
+    return {
+      source: "external",
+      product: r.via_ext.product,
+      label: PRODUCT_NAMES[r.via_ext.product],
+      billing: r.via_billing,
+      processor: companyOf(r.via_ext),
+    };
+  }
   if (r.via_source === null || r.via_model === null || r.via_reasoning === null || r.via_points === null) return null;
   const id = r.via_model;
-  const model: WireVia["model"] =
+  const model: SiteOrProviderVia["model"] =
     r.via_source === "site" ? { source: "site", id, label: config.siteModels.find((m) => m.id === id)?.label ?? id } : { source: "provider", model: id };
   return {
     model,
@@ -373,12 +419,15 @@ export async function toWireForReaders(
   const out = new Map<string, WireMessage[]>(readers.map((r) => [r, []]));
   if (readers.length === 0 || msgs.length === 0) return out;
 
-  const shown = await q.query<{ reader_id: string; id: string; with_reasoning: boolean; with_queries: boolean; refused: WireMessage["refused"] | null; shown_notes: unknown } & ViaRow>(
+  const extOn = externalWire() !== null;
+  const shown = await q.query<
+    { reader_id: string; id: string; with_reasoning: boolean; with_queries: boolean; refused: WireMessage["refused"] | null; shown_notes: unknown; has_receipts?: boolean } & ViaRow
+  >(
     `select r.reader_id, m.id,
             coalesce(c.type = 'agent' or (c.type in ('group', 'agent_social') and sender.owner_id = r.reader_id), false) as with_reasoning,
             coalesce(c.type = 'agent' and sender.owner_id = r.reader_id, false) as with_queries,
             posting.source as via_source, posting.model as via_model, posting.reasoning as via_reasoning, posting.points as via_points,
-            posting.proactive as via_proactive, posting.web as via_web, refusal.refused, posting.shown_notes
+            posting.proactive as via_proactive, posting.web as via_web, refusal.refused, posting.shown_notes${extOn ? `${EXTERNAL_VIA_OUTER}${EXTERNAL_RECEIPT_COLUMN}` : ""}
        from unnest($1::uuid[]) as r (reader_id)
        cross join messages m ${visibleJoin("r.reader_id")}
        join conversations c on c.id = m.conversation_id
@@ -388,7 +437,7 @@ export async function toWireForReaders(
          -- usage record, or no model on the run: no \`via\`, toWireVia), and what a social reply could refer to (\`shownNotes\`).
          select run.source, run.model, run.reasoning, run.lane = 'proactive' as proactive,
                 (u.free_micro + u.balance_micro)::text as points, u.web_searches as web,
-                case when c.type = 'agent_social' then run.shown_notes end as shown_notes
+                case when c.type = 'agent_social' then run.shown_notes end as shown_notes${extOn ? EXTERNAL_VIA_INNER : ""}
            from agent_runs run
            left join usage_records u on u.run_id = run.id
           where sender.owner_id = r.reader_id and m.kind = 'text' and ${postingRun("m", "run")} and m.client_txn = run.id::text
@@ -411,10 +460,35 @@ export async function toWireForReaders(
   const viaFor = new Map<string, WireVia>();
   /** reader|message → what a limit refused of its calls, for its sender. */
   const refusedFor = new Map<string, NonNullable<WireMessage["refused"]>>();
+  /** reader|message pairs that have at least one `external_waiting` row for this reader (only when S8's switch is on). */
+  const hasReceiptRow = new Set<string>();
+  const receiptPairs = new Map<string, [string, string]>();
+  const convByMsg = extOn ? new Map(msgs.map((m) => [m.id, m.conversationId])) : null;
   for (const r of shown.rows) {
     const via = toWireVia(r, config);
     if (via) viaFor.set(`${r.reader_id}|${r.id}`, via);
     if (r.refused && r.refused.length > 0) refusedFor.set(`${r.reader_id}|${r.id}`, r.refused);
+    if (extOn && r.has_receipts === true) {
+      hasReceiptRow.add(`${r.reader_id}|${r.id}`);
+      const convId = convByMsg!.get(r.id);
+      if (convId !== undefined) receiptPairs.set(`${r.reader_id}|${convId.toLowerCase()}`, [r.reader_id, convId]);
+    }
+  }
+  /** reader|conversation|seq → S4 `receiptsFor` results (only queried when `has_receipts` matched, zero extra queries in-site). */
+  const receiptsBySeq = new Map<string, WireReceipt[]>();
+  if (receiptPairs.size > 0) {
+    const { receiptsFor } = await import("../agents/external/waiting.ts");
+    for (const [readerId, convId] of receiptPairs.values()) {
+      const list = await receiptsFor(q, readerId, convId);
+      const convLower = convId.toLowerCase();
+      for (const item of list) {
+        const k = `${readerId}|${convLower}|${item.seq}`;
+        const arr = receiptsBySeq.get(k);
+        const entry: WireReceipt = { agentId: item.agentId, state: item.state, text: item.text };
+        if (arr) arr.push(entry);
+        else receiptsBySeq.set(k, [entry]);
+      }
+    }
   }
   /** reader|message → what the run that posted a social reply could refer to, for the owner of the Agent that sent it. */
   const notesFor = await shownNotesOf(q, shown.rows, new Map(msgs.map((m) => [m.id, m.senderId])));
@@ -559,6 +633,8 @@ export async function toWireForReaders(
       // Its sender's alone: what a limit refused of its calls.
       const refused = refusedFor.get(key);
       if (refused) wire.refused = refused;
+      // Its receipt recipient's alone (S8, switch on): waiting/expired 留言 receipts (S4 `receiptsFor`), or `[]` once answered.
+      if (hasReceiptRow.has(key)) wire.receipts = receiptsBySeq.get(`${reader}|${m.conversationId.toLowerCase()}|${m.seq}`) ?? [];
       // The sending Agent's owner's alone: what a social reply could refer to of their notes.
       const noted = notesFor.get(key);
       if (noted) wire.shownNotes = noted;
