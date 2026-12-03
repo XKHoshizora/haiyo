@@ -1606,8 +1606,9 @@ describe("R2, carried C2: a discharge keeps the listening cutoff it needs (lifte
       [first, true, true],
       [second, true, true],
     ]);
-    // Nothing whose discharge derives stands: the sweep clears the held cutoff.
-    await sweep({ db, config: config(), log, built: LIFTED, notesPass: () => {}, post: async () => {}, now: () => Date.now() + 1000 });
+    // Nothing whose discharge derives stands: the sweep clears the held cutoff (explicit clock past the DB-recorded cutoff, regardless of DB-vs-app clock skew).
+    const cutoff = (await readErrand(db, t0.errand.id))!.listeningUntil!.getTime();
+    await sweep({ db, config: config(), log, built: LIFTED, notesPass: () => {}, post: async () => {}, now: () => Math.max(Date.now(), cutoff) + 1000 });
     expect((await readErrand(db, t0.errand.id))!.listeningUntil).toBeNull();
   });
 

@@ -132,8 +132,8 @@ async function rolesOf(s: SeededErrand, a: Actor, b: Actor, S: string | null): P
   return { names, pairs };
 }
 
-/** A cross-owner errand of A's X toward B's Y, held and due, its acceptance's record written, S made (Y's row for X live). */
-async function heldDue(tag: string): Promise<{ s: SeededErrand; a: Actor; b: Actor; S: string }> {
+/** A cross-owner errand of A's X toward B's Y, held and due on the post's own clock (`at`), its acceptance's record written, S made (Y's row for X live). */
+async function heldDue(tag: string, at = Date.now()): Promise<{ s: SeededErrand; a: Actor; b: Actor; S: string; at: number }> {
   const a = await signUp(app, `lo_a_${tag}`);
   const b = await signUp(app, `lo_b_${tag}`);
   const s = await seedErrand(app, { a, b, state: "drafting" });
@@ -142,22 +142,24 @@ async function heldDue(tag: string): Promise<{ s: SeededErrand; a: Actor; b: Act
     await t.query("insert into agent_contacts (agent_id, subject_id, person_id, state, basis) values ($1, $2, $3, 'live', 'approved') on conflict do nothing", [s.y, s.x, a.id]);
     return conversationId;
   });
-  await db.query("update errands set notes_revision = 0, state = 'holding', opening_text = $2, hold_until = now() - interval '1 second' where id = $1", [
+  // `hold_until` on the app's clock (as `acceptOpening` writes it, never PostgreSQL's `now()`), so DB-vs-app clock skew cannot make it `early` or `lost`.
+  await db.query("update errands set notes_revision = 0, state = 'holding', opening_text = $2, hold_until = $3 where id = $1", [
     s.errand.id,
     "你好，我主人想约你主人周末吃饭。",
+    new Date(at - 1000),
   ]);
-  await db.tx((t) => recordAccepted(t, s.errand.id, new Date()));
-  return { s, a, b, S };
+  await db.tx((t) => recordAccepted(t, s.errand.id, new Date(at)));
+  return { s, a, b, S, at };
 }
 
 /** The post's deps over `recording(into)`; its clock read is recorded (`CLOCK`) in the transaction under way. */
-const postDeps = (into: Sent[][]): PostDeps => ({
+const postDeps = (into: Sent[][], at = Date.now()): PostDeps => ({
   db: recording(into),
   config: config(),
   log,
   now: () => {
     into.at(-1)?.push({ text: CLOCK, values: [] });
-    return Date.now();
+    return at;
   },
 });
 
@@ -170,9 +172,9 @@ const POST_PREFIX_SHA = "e4d1e38a3af1c804";
 
 describe("the opening's post: its lock order is the oracle (§0.1, ruling 3)", () => {
   test("pair locks → S → both Agents → Y's contacts → the errand → A's room → X's room → X's hearsay, then the re-check, before any write", async () => {
-    const { s, a, b, S } = await heldDue("post");
+    const { s, a, b, S, at } = await heldDue("post");
     const into: Sent[][] = [];
-    expect(await postOpening(postDeps(into), s.errand.id)).toBe("posted");
+    expect(await postOpening(postDeps(into, at), s.errand.id)).toBe("posted");
     const post = into[0]!;
     const { names, pairs } = await rolesOf(s, a, b, S);
     const locks = locksOf(post, names, pairs);
