@@ -108,7 +108,8 @@ import { originOnly } from "./origin.ts";
 import { lockAgent, lockAgentsOf, type AgentRow } from "./store.ts";
 import type { ErrandsDeps, RouteChecks } from "../errands/seams.ts";
 import { basisHash, clampForbids, clampForbidsSql, clampParams, effectiveTurns, extensionsBuilt, queueClamp, type Built } from "../errands/basis.ts";
-import { closingLine, endCancelled, fuseMet, oweFinals, settleAtPost, type NextAdmissible, oweUnread, reportEnded, reportsBuilt, runEnded, type CancelledRun, type ThreadTurns } from "../errands/engine.ts";
+import { closingLine, endCancelled, fuseMet, oweFinals, pastLifetime, settleAtPost, type NextAdmissible, oweUnread, reportEnded, reportsBuilt, runEnded, type CancelledRun, type ThreadTurns } from "../errands/engine.ts";
+import { exactTs } from "../memory/write.ts";
 import { guardHit, guardState, reveals, type GuardItem } from "../errands/guard.ts";
 import { addDelivery, addReport, endClosed, endErrand, lockErrand, oweFinal, owedSql, readErrand, reportWritten, requeueOnce, takeOwed } from "../errands/store.ts";
 import type { Judge } from "../judge/client.ts";
@@ -873,6 +874,30 @@ async function errandAccess(
   if (!config.errands.enabled || !config.social.enabled) return "switch";
   if (e.conversationId !== null && (await reach(t, e.initiatorId, e.targetId, "social", config)) !== "ok") return "reach";
   return "ok";
+}
+
+/**
+ * Errands milestone 2, R6 fix round 1 (finding 1; D11): the texts A's card lists for errand `errandId` at `revision` (errands/deliver.ts
+ * `cardNotesOf`'s rule: an `errand_notes` row at the revision or below that travels — `use`, `typed`, `named`, `said` — whose note is still
+ * that version, and out of the vault unless A typed, named or said it), whatever X may read now: what X's query guard holds besides X's
+ * input. Read on the caller's snapshot; nothing logged.
+ */
+async function cardNoteTexts(q: Pick<Tx, "query">, errandId: string, revision: number): Promise<string[]> {
+  const { rows } = await q.query<{ text: string }>(
+    `select n.text
+       from errand_notes en
+       join errands e on e.id = en.errand_id
+       join lateral (
+         select o.vault, o.text, ${exactTs("o.updated_at")} as version from owner_notes o where en.note_kind = 'owner' and o.id = en.note_id and o.owner_id = e.owner_id
+         union all
+         select g.vault, g.text, ${exactTs("g.updated_at")} as version from agent_notes g where en.note_kind = 'self' and g.id = en.note_id and g.agent_id = e.initiator_id
+       ) n on true
+      where en.errand_id = $1 and en.revision <= $2 and en.how in ('use', 'typed', 'named', 'said')
+        and n.version = en.note_version and (not n.vault or en.how in ('typed', 'named', 'said'))
+      order by en.revision, en.note_kind, en.note_id`,
+    [errandId, revision],
+  );
+  return rows.map((r) => r.text);
 }
 
 /**
@@ -2145,8 +2170,15 @@ export class DbAgentPort implements AgentPort {
           // R6 (D11): offered the web search, its query's guard keeps what this snapshot gave it — every listed note (`shown`) and the
           // four names, frozen and as now (`guard`); no owner's words exempt a query here (`ownerAsked` false).
           const web = p.offer.web === "offered";
-          const searching = web ? { shown: input.notes, ownerAsked: false, guard: { names: [...p.names, x.name, x.owner, input.to.name, input.to.handle] } } : {};
-          if (fits(loaded)) return { ...plain, loaded, offer: p.offer, reserved, withoutTools: without.text, tools: { refs: new RunRefs({}, web), heardTo: p.covers, ...searching } };
+          // (R6 fix round 1, finding 1: `shown` is every text A's card lists at the run's revision, read in this snapshot whatever X may read
+          // now — a note X lost the right to read stays on the card and in the opening, so its words still never leave the service.)
+          const searching = web
+            ? { shown: [...new Set([...input.notes, ...(await cardNoteTexts(s, p.errandId, p.revision))])], ownerAsked: false, guard: { names: [...p.names, x.name, x.owner, input.to.name, input.to.handle] } }
+            : {};
+          // (Finding 8: the numbers the request already holds are read before any `w` number is minted, as every other input's are.)
+          const refs = new RunRefs({}, web);
+          if (web) refs.plant(withTool.text);
+          if (fits(loaded)) return { ...plain, loaded, offer: p.offer, reserved, withoutTools: without.text, tools: { refs, heardTo: p.covers, ...searching } };
         }
         const loaded = loadedWith(without, 0, mark);
         if (fits(loaded)) return { ...plain, loaded, offer: null, reserved: 0, withoutTools: null, tools: null };
@@ -2631,6 +2663,9 @@ export class DbAgentPort implements AgentPort {
         const { agent, state, errand } = await this.lockRun(t, run);
         if (errand !== null && reportsBuilt(this.deps.built)) {
           if (state.interrupted !== null || (await errandAccess(t, config, run, state, errand, false, this.deps.built)) !== "ok") throw new SearchRefused("errand");
+          // (R6 fix round 1, finding 5: what the run's post would refuse it for — `ERRANDS.crossOwner` off for a cross-owner thread, or the
+          // thread past its lifetime on this clock, read after every lock: D3 — buys no search either. Nothing is ended here: the post does.)
+          if ((errand.targetOwnerId !== errand.ownerId && !config.errands.crossOwner) || pastLifetime(errand, config.errands.lifetimeHours)) throw new SearchRefused("errand");
           await errandSearch(t, {
             runId: run.id,
             errandId: errand.id,

@@ -2,14 +2,14 @@ import { describe, expect, test } from "vitest";
 import { createAgentPort, type Toolbox } from "../src/agents/port-impl.ts";
 import { createAgentWorker } from "../src/agents/runtime/worker.ts";
 import { createToolbox, SEARCH_WEB } from "../src/agents/tools/index.ts";
-import type { WebEngine } from "../src/agents/tools/web/engine.ts";
+import type { WebEngine, WebResult } from "../src/agents/tools/web/engine.ts";
 import { WEB_LANE_BUDGET, WEB_NO_RESULTS, WEB_QUERY_PRIVATE, WEB_SITE_DAY, WEB_UNAVAILABLE, webSpec } from "../src/agents/tools/web/tool.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
 import type { Built, QueueClamp } from "../src/errands/basis.ts";
 import { runEnded } from "../src/errands/engine.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
-import { endErrand, queueTurn } from "../src/errands/store.ts";
+import { endErrand, queueTurn, requeueOnce } from "../src/errands/store.ts";
 import { exactTs } from "../src/memory/write.ts";
 import type { ModelCall, ModelGateway } from "../src/models/gateway.ts";
 import { insertMessage } from "../src/messages/model.ts";
@@ -68,10 +68,10 @@ const config = (o: Limits = {}): Config => ({
 type Line = Record<string, unknown>;
 const logOf = (lines: Line[]) => ({ info: (o: Line) => void lines.push(o), error: () => {}, warn: () => {}, debug: () => {} });
 
-/** The engine: every query it was sent (what left the service), answering no results. */
-function engineOf(): { engine: WebEngine; queries: string[] } {
+/** The engine: every query it was sent (what left the service), answering `results` (none by default). */
+function engineOf(results: WebResult[] = []): { engine: WebEngine; queries: string[] } {
   const queries: string[] = [];
-  return { queries, engine: { name: "fake", searchWeb: async (q) => (queries.push(q), { results: [] }) } };
+  return { queries, engine: { name: "fake", searchWeb: async (q) => (queries.push(q), { results }) } };
 }
 
 /**
@@ -104,12 +104,13 @@ function withBefore(g: ScriptedGateway, before: () => Promise<unknown>): ModelGa
   };
 }
 
-function rig(built: Built, o: { limits?: Limits; gateway?: ScriptedGateway; before?: () => Promise<unknown> } = {}) {
-  const c = config(o.limits);
+function rig(built: Built, o: { limits?: Limits; gateway?: ScriptedGateway; before?: () => Promise<unknown>; crossOwner?: boolean; results?: WebResult[] } = {}) {
+  const base = config(o.limits);
+  const c: Config = o.crossOwner === false ? { ...base, errands: { ...base.errands, crossOwner: false } } : base;
   const lines: Line[] = [];
   const log = logOf(lines);
   const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, askerAdmissible: async () => "ok", afterCommit: () => {}, consultOwner: async () => "noted" };
-  const { engine, queries } = engineOf();
+  const { engine, queries } = engineOf(o.results);
   const gateway = o.gateway ?? scriptedGateway();
   const { blobs, conversations, reads, searches } = app.deps;
   const toolbox = stepWebToolbox(createToolbox({ db, blobs, searches, config: c, log, errands, webEngine: engine }), c.tools.web.perReply);
@@ -343,6 +344,83 @@ describe("R6 (D11): X's query passes the guard against every listed note and the
     expect((await runSearches(e.errand.id, "step")).n).toBe(1);
     // The second search of the same step: `stepSearches` (1) reached.
     expect(handed(r.gateway, 2)).toContain(WEB_LANE_BUDGET);
+    await dropQueued(e.errand.id);
+  });
+});
+
+describe("R6 fix round 1 (the task review's BLOCK findings)", () => {
+  test("finding 1: a note A's card lists is guarded even after X lost the right to read it (shared notes off; memory off)", async () => {
+    for (const [i, off] of ["shared_notes = false", "memory = false"].entries()) {
+      const e = await stepDue(`cardnote${i}`);
+      await db.query(`update agents set ${off} where principal_id = $1`, [e.x]);
+      const r = rig(LIFTED);
+      r.gateway.callTools(search("主人下月去成都出差 酒店")).reply("好的，我们定周六。");
+      expect(await r.worker.runOnce()).toBe(true);
+      expect(r.gateway.calls[0]!.tools?.map((t) => t.name)).toContain(SEARCH_WEB);
+      expect(r.queries).toEqual([]);
+      expect(handed(r.gateway)).toContain(WEB_QUERY_PRIVATE);
+      await dropQueued(e.errand.id);
+    }
+  });
+
+  test("finding 3: a retry of the same turn (the run failed after searching, the turn queued again) does not get stepSearches afresh", async () => {
+    const e = await answerDue("retry");
+    const r = rig(LIFTED);
+    r.gateway.callTools(search("明天北京天气预报")).fail("provider_unavailable");
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(r.queries).toEqual(["明天北京天气预报"]);
+    await dropQueued(e.errand.id);
+    const again = await db.tx(async (t) => {
+      await lockConversation(t, e.s);
+      return requeueOnce(t, e.errand.id, "target", "answer", { free: true, ...LIFT20 });
+    });
+    expect(typeof again).toBe("object");
+    const r2 = rig(LIFTED);
+    r2.gateway.callTools(search("后天北京天气预报")).reply("周六可以。");
+    expect(await r2.worker.runOnce()).toBe(true);
+    expect(r2.queries).toEqual([]);
+    expect(handed(r2.gateway)).toContain(WEB_LANE_BUDGET);
+    expect(r2.lines.filter((l) => l.metric === "web_refused_step_searches")).toHaveLength(1);
+    expect(await counts(e.errand.id)).toEqual({ i: 0, t: 1 });
+    await dropQueued(e.errand.id);
+  });
+
+  test("finding 5: ERRANDS.crossOwner off for a cross-owner thread refuses the search (errand), nothing counted", async () => {
+    const e = await answerDue("crossoff");
+    const r = rig(LIFTED, { crossOwner: false });
+    r.gateway.callTools(search("明天北京天气预报")).reply("周六可以。");
+    await r.worker.runOnce();
+    expect(r.queries).toEqual([]);
+    expect(handed(r.gateway)).toContain(WEB_UNAVAILABLE);
+    expect(await counts(e.errand.id)).toEqual({ i: 0, t: 0 });
+    expect(r.lines.filter((l) => l.metric === "web_refused_errand")).toHaveLength(1);
+    await dropQueued(e.errand.id);
+  });
+
+  test("finding 5: the thread passed its lifetime (72 h from opened_at) while the answer ran: refused (errand), nothing counted", async () => {
+    const e = await answerDue("lifetime");
+    const r = rig(LIFTED, { before: () => db.query("update errands set opened_at = now() - interval '73 hours' where id = $1", [e.errand.id]) });
+    r.gateway.callTools(search("明天北京天气预报")).reply("周六可以。");
+    await r.worker.runOnce();
+    expect(r.queries).toEqual([]);
+    expect(handed(r.gateway)).toContain(WEB_UNAVAILABLE);
+    expect(await counts(e.errand.id)).toEqual({ i: 0, t: 0 });
+    expect(r.lines.filter((l) => l.metric === "web_refused_errand")).toHaveLength(1);
+    await dropQueued(e.errand.id);
+  });
+
+  test("finding 8: a reference number already in X's input is never minted for a search result, so quoting it attaches nothing", async () => {
+    const e = await stepDue("refs");
+    await say(e.s, e.y, "我上次查到的是这个〔w1〕", "y2-refs");
+    await db.query("update agent_runs set covers_seq = (select max(seq) from messages where conversation_id = $2) where errand_id = $1 and status = 'queued'", [e.errand.id, e.s]);
+    const r = rig(LIFTED, { results: [{ url: "https://weather.example.test/a", title: "成都天气", snippet: "周六晴" }] });
+    r.gateway.callTools(search("成都 周六 天气预报")).reply("你说的〔w1〕我看过了，好的，我们定周六。");
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(r.queries).toEqual(["成都 周六 天气预报"]);
+    // The thread's own 〔w1〕 reached the step's request.
+    expect(JSON.stringify(r.gateway.calls[0])).toContain("〔w1〕");
+    const posted = (await db.query<{ body: { webCites?: unknown[] } }>("select body from messages where conversation_id = $1 and sender_id = $2 order by seq desc limit 1", [e.s, e.x])).rows[0]!;
+    expect(posted.body.webCites ?? []).toEqual([]);
     await dropQueued(e.errand.id);
   });
 });

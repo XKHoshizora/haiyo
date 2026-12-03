@@ -216,7 +216,8 @@ export async function holdSearch(
  * `lockRun` (the errand's row and the run's are held: nothing is locked here) and AFTER the caller re-read that the errand still admits
  * the run (port-impl.ts `holdSearch`) — before the money (`holdSearch` above), so that a refusal of the money, thrown in the same
  * transaction, gives this count back:
- * 1. the run's own searches so far (`agent_runs.web_searches`) below `stepSearches` — else `step_searches`;
+ * 1. the act's searches so far (`agent_runs.web_searches` of this run and of every earlier attempt at the same turn: the same errand,
+ *    Agent, kind, turn and revision) below `stepSearches` — else `step_searches`;
  * 2. its side's searches in the thread (`errands.initiator_searches` / `target_searches`) below `threadSearchesPerSide`, raised by one
  *    in the same statement — else `thread_searches`.
  * Throws `SearchRefused` for a refusal (the caller's transaction then rolls back). Nothing logged here.
@@ -225,7 +226,17 @@ export async function errandSearch(
   t: Tx,
   o: { runId: string; errandId: string; side: "initiator" | "target"; stepSearches: number; threadSearchesPerSide: number },
 ): Promise<void> {
-  const { rows } = await t.query<{ n: number }>("select web_searches as n from agent_runs where id = $1", [o.runId]);
+  // (Fix round 1, finding 3: every attempt at the same act — the same errand, Agent, kind, turn and revision: a turn requeued after a
+  // failure is a new run — shares one `stepSearches`.)
+  const { rows } = await t.query<{ n: string }>(
+    `select coalesce(sum(o.web_searches), 0)::text as n
+       from agent_runs r
+       join agent_runs o on o.errand_id = r.errand_id and o.agent_id = r.agent_id and o.errand_step is not distinct from r.errand_step
+                        and o.errand_report is not distinct from r.errand_report and o.errand_turn is not distinct from r.errand_turn
+                        and o.errand_revision is not distinct from r.errand_revision
+      where r.id = $1`,
+    [o.runId],
+  );
   if (Number(rows[0]?.n ?? 0) >= o.stepSearches) throw new SearchRefused("step_searches");
   const column = o.side === "initiator" ? "initiator_searches" : "target_searches";
   const { rowCount } = await t.query(`update errands set ${column} = ${column} + 1 where id = $1 and ${column} < $2::int`, [o.errandId, o.threadSearchesPerSide]);
