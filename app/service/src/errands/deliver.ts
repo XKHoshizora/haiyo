@@ -68,11 +68,32 @@ const ENDING: ReadonlySet<string> = new Set<LineCode>([
 ]);
 
 /**
- * Milestone 2 (S5): what A reads instead of `unavailable_self` / `unavailable_other` when a limit stopped the thread (limits.ts
- * `stopByLimit`; never written as shipped) — an ending counted like `ENDING`'s only with `m2Wire` (fix round 1 #2: as shipped a pending one
- * is delivered exactly as milestone 1 delivered any line it did not know).
+ * Milestone 2 (S5; S6 fix round 1 #9): what A reads when a limit, the fuse, or a provisional settling closed the thread (never written as
+ * shipped) — an ending counted like `ENDING`'s only with `m2Wire` (S5 fix round 1 #2: as shipped a pending one is delivered exactly as
+ * milestone 1 delivered any line it did not know).
  */
-const M2_ENDING: ReadonlySet<string> = new Set<LineCode>(["points_self", "share_self", "privacy_spent"]);
+const M2_ENDING: ReadonlySet<string> = new Set<LineCode>(["points_self", "share_self", "privacy_spent", "fuse_hours", "fuse_turns", "provisional"]);
+const SETTLED: ReadonlySet<string> = new Set<LineCode>(["done", "fuse_hours", "fuse_turns", "provisional"]);
+
+/** Whether line code `code` is an ending line counted for A under milestone 2 (`ENDING` or `M2_ENDING`). */
+export const isEndingLine = (code: string): boolean => ENDING.has(code) || M2_ENDING.has(code);
+
+/**
+ * Milestone 2 (S6 fix round 1 #9; `m2Wire` only): the `errand_ended` reason that delivered line `code` to `ownerId` of errand `errandId`
+ * counts, or null — no ending, or B's copy of one (B's own closing line, S4 K3: the ending A's line counts). A's closing lines of milestone 2
+ * count (a stop's, the fuse's — `fuse_hours` / `fuse_turns` —, a provisional settling's): since the outbox drops the generic `done` X's final
+ * writes beside them (S6 K4), they are the ending. Settled codes count `"done"`. One statement for an ending line.
+ */
+export async function endingCounted(q: Queryable, code: string, errandId: string, ownerId: string, built: Built = BUILT): Promise<string | null> {
+  if (!m2Wire(built) || !isEndingLine(code)) return null;
+  const { rows } = await q.query<{ b: boolean; end_reason: EndReason | null }>(
+    "select owner_id <> $2 and target_owner_id = $2 as b, end_reason from errands where id = $1",
+    [errandId, ownerId],
+  );
+  const e = rows[0];
+  if (!e || e.b) return null;
+  return SETTLED.has(code) ? "done" : (e.end_reason ?? "unknown");
+}
 
 /**
  * Milestone 2 (D12, S2 fix round 1, finding 1): the closing lines — an ending's, a settling's, a stop's, to A or to B — delivered only after
@@ -356,11 +377,12 @@ async function afterDelivered(deps: DeliverDeps, errandId: string, done: Deliver
     if (kind === "report") deps.log.info({ metric: "errand_report", kind: reportKind ?? "unknown", side: code }, "an errand's report was delivered");
     if (kind === "received") deps.push?.errandReceived({ conversationId: done.conversationId, ownerId: done.ownerId, seq: message.seq });
     if (kind === "line" && (ENDING.has(code) || (M2_ENDING.has(code) && m2Wire(deps.built)))) {
-      // Milestone 2 (S4 K3): B's own closing line (`ended_self` to B, B having pressed End) is the same ending A's line counts: not again.
-      const toB =
-        m2Wire(deps.built) &&
-        (await deps.db.query<{ b: boolean }>("select owner_id <> $2 and target_owner_id = $2 as b from errands where id = $1", [errandId, done.ownerId])).rows[0]?.b === true;
-      const reason = toB ? null : code === "done" ? "done" : ((await deps.db.query<{ end_reason: EndReason | null }>("select end_reason from errands where id = $1", [errandId])).rows[0]?.end_reason ?? "unknown");
+      // Milestone 2 (S4 K3; S6 fix round 1 #9): counted by `endingCounted` — B's own closing line never; A's closing lines of milestone 2.
+      const reason = m2Wire(deps.built)
+        ? await endingCounted(deps.db, code, errandId, done.ownerId, deps.built)
+        : code === "done"
+          ? "done"
+          : ((await deps.db.query<{ end_reason: EndReason | null }>("select end_reason from errands where id = $1", [errandId])).rows[0]?.end_reason ?? "unknown");
       if (reason !== null) deps.log.info({ metric: "errand_ended", reason }, "an errand ended");
       // Its state changed: both cards are drawn again (X17).
       await republishCards(deps, errandId);

@@ -4,8 +4,9 @@ import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
 import type { Built } from "../src/errands/basis.ts";
 import { queueClamp } from "../src/errands/basis.ts";
-import { addDelivery, addExtension, passExtension, takeOwed } from "../src/errands/store.ts";
+import { addDelivery, addExtension, addReport, passExtension, refuseOwed, takeOwed } from "../src/errands/store.ts";
 import { deliver, ownerCardOf } from "../src/errands/deliver.ts";
+import { stopByLimit } from "../src/errands/limits.ts";
 import { endThread } from "../src/errands/opening.ts";
 import { sweep, type SweepDeps } from "../src/errands/sweep.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
@@ -338,12 +339,12 @@ describe("S6: due turns by effectiveTurns and the counters, lifted", () => {
 });
 
 describe("S6: settled when the side that must act cannot (D10), lifted", () => {
-  test("an open thread nobody's turn is (next_side null: an interjection stranded both), nothing owed, no run: settled — B reads done_b, both finals owed", async () => {
+  test("an open thread nobody's turn is (next_side null: an interjection stranded both), nothing owed, no run: settled — A reads done (fix round 1 #7), B done_b, both finals owed", async () => {
     const s = await delivered({ nextSide: null });
     await db.query("update errands set initiator_turns = 2, target_turns = 2, initiator_fuse = 2, target_fuse = 2 where id = $1", [s.errand.id]);
     await sweep(deps());
     expect(await stateOf(s.errand.id)).toMatchObject({ state: "done", provisional: false, fuse: null });
-    expect(await linesOf(s.errand.id)).toEqual([{ owner_id: b.id, code: "done_b" }]);
+    expect(await linesOf(s.errand.id)).toEqual(pair({ owner_id: a.id, code: "done" }, { owner_id: b.id, code: "done_b" }));
     expect((await runsOf(s.errand.id)).map((r) => r.agent_id).sort()).toEqual([s.x, s.y].sort());
   });
 
@@ -374,6 +375,30 @@ describe("S6: settled when the side that must act cannot (D10), lifted", () => {
     await sweep(deps());
     expect((await stateOf(s.errand.id)).state).toBe("open");
     expect(await runsOf(s.errand.id)).toEqual([]);
+  });
+
+  test("fix round 1 #7: nobody's turn settles with A's idempotent done — X's final refused, A still reads done; X's final written, report then one done, counted once", async () => {
+    const refused = await delivered({ nextSide: null });
+    await sweep(deps());
+    expect(await linesOf(refused.errand.id)).toEqual(pair({ owner_id: a.id, code: "done" }, { owner_id: b.id, code: "done_b" }));
+    const runOfX = (await db.query<{ id: string }>("select id from agent_runs where errand_id = $1 and agent_id = $2 and errand_report = 'final'", [refused.errand.id, refused.x])).rows[0]!.id;
+    await db.tx(async (t) => {
+      await t.query("update agent_runs set status = 'failed', error = 'no_quota', finished_at = now() where id = $1", [runOfX]);
+      expect(await refuseOwed(t, runOfX)).toBe(true);
+    });
+    const mRefused: Array<Record<string, unknown>> = [];
+    await deliver({ db, log: counting(mRefused), built: LIFTED }, refused.errand.id);
+    expect(await shownTo(refused.errand.id, a.id)).toEqual(["done"]);
+    expect(mRefused.filter((m) => m.metric === "errand_ended")).toEqual([{ metric: "errand_ended", reason: "done" }]);
+
+    const written = await delivered({ nextSide: null });
+    await sweep(deps());
+    await db.tx((t) => addReport(t, { errandId: written.errand.id, side: "initiator", kind: "final", text: "（总结）" }));
+    const mWritten: Array<Record<string, unknown>> = [];
+    await deliver({ db, log: counting(mWritten), built: LIFTED }, written.errand.id);
+    expect(await shownTo(written.errand.id, a.id)).toEqual(["report", "done"]);
+    expect((await linesOf(written.errand.id)).filter((l) => l.owner_id === a.id)).toEqual([{ owner_id: a.id, code: "done" }]);
+    expect(mWritten.filter((m) => m.metric === "errand_ended")).toEqual([{ metric: "errand_ended", reason: "done" }]);
   });
 
   test("as shipped: next_side null is left open, and a spent turn ends as milestone 1 (A's line only, nothing owed)", async () => {
@@ -411,5 +436,110 @@ describe("fix round 1 #4: frozen finals preserved across a switch-off", () => {
     const y = await finalRunsOf(s.errand.id, s.y);
     expect(y.map((r) => r.status)).toEqual(["queued"]);
     expect(y[0]!.covers_seq).toBe((await stateOf(s.errand.id)).end_seq);
+  });
+});
+
+// ---------- Fix round 1 #9: A's closing counted consistently during delivery and crash replay.
+
+const counting = (metrics: Array<Record<string, unknown>>) => ({ ...log, info: (o: Record<string, unknown>) => void metrics.push(o) }) as unknown as FastifyBaseLogger;
+
+async function due20(): Promise<SeededErrand & { s: string }> {
+  const s = await delivered({ nextSide: "target" });
+  await db.query("update errands set initiator_turns = 3, target_turns = 2, initiator_fuse = 20, target_fuse = 2 where id = $1", [s.errand.id]);
+  await sweep(deps());
+  expect(await stateOf(s.errand.id)).toMatchObject({ state: "done", fuse: "turns" });
+  return s;
+}
+
+describe("fix round 1 #9: A's closing counted consistently on delivery and crash replay", () => {
+  test("fuse_turns, fuse_hours and provisional settlements count errand_ended once for A (never for B's copy) even after K4 drops done", async () => {
+    const fuse = await due20();
+    await db.tx(async (t) => {
+      await addReport(t, { errandId: fuse.errand.id, side: "initiator", kind: "final", text: "（总结）" });
+      await addReport(t, { errandId: fuse.errand.id, side: "target", kind: "final", text: "（总结）" });
+    });
+    const mFuse: Array<Record<string, unknown>> = [];
+    await deliver({ db, log: counting(mFuse), built: LIFTED }, fuse.errand.id);
+    expect(await shownTo(fuse.errand.id, a.id)).toEqual(["report", "fuse_turns"]);
+    expect(await shownTo(fuse.errand.id, b.id)).toEqual(["report", "fuse_turns"]);
+    expect(mFuse.filter((m) => m.metric === "errand_ended")).toEqual([{ metric: "errand_ended", reason: "done" }]);
+
+    const prov = await delivered({ nextSide: "target" });
+    await db.query(`update errands set unsure_run = ${app.deps.config.errands.routeGrace + 2} where id = $1`, [prov.errand.id]);
+    await sweep(deps());
+    await db.tx(async (t) => {
+      await addReport(t, { errandId: prov.errand.id, side: "initiator", kind: "final", text: "（总结）" });
+      await addReport(t, { errandId: prov.errand.id, side: "target", kind: "final", text: "（总结）" });
+    });
+    const mProv: Array<Record<string, unknown>> = [];
+    await deliver({ db, log: counting(mProv), built: LIFTED }, prov.errand.id);
+    expect(await shownTo(prov.errand.id, a.id)).toEqual(["report", "provisional"]);
+    expect(mProv.filter((m) => m.metric === "errand_ended")).toEqual([{ metric: "errand_ended", reason: "done" }]);
+
+    const hours = await delivered();
+    await db.query("update errands set opened_at = now() - interval '73 hours' where id = $1", [hours.errand.id]);
+    await sweep(deps());
+    const hRuns = (await db.query<{ id: string }>("select id from agent_runs where errand_id = $1 and errand_report = 'final'", [hours.errand.id])).rows;
+    await db.tx(async (t) => {
+      for (const r of hRuns) expect(await refuseOwed(t, r.id)).toBe(true);
+    });
+    const mHours: Array<Record<string, unknown>> = [];
+    await deliver({ db, log: counting(mHours), built: LIFTED }, hours.errand.id);
+    expect(await shownTo(hours.errand.id, a.id)).toEqual(["fuse_hours"]);
+    expect(await shownTo(hours.errand.id, b.id)).toEqual(["fuse_hours"]);
+    expect(mHours.filter((m) => m.metric === "errand_ended")).toEqual([{ metric: "errand_ended", reason: "done" }]);
+  });
+
+  test("crash replay (sweep unpublished): counts A's ending once for fuse_turns, provisional, points_self and B-ended, never B's copy; as shipped points_self counts nothing", async () => {
+    for (const [how, expected] of [
+      ["fuse", "done"],
+      ["provisional", "done"],
+      ["points", "unavailable"],
+      ["end_by_b", "cancelled"],
+    ] as const) {
+      const s = how === "fuse" ? await due20() : await delivered();
+      if (how === "provisional") {
+        await db.query(`update errands set unsure_run = ${app.deps.config.errands.routeGrace + 2} where id = $1`, [s.errand.id]);
+        await sweep(deps());
+        await db.tx(async (t) => {
+          await addReport(t, { errandId: s.errand.id, side: "initiator", kind: "final", text: "（总结）" });
+          await addReport(t, { errandId: s.errand.id, side: "target", kind: "final", text: "（总结）" });
+        });
+      } else if (how === "points") {
+        await db.tx((t) => stopByLimit(t, s.errand.id, "points", LIFTED));
+        await db.query("update errand_owed set refused_at = now(), tries = 1 where errand_id = $1", [s.errand.id]);
+      } else if (how === "end_by_b") {
+        expect(await endThread({ db, config: app.deps.config, log, built: LIFTED }, s.errand.id, b.id)).toBe("ended");
+        await db.query("update errand_owed set refused_at = now(), tries = 1 where errand_id = $1", [s.errand.id]);
+      } else {
+        await db.tx(async (t) => {
+          await addReport(t, { errandId: s.errand.id, side: "initiator", kind: "final", text: "（总结）" });
+          await addReport(t, { errandId: s.errand.id, side: "target", kind: "final", text: "（总结）" });
+        });
+      }
+      await deliver({ db, log, built: LIFTED }, s.errand.id);
+      await db.query(
+        `insert into errand_marks (key, at) select 'errand-unpublished:' || d.id::text, now() - interval '1 hour' from errand_deliveries d
+          where d.errand_id = $1 and d.kind = 'line' and d.message_id is not null on conflict (key) do update set at = excluded.at`,
+        [s.errand.id],
+      );
+      const metrics: Array<Record<string, unknown>> = [];
+      await sweep({ ...deps(), log: counting(metrics) });
+      expect([how, metrics.filter((m) => m.metric === "errand_ended")]).toEqual([how, [{ metric: "errand_ended", reason: expected }]]);
+    }
+
+    // As shipped: a pending points_self unpublished mark is not an M1 ending — counts no errand_ended.
+    const shipped = await delivered();
+    await db.tx((t) => stopByLimit(t, shipped.errand.id, "points", LIFTED));
+    await db.query("update errand_owed set refused_at = now(), tries = 1 where errand_id = $1", [shipped.errand.id]);
+    await deliver({ db, log, built: LIFTED }, shipped.errand.id);
+    await db.query(
+      `insert into errand_marks (key, at) select 'errand-unpublished:' || d.id::text, now() - interval '1 hour' from errand_deliveries d
+        where d.errand_id = $1 and d.kind = 'line' and d.message_id is not null on conflict (key) do update set at = excluded.at`,
+      [shipped.errand.id],
+    );
+    const mShipped: Array<Record<string, unknown>> = [];
+    await sweep({ ...deps({ shipped: true }), log: counting(mShipped) });
+    expect(mShipped.filter((m) => m.metric === "errand_ended")).toEqual([]);
   });
 });

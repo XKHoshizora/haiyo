@@ -6,7 +6,7 @@ import { lockConversation } from "../conversations/store.ts";
 import type { Db, Tx } from "../db.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../messages/model.ts";
 import { BUILT, clampParams, extensionsBuilt, heldBackSql, queueClamp, type Built, type QueueClamp } from "./basis.ts";
-import { closeOpenedErrand, deliverPending, FINAL_FAILED, finalFailedKey, m2Wire, republishCards, type DeliverDeps, type TargetLineCode } from "./deliver.ts";
+import { closeOpenedErrand, deliverPending, endingCounted, FINAL_FAILED, finalFailedKey, isEndingLine, m2Wire, republishCards, type DeliverDeps, type TargetLineCode } from "./deliver.ts";
 import { endLostExtension, EXTENSION_RETRY, recoverExtension } from "./extension.ts";
 import { CONSULTS_LIMIT } from "./route.ts";
 import type { AfterCommit } from "./seams.ts";
@@ -545,23 +545,23 @@ async function dueTurns(deps: SweepDeps, swept: Swept): Promise<void> {
 
 // ---------- milestone 2 (S6): the far fuse, staged extensions, due turns by the counters, a thread nobody's turn it is.
 
-/** How a thread settles at the sweep: its fuse or provisional mark (store.ts `settleErrand`), A's closing line (none: X's final says `done`), B's. */
+/** How a thread settles at the sweep: its fuse or provisional mark (store.ts `settleErrand`), A's closing line, B's. */
 interface Settling {
   fuse?: Fuse;
   provisional?: boolean;
-  a: LineCode | null;
+  a: LineCode;
   b: TargetLineCode;
 }
 
 /**
  * Open errand `e` (its row held, under the ending's locks) settles as `how` says, in the caller's transaction: `done` with its endpoint
- * frozen (store.ts `settleErrand`, the one version raise of the commit), A's closing line when it has one, and the closing (deliver.ts
- * `closeOpenedErrand`): both finals owed (one for a same-owner thread), B's line. Whether it settled.
+ * frozen (store.ts `settleErrand`, the one version raise of the commit), A's closing line (idempotent via unique delivery key), and the
+ * closing (deliver.ts `closeOpenedErrand`): both finals owed (one for a same-owner thread), B's line. Whether it settled.
  */
 async function settleBy(t: Tx, deps: SweepDeps, e: ErrandRow, how: Settling): Promise<QueuedTurn[] | null> {
   const o = { ...(how.fuse ? { fuse: how.fuse } : {}), ...(how.provisional ? { provisional: true } : {}) };
   if (!(await settleErrand(t, e.id, deps.config.errands.lifetimeHours, o))) return null;
-  if (how.a !== null) await addDelivery(t, { errandId: e.id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: how.a });
+  await addDelivery(t, { errandId: e.id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: how.a });
   await closeOpenedErrand(t, e.id, { line: how.b, built: deps.built ?? BUILT });
   return takeFinals(t, deps, e);
 }
@@ -778,7 +778,8 @@ async function dueTurnsBuilt(deps: SweepDeps, swept: Swept): Promise<void> {
       if (e.initiatorConsults >= CONSULTS_LIMIT || e.targetConsults >= CONSULTS_LIMIT || e.unsureRun >= E.routeGrace + 2) {
         return settled({ provisional: true, a: "provisional", b: "provisional_b" }, "provisional");
       }
-      if (side === null) return settled({ a: null, b: "done_b" }, "stranded");
+      // Nobody's turn: settled, A told so by A's own idempotent `done` line (fix round 1 #7: not left to X's final, which may be refused or fail).
+      if (side === null) return settled({ a: "done", b: "done_b" }, "stranded");
       const queued = await requeueOnce(t, e.id, side, side === "target" ? "answer" : "step", clampOf(deps));
       if (queued !== "spent") return queued;
       ended = await endErrand(t, e.id, "unavailable", { cause: "lost", side });
@@ -828,12 +829,24 @@ async function unpublished(deps: SweepDeps, swept: Swept): Promise<void> {
       order by k.at, k.key`,
     [deps.config.errands.sweepMs],
   );
+  const lifted = m2Wire(deps.built);
   for (const r of rows) {
     if (r.delivered) {
       const message = toStored(r);
       deps.conversations?.publish({ messages: [message], conversations: [] }, deps.log);
       if (r.d_kind === "received") deps.push?.errandReceived({ conversationId: message.conversationId, ownerId: r.d_owner, seq: message.seq });
-      if (r.d_kind === "line" && ENDING.has(r.d_code)) deps.log.info({ metric: "errand_ended", reason: r.d_code === "done" ? "done" : (r.end_reason ?? "unknown") }, "an errand ended");
+      if (lifted) {
+        // Milestone 2 (S6 fix round 1 #9): counted as the outbox counts it (deliver.ts `endingCounted`): A's closing lines of milestone 2
+        // too (a stop's, the fuse's, a provisional settling's), never B's copy.
+        if (r.d_kind === "line" && isEndingLine(r.d_code)) {
+          const of = await deps.db.query<{ errand_id: string }>("select errand_id from errand_deliveries where 'errand-unpublished:' || id::text = $1", [r.key]);
+          const errandId = of.rows[0]?.errand_id;
+          const reason = errandId === undefined ? null : await endingCounted(deps.db, r.d_code, errandId, r.d_owner, deps.built);
+          if (reason !== null) deps.log.info({ metric: "errand_ended", reason }, "an errand ended");
+        }
+      } else if (r.d_kind === "line" && ENDING.has(r.d_code)) {
+        deps.log.info({ metric: "errand_ended", reason: r.d_code === "done" ? "done" : (r.end_reason ?? "unknown") }, "an errand ended");
+      }
       swept.republished++;
     }
     await deps.db.query("delete from errand_marks where key = $1", [r.key]);
