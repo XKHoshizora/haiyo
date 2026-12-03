@@ -5,7 +5,10 @@ import { createAgentWorker } from "../src/agents/runtime/worker.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
 import { deliverPending } from "../src/errands/deliver.ts";
-import { closingLine, endCancelled, lateMessage, oweFinals, oweTargetFinal, pressSummary, runEnded, settleAtPost, takeTargetReport } from "../src/errands/engine.ts";
+import { lockAgentsOf } from "../src/agents/store.ts";
+import { closingLine, endCancelled, lateMessage, oweFinals, ownerInThread, oweTargetFinal, pressSummary, runEnded, settleAtPost, takeTargetReport } from "../src/errands/engine.ts";
+import { endThread } from "../src/errands/opening.ts";
+import { sweep, type SweepDeps } from "../src/errands/sweep.ts";
 import { askerAdmissible } from "../src/errands/limits.ts";
 import { coveredSince, loadEndReport, loadReport } from "../src/errands/loaders.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
@@ -1014,6 +1017,61 @@ describe("R5 fix round 1 (task review)", () => {
     // (The same 30 on lane `others` — Y's final paid under A's share — counts.)
     await seedUsageToday(t0, 30, { step: "report" });
     expect(await admit("answer")).toBe("asker_share");
+  });
+
+  /** The service as it runs: the worker drained (each run's outbox after it), then one lifted sweep, then the worker again. */
+  async function drain(r: ReturnType<typeof rig>, cfg = config()) {
+    while (await r.worker.runOnce()) {
+      /* every run queued */
+    }
+    await sweep({
+      db,
+      config: cfg,
+      log,
+      built: LIFTED,
+      afterCommit: () => {},
+      notesPass: () => {},
+      post: () => Promise.resolve(),
+      conversations: { publish: () => {} },
+      realtime: { pushNoticeAgain: () => {} },
+      push: { errandReceived: () => {} },
+    } as unknown as SweepDeps);
+    while (await r.worker.runOnce()) {
+      /* what the sweep queued */
+    }
+  }
+
+  test.fails("finding 1: a settlement at the far fuse (B's message in S) writes both finals, Y's to B (until I3: the closing owes and queues both finals)", async () => {
+    const t0 = await thread("f1settle");
+    await db.query("update errands set initiator_fuse = 20, next_side = 'initiator' where id = $1", [t0.errand.id]);
+    const seq = await say(t0.s, t0.b.id, "我补充一句。", "r5f1-b");
+    await db.tx(async (t) => {
+      await lockConversation(t, t0.s);
+      await lockAgentsOf(t, t0.s);
+      await ownerInThread(t, t0.s, t0.b.id, seq, config(), LIFT20);
+    });
+    expect((await readErrand(db, t0.errand.id))!.state).toBe("done");
+    const r = rig(LIFTED);
+    r.gateway.reply("X的总结。").reply("Y的总结。");
+    await drain(r);
+    expect((await reportsOf(t0.errand.id)).map((p) => [p.side, p.kind])).toEqual([
+      ["initiator", "final"],
+      ["target", "final"],
+    ]);
+  });
+
+  test.fails("finding 2: B's End of an open thread writes both finals at the frozen endpoint (until I3: the closing owes and queues both finals)", async () => {
+    const t0 = await thread("f2end");
+    const ended = await endThread({ db, config: config(), log, conversations: { publish: () => {} } } as never, t0.errand.id, t0.b.id);
+    expect(ended).toBe("ended");
+    const endSeq = (await readErrand(db, t0.errand.id))!.endSeq!;
+    const r = rig(LIFTED);
+    r.gateway.reply("X的总结。").reply("Y的总结。");
+    await drain(r);
+    expect((await reportsOf(t0.errand.id)).map((p) => [p.side, p.kind, p.upto])).toEqual([
+      ["initiator", "final", String(endSeq)],
+      ["target", "final", String(endSeq)],
+    ]);
   });
 
   test("finding 5: Y's final is called with at most ERRANDS.endReportOutputTokens; X's with at most reportOutputTokens", async () => {
