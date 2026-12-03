@@ -73,8 +73,8 @@ import {
 } from "./runtime/port.ts";
 import { detectLanguage, type ReplyLanguage } from "./runtime/language.ts";
 import { drawMark, endReportSystemText, fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, newMark, NO_NOTES, openingSystemText, OWN_WORDS_RULES, passageBudget, REPORT_TURN, reportSystemText, socialSystemText, STEP_TURN, stepSystemText, systemText, systemTokens, type PromptNotes, type SystemText, type ToolsPrompt, type WebPrompt } from "./runtime/prompt.ts";
-import { holdSearch as preHoldSearch, SearchRefused, type HeldSearch, type RefusedBy } from "./tools/web/hold.ts";
-import { fuseLine, WEB_NO_MONEY, WEB_UNAVAILABLE } from "./tools/web/tool.ts";
+import { errandSearch, holdSearch as preHoldSearch, SearchRefused, type HeldSearch, type RefusedBy } from "./tools/web/hold.ts";
+import { fuseLine, WEB_NO_MONEY, WEB_UNAVAILABLE, type ErrandGuard, type WebScope } from "./tools/web/tool.ts";
 import {
   actOnTriggered,
   budgetReachedWith,
@@ -455,7 +455,7 @@ interface RunFlags {
    * Null for one offered none. Forgotten with the run's flags: no number outlives its reply. A reply offered the web
    * search also keeps the texts of the notes and hearsay it was shown (`shown`: its query guard's, never stored or logged).
    */
-  tools: { refs: RunRefs; heardTo: number; shown?: readonly string[]; ownerAsked?: boolean; shownFrom: number | null } | null;
+  tools: { refs: RunRefs; heardTo: number; shown?: readonly string[]; ownerAsked?: boolean; shownFrom: number | null; guard?: ErrandGuard } | null;
   /** A social reply: how many notes it was shown (its run's `shown_notes`), from `begin` once the call is admitted; 0 until then, and elsewhere. A count only. */
   shownNotes: number;
   /**
@@ -572,7 +572,8 @@ interface FirstPlan {
   offer: Offer | null;
   reserved: number;
   withoutTools: string | null;
-  tools: { refs: RunRefs; heardTo: number; shown?: readonly string[]; ownerAsked?: boolean } | null;
+  /** (`guard`, R6 (D11): X's errand run's own guard items for its web search — `tools/web/tool.ts` `ErrandGuard`; absent elsewhere.) */
+  tools: { refs: RunRefs; heardTo: number; shown?: readonly string[]; ownerAsked?: boolean; guard?: ErrandGuard } | null;
   told: boolean;
   /** A reply somebody other than its owner caused: made at the Agent's level for such replies, with one tool round of one real call. */
   forOthers: boolean;
@@ -598,6 +599,8 @@ interface StepPending {
   conversationId: string;
   /** X (its name and persona are read again in the snapshot, with the input: fix round 1, finding 5). */
   agent: AgentRow;
+  /** R6 (D11): the errand's four names as it froze them (082's columns; none before they are written), for the web search's guard. */
+  names: readonly string[];
 }
 
 /**
@@ -2065,10 +2068,14 @@ export class DbAgentPort implements AgentPort {
     const resolved: Resolved = { ...found, call: { ...found.call, maxOutputTokens: Math.min(found.call.maxOutputTokens, config.errands.stepOutputTokens) } };
     const key = ratioKey(resolved);
     const ratio = await readRatio(t, key);
-    let offer: Offer | null = config.tools.enabled && resolved.tools && this.deps.toolbox ? this.deps.toolbox.offer(run, { place: "social", errand: "step", consult: true }) : null;
+    // (R6, D5/D11: the guarded web search where X has it — `where.web`, as every reply's offer says it; the toolbox decides.)
+    let offer: Offer | null =
+      config.tools.enabled && resolved.tools && this.deps.toolbox ? this.deps.toolbox.offer(run, { place: "social", errand: "step", consult: true, ...(agent.webSearch ? { web: true } : {}) }) : null;
     if (offer !== null && offer.tools.length === 0) offer = null;
+    const n = errand.names;
     return {
       pending: {
+        names: n === null ? [] : [n.a, n.b, n.x, n.y].filter((s): s is string => typeof s === "string"),
         basis: basisOf(state, agent, levelOf(agent, state.lane, false)),
         resolved,
         key,
@@ -2135,7 +2142,11 @@ export class DbAgentPort implements AgentPort {
           const definitions = estimateTokens(JSON.stringify(p.offer.tools), planned * TOOL_TEXT_FACTOR) + TOOL_PREAMBLE_TOKENS;
           const reserved = definitions + estimateTokens(`\n\n${FINAL_LINE}`, planned) + resultReserve(config.tools.resultMaxWeight, planned, loadedWith(withTool, definitions, mark).budget);
           const loaded = loadedWith(withTool, reserved, mark);
-          if (fits(loaded)) return { ...plain, loaded, offer: p.offer, reserved, withoutTools: without.text, tools: { refs: new RunRefs({}, false), heardTo: p.covers } };
+          // R6 (D11): offered the web search, its query's guard keeps what this snapshot gave it — every listed note (`shown`) and the
+          // four names, frozen and as now (`guard`); no owner's words exempt a query here (`ownerAsked` false).
+          const web = p.offer.web === "offered";
+          const searching = web ? { shown: input.notes, ownerAsked: false, guard: { names: [...p.names, x.name, x.owner, input.to.name, input.to.handle] } } : {};
+          if (fits(loaded)) return { ...plain, loaded, offer: p.offer, reserved, withoutTools: without.text, tools: { refs: new RunRefs({}, web), heardTo: p.covers, ...searching } };
         }
         const loaded = loadedWith(without, 0, mark);
         if (fits(loaded)) return { ...plain, loaded, offer: null, reserved: 0, withoutTools: null, tools: null };
@@ -2581,14 +2592,15 @@ export class DbAgentPort implements AgentPort {
     const box = this.deps.toolbox;
     const flags = this.flags.get(run.id);
     if (!box || !flags?.tools) return Promise.reject(new Error("no tool is offered to this run"));
-    const { shown, ownerAsked } = flags.tools;
-    // A reply offered the web search: what it was shown and whose call it answers (its query guard), its pre-hold (`holdSearch`).
-    const web = shown === undefined ? {} : { shown, ownerAsked: ownerAsked === true, holdSearch: () => this.holdSearch(run) };
+    const { shown, ownerAsked, guard } = flags.tools;
+    // A reply offered the web search: what it was shown and whose call it answers (its query guard), its pre-hold (`holdSearch`) —
+    // and X's errand run, its own guard items (R6, D11: `errandGuard`, read by tools/web/tool.ts alone).
+    const web = shown === undefined ? {} : { shown, ownerAsked: ownerAsked === true, holdSearch: () => this.holdSearch(run), ...(guard !== undefined ? { errandGuard: guard } : {}) };
     // Errands: the rounds completed before this one, whose results the model was handed (`ask_agent` is refused after any).
     const rounds = flags.roundsWithResults;
     // An ask may make an errand that owes its opening here: this reply's end takes it (`recordIn`), before what waited.
     if (call.name === ASK_AGENT) flags.asked = true;
-    const scope: RunScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, mark: flags.mark, shownFrom: flags.tools.shownFrom, ...web, ...(rounds > 0 ? { roundsWithResults: rounds } : {}) };
+    const scope: WebScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, mark: flags.mark, shownFrom: flags.tools.shownFrom, ...web, ...(rounds > 0 ? { roundsWithResults: rounds } : {}) };
     if (call.name !== CONSULT_OWNER) return box.run(scope, call, signal);
     // Milestone 2 (R4, carried K1; D4): `consult_owner` answered `noted` — the post's claim counts the consultation once (`RoutedPost`).
     return box.run(scope, call, signal).then((out) => {
@@ -2603,6 +2615,12 @@ export class DbAgentPort implements AgentPort {
    * search is counted, its price held and recorded on the run — before the engine is called, so it stands whatever happens
    * after — else why not, in plain words (the transaction rolled back, nothing counted). 80 % of the site's fuse crossed
    * by it is said once it has committed (`fuseLine`). A run this process did not admit, or one no longer running, is refused.
+   * Errands milestone 2 (R6, D11; attack C6): once steps are built, a run that serves an errand is re-read under that same lock first —
+   * not `interrupted` (an End leaves it `running`, marked), and its errand admitting it as it is now (`errandAccess`, the admission's own
+   * statement at its later steps: the state, the side, the turn, the revision the errand's, the thread position; the switches and the
+   * pair's reach) — else refused (`errand`); then its search is counted on the errand (hold.ts `errandSearch`: `stepSearches`,
+   * `threadSearchesPerSide` on its side) in this transaction, before the money, so a refusal of the money gives the count back. Clamped:
+   * milestone 1's statements exactly (the run's status only).
    */
   private async holdSearch(run: RunTicket): Promise<string | HeldSearch> {
     const money = this.flags.get(run.id)?.money;
@@ -2610,7 +2628,17 @@ export class DbAgentPort implements AgentPort {
     const { db, config } = this.deps;
     try {
       const held = await db.tx(async (t) => {
-        const { agent, state } = await this.lockRun(t, run);
+        const { agent, state, errand } = await this.lockRun(t, run);
+        if (errand !== null && reportsBuilt(this.deps.built)) {
+          if (state.interrupted !== null || (await errandAccess(t, config, run, state, errand, false, this.deps.built)) !== "ok") throw new SearchRefused("errand");
+          await errandSearch(t, {
+            runId: run.id,
+            errandId: errand.id,
+            side: run.agentId === errand.initiatorId ? "initiator" : "target",
+            stepSearches: config.errands.stepSearches,
+            threadSearchesPerSide: config.errands.threadSearchesPerSide,
+          });
+        }
         return preHoldSearch(t, config, { run, agent, lane: { lane: state.lane, coversSeq: Number(state.covers_seq ?? 0) }, reserveMicro: money.reserveMicro }, new Date());
       });
       if (held.at80) fuseLine(this.deps.log);
@@ -3245,6 +3273,10 @@ const REFUSED_METRIC: Readonly<Record<RefusedBy, string | null>> = {
   no_points: "web_refused_no_points",
   site_fuse: "web_site_fuse_refused",
   unavailable: null,
+  // Errands milestone 2 (R6, D11): an errand run's search refused by its errand (counts only, nothing of the search or the errand).
+  errand: "web_refused_errand",
+  step_searches: "web_refused_step_searches",
+  thread_searches: "web_refused_thread_searches",
 };
 
 /** A run's flags as an attempt starts. */
