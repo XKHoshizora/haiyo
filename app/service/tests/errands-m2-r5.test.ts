@@ -435,7 +435,7 @@ describe("R5: Y's final on done and ended (lifted)", () => {
     expect(await reportsOf(t0.errand.id)).toEqual([{ side: "target", kind: "final", text: "总结到结算点。", upto: String(endSeq) }]);
   });
 
-  test("lost once retries once at end_seq (errand requeued untouched); lost twice refuses with B's closing line", async () => {
+  test("lost once retries once at end_seq (errand requeued untouched); lost twice refuses with a closing line that claims no summary", async () => {
     const t0 = await thread("losty");
     await settledTargetFinal(t0, { provisional: true });
     const endSeq = (await readErrand(db, t0.errand.id))!.endSeq!;
@@ -452,7 +452,8 @@ describe("R5: Y's final on done and ended (lifted)", () => {
     expect((await runsOf(t0.errand.id)).map((x) => x.status)).toEqual(["failed", "failed"]);
     expect(await oweds(db, t0.errand.id)).toEqual([]);
     expect(await owedOrRefused(t0.errand.id)).toEqual([{ side: "target", kind: "final", uptoSeq: endSeq, tries: 2, refusedAt: expect.any(Date), told: true, reported: false }]);
-    expect((await linesOf(t0.errand.id)).filter((l) => l.owner_id === t0.b.id).map((l) => l.code)).toEqual(["provisional_b"]);
+    // (Fix round 1, finding 6: never `provisional_b` — 「…{Y} 在总结里写了」 — for a final that was not written: B reads `done_b`.)
+    expect((await linesOf(t0.errand.id)).filter((l) => l.owner_id === t0.b.id).map((l) => l.code)).toEqual(["done_b"]);
   });
 
   test("Y paused on an ended errand refuses Y's final with stopped_b (numbered by end_seq) and discharges it", async () => {
@@ -765,7 +766,7 @@ describe("R5: B's share admission, B's N, B's own points, and B's press 「让 {
     expect(await linesOf(t0.errand.id)).toEqual([{ owner_id: t0.b.id, code: "no_summary_b", n: "0" }]);
   });
 
-  test("Y's late report refused by A's share records refusal with no_summary_b (numbered by endpoint), nothing for A", async () => {
+  test("Y's late report refused by A's share records refusal with stopped_b (numbered by endpoint), never no_summary_b after a written final, nothing for A", async () => {
     const t0 = await thread("lateshare");
     await settledTargetFinal(t0);
     const r = rig(LIFTED);
@@ -780,9 +781,10 @@ describe("R5: B's share admission, B's N, B's own points, and B's press 「让 {
     expect(await r.worker.runOnce()).toBe(true);
     expect(r.gateway.calls).toHaveLength(1); // Only the final's call.
     expect(await oweds(db, t0.errand.id)).toEqual([]);
+    // (Fix round 1, finding 6: Y's summary was written and delivered — 「今天的额度不够 {Y} 写总结了」 would be false.)
     expect((await linesOf(t0.errand.id)).map((l) => [l.owner_id === t0.b.id ? "B" : "A", l.code, l.n])).toEqual([
       ["B", "done_b", "0"],
-      ["B", "no_summary_b", String(seq1)],
+      ["B", "stopped_b", String(seq1)],
     ]);
   });
 });
@@ -992,12 +994,12 @@ describe("R5 fix round 1 (task review)", () => {
     expect((await oweds(db, t0.errand.id)).map((x) => [x.side, x.kind, x.uptoSeq])).toEqual([["target", "late", seq2]]);
   });
 
-  test("finding 3: A's second follow-up is owed to Y once Y's refused first late report is told to B (no_summary_b)", async () => {
+  test("finding 3: A's second follow-up is owed to Y once Y's refused first late report is told to B (stopped_b)", async () => {
     const { t0, r, seq1, seq2 } = await twoFollowUps("f3ref", { shareSpent: true });
     expect(await r.worker.runOnce()).toBe(true);
     expect((await linesOf(t0.errand.id)).map((l) => [l.owner_id === t0.b.id ? "B" : "A", l.code, l.n])).toEqual([
       ["B", "done_b", "0"],
-      ["B", "no_summary_b", String(seq1)],
+      ["B", "stopped_b", String(seq1)],
     ]);
     expect((await oweds(db, t0.errand.id)).map((x) => [x.side, x.kind, x.uptoSeq])).toEqual([["target", "late", seq2]]);
   });

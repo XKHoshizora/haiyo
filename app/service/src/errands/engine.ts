@@ -1054,14 +1054,8 @@ export async function reportEnded(
     });
     return { queued: await owedOfSide(), ended: null };
   }
-  if (cause === "money" && !final && side === "target" && e.state === "done") {
-    await refuseTold(t, e, "late", {
-      side: "target",
-      from: run.id,
-      line: (key, upto) => lineTo(t, e, "target", "no_summary_b", upto, key),
-    });
-    return { queued: await owedOfSide(), ended: null };
-  }
+  // (R5 fix round 1, finding 6: Y's LATE report refused for the money is told as any refused late one of Y's — `stopped_b` at its endpoint,
+  // `refusedLine` below — never `no_summary_b`, which says Y's summary could not be written: a late one follows a final, often written.)
   // A live errand (stray ticket): `runEnded`'s rule, which ends it for the cause.
   // (Its access ended: a switch or `reach` found closed at its begin or its post, which mark the run `access_ended` — not a ticket its
   // errand did not admit as it is, `no_access`, unmarked: that one goes by the loss rule below, owed again at its own endpoint held to
@@ -1230,12 +1224,16 @@ function lineTo(
 /**
  * R1S (S3), R5: the line a refused report of `side` tells its owner, and its number —
  *  - initiator (X → A): late → `late_spent` (n = upto); done final → `closingLine(e, "initiator")` (n = 0); ended final → `unavailable_self` (n = upto);
- *  - target (Y → B): late → `stopped_b` (n = upto; frozen table has no `late_spent_b`); done final → `closingLine(e, "target")` (n = 0); ended final → `stopped_b` (n = upto).
+ *  - target (Y → B): late (any cause, its owner's money too) → `stopped_b` (n = upto; frozen table has no `late_spent_b`); done final →
+ *    `closingLine(e, "target")` (n = 0) — but never `provisional_b` (「…{Y} 在总结里写了」: the summary it names was not written; R5 fix
+ *    round 1, finding 6) → `done_b`; ended final → `stopped_b` (n = upto).
  */
 function refusedLine(e: Pick<ErrandRow, "state" | "provisional" | "fuse">, side: Side, kind: "final" | "late", upto: number): { code: LineCode; n: number } {
   if (side === "target") {
     if (kind === "late") return { code: "stopped_b", n: upto };
-    return e.state === "done" ? { code: closingLine(e, "target"), n: 0 } : { code: "stopped_b", n: upto };
+    if (e.state !== "done") return { code: "stopped_b", n: upto };
+    const closing = closingLine(e, "target");
+    return { code: closing === "provisional_b" ? "done_b" : closing, n: 0 };
   }
   if (kind === "late") return { code: "late_spent", n: upto };
   return e.state === "done" ? { code: closingLine(e, "initiator"), n: 0 } : { code: "unavailable_self", n: upto };
