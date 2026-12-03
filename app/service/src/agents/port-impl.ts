@@ -2335,6 +2335,15 @@ export class DbAgentPort implements AgentPort {
       // before anyone could be given it (the frozen store's `addReport` knows no cause). Only once reports go by obligation: milestone 1
       // records no cause, its line stays `done`.
       if (added !== null && byObligation && r.errand_report === "final" && e.state === "done" && closingLine(e) !== "done") {
+        // The cause's line may be there already (a final refused while X was paused told A with it; X resumed and the summary was asked
+        // for again): then the `done` line just queued is simply taken back — renaming it would meet that line's key and roll the final
+        // back (R4 review 2).
+        await t.query(
+          `delete from errand_deliveries d
+            where d.errand_id = $1 and d.owner_id = $2 and d.kind = 'line' and d.code = 'done' and d.message_id is null
+              and exists (select 1 from errand_deliveries x where x.errand_id = $1 and x.owner_id = $2 and x.kind = 'line' and x.code = $3)`,
+          [e.id, e.ownerId, closingLine(e)],
+        );
         await t.query(
           "update errand_deliveries set code = $3 where errand_id = $1 and owner_id = $2 and kind = 'line' and code = 'done' and message_id is null",
           [e.id, e.ownerId, closingLine(e)],
