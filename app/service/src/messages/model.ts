@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PRODUCTS } from "../agents/external/kind.ts";
 import { REASONING_LEVELS } from "../config.ts";
 import type { Tx } from "../db.ts";
 import type { LineCode } from "../errands/types.ts";
@@ -304,6 +305,12 @@ export const wireMessageSchema = z.object({
    * (`others_limit`), or too often (`too_often`). In the order they were recorded.
    */
   refused: z.array(z.object({ agentId: z.string(), reason: z.enum(["others_limit", "too_often"]) })).optional(),
+  /**
+   * External Agents (design 2026-12-01 §2.5, §8.3; S8): a message whose call(s) on an external Agent became a 留言, to the
+   * person the receipt is for alone (S4 `receiptsFor`, messages/read.ts; absent for everyone else and for every message that never
+   * had a 留言). Empty array `[]` once all such 留言 on this message have been answered (so a re-push clears the stale receipt).
+   */
+  receipts: z.array(z.object({ agentId: z.string(), state: z.enum(["waiting", "expired"]), text: z.string() })).optional(),
   /** An Agent's reply that proposed a persona (agents/persona.ts): shown to the Agent's owner only. */
   proposal: z
     .object({
@@ -315,24 +322,34 @@ export const wireMessageSchema = z.object({
     })
     .optional(),
   /**
-   * An Agent's reply, to the Agent's owner only (absent for everyone else): what the run that posted it used — the
-   * model (a site model's id and its label now, the id when it is no longer configured; a provider model's name), the
-   * reasoning level it was sent — and what the owner was charged for it (points: free allowance plus balance, `"0"` on a
-   * provider). Absent when the reply has no run (the greeting) or the run's records are not all there.
+   * An Agent's reply, to the Agent's owner only (absent for everyone else): for an in-site reply, what the run that posted it used —
+   * the model (a site model's id and its label now, the id when it is no longer configured; a provider model's name), the reasoning
+   * level it was sent — and what the owner was charged for it (points: free allowance plus balance, `"0"` on a provider). For an
+   * external Agent's reply (S8, switch on): `{source: "external", product, label, billing, processor}` — no site model or charge.
+   * Absent when the reply has no run (the greeting) or the run's records are not all there.
    */
   via: z
-    .object({
-      model: z.union([
-        z.object({ source: z.literal("site"), id: z.string(), label: z.string() }),
-        z.object({ source: z.literal("provider"), model: z.string() }),
-      ]),
-      reasoning: z.enum(REASONING_LEVELS),
-      points: z.string(),
-      /** Present (true) only when nobody called the Agent: the reply came from a proactive run. Never false. */
-      proactive: z.literal(true).optional(),
-      /** Present only when its run searched the web (agents/tools/web): how many searches its `points` include. */
-      webSearches: z.number().optional(),
-    })
+    .union([
+      z.object({
+        model: z.union([
+          z.object({ source: z.literal("site"), id: z.string(), label: z.string() }),
+          z.object({ source: z.literal("provider"), model: z.string() }),
+        ]),
+        reasoning: z.enum(REASONING_LEVELS),
+        points: z.string(),
+        /** Present (true) only when nobody called the Agent: the reply came from a proactive run. Never false. */
+        proactive: z.literal(true).optional(),
+        /** Present only when its run searched the web (agents/tools/web): how many searches its `points` include. */
+        webSearches: z.number().optional(),
+      }),
+      z.object({
+        source: z.literal("external"),
+        product: z.enum(PRODUCTS),
+        label: z.string(),
+        billing: z.enum(["subscription", "key", "vendor"]),
+        processor: z.string(),
+      }),
+    ])
     .optional(),
   /**
    * An Agent's reply whose tools ran: how many calls of each kind (only kinds above 0), to whoever reads the reply. A

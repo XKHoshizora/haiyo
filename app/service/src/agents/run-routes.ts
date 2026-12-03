@@ -5,7 +5,10 @@ import { notFound } from "../errors.ts";
 import { perPrincipalLimit, type PrincipalLimit } from "../limits.ts";
 import { uuidParam } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
+import { externalWire } from "../messages/principals.ts";
 import { modelUsable } from "../models/resolve.ts";
+import { canReply, parseStanding } from "./external/authority.ts";
+import { externalViewSql } from "./routes.ts";
 import { readOwnedAgent } from "./store.ts";
 import { dismissRun, groupRuns, haltAgents, latestRun, ownedAgentOf, retryRun, stopRun, toWireRun, wireRunSchema } from "./runs.ts";
 
@@ -14,8 +17,13 @@ const idParams = z.object({ id: uuidParam });
 const ok = z.object({ ok: z.literal(true) });
 /** Retry and dismiss: which Agent's run, in a group (required there); in an Agent's own conversation it plays no part. */
 const agentBody = z.object({ agentId: uuidParam.optional() }).nullish();
-/** `POST …/runs/retry`: the failed run to answer again. */
-const retryBody = z.object({ runId: uuidParam });
+/**
+ * `POST …/runs/retry`: the failed run to answer again. `agentId` (External Agents, S8; optional): in a social conversation with S8's
+ * switch on, the owner's own external Agent whose failure it is — the owner observes there, so the route is told which Agent
+ * (runs.ts `retryRun`'s `social.externalAgentId`). Accepted as `unknown` here and parsed only when consumed, so with S8 off — and for
+ * any in-site retry — `{ runId, agentId: null }` or an extra `agentId` answers exactly as before this branch (never 400).
+ */
+const retryBody = z.object({ runId: uuidParam, agentId: z.unknown().optional() });
 
 /**
  * The owner's view of their Agent's replies, per conversation (README "Replies"). For anyone else, and for a
@@ -44,7 +52,16 @@ export function registerRunRoutes(app: FastifyInstance, { readLimit }: { readLim
       const run = await latestRun(db, req.params.id);
       // A failure the owner dismissed is no longer shown. One shown is retryable by the Agent's model as it is now.
       if (!run || (run.status === "failed" && run.dismissed_at !== null)) return { run: null };
-      const agent = run.status === "failed" ? await readOwnedAgent(db, me.id, agentId) : null;
+      if (run.status !== "failed") return { run: toWireRun(run, undefined) };
+      // External Agents (S8, its switch on): the same owner query carries the Agent's standing (S1's expression, through the owner's view
+      // column); an external Agent's failure is retryable while it can reply — bound (`canReply`, §2.2), never by a model.
+      if (externalWire() !== null) {
+        const seen = await readOwnedAgent(db, me.id, agentId, externalViewSql);
+        const standing = seen === null ? null : parseStanding(seen.external);
+        if (seen !== null && standing !== null) return { run: toWireRun(run, canReply({ model: seen.model, external: standing })) };
+        return { run: toWireRun(run, seen ? await modelUsable(db, config, seen) : undefined) };
+      }
+      const agent = await readOwnedAgent(db, me.id, agentId);
       return { run: toWireRun(run, agent ? await modelUsable(db, config, agent) : undefined) };
     },
   );
@@ -91,7 +108,13 @@ export function registerRunRoutes(app: FastifyInstance, { readLimit }: { readLim
       const me = await requirePrincipal(req);
       await writeLimit(req, me.id);
       // The failure the owner was shown, by its id (runs.ts `retryRun`).
-      const queued = await db.tx((t) => retryRun(t, me.id, req.params.id, req.body.runId, config));
+      // (With S8's switch on, a valid UUID `agentId` names an external Agent's failure in a social conversation; with S8 off, or when
+      // absent / null / not a UUID, it is ignored so an in-site retry answers exactly as before this branch.)
+      const parsed = externalWire() !== null ? uuidParam.safeParse(req.body.agentId) : null;
+      const named = parsed?.success ? parsed.data : undefined;
+      const queued = await db.tx((t) =>
+        named === undefined ? retryRun(t, me.id, req.params.id, req.body.runId, config) : retryRun(t, me.id, req.params.id, req.body.runId, config, { externalAgentId: named }),
+      );
       app.agentPort.announce(queued);
       return reply.code(201).send({ run: queued.run });
     },
