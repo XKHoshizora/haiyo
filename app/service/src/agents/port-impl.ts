@@ -2158,7 +2158,9 @@ export class DbAgentPort implements AgentPort {
       if (privatePlan !== undefined) {
         await t.query("update agent_runs set prepared_by = $2, external_mark = $3, may_ask = $4 where id = $1", [run.id, preparer, privatePlan.mark, canAsk]);
       } else {
-        await t.query("update agent_runs set prepared_by = $2, may_ask = $3 where id = $1", [run.id, preparer, canAsk]);
+        // (S2 re-review 2) Decided at preparation (§4.4): a public re-admission can only narrow what the preparation stored, never widen it
+        // (errands switched on since); a run never prepared privately has nothing stored and takes the current answer.
+        await t.query("update agent_runs set prepared_by = $2, may_ask = case when may_ask is null then $3 else may_ask and $3 end where id = $1", [run.id, preparer, canAsk]);
       }
       await writeShownNotes(t, run.id, plan.social);
       const marked = state.errand_step === "opening" || state.errand_step === "report" ? null : await markRead(t, agent.id, run.conversationId, plan.covers);
