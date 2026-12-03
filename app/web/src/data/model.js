@@ -132,7 +132,19 @@ export function initial() {
     groupRuns: {},
     /** conversation id → whisper id → my whisper there (see the header). */
     whispers: {},
+    /**
+     * My external Agent's id → how many `waiting` pushes came for it (its 留言 inbox changed: a 留言 left, expired or handled; external
+     * Agents, W1 carried K3). A count, never content: the 留言 tab's 新 and the open list's reading again both follow it.
+     */
+    waiting: {},
   };
+}
+
+/** A `waiting` push for my Agent `agentId`: its count goes up by one (`waiting`). Anything but an id changes nothing. */
+export function applyWaiting(state, agentId) {
+  if (typeof agentId !== "string" || agentId === "") return state;
+  const waiting = state.waiting ?? {};
+  return { ...state, waiting: { ...waiting, [agentId]: (waiting[agentId] ?? 0) + 1 } };
 }
 
 /** Which of my stays in a conversation this is; changes whenever I leave it (or am found to have left). */
@@ -1070,6 +1082,23 @@ export function applyAgent(state, agent) {
   return nameAgent({ ...state, agents: { ...state.agents, [agent.id]: agent } }, agent);
 }
 
+/**
+ * What a confirmed answer of an external Agent's connection says (断开, 重新连接, 定时处理, 门铃 — W1/W2 finishing): merged into its held
+ * record's `external`, the one place its connection state is kept (the page's header, list row and 连接 card all read it). A key set to
+ * `undefined` is cleared (no longer known); `null` is kept (meaningful for `processor: null`, unreadable). Nothing for an Agent not held,
+ * or not external.
+ */
+export function applyExternal(state, agentId, patch) {
+  const agent = state.agents[agentId];
+  if (!agent || !agent.external || typeof agent.external !== "object" || !patch || typeof patch !== "object") return state;
+  const external = { ...agent.external };
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === undefined) delete external[k];
+    else external[k] = v;
+  }
+  return { ...state, agents: { ...state.agents, [agentId]: { ...agent, external } } };
+}
+
 /** An Agent the service no longer knows as mine. */
 export function dropAgent(state, agentId) {
   return agentId in state.agents ? { ...state, agents: without(state.agents, agentId) } : state;
@@ -1186,7 +1215,9 @@ function chargedCopy(state, conv, wire) {
   // relay — carrying `refused`: the service decided who that is, so the copy is applied as sent, whatever this client knows of the
   // sender yet (T2 fix 2, R5).)
   // (An errand's card, its vault card and B's card are pushed again at every change of their state, plan X17.)
-  const again = kept?.via !== undefined || REPUBLISHED.has(kept?.system?.event) || Array.isArray(kept?.refused);
+  // (My message whose 留言 receipts changed — a waiting line turned into its expiry, or gone once answered — is pushed again to me, the one
+  // reader they are for, carrying the whole current `receipts`, `[]` included: external Agents, W1 carried K2.)
+  const again = kept?.via !== undefined || REPUBLISHED.has(kept?.system?.event) || Array.isArray(kept?.refused) || Array.isArray(kept?.receipts);
   return again ? applyMessageUpdate(state, kept) : state;
 }
 

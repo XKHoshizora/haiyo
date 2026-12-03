@@ -3,11 +3,11 @@ import { useStore } from "../data/store.jsx";
 import { ME } from "../data/identities.js";
 import { drawnTextOf, isAgent, isMyAgent, nameOf, ownerOf, publishBlock, senderName } from "../state/selectors.js";
 import { supervisorLabel } from "../state/social.js";
-import { formatSize, namesAgent, replyPoints } from "../data/viewmodel.js";
+import { EXTERNAL_COPY, formatSize, namesAgent, replyPoints } from "../data/viewmodel.js";
 import { REPORT_QUOTE } from "../data/errandCopy.js";
 import { useShowReplyPoints } from "../data/prefs.js";
 import { failureText, retryHopeless } from "../data/uploadErrors.js";
-import { Avatar, Btn, Tag, TextLink } from "../ui/primitives.jsx";
+import { Avatar, Btn, ExternalMark, Tag, TextLink } from "../ui/primitives.jsx";
 import { MentionText } from "../ui/MentionText.jsx";
 import { MediaBody } from "../ui/MediaBody.jsx";
 import { useGrowOnSize } from "../ui/useGrowOnSize.js";
@@ -162,6 +162,11 @@ const levelWords = (level) => (level === "none" ? "不思考" : `思考：${leve
 function ReplyVia({ via, agentId = null }) {
   const { state } = useStore();
   const withPoints = useShowReplyPoints();
+  // An external Agent's reply: its owner's own product replied — no model of the site's to switch; what paid it (W1 carried K5).
+  if (via.external) {
+    const paid = EXTERNAL_COPY.viaBilling[via.external.billing];
+    return <p className="msg-via">{`${EXTERNAL_COPY.via(via.external.productLabel)}${paid ? ` · ${paid}` : ""}`}</p>;
+  }
   const { model } = via;
   const name = model.source === "site" ? model.label : model.model;
   const lab = model.source === "site" ? labOfModel(model.id) ?? labOfModel(model.label) : labOfModel(model.model);
@@ -286,6 +291,7 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
           <strong>{senderName(state, msg.from)}</strong>
           {supervisor && <Tag tone="muted">{supervisor}</Tag>}
           {agent && <Tag>Agent</Tag>}
+          {agent && <ExternalMark id={msg.from} />}
           {agent && <span className="owner">主人：{nameOf(state, ownerOf(state, msg.from))}</span>}
           {!mine && stamp}
         </div>
@@ -352,6 +358,12 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
           {(mine || agent) && (msg.refused ?? []).map((line) => (
             <span key={line} className="muted msg-refused">
               {line}
+            </span>
+          ))}
+          {/* 留言 receipts (external Agents), to the one reader they are for as `refused` is: one line per Agent, keyed by its id. */}
+          {(mine || agent) && (msg.receipts ?? []).map((r) => (
+            <span key={r.key} className="muted msg-refused msg-receipt" data-agent={r.key}>
+              {r.text}
             </span>
           ))}
           {(msg.kind === "text" || msg.kind === "image") && msg.seq !== null && msg.status !== "failed" && msg.status !== "sending" && (

@@ -41,6 +41,7 @@ import {
   applySocial,
   applySync,
   applyWhisper,
+  applyWaiting,
   clearStreams,
   dropAgent,
   markGroupRunsUnknown,
@@ -675,6 +676,11 @@ export function start(
       case "whisper":
         // A whisper of mine made, answered or expired (one of a conversation not held is left to the sync that brings it).
         setModel(applyWhisper(model, event.whisper));
+        return;
+      case "waiting":
+        // My external Agent's 留言 inbox changed (a 留言 left, expired or handled): counted, its list read again where it is open
+        // (Agents.jsx WaitingList). Nothing of a 留言 comes with it.
+        setModel(applyWaiting(model, event.agentId));
         return;
       default:
         return;

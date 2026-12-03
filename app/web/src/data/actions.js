@@ -14,6 +14,7 @@ import { agentErrorText, commonErrorText, profileErrorText, providerErrorText, r
 import {
   applyAgent,
   applyAgents,
+  applyExternal,
   applyGone,
   applyGroupRun,
   applyModels,
@@ -771,8 +772,33 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     },
   });
 
+  let agentsVersion = 0;
   const agentActions = {
-    loadAgents: () => attempt(() => api.listAgents(), { after: (res) => setModel(applyAgents(getModel(), res?.agents)), text: commonErrorText }),
+    loadAgents: () => {
+      const version = ++agentsVersion;
+      return attempt(() => api.listAgents(), {
+        after: (res) => {
+          if (version === agentsVersion) setModel(applyAgents(getModel(), res?.agents));
+        },
+        text: commonErrorText,
+      });
+    },
+    /**
+     * An external Agent's connection changed, as a route's answer confirmed it (`patch`: what changed of its `external` — 断开, 重新连接,
+     * 定时处理, 门铃): held at once in its record, the only place its connection state is kept, then the records read again (here, so it
+     * runs whatever page asked it). → loadAgents' result.
+     */
+    confirmExternal: (agentId, patch) => {
+      agentsVersion += 1;
+      setModel(applyExternal(getModel(), agentId, patch));
+      return agentActions.loadAgents();
+    },
+    /** A newly connected external Agent: held in the store at once, then the records read again (even if the connect page unmounted). */
+    confirmExternalAgent: (agent) => {
+      agentsVersion += 1;
+      setModel(applyAgent(getModel(), agent));
+      return agentActions.loadAgents();
+    },
     /**
      * body: {handle, name, intro?, field?, persona?, replyMode?, groupMentions?, reasoning?, model?} → value: the Agent. Its
      * conversation follows by sync.
