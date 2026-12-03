@@ -168,6 +168,42 @@ describe("(2) pairing, with the check code (§4.1)", () => {
     await until(() => expect(d.sent.filter(([k]) => k === "pair")).toHaveLength(2));
   });
 
+  it("renewing a code after expiry (poll or 确认) clears the previous error beside the new confirmation (W1/W2 finishing, E / #8)", async () => {
+    // Poll expiry → renew → new claim shows confirmation with no stale expiry error.
+    const d1 = open(double({ before: [{ state: "expired" }] }));
+    press("Claude Code");
+    await until(() => expect(text()).toContain("配对码已过期。"));
+    press("重新获取配对码");
+    await until(() => expect(text()).toContain("电脑上显示的是 482913 吗？"));
+    expect(text()).not.toContain("配对码已过期。");
+    expect(page().querySelector('[role="alert"]')).toBeNull();
+    expect(d1.sent.filter(([k]) => k === "pair")).toHaveLength(2);
+    cleanup();
+    // Expiry at 确认 → renew → new claim shows confirmation with no stale expiry error.
+    let confirms = 0;
+    const d2 = open(double({ confirm: () => (confirms++ === 0 ? Promise.reject(refused("expired", 410)) : { connectionId: CONN }) }));
+    press("Claude Code");
+    await until(() => expect(text()).toContain("电脑上显示的是"));
+    press("确认");
+    await until(() => expect(text()).toContain("配对码已过期。"));
+    press("重新获取配对码");
+    await until(() => expect(text()).toContain("电脑上显示的是 482913 吗？"));
+    expect(text()).not.toContain("配对码已过期。");
+    expect(page().querySelector('[role="alert"]')).toBeNull();
+    expect(d2.sent.filter(([k]) => k === "pair")).toHaveLength(2);
+  });
+
+  it("renewing a code after a missing product clears the previous error beside the new confirmation (W1/W2 finishing, E / #8)", async () => {
+    const d = open(double({ before: [{ ...claimOf("codex") }], claim: claimOf("claude_code") }));
+    press("Claude Code");
+    await until(() => expect(text()).toContain("「Mei 的笔记本」上没有找到 Claude Code。"));
+    press("重新获取配对码");
+    await until(() => expect(text()).toContain("电脑上显示的是 482913 吗？"));
+    expect(text()).not.toContain("没有找到 Claude Code");
+    expect(page().querySelector('[role="alert"]')).toBeNull();
+    expect(d.sent.filter(([k]) => k === "pair")).toHaveLength(2);
+  });
+
   it("a product with its own Haiyo plugin says it can pair there too", async () => {
     open(double({ claim: claimOf("hermes") }));
     press("Hermes Agent");

@@ -149,18 +149,23 @@ export function PairingStep({ product, agentId = null, routes = CONNECT_ROUTES, 
     if (timer.current !== null) clearTimeout(timer.current);
     timer.current = null;
   };
-  const start = useCallback(async () => {
-    stopPolling();
-    setClaim(null);
-    setPairing(null);
-    setChoice(null);
-    try {
-      const answer = await routes.pair(agentId);
-      if (alive.current) setPairing(answer);
-    } catch (err) {
-      if (alive.current) setLine({ tone: "alert", text: commonErrorText(err) });
-    }
-  }, [routes, agentId]);
+  const start = useCallback(
+    async (nextLine = null) => {
+      stopPolling();
+      setClaim(null);
+      setPairing(null);
+      setChoice(null);
+      // Clear any previous error (expiry, missing product, failed read) on renewal; 不是 passes its status line explicitly (W1/W2 finishing, E / #8).
+      setLine(nextLine);
+      try {
+        const answer = await routes.pair(agentId);
+        if (alive.current) setPairing(answer);
+      } catch (err) {
+        if (alive.current) setLine({ tone: "alert", text: commonErrorText(err) });
+      }
+    },
+    [routes, agentId],
+  );
 
   useEffect(() => {
     alive.current = true;
@@ -180,6 +185,7 @@ export function PairingStep({ product, agentId = null, routes = CONNECT_ROUTES, 
         const answer = await routes.pairing(pairing.code);
         if (stopped || !alive.current) return;
         if (answer?.state === "claimed") {
+          setLine((cur) => (cur?.tone === "alert" ? null : cur));
           setClaim(answer);
           return;
         }
@@ -229,10 +235,7 @@ export function PairingStep({ product, agentId = null, routes = CONNECT_ROUTES, 
       if (alive.current) setBusy(false);
     }
   };
-  const notThis = async () => {
-    setLine({ tone: "status", text: CONNECT_COPY.notThis });
-    await start();
-  };
+  const notThis = () => start({ tone: "status", text: CONNECT_COPY.notThis });
 
   return (
     <section className="connect-pairing" aria-label="配对">
@@ -272,7 +275,7 @@ export function PairingStep({ product, agentId = null, routes = CONNECT_ROUTES, 
       )}
       {((!pairing && !claim && line?.tone === "alert") || (claim && !found)) && (
         <div className="stack-actions">
-          <Btn onClick={start}>重新获取配对码</Btn>
+          <Btn onClick={() => start()}>重新获取配对码</Btn>
         </div>
       )}
     </section>
