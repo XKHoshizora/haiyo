@@ -481,6 +481,16 @@ export async function answerVault(
         targets = sent.notes.map((n) => byKey.get(`${n.kind}:${n.id}`)!);
       }
       if (targets.length === 0) return "not_found";
+      // S6 K2 (S4 re-review #2): the unposted extension a 说 while open joins must still be kept — owed, or its run queued or running. One
+      // whose run died is owed again here, once, under the errand's lock (extension.ts `recoverExtension`; queued below); dead a second time,
+      // the thread ends as A and B see it (`endLostExtension`) and the 说 is not applied — never `{applied: true}` with nothing to publish it.
+      // (Fix round 1 #10: decided before anything of the answer is written, so the ending's raise is the commit's one version raise.)
+      const joins = say && e.state === "open" && e.conversationId !== null && extensionsBuilt(built);
+      const kept = joins ? await recoverExtension(t, e, built) : "none";
+      if (kept === "spent") {
+        ended = await endLostExtension(t, e.id, built);
+        return { applied: false };
+      }
       redrafted = !say && targets.some(released);
       // A 不说 with the consent stays on the card it was answered from (fix round 1, #5: `unsaid` at that card's revision; the card lists
       // `unsaid` at its own revision only). A 说 is staged above the errand's revision (published by the extension's post, D7).
@@ -518,23 +528,17 @@ export async function answerVault(
         await owe(t, errandId, "initiator", "rewrite");
       }
       // D7, D9 (S4): 说 while open → the thread's extension at R + 1, which publishes the said notes at its post.
-      if (say && e.state === "open" && e.conversationId !== null && extensionsBuilt(built)) {
-        const staged = await stageExtension(t, e, { callSeqs: [], reportId: await latestReportOf(t, e.id) });
-        if (staged === "staged") {
-          if (!(await passExtension(t, e.id, e.revision + 1))) throw UNANSWERED;
-          await setNotesRevision(t, e.id, e.revision + 1);
-          queued = await takeOwed(t, { agentId: e.initiatorId, conversationId: e.conversationId }, queueClamp(deps.config.errands.turnsPerSide, built));
-        } else {
-          // S6 K2 (S4 re-review #2): the unposted extension this 说 joins must still be kept — owed, or its run queued or running. One whose
-          // run died is owed again here, once, under the errand's lock, and queued (extension.ts `recoverExtension`); dead a second time, the
-          // thread ends as A and B see it (`endLostExtension`) and the 说 is not applied — never `{applied: true}` with nothing to publish it.
-          const kept = await recoverExtension(t, e, built);
-          if (kept === "restored") {
+      if (joins && e.conversationId !== null) {
+        if (kept === "none") {
+          const staged = await stageExtension(t, e, { callSeqs: [], reportId: await latestReportOf(t, e.id) });
+          if (staged === "staged") {
+            if (!(await passExtension(t, e.id, e.revision + 1))) throw UNANSWERED;
+            await setNotesRevision(t, e.id, e.revision + 1);
             queued = await takeOwed(t, { agentId: e.initiatorId, conversationId: e.conversationId }, queueClamp(deps.config.errands.turnsPerSide, built));
-          } else if (kept === "spent") {
-            ended = await endLostExtension(t, e.id, built);
-            return { applied: false };
           }
+        } else if (kept === "restored") {
+          // (The dead extension owed again above: its run queued.)
+          queued = await takeOwed(t, { agentId: e.initiatorId, conversationId: e.conversationId }, queueClamp(deps.config.errands.turnsPerSide, built));
         }
         extended = true;
       }

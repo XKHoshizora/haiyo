@@ -632,7 +632,10 @@ describe("fix round 1", () => {
     await fail();
     expect(await say(s.n2)).toEqual({ status: 200, json: { applied: true } });
     await fail();
+    // S6 fix round 1 #10: the ending supplies the commit's single version raise (not bumpCard + endErrand).
+    await db.query("update errands set version = $2 where id = $1", [s.errand.id, FAR]);
     expect(await say(n3)).toEqual({ status: 200, json: { applied: false } });
+    expect(await versionOf(s.errand.id)).toBe(FAR + 1);
     expect((await readErrand(db, s.errand.id))!).toMatchObject({ state: "ended", endReason: "unavailable", endCause: "lost", endSide: "initiator" });
     expect(await linesOf(s.errand.id)).toEqual(expect.arrayContaining([{ owner_id: a.id, code: "unavailable_self" }, { owner_id: b.id, code: "peer_stopped" }]));
     expect(await owedOf(s.errand.id)).toEqual([{ side: "initiator", kind: "final" }, { side: "target", kind: "final" }]);
