@@ -3,10 +3,10 @@ import type { Config } from "../../config.ts";
 import type { Db, Queryable, Tx } from "../../db.ts";
 import type { RunEnd, RunTicket } from "../runtime/port.ts";
 import type { DbAgentPort, ExternalPlanned } from "../port-impl.ts";
-import { offerRun, RUN_COLUMNS, toWireRun, type RunRow, type Told } from "../runs.ts";
+import { RUN_COLUMNS, toWireRun, type RunRow } from "../runs.ts";
 import type { WithExternal } from "./authority.ts";
 import { profileOf, type ExternalProfile } from "./profile.ts";
-import type { Product } from "./kind.ts";
+import { canReply, type Product } from "./kind.ts";
 import { AGENT_ERROR, DEADLINES, stampDeadlines, sweepExternal, SWEEP_EVERY_MS, type CancelRun } from "./sweep.ts";
 
 /**
@@ -71,7 +71,6 @@ export interface HubDeps {
 /** What an offer made, in its transaction, for the frame sent after commit. */
 interface Made {
   frame: Record<string, unknown>;
-  told: Told;
 }
 
 class NotOffered extends Error {
@@ -162,30 +161,37 @@ export class ExternalHub {
 
   /**
    * THE OFFER of one run on socket `s`: prepared by the port (plan, admission) and, in the admission's own transaction, its deadline
-   * stamped, S3's `offerRun` (THE evaluator: exactly the runnable rows asked), and the fence written — a fresh `offer_id`, `attempt` + 1,
-   * `offers` + 1, the generation and socket it is offered on — only while `s` is still its connection's live socket. Sent after commit.
-   * True when offered.
+   * stamped, admission's surviving runnable asks reused directly (never re-running `offerRun`, which would restore a blocked caller's
+   * dropped asks), and the fence written — `offered_at`, a fresh `offer_id`, `attempt` + 1, `offers` + 1, the generation and socket it is
+   * offered on — only while no offer holds (60 s) and `s` is still its connection's live socket. Sent after commit. True when offered.
    */
   async offer(s: Session, run: RunTicket, profile: ExternalProfile): Promise<boolean> {
     if (this.preparing.has(run.id)) return false;
     this.preparing.add(run.id);
     try {
-      const { config, port, render, runToken } = this.deps;
+      const { port, render, runToken } = this.deps;
       const prepared = await port
-        .prepareExternalRun<Made>(run, profile, this.preparer, async (t, { plan, standing }) => {
+        .prepareExternalRun<Made>(run, profile, this.preparer, async (t, { plan, standing, asks }) => {
           await stampDeadlines(t, run.id);
-          const offer = await offerRun(t, run.id, standing, config);
-          if (offer.offer === null) throw new NotOffered();
-          const asked = (await t.query<{ calls: string[] }>("select coalesce(call_seqs, '{}')::text[] as calls from agent_runs where id = $1", [run.id])).rows[0]!.calls;
-          // Admission left every row that may not run already: the rows asked are exactly what the plan was made for.
-          if (asked.map(Number).sort((a, b) => a - b).join(",") !== plan.admit.basis.calls) throw new Error("external run: offered rows are not its plan's");
+          if (!canReply({ model: null, external: standing }) || asks.length === 0) throw new NotOffered();
+          const asked = asks.map((a) => a.seq).sort((a, b) => a - b);
+          // Admission left every row that may not run and dropped refused callers' asks: the surviving asks match what the plan was made for.
+          if (plan.admit.basis.calls !== "" && asked.join(",") !== plan.admit.basis.calls) throw new Error("external run: offered rows are not its plan's");
           const fenced = await t.query<{ offer_id: string; attempt: number; accept_by: Date }>(
-            `update agent_runs r set offer_id = gen_random_uuid(), attempt = r.attempt + 1, offers = r.offers + 1,
-                    generation = xc.generation, socket_seq = xc.socket_seq
+            `update agent_runs r
+                set offered_at = clock_timestamp(),
+                    call_seqs = case when r.call_seqs is null then $6::bigint[] else r.call_seqs end,
+                    offer_id = gen_random_uuid(),
+                    attempt = r.attempt + 1,
+                    offers = r.offers + 1,
+                    generation = xc.generation,
+                    socket_seq = xc.socket_seq
                from external_agents xa join external_connections xc on xc.id = xa.connection_id
-              where r.id = $1 and xa.agent_id = r.agent_id and xc.id = $2 and xc.generation = $3 and xc.socket_seq = $4 and xc.revoked_at is null
+              where r.id = $1
+                and (r.offered_at is null or r.offered_at <= clock_timestamp() - make_interval(secs => $5))
+                and xa.agent_id = r.agent_id and xc.id = $2 and xc.generation = $3 and xc.socket_seq = $4 and xc.revoked_at is null
               returning r.offer_id, r.attempt, r.offered_at + make_interval(secs => $5) as accept_by`,
-            [run.id, s.connectionId, s.generation, s.socketSeq, DEADLINES.offerSeconds],
+            [run.id, s.connectionId, s.generation, s.socketSeq, DEADLINES.offerSeconds, asked],
           );
           const f = fenced.rows[0];
           if (!f) throw new NotOffered();
@@ -201,7 +207,6 @@ export class ExternalHub {
               envelope: render ? render(plan) : null,
               mcp,
             },
-            told: offer.told,
           };
         })
         .catch((err: unknown) => {
@@ -209,9 +214,7 @@ export class ExternalHub {
           throw err;
         });
       if (prepared === null || !prepared.prepared || prepared.offered === null) return false;
-      const { frame, told } = prepared.offered;
-      if (told.refused.length > 0 || told.notices.length > 0) port.actOnTold(told);
-      if (told.waiting && told.waiting.length > 0) void config.external?.pushAfterCommit(told.waiting);
+      const { frame } = prepared.offered;
       s.send(frame);
       this.deps.log.info({ metric: "external_offered", attempt: frame.attempt }, "external run: offered");
       return true;

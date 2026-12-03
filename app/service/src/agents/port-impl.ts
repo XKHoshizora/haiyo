@@ -49,7 +49,7 @@ import {
   type Speaker,
 } from "./context.ts";
 import { maxCallsOf } from "./replay.ts";
-import type { ExternalStanding, WithExternal, WithStanding } from "./external/authority.ts";
+import { asksOf, leaveAsks, type Ask, type ExternalStanding, type WithExternal, type WithStanding } from "./external/authority.ts";
 import type { ExternalProfile } from "./external/profile.ts";
 import { admitExternal, type Billing } from "./external/admit.ts";
 import { canReply, lockStanding, standingSql } from "./external/kind.ts";
@@ -656,7 +656,7 @@ export type ExternalPrepared<O = null> =
  */
 export type ExternalOffer<O> = (
   t: Tx,
-  admitted: { plan: Extract<ExternalPlanned, { planned: true }>; billing: Billing; standing: ExternalStanding; agent: AgentRow },
+  admitted: { plan: Extract<ExternalPlanned, { planned: true }>; billing: Billing; standing: ExternalStanding; agent: AgentRow; asks: readonly Ask[] },
 ) => Promise<O>;
 /**
  * External Agents (S1, design §3.2): what the plan reads of the model it is planned for — its room (`contextTokens`), its output limit
@@ -888,6 +888,19 @@ function effectivePlannedSeqs(state: Pick<RunState, "call_seqs" | "covers_seq" |
   if (originOnly(state)) return state.origin_seq !== null ? [state.origin_seq] : [];
   if (state.call_seqs !== null) return state.call_seqs;
   return state.covers_seq !== null ? [state.covers_seq] : [];
+}
+
+/**
+ * (S2 fix round 1, K1) When `dropRefusedCalls` removes a blocked/refused caller's sequences from an external run's `call_seqs`, those
+ * sequences leave `external_run_asks` (`leaveAsks`: never a 留言, never offered again, never restored). Only active ask rows are left.
+ */
+async function leaveDroppedAsks(t: Tx, runId: string, before: readonly string[], kept: readonly string[] | null): Promise<void> {
+  const keptSet = new Set((kept ?? []).map(String));
+  const dropped = new Set(before.map(String).filter((s) => !keptSet.has(s)));
+  if (dropped.size === 0) return;
+  const active = (await asksOf(t, [runId])).get(runId) ?? [];
+  const toLeave = active.filter((a) => dropped.has(String(a.seq))).map((a) => a.seq);
+  if (toLeave.length > 0) await leaveAsks(t, runId, toLeave);
 }
 
 /**
@@ -1415,8 +1428,10 @@ export class DbAgentPort implements AgentPort {
       // block with themselves — nor for a reply `告诉他们` queued (`told`): it is its owner's own tell and answers nobody's call (what it
       // covers is merely the group's latest message then, anyone's).
       if (group && !state.told && !originOnly(state)) {
+        const before = open === "queued" ? effectivePlannedSeqs(state) : null;
         const kept = await dropRefusedCalls(t, run.id);
         if (kept === null) return { end: ENDED_AT_ADMISSION, recordedEnd: await this.endHere(t, run, BLOCKED_SINCE, open) };
+        if (before !== null && kept.call_seqs !== undefined) await leaveDroppedAsks(t, run.id, before, kept.call_seqs);
         Object.assign(state, kept);
       }
       // A reply somebody other than its owner caused: every social run (its caller is never the owner: `runAccess`), and any other run
@@ -2034,7 +2049,7 @@ export class DbAgentPort implements AgentPort {
     run: RunTicket,
     plan: ExternalAdmitPlan | { giveUp: RunEnd },
     preparer: string,
-    then?: (t: Tx, admitted: { billing: Billing; standing: ExternalStanding; agent: AgentRow }) => Promise<unknown>,
+    then?: (t: Tx, admitted: { billing: Billing; standing: ExternalStanding; agent: AgentRow; asks: readonly Ask[] }) => Promise<unknown>,
     privatePlan?: { mark: string | null; mayAsk: boolean },
   ): Promise<ExternalAdmitted> {
     const { db, config } = this.deps;
@@ -2075,8 +2090,10 @@ export class DbAgentPort implements AgentPort {
       if (!canReply(agent) || standing === null) return ended({ end: MODEL_GONE });
       const place: Place = run.conversationId === agent.conversationId ? "own" : await placeOf(t, run.conversationId, agent);
       if (place === "group" && !state.told && !originOnly(state)) {
+        const before = effectivePlannedSeqs(state);
         const kept = await dropRefusedCalls(t, run.id);
         if (kept === null) return ended({ end: BLOCKED_SINCE });
+        if (kept.call_seqs !== undefined) await leaveDroppedAsks(t, run.id, before, kept.call_seqs);
         Object.assign(state, kept);
       }
       // Every call re-authorised (S3's evaluator, the standing locked) BEFORE anything is counted.
@@ -2087,18 +2104,25 @@ export class DbAgentPort implements AgentPort {
       // `origin_seq` when origin-only — matching `callsSeen`) must be authorised by the asks evaluated: any planned sequence without a row
       // refuses the run, also when no ask waits.
       const plannedSeqs = effectivePlannedSeqs(state);
+      const plannedSet = new Set(plannedSeqs.map(String));
       const asked = new Set([...split.run, ...split.wait].map((a) => String(a.seq)));
       if (plannedSeqs.some((s) => !asked.has(String(s)))) return ended({ end: UNAUTHORISED });
       if (split.wait.length > 0) {
-        // Asked exactly the rows that run (as the offer sets it); the plan was made for more: plan again.
+        // Asked exactly the surviving runnable rows; the plan was made for more: plan again.
+        const nextRun = plannedSeqs.length > 0 ? split.run.filter((a) => plannedSet.has(String(a.seq))) : split.run;
+        if (nextRun.length === 0) return ended({ end: UNAUTHORISED });
         const left = await t.query<{ call_seqs: string[] | null }>(
           "update agent_runs set call_seqs = $2::bigint[], triggered_by = $3 where id = $1 returning call_seqs::text[] as call_seqs",
-          [run.id, split.run.map((a) => a.seq), split.run.some((a) => a.via === "human") ? "human" : "agent"],
+          [run.id, nextRun.map((a) => a.seq), nextRun.some((a) => a.via === "human") ? "human" : "agent"],
         );
         Object.assign(state, left.rows[0]);
       }
+      const finalPlanned = effectivePlannedSeqs(state);
       const runnable = new Set(split.run.map((a) => String(a.seq)));
-      if (effectivePlannedSeqs(state).some((s) => !runnable.has(String(s)))) return ended({ end: UNAUTHORISED });
+      if (finalPlanned.some((s) => !runnable.has(String(s)))) return ended({ end: UNAUTHORISED });
+      const finalSet = new Set(finalPlanned.map(String));
+      const survivingAsks = finalPlanned.length > 0 ? split.run.filter((a) => finalSet.has(String(a.seq))) : split.run;
+      if (survivingAsks.length === 0) return ended({ end: UNAUTHORISED });
       // The plan is admitted only for what it was made for (in-site step 3's `basisOf`): a call taken out or left since (its attachments may
       // be in the plan) or the Agent's settings changed — the plan is stale, nothing of it admitted or served; plan again.
       if (!sameBasis(plan.basis, basisOf(state, agent, levelOf(agent, state.lane, plan.forOthers)))) return { stale: true };
@@ -2138,8 +2162,8 @@ export class DbAgentPort implements AgentPort {
       }
       await writeShownNotes(t, run.id, plan.social);
       const marked = state.errand_step === "opening" || state.errand_step === "report" ? null : await markRead(t, agent.id, run.conversationId, plan.covers);
-      // (S2, carried K1) The caller's offer of THIS admitted plan, under these locks, in this transaction: last.
-      const offered = then ? await then(t, { billing, standing, agent }) : null;
+      // (S2, carried K1) The caller's offer of THIS admitted plan and its surviving asks, under these locks, in this transaction: last.
+      const offered = then ? await then(t, { billing, standing, agent, asks: survivingAsks }) : null;
       return { billing, read: marked && marked.readSeq > marked.previous ? marked.readSeq : null, offered };
     }).catch((err: unknown) => {
       if (!(err instanceof Withheld)) throw err;
