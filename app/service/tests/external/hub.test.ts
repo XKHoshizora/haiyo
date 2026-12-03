@@ -4,30 +4,42 @@ import { writeAsks, type Ask } from "../../src/agents/external/authority.ts";
 import { ExternalHub, type Session } from "../../src/agents/external/hub.ts";
 import { standingSql } from "../../src/agents/external/kind.ts";
 import { profileOf } from "../../src/agents/external/profile.ts";
+import { sweepExternal } from "../../src/agents/external/sweep.ts";
 import { createWaitingSeam } from "../../src/agents/external/waiting.ts";
 import { createAgentPort, type DbAgentPort } from "../../src/agents/port-impl.ts";
 import type { RunTicket } from "../../src/agents/runtime/port.ts";
 import type { Config } from "../../src/config.ts";
+import type { Db } from "../../src/db.ts";
+import { runEnded } from "../../src/errands/engine.ts";
+import { errandsNotBuilt, type ErrandsDeps } from "../../src/errands/seams.ts";
+import { hermetic } from "../errands-b-config.ts";
 import { signUp, type Actor } from "../helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "../helpers/agents.ts";
 import { testDatabaseUrl } from "../helpers/env.ts";
+import { seedErrand } from "../helpers/errands.ts";
 import { useApp } from "../helpers/harness.ts";
-import { SOCIAL_ON } from "../helpers/social.ts";
 
 /**
  * External Agents, task S2: THE HUB (agents/external/hub.ts) on real rows — an external Agent's queued run offered on its connection's
  * socket (prepared and admitted by the port, the fence written in the admission's transaction), accepted, heartbeated, answered or failed;
  * every frame fenced by the run's offer, the connection's live generation and its CURRENT socket. Frames are what the socket is sent.
  */
-const { app, db } = useApp({ env: SITE_ENV, config: SOCIAL_ON, agentWorker: false });
+const { app, db } = useApp({ ...hermetic(SITE_ENV, { social: { enabled: true } }), agentWorker: false });
+const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, acceptOpening: async () => "held", afterCommit: () => {} };
 const quiet = { info: () => {}, warn: () => {}, error: () => {} };
 
-function world(): { hub: ExternalHub; port: DbAgentPort } {
-  const seam = createWaitingSeam(standingSql, { push: { waitingLeft: () => {} }, log: quiet as never, db: app.deps.db });
-  const config = { ...app.deps.config, external: seam } as Config & { external: typeof seam };
+function world(o: { db?: Db } = {}): { hub: ExternalHub; port: DbAgentPort; seam: ReturnType<typeof createWaitingSeam> } {
+  const pool = o.db ?? app.deps.db;
+  const seam = createWaitingSeam(standingSql, { push: { waitingLeft: () => {} }, log: quiet as never, db: pool });
+  const config = {
+    ...app.deps.config,
+    errands: { ...app.deps.config.errands, enabled: true },
+    social: { ...app.deps.config.social, enabled: true },
+    external: seam,
+  } as Config & { external: typeof seam };
   const { conversations, reads } = app.deps;
-  const port = createAgentPort({ db: app.deps.db, config, blobs: app.deps.blobs, realtime: app.realtime, conversations, reads, log: quiet });
-  return { port, hub: new ExternalHub({ db: app.deps.db, config, port, log: quiet }) };
+  const port = createAgentPort({ db: pool, config, blobs: app.deps.blobs, realtime: app.realtime, conversations, reads, log: quiet, errands });
+  return { port, seam, hub: new ExternalHub({ db: pool, config, port, log: quiet }) };
 }
 
 let n = 0;
@@ -203,9 +215,10 @@ describe("acceptance, heartbeats and the fences", () => {
     await hub.accept(s, { offerId });
     expect(s.frames.filter((f) => f.type === "run.stale")).toHaveLength(3);
     expect(await rowOf(run.id)).toMatchObject({ status: "queued" });
-    // The connection's current socket may accept it (the offer was made at its generation).
+    // The connection's current socket may accept it (the offer was made at its generation), and accept records the accepting socket.
     await hub.accept(newer, { offerId });
     expect(newer.frames.at(-1)).toMatchObject({ type: "run.accepted", offerId });
+    expect((await rowOf(run.id)).socket_seq).toBe(String(newer.socketSeq));
   });
 
   it("a heartbeat renews the lease and MOVES the run to the socket that sent it (a reconnect); the older socket's heartbeat is then stale", async () => {
@@ -271,6 +284,170 @@ describe("the answer", () => {
     await hub.accept(s, { offerId });
     await hub.failed(s, { offerId });
     expect(s.frames.at(-1)).toEqual({ type: "run.done", offerId, outcome: "failed" });
+    expect(await rowOf(run.id)).toMatchObject({ status: "failed", error: "agent_error" });
+  });
+});
+
+describe("fix round 1 (Critical): socket replacement races, heartbeat transfer, atomic report+end, and losing results", () => {
+  it("a replacement socket CANNOT post or fail a running run BEFORE its heartbeat transfers the run to it; after heartbeat it can", async () => {
+    const { hub } = world();
+    const { run, connection, own } = await ownRun();
+    const s1 = await socketOf(connection);
+    hub.attach(s1);
+    await hub.ready(s1);
+    const { offerId } = offerIn(s1);
+    await hub.accept(s1, { offerId });
+    // s2 authenticates (raises xc.socket_seq) but has NOT sent a heartbeat yet.
+    const s2 = await socketOf(connection);
+    hub.attach(s2);
+    await hub.result(s2, { offerId }, "BEFORE-HEARTBEAT");
+    expect(s2.frames.at(-1)).toEqual({ type: "run.stale", offerId });
+    await hub.failed(s2, { offerId });
+    expect(s2.frames.at(-1)).toEqual({ type: "run.stale", offerId });
+    expect((await fresh("select 1 from messages where conversation_id = $1 and sender_id = $2", [own, run.agentId])).length).toBe(0);
+    expect(await rowOf(run.id)).toMatchObject({ status: "running", socket_seq: String(s1.socketSeq) });
+    // Now s2 heartbeats -> transfers the run -> s2 can post its result.
+    await hub.heartbeat(s2, [{ offerId }]);
+    expect(s2.frames.at(-1)).toMatchObject({ type: "heartbeat.ack", stale: [] });
+    expect((await rowOf(run.id)).socket_seq).toBe(String(s2.socketSeq));
+    await hub.result(s2, { offerId }, "AFTER-HEARTBEAT");
+    expect(s2.frames.at(-1)).toEqual({ type: "run.done", offerId, outcome: "posted" });
+    expect(await rowOf(run.id)).toMatchObject({ status: "done" });
+    expect(await fresh<{ text: string }>("select body ->> 'text' as text from messages where conversation_id = $1 and sender_id = $2", [own, run.agentId])).toEqual([
+      { text: "AFTER-HEARTBEAT" },
+    ]);
+  });
+
+  it("socket replacement in flight on a second connection blocks accept and turns the old socket's accept stale", async () => {
+    const { hub } = world();
+    const { run, connection } = await ownRun();
+    const s1 = await socketOf(connection);
+    hub.attach(s1);
+    await hub.ready(s1);
+    const { offerId } = offerIn(s1);
+    const other = new pg.Client({ connectionString: testDatabaseUrl() });
+    await other.connect();
+    try {
+      await other.query("begin");
+      await other.query("update external_connections set socket_seq = socket_seq + 1 where id = $1", [connection]);
+      let done = false;
+      const accepting = hub.accept(s1, { offerId }).finally(() => {
+        done = true;
+      });
+      await new Promise((r) => setTimeout(r, 300));
+      expect(done).toBe(false);
+      await other.query("commit");
+      await accepting;
+    } finally {
+      await other.end();
+    }
+    expect(s1.frames.at(-1)).toEqual({ type: "run.stale", offerId });
+    expect(await rowOf(run.id)).toMatchObject({ status: "queued" });
+  });
+
+  it("socket replacement in flight on a second connection blocks run.result and prevents stale posting", async () => {
+    const { hub } = world();
+    const { run, connection, own } = await ownRun();
+    const s1 = await socketOf(connection);
+    hub.attach(s1);
+    await hub.ready(s1);
+    const { offerId } = offerIn(s1);
+    await hub.accept(s1, { offerId });
+    const other = new pg.Client({ connectionString: testDatabaseUrl() });
+    await other.connect();
+    try {
+      await other.query("begin");
+      await other.query("update external_connections set socket_seq = socket_seq + 1 where id = $1", [connection]);
+      let done = false;
+      const posting = hub.result(s1, { offerId }, "STALE-DURING-REPLACEMENT").finally(() => {
+        done = true;
+      });
+      await new Promise((r) => setTimeout(r, 300));
+      expect(done).toBe(false);
+      await other.query("commit");
+      await posting;
+    } finally {
+      await other.end();
+    }
+    expect(s1.frames.at(-1)).toEqual({ type: "run.stale", offerId });
+    expect((await fresh("select 1 from messages where conversation_id = $1 and sender_id = $2", [own, run.agentId])).length).toBe(0);
+    expect(await rowOf(run.id)).toMatchObject({ status: "running" });
+  });
+
+  it("an external errand report commits its report row AND its run end atomically: a crash after the first transaction leaves it done, never agent_lost", async () => {
+    const a = await person();
+    const e = await seedErrand(app, { a, state: "open" });
+    await db.query("update agents set producer = 'external', model_source = null, site_model_id = null, provider_id = null, provider_model = null where principal_id = $1", [e.x]);
+    const c = await db.query<{ id: string }>("insert into external_connections (owner_id, kind, machine, public_key) values ($1, 'connector', 'laptop', 'pk') returning id", [a.id]);
+    const connection = c.rows[0]!.id;
+    await db.query("insert into external_agents (agent_id, connection_id, product, family, route, billing, billing_seen, form) values ($1, $2, 'claude_code', 'local', 'cli', 'key', 'key', 'full')", [
+      e.x,
+      connection,
+    ]);
+    const s1 = await socketOf(connection);
+    const offerId = "11111111-1111-4111-8111-111111111111";
+    const { rows } = await db.query<{ id: string }>(
+      `insert into agent_runs (purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, errand_id, errand_step, errand_report,
+                               source, billing, admitted_at, offer_id, attempt, offers, generation, socket_seq, accepted_at, started_at, lease_until, deadline_at, outcome_at_deadline)
+       values ('reply', 'running', $1, $2, $3, $3, 'own', 'human', $4, 'report', 'final',
+               'external', 'key', now(), $5, 1, 1, $6, $7, now(), now(), now() + interval '45 seconds', now() + interval '300 seconds', 'agent_no_answer')
+       returning id`,
+      [e.s, e.x, a.id, e.errand.id, offerId, s1.generation, s1.socketSeq],
+    );
+    const runId = rows[0]!.id;
+    // Simulate a crash right after the FIRST transaction of hub.result commits: if report and end were separate txs, the end tx fails and the run stays running.
+    const real = app.deps.db;
+    let txs = 0;
+    const crashing: Db = {
+      pool: real.pool,
+      query: real.query.bind(real) as Db["query"],
+      close: () => real.close(),
+      tx: (fn) => {
+        txs += 1;
+        if (txs > 1) return Promise.reject(new Error("process crashed after first tx"));
+        return real.tx(fn);
+      },
+    };
+    const { hub } = world({ db: crashing });
+    await hub.result(s1, { offerId }, "REPORT-ATOMIC 周六下午可以").catch(() => null);
+    expect((await fresh("select 1 from errand_reports where errand_id = $1", [e.errand.id])).length).toBe(1);
+    expect(await rowOf(runId)).toMatchObject({ status: "done", error: null });
+    // Even if the sweep runs after the lease window passes, the run is already done (never agent_lost).
+    const { port, seam } = world();
+    await sweepExternal(db, port, seam, { log: quiet });
+    expect(await rowOf(runId)).toMatchObject({ status: "done", error: null });
+  });
+
+  it("a losing concurrent run.result gets run.stale — never two run.done frames", async () => {
+    const { hub } = world();
+    const { run, connection, own } = await ownRun();
+    const s = await socketOf(connection);
+    hub.attach(s);
+    await hub.ready(s);
+    const { offerId } = offerIn(s);
+    await hub.accept(s, { offerId });
+    await Promise.all([hub.result(s, { offerId }, "WINNER-TEXT"), hub.result(s, { offerId }, "LOSER-TEXT")]);
+    const done = s.frames.filter((f) => f.type === "run.done");
+    const stale = s.frames.filter((f) => f.type === "run.stale");
+    expect(done).toHaveLength(1);
+    expect(stale).toHaveLength(1);
+    expect(await rowOf(run.id)).toMatchObject({ status: "done" });
+    expect((await fresh("select 1 from messages where conversation_id = $1 and sender_id = $2", [own, run.agentId])).length).toBe(1);
+  });
+
+  it("a losing empty run.result racing with run.failed gets run.stale (never run.done)", async () => {
+    const { hub } = world();
+    const { run, connection } = await ownRun();
+    const s = await socketOf(connection);
+    hub.attach(s);
+    await hub.ready(s);
+    const { offerId } = offerIn(s);
+    await hub.accept(s, { offerId });
+    await Promise.all([hub.result(s, { offerId }, "   "), hub.failed(s, { offerId })]);
+    const done = s.frames.filter((f) => f.type === "run.done");
+    const stale = s.frames.filter((f) => f.type === "run.stale");
+    expect(done).toHaveLength(1);
+    expect(stale).toHaveLength(1);
     expect(await rowOf(run.id)).toMatchObject({ status: "failed", error: "agent_error" });
   });
 });

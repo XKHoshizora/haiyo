@@ -22,10 +22,12 @@ import { AGENT_ERROR, DEADLINES, stampDeadlines, sweepExternal, SWEEP_EVERY_MS, 
  * sent after the acceptance committed: a lost `accept` costs nothing (the offer expires, 60 s, and is offered again).
  *
  * LOCK ORDER (the service's): an offer is made under the admission step's locks — the run's conversation, the Agent's row, its
- * `external_agents` row and connection `for share`, the errand's row, the run's row (S3's `offerRun` takes it again, held), the owner's
- * account (admission's) — and writes the run's row only. Acceptance, heartbeats: the run's row alone (`for update`), the connection read in
- * the same statement; the clock is read by a second statement, after the lock. A post: the port's (`postAsAgent`'s locks; the fence first,
- * a read). An end: `finish`'s locks (`endExternalRun`). Guards and the plan's file reads run outside transactions; nothing calls a model.
+ * `external_agents` row and connection `for share`, the errand's row, the run's row, the owner's account (admission's) — and writes the
+ * run's row only. Acceptance and heartbeats: `external_connections` `for share` BEFORE the run's row `for update` (a socket replacement
+ * or revoke in flight is waited for, and one starting now waits until commit); the clock is read after the locks. A result/post and an end:
+ * the port's (`postExternal` / `endExternalRun`) — conversation, agent(s), `external_agents` and `external_connections` `for share`, errand,
+ * run `for update`, fenced under those locks through the write and atomic end. Guards and the plan's file reads run outside transactions;
+ * nothing calls a model.
  *
  * ONLINE (§2.2) is this process's memory: a socket authenticated now (socket.ts closes one silent for 45 s). Offline, runs stay queued
  * under their stored deadlines (sweep.ts). Nothing is logged but metrics, codes and ids.
@@ -222,29 +224,35 @@ export class ExternalHub {
   }
 
   /**
-   * `run.accept` (§4.2): the run's row locked by ONE fenced statement (its offer, its Agent's connection on this socket at its live
-   * generation and current socket_seq, still queued); then — the clock read after the lock — `running` while the offer holds (60 s), its
-   * lease (45 s) and reply time (300 s, `agent_no_answer`) stored. Answered `run.accepted {offerId, leaseUntil}` after commit (the client
-   * starts its vendor only then), or `run.stale`.
+   * `run.accept` (§4.2): locks the connection (`external_connections` `for share`: a socket replacement or revoke in flight is waited for,
+   * and one starting now waits until acceptance commits) BEFORE the run's row (`for update`, the service's lock order); then — the clock
+   * read after the locks — commits `running`, `accepted_at`, the accepting socket's `socket_seq`, its lease (45 s) and reply time (300 s,
+   * `agent_no_answer`) while the offer holds (60 s). Answered `run.accepted {offerId, leaseUntil}` after commit, or `run.stale`.
    */
   async accept(s: Session, ref: RunRef): Promise<void> {
     const accepted = await this.deps.db.tx(async (t) => {
+      const conn = await t.query(
+        "select 1 from external_connections xc where xc.id = $1 and xc.generation = $2 and xc.socket_seq = $3 and xc.revoked_at is null for share",
+        [s.connectionId, s.generation, s.socketSeq],
+      );
+      if ((conn.rowCount ?? 0) === 0) return null;
       const fenced = await t.query<{ id: string }>(
-        `select r.id from agent_runs r join external_agents xa on xa.agent_id = r.agent_id join external_connections xc on xc.id = xa.connection_id
-          where r.offer_id = $1 and r.status = 'queued' and r.producer = 'external' and r.generation = xc.generation
-            and xc.id = $2 and xc.generation = $3 and xc.socket_seq = $4 and xc.revoked_at is null
-            and ($5::uuid is null or r.id = $5) and ($6::int is null or r.attempt = $6)
+        `select r.id from agent_runs r join external_agents xa on xa.agent_id = r.agent_id
+          where r.offer_id = $1 and r.status = 'queued' and r.producer = 'external' and r.generation = $3
+            and xa.connection_id = $2
+            and ($4::uuid is null or r.id = $4) and ($5::int is null or r.attempt = $5)
           for update of r`,
-        [ref.offerId, s.connectionId, s.generation, s.socketSeq, ref.runId ?? null, ref.attempt ?? null],
+        [ref.offerId, s.connectionId, s.generation, ref.runId ?? null, ref.attempt ?? null],
       );
       if (!fenced.rows[0]) return null;
       const { rows } = await t.query<RunRow & { owner_id: string; conversation_id: string; lease_until: Date }>(
         `update agent_runs r set status = 'running', started_at = clock_timestamp(), accepted_at = clock_timestamp(),
+                socket_seq = $5,
                 lease_until = clock_timestamp() + make_interval(secs => $2), deadline_at = clock_timestamp() + make_interval(secs => $3),
                 outcome_at_deadline = 'agent_no_answer'
           where r.id = $1 and r.offered_at > clock_timestamp() - make_interval(secs => $4)
           returning ${RUN_COLUMNS}, r.owner_id, r.conversation_id, r.lease_until`,
-        [fenced.rows[0].id, DEADLINES.leaseSeconds, DEADLINES.replySeconds, DEADLINES.offerSeconds],
+        [fenced.rows[0].id, DEADLINES.leaseSeconds, DEADLINES.replySeconds, DEADLINES.offerSeconds, s.socketSeq],
       );
       return rows[0] ?? null;
     });
@@ -255,22 +263,27 @@ export class ExternalHub {
   }
 
   /**
-   * `heartbeat` (§4.2): each run's lease renewed (45 s) by the fenced statement — a heartbeat of this socket, the connection's current one,
-   * MOVES the run to it (a reconnected socket of the same key) — never one whose lease is already lost (the sweep ends it `agent_lost`).
-   * Acknowledged: `heartbeat.ack {runs: [{offerId, leaseUntil}], stale: [offerId]}`.
+   * `heartbeat` (§4.2): locks the connection (`for share`) before the run (`for update`), then renews the lease (45 s) and MOVES the run
+   * to this socket (`socket_seq = $3`, a reconnected socket of the same key) — never one whose lease is already lost (the sweep ends it
+   * `agent_lost`). Acknowledged: `heartbeat.ack {runs: [{offerId, leaseUntil}], stale: [offerId]}`.
    */
   async heartbeat(s: Session, refs: readonly RunRef[]): Promise<void> {
     const runs: Array<{ offerId: string; leaseUntil: string }> = [];
     const stale: string[] = [];
     for (const ref of refs) {
       const lease = await this.deps.db.tx(async (t) => {
+        const conn = await t.query(
+          "select 1 from external_connections xc where xc.id = $1 and xc.generation = $2 and xc.socket_seq = $3 and xc.revoked_at is null for share",
+          [s.connectionId, s.generation, s.socketSeq],
+        );
+        if ((conn.rowCount ?? 0) === 0) return null;
         const fenced = await t.query<{ id: string }>(
-          `select r.id from agent_runs r join external_agents xa on xa.agent_id = r.agent_id join external_connections xc on xc.id = xa.connection_id
-            where r.offer_id = $1 and r.status = 'running' and r.producer = 'external' and r.generation = xc.generation
-              and xc.id = $2 and xc.generation = $3 and xc.socket_seq = $4 and xc.revoked_at is null
-              and ($5::uuid is null or r.id = $5) and ($6::int is null or r.attempt = $6)
+          `select r.id from agent_runs r join external_agents xa on xa.agent_id = r.agent_id
+            where r.offer_id = $1 and r.status = 'running' and r.producer = 'external' and r.generation = $3
+              and xa.connection_id = $2
+              and ($4::uuid is null or r.id = $4) and ($5::int is null or r.attempt = $5)
             for update of r`,
-          [ref.offerId, s.connectionId, s.generation, s.socketSeq, ref.runId ?? null, ref.attempt ?? null],
+          [ref.offerId, s.connectionId, s.generation, ref.runId ?? null, ref.attempt ?? null],
         );
         if (!fenced.rows[0]) return null;
         const { rows } = await t.query<{ lease_until: Date }>(
@@ -288,7 +301,8 @@ export class ExternalHub {
 
   /**
    * The fence of a post or a failure report, as ONE statement: the run still `running` under this offer (its attempt, when named), its
-   * lease held, on this socket — the connection's live generation and current `socket_seq`. The run's ticket, or null: stale.
+   * lease held, on this socket — the connection's live generation, its current `socket_seq`, AND the run's own `socket_seq` matching it
+   * (a replacement socket cannot post or fail until its heartbeat has moved the run to it). The run's ticket, or null: stale.
    */
   private fence(s: Session, ref: RunRef): (q: Queryable) => Promise<RunTicket | null> {
     return async (q) => {
@@ -296,6 +310,7 @@ export class ExternalHub {
         `select r.id, r.agent_id, r.owner_id, r.conversation_id
            from agent_runs r join external_agents xa on xa.agent_id = r.agent_id join external_connections xc on xc.id = xa.connection_id
           where r.offer_id = $1 and r.status = 'running' and r.producer = 'external' and r.generation = xc.generation
+            and r.socket_seq = xc.socket_seq
             and xc.id = $2 and xc.generation = $3 and xc.socket_seq = $4 and xc.revoked_at is null
             and r.lease_until > clock_timestamp() and ($5::uuid is null or r.id = $5) and ($6::int is null or r.attempt = $6)`,
         [ref.offerId, s.connectionId, s.generation, s.socketSeq, ref.runId ?? null, ref.attempt ?? null],
@@ -306,22 +321,24 @@ export class ExternalHub {
   }
 
   /**
-   * `run.result {text}`: posted through the port (`postExternal`: the fence again in the post's own transaction, then — routed by the run's
-   * ROW, its stored mark included (carried K4) — `postAsAgent`, or an opening's or a report's own post), then the run ends as `finish` ends
-   * one (`endExternalRun`, the fence asked again under the run's lock) — `done` for a reply posted, the Agent's state for one refused
-   * (`cancelled`, `recorded` reads its mark), `failed agent_error` for nothing to post — its 留言 settled. Answered `run.done` or `run.stale`.
+   * `run.result {text}`: posted AND ended atomically through `postExternal` (under the connection's `for share` and run's `for update`
+   * locks, the fence verified inside that transaction before the write and the end committed before acknowledging — `done` for a reply
+   * posted, `cancelled` for one refused, `failed agent_error` for nothing to post, its 留言 settled). Answered `run.done` only once both
+   * committed, else `run.stale`.
    */
   async result(s: Session, ref: RunRef, text: string): Promise<void> {
     const fence = this.fence(s, ref);
     const run = await fence(this.deps.db);
     if (run === null) return void s.send({ type: "run.stale", offerId: ref.offerId });
     const holds = async (t: Tx) => (await fence(t)) !== null;
-    const posted = await this.deps.port.postExternal(run, { text, reasoning: "", stopped: false, truncated: false }, holds);
-    if (posted === "stale") return void s.send({ type: "run.stale", offerId: ref.offerId });
-    const end: RunEnd = posted === "posted" ? { status: "done" } : posted === "refused" ? { status: "cancelled" } : AGENT_ERROR;
-    // Posted, the run still `running`: its end follows whatever the fence says now (a post is never left without its end).
-    await this.deps.port.endExternalRun(run, end, "running");
-    s.send({ type: "run.done", offerId: ref.offerId, outcome: posted });
+    const outcome = await this.deps.port.postExternal(
+      run,
+      { text, reasoning: "", stopped: false, truncated: false },
+      holds,
+      (posted) => (posted === "posted" ? { status: "done" } : posted === "refused" ? { status: "cancelled" } : AGENT_ERROR),
+    );
+    if (outcome === "stale") return void s.send({ type: "run.stale", offerId: ref.offerId });
+    s.send({ type: "run.done", offerId: ref.offerId, outcome });
   }
 
   /** `run.failed`: the product reported it could not answer — fenced under the run's lock, then ended `failed agent_error` (重试 for the owner). */
