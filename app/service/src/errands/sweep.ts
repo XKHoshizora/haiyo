@@ -270,6 +270,7 @@ async function notesPasses(deps: SweepDeps, swept: Swept): Promise<void> {
  * row (L3), then `takeOwed`.
  */
 async function owedRuns(deps: SweepDeps, swept: Swept): Promise<void> {
+  const steps = (deps.built ?? BUILT).steps;
   const { rows } = await deps.db.query<{ agent_id: string; conversation_id: string }>(
     `select distinct x.agent_id, x.conversation_id from (
        select e.initiator_id as agent_id,
@@ -283,10 +284,19 @@ async function owedRuns(deps: SweepDeps, swept: Swept): Promise<void> {
      order by x.conversation_id, x.agent_id`,
   );
   for (const r of rows) {
+    let settled: SettledAtLimit[] = [];
     const queued = await deps.db.tx(async (t) => {
+      settled = [];
       if (!(await lockConversation(t, r.conversation_id))) return null;
+      // Milestone 2 (S6 fix round 1 #2; D2, D3), once steps are built: no turn or extension is queued past the fuse or routing counters —
+      // an open thread in S at a limit (clock read now, fuse turns, routing counters) settles first under the ending's locks.
+      if (steps) settled = await settleLimitsIn(t, deps, r.conversation_id);
       return takeOwed(t, { agentId: r.agent_id, conversationId: r.conversation_id }, clampOf(deps));
     });
+    for (const f of settled as SettledAtLimit[]) {
+      count(swept, f.as);
+      await afterSettling(deps, f.errandId, f.finals);
+    }
     if (queued === null) continue;
     swept.owed++;
     deps.afterCommit?.(queued.errand.errandId ?? "", { queued });
@@ -317,11 +327,21 @@ async function deadExtensions(deps: SweepDeps, swept: Swept): Promise<void> {
   for (const h of rows) {
     let ended: EndedRuns | null = null;
     let queued: QueuedTurn | null = null;
+    let finals: QueuedTurn[] = [];
     const out = await deps.db.tx(async (t) => {
       ended = null;
       queued = null;
+      finals = [];
       const e = await lockForEnding(t, h);
       if (!e || e.conversationId === null) return null;
+      // (Fix round 1 #2; D2, D3) Never restored past the fuse or routing counters: settle instead.
+      const hit = built.steps && e.state === "open" ? limitOf(deps, e) : null;
+      if (hit !== null) {
+        const q = await settleBy(t, deps, e, hit.how);
+        if (q === null) return null;
+        finals = q;
+        return hit.as;
+      }
       const got = await recoverExtension(t, e, built);
       if (got === "restored") {
         queued = await takeOwed(t, { agentId: e.initiatorId, conversationId: e.conversationId }, clampOf(deps));
@@ -337,6 +357,9 @@ async function deadExtensions(deps: SweepDeps, swept: Swept): Promise<void> {
     } else if (out === "spent") {
       swept.lost++;
       await afterEnding(deps, h.id, ended);
+    } else if (out === "fused" || out === "provisional") {
+      count(swept, out);
+      await afterSettling(deps, h.id, finals);
     }
   }
 }
@@ -541,6 +564,71 @@ async function takeFinals(t: Tx, deps: SweepDeps, e: Pick<ErrandRow, "conversati
   return out;
 }
 
+interface LimitHit {
+  how: Settling;
+  as: "fused" | "provisional";
+}
+
+/**
+ * D3, decided on open errand `e` as its row is held (fix round 1 #2): the fuse that holds of it NOW — 72 hours from `opened_at` by the
+ * service's clock read at this moment (not the sweep's start: a thread may cross it while the sweep runs), or either side's `*_fuse` at
+ * `turnsPerSide` — else null.
+ */
+function fuseOf(deps: SweepDeps, e: ErrandRow): Settling | null {
+  const E = deps.config.errands;
+  if (e.openedAt !== null && e.openedAt.getTime() + E.lifetimeHours * 3_600_000 <= (deps.now ?? Date.now)()) {
+    return { fuse: "hours", a: "fuse_hours", b: "fuse_hours" };
+  }
+  if (e.initiatorFuse >= E.turnsPerSide || e.targetFuse >= E.turnsPerSide) {
+    return { fuse: "turns", a: "fuse_turns", b: "fuse_turns" };
+  }
+  return null;
+}
+
+/**
+ * D2 / D3, decided on open errand `e` as its row is held (fix round 1 #2): whether `e` is past the fuse (72 hours read now, or either
+ * side's `*_fuse` at `turnsPerSide`) or past the routing counters (`CONSULTS_LIMIT`, `routeGrace + 2`), in D2's pre-emption order.
+ */
+function limitOf(deps: SweepDeps, e: ErrandRow): LimitHit | null {
+  const fuse = fuseOf(deps, e);
+  if (fuse !== null) return { how: fuse, as: "fused" };
+  const E = deps.config.errands;
+  if (e.initiatorConsults >= CONSULTS_LIMIT || e.targetConsults >= CONSULTS_LIMIT || e.unsureRun >= E.routeGrace + 2) {
+    return { how: { provisional: true, a: "provisional", b: "provisional_b" }, as: "provisional" };
+  }
+  return null;
+}
+
+/** A thread `settleLimitsIn` settled, its counter and the finals its settling queued. */
+interface SettledAtLimit {
+  errandId: string;
+  as: "fused" | "provisional";
+  finals: QueuedTurn[];
+}
+
+/**
+ * Fix round 1 #2 (D2, D3: no lifted turn or extension is queued past the fuse or routing counters), once steps are built: in the caller's
+ * transaction, which holds S's row (`conversationId`) — before anything is queued there — every open thread in S past a limit (`limitOf`)
+ * settles under the rest of the ending's locks (both Agents, then the errand), its finals queued (`settleBy`).
+ */
+async function settleLimitsIn(t: Tx, deps: SweepDeps, conversationId: string): Promise<SettledAtLimit[]> {
+  const out: SettledAtLimit[] = [];
+  const { rows } = await t.query<{ id: string; initiator_id: string; target_id: string }>(
+    "select id, initiator_id, target_id from errands where conversation_id = $1 and state = 'open' order by created_at, id",
+    [conversationId],
+  );
+  for (const r of rows) {
+    await lockAgents(t, [r.initiator_id, r.target_id]);
+    const e = await lockErrand(t, r.id);
+    if (!e || e.state !== "open") continue;
+    const hit = limitOf(deps, e);
+    if (hit === null) continue;
+    const finals = await settleBy(t, deps, e, hit.how);
+    if (finals !== null) out.push({ errandId: e.id, as: hit.as, finals });
+  }
+  return out;
+}
+
 /** After a settling committed: both cards drawn again, the finals it queued and the outbox (its lines, held until their side's final or refusal) to `AfterCommit`. */
 async function afterSettling(deps: SweepDeps, errandId: string, queued: readonly QueuedTurn[]): Promise<void> {
   await republishCards(deliverDeps(deps), errandId);
@@ -578,16 +666,39 @@ async function fuseHours(deps: SweepDeps, now: Date, swept: Swept): Promise<void
  * one commit sets `passed` and owes the run, or writes nothing once the thread moved on).
  */
 async function stagedExtensions(deps: SweepDeps, swept: Swept): Promise<void> {
-  if (!extensionsBuilt(deps.built ?? BUILT)) return;
-  const { rows } = await deps.db.query<{ id: string }>(
-    `select e.id from errand_extensions x join errands e on e.id = x.errand_id
+  const built = deps.built ?? BUILT;
+  if (!extensionsBuilt(built)) return;
+  const { rows } = await deps.db.query<Head>(
+    `select e.id, e.conversation_id as "conversationId", e.initiator_id as "initiatorId", e.target_id as "targetId"
+       from errand_extensions x join errands e on e.id = x.errand_id
       where x.state = 'staged' and e.state = 'open' and e.revision = x.revision - 1 and e.notes_revision < x.revision
         and (e.notes_started_at is null or e.notes_started_at < now() - make_interval(secs => $1))
       order by x.created_at, e.id`,
     [deps.config.errands.notesLeaseSeconds],
   );
-  for (const r of rows) {
-    deps.notesPass(r.id);
+  for (const h of rows) {
+    // Fix round 1 #2 (D2, D3): never start a paid notes pass for a thread past its fuse or routing counters — settle under lock instead.
+    if (built.steps) {
+      let finals: QueuedTurn[] = [];
+      const settled = await deps.db.tx(async (t) => {
+        finals = [];
+        const e = await lockForEnding(t, h);
+        if (!e || e.state !== "open") return "gone" as const;
+        const hit = limitOf(deps, e);
+        if (hit === null) return null;
+        const q = await settleBy(t, deps, e, hit.how);
+        if (q === null) return "gone" as const;
+        finals = q;
+        return hit.as;
+      });
+      if (settled === "fused" || settled === "provisional") {
+        count(swept, settled);
+        await afterSettling(deps, h.id, finals);
+        continue;
+      }
+      if (settled === "gone") continue;
+    }
+    deps.notesPass(h.id);
     swept.passes++;
   }
 }
@@ -595,13 +706,16 @@ async function stagedExtensions(deps: SweepDeps, swept: Swept): Promise<void> {
 /**
  * SQL (`errands e`; `$1` the clamp's `effectiveTurns`, `$2` extensions built): an open thread, not idle, with S, nothing runnable owed, whose
  * side that must act has no active run in S — `next_side`'s Agent, or for no `next_side` (nobody's turn: an owner's words in S stranded
- * both, D10, C5) neither Agent. (No turn count here: a side at its cap is the fuse's, decided under the locks.)
+ * both, D10, C5) neither Agent, and no extension of A's staged at R + 1 (fix round 1 #3: its notes pass is pending work — it may be under
+ * way, the judge answering — that ends in X's extension). (No turn count here: a side at its cap is the fuse's, decided under the locks.)
  */
 const mustAct = `e.state = 'open' and e.idle_since is null and e.conversation_id is not null and ${nothingRunnableOwed("$1::int", "$2::boolean")}
   and not exists (select 1 from agent_runs r
                    where r.conversation_id = e.conversation_id and r.status in ('queued', 'running')
                      and (r.agent_id = case when e.next_side = 'initiator' then e.initiator_id when e.next_side = 'target' then e.target_id end
-                          or (e.next_side is null and r.agent_id in (e.initiator_id, e.target_id))))`;
+                          or (e.next_side is null and r.agent_id in (e.initiator_id, e.target_id))))
+  and (e.next_side is not null
+       or not ($2::boolean and exists (select 1 from errand_extensions x where x.errand_id = e.id and x.state = 'staged' and x.revision = e.revision + 1)))`;
 
 /**
  * 7, once steps are built (S6; D2, D3, D10): an open thread whose side that must act has nothing running and nothing runnable owed
@@ -643,9 +757,8 @@ async function dueTurnsBuilt(deps: SweepDeps, swept: Swept): Promise<void> {
         return as;
       };
       const dueTurns = side === "initiator" ? e.initiatorTurns : side === "target" ? e.targetTurns : 0;
-      if (e.initiatorFuse >= E.turnsPerSide || e.targetFuse >= E.turnsPerSide || (side !== null && dueTurns >= cap)) {
-        return settled({ fuse: "turns", a: "fuse_turns", b: "fuse_turns" }, "fused");
-      }
+      const fuse = fuseOf(deps, e) ?? (side !== null && dueTurns >= cap ? ({ fuse: "turns", a: "fuse_turns", b: "fuse_turns" } as const) : null);
+      if (fuse !== null) return settled(fuse, "fused");
       if (e.initiatorConsults >= CONSULTS_LIMIT || e.targetConsults >= CONSULTS_LIMIT || e.unsureRun >= E.routeGrace + 2) {
         return settled({ provisional: true, a: "provisional", b: "provisional_b" }, "provisional");
       }

@@ -267,6 +267,52 @@ describe("S6: due turns by effectiveTurns and the counters, lifted", () => {
     expect((await runsOf(s.errand.id)).map((r) => r.errand_step)).toEqual(["report", "report"]);
   });
 
+  test("fix round 1 #2: X's fuse at turnsPerSide while Y's answer is owed: settled by the fuse before anything is queued — no answer run", async () => {
+    const s = await due("unsure_run = 0");
+    await db.query("update errands set initiator_fuse = 20 where id = $1", [s.errand.id]);
+    await db.query("insert into errand_owed (errand_id, side, kind, revision) select id, 'target', 'answer', revision from errands where id = $1", [s.errand.id]);
+    await sweep(deps());
+    expect(await stateOf(s.errand.id)).toMatchObject({ state: "done", fuse: "turns" });
+    expect((await runsOf(s.errand.id)).map((r) => r.errand_step)).toEqual(["report", "report"]);
+  });
+
+  test("fix round 1 #2: thread reaches 72 hours after the sweep's initial scan while Y's answer is owed: rechecked under lock — settled fuse_hours, no answer run", async () => {
+    const s = await due("unsure_run = 0");
+    await db.query("update errands set opened_at = now() - interval '71 hours 59 minutes' where id = $1", [s.errand.id]);
+    await db.query("insert into errand_owed (errand_id, side, kind, revision) select id, 'target', 'answer', revision from errands where id = $1", [s.errand.id]);
+    let reads = 0;
+    const start = Date.now();
+    await sweep({ ...deps(), now: () => (reads++ === 0 ? start : start + 120_000) });
+    expect(await stateOf(s.errand.id)).toMatchObject({ state: "done", fuse: "hours" });
+    expect((await runsOf(s.errand.id)).map((r) => r.errand_step)).toEqual(["report", "report"]);
+  });
+
+  test("fix round 1 #2: routing counter at provisional limit while Y's answer is owed: settled provisionally before queueing — no answer run", async () => {
+    const s = await due(`unsure_run = ${app.deps.config.errands.routeGrace + 2}`);
+    await db.query("insert into errand_owed (errand_id, side, kind, revision) select id, 'target', 'answer', revision from errands where id = $1", [s.errand.id]);
+    await sweep(deps());
+    expect(await stateOf(s.errand.id)).toMatchObject({ state: "done", provisional: true, fuse: null });
+    expect((await runsOf(s.errand.id)).map((r) => r.errand_step)).toEqual(["report", "report"]);
+  });
+
+  test("fix round 1 #2: dead passed extension or staged extension at the fuse: settled fuse_turns — neither extension run nor notes pass starts", async () => {
+    const dead = await deadExtension();
+    await db.query("update errands set initiator_fuse = 20 where id = $1", [dead.errand.id]);
+    await sweep(deps());
+    expect(await stateOf(dead.errand.id)).toMatchObject({ state: "done", fuse: "turns" });
+    expect(await extensionRuns(dead.errand.id)).toEqual([[1, "failed"]]);
+    expect((await runsOf(dead.errand.id)).filter((r) => r.errand_step === "report")).toHaveLength(2);
+
+    const staged = await delivered();
+    await db.query("update errands set notes_revision = 0, notes_started_at = null, initiator_fuse = 20 where id = $1", [staged.errand.id]);
+    await db.tx((t) => addExtension(t, { errandId: staged.errand.id, revision: 1, callSeqs: [], reportId: null }));
+    let passes = 0;
+    await sweep({ ...deps(), notesPass: () => void passes++ });
+    expect(passes).toBe(0);
+    expect(await stateOf(staged.errand.id)).toMatchObject({ state: "done", fuse: "turns" });
+    expect((await runsOf(staged.errand.id)).map((r) => r.errand_step)).toEqual(["report", "report"]);
+  });
+
   test("the unsure run at routeGrace + 2: settled provisionally — A provisional, B provisional_b, both finals owed", async () => {
     const s = await due(`unsure_run = ${app.deps.config.errands.routeGrace + 2}`);
     await sweep(deps());
@@ -311,6 +357,15 @@ describe("S6: settled when the side that must act cannot (D10), lifted", () => {
     expect(await stateOf(s.errand.id)).toMatchObject({ state: "ended", end_reason: "unavailable", end_cause: "lost", end_side: "target" });
     expect(await linesOf(s.errand.id)).toEqual(pair({ owner_id: a.id, code: "unavailable_other" }, { owner_id: b.id, code: "stopped_b" }));
     expect((await runsOf(s.errand.id)).map((r) => r.errand_step)).toEqual(["report", "report"]);
+  });
+
+  test("fix round 1 #3: nobody's turn (next_side null) while A's extension is staged at R + 1 (its notes pass under way): pending work — left open", async () => {
+    const s = await delivered({ nextSide: null });
+    await db.query("update errands set notes_revision = 0, notes_started_at = now() where id = $1", [s.errand.id]);
+    await db.tx((t) => addExtension(t, { errandId: s.errand.id, revision: 1, callSeqs: [], reportId: null }));
+    await sweep(deps());
+    expect((await stateOf(s.errand.id)).state).toBe("open");
+    expect(await runsOf(s.errand.id)).toEqual([]);
   });
 
   test("as shipped: next_side null is left open, and a spent turn ends as milestone 1 (A's line only, nothing owed)", async () => {
