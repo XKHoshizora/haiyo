@@ -165,10 +165,16 @@ describe("K1: a passed extension whose run died", () => {
   });
 });
 
-// ---------- K2 (S4 re-review #2): End's final whose run failed — recovered once, then a refusal that releases its closing line.
+// ---------- K2 (S4 re-review #2; fix round 1 #8): End's final whose run failed — recovered once, then technical failure that releases its closing line without blaming allowance.
+
+const finalRunsOf = async (errandId: string, agentId: string) =>
+  (await db.query<{ id: string; status: string; covers_seq: string }>(
+    "select id, status, covers_seq::text from agent_runs where errand_id = $1 and agent_id = $2 and errand_step = 'report' and errand_report = 'final' order by created_at, id",
+    [errandId, agentId],
+  )).rows;
 
 describe("K2: a failed End final", () => {
-  test("X's final run failed: the sweep owes it again once (A's line still held); failed again → refused: A's ended_self released, A's card offers the summary", async () => {
+  test("X's final run failed: the sweep owes it again once (A's line still held); failed again (fix round 1 #8: technical failure, not allowance) → no refusal recorded: A's ended_self released, card summary null", async () => {
     const s = await delivered();
     expect(await endThread({ db, config: app.deps.config, log, built: LIFTED }, s.errand.id, a.id)).toBe("ended");
     await sweep(deps());
@@ -179,13 +185,15 @@ describe("K2: a failed End final", () => {
     expect(await finals()).toEqual(["failed", "queued"]);
     expect(await shownTo(s.errand.id, a.id)).toEqual([]);
     await db.query("update agent_runs set status = 'failed', finished_at = now() where errand_id = $1 and agent_id = $2 and errand_step = 'report' and status = 'queued'", [s.errand.id, s.x]);
-    await sweep(deps());
+    const givenUp = await sweep(deps());
+    expect(givenUp.failed).toBe(1);
     expect(await finals()).toEqual(["failed", "failed"]);
-    expect(await owedOf(s.errand.id)).toEqual([{ side: "initiator", kind: "final", refused: true }]);
+    expect((await owedOf(s.errand.id)).filter((o) => o.side === "initiator")).toEqual([]);
     expect(await shownTo(s.errand.id, a.id)).toEqual(["ended_self"]);
-    expect((await ownerCardOf(db, s.errand.id, { errandsOn: true, socialOn: true, built: LIFTED }))!).toMatchObject({ summary: "refused" });
-    // Nothing more: a refused final runs only when A presses.
-    await sweep(deps());
+    expect((await ownerCardOf(db, s.errand.id, { errandsOn: true, socialOn: true, built: LIFTED }))!).toMatchObject({ summary: null });
+    // Nothing more: no third attempt.
+    const again = await sweep(deps());
+    expect([again.recovered, again.failed]).toEqual([0, 0]);
     expect(await finals()).toEqual(["failed", "failed"]);
   });
 });
@@ -377,5 +385,31 @@ describe("S6: settled when the side that must act cannot (D10), lifted", () => {
     expect(await stateOf(spent.errand.id)).toMatchObject({ state: "ended", end_cause: "lost" });
     expect(await linesOf(spent.errand.id)).toEqual([{ owner_id: a.id, code: "unavailable_other" }]);
     expect(await owedOf(spent.errand.id)).toEqual([]);
+  });
+});
+
+describe("fix round 1 #4: frozen finals preserved across a switch-off", () => {
+  test("settled provisionally while Y is busy in S (Y's final owed, not queued); social switched off and back on: Y's final stays owed and runs at the frozen end_seq", async () => {
+    const s = await delivered({ nextSide: "initiator" });
+    await db.query(`update errands set unsure_run = ${app.deps.config.errands.routeGrace + 2} where id = $1`, [s.errand.id]);
+    const busy = (
+      await db.query<{ id: string }>(
+        `insert into agent_runs (purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, covers_seq, call_seqs)
+         values ('reply', 'running', $1, $2, $3, $3, 'own', 'human', 0, '{}') returning id`,
+        [s.s, s.y, b.id],
+      )
+    ).rows[0]!.id;
+    await sweep(deps());
+    expect(await stateOf(s.errand.id)).toMatchObject({ state: "done", provisional: true });
+    expect((await owedOf(s.errand.id)).filter((o) => o.side === "target")).toEqual([{ side: "target", kind: "final", refused: false }]);
+    const off = config();
+    const whileOff = await sweep(deps({ config: { ...off, social: { ...off.social, enabled: false } } }));
+    expect(whileOff.settled).toBe(0);
+    expect((await owedOf(s.errand.id)).filter((o) => o.side === "target")).toEqual([{ side: "target", kind: "final", refused: false }]);
+    await db.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [busy]);
+    await sweep(deps());
+    const y = await finalRunsOf(s.errand.id, s.y);
+    expect(y.map((r) => r.status)).toEqual(["queued"]);
+    expect(y[0]!.covers_seq).toBe((await stateOf(s.errand.id)).end_seq);
   });
 });

@@ -94,6 +94,15 @@ const CLOSING: ReadonlySet<string> = new Set<LineCode>([
   "stopped_b",
 ]);
 
+/** The `errand_marks` key prefix of every `finalFailedKey` (`CLOSING_HELD` spells it out). */
+export const FINAL_FAILED = "errand-final-failed:";
+/**
+ * S6 fix round 1 #8: `errand_marks` key — side `side`'s final of errand `errandId` was given up after its one retry (its runs died: a
+ * technical failure, never the owner's allowance, so no refusal is recorded): its closing line is released (`CLOSING_HELD`) and the sweep
+ * tries no more (sweep.ts `deadFinals`).
+ */
+export const finalFailedKey = (errandId: string, side: Side): string => `${FINAL_FAILED}${errandId}:${side}`;
+
 /**
  * SQL, a condition of `deliver`'s statement on delivery `d` (with `m2Wire` only; `$3` the `CLOSING` codes): not a closing line whose side's
  * final is still to come. A line's side is its Agent's (X: the initiator's, Y: the target's). It is held while that side has no final report
@@ -101,7 +110,7 @@ const CLOSING: ReadonlySet<string> = new Set<LineCode>([
  * queueing) — S4 K3: whatever that run's status, so a run that ended with neither a report nor a recorded refusal (failed, cancelled) still
  * holds the line: it is released only once a final or a refusal exists for that obligation. A final never owed and never run (a thread that
  * never opened, a same-owner thread's one final) holds nothing. Released by the `deliver` after the report's commit (or the refusal's), and
- * by the sweep.
+ * by the sweep — and (S6 fix round 1 #8) once that side's final was given up after its one retry, a technical failure (`finalFailedKey`).
  */
 const CLOSING_HELD = `
           and not (d.kind = 'line' and d.code = any($3::text[]) and exists (
@@ -109,6 +118,7 @@ const CLOSING_HELD = `
                  where e.id = d.errand_id
                    and not exists (select 1 from errand_reports p where p.errand_id = e.id and p.side = w.side and p.kind = 'final')
                    and not exists (select 1 from errand_owed o where o.errand_id = e.id and o.side = w.side and o.kind = 'final' and o.refused_at is not null)
+                   and not exists (select 1 from errand_marks k where k.key = '${FINAL_FAILED}' || e.id::text || ':' || w.side)
                    and (exists (select 1 from errand_owed o where o.errand_id = e.id and o.side = w.side and o.kind = 'final')
                         or exists (select 1 from agent_runs r where r.errand_id = e.id and r.agent_id = d.agent_id and r.errand_step = 'report'
                                      and r.errand_report = 'final'))))`;
