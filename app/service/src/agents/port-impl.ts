@@ -2715,18 +2715,32 @@ export class DbAgentPort implements AgentPort {
    */
   private async posting(run: RunTicket, said: Reply, as: "reply" | "ack", given?: RunFlags): Promise<"posted" | "refused" | "empty"> {
     const flags = given ?? this.flags.get(run.id);
+    let errand = flags?.errand ?? null;
+    let errandId = flags?.errandId;
+    // (S2 fix round 1, K4) Without local flags (e.g., an in-site run posted without `begin` in this process), read `errand_id` and
+    // `errand_step` once here and pass `errandId` as `known` to `postAsAgent` — replacing `postAsAgent`'s own unlocked `select errand_id`
+    // (no extra statement) so an errand's opening or report dispatches to `postOpening`/`postReport` instead of falling through to
+    // `postAsAgent` and getting marked `errand_ended`. With local flags (every normal in-site run), nothing is read.
+    if (flags === undefined) {
+      const { rows } = await this.deps.db.query<{ errand_id: string | null; errand_step: ErrandStep | null }>(
+        "select errand_id, errand_step from agent_runs where id = $1 and agent_id = $2 and conversation_id = $3",
+        [run.id, run.agentId, run.conversationId],
+      );
+      errand = rows[0]?.errand_step ?? null;
+      errandId = rows[0]?.errand_id ?? null;
+    }
     // A social conversation has no acknowledgement MESSAGE. What the reply says before it calls a tool is kept as the beginning of the
     // one reply that is posted: "refused" is the answer that leaves the worker's stream alone (it restarts it on anything else) and sets
     // no stop flag (only the catch below does). If nothing follows the tool round, that text is the reply.
     // Nor does a run that serves an errand (PA2-N1): what it writes before a tool is never a message, its owner's own conversation included.
     // An opening's is not even kept (fix round 2, review finding 6): its text goes out to the other side, so only its answer's text — one
     // call's output at most — reaches `acceptOpening`; "empty" is the answer on which the worker starts the reply's text again.
-    if (as === "ack" && flags?.errand === "opening") return "empty";
-    if (as === "ack" && (flags?.place === "social" || (flags?.errand ?? null) !== null)) return "refused";
+    if (as === "ack" && errand === "opening") return "empty";
+    if (as === "ack" && (flags?.place === "social" || errand !== null)) return "refused";
     // An errand's opening posts no message: its text goes to `acceptOpening` (B4a).
-    if (flags?.errand === "opening") return this.postOpening(run, said);
+    if (errand === "opening") return this.postOpening(run, said);
     // Nor does a report: its text is the report's row (B9).
-    if (flags?.errand === "report") return this.postReport(run, said);
+    if (errand === "report") return this.postReport(run, said);
     const mark = flags?.mark ?? null;
     try {
       // Errands (B3; fix round 1, ruling i): the key reflects the requests that were answered — a told passage always (it is in the
@@ -2735,7 +2749,7 @@ export class DbAgentPort implements AgentPort {
       const material = flags?.toldMaterial === true || (flags?.material === true && replayed !== false);
       const posted = await this.deps.db.tx(async (t) => {
         const reply: AgentReply = { ...written, refs: flags?.tools?.refs ?? null, ...(material ? { material: true } : {}) };
-        return postAsAgent(t, run.agentId, run.conversationId, run.id, reply, mark, this.deps.config, as, flags?.errandId);
+        return postAsAgent(t, run.agentId, run.conversationId, run.id, reply, mark, this.deps.config, as, errandId);
       });
       // The access ended meanwhile (a social reply), or an errand's turn was refused at its post: the run was marked in that
       // transaction, which committed.
@@ -2914,11 +2928,21 @@ export class DbAgentPort implements AgentPort {
     let reached = false;
     const recorded = await this.deps.db
       .tx(async (t) => {
-        const ended = await this.recordIn(t, run, end, null, NOTHING, this.now(), from, async (u) => {
-          reached = true;
-          if (still && !(await still(u))) throw new NotStill();
-          return true;
-        });
+        const ended = await this.recordIn(
+          t,
+          run,
+          end,
+          null,
+          NOTHING,
+          this.now(),
+          from,
+          async (u) => {
+            reached = true;
+            if (still && !(await still(u))) throw new NotStill();
+            return true;
+          },
+          true,
+        );
         if (!reached) return null;
         if (then) await then(t);
         await settleWaitingRun(t, run.id);
@@ -2932,13 +2956,14 @@ export class DbAgentPort implements AgentPort {
         throw err;
       });
     if (!reached) return false;
-    await this.afterEndedHere(run, recorded);
+    if (recorded) await this.afterRecorded(run, recorded, { leftOut: null, social: recorded.social === true });
     return true;
   }
 
   /**
    * `open`: the status the run is ended from — `running` (every in-site end), or `queued` (an external run refused at its admission step).
-   * `still` (S2, `endExternalRun` only): asked once the run's row is locked and found `open`; in-site, none — no statement.
+   * `still` / `external` (S2, `endExternalRun` only): under the run's lock, validates the row's producer and ticket (`ticketIsRow`, K4)
+   * before any settlement, and asks `still` once the row is found `open`; in-site, neither is passed — no statement or column changed.
    */
   private async recordIn(
     t: Tx,
@@ -2949,6 +2974,7 @@ export class DbAgentPort implements AgentPort {
     now: Date,
     open: "running" | "queued" = "running",
     still?: (t: Tx) => Promise<boolean>,
+    external = false,
   ): Promise<Recorded | null> {
 
     const { config } = this.deps;
@@ -2956,11 +2982,14 @@ export class DbAgentPort implements AgentPort {
       const agent = await lockAgent(t, run.agentId, run.conversationId, (config as WithExternal).external?.standingSql);
       // A run that serves an errand: the errand's row before the run's (L2). The reply that asked (`ask_agent`): what an errand owes of
       // its Agent here, before the run's (and the account's, which settlement takes), taken at its end below. Any other run: nothing.
-      const errand = await this.errandOf(t, run);
+      const errand = external ? await lockErrandOf(t, run.id) : await this.errandOf(t, run);
       // (Fix round 2, ruling 5: an errand run's end locks them too, before its run and the account, for the engine's `takeOwed`.)
-      const owes = (errand !== null || this.flags.get(run.id)?.asked === true) && config.errands.enabled ? await lockOwedHere(t, run.agentId, run.conversationId) : false;
-      const state = await t.query<RunState>(`select ${RUN_STATE} from agent_runs where id = $1 for update`, [run.id]);
-      if (state.rows[0]) this.sameErrand(run, state.rows[0]);
+      const owes = (errand !== null || (!external && this.flags.get(run.id)?.asked === true)) && config.errands.enabled ? await lockOwedHere(t, run.agentId, run.conversationId) : false;
+      const state = await t.query<RunState & Partial<RunIdentity>>(`select ${RUN_STATE}${external ? RUN_IDENTITY : ""} from agent_runs where id = $1 for update`, [run.id]);
+      if (state.rows[0]) {
+        if (external) ticketIsRow(run, agent, state.rows[0] as RunIdentity);
+        else this.sameErrand(run, state.rows[0]);
+      }
       if (state.rows[0]?.status !== open) {
         const current = await t.query<RunRow>(`select ${RUN_COLUMNS} from agent_runs r where r.id = $1`, [run.id]);
         if (!current.rows[0]) return null;
@@ -2981,7 +3010,7 @@ export class DbAgentPort implements AgentPort {
       // for a refusal nothing else explains).
       const refused = reply === undefined && state.rows[0].interrupted === null && end.status === "cancelled" && end.error === undefined;
       // (Never in a social conversation: its refusals are the run's own marks, `access_ended` and the rest.)
-      const removed = refused && run.conversationId !== agent.conversationId && this.flags.get(run.id)?.place !== "social" && !(await currentMembership(t, run.conversationId, agent.id));
+      const removed = refused && run.conversationId !== agent.conversationId && (external ? !state.rows[0].social : this.flags.get(run.id)?.place !== "social") && !(await currentMembership(t, run.conversationId, agent.id));
       const final = recorded(end, { posted: reply !== undefined, interrupted: state.rows[0].interrupted, social: state.rows[0].social, agent, removed });
       const ours = final.status === "failed" && final.error === "busy";
       const settled = await settle(t, config, run.id, usage, fallback, final.status, now, { forgiveAll: ours, log: this.deps.log });

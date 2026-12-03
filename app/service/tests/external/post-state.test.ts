@@ -87,7 +87,7 @@ describe("I1 / K4: a ticket the plan refuses leaves another run's flags alone", 
 });
 
 describe("I1 / K4: post and finish without flags (a restart between plan and post)", () => {
-  it("an in-site report posted with no flags here is posted as it always was: no statement reads its row for it", async () => {
+  it("an in-site errand report posted with no flags here is STILL the report's row (never a message, never marked errand_ended) and makes no agent_conversations routing join", async () => {
     const run = await reportRun();
     const statements: string[] = [];
     const real = app.deps.db;
@@ -109,8 +109,60 @@ describe("I1 / K4: post and finish without flags (a restart between plan and pos
         ),
     } as Db;
     const p = port({ db: counting });
-    await p.post(run, SAID("REPORT-IN-SITE 周六可以")).catch(() => null);
+    expect(flagsOf(p).has(run.id)).toBe(false);
+    expect(await p.post(run, SAID("REPORT-IN-SITE 周六可以"))).toBe("posted");
+    expect((await db.query("select 1 from messages where conversation_id = $1 and body ->> 'text' like 'REPORT-IN-SITE%'", [run.s])).rowCount).toBe(0);
+    expect((await db.query("select 1 from errand_reports where errand_id = $1", [run.errandId])).rowCount).toBe(1);
+    expect((await db.query<{ interrupted: string | null }>("select interrupted from agent_runs where id = $1", [run.id])).rows[0]!.interrupted).toBeNull();
     expect(statements.some((s) => /join agent_conversations ac on ac\.agent_id = r\.agent_id/.test(s))).toBe(false);
+  });
+
+  it("an in-site ordinary post makes ZERO errand reads with flags and AT MOST ONE (never two) without flags — no extra statement", async () => {
+    const owner = await person();
+    const made = (await mustCreateAgent(app, owner)) as { id: string; conversationId: string };
+    const makeRunning = async (): Promise<RunTicket> => {
+      const sent = await api(app, owner, "POST", `/api/conversations/${made.conversationId}/messages`, { text: `hi ${++n}`, clientTxn: `exps-o-${n}` });
+      const seq = sent.json.message.seq as number;
+      await db.query("update agent_runs set status = 'cancelled', finished_at = now() where conversation_id = $1 and status in ('queued', 'running')", [made.conversationId]);
+      const { rows } = await db.query<{ id: string }>(
+        `insert into agent_runs (purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, covers_seq, call_seqs, started_at)
+         values ('reply', 'running', $1, $2, $3, $3, 'own', 'human', $4, array[$4::bigint], now()) returning id`,
+        [made.conversationId, made.id, owner.id, seq],
+      );
+      return { id: rows[0]!.id, agentId: made.id, ownerId: owner.id, conversationId: made.conversationId };
+    };
+    const countPost = async (run: RunTicket, withFlags: boolean) => {
+      const statements: string[] = [];
+      const real = app.deps.db;
+      const counting: Db = {
+        ...real,
+        query: (sql: string, params?: unknown[]) => {
+          statements.push(sql);
+          return real.query(sql as never, params as never);
+        },
+        tx: (fn) =>
+          real.tx((t) =>
+            fn({
+              ...t,
+              query: (sql: string, params?: unknown[]) => {
+                statements.push(sql);
+                return t.query(sql as never, params as never);
+              },
+            } as typeof t),
+          ),
+      } as Db;
+      const p = port({ db: counting });
+      if (withFlags) flagsOf(p).set(run.id, { stop: false, silenced: false, place: "own", mark: null, money: null, model: null, leftOut: null, tools: null, shownNotes: 0, roundsWithResults: 0, material: false, toldMaterial: false, errand: null, errandId: null, asked: false });
+      expect(await p.post(run, SAID(`ORDINARY-${withFlags ? "FLAGGED" : "FLAGLESS"}`))).toBe("posted");
+      return statements;
+    };
+    const flagged = await countPost(await makeRunning(), true);
+    const flagless = await countPost(await makeRunning(), false);
+    const isErrandRead = (s: string) => /select\s+errand_id\b.*from agent_runs\b/i.test(s);
+    expect(flagged.filter(isErrandRead)).toHaveLength(0);
+    expect(flagless.filter(isErrandRead)).toHaveLength(1);
+    expect(flagless.length - flagged.length).toBe(1);
+    expect(flagless.some((s) => /join agent_conversations ac on ac\.agent_id = r\.agent_id/i.test(s))).toBe(false);
   });
 
   it("an external errand's report posted by a process holding no flags of it (postExternal) is the report's row — never a message in the thread", async () => {
@@ -182,5 +234,35 @@ describe("I1 / K4: post and finish without flags (a restart between plan and pos
     await p.finish(run, { status: "done" }, null, NOTHING);
     expect((await db.query<{ status: string }>("select status from agent_runs where id = $1", [run.id])).rows[0]!.status).toBe("done");
     expect(noted).toBe(before);
+  });
+});
+
+describe("K4: endExternalRun validates producer and ticket under lock before any settlement", () => {
+  it("refuses an in-site running run ticket without ending it or recording zero usage", async () => {
+    const p = port();
+    const owner = await person();
+    const made = (await mustCreateAgent(app, owner)) as { id: string; conversationId: string };
+    const { rows } = await db.query<{ id: string }>(
+      `insert into agent_runs (purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, source, model, charge_to, hold_micro, started_at, admitted_at)
+       values ('reply', 'running', $1, $2, $3, $3, 'own', 'human', 'site', 'fast', 'free', 500000, now(), now()) returning id`,
+      [made.conversationId, made.id, owner.id],
+    );
+    const run: RunTicket = { id: rows[0]!.id, agentId: made.id, ownerId: owner.id, conversationId: made.conversationId };
+    await expect(p.endExternalRun(run, { status: "done" }, "running")).rejects.toThrow(/ticket is not its row/);
+    expect((await db.query<{ status: string; hold: string }>("select status, hold_micro::text as hold from agent_runs where id = $1", [run.id])).rows).toEqual([
+      { status: "running", hold: "500000" },
+    ]);
+    expect((await db.query("select 1 from usage_records where run_id = $1", [run.id])).rowCount).toBe(0);
+  });
+
+  it("refuses an external run with a forged ticket (wrong owner or conversation) without settling it", async () => {
+    const p = port();
+    const stranger = await person();
+    const run = await reportRun(true);
+    const own = (await db.query<{ conversation_id: string }>("select conversation_id from agent_conversations where agent_id = $1", [run.agentId])).rows[0]!.conversation_id;
+    await expect(p.endExternalRun({ ...run, ownerId: stranger.id }, { status: "done" }, "running")).rejects.toThrow(/ticket is not its row/);
+    await expect(p.endExternalRun({ ...run, conversationId: own }, { status: "done" }, "running")).rejects.toThrow(/ticket is not its row/);
+    expect((await db.query<{ status: string }>("select status from agent_runs where id = $1", [run.id])).rows).toEqual([{ status: "running" }]);
+    expect((await db.query("select 1 from usage_records where run_id = $1", [run.id])).rowCount).toBe(0);
   });
 });
