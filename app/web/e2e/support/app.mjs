@@ -90,22 +90,23 @@ export async function createGroupUi(page, title, memberNames) {
 
 /**
  * Presses `opener` (a button that opens the file picker of an avatar: 更换头像, 选择头像), picks `file` ({name, mimeType,
- * buffer}) and resolves with the 调整头像 dialog that opens. Nothing is saved yet.
+ * buffer}) and resolves with the 调整头像 dialog that opens. Nothing is saved yet. `saveName` is what the dialog's own
+ * button says: 保存 where it stores the avatar at once, 确定 on a page where nothing can be stored yet.
  */
-export async function pickAvatarUi(page, opener, file) {
+export async function pickAvatarUi(page, opener, file, saveName = "保存") {
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: opener, exact: true }).click();
   await (await chooser).setFiles(file);
   const dialog = page.getByRole("dialog", { name: "调整头像" });
   await expect(dialog).toBeVisible();
   // The picture is decoded and painted: the controls are on.
-  await expect(dialog.getByRole("button", { name: "保存", exact: true })).toBeEnabled();
+  await expect(dialog.getByRole("button", { name: saveName, exact: true })).toBeEnabled();
   return dialog;
 }
 
-/** 保存 in the 调整头像 dialog; resolves once it is closed (the service took the picture). */
-export async function saveAvatarDialog(dialog) {
-  await dialog.getByRole("button", { name: "保存", exact: true }).click();
+/** 保存 (`saveName`: 确定 where nothing can be stored yet) in the 调整头像 dialog; resolves once it is closed (the service took the picture). */
+export async function saveAvatarDialog(dialog, saveName = "保存") {
+  await dialog.getByRole("button", { name: saveName, exact: true }).click();
   await expect(dialog).toBeHidden();
 }
 
