@@ -113,6 +113,7 @@ import { recoverExtension } from "../errands/extension.ts";
 import { closingLine, closingOf, endCancelled, fuseMet, pastLifetime, takeFinals, settleAtPost, type NextAdmissible, oweUnread, reportEnded, reportsBuilt, runEnded, type CancelledRun, type ThreadTurns } from "../errands/engine.ts";
 import { exactTs } from "../memory/write.ts";
 import { guardHit, guardState, reveals, type GuardItem } from "../errands/guard.ts";
+import { stepCovered, stopByLimit } from "../errands/limits.ts";
 import { addDelivery, addReport, endClosed, endErrand, endOrHalt, lockErrand, oweFinal, owedSql, readErrand, reportWritten, requeueOnce, takeOwed } from "../errands/store.ts";
 import type { Judge } from "../judge/client.ts";
 import { onSnapshot } from "../db.ts";
@@ -560,6 +561,13 @@ async function runAccess(t: Tx, agent: AgentRow, state: Pick<RunState, "caller_i
 class AskerRefused extends Error {
   constructor(readonly refused: "asker_share" | "asker_turns") {
     super(`errand turn refused at admission: ${refused}`);
+  }
+}
+
+/** X's step or extension refused at admission: A's pots do not cover it and one final page (errands/limits.ts `stepCovered`; §5). */
+class StepNotCovered extends Error {
+  constructor() {
+    super("errand step refused at admission: points_self");
   }
 }
 
@@ -1835,12 +1843,37 @@ export class DbAgentPort implements AgentPort {
               ? this.askerHook(t, errand, "report")
               : undefined
           : undefined;
+      // Milestone 2 (I3 step 6; design I3-8, §5 "A's spending"): X's step or extension is admitted only while A's pots cover it AND one
+      // final page (`stepCovered`, under A's account lock) — else the thread stops here, A told why (`points_self`), before any call.
+      const xStep =
+        reportsBuilt(this.deps.built) && errand !== null && (state.errand_step === "step" || state.errand_step === "extension") && run.agentId === errand.initiatorId;
+      const stepHook = xStep
+        ? async (at: Date): Promise<void> => {
+            const covered = await stepCovered(t, config, {
+              ownerId: run.ownerId,
+              runId: run.id,
+              resolved,
+              stepHoldMicro: maxCostMicro(resolved, held) + lastCall,
+              now: at,
+              ...(this.deps.built ? { built: this.deps.built } : {}),
+            });
+            if (covered !== "ok") throw new StepNotCovered();
+          }
+        : undefined;
       // (Fix round 2, finding 10: a refusal of that answer below ends the errand and owes X's final, and X's final refused for its owner's
       // points takes what X owes — every errand lock those need was taken by `lockRun`, before the run's row and the account.)
       try {
         // (The day its owner's number is read for is the day it is under the account lock, not the day `begin` started on.)
-        admission = await admitRun(t, config, run.id, run.ownerId, resolved, held, () => new Date(), lastCall, asker);
+        admission = await admitRun(t, config, run.id, run.ownerId, resolved, held, () => new Date(), lastCall, asker ?? stepHook);
       } catch (err) {
+        // I3 step 6: X's step not covered — the thread stops `unavailable (money)` in THIS transaction (as an answer refused for its asker's
+        // number below): A reads `points_self`, B `peer_stopped`, both finals owed and queued; no call, nothing held.
+        if (err instanceof StepNotCovered && errand !== null) {
+          const ended = await stopByLimit(t, errand.id, "points", this.deps.built);
+          log.info({ metric: "errand_step_not_covered" }, "errand step: its owner's points do not cover it and a final page; the errand ended");
+          const queued = await takeFinals(t, errand.id, queueClamp(config.errands.turnsPerSide, this.deps.built, config.errands.lifetimeHours));
+          return { end: ENDED_AT_ADMISSION, recordedEnd: await this.endHere(t, run, { status: "cancelled", error: "errand_ended" }), errandEnded: { errandId: errand.id, ended, queued } };
+        }
         // Milestone 2 (R5, D12): Y's report refused at admission for A's share (`AskerRefused`) or B's one number (`OthersLimit`) never ends
         // the errand and tells A nothing: it ends HERE in admission's transaction (`endHere`: `failed` `no_quota`), recording the refusal
         // on its obligation with `no_summary_b` (engine.ts `reportEnded`), nothing held or charged.

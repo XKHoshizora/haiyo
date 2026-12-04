@@ -12,7 +12,7 @@ import { maxCostMicro } from "../metering/prices.ts";
 import { lockPots, readParts } from "../metering/wallet.ts";
 import { resolveModel, type Resolved } from "../models/resolve.ts";
 import { BUILT, type Built } from "./basis.ts";
-import { bumpCard, closeOpenedErrand, m2Wire, summaryState, type TargetLineCode } from "./deliver.ts";
+import { bumpCard, m2Wire, summaryState, type TargetLineCode } from "./deliver.ts";
 import { cardVersion, endErrand, lockErrand, queueSummary } from "./store.ts";
 import type { EndCause, ErrandRow, LineCode, QueuedTurn, Side } from "./types.ts";
 
@@ -139,8 +139,8 @@ export async function askerAdmissible(
  * persona, D5's set, the running summary and a page of the thread together) and its output `reportOutputTokens` (at most the model's own). The pots
  * are read by the model's class (admission's `classOfCall` rule: a free-tier model the free allowance then the balance, a paid-tier one
  * the balance alone), beside everything A's other running runs hold (`readParts`, the run `o.runId` aside): `ok` while the step and the
- * page fit in that room (pool.ts `room`), else `points_self` — the caller then stops the thread with it (`stopByLimit(…, "points")`: A
- * reads `points_self`, B `peer_stopped`). A check, not a reservation: A's own chat can still spend the rest, and X's final is then refused
+ * page fit in that room (pool.ts `room`), else `points_self` — the caller (agents/port-impl.ts `begin`, the admission of X's step or
+ * extension: `stepHook`) then stops the thread with it (`stopByLimit(…, "points")`: A reads `points_self`, B `peer_stopped`). A check, not a reservation: A's own chat can still spend the rest, and X's final is then refused
  * (`no_summary`, 「让 {X} 总结一下」). On A's own provider key nothing is debited and nothing is checked → `ok`. As shipped (steps not built,
  * `o.built` absent: the constants) → `ok` with not one statement.
  */
@@ -215,17 +215,12 @@ export async function stopByLimit(t: Tx, errandId: string, cause: LimitCause, bu
     if (h.conversation_id !== null) await lockConversation(t, h.conversation_id);
     await lockAgents(t, [h.initiator_id, h.target_id]);
   }
-  const ended = await endErrand(t, errandId, "unavailable", { cause: s.cause, ...(s.side ? { side: s.side } : {}) });
-  if (ended === null || !m2Wire(built)) return ended;
-  if (s.a !== null) {
-    await t.query(
-      `update errand_deliveries d set code = $3 from errands e
-        where d.errand_id = $1 and e.id = d.errand_id and d.owner_id = e.owner_id and d.kind = 'line' and d.code = $2 and d.message_id is null`,
-      [errandId, s.m1, s.a],
-    );
-  }
-  await closeOpenedErrand(t, errandId, { line: s.b, built });
-  return ended;
+  // I3 step 6: the closing is the base action's (store.ts `endErrand` with `built`): A's line as `STOPS` words it, both finals owed, B's line.
+  return endErrand(t, errandId, "unavailable", {
+    cause: s.cause,
+    ...(s.side ? { side: s.side } : {}),
+    ...(m2Wire(built) ? { ...(s.a !== null ? { line: s.a } : {}), built, targetLine: s.b } : {}),
+  });
 }
 
 // ---------- Milestone 2 (S5; D12): 「让 {Agent} 总结一下」 — the owner's press of a final that could not be paid.

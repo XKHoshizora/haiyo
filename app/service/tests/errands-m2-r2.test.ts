@@ -54,9 +54,9 @@ const cleanJudge = (): ScriptedJudge => scriptedJudge().answer(() => ({ "reveals
 type Consulted = Array<{ runId: string; about: string }>;
 function rig(
   built: Built,
-  o: { gateway?: ScriptedGateway; judge?: Judge | null; db?: Db; consulted?: Consulted; tools?: boolean; routeAsked?: { n: number } } = {},
+  o: { gateway?: ScriptedGateway; judge?: Judge | null; db?: Db; consulted?: Consulted; tools?: boolean; routeAsked?: { n: number }; freeDailyMicro?: bigint } = {},
 ) {
-  const c = config();
+  const c = { ...config(), ...(o.freeDailyMicro !== undefined ? { freeDailyMicro: o.freeDailyMicro } : {}) };
   const consulted = o.consulted ?? [];
   const errands: ErrandsDeps = {
     ...errandsNotBuilt,
@@ -305,6 +305,21 @@ describe("R2 (D6): one snapshot, errand_basis, the checks outside the transactio
     expect([e.state, e.endReason, e.endCause]).toEqual(["ended", "unavailable", "judge"]);
     const lines = (await db.query<{ code: string }>("select code from errand_deliveries where errand_id = $1 and kind = 'line'", [st.errand.id])).rows.map((l) => l.code);
     expect(lines).toEqual(["privacy_spent", "peer_stopped"]); // (I3 step 4: B is told the thread stopped — never A's reason)
+  });
+
+  test("I3 step 6 (§5): A's pots do not cover the step and a final page → no call; the thread stops, A is told points_self, B peer_stopped", async () => {
+    const st = await stepReady("nopts");
+    const r = rig(LIFTED, { freeDailyMicro: 0n });
+    expect(await r.worker.runOnce()).toBe(true);
+    expect(r.gateway.calls.length).toBe(0);
+    const e = (await readErrand(db, st.errand.id))!;
+    expect([e.state, e.endReason, e.endCause]).toEqual(["ended", "unavailable", "money"]);
+    expect((await runsOf(st.errand.id)).map((x) => [x.status, x.error])).toEqual([["cancelled", "errand_ended"]]);
+    const lines = (await db.query<{ code: string }>("select code from errand_deliveries where errand_id = $1 and kind = 'line' order by code", [st.errand.id])).rows.map((l) => l.code);
+    expect(lines).toEqual(["peer_stopped", "points_self"]);
+    // Both finals are owed at the frozen endpoint (the closing); nothing of X's was posted in S.
+    expect((await db.query("select 1 from errand_obligations where errand_id = $1 and kind = 'final'", [st.errand.id])).rowCount).toBe(2);
+    expect(await xMessages(st.s, st.x)).toEqual([ALWAYS.opening]);
   });
 
   test("the basis moved during the call → nothing posted, regenerated ONCE free; moved again → a lost turn (the one retry spent)", async () => {
