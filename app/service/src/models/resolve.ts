@@ -74,7 +74,8 @@ export function providerRoute(model: RoutableModel, interfaces: ProviderInterfac
  * The saved key was not entered for the origin of the address a model would be called at (design §2, §12: interfaces.ts
  * `keyMaySend`), so nothing is called. A `KeyUnreadableError` too: every caller that cannot open a key already stops there
  * and calls nothing, and its owner's way out is the same — save the key again (for that address). A reply ends
- * `address_not_allowed` (agents/port-impl.ts). Says nothing of the key or the address.
+ * `address_not_allowed` (agents/port-impl.ts), an owner call (a persona draft, a memory call) is refused 400 `address_not_allowed`
+ * (metering/owner-call.ts). Says nothing of the key or the address.
  */
 export class KeyOriginError extends KeyUnreadableError {
   constructor() {
@@ -160,7 +161,8 @@ export function outputLimit(replyLimit: number, contextTokens: number, level: Re
  * called through the interface `providerRoute` gives it (`via`), at that interface's effective address, and its levels
  * are those `via` sends. A site model's upstream key is read from `process.env[apiKeyEnv]` now (configuration never
  * holds it); a provider's key is opened from the database (`loadProviderForCall`, which throws `KeyUnreadableError`
- * when `PROVIDER_KEY_SECRET` changed), and goes only to an origin it was entered for (`KeyOriginError` otherwise).
+ * when `PROVIDER_KEY_SECRET` changed — null instead when the model is not there to call anyway, `modelsUsable`: unavailable
+ * decides first), and goes only to an origin it was entered for (`KeyOriginError` otherwise).
  * Site and provider models share everything after this.
  *
  * The call is sized for the Agent's `reasoning` level (absent, as for a persona draft: `none`): its output limit is
@@ -209,7 +211,15 @@ export async function resolveModel(
     };
   }
 
-  const provider = await loadProviderForCall(q, agent.ownerId, choice.providerId, config.providerKeySecret);
+  let provider: Awaited<ReturnType<typeof loadProviderForCall>>;
+  try {
+    provider = await loadProviderForCall(q, agent.ownerId, choice.providerId, config.providerKeySecret);
+  } catch (err) {
+    // A model there is nothing to call on is that whatever its key (design §3: unavailable everywhere, as `modelsUsable` says):
+    // read without the key, nothing to call → null; else the key's own failure stands.
+    if (err instanceof KeyUnreadableError && !(await modelsUsable(q, config, agent.ownerId, [choice]))[0]) return null;
+    throw err;
+  }
   const listed = provider ? listedOn(provider.models, choice.model) : undefined;
   if (!provider || !listed) return null;
   // The interface it is called through and that interface's address (design §3); none: unavailable, nothing to call.

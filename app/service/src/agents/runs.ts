@@ -40,10 +40,10 @@ export type RunStatus = (typeof RUN_STATUSES)[number];
 
 /**
  * Errors after which trying again unchanged does not help (the key, the address, the Agent itself, a context too small
- * for the persona: the owner must change something first). A model that is gone (`model_gone`) is `retryable`'s own
+ * for the persona, a model its interface does not serve — design 2026-12-04 §7: the owner must change something first). A model that is gone (`model_gone`) is `retryable`'s own
  * case: it follows the Agent's model as it is now.
  */
-const NOT_RETRYABLE: ReadonlySet<string> = new Set(["provider_rejected", "address_not_allowed", "agent_deleted", "context_too_small"]);
+const NOT_RETRYABLE: ReadonlySet<string> = new Set(["provider_rejected", "address_not_allowed", "agent_deleted", "context_too_small", "model_refused"]);
 
 /**
  * The one rule of `retryable` (README "Run"): the run failed, trying it again as it is may work (not after an error of
@@ -2138,6 +2138,7 @@ interface FailedRun {
   triggered_by: TriggeredBy;
   asker_ids: string[] | null;
   whisper_id: string | null;
+  error: string | null;
   /** Its origin (`origin_seq`: agents/origin.ts), stated as it was made: a reply nobody asked for, or a 重试 of one; else null. */
   origin_seq: string | null;
   /**
@@ -2161,7 +2162,8 @@ interface FailedRun {
  * writing again); 409 `agent_deleted` / `agent_paused`; 409 `busy_run` while the Agent has a reply queued or running there; 400
  * `invalid_request` when the run did not fail, it is from before the Agent's current stay in the group, or the Agent has no model;
  * 409 `nothing_to_retry` (the web's quiet answer: the failure is closed) when a later run took it on since or no call of it is left; 409 `model_gone` while its model is not there to call (`retryable`'s rule); 409
- * `stale_whisper` for a told reply whose whisper reads open no more; 429 over the owner's own `agentRunsPerMinute`.
+ * `stale_whisper` for a told reply whose whisper reads open no more; 409 `model_refused` for a run its model's interface refused;
+ * 429 over the owner's own `agentRunsPerMinute`.
  */
 export async function retryRun(
   t: Tx,
@@ -2203,6 +2205,9 @@ export async function retryRun(
   if (place === "group" && (joinedSeq === null || covers <= joinedSeq)) throw new AppError(400, "invalid_request");
   // A later reply took it on (retried, its calls answered): nothing of it is left to answer — the quiet answer (T2 fix 2, R6).
   if (failed.taken) throw new AppError(409, "nothing_to_retry");
+  // Its model's upstream does not serve it on the interface it was called through (design 2026-12-04 §7): a permanent refusal is never
+  // tried again as it was. The run does not record its route, so a change of model or interface cannot be told here: the owner writes again.
+  if (failed.error === "model_refused") throw new AppError(409, "model_refused");
   // What it answered that still stands (`standingSeqs`); with nothing left there is nothing to answer again. A told reply and a
   // reply nobody asked for (or a 重试 of one) answer no call: it is made again from its origin, answering none (T2 fix 1, F10).
   const zeroCall = failed.whisper_id !== null || failed.origin_seq !== null;
@@ -2236,7 +2241,7 @@ export async function retryRun(
 /** Run `runId` as a 重试 reads it (`retryRun`), locked; null when there is none. */
 async function failedRunOf(t: Tx, runId: string): Promise<FailedRun | null> {
   const { rows } = await t.query<FailedRun>(
-    `select r.id, r.status, r.covers_seq::text as covers, r.triggered_by, r.asker_ids, r.whisper_id, r.origin_seq::text as origin_seq,
+    `select r.id, r.status, r.covers_seq::text as covers, r.triggered_by, r.asker_ids, r.whisper_id, r.error, r.origin_seq::text as origin_seq,
             exists (select 1 from agent_runs x
                      where x.agent_id = r.agent_id and x.conversation_id = r.conversation_id and x.purpose = 'reply' and x.id <> r.id
                        and (x.created_at, x.id) > (r.created_at, r.id)

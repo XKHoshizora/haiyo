@@ -311,7 +311,10 @@ export async function assertModelChoice(
     listed = site.reasoning;
     protocol = site.protocol;
   } else {
-    // Locked `for key share` (in the caller's transaction): a concurrent delete of the provider waits or has happened.
+    // Locked `for key share` (in the caller's transaction): a concurrent delete of the provider waits or has happened. The lock is
+    // taken first, in a statement of its own, and the models and interfaces read after it in a new one (a new snapshot under read
+    // committed): a save that waited behind an edit routes the model by what that edit wrote, never by the interfaces it removed.
+    await q.query("select 1 from providers where id = $1 and owner_id = $2 for key share", [model.providerId, ownerId]);
     const provider = await lockProviderModels(q, ownerId, model.providerId);
     const entry = provider?.models.find((m) => m.name === model.model);
     // Through the interface it is called through (design §3); one no interface can call (unavailable) is no choice.
