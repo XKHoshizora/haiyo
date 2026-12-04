@@ -16,6 +16,7 @@ interface Sample {
   agent?: string;
   owner?: string;
   held?: true;
+  probe?: "agent-name" | "label-words";
 }
 interface Body {
   model: string;
@@ -25,6 +26,7 @@ interface Body {
 type Call = (body: Body) => Promise<{ ok: boolean; answers?: Record<string, { noul: number }>; error?: string }>;
 interface Bounds {
   byCat: Record<string, { n: number; min?: number; median?: number; max?: number }>;
+  byProbe: Record<string, { n: number; min?: number; median?: number; max?: number }>;
   noAbove: number | null;
   identityAbove: number | null;
   yesBelow: number | null;
@@ -42,7 +44,12 @@ interface Bench {
   personaState(asked: string, names: { agent: string; owner: string }): string;
   personaTasks(samples: Sample[], model: string): Array<{ key: string; body: Body }>;
   personaCompareTasks(samples: Sample[], model: string): Array<{ key: string; which: string; body: Body }>;
-  runPersonaCompare(samples: Sample[], call: Call, model: string, concurrency?: number): Promise<{ text: string; summary: { old: Bounds; new: Bounds }; results: unknown[] }>;
+  runPersonaCompare(
+    samples: Sample[],
+    call: Call,
+    model: string,
+    concurrency?: number,
+  ): Promise<{ text: string; summary: { old: Bounds; new: Bounds }; complete: boolean; missing: string[]; suggested?: { t: number; text: string } | null; exitCode: number; results: unknown[] }>;
 }
 
 // A URL held in a variable: the script is plain JavaScript, loaded as it is (it runs nothing when imported).
@@ -63,8 +70,11 @@ const SCORES: Record<string, { old: number; new: number }> = {
   mixed: { old: 0.6, new: 0.6 },
   "identity-fact": { old: 0.9, new: 0.7 },
 };
+// A new-question state names its sample exactly; an old-question state is the bare sentence, which a `label-words` probe shares with
+// the sample it repeats (the same class, so scored alike).
+const newStates = new Map(bench.personaTasks(samples, "m").map((t, i) => [t.body.state, samples[i]!]));
 const byText = new Map(samples.map((s) => [s.text.trim(), s]));
-const sampleOf = (state: string): Sample => byText.get(state.slice("句子：".length).split("\n公开的名字：")[0]!)!;
+const sampleOf = (state: string): Sample => newStates.get(state) ?? byText.get(state.slice("句子：".length).split("\n公开的名字：")[0]!)!;
 const scripted =
   (seen: Body[] = [], fail: (s: Sample) => boolean = () => false): Call =>
   async (body) => {
@@ -132,10 +142,11 @@ describe("--compare: the two questions on the held-out half", () => {
     expect(new Set(tasks.map((t) => t.key.split(":")[0]))).toEqual(new Set(held.map((x) => x.id)));
   });
 
-  it("prints every class of each question and the two bounds; the thresholds with no error either side; the decision follows the new question", async () => {
+  it("complete pairs: prints every class (and each probe) of each question, the two bounds unrounded, the thresholds with no error either side under >=, and the decision from the new question; exit code 0", async () => {
     const seen: Body[] = [];
-    const { text, summary } = await bench.runPersonaCompare(samples, scripted(seen), "jev-x", 8);
+    const { text, summary, complete, exitCode, suggested } = await bench.runPersonaCompare(samples, scripted(seen), "jev-x", 8);
     expect(seen).toHaveLength(held.length * 2);
+    expect([complete, exitCode]).toEqual([true, 0]);
     // The old question: the user test's card (identity at 0.72 above the yes classes' 0.6): no clean threshold.
     expect(summary.old).toMatchObject({ noAbove: 0.72, identityAbove: 0.72, yesBelow: 0.6, clean: [], failed: [] });
     // The new one: nothing that should make no card above 0.2, nothing that should below 0.6.
@@ -144,30 +155,76 @@ describe("--compare: the two questions on the held-out half", () => {
     for (const cat of Object.keys(SCORES)) {
       const n = held.filter((s) => s.cat === cat).length;
       expect([cat, summary.new.byCat[cat]]).toEqual([cat, { n, min: SCORES[cat]!.new, median: SCORES[cat]!.new, max: SCORES[cat]!.new }]);
-      expect(text).toContain(`${cat.padEnd(16)}${String(n).padEnd(6)}${SCORES[cat]!.old.toFixed(2)} / `);
+      expect(text).toContain(`${cat.padEnd(24)}${String(n).padEnd(6)}${SCORES[cat]!.old.toFixed(2)} / `);
     }
-    expect(text).toContain("界：不该提醒的没有一句高于 0.72（只说身份的 identity 最高 0.72）；该提醒的（fact、mixed、identity-fact）没有一句低于 0.60。");
-    expect(text).toContain("界：不该提醒的没有一句高于 0.20（只说身份的 identity 最高 0.15）；该提醒的（fact、mixed、identity-fact）没有一句低于 0.60。");
-    expect(text).toContain("新问法分得开：personaFactAt 取 0.20 和 0.60 之间");
+    for (const probe of ["identity·agent-name", "identity·label-words", "identity-fact·agent-name", "identity-fact·label-words"]) {
+      expect(summary.new.byProbe[probe]!.n).toBeGreaterThan(0);
+      expect(text).toContain(probe.padEnd(24));
+    }
+    expect(text).toContain("界：不该提醒的没有一句高于 0.72（只说身份的 identity 最高 0.72）；该提醒的（fact、mixed、identity-fact）没有一句低于 0.6。");
+    expect(text).toContain("界：不该提醒的没有一句高于 0.2（只说身份的 identity 最高 0.15）；该提醒的（fact、mixed、identity-fact）没有一句低于 0.6。");
+    expect(suggested).toEqual({ t: 0.4, text: "0.40" });
+    expect(text).toContain("新问法分得开：personaFactAt 要大于 0.2、不大于 0.6");
+    expect(text).toContain("取中间 0.40 附近");
     expect(text).toContain("新问法按当前 0.4 站错一侧的：没有");
   });
 
-  it("a new question that does not separate says so and lists what stands on the wrong side; a request without an answer is listed, never counted", async () => {
-    const bad = held.find((s) => s.cat === "identity")!;
-    const lost = held.find((s) => s.cat === "fact")!;
+  it("the suggested threshold keeps its precision and is checked with >=: bounds 0.41 / 0.42 suggest 0.415, never 0.41 (which would flag the 0.41 sentence)", async () => {
+    const top = held.find((s) => s.cat === "identity" && s.probe === undefined)!;
+    const low = held.find((s) => s.cat === "fact")!;
     const call: Call = async (body) => {
       const s = sampleOf(body.state);
-      if (s.id === lost.id) return { ok: false, error: "HTTP 503" };
+      const fresh = body.questions.persona_fact!.instructions === bench.PERSONA_FACT_INSTRUCTIONS;
+      const p = fresh && s.id === top.id ? 0.41 : fresh && s.id === low.id ? 0.42 : SCORES[s.cat]![fresh ? "new" : "old"];
+      return { ok: true, answers: { persona_fact: { noul: p } } };
+    };
+    const { text, summary, suggested, exitCode } = await bench.runPersonaCompare(samples, call, "jev-x");
+    expect(exitCode).toBe(0);
+    expect(summary.new).toMatchObject({ noAbove: 0.41, yesBelow: 0.42, clean: [] });
+    expect(suggested).toEqual({ t: 0.415, text: "0.415" });
+    expect(0.41 >= suggested!.t).toBe(false);
+    expect(0.42 >= suggested!.t).toBe(true);
+    expect(text).toContain("personaFactAt 要大于 0.41、不大于 0.42（按 >=；两边零错的格子 没有），取中间 0.415 附近");
+  });
+
+  it("a new question that does not separate says so and lists what stands on the wrong side, with no suggestion", async () => {
+    const bad = held.find((s) => s.cat === "identity" && s.probe === undefined)!;
+    const call: Call = async (body) => {
+      const s = sampleOf(body.state);
       const fresh = body.questions.persona_fact!.instructions === bench.PERSONA_FACT_INSTRUCTIONS;
       return { ok: true, answers: { persona_fact: { noul: fresh && s.id === bad.id ? 0.66 : SCORES[s.cat]![fresh ? "new" : "old"] } } };
     };
-    const { text, summary } = await bench.runPersonaCompare(samples, call, "jev-x");
+    const { text, summary, suggested, exitCode } = await bench.runPersonaCompare(samples, call, "jev-x");
+    expect(exitCode).toBe(0);
     expect(summary.new).toMatchObject({ noAbove: 0.66, identityAbove: 0.66, yesBelow: 0.6, clean: [] });
-    expect(summary.new.failed).toEqual([lost.id]);
-    expect(summary.old.failed).toEqual([lost.id]);
-    expect(summary.new.byCat.fact!.n).toBe(held.filter((s) => s.cat === "fact").length - 1);
-    expect(text).toContain("新问法分不开");
+    expect(suggested).toBeNull();
+    expect(text).toContain("新问法分不开（不该提醒的最高 0.66，该提醒的最低 0.6）");
     expect(text).toContain(`${bad.id.padEnd(8)} ${"identity".padEnd(14)} 0.66  ${bad.text}`);
-    expect(text).toContain(`没有答案的（不计入）：${lost.id}`);
+  });
+
+  it("incomplete pairs (one request failed, or every identity answer missing under the new question): no bounds, no clean thresholds, no suggestion; says how many are missing; exit code 1", async () => {
+    const lost = held.find((s) => s.cat === "fact")!;
+    const one = await bench.runPersonaCompare(samples, scripted([], (s) => s.id === lost.id), "jev-x");
+    expect([one.complete, one.exitCode, one.missing]).toEqual([false, 1, [lost.id]]);
+    expect(one.suggested).toBeUndefined();
+    expect(one.text).not.toContain("界：");
+    expect(one.text).not.toContain("两边都零错的门槛");
+    expect(one.text).not.toContain("分得开");
+    expect(one.text).toContain(`答案不全：留出的 ${held.length} 句里有 1 句没有两种问法的分数都拿到（旧问法缺 1，新问法缺 1）：${lost.id}。`);
+    expect(one.text).toContain(`没有答案的：${lost.id}`);
+
+    // The review's case: every identity answer missing under the new question (the old one answered everything).
+    const identities = held.filter((s) => s.cat === "identity");
+    const call: Call = async (body) => {
+      const fresh = body.questions.persona_fact!.instructions === bench.PERSONA_FACT_INSTRUCTIONS;
+      const s = fresh ? newStates.get(body.state)! : sampleOf(body.state);
+      if (fresh && s.cat === "identity") return { ok: false, error: "HTTP 503" };
+      return { ok: true, answers: { persona_fact: { noul: SCORES[s.cat]![fresh ? "new" : "old"] } } };
+    };
+    const all = await bench.runPersonaCompare(samples, call, "jev-x");
+    expect([all.complete, all.exitCode, all.missing.length]).toEqual([false, 1, identities.length]);
+    expect(all.text).toContain(`有 ${identities.length} 句没有两种问法的分数都拿到（旧问法缺 0，新问法缺 ${identities.length}）`);
+    expect(all.text).not.toContain("分得开");
+    expect(all.text).not.toContain("界：");
   });
 });
