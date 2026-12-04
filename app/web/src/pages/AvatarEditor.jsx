@@ -14,7 +14,7 @@ import { useAction } from "./useAction.js";
  *   shown in the dialog when it fails (the dialog stays), `doneText` toasted when it worked. My own avatar, an existing
  *   Agent's, a group's.
  * - With `onPick(file | null)` instead: the saved crop is only held (and shown), for the page to send later (an Agent's,
- *   once it exists). `disabled` while the page is busy.
+ *   once it exists); nothing can be stored yet, so the dialog's button says 确定, not 保存. `disabled` while the page is busy.
  * - `onRemove()` (a promise): adds a 移除 button that takes the avatar away (a group's); `canRemove` false hides it while
  *   there is none.
  * `id`: whose avatar shows while nothing is held (null: the blank one of an Agent not created yet); `current` shows
@@ -122,10 +122,12 @@ export function AvatarEditor({
   };
   const browse = () => inputRef.current?.click();
 
-  // The first button is one element in every state (its label changes), so the dialog's focus return always finds it.
+  // The first button is one element in every state (its label changes), so the dialog's focus return always finds it. It is not
+  // disabled while the dialog stores the avatar: the page is inert under the dialog then, and the dialog's own closing commit is
+  // what puts the focus back — a button disabled in it could not take the focus, and the focus would fall to the page's heading.
   const buttons = (
     <>
-      <Btn ref={browseRef} disabled={holding ? disabled : busy !== null} onClick={browse}>
+      <Btn ref={browseRef} disabled={holding ? disabled : busy === "remove"} onClick={browse}>
         {holding ? (held ? "换一张" : "选择头像") : "更换头像"}
       </Btn>
       {/* Not "取消": the form around it has its own. */}
@@ -154,7 +156,18 @@ export function AvatarEditor({
         {error || hint || (holding ? `${limits}不选择则使用默认头像。` : limits)}
       </p>
       {/* In the body, not inside a form around this (Enter on the slider would submit it). */}
-      {picked && createPortal(<AvatarDialog key={picked.name + picked.size + picked.lastModified} file={picked} onCancel={() => setPicked(null)} onSave={take} />, document.body)}
+      {picked &&
+        createPortal(
+          <AvatarDialog
+            key={picked.name + picked.size + picked.lastModified}
+            file={picked}
+            onCancel={() => setPicked(null)}
+            onSave={take}
+            saveLabel={holding ? "确定" : "保存"}
+            savingLabel={holding ? "确定" : "保存中…"}
+          />,
+          document.body,
+        )}
     </div>
   );
 }
