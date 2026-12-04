@@ -690,7 +690,7 @@ describe("calibrate-errands --check", () => {
       // The post about the pharmacy: it asks where the pharmacy is, so the window before it must hold that question and its answer.
       const pharmacy = rows.filter((x) => x.next === "circles" && x.text.includes("药店"));
       expect(pharmacy).toHaveLength(1);
-      const [p] = pharmacy;
+      const p = pharmacy[0]!;
       expect(p.previous.filter((m) => m.includes("药店在哪里")), p.text).toHaveLength(1);
       expect(p.previous.some((m) => m.includes("东门")), p.text).toBe(true);
       expect(p.text).toContain("药店在哪里");
