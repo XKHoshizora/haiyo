@@ -953,7 +953,7 @@ describe("R1 fix round 2: a report obligation goes only with its post or a recor
     const r = rig(LIFTED);
     expect(await r.worker.runOnce()).toBe(true);
     expect(r.gateway.calls.length).toBe(0);
-    expect((await linesOf(t0.errand.id)).map((l) => l.code).sort()).toEqual(["done_b", "no_summary", "points_self"]); // (I3 step 4: B's closing line, written by the settling)
+    expect((await linesOf(t0.errand.id)).map((l) => l.code).sort()).toEqual(["done", "done_b", "no_summary", "points_self"]); // (I3 step 4: B's closing line, written by the settling)
     // The late one was queued behind the refusal; it is written with B's words.
     await withModel([t0.x], FAST);
     r.gateway.reply("后来对方说周日更好。");

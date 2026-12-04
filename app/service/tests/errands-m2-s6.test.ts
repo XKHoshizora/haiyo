@@ -267,8 +267,7 @@ describe("S6: due turns by effectiveTurns and the counters, lifted", () => {
     expect((await stateOf(s.errand.id)).state).toBe("open");
   });
 
-  // I3 step 1: red since the lanes joined — the closing becomes one system in steps 3–4 (errm2-I3-design.md); the mark goes with the step that turns it.
-  test.fails("a side's fuse at turnsPerSide: settled by the fuse — fuse turns, A and B read fuse_turns, both finals owed, no answer queued", async () => {
+  test("a side's fuse at turnsPerSide: settled by the fuse — fuse turns, A and B read fuse_turns, both finals owed, no answer queued", async () => {
     const s = await due("unsure_run = 0");
     // X's fuse at 20 (its interims, extensions and A's words in S count too), Y's turn due.
     await db.query("update errands set initiator_fuse = 20 where id = $1", [s.errand.id]);
@@ -458,8 +457,7 @@ async function due20(): Promise<SeededErrand & { s: string }> {
 }
 
 describe("fix round 1 #9: A's closing counted consistently on delivery and crash replay", () => {
-  // I3 step 1: red since the lanes joined — the closing becomes one system in steps 3–4 (errm2-I3-design.md); the mark goes with the step that turns it.
-  test.fails("fuse_turns, fuse_hours and provisional settlements count errand_ended once for A (never for B's copy) even after K4 drops done", async () => {
+  test("fuse_turns, fuse_hours and provisional settlements count errand_ended once for A (never for B's copy) even after K4 drops done", async () => {
     const fuse = await due20();
     await db.tx(async (t) => {
       await addReport(t, { errandId: fuse.errand.id, side: "initiator", kind: "final", text: "（总结）" });

@@ -5,7 +5,7 @@ import { exactTs } from "../memory/write.ts";
 import { handleOf } from "../principals/store.ts";
 import { closedBySubject } from "../social/reach.ts";
 import { BUILT, clampParams, heldBackSql, type Built, type QueueClamp } from "./basis.ts";
-import { closeOpenedErrand, type TargetLineCode } from "./deliver.ts";
+import { CLOSING, closeOpenedErrand, type TargetLineCode } from "./deliver.ts";
 import type {
   CounterChange,
   DeliveryKind,
@@ -744,6 +744,15 @@ export async function settleErrand(
   // or done) unless the caller names it.
   if (o.built) {
     const line: TargetLineCode = o.fuse === "turns" ? "fuse_turns" : o.fuse === "hours" ? "fuse_hours" : o.provisional === true ? "provisional_b" : "done_b";
+    // A's closing line by how the thread settled, written here and held until X's final or its refusal (one line a side: the final's
+    // post adds no `done` beside it, `addReport`). For an errand that opened only (as the closing).
+    const a: LineCode = o.fuse === "turns" ? "fuse_turns" : o.fuse === "hours" ? "fuse_hours" : o.provisional === true ? "provisional" : "done";
+    await t.query(
+      `insert into errand_deliveries (errand_id, owner_id, agent_id, kind, code, n)
+       select e.id, e.owner_id, e.initiator_id, 'line', $2, 0 from errands e where e.id = $1 and e.opened_at is not null
+       on conflict (errand_id, owner_id, kind, code, n) do nothing`,
+      [id, a],
+    );
     await closeOpenedErrand(t, id, { line: o.targetLine !== undefined ? o.targetLine : line, built: o.built });
   }
   return true;
@@ -805,7 +814,16 @@ export async function addReport(t: Tx, r: { errandId: string; side: Side; kind: 
     [r.errandId],
   );
   const to = who.rows[0]!;
-  await addDelivery(t, { errandId: r.errandId, ownerId: to.owner_id, agentId: to.agent_id, kind: "report", code: s, n, reportId: inserted.rows[0]!.id });  if (r.kind === "final" && s === "initiator") await addDelivery(t, { errandId: r.errandId, ownerId: to.owner_id, agentId: to.agent_id, kind: "line", code: "done" });
+  await addDelivery(t, { errandId: r.errandId, ownerId: to.owner_id, agentId: to.agent_id, kind: "report", code: s, n, reportId: inserted.rows[0]!.id });
+  if (r.kind === "final" && s === "initiator") {
+    // Milestone 1: the `done` line with X's final. I3 step 4 (one line a side): once reports go by obligation the thread's closing wrote
+    // A's line already (the ending's, or the settling's by how it settled) — `done` is added only for an errand that has none (closed
+    // while clamped).
+    const closed =
+      r.byObligation === true &&
+      ((await t.query("select 1 from errand_deliveries where errand_id = $1 and owner_id = $2 and kind = 'line' and code = any($3::text[]) limit 1", [r.errandId, to.owner_id, [...CLOSING]])).rowCount ?? 0) > 0;
+    if (!closed) await addDelivery(t, { errandId: r.errandId, ownerId: to.owner_id, agentId: to.agent_id, kind: "line", code: "done" });
+  }
   return { n };
 }
 

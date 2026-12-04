@@ -189,7 +189,7 @@ describe("R3 (D2): the route's outcome and counters in the claim; continuation (
     const e = await errandOf(th.errand.id);
     expect([e.state, e.provisional, e.fuse, e.targetConsults, e.consulting]).toEqual(["done", true, null, 2, null]);
     // (I3 step 4: the settling closes the thread — B's closing line, held until Y's final; both finals queued.)
-    expect((await linesOf(th.errand.id)).map((l) => l.code)).toEqual(["provisional_b"]);
+    expect((await linesOf(th.errand.id)).map((l) => l.code).sort()).toEqual(["provisional", "provisional_b"]);
     expect(await queuedOf(th.errand.id)).toEqual([["report", "final"]]);
     expect(turnOf(p)?.thread).toEqual({ outcome: "provisional", x: 1, y: 1 });
     // X's consultation outstanding; Y's confident reply that consults nobody leaves it as it is.
