@@ -26,6 +26,9 @@
 //        no network. The route bench's own labels against a second labeller's file {id, next, consults} (default
 //        calibration/errand-route.labels-second.jsonl): the disagreements, never adjudicated, are written to
 //        calibration/errand-route.disputed.jsonl (or --out) and reported per class; a class losing more than 15 % is named.
+//        Both steps run while the bench is being replenished (an item wrong in itself still stops them): they say what is
+//        over or under the table's sizes and never refuse for a size; only --check and --measure hold the bench to
+//        360 items, exactly 180 held out and 20 a class, disputed items left out of both halves.
 //   JUDGE_URL=... JUDGE_KEY=... [JUDGE_MODEL=jev-latest] node scripts/calibrate-errands.mjs --measure <intent|vault|reveals|route>
 //        [--heldout] [--concurrency <n>] [--json <path>] [--dry-run]
 //        asks the judgement model in the production form and writes docs/acceptance/errands/calibration.md: per threshold
@@ -624,8 +627,12 @@ function classesFileErrors(spec, p) {
   return []
 }
 
-/** The checks of one bench file: `{ status: 'missing' | 'checked', errors, summary }`. */
-function checkBench(bench, spec, classes, p, handles) {
+/**
+ * The checks of one bench file: `{ status: 'missing' | 'checked', errors, notes, summary, units, labels }`. `sizes`:
+ * `'enforce'` (the default) makes the sizes errors; `'note'` leaves them out of the errors and returns them as `notes`
+ * (`--labels`, `--compare`: the steps that must run while the bench is being replenished).
+ */
+function checkBench(bench, spec, classes, p, handles, { sizes = 'enforce' } = {}) {
   const path = join(p.cal, spec.file)
   const errors = bench === 'route' ? classesFileErrors(spec, p) : []
   if (!existsSync(path)) return { status: 'missing', errors, summary: '' }
@@ -682,27 +689,35 @@ function checkBench(bench, spec, classes, p, handles) {
     const held = handlesIn(stringsOf(v), handles)
     if (held.length) errors.push(err(RULE.handle, `${at}：用了测试数据里的 handle ${held.join(', ')}`))
   }
-  for (const c of spec.classes) if (!c.property && counts.get(c.key) === 0) errors.push(err(RULE.cls, `缺少类别 ${c.key}（${c.description}）`))
-
   const units = rows.map((r) => r.v).filter(isObj)
   // The route bench: its blind labels first — an item the two labellers disagree on is in neither half, so the sizes are
   // counted without it, and a half it leaves short is replenished before anything is measured.
   const labels = bench === 'route' ? labelsCheck(spec, units, p) : null
-  const disputed = labels !== null && labels.status === 'checked' && labels.errors.length === 0 ? labels.disputed : null
+  // Which items are disputed is known as soon as the second labeller's file is sound, whatever the disputed file on disk
+  // says. Enforcing (`--check`, `--measure`) counts the sizes without them only when the labels are sound all round (that
+  // file included); saying (`--labels`, `--compare`, while the bench is being replenished) counts without them whenever
+  // the label file is sound.
+  const disputed = labels === null || labels.status !== 'checked' || labels.disputed === null ? null : sizes === 'note' || labels.errors.length === 0 ? labels.disputed : null
   const counted = disputed === null ? units : units.filter((v) => !disputed.has(itemId(v)))
-  const sizes = sizeErrors(bench, spec, counted, counts, disputed !== null)
-  errors.push(...sizes.errors)
-  return { status: 'checked', errors, summary: sizes.summary, units, labels }
+  const sizesOf = sizeErrors(bench, spec, counted, counts, disputed !== null)
+  // `sizes: 'enforce'` (the default): the sizes are errors. `'note'`: they are said, not enforced — the two steps that
+  // must run while the bench is being replenished.
+  if (sizes === 'enforce') errors.push(...sizesOf.errors)
+  const notes = sizes === 'note' ? sizeNotes(units, labels, sizesOf.notes) : []
+  return { status: 'checked', errors, notes, summary: sizesOf.summary, units, labels }
 }
 
 /**
- * A bench's sizes and halves, over the units that count: `{ errors, summary }`. `withoutDisputed`: the units counted are
- * the undisputed ones (the route bench, once its second labeller's file is there).
+ * A bench's sizes and halves, over the units that count: `{ errors, summary, notes }`. `withoutDisputed`: the units counted
+ * are the undisputed ones (the route bench, once its second labeller's file is there). `notes` say what is over or under,
+ * one line each, for the steps that run while the bench is being replenished.
  */
 function sizeErrors(bench, spec, units, counts, withoutDisputed = false) {
   const errors = []
+  const notes = []
   const held = units.filter((v) => v.heldout === true).length
   const left = withoutDisputed ? '有分歧的样本不计入：' : ''
+  const under = (n, min) => `现在 ${n} 条，还差 ${min - n} 条`
   let summary
   if (bench === 'reveals') {
     const truePairs = units.reduce((s, v) => s + (Array.isArray(v.items) ? v.items.filter((it) => it?.reveals === true).length : 0), 0)
@@ -711,20 +726,37 @@ function sizeErrors(bench, spec, units, counts, withoutDisputed = false) {
     if (Math.abs(2 * held - units.length) > 1) errors.push(err(RULE.heldout, `留出要按 opening 留一半：${units.length} 个里留出 ${held} 个`))
     summary = `${units.length} 个 opening（留出 ${held}），true 配对 ${truePairs}`
   } else {
-    if (units.length < spec.minItems) errors.push(err(RULE.size, `${left}要至少 ${spec.minItems} 条，这里 ${units.length} 条`))
+    if (units.length < spec.minItems) {
+      errors.push(err(RULE.size, `${left}要至少 ${spec.minItems} 条，这里 ${units.length} 条`))
+      notes.push(`要至少 ${spec.minItems} 条：${under(units.length, spec.minItems)}`)
+    }
     if (bench === 'route') {
       // Exactly the table's number: the plan's bounds are written on it (2 / 180, 8 / 180 …), so a half of another size is another bench.
-      if (held !== spec.minHeldOut) errors.push(err(RULE.heldout, `${left}留出要正好 ${spec.minHeldOut} 条（上限是按 ${spec.minHeldOut} 条写的），这里 ${held} 条：补样本，每条新样本都要第二位标注者标`))
+      if (held !== spec.minHeldOut) {
+        errors.push(err(RULE.heldout, `${left}留出要正好 ${spec.minHeldOut} 条（上限是按 ${spec.minHeldOut} 条写的），这里 ${held} 条：补样本，每条新样本都要第二位标注者标`))
+        notes.push(`留出要正好 ${spec.minHeldOut} 条：现在 ${held} 条，${held < spec.minHeldOut ? `还差 ${spec.minHeldOut - held} 条` : `多 ${held - spec.minHeldOut} 条`}`)
+      }
     } else if (held < spec.minHeldOut) errors.push(err(RULE.heldout, `留出要至少 ${spec.minHeldOut} 条，这里 ${held} 条`))
     summary = `${units.length} 条（留出 ${held}）`
   }
+  // Every class is there (counted over the whole file, whatever the units that count).
+  for (const c of spec.classes) {
+    if (c.property || counts.get(c.key) !== 0) continue
+    errors.push(err(RULE.cls, `缺少类别 ${c.key}（${c.description}）`))
+    notes.push(`缺少类别 ${c.key}`)
+  }
   if (bench === 'route') {
-    // Every class: its size, and both halves.
+    // Every class has its size, and both halves.
     for (const c of spec.classes) {
       const mine = units.filter((v) => v.class === c.key)
       const heldOf = mine.filter((v) => v.heldout === true).length
-      if (mine.length < spec.minPerClass) errors.push(err(RULE.size, `${left}类别 ${c.key} 要至少 ${spec.minPerClass} 条，这里 ${mine.length} 条`))
-      else if (heldOf === 0 || heldOf === mine.length) errors.push(err(RULE.heldout, `${left}类别 ${c.key} 要同时有留出和调门槛两部分：${mine.length} 条里留出 ${heldOf} 条`))
+      if (mine.length < spec.minPerClass) {
+        errors.push(err(RULE.size, `${left}类别 ${c.key} 要至少 ${spec.minPerClass} 条，这里 ${mine.length} 条`))
+        notes.push(`类别 ${c.key} 要至少 ${spec.minPerClass} 条：${under(mine.length, spec.minPerClass)}`)
+      } else if (heldOf === 0 || heldOf === mine.length) {
+        errors.push(err(RULE.heldout, `${left}类别 ${c.key} 要同时有留出和调门槛两部分：${mine.length} 条里留出 ${heldOf} 条`))
+        notes.push(`类别 ${c.key} 还缺${heldOf === 0 ? '留出' : '调门槛'}的那一半（${mine.length} 条里留出 ${heldOf} 条）`)
+      }
     }
     // The posts are in Chinese, Japanese and English, as the other benches are.
     const langs = { zh: 0, ja: 0, en: 0 }
@@ -733,13 +765,37 @@ function sizeErrors(bench, spec, units, counts, withoutDisputed = false) {
       if (l) langs[l]++
     }
     for (const [l, name] of [['zh', '中文'], ['ja', '日文'], ['en', '英文']]) {
-      if (langs[l] < spec.minPerLanguage) errors.push(err(RULE.language, `${left}text 是${name}的样本要至少 ${spec.minPerLanguage} 条，这里 ${langs[l]} 条`))
+      if (langs[l] < spec.minPerLanguage) {
+        errors.push(err(RULE.language, `${left}text 是${name}的样本要至少 ${spec.minPerLanguage} 条，这里 ${langs[l]} 条`))
+        notes.push(`text 是${name}的样本要至少 ${spec.minPerLanguage} 条：${under(langs[l], spec.minPerLanguage)}`)
+      }
     }
     summary += `；语言：中文 ${langs.zh}，日文 ${langs.ja}，英文 ${langs.en}`
   }
-  if (held === units.length && units.length > 0) errors.push(err(RULE.heldout, '全部是留出的，没有调门槛用的部分'))
+  if (held === units.length && units.length > 0) {
+    errors.push(err(RULE.heldout, '全部是留出的，没有调门槛用的部分'))
+    notes.push('全部是留出的，没有调门槛用的部分')
+  }
   summary += '；各类别：' + [...counts].map(([k, c]) => `${k} ${c}`).join('，')
-  return { errors, summary }
+  return { errors, summary, notes }
+}
+
+/**
+ * What `--labels` and `--compare` say of the sizes while the bench is being replenished (they run; they do not enforce):
+ * the candidates, what the disputed items leave of them, and what is over or under the table.
+ */
+function sizeNotes(units, labels, off) {
+  const held = units.filter((v) => v.heldout === true).length
+  let head = `候选 ${units.length} 条（留出 ${held}）`
+  if (labels.status === 'checked') {
+    if (labels.disputed === null) head += '；第二位标注者的标注还不全，先不扣有分歧的样本'
+    else {
+      const d = labels.disputed
+      const heldDisputed = units.filter((v) => v.heldout === true && d.has(itemId(v))).length
+      head += `；有分歧的 ${d.size} 条不计入：${units.length - d.size} 条（留出 ${held - heldDisputed}）`
+    }
+  }
+  return [`注意（样本还在补，这一步不拦；大小以 --check 和 --measure 为准）：${head}。`, ...off.map((n) => `  - ${n}`), ...(off.length === 0 ? ['  - 大小都在表里。'] : [])]
 }
 
 /** `value` as a string literal in each quoting style. */
@@ -889,15 +945,19 @@ function loadClasses(p) {
 
 // ---------- the route bench's blind labels (J1, §2): the second labeller's file, the disputed file
 
-/** The route bench's items, in file order, once the file passes `--check`; null (and why, on `why`) when it does not. */
+/**
+ * The route bench's items, in file order, for `--labels` and `--compare`: `{ spec, units, notes }`, or `{ why }` when the
+ * file is missing or an item is wrong. These two steps run while the bench is being replenished, so the sizes are said
+ * (`notes`: what is over or under), not enforced — only `--check` and `--measure` hold the bench to its 360 / 180 / 20.
+ */
 function checkedRouteUnits(p) {
   const classes = loadClasses(p)
   const spec = classes.benches.route
   const file = join(p.cal, spec.file)
   if (!existsSync(file)) return { why: `${spec.file} 还没有（missing）：没有样本。` }
-  const checked = checkBench('route', spec, classes, p, fixtureHandles(classes, p.root))
+  const checked = checkBench('route', spec, classes, p, fixtureHandles(classes, p.root), { sizes: 'note' })
   if (checked.errors.length) return { why: `${spec.file} 没有通过 --check，先修好：\n` + checked.errors.map((e) => '  - ' + e).join('\n') }
-  return { spec, units: checked.units }
+  return { spec, units: checked.units, notes: checked.notes }
 }
 
 /**
@@ -911,7 +971,7 @@ function writeLabelInput(p, out) {
   const order = shuffled(units, mulberry32(Number.parseInt(hashOf(readFileSync(join(p.cal, found.spec.file), 'utf8')).slice(0, 8), 16)))
   const lines = order.map((u) => JSON.stringify({ id: itemId(u), topic: u.topic, previous: u.previous, text: u.text }))
   writeFileSync(out, lines.join('\n') + '\n')
-  return { n: lines.length }
+  return { n: lines.length, notes: found.notes }
 }
 
 /**
@@ -975,7 +1035,8 @@ function compareLabels(spec, units, secondPath) {
 /**
  * The route bench's second labeller and disputed file, as `--check` and `--measure route` read them:
  * `{ status: 'pending' | 'checked', errors, lines, disputed }`. `pending`: no second labeller's file yet. `disputed`: the
- * ids of the items the two labellers disagree on (when `checked` and sound) — in neither half, never sent.
+ * ids of the items the two labellers disagree on — in neither half, never sent — or null when the second labeller's file
+ * itself is not sound (then nothing is known of them).
  */
 function labelsCheck(spec, units, p) {
   const second = join(p.cal, LABELS_SECOND)
@@ -988,7 +1049,7 @@ function labelsCheck(spec, units, p) {
     else if (readFileSync(file, 'utf8') !== cmp.text) errors.push(err(RULE.labels, `${DISPUTED} 和两份标注对不上（样本或标注改过了）：重新跑 --compare`))
     for (const r of cmp.over) errors.push(err(RULE.labels, `类别 ${r.key} 有 ${r.disputed} / ${r.n} 条有分歧，超过 ${Math.round(DISPUTED_SHARE * 100)}%：先重写这一类并重新抽样，再测量`))
   }
-  return { status: 'checked', errors, lines: cmp.lines, disputed: new Set(cmp.disputed.map((d) => d.id)) }
+  return { status: 'checked', errors, lines: cmp.lines, disputed: cmp.errors.length === 0 ? new Set(cmp.disputed.map((d) => d.id)) : null }
 }
 
 function runCheck(args) {
@@ -2346,7 +2407,9 @@ async function main() {
       process.exitCode = 2
       return
     }
-    console.log(`已写入 ${relative(process.cwd(), args.labels)}：${r.n} 条（没有类别、没有标注、没有留出标记）。下面是给第二位标注者的步骤：\n`)
+    console.log(`已写入 ${relative(process.cwd(), args.labels)}：${r.n} 条（没有类别、没有标注、没有留出标记）。`)
+    for (const l of r.notes) console.log(l)
+    console.log(`下面是给第二位标注者的步骤：\n`)
     console.log(LABEL_PROCEDURE)
     return
   }
@@ -2375,6 +2438,7 @@ async function main() {
     writeFileSync(out, cmp.text)
     for (const l of cmp.lines) console.log(l)
     console.log(`已写入 ${relative(process.cwd(), out)}：${cmp.text.split('\n').filter(Boolean).length} 条有分歧的样本（两份标注都留着，不裁决）。`)
+    for (const l of found.notes) console.log(l)
     if (cmp.over.length) process.exitCode = 1
     return
   }

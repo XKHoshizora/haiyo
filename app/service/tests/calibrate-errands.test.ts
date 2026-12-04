@@ -1881,6 +1881,55 @@ describe("calibrate-errands --procedure, --labels, --compare", () => {
       expect(run(root, "--check").status, name).toBe(1);
     }
   });
+
+  it("while the bench is being replenished --labels and --compare run and say what is over or under; only --check and --measure enforce the sizes", () => {
+    const { root, c, items } = setup(10);
+    const labels = items.map(labelOf);
+    const k = items.findIndex((i) => i.heldout === true);
+    labels[k] = { ...labels[k]!, next: labels[k]!.next === "reply" ? "done" : "reply" };
+    labelsFile(root, labels);
+    const out = join(root, "..", `labels-input-${basename(root)}.jsonl`);
+    const NOTE = "注意（样本还在补，这一步不拦；大小以 --check 和 --measure 为准）：";
+    // One held-out item disputed: the sizes are one short. `--labels` and `--compare` run all the same and say so.
+    expect(run(root, "--compare").status).toBe(0);
+    const again = run(root, "--compare");
+    expect(again.status, again.out).toBe(0);
+    expect(again.out).toContain(`${NOTE}候选 150 条（留出 75）；有分歧的 1 条不计入：149 条（留出 74）。`);
+    expect(again.out).toContain("  - 留出要正好 75 条：现在 74 条，还差 1 条");
+    const lab = run(root, "--labels", out);
+    expect(lab.status, lab.out).toBe(0);
+    expect(lab.out).toContain("150 条（没有类别、没有标注、没有留出标记）");
+    expect(lab.out).toContain(`${NOTE}候选 150 条（留出 75）；有分歧的 1 条不计入：149 条（留出 74）。`);
+    expect(lab.out).toContain("  - 留出要正好 75 条：现在 74 条，还差 1 条");
+    // Only `--check` and `--measure` enforce it.
+    expect(run(root, "--check").status).toBe(1);
+    const measured = run(root, "--measure", "route");
+    expect(measured.status).toBe(2);
+    expect(measured.out).toContain("没有通过 --check");
+    // The replacement is added (151 rows, 76 held out) and not labelled yet: `--labels` runs on every candidate and says what is over.
+    const more = [...items, { ...items[k]!, text: "合成补上的一条" }];
+    writeBench(root, c, "route", more);
+    const lab2 = run(root, "--labels", out);
+    expect(lab2.status, lab2.out).toBe(0);
+    expect(lab2.out).toContain("151 条（没有类别、没有标注、没有留出标记）");
+    expect(lab2.out).toContain(`${NOTE}候选 151 条（留出 76）；第二位标注者的标注还不全，先不扣有分歧的样本。`);
+    expect(lab2.out).toContain("  - 留出要正好 75 条：现在 76 条，多 1 条");
+    expect(readFileSync(out, "utf8").trim().split("\n")).toHaveLength(151);
+    // `--compare` still refuses a label file that does not cover the bench.
+    expect(run(root, "--compare").status).toBe(2);
+    // Labelled by the second labeller too: `--compare` runs with the complete file, writes the disputed file, and the sizes are right.
+    labelsFile(root, [...labels, labelOf(more[more.length - 1]!)]);
+    const done = run(root, "--compare");
+    expect(done.status, done.out).toBe(0);
+    expect(done.out).toContain("151 条里有 1 条有分歧");
+    expect(done.out).toContain(`${NOTE}候选 151 条（留出 76）；有分歧的 1 条不计入：150 条（留出 75）。`);
+    expect(done.out).toContain("  - 大小都在表里。");
+    expect(readFileSync(disputedFile(root), "utf8").trim().split("\n")).toHaveLength(1);
+    expect(run(root, "--check").status).toBe(0);
+    // An item that is wrong is still refused by `--labels`.
+    writeBench(root, c, "route", more.map((i, n) => (n === 0 ? { ...i, next: "done" } : i)));
+    expect(run(root, "--labels", out).status).toBe(2);
+  });
 });
 
 // ---------- the route bench's measurement (J1, M2): the six thresholds and the held-out bounds
