@@ -137,18 +137,12 @@ export const pastLifetime = (e: Pick<ErrandRow, "openedAt">, lifetimeHours: numb
   e.openedAt !== null && e.openedAt.getTime() + lifetimeHours * 3_600_000 <= now;
 
 /**
- * D3 at the queue's and the admission's statements (R3; for the port's `ADMITTED` and the sweep — their writers wire it): SQL on errands
- * row `e`, the fuse not reached and the 72 hours not passed, `cap` and `hours` parameter references (`$n::int`).
- */
-/**
  * D3 (R4, carried K4): which far fuse an open thread has met — 72 hours from `opened_at` first (on `now`, read by the caller after its last
- * lock), then either side's counted acts at `cap` — or null. What the admission, the queue and the post settle with (`settleAtPost`).
+ * lock), then either side's counted acts at `cap` — or null. THE decision (I3-6): what the admission, the post (`settleAtPost`) and the sweep
+ * (sweep.ts `fuseOf`) settle with; the queue's statement reads the same two conditions in SQL (store.ts `fuseBlockedSql`).
  */
 export const fuseMet = (e: Pick<ErrandRow, "openedAt" | "initiatorFuse" | "targetFuse">, cap: number, lifetimeHours: number, now = Date.now()): "fuse_hours" | "fuse_turns" | null =>
   pastLifetime(e, lifetimeHours, now) ? "fuse_hours" : fuseReached(e, cap) ? "fuse_turns" : null;
-
-export const fuseOpenSql = (cap: string, hours: string): string =>
-  `(e.initiator_fuse < ${cap} and e.target_fuse < ${cap} and (e.opened_at is null or e.opened_at + make_interval(hours => ${hours}) > clock_timestamp()))`;
 
 /**
  * R3 (D2, D3): an open thread finishes `how` at a post, in the post's transaction (the caller holds S's row, both Agents' and the errand's):

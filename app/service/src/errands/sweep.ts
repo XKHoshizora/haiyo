@@ -8,7 +8,7 @@ import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../messages/model.ts
 import { BUILT, clampParams, extensionsBuilt, heldBackSql, queueClamp, type Built, type QueueClamp } from "./basis.ts";
 import { endDeferred, lockForEnding } from "./deferred.ts";
 import { closeOpenedErrand, deliverPending, endingCounted, isEndingLine, m2Wire, republishCards, type DeliverDeps, type TargetLineCode } from "./deliver.ts";
-import { closingOf, DERIVES_LATER, refuseReports, reportsBuilt, settleAtPost, takeTargetReport } from "./engine.ts";
+import { closingOf, DERIVES_LATER, fuseMet, refuseReports, reportsBuilt, settleAtPost, takeTargetReport } from "./engine.ts";
 import { endLostExtension, EXTENSION_RETRY, recoverExtension } from "./extension.ts";
 import { CONSULTS_LIMIT } from "./route.ts";
 import type { AfterCommit } from "./seams.ts";
@@ -538,24 +538,24 @@ async function dueTurns(deps: SweepDeps, swept: Swept): Promise<void> {
 
 // ---------- milestone 2 (S6): the far fuse, staged extensions, due turns by the counters, a thread nobody's turn it is.
 
-/** How a thread settles at the sweep: its fuse or provisional mark (store.ts `settleErrand`), A's closing line, B's. */
+/** How a thread settles at the sweep: its fuse or provisional mark (store.ts `settleErrand`, which words A's closing line by them), and B's line. */
 interface Settling {
   fuse?: Fuse;
   provisional?: boolean;
-  a: LineCode;
   b: TargetLineCode;
 }
+const FUSE_HOURS: Settling = { fuse: "hours", b: "fuse_hours" };
+const FUSE_TURNS: Settling = { fuse: "turns", b: "fuse_turns" };
 
 /**
  * Open errand `e` (its row held, under the ending's locks) settles as `how` says, in the caller's transaction: `done` with its endpoint
- * frozen (store.ts `settleErrand`, the one version raise of the commit), A's closing line (idempotent via unique delivery key), and the
+ * frozen (store.ts `settleErrand`, the one version raise of the commit), A's closing line and the
  * closing (deliver.ts `closeOpenedErrand`): both finals owed (one for a same-owner thread), B's line. Whether it settled.
  */
 async function settleBy(t: Tx, deps: SweepDeps, e: ErrandRow, how: Settling): Promise<QueuedTurn[] | null> {
-  const o = { ...(how.fuse ? { fuse: how.fuse } : {}), ...(how.provisional ? { provisional: true } : {}) };
+  // I3 step 5: the closing is the base action's (store.ts `settleErrand` with `built`: A's line by how it settled, both finals owed, B's line).
+  const o = { ...(how.fuse ? { fuse: how.fuse } : {}), ...(how.provisional ? { provisional: true } : {}), built: deps.built ?? BUILT, targetLine: how.b };
   if (!(await settleErrand(t, e.id, deps.config.errands.lifetimeHours, o))) return null;
-  await addDelivery(t, { errandId: e.id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: how.a });
-  await closeOpenedErrand(t, e.id, { line: how.b, built: deps.built ?? BUILT });
   return takeFinals(t, deps, e);
 }
 
@@ -588,13 +588,9 @@ interface LimitHit {
  */
 function fuseOf(deps: SweepDeps, e: ErrandRow): Settling | null {
   const E = deps.config.errands;
-  if (e.openedAt !== null && e.openedAt.getTime() + E.lifetimeHours * 3_600_000 <= (deps.now ?? Date.now)()) {
-    return { fuse: "hours", a: "fuse_hours", b: "fuse_hours" };
-  }
-  if (e.initiatorFuse >= E.turnsPerSide || e.targetFuse >= E.turnsPerSide) {
-    return { fuse: "turns", a: "fuse_turns", b: "fuse_turns" };
-  }
-  return null;
+  // I3-6: the one decision (engine.ts `fuseMet`), on the service's clock read now.
+  const met = fuseMet(e, E.turnsPerSide, E.lifetimeHours, (deps.now ?? Date.now)());
+  return met === null ? null : met === "fuse_hours" ? FUSE_HOURS : FUSE_TURNS;
 }
 
 /**
@@ -606,7 +602,7 @@ function limitOf(deps: SweepDeps, e: ErrandRow): LimitHit | null {
   if (fuse !== null) return { how: fuse, as: "fused" };
   const E = deps.config.errands;
   if (e.initiatorConsults >= CONSULTS_LIMIT || e.targetConsults >= CONSULTS_LIMIT || e.unsureRun >= E.routeGrace + 2) {
-    return { how: { provisional: true, a: "provisional", b: "provisional_b" }, as: "provisional" };
+    return { how: { provisional: true, b: "provisional_b" }, as: "provisional" };
   }
   return null;
 }
@@ -664,7 +660,7 @@ async function fuseHours(deps: SweepDeps, now: Date, swept: Swept): Promise<void
     const queued = await deps.db.tx(async (t) => {
       const e = await lockForEnding(t, h);
       if (!e || e.state !== "open" || e.openedAt === null || e.openedAt.getTime() + hours * 3_600_000 > now.getTime()) return null;
-      return settleBy(t, deps, e, { fuse: "hours", a: "fuse_hours", b: "fuse_hours" });
+      return settleBy(t, deps, e, FUSE_HOURS);
     });
     if (queued === null) continue;
     count(swept, "fused");
@@ -769,13 +765,13 @@ async function dueTurnsBuilt(deps: SweepDeps, swept: Swept): Promise<void> {
         return as;
       };
       const dueTurns = side === "initiator" ? e.initiatorTurns : side === "target" ? e.targetTurns : 0;
-      const fuse = fuseOf(deps, e) ?? (side !== null && dueTurns >= cap ? ({ fuse: "turns", a: "fuse_turns", b: "fuse_turns" } as const) : null);
+      const fuse = fuseOf(deps, e) ?? (side !== null && dueTurns >= cap ? FUSE_TURNS : null);
       if (fuse !== null) return settled(fuse, "fused");
       if (e.initiatorConsults >= CONSULTS_LIMIT || e.targetConsults >= CONSULTS_LIMIT || e.unsureRun >= E.routeGrace + 2) {
-        return settled({ provisional: true, a: "provisional", b: "provisional_b" }, "provisional");
+        return settled({ provisional: true, b: "provisional_b" }, "provisional");
       }
       // Nobody's turn: settled, A told so by A's own idempotent `done` line (fix round 1 #7: not left to X's final, which may be refused or fail).
-      if (side === null) return settled({ a: "done", b: "done_b" }, "stranded");
+      if (side === null) return settled({ b: "done_b" }, "stranded");
       const queued = await requeueOnce(t, e.id, side, side === "target" ? "answer" : "step", clampOf(deps));
       if (queued !== "spent") return queued;
       ended = await endErrand(t, e.id, "unavailable", { cause: "lost", side });

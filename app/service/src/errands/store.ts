@@ -62,14 +62,15 @@ const ERRAND_COLUMNS = `e.*, ${owedSql("initiator")} as initiator_owed, ${owedSq
 /**
  * Milestone 2 (R4 review 4 & 6; D3): once lifted, neither far fuse nor an unavailable Agent (paused, deleted, disabled) lets a COUNTED
  * piece of work (`extension`, `step`, `answer`, `interim`) queue — finals and late reports (and drafting openings/rewrites) are never
- * blocked here. `cap` and `hours` are parameter references (`$3::int`, `$5::int`); `$1` is the Agent id. Clamped (milestone 1): never
- * spliced into the statement.
+ * blocked here. `cap`, `hours` and `agent` are explicit parameter references (I3-6: no positional `$1` that a caller could mean
+ * otherwise) — `takeOwed` passes `$3::int`, `$5::int` and `$1` (the Agent id). Clamped (milestone 1): never spliced into the statement.
+ * The same two fuse conditions as engine.ts `fuseMet`, in SQL.
  */
-const fuseBlockedSql = (kind: string, cap: string, hours: string): string =>
+const fuseBlockedSql = (kind: string, cap: string, hours: string, agent: string): string =>
   `(${kind} in ('extension', 'step', 'answer', 'interim')
      and (e.initiator_fuse >= ${cap} or e.target_fuse >= ${cap}
           or (e.opened_at is not null and e.opened_at + make_interval(hours => ${hours}) <= clock_timestamp())
-          or exists (select 1 from agents a where a.principal_id = $1 and (a.paused or a.deleted_at is not null or a.disabled_at is not null))))`;
+          or exists (select 1 from agents a where a.principal_id = ${agent} and (a.paused or a.deleted_at is not null or a.disabled_at is not null))))`;
 
 /**
  * SQL (S0b fix round 1, finding 1): `owedSql` of `errands e` for `takeOwed`, ranking only what the clamp lets run (basis.ts `heldBackSql`,
@@ -78,7 +79,7 @@ const fuseBlockedSql = (kind: string, cap: string, hours: string): string =>
  */
 const runnableOwedSql = (side: Side, lifted = false): string =>
   `(select o.kind from errand_owed o where o.errand_id = e.id and o.side = '${prefix(side)}' and o.refused_at is null${lifted ? LIFTED_RUNNABLE(side) : ""}
-     and not ${heldBackSql("o.kind", "$3::int", "$4::boolean")}${lifted ? ` and not ${fuseBlockedSql("o.kind", "$3::int", "$5::int")}` : ""} order by strpos('${lifted ? LIFTED_TAKE_TEXT : RANK_TEXT}', o.kind) limit 1)`;
+     and not ${heldBackSql("o.kind", "$3::int", "$4::boolean")}${lifted ? ` and not ${fuseBlockedSql("o.kind", "$3::int", "$5::int", "$1")}` : ""} order by strpos('${lifted ? LIFTED_TAKE_TEXT : RANK_TEXT}', o.kind) limit 1)`;
 
 /**
  * Milestone 2 (R4, carried K3; D4): the order a lifted ticket TAKES a side's obligations in — `OWED_RANK` with X's `interim` ahead of its
