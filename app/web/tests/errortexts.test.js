@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentErrorText, dayText, friendErrorText, groupErrorText, noQuotaText, profileErrorText, noModelList, providerErrorText, replyErrorText, runFailureText } from "../src/data/errorTexts.js";
+import { DETECTION_WORDS, MODEL_REFUSED_OWN, agentErrorText, dayText, friendErrorText, groupErrorText, interfaceName, modelUnavailableText, noQuotaText, otherInterfaces, profileErrorText, noModelList, providerErrorText, replyErrorText, routeChangeText, runFailureText, unlistedText } from "../src/data/errorTexts.js";
 
 const GENERIC = "操作没有成功，请稍后再试。";
 const err = (code, status = 400) => ({ code, status, reason: null });
@@ -82,7 +82,7 @@ const AGENT_ROUTES = {
   resume: ["agent_deleted", "not_found", "rate_limited"],
   delete: ["not_found", "rate_limited"],
   avatar: ["invalid_request", "too_large", "agent_deleted", "not_found", "rate_limited"],
-  draft: ["invalid_request", "no_quota", "context_too_small", "thinking_exhausted", "rate_limited", "provider_rejected", "provider_unavailable", "address_not_allowed", "busy"],
+  draft: ["invalid_request", "no_quota", "context_too_small", "thinking_exhausted", "rate_limited", "provider_rejected", "provider_unavailable", "address_not_allowed", "model_refused", "busy"],
   confirm: ["not_found", "agent_deleted", "stale_proposal", "invalid_request", "rate_limited"],
   discard: ["not_found", "agent_deleted", "stale_proposal", "rate_limited"],
 };
@@ -253,7 +253,7 @@ describe("the sentences batch 2A names", () => {
 
   it("every error a failed run can carry has its own sentence (none falls back to the generic one)", () => {
     const failed = (error) => ({ id: "r", status: "failed", error, retryable: true });
-    const codes = ["no_quota", "provider_rejected", "provider_unavailable", "address_not_allowed", "context_too_small", "thinking_exhausted", "took_too_long", "busy", "rate_limited", "agent_paused", "agent_deleted", "model_gone"];
+    const codes = ["no_quota", "provider_rejected", "provider_unavailable", "address_not_allowed", "context_too_small", "thinking_exhausted", "took_too_long", "busy", "rate_limited", "agent_paused", "agent_deleted", "model_gone", "model_refused"];
     const texts = codes.map((code) => runFailureText(failed(code), NOW));
     for (const [i, text] of texts.entries()) expect(text, codes[i]).not.toBe("这次没有回复成功。");
     expect(new Set(texts).size).toBe(codes.length);
@@ -290,5 +290,117 @@ describe("the sentences batch 2A names", () => {
     for (const code of ["context_too_small", "busy", "rate_limited", "no_quota", "model_gone"]) {
       expect(runFailureText(failed(code), NOW, "site"), code).toBe(runFailureText(failed(code), NOW, "provider"));
     }
+  });
+});
+
+// ───────── one provider, several interfaces (docs/design/2026-12-04-provider-endpoints.md §9): every sentence, as the design writes it.
+describe("one provider, several interfaces: what the owner reads (§9)", () => {
+  const NOW = new Date(2026, 10, 16, 12, 0).getTime();
+  const failed = (error) => ({ id: "r", status: "failed", error, retryable: false });
+  const CHAT = "供应商说这个模型不能通过现在的接口使用，这次没有回复。请到“模型供应商”里这个模型的“高级”中换一个接口，或给 Agent 换一个模型。";
+  const SITE = "站点的这个模型现在不能使用，这次没有回复。请换一个模型；如果一直这样，请联系站点管理员。";
+  const DRAFT = "供应商说所选模型不能通过现在的接口使用。请到“模型供应商”里这个模型的“高级”中换一个接口，或换一个模型。";
+  const INTERFACE_OFF = "供应商说明这个模型要通过 OpenAI Responses 使用，但这个供应商没有启用它。请在“各接口地址”里勾选它，或在这个模型的“高级”里选一个接口。";
+  const ADDRESS_CHANGED = "接口地址改过以后还没有重新同步，不知道这个模型该走哪个接口。请点“同步模型”，或在这个模型的“高级”里选一个接口。";
+  const KEY_REQUIRED = "接口地址换了域名，需要重新填写密钥。";
+
+  it("the four interfaces are named as the provider page names them", () => {
+    expect(["openai_chat", "openai_responses", "anthropic", "gemini"].map(interfaceName)).toEqual(["OpenAI Chat Completions", "OpenAI Responses", "Anthropic Messages", "Gemini API"]);
+    expect([interfaceName("nonsense"), interfaceName(undefined), interfaceName(null)]).toEqual([null, null, null]);
+  });
+
+  it("chat: a model the provider refuses on the interface it was called through — a provider model's, then a site model's", () => {
+    expect(runFailureText(failed("model_refused"), NOW)).toBe(CHAT);
+    expect(runFailureText(failed("model_refused"), NOW, "provider")).toBe(CHAT);
+    expect(runFailureText(failed("model_refused"), NOW, null)).toBe(CHAT);
+    expect(runFailureText(failed("model_refused"), NOW, "site")).toBe(SITE);
+    // A site model's passing failures keep the sentence they always had.
+    expect(runFailureText(failed("provider_unavailable"), NOW, "site")).toBe("站点提供的这个模型暂时用不了，请稍后重试，或换一个模型。");
+    // It is not retried (the service's word: `retryable: false`), and the line says nothing of waiting.
+    expect(runFailureText(failed("model_refused"), NOW)).not.toMatch(/稍后|稍等/);
+  });
+
+  it("draft, memory: the one sentence for a refused model, shared by whatever shows it", () => {
+    expect(agentErrorText("draft", err("model_refused"))).toBe(DRAFT);
+    expect(MODEL_REFUSED_OWN).toBe(DRAFT);
+  });
+
+  it("the provider page's 测试: the interface it was refused on, the others it could be called through, then the status", () => {
+    const refused = { code: "model_refused", status: 200, reason: null, protocol: "openai_chat", upstreamStatus: "400" };
+    const withOthers = "供应商不支持通过 OpenAI Chat Completions 调用这个模型。可以在这个模型的“高级”里改用 OpenAI Responses、Anthropic Messages。（供应商返回的状态码：400）";
+    expect(providerErrorText("chat", refused, ["openai_responses", "anthropic"])).toBe(withOthers);
+    expect(providerErrorText("test", refused, ["openai_responses", "anthropic"])).toBe(withOthers);
+    // With no other interface (or none that is one of ours) the owner is told where one would be ticked.
+    expect(providerErrorText("chat", { ...refused, protocol: "anthropic", upstreamStatus: undefined }, [])).toBe(
+      "供应商不支持通过 Anthropic Messages 调用这个模型。如果供应商还提供别的接口，在“各接口地址”里勾选它。",
+    );
+    expect(providerErrorText("chat", { ...refused, upstreamStatus: "<b>400</b>" }, ["nonsense"])).toBe(
+      "供应商不支持通过 OpenAI Chat Completions 调用这个模型。如果供应商还提供别的接口，在“各接口地址”里勾选它。",
+    );
+    // What counts as another: an interface of that provider, other than the one refused on.
+    expect(otherInterfaces({ endpoints: [{ protocol: "openai_chat" }, { protocol: "gemini" }, { protocol: "gemini" }] }, "openai_chat")).toEqual(["gemini"]);
+    expect(otherInterfaces({ protocol: "openai_chat" }, "openai_chat")).toEqual([]);
+    expect(otherInterfaces({ endpoints: [{ protocol: "openai_chat" }, { protocol: "nonsense" }] }, "anthropic")).toEqual(["openai_chat"]);
+    expect(otherInterfaces(undefined, "anthropic")).toEqual([]);
+  });
+
+  it("a model no enabled interface serves: why it is unavailable, in the picker's row, the page and the Agent's 模型 row", () => {
+    expect(modelUnavailableText("interface_off", ["openai_responses"])).toBe(INTERFACE_OFF);
+    expect(modelUnavailableText("interface_off", ["anthropic", "openai_chat"])).toBe(
+      "供应商说明这个模型要通过 Anthropic Messages、OpenAI Chat Completions 使用，但这个供应商没有启用它。请在“各接口地址”里勾选它，或在这个模型的“高级”里选一个接口。",
+    );
+    expect(modelUnavailableText("address_changed", ["anthropic"])).toBe(ADDRESS_CHANGED);
+    // The view names what was declared; without it (or with nothing that is one of ours) the sentence still says what to do.
+    expect(modelUnavailableText("interface_off", [])).toBe("供应商说明这个模型要通过别的接口使用，但这个供应商没有启用它。请在“各接口地址”里勾选它，或在这个模型的“高级”里选一个接口。");
+    expect(modelUnavailableText("interface_off", ["nonsense"])).toBe(modelUnavailableText("interface_off", []));
+    expect(modelUnavailableText("address_changed")).toBe(ADDRESS_CHANGED);
+    // Anything else is not a reason the service gives.
+    expect([modelUnavailableText(undefined), modelUnavailableText("something_new"), modelUnavailableText(null, ["anthropic"])]).toEqual([null, null, null]);
+  });
+
+  it("a save that would move a live Agent's next turn: the confirmation's sentence, with what it would go from and to", () => {
+    const changes = [
+      { model: "gpt-6-sol", agents: [{ id: "a1", name: "小助手" }], from: { protocol: "anthropic", origin: "https://relay.example.com" }, to: { protocol: "openai_chat", origin: "https://relay.example.com" } },
+      { model: "o9-pro", agents: [{ id: "a2", name: "写作助手" }, { id: "a3", name: "翻译助手" }], from: { protocol: "openai_chat", origin: "https://relay.example.com" }, to: null },
+    ];
+    expect(routeChangeText(changes)).toBe(
+      "保存后，下面的 Agent 之后的对话会发到新的接口或地址：小助手（gpt-6-sol）：Anthropic Messages · relay.example.com → OpenAI Chat Completions · relay.example.com；写作助手（o9-pro）：OpenAI Chat Completions · relay.example.com → 不可用；翻译助手（o9-pro）：OpenAI Chat Completions · relay.example.com → 不可用。确定保存吗？",
+    );
+    // One Agent is named by its name, never by a pronoun.
+    expect(routeChangeText(changes)).not.toContain("它");
+    // (The service lists nothing only when nothing would move: then there is no list to introduce.)
+    expect(routeChangeText([])).toBe("保存后，下面的 Agent 之后的对话会发到新的接口或地址。确定保存吗？");
+    expect(routeChangeText(undefined)).toBe("保存后，下面的 Agent 之后的对话会发到新的接口或地址。确定保存吗？");
+  });
+
+  it("key_required: the address changed origin, so the key is asked for again", () => {
+    expect(providerErrorText("edit", err("key_required", 400))).toBe(KEY_REQUIRED);
+    expect(providerErrorText("create", err("key_required", 400))).toBe(KEY_REQUIRED);
+  });
+
+  it("detection words and the line for an interface that gave no list", () => {
+    expect(DETECTION_WORDS).toEqual({ present: "已检测到", not_detected: "未检测到", key_refused: "密钥被拒绝", blocked: "地址被阻止" });
+    expect(unlistedText("gemini")).toBe("Gemini API 没有给出模型列表。");
+    expect(unlistedText("openai_chat")).toBe("OpenAI Chat Completions 没有给出模型列表。");
+  });
+
+  it("no refusal says to wait: not the chat's, the page's, the draft's, the unavailable ones, the confirmation's, key_required", () => {
+    const refusals = [
+      CHAT,
+      SITE,
+      DRAFT,
+      INTERFACE_OFF,
+      ADDRESS_CHANGED,
+      KEY_REQUIRED,
+      runFailureText(failed("model_refused"), NOW),
+      runFailureText(failed("model_refused"), NOW, "site"),
+      agentErrorText("draft", err("model_refused")),
+      providerErrorText("chat", { code: "model_refused", status: 200, reason: null, protocol: "openai_chat", upstreamStatus: "400" }, ["anthropic"]),
+      providerErrorText("edit", err("key_required", 400)),
+      modelUnavailableText("interface_off", ["openai_responses"]),
+      modelUnavailableText("address_changed", ["anthropic"]),
+      routeChangeText([{ model: "m", agents: [{ id: "a", name: "小助手" }], from: null, to: { protocol: "anthropic", origin: "https://a.example.com" } }]),
+    ];
+    for (const text of refusals) expect(text).not.toMatch(/稍后|稍等|再试一次|重试/);
   });
 });

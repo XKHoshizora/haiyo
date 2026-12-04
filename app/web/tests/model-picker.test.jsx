@@ -8,8 +8,10 @@ import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { AG1, MODELS, P1, PRINCIPALS, SITE_MODELS, agentConv, agentOf, agentPrincipal, apiError, deferred, providerOf, syncOf, usageOf } from "./fixtures.js";
-import { modelLab } from "../src/pages/ModelPicker.jsx";
+import { modelChoices, modelLab } from "../src/pages/ModelPicker.jsx";
+import { publicProvider } from "../src/data/model.js";
 import { click, flush, inMain, installBrowser, mainText, openApp } from "./harness.jsx";
+import { optionsOf } from "./select-helpers.js";
 
 beforeEach(installBrowser);
 afterEach(() => {
@@ -462,5 +464,105 @@ describe("the marks at a row's right", () => {
     await openForm({ models: NO_SITE });
     await openPicker();
     expect([...rowOf("plain").querySelectorAll("[data-col]")].map((m) => m.dataset.col)).toEqual(["reasoning"]);
+  });
+});
+
+// ───────── one provider, several interfaces (docs/design/2026-12-04-provider-endpoints.md §3, §9)
+describe("one provider, several interfaces", () => {
+  const ENDPOINTS = [
+    { protocol: "openai_chat", baseUrl: "https://relay.example.com/v1", override: false },
+    { protocol: "anthropic", baseUrl: "https://relay.example.com/v1", override: false },
+  ];
+  /** A provider as the service lists it once it has several interfaces: no `protocol` of its own, each model with the interface it is called through (`via`) or why it cannot be. */
+  const relay = (models) => {
+    const { protocol: _one, ...rest } = providerOf(P1, { name: "我的中转站", baseUrl: "https://relay.example.com", endpoints: ENDPOINTS, models });
+    return rest;
+  };
+  const reasoning = (name, fields = {}) => ({ name, vision: false, pdf: false, reasoning: true, contextTokens: 64000, reasoningLevels: ["low", "high", "max"], ...fields });
+  const levelsOf = (provider, name) => {
+    const { providers } = modelChoices({ siteModels: [], providerDefaults: MODELS.providerDefaults, providers: { [P1]: publicProvider(provider) } });
+    return providers[0].models.find((m) => m.name === name).levels;
+  };
+  const levelOptions = () => optionsOf(inMain().getByLabelText("思考程度")).map(([, text]) => text);
+  const OFF = "供应商说明这个模型要通过 OpenAI Responses 使用，但这个供应商没有启用它。请在“各接口地址”里勾选它，或在这个模型的“高级”里选一个接口。";
+  const CHANGED = "接口地址改过以后还没有重新同步，不知道这个模型该走哪个接口。请点“同步模型”，或在这个模型的“高级”里选一个接口。";
+
+  it("levels: what the interface the model is called through (via) can send — 很高 on Chat Completions, 最高 on Anthropic Messages", async () => {
+    const provider = relay([
+      reasoning("gpt-x", { via: "openai_chat", basis: "declared" }),
+      reasoning("claude-sonnet-5-5", { via: "anthropic", basis: "family" }),
+      { name: "plain", vision: false, pdf: false, reasoning: false, contextTokens: 16000, via: "openai_chat", basis: "default" },
+    ]);
+    expect(levelsOf(provider, "gpt-x")).toEqual(["none", "low", "high", "xhigh"]);
+    expect(levelsOf(provider, "claude-sonnet-5-5")).toEqual(["none", "low", "high", "max"]);
+    expect(levelsOf(provider, "plain")).toEqual(["none"]);
+    await openForm({ providers: [provider] });
+    await chooseModel("claude-sonnet-5-5");
+    expect(levelOptions()).toEqual(["不思考", "低", "高", "最高"]);
+    await chooseModel("gpt-x");
+    expect(levelOptions()).toEqual(["不思考", "低", "高", "很高"]);
+  });
+
+  it("a provider with one interface and no via on its models offers exactly what it offered before", () => {
+    for (const [protocol, top] of [["openai_chat", "xhigh"], ["gemini", "xhigh"], ["anthropic", "max"], ["openai_responses", "max"]]) {
+      expect(levelsOf(providerOf(P1, { protocol, models: [reasoning("gpt-x")] }), "gpt-x"), protocol).toEqual(["none", "low", "high", top]);
+    }
+  });
+
+  it("a model no enabled interface serves is shown disabled with the sentence that says why, and cannot be chosen", async () => {
+    const provider = relay([
+      reasoning("o9-pro", { unavailable: "interface_off", declared: ["openai_responses"] }),
+      reasoning("gpt-x", { via: "openai_chat", basis: "declared" }),
+      reasoning("old-pro", { unavailable: "address_changed", declared: ["anthropic"] }),
+    ]);
+    await openForm({ providers: [provider] });
+    await openPicker();
+    expect(groups()).toEqual([
+      ["站点提供", ["小模型", "大模型"]],
+      ["我的供应商 · 我的中转站", ["(o9-pro)", "gpt-x", "(old-pro)"]],
+    ]);
+    for (const [name, sentence] of [["o9-pro", OFF], ["old-pro", CHANGED]]) {
+      const row = rowOf(name);
+      expect(row.getAttribute("aria-disabled"), name).toBe("true");
+      expect(row.querySelector(".model-reason").textContent, name).toBe(sentence);
+      expect(row.getAttribute("title"), name).toBe(sentence);
+      expect(row.getAttribute("aria-label"), name).toBe(`${name}（${sentence}）`);
+      expect(marksOf(name), name).toEqual([]);
+    }
+    // Not by a click, and not by the keyboard either: ↓ goes from the last site model to the one model that can be chosen.
+    await click(rowOf("o9-pro"));
+    expect(listbox()).not.toBeNull();
+    expect(modelBox().textContent).toBe("请选择模型");
+    expect(nameOf(activeRow())).toBe("小模型");
+    await key(search(), "ArrowDown");
+    expect(nameOf(activeRow())).toBe("大模型");
+    await key(search(), "ArrowDown");
+    expect(nameOf(activeRow())).toBe("gpt-x");
+    await key(search(), "ArrowDown");
+    expect(nameOf(activeRow())).toBe("gpt-x");
+    await key(search(), "ArrowUp");
+    expect(nameOf(activeRow())).toBe("大模型");
+    // Searching finds it by its name and by its provider's, and it still says why.
+    await typeSearch("o9");
+    expect(groups()).toEqual([["我的供应商 · 我的中转站", ["(o9-pro)"]]]);
+    expect(rowOf("o9-pro").querySelector(".model-reason").textContent).toBe(OFF);
+    // The whole sentence is in the row, which wraps it under the name instead of letting it spill out of the list.
+    const css = readFileSync(resolve(__dirname, "../src/styles.css"), "utf8");
+    expect(css).toMatch(/\.model-option:has\(> \.model-reason\)\s*\{[^}]*flex-wrap:\s*wrap/);
+    expect(css).toMatch(/\.model-reason\s*\{[^}]*max-width:\s*100%/);
+  });
+
+  it("an Agent whose model became unavailable keeps it as its current choice (as for a model that is gone)", async () => {
+    const agent = agentOf(AG1, { model: { source: "provider", providerId: P1, model: "o9-pro" }, reasoning: "none" });
+    const patchAgent = vi.fn(async (_id, patch) => ({ ...agent, ...patch }));
+    const provider = relay([reasoning("o9-pro", { unavailable: "interface_off", declared: ["openai_responses"] }), reasoning("gpt-x", { via: "openai_chat" })]);
+    await openForm({ agents: [agent], api: { patchAgent }, providers: [provider], edit: true });
+    expect(modelBox().textContent).toBe("我的中转站 · o9-pro（当前，已不可用）");
+    await openPicker();
+    expect(rowOf("我的中转站 · o9-pro（当前，已不可用）").getAttribute("aria-selected")).toBe("true");
+    expect(groups()).toEqual([
+      ["站点提供", ["小模型", "大模型"]],
+      ["我的供应商 · 我的中转站", ["(o9-pro)", "gpt-x"]],
+    ]);
   });
 });
