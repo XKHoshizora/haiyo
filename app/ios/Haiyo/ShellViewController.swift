@@ -80,12 +80,22 @@ final class ShellViewController: UIViewController, BridgeHost {
 
         layoutObserver.onChange = { [weak self] sample in self?.layoutChanged(sample) }
 
+        // The web view ends where a docked keyboard begins, moving with the keyboard's own animation: the page sees a
+        // smaller view, its visual viewport never scrolls, and WebKit has no field to scroll into view. Without this,
+        // WebKit animated that scroll while the page's offsets jumped at once, and the page was drawn up to 400 pt out
+        // of place for up to half a second (measured 2026-12-04). A floating or split keyboard leaves the frame
+        // alone; with no keyboard the page reaches the bottom edge and pads itself with env(safe-area-inset-bottom),
+        // which becomes 0 while the keyboard is up because the web view no longer reaches the home indicator.
+        let keyboard = root.keyboardLayoutGuide
+        keyboard.followsUndockedKeyboard = false
+        keyboard.usesBottomSafeArea = false
+
         for v in [webView, layoutObserver, cover, offline] as [UIView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(v)
             NSLayoutConstraint.activate([
                 v.topAnchor.constraint(equalTo: root.topAnchor),
-                v.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+                v === webView ? v.bottomAnchor.constraint(equalTo: keyboard.topAnchor) : v.bottomAnchor.constraint(equalTo: root.bottomAnchor),
                 v.leadingAnchor.constraint(equalTo: root.leadingAnchor),
                 v.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             ])
