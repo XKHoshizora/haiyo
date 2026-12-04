@@ -280,6 +280,46 @@ describe("creating an Agent", () => {
     expect(chatTitle()).toBe("MyBot");
   });
 
+  // The user test of 2026-12-04: between landing in the new chat and its greeting (seconds), the chat shows the Agent writing — the
+  // indicator any reply has — whether the service's pushes (the new conversation, its greeting's run queued) come before the create
+  // answer or after it. Nothing is faked: the run is the service's (`GET …/run`, the `run` push).
+  for (const order of ["pushes before the answer", "pushes after the answer"]) {
+    it(`lands in a chat that shows the greeting being written (${order}), with no message yet`, async () => {
+      const R1 = "00000000-0000-4000-8000-0000000000e5";
+      let app;
+      const queued = { id: R1, status: "queued", coversSeq: 0 };
+      const createAgent = vi.fn(async () => {
+        app.env.sync = () => syncOf([agentConv(A1, AG1)], [], [...PRINCIPALS, agentPrincipal(AG1, "mybot", "MyBot")]);
+        app.transport.handlers.run = () => ({ run: queued });
+        if (order === "pushes before the answer") {
+          push(app.transport, { type: "conversation", id: A1 });
+          push(app.transport, { type: "run", conversationId: A1, run: queued });
+        }
+        return agentOf(AG1, { handle: "mybot", name: "MyBot", model: SITE_MODEL, persona: "" });
+      });
+      app = await openAgents({ api: { createAgent } });
+      app.transport.handlers.run = () => ({ run: null });
+      await openCreate();
+      type("名称", "MyBot");
+      await chooseModel("小模型 · 免费");
+      await click(createButton());
+      await flush();
+      if (order === "pushes after the answer") {
+        await push(app.transport, { type: "conversation", id: A1 });
+        await push(app.transport, { type: "run", conversationId: A1, run: queued });
+      }
+      await flush();
+      expect(window.location.pathname).toBe(`/chat/${A1}`);
+      const list = document.querySelector("ol.messages");
+      expect(list.textContent).toContain("正在回复…");
+      expect(inMain().getByRole("button", { name: "停止生成" })).not.toBeNull();
+      // The one item is the reply being written: no message of the Agent's is there yet, and none is made up.
+      const items = [...list.querySelectorAll(":scope > li")].filter((li) => li.textContent !== "");
+      expect(items.map((li) => li.className)).toEqual(["msg theirs streaming"]);
+      expect(items[0].textContent).toContain("正在回复…");
+    });
+  }
+
   it("the chat it lands in takes the form's entry, also when the conversation arrives a moment later: Back is the Agent list, never the form or the Agent's page", async () => {
     let app;
     const createAgent = vi.fn(async () => {

@@ -4,6 +4,7 @@ import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway } from "./helpers/models.ts";
+import { closeAllSockets, connect } from "./helpers/ws.ts";
 
 /**
  * A new Agent's first message (principle P2: the Agent never says a canned sentence): with no persona yet and a model, its
@@ -17,7 +18,10 @@ const gateway = scriptedGateway();
 const { app, db } = useApp({ env: SITE_ENV, models: gateway, agentWorker: false, greeting: true, tools: true });
 const FAST = { source: "site", id: "fast" } as const;
 
-afterEach(() => expect(gateway.pending()).toBe(0));
+afterEach(async () => {
+  await closeAllSockets();
+  expect(gateway.pending()).toBe(0);
+});
 
 const messagesOf = async (owner: Actor, conv: string) => (await api(app, owner, "GET", `/api/conversations/${conv}/messages`)).json.messages;
 const runsOf = async (conv: string) =>
@@ -103,6 +107,29 @@ describe("a new Agent's greeting", () => {
       ["done", true],
       ["done", false],
     ]);
+  });
+
+  it("its owner is told it is being written before anything of it exists (the chat's wait indicator; user test of 2026-12-04): the new conversation, then its run queued, then running — all before its message", async () => {
+    const owner = await signUp(app, "greet_p");
+    const socket = await connect(app, owner);
+    const agent = await mustCreateAgent(app, owner, { name: "小探", model: FAST });
+    const conv = agent.conversationId as string;
+    const isRun = (status: string) => (e: any) => e.type === "run" && e.conversationId === conv && e.run.status === status;
+    const isMessage = (e: any) => e.type === "message" && e.message.conversationId === conv;
+    await socket.next(isRun("queued"));
+    const hold = gateway.hang();
+    const greeting = app.agentWorker.runOnce();
+    await hold.reached;
+    await socket.next(isRun("running"));
+    // While the model writes, nothing of the greeting is there yet: only the run says it is being written.
+    expect(socket.events.some(isMessage)).toBe(false);
+    hold.release("你好。");
+    expect(await greeting).toBe(true);
+    await socket.next(isRun("done"));
+    const at = (p: (e: any) => boolean) => socket.events.findIndex(p);
+    const order = [at((e) => e.type === "conversation" && e.id === conv), at(isRun("queued")), at(isRun("running")), at(isMessage)];
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
 
   it("offers a greeting no tools", async () => {
