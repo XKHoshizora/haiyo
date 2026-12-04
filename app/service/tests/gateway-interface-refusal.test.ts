@@ -324,6 +324,44 @@ describe("only the occurrence naming the model is taken out", () => {
   });
 });
 
+// ——— pass 2 (re-review prov-T2-rereview-codex, "Additional regressions") ———
+
+describe("a field listed on its own line is still rejected by the words before it", () => {
+  const listed = (field: string) => json({ error: { message: `Unsupported parameters for this model:\n- ${field}` } });
+
+  it("tools: not a refusal; the retry without the tools succeeds", async () => {
+    expect(interfaceRefusal(apiError(400, listed("tools")), GPT)).toBe(false);
+    stub.answer(first(400, listed("tools")));
+    const { events } = await run(gateway.stream(call("openai_chat", { tools: [WEB], upstreamId: "site:refusal-listed-tools" })));
+    expect(events.at(-1)).toMatchObject({ type: "finish", toolsRefused: true });
+    expect(stub.requests).toHaveLength(2);
+  });
+
+  it("thinking: not a refusal; the retry without the thinking switch succeeds", async () => {
+    expect(interfaceRefusal(apiError(400, listed("thinking")), GPT)).toBe(false);
+    stub.answer(first(400, listed("thinking")));
+    const { events } = await run(gateway.stream(call("openai_chat", { thinkingSwitch: true, upstreamId: "site:refusal-listed-thinking" })));
+    expect(events.at(-1)).toMatchObject({ type: "finish" });
+    expect(stub.requests).toHaveLength(2);
+    expect(JSON.parse(stub.requests[1]!.raw)).not.toHaveProperty("thinking");
+  });
+});
+
+describe("an id written against CJK characters is taken out", () => {
+  it.each([
+    ["no spaces", `模型${VISION}不存在`],
+    ["spaced", `模型 ${VISION} 不存在`],
+  ])("%s: model_refused after one request, with a replay", async (_name, message) => {
+    const body = json({ error: { message } });
+    expect(interfaceRefusal(apiError(404, body), VISION)).toBe(true);
+    stub.answer(always(404, body));
+    const { events, error } = await run(gateway.stream(call("anthropic", { model: VISION, tools: [WEB], messages: REPLAYED })));
+    expect(events.filter((e) => e.type === "replay_lowered")).toEqual([]);
+    expect((error as ModelError).code).toBe("model_refused");
+    expect(stub.requests).toHaveLength(1);
+  });
+});
+
 describe("the whole message is read", () => {
   it("a media word after the first 4096 characters still excludes", () => {
     const message = `model ${GPT} is not supported ${"x".repeat(5000)} for image input`;
