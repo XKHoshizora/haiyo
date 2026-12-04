@@ -5,7 +5,7 @@ import { lockConversation } from "../src/conversations/store.ts";
 import type { Built } from "../src/errands/basis.ts";
 import { queueClamp } from "../src/errands/basis.ts";
 import { addDelivery, addExtension, addReport, passExtension, takeOwed } from "../src/errands/store.ts";
-import { deliver, ownerCardOf } from "../src/errands/deliver.ts";
+import { deliver, deliverPending, ownerCardOf, summaryState } from "../src/errands/deliver.ts";
 import { stopByLimit } from "../src/errands/limits.ts";
 import { endThread } from "../src/errands/opening.ts";
 import { sweep, type SweepDeps } from "../src/errands/sweep.ts";
@@ -14,6 +14,7 @@ import { SITE_ENV } from "./helpers/agents.ts";
 import { refuseFinal, refuseRun, seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
+import { scriptedGateway } from "./helpers/models.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
 
 /**
@@ -30,9 +31,12 @@ const JUDGE = {
   dailyLimit: 100_000,
 };
 const judge = scriptedJudge();
+/** The model gateway of the app's worker, run by hand (K2: a final's ticket ends through the production run end). */
+const gateway = scriptedGateway();
 const { app, db } = useApp({
   env: { ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true, crossOwner: true }) },
   judge,
+  models: gateway,
   agentWorker: false,
   config: { ...SOCIAL_ON, judge: JUDGE },
   built: LIFTED,
@@ -166,7 +170,7 @@ describe("K1: a passed extension whose run died", () => {
   });
 });
 
-// ---------- K2 (S4 re-review #2; fix round 1 #8): End's final whose run failed — recovered once, then technical failure that releases its closing line without blaming allowance.
+// ---------- K2 (S4 re-review #2; fix round 1 #8; I3-7): End's final whose run failed — owed again once, then a technical refusal told by its closing line without blaming allowance.
 
 const finalRunsOf = async (errandId: string, agentId: string) =>
   (await db.query<{ id: string; status: string; covers_seq: string }>(
@@ -175,28 +179,67 @@ const finalRunsOf = async (errandId: string, agentId: string) =>
   )).rows;
 
 describe("K2: a failed End final", () => {
-  // I3 step 1: red since the lanes joined — the closing becomes one system in steps 3–4 (errm2-I3-design.md); the mark goes with the step that turns it.
-  test.fails("X's final run failed: the sweep owes it again once (A's line still held); failed again (fix round 1 #8: technical failure, not allowance) → no refusal recorded: A's ended_self released, card summary null", async () => {
+  // I3 (design I3-7, and v3 "Retries"): a final whose tickets died is owed again ONCE and then refused and TOLD — by its held closing line
+  // itself (engine.ts `reportEnded` → `refuseReport`, the line adopted) — and its owner keeps the 「让 {Agent} 总结一下」 button. Each ticket
+  // ends through the production run end (the app's worker, its model failing), never a status written by hand: no production road leaves a
+  // failed final ticket whose end was not run (start-up recovery, the stale-run sweep and a release all end through `errandAfterEnd`).
+  // Both sides fail alike, so the worker's order of claims (X's and Y's finals are queued in one commit) does not matter.
+  test("an End final's ticket failed: owed again once at once (the line still held); failed again (technical failure, not allowance) → refused and told by the held closing line itself, the button kept; the sweep tries nothing more", async () => {
     const s = await delivered();
+    await db.query("update agents set model_source = 'site', site_model_id = 'fast', provider_id = null, provider_model = null where principal_id = any($1::uuid[])", [[s.x, s.y]]);
     expect(await endThread({ db, config: app.deps.config, log, built: LIFTED }, s.errand.id, a.id)).toBe("ended");
     await sweep(deps());
-    const finals = async () => (await runsOf(s.errand.id)).filter((r) => r.errand_step === "report" && r.agent_id === s.x).map((r) => r.status);
-    expect(await finals()).toEqual(["queued"]);
-    await db.query("update agent_runs set status = 'failed', finished_at = now() where errand_id = $1 and agent_id = $2 and errand_step = 'report'", [s.errand.id, s.x]);
+    const finals = async (agentId: string) => (await finalRunsOf(s.errand.id, agentId)).map((r) => r.status);
+    expect([await finals(s.x), await finals(s.y)]).toEqual([["queued"], ["queued"]]);
+    const fail = async () => {
+      gateway.fail("provider_unavailable", { status: 503 });
+      expect(await app.agentWorker.runOnce()).toBe(true);
+      await app.deps.errands.idle();
+    };
+    // The first failure of each: owed again by the run's end, queued at once; nothing told yet (both lines held).
+    await fail();
+    await fail();
+    expect([await finals(s.x), await finals(s.y)]).toEqual([
+      ["failed", "queued"],
+      ["failed", "queued"],
+    ]);
     await sweep(deps());
-    expect(await finals()).toEqual(["failed", "queued"]);
+    expect([await finals(s.x), await finals(s.y)]).toEqual([
+      ["failed", "queued"],
+      ["failed", "queued"],
+    ]);
     expect(await shownTo(s.errand.id, a.id)).toEqual([]);
-    await db.query("update agent_runs set status = 'failed', finished_at = now() where errand_id = $1 and agent_id = $2 and errand_step = 'report' and status = 'queued'", [s.errand.id, s.x]);
-    const givenUp = await sweep(deps());
-    expect(givenUp.failed).toBe(1);
-    expect(await finals()).toEqual(["failed", "failed"]);
-    expect((await owedOf(s.errand.id)).filter((o) => o.side === "initiator")).toEqual([]);
+    expect(await shownTo(s.errand.id, b.id)).toEqual([]);
+    // The second: refused on its obligation (never deleted) and told by the closing line itself — no allowance line (`no_summary`).
+    await fail();
+    await fail();
+    await deliverPending({ db, log, built: LIFTED });
+    expect([await finals(s.x), await finals(s.y)]).toEqual([
+      ["failed", "failed"],
+      ["failed", "failed"],
+    ]);
+    // (Owed no more — told — and the row kept: `errand_obligations`, refused with its told line.)
+    expect(await owedOf(s.errand.id)).toEqual([]);
+    expect(
+      (await db.query("select side, kind, refused_at is not null as refused, refusal_line_id is not null as told from errand_obligations where errand_id = $1 order by side", [s.errand.id])).rows,
+    ).toEqual([
+      { side: "initiator", kind: "final", refused: true, told: true },
+      { side: "target", kind: "final", refused: true, told: true },
+    ]);
     expect(await shownTo(s.errand.id, a.id)).toEqual(["ended_self"]);
-    expect((await ownerCardOf(db, s.errand.id, { errandsOn: true, socialOn: true, built: LIFTED }))!).toMatchObject({ summary: null });
-    // Nothing more: no third attempt.
+    expect(await shownTo(s.errand.id, b.id)).toEqual(["ended_b"]);
+    expect(await linesOf(s.errand.id)).toEqual(pair({ owner_id: a.id, code: "ended_self" }, { owner_id: b.id, code: "ended_b" }));
+    // The button stays (I3-7: the owner's own press pays), each side's own.
+    expect(await summaryState(db, s.errand.id, "initiator")).toBe("refused");
+    expect(await summaryState(db, s.errand.id, "target")).toBe("refused");
+    expect((await ownerCardOf(db, s.errand.id, { errandsOn: true, socialOn: true, built: LIFTED }))!).toMatchObject({ summary: "refused" });
+    // Nothing more: no third attempt, by the sweep or anyone.
     const again = await sweep(deps());
-    expect([again.recovered, again.failed]).toEqual([0, 0]);
-    expect(await finals()).toEqual(["failed", "failed"]);
+    expect([again.recovered, again.owed]).toEqual([0, 0]);
+    expect([await finals(s.x), await finals(s.y)]).toEqual([
+      ["failed", "failed"],
+      ["failed", "failed"],
+    ]);
   });
 });
 
