@@ -9,7 +9,8 @@ import { createGuardText } from "./guard.ts";
 import { askerAdmissible } from "./limits.ts";
 import { startNotesPass } from "./notes.ts";
 import { acceptOpening, postOpening, withdraw, type PostDeps, type PostOutcome } from "./opening.ts";
-import { errandsNotBuilt, type ErrandsDeps } from "./seams.ts";
+import { askRouteNotBuilt, createRouteChecks } from "./route.ts";
+import { errandsNotBuilt, type AskRoute, type ErrandsDeps } from "./seams.ts";
 import { sweep } from "./sweep.ts";
 import type { QueuedTurn } from "./types.ts";
 
@@ -34,6 +35,8 @@ export type ErrandsServiceDeps = Omit<AskToolDeps, "started" | "push"> & {
   now?: () => number;
   /** Milestone 2, S0b (basis.ts): what is built — default the constants, which app.ts passes; the sweep queues under its clamp. */
   built?: Built;
+  /** Milestone 2, S1: J1's routing judgement (`AskRoute`); until it lands, `askRouteNotBuilt` (no answer: every routing unsure). */
+  askRoute?: AskRoute;
 };
 
 /** How long a post found early (its `hold_until` not reached on this clock) waits before it is tried again. */
@@ -62,6 +65,8 @@ export function createErrands(deps: ErrandsServiceDeps): Errands {
     ...(deps.conversations ? { conversations: deps.conversations } : {}),
     ...(deps.realtime ? { realtime: deps.realtime } : {}),
     ...(deps.push ? { push: deps.push } : {}),
+    // Milestone 2 (S2 fix round 2, #7): the outbox reads and pushes the cards of what is built.
+    ...(deps.built ? { built: deps.built } : {}),
   };
   const afterCommit: ErrandsDeps["afterCommit"] = (errandId, o) => {
     if (o?.queued) deps.announce?.(o.queued);
@@ -78,6 +83,7 @@ export function createErrands(deps: ErrandsServiceDeps): Errands {
     ...(deps.realtime ? { realtime: deps.realtime } : {}),
     ...(deps.push ? { push: deps.push } : {}),
     ...(deps.social ? { social: deps.social } : {}),
+    ...(deps.built ? { built: deps.built } : {}),
   };
   /** The hold timer: the post of a held opening at its `hold_until` on the service's clock; one found early is tried again shortly. */
   const held = (errandId: string, holdUntil: Date): void => {
@@ -102,6 +108,8 @@ export function createErrands(deps: ErrandsServiceDeps): Errands {
     guardText: createGuardText(deps),
     acceptOpening: (runId, cleanedText) => acceptOpening({ ...deps, afterCommit, held, now, ...(deps.realtime ? { realtime: deps.realtime } : {}) }, runId, cleanedText),
     afterCommit,
+    // Milestone 2, S1 (D2): a post's routing, for R3's post; over J1's judgement when given.
+    routeChecks: createRouteChecks({ db: deps.db, config: deps.config, log: deps.log, askRoute: deps.askRoute ?? askRouteNotBuilt }),
     withdraw: (errandId, byId) => withdraw(postDeps, errandId, byId),
     idle: async () => {
       while (pending.size > 0) await Promise.allSettled([...pending]);

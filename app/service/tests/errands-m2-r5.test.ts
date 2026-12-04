@@ -1012,7 +1012,7 @@ describe("R5 fix round 1 (task review)", () => {
     // A's share: 150 of N = 300; the answer threshold 127.5. A's errands used 100 today; B's own press of Y's final settled 30.
     await seedUsageToday(t0, 100);
     await seedUsageToday(t0, 30, { caller: t0.b.id, lane: "own", step: "report" });
-    const admit = (kind: "answer" | "report") => db.tx(async (t) => askerAdmissible(t, config(), (await lockErrand(t, t0.errand.id))!, new Date(), { kind }));
+    const admit = (kind: "answer" | "report") => db.tx(async (t) => askerAdmissible(t, config(), (await lockErrand(t, t0.errand.id))!, new Date(), { kind, built: LIFTED }));
     expect(await admit("answer")).toBe("ok");
     // (The same 30 on lane `others` — Y's final paid under A's share — counts.)
     await seedUsageToday(t0, 30, { step: "report" });

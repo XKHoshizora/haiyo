@@ -131,6 +131,12 @@ export interface Deps {
    * "errands: not built", but `sweep` and `idle`, which resolve, and `afterCommit`, which does nothing); the errands lanes build it.
    */
   errands: ErrandsDeps;
+  /**
+   * Errands milestone 2 (errands/basis.ts): what is built — the constants (`BUILT`), which I3's flip alone lifts. Tests may lift it for a
+   * whole app (S2 fix round 2, #7): it reaches the errands service (its delivery, the sweep, the End route), the port, the hub's renders,
+   * sync and the message pages, so that every payload an owner receives is of one milestone.
+   */
+  built: Built;
 }
 
 /** One registered route (a GET also yields its HEAD), as declared: method, URL pattern and schema. */
@@ -397,6 +403,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     webEngine: overrides.webEngine ?? null,
     apns: overrides.apns !== undefined ? overrides.apns : config.apple.push ? createApnsClient(config.apple.push) : null,
     errands: overrides.errands ?? errandsNotBuilt,
+    built: overrides.built ?? BUILT,
   };
 
   const underTest = process.env.NODE_ENV === "test" || Boolean(process.env.VITEST);
@@ -534,8 +541,9 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
       realtime: app.realtime,
       push,
       social: deps.social,
-      // Milestone 2, S0b (errands/basis.ts): the clamp's constants — lifted by I3's flip alone.
-      built: options.errandsBuilt ?? BUILT,
+      // Milestone 2, S0b (errands/basis.ts): the clamp's constants — lifted by I3's flip alone (`deps.built`: the constants but in a test;
+      // `options.errandsBuilt`: the same for a test that builds the app).
+      built: options.errandsBuilt ?? deps.built,
       announce: (queued) => (queued.errand.own ? agentWorker.wake() : agentPort.announce(queued)),
       ended: (ended) => {
         announceEnded(agentPort, ended).catch((err: unknown) => app.log.error({ metric: "errand_ended_announce_failed", code: (err as { code?: string }).code }, "an errand's ended runs could not be announced"));
@@ -623,7 +631,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     proactive,
     memory,
     errands: deps.errands,
-    built: options.errandsBuilt ?? BUILT,
+    built: options.errandsBuilt ?? deps.built,
     // (R2 fix round 2, F3: a lifted step's privacy judgement, guard.ts `reveals` — without it every eligible note reads as a hit.)
     judge: deps.judge,
     toolbox:
@@ -700,7 +708,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   let staleTimer: { stop(): Promise<void> } | undefined;
   app.addHook("onReady", async () => {
     // (Errands milestone 2, S0b: recovery queues under the same `built` as the port and the sweep — the constants.)
-    const recovered = await recoverRuns(deps.db, config, app.log, undefined, BUILT);
+    const recovered = await recoverRuns(deps.db, config, app.log, undefined, deps.built);
     if (recovered > 0) app.log.info({ recovered }, "agent runs left running by the previous start were recovered");
     if (errandsSweepsItself) sweepErrands();
     // Conversations with replies nobody has reviewed yet, and groups with flags nobody has acted on (a restart delays a review, never loses it), wait for their quiet again.

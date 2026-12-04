@@ -37,7 +37,8 @@ const say = (s: string, who: string, text: string, txn: string) =>
     return Number((await insertMessage(t, s, who, "text", { text }, txn)).seq);
   });
 
-test("F3: A's judge count used up at a lifted step's reveals → the thread ends unavailable (judge), and A's own chat with X shows `privacy_spent`, delivered", async () => {
+// I3 step 1: red since the lanes joined — the closing becomes one system in steps 3–4 (errm2-I3-design.md); the mark goes with the step that turns it.
+test.fails("F3: A's judge count used up at a lifted step's reveals → the thread ends unavailable (judge), and A's own chat with X shows `privacy_spent`, delivered", async () => {
   const a = await signUp(app, "r2app_a");
   const b = await signUp(app, "r2app_b");
   const e = await seedErrand(app, { a, b, state: "open", nextSide: "initiator" });

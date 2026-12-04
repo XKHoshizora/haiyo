@@ -1,7 +1,8 @@
 import type { FastifyInstance } from "fastify";
 import { ensureSocial } from "../../src/conversations/store.ts";
-import type { Queryable } from "../../src/db.ts";
-import { owedSql, readErrand } from "../../src/errands/store.ts";
+import type { Queryable, Tx } from "../../src/db.ts";
+import { refuseReport } from "../../src/errands/engine.ts";
+import { lockErrand, owedSql, readErrand } from "../../src/errands/store.ts";
 import type { ErrandRow, ErrandState, Owed, Side } from "../../src/errands/types.ts";
 import type { Actor } from "./actors.ts";
 import { mustCreateAgent } from "./agents.ts";
@@ -85,4 +86,23 @@ export async function setOwed(q: Queryable, errandId: string, side: Side, kind: 
      on conflict do nothing`,
     [errandId, side, kind],
   );
+}
+
+/**
+ * I3 step 1 (the lanes joined): report run `runId` refused as production records it — on its obligation, TOLD with its side's line
+ * (engine.ts `refuseReport`; migration 082 admits no untold refusal). True iff the run is a report run of a party to its errand.
+ */
+export async function refuseRun(t: Tx, runId: string): Promise<boolean> {
+  const { rows } = await t.query<{ errand_id: string; report: "final" | "late"; side: "initiator" | "target" }>(
+    `select r.errand_id, r.errand_report as report, case when r.agent_id = e.initiator_id then 'initiator' else 'target' end as side
+       from agent_runs r join errands e on e.id = r.errand_id
+      where r.id = $1 and r.errand_step = 'report' and r.errand_report is not null and r.agent_id in (e.initiator_id, e.target_id)`,
+    [runId],
+  );
+  const run = rows[0];
+  if (!run) return false;
+  const e = await lockErrand(t, run.errand_id);
+  if (!e) return false;
+  await refuseReport(t, e, { id: runId, report: run.report, side: run.side });
+  return true;
 }
