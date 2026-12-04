@@ -2305,6 +2305,23 @@ describe("redesign B, fix round 3", () => {
     expect(await summaryOf(w.conv, w.agent.id)).toBeNull();
   });
 
+  it("provider endpoints §7: a model refused on its interface (model_refused) at the memory call is no model to call, as a 404 is: it backs off, and never halves or sets anything aside", async () => {
+    const w = await own("mr");
+    const seqs = await seed(w.conv, [w.owner.id, w.agent.id], Array.from({ length: 250 }, (_, i) => mid(i)));
+    const run = () => runSummary(jobDeps(), { kind: "summary", agentId: w.agent.id, conversationId: w.conv, upTo: seqs.at(-1)! }, jobContext().ctx);
+    for (let k = 1; k <= 8; k++) {
+      gateway.fail("model_refused", { status: 400 });
+      await run();
+      expect(inputOf(summaryCalls().at(-1)!).messages).toHaveLength(200);
+      const state = (await attemptOf(w.conv, w.agent.id))!;
+      expect(state).toMatchObject({ failures: k, floorFailures: 0, windowMessages: null, skipped: 0 });
+      clock.advance(state.notBefore! - clock.now());
+    }
+    expect(await counted("summary_no_model")).toBe(8);
+    expect(await counted("summary_skipped")).toBe(0);
+    expect(await summaryOf(w.conv, w.agent.id)).toBeNull();
+  });
+
   it("F5: a provider that answers one message with a steady 500 cannot hold the pair back: after a day of it the window is cornered as the window's own failures are, and that message's floor-sized window is set aside; everything before and after it is summarised", { timeout: 60_000 }, async () => {
     const w = await own("sx");
     const POISON = 120;
