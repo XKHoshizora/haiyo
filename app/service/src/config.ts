@@ -806,7 +806,7 @@ const memorySchema = z.preprocess(renamedReviewWeight, z.strictObject({
   // Above 0: at 0 every answer would be a yes. 0.7 as calibrated on the real judgement model (memory/sort.ts `ownerAsked`).
   explicitAt: probability(0.7).refine((p) => p > 0),
   // 0.4 as calibrated on the real judgement model (memory/persona-aid.ts, docs/acceptance/memory/calibration.md).
-  personaFactAt: probability(0.4),
+  personaFactAt: probability(0.38),
   // A review's merge op joins the notes verbatim (the product owner's decision of 2026-11-21): no model text, no judge question.
   mergeAuto: z.enum(["off", "on"]).default("on"),
   roomNotes: positive(150, 100_000),
