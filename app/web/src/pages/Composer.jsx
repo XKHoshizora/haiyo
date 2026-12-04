@@ -120,9 +120,6 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
   const drag = useRef(null);
   const unsaved = useRef(null);
   const disabled = Boolean(block);
-  // The on-screen keyboard (ui/composerKeyboard.js): the opening tap focuses this one field where the keyboard will not cover it, and the shell keeps its
-  // top while its height follows the visible part. Every focus the composer gives itself is `preventScroll`: the keyboard never scrolls the page.
-  useComposerKeyboard(inputRef, rootRef, { enabled: !disabled, resetKey: conv.id });
   // What the service would store, and whether it would take it: something visible, at most TEXT_LIMIT characters.
   const body = messageText(text);
   const length = [...body].length;
@@ -268,6 +265,10 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     }
     detect(el.value, el.selectionStart, el.selectionEnd);
   };
+  // The on-screen keyboard (ui/composerKeyboard.js): the opening tap focuses this one field where the keyboard will not cover it, and the shell keeps its
+  // top while its height follows the visible part. The platform's own click of that tap lands beside the lifted field, so the caret is settled here, as
+  // the click would have (a draft ending in `@…` opens the @ list: fix round 1, #1). Every focus the composer gives itself is `preventScroll`.
+  useComposerKeyboard(inputRef, rootRef, { enabled: !disabled, resetKey: conv.id, onOpen: (el) => settleCaret(el) });
 
   /**
    * The box's text became `value` (by the browser, or by the composer itself): `afterEdit`; `inputType` the browser's

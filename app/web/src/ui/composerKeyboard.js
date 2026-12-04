@@ -1,43 +1,55 @@
-// The chat composer and the on-screen keyboard (design 3: .superpowers/sdd/2026-11-22-polish/fix-kbd3-design.md).
+// The chat composer and the on-screen keyboard (design 3: .superpowers/sdd/2026-11-22-polish/fix-kbd3-design.md; fix round 1: fix-kbd3-review-codex.md).
 //
 // Rule: the keyboard never scrolls the document. While the composer has the focus the shell (`.app`) keeps `top: 0` and only its HEIGHT follows
 // `visualViewport.height`; `offsetTop` positions nothing on this path. WebKit scrolls the page to reveal a focused field only when it lies where the keyboard
 // will be, so at the instant of the opening tap's focus the ONE real textarea is painted where the keyboard will not reach:
-//  1. lift — on the textarea's `touchstart` (one finger, not focused yet, unless the last keyboard cycle showed a layout viewport that resizes itself) it is
-//     translated up (`data-lifted`, a transform: its layout box, the composer's footprint, does not move) and made transparent;
-//  2. native focus — on that gesture's `touchend` it is focused synchronously (`preventScroll`), the caret at the end of its text; a drag (more than
-//     TAP_SLOP_PX) or a cancelled touch drops the lift and does nothing. Every later tap while focused is fully native (step 1 does not run);
+//  1. lift — at the `touchend` of a confirmed short tap (one finger, within TAP_SLOP_PX, shorter than TAP_MAX_MS) on the unfocused textarea of an un-zoomed
+//     page, unless the keyboard is already up with the editor visible, or the last keyboard cycle showed a layout viewport that resizes itself: the textarea
+//     is translated into the visible part's upper part (`data-lifted`, a transform: its layout box, the composer's footprint, does not move) and made
+//     transparent. A long press, a drag, a cancelled touch, a second finger anywhere: nothing (the platform's own selection and focus). A second contact
+//     while lifted puts the field back at once;
+//  2. native focus — in that same `touchend`, synchronously, `focus({ preventScroll: true })`, the caret at the end of its text, the composer told
+//     (`onOpen`: it settles the caret and opens the @ list for a draft ending in `@…`). Every later tap while focused is fully native;
 //  3. size — while the composer's area has the focus, every visual-viewport `resize` (and the frame after the focus) writes the shell's frame
-//     (`composerFrameFor`); the lift goes the first time the un-lifted box would sit inside the visible part after its geometry changed, at a key typed with it
-//     inside, or LIFT_DEADLINE_MS after the focus at the latest (abort: whatever WebKit does then is accepted);
-//  4. safety net — a document scroll or a panned visual viewport while the composer has the focus is scrolled back once per occurrence and counted
-//     (`data-reveal-resets` on the shell; no text). Not the mechanism;
+//     (`composerFrameFor`); the lift goes once its tap has focused the field, the visible part has contracted since the lift (or the keyboard was up already)
+//     and the un-lifted box is inside it; or at a key typed with the box visible; or LIFT_DEADLINE_MS after the focus (abort);
+//  4. safety net — a document scroll or a panned visual viewport while the focus is in the composer's area is scrolled back once per occurrence and counted
+//     (`data-reveal-resets` on the shell; no text); a scroll event that sees zero re-arms it. Not the mechanism;
 //  5. closing — the focus leaving the composer's area (its own buttons, the emoji and @ lists are inside it) gives the shell its full height and the padding
-//     back at once; later `resize` events apply again.
+//     back at once; later `resize` events apply again. A press that starts inside the area is followed to its click or cancellation first (Safari blurs the
+//     field, relatedTarget null, before a button's click: the control must not move under the finger); a focus anywhere else ends the session even when no
+//     `focusout` came (a focused control removed).
 // Focus by Tab, VoiceOver, Switch Control or code is never intercepted: no touch, no lift; steps 3–5 still apply. Every other field keeps the shell on the
 // visible part as before (ui/visualViewport.js `screenFrameFor`).
-import { useEffect } from "react";
-import { composerFrameFor, keyboardCycleOf, liftOffset, screenFrameFor, writeFrame } from "./visualViewport.js";
+import { useEffect, useRef } from "react";
+import { KEYBOARD_MIN_PX, composerFrameFor, keyboardCycleOf, liftOffset, nextClosedLayout, screenFrameFor, writeFrame } from "./visualViewport.js";
 
-/** A touch that moves farther than this (px) from where it started is a scroll or a drag, not a tap: the lift goes and nothing is focused. */
+/** A touch that moves farther than this (px) from where it started is a scroll or a drag, not a tap: nothing is lifted or focused. */
 export const TAP_SLOP_PX = 10;
+/** A touch held longer than this (ms) is a long press (the platform's selection and loupe, iOS's at ~500ms), not the opening tap: left to the platform. */
+export const TAP_MAX_MS = 350;
 /** The latest the lift stays after the opening tap's focus (ms): iOS's keyboard animation is ~250ms and its resize comes at its start; this is an abort, never what decides. */
 export const LIFT_DEADLINE_MS = 600;
+/** How long a press inside the footer, released, waits for its click before the focus is reconciled anyway (ms; WebKit's click follows the touchend at once). */
+export const PRESS_CLICK_MS = 500;
 
-/** The composer's keyboard cycle while its area has the focus (one at a time): the field, its area and what the viewports did since the focus. */
+/** The composer's keyboard cycle while its area has the focus (one at a time): the field, its area, what the viewports did since the focus, a press. */
 let session = null;
 /** What the last classified cycle showed (`keyboardCycleOf`): "layout", "visual", or null (none yet: unknown counts as "lift"). */
 let lastCycle = null;
 /** How often the safety net scrolled a reveal back (this page's life). */
 let resets = 0;
-/** The lifted field: {field, offset, timer}. */
+/** The lifted field: {field, offset, timer, focused, visualAtLift, keyboardWasUp, maxVisual}. */
 let lifted = null;
+/** The layout viewport's keyboard-closed height per window width (`nextClosedLayout`). */
+const closedLayouts = new Map();
 /** The shell's hook, told when a session starts or ends. */
 const shells = new Set();
 const tell = (what) => shells.forEach((fn) => fn(what));
 
 const zoomed = (vv) => Boolean(vv) && Math.abs(vv.scale - 1) >= 0.01;
-const visibleHeight = () => window.visualViewport?.height ?? window.innerHeight;
+const editable = (el) => el instanceof HTMLElement && (el.matches("input, textarea, select") || el.isContentEditable);
+const widthKey = () => Math.round(window.innerWidth);
 
 /** For tests and the recordings' readout: whether a session is on, the last cycle's kind, the safety net's count. */
 export function composerKeyboardState() {
@@ -49,13 +61,24 @@ export function resetComposerKeyboard() {
   session = null;
   lastCycle = null;
   resets = 0;
+  closedLayouts.clear();
 }
 
-function raise(field, offset) {
-  if (lifted && lifted.field !== field) lower();
+/** The layout viewport's height with no keyboard at this width, as last read with no text field focused (null: none read at this width yet). */
+function closedLayout() {
+  return closedLayouts.get(widthKey()) ?? null;
+}
+function noteClosedLayout() {
+  if (editable(document.activeElement)) return;
+  const key = widthKey();
+  closedLayouts.set(key, nextClosedLayout(closedLayouts.get(key), window.innerHeight));
+}
+
+function raise(field, offset, at) {
+  if (lifted) lower();
   field.style.setProperty("--composer-lift", `${-offset}px`);
   field.setAttribute("data-lifted", "");
-  lifted = { field, offset, timer: lifted?.field === field ? lifted.timer : 0 };
+  lifted = { field, offset, timer: 0, focused: false, ...at, maxVisual: at.visualAtLift };
 }
 function lower() {
   if (!lifted) return;
@@ -72,7 +95,7 @@ function unliftedFits(vv) {
 
 function startSession(field, area) {
   const vv = window.visualViewport;
-  const visual = visibleHeight();
+  const visual = vv?.height ?? window.innerHeight;
   session = {
     field,
     area,
@@ -83,8 +106,8 @@ function startSession(field, area) {
     minVisual: visual,
     zoomed: zoomed(vv),
     rotated: false,
-    resized: false,
     correcting: false,
+    press: false,
   };
   tell("start");
 }
@@ -97,20 +120,23 @@ function endSession() {
   if (lifted?.field === s.field) lower();
   tell("end");
 }
+/** The focus is no longer in the session's area and no press there is under way (it left without a `focusout`: a focused control removed). */
+const stale = (s) => !s.press && !s.area.contains(document.activeElement);
 
-/** What the viewports did since the focus (for the lift and for `keyboardCycleOf`). */
+/** What the viewports did since the focus (for `keyboardCycleOf`). */
 function sample(s, vv) {
   if (zoomed(vv)) s.zoomed = true;
   if (Math.abs(window.innerWidth - s.widthAtFocus) >= 1) s.rotated = true;
   s.minLayout = Math.min(s.minLayout, window.innerHeight);
   s.minVisual = Math.min(s.minVisual, vv.height);
-  if (Math.abs(vv.height - s.visualAtFocus) >= 1 || Math.abs(window.innerHeight - s.layoutAtFocus) >= 1) s.resized = true;
 }
 
-/** The safety net: a scrolled document or a panned visual viewport is scrolled back, once per occurrence, and counted. A pinch zoom's pan is the person's own. */
+const panned = (vv) => Math.abs(window.scrollY) >= 0.5 || Math.abs(vv.offsetTop) >= 0.5;
+
+/** The safety net: a scrolled document or a panned visual viewport is scrolled back, once per occurrence, and counted — only while the focus is in the footer. A pinch zoom's pan is the person's own. */
 function undoReveal(s, vv, shell) {
-  const off = !zoomed(vv) && (Math.abs(window.scrollY) >= 0.5 || Math.abs(vv.offsetTop) >= 0.5);
-  if (!off) {
+  if (zoomed(vv) || !s.area.contains(document.activeElement)) return;
+  if (!panned(vv)) {
     s.correcting = false;
     return;
   }
@@ -121,10 +147,17 @@ function undoReveal(s, vv, shell) {
   window.scrollTo(0, 0);
 }
 
-/** The lift goes once the field's own box is inside the visible part and the geometry has changed since the focus (or the keyboard was up already). */
-function settleLift(s, vv) {
-  if (!lifted || lifted.field !== s.field) return;
-  if ((s.resized || vv.height < window.innerHeight - 1) && unliftedFits(vv)) lower();
+/**
+ * The lift goes once its own tap has focused the field and the visible part has contracted by a keyboard since the lift (a growth — a dismissal finishing,
+ * a toolbar — never counts), or the keyboard was up already at the lift and still is; and the field's own box is inside the visible part.
+ */
+function settleLift(vv) {
+  if (!lifted) return;
+  lifted.maxVisual = Math.max(lifted.maxVisual, vv.height);
+  if (!lifted.focused || document.activeElement !== lifted.field) return;
+  const contracted = vv.height <= lifted.maxVisual - KEYBOARD_MIN_PX;
+  const stillOpen = lifted.keyboardWasUp && vv.height <= lifted.visualAtLift + 1;
+  if ((contracted || stillOpen) && unliftedFits(vv)) lower();
 }
 
 /**
@@ -140,24 +173,35 @@ export function useShellFrame(ref) {
     let written = null;
     let pending = 0;
     let held = false;
-    const apply = () => {
+    const apply = (atFrame = true) => {
       pending = 0;
       const el = ref.current;
       if (!el) return;
+      if (session && stale(session)) {
+        endSession();
+        return;
+      }
+      // (Read in a frame only: in the instant of a focus transfer nothing is focused, and the layout is still the keyboard's.)
+      if (atFrame) noteClosedLayout();
       const s = session;
       if (s) {
         sample(s, vv);
         undoReveal(s, vv, el);
       }
-      const style = s ? composerFrameFor(vv, window.innerHeight, s.layoutAtFocus) : held ? null : screenFrameFor(vv, window.innerHeight);
+      const style = s ? composerFrameFor(vv, window.innerHeight, closedLayout() ?? window.innerHeight) : held ? null : screenFrameFor(vv, window.innerHeight);
       written = writeFrame(el, style, written);
-      if (s) settleLift(s, vv);
+      settleLift(vv);
     };
     const schedule = () => {
-      if (!pending) pending = requestAnimationFrame(apply);
+      if (!pending) pending = requestAnimationFrame(() => apply());
     };
     const resized = () => {
       held = false;
+      schedule();
+    };
+    // A scroll that is back at zero ends the net's occurrence at once: a second pan before the next frame is a new one.
+    const scrolled = () => {
+      if (session && !panned(vv)) session.correcting = false;
       schedule();
     };
     const told = (what) => {
@@ -167,30 +211,29 @@ export function useShellFrame(ref) {
       }
       held = true;
       if (pending) cancelAnimationFrame(pending);
-      apply();
+      apply(false);
     };
     const focusIn = (e) => {
       if (!held || session) return;
-      const t = e.target;
-      if (t instanceof HTMLElement && (t.matches("input, textarea, select") || t.isContentEditable)) resized();
+      if (editable(e.target)) resized();
     };
     shells.add(told);
     apply();
     vv.addEventListener("resize", resized);
-    vv.addEventListener("scroll", schedule);
+    vv.addEventListener("scroll", scrolled);
     // A rotation changes the window itself: its own events recompute too (the visual viewport's may come after, or not at all); its scroll is the safety net's.
     window.addEventListener("resize", resized);
     window.addEventListener("orientationchange", resized);
-    window.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("scroll", scrolled, { passive: true });
     document.addEventListener("focusin", focusIn);
     return () => {
       shells.delete(told);
       if (pending) cancelAnimationFrame(pending);
       vv.removeEventListener("resize", resized);
-      vv.removeEventListener("scroll", schedule);
+      vv.removeEventListener("scroll", scrolled);
       window.removeEventListener("resize", resized);
       window.removeEventListener("orientationchange", resized);
-      window.removeEventListener("scroll", schedule);
+      window.removeEventListener("scroll", scrolled);
       document.removeEventListener("focusin", focusIn);
     };
   }, [ref]);
@@ -198,106 +241,181 @@ export function useShellFrame(ref) {
 
 /**
  * The composer's half (pages/Composer.jsx): `fieldRef` its textarea, `areaRef` its area (the footer: its buttons, the emoji and @ lists). `enabled`: the
- * field is there. `resetKey`: a change (the conversation) drops a lift still pending.
+ * field is there. `resetKey`: a change (the conversation) drops a gesture and a lift still pending. `onOpen(field)`: the opening tap has focused the field
+ * and put the caret at its end (the platform's own click, which would have said so, lands beside the lifted field).
  */
-export function useComposerKeyboard(fieldRef, areaRef, { enabled = true, resetKey = null } = {}) {
+export function useComposerKeyboard(fieldRef, areaRef, { enabled = true, resetKey = null, onOpen = null } = {}) {
+  const opened = useRef(onOpen);
+  opened.current = onOpen;
   useEffect(() => {
     const field = fieldRef.current;
     const area = areaRef.current;
     if (!enabled || !field || !area) return undefined;
-    /** The opening tap under way: where it started. */
+    /** The opening tap under way: its finger, where and when it started. */
     let gesture = null;
-    const drop = () => {
-      gesture = null;
-      if (lifted?.field === field) lower();
-    };
-    const touchStart = (e) => {
-      if (e.touches.length !== 1) {
-        if (gesture) drop();
-        return;
-      }
-      if (document.activeElement === field || field.disabled || lastCycle === "layout") return;
+    let pressTimer = 0;
+    const own = () => session?.field === field;
+
+    /** The opening tap, confirmed: lifted and focused here, or left to the platform (its own focus at its click). */
+    const open = () => {
+      const vv = window.visualViewport;
+      if (zoomed(vv) || lastCycle === "layout") return;
+      const height = vv?.height ?? window.innerHeight;
+      const top = vv?.offsetTop ?? 0;
       const r = field.getBoundingClientRect();
-      const offset = liftOffset({ top: r.top, height: r.height }, visibleHeight());
+      const closed = closedLayout();
+      const keyboardUp = height < window.innerHeight - KEYBOARD_MIN_PX || (closed !== null && window.innerHeight < closed - KEYBOARD_MIN_PX);
+      if (keyboardUp && r.top >= top - 0.5 && r.bottom <= top + height + 0.5) return;
+      const offset = liftOffset({ top: r.top, height: r.height }, height, top);
       if (offset <= 0) return;
-      const t = e.touches[0];
-      gesture = { x: t.clientX, y: t.clientY };
-      raise(field, offset);
-    };
-    const touchMove = (e) => {
-      if (!gesture) return;
-      const t = e.touches[0];
-      if (!t || Math.hypot(t.clientX - gesture.x, t.clientY - gesture.y) > TAP_SLOP_PX) drop();
-    };
-    const touchEnd = (e) => {
-      if (!gesture) return;
-      gesture = null;
-      if (e.touches.length > 0) {
-        drop();
-        return;
-      }
+      raise(field, offset, { visualAtLift: height, keyboardWasUp: keyboardUp });
       // The same gesture, user activation present: the keyboard, dictation, the paste menu and VoiceOver all see this one labelled field.
       field.focus({ preventScroll: true });
       if (document.activeElement !== field) {
-        drop();
+        lower();
         return;
       }
       const end = field.value.length;
       field.setSelectionRange(end, end);
+      opened.current?.(field);
       if (lifted?.field === field) {
-        clearTimeout(lifted.timer);
+        lifted.focused = true;
         lifted.timer = setTimeout(() => {
           if (lifted?.field === field) lower();
         }, LIFT_DEADLINE_MS);
       }
     };
+
+    const fingerOf = (list, id) => [...(list ?? [])].find((t) => t.identifier === id) ?? null;
+    // Any contact anywhere (capture, before the field's own): the lifted field goes back where it is (the next tap must land on it); a second finger
+    // during the opening tap cancels it.
+    const docTouchStart = (e) => {
+      if (lifted?.field === field) lower();
+      if (gesture && [...(e.touches ?? [])].some((t) => t.identifier !== gesture.id)) gesture = null;
+    };
+    const touchStart = (e) => {
+      gesture = null;
+      if (e.touches.length !== 1 || document.activeElement === field || field.disabled) return;
+      const t = e.changedTouches?.[0] ?? e.touches[0];
+      gesture = { id: t.identifier, x: t.clientX, y: t.clientY, at: Date.now() };
+    };
+    const docTouchMove = (e) => {
+      if (!gesture) return;
+      const t = fingerOf(e.touches, gesture.id);
+      if (!t || Math.hypot(t.clientX - gesture.x, t.clientY - gesture.y) > TAP_SLOP_PX) gesture = null;
+    };
+    const docTouchEnd = (e) => {
+      if (!gesture) return;
+      const t = fingerOf(e.changedTouches, gesture.id);
+      // Another finger lifted first: the opening is off (a second contact cancelled it already; this covers one that began before ours).
+      if (!t) {
+        gesture = null;
+        return;
+      }
+      const g = gesture;
+      gesture = null;
+      if ((e.touches?.length ?? 0) > 0) return;
+      if (Date.now() - g.at > TAP_MAX_MS) return;
+      if (Math.hypot(t.clientX - g.x, t.clientY - g.y) > TAP_SLOP_PX) return;
+      if (t.target !== undefined && t.target !== field) return;
+      open();
+    };
+    const touchCancel = () => {
+      gesture = null;
+    };
+
+    // A press inside the footer, followed to its click or cancellation (`release`).
+    const release = () => {
+      clearTimeout(pressTimer);
+      pressTimer = 0;
+      if (!own() || !session.press) return;
+      session.press = false;
+      if (!area.contains(document.activeElement)) endSession();
+    };
+    const pressStart = (e) => {
+      if (!own() || e.target === field) return;
+      clearTimeout(pressTimer);
+      session.press = true;
+    };
+    const pressUp = () => {
+      if (!own() || !session.press) return;
+      clearTimeout(pressTimer);
+      pressTimer = setTimeout(release, PRESS_CLICK_MS);
+    };
+    const clicked = () => {
+      if (!own() || !session.press) return;
+      clearTimeout(pressTimer);
+      // After the click's own handlers (React's run at the root, after this one): what they did with the focus decides.
+      pressTimer = setTimeout(release, 0);
+    };
+
     // The tap's own mouse events land on what lies under the finger while the field is lifted (the field's frame): they must not take the focus back.
     const mouseDown = (e) => {
       if (lifted?.field === field && e.target !== field) e.preventDefault();
     };
     // A key typed (a hardware keyboard: no resize comes) with the field's box already inside the visible part: the lift goes at once.
     const keyDown = () => {
-      if (lifted?.field === field && unliftedFits(window.visualViewport)) lower();
+      if (lifted?.field === field && lifted.focused && unliftedFits(window.visualViewport)) lower();
     };
     const focusIn = (e) => {
-      if (e.target !== field || session?.field === field) return;
+      if (e.target !== field || own()) return;
       if (session) endSession();
       startSession(field, area);
     };
     const focusOut = (e) => {
-      if (session?.field !== field) return;
+      if (!own()) return;
       const to = e.relatedTarget;
       if (to instanceof Node && area.contains(to)) return;
+      // Safari's button press: the field is blurred (to nothing) before the click; the press decides when it is released.
+      if (session.press && !(to instanceof Node)) return;
       endSession();
     };
+    // A focus anywhere outside the area ends the session even if no focusout came from it (a focused control removed with its row).
+    const docFocusIn = (e) => {
+      if (own() && !area.contains(e.target)) endSession();
+    };
+
     field.addEventListener("touchstart", touchStart, { passive: true });
-    field.addEventListener("touchmove", touchMove, { passive: true });
-    field.addEventListener("touchend", touchEnd);
-    field.addEventListener("touchcancel", drop);
+    field.addEventListener("touchcancel", touchCancel);
     field.addEventListener("keydown", keyDown);
+    area.addEventListener("touchstart", pressStart, { passive: true });
+    area.addEventListener("mousedown", pressStart);
     area.addEventListener("mousedown", mouseDown);
     area.addEventListener("focusin", focusIn);
     area.addEventListener("focusout", focusOut);
+    document.addEventListener("touchstart", docTouchStart, { capture: true, passive: true });
+    document.addEventListener("touchmove", docTouchMove, { capture: true, passive: true });
+    document.addEventListener("touchend", docTouchEnd, { capture: true });
+    document.addEventListener("touchend", pressUp, { capture: true });
+    document.addEventListener("mouseup", pressUp, { capture: true });
+    document.addEventListener("touchcancel", release, { capture: true });
+    document.addEventListener("click", clicked, { capture: true });
+    document.addEventListener("focusin", docFocusIn, { capture: true });
     // Focused before this ran (an autofocus, a remount with the focus kept): the session starts now.
-    if (document.activeElement === field && session?.field !== field) startSession(field, area);
+    if (document.activeElement === field && !own()) startSession(field, area);
     return () => {
       field.removeEventListener("touchstart", touchStart);
-      field.removeEventListener("touchmove", touchMove);
-      field.removeEventListener("touchend", touchEnd);
-      field.removeEventListener("touchcancel", drop);
+      field.removeEventListener("touchcancel", touchCancel);
       field.removeEventListener("keydown", keyDown);
+      area.removeEventListener("touchstart", pressStart);
+      area.removeEventListener("mousedown", pressStart);
       area.removeEventListener("mousedown", mouseDown);
       area.removeEventListener("focusin", focusIn);
       area.removeEventListener("focusout", focusOut);
-      drop();
-      if (session?.field === field) endSession();
+      document.removeEventListener("touchstart", docTouchStart, { capture: true });
+      document.removeEventListener("touchmove", docTouchMove, { capture: true });
+      document.removeEventListener("touchend", docTouchEnd, { capture: true });
+      document.removeEventListener("touchend", pressUp, { capture: true });
+      document.removeEventListener("mouseup", pressUp, { capture: true });
+      document.removeEventListener("touchcancel", release, { capture: true });
+      document.removeEventListener("click", clicked, { capture: true });
+      document.removeEventListener("focusin", docFocusIn, { capture: true });
+      clearTimeout(pressTimer);
+      gesture = null;
+      if (lifted?.field === field) lower();
+      // (Another conversation keeps the same field and its focus: the session goes on; an unmount ends it.)
+      if (own() && !field.isConnected) endSession();
+      else if (own()) session.press = false;
     };
-  }, [fieldRef, areaRef, enabled]);
-  // Another conversation: a lift still pending goes (the field stays the same element).
-  useEffect(
-    () => () => {
-      if (lifted && lifted.field === fieldRef.current) lower();
-    },
-    [fieldRef, resetKey],
-  );
+  }, [fieldRef, areaRef, enabled, resetKey]);
 }

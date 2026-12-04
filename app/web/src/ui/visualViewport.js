@@ -92,30 +92,40 @@ export const KEYBOARD_MIN_PX = 120;
 
 /**
  * How far up (px, ≥ 0) the composer's box `{top, height}` (layout coordinates) is translated for the opening tap so that it lies in the part the keyboard
- * will not cover (`visualHeight`, the visible height now): its top at LIFT_TOP of it, its bottom no lower than LIFT_BOTTOM, never above the top. 0: it is
- * there already (no lift).
+ * will not cover — the visible part now, `visualHeight` high from `visualTop` (0 unless the page is panned; a keyboard already up for another field): its top
+ * at LIFT_TOP of it, its bottom no lower than LIFT_BOTTOM, never above its top. 0: it is there already (no lift).
  */
-export function liftOffset(box, visualHeight) {
-  const target = Math.max(0, Math.min(visualHeight * LIFT_TOP, visualHeight * LIFT_BOTTOM - box.height));
+export function liftOffset(box, visualHeight, visualTop = 0) {
+  const target = visualTop + Math.max(0, Math.min(visualHeight * LIFT_TOP, visualHeight * LIFT_BOTTOM - box.height));
   return Math.max(0, Math.round(box.top - target));
 }
 
 /**
- * Whether the chat drops its bottom safe-area padding (the home indicator's 34pt): the visible part is shorter than the layout viewport (the keyboard's top edge
- * is the shell's bottom), or the layout viewport itself shrank since the composer took the focus (a web view or a browser sized to the keyboard).
+ * The layout viewport's height with no keyboard, for one window width (an orientation), after a new reading `height` taken while no text field has the focus
+ * (`was`: the one kept, or undefined): a larger or slightly smaller one replaces it (a toolbar), one smaller by a keyboard or more does not (a web view still
+ * short in the moment after a dismissal).
  */
-export function paddingDropped(visualHeight, layoutHeight, layoutAtFocus) {
-  return visualHeight < layoutHeight - 1 || (layoutAtFocus > 0 && layoutHeight < layoutAtFocus - 1);
+export function nextClosedLayout(was, height) {
+  return was === undefined || height >= was || was - height < KEYBOARD_MIN_PX ? height : was;
+}
+
+/**
+ * Whether the chat drops its bottom safe-area padding (the home indicator's 34pt): the visible part is shorter than the layout viewport (the keyboard's top edge
+ * is the shell's bottom), or the layout viewport is shorter than its keyboard-closed height at this width (`layoutClosed`: a web view or a browser sized to
+ * the keyboard; kept across focus transfers, and per orientation, so a rotation never compares with the other one).
+ */
+export function paddingDropped(visualHeight, layoutHeight, layoutClosed) {
+  return visualHeight < layoutHeight - 1 || (layoutClosed > 0 && layoutHeight < layoutClosed - 1);
 }
 
 /**
  * The shell's frame while the chat's composer has the focus: `top: 0` always, its height the visible height. Where the layout viewport is the visible part
- * (it resizes itself, a desktop, no keyboard) nothing is framed — the stylesheet's `100%` is that height already — and only the padding rule may speak
- * (`{keyboard: true}`). `null` without a visual viewport, on a pinch-zoomed page, or when there is nothing to change.
+ * (it resizes itself, a desktop, no keyboard) nothing is framed — the stylesheet's height is that height already — and only the padding rule may speak
+ * (`{keyboard: true}`). `null` without a visual viewport, on a pinch-zoomed page, or when there is nothing to change. `layoutClosed`: `paddingDropped`'s.
  */
-export function composerFrameFor(vv, layoutHeight, layoutAtFocus) {
+export function composerFrameFor(vv, layoutHeight, layoutClosed) {
   if (!vv || Math.abs(vv.scale - 1) >= 0.01) return null;
-  const keyboard = paddingDropped(vv.height, layoutHeight, layoutAtFocus);
+  const keyboard = paddingDropped(vv.height, layoutHeight, layoutClosed);
   if (!(vv.height < layoutHeight - 1)) return keyboard ? { keyboard } : null;
   const round = (n) => Math.round(n * 100) / 100;
   return { position: "fixed", inset: "auto", left: 0, top: 0, width: round(vv.width), height: round(vv.height), keyboard };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { KEYBOARD_MIN_PX, LIFT_BOTTOM, LIFT_TOP, boxFor, composerFrameFor, frameFor, keyboardCycleOf, liftOffset, paddingDropped, screenFrameFor, sheetFrameFor } from "../src/ui/visualViewport.js";
+import { KEYBOARD_MIN_PX, LIFT_BOTTOM, LIFT_TOP, boxFor, composerFrameFor, frameFor, keyboardCycleOf, liftOffset, nextClosedLayout, paddingDropped, screenFrameFor, sheetFrameFor } from "../src/ui/visualViewport.js";
 
 describe("boxFor: the box a fixed layer takes to cover exactly what the person sees", () => {
   it("is nothing while the page is not zoomed and not moved (inset: 0 already does)", () => {
@@ -132,6 +132,12 @@ describe("liftOffset: the opening tap paints the composer where the keyboard wil
     expect(liftOffset({ top: 430, height: 64 }, 538)).toBe(430 - Math.round(538 / 3));
   });
 
+  it("fix round 1 #7: a panned visible part (a keyboard already up) — the target is inside it, never above its top", () => {
+    // Visible 336–874 (538 high): the box goes a third down from 336, not from the page's top (which is off screen).
+    expect(liftOffset({ top: 1100, height: 64 }, 538, 336)).toBe(1100 - (336 + Math.round(538 / 3)));
+    expect(liftOffset({ top: 400, height: 64 }, 538, 336)).toBe(0);
+  });
+
   it("the fractions are the design's: a third down, the bottom no lower than the middle", () => {
     expect(LIFT_TOP).toBeCloseTo(1 / 3);
     expect(LIFT_BOTTOM).toBe(0.5);
@@ -177,7 +183,17 @@ describe("paddingDropped: the home indicator's 34pt go while the keyboard is the
   });
 });
 
-describe("keyboardCycleOf: did this keyboard cycle resize the layout viewport (then the lift is skipped next time)?", () => {
+describe("fix round 1 #5 nextClosedLayout: the layout's keyboard-closed height, kept per width across focus transfers", () => {
+  it("the first reading is taken; a larger one or a toolbar's small change replaces it; one a keyboard shorter (a web view still short after a dismissal) does not", () => {
+    expect(nextClosedLayout(undefined, 874)).toBe(874);
+    expect(nextClosedLayout(874, 900)).toBe(900);
+    expect(nextClosedLayout(874, 820)).toBe(820);
+    expect(nextClosedLayout(874, 538)).toBe(874);
+    expect(nextClosedLayout(874, 874 - KEYBOARD_MIN_PX)).toBe(874);
+  });
+});
+
+describe("keyboardCycleOf:did this keyboard cycle resize the layout viewport (then the lift is skipped next time)?", () => {
   const cycle = { layoutAtFocus: 874, minLayout: 874, visualAtFocus: 874, minVisual: 874, zoomed: false, rotated: false };
 
   it("iOS, Android resizes-visual: only the visual viewport shrank — 'visual'", () => {
