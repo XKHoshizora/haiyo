@@ -202,7 +202,7 @@ export const judgeStub = {
    * sentence trimmed).
    */
   async personaReads() {
-    return (await judgeStub.requests()).filter((r) => Object.hasOwn(r.body?.questions ?? {}, PERSONA_KEY)).map((r) => String(r.body.state).replace(/^句子：/, ""));
+    return (await judgeStub.requests()).filter((r) => Object.hasOwn(r.body?.questions ?? {}, PERSONA_KEY)).map((r) => String(r.body.state).replace(/^句子：/, "").split(/\n公开的名字：/)[0]);
   },
   /**
    * Waits until the persona aid has asked nothing for `ms`; resolves with how many sentences it asked about while it waited. For
