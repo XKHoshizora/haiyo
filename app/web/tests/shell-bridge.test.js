@@ -184,6 +184,15 @@ describe("shellOffers", () => {
     }
   });
 
+  it("`calls` with an entry that is not a string is malformed: nothing in it is believed, the name included", async () => {
+    for (const calls of [["photo.pick", null], [7, "photo.pick"], ["photo.pick", { name: "x" }], ["photo.pick", undefined]]) {
+      bridge.stopShell();
+      installShell({ hello: { ...HELLO, calls } });
+      await bridge.startShell();
+      expect(bridge.shellOffers("photo.pick")).toBe(false);
+    }
+  });
+
   it("an invalid hello that lists it is not believed", async () => {
     installShell({ hello: { ...PICK_HELLO, bridge: 0 } });
     await bridge.startShell();
@@ -273,6 +282,26 @@ describe("pickPhoto", () => {
     }
   });
 
+  it("a buffer that cannot be had (the step decoder's allocation throws) falls back: it never rejects", async () => {
+    const native = Uint8Array.fromBase64;
+    delete Uint8Array.fromBase64;
+    const { data } = jpegBase64(300_000);
+    const Real = Uint8Array;
+    vi.stubGlobal("Uint8Array", new Proxy(Real, {
+      construct(target, args) {
+        if (typeof args[0] === "number" && args[0] > 100_000) throw new RangeError("Array buffer allocation failed");
+        return Reflect.construct(target, args);
+      },
+    }));
+    try {
+      const { result } = await pick({ name: "big.jpg", type: "image/jpeg", data });
+      expect(result).toEqual({ fallback: true });
+    } finally {
+      vi.unstubAllGlobals();
+      Uint8Array.fromBase64 = native;
+    }
+  });
+
   it("a cancel is { cancelled: true }", async () => {
     const { result } = await pick({ cancelled: true });
     expect(result).toEqual({ cancelled: true });
@@ -288,6 +317,9 @@ describe("pickPhoto", () => {
     ["an array", [1]],
     ["an empty object", {}],
     ["cancelled that is not true", { cancelled: "yes" }],
+    ["a cancel beside a photo", { cancelled: true, name: "a.jpg", type: "image/jpeg", data: jpegBase64().data }],
+    ["a cancel beside a type", { cancelled: true, type: "image/jpeg" }],
+    ["a photo that says it is not cancelled", { cancelled: false, name: "a.jpg", type: "image/jpeg", data: jpegBase64().data }],
     ["another type", { name: "a.png", type: "image/png", data: jpegBase64().data }],
     ["no type", { name: "a.jpg", data: jpegBase64().data }],
     ["no data", { name: "a.jpg", type: "image/jpeg" }],

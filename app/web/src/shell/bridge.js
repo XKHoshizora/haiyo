@@ -148,12 +148,13 @@ export async function refreshHello() {
 
 /**
  * Whether the shell offers the call `name`: the newest valid `hello` reply that has answered (also one that came late) lists it in `calls`, an array of
- * strings. False in a browser, before any `hello` has answered, and for a shell that sends no `calls` (the older ones).
+ * strings. False in a browser, before any `hello` has answered, for a shell that sends no `calls` (the older ones), and for `calls` with any entry
+ * that is not a string (malformed: nothing in it is believed).
  */
 export function shellOffers(name) {
   if (!inShell() || !helloLatest) return false;
   const calls = helloLatest.calls;
-  return Array.isArray(calls) && calls.some((c) => typeof c === "string" && c === name);
+  return Array.isArray(calls) && calls.every((c) => typeof c === "string") && calls.includes(name);
 }
 
 /** Calls `fn(reply)` whenever a fresh `hello` has answered (a refresh, or an answer that came after its request timed out); returns the function that stops it. */
@@ -222,9 +223,19 @@ export async function pickPhoto({ maxPixel = PICK_MAX_PIXEL } = {}) {
     return { fallback: true };
   }
   if (!reply || typeof reply !== "object" || Array.isArray(reply)) return { fallback: true };
-  if (reply.cancelled === true && reply.error === undefined && reply.data === undefined) return { cancelled: true };
+  // A cancel is `{ cancelled: true }` and nothing of a photo or an error beside it; a photo has no `cancelled` at all. Anything that says both is
+  // contradictory: neither is believed.
+  if (reply.cancelled !== undefined) {
+    const plain = reply.cancelled === true && reply.error === undefined && reply.data === undefined && reply.type === undefined && reply.name === undefined;
+    return plain ? { cancelled: true } : { fallback: true };
+  }
   if (reply.error !== undefined || reply.type !== "image/jpeg") return { fallback: true };
-  const bytes = await bytesOfBase64(reply.data);
+  let bytes;
+  try {
+    bytes = await bytesOfBase64(reply.data);
+  } catch {
+    return { fallback: true }; // (the buffer could not be had: a RangeError of the allocation)
+  }
   if (!bytes || !isJpeg(bytes)) return { fallback: true };
   const name = typeof reply.name === "string" && PHOTO_NAME.test(reply.name) ? reply.name : "photo.jpg";
   try {
