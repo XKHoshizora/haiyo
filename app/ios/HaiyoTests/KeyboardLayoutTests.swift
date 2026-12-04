@@ -103,6 +103,35 @@ final class KeyboardLayoutTests: XCTestCase {
         XCTAssertEqual(scroll.contentOffset, CGPoint(x: 0, y: -53))
     }
 
+    /// The iPad window controls' inset changes while a page is shown (a window shrunk from full screen): a document
+    /// resting at the old inset is moved to the new one, as WebKit places one that loads in the window; one scrolled
+    /// elsewhere is left alone.
+    func testADocumentRestingAtTheOldControlsInsetMovesToTheNewOne() {
+        XCTAssertEqual(WebViewHolder.anchored(current: .zero, oldTop: 0, newTop: 53), CGPoint(x: 0, y: -53))
+        XCTAssertEqual(WebViewHolder.anchored(current: CGPoint(x: 0, y: -53), oldTop: 53, newTop: 0), .zero)
+        XCTAssertNil(WebViewHolder.anchored(current: CGPoint(x: 0, y: 120), oldTop: 0, newTop: 53))
+        XCTAssertNil(WebViewHolder.anchored(current: .zero, oldTop: 53, newTop: 53))
+    }
+
+    /// WebKit puts the old offset back while the page lays out for the new window (measured: the move to −53 undone at
+    /// the next change), so the moved offset is held as a keyboard's is.
+    func testAMovedRestingOffsetIsHeldAgainstWebKitsReset() {
+        let (holder, scroll) = makeHolder(contentHeight: 821)
+        holder.moveRestingOffset(to: CGPoint(x: 0, y: -53))
+        scroll.contentOffset = .zero
+        XCTAssertEqual(scroll.contentOffset, CGPoint(x: 0, y: -53))
+    }
+
+    /// A hold under way keeps the moved offset, not the one it started with.
+    func testAHoldUnderWayKeepsTheMovedRestingOffset() {
+        let (holder, scroll) = makeHolder(contentHeight: 821)
+        shrink(holder)
+        holder.moveRestingOffset(to: CGPoint(x: 0, y: -53))
+        XCTAssertEqual(scroll.contentOffset, CGPoint(x: 0, y: -53))
+        scroll.contentOffset = .zero
+        XCTAssertEqual(scroll.contentOffset, CGPoint(x: 0, y: -53))
+    }
+
     /// A document taller than its view scrolls for real: WebKit's reveal of the field stays.
     func testADocumentThatScrollsKeepsWebKitsReveal() {
         let (holder, scroll) = makeHolder(contentHeight: 2000)

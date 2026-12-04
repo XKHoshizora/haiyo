@@ -314,8 +314,14 @@ final class ShellViewController: UIViewController, BridgeHost {
     /// A page that does not handle `layout` is kept below the iPad window controls; one that does gets the whole view
     /// and `haiyo:layout` when the value changed (`LayoutState`).
     private func apply(_ output: LayoutState.Output) {
-        if webView.obscuredContentInsets.top != output.obscuredTop {
+        let oldTop = webView.obscuredContentInsets.top
+        if oldTop != output.obscuredTop {
             webView.obscuredContentInsets = UIEdgeInsets(top: output.obscuredTop, left: 0, bottom: 0, right: 0)
+            if let holder = webView.superview as? WebViewHolder,
+               let moved = WebViewHolder.anchored(current: webView.scrollView.contentOffset, oldTop: oldTop,
+                                                  newTop: output.obscuredTop) {
+                holder.moveRestingOffset(to: moved)
+            }
         }
         if let event = output.event { send(.layout(event)) }
     }
@@ -416,9 +422,29 @@ final class WebViewHolder: UIView {
         holdUntil = now + Self.holdDuration
     }
 
+    /// Where a document resting at the top of its view goes when the inset above it (the iPad window controls) changes
+    /// from `oldTop` to `newTop`; nil when it is not resting at the old one (the person scrolled) or nothing changed.
+    /// WebKit places a page that loads in a window below the controls, but does not move one already shown (measured
+    /// 2026-12-04: a window shrunk from full screen kept its offset at 0 under a 53 pt inset; the page scrolled itself
+    /// 53, the keyboard's reveal pulled it back, 31–75 pt for 0.1–0.2 s, and after a blur the header sat under the
+    /// controls).
+    static func anchored(current: CGPoint, oldTop: CGFloat, newTop: CGFloat) -> CGPoint? {
+        guard newTop != oldTop, abs(current.y + oldTop) < 0.5 else { return nil }
+        return CGPoint(x: current.x, y: -newTop)
+    }
+
+    /// Moves the document to `offset` and holds it there: WebKit puts the old offset back while the page lays out for
+    /// the new window (measured: the move undone at the next change).
+    func moveRestingOffset(to offset: CGPoint, at now: CFTimeInterval = CACurrentMediaTime()) {
+        restingOffset = offset
+        holdUntil = max(holdUntil, now + Self.holdDuration)
+        webView.scrollView.setContentOffset(offset, animated: false)
+    }
+
     private func offsetChanged(_ scroll: UIScrollView) {
         guard CACurrentMediaTime() < holdUntil, scroll.contentOffset != restingOffset,
-              scroll.zoomScale <= scroll.minimumZoomScale + 0.001 else { return }
+              scroll.zoomScale <= scroll.minimumZoomScale + 0.001,
+              !scroll.isTracking, !scroll.isDecelerating else { return }
         scroll.setContentOffset(restingOffset, animated: false)
     }
 

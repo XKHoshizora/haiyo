@@ -153,7 +153,11 @@ Events the shell dispatches on `window` (only to its own origin's page):
   corners need up to 18, the controls 43), the shell keeps such a page
   below it (`obscuredContentInsets.top`: measured 53 pt in a window mid-screen on iPadOS 27.2, 75 pt in a window at the
   top of the screen on 27.0, 0 full screen in either orientation) and gives the room back once its `hello` with
-  `layout` has been delivered. This needs no reserved regions, so it works from iPadOS 26.0; phones are never moved
+  `layout` has been delivered. WebKit places a page that loads in a window below the controls but does not move one
+  already shown, so when the inset changes a document resting at the old one is moved to the new one and held there
+  for a second (`WebViewHolder.anchored`; measured 2026-12-04: a window shrunk from full screen otherwise kept its
+  page under the controls, the page scrolled itself 53 pt to make up for it, the keyboard's reveal pulled it back by
+  31–75 pt for 0.1–0.2 s, and after a blur the header sat under the controls). This needs no reserved regions, so it works from iPadOS 26.0; phones are never moved
   (the Duo's rounded corners give a corner extra too). The rule rests on a measured fact: a full-screen iPad reports
   no corner extra at the top, in either orientation (iPad Pro 13-inch, iPad Air 11-inch, iPad mini; `PageLayoutTests`
   keeps it as a case); the 24-pt margin also absorbs fractions. An iPad whose full-screen corner extra reached 24 pt
