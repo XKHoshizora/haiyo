@@ -140,7 +140,9 @@ describe("the ask tool over resolver v4", () => {
     // B renames it through the real route (its writer sets name_changed_at), a minute before A asks.
     expect((await api(app, b, "PATCH", `/api/agents/${y.id}`, { name: "团团" })).status).toBe(200);
     await db.query("update principals set name_changed_at = now() - interval '1 minute' where id = $1", [y.id]);
-    // The default policy (需要我同意): needs_approval by policy — selected, never whose / not_named.
+    // B's Agent set to 需要我同意 (an Agent's default since 083 is "my friends may use it"): needs_approval by policy — selected, never
+    // whose / not_named.
+    await db.query("update agents set contact_policy = 'ask' where principal_id = $1", [y.id]);
     expect((await turn("帮我让小林的团团问问周末去不去")).got).toEqual({ state: "needs_approval" });
     expect(await count("agent_contacts where agent_id = $1 and subject_id = $2 and state = 'requested'", [y.id, x.id])).toBe(1);
     // 我的联系人, A a friend: started.
