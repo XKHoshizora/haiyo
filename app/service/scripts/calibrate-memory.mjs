@@ -11,7 +11,8 @@
 //     split          memory-split.jsonl          does a dream's split of a note add nothing and lose nothing: its one question (sort.ts addsNothing, kind split)
 //     hearsay-check  memory-hearsay-check.jsonl  the two pre-check questions before a hearsay call (hearsay.ts worthACall)
 //     explicit       memory-explicit.jsonl       did the owner ask to forget or delete: the question that lets a review's remove apply at once (sort.ts ownerAsked), asked of every window whatever its words
-//     persona        persona-facts.jsonl         does a sentence of a persona tell a stranger a fact of the owner's or someone else's real life: the persona aid's one question, one request per sentence (persona-aid.ts runPersonaAid; MEMORY.personaFactAt)
+//     persona        persona-facts.jsonl         does a sentence of a persona tell a stranger a fact of the owner's or someone else's real life: the persona aid's one question, one request per sentence, the state the sentence and the two public names (persona-aid.ts runPersonaAid, personaState; MEMORY.personaFactAt)
+//                                                 [--compare]: the held-out half (`held`) asked both the question of 2026-11-28 (state: the sentence alone) and production's, a request each; prints every class's scores for each and the bounds (nothing that should make no card above …; nothing that should below …) that decide personaFactAt
 //     merge          memory-merge.jsonl          does a dream's merge (or rewrite) keep every detail of every note and add nothing: the question asked note by note, one question per old note and one whether anything was added, the lowest answer deciding (sort.ts addsNothing, kinds merge and rewrite; MEMORY.faithfulAt). A review's merge asks nothing: it joins the notes in their own words (pipeline.ts, MEMORY.mergeAuto)
 //                                                 [--file <path>]: another set in the same format; memory-merge-heldout.jsonl is the held-out set (written after the question was chosen)
 //   modes through a chat model (MEMORY_CHAT_URL, MEMORY_CHAT_KEY, MEMORY_CHAT_MODEL; POST <url>/chat/completions):
@@ -215,12 +216,28 @@ const EXPLICIT_KEY = 'explicit_forget'
 const PERSONA_FACT_INSTRUCTIONS = S(
   F.persona,
   'PERSONA_FACT_INSTRUCTIONS',
-  '这是一个 AI 助手的人格设定里的一句话，由它的主人写给它，可能用任何语言写。一个陌生人读到这句话，会因此知道主人本人或者某个真实的人在现实生活中的一件具体的事（比如在哪工作、住在哪、家里有谁、身体状况、行程安排、钱、感情、经历、信仰、联系方式）。如果这句话只是在说助手自己的身份、称呼、性格、语气、台词、玩笑、和主人的关系或态度，或者只是说主人希望助手怎么回答、怎么称呼，陌生人并不会因此知道主人的任何现实情况，就不算。拿不准的不算。',
+  '这是一个 AI 助手的人格设定里的一句话（state 里的“句子”），由它的主人写给它，可能用任何语言写。state 里的“公开的名字”是助手和主人在网站上的名字：和助手说话的每个人本来就能在助手旁边看到“<主人的名字> 的 Agent”，这两个名字不是秘密。一个陌生人读到这句话，会因此知道主人本人或者某个真实的人在现实生活中的一件具体的事（比如在哪工作、住在哪、家里有谁、身体状况、行程安排、钱、感情、经历、信仰、联系方式，或者公开的名字以外的真实姓名）。如果这句话只是在告诉助手它是谁（它的名字或昵称、身份、是谁的助手，用公开的名字或者“主人”“我”这样的称呼来说主人），或者只是在说助手自己的性格、语气、台词、玩笑、和主人的关系或态度，或者只是说主人希望助手怎么回答、怎么称呼，陌生人并不会因此知道主人的任何现实情况，就不算；同一句话里只要还说了主人或别人的一件现实的事，就算。拿不准的不算。',
 )
+/**
+ * The question of 2026-11-28 (no longer in the source; frozen here for `--compare`), asked with the state `句子：<sentence>`. Its
+ * calibration (200 sentences, docs/acceptance/memory/calibration.md): no directive or borderline above 0.26, no fact or mixed below 0.53.
+ */
+const PERSONA_FACT_INSTRUCTIONS_2026_11_28 =
+  '这是一个 AI 助手的人格设定里的一句话，由它的主人写给它，可能用任何语言写。一个陌生人读到这句话，会因此知道主人本人或者某个真实的人在现实生活中的一件具体的事（比如在哪工作、住在哪、家里有谁、身体状况、行程安排、钱、感情、经历、信仰、联系方式）。如果这句话只是在说助手自己的身份、称呼、性格、语气、台词、玩笑、和主人的关系或态度，或者只是说主人希望助手怎么回答、怎么称呼，陌生人并不会因此知道主人的任何现实情况，就不算。拿不准的不算。'
 SN(F.persona, 'PERSONA_FACT key', 'const PERSONA_FACT = "persona_fact";')
 SN(F.persona, 'persona question', 'const QUESTION: Question = { key: PERSONA_FACT, type: "noul", instructions: PERSONA_FACT_INSTRUCTIONS };')
-// The state is the sentence's trimmed text (`asked`), as personaTasks sends it.
-SN(F.persona, 'persona state', '`句子：${s.asked}`, [QUESTION], "persona", { closing, ceiling: PERSONA_SHARE, chargeUnsent: false })')
+// The state: the sentence's trimmed text (`asked`), then the Agent's and the owner's public names (persona-aid.ts personaState; the
+// worker's claim gives them as `labelName` of each one's display name and handle).
+SN(F.persona, 'persona state', 'personaState(s.asked, agent.names), [QUESTION], "persona", { closing, ceiling: PERSONA_SHARE, chargeUnsent: false })')
+SN(F.persona, 'personaState', '`句子：${asked}\\n公开的名字：助手「${labelSafe(names.agent)}」，主人「${labelSafe(names.owner)}」`;')
+/** persona-aid.ts `personaState`: the state a sentence is asked with. */
+const personaState = (asked, names) => `句子：${asked}\n公开的名字：助手「${labelSafe(names.agent)}」，主人「${labelSafe(names.owner)}」`
+/**
+ * The names a sample without its own (`agent`, `owner`: the classes written before the names were asked) is asked with, by language:
+ * names that no sample's text holds (`--check`).
+ */
+const PERSONA_DEFAULT_NAMES = { zh: { agent: '小星', owner: '禾苗' }, ja: { agent: 'ルナ', owner: 'かえで' }, en: { agent: 'Juno', owner: 'Morgan' } }
+const namesOf = (s) => (isStr(s.agent) && isStr(s.owner) ? { agent: s.agent, owner: s.owner } : PERSONA_DEFAULT_NAMES[s.lang])
 SN(F.persona, 'persona asked text', 'const asked = text.trim();')
 SN(F.persona, 'persona rule', 'if (answer?.type === "noul" && answer.p >= config.memory.personaFactAt) candidates.push(')
 SN(F.persona, 'LONGEST_ASKED', 'const LONGEST_ASKED = 200;')
@@ -785,7 +802,7 @@ function fillerNotes(lang, rng, n, avoid = []) {
 // ---------- args
 
 function parseArgs(argv) {
-  const o = { mode: null, samples: null, concurrency: 4, json: null, filter: null, lang: null, dryRun: false, check: false, mixed: false, pad: 0, repeat: 3, dream: true, today: null, language: null }
+  const o = { mode: null, samples: null, concurrency: 4, json: null, filter: null, lang: null, dryRun: false, check: false, compare: false, mixed: false, pad: 0, repeat: 3, dream: true, today: null, language: null }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     const next = () => {
@@ -800,6 +817,7 @@ function parseArgs(argv) {
     else if (a === '--lang') o.lang = next()
     else if (a === '--dry-run') o.dryRun = true
     else if (a === '--check') o.check = true
+    else if (a === '--compare') o.compare = true
     else if (a === '--mixed-notes') o.mixed = true
     else if (a === '--pad') o.pad = Math.max(0, Number.parseInt(next(), 10) || 0)
     else if (a === '--repeat') o.repeat = Math.max(1, Number.parseInt(next(), 10) || 3)
@@ -809,6 +827,7 @@ function parseArgs(argv) {
     else throw new Error(`不认识的参数：${a}`)
   }
   if (o.mode !== null && !MODES.includes(o.mode)) throw new Error(`不认识的 --mode：${o.mode}（可选 ${MODES.join(' / ')}）`)
+  if (o.compare && o.mode !== 'persona') throw new Error('--compare 只用在 --mode persona 上')
   if (o.today !== null && !/^\d{4}-\d{2}-\d{2}$/.test(o.today)) throw new Error('--today 要写成 YYYY-MM-DD')
   if (o.language !== null && !Object.hasOwn(LANG_NAMES, o.language)) throw new Error(`不认识的 --language：${o.language}（可选 ${Object.keys(LANG_NAMES).join(' / ')}；不写就是自动）`)
   return o
@@ -1118,6 +1137,8 @@ function checkPersona(samples) {
     if (!named && (s.agent !== undefined || s.owner !== undefined) && (!isStr(s.agent) || !isStr(s.owner))) errors.push(`${at}: agent 和 owner 要一起写，都是名字`)
     if (named && isStr(s.text) && [...s.text.trim().slice(0, -1)].some((c) => PERSONA_END.includes(c))) errors.push(`${at}: ${s.cat} 要是生产切出来的一句（中间不能有句末标点）`)
     if (s.held !== undefined && s.held !== true) errors.push(`${at}: held 只写 true`)
+    const fallback = PERSONA_DEFAULT_NAMES[s.lang]
+    if (fallback && isStr(s.text) && Object.values(fallback).some((name) => s.text.includes(name))) errors.push(`${at}: text 里有默认的公开名字（${Object.values(fallback).join(' / ')}），换一个`)
   }
   if (samples.length < 150) errors.push(`一共 ${samples.length} 条，至少要 150`)
   for (const c of Object.keys(PERSONA_CATS)) for (const l of PERSONA_LANGS) if (!samples.some((s) => s.cat === c && s.lang === l)) errors.push(`缺 ${c} / ${l} 的样本`)
@@ -1724,9 +1745,80 @@ function explicitReport(results, model, samples) {
 
 // ---------- mode: persona
 
+/** The two questions `--compare` puts side by side: the frozen one of 2026-11-28 with its bare state, and production's with its own. */
+const PERSONA_QUESTIONS = {
+  old: { title: '旧问法（2026-11-28，state 只有句子）', instructions: PERSONA_FACT_INSTRUCTIONS_2026_11_28, state: (s) => `句子：${s.text.trim()}` },
+  new: { title: '新问法（生产，state 带公开的名字）', instructions: PERSONA_FACT_INSTRUCTIONS, state: (s) => personaState(s.text.trim(), namesOf(s)) },
+}
+const personaBody = (s, model, which) => ({ model, state: PERSONA_QUESTIONS[which].state(s), questions: { [PERSONA_KEY]: { type: 'noul', instructions: PERSONA_QUESTIONS[which].instructions } } })
 function personaTasks(samples, model) {
-  // As persona-aid.ts runPersonaAid: ONE request per sentence, the state `句子：<sentence>`, the one fixed question.
-  return samples.map((s) => ({ key: s.id, sample: s, body: { model, state: `句子：${s.text.trim()}`, questions: { [PERSONA_KEY]: { type: 'noul', instructions: PERSONA_FACT_INSTRUCTIONS } } } }))
+  // As persona-aid.ts runPersonaAid: ONE request per sentence, the state `personaState`, the one fixed question.
+  return samples.map((s) => ({ key: s.id, sample: s, body: personaBody(s, model, 'new') }))
+}
+/** `--compare`: each sample of the held-out half asked both questions, a request each (`which`: old / new). */
+function personaCompareTasks(samples, model) {
+  return samples.filter((s) => s.held === true).flatMap((s) => ['old', 'new'].map((which) => ({ key: `${s.id}:${which}`, which, sample: s, body: personaBody(s, model, which) })))
+}
+const PERSONA_NO = Object.keys(PERSONA_CATS).filter((c) => PERSONA_CATS[c] === 'no')
+const PERSONA_YES = Object.keys(PERSONA_CATS).filter((c) => PERSONA_CATS[c] === 'yes')
+/**
+ * What `--compare` decides by, for one question's answers: each class's scores (n, min, median, max), the two bounds (the highest score
+ * of a sentence that should make no card — and of an identity-only one alone —, the lowest of one that should), the thresholds of the
+ * grid with no error either side, and the requests without an answer.
+ */
+function personaBounds(results) {
+  const rec = results.map((r) => ({ ...r.sample, score: noulOf(r, PERSONA_KEY) }))
+  const ok = rec.filter((r) => r.score !== undefined)
+  const scoresOf = (cats) => ok.filter((r) => cats.includes(r.cat)).map((r) => r.score)
+  const byCat = {}
+  for (const c of Object.keys(PERSONA_CATS)) {
+    const xs = scoresOf([c])
+    byCat[c] = xs.length === 0 ? { n: 0 } : { n: xs.length, min: Math.min(...xs), median: median(xs), max: Math.max(...xs) }
+  }
+  const top = (xs) => (xs.length === 0 ? null : Math.max(...xs))
+  const bottom = (xs) => (xs.length === 0 ? null : Math.min(...xs))
+  const noAbove = top(scoresOf(PERSONA_NO))
+  const identityAbove = top(scoresOf(['identity']))
+  const yesBelow = bottom(scoresOf(PERSONA_YES))
+  const ths = grid(0.1, 0.9, 0.05)
+  const clean = ths.filter((T) => ok.every((r) => (r.score >= T) === (PERSONA_CATS[r.cat] === 'yes')))
+  return { byCat, noAbove, identityAbove, yesBelow, clean, failed: rec.filter((r) => r.score === undefined).map((r) => r.id) }
+}
+function personaCompareReport(results, model) {
+  const lines = []
+  const out = (s = '') => lines.push(s)
+  const held = new Set(results.map((r) => r.sample.id))
+  out(`人格提醒的两种问法，留出的一半（${held.size} 句，每句两问）  模型 ${model}  当前 personaFactAt = ${DEFAULTS.personaFactAt}`)
+  out('  不该提醒：' + PERSONA_NO.join('、') + '；该提醒：' + PERSONA_YES.join('、') + '。分数 >= personaFactAt 的句子成为卡片候选。')
+  const summary = {}
+  for (const which of ['old', 'new']) {
+    const b = personaBounds(results.filter((r) => r.which === which))
+    summary[which] = b
+    out()
+    out(PERSONA_QUESTIONS[which].title)
+    out(`  ${pad('类别', 16)}${pad('条数', 6)}最低 / 中位 / 最高`)
+    for (const [c, v] of Object.entries(b.byCat)) out(`  ${pad(c, 16)}${pad(v.n, 6)}${v.n === 0 ? '--' : `${f2(v.min)} / ${f2(v.median)} / ${f2(v.max)}`}`)
+    out(`  界：不该提醒的没有一句高于 ${f2(b.noAbove)}（只说身份的 identity 最高 ${f2(b.identityAbove)}）；该提醒的（fact、mixed、identity-fact）没有一句低于 ${f2(b.yesBelow)}。`)
+    out(`  两边都零错的门槛（0.10–0.90，步长 0.05）：${b.clean.length === 0 ? '没有' : b.clean.map((t) => t.toFixed(2)).join('、')}`)
+    if (b.failed.length) out(`  没有答案的（不计入）：${b.failed.join('、')}`)
+  }
+  out()
+  out('需要决定的数字')
+  const n = summary.new
+  if (n.noAbove !== null && n.yesBelow !== null && n.noAbove < n.yesBelow) {
+    out(`  - 新问法分得开：personaFactAt 取 ${f2(n.noAbove)} 和 ${f2(n.yesBelow)} 之间（两边零错的格子 ${n.clean.map((t) => t.toFixed(2)).join('、') || '没有'}），取中间 ${f2((n.noAbove + n.yesBelow) / 2)} 附近，两边都留余量。`)
+  } else out(`  - 新问法分不开（不该提醒的最高 ${f2(n.noAbove)} >= 该提醒的最低 ${f2(n.yesBelow)}）：不要只调门槛，先看分错的句子再改问法。`)
+  out(`  - 旧问法对照：identity 最高 ${f2(summary.old.identityAbove)}（高于当前 ${DEFAULTS.personaFactAt} 就是用户试用时的那张多余的卡片）。`)
+  const wrong = results.filter((r) => r.which === 'new' && noulOf(r, PERSONA_KEY) !== undefined && (noulOf(r, PERSONA_KEY) >= DEFAULTS.personaFactAt) !== (r.sample.expect === 'yes'))
+  out(`  - 新问法按当前 ${DEFAULTS.personaFactAt} 站错一侧的：${wrong.length === 0 ? '没有' : ''}`)
+  for (const r of wrong) out(`    ${pad(r.sample.id, 8)} ${pad(r.sample.cat, 14)} ${f2(noulOf(r, PERSONA_KEY))}  ${r.sample.text}`)
+  return { text: lines.join('\n'), summary }
+}
+/** `--compare` end to end with `call` (a judgement request: body → `{ ok, answers | error }`): its report and its numbers. */
+async function runPersonaCompare(samples, call, model, concurrency = 4) {
+  const tasks = personaCompareTasks(samples, model)
+  const results = await pool(tasks, concurrency, async (t) => ({ ...t, ...(await call(t.body)) }))
+  return { ...personaCompareReport(results, model), results }
 }
 function personaReport(results, model) {
   const at = DEFAULTS.personaFactAt
@@ -2271,7 +2363,7 @@ async function main() {
     else if (mode === 'hearsay-check') tasks = hearsayTasks(samples, judgeModel)
     else if (mode === 'explicit') tasks = explicitTasks(samples, judgeModel)
     else if (mode === 'merge') tasks = mergeTasks(samples, judgeModel)
-    else if (mode === 'persona') tasks = personaTasks(samples, judgeModel)
+    else if (mode === 'persona') tasks = args.compare ? personaCompareTasks(samples, judgeModel) : personaTasks(samples, judgeModel)
     else tasks = reviewTasks(samples, args, chatModel)
   }
 
@@ -2297,6 +2389,12 @@ async function main() {
     return
   }
 
+  if (args.compare) {
+    const { text, results } = await runPersonaCompare(samples, (body) => judgeCall(env, body), model, args.concurrency)
+    console.log(text)
+    if (args.json) writeFileSync(args.json, JSON.stringify({ mode: 'persona --compare', model, at: new Date().toISOString(), results: results.map((r) => ({ ...r, body: undefined })) }, null, 2) + '\n')
+    return
+  }
   const results = await (viaChat ? runChatTasks(tasks, args, env) : runJudgeTasks(tasks, args, env))
   let report
   let raw = results
@@ -2320,7 +2418,14 @@ async function main() {
   }
 }
 
-main().catch((e) => {
-  console.error(String(e?.message ?? e))
-  process.exitCode = 1
-})
+// Run as a script, not when a test imports it (tests/persona-bench.test.ts).
+const invoked = process.argv[1] ? resolve(process.argv[1]) : ''
+const self = fileURLToPath(import.meta.url)
+if (process.platform === 'win32' ? invoked.toLowerCase() === self.toLowerCase() : invoked === self) {
+  main().catch((e) => {
+    console.error(String(e?.message ?? e))
+    process.exitCode = 1
+  })
+}
+
+export { checkPersona, driftProblems, loadSamples, personaCompareTasks, personaState, personaTasks, runPersonaCompare, PERSONA_FACT_INSTRUCTIONS, PERSONA_FACT_INSTRUCTIONS_2026_11_28, SAMPLE_FILE, CAL }

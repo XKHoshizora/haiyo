@@ -3,6 +3,7 @@ import { lockAgent, lockOwnedAgent } from "../agents/store.ts";
 import type { Config } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
 import { appendSystem } from "../conversations/system.ts";
+import { labelSafe } from "../agents/runtime/prompt.ts";
 import type { Db } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Judge, Question } from "../judge/client.ts";
@@ -15,8 +16,9 @@ import { insertNote, listRoom, lockRoom, roomLimit, fits, type Room } from "./wr
 
 // The persona aid (plan A8b; design §4; v2 of 2026-11-28), the one check on owner facts written into a persona: ring 1a sends the
 // persona whole to a visitor's reply, so each new persona version is read once for sentences that tell a stranger a fact of the owner's
-// or someone else's real life. The judgement is where every other memory judgement is: the decision model, one calibrated yes/no
-// question (`PERSONA_FACT_INSTRUCTIONS`) per sentence, one request each through memory's judgement path (memory/sort.ts
+// or someone else's real life. The judgement is where every other memory judgement is: the decision model, one yes/no question
+// (`PERSONA_FACT_INSTRUCTIONS`) per sentence, asked with the Agent's and the owner's public names (`personaState`; a sentence that only
+// tells the Agent who it is and whose assistant is no fact, user test of 2026-12-04), one request each through memory's judgement path (memory/sort.ts
 // `askAllOutcome`: the owner's `judgePerOwnerDay` and memory's `judgeShare` of the site's day, each to `PERSONA_SHARE` of it), a
 // sentence at `MEMORY.personaFactAt` or more a candidate. No chat model is called and no memory allowance spent; no note is read, vault
 // or other. The three highest candidates not asked before each become a card for the owner alone. Nothing here logs a sentence, a
@@ -26,15 +28,33 @@ import { insertNote, listRoom, lockRoom, roomLimit, fits, type Room } from "./wr
 export const PERSONA_CARDS = 3;
 
 /**
- * The question each sentence is asked, its state `句子：<sentence>`. Calibrated on the real judgement model on 2026-11-28 (200
- * hand-written sentences, `calibration/persona-facts.jsonl`; `scripts/calibrate-memory.mjs --mode persona`;
- * docs/acceptance/memory/calibration.md): nothing that only gives the Agent a role, a name, a manner, a joke or a line, or says how the
- * owner wants to be answered, scored above 0.26; no fact or mixed sentence below 0.53.
+ * The question each sentence is asked, its state `personaState`: the sentence and the two names already public. The question of
+ * 2026-11-28 (calibrated on 200 hand-written sentences: nothing that only gives the Agent a role, a name, a manner, a joke or a line, or
+ * says how the owner wants to be answered, above 0.26; no fact or mixed sentence below 0.53) took a sentence that names the owner — 「你叫
+ * <Agent>，是 <主人> 的私人助理。」 — for a fact of a real person (user test of 2026-12-04). This one (2026-12-04) keeps that question's
+ * body and adds: the names in the state are public (everyone the Agent talks to sees "<owner> 的 Agent" beside it); a sentence that only
+ * tells the Agent who it is (its name or nickname, its role, whose assistant, the owner by the public name or a form of address) is not
+ * one; a real full name other than the public one is a fact; a fact in the same sentence still counts. Not calibrated yet:
+ * `scripts/calibrate-memory.mjs --mode persona --compare` (calibration/persona-facts.jsonl, classes `identity` and `identity-fact`;
+ * docs/acceptance/memory/calibration.md) scores it beside the old one, and `MEMORY.personaFactAt` follows that run.
  */
 const PERSONA_FACT_INSTRUCTIONS =
-  "这是一个 AI 助手的人格设定里的一句话，由它的主人写给它，可能用任何语言写。一个陌生人读到这句话，会因此知道主人本人或者某个真实的人在现实生活中的一件具体的事（比如在哪工作、住在哪、家里有谁、身体状况、行程安排、钱、感情、经历、信仰、联系方式）。如果这句话只是在说助手自己的身份、称呼、性格、语气、台词、玩笑、和主人的关系或态度，或者只是说主人希望助手怎么回答、怎么称呼，陌生人并不会因此知道主人的任何现实情况，就不算。拿不准的不算。";
+  "这是一个 AI 助手的人格设定里的一句话（state 里的“句子”），由它的主人写给它，可能用任何语言写。state 里的“公开的名字”是助手和主人在网站上的名字：和助手说话的每个人本来就能在助手旁边看到“<主人的名字> 的 Agent”，这两个名字不是秘密。一个陌生人读到这句话，会因此知道主人本人或者某个真实的人在现实生活中的一件具体的事（比如在哪工作、住在哪、家里有谁、身体状况、行程安排、钱、感情、经历、信仰、联系方式，或者公开的名字以外的真实姓名）。如果这句话只是在告诉助手它是谁（它的名字或昵称、身份、是谁的助手，用公开的名字或者“主人”“我”这样的称呼来说主人），或者只是在说助手自己的性格、语气、台词、玩笑、和主人的关系或态度，或者只是说主人希望助手怎么回答、怎么称呼，陌生人并不会因此知道主人的任何现实情况，就不算；同一句话里只要还说了主人或别人的一件现实的事，就算。拿不准的不算。";
 const PERSONA_FACT = "persona_fact";
 const QUESTION: Question = { key: PERSONA_FACT, type: "noul", instructions: PERSONA_FACT_INSTRUCTIONS };
+
+/** The two names everyone the Agent talks to already sees: its own site name and its owner's (`labelName`: the display name, else the handle). */
+export interface PublicNames {
+  agent: string;
+  owner: string;
+}
+
+/**
+ * The state a sentence is asked with: the sentence (its trimmed text), then the two public names, named as public — never masked out
+ * of the sentence. A name is cleaned as every name in a prompt is (`labelSafe`: on one line, no brackets), so it cannot close its 「」.
+ */
+export const personaState = (asked: string, names: PublicNames): string =>
+  `句子：${asked}\n公开的名字：助手「${labelSafe(names.agent)}」，主人「${labelSafe(names.owner)}」`;
 
 /**
  * The most sentences of one persona version that are asked about, the first of them (round 1, A3): a request each, from the owner's
@@ -140,12 +160,13 @@ export interface PersonaAidDeps {
   log: Pick<FastifyBaseLogger, "error" | "warn" | "info" | "debug">;
 }
 
-/** An Agent claimed by the worker, with the persona version that was stamped as checked. */
+/** An Agent claimed by the worker, with the persona version that was stamped as checked and the names it and its owner go by. */
 export interface Claimed {
   id: string;
   ownerId: string;
   persona: string;
   personaVersion: number;
+  names: PublicNames;
 }
 
 /** A sentence scored at `personaFactAt` or more: its text, its score, its place among the sentences asked. */
@@ -180,7 +201,7 @@ export async function runPersonaAid(deps: PersonaAidDeps, agent: Claimed, closin
   let cut = false;
   const candidates: Candidate[] = [];
   for (const [order, s] of sentences.entries()) {
-    const asked = await askAllOutcome(sort, `句子：${s.asked}`, [QUESTION], "persona", { closing, ceiling: PERSONA_SHARE, chargeUnsent: false });
+    const asked = await askAllOutcome(sort, personaState(s.asked, agent.names), [QUESTION], "persona", { closing, ceiling: PERSONA_SHARE, chargeUnsent: false });
     if (asked.started) started++;
     if (asked.answers === null) {
       // A moment's refusal, the limits unreadable, the stop: the version is read whole at a later pass.
