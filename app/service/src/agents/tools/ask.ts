@@ -50,6 +50,9 @@ export const ASK_NOTES: Readonly<Record<AskState, string>> = {
   // Design 2026-12-01 §7.2: the owner's words came with files, and a message with files is not an errand instruction.
   with_files:
     "主人这次的话是和文件一起发的。带着文件的消息现在不能用来托办（文件带不过去）。用你自己的话告诉主人：想让你去找别的 Agent，就不带文件、单独说一次。",
+  // User test 2026-12-04 (errands/person.ts): no Agent read, the owner's friend — a person — named.
+  person:
+    "主人话里说到的是主人的好友，是一个人，不是 Agent。现在你可以替主人去找别的 Agent 商量事情，但还不能替主人联系一个人。如实告诉主人这一点，再说你现在能做的：handles 里有账号的话，那是这位好友的 Agent，可以问主人要不要去找其中一个；你也可以帮主人把想说的话写好，由主人自己发给这位好友。",
 };
 
 /**

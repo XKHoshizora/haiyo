@@ -16,6 +16,7 @@ import { type AskedAgent, type AskRecord, type KeyVerdict, readRecord, saidSha25
 import { intentScored, reserveIntent } from "./judge.ts";
 import { threadsReached } from "./limits.ts";
 import { ownerMayErrand } from "./owners.ts";
+import { type FriendNamed, friendsAgents, friendsNamed, PERSON_HANDLES_MAX, vetoIsFriends } from "./person.ts";
 import { circleOf, flagsNow } from "./recipient.ts";
 import {
   answersAskBack,
@@ -377,9 +378,11 @@ async function typedBy(deps: AskDeps, conversationId: string, ownerId: string, s
  * What the tool answers: the seam's states (types.ts `ToolState`) and `with_files` (design 2026-12-01 §7.2) — the asking run's calls hold
  * the owner's messages with files and no text message: nothing is read, decided or stored (a 重试 answers it again). `with_files` belongs
  * in `ToolState` (types.ts, not this file's: the T6 report's written need); until it is there, `createAskTool` hands it through the seam's
- * narrower type.
+ * narrower type. `person` (user test 2026-12-04, person.ts): no Agent was read and the words name the owner's friend, a person — stored
+ * as a `not_named` row with the record's reason `person` (079's outcome check is frozen), answered `person` with `handles` (at most
+ * `PERSON_HANDLES_MAX` of that friend's Agents the asking Agent could be sent to).
  */
-export type AskState = ToolState | "with_files";
+export type AskState = ToolState | "with_files" | "person";
 type ToolAnswer = Omit<Awaited<ReturnType<AskTool>>, "state"> & { state: AskState; reason?: string };
 type Run = Parameters<AskTool>[0];
 
@@ -413,6 +416,8 @@ export function createAskTool(deps: AskToolDeps): AskTool {
     }
     const { reason, ...answer } = await decideOnce(deps, run, r.call_seqs.map(Number));
     deps.log.info({ metric: "errand_gate", state: answer.state, ...(reason ? { reason } : {}) }, "an errand was asked for");
+    // An errand asked of a person (person.ts): counted, with how many Agents of the friend were listed — no name, no text.
+    if (answer.state === "person") deps.log.info({ metric: "errand_ask_person", listed: answer.handles?.length ?? 0 }, "an errand was asked of a person");
     // R-a: a first contact reaches the asking Agent as such, so that it asks in its own words whether to contact that Agent (the seam's
     // `AskTool` type has no field for it yet — the lane report's need; the object carries it). (`with_files` is not in the seam's
     // `ToolState` yet: `AskState`.)
@@ -457,7 +462,18 @@ async function storedAnswer(deps: AskToolDeps, run: Run, row: StoredRow): Promis
     // R-a: a first contact is answered as such on a retry too.
     return record?.reason === "first_contact" ? { state: row.outcome, handles, reason: "first_contact" } : { state: row.outcome, handles };
   }
+  if (row.outcome === "not_named") {
+    // An errand asked of a person (person.ts): answered `person` again, the friend's Agents of its record rendered now.
+    const record = await readRecord(deps.db, row.id);
+    if (record?.reason === "person") return personAnswer(deps, run, { among: record.asked.map((a) => a.id) });
+  }
   return { state: row.outcome };
+}
+
+/** `person` (person.ts) with the handles of the friend's Agents the asking Agent could be sent to now, the first `PERSON_HANDLES_MAX`. */
+async function personAnswer(deps: AskToolDeps, run: Run, which: { of: readonly string[] } | { among: readonly string[] }): Promise<ToolAnswer> {
+  const agents = await friendsAgents(deps.db, deps.config, { ownerId: run.ownerId, agentId: run.agentId, ...which });
+  return { state: "person", handles: agents.slice(0, PERSON_HANDLES_MAX).map((a) => a.handle) };
 }
 
 /**
@@ -583,16 +599,17 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
 
   /**
    * Stores a terminal outcome for this instruction, with its record, under its lock (`lockInstruction`) — the copy whose insert wins keeps
-   * its outcome (the unique row decides) — and answers what is stored, whole.
+   * its outcome (the unique row decides) — and answers what is stored, whole. `outcome`: what the row stores, when the answer's state is
+   * not one (`person` is stored `not_named`, its record saying `person`).
    */
-  const keep = async (answer: ToolAnswer, record: Omit<AskRecord, "v" | "saidSha256" | "turns">, matchedId: string | null = null): Promise<ToolAnswer> => {
-    if (!isStored(answer.state)) return answer;
+  const keep = async (answer: ToolAnswer, record: Omit<AskRecord, "v" | "saidSha256" | "turns">, matchedId: string | null = null, outcome: AskState = answer.state): Promise<ToolAnswer> => {
+    if (!isStored(outcome)) return answer;
     const row = await deps.db.tx(async (t) => {
       await lockInstruction(t, run.conversationId, maxSeq);
       const inserted = await t.query<{ id: string }>(
         `insert into errand_instructions (own_conversation_id, max_seq, call_seqs, ask_run_id, outcome, matched_id)
          values ($1, $2, $3::bigint[], $4, $5, $6) on conflict (own_conversation_id, max_seq) do nothing returning id`,
-        [run.conversationId, maxSeq, instruction, run.runId, answer.state, matchedId],
+        [run.conversationId, maxSeq, instruction, run.runId, outcome, matchedId],
       );
       if (inserted.rows[0]) await storeRecord(t, inserted.rows[0].id, { v: 2, saidSha256: saidSha256(said), turns, ...record });
       return { won: inserted.rows[0] !== undefined, row: (await t.query<StoredRow>(STORED_ROW, [run.conversationId, maxSeq])).rows[0]! };
@@ -694,9 +711,25 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
   };
   let d = decide(reading, verdicts, clarify);
 
+  /**
+   * User test 2026-12-04 (person.ts): where no Agent was read, the owner's friends the read text names — answered `person` and stored as a
+   * `not_named` row whose record says `person` and holds the friend's Agents the asking Agent could be sent to. Null: no friend named.
+   */
+  const asPerson = async (friends: readonly FriendNamed[]): Promise<ToolAnswer | null> => {
+    if (friends.length === 0) return null;
+    const agents = await friendsAgents(deps.db, config, { ownerId: run.ownerId, agentId: run.agentId, of: friends.map((f) => f.id) });
+    const answer: ToolAnswer = { state: "person", handles: agents.slice(0, PERSON_HANDLES_MAX).map((a) => a.handle) };
+    return keep(answer, { reason: "person", strong: null, asked: agents.map(({ id, keys }) => ({ id, keys })), mapped: [], keys: [] }, null, "not_named");
+  };
+
   for (let attempt = 1; ; attempt++) switch (d.outcome) {
-    case "veto":
+    case "veto": {
+      // A veto made only by a named friend's `@handle` (a person with no Agent in the circle), with no Agent key read: a person.
+      const friends = reading.keys.length === 0 ? await friendsNamed(deps.db, run.ownerId, reading.folded) : [];
+      const person = vetoIsFriends(reading, friends) ? await asPerson(friends) : null;
+      if (person !== null) return person;
       return keep({ state: "not_named", reason: "veto" }, { reason: "veto", strong: null, asked: [], mapped: [], keys: [] });
+    }
     case "none": {
       const peer = await deps.db.query<{ id: string; handle: string }>(
         `select p.id, ${handleOf("p")} as handle from errands e join principals p on p.id = e.initiator_id
@@ -705,6 +738,8 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
       );
       // (The peer is kept as the instruction's `matched_id`: a retry answers it again.)
       if (peer.rows[0]) return keep({ state: "in_thread", peer: peer.rows[0].handle }, { reason: "none", strong: null, asked: [], mapped: [], keys: [] }, peer.rows[0].id);
+      const person = await asPerson(await friendsNamed(deps.db, run.ownerId, reading.folded));
+      if (person !== null) return person;
       return keep({ state: "not_named", reason: "none" }, { reason: "none", strong: null, asked: [], mapped: [], keys: [] });
     }
     case "unavailable":
