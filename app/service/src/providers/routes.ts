@@ -135,10 +135,15 @@ const testPassed = z.object({ ok: z.literal(true), mode: z.enum(["chat", "list"]
 /** Milliseconds since `started` (a `performance.now()`), whole. */
 const since = (started: number): number => Math.max(0, Math.round(performance.now() - started));
 
-/** A failed test call as a provider call's failure: the gateway keeps only the code and the upstream's status. */
+/**
+ * A failed test call as a provider call's failure: the gateway keeps only the code and the upstream's status. A model the
+ * provider refused on this interface (`model_refused`) is answered `provider_unavailable` with its status, as before that
+ * code existed, until `callFailure.error` carries it (design 2026-12-04-provider-endpoints §10, task T5).
+ */
 function chatFailure(err: unknown): ProviderCallError {
   if (err instanceof ModelError && err.code !== "thinking_exhausted") {
-    return new ProviderCallError(err.code, err.upstreamStatus, err.upstreamStatus === undefined ? undefined : { upstreamStatus: String(err.upstreamStatus) });
+    const code = err.code === "model_refused" ? "provider_unavailable" : err.code;
+    return new ProviderCallError(code, err.upstreamStatus, err.upstreamStatus === undefined ? undefined : { upstreamStatus: String(err.upstreamStatus) });
   }
   return new ProviderCallError("provider_unavailable");
 }

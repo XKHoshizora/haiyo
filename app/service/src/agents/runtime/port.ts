@@ -138,7 +138,8 @@ export interface Estimated {
  * it had anything to post — the model was reached and was still working (thinking, most often); charged only what an
  * upstream reported. `model_gone`: the Agent's model is not there to call any more — its provider model off the
  * provider's list, its provider gone, a site model no longer configured (models/resolve.ts `resolveModel` null); no
- * call is made, and only choosing another model helps.
+ * call is made, and only choosing another model helps. `model_refused`: the provider does not serve the model on the
+ * interface it was called through (models/gateway.ts `interfaceRefusal`); permanent, never retried by itself.
  */
 export type RunErrorCode =
   | "provider_rejected"
@@ -150,7 +151,8 @@ export type RunErrorCode =
   | "rate_limited"
   | "thinking_exhausted"
   | "took_too_long"
-  | "model_gone";
+  | "model_gone"
+  | "model_refused";
 
 /**
  * How a run ends, as the worker saw it. `finish` records what is true under the Agent's lock: a reply that was posted
