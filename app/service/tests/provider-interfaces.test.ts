@@ -204,6 +204,18 @@ describe("shownMainAddress: the main address as the form shows it", () => {
     expect(effectiveBaseUrl(saved.url, saved.asTyped, "gemini", null)).toBe("https://host.example/v1");
   });
 
+  it("saved as it stands, what the form shows of such a main address would move the interface", () => {
+    // What was found: /v1/v1 → /v1 → (the origin) → /v1beta for Gemini.
+    const main = rootUrl("https://host.example/v1/v1")!;
+    const again = rootUrl(main.url)!;
+    expect([again, effectiveBaseUrl(again.url, again.asTyped, "gemini", null)]).toEqual([{ url: "https://host.example", asTyped: false }, "https://host.example/v1beta"]);
+    // …and a migrated /team//v1 → /team/ → /team/v1.
+    const old = providerBaseUrl("openai_chat", "https://host.example/team//v1")!;
+    const stripped = old.slice(0, -"/v1".length);
+    const resaved = rootUrl(stripped)!;
+    expect([stripped, effectiveBaseUrl(resaved.url, resaved.asTyped, "openai_chat", null)]).toEqual(["https://host.example/team/", "https://host.example/team/v1"]);
+  });
+
   it("saving what is shown twice keeps every interface's effective address, for every main address rootUrl stores", () => {
     for (const [typed, main] of ROOT_CASES) {
       if (main === null) continue;
@@ -270,6 +282,16 @@ describe("the migration: an old row keeps its interface and its URL, with no ove
     const main = legacyMainAddress("openai_chat", old);
     const saved = rootUrl(shownMainAddress(main.url, main.asTyped))!;
     expect(effectiveBaseUrl(saved.url, saved.asTyped, "openai_chat", null)).toBe(old);
+  });
+
+  it("why the exceptions: §1's stripping does not reproduce an old URL that names a version before its last segment", () => {
+    const old = providerBaseUrl("openai_chat", "https://example.com/v1/openai/v1")!;
+    const stripped = old.slice(0, -"/v1".length);
+    // The main address §1's first case prescribes derives another address: the migration's own check would raise.
+    expect(effectiveBaseUrl(stripped, false, "openai_chat", null)).toBe("https://example.com/v1/openai");
+    expect(effectiveBaseUrl(stripped, false, "openai_chat", null)).not.toBe(old);
+    // …so the row is given the URL itself, which is what its one interface derives.
+    expect(legacyMainAddress("openai_chat", old)).toEqual({ url: old, asTyped: false });
   });
 
   it("every URL the old rule can store is reproduced, and two saves of the form keep every effective address", () => {
