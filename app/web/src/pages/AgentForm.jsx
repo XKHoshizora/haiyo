@@ -6,7 +6,7 @@ import { NAME_PART_PATTERN, agentName as agentNameProblem, appellation as appell
 import { PROACTIVE_LEVELS, isProactiveLevel } from "../data/viewmodel.js";
 import { levelCeilingText, ownKeyText } from "../data/othersCopy.js";
 import { Btn, Field, Modal, Notice, Reason, Switch, focusInvalid } from "../ui/primitives.jsx";
-import { isEscape } from "../ui/keys.js";
+import { isEnter, isEscape } from "../ui/keys.js";
 import { Select } from "../ui/Select.jsx";
 import { ONE_COLUMN_MAX } from "../ui/breakpoints.js";
 import { useMediaQuery } from "../ui/pointer.js";
@@ -213,6 +213,15 @@ const DRAFT_FIELDS = ["name", "intro", "field", "ownerAppellation"];
 /** Where each of the three things an Agent needs is filled in (focused when the form is sent while it is missing). */
 const NEEDED_AT = { 名称: '[data-need="名称"]', 账号名: '[data-need="账号名"]', 模型: ".form-first .model-trigger" };
 
+/**
+ * The boxes Enter sends a form from (the browser's implicit submission): one line of text. While the primary button is disabled the
+ * browser sends nothing, so the form itself takes that Enter (`enterWhileMissing`).
+ */
+const SINGLE_LINE_TYPES = new Set(["text", "search", "url", "email", "tel", "password", "number"]);
+
+/** The room kept between a field scrolled to (by Tab, by an error) and the top of the bottom bar, in px (`--form-bar-room`). */
+export const BAR_FOCUS_GAP = 12;
+
 /** The titles of the form's cards (the owner's layout, 2026-12-05), in their order — the phone's one column, and the DOM's. */
 export const CARD_TITLES = {
   basics: (editing) => (editing ? "基本设置" : "基本设置（必填）"),
@@ -240,13 +249,13 @@ const MEMORY_ASK_LABEL = MEMORY_SWITCHES.find(([key]) => key === "memoryAsk")[1]
 
 /**
  * The one-line summaries under the setting cards' titles on a phone, from the form's own option labels: what each card is set
- * to now. Parts that the card does not show are not said (the thinking level only on a model that thinks; 主动参与 only while its switch
- * is offered). Never 它.
+ * to now, as it would take effect. The thinking level only on a model whose levels are known (`reasoning` null otherwise, also for a
+ * model no longer offered, whose saved level says nothing); 主动参与 only while it can take effect (the site judges and it is on),
+ * 不主动参与 otherwise — also when it is saved on but the site has no judgement model. Never 它.
  */
 export const CARD_SUMMARIES = {
   reply: ({ replyMode, reasoning = null }) => [optionLabel(REPLY_MODES, replyMode), reasoning && `思考：${levelLabel(reasoning)}`].filter(Boolean).join(" · "),
-  group: ({ groupMentions, proactive = null }) =>
-    [`${optionLabel(GROUP_MENTIONS, groupMentions)}可以叫`, proactive === null ? null : proactive ? "主动参与" : "不主动参与"].filter(Boolean).join(" · "),
+  group: ({ groupMentions, proactive }) => `${optionLabel(GROUP_MENTIONS, groupMentions)}可以叫 · ${proactive ? "主动参与" : "不主动参与"}`,
   abilities: ({ webSearch }) => `联网搜索：${webSearch ? "开" : "关"}`,
   memory: ({ memory, memoryAsk }) => (memory ? `记忆：开 · ${memoryAsk ? MEMORY_ASK_LABEL : "直接记"}` : "记忆：关"),
 };
@@ -274,9 +283,10 @@ function FormCard({ title, icon = null, sub = null, className = "", children }) 
  *
  * Wider than a phone (`collapsible` false) a plain heading, always open. On a phone its heading is the button that opens and
  * closes it — named by the title, described by the one-line `summary` shown under it (so the summary is said once, as the description);
- * `startOpen` is its first state, kept across a resize. Closed, what it holds stays mounted but `hidden` — out of the tab order and of the
- * accessibility tree. `opening` (a number, 0 for none) opens it whenever it changes to another non-zero value: a field in it has an error
- * to show.
+ * `startOpen` is its first state, kept across a resize. Closed, what it holds is not mounted at all (its values live in the form), so
+ * nothing of it — not a list a select opened into `document.body` — is left out of the closed box; the empty body stays, `hidden`, for
+ * the button's `aria-controls`. `opening` (a number, 0 for none) opens it whenever it changes to another non-zero value: a field in it
+ * has an error to show.
  */
 function SettingsCard({ title, summary, collapsible, startOpen, opening = 0, children }) {
   const id = useId();
@@ -310,7 +320,7 @@ function SettingsCard({ title, summary, collapsible, startOpen, opening = 0, chi
         )}
       </h3>
       <div id={`${id}-body`} className="form-card-body" hidden={collapsible && !open}>
-        {children}
+        {(!collapsible || open) && children}
       </div>
     </section>
   );
@@ -371,6 +381,29 @@ export function AgentForm({ agent = null }) {
   const [askCatchUp, setAskCatchUp] = useState(false);
   const catchUpRef = useRef(null);
   const catchUp = useDecision();
+  /** How many answers to that question were refused (each opens 记忆 again, closed meanwhile on a phone: `SettingsCard` `opening`). */
+  const [catchUpRefusals, setCatchUpRefusals] = useState(0);
+  /** The refusal of a create or save shown above the bar (scrolled into view when it comes: the button pressed may be far from it). */
+  const refusalRef = useRef(null);
+  const barRef = useRef(null);
+
+  // The bar covers the foot of the form's scroll area: what the browser scrolls to (Tab, an error, the refusal) is kept clear of it by its
+  // height as drawn — one line of status or two, the home indicator's room — and its distance from the foot, plus `BAR_FOCUS_GAP`.
+  useLayoutEffect(() => {
+    const bar = barRef.current;
+    const form = formRef.current;
+    if (!bar || !form) return undefined;
+    const measure = () => {
+      const lifted = parseFloat(window.getComputedStyle(bar).bottom) || 0;
+      form.style.setProperty("--form-bar-room", `${Math.ceil(bar.offsetHeight + lifted + BAR_FOCUS_GAP)}px`);
+    };
+    measure();
+    if (typeof ResizeObserver !== "function") return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(bar);
+    observer.observe(form);
+    return () => observer.disconnect();
+  }, []);
 
   // Esc, or a press anywhere else, closes the question and leaves 记忆 off (not while its answer is being sent).
   useEffect(() => {
@@ -508,6 +541,8 @@ export function AgentForm({ agent = null }) {
     const res = await catchUp.decide(lookBack ? "back" : "later", actions.patchAgent(agent.id, { memory: true, catchUp: lookBack }));
     // On: the record says so, and the switch shows it (a setting this form did not change follows the record).
     if (res.ok && catchUp.mounted.current) setAskCatchUp(false);
+    // Refused: said under the question, in 记忆 — opened again if it was closed while the answer was on its way.
+    if (!res.ok && catchUp.mounted.current) setCatchUpRefusals((n) => n + 1);
   };
   const setName = (event) => {
     const value = event.target.value;
@@ -547,6 +582,10 @@ export function AgentForm({ agent = null }) {
     if (code === "agent_limit") actions.loadUsage();
     if (code === "handle_taken") focusInvalid(formRef.current);
   };
+  // Any other refusal is said above the bar, after both columns: possibly screens below where 创建 Agent / 保存 was pressed.
+  useEffect(() => {
+    if (refusal && refusal.code !== "handle_taken") refusalRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [refusal]);
 
   const create = async () => {
     const body = { namePart: f.handle, name };
@@ -641,12 +680,28 @@ export function AgentForm({ agent = null }) {
     up(formPath);
   };
 
+  /** The first thing still to be filled in takes the focus (the status line says what). */
+  const focusMissing = () => formRef.current?.querySelector(NEEDED_AT[missingShown[0]])?.focus();
+
+  /**
+   * Enter in a one-line box while something is missing: the primary button is disabled then, and a disabled submit button stops the
+   * browser from sending the form at all — so it is taken here, and the first missing field takes the focus. (A box that keeps its own
+   * Enter, such as a 称呼 row, has taken it already; Enter confirming an input method's candidate is not Enter.)
+   */
+  const enterWhileMissing = (event) => {
+    if (!isEnter(event) || event.defaultPrevented || busy !== null || missingShown.length === 0) return;
+    const box = event.target;
+    if (box?.tagName !== "INPUT" || !SINGLE_LINE_TYPES.has(box.type) || !formRef.current?.contains(box)) return;
+    event.preventDefault();
+    focusMissing();
+  };
+
   const submit = async (event) => {
     event.preventDefault();
     if (busy !== null) return;
-    // Something to fill in still empty (Enter in a field): the first of them takes the focus (the status line says what).
+    // Something to fill in still empty: the first of them takes the focus.
     if (missingShown.length > 0) {
-      formRef.current?.querySelector(NEEDED_AT[missingShown[0]])?.focus();
+      focusMissing();
       return;
     }
     if (blockReason || missing.length > 0) return;
@@ -697,8 +752,8 @@ export function AgentForm({ agent = null }) {
 
   // What each setting card is set to, under its title on a phone (live).
   const summaries = {
-    reply: CARD_SUMMARIES.reply({ replyMode: f.replyMode, reasoning: choice && levels.length > 1 ? reasoning : null }),
-    group: CARD_SUMMARIES.group({ groupMentions: f.groupMentions, proactive: proactiveOffered || proactiveOffOnly ? f.proactive : null }),
+    reply: CARD_SUMMARIES.reply({ replyMode: f.replyMode, reasoning: thinks ? reasoning : null }),
+    group: CARD_SUMMARIES.group({ groupMentions: f.groupMentions, proactive: proactiveAsked }),
     abilities: CARD_SUMMARIES.abilities({ webSearch: f.webSearch }),
     memory: CARD_SUMMARIES.memory({ memory: f.memory, memoryAsk: f.memoryAsk }),
   };
@@ -723,7 +778,7 @@ export function AgentForm({ agent = null }) {
           <h2>{agent ? `编辑 ${agent.name}` : "创建 Agent"}</h2>
         </div>
       </header>
-      <form ref={formRef} className="page-body form agent-form" onSubmit={submit} noValidate>
+      <form ref={formRef} className="page-body form agent-form" onSubmit={submit} onKeyDown={enterWhileMissing} noValidate>
         {changedElsewhere && <Notice tone="warn">这个 Agent 的配置刚刚在别处有改动，保存会用你这里的内容覆盖你改过的几项。</Notice>}
         {/* Two columns of cards on a wide form (styles.css: CSS only), one on a phone; the DOM is the phone's order — the left column's
             cards, then the right's — so the tab order is the reading order in both. */}
@@ -878,7 +933,8 @@ export function AgentForm({ agent = null }) {
                 </div>
               </SettingsCard>
             )}
-            <SettingsCard title={CARD_TITLES.memory} summary={summaries.memory} collapsible={phone} startOpen={cardsOpen}>
+            {/* A refused answer to the 回顾 question is said in it: the card opens to show it. */}
+            <SettingsCard title={CARD_TITLES.memory} summary={summaries.memory} collapsible={phone} startOpen={cardsOpen} opening={catchUpRefusals}>
               <div className="field switch-row">
                 <Switch checked={f.memory} onChange={setMemory} label="记忆" hint={MEMORY_HELPER} hintClass="field-hint" />
               </div>
@@ -921,9 +977,13 @@ export function AgentForm({ agent = null }) {
             </SettingsCard>
           </div>
         </div>
-        {refusal && refusal.code !== "handle_taken" && <Notice tone="warn">{limitText}</Notice>}
+        {refusal && refusal.code !== "handle_taken" && (
+          <Notice tone="warn" ref={refusalRef}>
+            {limitText}
+          </Notice>
+        )}
         {/* The bar at the foot of the page's scroll area (sticky): the status line, then 取消 and the primary button. */}
-        <div className="form-actions form-bar">
+        <div className="form-actions form-bar" ref={barRef}>
           {/* One live line, there all along (so what is put into it is announced): the reason that is not a field, and what is still
               to be filled in — the only place it is said (the button reads 创建 Agent or 保存 throughout; disabled, it is skipped by Tab). */}
           <div className="form-status" role="status">
@@ -931,8 +991,9 @@ export function AgentForm({ agent = null }) {
             <Reason>{missingShown.length > 0 ? missingText(missingShown) : ""}</Reason>
           </div>
           <Btn onClick={back}>取消</Btn>
+          {/* The same words throughout, also while it is sent (disabled meanwhile). */}
           <Btn variant="primary" type="submit" disabled={Boolean(blockReason) || missing.length > 0 || busy !== null} reason={blockReason}>
-            {busy === "save" ? (agent ? "保存中…" : "创建中…") : agent ? "保存" : "创建 Agent"}
+            {agent ? "保存" : "创建 Agent"}
           </Btn>
         </div>
       </form>

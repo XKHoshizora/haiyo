@@ -37,8 +37,9 @@ import {
 } from "./fixtures.js";
 import { PEOPLE, click, dialog, flush, goContacts, inMain, installBrowser, mainText, openApp, push, rowNames, toastText } from "./harness.jsx";
 import { optionsOf, pickOption } from "./select-helpers.js";
-import { parseCss, read, rulesFor } from "./css-rules.js";
+import { parseCss, read, rulesFor, specificity } from "./css-rules.js";
 import { effectiveLevel } from "../src/pages/ModelPicker.jsx";
+import { BAR_FOCUS_GAP } from "../src/pages/AgentForm.jsx";
 import { ModelGoneTag } from "../src/pages/Agents.jsx";
 import { StoreProvider, emptyState } from "../src/data/store.jsx";
 
@@ -478,6 +479,43 @@ describe("creating an Agent", () => {
     expect(inMain().getByRole("button", { name: "保存" }).disabled).toBe(true);
   });
 
+  it("a real Enter keypress in a one-line box, the button disabled (so the browser sends nothing), focuses the first missing field; one that confirms an input method's candidate, or in the persona, does not", async () => {
+    const createAgent = vi.fn();
+    await openAgents({ api: { createAgent } });
+    await openCreate();
+    // What the browser does: the keydown reaches the form; a disabled submit button means no submit event follows (jsdom sends none either).
+    const press = (box, init = {}) => {
+      box.focus();
+      return fireEvent.keyDown(box, { key: "Enter", code: "Enter", keyCode: 13, ...init });
+    };
+    const submitted = vi.fn();
+    inMain().getByLabelText("名称").closest("form").addEventListener("submit", submitted);
+    type("名称", "MyBot");
+    expect(inMain().getByRole("button", { name: "创建 Agent" }).disabled).toBe(true);
+    // The name typed, the model missing: Enter in 名称 goes to the model's picker, and the key's default (implicit submission) is taken.
+    expect(press(inMain().getByLabelText("名称"))).toBe(false);
+    expect(document.activeElement).toBe(modelBox());
+    // From 简介 (any one-line box): the same.
+    expect(press(inMain().getByLabelText("简介"))).toBe(false);
+    expect(document.activeElement).toBe(modelBox());
+    // 名称 emptied: from 擅长领域 to 名称.
+    type("名称", "");
+    press(inMain().getByLabelText("擅长领域"));
+    expect(document.activeElement).toBe(inMain().getByLabelText("名称"));
+    // Enter confirming a candidate belongs to the input method; a new line in the persona is the textarea's.
+    expect(press(inMain().getByLabelText("简介"), { isComposing: true, keyCode: 229 })).toBe(true);
+    expect(document.activeElement).toBe(inMain().getByLabelText("简介"));
+    expect(press(personaBox())).toBe(true);
+    expect(document.activeElement).toBe(personaBox());
+    expect(submitted).not.toHaveBeenCalled();
+    expect(createAgent).not.toHaveBeenCalled();
+    // Nothing missing: Enter is left to the browser (its implicit submission, the button enabled).
+    type("名称", "MyBot");
+    await chooseModel("小模型 · 免费");
+    expect(press(inMain().getByLabelText("简介"))).toBe(true);
+    expect(document.activeElement).toBe(inMain().getByLabelText("简介"));
+  });
+
   it("while the models load or no provider exists, that reason stays AND a missing 名称 or 账号名 is still said (not the model)", async () => {
     const providers = deferred();
     await openAgents({ api: { listProviders: vi.fn(() => providers.promise) } });
@@ -629,7 +667,27 @@ describe("creating an Agent", () => {
     expect(toastText()).toBeNull();
   });
 
-  it("shows a pending state and cannot be sent twice", async () => {
+  it("a refusal said above the bar (after both columns, maybe screens below the button pressed) is scrolled into view when it comes", async () => {
+    const scrolled = [];
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function scrollIntoView(options) {
+      scrolled.push([this, options]);
+    });
+    const createAgent = vi.fn(async () => {
+      throw apiError(403, "agent_limit");
+    });
+    await openAgents({ api: { createAgent } });
+    await openCreate();
+    type("名称", "MyBot");
+    await chooseModel("小模型 · 免费");
+    scrolled.length = 0;
+    await click(createButton());
+    const notice = [...document.querySelectorAll(".main-col form > .notice")].find((n) => n.textContent.includes("上限"));
+    expect(notice).toBeTruthy();
+    expect(scrolled.map(([el]) => el)).toContain(notice);
+    expect(scrolled.find(([el]) => el === notice)[1]).toMatchObject({ block: "nearest" });
+  });
+
+  it("while it is sent the button keeps its words (创建 Agent / 保存), disabled, and the form cannot be sent twice", async () => {
     const pending = deferred();
     const createAgent = vi.fn(() => pending.promise);
     await openAgents({ api: { createAgent } });
@@ -637,11 +695,26 @@ describe("creating an Agent", () => {
     type("名称", "MyBot");
     await chooseModel("小模型 · 免费");
     await click(createButton());
-    expect(createButton().textContent).toBe("创建中…");
+    expect(createButton().textContent).toBe("创建 Agent");
     expect(createButton().disabled).toBe(true);
+    expect(inMain().queryByRole("button", { name: "创建中…" })).toBeNull();
     fireEvent.submit(createButton().closest("form"));
     await flush();
     expect(createAgent).toHaveBeenCalledTimes(1);
+    cleanup();
+    // Editing: 保存 throughout.
+    const saving = deferred();
+    const patchAgent = vi.fn(() => saving.promise);
+    await openAgents({ agents: [agentOf(AG1, { model: SITE_MODEL })], api: { patchAgent } });
+    await openRow("小助手");
+    await click(inMain().getByRole("button", { name: /编辑/ }));
+    type("简介", "新的简介");
+    await click(inMain().getByRole("button", { name: "保存" }));
+    expect(patchAgent).toHaveBeenCalledTimes(1);
+    const save = inMain().getByRole("button", { name: "保存" });
+    expect(save.textContent).toBe("保存");
+    expect(save.disabled).toBe(true);
+    expect(inMain().queryByRole("button", { name: "保存中…" })).toBeNull();
   });
 
   it("uploads the picked avatar once the Agent exists", async () => {
@@ -895,8 +968,8 @@ describe("the form's cards (the owner's layout, 2026-12-05)", () => {
       expect(body.hidden, title).toBe(true);
       expect(button.closest("section").contains(body)).toBe(true);
     }
-    // Mounted, but inside a hidden box: out of the accessibility tree.
-    for (const label of ["私聊回复方式", "一次接话最多花费（点）"]) expect(inMain().getByLabelText(label).closest("[hidden]"), label).not.toBeNull();
+    // Closed, what a card holds is not there at all (its values are the form's): nothing of it is focusable or in the accessibility tree.
+    for (const label of ["私聊回复方式", "一次接话最多花费（点）"]) expect(inMain().queryByLabelText(label), label).toBeNull();
     expect(inMain().queryByRole("button", { name: "私聊回复方式" })).toBeNull();
     expect(inMain().queryByRole("textbox", { name: "一次接话最多花费（点）" })).toBeNull();
     for (const name of ["联网搜索", "记忆"]) expect(inMain().queryByRole("switch", { name }), name).toBeNull();
@@ -922,31 +995,139 @@ describe("the form's cards (the owner's layout, 2026-12-05)", () => {
     // A model that thinks: its level, by the level's label.
     await chooseModel("gpt-x");
     expect(summary("回复方式")).toBe("收到消息时回复 · 思考：不思考");
-    pickOption(inMain().getByLabelText("思考程度"), "high");
-    pickOption(inMain().getByLabelText("私聊回复方式"), "mention");
+    // (A closed card holds nothing: each is opened to change it, and closed again.)
+    const inCard = (title, change) => {
+      fireEvent.click(toggle(title));
+      change();
+      fireEvent.click(toggle(title));
+    };
+    inCard("回复方式", () => {
+      pickOption(inMain().getByLabelText("思考程度"), "high");
+      pickOption(inMain().getByLabelText("私聊回复方式"), "mention");
+    });
     expect(summary("回复方式")).toBe("仅在我点名时回复 · 思考：高");
     // A model that does not think: the part goes.
     await chooseModel("小模型 · 免费");
     expect(summary("回复方式")).toBe("仅在我点名时回复");
-    pickOption(inMain().getByLabelText("群里谁可以叫这个 Agent"), "owner");
-    fireEvent.click(within(form()).getByLabelText("主动参与群聊"));
+    inCard("群聊", () => {
+      pickOption(inMain().getByLabelText("群里谁可以叫这个 Agent"), "owner");
+      fireEvent.click(within(form()).getByLabelText("主动参与群聊"));
+    });
     expect(summary("群聊")).toBe("仅我可以叫 · 主动参与");
-    fireEvent.click(within(form()).getByLabelText("联网搜索"));
+    inCard("能力", () => fireEvent.click(within(form()).getByLabelText("联网搜索")));
     expect(summary("能力")).toBe("联网搜索：关");
-    fireEvent.click(within(form()).getByLabelText("先问我再记"));
+    inCard("记忆", () => fireEvent.click(within(form()).getByLabelText("先问我再记")));
     expect(summary("记忆")).toBe("记忆：开 · 先问我再记");
-    fireEvent.click(within(form()).getByRole("switch", { name: "记忆", hidden: true }));
+    inCard("记忆", () => fireEvent.click(within(form()).getByRole("switch", { name: "记忆" })));
     expect(summary("记忆")).toBe("记忆：关");
-    // Still all closed: the summaries changed without opening anything.
+    // Closed again: the summaries say what was set.
     for (const title of SETTINGS) expect(toggle(title).getAttribute("aria-expanded"), title).toBe("false");
     for (const title of SETTINGS) expect(summary(title)).not.toContain("它");
   });
 
-  it("on a phone, with no judgement model on the site: 主动参与 is not in 群聊, and its summary does not speak of it", async () => {
+  it("on a phone, with no judgement model on the site: 群聊's summary says 不主动参与", async () => {
     asPhone();
     await openAgents();
     await openCreate();
-    expect(summary("群聊")).toBe("所有群成员可以叫");
+    expect(summary("群聊")).toBe("所有群成员可以叫 · 不主动参与");
+  });
+
+  it("on a phone, the summaries say what takes effect: an Agent saved with 主动参与 on, the site without a judgement model now — 不主动参与; a model no longer offered — no thinking level from its saved one", async () => {
+    asPhone();
+    // Saved with 主动参与 on and a level of thinking, on a model the site no longer lists and with no judgement model now.
+    const gone = agentOf(AG1, { model: { source: "site", id: "gone-model" }, reasoning: "high", proactive: true });
+    await openAgents({ agents: [gone], models: { ...MODELS, proactiveAvailable: false } });
+    await openRow("小助手");
+    await click(inMain().getByRole("button", { name: /编辑/ }));
+    expect(summary("群聊")).toBe("所有群成员可以叫 · 不主动参与");
+    expect(summary("回复方式")).toBe("收到消息时回复");
+    // The card itself still shows the switch, on, with why it does nothing.
+    fireEvent.click(toggle("群聊"));
+    expect(inMain().getByRole("switch", { name: "主动参与群聊" }).checked).toBe(true);
+    expect(inMain().getByText("站点现在没有配置判断模型，主动参与不会生效。可以先关掉。")).toBeTruthy();
+  });
+
+  it("on a phone, a card closed while a select's list is open takes the list with it (nothing of a closed card is left in the page)", async () => {
+    const screen_ = screenAs("wide");
+    await openAgents({ models: ALL });
+    await openCreate();
+    // Opened wide (cards open), its list opened, then narrowed to a phone where the card is closed by hand.
+    await screen_.resize("phone");
+    fireEvent.click(inMain().getByLabelText("私聊回复方式"));
+    expect(document.querySelector('[role="listbox"]')).not.toBeNull();
+    fireEvent.click(toggle("回复方式"));
+    expect(toggle("回复方式").getAttribute("aria-expanded")).toBe("false");
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
+    expect(inMain().queryByLabelText("私聊回复方式")).toBeNull();
+  });
+
+  it("opened on a phone, widened (cards open, no buttons), a select's list opened, narrowed again: the card is closed as it was, and its list is gone with it", async () => {
+    const other = screenAs("phone");
+    await openAgents({ models: ALL });
+    await openCreate();
+    await other.resize("wide");
+    fireEvent.click(inMain().getByLabelText("私聊回复方式"));
+    expect(document.querySelector('[role="listbox"]')).not.toBeNull();
+    await other.resize("phone");
+    expect(toggle("回复方式").getAttribute("aria-expanded")).toBe("false");
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
+  });
+
+  it("on a phone, 记忆 closed while the answer to the 回顾 question is on its way opens again when that answer is refused, the refusal in view", async () => {
+    asPhone();
+    const gate = deferred();
+    const record = agentOf(AG1, { model: SITE_MODEL, memory: false });
+    const patchAgent = vi.fn(() => gate.promise);
+    const app = await openAgents({ agents: [record], api: { patchAgent } });
+    app.transport.handlers.agent = () => record;
+    await openRow("小助手");
+    await click(inMain().getByRole("button", { name: /编辑/ }));
+    fireEvent.click(toggle("记忆"));
+    fireEvent.click(inMain().getByRole("switch", { name: "记忆" }));
+    fireEvent.click(inMain().getByRole("button", { name: "也回顾一下" }));
+    await flush();
+    expect(patchAgent).toHaveBeenCalledTimes(1);
+    fireEvent.click(toggle("记忆"));
+    expect(toggle("记忆").getAttribute("aria-expanded")).toBe("false");
+    gate.reject(apiError(409, "agent_deleted"));
+    await flush();
+    expect(toggle("记忆").getAttribute("aria-expanded")).toBe("true");
+    const alert = within(inMain().getByRole("region", { name: "记忆" })).getByRole("alert");
+    expect(alert.textContent).not.toBe("");
+    expect(alert.closest("[hidden]")).toBeNull();
+    // The other cards stay as they were.
+    for (const title of ["回复方式", "群聊"]) expect(toggle(title).getAttribute("aria-expanded"), title).toBe("false");
+  });
+
+  it("what is scrolled to is kept clear of the bar by the bar's height as drawn (one status line or two, the home indicator's room), measured again when it changes", async () => {
+    const observers = [];
+    const had = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class {
+      constructor(callback) {
+        this.callback = callback;
+        observers.push(this);
+      }
+      observe() {}
+      disconnect() {}
+    };
+    let height = 156;
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function offsetHeight() {
+      return this.classList.contains("form-bar") ? height : 0;
+    });
+    try {
+      asPhone();
+      await openAgents({ models: { siteModels: [], providerDefaults: MODELS.providerDefaults }, providers: [] });
+      await openCreate();
+      // Two status lines (no provider, 名称 empty) on a phone: taller than the stylesheet's 120px before it is measured.
+      expect([...statusLine().querySelectorAll(".reason")].map((r) => r.textContent)).toEqual(["还没有可用的模型，需要先添加模型供应商", "还差一样：名称"]);
+      expect(form().style.getPropertyValue("--form-bar-room")).toBe(`${156 + BAR_FOCUS_GAP}px`);
+      height = 96;
+      act(() => observers.forEach((o) => o.callback([])));
+      expect(form().style.getPropertyValue("--form-bar-room")).toBe(`${96 + BAR_FOCUS_GAP}px`);
+    } finally {
+      if (had) globalThis.ResizeObserver = had;
+      else delete globalThis.ResizeObserver;
+    }
   });
 
   it("phone and wide follow the window live; the collapsed default is read once, and a card opened by hand stays open across a resize", async () => {
@@ -1023,7 +1204,8 @@ describe("the form's cards (the owner's layout, 2026-12-05)", () => {
     const css = parseCss(read("src/styles.css"));
     const decl = (selector, condition = null) => Object.assign({}, ...rulesFor(css, selector, condition).map((r) => r.decl));
     expect(decl(".agent-form").container).toBe("agentform / inline-size");
-    expect(decl(".agent-form")["scroll-padding-bottom"]).toMatch(/^\d+px$/);
+    // The bar's height as the form measures it (AgentForm.jsx `--form-bar-room`), a fixed room only until it has.
+    expect(decl(".agent-form")["scroll-padding-bottom"]).toMatch(/^var\(--form-bar-room, \d+px\)$/);
     expect(decl(".form-columns").display).toBe("flex");
     const wide = decl(".form-columns", "agentform (min-width: 720px)");
     expect(wide.display).toBe("grid");
@@ -1033,6 +1215,38 @@ describe("the form's cards (the owner's layout, 2026-12-05)", () => {
     expect(decl(".form-bar").position).toBe("sticky");
     expect(decl(".form-bar").bottom).toContain("env(safe-area-inset-bottom)");
     expect(decl(".page-body")["padding-bottom"]).toContain("env(safe-area-inset-bottom)");
+  });
+
+  it("the stylesheet: a notice directly in the form is as wide as the columns (it outweighs the forms' field-width notice rule); names break inside the cards; a switch has its own keyboard ring", () => {
+    const css = parseCss(read("src/styles.css"));
+    const later = (a, b) => {
+      const [sa, sb] = [specificity(a.selector), specificity(b.selector)];
+      const cmp = sa[0] - sb[0] || sa[1] - sb[1] || sa[2] - sb[2];
+      return cmp > 0 || (cmp === 0 && a.order > b.order);
+    };
+    /** The rule (selector and its order) that sets `property` for `selector`, outside any condition or under `condition`. */
+    const rule = (selector, property, condition = null) => {
+      const found = rulesFor(css, selector, condition).filter((r) => property in r.decl).at(-1);
+      expect(found, `${selector} ${property}`).toBeTruthy();
+      return { selector, order: found.order, value: found.decl[property] };
+    };
+    // The forms' own rule caps a notice at the fields' width; the Agent form's notice (a refusal, a change elsewhere) beats it.
+    const general = rule("form.page-body .notice", "max-width");
+    const own = css.filter((r) => r.conditions.length === 0 && "max-width" in r.decl).flatMap((r) => r.selectors.filter((s) => /agent-form > \.notice$/.test(s)).map((s) => ({ selector: s, order: r.order, value: r.decl["max-width"] })));
+    expect(own).toHaveLength(1);
+    expect(later(own[0], general)).toBe(true);
+    expect(own[0].value).toBe(rule(".agent-form > .form-bar", "max-width").value);
+    const wide = rule(own[0].selector, "max-width", "agentform (min-width: 720px)");
+    expect(wide.value).toBe(rule(".form-columns", "max-width", "agentform (min-width: 720px)").value);
+    // An Agent's name of 20 Latin letters, the read-only account name: broken inside the card rather than past it.
+    expect(rule(".form-card", "overflow-wrap").value).toBe("anywhere");
+    // The switch: the fields' rule takes the outline away; the switch's focus-visible rule outweighs it, a ring set off from the track.
+    const SWITCH = '.switch-row > .check input[role="switch"]';
+    const ring = rule(`${SWITCH}:focus-visible`, "outline");
+    expect(ring.value).toMatch(/^[1-9]\d*px solid var\(--[\w-]+\)$/);
+    expect(Number.parseFloat(rule(`${SWITCH}:focus-visible`, "outline-offset").value)).toBeGreaterThan(0);
+    expect(later(ring, rule(".field input", "outline"))).toBe(true);
+    expect(rule(".field input", "outline").value).toBe("none");
   });
 
   it("the stylesheet, a phone (the app's mobile width, 860px): the status line on a row of its own, 取消 and the primary side by side across the width (the primary wider), the home indicator's room inside the bar, which sits at the foot after the last card", () => {

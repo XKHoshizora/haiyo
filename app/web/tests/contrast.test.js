@@ -134,6 +134,24 @@ describe("the marks of a model row", () => {
   });
 });
 
+describe("the Agent form's switch", () => {
+  // A drawn switch (pages/AgentForm.jsx switch rows): its track is the part that must be seen, 3:1 (WCAG 1.4.11) on the card it sits
+  // in, and the white thumb 3:1 on the track, off and on. Both tracks are the house's tokens, tested here (no colour of its own).
+  const SWITCH = '.switch-row > .check input[role="switch"]';
+  const card = over(bg(".form-card"), darkest);
+  const tracks = { off: plain(SWITCH)["background-color"], on: plain(`${SWITCH}:checked`)["background-color"] };
+
+  it("has its tracks from tokens: off the muted ink, on the purple", () => {
+    expect(tracks).toEqual({ off: "var(--ink-3)", on: "var(--purple)" });
+  });
+
+  it.each(Object.keys(tracks))("its %s track reaches 3:1 on the card and the white thumb 3:1 on it", (state) => {
+    const track = colour(tracks[state]);
+    expect(Number(ratio(track, card).toFixed(2)), state).toBeGreaterThanOrEqual(3);
+    expect(Number(ratio(colour("#fff"), track).toFixed(2)), state).toBeGreaterThanOrEqual(3);
+  });
+});
+
 describe("the box of a web page's chip in a reply", () => {
   // The chip's number alone (ui/cites.jsx) is told apart from a message's citation, a bare number too, by its box only: the
   // box's edge is a mark that must be seen, 3:1 (WCAG 1.4.11), and no louder than the number in it. Its grounds: an Agent's

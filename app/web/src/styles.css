@@ -1032,15 +1032,20 @@ form.page-body .notice { max-width: var(--field-w); box-sizing: border-box; }
    Agent 档案, on the right the four setting cards; a sticky bar at the foot. Two columns (7:5, the left about 58%) once the form's own
    content box is 720px wide — a container query, so a 1280px window beside the rail and the list has them — one column below. CSS only:
    the DOM keeps the one-column order. (Whether the setting cards open and close is the phone's alone, ui/breakpoints.js `ONE_COLUMN_MAX`.)
-   A field reached by Tab or by an error is scrolled clear of the bar (scroll-padding). */
-.agent-form { container: agentform / inline-size; scroll-padding-bottom: 120px; }
+   A field reached by Tab or by an error is scrolled clear of the bar (scroll-padding): by the bar's height as drawn, which the form
+   measures (`--form-bar-room`, AgentForm.jsx `BAR_FOCUS_GAP`); 120px until it has. A notice directly in the form (a change elsewhere,
+   a refusal) is as wide as the columns above it — the selector outweighs `form.page-body .notice`. */
+.agent-form { container: agentform / inline-size; scroll-padding-bottom: var(--form-bar-room, 120px); }
 .form-columns { display: flex; flex-direction: column; gap: 14px; max-width: calc(var(--field-w) + 34px); }
 .form-col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
-.agent-form > .notice, .agent-form > .form-bar { max-width: calc(var(--field-w) + 34px); }
+form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(var(--field-w) + 34px); }
 @container agentform (min-width: 720px) {
   .form-columns { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); align-items: start; gap: 16px; max-width: 1200px; }
-  .agent-form > .notice, .agent-form > .form-bar { max-width: 1200px; }
+  form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: 1200px; }
 }
+/* An Agent's name (up to 20 Latin letters in one run: 群里谁可以叫…, …怎么称呼你, the 回顾 question) and its account name (read-only on
+   edit) break where they must rather than reach past a narrow card. */
+.form-card, .form-note { overflow-wrap: anywhere; }
 .form-card {
   min-width: 0; padding: 6px 16px 10px; box-sizing: border-box;
   border: 1px solid var(--line); border-radius: var(--radius); background: rgba(255, 255, 255, 0.8); box-shadow: 0 6px 20px rgba(50, 40, 110, 0.05);
@@ -1073,9 +1078,13 @@ form.page-body .notice { max-width: var(--field-w); box-sizing: border-box; }
 .switch-row > .check input[role="switch"] {
   order: 1; flex: none; width: 40px; height: 24px; margin: 0; border-radius: 12px; cursor: pointer;
   -webkit-appearance: none; appearance: none; transition: background-position 0.15s, background-color 0.15s;
-  background: radial-gradient(circle closest-side, #fff 92%, transparent) no-repeat 3px 50% / 18px 18px, #8f8aae;
+  background: radial-gradient(circle closest-side, #fff 92%, transparent) no-repeat 3px 50% / 18px 18px;
+  background-color: var(--ink-3);
 }
 .switch-row > .check input[role="switch"]:checked { background-color: var(--purple); background-position: 19px 50%; }
+/* The keyboard's ring, away from the track (the fields' own rule takes the outline away, and a focused field's purple border would be
+   the checked track's colour). */
+.switch-row > .check input[role="switch"]:focus-visible { outline: 2px solid var(--purple); outline-offset: 2px; }
 .switch-row > .check input[role="switch"]:disabled { opacity: 0.45; cursor: not-allowed; }
 @media (forced-colors: active) { .switch-row > .check input[role="switch"] { -webkit-appearance: auto; appearance: auto; width: 18px; height: 18px; } }
 .appellation-rows .member-body > input, .appellation-rows .member-body > .select-trigger { margin-top: 6px; }
