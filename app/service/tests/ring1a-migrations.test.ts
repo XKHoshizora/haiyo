@@ -4,6 +4,7 @@ import { api, befriend, signUp } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { testDatabaseUrl } from "./helpers/env.ts";
 import { useApp } from "./helpers/harness.ts";
+import { lastMigration, migrationsAfter, undoAfter } from "./helpers/migrations.ts";
 
 /**
  * Ring 1a's two migrations together, through the REAL runner on this database (the integration's proof; plan Rollout 3, B-5 re-review N2):
@@ -33,22 +34,25 @@ const P = 1_000_000n;
  */
 const RING = ["074_others_step_l", "075_agent_social_access", "076_others_reasoning", "077_call_refusals", "078_deferred_calls"];
 /**
- * The migrations applied after the ring's — the errands' two (079, 080), several attachments (081) and friends by default (083): taken
- * back first (083, then 081, 080, 079) before any of the ring's can be.
+ * The migrations applied after the ring's — the errands' two (079, 080), several attachments (081), the set-up proposal's (082), friends
+ * by default (083) and whatever the folder holds since: taken back first, newest first, before any of the ring's can be.
  */
-const AFTER = ["079_errands", "080_name_changed_at", "081_message_files", "083_contact_policy_friends"];
+const AFTER = migrationsAfter(RING.at(-1)!);
 /** The last migration applied: the end of `AFTER`. */
-const TIP = AFTER.at(-1)!;
+const TIP = lastMigration();
 /** The chain this file checks, from the ring's first to the tip: its length is the tail of `applied()` compared. */
 const CHAIN = [...RING, ...AFTER];
-async function undoAfter(): Promise<void> {
-  for (const name of [...AFTER].reverse()) await undoMigration(url, name, sure);
-}
-/** Whether 079's table, 080's column and 081's table are there: [errands, principals.name_changed_at, attachment_expiries] (083 adds none). */
+const undoAfterRing = () => undoAfter(url, RING.at(-1)!);
+/**
+ * Whether 079's table, 080's column, 081's table, 082's column and 083's column are there: [errands, principals.name_changed_at,
+ * attachment_expiries, persona_proposals.about, agent_contacts.approval_owed].
+ */
 const afterThere = async () => [
   (await db.query<{ t: string | null }>("select to_regclass('public.errands')::text as t")).rows[0]!.t !== null,
   (await db.query("select 1 from information_schema.columns where table_name = 'principals' and column_name = 'name_changed_at'")).rowCount === 1,
   (await db.query<{ t: string | null }>("select to_regclass('public.attachment_expiries')::text as t")).rows[0]!.t !== null,
+  (await db.query("select 1 from information_schema.columns where table_name = 'persona_proposals' and column_name = 'about'")).rowCount === 1,
+  (await db.query("select 1 from information_schema.columns where table_name = 'agent_contacts' and column_name = 'approval_owed'")).rowCount === 1,
 ];
 /** The runner's refusal to undo anything but the tip. */
 const notTheTip = new RegExp(`last migration applied is ${TIP}`);
@@ -128,7 +132,7 @@ describe("074 and 075 through the runner, on rows in production's shape", () => 
     // Not without the operator's word that data goes: nothing is undone.
     await expect(undoMigration(url, "075_agent_social_access", sure)).rejects.toThrow(notTheTip);
     await expect(undoMigration(url, "078_deferred_calls", quiet)).rejects.toThrow(notTheTip);
-    await undoAfter();
+    await undoAfterRing();
     await expect(undoMigration(url, "078_deferred_calls", quiet)).rejects.toThrow(/--i-understand-this-deletes-data/);
     expect((await applied()).at(-1)).toBe("078_deferred_calls");
     // 078's Down drops its table, and nothing else; so does 077's.
@@ -212,7 +216,7 @@ describe("074 and 075 through the runner, on rows in production's shape", () => 
 
     // ── A deploy that goes wrong, first way: 075 fails (here: a table in its way). Both were pending in one transaction, so 074 is not
     // applied either: the old code keeps serving on exactly the schema it had, and nothing has to be taken back.
-    await undoAfter();
+    await undoAfterRing();
     await undoMigration(url, "078_deferred_calls", sure);
     await undoMigration(url, "077_call_refusals", sure);
     await undoMigration(url, "076_others_reasoning", sure);
@@ -227,7 +231,7 @@ describe("074 and 075 through the runner, on rows in production's shape", () => 
     await db.query("create table access_bars (in_the_way int)");
     await expect(runMigrations(url, quiet)).rejects.toThrow();
     expect((await applied()).at(-1)).toBe("073_others_columns_and_social_skeleton");
-    expect(await afterThere()).toEqual([false, false, false]);
+    expect(await afterThere()).toEqual([false, false, false, false, false]);
     expect(await numbers()).toEqual(before);
     expect(await defaults()).toEqual({ others_budget_micro: "20000000", proactive_budget_micro: "20000000" });
     await db.query("alter table access_bars rename to access_bars_in_the_way");
@@ -243,7 +247,7 @@ describe("074 and 075 through the runner, on rows in production's shape", () => 
     expect(await levelColumns()).toEqual([]);
     expect(await refusalsTable()).toBe(false);
     expect(await deferredTable()).toBe(false);
-    expect(await afterThere()).toEqual([false, false, false]);
+    expect(await afterThere()).toEqual([false, false, false, false, false]);
     await db.query("drop table agent_reports_one_open_idx");
 
     // ── Second way: both applied, and the new container never serves; the old code is what answers, on the new schema. It reads the
@@ -254,7 +258,7 @@ describe("074 and 075 through the runner, on rows in production's shape", () => 
     // The take-back is 075's Down and THEN 074's: the other order is refused and undoes nothing.
     await expect(undoMigration(url, "074_others_step_l", sure)).rejects.toThrow(notTheTip);
     expect((await applied()).slice(-CHAIN.length)).toEqual(CHAIN);
-    await undoAfter();
+    await undoAfterRing();
     await undoMigration(url, "078_deferred_calls", sure);
     await undoMigration(url, "077_call_refusals", sure);
     await undoMigration(url, "076_others_reasoning", sure);

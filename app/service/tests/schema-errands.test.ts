@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from "vitest";
 import { runMigrations, undoMigration } from "../src/migrate.ts";
 import { testDatabaseUrl } from "./helpers/env.ts";
 import { useApp } from "./helpers/harness.ts";
+import { lastMigration, undoAfter } from "./helpers/migrations.ts";
 
 /**
  * Migrations 079 (the errands' tables and the six `agent_runs` columns) and 080 (`principals.name_changed_at`), errands Step 0. Nothing
@@ -143,12 +144,9 @@ describe("079: errands", () => {
 });
 
 const last = async () => (await db.query<{ name: string }>("select name from pgmigrations order by run_on desc, id desc limit 1")).rows[0]!.name;
-/** The last migration (friends by default, 083) and the one under it (several attachments, 081): applied after 080, so taken back before it each time. */
-const TIP = "083_contact_policy_friends";
-const ABOVE_080 = [TIP, "081_message_files"];
-const undoAbove080 = async () => {
-  for (const name of ABOVE_080) await undoMigration(url, name, sure);
-};
+/** The last migration, from the folder. Every migration applied after 080 is taken back before it each time, newest first (`undoAfter`). */
+const TIP = lastMigration();
+const undoAbove080 = () => undoAfter(url, "080_name_changed_at");
 /**
  * What `information_schema` (and the catalogue's constraints and indexes) says of the public schema. The columns in their order, but
  * not the raw `ordinal_position`: Postgres never reuses the number of a dropped column, so a Down and an Up move the numbers of the
