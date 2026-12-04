@@ -49,10 +49,10 @@ html[data-layer-open] body { overflow: hidden; }
    cover the whole window, so a wheel lands on them (checked in Chromium by an e2e), and the locked document does not scroll; a layer opened on a page whose document
    itself scrolls (none today: the public pages open none) would shift that page by its scrollbar's width. */
 @media (hover: none) and (pointer: coarse) {
-  body > [inert] :is(.pills, .rows, .model-list, .select-list, .messages, .whisper.whisper-open .whisper-hits, .md, .md pre, .md-table, .md .katex-display, .composer, .composer textarea, textarea, .staging-chips, .emoji-picker, .emoji-grid, .mention-picker, .page-body, .side-body, .modal-body, .auth-page, .social-checklist, .bubble-menu) { overflow: hidden; }
+  body > [inert] :is(.pills, .rows, .model-list, .select-list, .messages, .whisper.whisper-open .whisper-hits, .md, .md pre, .md-table, .md .katex-display, .composer textarea, textarea, .staging-chips, .emoji-grid, .mention-picker, .page-body, .side-body, .modal-body, .auth-page, .social-checklist, .bubble-menu) { overflow: hidden; }
 }
 @supports (-webkit-touch-callout: none) {
-  body > [inert] :is(.pills, .rows, .model-list, .select-list, .messages, .whisper.whisper-open .whisper-hits, .md, .md pre, .md-table, .md .katex-display, .composer, .composer textarea, textarea, .staging-chips, .emoji-picker, .emoji-grid, .mention-picker, .page-body, .side-body, .modal-body, .auth-page, .social-checklist, .bubble-menu) { overflow: hidden; }
+  body > [inert] :is(.pills, .rows, .model-list, .select-list, .messages, .whisper.whisper-open .whisper-hits, .md, .md pre, .md-table, .md .katex-display, .composer textarea, textarea, .staging-chips, .emoji-grid, .mention-picker, .page-body, .side-body, .modal-body, .auth-page, .social-checklist, .bubble-menu) { overflow: hidden; }
 }
 /* The only gesture the browser starts inside a layer is scrolling the layer's own scroller: its hosts and the parts that do not scroll take none (a drag there
    cannot pan the page behind, keyboard up or not), the scrollers take the vertical pan. A slider inside a scroller still gets its horizontal drags (pan-y does not claim
@@ -102,17 +102,11 @@ button:disabled { cursor: not-allowed; }
 
 /* ───────── shell */
 /* The page covers the whole screen (viewport-fit=cover): the shell keeps clear of the notch, the sides and, unless the tab bar
-   stands there (it pads itself), the home indicator. In a browser its height is 100dvh (a root-relative 100% can keep a toolbar-expanded height
-   there and leave a strip under the composer once the keyboard closes). */
+   stands there (it pads itself), the home indicator. */
 .app {
   display: flex; height: 100dvh; width: 100%; overflow: hidden; position: relative;
   padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
 }
-/* Inside the iOS app's own shell (shell/bridge.js `startShell` marks <html data-shell> before the first render) the height is the root's (html, body,
-   #root are 100%), not 100dvh: when the shell resizes its web view for the keyboard, `100%` is the new height at the resize event while dvh follows
-   35–100 ms later (measured 2026-12-04, iOS 27.2) — in that gap the old tall layout made WebKit scroll to reveal the composer and kept it behind the
-   rising keys. */
-html[data-shell] .app { height: 100%; }
 /* The home indicator's room is the containers' own — the scrollers' bottom padding, a chat's composer, the rail's foot — at every width, once (never the
    shell's: a shell padded at the bottom cuts every page at a hard edge over an empty band). With the tab bar below the list, the bar has it. */
 .app:not([data-tabbar="on"]) .list-col > .rows { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
@@ -408,9 +402,8 @@ svg.model-brand { color: var(--ink-3); }
 
 /* ───────── chat */
 .chat { flex: 1; display: flex; flex-direction: column; min-height: 0; padding-bottom: env(safe-area-inset-bottom); }
-/* With the on-screen keyboard up the shell's bottom is the keyboard's top edge (ui/composerKeyboard.js `useShellFrame`; the rule, ui/visualViewport.js
-   `paddingDropped`: the visible part is shorter than the layout viewport, or the layout viewport shrank since the composer's focus), where no home indicator
-   stands, so the composer sits right on the keyboard. */
+/* With the iOS keyboard up the shell is the visible part (AppShell.jsx, ui/visualViewport.js `screenFrameFor`): its bottom is the keyboard's top edge, where no home
+   indicator stands, so the composer sits right on the keyboard. */
 .app[data-keyboard] .chat { padding-bottom: 0; }
 .chat-head { display: flex; align-items: center; gap: 14px; padding: 12px 22px 10px; }
 .chat-title { flex: 1; min-width: 0; }
@@ -858,10 +851,7 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .reason svg { flex: none; margin-top: 3px; }
 
 .quick-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 22px 0; }
-/* The footer is never taller than what the chat has under its header (a rotated phone with the keyboard up leaves ~190px; the editor drawn tall, a staged
-   photo and the tools need more): it shrinks to it, the message list having given up its room first, and scrolls what does not fit (fix round 1 of
-   fix-kbd3, review #3). Its pickers are fixed above their anchors so that this scroller never cuts them (ui/abovePlacement.js). */
-.composer { position: relative; flex-shrink: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; border-top: 1px solid var(--line); padding: 3px 22px 8px; }
+.composer { position: relative; flex-shrink: 0; border-top: 1px solid var(--line); padding: 3px 22px 8px; }
 .composer-resize { position: absolute; height: 8px; top: -4px; left: 10px; right: 10px; cursor: ns-resize; touch-action: none; z-index: 5; border-radius: 6px; }
 .composer-resize::after { content: ""; position: absolute; top: 3px; left: 0; right: 0; height: 2px; border-radius: 3px; background: var(--purple); opacity: 0; }
 .composer-resize:focus-visible::after { opacity: .65; }
@@ -895,11 +885,6 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .composer textarea::-webkit-scrollbar-corner { background: transparent; }
 .composer textarea:focus { border-color: var(--purple); }
 .composer textarea:disabled { background: transparent; }
-/* The opening tap's lift (ui/composerKeyboard.js): the box is painted in the upper part of the screen, where WebKit does not scroll the page to reveal it, and
-   is invisible for that moment (the rising keyboard is about to cover its place); a transform, so its layout box, the composer's footprint, stays. Its
-   frame stays drawn on the field behind it. */
-.composer textarea[data-lifted] { transform: translateY(var(--composer-lift, 0px)); opacity: 0; }
-.composer-field:has(> textarea[data-lifted]) { box-shadow: inset 0 0 0 1px var(--purple); }
 /* A stored mention in a message (MentionText.jsx): the current display name on a light tint, no frame; its spoken words are neither seen nor copied. */
 .mention { border-radius: 4px; padding: 1px 4px; background: color-mix(in srgb, var(--purple) 14%, transparent); color: var(--purple-dark); cursor: pointer; }
 /* The reader herself: a stronger tint. */
@@ -924,12 +909,8 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .mention .sr-only { user-select: none; }
 .btn.send { height: 48px; min-width: 86px; font-size: 17px; border-radius: 12px; }
 .composer-hint { margin-top: 4px; font-size: 12px; color: var(--ink-2); }
-/* Fixed, placed by ui/abovePlacement.js: its bottom 8px above its anchor, at most as high as the room between the chat's header and the anchor
-   (`--above-room`), scrolling inside past that. */
-.emoji-picker, .mention-picker { position: fixed; z-index: 45; top: 0; left: 0; background: #fcfaff; border: 1px solid var(--line-strong); box-shadow: 0 10px 30px #41347524; border-radius: 14px; padding: 10px; }
-.emoji-picker { width: min(300px, calc(100vw - 100px)); max-height: var(--above-room, none); overflow-y: auto; display: flex; flex-direction: column; }
-.emoji-picker > * { flex: none; }
-.emoji-picker > .emoji-grid { flex: 0 1 auto; min-height: 0; }
+.emoji-picker, .mention-picker { position: absolute; z-index: 45; bottom: calc(100% + 8px); left: 0; background: #fcfaff; border: 1px solid var(--line-strong); box-shadow: 0 10px 30px #41347524; border-radius: 14px; padding: 10px; }
+.emoji-picker { width: min(300px, calc(100vw - 100px)); }
 .emoji-heading { display: flex; align-items: center; justify-content: space-between; font-size: 14px; }
 .emoji-heading .icon-btn { width: 24px; height: 24px; }
 .emoji-tabs { display: flex; gap: 4px; padding: 6px 0; }
@@ -939,7 +920,7 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .emoji-grid button { border: 0; background: transparent; border-radius: 8px; font-size: 24px; min-height: 36px; padding: 3px; }
 .emoji-grid button:focus-visible { background: var(--purple-soft); }
 @media (hover: hover) { .emoji-grid button:hover { background: var(--purple-soft); } }
-.mention-picker { width: min(340px, var(--above-width, 100%)); max-height: min(300px, 36dvh, var(--above-room, 300px)); overflow-y: auto; scrollbar-width: thin; scrollbar-color: #b6a7e4 transparent; padding: 6px; }
+.mention-picker { width: min(340px,100%); max-height: min(300px,36dvh); overflow-y: auto; scrollbar-width: thin; scrollbar-color: #b6a7e4 transparent; padding: 6px; }
 .mention-heading { padding: 4px 6px 7px; font-size: 12px; color: var(--ink-2); }
 .mention-heading small { display: block; font-size: 11px; color: var(--ink-3); }
 .mention-picker button { display: flex; align-items: center; gap: 9px; width: 100%; padding: 6px; border: 0; border-radius: 8px; background: transparent; text-align: left; }
