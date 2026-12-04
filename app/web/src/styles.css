@@ -337,7 +337,11 @@ svg.model-brand { color: var(--ink-3); }
 .model-option[aria-disabled="true"] .model-brand { opacity: 0.5; }
 .model-option.model-note { padding-left: 30px; font-size: 13px; cursor: default; }
 .model-check { flex: none; display: grid; place-items: center; width: 14px; color: var(--purple); }
+/* Why a row cannot be chosen: a line of its own under the name (indented past the tick and the brand mark: 14 + 8 + 16 + 8 px), wrapping as long
+   as it needs, so a long sentence never pushes the name out of view nor makes the list scroll sideways at any width. */
 .model-reason { flex: none; font-size: 12px; }
+.model-option.with-reason { flex-wrap: wrap; row-gap: 2px; }
+.model-reason.reason-line { flex: 1 1 100%; min-width: 0; padding-left: 46px; white-space: normal; overflow-wrap: anywhere; }
 /* Where a model is switched for an Agent from a group: a quiet line at the list's top says the change is everywhere. */
 .model-scope { flex: none; margin: 0 0 6px; padding: 2px 4px 0; font-size: 12px; color: var(--ink-3); }
 /* The marks (src/ui/ModelMarks.jsx): money is text at every width; an ability shows its WORD or its ICON, never both: the word while the picker's box is wide

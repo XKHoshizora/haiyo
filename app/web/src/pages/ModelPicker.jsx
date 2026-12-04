@@ -91,6 +91,18 @@ export function agentLevels(state, agent) {
   return listed ? listed.levels : null;
 }
 
+/**
+ * Whether an Agent's model can think at all, as far as this client holds it (only then are the levels of its replies for others
+ * and its proactive ones said): more than 不思考 listed; for a held provider model that lost its route (no levels known: `agentLevels`),
+ * whether it reasons — its levels then show as saved, as its main level does.
+ */
+export function agentThinks(state, agent) {
+  const levels = agentLevels(state, agent);
+  if (levels) return levels.length > 1;
+  const model = agent.model?.source === "provider" ? state.providers[agent.model.providerId]?.models.find((m) => m.name === agent.model.model) : null;
+  return Boolean(model?.reasoning && modelUnavailableText(model.unavailable, model.declared));
+}
+
 /** A level as the line under a reply says it: 不思考, or 思考：中. */
 export const levelPhrase = (level) => (level === "none" ? "不思考" : `思考：${levelLabel(level)}`);
 
@@ -166,10 +178,13 @@ export function modelChoices(state) {
   return { site, providers, any };
 }
 
-/** A choice as a row of the picker (`ModelSelect`). A current model that is no longer offered reads as its `label` says. */
-const rowOfChoice = (choice) => ({
+/**
+ * A choice as a row of the picker (`ModelSelect`). A current model that is no longer offered reads as its `label` says; one
+ * still listed reads as its name in its provider's group (`leading`: it leads the list instead, and reads as its `label`).
+ */
+const rowOfChoice = (choice, leading = false) => ({
   key: choice.key,
-  name: choice.stale ? choice.label : choice.name,
+  name: choice.stale && (!choice.listed || leading) ? choice.label : choice.name,
   brand: choice.brand,
   marks: choice.stale ? [] : choice.marks,
   terms: choice.terms ?? [lower(choice.label)],
@@ -191,8 +206,16 @@ export function pickerGroups(sources) {
   return [siteGroup, ...providers.map((p) => ({ id: `provider:${p.id}`, label: `我的供应商 · ${p.name}`, empty: "没有可选的模型", options: p.models.map(rowOfChoice) }))];
 }
 
-/** The rows the picker leads with: the current model when it is no longer offered (`choiceList`'s `stale` one). A current model that is still listed but cannot be called is `stale` too, and the one row for it is its own group's. */
-export const staleRows = (options) => options.filter((o) => o.stale && !o.listed).map(rowOfChoice);
+/**
+ * The rows the picker leads with: the current model when it is no longer offered (`choiceList`'s `stale` one). A current model
+ * that is still listed but cannot be called is `stale` too, and the one row for it is its own group's — unless that group is
+ * not shown (a refresh of my providers failed while they are held here): then it leads, so a failed refresh never empties
+ * what was shown. `groups`: `pickerGroups(sources)` (none given: a listed one never leads).
+ */
+export function staleRows(options, groups = null) {
+  const inGroups = groups && new Set(groups.flatMap((g) => g.options.map((o) => o.key)));
+  return options.filter((o) => o.stale && (!o.listed || (inGroups && !inGroups.has(o.key)))).map((o) => rowOfChoice(o, true));
+}
 
 /**
  * The choices of a form as one list: what can be chosen, and before it the Agent's current model when it cannot be
@@ -207,9 +230,10 @@ export function choiceList(sources, current = null, currentReasoning = "none") {
   const usable = offered.filter((c) => c.usable);
   if (!current || usable.some((c) => c.key === key)) return usable;
   const levels = ALL_LEVELS.filter((l) => l === "none" || l === currentReasoning);
-  const listed = offered.find((c) => c.key === key && c.unavailable);
-  if (listed) return [{ ...listed, levels, stale: true, listed: true }, ...usable];
   const label = `${sources.labelOf(current)}（当前，已不可用）`;
+  const listed = offered.find((c) => c.key === key && c.unavailable);
+  // (Its `label` is what the closed picker says, and the row when it leads the list: its provider's name, and that it cannot be used now.)
+  if (listed) return [{ ...listed, label, levels, stale: true, listed: true }, ...usable];
   return [{ key, model: current, label, brand: sources.brandOf(current), terms: [lower(label)], paid: false, levels, usable: true, stale: true }, ...usable];
 }
 
@@ -302,7 +326,9 @@ export function ModelPicker({ sources, options, value, onChange, focus = false, 
       </Notice>
     );
   } else {
-    const shown = chosen && rowOfChoice(chosen);
+    // The closed picker says the current model as the list's leading row would (a stale one by its `label`).
+    const shown = chosen && rowOfChoice(chosen, true);
+    const groups = pickerGroups(sources);
     control = (
       <ModelSelect
         id={id}
@@ -311,8 +337,8 @@ export function ModelPicker({ sources, options, value, onChange, focus = false, 
         value={chosen ? value : null}
         current={shown && { name: shown.name, brand: shown.brand }}
         placeholder="请选择模型"
-        lead={staleRows(options)}
-        groups={pickerGroups(sources)}
+        lead={staleRows(options, groups)}
+        groups={groups}
         onChange={onChange}
       />
     );
@@ -410,6 +436,7 @@ export function AgentModelSwitch({ agentId, shown = null, note = null }) {
   }
 
   const options = choiceList(sources, agent.model, agent.reasoning);
+  const groups = pickerGroups(sources);
   const choose = async (key) => {
     const next = options.find((o) => o.key === key && !o.stale);
     if (!next) return;
@@ -430,8 +457,8 @@ export function AgentModelSwitch({ agentId, shown = null, note = null }) {
       value={modelKey(agent.model)}
       current={current}
       placeholder="未选模型"
-      lead={staleRows(options)}
-      groups={pickerGroups(sources)}
+      lead={staleRows(options, groups)}
+      groups={groups}
       status={opened && sources.status === "loading" ? "正在读取可用的模型…" : null}
       note={note}
       busy={busy !== null}

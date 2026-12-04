@@ -168,7 +168,7 @@ export function ModelSelect({
         key={option.key}
         id={optionId.get(option.key)}
         role="option"
-        className={`model-option${option.key === activeKey ? " active" : ""}`}
+        className={`model-option${option.key === activeKey ? " active" : ""}${option.disabled && option.reason ? " with-reason" : ""}`}
         aria-selected={selected}
         aria-disabled={option.disabled || undefined}
         aria-label={optionLabel(option)}
@@ -180,7 +180,7 @@ export function ModelSelect({
         <ModelBrand brand={option.brand} />
         <span className="model-name" title={option.name}>{option.name}</span>
         {option.disabled ? (
-          option.reason && <span className="model-reason" aria-hidden="true">{option.reason}</span>
+          option.reason && <span className="model-reason reason-line" aria-hidden="true">{option.reason}</span>
         ) : (
           columns.length > 0 && <ModelMarks marks={marks} columns={columns} decorative />
         )}

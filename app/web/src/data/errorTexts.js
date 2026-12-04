@@ -230,8 +230,9 @@ export function modelUnavailableText(unavailable, declared = []) {
   if (unavailable === "address_changed") return "接口地址改过以后还没有重新同步，不知道这个模型该走哪个接口。请点“同步模型”，或在这个模型的“高级”里选一个接口。";
   if (unavailable !== "interface_off") return null;
   const names = (Array.isArray(declared) ? declared : []).map(interfaceName).filter(Boolean);
-  const via = names.length > 0 ? ` ${names.join("、")} ` : "别的接口";
-  return `供应商说明这个模型要通过${via}使用，但这个供应商没有启用它。请在“各接口地址”里勾选它，或在这个模型的“高级”里选一个接口。`;
+  // No interface named: none can be offered for ticking, so the one step that exists is choosing an interface in 高级.
+  if (names.length === 0) return "这个模型不能通过这个供应商现在启用的接口使用。请在这个模型的“高级”里选一个接口。";
+  return `供应商说明这个模型要通过 ${names.join("、")} 使用，但这个供应商没有启用它。请在“各接口地址”里勾选它，或在这个模型的“高级”里选一个接口。`;
 }
 
 /** Where a model would be called: "接口 · 域名" (the port with it when it is not the scheme's own: a change of port alone is a change of address); "不可用" when it would not be called at all. */

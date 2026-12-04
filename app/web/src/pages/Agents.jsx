@@ -8,7 +8,7 @@ import { useOthersUse } from "./useOthersUse.js";
 import { Avatar, ConvAvatar, HeadCounts, LoadingRow, Tag, Btn, IconBtn, Notice, Reason, KV, Modal, TextLink } from "../ui/primitives.jsx";
 import { ListHeader, Pills } from "./ChatList.jsx";
 import { AgentForm, CHAIN_BUDGET_DEFAULT, GROUP_MENTIONS, groupMentionsQuestion, openAgentChat } from "./AgentForm.jsx";
-import { agentLevel, agentLevels, levelLabel, levelPhrase, modelLab, modelLabel, openModelChoice } from "./ModelPicker.jsx";
+import { agentLevel, agentThinks, levelLabel, levelPhrase, modelLab, modelLabel, openModelChoice } from "./ModelPicker.jsx";
 import { LabLogo } from "../ui/LabLogo.jsx";
 import { convTitle, groupCounts, isMyAgent, myAgents } from "../state/selectors.js";
 import { socialOn } from "../state/social.js";
@@ -305,8 +305,8 @@ function AgentDetail({ agent }) {
   useEffect(() => {
     if (providerNeeded) actions.loadProviders();
   }, [providerNeeded, actions]);
-  // Whether its model can think at all (more than 不思考 listed): only then are the levels of its replies for others said.
-  const thinks = (agentLevels(state, agent)?.length ?? 0) > 1;
+  // Whether its model can think at all: only then are the levels of its replies for others said (as saved, when it lost its route).
+  const thinks = agentThinks(state, agent);
 
   return (
     <section className="page" aria-label="Agent 管理">
