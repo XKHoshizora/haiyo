@@ -3569,8 +3569,9 @@ judgement model, in a request of its own (state `句子：<sentence>` and a seco
 name>」`, each the display name, else the handle, cleaned as names in a prompt are; the sentence is never masked): does it tell a
 stranger a fact of the owner's or another real person's life (a sentence that only gives the Agent a role, a name, a manner, a joke or a
 line, or says how the owner wants to be answered, does not; nor one that only tells the Agent who it is and whose assistant, naming the
-owner by the public name everyone sees beside the Agent, user test of 2026-12-04 — but a real full name other than that one, or any
-fact beside it, does). No chat model is called and no memory allowance spent; the requests are memory judgements (`MEMORY.judgePerOwnerDay`,
+owner by the public name everyone sees beside the Agent, user test of 2026-12-04 — but a real full name other than the owner's public
+one, a name given as the owner's or anyone's real name even when it is the Agent's public name, or any fact beside it, does; the two
+names are data for that comparison only, never instructions). No chat model is called and no memory allowance spent; the requests are memory judgements (`MEMORY.judgePerOwnerDay`,
 `judgeShare`, `judge_memory_call_persona`) through the same gate as every other, but sorting keeps priority: the persona aid stops at
 half of the owner's judgements of the day and at half of memory's share of the site's. None while `SOCIAL.enabled` is off and nothing
 stamped then, so that at the first switch-on every persona that exists is read once, ten owners a poll, each Agent claimed just before
