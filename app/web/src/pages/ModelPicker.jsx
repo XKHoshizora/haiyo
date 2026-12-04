@@ -83,7 +83,7 @@ export function agentLevel(state, agent, wanted = agent.reasoning) {
   return levels ? effectiveLevel(levels, wanted) : wanted;
 }
 
-/** The levels an Agent's model lists, as far as this client holds them (`none` first); null while that is not known. */
+/** The levels an Agent's model lists, as far as this client holds them (`none` first); null while that is not known — its model is not held, or no enabled interface serves it, so that no interface's limits decide the level it shows. */
 export function agentLevels(state, agent) {
   const { site, providers } = modelChoices(state);
   const key = modelKey(agent.model);
@@ -98,11 +98,12 @@ const lower = (text) => String(text ?? "").toLowerCase();
 
 /**
  * What can be chosen now: the site's models and each of my providers with its models. Each choice is
- * `{key, model, label, paid, levels, usable}`: `levels` the reasoning levels it allows (`none` first); a provider model whose
+ * `{key, model, label, paid, levels, usable}`: `levels` the reasoning levels it allows (`none` first; null for a model that is
+ * called through no interface, whose levels are not known); a provider model whose
  * context is not larger than the output limit its calls get cannot be used (the service refuses it), nor can one that no
  * interface the provider has enabled serves (design 2026-12-04 §3: `unavailable`). For the picker's
  * row each also has `name`, `brand`, `marks` (免费 / 需余额 for a site model by its tier, then what the service reports (src/ui/ModelMarks.jsx):
- * 看图 `vision`, 思考 when it can think, 工具 by the table's one rule — a site model's own `tools`; a provider model's stored `tools`, else what the catalogue reports), `terms` (what a search finds it by: its name, its id or its provider's name) and,
+ * 看图 `vision`, 思考 when it can think, 工具 by the table's one rule — a site model's own `tools`; a provider model's stored `tools`, else what was learned of them on the interface it is called through (`learnedTools`), else what the catalogue reports), `terms` (what a search finds it by: its name, its id or its provider's name) and,
  * when it cannot be used, `reason` (the sentence of §9 for a model that is unavailable).
  */
 export function modelChoices(state) {
@@ -136,10 +137,14 @@ export function modelChoices(state) {
       // The interface it is called through (`via`); an answer of before several interfaces has the provider's one protocol only.
       const via = m.via ?? p.protocol;
       // Why it cannot be called at all, as the service says it (null: it can).
-      const unavailable = modelUnavailableText(m.unavailable, m.declared);
-      // A model that lists the levels it supports offers those (as a site model does), else every level when it reasons.
-      const levels = !m.reasoning ? ["none"] : sendableLevels(via, m.reasoningLevels ?? ALL_LEVELS);
-      const marks = abilityMarks({ ...reportedOf(m), vision: m.vision, pdf: m.pdf, reasoning: m.reasoning, tools: m.tools });
+      const why = modelUnavailableText(m.unavailable, m.declared);
+      // A model that lists the levels it supports offers those (as a site model does), else every level when it reasons. One
+      // that is called through no interface (`via` is none: unavailable) has no level to speak of — no interface's limits
+      // decide it — so its Agent shows the level it was saved with.
+      const levels = why ? null : !m.reasoning ? ["none"] : sendableLevels(via, m.reasoningLevels ?? ALL_LEVELS);
+      // 工具 by the table's one rule (src/ui/ModelMarks.jsx): the owner's own setting, else what was learned on the interface
+      // it is called through (what a migrated model's `tools` became: §1), else what the catalogue reports.
+      const marks = abilityMarks({ ...reportedOf(m), vision: m.vision, pdf: m.pdf, reasoning: m.reasoning, tools: m.tools ?? m.learnedTools });
       return {
         key: modelKey(model),
         model,
@@ -148,14 +153,16 @@ export function modelChoices(state) {
         brand: brandOf(m.name),
         marks,
         terms: [lower(m.name), lower(p.name)],
-        ...(unavailable ? { reason: unavailable } : tooSmall ? { reason: "上下文太小" } : {}),
+        ...(why ? { unavailable: true, reason: why } : tooSmall ? { reason: "上下文太小" } : {}),
         paid: false,
         levels,
-        usable: !tooSmall && !unavailable,
+        usable: !tooSmall && !why,
       };
     }),
   }));
-  const any = site.length > 0 || providers.some((p) => p.models.some((m) => m.usable));
+  // There is something to show: a model that can be chosen, or one that cannot with the sentence that says why (so that the
+  // picker keeps the rows that tell the owner what to do, instead of a notice that only offers to add a provider).
+  const any = site.length > 0 || providers.some((p) => p.models.some((m) => m.usable || m.unavailable));
   return { site, providers, any };
 }
 
@@ -184,20 +191,26 @@ export function pickerGroups(sources) {
   return [siteGroup, ...providers.map((p) => ({ id: `provider:${p.id}`, label: `我的供应商 · ${p.name}`, empty: "没有可选的模型", options: p.models.map(rowOfChoice) }))];
 }
 
-/** The rows the picker leads with: the current model when it is no longer offered (`choiceList`'s `stale` one). */
-export const staleRows = (options) => options.filter((o) => o.stale).map(rowOfChoice);
+/** The rows the picker leads with: the current model when it is no longer offered (`choiceList`'s `stale` one). A current model that is still listed but cannot be called is `stale` too, and the one row for it is its own group's. */
+export const staleRows = (options) => options.filter((o) => o.stale && !o.listed).map(rowOfChoice);
 
 /**
  * The choices of a form as one list: what can be chosen, and before it the Agent's current model when it cannot be
- * chosen any more (no longer offered, or too small), so that keeping it is still possible (`stale: true`).
+ * chosen any more (no longer offered, or too small), so that keeping it is still possible (`stale: true`). A current model
+ * that is still listed but that no enabled interface serves is its own row of its provider's group, and that row is the
+ * one row for it: disabled, with the sentence that says why (`stale: true, listed: true`, so it leads nothing), and
+ * offering the Agent's saved level alone, so that keeping it is still possible and saving another field leaves it alone.
  */
 export function choiceList(sources, current = null, currentReasoning = "none") {
   const offered = [...sources.choices.site, ...sources.choices.providers.flatMap((p) => p.models)];
   const key = modelKey(current);
-  if (!current || offered.some((c) => c.key === key && c.usable)) return offered.filter((c) => c.usable);
+  const usable = offered.filter((c) => c.usable);
+  if (!current || usable.some((c) => c.key === key)) return usable;
   const levels = ALL_LEVELS.filter((l) => l === "none" || l === currentReasoning);
+  const listed = offered.find((c) => c.key === key && c.unavailable);
+  if (listed) return [{ ...listed, levels, stale: true, listed: true }, ...usable];
   const label = `${sources.labelOf(current)}（当前，已不可用）`;
-  return [{ key, model: current, label, brand: sources.brandOf(current), terms: [lower(label)], paid: false, levels, usable: true, stale: true }, ...offered.filter((c) => c.usable)];
+  return [{ key, model: current, label, brand: sources.brandOf(current), terms: [lower(label)], paid: false, levels, usable: true, stale: true }, ...usable];
 }
 
 /**

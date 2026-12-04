@@ -234,12 +234,12 @@ export function modelUnavailableText(unavailable, declared = []) {
   return `供应商说明这个模型要通过${via}使用，但这个供应商没有启用它。请在“各接口地址”里勾选它，或在这个模型的“高级”里选一个接口。`;
 }
 
-/** Where a model would be called: "接口 · 域名"; "不可用" when it would not be called at all. */
+/** Where a model would be called: "接口 · 域名" (the port with it when it is not the scheme's own: a change of port alone is a change of address); "不可用" when it would not be called at all. */
 function destination(where) {
   if (!where || typeof where !== "object") return "不可用";
   let host = "";
   try {
-    host = new URL(where.origin).hostname;
+    host = new URL(where.origin).host;
   } catch {
     host = "";
   }
