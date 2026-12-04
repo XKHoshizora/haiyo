@@ -302,6 +302,67 @@ describe("while the composer has the focus", () => {
     expect(vv.offsetTop).toBe(0);
   });
 
+  it("Safari, 2026-12-05: the keyboard 60px taller (emoji) with a 27px reveal — the new height is the frame within the resize's own task, the reveal is put back after it, once, and stays 0; shorter again: nothing to undo", async () => {
+    mount();
+    tap();
+    await keyboard(336);
+    expect(shell().style.height).toBe("538px");
+    const scrolledY = (y) => Object.defineProperty(window, "scrollY", { configurable: true, value: y });
+    // WebKit's rule, as a model: a focused field the keyboard covers is revealed again — here, a put-back while the shell still reaches under the keys.
+    const atPutBack = [];
+    window.scrollTo = vi.fn(() => {
+      atPutBack.push(shell().style.height);
+      const covered = parseFloat(shell().style.height) > vv.height + 0.5;
+      vv.offsetTop = covered ? 27 : 0;
+      scrolledY(vv.offsetTop);
+      listeners.scroll?.forEach((fn) => fn());
+    });
+    try {
+      // As measured: the visible part 60 shorter, the document scrolled by 27 (scrollY and offsetTop), innerHeight 27 shorter with it.
+      vv.height = 874 - 396;
+      vv.offsetTop = 27;
+      scrolledY(27);
+      setLayout(847);
+      act(() => listeners.resize.forEach((fn) => fn()));
+      expect(shell().style.height, "written in the resize's task, before any frame").toBe("478px");
+      expect(shell().style.top).toBe("0px");
+      expect(atPutBack, "one put-back, made with the frame already the new height").toEqual(["478px"]);
+      expect([window.scrollY, vv.offsetTop]).toEqual([0, 0]);
+      listeners.scroll.forEach((fn) => fn());
+      await frame();
+      await frame();
+      expect(window.scrollTo).toHaveBeenCalledTimes(1);
+      expect([window.scrollY, vv.offsetTop]).toEqual([0, 0]);
+      expect(composerKeyboardState().resets).toBe(1);
+      // Back to the letters: taller visible part, nothing panned, nothing to put back.
+      vv.height = 538;
+      await fire("resize");
+      expect(shell().style.height).toBe("538px");
+      expect(window.scrollTo).toHaveBeenCalledTimes(1);
+    } finally {
+      scrolledY(0);
+    }
+  });
+
+  it("Safari, 2026-12-05: a put-back that did not take is not chased at the same height, but a new visible height is a new occurrence — one more put-back", async () => {
+    mount();
+    tap();
+    await keyboard(336);
+    window.scrollTo.mockImplementation(() => {});
+    vv.offsetTop = 40;
+    await fire("scroll");
+    expect(window.scrollTo).toHaveBeenCalledTimes(1);
+    vv.offsetTop = 45;
+    await fire("scroll");
+    expect(window.scrollTo, "the same geometry: no fight").toHaveBeenCalledTimes(1);
+    vv.height -= 60;
+    await fire("resize");
+    expect(window.scrollTo, "the keyboard grew: a new occurrence").toHaveBeenCalledTimes(2);
+    await fire("scroll");
+    expect(window.scrollTo).toHaveBeenCalledTimes(2);
+    expect(composerKeyboardState().resets).toBe(2);
+  });
+
   it("a pinch zoom's pan is the person's own: not scrolled back, nothing framed", async () => {
     mount();
     act(() => field().focus());

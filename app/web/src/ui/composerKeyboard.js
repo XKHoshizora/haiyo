@@ -14,7 +14,8 @@
 //     (`composerFrameFor`); the lift goes once its tap has focused the field, the visible part has contracted since the lift (or the keyboard was up already)
 //     and the un-lifted box is inside it; or at a key typed with the box visible; or LIFT_DEADLINE_MS after the focus (abort);
 //  4. safety net — a document scroll or a panned visual viewport while the focus is in the composer's area is scrolled back once per occurrence and counted
-//     (`data-reveal-resets` on the shell; no text); a scroll event that sees zero re-arms it. Not the mechanism;
+//     (`data-reveal-resets` on the shell; no text), after the frame for that reading is written; a reading that sees zero, or a new visible height (a
+//     taller or shorter keyboard), re-arms it. A resize's frame is written in the resize's own task. Not the mechanism;
 //  5. closing — the focus leaving the composer's area (its own buttons, the emoji and @ lists are inside it) gives the shell its full height and the padding
 //     back at once; later `resize` events apply again. A press that starts inside the area is followed to its click or cancellation first (Safari blurs the
 //     field, relatedTarget null, before a button's click: the control must not move under the finger); a focus anywhere else ends the session even when no
@@ -127,7 +128,8 @@ function startSession(field, area) {
     // A page zoomed at the focus is WebKit's for the whole session: never lifted, never framed, no net, no fallback.
     zoomedAtStart: zoomed(vv),
     rotated: false,
-    correcting: false,
+    // The safety net's occurrence under way: {height} the visible height at its put-back, or null (`undoReveal`).
+    correcting: null,
     press: false,
     // The fallback's evidence and state: the field was lifted / a reveal was undone in this session; a key or an input came; the fallback is on.
     hadLift: false,
@@ -163,15 +165,20 @@ function sample(s, vv) {
 
 const panned = (vv) => Math.abs(window.scrollY) >= 0.5 || Math.abs(vv.offsetTop) >= 0.5;
 
-/** The safety net: a scrolled document or a panned visual viewport is scrolled back, once per occurrence, and counted — only while the focus is in the footer. A pinch zoom's pan is the person's own. */
+/**
+ * The safety net: a scrolled document or a panned visual viewport is scrolled back, once per occurrence, and counted — only while the focus is in the footer.
+ * A pinch zoom's pan is the person's own. An occurrence ends at a reading that sees no pan, or when the visible height has changed since its put-back (a
+ * keyboard grown or shrunk — the emoji keyboard, a candidate bar — is a new geometry, and WebKit's reveal for it a new occurrence: Safari, 2026-12-05, a
+ * keyboard 60pt taller left the page scrolled by 27 until the keyboard closed). Called after the frame for this reading is written (`apply`).
+ */
 function undoReveal(s, vv, shell) {
   if (s.zoomedAtStart || s.fallback || zoomed(vv) || !s.area.contains(document.activeElement)) return;
   if (!panned(vv)) {
-    s.correcting = false;
+    s.correcting = null;
     return;
   }
-  if (s.correcting) return;
-  s.correcting = true;
+  if (s.correcting && Math.abs(s.correcting.height - vv.height) < 1) return;
+  s.correcting = { height: vv.height };
   s.netActed = true;
   resets += 1;
   shell.setAttribute("data-reveal-resets", String(resets));
@@ -189,7 +196,7 @@ function shrunk(s) {
 function considerFallback(s) {
   if (session !== s || s.zoomedAtStart || s.typed || !(s.hadLift || s.netActed) || shrunk(s)) return;
   s.fallback = true;
-  s.correcting = false;
+  s.correcting = null;
   if (lifted?.field === s.field) lower();
   handBack(s.field);
   tell("fallback");
@@ -220,7 +227,7 @@ function handBack(field) {
 function resumeAfterFallback(s) {
   if (s.fallback && shrunk(s)) {
     s.fallback = false;
-    s.correcting = false;
+    s.correcting = null;
   }
 }
 
@@ -266,9 +273,11 @@ export function useShellFrame(ref, { enabled = true } = {}) {
         // A rotation under the lift: its offset was the other orientation's.
         if (s.rotated && lifted?.field === s.field) lower();
         resumeAfterFallback(s);
-        undoReveal(s, vv, el);
       }
+      // The frame first, then the net: a put-back with the shell still at the old height leaves the composer where the new keyboard covers it, and WebKit
+      // reveals it again (Safari, the keyboard 60pt taller: scrolled by 27 for good).
       written = writeFrame(el, frameOf(s, vv), written);
+      if (s) undoReveal(s, vv, el);
       settleLift(vv);
     };
     /**
@@ -286,13 +295,20 @@ export function useShellFrame(ref, { enabled = true } = {}) {
     const schedule = () => {
       if (!pending) pending = requestAnimationFrame(() => apply());
     };
+    // While the composer has the focus a resize is applied in its own task — the frame for the new visible height written before WebKit looks for a covered
+    // field to reveal — and once more at the next frame (the keyboard-closed height is read in a frame only; an identical frame is not written again).
+    // Any other field's frame waits for the frame, the events of a frame gathered into one write.
     const resized = () => {
       held = false;
+      if (session) {
+        if (pending) cancelAnimationFrame(pending);
+        apply(false);
+      }
       schedule();
     };
     // A scroll that is back at zero ends the net's occurrence at once: a second pan before the next frame is a new one.
     const scrolled = () => {
-      if (session && !panned(vv)) session.correcting = false;
+      if (session && !panned(vv)) session.correcting = null;
       schedule();
     };
     const told = (what) => {
