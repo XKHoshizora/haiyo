@@ -737,7 +737,7 @@ describe("the form's two blocks (the owner's decisions, 2026-12-04)", () => {
   const regions = () => within(form()).getAllByRole("region");
   const regionNames = () => regions().map((r) => r.getAttribute("aria-label") ?? document.getElementById(r.getAttribute("aria-labelledby")).textContent);
   const GROUPS = {
-    它是谁: ["头像", "怎么称呼你", "简介", "擅长领域", "人格文档"],
+    形象和性格: ["头像", "怎么称呼你", "简介", "擅长领域", "人格文档"],
     怎么回复: ["思考程度", "回复别人时的思考程度", "私聊回复方式"],
     在群里: ["群里谁可以叫这个 Agent", "一次接话最多花费（点）", "主动参与群聊", "话多话少", "主动回复时的思考程度", "群里没找到时悄悄告诉我"],
     能做的事: ["联网搜索"],
@@ -800,7 +800,7 @@ describe("the form's two blocks (the owner's decisions, 2026-12-04)", () => {
   it("能做的事 is there only while there is an ability to switch: with no web search offered, no empty group", async () => {
     await openAgents();
     await openCreate();
-    expect(regionNames()).toEqual(["先定这三样", "它是谁", "怎么回复", "在群里", "记忆"]);
+    expect(regionNames()).toEqual(["先定这三样", "形象和性格", "怎么回复", "在群里", "记忆"]);
   });
 
   it("the create note says what an Agent can do today, only on a model with tools: text files; the web search only where the site offers it; never 'no tools'", async () => {
@@ -1793,8 +1793,8 @@ describe("称呼 (how an Agent addresses its owner and others)", () => {
     await click(inMain().getByRole("button", { name: /编辑/ }));
     return app;
   };
-  // (称呼 is in the group 它是谁 since the form's two blocks, 2026-12-04.)
-  const section = () => inMain().getByRole("region", { name: "它是谁" });
+  // (称呼 is in the group 形象和性格 since the form's two blocks, 2026-12-04.)
+  const section = () => inMain().getByRole("region", { name: "形象和性格" });
   const ownerBox = () => inMain().getByLabelText(FIELD);
   const rows = () => [...section().querySelectorAll(".appellation-rows li:not(.rows-empty)")];
   const rowOfName = (name) => rows().find((li) => li.textContent.includes(name));

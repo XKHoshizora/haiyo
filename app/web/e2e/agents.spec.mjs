@@ -90,7 +90,7 @@ test("an Agent without a persona greets; its reply streams in piece by piece; af
       // The two blocks (the owner's decisions, 2026-12-04): 先定这三样 is a tinted card, on screen above 下面的可以先空着 and its first group.
       const firstBlock = form.getByRole("region", { name: "先定这三样" });
       const later = form.getByRole("heading", { name: "下面的可以先空着" });
-      const who = form.getByRole("region", { name: "它是谁" });
+      const who = form.getByRole("region", { name: "形象和性格" });
       const [card, quiet, group] = [await firstBlock.boundingBox(), await later.boundingBox(), await who.boundingBox()];
       expect(card.y + card.height).toBeLessThanOrEqual(quiet.y);
       expect(quiet.y + quiet.height).toBeLessThanOrEqual(group.y);

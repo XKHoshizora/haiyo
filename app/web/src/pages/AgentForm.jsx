@@ -669,7 +669,7 @@ export function AgentForm({ agent = null }) {
           <h3>下面的可以先空着</h3>
           <p className="field-hint">{laterLine(name)}</p>
         </div>
-        <FormGroup title="它是谁">
+        <FormGroup title="形象和性格">
           <div className="field">
             <span className="field-label">头像</span>
             {agent ? (
