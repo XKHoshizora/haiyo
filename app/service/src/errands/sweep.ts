@@ -118,10 +118,11 @@ export async function sweep(deps: SweepDeps): Promise<Swept> {
     }
   };
 
-  await step(() => switches(deps, on, swept));
   // I3-4 (design v3), once reports go by obligation: an ending handed on by a caller without S's row (store.ts `endOrHalt`) that its
-  // `AfterCommit` never reached — a crash between the two commits. Before anything owed is queued. Clamped: no statement.
+  // `AfterCommit` never reached — a crash between the two commits. First of all: before a switch's blanket ending could give the errand
+  // another reason, and before anything owed is queued. Clamped: no statement.
   if (reportsBuilt(deps.built)) await step(() => deferredEndings(deps, swept));
+  await step(() => switches(deps, on, swept));
   if (E.enabled) {
     if (on) {
       // Expiry first (fix round 5, item 3): a thread past its lifetime is ended before any work owed on it could be admitted below.
@@ -266,7 +267,7 @@ async function switches(deps: SweepDeps, on: boolean, swept: Swept): Promise<voi
  * under the ending's locks, the reason read again. One statement when none is marked.
  */
 async function deferredEndings(deps: SweepDeps, swept: Swept): Promise<void> {
-  const { rows } = await deps.db.query<{ id: string }>("select substr(key, 15) as id from errand_marks where starts_with(key, 'errand-halted:') order by key");
+  const { rows } = await deps.db.query<{ id: string }>("select distinct split_part(substr(key, 15), '|', 1) as id from errand_marks where starts_with(key, 'errand-halted:') order by 1");
   for (const r of rows) {
     const ended = await endDeferred(deps, r.id);
     if (ended === null) continue;

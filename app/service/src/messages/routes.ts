@@ -84,7 +84,7 @@ export function registerMessageRoutes(app: FastifyInstance): void {
       // in every later read of theirs); the owner whose number refused is told once a day. Nothing is told the group.
       const { message, duplicate, wire, triggered, lock } = await db.tx(async (t) => {
         const sent = await sendMessage(t, req.params.id, me.id, req.body, config);
-        const triggered = sent.duplicate ? noneTriggered() : await maybeTrigger(t, sent.lock, sent.message, config);
+        const triggered = sent.duplicate ? noneTriggered() : await maybeTrigger(t, sent.lock, sent.message, config, app.deps.built);
         const [rendered] = await toWireFor(t, me.id, [sent.message], config);
         if (!rendered) throw new Error("sendMessage: sender cannot read the message it just stored");
         return { ...sent, wire: rendered, triggered };

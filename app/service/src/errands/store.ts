@@ -643,16 +643,33 @@ async function haltRuns(t: Tx, id: string): Promise<EndedRuns> {
   };
 }
 
-/** The mark of an open errand whose ending waits for its own transaction (`endOrHalt`; errands/deferred.ts `endDeferred` reads and clears it). */
-export const haltedKey = (errandId: string): string => `errand-halted:${errandId}`;
+/**
+ * The mark of an open errand whose ending waits for its own transaction (`endOrHalt`; errands/deferred.ts `endDeferred` reads and clears
+ * it): `errand-halted:<id>|<reason>|<cause>|<side>` — the ending as its caller decided it, carried whole (an empty field: none).
+ */
+export const HALTED = "errand-halted:";
+export const haltedPrefix = (errandId: string): string => `${HALTED}${errandId}|`;
+export type HaltedEnding = { reason: EndReason; cause?: EndCause; side?: Side };
+export const haltedKey = (errandId: string, o: HaltedEnding): string => `${haltedPrefix(errandId)}${o.reason}|${o.cause ?? ""}|${o.side ?? ""}`;
+/** The ending a mark's key carries. */
+export function haltedEnding(key: string): HaltedEnding {
+  const [reason, cause, side] = key.slice(key.indexOf("|") + 1).split("|");
+  return { reason: reason as EndReason, ...(cause ? { cause: cause as EndCause } : {}), ...(side ? { side: side as Side } : {}) };
+}
+/** Whether errand `errandId` carries the mark (read under its row's lock: nothing writes or clears one without it). */
+export async function isHalted(q: Queryable, errandId: string): Promise<boolean> {
+  return ((await q.query("select 1 from errand_marks where starts_with(key, $1) limit 1", [haltedPrefix(errandId)])).rowCount ?? 0) > 0;
+}
 
 /**
  * I3-4 (design v3): an ending asked by a caller that does NOT hold S's row — a pause or delete, a switch's cleanup, an access taken away, a
  * disable: transactions about an Agent or a contact, whose locks cannot be put in the ending's order (S → Agents → errand).
  * `lifted` (reports go by obligation) and the errand OPEN (its thread exists): nothing is ended here. Its active runs are halted exactly
  * as an ending halts them (the caller announces them as before) and the errand is marked (`haltedKey`); the caller's `AfterCommit` then
- * ends it in a transaction of its own under the ending's locks, if the reason still holds (`endDeferred`); the sweep does after a crash.
- * Between the two commits nothing of it runs: its runs are gone and every admission reads availability and access again.
+ * ends it in a transaction of its own under the ending's locks, with the reason, cause and side decided HERE (`endDeferred`: the mark
+ * carries them; the ending was decided when this transaction committed and is not asked again); the sweep does after a crash. Between
+ * the two commits its runs are gone, a run of it that ends changes nothing (engine.ts `runEnded`), and every admission reads
+ * availability and access again. An errand marked already keeps its first ending.
  * Otherwise — clamped, or an errand not yet opened (`drafting`, `holding`: no S to take) — `endErrand`, statement for statement.
  */
 export async function endOrHalt(
@@ -665,7 +682,10 @@ export async function endOrHalt(
   if (!lifted) return endErrand(t, id, reason, o);
   const e = await lockErrand(t, id);
   if (!e || e.state !== "open") return endErrand(t, id, reason, o);
-  await t.query("insert into errand_marks (key, at) values ($1, clock_timestamp()) on conflict (key) do nothing", [haltedKey(id)]);
+  await t.query(
+    "insert into errand_marks (key, at) select $1, clock_timestamp() where not exists (select 1 from errand_marks where starts_with(key, $2)) on conflict (key) do nothing",
+    [haltedKey(id, { reason, ...(o.cause ? { cause: o.cause } : {}), ...(o.side ? { side: o.side } : {}) }), haltedPrefix(id)],
+  );
   return haltRuns(t, id);
 }
 

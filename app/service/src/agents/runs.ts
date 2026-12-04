@@ -602,6 +602,7 @@ export async function interruptRuns(
       ...(byObligation ? { built, ...(config ? { lateReports: config.errands.lateReports } : {}) } : {}),
     })) {
       if (done.ended === null) continue;
+      touched.push(done.errandId);
       ended.push(...done.ended.cancelled);
       endedRunning.push(...done.ended.running);
     }
@@ -1881,10 +1882,10 @@ export async function haltAgents(t: Tx, conversationId: string, actorId: string,
  * in a group, the calls their caller's limit refused, to log, the notices to publish after the message, and whom a limit's
  * refusal tells — its senders, the owners whose one number refused — after commit (nothing in a direct chat).
  */
-export async function maybeTrigger(t: Tx, lock: WriteLock, message: StoredMessage, config: RunLimits): Promise<Triggered> {
+export async function maybeTrigger(t: Tx, lock: WriteLock, message: StoredMessage, config: RunLimits, built?: Built): Promise<Triggered> {
   if (message.kind === "system") return noneTriggered();
   if (lock.conversation.type === "group") return triggerInGroup(t, lock.conversation.id, message, config);
-  if (lock.conversation.type === "agent_social") return triggerInSocial(t, lock, message, config);
+  if (lock.conversation.type === "agent_social") return triggerInSocial(t, lock, message, config, built);
   if (lock.conversation.type !== "agent") return noneTriggered();
   const conversationId = lock.conversation.id;
   const found = await t.query<{ agent_id: string }>("select agent_id from agent_conversations where conversation_id = $1", [conversationId]);

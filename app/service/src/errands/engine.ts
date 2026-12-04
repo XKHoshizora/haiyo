@@ -13,7 +13,7 @@ import type { Tx } from "../db.ts";
 import { BUILT, type Built, type QueueClamp } from "./basis.ts";
 import { unreadInThread, unreportedSpeech } from "./loaders.ts";
 import type { Route, RunEnded } from "./seams.ts";
-import { addDelivery, cardVersion, countMessage, countRoute, endErrand, endOrHalt, lineFor, lockErrand, owe, oweFinal, owedKey, queueSummary, queueTurn, requeueOnce, settleErrand, takeOwed } from "./store.ts";
+import { addDelivery, cardVersion, countMessage, countRoute, endErrand, endOrHalt, isHalted, lineFor, lockErrand, owe, oweFinal, owedKey, queueSummary, queueTurn, requeueOnce, settleErrand, takeOwed } from "./store.ts";
 import type { CounterChange, EndCause, ErrandRow, ErrandStep, Fuse, LineCode, Owed, QueuedTurn, ReportKind, RouteOutcome, RunErrand, Side } from "./types.ts";
 
 /**
@@ -844,6 +844,9 @@ export const runEnded = (async (
 ): Promise<RunEndedResult & { thread?: ThreadTurns }> => {
   const e = await lockErrand(t, run.errandId);
   if (!e) return { queued: null, ended: null };
+  // I3-4 (design v3): an open errand marked for its ending (store.ts `endOrHalt`) — the run that ends here was halted with it, and the
+  // ending is `endDeferred`'s, on its way: nothing is queued again, lost or ended from this run. Lifted only (one read; clamped none).
+  if (reportsBuilt(clamp.built) && e.state === "open" && end.status !== "done" && (await isHalted(t, e.id))) return { queued: null, ended: null };
   let queued: QueuedTurn | null = null;
   let ended: EndedRuns | null = null;
   // (R4, carried K4: a thread settled here at a fuse — its counts, for the caller's `errand_thread_turns` after commit.)

@@ -456,7 +456,7 @@ export function registerAgentRoutes(
           // reads no errand (runs.ts `interruptRuns`; tests/errands-b-quiet.test.ts counts this route's statements).
           const stopping = "deleted" in change || change.paused;
           const interrupted = stopping
-            ? await interruptRuns(t, current, "deleted" in change ? "agent_deleted" : "agent_paused", app.deps.config)
+            ? await interruptRuns(t, current, "deleted" in change ? "agent_deleted" : "agent_paused", app.deps.config, app.deps.built)
             : changed
               ? await endWhatPauseMissed(t, current)
               : null;

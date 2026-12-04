@@ -8,7 +8,7 @@ import type { Built } from "../src/errands/basis.ts";
 import { endDeferred } from "../src/errands/deferred.ts";
 import { runEnded } from "../src/errands/engine.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
-import { haltedKey, queueTurn, readErrand } from "../src/errands/store.ts";
+import { isHalted, queueTurn, readErrand } from "../src/errands/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
@@ -20,7 +20,7 @@ import { SOCIAL_ON } from "./helpers/social.ts";
  * Errands milestone 2, I3 step 2 (errm2-I3-design.md, I3-4 as design v3 has it): an ending asked by a caller that does not hold S's row —
  * a pause, an access taken away, the social switch's cleanup — does not end an OPEN errand in its own transaction once reports go by
  * obligation. It halts the errand's runs and marks it (store.ts `endOrHalt`); the ending is made after commit, in a transaction of its own
- * under the ending's locks, with the reason read again (deferred.ts `endDeferred`: the service's `AfterCommit`, else the sweep).
+ * under the ending's locks, with the reason, cause and side its caller decided, carried by the mark (deferred.ts `endDeferred`: the service's `AfterCommit`, else the sweep).
  */
 const LIFTED = { steps: true, extensions: true } as const satisfies Built;
 const { app, db } = useApp({
@@ -35,7 +35,7 @@ const stateOf = async (id: string) => {
   const e = (await readErrand(db, id))!;
   return [e.state, e.endReason, e.endCause, e.endSide];
 };
-const marked = async (id: string): Promise<boolean> => ((await db.query("select 1 from errand_marks where key = $1", [haltedKey(id)])).rowCount ?? 0) > 0;
+const marked = (id: string): Promise<boolean> => isHalted(db, id);
 const linesOf = async (id: string): Promise<string[]> =>
   (await db.query<{ code: string }>("select code from errand_deliveries where errand_id = $1 and kind = 'line' order by created_at, id", [id])).rows.map((r) => r.code);
 const runsOf = async (id: string) =>
@@ -81,23 +81,56 @@ describe("I3-4: an ending asked without S's row is made after commit, under the 
     expect(await marked(s.errand.id)).toBe(true);
     expect(await linesOf(s.errand.id)).toEqual([]);
     expect(await runsOf(s.errand.id)).toEqual([["cancelled", "errand_ended"]]);
-    expect(await endDeferred({ db, config: app.deps.config }, s.errand.id)).not.toBeNull();
+    expect(await endDeferred({ db }, s.errand.id)).not.toBeNull();
     expect(await stateOf(s.errand.id)).toEqual(["ended", "unavailable", "paused", "target"]);
     expect(await marked(s.errand.id)).toBe(false);
     // Asked again: no mark, one read, nothing.
-    expect(await endDeferred({ db, config: app.deps.config }, s.errand.id)).toBeNull();
+    expect(await endDeferred({ db }, s.errand.id)).toBeNull();
     expect(await linesOf(s.errand.id)).toEqual(["unavailable_other"]);
   });
 
-  test("the reason gone between the two commits (the pause lifted): nothing is ended, the thread stays open, the mark goes", async () => {
+  test("the ending is the one its caller decided: a pause lifted between the two commits still ends the thread paused, as the pause's own transaction did before", async () => {
     const [a, b] = await people("dr");
     const s = await answerDue(a, b);
     await pauseOnly(s.y, s.s!);
     await db.query("update agents set paused = false where principal_id = $1", [s.y]);
-    expect(await endDeferred({ db, config: app.deps.config }, s.errand.id)).toBeNull();
-    expect(await stateOf(s.errand.id)).toEqual(["open", null, null, null]);
+    expect(await endDeferred({ db }, s.errand.id)).not.toBeNull();
+    expect(await stateOf(s.errand.id)).toEqual(["ended", "unavailable", "paused", "target"]);
     expect(await marked(s.errand.id)).toBe(false);
-    expect(await linesOf(s.errand.id)).toEqual([]);
+  });
+
+  test("the pause route hands the ending on (its afterCommit withheld: open, marked, runs halted), and a run of it that ends meanwhile changes nothing", async () => {
+    const [a, b] = await people("dw");
+    const s = await answerDue(a, b);
+    const errands = app.deps.errands;
+    const real = errands.afterCommit;
+    errands.afterCommit = () => {};
+    try {
+      expect((await api(app, b, "POST", `/api/agents/${s.y}/pause`)).status).toBe(200);
+    } finally {
+      errands.afterCommit = real;
+    }
+    expect(await stateOf(s.errand.id)).toEqual(["open", null, null, null]);
+    expect(await marked(s.errand.id)).toBe(true);
+    // The halted answer's end reaches the engine before the ending does: nothing queued again, nothing ended, nothing lost.
+    const out = await db.tx((t) =>
+      runEnded(t, { errandId: s.errand.id, side: "target", step: "answer", report: null, turn: 1, revision: s.errand.revision, threadSeq: 1 }, { status: "cancelled", error: "errand_ended" }, { built: LIFTED, turnsPerSide: 3 }),
+    );
+    expect(out).toEqual({ queued: null, ended: null });
+    expect(await stateOf(s.errand.id)).toEqual(["open", null, null, null]);
+    real(s.errand.id);
+    await errands.idle();
+    expect(await stateOf(s.errand.id)).toEqual(["ended", "unavailable", "paused", "target"]);
+    expect(await linesOf(s.errand.id)).toEqual(["unavailable_other"]);
+  });
+
+  test("A withdraws X's own access to Y: ended declined with no side — A reads declined, as before", async () => {
+    const [a, b] = await people("dx");
+    const s = await answerDue(a, b);
+    expect((await api(app, a, "DELETE", `/api/agent-contacts/${s.y}/${s.x}`)).status).toBe(200);
+    await app.deps.errands.idle();
+    expect(await stateOf(s.errand.id)).toEqual(["ended", "declined", null, null]);
+    expect(await linesOf(s.errand.id)).toEqual(["declined"]);
   });
 
   test("a crash between the two commits: the sweep ends it", async () => {
@@ -133,7 +166,7 @@ describe("I3-4: an ending asked without S's row is made after commit, under the 
     expect(await stateOf(s.errand.id)).toEqual(["open", null, null, null]);
     expect(await marked(s.errand.id)).toBe(true);
     expect(await runsOf(s.errand.id)).toEqual([["cancelled", "errand_ended"]]);
-    expect(await endDeferred({ db, config: off }, s.errand.id)).not.toBeNull();
+    expect(await endDeferred({ db }, s.errand.id)).not.toBeNull();
     expect(await stateOf(s.errand.id)).toEqual(["ended", "unavailable", "switch", null]);
   });
 
