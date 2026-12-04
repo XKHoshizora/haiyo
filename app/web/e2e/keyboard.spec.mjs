@@ -16,7 +16,7 @@ import { befriend, sendApi, uniq } from "./support/accounts.mjs";
 import { chatPane, composer, goTo, listRow, openAgentDetail } from "./support/app.mjs";
 import { canControlService, restartService } from "./support/control.mjs";
 import { judgeStub } from "./support/judge-stub.mjs";
-import { chatFrame, dragOn, expectChatInVisiblePart, focusKeyboard, frames, iosKeyboard, keyboardState, recordFrames, revealResets, safeAreaInsets } from "./support/keyboard.mjs";
+import { chatFrame, dragOn, expectChatInVisiblePart, focusKeyboard, frames, iosKeyboard, keyboardState, putBacks, recordFrames, revealResets, safeAreaInsets } from "./support/keyboard.mjs";
 import { agentApi, groupApi } from "./support/tools.mjs";
 import { png } from "./support/files.mjs";
 
@@ -208,6 +208,138 @@ test("402x874: a group chat at its newest message stays at the newest when the k
   await expect.poll(async () => (await keyboardState(page)).keyboard).toBe(0);
   await frames(page);
   await expectChatInVisiblePart(page, "group, keyboard closed");
+});
+
+/** Ann's group chat with Bo and Cy, 30 messages, open at its newest on `contextOptions`. */
+async function groupAtNewest(people, contextOptions) {
+  const ann = await people.member("Ann", { contextOptions });
+  const bo = await people.member("Bo");
+  const cy = await people.member("Cy");
+  await befriend(ann, bo);
+  await befriend(ann, cy);
+  const group = await groupApi(ann, [bo, cy]);
+  for (let i = 1; i <= 30; i += 1) await sendApi(bo, group.id, `合成测试消息 ${i}`);
+  const page = ann.page;
+  await page.goto(ON);
+  await goTo(page, "消息");
+  await listRow(page, group.title).first().click();
+  const chat = chatPane(page, group.title);
+  await expect(chat.getByText("合成测试消息 30", { exact: true })).toBeVisible();
+  await expect.poll(async () => (await chatFrame(page)).listAtNewest).toBe(true);
+  return { page, chat };
+}
+
+/** The list's last message against the composer (its top minus the message's bottom), the list's scroll against its end, and its first row on screen. */
+const listEnd = (page) =>
+  page.evaluate(() => {
+    const list = document.querySelector("section.chat ol.messages");
+    const rows = [...list.children].filter((li) => li.getBoundingClientRect().height > 0);
+    const composerTop = document.querySelector("section.chat .composer").getBoundingClientRect().top;
+    const listTop = list.getBoundingClientRect().top;
+    const first = rows.find((li) => li.getBoundingClientRect().bottom > listTop + 1);
+    return {
+      gap: composerTop - rows.at(-1).getBoundingClientRect().bottom,
+      fromEnd: list.scrollHeight - list.clientHeight - list.scrollTop,
+      first: first ? { msg: first.dataset.msg ?? null, text: first.textContent.slice(0, 40), top: first.getBoundingClientRect().top } : null,
+    };
+  });
+
+/** Safari's ✓ (or a tap on the list): the field blurred, the focus to nothing; the emulated keyboard goes down after it. */
+async function closeByBlur(page, chat) {
+  await composer(chat).evaluate((el) => el.blur());
+  await expect.poll(async () => (await keyboardState(page)).keyboard).toBe(0);
+  await frames(page);
+}
+
+test("402x874, Safari 2026-12-05: a group chat at its newest message, the keyboard opened and closed by ✓ — the last message is right above the composer again, in the same frame as the composer drops; the list at its end", async ({ people }) => {
+  const { page, chat } = await groupAtNewest(people, SIZES[0][1]);
+  const before = await listEnd(page);
+  expect(before.fromEnd).toBeLessThan(1);
+  await focusKeyboard(page, { keyboard: KEYBOARD, reveal: true });
+  await composer(chat).tap();
+  await expect.poll(async () => (await keyboardState(page)).keyboard).toBe(KEYBOARD);
+  await frames(page);
+  expect(Math.abs((await listEnd(page)).gap - before.gap), "keyboard up: the last message on the composer").toBeLessThanOrEqual(3);
+  // Every frame through the close: the last message never left the composer's top.
+  await page.evaluate(() => {
+    const rec = { gaps: [], on: true };
+    window.__gaps = rec;
+    const tick = () => {
+      if (!rec.on) return;
+      const list = document.querySelector("section.chat ol.messages");
+      const rows = [...list.children].filter((li) => li.getBoundingClientRect().height > 0);
+      rec.gaps.push(document.querySelector("section.chat .composer").getBoundingClientRect().top - rows.at(-1).getBoundingClientRect().bottom);
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  await closeByBlur(page, chat);
+  const gaps = await page.evaluate(() => {
+    window.__gaps.on = false;
+    return window.__gaps.gaps;
+  });
+  expect(gaps.length).toBeGreaterThan(0);
+  for (const g of gaps) expect(Math.abs(g - before.gap), "the last message follows the composer, frame by frame").toBeLessThanOrEqual(3);
+  const after = await listEnd(page);
+  expect(Math.abs(after.gap - before.gap), "closed: the last message right above the composer, as before the opening").toBeLessThanOrEqual(3);
+  expect(after.fromEnd, "scrollTop at its maximum").toBeLessThan(1);
+  await expectChatInVisiblePart(page, "group, keyboard closed by ✓");
+});
+
+test("402x874, Safari 2026-12-05: the same chat scrolled up — the keyboard opened and closed by ✓ leaves its first row where it was", async ({ people }) => {
+  const { page, chat } = await groupAtNewest(people, SIZES[0][1]);
+  await page.evaluate(() => {
+    const list = document.querySelector("section.chat ol.messages");
+    list.scrollTop = list.scrollHeight - list.clientHeight - 500;
+  });
+  await frames(page);
+  const before = await listEnd(page);
+  expect(before.fromEnd, "scrolled up").toBeGreaterThan(400);
+  expect(before.first).not.toBeNull();
+  await focusKeyboard(page, { keyboard: KEYBOARD, reveal: true });
+  await composer(chat).tap();
+  await expect.poll(async () => (await keyboardState(page)).keyboard).toBe(KEYBOARD);
+  await frames(page);
+  const open = await listEnd(page);
+  expect(open.first.text, "keyboard up: the same first row").toBe(before.first.text);
+  expect(open.first.top).toBeCloseTo(before.first.top, 0);
+  await closeByBlur(page, chat);
+  const after = await listEnd(page);
+  expect(after.first.text, "closed: the same first row").toBe(before.first.text);
+  expect(after.first.top, "…where it was").toBeCloseTo(before.first.top, 0);
+  expect(after.fromEnd, "still scrolled up").toBeGreaterThan(400);
+});
+
+test("402x874, Safari 2026-12-05: a keyboard 60px taller under the focus (emoji) with a 27px reveal of the document (scrollY, offsetTop, innerHeight 27 shorter) — the frame is the new height in the resize's own task, the reveal put back once and not revealed again: scrollY and offsetTop 0, the header at the top, the composer on the keyboard; shorter again: still so", async ({ people }) => {
+  const { page, chat } = await groupAtNewest(people, SIZES[0][1]);
+  const closed = await chatFrame(page);
+  await focusKeyboard(page, { keyboard: KEYBOARD, reveal: true });
+  await composer(chat).tap();
+  await expect.poll(async () => (await keyboardState(page)).keyboard).toBe(KEYBOARD);
+  await frames(page);
+  await expectChatInVisiblePart(page, "letters");
+  const resetsBefore = await revealResets(page);
+  const revealsBefore = (await keyboardState(page)).reveals;
+
+  const inTask = await iosKeyboard(page, { keyboard: KEYBOARD + 60, pan: 27, docScroll: true, innerDrop: 27, rereveal: true });
+  expect.soft(inTask, "the frame is the new visible height within the resize's own task").toBe(`${874 - KEYBOARD - 60}px`);
+  await frames(page);
+  await frames(page);
+  const state = await page.evaluate(() => ({ scrollY: window.scrollY, offsetTop: window.visualViewport.offsetTop }));
+  expect(state, "the reveal put back: scrollY and offsetTop 0").toEqual({ scrollY: 0, offsetTop: 0 });
+  expect(await revealResets(page), "one put-back for this occurrence").toBe(resetsBefore + 1);
+  expect((await putBacks(page)).at(-1), "made with the composer already above the taller keyboard").toEqual({ covered: false });
+  expect((await keyboardState(page)).reveals, "WebKit had nothing left to reveal").toBe(revealsBefore);
+  const taller = await expectChatInVisiblePart(page, "emoji keyboard");
+  expect(taller.head.top - taller.vv.top, "the header's top where it was").toBeCloseTo(closed.head.top, 0);
+  await expect(composer(chat)).toBeFocused();
+
+  // Back to the letters (Safari does not undo its scroll; nothing is panned any more).
+  await iosKeyboard(page, { keyboard: KEYBOARD, docScroll: true, innerDrop: 0, rereveal: true });
+  const shorter = await expectChatInVisiblePart(page, "letters again");
+  expect(shorter.head.top - shorter.vv.top).toBeCloseTo(closed.head.top, 0);
+  expect(await page.evaluate(() => [window.scrollY, window.visualViewport.offsetTop])).toEqual([0, 0]);
+  expect(await revealResets(page), "nothing more put back").toBe(resetsBefore + 1);
 });
 
 test("a window that itself shrinks for the keyboard (a web view sized to it, Android resizes-content): the frame is the window's own height at top 0, the padding by the rule, the lift skipped after such a cycle; a large iPadOS Safari window is old", async ({ people }) => {

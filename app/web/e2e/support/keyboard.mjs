@@ -16,24 +16,37 @@ function install(page) {
   return page.evaluate(() => {
     if (window.__kbd) return;
     const vv = window.visualViewport;
-    const kbd = { keyboard: 0, pan: 0, follow: null, reveals: 0 };
+    // `docScroll`: the pan is also the document's scroll (`scrollY`), and `innerDrop` px come off `innerHeight` (Safari's taller keyboard, 2026-12-05);
+    // `rereveal`: WebKit's rule as a model — a put-back that leaves the focused field where the keyboard covers it does not take (revealed again at once).
+    const kbd = { keyboard: 0, pan: 0, follow: null, reveals: 0, docScroll: false, innerDrop: 0, rereveal: false };
     window.__kbd = kbd;
-    Object.defineProperty(vv, "height", { configurable: true, get: () => window.innerHeight - kbd.keyboard });
+    const nativeScrollY = Object.getOwnPropertyDescriptor(window, "scrollY") ?? Object.getOwnPropertyDescriptor(Window.prototype, "scrollY");
+    const nativeInner = Object.getOwnPropertyDescriptor(window, "innerHeight") ?? Object.getOwnPropertyDescriptor(Window.prototype, "innerHeight");
+    const layoutHeight = () => nativeInner.get.call(window);
+    Object.defineProperty(vv, "height", { configurable: true, get: () => layoutHeight() - kbd.keyboard });
     Object.defineProperty(vv, "offsetTop", { configurable: true, get: () => kbd.pan });
+    Object.defineProperty(window, "scrollY", { configurable: true, get: () => (kbd.docScroll ? kbd.pan : nativeScrollY.get.call(window)) });
+    Object.defineProperty(window, "innerHeight", { configurable: true, get: () => nativeInner.get.call(window) - kbd.innerDrop });
     kbd.fire = () => {
       vv.dispatchEvent(new Event("resize"));
       vv.dispatchEvent(new Event("scroll"));
     };
+    const editable = (el) => el instanceof HTMLElement && (el.matches("textarea, input:not([type=button]):not([type=checkbox]):not([type=radio]):not([type=file])") || el.isContentEditable);
     const scrollTo = window.scrollTo.bind(window);
+    kbd.putBacks = [];
     window.scrollTo = (...args) => {
       scrollTo(...args);
       const y = typeof args[0] === "object" ? args[0]?.top : args[1];
-      if (y === 0 && kbd.pan !== 0) {
-        kbd.pan = 0;
-        vv.dispatchEvent(new Event("scroll"));
-      }
+      if (y !== 0 || kbd.pan === 0) return;
+      const field = editable(document.activeElement) ? document.activeElement : null;
+      const covered = Boolean(field) && field.getBoundingClientRect().bottom > layoutHeight() - kbd.keyboard + 0.5;
+      kbd.putBacks.push({ covered });
+      // (WebKit's reveal wins: the page never reads the zero — its next scroll event already says the pan.)
+      if (kbd.rereveal && covered) kbd.reveals += 1;
+      else kbd.pan = 0;
+      vv.dispatchEvent(new Event("scroll"));
+      if (kbd.docScroll) window.dispatchEvent(new Event("scroll"));
     };
-    const editable = (el) => el instanceof HTMLElement && (el.matches("textarea, input:not([type=button]):not([type=checkbox]):not([type=radio]):not([type=file])") || el.isContentEditable);
     document.addEventListener("focusin", (e) => {
       if (!kbd.follow || !editable(e.target)) return;
       const field = e.target;
@@ -64,18 +77,31 @@ function install(page) {
 /** Two frames for the layout. */
 export const frames = (page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
 
-/** The keyboard `keyboard` px high (0: closed) with the visible part panned `pan` px down; then two frames for the layout. */
-export async function iosKeyboard(page, { keyboard = 0, pan = 0 } = {}) {
+/**
+ * The keyboard `keyboard` px high (0: closed) with the visible part panned `pan` px down; then two frames for the layout. Safari's taller keyboard
+ * (2026-12-05): `docScroll` the pan is the document's scroll too, `innerDrop` px off `innerHeight` (a window `resize` with it), `rereveal` WebKit re-reveals a
+ * field a put-back leaves covered. Returns the shell's inline height as it was right after the events, in their own task.
+ */
+export async function iosKeyboard(page, { keyboard = 0, pan = 0, docScroll = false, innerDrop = 0, rereveal = false } = {}) {
   await install(page);
-  await page.evaluate(
-    ({ keyboard, pan }) => {
-      Object.assign(window.__kbd, { keyboard, pan });
-      window.__kbd.fire();
+  const inTask = await page.evaluate(
+    ({ keyboard, pan, docScroll, innerDrop, rereveal }) => {
+      const kbd = window.__kbd;
+      const innerChanged = innerDrop !== kbd.innerDrop;
+      Object.assign(kbd, { keyboard, pan, docScroll, innerDrop, rereveal });
+      kbd.fire();
+      if (docScroll && pan) window.dispatchEvent(new Event("scroll"));
+      if (innerChanged) window.dispatchEvent(new Event("resize"));
+      return document.querySelector(".app")?.style.height ?? null;
     },
-    { keyboard, pan },
+    { keyboard, pan, docScroll, innerDrop, rereveal },
   );
   await frames(page);
+  return inTask;
 }
+
+/** The emulation's record of the put-backs (`window.scrollTo(0, 0)` while panned): whether each left the focused field covered by the keyboard. */
+export const putBacks = (page) => page.evaluate(() => window.__kbd?.putBacks ?? []);
 
 /** The keyboard follows the focus (see above): `keyboard` its height, `reveal` whether the page is panned to a field it would cover. */
 export async function focusKeyboard(page, { keyboard, reveal = true }) {
