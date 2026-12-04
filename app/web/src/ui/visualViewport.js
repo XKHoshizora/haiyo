@@ -122,13 +122,13 @@ export function paddingDropped(visualHeight, layoutHeight, layoutClosed) {
  * The shell's frame while the chat's composer has the focus: `top: 0` always, its height the visible height — at every reading, by any amount, never
  * compared with a threshold (the dark re-land: a shrink the frame ignores is a composer under the keys). Never taller than the layout height
  * (`layoutHeight`: a web view sized to the keyboard is shorter before its visual viewport says so). `null` without a visual viewport or on a pinch-zoomed
- * page. `layoutClosed`: `paddingDropped`'s.
+ * page. `layoutClosed`: `paddingDropped`'s. `top`: 0, but for a pan the browser keeps restoring (composerKeyboard.js `settlePan`: the shell then follows it).
  */
-export function composerFrameFor(vv, layoutHeight, layoutClosed) {
+export function composerFrameFor(vv, layoutHeight, layoutClosed, top = 0) {
   if (!vv || Math.abs(vv.scale - 1) >= 0.01) return null;
   const keyboard = paddingDropped(vv.height, layoutHeight, layoutClosed);
   const round = (n) => Math.round(n * 100) / 100;
-  return { position: "fixed", inset: "auto", left: 0, top: 0, width: round(vv.width), height: round(Math.min(vv.height, layoutHeight)), keyboard };
+  return { position: "fixed", inset: "auto", left: 0, top: round(top), width: round(vv.width), height: round(Math.min(vv.height, layoutHeight)), keyboard };
 }
 
 /**

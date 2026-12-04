@@ -130,6 +130,8 @@ function startSession(field, area) {
     rotated: false,
     // The safety net's occurrence under way: {height} the visible height at its put-back, or null (`undoReveal`).
     correcting: null,
+    // The shell follows a pan the browser kept restoring (`settlePan`), until the pan is gone or the visible height changes.
+    follow: false,
     press: false,
     // The fallback's evidence and state: the field was lifted / a reveal was undone in this session; a key or an input came; the fallback is on.
     hadLift: false,
@@ -169,20 +171,64 @@ const panned = (vv) => Math.abs(window.scrollY) >= 0.5 || Math.abs(vv.offsetTop)
  * The safety net: a scrolled document or a panned visual viewport is scrolled back, once per occurrence, and counted — only while the focus is in the footer.
  * A pinch zoom's pan is the person's own. An occurrence ends at a reading that sees no pan, or when the visible height has changed since its put-back (a
  * keyboard grown or shrunk — the emoji keyboard, a candidate bar — is a new geometry, and WebKit's reveal for it a new occurrence: Safari, 2026-12-05, a
- * keyboard 60pt taller left the page scrolled by 27 until the keyboard closed). Called after the frame for this reading is written (`apply`).
+ * keyboard 60pt taller left the page scrolled by 27 until the keyboard closed). Called after the frame for this reading is written (`apply`). True when the
+ * shell must be framed again (it now follows the pan).
  */
 function undoReveal(s, vv, shell) {
-  if (s.zoomedAtStart || s.fallback || zoomed(vv) || !s.area.contains(document.activeElement)) return;
+  if (s.zoomedAtStart || s.fallback || zoomed(vv) || !s.area.contains(document.activeElement)) return false;
   if (!panned(vv)) {
     s.correcting = null;
-    return;
+    s.follow = false;
+    return false;
   }
-  if (s.correcting && Math.abs(s.correcting.height - vv.height) < 1) return;
-  s.correcting = { height: vv.height };
+  if (s.correcting && Math.abs(s.correcting.height - vv.height) < 1) return false;
+  // Every put-back at one visible height is counted, also across occurrences that reached zero in between: past PUT_BACKS_MAX the browser means to
+  // keep its pan, and the shell follows it instead of fighting on.
+  const n = s.tried && Math.abs(s.tried.height - vv.height) < 1 ? s.tried.n : 0;
+  s.correcting = { height: vv.height, tries: 1 };
+  if (n >= PUT_BACKS_MAX) {
+    s.follow = true;
+    return true;
+  }
+  s.tried = { height: vv.height, n: n + 1 };
+  s.follow = false;
+  putBack(s, shell);
+  return false;
+}
+
+/** One put-back of the safety net, counted. */
+function putBack(s, shell) {
   s.netActed = true;
   resets += 1;
   shell.setAttribute("data-reveal-resets", String(resets));
   window.scrollTo(0, 0);
+}
+
+/** How long the shell's frame may keep following the visible part after the composer's session, waiting for the keyboard to be gone (ms). */
+export const CLOSING_MAX_MS = 1000;
+/** How long a pan must stand still after a put-back before the net looks at it again (ms; Safari's animated reveal took ~180ms, 2026-12-05). */
+export const PAN_SETTLE_MS = 220;
+/** How many put-backs one visible height gets before the shell follows the pan instead (no fight: Safari re-reveals a caret it means to show). */
+export const PUT_BACKS_PER_HEIGHT = 2;
+/** How many put-backs one visible height gets in all, occurrences that reached zero in between included, before the shell follows the pan. */
+export const PUT_BACKS_MAX = 6;
+
+/**
+ * A pan that came back and stood still at the height already put back once (Safari, a keyboard 60pt taller: one put-back, then an animated reveal of 27 that
+ * stayed until the keyboard closed, the header cut): put back once more; if it stands again, the shell FOLLOWS it (`follow`: its top is the visual
+ * viewport's offset, the header whole) until the pan is gone or the height changes. Whether the shell's frame must be written again.
+ */
+function settlePan(s, vv, shell) {
+  if (s.zoomedAtStart || s.fallback || zoomed(vv) || !s.area.contains(document.activeElement)) return false;
+  if (!panned(vv) || !s.correcting || Math.abs(s.correcting.height - vv.height) >= 1 || s.follow) return false;
+  if (s.correcting.tries < PUT_BACKS_PER_HEIGHT) {
+    s.correcting.tries += 1;
+    if (s.tried) s.tried.n += 1;
+    putBack(s, shell);
+    return false;
+  }
+  s.follow = true;
+  return true;
 }
 
 /** Whether either viewport is shorter now, or was at any reading, than at the focus — by any amount. */
@@ -257,6 +303,9 @@ export function useShellFrame(ref, { enabled = true } = {}) {
     let written = null;
     let pending = 0;
     let held = false;
+    let closing = null;
+    let closingEnd = 0;
+    let settle = 0;
     const apply = (atFrame = true) => {
       pending = 0;
       const el = ref.current;
@@ -277,7 +326,7 @@ export function useShellFrame(ref, { enabled = true } = {}) {
       // The frame first, then the net: a put-back with the shell still at the old height leaves the composer where the new keyboard covers it, and WebKit
       // reveals it again (Safari, the keyboard 60pt taller: scrolled by 27 for good).
       written = writeFrame(el, frameOf(s, vv), written);
-      if (s) undoReveal(s, vv, el);
+      if (s && undoReveal(s, vv, el)) written = writeFrame(el, frameOf(s, vv), written);
       settleLift(vv);
     };
     /**
@@ -286,11 +335,23 @@ export function useShellFrame(ref, { enabled = true } = {}) {
      * no session: `screenFrameFor` for any other field, nothing while held after the composer's.
      */
     const frameOf = (s, vv) => {
-      if (!s) return held ? null : screenFrameFor(vv, window.innerHeight);
+      if (!s) {
+        // After the composer's session the frame keeps following the visible part until the keyboard is gone (`closing`): the same fixed box growing with
+        // each resize, as it shrank at the opening — the list follows it as it did then. (Dropping the frame at the focus's end, the keyboard still up,
+        // left Safari's message list where it was, a band above the composer until the next touch: 2026-12-05.) Then the stylesheet's box, held.
+        if (closing) {
+          const layout = layoutHeight();
+          const whole = zoomed(vv) || vv.height >= layout - 1 || Date.now() >= closing.until;
+          if (!whole) return composerFrameFor(vv, layout, closedLayout() ?? layout);
+          closing = null;
+          held = true;
+        }
+        return held ? null : screenFrameFor(vv, window.innerHeight);
+      }
       if (s.zoomedAtStart) return null;
       if (s.fallback) return screenFrameFor(vv, window.innerHeight);
       const layout = layoutHeight();
-      return composerFrameFor(vv, layout, closedLayout() ?? layout);
+      return composerFrameFor(vv, layout, closedLayout() ?? layout, s.follow ? vv.offsetTop : 0);
     };
     const schedule = () => {
       if (!pending) pending = requestAnimationFrame(() => apply());
@@ -300,15 +361,23 @@ export function useShellFrame(ref, { enabled = true } = {}) {
     // Any other field's frame waits for the frame, the events of a frame gathered into one write.
     const resized = () => {
       held = false;
-      if (session) {
+      if (session || closing) {
         if (pending) cancelAnimationFrame(pending);
         apply(false);
       }
       schedule();
     };
-    // A scroll that is back at zero ends the net's occurrence at once: a second pan before the next frame is a new one.
+    // A scroll that is back at zero ends the net's occurrence at once: a second pan before the next frame is a new one. A pan that stands still after a
+    // put-back is looked at once more (`settlePan`).
     const scrolled = () => {
       if (session && !panned(vv)) session.correcting = null;
+      clearTimeout(settle);
+      if (session && panned(vv)) {
+        settle = setTimeout(() => {
+          const el = ref.current;
+          if (session && el && settlePan(session, vv, el)) apply(false);
+        }, PAN_SETTLE_MS);
+      }
       schedule();
     };
     const told = (what) => {
@@ -316,13 +385,23 @@ export function useShellFrame(ref, { enabled = true } = {}) {
         schedule();
         return;
       }
-      held = true;
+      clearTimeout(settle);
+      // The keyboard is on its way down: the frame follows the visible part up (`frameOf`), for CLOSING_MAX_MS at most.
+      closing = { until: Date.now() + CLOSING_MAX_MS };
+      held = false;
+      clearTimeout(closingEnd);
+      closingEnd = setTimeout(schedule, CLOSING_MAX_MS + 20);
       if (pending) cancelAnimationFrame(pending);
       apply(false);
     };
     const focusIn = (e) => {
-      if (!held || session) return;
-      if (editable(e.target)) resized();
+      if (session || !editable(e.target)) return;
+      // Another field takes the focus while the composer's frame is still closing: that field's own rule from here.
+      if (closing) {
+        closing = null;
+        held = true;
+      }
+      if (held) resized();
     };
     shells.add(told);
     apply();
@@ -346,6 +425,8 @@ export function useShellFrame(ref, { enabled = true } = {}) {
     return () => {
       shells.delete(told);
       rootObserver?.disconnect();
+      clearTimeout(settle);
+      clearTimeout(closingEnd);
       if (pending) cancelAnimationFrame(pending);
       vv.removeEventListener("resize", resized);
       vv.removeEventListener("scroll", scrolled);

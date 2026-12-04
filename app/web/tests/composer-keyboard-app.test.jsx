@@ -154,7 +154,11 @@ describe("#2 every footer control works with the keyboard up in Safari's event o
     await flush();
     expect(api.sendMessage).toHaveBeenCalledTimes(1);
     expect(atSend).toBe("538px");
-    // The click is over and the focus is on nothing in the footer: the full height again.
+    // The click is over and the focus is on nothing in the footer: the frame follows the keyboard down, and goes when it is gone.
+    expect(shellHeight()).toBe("538px");
+    vv.height = window.innerHeight;
+    listeners.resize?.forEach((fn) => fn());
+    await frame();
     expect(shellHeight()).toBe("");
   });
 

@@ -8,7 +8,7 @@ import React, { useRef, useState } from "react";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
-import { LIFT_DEADLINE_MS, LIFT_FALLBACK_MS, TAP_MAX_MS, TAP_SLOP_PX, composerKeyboardState, resetComposerKeyboard, useComposerKeyboard, useShellFrame } from "../src/ui/composerKeyboard.js";
+import { LIFT_DEADLINE_MS, LIFT_FALLBACK_MS, TAP_MAX_MS, TAP_SLOP_PX, composerKeyboardState, resetComposerKeyboard, useComposerKeyboard, useShellFrame, CLOSING_MAX_MS, PAN_SETTLE_MS, PUT_BACKS_PER_HEIGHT } from "../src/ui/composerKeyboard.js";
 import { NO_LIFT, liftLeft } from "./kbd-helpers.js";
 
 let vv;
@@ -289,6 +289,30 @@ describe("while the composer has the focus", () => {
     expect(composerKeyboardState().resets).toBe(3);
   });
 
+  it("a pan that comes back and stands at the height already put back: one more put-back after PAN_SETTLE_MS, then the shell follows it (top = the offset); a new height starts over", async () => {
+    mount();
+    act(() => field().focus());
+    // The put-backs do not hold: the browser keeps its pan (Safari's animated reveal after a taller keyboard).
+    window.scrollTo.mockImplementation(() => {});
+    await keyboard(336, 27);
+    expect(window.scrollTo).toHaveBeenCalledTimes(1);
+    await fire("scroll");
+    expect(window.scrollTo, "same height: not chased at once").toHaveBeenCalledTimes(1);
+    act(() => vi.advanceTimersByTime(PAN_SETTLE_MS + 5));
+    expect(window.scrollTo, "stood still: put back once more").toHaveBeenCalledTimes(2);
+    expect(shell().style.top).toBe("0px");
+    await fire("scroll");
+    act(() => vi.advanceTimersByTime(PAN_SETTLE_MS + 5));
+    await frame();
+    expect(window.scrollTo, "no third put-back at this height").toHaveBeenCalledTimes(PUT_BACKS_PER_HEIGHT);
+    expect(shell().style.top, "the shell follows the pan: the header whole").toBe("27px");
+    expect(shell().style.height).toBe("538px");
+    // The pan gone: top 0 again.
+    vv.offsetTop = 0;
+    await fire("scroll");
+    expect(shell().style.top).toBe("0px");
+  });
+
   it("HARDEN two reveal pans in one frame: the scroll listener that sees zero re-arms the net, so the second pan is scrolled back too", async () => {
     mount();
     act(() => field().focus());
@@ -372,7 +396,7 @@ describe("while the composer has the focus", () => {
     expect(shell().style.position).toBe("");
   });
 
-  it("the focus on the composer's own buttons keeps it sized; leaving the area gives the full height and the padding back at once", async () => {
+  it("the focus on the composer's own buttons keeps it sized; leaving the area, the frame follows the keyboard down and goes when it is gone", async () => {
     mount();
     tap();
     await keyboard(336);
@@ -382,10 +406,25 @@ describe("while the composer has the focus", () => {
     act(() => field().focus());
     expect(lifted(), "a focus given back is never lifted").toBe(false);
     act(() => outside().focus());
-    expect(shell().style.height).toBe("");
-    expect(shell().hasAttribute("data-keyboard")).toBe(false);
+    // The session is over, the keyboard still up: the same fixed box, following the visible part (Safari, 2026-12-05: dropped at once, the list stayed put).
     expect(composerKeyboardState().session).toBe(false);
+    expect(shell().style.height).toBe("538px");
+    expect(shell().style.top).toBe("0px");
+    await keyboard(200);
+    expect(shell().style.height).toBe("674px");
     await keyboard(0);
+    expect(shell().getAttribute("style") ?? "").toBe("");
+    expect(shell().hasAttribute("data-keyboard")).toBe(false);
+  });
+
+  it("closing: no resize ever comes (the visible part stays short) — the frame goes after CLOSING_MAX_MS; another field's focus ends the closing at once", async () => {
+    mount();
+    tap();
+    await keyboard(336);
+    act(() => outside().focus());
+    expect(shell().style.height).toBe("538px");
+    act(() => vi.advanceTimersByTime(CLOSING_MAX_MS + 30));
+    await frame();
     expect(shell().getAttribute("style") ?? "").toBe("");
   });
 
@@ -406,10 +445,12 @@ describe("while the composer has the focus", () => {
     expect(shell().style.height).toBe("538px");
     act(() => void button.dispatchEvent(new MouseEvent("click", { bubbles: true })));
     expect(atClick).toBe("538px");
-    // After the click: the focus is not in the footer — the frame goes.
+    // After the click: the focus is not in the footer — the session ends; the frame follows the keyboard down and goes with it.
     act(() => vi.advanceTimersByTime(1));
-    expect(shell().style.height).toBe("");
     expect(composerKeyboardState().session).toBe(false);
+    expect(shell().style.height).toBe("538px");
+    await keyboard(0);
+    expect(shell().style.height).toBe("");
   });
 
   it("#2 …and when the click gives the focus back to the field (an emoji inserted), the session goes on", async () => {
