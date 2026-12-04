@@ -30,7 +30,12 @@ afterEach(() => {
   cleanup();
   delete window.visualViewport;
 });
-const fire = (type) => act(() => listeners[type]?.forEach((fn) => fn()));
+// (The events of a frame are written once, just before the next paint: each event here is followed by that frame.)
+const frame = () => act(() => new Promise((done) => requestAnimationFrame(() => done())));
+const fire = async (type) => {
+  listeners[type]?.forEach((fn) => fn());
+  await frame();
+};
 const layer = () => document.querySelector(".auth-page");
 
 describe("layerStyleFor", () => {
@@ -48,7 +53,7 @@ describe("layerStyleFor", () => {
 });
 
 describe("AuthPage on a faked visualViewport", () => {
-  it("with the keyboard up its box is the visible part; resize and scroll events move it, and it returns to the full window when the keyboard goes", () => {
+  it("with the keyboard up its box is the visible part; resize and scroll events move it, and it returns to the full window when the keyboard goes", async () => {
     let renders = 0;
     const Counted = () => {
       renders += 1;
@@ -62,17 +67,17 @@ describe("AuthPage on a faked visualViewport", () => {
     expect(layer().style.height).toBe("");
     const before = renders;
     vv.height = 420;
-    fire("resize");
+    await fire("resize");
     expect(layer().style.position).toBe("fixed");
     expect(layer().style.height).toBe("420px");
     expect(layer().style.top).toBe("0px");
     expect(layer().hasAttribute("data-frame")).toBe(true);
     vv.offsetTop = 120;
-    fire("scroll");
+    await fire("scroll");
     expect(layer().style.top).toBe("120px");
     vv.height = 874;
     vv.offsetTop = 0;
-    fire("resize");
+    await fire("resize");
     expect(layer().style.height).toBe("");
     expect(layer().style.top).toBe("");
     expect(layer().hasAttribute("data-frame")).toBe(false);
@@ -80,26 +85,28 @@ describe("AuthPage on a faked visualViewport", () => {
     expect(renders).toBe(before);
   });
 
-  it("a rotation (window resize, orientationchange) recomputes it: a stale frame cannot survive it", () => {
+  it("a rotation (window resize, orientationchange) recomputes it: a stale frame cannot survive it", async () => {
     render(<AuthPage>x</AuthPage>);
     vv.height = 300;
-    fire("resize");
+    await fire("resize");
     expect(layer().style.height).toBe("300px");
     // Rotated: the window's own size changes and the visual viewport is the whole window again — its events may not come before the window's.
     Object.defineProperty(window, "innerHeight", { configurable: true, value: 402 });
     Object.assign(vv, { width: 874, height: 402 });
-    act(() => void window.dispatchEvent(new Event("orientationchange")));
+    window.dispatchEvent(new Event("orientationchange"));
+    await frame();
     expect(layer().style.height).toBe("");
     expect(layer().hasAttribute("data-frame")).toBe(false);
     vv.height = 200;
-    act(() => void window.dispatchEvent(new Event("resize")));
+    window.dispatchEvent(new Event("resize"));
+    await frame();
     expect(layer().style.height).toBe("200px");
   });
 
-  it("a pinch-zoomed page gets the zoom-aware box; the listeners go with the page", () => {
+  it("a pinch-zoomed page gets the zoom-aware box; the listeners go with the page", async () => {
     render(<AuthPage>x</AuthPage>);
     Object.assign(vv, { scale: 2, offsetLeft: 100, offsetTop: 200, width: 201, height: 437 });
-    fire("resize");
+    await fire("resize");
     expect(layer().style.transform).toBe("scale(0.5)");
     expect(layer().style.left).toBe("100px");
     cleanup();
