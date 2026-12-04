@@ -8,7 +8,7 @@ import { Avatar, BrandMark, IconBtn, LoadingRow } from "./ui/primitives.jsx";
 import { useMediaQuery, usePhone } from "./ui/pointer.js";
 import { ONE_COLUMN_MAX } from "./ui/breakpoints.js";
 import { useRouteFocus } from "./ui/routeFocus.js";
-import { screenFrameFor, useVisibleLayer } from "./ui/visualViewport.js";
+import { useShellFrame } from "./ui/composerKeyboard.js";
 import { ToastRegion } from "./ui/Toast.jsx";
 import { pageTitle } from "./state/pageTitle.js";
 import { addressOf, keyOf } from "./state/location.js";
@@ -326,9 +326,10 @@ export default function Shell() {
   const announcer = useRouteFocus({ where: { key: drawn, path: address.path, pane, overlay }, label, title });
   // In one column the details panel covers the whole conversation: the conversation under it is inert.
   const covered = Boolean(overlay) && oneColumn;
-  // The shell is the visible part (ui/visualViewport.js `screenFrameFor`): with the iOS keyboard up, a chat's header stays on screen and its list is what gets shorter.
+  // With the on-screen keyboard up a chat's header stays on screen and its list is what gets shorter (ui/composerKeyboard.js `useShellFrame`): while the
+  // composer has the focus the shell keeps its top at 0 and only its height follows the visible part; for any other field it is the visible part.
   const shellRef = useRef(null);
-  useVisibleLayer(shellRef, screenFrameFor);
+  useShellFrame(shellRef);
 
   return (
     <div className="app" ref={shellRef} data-pane={pane} data-side={side ? "open" : "closed"} data-tabbar={tabbar ? "on" : "off"}>
