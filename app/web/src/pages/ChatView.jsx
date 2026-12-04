@@ -36,6 +36,7 @@ import { placeWhispers, searchHitView } from "../data/viewmodel.js";
 import { Whisper } from "./Whisper.jsx";
 import { Search, Menu, ChevronLeft, X, Users } from "../icons.js";
 import { usePhone } from "../ui/pointer.js";
+import { composerFieldOf, useDragToDismiss } from "../ui/dragDismiss.js";
 
 import { Composer } from "./Composer.jsx";
 import { droppedFiles, useStageFiles } from "./useSendFiles.js";
@@ -384,6 +385,8 @@ export function ChatView({ conv }) {
     watcher.observe(list);
     return () => watcher.disconnect();
   }, [conv.id]);
+  // A drag of the list with the composer focused puts the keyboard away, as in native chat apps (every keyboard mode; ui/dragDismiss.js).
+  useDragToDismiss(listRef, composerFieldOf, conv.id);
 
   // The results cover the list while there is a query: its scroll position is kept for when they go away.
   useLayoutEffect(() => {
