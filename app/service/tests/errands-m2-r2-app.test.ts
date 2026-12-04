@@ -16,7 +16,8 @@ import { scriptedGateway } from "./helpers/models.ts";
  * Errands milestone 2, R2 fix round 2, F3 (review finding 6): X's step through the APPLICATION as app.ts puts it together — its reply worker,
  * its port, its errands service and outbox — with the clamp lifted (`errandsBuilt`, as I3's flip will). The factory hands the port its
  * privacy judge (`judge: deps.judge`), so a step's `reveals` is judged, not failed closed; with A's judge count used up, the thread ends
- * `unavailable (judge)` and A is told §4's `privacy_spent` — the line DELIVERED into A's own conversation with X.
+ * `unavailable (judge)` and A is told §4's `privacy_spent` — the line DELIVERED into A's own conversation with X once X's final is written
+ * (I3: the closing line is held until its side's final).
  */
 const LIFTED: Built = { steps: true, extensions: true };
 const JUDGE = { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 500, dailyLimit: 100_000 };
@@ -37,8 +38,7 @@ const say = (s: string, who: string, text: string, txn: string) =>
     return Number((await insertMessage(t, s, who, "text", { text }, txn)).seq);
   });
 
-// I3 step 1: red since the lanes joined — the closing becomes one system in steps 3–4 (errm2-I3-design.md); the mark goes with the step that turns it.
-test.fails("F3: A's judge count used up at a lifted step's reveals → the thread ends unavailable (judge), and A's own chat with X shows `privacy_spent`, delivered", async () => {
+test("F3: A's judge count used up at a lifted step's reveals → the thread ends unavailable (judge), and A's own chat with X shows `privacy_spent`, delivered", async () => {
   const a = await signUp(app, "r2app_a");
   const b = await signUp(app, "r2app_b");
   const e = await seedErrand(app, { a, b, state: "open", nextSide: "initiator" });
@@ -65,6 +65,39 @@ test.fails("F3: A's judge count used up at a lifted step's reveals → the threa
   expect([ended.state, ended.endReason, ended.endCause]).toEqual(["ended", "unavailable", "judge"]);
   // Nothing of X's step posted in S.
   expect((await db.query("select 1 from messages where conversation_id = $1 and sender_id = $2", [s, e.x])).rowCount).toBe(1);
+  // I3 (design v3, closing lines): the ending owes both finals and HOLDS each side's line until that side's final — A's `privacy_spent`
+  // and B's `peer_stopped` written, neither delivered yet.
+  const held = async () =>
+    (
+      await db.query<{ a: boolean; code: string; sent: boolean }>(
+        "select owner_id = $2 as a, code, message_id is not null as sent from errand_deliveries where errand_id = $1 and kind = 'line' order by owner_id = $2 desc",
+        [e.errand.id, a.id],
+      )
+    ).rows;
+  expect(await held()).toEqual([
+    { a: true, code: "privacy_spent", sent: false },
+    { a: false, code: "peer_stopped", sent: false },
+  ]);
+  const finals = async () =>
+    (await db.query<{ x: boolean; status: string }>("select agent_id = $2 as x, status from agent_runs where errand_id = $1 and errand_report = 'final' order by agent_id = $2 desc", [e.errand.id, e.x])).rows;
+  expect(await finals()).toEqual([
+    { x: true, status: "queued" },
+    { x: false, status: "queued" },
+  ]);
+  // The two finals run (the app's worker), each releasing its side's line.
+  for (let i = 0; i < 2; i++) {
+    gateway.reply("（总结）");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    await app.deps.errands.idle();
+  }
+  expect(await finals()).toEqual([
+    { x: true, status: "done" },
+    { x: false, status: "done" },
+  ]);
+  expect(await held()).toEqual([
+    { a: true, code: "privacy_spent", sent: true },
+    { a: false, code: "peer_stopped", sent: true },
+  ]);
   // What A READS: the line delivered into A's own conversation with X — `privacy_spent`, in its sentence — and no `unavailable_self`.
   const lines = (
     await db.query<{ code: string; text: string }>(
