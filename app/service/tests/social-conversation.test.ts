@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ensureSocial, listMembers } from "../src/conversations/store.ts";
 import { lockPairs } from "../src/social/pair.ts";
-import { api, signUp, type Actor } from "./helpers/actors.ts";
+import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { MULTIPART, multipart } from "./helpers/multipart.ts";
@@ -192,6 +192,28 @@ describe("the write rule", () => {
     await endRow(agent.id, theirs.id, "removed");
     expect(await send(owner, conv, "x")).toMatchObject({ status: 403, json: { reason: "no_access" } });
     expect(await send(other, conv, "x")).toMatchObject({ status: 403, json: { reason: "no_access" } });
+  });
+
+  it("review #3 (friends-default): two owners' Agents' thread, opened on a friend's grant (`contacts`) — after the unfriend (the grant ended `left`) neither observing owner may post there; what they read stays", async () => {
+    const { owner, agent } = await world("uf");
+    const other = await signUp(app, "ufother");
+    await befriend(app, owner, other);
+    const theirs = (await mustCreateAgent(app, other, { handle: "uftheirs" })) as MadeAgent;
+    // Their Agent asked mine (an errand's thread): my Agent's row for theirs, let in because the owners are friends.
+    const { conversationId: conv } = await seedSocialAgents(app, { x: theirs.id, y: agent.id });
+    await db.query(`update agent_contacts set basis = 'contacts' where agent_id = $1 and subject_id = $2`, [agent.id, theirs.id]);
+    expect((await send(owner, conv, "mine")).status).toBe(201);
+    expect((await send(other, conv, "theirs")).status).toBe(201);
+    expect((await api(app, owner, "DELETE", `/api/friends/${other.id}`)).status).toBe(200);
+    expect((await db.query(`select state, end_reason from agent_contacts where agent_id = $1 and subject_id = $2`, [agent.id, theirs.id])).rows).toEqual([{ state: "ended", end_reason: "left" }]);
+    expect(await send(other, conv, "still?")).toMatchObject({ status: 403, json: { error: "cannot_send", reason: "no_access" } });
+    expect(await send(owner, conv, "still?")).toMatchObject({ status: 403, json: { error: "cannot_send", reason: "no_access" } });
+    const { canSend } = await import("../src/conversations/store.ts");
+    expect(await canSend(db, conv, other.id, on)).toEqual({ ok: false, reason: "no_access" });
+    // Reading is as the existing rules have it: the former friend still reads the thread they observed.
+    const read = await api(app, other, "GET", `/api/conversations/${conv}/messages`);
+    expect(read.status).toBe(200);
+    expect(JSON.stringify(read.json)).toContain("theirs");
   });
 
   it("canSend says what a send would", async () => {
