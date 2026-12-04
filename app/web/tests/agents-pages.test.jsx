@@ -1077,6 +1077,38 @@ describe("editing an Agent", () => {
       expect(patchAgent).not.toHaveBeenCalled();
     });
 
+    it("while the form's own 保存 is under way, 更换头像 does not open: the save leaves the page with whatever dialog was open", async () => {
+      const pending = deferred();
+      const patchAgent = vi.fn(() => pending.promise);
+      const uploadAgentAvatar = vi.fn();
+      await openEdit({ patchAgent, uploadAgentAvatar });
+      type("简介", "新简介");
+      await click(inMain().getByRole("button", { name: "保存" }));
+      expect(patchAgent).toHaveBeenCalledTimes(1);
+      // The picker is not opened (a save that ends in leaving the page would take the dialog, and the crop with it).
+      const opener = inMain().getByRole("button", { name: "更换头像" });
+      const picker = vi.spyOn(inMain().getByLabelText("选择头像图片"), "click");
+      await click(opener);
+      expect(opener.disabled).toBe(true);
+      expect(picker).not.toHaveBeenCalled();
+      expect(dialog()).toBeNull();
+      // The save ends and the form goes: nothing was picked, nothing uploaded.
+      await act(async () => pending.resolve({ ...agent(), intro: "新简介" }));
+      await flush();
+      expect(uploadAgentAvatar).not.toHaveBeenCalled();
+    });
+
+    it("the picker may leave the focus on another field: 保存 still gives it back to 更换头像", async () => {
+      const uploadAgentAvatar = vi.fn(async () => ({ ok: true }));
+      await openEdit({ uploadAgentAvatar });
+      // (On a phone the tap on the button does not move the DOM focus: the field that had it still has it when the picker closes.)
+      inMain().getByLabelText("简介").focus();
+      fireEvent.change(inMain().getByLabelText("选择头像图片"), { target: { files: [png()] } });
+      await flush();
+      await click(within(dialog()).getByRole("button", { name: "保存" }));
+      expect(document.activeElement).toBe(inMain().getByRole("button", { name: "更换头像" }));
+    });
+
     it("nothing picked: the form's 保存 leaves at once and uploads nothing", async () => {
       const patchAgent = vi.fn();
       const uploadAgentAvatar = vi.fn();

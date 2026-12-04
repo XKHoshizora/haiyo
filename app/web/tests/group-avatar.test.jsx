@@ -143,6 +143,38 @@ describe("changing it", () => {
     expect(button("移除头像")).toBeTruthy();
   });
 
+  it("the picker may leave the focus on another field: 保存 gives it back to 更换头像", async () => {
+    await openApp({ sync: () => mine(), api: { uploadGroupAvatar: vi.fn(async () => ({ ok: true })) } });
+    await openProfile();
+    // (On a phone the tap on the button does not move the DOM focus: the field that had it still has it when the picker closes.)
+    screen.getByLabelText("群名称").focus();
+    fireEvent.change(screen.getByLabelText("选择头像图片"), { target: { files: [fakeFile("team.png", 100, "image/png")] } });
+    await flush();
+    await click(within(dialog()).getByRole("button", { name: "保存" }));
+    await flush();
+    expect(document.activeElement).toBe(button("更换头像"));
+  });
+
+  it("the dialog's 保存 leaves an unsaved group name alone: the avatar is the only write", async () => {
+    const renameGroup = vi.fn();
+    let env;
+    const uploadGroupAvatar = vi.fn(async () => {
+      env.sync = () => mine({ avatarVersion: 1, lastSeq: 1, readSeq: 1 });
+      return { ok: true };
+    });
+    ({ env } = await openApp({ sync: () => mine(), api: { renameGroup, uploadGroupAvatar } }));
+    await openProfile();
+    fireEvent.change(screen.getByLabelText("群名称"), { target: { value: "没保存的群名" } });
+    fireEvent.change(screen.getByLabelText("选择头像图片"), { target: { files: [fakeFile("team.png", 100, "image/png")] } });
+    await flush();
+    await click(within(dialog()).getByRole("button", { name: "保存" }));
+    await flush();
+    expect(uploadGroupAvatar).toHaveBeenCalledTimes(1);
+    expect(renameGroup).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("群名称").value).toBe("没保存的群名");
+    expect(toastText()).toBe("群头像已更新");
+  });
+
   it("cancelling the dialog uploads nothing and leaves the group as it was", async () => {
     const uploadGroupAvatar = vi.fn();
     await openApp({ sync: () => mine(), api: { uploadGroupAvatar } });
