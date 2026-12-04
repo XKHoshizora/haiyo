@@ -40,15 +40,26 @@ function handler() {
 /** Whether this page is inside the iOS shell (its handler is there). False in every browser. */
 export const inShell = () => handler() !== null;
 
-/** Asks the shell: resolves with its reply. `timeoutMs` replaces the limit of the name. Never logs what it was asked or answered (a token is among them). */
-export function request(name, args = {}, { timeoutMs } = {}) {
+/**
+ * Asks the shell: resolves with its reply. `timeoutMs` replaces the limit of the name; `late(reply)`: called with a reply that comes after the request has
+ * already timed out (the promise has rejected with `timeout`). Never logs what it was asked or answered (a token is among them).
+ */
+export function request(name, args = {}, { timeoutMs, late } = {}) {
   const h = handler();
   if (!h) return Promise.reject(new ShellError("unavailable"));
   return new Promise((resolve, reject) => {
     const limit = timeoutMs ?? (name in TIMEOUT_MS ? TIMEOUT_MS[name] : TIMEOUT_MS.default);
-    const timer = limit === null ? null : window.setTimeout(() => reject(new ShellError("timeout")), limit);
+    let timedOut = false;
+    const timer =
+      limit === null
+        ? null
+        : window.setTimeout(() => {
+            timedOut = true;
+            reject(new ShellError("timeout"));
+          }, limit);
     const done = (fn, value) => {
       if (timer !== null) window.clearTimeout(timer);
+      if (timedOut && fn === resolve && typeof late === "function") call(late, value);
       fn(value);
     };
     let sent;
@@ -70,13 +81,40 @@ export function request(name, args = {}, { timeoutMs } = {}) {
 
 let helloReply = null;
 const helloWatchers = new Set();
+/** How many `hello`s were asked, and the number of the newest whose answer is what is known (a late answer never replaces a newer one). */
+let helloAsked = 0;
+let helloKnown = 0;
 
-const askHello = () =>
-  request("hello", { events: [...HANDLED_EVENTS] }).then(
-    // (A later bridge version only adds to the first.)
-    (reply) => (reply && typeof reply === "object" && Number.isInteger(reply.bridge) && reply.bridge >= 1 && typeof reply.push === "string" ? reply : null),
+// (A later bridge version only adds to the first.)
+const validHello = (reply) => (reply && typeof reply === "object" && Number.isInteger(reply.bridge) && reply.bridge >= 1 && typeof reply.push === "string" ? reply : null);
+
+/** A valid answer becomes what is known, and is told to `watchHello` — unless a newer `hello` has answered already. */
+function publishHello(reply, asked) {
+  if (asked < helloKnown) return;
+  helloKnown = asked;
+  helloReply = Promise.resolve(reply);
+  for (const fn of [...helloWatchers]) call(fn, reply);
+}
+
+/**
+ * Sends `hello`: resolves with its valid reply, or null. One that times out resolves null, and should its answer still come it is published like a fresh
+ * one (`publishHello`): what the shell is is learned as soon as it says so.
+ */
+function askHello() {
+  const asked = ++helloAsked;
+  const late = (reply) => {
+    const valid = validHello(reply);
+    if (valid) publishHello(valid, asked);
+  };
+  return request("hello", { events: [...HANDLED_EVENTS] }, { late }).then(
+    (reply) => {
+      const valid = validHello(reply);
+      if (valid && asked > helloKnown) helloKnown = asked;
+      return valid;
+    },
     () => null,
   );
+}
 
 /**
  * What the shell is (`{ bridge, shell, build, os, push, events, layout }`), or null: not in a shell, or it did not answer. Asked once per
@@ -94,14 +132,14 @@ export function hello() {
  */
 export async function refreshHello() {
   if (!inShell()) return null;
+  const asked = helloAsked + 1;
   const reply = await askHello();
   if (!reply) return null;
-  helloReply = Promise.resolve(reply);
-  for (const fn of [...helloWatchers]) call(fn, reply);
+  publishHello(reply, asked);
   return reply;
 }
 
-/** Calls `fn(reply)` whenever a fresh `hello` has answered; returns the function that stops it. */
+/** Calls `fn(reply)` whenever a fresh `hello` has answered (a refresh, or an answer that came after its request timed out); returns the function that stops it. */
 export function watchHello(fn) {
   helloWatchers.add(fn);
   return () => helloWatchers.delete(fn);
@@ -241,8 +279,8 @@ let started = false;
  */
 export function startShell() {
   if (!inShell()) return Promise.resolve(null);
-  // (Before the first render: with design 3 the stylesheet sizes the app to the web view's root there, styles.css `html[data-kbd="3"][data-shell] .app`;
-  // as before design 3, the default, nothing reads it.)
+  // (Before the first render: in the "plain" and "design3" keyboard modes the stylesheet sizes the app to the web view's root there, styles.css
+  // `html[data-kbd][data-shell] .app`; the mode itself is decided by ui/kbdFlags.js, from `hello`'s build.)
   document.documentElement.setAttribute("data-shell", "");
   if (!started) {
     started = true;

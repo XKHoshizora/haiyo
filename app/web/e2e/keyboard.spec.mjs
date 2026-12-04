@@ -1,10 +1,14 @@
-// The chat composer and the on-screen keyboard, in both keyboard modes (ui/kbdFlags.js; design 3 failed on the owner's iPhone on 2026-12-05 and is dark).
-// - `kbd 3` (pages opened at `/?kbd=3`, which stores the flag): design 3 (.superpowers/sdd/2026-11-22-polish/fix-kbd3-design.md; ui/composerKeyboard.js).
+// The chat composer and the on-screen keyboard, in the three keyboard modes, each reached the automatic way (ui/kbdFlags.js `keyboardMode`; no query flag):
+// - design3 — the browser says it is iPhone Safari (its user agent; an iPad, even Safari's desktop-class UA with touch, is old): design 3
+//   (.superpowers/sdd/2026-11-22-polish/fix-kbd3-design.md; ui/composerKeyboard.js).
 //   The rule: the keyboard never scrolls the document — the opening tap lifts the one textarea where the keyboard will not be (so WebKit has nothing to
 //   reveal) and focuses it natively; while it has the focus the shell keeps top 0 and only its height follows the visible part; a reveal that happens anyway
 //   is scrolled back and counted; when no viewport shrinks at all, the fallback hands the reveal back to WebKit. Every other field keeps the shell on the
 //   visible part as before (ui/visualViewport.js `screenFrameFor`).
-// - `kbd 0` (the default, pages opened at `/`): as before design 3 — the pre-design-3 tests of this file (2516c519), unchanged: the composer is another field.
+// - old — the browser says it is Chrome on iOS (any non-Safari user agent; Chromium's own for the desktop): as before design 3 — the pre-design-3 tests of
+//   this file (2516c519), unchanged but for the user agent: the composer is another field.
+// - plain — our iOS shell, faked (its bridge answers `hello` with build 4), whose layout viewport itself shrinks: no lift, no frame, the padding dropped.
+// And drag to dismiss (ui/dragDismiss.js) in each of the three.
 // The keyboard is emulated (support/keyboard.mjs): Chromium at phone sizes with touch, the page's own visualViewport given a height and an offset, opened by
 // the focus and panning to a field it would cover (WebKit's rule). These guard where the app lays its boxes and what it focuses — not what iOS paints, nor
 // how Safari itself reveals (that needs a real iPhone: the Mac recordings).
@@ -17,12 +21,28 @@ import { chatFrame, dragOn, expectChatInVisiblePart, focusKeyboard, frames, iosK
 import { agentApi, groupApi } from "./support/tools.mjs";
 import { png } from "./support/files.mjs";
 
+/** iPhone Safari's own user agent: design3 by itself. */
+const SAFARI_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";
+/** iPadOS Safari's desktop-class user agent (a Mac's): old (design 3 is the iPhone's alone). */
+const IPADOS_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15";
+/** Chrome on iOS: an app's WKWebView, old. */
+const CHROME_IOS_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1";
+/** Our shell's WKWebView (the system's default user agent). */
+const SHELL_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148";
+const phone = (width, height, userAgent) => ({ viewport: { width, height }, hasTouch: true, isMobile: true, deviceScaleFactor: 2, userAgent });
+/** design3's phones (iPhone Safari). */
 const SIZES = [
-  ["402x874", { viewport: { width: 402, height: 874 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }],
-  ["360x740", { viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }],
+  ["402x874", phone(402, 874, SAFARI_UA)],
+  ["360x740", phone(360, 740, SAFARI_UA)],
 ];
-/** Design 3's pages: the first visit with `?kbd=3` stores it for this browser (each person has a fresh one). */
-const ON = "/?kbd=3";
+/** old's phones (Chrome on iOS). */
+const OLD_SIZES = [
+  ["402x874", phone(402, 874, CHROME_IOS_UA)],
+  ["360x740", phone(360, 740, CHROME_IOS_UA)],
+];
+const OLD_PHONE = OLD_SIZES[0][1];
+/** Every mode's pages: no flag (each person has a fresh browser, nothing stored). */
+const ON = "/";
 /** The iPhone keyboard's height in the tester's shot (letters), and with the emoji / IME candidate bar above it. */
 const KEYBOARD = 336;
 const WITH_BAR = 380;
@@ -53,6 +73,7 @@ for (const [size, PHONE] of SIZES) {
     // The header as the tester listed it: back, the name, the model picker, search, the menu.
     for (const label of ["返回列表", "搜索本会话", "会话资料"]) await expect(chat.getByRole("button", { name: label })).toBeVisible();
     const closed = await expectChatInVisiblePart(page, "keyboard closed");
+    expect(await page.evaluate(() => document.documentElement.getAttribute("data-kbd")), "iPhone Safari's user agent alone: design 3").toBe("3");
     expect((await shellStyle(page)).style).toBe("");
     await focusKeyboard(page, { keyboard: KEYBOARD, reveal: true });
 
@@ -190,7 +211,7 @@ test("402x874: a group chat at its newest message stays at the newest when the k
   await expectChatInVisiblePart(page, "group, keyboard closed");
 });
 
-test("a window that itself shrinks for the keyboard (a web view sized to it, Android resizes-content) and a desktop: the frame is the window's own height at top 0, the padding by the rule, the lift skipped after such a cycle", async ({ people }) => {
+test("a window that itself shrinks for the keyboard (a web view sized to it, Android resizes-content): the frame is the window's own height at top 0, the padding by the rule, the lift skipped after such a cycle; a large iPadOS Safari window is old", async ({ people }) => {
   const ann = await people.member("Ann", { contextOptions: SIZES[0][1] });
   const { page, chat } = await openAgentChat(ann, `安卓${uniq(4)}`);
   const rec = await recordFrames(page);
@@ -214,15 +235,18 @@ test("a window that itself shrinks for the keyboard (a web view sized to it, And
   await expect(composer(chat)).toBeFocused();
   expect((await rec.stop()).lifts, "the first tap lifted (unknown counts as lift), the second did not").toBe(1);
 
-  const dee = await people.member("Dee", { contextOptions: { viewport: { width: 1280, height: 860 } } });
+  // (iPadOS's Safari, its desktop-class user agent on a touch screen, a hardware keyboard: no viewport shrinks. Design 3 is the iPhone's alone: an iPad is old.)
+  const dee = await people.member("Dee", { contextOptions: { viewport: { width: 1280, height: 860 }, hasTouch: true, userAgent: IPADOS_UA } });
   const mine = await agentApi(dee, { name: `桌面${uniq(4)}` });
+  // (An iPad says 5 touch points; Chromium's touch emulation says 1, and a Mac 0.)
+  await dee.context.addInitScript(() => Object.defineProperty(Navigator.prototype, "maxTouchPoints", { configurable: true, get: () => 5 }));
   await dee.page.goto(ON);
+  expect(await dee.page.evaluate(() => document.documentElement.hasAttribute("data-kbd")), "an iPad: old").toBe(false);
   await listRow(dee.page, mine.name).first().click();
   await composer(chatPane(dee.page, mine.name)).click();
   await frames(dee.page);
-  expect(await shellStyle(dee.page)).toMatchObject({ keyboard: false });
-  expect(await dee.page.evaluate(() => document.querySelector(".app").style.height)).toBe("860px");
-  await expectChatInVisiblePart(dee.page, "desktop");
+  expect(await shellStyle(dee.page)).toEqual({ style: "", keyboard: false });
+  await expectChatInVisiblePart(dee.page, "iPad");
 });
 
 test("402x874 with the notch and the home indicator (47/34px insets): the composer stands on the keyboard, no home-indicator gap, even after a reveal", async ({ people }) => {
@@ -297,17 +321,17 @@ test("402x874: any other field (the chat list's search box) keeps the shell on t
   expect(await shellStyle(page)).toEqual({ style: "", keyboard: false });
 });
 
-test("402x874, ?kbd=3&kbdebug=1, a keyboard that reports nothing (no viewport shrinks: the owner's iPhone, 2026-12-05): 1.2s after the tap the lift is gone and the readout says fb 1; a late shrink: top 0, scrolled back, fb 0 (dark re-land, item 4)", async ({ people }) => {
+test("402x874, ?kbdebug=1, a keyboard that reports nothing (no viewport shrinks: the owner's iPhone, 2026-12-05): 1.2s after the tap the lift is gone and the readout says fb 1; a late shrink: top 0, scrolled back, fb 0 (dark re-land, item 4)", async ({ people }) => {
   const ann = await people.member("Ann", { contextOptions: SIZES[0][1] });
   const page = ann.page;
   const agent = await agentApi(ann, { name: `回退${uniq(4)}` });
-  await page.goto("/?kbd=3&kbdebug=1");
+  await page.goto("/?kbdebug=1");
   await goTo(page, "消息");
   await listRow(page, agent.name).first().click();
   const chat = chatPane(page, agent.name);
   await expect(chat).toBeVisible();
   const box = page.locator("[data-kbd-debug]");
-  await expect(box).toContainText("kbd 3");
+  await expect(box).toContainText("kbd design3 auto");
   const rec = await recordFrames(page);
   await composer(chat).tap();
   await expect(composer(chat)).toBeFocused();
@@ -327,7 +351,7 @@ test("402x874, ?kbd=3&kbdebug=1, a keyboard that reports nothing (no viewport sh
 });
 
 test("874x402 (rotated), the editor drawn tall, a photo staged, the keyboard leaving 190px: the footer fits under the header and scrolls; 发送 is reachable; the @ list fits above its anchor (fix round 1, #3)", async ({ people }) => {
-  const ann = await people.member("Ann", { contextOptions: { viewport: { width: 874, height: 402 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } });
+  const ann = await people.member("Ann", { contextOptions: phone(874, 402, SAFARI_UA) });
   const { page, chat } = await openAgentChat(ann, `横屏${uniq(4)}`);
   await chat.getByLabel("选择文件").setInputFiles({ name: "photo.png", mimeType: "image/png", buffer: png(64, 64) });
   await expect(chat.getByRole("list", { name: /^待发送的附件/ })).toBeVisible();
@@ -425,10 +449,10 @@ test.describe("an Agent's thread", () => {
     await expectChatInVisiblePart(bo.page, "the watched thread, keyboard closed");
   });
 
-  // kbd 0 (the default): the pre-design-3 test of this thread (2516c519), unchanged.
-  test("kbd 0 · 402x874: the visitor's chat with an Agent and the owner watching it — the header stays in view with the keyboard up", async ({ people }) => {
-    const ann = await people.member("Ann", { contextOptions: SIZES[0][1] });
-    const bo = await people.member("Bo", { contextOptions: SIZES[0][1] });
+  // old (Chrome on iOS): the pre-design-3 test of this thread (2516c519), unchanged but for the user agent.
+  test("old · 402x874: the visitor's chat with an Agent and the owner watching it — the header stays in view with the keyboard up", async ({ people }) => {
+    const ann = await people.member("Ann", { contextOptions: OLD_PHONE });
+    const bo = await people.member("Bo", { contextOptions: OLD_PHONE });
     await befriend(ann, bo);
     const y = await agentApi(bo, { name: `线程${uniq(4)}` });
     expect((await bo.request.put(`/api/agents/${y.id}/contact-policy`, { data: { policy: "contacts", picked: false, picks: [] } })).status()).toBe(200);
@@ -464,11 +488,11 @@ test.describe("an Agent's thread", () => {
   });
 });
 
-// ───────── kbd 0, the default: the composer as before design 3. These are this file's tests at 2516c519 (the revert of design 3), unchanged but for the
-// group and the "kbd 0" in their names; and the readout, which works in both modes.
-test.describe("kbd 0 (the default, as before design 3)", () => {
-  for (const [size, PHONE] of SIZES) {
-    test(`kbd 0 · ${size}: a chat with an Agent — the keyboard opens, grows, the page is panned, it closes: the header stays in view, the composer on the keyboard`, async ({ people }) => {
+// ───────── old (Chrome on iOS's user agent; Chromium's own on the desktop): the composer as before design 3. These are this file's tests at 2516c519 (the
+// revert of design 3), unchanged but for the group, the user agent and the "old" in their names; and the readout, which works in every mode.
+test.describe("old (a non-Safari user agent, as before design 3)", () => {
+  for (const [size, PHONE] of OLD_SIZES) {
+    test(`old · ${size}: a chat with an Agent — the keyboard opens, grows, the page is panned, it closes: the header stays in view, the composer on the keyboard`, async ({ people }) => {
       const ann = await people.member("Ann", { contextOptions: PHONE });
       const page = ann.page;
       const agent = await agentApi(ann, { name: `键盘${uniq(4)}` });
@@ -477,7 +501,7 @@ test.describe("kbd 0 (the default, as before design 3)", () => {
       await listRow(page, agent.name).first().click();
       const chat = chatPane(page, agent.name);
       await expect(chat).toBeVisible();
-      expect(await page.evaluate(() => document.documentElement.hasAttribute("data-kbd")), "design 3 is off by default").toBe(false);
+      expect(await page.evaluate(() => document.documentElement.hasAttribute("data-kbd")), "Chrome on iOS: not design 3").toBe(false);
       // The header as the tester listed it: back, the name, the model picker, search, the menu.
       for (const label of ["返回列表", "搜索本会话", "会话资料"]) await expect(chat.getByRole("button", { name: label })).toBeVisible();
       const closed = await expectChatInVisiblePart(page, "keyboard closed");
@@ -517,8 +541,8 @@ test.describe("kbd 0 (the default, as before design 3)", () => {
     });
   }
 
-  test("kbd 0 · 402x874: a group chat at its newest message stays at the newest when the keyboard shortens the list; the header stays", async ({ people }) => {
-    const ann = await people.member("Ann", { contextOptions: SIZES[0][1] });
+  test("old · 402x874: a group chat at its newest message stays at the newest when the keyboard shortens the list; the header stays", async ({ people }) => {
+    const ann = await people.member("Ann", { contextOptions: OLD_PHONE });
     const bo = await people.member("Bo");
     const cy = await people.member("Cy");
     await befriend(ann, bo);
@@ -541,8 +565,8 @@ test.describe("kbd 0 (the default, as before design 3)", () => {
     await expectChatInVisiblePart(page, "group, keyboard closed");
   });
 
-  test("kbd 0 · a window that itself shrinks for the keyboard (Android Chrome with resizes-content, or before 108) and a desktop window: the shell keeps the stylesheet's box, no frame is written", async ({ people }) => {
-    const ann = await people.member("Ann", { contextOptions: SIZES[0][1] });
+  test("old · a window that itself shrinks for the keyboard (Android Chrome with resizes-content, or before 108) and a desktop window: the shell keeps the stylesheet's box, no frame is written", async ({ people }) => {
+    const ann = await people.member("Ann", { contextOptions: OLD_PHONE });
     const page = ann.page;
     const agent = await agentApi(ann, { name: `安卓${uniq(4)}` });
     await page.goto("/");
@@ -565,8 +589,8 @@ test.describe("kbd 0 (the default, as before design 3)", () => {
     await expectChatInVisiblePart(dee.page, "desktop");
   });
 
-  test("kbd 0 · 402x874 with the notch and the home indicator (47/34px insets): panned by the whole keyboard it is still the keyboard — the composer stands on it, no home-indicator gap (fix round 1, #2)", async ({ people }) => {
-    const ann = await people.member("Ann", { contextOptions: SIZES[0][1] });
+  test("old · 402x874 with the notch and the home indicator (47/34px insets): panned by the whole keyboard it is still the keyboard — the composer stands on it, no home-indicator gap (fix round 1, #2)", async ({ people }) => {
+    const ann = await people.member("Ann", { contextOptions: OLD_PHONE });
     const page = ann.page;
     const agent = await agentApi(ann, { name: `安全区${uniq(4)}` });
     await page.goto("/");
@@ -590,8 +614,8 @@ test.describe("kbd 0 (the default, as before design 3)", () => {
     expect(await pad()).toBe(34);
   });
 
-  test("kbd 0 · Android Chrome's default mode (resizes-visual: the keyboard overlays the layout viewport, only the visual one shrinks): framed exactly like iOS (fix round 1, #1)", async ({ people }) => {
-    const ann = await people.member("Ann", { contextOptions: SIZES[0][1] });
+  test("old · Android Chrome's default mode (resizes-visual: the keyboard overlays the layout viewport, only the visual one shrinks): framed exactly like iOS (fix round 1, #1)", async ({ people }) => {
+    const ann = await people.member("Ann", { contextOptions: OLD_PHONE });
     const page = ann.page;
     const agent = await agentApi(ann, { name: `覆盖${uniq(4)}` });
     await page.goto("/");
@@ -610,8 +634,8 @@ test.describe("kbd 0 (the default, as before design 3)", () => {
     expect(await shellStyle(page)).toEqual({ style: "", keyboard: false });
   });
 
-  test("kbd 0 · 402x874, ?kbdebug=1 alone: the readout says kbd 0 and what the viewport reports, on the visible part; it takes no tap and moves no focus (dark re-land, item 2)", async ({ people }) => {
-    const ann = await people.member("Ann", { contextOptions: SIZES[0][1] });
+  test("old · 402x874, ?kbdebug=1 alone: the readout says kbd old auto and what the viewport reports, on the visible part; it takes no tap and moves no focus (dark re-land, item 2)", async ({ people }) => {
+    const ann = await people.member("Ann", { contextOptions: OLD_PHONE });
     const page = ann.page;
     const agent = await agentApi(ann, { name: `读数${uniq(4)}` });
     await page.goto("/?kbdebug=1");
@@ -620,7 +644,7 @@ test.describe("kbd 0 (the default, as before design 3)", () => {
     const chat = chatPane(page, agent.name);
     await expect(chat).toBeVisible();
     const box = page.locator("[data-kbd-debug]");
-    await expect(box).toContainText("kbd 0");
+    await expect(box).toContainText("kbd old auto");
     await expect(box).toContainText("vv 874.0 0.0 1.00");
     await composer(chat).tap();
     await composer(chat).fill("不出现在读数里的草稿");
@@ -643,9 +667,179 @@ test.describe("kbd 0 (the default, as before design 3)", () => {
     await iosKeyboard(page, { keyboard: 0 });
     // Stored: the next page of this browser has it too; ?kbdebug=0 clears it.
     await page.goto("/");
-    await expect(page.locator("[data-kbd-debug]")).toContainText("kbd 0");
+    await expect(page.locator("[data-kbd-debug]")).toContainText("kbd old auto");
     await page.goto("/?kbdebug=0");
     await expect(page.locator(".app")).toBeVisible();
     await expect(page.locator("[data-kbd-debug]")).toHaveCount(0);
   });
+});
+
+// ───────── plain: our iOS shell from build 4, which sizes its web view to the keyboard. The shell is faked as ios-shell.spec.mjs fakes it (its bridge,
+// injected before the page loads); the keyboard is the layout viewport itself shrinking (the web view resized), as the Mac's simulator measured.
+
+/** Runs in every document before the app: our shell's bridge, answering `hello` with `build`. */
+function fakeShell({ build }) {
+  const replies = {
+    hello: (args) => ({ bridge: 1, shell: "0.2.0", build, os: "26.1", push: "denied", events: args.events, layout: null }),
+    "push.register": () => ({ denied: true }),
+    "badge.set": () => ({ ok: true }),
+  };
+  Object.defineProperty(window, "webkit", {
+    configurable: true,
+    value: {
+      messageHandlers: {
+        haiyo: {
+          postMessage: async ({ name, args }) => {
+            if (!replies[name]) throw new Error("unknown");
+            return replies[name](args);
+          },
+        },
+      },
+    },
+  });
+}
+/** A member whose browser is our shell, `build` its build. */
+async function shellMember(people, label, build, size = [402, 874]) {
+  const person = await people.member(label, { open: false, contextOptions: phone(size[0], size[1], SHELL_UA) });
+  await person.context.addInitScript(fakeShell, { build });
+  return person;
+}
+const pad = (page) => page.evaluate(() => parseFloat(getComputedStyle(document.querySelector("section.chat")).paddingBottom));
+
+test.describe("plain (our shell, build 4: the web view sized to the keyboard)", () => {
+  test("plain · 402x874 with the insets: the web view shrinks — no lift, no inline frame, nothing scrolled back; the home indicator's padding dropped at the shrink and back after", async ({ people }) => {
+    const ann = await shellMember(people, "Ann", "4");
+    const agent = await agentApi(ann, { name: `原生${uniq(4)}` });
+    const page = await people.openApp(ann, "/?kbdebug=1");
+    await expect(page.locator("[data-kbd-debug]")).toContainText("kbd plain auto");
+    expect(await page.evaluate(() => ({ kbd: document.documentElement.getAttribute("data-kbd"), shell: document.documentElement.hasAttribute("data-shell") }))).toEqual({ kbd: "plain", shell: true });
+    await safeAreaInsets(page);
+    await goTo(page, "消息");
+    await listRow(page, agent.name).first().click();
+    const chat = chatPane(page, agent.name);
+    await expect(chat).toBeVisible();
+    expect(await pad(page)).toBe(34);
+    const rec = await recordFrames(page);
+    await composer(chat).tap();
+    await expect(composer(chat)).toBeFocused();
+    // The shell resizes its web view: the layout viewport itself is the keyboard's top.
+    await page.setViewportSize({ width: 402, height: 874 - KEYBOARD });
+    await frames(page);
+    expect(await pad(page), "the padding dropped at the shrink").toBe(0);
+    expect(await shellStyle(page)).toEqual({ style: "", keyboard: true });
+    expect(await page.evaluate(() => document.querySelector(".app").hasAttribute("data-frame"))).toBe(false);
+    await expect(page.locator("[data-kbd-debug]")).toContainText("frm 0 - kb 1");
+    const open = await expectChatInVisiblePart(page, "plain, keyboard up");
+    expect(open.composer.bottom, "the composer on the web view's bottom (the keyboard's top)").toBeCloseTo(874 - KEYBOARD, 0);
+    // A pan of the visible part (WebKit's own): left alone — no safety net.
+    await iosKeyboard(page, { keyboard: 0, pan: 40 });
+    expect((await keyboardState(page)).pan).toBe(40);
+    expect(await revealResets(page)).toBe(0);
+    expect((await shellStyle(page)).style).toBe("");
+    await iosKeyboard(page, { keyboard: 0, pan: 0 });
+    await expect(composer(chat)).toBeFocused();
+    // Dismissed: the focus leaves, the web view grows back.
+    await away(chat).focus();
+    await page.setViewportSize({ width: 402, height: 874 });
+    await frames(page);
+    expect(await pad(page)).toBe(34);
+    expect(await shellStyle(page)).toEqual({ style: "", keyboard: false });
+    expect((await rec.stop()).lifts, "never lifted").toBe(0);
+  });
+
+  test("our shell at build 3: old (and kbd old auto)", async ({ people }) => {
+    const ann = await shellMember(people, "Ann", "3");
+    const page = await people.openApp(ann, "/?kbdebug=1");
+    await expect(page.locator("[data-kbd-debug]")).toContainText("kbd old auto");
+    expect(await page.evaluate(() => document.documentElement.hasAttribute("data-kbd"))).toBe(false);
+  });
+});
+
+// ───────── drag to dismiss (ui/dragDismiss.js), in each mode: with the composer focused, a drag of the finger that scrolls the message list puts the
+// keyboard away (one blur); a tap on the list, the list scrolled by code (by hand here, and by a new message pinned to the newest), and a drag in the emoji
+// panel do not. (The tap is dispatched as touch events alone: Chromium's tap would also click, and a click on the page blurs any field in Chromium, which
+// iOS does not.)
+const DRAG_MODES = [
+  ["design3", (people, label) => people.member(label, { open: false, contextOptions: SIZES[0][1] }), "3"],
+  ["old", (people, label) => people.member(label, { open: false, contextOptions: OLD_PHONE }), null],
+  ["plain", (people, label) => shellMember(people, label, "4"), "plain"],
+];
+test.describe("drag to dismiss", () => {
+  for (const [mode, makeAnn, mark] of DRAG_MODES) {
+    test(`${mode} · 402x874, a group chat: a drag that scrolls the list blurs the composer once; a tap, a scroll by code, a new message, a drag in the emoji panel do not`, async ({ people }) => {
+      const ann = await makeAnn(people, "Ann");
+      const bo = await people.member("Bo");
+      const cy = await people.member("Cy");
+      await befriend(ann, bo);
+      await befriend(ann, cy);
+      const group = await groupApi(ann, [bo, cy]);
+      for (let i = 1; i <= 30; i += 1) await sendApi(bo, group.id, `合成测试消息 ${i}`);
+      const page = await people.openApp(ann);
+      await expect.poll(() => page.evaluate(() => document.documentElement.getAttribute("data-kbd"))).toBe(mark);
+      await goTo(page, "消息");
+      await listRow(page, group.title).first().click();
+      const chat = chatPane(page, group.title);
+      await expect(chat.getByText("合成测试消息 30", { exact: true })).toBeVisible();
+      await expect.poll(async () => (await chatFrame(page)).listAtNewest).toBe(true);
+      await focusKeyboard(page, { keyboard: KEYBOARD, reveal: true });
+      const list = chat.getByTestId("message-list");
+      const blurs = () => page.evaluate(() => window.__blurs);
+      const focusComposer = async () => {
+        await composer(chat).focus();
+        await expect(composer(chat)).toBeFocused();
+        await page.evaluate(() => {
+          window.__blurs = 0;
+          const field = document.querySelector("section.chat .composer textarea");
+          if (!field.__counted) field.addEventListener("blur", () => (window.__blurs += 1));
+          field.__counted = true;
+        });
+      };
+      await composer(chat).tap();
+      await expect(composer(chat)).toBeFocused();
+      await expect.poll(async () => (await keyboardState(page)).keyboard).toBe(KEYBOARD);
+      await focusComposer();
+
+      // A tap on the list (touch events alone, no click).
+      await list.evaluate((el) => {
+        const li = el.querySelector("li:last-child") ?? el;
+        const r = li.getBoundingClientRect();
+        const t = new Touch({ identifier: 7, target: li, clientX: r.left + 20, clientY: r.top + 5 });
+        li.dispatchEvent(new TouchEvent("touchstart", { bubbles: true, touches: [t], targetTouches: [t], changedTouches: [t] }));
+        li.dispatchEvent(new TouchEvent("touchend", { bubbles: true, touches: [], targetTouches: [], changedTouches: [t] }));
+      });
+      await frames(page);
+      expect(await blurs(), "a tap").toBe(0);
+      // A new message, pinned to the newest; the list scrolled by code.
+      await sendApi(bo, group.id, "合成测试消息 31");
+      await expect(chat.getByText("合成测试消息 31", { exact: true })).toBeVisible();
+      await list.evaluate((el) => el.scrollBy(0, -300));
+      await frames(page);
+      await list.evaluate((el) => (el.scrollTop = el.scrollHeight));
+      await frames(page);
+      expect(await blurs(), "a new message, a scroll by code").toBe(0);
+      await expect(composer(chat)).toBeFocused();
+
+      // A drag in the emoji panel (opened by its button, the focus then given back to the composer).
+      await chat.getByRole("button", { name: "表情", exact: true }).click();
+      const picker = page.getByRole("dialog", { name: "选择表情" });
+      await expect(picker).toBeVisible();
+      await focusComposer();
+      await dragOn(page, picker.locator(".emoji-grid").first(), -120);
+      await frames(page);
+      expect(await blurs(), "a drag in the emoji panel").toBe(0);
+      await expect(composer(chat)).toBeFocused();
+      await chat.getByRole("button", { name: "表情", exact: true }).click();
+      await expect(picker).toBeHidden();
+      await focusComposer();
+
+      // The drag of the list (the finger down: the older messages come into view): blurred once, the keyboard down.
+      const before = await list.evaluate((el) => el.scrollTop);
+      await dragOn(page, list, -240);
+      await frames(page);
+      expect(await list.evaluate((el) => el.scrollTop), "the drag scrolled the list").toBeLessThan(before);
+      expect(await blurs(), "one blur for the drag").toBe(1);
+      await expect(composer(chat)).not.toBeFocused();
+      await expect.poll(async () => (await keyboardState(page)).keyboard).toBe(0);
+    });
+  }
 });
