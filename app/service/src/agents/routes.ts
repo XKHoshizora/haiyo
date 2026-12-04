@@ -291,14 +291,14 @@ export function registerAgentRoutes(
   );
 
   // A persona written by the model from a name and a line or two (spec 6.7, 2), addressing its owner as they asked when they
-  // said (`ownerAppellation`, the rule of the Agent's own): returned, never stored (persona.ts).
+  // said (`ownerAppellation`, exactly as on creation: null is not said): returned, never stored (persona.ts).
   api.post(
     "/api/agents/draft-persona",
     {
       schema: {
         params: empty,
         querystring: empty,
-        body: z.strictObject({ name: agentName, intro: intro.optional(), field: field.optional(), ownerAppellation: appellationSchema.optional(), model: chosenModel(uuidParam) }),
+        body: z.strictObject({ name: agentName, intro: intro.optional(), field: field.optional(), ownerAppellation: agentSettings.ownerAppellation, model: chosenModel(uuidParam) }),
         response: { 200: z.object({ persona: z.string() }) },
       },
     },

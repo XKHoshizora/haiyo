@@ -576,21 +576,37 @@ describe("drafting a persona", () => {
       `资料（JSON）：\n${JSON.stringify({ 名称: "小橘", 简介: "", 擅长领域: "" })}`,
     );
 
-    // Its rule is the one of an Agent's ownerAppellation: one line of 1 to 20 characters, never null.
+    // Its rule is the one of an Agent's ownerAppellation on creation: one line of 1 to 20 characters …
     const bad = { status: 400, json: { error: "invalid_request" } };
     expect(await draft(owner, { name: "x", ownerAppellation: "称".repeat(21), model: FAST })).toEqual(bad);
     expect(await draft(owner, { name: "x", ownerAppellation: "", model: FAST })).toEqual(bad);
-    expect(await draft(owner, { name: "x", ownerAppellation: null, model: FAST })).toEqual(bad);
     expect(await draft(owner, { name: "x", ownerAppellation: "阿\n星", model: FAST })).toEqual(bad);
     expect(callsHere()).toHaveLength(1);
   });
 
-  it("the instruction says what an Agent can do today: the web search when it is on, not 'no tools'", () => {
+  it("ownerAppellation null is taken as on creation: the same as not saying it (nothing of it in what the model is given)", async () => {
+    const owner = await signUp(app, "nulladdress");
+    gateway.reply("你是小橘。");
+    expect(await draft(owner, { name: "小橘", ownerAppellation: null, model: FAST })).toEqual({ status: 200, json: { persona: "你是小橘。" } });
+    const data = callsHere()[0]!.messages[0]!.parts[0]!;
+    const text = data.type === "text" ? data.text : "";
+    expect(text).toBe(`资料（JSON）：\n${JSON.stringify({ 名称: "小橘", 简介: "", 擅长领域: "" })}`);
+    // Creation takes the same body key the same way.
+    const created = await api(app, owner, "POST", "/api/agents", { namePart: "xiaoju", name: "小橘", ownerAppellation: null, model: FAST });
+    expect(created.status).toBe(201);
+    expect(created.json.ownerAppellation).toBeNull();
+  });
+
+  it("the instruction says what an Agent can do today, only when its model takes tools; worded for creating and editing alike", () => {
     expect(DRAFT_INSTRUCTION).not.toContain("没有任何工具");
     expect(DRAFT_INSTRUCTION).not.toContain("不能上网");
-    expect(DRAFT_INSTRUCTION).toContain("主人打开联网搜索时，还能上网搜索");
+    expect(DRAFT_INSTRUCTION).toContain("模型支持工具时，它能查找聊天记录、读会话里发给它的文本文件；主人打开联网搜索时还能上网搜索。");
+    expect(DRAFT_INSTRUCTION).toContain("它不能运行程序，也不能改动文件");
     expect(DRAFT_INSTRUCTION).toContain("不授予任何权限");
     expect(DRAFT_INSTRUCTION).toContain("对主人的称呼");
+    // The edit form drafts too: nothing says the Agent is only being created.
+    expect(DRAFT_INSTRUCTION).not.toContain("创建");
+    expect(DRAFT_INSTRUCTION).toContain("主人正在为一个个人 Agent 编写人格设定");
   });
 
   it("takes the model as Agent creation does, and fails with the codes a reply fails with", async () => {
