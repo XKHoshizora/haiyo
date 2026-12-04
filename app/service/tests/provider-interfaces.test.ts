@@ -14,6 +14,7 @@ import {
   modelRoute,
   protocolSet,
   rootUrl,
+  shownMainAddress,
   type ModelSource,
   type ProviderInterfaces,
 } from "../src/providers/interfaces.ts";
@@ -58,9 +59,8 @@ describe("the interfaces", () => {
   });
 });
 
-describe("rootUrl: the main address, typed once", () => {
-  // [typed, the main address stored and whether it is used as typed (null: refused)]
-  const CASES: Array<[string, { url: string; asTyped: boolean } | null]> = [
+// [typed, the main address stored and whether it is used as typed (null: refused)]
+const ROOT_CASES: Array<[string, { url: string; asTyped: boolean } | null]> = [
     ["https://api.deepseek.com", { url: "https://api.deepseek.com", asTyped: false }],
     ["https://api.deepseek.com/", { url: "https://api.deepseek.com", asTyped: false }],
     ["  https://api.deepseek.com/v1/  ", { url: "https://api.deepseek.com", asTyped: false }],
@@ -106,8 +106,9 @@ describe("rootUrl: the main address, typed once", () => {
     ["", null],
   ];
 
+describe("rootUrl: the main address, typed once", () => {
   it("stores each typed address as the table says", () => {
-    for (const [typed, stored] of CASES) expect([typed, rootUrl(typed)]).toEqual([typed, stored]);
+    for (const [typed, stored] of ROOT_CASES) expect([typed, rootUrl(typed)]).toEqual([typed, stored]);
   });
 
   it("loopback http only for tests", () => {
@@ -165,14 +166,55 @@ describe("derivedBaseUrl: each interface's address from the main one", () => {
 });
 
 describe("effectiveBaseUrl: an override, else what the main address derives", () => {
-  it("the override is the address; without one (null, absent, empty) the derived address", () => {
+  it("the override is the address; without one (null, absent) the derived address", () => {
     expect(effectiveBaseUrl("https://host.example", false, "openai_chat", "https://other.example/v1")).toBe("https://other.example/v1");
     expect(effectiveBaseUrl("https://host.example", false, "openai_chat", "https://other.example/openai#")).toBe("https://other.example/openai#");
     expect(effectiveBaseUrl("https://host.example", false, "openai_chat", null)).toBe("https://host.example/v1");
     expect(effectiveBaseUrl("https://host.example", false, "openai_chat")).toBe("https://host.example/v1");
-    expect(effectiveBaseUrl("https://host.example", false, "openai_chat", "")).toBe("https://host.example/v1");
     expect(effectiveBaseUrl("https://host.example/api/paas/v4", false, "gemini", null)).toBe("https://host.example/api/paas/v4");
     expect(effectiveBaseUrl("https://host.example", true, "gemini", null)).toBe("https://host.example");
+  });
+
+  it("an empty override is an override (§2: override ?? derived): nothing is derived under it, and nothing is sent to it", () => {
+    expect(effectiveBaseUrl("https://host.example", false, "openai_chat", "")).toBe("");
+    expect(keyMaySend(effectiveBaseUrl("https://host.example", false, "openai_chat", ""), ["https://host.example"])).toBe(false);
+  });
+});
+
+describe("shownMainAddress: the main address as the form shows it", () => {
+  it("is the address itself, or with a trailing # when it is used as typed", () => {
+    expect(shownMainAddress("https://host.example", false)).toBe("https://host.example");
+    expect(shownMainAddress("https://host.example/openai", false)).toBe("https://host.example/openai");
+    expect(shownMainAddress("https://host.example/api/paas/v4", false)).toBe("https://host.example/api/paas/v4");
+    expect(shownMainAddress("https://host.example/openai", true)).toBe("https://host.example/openai#");
+    expect(shownMainAddress("https://host.example/v1", true)).toBe("https://host.example/v1#");
+  });
+
+  it("a main address that ends in /v1 or /v1beta is shown as typed: saved as it stands, rootUrl would take that off again", () => {
+    for (const main of ["https://host.example/v1", "https://host.example/v1beta", "https://host.example/v1/v1", "https://host.example/v1/openai/v1", "https://host.example/team//v1"]) {
+      expect(shownMainAddress(main, false)).toBe(`${main}#`);
+    }
+  });
+
+  it("typing /v1/v1 stores /v1, and Gemini stays at /v1 when the form is saved again", () => {
+    const main = rootUrl("https://host.example/v1/v1")!;
+    expect(main).toEqual({ url: "https://host.example/v1", asTyped: false });
+    expect(effectiveBaseUrl(main.url, main.asTyped, "gemini", null)).toBe("https://host.example/v1");
+    const saved = rootUrl(shownMainAddress(main.url, main.asTyped))!;
+    expect(effectiveBaseUrl(saved.url, saved.asTyped, "gemini", null)).toBe("https://host.example/v1");
+  });
+
+  it("saving what is shown twice keeps every interface's effective address, for every main address rootUrl stores", () => {
+    for (const [typed, main] of ROOT_CASES) {
+      if (main === null) continue;
+      const once = rootUrl(shownMainAddress(main.url, main.asTyped))!;
+      const twice = rootUrl(shownMainAddress(once.url, once.asTyped))!;
+      for (const protocol of PROTOCOLS) {
+        const was = effectiveBaseUrl(main.url, main.asTyped, protocol, null);
+        expect([typed, protocol, effectiveBaseUrl(once.url, once.asTyped, protocol, null)]).toEqual([typed, protocol, was]);
+        expect([typed, protocol, effectiveBaseUrl(twice.url, twice.asTyped, protocol, null)]).toEqual([typed, protocol, was]);
+      }
+    }
   });
 });
 
@@ -186,20 +228,25 @@ describe("the migration: an old row keeps its interface and its URL, with no ove
     ["anthropic", "https://api.minimax.io/anthropic", "https://api.minimax.io/anthropic", false],
     ["gemini", "https://generativelanguage.googleapis.com", "https://generativelanguage.googleapis.com", false],
     ["gemini", "https://generativelanguage.googleapis.com/v1beta/", "https://generativelanguage.googleapis.com", false],
-    // A segment of the path names a version: the main address is the URL.
+    // A segment of the path names a version: the main address is the URL, not as typed (§1's second case).
     ["openai_chat", "https://open.bigmodel.cn/api/paas/v4", "https://open.bigmodel.cn/api/paas/v4", false],
     ["anthropic", "https://ark.cn-beijing.volces.com/api/v3/", "https://ark.cn-beijing.volces.com/api/v3", false],
     ["openai_chat", "https://example.com/v1/openai", "https://example.com/v1/openai", false],
-    ["gemini", "https://generativelanguage.googleapis.com/v1", "https://generativelanguage.googleapis.com/v1", true],
+    ["gemini", "https://generativelanguage.googleapis.com/v1", "https://generativelanguage.googleapis.com/v1", false],
+    ["openai_chat", "https://example.com/v1beta", "https://example.com/v1beta", false],
     // It was typed with #: the main address is the URL, as typed.
     ["openai_chat", "https://api.longcat.chat/openai#", "https://api.longcat.chat/openai", true],
     ["gemini", "https://proxy.example.com/google#", "https://proxy.example.com/google", true],
     ["anthropic", " https://proxy.example.com/claude# ", "https://proxy.example.com/claude", true],
-    // An old URL that ends in /v1 or /v1beta AND names a version before that: taking the last segment off would
-    // derive another address, so the URL itself is the main address, as typed (rootUrl would strip it again).
-    ["openai_chat", "https://example.com/v1/openai/v1", "https://example.com/v1/openai/v1", true],
-    ["openai_chat", "https://example.com/v1beta/openai/v1beta", "https://example.com/v1beta/openai/v1beta", true],
-    ["openai_chat", "https://example.com/v1beta", "https://example.com/v1beta", true],
+    // The exceptions §1 does not spell out. An old URL that ends in its protocol's version AND names a version before
+    // that: taking the last segment off would derive another address, so the URL itself is the main address. And one
+    // that ends in its protocol's version after a `//`: what remains is no address the form can show and save again.
+    // Both name a version, so both are not as typed, and both are shown as typed (shownMainAddress).
+    ["openai_chat", "https://example.com/v1/openai/v1", "https://example.com/v1/openai/v1", false],
+    ["openai_chat", "https://example.com/v1beta/openai/v1beta", "https://example.com/v1beta/openai/v1beta", false],
+    ["gemini", "https://example.com/v1/v1beta", "https://example.com/v1/v1beta", false],
+    ["openai_chat", "https://example.com/team//v1", "https://example.com/team//v1", false],
+    ["gemini", "https://example.com//v1beta", "https://example.com//v1beta", false],
   ];
 
   it("chooses the main address of the table, and the old URL is what derives from it", () => {
@@ -217,8 +264,16 @@ describe("the migration: an old row keeps its interface and its URL, with no ove
     }
   });
 
-  it("every URL the old rule can store is reproduced, and its main address is what typing it back gives", () => {
-    const paths = ["", "/v1", "/v1beta", "/v2", "/v4", "/api/paas/v4", "/v1/openai", "/v1/openai/v1", "/openai", "/v1beta/openai/v1beta", "/V1", "/v1_2", "/v1alpha2", "/v1beta1", "/version1", "/v1beta1x"];
+  it("a migrated /team//v1 keeps its URL when the form is saved again", () => {
+    const old = providerBaseUrl("openai_chat", "https://example.com/team//v1")!;
+    expect(old).toBe("https://example.com/team//v1");
+    const main = legacyMainAddress("openai_chat", old);
+    const saved = rootUrl(shownMainAddress(main.url, main.asTyped))!;
+    expect(effectiveBaseUrl(saved.url, saved.asTyped, "openai_chat", null)).toBe(old);
+  });
+
+  it("every URL the old rule can store is reproduced, and two saves of the form keep every effective address", () => {
+    const paths = ["", "/v1", "/v1beta", "/v2", "/v4", "/api/paas/v4", "/v1/openai", "/v1/openai/v1", "/openai", "/v1beta/openai/v1beta", "/V1", "/v1_2", "/v1alpha2", "/v1beta1", "/version1", "/v1beta1x", "/team//v1", "//v1", "/v1//openai/v1", "/v1/v1"];
     for (const protocol of PROTOCOLS) {
       for (const path of paths) {
         for (const hash of ["", "#"]) {
@@ -226,8 +281,14 @@ describe("the migration: an old row keeps its interface and its URL, with no ove
           const old = providerBaseUrl(protocol, typed)!;
           const main = legacyMainAddress(protocol, old);
           expect([protocol, typed, effectiveBaseUrl(main.url, main.asTyped, protocol, null)]).toEqual([protocol, typed, old]);
-          // What the view shows of the main address (a trailing # when it is used as typed) is what rootUrl stores again.
-          expect([protocol, typed, rootUrl(main.asTyped ? `${main.url}#` : main.url)]).toEqual([protocol, typed, main]);
+          // What the form shows of the main address, saved twice, derives for every interface what it derived.
+          const once = rootUrl(shownMainAddress(main.url, main.asTyped))!;
+          const twice = rootUrl(shownMainAddress(once.url, once.asTyped))!;
+          for (const other of PROTOCOLS) {
+            const was = effectiveBaseUrl(main.url, main.asTyped, other, null);
+            expect([protocol, typed, other, effectiveBaseUrl(once.url, once.asTyped, other, null)]).toEqual([protocol, typed, other, was]);
+            expect([protocol, typed, other, effectiveBaseUrl(twice.url, twice.asTyped, other, null)]).toEqual([protocol, typed, other, was]);
+          }
         }
       }
     }
@@ -242,8 +303,11 @@ describe("mapEndpointTypes: supported_endpoint_types as interfaces", () => {
     expect(mapEndpointTypes(["gemini"])).toEqual(["gemini"]);
     expect(mapEndpointTypes(["gemini", "anthropic", "openai-response", "openai"])).toEqual(["openai_chat", "openai_responses", "anthropic", "gemini"]);
     expect(mapEndpointTypes(["openai", "openai", "anthropic", "anthropic"])).toEqual(["openai_chat", "anthropic"]);
-    // However the listing spells them: case and spaces around a value.
-    expect(mapEndpointTypes([" OpenAI ", "OpenAI-Response", "ANTHROPIC"])).toEqual(["openai_chat", "openai_responses", "anthropic"]);
+  });
+
+  it("only the wire literals count: another case, or spaces around a value, is another value and declares nothing", () => {
+    expect(mapEndpointTypes([" OpenAI ", "OPENAI", "Openai", "openai-response ", "ANTHROPIC", "Gemini\n"])).toEqual([]);
+    expect(mapEndpointTypes([" openai", "anthropic "])).toEqual(["anthropic"]);
   });
 
   it("ignores every other value: an empty result is no declaration", () => {
@@ -259,13 +323,10 @@ describe("familyOf: the model's family, by owned_by and then by the catalogue", 
     const table: Array<[string, "anthropic" | "google" | "other"]> = [
       ["anthropic", "anthropic"],
       ["claude", "anthropic"],
-      ["Anthropic", "anthropic"],
-      ["CLAUDE", "anthropic"],
       ["google", "google"],
       ["gemini", "google"],
       ["vertex", "google"],
       ["vertex-ai", "google"],
-      [" Vertex-AI ", "google"],
       ["openai", "other"],
       ["deepseek", "other"],
       ["meta", "other"],
@@ -275,6 +336,14 @@ describe("familyOf: the model's family, by owned_by and then by the catalogue", 
     for (const [ownedBy, family] of table) expect([ownedBy, familyOf(ownedBy, "my-private-model")]).toEqual([ownedBy, family]);
   });
 
+  it("only the wire literals count: GOOGLE, Anthropic or a value with spaces around it is another name, and other", () => {
+    for (const ownedBy of ["GOOGLE", "Google", " google ", "ANTHROPIC", "Claude", "Vertex-AI", "  "]) {
+      expect([ownedBy, familyOf(ownedBy, "my-private-model")]).toEqual([ownedBy, "other"]);
+      // …even where the catalogue knows the name: a Gemini name owned by GOOGLE is other.
+      expect([ownedBy, familyOf(ownedBy, "gemini-2.5-pro")]).toEqual([ownedBy, "other"]);
+    }
+  });
+
   it("owned_by comes before the name: a Claude name owned by openai is other, a GPT name owned by google is google", () => {
     expect(familyOf("openai", "claude-sonnet-5-5")).toBe("other");
     expect(familyOf("anthropic", "gpt-6-sol")).toBe("anthropic");
@@ -282,7 +351,7 @@ describe("familyOf: the model's family, by owned_by and then by the catalogue", 
   });
 
   it("custom, system, organization-owner, user and nothing are absent: the catalogue's lab decides, and an unknown name has no family", () => {
-    for (const ownedBy of ["custom", "system", "organization-owner", "user", "", "  ", undefined, null]) {
+    for (const ownedBy of ["custom", "system", "organization-owner", "user", "", undefined, null]) {
       expect([ownedBy, familyOf(ownedBy, "claude-sonnet-5-5")]).toEqual([ownedBy, "anthropic"]);
       expect([ownedBy, familyOf(ownedBy, "gemini-2.5-pro")]).toEqual([ownedBy, "google"]);
       expect([ownedBy, familyOf(ownedBy, "gpt-6-sol")]).toEqual([ownedBy, "other"]);
@@ -431,6 +500,31 @@ describe("modelRoute: 2. what the model declares", () => {
     expect(declarationsOf({ name: "m" }, p)).toEqual({ declared: [], usable: [] });
     expect(declarationsOf({ name: "m", sources: null }, p)).toEqual({ declared: [], usable: [] });
   });
+
+  it("whose model it is comes from a listing at an address the provider still serves, whichever order the sources are in", () => {
+    // The main address was edited: the Google listing is kept from the old address, and the current listing at the new
+    // one says Anthropic. Both declare Gemini, which this provider serves through its own override.
+    const p = withOverrides("https://new.example", false, ["anthropic", null], ["gemini", "https://new.example/v1"]);
+    const kept = listed("https://old.example", ["gemini"], "google");
+    const current = listed("https://new.example/v1", ["anthropic", "gemini"], "anthropic");
+    for (const sources of [
+      [kept, current],
+      [current, kept],
+    ]) {
+      expect(modelRoute({ name: "my-private-model", sources }, p)).toEqual({ via: "anthropic", basis: "declared" });
+    }
+    // Nothing at a current address names a maker: the kept listing's word is still the model's family.
+    const unnamed = listed("https://new.example/v1", ["anthropic", "gemini"], "custom");
+    expect(modelRoute({ name: "my-private-model", sources: [kept, unnamed] }, p)).toEqual({ via: "gemini", basis: "declared" });
+  });
+
+  it("a value that is not the wire literal declares nothing: a Gemini-only model is called through Gemini", () => {
+    const p = follows("https://host.example", "gemini");
+    expect(mapEndpointTypes([" OpenAI ", "OPENAI"])).toEqual([]);
+    expect(modelRoute({ name: "gemini-2.5-pro", sources: [listed("https://host.example", mapEndpointTypes([" OpenAI ", "OPENAI"]))] }, p)).toEqual({ via: "gemini", basis: "family" });
+    // …and the literal itself is a declaration, which this provider does not serve.
+    expect(modelRoute({ name: "gemini-2.5-pro", sources: [listed("https://host.example", mapEndpointTypes(["openai"]))] }, p)).toEqual({ unavailable: "interface_off", declared: ["openai_chat"] });
+  });
 });
 
 describe("modelRoute: 3. the family, for a model that declares nothing", () => {
@@ -464,6 +558,8 @@ describe("modelRoute: 3. the family, for a model that declares nothing", () => {
     expect(modelRoute({ name: "claude-sonnet-5-5", sources: [listed("https://host.example", [], "openai")] }, p)).toEqual({ via: "openai_chat", basis: "family" });
     // An owned_by that names nobody falls to the catalogue; the first source that names one decides.
     expect(modelRoute({ name: "claude-sonnet-5-5", sources: [listed("https://host.example", [], "custom"), listed("https://host.example", [], "google")] }, p)).toEqual({ via: "gemini", basis: "family" });
+    // An owned_by that is not the wire literal names another maker: GOOGLE is not Google.
+    expect(modelRoute({ name: "gemini-2.5-pro", sources: [listed("https://host.example", [], "GOOGLE")] }, p)).toEqual({ via: "openai_chat", basis: "family" });
   });
 
   it("the family's interface is not on the provider: the default decides", () => {
