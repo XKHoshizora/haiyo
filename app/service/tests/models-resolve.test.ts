@@ -177,8 +177,8 @@ describe("resolveModel", () => {
       upstreamId: `provider:${provider.id}@https://api.example.com/v2beta`,
     });
 
-    // The model taken off the provider's list: nothing to call.
-    await api(app, owner, "PATCH", `/api/providers/${provider.id}`, { models: [models[1]] });
+    // The model taken off the provider's list: nothing to call. (It moves a live Agent's next turn: confirmed, design 2026-12-04 §6.)
+    expect((await api(app, owner, "PATCH", `/api/providers/${provider.id}`, { models: [models[1]], confirm: true })).status).toBe(200);
     expect(await resolveModel(db, config(), deep)).toBeNull();
     expect(await resolveModel(db, config(), plain)).not.toBeNull();
   });

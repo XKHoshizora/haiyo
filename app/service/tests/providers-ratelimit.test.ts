@@ -28,12 +28,13 @@ describe("provider rate limits", () => {
     const created = await api(app, c, "POST", "/api/providers", providerBody({ baseUrl: PRIVATE }));
     const id = created.json.id;
     for (let i = 1; i <= 3; i++) {
-      expect(await api(app, c, "POST", `/api/providers/${id}/test`)).toEqual({ status: 200, json: { ok: false, error: "address_not_allowed" } });
+      // (The test's answers name the interface they went through: design 2026-12-04 §10.)
+      expect(await api(app, c, "POST", `/api/providers/${id}/test`)).toEqual({ status: 200, json: { ok: false, error: "address_not_allowed", protocol: "openai_chat" } });
       expect(await api(app, c, "POST", `/api/providers/${id}/models/list`)).toEqual({ status: 200, json: { ok: false, error: "address_not_allowed" } });
       expect(await api(app, c, "POST", `/api/providers/${id}/models/refresh`)).toEqual({ status: 400, json: { error: "address_not_allowed" } });
     }
     // A test with a model (a real call to it) counts the same.
-    expect(await api(app, c, "POST", `/api/providers/${id}/test`, { model: "m" })).toEqual({ status: 200, json: { ok: false, error: "address_not_allowed" } }); // 10
+    expect(await api(app, c, "POST", `/api/providers/${id}/test`, { model: "m" })).toEqual({ status: 200, json: { ok: false, error: "address_not_allowed", protocol: "openai_chat" } }); // 10
     expect(await api(app, c, "POST", `/api/providers/${id}/test`)).toEqual(limited);
     expect(await api(app, c, "POST", `/api/providers/${id}/models/list`)).toEqual(limited);
     expect(await api(app, c, "POST", `/api/providers/${id}/models/refresh`)).toEqual(limited);

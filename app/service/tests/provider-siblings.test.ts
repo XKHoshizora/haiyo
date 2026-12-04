@@ -628,9 +628,11 @@ describe("a 200 that is no list, through the real probe (the catalogue host and 
 });
 
 describe("models/list on an address whose /models is not offered (the route, the generic sibling on the same origin)", () => {
+  // Discovery is the OpenAI form's only (design 2026-12-04 §5): these cases put OpenAI Chat on the address (the measured one with
+  // Anthropic beside it, on the same address: one read, the OpenAI form first). An Anthropic-only address asks no sibling (below).
   it("the measured case: a sibling list is returned, marked source \"sibling\", with the catalogue's hints; the base is never changed", async () => {
     const owner = await signUp(app, "bailian");
-    const p = await provider(owner, { protocol: "anthropic", baseUrl: `${origin(stub)}/apps/anthropic/v1`, models: [{ name: "qwen-max" }] });
+    const p = await provider(owner, { protocol: undefined, interfaces: ["openai_chat", "anthropic"], baseUrl: `${origin(stub)}/apps/anthropic/v1`, models: [{ name: "qwen-max" }] });
     stub.answer(byPath({ "/v1/models": (res) => send(res, 200, models("qwen-max", "text-embedding-v3", "claude-sonnet-5-5")) }));
     const res = await listOf(owner, p.id);
     expect(res.status).toBe(200);
@@ -644,12 +646,12 @@ describe("models/list on an address whose /models is not offered (the route, the
     expect(seen()).toEqual(["GET /apps/anthropic/v1/models", "GET /v1/models"]);
     // The stored address is what it was.
     const mine = await api(app, owner, "GET", "/api/providers");
-    expect(mine.json.providers[0].baseUrl).toBe(`${origin(stub)}/apps/anthropic/v1`);
+    expect(mine.json.providers[0].endpoints.map((e: { baseUrl: string }) => e.baseUrl)).toEqual([`${origin(stub)}/apps/anthropic/v1`, `${origin(stub)}/apps/anthropic/v1`]);
   });
 
   it("nothing lists: the failure as before, 404 with the upstream's own text, owner only; the request count is within the bound", async () => {
     const owner = await signUp(app, "nolist");
-    const p = await provider(owner, { protocol: "anthropic", baseUrl: `${origin(stub)}/apps/anthropic/v1` });
+    const p = await provider(owner, { baseUrl: `${origin(stub)}/apps/anthropic/v1` });
     stub.answer(byPath({}));
     const res = await listOf(owner, p.id);
     expect(res.json).toEqual({ ok: false, error: "provider_unavailable", upstreamStatus: "404", detail: { upstreamStatus: "404", message: "Not support" } });
@@ -657,16 +659,24 @@ describe("models/list on an address whose /models is not offered (the route, the
     expect(stub.requests).toHaveLength(2);
   });
 
+  it("an Anthropic-only address asks no sibling (§5): its own failure, one request", async () => {
+    const owner = await signUp(app, "anthonly");
+    const p = await provider(owner, { protocol: "anthropic", baseUrl: `${origin(stub)}/apps/anthropic/v1` });
+    stub.answer(byPath({ "/v1/models": (res) => send(res, 200, models("sib")) }));
+    expect((await listOf(owner, p.id)).json).toEqual({ ok: false, error: "provider_unavailable", upstreamStatus: "404", detail: { upstreamStatus: "404", message: "Not support" } });
+    expect(seen()).toEqual(["GET /apps/anthropic/v1/models"]);
+  });
+
   it("the guessed sibling refuses the key: it says nothing about the key, the answer is the address's own 404", async () => {
     const owner = await signUp(app, "refused");
-    const p = await provider(owner, { protocol: "anthropic", baseUrl: `${origin(stub)}/apps/anthropic/v1` });
+    const p = await provider(owner, { baseUrl: `${origin(stub)}/apps/anthropic/v1` });
     stub.answer(byPath({ "/v1/models": (res) => send(res, 401, { error: { message: "invalid api key" } }) }));
     expect((await listOf(owner, p.id)).json).toEqual({ ok: false, error: "provider_unavailable", upstreamStatus: "404", detail: { upstreamStatus: "404", message: "Not support" } });
   });
 
   it("a redirect from the sibling to another origin: the base's failure answers, the other origin received nothing", async () => {
     const owner = await signUp(app, "redirected");
-    const p = await provider(owner, { protocol: "anthropic", baseUrl: `${origin(stub)}/apps/anthropic/v1` });
+    const p = await provider(owner, { baseUrl: `${origin(stub)}/apps/anthropic/v1` });
     stub.answer(byPath({ "/v1/models": (res) => send(res, 307, "", { location: `${origin(other)}/v1/models` }) }));
     other.answer((_req, res) => send(res, 200, models("stolen")));
     const res = await listOf(owner, p.id);
@@ -688,7 +698,7 @@ describe("models/list on an address whose /models is not offered (the route, the
 
   it("the key is in no log line, the sibling's text in none, and the log says what it said before", async () => {
     const owner = await signUp(app, "quiet");
-    const p = await provider(owner, { protocol: "anthropic", baseUrl: `${origin(stub)}/apps/anthropic/v1` });
+    const p = await provider(owner, { baseUrl: `${origin(stub)}/apps/anthropic/v1` });
     stub.answer(byPath({ "/v1/models": (res) => send(res, 500, { error: { message: "sibling secret words" } }) }));
     await listOf(owner, p.id);
     const log = lines.join("\n");

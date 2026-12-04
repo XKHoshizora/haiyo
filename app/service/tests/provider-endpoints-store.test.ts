@@ -402,12 +402,14 @@ describe("fix round 1", () => {
   }
   const settledWithin = (p: Promise<unknown>, ms: number) => Promise.race([p.then(() => true, () => true), new Promise<boolean>((r) => setTimeout(() => r(false), ms))]);
 
-  it("A3: today's PATCH cannot send `confirm`, so the store asks for it only of a caller that does (confirm: false); an edit through today's route that moves a live Agent is not stuck", async () => {
+  it("A3: the store asks for `confirm` of a caller that offers it (confirm: false); the route sends it (T5), so an edit that moves a live Agent is asked, and saved once confirmed", async () => {
     const owner = await signUp(app, "pe_fr_a3");
     const made = await api(app, owner, "POST", "/api/providers", providerBody({ protocol: "anthropic", models: [{ name: "gpt-6" }] }));
     expect(made.status).toBe(201);
     await mustCreateAgent(app, owner, { model: { source: "provider", providerId: made.json.id, model: "gpt-6" }, persona: "简短。" });
-    const moved = await api(app, owner, "PATCH", `/api/providers/${made.json.id}`, { baseUrl: "https://elsewhere.example.org/v1", apiKey: "sk-another-key-0000WXYZ" });
+    const edit = { baseUrl: "https://elsewhere.example.org/v1", apiKey: "sk-another-key-0000WXYZ" };
+    expect(await api(app, owner, "PATCH", `/api/providers/${made.json.id}`, edit)).toMatchObject({ status: 409, json: { error: "route_change" } });
+    const moved = await api(app, owner, "PATCH", `/api/providers/${made.json.id}`, { ...edit, confirm: true });
     expect(moved.status).toBe(200);
     // The same edit from a caller that offers the confirmation is asked.
     expect(await refusal(update(owner, made.json.id, { main: { url: "https://third.example.net", asTyped: false }, apiKey: "sk-third-key-0000QRST", confirm: false }))).toMatchObject({

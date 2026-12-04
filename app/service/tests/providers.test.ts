@@ -4,6 +4,7 @@ import type net from "node:net";
 import { describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.ts";
 import { modelHints } from "../src/providers/hints.ts";
+import { modelRoute } from "../src/providers/interfaces.ts";
 import { loadProviderForCall, markToolsOff } from "../src/providers/store.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { createAgent, mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
@@ -23,7 +24,15 @@ async function mustCreate(who: Actor, over: Record<string, unknown> = {}) {
   if (res.status !== 201) throw new Error(`create provider: ${res.status} ${JSON.stringify(res.json)}`);
   return res.json;
 }
-const model = (name: string, over: Record<string, unknown> = {}) => ({ name, vision: false, pdf: false, reasoning: false, contextTokens: 16000, ...over });
+/** A provider of one interface, OpenAI Chat (every provider these tests make): how a model is called on it (design 2026-12-04 §3). */
+const ONE_CHAT = { baseUrl: "https://api.example.com", baseAsTyped: false, endpoints: [{ protocol: "openai_chat" as const, baseUrl: null }] };
+const routed = (name: string) => {
+  const route = modelRoute({ name }, ONE_CHAT);
+  return { via: route.via, basis: route.basis };
+};
+const model = (name: string, over: Record<string, unknown> = {}) => ({ name, vision: false, pdf: false, reasoning: false, contextTokens: 16000, ...routed(name), ...over });
+/** A test's answer without the interface it names (design §10: the test's answers carry `protocol`; the list's do not). */
+const withoutProtocol = ({ protocol: _, ...rest }: Record<string, unknown>) => rest;
 const useModel = (providerId: string, name: string) => ({ source: "provider", providerId, model: name });
 
 describe("creating and reading providers", () => {
@@ -39,8 +48,9 @@ describe("creating and reading providers", () => {
     expect(res.json).toEqual({
       id: expect.stringMatching(/^[0-9a-f-]{36}$/),
       name: "Home lab",
-      protocol: "openai_chat",
-      baseUrl: "https://api.example.com/v1",
+      // The main address; its one interface at the URL it always had (design 2026-12-04 §10: `protocol` is endpoints[0]'s).
+      baseUrl: "https://api.example.com",
+      endpoints: [{ protocol: "openai_chat", baseUrl: "https://api.example.com/v1", override: false }],
       keyLast4: "1234",
       models: [model("gpt-x"), model("deep", { vision: true, pdf: true, reasoning: true, contextTokens: 200000 })],
     });
@@ -50,7 +60,8 @@ describe("creating and reading providers", () => {
       protocol: "openai_chat",
       baseUrl: "https://api.example.com/v1",
       apiKey: "sk-live-abcdef-WXYZ1234",
-      models: res.json.models,
+      // The stored models: what the view adds (how each is called, design 2026-12-04 §10) is not stored.
+      models: res.json.models.map(({ via: _via, basis: _basis, ...stored }: Record<string, unknown>) => stored),
       // Its one interface, following its main address, and where the key may go (design 2026-12-04 §2).
       interfaces: { baseUrl: "https://api.example.com", baseAsTyped: false, endpoints: [{ protocol: "openai_chat", baseUrl: null }] },
       keyOrigins: ["https://api.example.com"],
@@ -170,7 +181,10 @@ describe("editing", () => {
 
     // Another path on the same origin keeps the stored key.
     const renamed = await api(app, owner, "PATCH", `/api/providers/${p.id}`, { name: "Renamed", baseUrl: "https://API.example.com:443/v2/" });
-    expect(renamed).toEqual({ status: 200, json: { ...p, name: "Renamed", baseUrl: "https://api.example.com/v2" } });
+    expect(renamed).toEqual({
+      status: 200,
+      json: { ...p, name: "Renamed", baseUrl: "https://api.example.com/v2", endpoints: [{ protocol: "openai_chat", baseUrl: "https://api.example.com/v2", override: false }] },
+    });
     expect(await keyOf()).toBe("sk-first-key-0000AAAA");
     expect((await cipherOf()).equals(before)).toBe(true);
 
@@ -201,7 +215,10 @@ describe("editing", () => {
 
     // With the key, the provider moves; its new key is sealed.
     const moved = await api(app, owner, "PATCH", `/api/providers/${p.id}`, { baseUrl: "https://other.example/v1/", apiKey: "sk-other-key-0000CCCC" });
-    expect(moved).toEqual({ status: 200, json: { ...p, baseUrl: "https://other.example/v1", keyLast4: "CCCC" } });
+    expect(moved).toEqual({
+      status: 200,
+      json: { ...p, baseUrl: "https://other.example", endpoints: [{ protocol: "openai_chat", baseUrl: "https://other.example/v1", override: false }], keyLast4: "CCCC" },
+    });
     expect((await loadProviderForCall(db, owner.id, p.id, secret()))!.apiKey).toBe("sk-other-key-0000CCCC");
     // Back on that origin, a path change alone is fine.
     expect((await api(app, owner, "PATCH", `/api/providers/${p.id}`, { baseUrl: "https://OTHER.example:443/v2" })).json.baseUrl).toBe("https://other.example/v2");
@@ -349,7 +366,7 @@ describe("testing the connection", () => {
     for (const [protocol, headers] of Object.entries(expected)) {
       const p = await mustCreate(owner, { name: protocol, protocol, baseUrl: `${stub.baseUrl()}/`, apiKey: KEY });
       stub.requests.length = 0;
-      expect(await api(app, owner, "POST", `/api/providers/${p.id}/test`)).toEqual({ status: 200, json: { ok: true, mode: "list", latencyMs: expect.any(Number) } });
+      expect(await api(app, owner, "POST", `/api/providers/${p.id}/test`)).toEqual({ status: 200, json: { ok: true, mode: "list", protocol, latencyMs: expect.any(Number) } });
       expect(stub.requests).toHaveLength(1);
       const [req] = stub.requests;
       expect([protocol, req!.method, req!.path]).toEqual([protocol, "GET", "/v1/models"]);
@@ -377,14 +394,14 @@ describe("testing the connection", () => {
     for (const [status, body, headers, error, upstreamStatus, message] of cases) {
       stub.answer(() => ({ status, body, headers }));
       const said = upstreamStatus === undefined ? {} : { upstreamStatus, detail: { upstreamStatus, message } };
-      expect([status, await test()]).toEqual([status, { status: 200, json: { ok: false, error, ...said } }]);
+      expect([status, await test()]).toEqual([status, { status: 200, json: { ok: false, error, protocol: "openai_chat", ...said } }]);
     }
     // (This app allows loopback for its stub, so the private addresses here are not loopback ones.)
     for (const baseUrl of ["https://10.0.0.5/v1", "https://169.254.169.254/latest", "https://[fd00::1]/v1"]) {
       const q = await mustCreate(owner, { name: baseUrl, baseUrl });
       expect([baseUrl, await api(app, owner, "POST", `/api/providers/${q.id}/test`)]).toEqual([
         baseUrl,
-        { status: 200, json: { ok: false, error: "address_not_allowed" } },
+        { status: 200, json: { ok: false, error: "address_not_allowed", protocol: "openai_chat" } },
       ]);
     }
   });
@@ -410,7 +427,7 @@ describe("testing the connection", () => {
 
       // A third call, through the routes or through the model gateway, finds no slot: refused at once.
       const started = Date.now();
-      expect(await test()).toEqual({ status: 200, json: { ok: false, error: "provider_unavailable" } });
+      expect(await test()).toEqual({ status: 200, json: { ok: false, error: "provider_unavailable", protocol: "openai_chat" } });
       await expect(capped.deps.models.listModels({ protocol: "openai_chat", baseUrl, apiKey: "sk-test-abcdefgh12345678" })).rejects.toMatchObject({
         code: "provider_unavailable",
       });
@@ -421,7 +438,7 @@ describe("testing the connection", () => {
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify({ data: [{ id: "stub-model" }] }));
       }
-      expect([(await first).json, (await second).json]).toEqual([0, 0].map(() => ({ ok: true, mode: "list", latencyMs: expect.any(Number) })));
+      expect([(await first).json, (await second).json]).toEqual([0, 0].map(() => ({ ok: true, mode: "list", protocol: "openai_chat", latencyMs: expect.any(Number) })));
     } finally {
       await capped.close();
       server.closeAllConnections();
@@ -628,7 +645,8 @@ describe("what the catalogue knows of a saved model reaches its owner beside wha
 });
 
 describe("listing the provider's models", () => {
-  const listed = (name: string, added = false) => ({ ...modelHints(name), name, added });
+  // Each row says how it would be called (design 2026-12-04 §5): on these one-interface providers, OpenAI Chat.
+  const listed = (name: string, added = false) => ({ ...modelHints(name), name, added, via: "openai_chat" });
 
   it("answers the names the provider lists, in its order, with hints for each and whether it is already added; stores nothing", async () => {
     const owner = await signUp(app, "lily");
@@ -660,10 +678,12 @@ describe("listing the provider's models", () => {
         ok: true,
         listed: [listed("o3-mini"), listed("gpt-4o", true), listed("claude-sonnet-5-5"), listed("text-embedding-3-small"), listed("house-blend-v2")],
         source: "upstream",
+        unlisted: [],
+        listingRev: 1,
       },
     });
     // Known to the catalogue: its display name, context and (from the lab) thinking levels; else guesses from the name.
-    expect(res.json.listed[2]).toEqual({ name: "claude-sonnet-5-5", ...hintsOf(entryOf("claude-sonnet-5-5")), added: false });
+    expect(res.json.listed[2]).toEqual({ name: "claude-sonnet-5-5", ...hintsOf(entryOf("claude-sonnet-5-5")), added: false, via: "openai_chat" });
     expect(res.json.listed[2]).toMatchObject({ known: true, label: "Claude Sonnet 5.5", reportedTools: true });
     expect(res.json.listed[2].reasoningLevels).toEqual(entryOf("claude-sonnet-5-5").reasoningLevels);
     // The catalogue's word is `reportedTools`; a listed row never says `tools`, which is what a saved model stores.
@@ -675,9 +695,9 @@ describe("listing the provider's models", () => {
       ["text-embedding-3-small", false, false],
       ["house-blend-v2", false, true],
     ]);
-    expect(res.json.listed[4]).toEqual({ name: "house-blend-v2", vision: false, pdf: false, reasoning: false, chat: true, known: false, added: false });
+    expect(res.json.listed[4]).toEqual({ name: "house-blend-v2", vision: false, pdf: false, reasoning: false, chat: true, known: false, added: false, via: "openai_chat" });
     expect(stub.requests.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /v1/models"]);
-    // Nothing was stored: the provider is as it was.
+    // Nothing of the provider was changed (what was read is kept only as its listing snapshot, for a sync to apply).
     expect(await api(app, owner, "GET", "/api/providers")).toEqual(before);
     expect((await api(app, owner, "POST", `/api/providers/${p.id}/models/list`, {})).json.listed).toHaveLength(5);
     expect(await api(app, owner, "GET", "/api/providers")).toEqual(before);
@@ -693,10 +713,10 @@ describe("listing the provider's models", () => {
     ];
     stub.answer(() => ({ status: 200, body: JSON.stringify({ data: [...known.map((e) => ({ id: e.id })), { id: "my-tools-audio-model" }] }) }));
     const got = (await api(app, owner, "POST", `/api/providers/${p.id}/models/list`)).json.listed;
-    expect(got.slice(0, 3)).toEqual(known.map((e) => ({ name: e.id, ...hintsOf(e), added: false })));
+    expect(got.slice(0, 3)).toEqual(known.map((e) => ({ name: e.id, ...hintsOf(e), added: false, via: "openai_chat" })));
     expect(got[0]).toMatchObject({ reportedTools: true, audioIn: true });
     expect(got[2]).not.toHaveProperty("reportedTools");
-    expect(got[3]).toEqual({ name: "my-tools-audio-model", vision: false, pdf: false, reasoning: false, chat: false, known: false, added: false });
+    expect(got[3]).toEqual({ name: "my-tools-audio-model", vision: false, pdf: false, reasoning: false, chat: false, known: false, added: false, via: "openai_chat" });
   });
 
   it("added follows the saved models; a body that is no object is 400", async () => {
@@ -723,7 +743,7 @@ describe("listing the provider's models", () => {
     expect(res.json.listed.map((m: any) => m.name)).toEqual(ids.slice(0, 500));
     // Past the first 1 000 entries nothing is looked at, even when none of those is a usable name.
     stub.answer(() => ({ status: 200, body: JSON.stringify({ data: [...Array.from({ length: 1000 }, () => ({ id: "" })), { id: "late" }] }) }));
-    expect(await api(app, owner, "POST", `/api/providers/${p.id}/models/list`)).toEqual({ status: 200, json: { ok: true, listed: [], source: "upstream" } });
+    expect(await api(app, owner, "POST", `/api/providers/${p.id}/models/list`)).toEqual({ status: 200, json: { ok: true, listed: [], source: "upstream", unlisted: [], listingRev: 2 } });
   });
 
   it("a failure is answered as 测试连接 answers it (a 200, ok false, the code and the provider's status), with the code refresh would give", async () => {
@@ -743,7 +763,8 @@ describe("listing the provider's models", () => {
     for (const [status, body, headers] of cases) {
       stub.answer(() => ({ status, body, headers }));
       const [list, test, refresh] = [await call("models/list"), await call("test"), await call("models/refresh")];
-      expect([status, list]).toEqual([status, test]);
+      expect(test.json.protocol).toBe("openai_chat");
+      expect([status, list]).toEqual([status, { ...test, json: withoutProtocol(test.json) }]);
       expect([status, list.status, list.json.ok, list.json.error]).toEqual([status, 200, false, refresh.json.error]);
       expect(Object.keys(list.json).sort()).toEqual(status === 302 ? ["error", "ok"] : ["detail", "error", "ok", "upstreamStatus"]);
     }
