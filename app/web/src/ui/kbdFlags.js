@@ -2,9 +2,9 @@
 // - "plain": our own iOS shell from build 4 on (shell/bridge.js `hello` reply's `build`): the shell sizes its web view to the keyboard, so the page does
 //   nothing but be the root's height (styles.css `html[data-kbd="plain"][data-shell] .app`) and drop the home indicator's padding while the root is
 //   shorter than its keyboard-closed height (ui/plainShell.js). No lift, no inline frame, no safety net.
-// - "design3": iOS Safari itself (ui/composerKeyboard.js: the lift, the shell's height following the visual viewport at top 0, the safety net).
+// - "design3": the iPhone's own Safari (ui/composerKeyboard.js: the lift, the shell's height following the visual viewport at top 0, the safety net).
 // - "old": everything else — our shell before build 4 (and inside a shell until its `hello` has said the build), every app's web view, the other iOS
-//   browsers, Android, desktops: the composer is another field on the follow-the-viewport path (ui/visualViewport.js `screenFrameFor`), as before design 3.
+//   browsers, every iPad browser (Safari too), Android, desktops: the composer is another field on the follow-the-viewport path (ui/visualViewport.js `screenFrameFor`), as before design 3.
 // A developer override wins, stored per device: `?kbd=3` design3, `?kbd=0` old, `?kbd=plain` plain; `?kbd=auto` clears it. `?kbdebug=1` / `?kbdebug=0`: the
 // on-screen readout (ui/kbdDebug.js), in every mode. Read at startup (main.jsx), before the first render; <html data-kbd> says the mode ("3", "plain", none).
 import { useSyncExternalStore } from "react";
@@ -34,21 +34,24 @@ export function buildOf(reply) {
   return Number.isInteger(n) ? n : null;
 }
 
-/** Whether `ua` is iOS's or iPadOS's own Safari (`Version/x … Safari/…` on an iPhone, iPad or iPod, or iPadOS's desktop-class UA on a touch screen), not in standalone. */
-export function isIosSafari({ ua = "", maxTouchPoints = 0, standalone = false } = {}) {
+/**
+ * Whether `ua` is the iPhone's own Safari (`iPhone` and `Version/x … Safari/…`), not in standalone. Only the iPhone: design 3 was measured there. An iPad is
+ * not (its own UA, or iPadOS's desktop-class one, a Mac's): that Mac-like UA is also what other iPad browsers send (Firefox's carries no FxiOS), and
+ * nothing the page can read tells them apart — the iPad keeps the old path.
+ */
+export function isIphoneSafari({ ua = "", standalone = false } = {}) {
   if (typeof ua !== "string" || NOT_SAFARI_MARKERS.some((m) => ua.includes(m))) return false;
-  const ios = /\b(iPhone|iPad|iPod)\b/.test(ua) || (/\bMacintosh\b/.test(ua) && maxTouchPoints > 1);
-  return ios && /\bVersion\/\d/.test(ua) && /\bSafari\/\d/.test(ua) && standalone !== true;
+  return /\biPhone\b/.test(ua) && !/\biPad\b/.test(ua) && /\bVersion\/\d/.test(ua) && /\bSafari\/\d/.test(ua) && standalone !== true;
 }
 
 /**
- * The keyboard mode for `env`: `{forced, shell, build, ua, maxTouchPoints, standalone}` — `forced` the override ("plain" | "design3" | "old" | null), `shell`
- * whether the page is in our iOS shell, `build` its `hello` build (null: not known yet), the rest navigator's. Pure.
+ * The keyboard mode for `env`: `{forced, shell, build, ua, standalone}` — `forced` the override ("plain" | "design3" | "old" | null), `shell` whether the page
+ * is in our iOS shell, `build` its `hello` build (null: not known yet), the rest navigator's. Pure.
  */
-export function keyboardMode({ forced = null, shell = false, build = null, ua = "", maxTouchPoints = 0, standalone = false } = {}) {
+export function keyboardMode({ forced = null, shell = false, build = null, ua = "", standalone = false } = {}) {
   if (forced === "plain" || forced === "design3" || forced === "old") return forced;
   if (shell) return Number.isInteger(build) && build >= PLAIN_MIN_BUILD ? "plain" : "old";
-  return isIosSafari({ ua, maxTouchPoints, standalone }) ? "design3" : "old";
+  return isIphoneSafari({ ua, standalone }) ? "design3" : "old";
 }
 
 let state = null;
@@ -129,7 +132,7 @@ export function startKbdFlags(search = globalThis.location?.search ?? "", storag
   if (dbg === "1" || dbg === "0") write(store, DEBUG_KEY, dbg === "1" ? "1" : null);
   const debug = dbg === "1" || (dbg !== "0" && read(store, DEBUG_KEY) === "1");
   const shell = Boolean(inShell());
-  const base = { forced, shell, ua: nav.userAgent ?? "", maxTouchPoints: nav.maxTouchPoints ?? 0, standalone: nav.standalone === true };
+  const base = { forced, shell, ua: nav.userAgent ?? "", standalone: nav.standalone === true };
   generation += 1;
   pendingMode = null;
   state = { mode: keyboardMode({ ...base, build: null }), forced: forced !== null, debug };

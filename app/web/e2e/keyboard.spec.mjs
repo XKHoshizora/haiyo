@@ -1,5 +1,5 @@
 // The chat composer and the on-screen keyboard, in the three keyboard modes, each reached the automatic way (ui/kbdFlags.js `keyboardMode`; no query flag):
-// - design3 — the browser says it is iPhone Safari (its user agent; iPadOS's desktop-class one with touch for the large window): design 3
+// - design3 — the browser says it is iPhone Safari (its user agent; an iPad, even Safari's desktop-class UA with touch, is old): design 3
 //   (.superpowers/sdd/2026-11-22-polish/fix-kbd3-design.md; ui/composerKeyboard.js).
 //   The rule: the keyboard never scrolls the document — the opening tap lifts the one textarea where the keyboard will not be (so WebKit has nothing to
 //   reveal) and focuses it natively; while it has the focus the shell keeps top 0 and only its height follows the visible part; a reveal that happens anyway
@@ -23,7 +23,7 @@ import { png } from "./support/files.mjs";
 
 /** iPhone Safari's own user agent: design3 by itself. */
 const SAFARI_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";
-/** iPadOS Safari's desktop-class user agent (a Mac's, told apart by the touch screen): design3. */
+/** iPadOS Safari's desktop-class user agent (a Mac's): old (design 3 is the iPhone's alone). */
 const IPADOS_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15";
 /** Chrome on iOS: an app's WKWebView, old. */
 const CHROME_IOS_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1";
@@ -211,7 +211,7 @@ test("402x874: a group chat at its newest message stays at the newest when the k
   await expectChatInVisiblePart(page, "group, keyboard closed");
 });
 
-test("a window that itself shrinks for the keyboard (a web view sized to it, Android resizes-content) and a large iPadOS Safari window: the frame is the window's own height at top 0, the padding by the rule, the lift skipped after such a cycle", async ({ people }) => {
+test("a window that itself shrinks for the keyboard (a web view sized to it, Android resizes-content): the frame is the window's own height at top 0, the padding by the rule, the lift skipped after such a cycle; a large iPadOS Safari window is old", async ({ people }) => {
   const ann = await people.member("Ann", { contextOptions: SIZES[0][1] });
   const { page, chat } = await openAgentChat(ann, `安卓${uniq(4)}`);
   const rec = await recordFrames(page);
@@ -235,19 +235,18 @@ test("a window that itself shrinks for the keyboard (a web view sized to it, And
   await expect(composer(chat)).toBeFocused();
   expect((await rec.stop()).lifts, "the first tap lifted (unknown counts as lift), the second did not").toBe(1);
 
-  // (iPadOS's Safari, its desktop-class user agent on a touch screen, a hardware keyboard: no viewport shrinks.)
+  // (iPadOS's Safari, its desktop-class user agent on a touch screen, a hardware keyboard: no viewport shrinks. Design 3 is the iPhone's alone: an iPad is old.)
   const dee = await people.member("Dee", { contextOptions: { viewport: { width: 1280, height: 860 }, hasTouch: true, userAgent: IPADOS_UA } });
   const mine = await agentApi(dee, { name: `桌面${uniq(4)}` });
   // (An iPad says 5 touch points; Chromium's touch emulation says 1, and a Mac 0.)
   await dee.context.addInitScript(() => Object.defineProperty(Navigator.prototype, "maxTouchPoints", { configurable: true, get: () => 5 }));
   await dee.page.goto(ON);
-  expect(await dee.page.evaluate(() => document.documentElement.getAttribute("data-kbd"))).toBe("3");
+  expect(await dee.page.evaluate(() => document.documentElement.hasAttribute("data-kbd")), "an iPad: old").toBe(false);
   await listRow(dee.page, mine.name).first().click();
   await composer(chatPane(dee.page, mine.name)).click();
   await frames(dee.page);
-  expect(await shellStyle(dee.page)).toMatchObject({ keyboard: false });
-  expect(await dee.page.evaluate(() => document.querySelector(".app").style.height)).toBe("860px");
-  await expectChatInVisiblePart(dee.page, "desktop");
+  expect(await shellStyle(dee.page)).toEqual({ style: "", keyboard: false });
+  await expectChatInVisiblePart(dee.page, "iPad");
 });
 
 test("402x874 with the notch and the home indicator (47/34px insets): the composer stands on the keyboard, no home-indicator gap, even after a reveal", async ({ people }) => {

@@ -22,8 +22,10 @@ afterEach(() => resetKbdFlags());
 const UA = {
   iPhoneSafari: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
   iPadSafari: "Mozilla/5.0 (iPad; CPU OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1",
-  // iPadOS's Safari asks for desktop sites by default: a Mac's UA, told apart by its touch screen.
+  // iPadOS's Safari asks for desktop sites by default: a Mac's UA.
   macSafari: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15",
+  // Firefox on iPad, its desktop-class request: a Mac's Safari-like UA, no FxiOS (the review's #6).
+  firefoxIpadDesktop: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15",
   wechat: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 MicroMessenger/8.0.50(0x1800322c) NetType/WIFI Language/zh_CN",
   qq: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 QQ/9.0.60.611 V1_IPH_SQ_9.0.60_1_APP_A Pixel/1290 MiniAppEnable SimpleUISwitch/0 StudyMode/0 CurrentMode/0 CurrentFontScale/1.000000 QQTheme/1000 Core/WKWebView Device/Apple(iPhone 15 Pro) NetType/WIFI QBWebViewType/1 WKType/1",
   weibo: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Weibo (iPhone15,2__weibo__14.6.2__iphone__os17.5)",
@@ -39,28 +41,30 @@ const UA = {
 
 describe("keyboardMode(env): the decision table", () => {
   it.each([
-    ["iPhone Safari", { ua: UA.iPhoneSafari, maxTouchPoints: 5 }, "design3"],
-    ["iPad Safari (mobile UA)", { ua: UA.iPadSafari, maxTouchPoints: 5 }, "design3"],
-    ["iPadOS Safari (desktop-class UA, a touch screen)", { ua: UA.macSafari, maxTouchPoints: 5 }, "design3"],
+    ["iPhone Safari", { ua: UA.iPhoneSafari }, "design3"],
+    // Only the iPhone: an iPad keeps the old path, Safari's own UA or the desktop-class one (which Firefox on iPad sends too, without FxiOS).
+    ["iPad Safari (mobile UA)", { ua: UA.iPadSafari }, "old"],
+    ["iPadOS Safari (desktop-class UA, a touch screen)", { ua: UA.macSafari, maxTouchPoints: 5 }, "old"],
+    ["Firefox on iPad (desktop-class UA, no FxiOS, a touch screen)", { ua: UA.firefoxIpadDesktop, maxTouchPoints: 5 }, "old"],
     ["desktop Safari (the same UA, no touch)", { ua: UA.macSafari, maxTouchPoints: 0 }, "old"],
-    ["Safari, a home-screen web app (navigator.standalone)", { ua: UA.iPhoneSafari, maxTouchPoints: 5, standalone: true }, "old"],
-    ["WeChat on iOS", { ua: UA.wechat, maxTouchPoints: 5 }, "old"],
-    ["QQ on iOS", { ua: UA.qq, maxTouchPoints: 5 }, "old"],
-    ["Weibo on iOS", { ua: UA.weibo, maxTouchPoints: 5 }, "old"],
-    ["Chrome on iOS", { ua: UA.chromeIos, maxTouchPoints: 5 }, "old"],
-    ["Edge on iOS (its UA carries Version/… Safari/…)", { ua: UA.edgeIos, maxTouchPoints: 5 }, "old"],
-    ["Firefox on iOS", { ua: UA.firefoxIos, maxTouchPoints: 5 }, "old"],
-    ["the Google app on iOS", { ua: UA.googleApp, maxTouchPoints: 5 }, "old"],
-    ["Android Chrome", { ua: UA.androidChrome, maxTouchPoints: 5 }, "old"],
-    ["desktop Chrome", { ua: UA.desktopChrome, maxTouchPoints: 0 }, "old"],
-    ["our shell, build 4", { shell: true, build: 4, ua: UA.shell, maxTouchPoints: 5 }, "plain"],
-    ["our shell, build 7", { shell: true, build: 7, ua: UA.shell, maxTouchPoints: 5 }, "plain"],
-    ["our shell, build 3", { shell: true, build: 3, ua: UA.shell, maxTouchPoints: 5 }, "old"],
-    ["our shell, its hello not answered yet", { shell: true, build: null, ua: UA.shell, maxTouchPoints: 5 }, "old"],
+    ["Safari, a home-screen web app (navigator.standalone)", { ua: UA.iPhoneSafari, standalone: true }, "old"],
+    ["WeChat on iOS", { ua: UA.wechat }, "old"],
+    ["QQ on iOS", { ua: UA.qq }, "old"],
+    ["Weibo on iOS", { ua: UA.weibo }, "old"],
+    ["Chrome on iOS", { ua: UA.chromeIos }, "old"],
+    ["Edge on iOS (its UA carries Version/… Safari/…)", { ua: UA.edgeIos }, "old"],
+    ["Firefox on iOS", { ua: UA.firefoxIos }, "old"],
+    ["the Google app on iOS", { ua: UA.googleApp }, "old"],
+    ["Android Chrome", { ua: UA.androidChrome }, "old"],
+    ["desktop Chrome", { ua: UA.desktopChrome }, "old"],
+    ["our shell, build 4", { shell: true, build: 4, ua: UA.shell }, "plain"],
+    ["our shell, build 7", { shell: true, build: 7, ua: UA.shell }, "plain"],
+    ["our shell, build 3", { shell: true, build: 3, ua: UA.shell }, "old"],
+    ["our shell, its hello not answered yet", { shell: true, build: null, ua: UA.shell }, "old"],
     // (Inside our shell the UA is never what decides, even one that reads like Safari's.)
-    ["our shell, build 3, a Safari-like UA", { shell: true, build: 3, ua: UA.iPhoneSafari, maxTouchPoints: 5 }, "old"],
+    ["our shell, build 3, a Safari-like UA", { shell: true, build: 3, ua: UA.iPhoneSafari }, "old"],
     ["forced design3 in our shell build 4", { forced: "design3", shell: true, build: 4 }, "design3"],
-    ["forced old in iPhone Safari", { forced: "old", ua: UA.iPhoneSafari, maxTouchPoints: 5 }, "old"],
+    ["forced old in iPhone Safari", { forced: "old", ua: UA.iPhoneSafari }, "old"],
     ["forced plain on a desktop", { forced: "plain", ua: UA.desktopChrome }, "plain"],
     ["nothing known", {}, "old"],
   ])("%s → %s", (_name, env, mode) => {
@@ -68,7 +72,7 @@ describe("keyboardMode(env): the decision table", () => {
   });
 
   it("every marker of NOT_SAFARI_MARKERS, put into iPhone Safari's own UA, makes it old", () => {
-    for (const m of NOT_SAFARI_MARKERS) expect(keyboardMode({ ua: `${UA.iPhoneSafari} ${m}1.0`, maxTouchPoints: 5 }), m).toBe("old");
+    for (const m of NOT_SAFARI_MARKERS) expect(keyboardMode({ ua: `${UA.iPhoneSafari} ${m}1.0` }), m).toBe("old");
   });
 
   it("buildOf: the hello reply's build as the shell sends it (a string) or a number; anything else unknown", () => {
@@ -81,7 +85,7 @@ describe("keyboardMode(env): the decision table", () => {
 });
 
 describe("startKbdFlags: the mode at startup, our shell's hello arriving late, the override", () => {
-  const nav = (ua, maxTouchPoints = 5, standalone = undefined) => ({ userAgent: ua, maxTouchPoints, standalone });
+  const nav = (ua) => ({ userAgent: ua });
   const settle = () => act(async () => {
     for (let i = 0; i < 4; i += 1) await Promise.resolve();
   });
@@ -150,16 +154,16 @@ describe("startKbdFlags: the mode at startup, our shell's hello arriving late, t
     expect(startKbdFlags("?kbd=3", store, { nav: nav(UA.shell), ...shell })).toEqual({ mode: "design3", forced: true, debug: false });
     expect(store.getItem("agent-family:kbd")).toBe("3");
     expect(shell.asked, "forced: the shell's hello decides nothing").toBe(0);
-    expect(startKbdFlags("", store, { nav: nav(UA.desktopChrome, 0), inShell: () => false }).mode).toBe("design3");
+    expect(startKbdFlags("", store, { nav: nav(UA.desktopChrome), inShell: () => false }).mode).toBe("design3");
     expect(startKbdFlags("?kbd=0", store, { nav: nav(UA.iPhoneSafari), inShell: () => false })).toEqual({ mode: "old", forced: true, debug: false });
-    expect(startKbdFlags("?kbd=plain", store, { nav: nav(UA.desktopChrome, 0), inShell: () => false }).mode).toBe("plain");
+    expect(startKbdFlags("?kbd=plain", store, { nav: nav(UA.desktopChrome), inShell: () => false }).mode).toBe("plain");
     expect(document.documentElement.getAttribute("data-kbd")).toBe("plain");
     expect(startKbdFlags("?kbd=auto", store, { nav: nav(UA.iPhoneSafari), inShell: () => false })).toEqual({ mode: "design3", forced: false, debug: false });
     expect(store.getItem("agent-family:kbd")).toBeNull();
     // Anything else changes nothing; design 3's stored flag from before the automatic mode ("1") is still design 3.
-    expect(startKbdFlags("?kbd=2", store, { nav: nav(UA.desktopChrome, 0), inShell: () => false }).mode).toBe("old");
+    expect(startKbdFlags("?kbd=2", store, { nav: nav(UA.desktopChrome), inShell: () => false }).mode).toBe("old");
     store.setItem("agent-family:kbd", "1");
-    expect(startKbdFlags("", store, { nav: nav(UA.desktopChrome, 0), inShell: () => false })).toMatchObject({ mode: "design3", forced: true });
+    expect(startKbdFlags("", store, { nav: nav(UA.desktopChrome), inShell: () => false })).toMatchObject({ mode: "design3", forced: true });
   });
 
   it("?kbdebug=1 stores the readout, ?kbdebug=0 clears it, independent of the mode", () => {
