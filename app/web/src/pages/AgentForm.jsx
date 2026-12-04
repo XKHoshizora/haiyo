@@ -388,13 +388,15 @@ export function AgentForm({ agent = null }) {
   const barRef = useRef(null);
 
   // The bar covers the foot of the form's scroll area: what the browser scrolls to (Tab, an error, the refusal) is kept clear of it by its
-  // height as drawn — one line of status or two, the home indicator's room — and its distance from the foot, plus `BAR_FOCUS_GAP`.
+  // height as drawn — one line of status or two, the home indicator's room — and its distance from the foot, plus `BAR_FOCUS_GAP`. That
+  // distance is its `bottom` AND the form's own bottom padding (a desktop's 28px: the stuck bar keeps clear of the padding too, while the
+  // scroll-padding counts from the very foot of the scroll area).
   useLayoutEffect(() => {
     const bar = barRef.current;
     const form = formRef.current;
     if (!bar || !form) return undefined;
     const measure = () => {
-      const lifted = parseFloat(window.getComputedStyle(bar).bottom) || 0;
+      const lifted = (parseFloat(window.getComputedStyle(bar).bottom) || 0) + (parseFloat(window.getComputedStyle(form).paddingBottom) || 0);
       form.style.setProperty("--form-bar-room", `${Math.ceil(bar.offsetHeight + lifted + BAR_FOCUS_GAP)}px`);
     };
     measure();
@@ -582,10 +584,6 @@ export function AgentForm({ agent = null }) {
     if (code === "agent_limit") actions.loadUsage();
     if (code === "handle_taken") focusInvalid(formRef.current);
   };
-  // Any other refusal is said above the bar, after both columns: possibly screens below where 创建 Agent / 保存 was pressed.
-  useEffect(() => {
-    if (refusal && refusal.code !== "handle_taken") refusalRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [refusal]);
 
   const create = async () => {
     const body = { namePart: f.handle, name };
@@ -766,6 +764,11 @@ export function AgentForm({ agent = null }) {
     refusal?.code === "agent_limit" && Number.isFinite(state.usage?.agentLimit)
       ? `你的 Agent 数量已达到当前档位的上限（最多 ${state.usage.agentLimit} 个）。删除不用的 Agent 后可以再创建。`
       : refusal?.text;
+  // Any other refusal is said above the bar, after both columns: possibly screens below where 创建 Agent / 保存 was pressed. Again when its
+  // text changes (agent_limit gains the tier's number once the usage is read: a longer text may take a second line, under the bar).
+  useEffect(() => {
+    if (refusal && refusal.code !== "handle_taken") refusalRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [refusal, limitText]);
 
   return (
     <section className="page" aria-label={agent ? "编辑 Agent" : "创建 Agent"}>
