@@ -527,7 +527,8 @@ describe("calibrate-errands --check", () => {
       expect(r.out).toContain("[route] errand-route.jsonl：360 条（留出 180）");
       for (const cls of REAL_CLASSES.benches.route.classes) expect(r.out, cls.key).toContain(`${cls.key} 24`);
       expect(r.out).toContain("语言：中文 239，日文 65，英文 56");
-      expect(r.out).toContain("[labels] errand-route.labels-second.jsonl: missing (pending)");
+      // The labels: pending until the controller's second labeller has labelled; then the two files are checked. Either state passes.
+      expect(r.out).toMatch(/^\[labels\] (errand-route\.labels-second\.jsonl: missing \(pending\)|两份标注：)/m);
       expect(r.out).toContain("检查通过。");
     });
 
@@ -624,7 +625,8 @@ describe("calibrate-errands --check", () => {
     const good = run(root, "--check");
     expect(good.status, good.out).toBe(0);
     expect(good.out).toMatch(/\[wording\] 和 src\/errands\/judge\.ts 一致（检查了 \d+ 处）/);
-  });
+    // (Twenty runs of the script, each a process of its own: allowed longer than the default under load.)
+  }, 60_000);
 
   it("compares calibration/errand-wordings.json with the script's export when it is there", () => {
     const { root } = checkout();
