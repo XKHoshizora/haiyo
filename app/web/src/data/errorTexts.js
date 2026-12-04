@@ -188,6 +188,100 @@ export function profileErrorText(action, error) {
 
 // ───────── Agents, replies, providers (batch 2A)
 
+// ───────── one provider, several interfaces (docs/design/2026-12-04-provider-endpoints.md §9)
+
+/**
+ * The interfaces a provider can have, by the names the provider page gives them (the service's `protocol` ids), in the
+ * order they are listed. The one place the web names an interface: every sentence and every view that shows one.
+ */
+export const INTERFACE_NAMES = Object.freeze({
+  openai_chat: "OpenAI Chat Completions",
+  openai_responses: "OpenAI Responses",
+  anthropic: "Anthropic Messages",
+  gemini: "Gemini API",
+});
+/** Whether `value` names an interface. */
+export const isInterface = (value) => typeof value === "string" && Object.hasOwn(INTERFACE_NAMES, value);
+/** What an interface is called; null for anything that names none. */
+export const interfaceName = (protocol) => (isInterface(protocol) ? INTERFACE_NAMES[protocol] : null);
+
+/**
+ * The interfaces of a provider other than `protocol`, as ids: a provider as the service lists it (`endpoints`; an answer
+ * of before several interfaces has only its one `protocol`). Ids that name no interface are left out.
+ */
+export function otherInterfaces(provider, protocol) {
+  const listed = Array.isArray(provider?.endpoints) ? provider.endpoints.map((e) => e?.protocol) : [provider?.protocol];
+  return [...new Set(listed)].filter((id) => isInterface(id) && id !== protocol);
+}
+
+/** What a reply, a draft or a memory call says when the provider refuses the model on the interface it was called through (provider model). */
+const MODEL_REFUSED = "供应商说这个模型不能通过现在的接口使用，这次没有回复。请到“模型供应商”里这个模型的“高级”中换一个接口，或给 Agent 换一个模型。";
+/** The same for a draft or a memory call: the one sentence, shared by whatever shows it. */
+export const MODEL_REFUSED_OWN = "供应商说所选模型不能通过现在的接口使用。请到“模型供应商”里这个模型的“高级”中换一个接口，或换一个模型。";
+/** A site model's: its key and address are the site's, so the owner can only choose another model or tell the operator. */
+const SITE_MODEL_REFUSED = "站点的这个模型现在不能使用，这次没有回复。请换一个模型；如果一直这样，请联系站点管理员。";
+
+/**
+ * Why a model of a provider cannot be called at all, as the service says it (`unavailable`: "interface_off" — it declares
+ * `declared` and the provider has none of them enabled; "address_changed" — the addresses changed since the last sync),
+ * for the picker's row, the provider page and the Agent's 模型 row. Null for anything else.
+ */
+export function modelUnavailableText(unavailable, declared = []) {
+  if (unavailable === "address_changed") return "接口地址改过以后还没有重新同步，不知道这个模型该走哪个接口。请点“同步模型”，或在这个模型的“高级”里选一个接口。";
+  if (unavailable !== "interface_off") return null;
+  const names = (Array.isArray(declared) ? declared : []).map(interfaceName).filter(Boolean);
+  const via = names.length > 0 ? ` ${names.join("、")} ` : "别的接口";
+  return `供应商说明这个模型要通过${via}使用，但这个供应商没有启用它。请在“各接口地址”里勾选它，或在这个模型的“高级”里选一个接口。`;
+}
+
+/** Where a model would be called: "接口 · 域名"; "不可用" when it would not be called at all. */
+function destination(where) {
+  if (!where || typeof where !== "object") return "不可用";
+  let host = "";
+  try {
+    host = new URL(where.origin).hostname;
+  } catch {
+    host = "";
+  }
+  return [interfaceName(where.protocol) ?? "未知接口", host].filter(Boolean).join(" · ");
+}
+
+/**
+ * The question asked before a save that would change where a live Agent's next turn is sent (the service's 409
+ * `route_change`): `changes` is what it lists — `{ model, agents: [{ id, name }], from: { protocol, origin } | null,
+ * to: { protocol, origin } | null }`. The buttons (保存 / 取消) belong to the dialog.
+ */
+export function routeChangeText(changes) {
+  const lines = (Array.isArray(changes) ? changes : []).flatMap((change) => {
+    const agents = Array.isArray(change?.agents) ? change.agents : [];
+    return agents.map((agent) => `${agent?.name ?? "未命名 Agent"}（${change.model}）：${destination(change.from)} → ${destination(change.to)}`);
+  });
+  const list = lines.length > 0 ? `：${lines.join("；")}` : "";
+  return `保存后，下面的 Agent 之后的对话会发到新的接口或地址${list}。确定保存吗？`;
+}
+
+/** What each result of a detection (POST /api/providers/detect) is called. */
+export const DETECTION_WORDS = Object.freeze({ present: "已检测到", not_detected: "未检测到", key_refused: "密钥被拒绝", blocked: "地址被阻止" });
+
+/** The line for an interface whose address gave no model list (`unlisted` of the list answer). */
+export const unlistedText = (protocol) => `${interfaceName(protocol) ?? "有的接口"} 没有给出模型列表。`;
+
+/**
+ * The provider page's 测试 when the provider refuses the model on the interface it was called through (`model_refused`):
+ * that interface (`error.protocol`, the answer's), the provider's other interfaces (`others`: `otherInterfaces(provider,
+ * error.protocol)`), and the status the provider answered with, when it is one.
+ */
+function refusedOnInterface(error, others) {
+  const via = interfaceName(error?.protocol) ?? "现在的接口";
+  const other = (Array.isArray(others) ? others : []).map(interfaceName).filter(Boolean);
+  const text =
+    other.length > 0
+      ? `供应商不支持通过 ${via} 调用这个模型。可以在这个模型的“高级”里改用 ${other.join("、")}。`
+      : `供应商不支持通过 ${via} 调用这个模型。如果供应商还提供别的接口，在“各接口地址”里勾选它。`;
+  const status = /^\d{3}$/.test(error?.upstreamStatus ?? "") ? error.upstreamStatus : null;
+  return status ? `${text}（供应商返回的状态码：${status}）` : text;
+}
+
 const pad = (n) => String(n).padStart(2, "0");
 
 /** When the free allowance comes back, in local time: "今天 16:00", "明天 00:00", else "11月20日 08:05". */
@@ -279,6 +373,7 @@ const AGENT = {
   draft: {
     ...MODEL_FAILED,
     invalid_request: "所选模型不可用，请换一个模型。",
+    model_refused: MODEL_REFUSED_OWN,
     context_too_small: "所选模型的上下文太小，放不下起草所需的内容，请换一个模型。",
     thinking_exhausted: "模型把输出额度都用在了思考上，没有写出内容。可以再试一次，或把思考程度调低。",
     rate_limited: "起草太频繁，或正在进行的回复太多，请稍后再试。",
@@ -349,17 +444,21 @@ const PROVIDER_CALL = {
   ...MODEL_FAILED,
   provider_rejected: "供应商拒绝了这个密钥，或已保存的密钥无法再使用。请重新填写密钥并保存，然后再试。",
   not_found: PROVIDER_NOT_FOUND,
+  // (The sentence names the interface: `refusedOnInterface`, below.)
+  model_refused: "供应商不支持通过现在的接口调用这个模型。",
 };
 const PROVIDER = {
   create: {
     provider_limit: "最多只能添加 10 个模型供应商。",
     name_taken: "你已经有一个同名的供应商了，请换个名称。",
     invalid_request: "填写的内容有误：请检查名称、https 接口地址和密钥。",
+    key_required: "接口地址换了域名，需要重新填写密钥。",
   },
   edit: {
     name_taken: "你已经有一个同名的供应商了，请换个名称。",
     not_found: PROVIDER_NOT_FOUND,
     invalid_request: "填写的内容有误。换到另一个地址时，需要同时重新填写密钥。",
+    key_required: "接口地址换了域名，需要重新填写密钥。",
   },
   delete: { not_found: PROVIDER_NOT_FOUND },
   test: PROVIDER_CALL,
@@ -376,9 +475,11 @@ const PROVIDER_CHAT = {
 /**
  * Why a provider action was refused. action: create | edit | delete | test | list (同步模型's model list). For `test` and
  * `list`, `error.upstreamStatus` (the provider's HTTP status, a string) is added to the sentence; a 404 or 405 means the
- * provider has no model list there.
+ * provider has no model list there. `others`: the provider's other interfaces (`otherInterfaces(provider, error.protocol)`),
+ * for a `model_refused` of `test` / `chat`, whose sentence names them.
  */
-export function providerErrorText(action, error) {
+export function providerErrorText(action, error, others = []) {
+  if (error?.code === "model_refused" && (action === "test" || action === "chat")) return refusedOnInterface(error, others);
   // 测试连接 with a model (`chat`): a real call to it, so a 404 there is no missing model list, only a status.
   if (action === "chat") {
     const text = pick({ chat: PROVIDER_CHAT }, "chat", error);
@@ -439,6 +540,8 @@ const RUN_FAILED = {
   agent_deleted: "已删除，这次没有回复。",
   // Its model is not there to call any more (off its provider's list, no longer on the site): only another one helps.
   model_gone: MODEL_GONE.sentence,
+  // The provider refuses this model on the interface it was called through: another interface, or another model.
+  model_refused: MODEL_REFUSED,
 };
 /** How a reply in a group ends that is not a failure of the owner's to fix: neither is retried (batch 2C). */
 const RUN_ENDED_IN_GROUP = {
@@ -465,6 +568,7 @@ export function runFailureText(run, now = Date.now(), source = null) {
   if (run.status === "failed") {
     if (run.error === "no_quota") return noQuotaText({ resetsAt: run.resetsAt ?? null }, now);
     if (source === "site" && SITE_MODEL_CODES.includes(run.error)) return SITE_MODEL_FAILED;
+    if (source === "site" && run.error === "model_refused") return SITE_MODEL_REFUSED;
     return RUN_FAILED[run.error] ?? "这次没有回复成功。";
   }
   if (run.status === "cancelled") return RUN_CANCELLED[run.error] ?? "";

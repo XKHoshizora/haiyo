@@ -53,6 +53,7 @@
 // kept as sent, for the view to keep (viewmodel.js `deadlinesOf`): an open `found_elsewhere` one's `openUntil` (it reads
 // expired from then) and a told reply's run's `retryableUntil` (重试 is not offered from then).
 
+import { INTERFACE_NAMES, isInterface } from "./errorTexts.js";
 import { isMemoryLanguage } from "./memoryLanguages.js";
 import { mentionsIn } from "./mentions.js";
 import { reportedOf } from "./reported.js";
@@ -111,7 +112,7 @@ export function initial() {
     avatarVersions: {},
     /** agent id → my Agent as the service answers it (deleted ones included). */
     agents: {},
-    /** provider id → my model provider: {id, name, protocol, baseUrl, keyLast4, models}. Never an API key. */
+    /** provider id → my model provider: {id, name, protocol (its first interface), baseUrl, keyLast4, endpoints?, models}. Never an API key. */
     providers: {},
     /** The last `GET /api/usage` answer (points are decimal strings), or null before it. */
     usage: null,
@@ -1935,18 +1936,29 @@ const siteReported = (m) => {
   return media;
 };
 
+/** Why a model is called through its interface (`basis` of the service's route): the owner's choice, a declaration, its family, or the default. */
+const ROUTE_BASES = ["owner", "declared", "family", "default"];
+
 /** A provider's public fields, and nothing else: whatever an answer carries, no key is ever kept (or passed on). */
 export function publicProvider(answer) {
   const p = answer ?? {};
+  // The interfaces it has (design 2026-12-04 §10): `{protocol, baseUrl (effective), override}`; an answer of before several
+  // interfaces names its one `protocol` instead, which is then what `protocol` holds here.
+  const endpoints = (Array.isArray(p.endpoints) ? p.endpoints : [])
+    .filter((e) => isInterface(e?.protocol))
+    .map((e) => ({ protocol: e.protocol, baseUrl: e.baseUrl ?? null, override: e.override === true }));
   return {
     id: p.id,
     name: p.name,
-    protocol: p.protocol,
+    protocol: isInterface(p.protocol) ? p.protocol : (endpoints[0]?.protocol ?? p.protocol),
     baseUrl: p.baseUrl,
     keyLast4: p.keyLast4,
+    ...(endpoints.length > 0 ? { endpoints } : {}),
     models: (Array.isArray(p.models) ? p.models : []).map((m) => {
       const levels = modelLevels(m.reasoningLevels);
       const reported = m.reasoning ? modelLevels(m.reportedLevels) : null;
+      // What its sources declare it is served on (in the order interfaces are listed); nothing for a model that declares nothing.
+      const declared = Array.isArray(m.declared) ? Object.keys(INTERFACE_NAMES).filter((id) => m.declared.includes(id)) : [];
       return {
         name: m.name,
         vision: Boolean(m.vision),
@@ -1960,6 +1972,16 @@ export function publicProvider(answer) {
         ...(typeof m.tools === "boolean" ? { tools: m.tools } : {}),
         // What the catalogue reports of it (read only, each only as true; never sent back): for the marks (ui/ModelMarks.jsx).
         ...reportedOf(m),
+        // Which interface it is called through (`via`, and `basis` for why), or why it cannot be (`unavailable`, with every
+        // interface it `declared`); the interface stored for it and whose choice that is (`interface`, `interfaceBy`: the page's 高级).
+        ...(isInterface(m.via) ? { via: m.via } : {}),
+        ...(ROUTE_BASES.includes(m.basis) ? { basis: m.basis } : {}),
+        ...(m.unavailable === "interface_off" || m.unavailable === "address_changed" ? { unavailable: m.unavailable } : {}),
+        ...(declared.length > 0 ? { declared } : {}),
+        ...(isInterface(m.interface) ? { interface: m.interface } : {}),
+        ...(m.interfaceBy === "owner" || m.interfaceBy === "migration" ? { interfaceBy: m.interfaceBy } : {}),
+        // What was learned of its tools on the interface it is called through (read only, for the page's mark).
+        ...(typeof m.learnedTools === "boolean" ? { learnedTools: m.learnedTools } : {}),
       };
     }),
   };

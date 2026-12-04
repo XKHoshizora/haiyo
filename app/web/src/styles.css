@@ -337,7 +337,9 @@ svg.model-brand { color: var(--ink-3); }
 .model-option[aria-disabled="true"] .model-brand { opacity: 0.5; }
 .model-option.model-note { padding-left: 30px; font-size: 13px; cursor: default; }
 .model-check { flex: none; display: grid; place-items: center; width: 14px; color: var(--purple); }
-.model-reason { flex: none; font-size: 12px; }
+/* A reason that is a whole sentence (a model no enabled interface of its provider serves) goes under the name and wraps there, never spilling out of the list; a short one stays on the row's line. */
+.model-option:has(> .model-reason) { flex-wrap: wrap; }
+.model-reason { flex: none; max-width: 100%; font-size: 12px; }
 /* Where a model is switched for an Agent from a group: a quiet line at the list's top says the change is everywhere. */
 .model-scope { flex: none; margin: 0 0 6px; padding: 2px 4px 0; font-size: 12px; color: var(--ink-3); }
 /* The marks (src/ui/ModelMarks.jsx): money is text at every width; an ability shows its WORD or its ICON, never both: the word while the picker's box is wide

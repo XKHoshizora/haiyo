@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useId, useState } from "react";
 import { useStore } from "../data/store.jsx";
-import { MODEL_GONE } from "../data/errorTexts.js";
+import { MODEL_GONE, modelUnavailableText } from "../data/errorTexts.js";
 import { Btn, Notice, Reason } from "../ui/primitives.jsx";
 import { ModelBrand } from "../ui/ModelBrand.jsx";
 import { abilityMarks, reportedOf } from "../ui/ModelMarks.jsx";
@@ -34,7 +34,8 @@ export function effectiveLevel(levels, wanted) {
  * The levels a provider model on `protocol` that lists `listed` can RUN at, 不思考 first: each listed level as its protocol sends it,
  * once. Chat Completions and Gemini have no 最高 (it is sent as 很高), so there the top offered and shown is 很高. The service's rule
  * (app/service/src/models/resolve.ts `sendableLevels`; a site model's list arrives already so from `GET /api/models`): nothing here
- * offers or shows a level no reply is made at.
+ * offers or shows a level no reply is made at. For a provider model `protocol` is the interface it is called through (`via`), which
+ * is not always the provider's first one.
  */
 const NO_MAX = ["openai_chat", "gemini"];
 export function sendableLevels(protocol, listed) {
@@ -98,10 +99,11 @@ const lower = (text) => String(text ?? "").toLowerCase();
 /**
  * What can be chosen now: the site's models and each of my providers with its models. Each choice is
  * `{key, model, label, paid, levels, usable}`: `levels` the reasoning levels it allows (`none` first); a provider model whose
- * context is not larger than the output limit its calls get cannot be used (the service refuses it). For the picker's
+ * context is not larger than the output limit its calls get cannot be used (the service refuses it), nor can one that no
+ * interface the provider has enabled serves (design 2026-12-04 §3: `unavailable`). For the picker's
  * row each also has `name`, `brand`, `marks` (免费 / 需余额 for a site model by its tier, then what the service reports (src/ui/ModelMarks.jsx):
  * 看图 `vision`, 思考 when it can think, 工具 by the table's one rule — a site model's own `tools`; a provider model's stored `tools`, else what the catalogue reports), `terms` (what a search finds it by: its name, its id or its provider's name) and,
- * when it cannot be used, `reason`.
+ * when it cannot be used, `reason` (the sentence of §9 for a model that is unavailable).
  */
 export function modelChoices(state) {
   const limit = state.providerDefaults?.maxOutputTokens ?? 0;
@@ -131,8 +133,12 @@ export function modelChoices(state) {
     models: p.models.map((m) => {
       const model = { source: "provider", providerId: p.id, model: m.name };
       const tooSmall = Number.isFinite(m.contextTokens) && m.contextTokens <= limit;
+      // The interface it is called through (`via`); an answer of before several interfaces has the provider's one protocol only.
+      const via = m.via ?? p.protocol;
+      // Why it cannot be called at all, as the service says it (null: it can).
+      const unavailable = modelUnavailableText(m.unavailable, m.declared);
       // A model that lists the levels it supports offers those (as a site model does), else every level when it reasons.
-      const levels = !m.reasoning ? ["none"] : sendableLevels(p.protocol, m.reasoningLevels ?? ALL_LEVELS);
+      const levels = !m.reasoning ? ["none"] : sendableLevels(via, m.reasoningLevels ?? ALL_LEVELS);
       const marks = abilityMarks({ ...reportedOf(m), vision: m.vision, pdf: m.pdf, reasoning: m.reasoning, tools: m.tools });
       return {
         key: modelKey(model),
@@ -142,10 +148,10 @@ export function modelChoices(state) {
         brand: brandOf(m.name),
         marks,
         terms: [lower(m.name), lower(p.name)],
-        ...(tooSmall ? { reason: "上下文太小" } : {}),
+        ...(unavailable ? { reason: unavailable } : tooSmall ? { reason: "上下文太小" } : {}),
         paid: false,
         levels,
-        usable: !tooSmall,
+        usable: !tooSmall && !unavailable,
       };
     }),
   }));
