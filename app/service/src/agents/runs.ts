@@ -13,7 +13,7 @@ import { reach } from "../social/reach.ts";
 import { originOnlySql } from "./origin.ts";
 import { refusedInGroup } from "./refusal.ts";
 import { groupPlaceSql, placeOf, placeOfType, socialPlaceSql, type Place } from "../social/place.ts";
-import { modelsUsable, modelUsable } from "../models/resolve.ts";
+import { modelRouteOf, modelRoutes, modelUsable } from "../models/resolve.ts";
 import type { RunEnd } from "./runtime/port.ts";
 import { agentModelOf, lockAgent, type AgentRow } from "./store.ts";
 import { mayTell, tellableRuns } from "../whispers/store.ts";
@@ -41,19 +41,33 @@ export type RunStatus = (typeof RUN_STATUSES)[number];
 /**
  * Errors after which trying again unchanged does not help (the key, the address, the Agent itself, a context too small
  * for the persona, a model its interface does not serve — design 2026-12-04 §7: the owner must change something first). A model that is gone (`model_gone`) is `retryable`'s own
- * case: it follows the Agent's model as it is now.
+ * case: it follows the Agent's model as it is now. So is a model refused (`model_refused`) once the Agent's route is known: it is
+ * retryable on another route than the one refused (`refusedRoute`).
  */
 const NOT_RETRYABLE: ReadonlySet<string> = new Set(["provider_rejected", "address_not_allowed", "agent_deleted", "context_too_small", "model_refused"]);
 
 /**
- * The one rule of `retryable` (README "Run"): the run failed, trying it again as it is may work (not after an error of
- * `NOT_RETRYABLE`), and the Agent's model is there to call (`modelUsable`, models/resolve.ts `modelsUsable`) — while it is
- * not, a retry is refused (409 `model_gone`, `retryRun`), and a run that failed `model_gone` is retryable again once it
- * is. `modelUsable` as the reader knows it now (`GET …/run`, `GET …/runs`); else as it was when the run ended — usable,
- * unless it ended `model_gone`.
+ * Whether run `r`, failed `model_refused`, would be tried again on the route it was refused on: the Agent's route now (`route`,
+ * models/resolve.ts `modelRoutes`) is the one the run was admitted on (`r.route`), or that one is not known (a run from before it
+ * was recorded). A switch of model, of interface or of the interface's address is another route.
  */
-export const retryable = (r: Pick<RunRow, "status" | "error">, modelUsable = r.error !== "model_gone"): boolean =>
-  r.status === "failed" && modelUsable && !NOT_RETRYABLE.has(r.error ?? "");
+const refusedRoute = (r: Pick<RunRow, "route">, route: string): boolean => r.route == null || r.route === route;
+
+/**
+ * The one rule of `retryable` (README "Run"): the run failed, trying it again as it is may work (not after an error of
+ * `NOT_RETRYABLE`), and the Agent's model is there to call — while it is not, a retry is refused (409 `model_gone`, `retryRun`),
+ * and a run that failed `model_gone` is retryable again once it is. `route`: the Agent's model's route as the reader knows it now
+ * (`GET …/run`, `GET …/runs`: models/resolve.ts `modelRoutes`, null when it is not there to call); then a run refused
+ * `model_refused` is retryable once that route is another than the one it was refused on (`refusedRoute`). Absent: as it was when
+ * the run ended — usable, unless it ended `model_gone`, and a refused run not retryable.
+ */
+export const retryable = (r: Pick<RunRow, "status" | "error" | "route">, route?: string | null): boolean => {
+  if (r.status !== "failed") return false;
+  if (route === undefined) return r.error !== "model_gone" && !NOT_RETRYABLE.has(r.error ?? "");
+  if (route === null) return false;
+  if (r.error === "model_refused") return !refusedRoute(r, route);
+  return !NOT_RETRYABLE.has(r.error ?? "");
+};
 
 /**
  * Each failed one of `rows` that is a told reply gets `tellable` and `tellable_until` (whispers/store.ts `tellableRuns`,
@@ -121,20 +135,22 @@ export interface RunRow {
   tellable?: boolean | null;
   /** With `tellable` true: the moment it stops (its whisper is a day old), for the wire's `retryableUntil`. */
   tellable_until?: Date | null;
+  /** The route its call was admitted on (models/resolve.ts `routeOf`); null when it was never admitted. Never on the wire. */
+  route?: string | null;
 }
 
 /** Columns of `agent_runs r` in the shape of `RunRow`. */
-export const RUN_COLUMNS = "r.id, r.status, r.error, r.resets_at, r.dismissed_at";
+export const RUN_COLUMNS = "r.id, r.status, r.error, r.resets_at, r.dismissed_at, r.route";
 
 /**
- * `retryable`: by its one rule (`retryable`, with the Agent's model as `modelUsable` says, where known), never for a run
+ * `retryable`: by its one rule (`retryable`, with the Agent's model's route as `modelRoutes` gives it, where known), never for a run
  * that did not fail — nor for a told reply whose whisper may not be told again (`tellable` false: declined, expired, a day
  * old, told; its retry would be refused `stale_whisper`); `retryableUntil`, for a told reply offered it, the moment that
  * stops (its whisper is a day old: fix round 3), so its owner's screen stops offering it then on its own. `resetsAt` only
  * for `no_quota` on a free-tier model.
  */
-export function toWireRun(r: RunRow, modelUsable?: boolean): WireRun {
-  const offered = retryable(r, modelUsable) && r.tellable !== false;
+export function toWireRun(r: RunRow, route?: string | null): WireRun {
+  const offered = retryable(r, route) && r.tellable !== false;
   return {
     id: r.id,
     status: r.status,
@@ -217,7 +233,7 @@ export async function groupRuns(q: Queryable, readerId: string, conversationId: 
   );
   const mine = rows.filter((row) => row.owner_id === readerId);
   const usable = new Map(mine.map((row, i) => [row.agent_id, i]));
-  const now = await modelsUsable(q, config, readerId, mine.map(agentModelOf));
+  const now = await modelRoutes(q, config, readerId, mine.map(agentModelOf));
   // The reader's own failed told replies: offered 重试 only while their whispers may be told again (THE rule).
   await withTellable(q, mine.filter((row) => row.status === "failed"), config.whispers.elsewhereTtlHours);
   const entries: GroupRunEntry[] = [];
@@ -2141,6 +2157,8 @@ interface FailedRun {
   error: string | null;
   /** Its origin (`origin_seq`: agents/origin.ts), stated as it was made: a reply nobody asked for, or a 重试 of one; else null. */
   origin_seq: string | null;
+  /** The route its call was admitted on (`RunRow.route`). */
+  route: string | null;
   /**
    * A later run of the pair took it on since — answered one of its calls, (a told reply) told its whisper, or (`origin_only`) answered
    * its origin with no call: retried already.
@@ -2162,7 +2180,9 @@ interface FailedRun {
  * writing again); 409 `agent_deleted` / `agent_paused`; 409 `busy_run` while the Agent has a reply queued or running there; 400
  * `invalid_request` when the run did not fail, it is from before the Agent's current stay in the group, or the Agent has no model;
  * 409 `nothing_to_retry` (the web's quiet answer: the failure is closed) when a later run took it on since or no call of it is left; 409 `model_gone` while its model is not there to call (`retryable`'s rule); 409
- * `stale_whisper` for a told reply whose whisper reads open no more; 409 `model_refused` for a run its model's interface refused;
+ * `stale_whisper` for a told reply whose whisper reads open no more; 409 `model_refused` for a run its model's interface refused, while
+ * the Agent's model's route is still the one refused (`retryable`: a switch of model or interface lets it be tried there) — each after
+ * `nothing_to_retry`, which wins when nothing is left to answer;
  * 429 over the owner's own `agentRunsPerMinute`.
  */
 export async function retryRun(
@@ -2205,15 +2225,16 @@ export async function retryRun(
   if (place === "group" && (joinedSeq === null || covers <= joinedSeq)) throw new AppError(400, "invalid_request");
   // A later reply took it on (retried, its calls answered): nothing of it is left to answer — the quiet answer (T2 fix 2, R6).
   if (failed.taken) throw new AppError(409, "nothing_to_retry");
-  // Its model's upstream does not serve it on the interface it was called through (design 2026-12-04 §7): a permanent refusal is never
-  // tried again as it was. The run does not record its route, so a change of model or interface cannot be told here: the owner writes again.
-  if (failed.error === "model_refused") throw new AppError(409, "model_refused");
   // What it answered that still stands (`standingSeqs`); with nothing left there is nothing to answer again. A told reply and a
   // reply nobody asked for (or a 重试 of one) answer no call: it is made again from its origin, answering none (T2 fix 1, F10).
   const zeroCall = failed.whisper_id !== null || failed.origin_seq !== null;
   const calls = zeroCall ? [] : ((await standingSeqs(t, failed.id)) ?? [covers]);
   if (!zeroCall && calls.length === 0) throw new AppError(409, "nothing_to_retry");
-  if (!(await modelUsable(t, config, agent))) throw new AppError(409, "model_gone");
+  const route = await modelRouteOf(t, config, agent);
+  if (route === null) throw new AppError(409, "model_gone");
+  // Its model's upstream does not serve it on the route it was called on (design 2026-12-04 §7): a permanent refusal is never tried
+  // again there. Once the owner switched the Agent's model or its interface (another route), it is tried there (`retryable`'s rule).
+  if (failed.error === "model_refused" && !retryable(failed, route)) throw new AppError(409, "model_refused");
   // A told reply tells again only a whisper that reads open (whispers/store.ts `mayTell`, the one rule a press and a told
   // reply's beginning keep too): declined and expired are final. Under the conversation's row and the Agent's, held.
   if (failed.whisper_id !== null && !(await mayTell(t, { id: failed.whisper_id, ownerId }, { ttlHours: config.whispers.elsewhereTtlHours })).may) {
@@ -2241,7 +2262,7 @@ export async function retryRun(
 /** Run `runId` as a 重试 reads it (`retryRun`), locked; null when there is none. */
 async function failedRunOf(t: Tx, runId: string): Promise<FailedRun | null> {
   const { rows } = await t.query<FailedRun>(
-    `select r.id, r.status, r.covers_seq::text as covers, r.triggered_by, r.asker_ids, r.whisper_id, r.error, r.origin_seq::text as origin_seq,
+    `select r.id, r.status, r.covers_seq::text as covers, r.triggered_by, r.asker_ids, r.whisper_id, r.error, r.origin_seq::text as origin_seq, r.route,
             exists (select 1 from agent_runs x
                      where x.agent_id = r.agent_id and x.conversation_id = r.conversation_id and x.purpose = 'reply' and x.id <> r.id
                        and (x.created_at, x.id) > (r.created_at, r.id)

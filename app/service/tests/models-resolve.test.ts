@@ -103,6 +103,8 @@ describe("resolveModel", () => {
         protocol: "gemini",
         baseUrl: "https://api.example.com/v1",
         apiKey: "gm-key-0123456789",
+        // The origins its key was entered for: the gateway holds every request to them (T4 fix round 2, A1).
+        keyOrigins: ["https://api.example.com"],
         model: "deep",
         maxOutputTokens: config().providerDefaultMaxOutputTokens + 23_976,
         thinkingSwitch: true,

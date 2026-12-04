@@ -141,6 +141,11 @@ end $$;
 
 alter table providers drop column protocol;
 
+-- The route a run's call was admitted on (src/models/resolve.ts `routeOf`: upstream, interface and address, protocol, model name;
+-- no key): a run its upstream refused there (`model_refused`, §7) is tried again only on another route. Null for a run never
+-- admitted, and for every run from before 083 (such a refused run stays refused).
+alter table agent_runs add column route text;
+
 drop table pe_old;
 drop function pg_temp.pe_origin(text);
 drop function pg_temp.pe_as_typed(text, text);
@@ -266,6 +271,7 @@ alter table providers
   add constraint providers_protocol_check check (protocol in ('openai_chat', 'openai_responses', 'anthropic', 'gemini'));
 
 drop table provider_endpoints;
+alter table agent_runs drop column route;
 alter table providers
   drop column listing_rev,
   drop column listing,

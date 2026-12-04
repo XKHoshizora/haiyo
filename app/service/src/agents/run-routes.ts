@@ -5,7 +5,7 @@ import { notFound } from "../errors.ts";
 import { perPrincipalLimit, type PrincipalLimit } from "../limits.ts";
 import { uuidParam } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
-import { modelUsable } from "../models/resolve.ts";
+import { modelRouteOf } from "../models/resolve.ts";
 import { readOwnedAgent } from "./store.ts";
 import { dismissRun, groupRuns, haltAgents, latestRun, ownedAgentOf, retryRun, stopRun, toWireRun, wireRunSchema } from "./runs.ts";
 
@@ -45,7 +45,7 @@ export function registerRunRoutes(app: FastifyInstance, { readLimit }: { readLim
       // A failure the owner dismissed is no longer shown. One shown is retryable by the Agent's model as it is now.
       if (!run || (run.status === "failed" && run.dismissed_at !== null)) return { run: null };
       const agent = run.status === "failed" ? await readOwnedAgent(db, me.id, agentId) : null;
-      return { run: toWireRun(run, agent ? await modelUsable(db, config, agent) : undefined) };
+      return { run: toWireRun(run, agent ? await modelRouteOf(db, config, agent) : undefined) };
     },
   );
 

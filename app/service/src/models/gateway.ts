@@ -21,7 +21,8 @@ import {
 import type { Protocol, ReasoningLevel } from "../config.ts";
 import { AppError } from "../errors.ts";
 import { hasVisibleText } from "../schemas.ts";
-import { guardedFetch } from "../providers/guard.ts";
+import { addressNotAllowed, guardedFetch } from "../providers/guard.ts";
+import { keyMaySend } from "../providers/interfaces.ts";
 import { createProviderProbe, keyRefused, PROBE_GUARD, ProviderCallError, type ProviderCallCode } from "../providers/probe.ts";
 import type { Slots } from "../slots.ts";
 import { ChatReasoningTap, ThinkTags } from "./chat-reasoning.ts";
@@ -100,6 +101,13 @@ export interface ModelCall {
   /** Used as the SDK provider's `baseURL` as it is: each protocol appends its own path (README, "Calling a model"). */
   baseUrl: string;
   apiKey: string;
+  /**
+   * A provider model's call: the origins its saved key was entered for (design 2026-12-04 §2, §12). Every request of the call is
+   * held to them on its final url as it is dispatched (providers/interfaces.ts `keyMaySend`): one on another origin is refused
+   * `address_not_allowed` and nothing is sent. (No redirect is ever followed: providers/guard.ts.) Absent (a site model: the
+   * operator's key): not held to any.
+   */
+  keyOrigins?: readonly string[];
   model: string;
   /** Empty: no system text is sent. */
   system: string;
@@ -614,7 +622,7 @@ export function createModelGateway(options: GatewayOptions): ModelGateway {
   const probe = createProviderProbe(guardedFetch({ ...guard, ...PROBE_GUARD }));
   const refusals = new Refusals();
   return {
-    stream: (call) => streamCall(call, silenceAllowed(call), refusals),
+    stream: (call) => streamCall(call, keyBound(silenceAllowed(call), call.keyOrigins), refusals),
     async listModels(p) {
       try {
         return await probe.listModels(p);
@@ -623,6 +631,20 @@ export function createModelGateway(options: GatewayOptions): ModelGateway {
       }
     },
   };
+}
+
+/**
+ * `fetch` with every request held to `keyOrigins` (`ModelCall.keyOrigins`) on its final url, the one it is dispatched to: a url on
+ * no origin the key was entered for is refused `address_not_allowed` (the guard's refusal) before anything is sent. The innermost
+ * wrapper, so what any wrapper above it did to the request is what is checked. `keyOrigins` absent: `fetch` itself.
+ */
+function keyBound(fetch: typeof globalThis.fetch, keyOrigins: readonly string[] | undefined): typeof globalThis.fetch {
+  if (keyOrigins === undefined) return fetch;
+  return ((input: string | URL | Request, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (!keyMaySend(url, keyOrigins)) return Promise.reject(addressNotAllowed());
+    return fetch(input, init);
+  }) as typeof globalThis.fetch;
 }
 
 /** The SDK's model for the call's protocol, at `baseUrl` as it is, with the key, every request through the guard. */
