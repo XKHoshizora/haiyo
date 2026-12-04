@@ -28,9 +28,10 @@ const KEY_STEP_BIG = 40;
  * keys move (Shift: bigger steps), `+` and `-` zoom, and the slider and its two buttons zoom.
  * `saveLabel` is what that button says (保存 when the crop is stored at once; 确定 when the caller only takes it for later)
  * and `savingLabel` what it says while `onSave` is under way. `returnTo()`: the control the focus goes back to when the
- * dialog closes (the button that opened the picker, whatever the focus was on when the picker closed).
+ * dialog closes (the button that opened the picker, whatever the focus was on when the picker closed). `onUnreadable()`: told when the
+ * picture cannot be read (the dialog then says so).
  */
-export function AvatarDialog({ file, onCancel, onSave, saveLabel = "保存", savingLabel = "保存中…", returnTo = null }) {
+export function AvatarDialog({ file, onCancel, onSave, onUnreadable, saveLabel = "保存", savingLabel = "保存中…", returnTo = null }) {
   const touch = useCoarsePointer();
   const [load, setLoad] = useState({ kind: "loading" }); // | {kind: "error", text} | {kind: "ready", image}
   const [view, setView] = useState(null);
@@ -43,6 +44,8 @@ export function AvatarDialog({ file, onCancel, onSave, saveLabel = "保存", sav
   const busyRef = useRef(false);
   const okButton = useRef(null);
   const helpId = useId();
+  const told = useRef(onUnreadable);
+  told.current = onUnreadable;
 
   useEffect(() => {
     let alive = true;
@@ -54,7 +57,11 @@ export function AvatarDialog({ file, onCancel, onSave, saveLabel = "保存", sav
         setView(initialView(image.width, image.height));
         setLoad({ kind: "ready", image });
       },
-      (error) => alive && setLoad({ kind: "error", text: error?.text ?? "这张图片无法读取，请换一张。" }),
+      (error) => {
+        if (!alive) return;
+        setLoad({ kind: "error", text: error?.text ?? "这张图片无法读取，请换一张。" });
+        told.current?.();
+      },
     );
     return () => {
       alive = false;
