@@ -665,7 +665,7 @@ const DEFAULTS = {
   ownAt: 0.6,
   faithfulAt: 0.6,
   explicitAt: 0.7,
-  personaFactAt: 0.4,
+  personaFactAt: 0.38,
   hearsayNewAt: 0.7,
   hearsayAbuseAt: 0.6,
   roomOwner: 2000,

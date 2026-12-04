@@ -161,11 +161,11 @@ describe("the persona aid's worker", () => {
     expect(judge.calls.map((c) => c.state)).toEqual([stateOf(FACT2, "小雪,主人 别人", handle)]);
   });
 
-  it("a candidate is a score of MEMORY.personaFactAt (0.4) or more: 0.4 is one, 0.39 is not; the number is the setting's", async () => {
+  it("a candidate is a score of MEMORY.personaFactAt (0.38) or more: 0.38 is one, 0.37 is not; the number is the setting's", async () => {
     await clearBacklog();
-    expect(app.deps.config.memory.personaFactAt).toBe(0.4);
+    expect(app.deps.config.memory.personaFactAt).toBe(0.38);
     const w = await world(`${FACT}${FACT2}`);
-    judge.answer(scoring({ [FACT]: 0.4, [FACT2]: 0.39 }));
+    judge.answer(scoring({ [FACT]: 0.38, [FACT2]: 0.37 }));
     expect(await aid()).toBe(2);
     expect(await sentencesOf(w.agent.conversationId)).toEqual([FACT]);
     const config = app.deps.config as { memory: typeof app.deps.config.memory };
