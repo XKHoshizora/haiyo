@@ -40,6 +40,8 @@ import { optionsOf, pickOption } from "./select-helpers.js";
 import { effectiveLevel } from "../src/pages/ModelPicker.jsx";
 import { ModelGoneTag } from "../src/pages/Agents.jsx";
 import { StoreProvider, emptyState } from "../src/data/store.jsx";
+import { GREETING_FAILED_NEXT } from "../src/pages/AgentChatBits.jsx";
+import { REVEAL_MAX_LAG_MS } from "../src/ui/reveal.js";
 
 beforeEach(() => {
   installBrowser();
@@ -319,6 +321,91 @@ describe("creating an Agent", () => {
       expect(items[0].textContent).toContain("正在回复…");
     });
   }
+
+  // The owner, 2026-12-04: 「明明创建了，怎么没反应，接下来会发生什么，我该做什么？」 — the seconds between 创建 and the Agent's first words.
+  describe("the greeting the create answer names", () => {
+    const R1 = "00000000-0000-4000-8000-0000000000e6";
+    const queued = { id: R1, status: "queued", retryable: false, greets: true };
+    const LINE = "已创建。MyBot 正在向你打招呼…";
+    const list = () => document.querySelector("ol.messages");
+    const shown = () => [...list().querySelectorAll(":scope > li")].filter((li) => li.textContent !== "");
+    const runPush = (app, run) => push(app.transport, { type: "run", conversationId: A1, run: { ...queued, ...run } });
+    /** Creates MyBot, its create answer carrying `greeting` (none: omitted); the run's own read (`GET …/run`) never answers. */
+    async function created({ greeting = queued, persona = "" } = {}) {
+      let app;
+      const createAgent = vi.fn(async () => {
+        app.env.sync = () => syncOf([agentConv(A1, AG1)], [], [...PRINCIPALS, agentPrincipal(AG1, "mybot", "MyBot")]);
+        return { ...agentOf(AG1, { handle: "mybot", name: "MyBot", model: SITE_MODEL, persona }), ...(greeting ? { greeting } : {}) };
+      });
+      app = await openAgents({ api: { createAgent } });
+      app.transport.handlers.run = () => new Promise(() => {});
+      await openCreate();
+      type("名称", "MyBot");
+      await chooseModel("小模型 · 免费");
+      await click(createButton());
+      await flush();
+      expect(window.location.pathname).toBe(`/chat/${A1}`);
+      return app;
+    }
+
+    it("is shown being written from the chat's first frame — no push, no answer of its run's own read: the page's line, then 正在回复…, and no message", async () => {
+      await created();
+      expect(shown().map((li) => li.className)).toEqual(["msg-system greeting-wait", "msg theirs streaming"]);
+      expect(shown()[0].textContent).toBe(LINE);
+      expect(shown()[0].getAttribute("role")).toBe("status");
+      expect(shown()[1].textContent).toContain("正在回复…");
+      // The line is the page's: no avatar, no name, nothing of a message.
+      expect(shown()[0].querySelector(".msg-meta, .bubble")).toBeNull();
+    });
+
+    it("streams its text as any reply does, the line above it; the line goes once its message arrives", async () => {
+      const app = await created({ persona: "简短。" });
+      await runPush(app, { status: "running" });
+      await push(app.transport, { type: "delta", conversationId: A1, runId: R1, text: "你好，我是 MyBot。" });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(REVEAL_MAX_LAG_MS + 100);
+      });
+      expect(shown().map((li) => li.className)).toEqual(["msg-system greeting-wait", "msg theirs streaming"]);
+      expect(shown()[1].textContent).toContain("你好，我是 MyBot。");
+      await push(app.transport, { type: "message", message: wire(A1, 1, AG1, "你好，我是 MyBot。") });
+      await runPush(app, { status: "done" });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(REVEAL_MAX_LAG_MS + 100);
+      });
+      expect(list().textContent).not.toContain(LINE);
+      expect(list().querySelector("li.greeting-wait")).toBeNull();
+      expect(list().textContent).toContain("你好，我是 MyBot。");
+    });
+
+    it("a set-up greeting that failed (or was refused: no points) replaces the line with the failed-reply line, which says that any message starts the set-up — no 重试, no animation left", async () => {
+      const app = await created();
+      await runPush(app, { status: "failed", error: "no_quota", retryable: false });
+      expect(list().querySelector("li.greeting-wait")).toBeNull();
+      expect(list().querySelector("li.streaming")).toBeNull();
+      const failed = list().querySelector("li.run-status");
+      expect(failed).not.toBeNull();
+      expect(failed.textContent).toContain(GREETING_FAILED_NEXT);
+      expect(within(failed).queryByRole("button", { name: /重试/ })).toBeNull();
+      // Nor does the empty conversation's hint stand beside it.
+      expect(list().textContent).not.toContain("说点什么吧");
+    });
+
+    it("a hello that could not be made (a persona given) ends quietly: the line and the animation go, the empty conversation's hint stays", async () => {
+      const app = await created({ persona: "简短。" });
+      await runPush(app, { status: "cancelled" });
+      expect(list().querySelector("li.greeting-wait")).toBeNull();
+      expect(list().querySelector("li.streaming")).toBeNull();
+      expect(list().querySelector("li.run-status")).toBeNull();
+      expect(list().textContent).toContain("和 MyBot 说点什么吧。");
+    });
+
+    it("no greeting queued (a persona given, the owner's replies a minute used up): the empty conversation as before — no line, no animation", async () => {
+      await created({ greeting: null, persona: "简短。" });
+      expect(list().querySelector("li.greeting-wait")).toBeNull();
+      expect(list().querySelector("li.streaming")).toBeNull();
+      expect(list().textContent).toContain("和 MyBot 说点什么吧。");
+    });
+  });
 
   it("the chat it lands in takes the form's entry, also when the conversation arrives a moment later: Back is the Agent list, never the form or the Agent's page", async () => {
     let app;

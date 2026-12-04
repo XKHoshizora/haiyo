@@ -422,6 +422,17 @@ export function useDecision() {
   return { mounted, busy, refusal, pending, decide };
 }
 
+/**
+ * The page's line while a new Agent greets its owner (owner, 2026-12-04): what is happening, in the page's voice — never a message, never
+ * the Agent speaking.
+ */
+export const greetingLine = (name) => `已创建。${name} 正在向你打招呼…`;
+
+/**
+ * What a set-up greeting that could not be made adds to the failed-reply line (a greeting is never retried: `run.greets`): how to go on.
+ */
+export const GREETING_FAILED_NEXT = "给它发一条消息，就会开始设定。";
+
 /** How a reply in a group ended that trying again cannot change: a member halted it, or its Agent was taken out. */
 const NOT_RETRIED = new Set(["halted", "agent_removed"]);
 
@@ -493,6 +504,7 @@ export function RunStatusLine({ conv, run, agentId = null }) {
           </>
         )}
         {runFailureText(run, now, source)}
+        {run.greets && <span className="notice-sub">{GREETING_FAILED_NEXT}</span>}
         {note && <span className="notice-sub">{note}</span>}
       </Notice>
     </li>

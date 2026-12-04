@@ -23,6 +23,7 @@ import {
   RunStatusLine,
   StreamBubble,
   forgetRevealed,
+  greetingLine,
   isReplying,
   seesImages,
   thinkingLeftOpen,
@@ -206,6 +207,8 @@ export function ChatView({ conv }) {
   const run = agentChat && !detached ? conv.run : null;
   const replying = isReplying(run);
   const failedRun = run?.status === "failed" ? run : null;
+  // Its greeting being written while nothing is in the conversation yet (`greetingLine`).
+  const greeting = agentChat && !detached && replying && run.greets === true && messages.length === 0 && !hasOlder;
   const paused = agentChat && !block && Boolean(agent ? agent.paused : conv.agent?.paused);
   // A reply whose stored message came while its bubble still had some of what it had received to reveal: the bubble
   // stays and finishes (within REVEAL_FINISH_MS: StreamBubble `finishing`), and the stored message waits meanwhile —
@@ -654,6 +657,14 @@ export function ChatView({ conv }) {
        <GrowContext.Provider value={keepNewestInView}>
         <MarkdownView listRef={listRef} newest={newestAgentTexts} onChange={keepNewestInView}>
           <ol className="messages" data-testid="message-list" ref={listRef} onScroll={onScroll} style={showHits ? { display: "none" } : undefined}>
+            {/* A new Agent greeting its owner (owner, 2026-12-04): one quiet line of the page above the reply being written — never a
+                message, never the Agent speaking; gone with the first message, and once the greeting is no longer being written
+                (a failed set-up greeting then shows the failed-reply line instead). */}
+            {greeting && (
+              <li className="msg-system greeting-wait" role="status">
+                <span>{greetingLine(convTitle(state, conv))}</span>
+              </li>
+            )}
             {rows.map(({ msg, whisper, bubble }) =>
               bubble ? (
                 // One key wherever it is in the list: from written to finishing it is the same bubble, never made again.

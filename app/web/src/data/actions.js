@@ -65,6 +65,7 @@ import {
   markSending,
   markSent,
   markUploading,
+  noteGreeting,
   mayWhisper,
   modelLevels,
   openWindow,
@@ -1271,12 +1272,14 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     loadAgents: () => attempt(() => api.listAgents(), { after: (res) => setModel(applyAgents(getModel(), res?.agents)), text: commonErrorText }),
     /**
      * body: {handle, name, intro?, field?, persona?, replyMode?, groupMentions?, reasoning?, model?} → value: the Agent. Its
-     * conversation follows by sync.
+     * conversation follows by sync; its greeting's run (`greeting`, when one was queued) is held for it (`noteGreeting`), so the
+     * chat shows it being written from its first frame.
      */
     createAgent: (body) =>
       attempt(() => api.createAgent(body), {
         after: (agent) => {
-          setModel(applyAgent(getModel(), agent));
+          const { greeting, ...view } = agent ?? {};
+          setModel(noteGreeting(applyAgent(getModel(), agent ? view : agent), view.conversationId, greeting));
           request({ sync: true });
         },
         refetch: () => request({ agents: true, sync: true }),
