@@ -562,12 +562,15 @@ async function settleBy(t: Tx, deps: SweepDeps, e: ErrandRow, how: Settling): Pr
 /**
  * The finals a closing just owed, queued in this commit for each Agent free in S (`takeOwed`; the caller holds S's row, L3) — so they do not
  * wait for a run's end or the next sweep. What was queued (`takeOwed` may queue an older errand's work of the same Agent first).
+ * I3 (design I3-5, taker 1; as engine.ts `takeFinals` and `owedRuns`): Y's final is a target report, which `takeOwed` never takes once
+ * reports go by obligation (store.ts `LIFTED_RUNNABLE`) — Y's side falls back to `takeTargetReport` (across owners only; null clamped).
  */
 async function takeFinals(t: Tx, deps: SweepDeps, e: Pick<ErrandRow, "conversationId" | "initiatorId" | "targetId">): Promise<QueuedTurn[]> {
   const out: QueuedTurn[] = [];
   if (e.conversationId === null) return out;
   for (const agentId of [e.initiatorId, e.targetId]) {
-    const q = await takeOwed(t, { agentId, conversationId: e.conversationId }, clampOf(deps));
+    const at = { agentId, conversationId: e.conversationId };
+    const q = (await takeOwed(t, at, clampOf(deps))) ?? (agentId === e.targetId && reportsBuilt(deps.built) ? await takeTargetReport(t, at, clampOf(deps)) : null);
     if (q !== null) out.push(q);
   }
   return out;

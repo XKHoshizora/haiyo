@@ -323,8 +323,7 @@ describe("S6: due turns by effectiveTurns and the counters, lifted", () => {
     expect((await runsOf(staged.errand.id)).map((r) => r.errand_step)).toEqual(["report", "report"]);
   });
 
-  // I3 step 1: red since the lanes joined — the closing becomes one system in steps 3–4 (errm2-I3-design.md); the mark goes with the step that turns it.
-  test.fails("the unsure run at routeGrace + 2: settled provisionally — A provisional, B provisional_b, both finals owed", async () => {
+  test("the unsure run at routeGrace + 2: settled provisionally — A provisional, B provisional_b, both finals owed", async () => {
     const s = await due(`unsure_run = ${app.deps.config.errands.routeGrace + 2}`);
     await sweep(deps());
     expect(await stateOf(s.errand.id)).toMatchObject({ state: "done", provisional: true, fuse: null });
@@ -341,8 +340,7 @@ describe("S6: due turns by effectiveTurns and the counters, lifted", () => {
 });
 
 describe("S6: settled when the side that must act cannot (D10), lifted", () => {
-  // I3 step 1: red since the lanes joined — the closing becomes one system in steps 3–4 (errm2-I3-design.md); the mark goes with the step that turns it.
-  test.fails("an open thread nobody's turn is (next_side null: an interjection stranded both), nothing owed, no run: settled — A reads done (fix round 1 #7), B done_b, both finals owed", async () => {
+  test("an open thread nobody's turn is (next_side null: an interjection stranded both), nothing owed, no run: settled — A reads done (fix round 1 #7), B done_b, both finals owed", async () => {
     const s = await delivered({ nextSide: null });
     await db.query("update errands set initiator_turns = 2, target_turns = 2, initiator_fuse = 2, target_fuse = 2 where id = $1", [s.errand.id]);
     await sweep(deps());
@@ -362,8 +360,7 @@ describe("S6: settled when the side that must act cannot (D10), lifted", () => {
     expect((await stateOf(s.errand.id)).state).toBe("open");
   });
 
-  // I3 step 1: red since the lanes joined — the closing becomes one system in steps 3–4 (errm2-I3-design.md); the mark goes with the step that turns it.
-  test.fails("Y's lost turn already requeued once (spent): ended for Y's side with both finals owed — A unavailable_other, B stopped_b", async () => {
+  test("Y's lost turn already requeued once (spent): ended for Y's side with both finals owed — A unavailable_other, B stopped_b", async () => {
     const s = await delivered({ nextSide: "target" });
     await db.query("update errands set requeued = true where id = $1", [s.errand.id]);
     await sweep(deps());
