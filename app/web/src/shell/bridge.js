@@ -241,7 +241,8 @@ let started = false;
  */
 export function startShell() {
   if (!inShell()) return Promise.resolve(null);
-  // (Before the first render: the stylesheet sizes the app to the web view's root there, styles.css `html[data-shell] .app`.)
+  // (Before the first render: with design 3 the stylesheet sizes the app to the web view's root there, styles.css `html[data-kbd="3"][data-shell] .app`;
+  // as before design 3, the default, nothing reads it.)
   document.documentElement.setAttribute("data-shell", "");
   if (!started) {
     started = true;

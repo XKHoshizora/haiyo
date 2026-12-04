@@ -9,6 +9,8 @@ import { useMediaQuery, usePhone } from "./ui/pointer.js";
 import { ONE_COLUMN_MAX } from "./ui/breakpoints.js";
 import { useRouteFocus } from "./ui/routeFocus.js";
 import { useShellFrame } from "./ui/composerKeyboard.js";
+import { screenFrameFor, useVisibleLayer } from "./ui/visualViewport.js";
+import { kbdMode } from "./ui/kbdFlags.js";
 import { ToastRegion } from "./ui/Toast.jsx";
 import { pageTitle } from "./state/pageTitle.js";
 import { addressOf, keyOf } from "./state/location.js";
@@ -326,10 +328,13 @@ export default function Shell() {
   const announcer = useRouteFocus({ where: { key: drawn, path: address.path, pane, overlay }, label, title });
   // In one column the details panel covers the whole conversation: the conversation under it is inert.
   const covered = Boolean(overlay) && oneColumn;
-  // With the on-screen keyboard up a chat's header stays on screen and its list is what gets shorter (ui/composerKeyboard.js `useShellFrame`): while the
-  // composer has the focus the shell keeps its top at 0 and only its height follows the visible part; for any other field it is the visible part.
+  // With the on-screen keyboard up a chat's header stays on screen and its list is what gets shorter. As before design 3 (the default, ui/kbdFlags.js) the
+  // shell is the visible part (ui/visualViewport.js `screenFrameFor`) for every field; with `?kbd=3` (ui/composerKeyboard.js `useShellFrame`) while the
+  // composer has the focus the shell keeps its top at 0 and only its height follows the visible part, and for any other field it is the visible part.
   const shellRef = useRef(null);
-  useShellFrame(shellRef);
+  const design3 = kbdMode() === 3;
+  useShellFrame(shellRef, { enabled: design3 });
+  useVisibleLayer(shellRef, screenFrameFor, !design3);
 
   return (
     <div className="app" ref={shellRef} data-pane={pane} data-side={side ? "open" : "closed"} data-tabbar={tabbar ? "on" : "off"}>

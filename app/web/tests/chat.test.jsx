@@ -616,24 +616,24 @@ describe("composer", () => {
     const { api } = await openApp();
     await openChat("小安");
     type("字".repeat(8001));
-    expect(screen.getByRole("button", { name: "发送" }).getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByRole("button", { name: "发送" }).disabled).toBe(true);
     expect(document.querySelector(".composer-hint").textContent).toContain("消息最多 8000 字");
     press("Enter");
     expect(api.sendMessage).not.toHaveBeenCalled();
     type("😀".repeat(8000));
-    expect(screen.getByRole("button", { name: "发送" }).getAttribute("aria-disabled")).toBe(null);
+    expect(screen.getByRole("button", { name: "发送" }).disabled).toBe(false);
   });
 
   it("a message of only invisible characters cannot be sent and says why; bidi overrides are not sent", async () => {
     const { api } = await openApp();
     await openChat("小安");
     type("\u200B\u2060\uFEFF");
-    expect(screen.getByRole("button", { name: "发送" }).getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByRole("button", { name: "发送" }).disabled).toBe(true);
     expect(document.querySelector(".composer-hint").textContent).toContain("消息里没有看得见的文字");
     press("Enter");
     expect(api.sendMessage).not.toHaveBeenCalled();
     type("safe\u202Eelif.exe");
-    expect(screen.getByRole("button", { name: "发送" }).getAttribute("aria-disabled")).toBe(null);
+    expect(screen.getByRole("button", { name: "发送" }).disabled).toBe(false);
     press("Enter");
     expect(api.sendMessage).toHaveBeenCalledWith(D1, { clientTxn: "tx-1", text: "safeelif.exe" });
   });
@@ -642,7 +642,7 @@ describe("composer", () => {
     const { api } = await openApp();
     await openChat("小安");
     type("\u{3164}\u{2800}");
-    expect(screen.getByRole("button", { name: "发送" }).getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByRole("button", { name: "发送" }).disabled).toBe(true);
     expect(document.querySelector(".composer-hint").textContent).toContain("消息里没有看得见的文字");
     type("bell\u{7}ed");
     press("Enter");

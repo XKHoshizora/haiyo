@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-// The composer's keyboard handling in the whole app (fix round 1 of fix-kbd3: fix-kbd3-review-codex.md #1 and #2), on a faked visualViewport with the iOS
+// The composer's keyboard handling in the whole app with design 3 on (`?kbd=3`, ui/kbdFlags.js; the default, as before design 3: kbd-flags.test.jsx)
+// (fix round 1 of fix-kbd3: fix-kbd3-review-codex.md #1 and #2), on a faked visualViewport with the iOS
 // keyboard up (874 → 538): the opening tap settles the caret as the platform's own click would (a draft ending in `@…` opens the @ list, so Enter picks and
 // never sends an unfinished mention as plain text); and every footer control — 发送, attaching, 表情, the @ list — works in Safari's event order (the press,
 // the field blurred with relatedTarget null, then the click) with the shell's frame held until its click, so the control never moves under the finger.
@@ -9,7 +10,9 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { App } from "../src/App.jsx";
 import { createDataLayer } from "../src/data/store.jsx";
 import { resetComposerKeyboard } from "../src/ui/composerKeyboard.js";
+import { resetKbdFlags, startKbdFlags } from "../src/ui/kbdFlags.js";
 import { ANN, D1, G1, ME, PRINCIPALS, direct, emptySocial, fakeTimers, fakeTransport, group, syncOf } from "./fixtures.js";
+import { memoryStorage } from "./kbd-helpers.js";
 
 const NOW = new Date(2026, 10, 16, 12, 0).getTime();
 let vv;
@@ -23,6 +26,8 @@ beforeEach(() => {
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
   vi.spyOn(Element.prototype, "getClientRects").mockImplementation(() => [{ top: 0 }]);
   history.replaceState(null, "", "/");
+  // Design 3 is dark: these run with the device's flag on (`?kbd=3`).
+  startKbdFlags("?kbd=3", memoryStorage());
   resetComposerKeyboard();
   for (const key of Object.keys(listeners)) delete listeners[key];
   vv = {
@@ -45,6 +50,7 @@ afterEach(() => {
   cleanup();
   delete window.visualViewport;
   resetComposerKeyboard();
+  resetKbdFlags();
   vi.useRealTimers();
   vi.restoreAllMocks();
 });

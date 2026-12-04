@@ -157,12 +157,18 @@ describe("composerFrameFor: while the composer has the focus the shell keeps top
     expect(composerFrameFor({ ...whole, offsetLeft: 30, height: 538 }, 874, 874).left).toBe(0);
   });
 
-  it("where the layout itself resizes (a web view sized to the keyboard, Android resizes-content) or on a desktop: no frame by arithmetic; the padding by the rule", () => {
-    // The layout viewport shrank with the keyboard: nothing to frame, but the home indicator's room is not on the keyboard.
-    expect(composerFrameFor({ ...whole, height: 538 }, 538, 874)).toEqual({ keyboard: true });
-    // A desktop, a hardware keyboard: nothing at all.
-    expect(composerFrameFor(whole, 874, 874)).toBeNull();
-    expect(composerFrameFor({ ...whole, width: 1280, height: 860 }, 860, 860)).toBeNull();
+  it("dark re-land, item 3(c): the visible height at every reading, by any amount — no threshold for the frame", () => {
+    expect(composerFrameFor({ ...whole, height: 873.5 }, 874, 874)).toEqual({ position: "fixed", inset: "auto", left: 0, top: 0, width: 402, height: 873.5, keyboard: false });
+    expect(composerFrameFor({ ...whole, height: 860 }, 874, 874)).toMatchObject({ top: 0, height: 860 });
+    // Nothing shrank (a desktop, a hardware keyboard, the instant of the focus): the frame is the whole height — the stylesheet's box, written.
+    expect(composerFrameFor(whole, 874, 874)).toMatchObject({ top: 0, height: 874, keyboard: false });
+    expect(composerFrameFor({ ...whole, width: 1280, height: 860 }, 860, 860)).toMatchObject({ width: 1280, height: 860, keyboard: false });
+  });
+
+  it("where the layout itself resizes (a web view sized to the keyboard, Android resizes-content): the visible height, never taller than the layout; the padding by the rule", () => {
+    expect(composerFrameFor({ ...whole, height: 538 }, 538, 874)).toEqual({ position: "fixed", inset: "auto", left: 0, top: 0, width: 402, height: 538, keyboard: true });
+    // The web view's root is short before its visual viewport says so (follow-up 2): the layout's height, not the stale visible one.
+    expect(composerFrameFor(whole, 538, 874)).toMatchObject({ top: 0, height: 538, keyboard: true });
   });
 
   it("a pinch-zoomed page, or none: nothing (the stylesheet's box)", () => {

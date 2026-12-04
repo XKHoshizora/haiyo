@@ -1,15 +1,21 @@
 // @vitest-environment jsdom
-// The app's shell on a faked visualViewport (AppShell.jsx uses ui/composerKeyboard.js `useShellFrame`) while the chat's composer does NOT have the focus —
-// any other field keeps this (ui/visualViewport.js `screenFrameFor`): with the keyboard up it is fixed to the visible part — its top, its height — and marked
-// `data-keyboard`; panned, it follows; a pinch zoom or the keyboard gone leaves the stylesheet's own box. The composer's own path: composer-keyboard.test.jsx.
-// The events of a frame are written once, before the next paint (`fire` waits for that frame).
+// The app's shell on a faked visualViewport, wired as AppShell.jsx wires it for the keyboard mode (ui/kbdFlags.js): as before design 3 (`kbd 0`, the
+// default: `useVisibleLayer(ref, screenFrameFor)` for every field, the composer included — these are the pre-design-3 tests) and with design 3
+// (`kbd 3`: ui/composerKeyboard.js `useShellFrame`, here for a field that is NOT the composer, which keeps `screenFrameFor`). With the keyboard up the
+// shell is fixed to the visible part — its top, its height — and marked `data-keyboard`; panned, it follows; a pinch zoom or the keyboard gone leaves the
+// stylesheet's own box. The composer's own design-3 path: composer-keyboard.test.jsx. The events of a frame are written once, before the next paint
+// (`fire` waits for that frame).
 import React, { useRef } from "react";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { useShellFrame } from "../src/ui/composerKeyboard.js";
+import { screenFrameFor, useVisibleLayer } from "../src/ui/visualViewport.js";
+import { kbdMode, resetKbdFlags, startKbdFlags } from "../src/ui/kbdFlags.js";
+import { memoryStorage } from "./kbd-helpers.js";
 
 let vv;
 const listeners = {};
+afterEach(() => resetKbdFlags());
 beforeEach(() => {
   for (const key of Object.keys(listeners)) delete listeners[key];
   vv = {
@@ -34,9 +40,12 @@ const fire = async (type) => {
   await frame();
 };
 
+/** AppShell.jsx's wiring of the shell, by the mode read at startup. */
 function Shell() {
   const ref = useRef(null);
-  useShellFrame(ref);
+  const design3 = kbdMode() === 3;
+  useShellFrame(ref, { enabled: design3 });
+  useVisibleLayer(ref, screenFrameFor, !design3);
   return (
     <div className="app" ref={ref}>
       <header className="chat-head">对话</header>
@@ -45,8 +54,15 @@ function Shell() {
 }
 const shell = () => document.querySelector(".app");
 
-describe("the app's shell follows the visible part for any field but the composer", () => {
-  it("keyboard up (a search box's): fixed to the visible part and marked; panned: it follows; the keyboard gone: the stylesheet's box again", async () => {
+describe.each([
+  ["kbd 0 (default, as before design 3): every field, the composer included", ""],
+  ["kbd 3: any field but the composer", "?kbd=3"],
+])("the app's shell follows the visible part — %s", (_name, search) => {
+  beforeEach(() => {
+    startKbdFlags(search, memoryStorage());
+  });
+
+  it("keyboard up: fixed to the visible part and marked; panned: it follows; the keyboard gone: the stylesheet's box again", async () => {
     render(<Shell />);
     expect(shell().getAttribute("style") ?? "").toBe("");
     expect(shell().hasAttribute("data-keyboard")).toBe(false);

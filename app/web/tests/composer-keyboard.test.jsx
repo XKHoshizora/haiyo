@@ -7,7 +7,9 @@
 import React, { useRef, useState } from "react";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { LIFT_DEADLINE_MS, TAP_MAX_MS, TAP_SLOP_PX, composerKeyboardState, resetComposerKeyboard, useComposerKeyboard, useShellFrame } from "../src/ui/composerKeyboard.js";
+import { readFileSync } from "node:fs";
+import { LIFT_DEADLINE_MS, LIFT_FALLBACK_MS, TAP_MAX_MS, TAP_SLOP_PX, composerKeyboardState, resetComposerKeyboard, useComposerKeyboard, useShellFrame } from "../src/ui/composerKeyboard.js";
+import { NO_LIFT, liftLeft } from "./kbd-helpers.js";
 
 let vv;
 const listeners = {};
@@ -507,12 +509,15 @@ describe("follow-up 2: in the shell that resizes its web view the padding goes i
     expect(shell().hasAttribute("data-keyboard")).toBe(false);
     rootResized(538);
     expect(shell().hasAttribute("data-keyboard"), "the padding goes in the frame the short layout first paints").toBe(true);
+    // The frame is never taller than the root (the visual viewport still says 874): the root's height, at top 0.
+    expect(shell().style.height).toBe("538px");
     // (innerHeight and the visual viewport follow later: nothing changes then.)
     setLayout(538);
     vv.height = 538;
     await fire("resize");
     expect(shell().hasAttribute("data-keyboard")).toBe(true);
-    expect(shell().style.position, "the layout is the visible part: nothing framed").toBe("");
+    expect(shell().style.top).toBe("0px");
+    expect(shell().style.height, "the layout is the visible part: the same height").toBe("538px");
     // The keyboard dismissed with the focus kept: the layout and the visual viewport back to 874.
     rootResized(874);
     setLayout(874);
@@ -557,7 +562,7 @@ describe("HARDEN the opening gesture's edges", () => {
 });
 
 describe("where the layout itself resizes (a web view sized to the keyboard, Android resizes-content, a desktop)", () => {
-  it("no frame by arithmetic, the padding dropped; after such a cycle the lift is skipped, after an iOS-like one it is back", async () => {
+  it("the frame is the (shrunk) layout's height at top 0, the padding dropped; after such a cycle the lift is skipped, after an iOS-like one it is back", async () => {
     mount();
     await frame();
     tap();
@@ -565,8 +570,8 @@ describe("where the layout itself resizes (a web view sized to the keyboard, And
     setLayout(538);
     vv.height = 538;
     await fire("resize");
-    expect(shell().style.position).toBe("");
-    expect(shell().hasAttribute("data-frame")).toBe(false);
+    expect(shell().style.top).toBe("0px");
+    expect(shell().style.height).toBe("538px");
     expect(shell().hasAttribute("data-keyboard")).toBe(true);
     expect(lifted()).toBe(false);
     act(() => outside().focus());
@@ -585,15 +590,225 @@ describe("where the layout itself resizes (a web view sized to the keyboard, And
     expect(lifted()).toBe(true);
   });
 
-  it("a desktop: nothing is written at all", async () => {
+  it("a desktop: the frame is the whole window (the stylesheet's box, written), no padding dropped; gone with the focus", async () => {
     setLayout(860, 1280);
     Object.assign(vv, { width: 1280, height: 860 });
     mount();
     act(() => field().focus());
     await frame();
-    expect(shell().getAttribute("style") ?? "").toBe("");
+    expect(shell().style.top).toBe("0px");
+    expect(shell().style.width).toBe("1280px");
+    expect(shell().style.height).toBe("860px");
     expect(shell().hasAttribute("data-keyboard")).toBe(false);
     act(() => field().blur());
+    expect(shell().getAttribute("style") ?? "").toBe("");
     expect(composerKeyboardState().lastCycle).toBeNull();
+  });
+});
+
+// ───────── the dark re-land (2026-12-05: on the owner's iPhone, a 9-key Chinese keyboard with an extra toolbar row, the shell was never shortened)
+
+describe("dark re-land, item 3: the frame follows visualViewport.height for as long as the composer has the focus — every event, any size", () => {
+  it("(a) no time window: a resize long after the focus (5s; past the lift's deadline and the fallback's moment) is followed", async () => {
+    mount();
+    await frame();
+    // A focus with no touch (no lift, no net: no fallback either).
+    act(() => field().focus());
+    await frame();
+    act(() => vi.advanceTimersByTime(5000));
+    await keyboard(336);
+    expect(shell().style.top).toBe("0px");
+    expect(shell().style.height).toBe("538px");
+    expect(shell().hasAttribute("data-keyboard")).toBe(true);
+  });
+
+  it("(b) not only the first resize: each of a run of resizes (a keyboard that grows a toolbar row, changes, shrinks) is the shell's height", async () => {
+    mount();
+    await frame();
+    tap();
+    for (const height of [538, 494, 450, 538, 600, 520, 874 - 1, 494]) {
+      vv.height = height;
+      await fire("resize");
+      expect(shell().style.height, `visible ${height}`).toBe(`${height}px`);
+      expect(shell().style.top).toBe("0px");
+    }
+  });
+
+  it("(c) no threshold for the frame: a shrink of half a pixel, of 14px (smaller than KEYBOARD_MIN_PX) is written", async () => {
+    mount();
+    await frame();
+    act(() => field().focus());
+    for (const height of [873.5, 860, 800]) {
+      vv.height = height;
+      await fire("resize");
+      expect(shell().style.height).toBe(`${height}px`);
+    }
+  });
+});
+
+describe("dark re-land, item 4: LIFT_FALLBACK_MS after the focus, nothing shrank and no key — the reveal goes back to WebKit for this session", () => {
+  let intoView;
+  beforeEach(() => {
+    intoView = vi.fn();
+    Element.prototype.scrollIntoView = intoView;
+  });
+  afterEach(() => {
+    delete Element.prototype.scrollIntoView;
+  });
+
+  it("the lift gone, the field refocused in place (the session and its selection kept), scrollIntoView({block: 'end'}); the net suspended, the old follow-the-viewport frame", async () => {
+    expect(LIFT_FALLBACK_MS).toBe(1200);
+    mount();
+    await frame();
+    tap();
+    expect(lifted()).toBe(true);
+    const blurs = vi.fn();
+    field().addEventListener("blur", blurs);
+    act(() => vi.advanceTimersByTime(LIFT_FALLBACK_MS - 1));
+    expect(intoView).not.toHaveBeenCalled();
+    expect(composerKeyboardState().fallback).toBe(false);
+    act(() => vi.advanceTimersByTime(1));
+    expect(composerKeyboardState()).toMatchObject({ session: true, fallback: true, lifted: false });
+    expect(liftLeft(field())).toEqual(NO_LIFT);
+    expect(blurs, "a blur and a focus of the same field, in one task").toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(field());
+    expect(field().selectionStart).toBe(field().value.length);
+    expect(intoView).toHaveBeenCalledWith({ block: "end", inline: "nearest" });
+    // WebKit reveals the field now (it pans the page): not scrolled back, and the shell follows the visible part as before design 3.
+    window.scrollTo.mockClear();
+    vv.offsetTop = 300;
+    await fire("scroll");
+    expect(window.scrollTo).not.toHaveBeenCalled();
+    expect(shell().style.top).toBe("300px");
+    expect(shell().getAttribute("data-reveal-resets")).toBeNull();
+  });
+
+  it("a shrink that comes later after all: the frame is written at top 0, the document scrolled back (counted), and the session goes on as design 3", async () => {
+    mount();
+    await frame();
+    tap();
+    act(() => vi.advanceTimersByTime(LIFT_FALLBACK_MS));
+    vv.offsetTop = 300;
+    await fire("scroll");
+    window.scrollTo.mockClear();
+    await keyboard(336, 300);
+    expect(composerKeyboardState().fallback).toBe(false);
+    expect(window.scrollTo).toHaveBeenCalledWith(0, 0);
+    expect(shell().getAttribute("data-reveal-resets")).toBe("1");
+    expect(shell().style.top).toBe("0px");
+    expect(shell().style.height).toBe("538px");
+    // Design 3's net again: a reveal is scrolled back.
+    window.scrollTo.mockClear();
+    vv.offsetTop = 120;
+    await fire("scroll");
+    expect(window.scrollTo).toHaveBeenCalledWith(0, 0);
+  });
+
+  it("no fallback: a key typed; an input with no keydown (a third-party keyboard); any shrink, however small; a focus with no lift and nothing undone", async () => {
+    const run = async (during) => {
+      mount();
+      await frame();
+      await during();
+      act(() => vi.advanceTimersByTime(LIFT_FALLBACK_MS + 50));
+      const out = { fallback: composerKeyboardState().fallback, intoView: intoView.mock.calls.length };
+      act(() => outside().focus());
+      cleanup();
+      resetComposerKeyboard();
+      intoView.mockClear();
+      vv.height = 874;
+      return out;
+    };
+    const none = { fallback: false, intoView: 0 };
+    expect(await run(async () => tap() && act(() => void field().dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }))))).toEqual(none);
+    expect(await run(async () => tap() && act(() => void field().dispatchEvent(new Event("input", { bubbles: true }))))).toEqual(none);
+    expect(
+      await run(async () => {
+        tap();
+        vv.height = 873;
+        await fire("resize");
+      }),
+    ).toEqual(none);
+    expect(await run(async () => act(() => field().focus()))).toEqual(none);
+    // (And the fallback itself, for comparison, with the same harness.)
+    expect(await run(async () => tap())).toEqual({ fallback: true, intoView: 1 });
+  });
+});
+
+describe("dark re-land, item 5: a page zoomed at the tap is WebKit's; no exit path leaves the textarea transformed or transparent", () => {
+  /** The stylesheet's lift rule itself, so that a computed style can show what it would paint. */
+  const liftCss = () => {
+    const css = readFileSync("src/styles.css", "utf8");
+    const rule = css.split("\n").find((l) => l.startsWith(".composer textarea[data-lifted]"));
+    const style = document.createElement("style");
+    style.textContent = rule;
+    document.head.appendChild(style);
+    return style;
+  };
+  let sheet;
+  beforeEach(() => {
+    sheet = liftCss();
+    Element.prototype.scrollIntoView = vi.fn();
+  });
+  afterEach(() => {
+    sheet.remove();
+    delete Element.prototype.scrollIntoView;
+  });
+
+  it("zoomed at the tap: never lifted, never framed (any resize, the zoom gone later), no net, no fallback", async () => {
+    vv.scale = 2;
+    mount();
+    await frame();
+    tap();
+    expect(lifted()).toBe(false);
+    // The platform's own click focuses it.
+    act(() => field().focus());
+    await keyboard(336);
+    expect(shell().getAttribute("style") ?? "").toBe("");
+    vv.offsetTop = 200;
+    window.scrollTo.mockClear();
+    await fire("scroll");
+    expect(window.scrollTo).not.toHaveBeenCalled();
+    vv.scale = 1;
+    await keyboard(336);
+    expect(shell().getAttribute("style") ?? "", "the zoom gone within the session: still WebKit's").toBe("");
+    act(() => vi.advanceTimersByTime(LIFT_FALLBACK_MS));
+    expect(composerKeyboardState().fallback).toBe(false);
+    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
+    expect(liftLeft(field())).toEqual(NO_LIFT);
+  });
+
+  it("the check sees a lift: transformed and transparent while lifted", async () => {
+    mount();
+    await frame();
+    tap();
+    const left = liftLeft(field());
+    expect(left.lifted).toBe(true);
+    expect(left.opacity).toBe("0");
+    expect(left.transform).not.toBe("");
+  });
+
+  it.each([
+    ["blur", async () => act(() => outside().focus())],
+    ["a route change (the conversation)", async ({ rerender }) => rerender(<Chat resetKey="c2" />)],
+    ["unmount", async ({ unmount }) => unmount()],
+    [
+      "rotation",
+      async () => {
+        setLayout(402, 874);
+        Object.assign(vv, { width: 874, height: 402 });
+        await fire("resize");
+      },
+    ],
+    ["the deadline", async () => act(() => vi.advanceTimersByTime(LIFT_DEADLINE_MS))],
+    ["the fallback", async () => act(() => vi.advanceTimersByTime(LIFT_FALLBACK_MS))],
+  ])("%s: no transform, no opacity, no lift left on the textarea", async (_name, exit) => {
+    const out = mount();
+    await frame();
+    tap();
+    const el = field();
+    expect(el.hasAttribute("data-lifted")).toBe(true);
+    await exit(out);
+    expect(liftLeft(el)).toEqual(NO_LIFT);
+    expect(composerKeyboardState().lifted).toBe(false);
   });
 });

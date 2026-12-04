@@ -15,7 +15,15 @@ import { Smile, Image, Paperclip, AtSign, X, FileText } from "../icons.js";
 import { useCoarsePointer } from "../ui/pointer.js";
 import { useComposerKeyboard } from "../ui/composerKeyboard.js";
 import { useAbove } from "../ui/abovePlacement.js";
+import { kbdMode } from "../ui/kbdFlags.js";
 import "../styles/staging.css";
+
+/** The composer's own focus calls: `preventScroll` with design 3 (`?kbd=3`: the keyboard never scrolls the document), plain as before it (the default). */
+const focusField = (el) => {
+  if (!el) return;
+  if (kbdMode() === 3) el.focus({ preventScroll: true });
+  else el.focus();
+};
 
 const EMOJI = {
   "表情": ["😀","😄","😁","😊","🥰","😍","🤩","😎","🤔","🤗","😂","🤣","🥹","😅","😉","😋","😴","😭","😮","😱","😤","🥳","🫡","🤖"],
@@ -206,14 +214,14 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
       removals: [],
     });
     caretAfter.current = shift + refill.text.length;
-    inputRef.current?.focus({ preventScroll: true });
+    focusField(inputRef.current);
   }, [refill?.n]);
   // A message chosen to reply to here puts the caret in the box (not a quote found again on coming back to the conversation).
   const quoted = useRef({ convId: conv.id, seq: quoteSeq });
   useEffect(() => {
     const was = quoted.current;
     quoted.current = { convId: conv.id, seq: quoteSeq };
-    if (was.convId === conv.id && quoteSeq !== null && quoteSeq !== was.seq) inputRef.current?.focus({ preventScroll: true });
+    if (was.convId === conv.id && quoteSeq !== null && quoteSeq !== was.seq) focusField(inputRef.current);
   }, [conv.id, quoteSeq]);
   // What the live region says of the chips: what a pick or a drop staged (`said`, the chat's), the line of the staging (more than
   // a message may carry, a refused album given back), and each chip whose upload failed — never on coming back to a conversation.
@@ -269,13 +277,16 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     }
     detect(el.value, el.selectionStart, el.selectionEnd);
   };
-  // The on-screen keyboard (ui/composerKeyboard.js): the opening tap focuses this one field where the keyboard will not cover it, and the shell keeps its
-  // top while its height follows the visible part. The platform's own click of that tap lands beside the lifted field, so the caret is settled here, as
-  // the click would have (a draft ending in `@…` opens the @ list: fix round 1, #1). Every focus the composer gives itself is `preventScroll`.
-  useComposerKeyboard(inputRef, rootRef, { enabled: !disabled, resetKey: conv.id, onOpen: (el) => settleCaret(el) });
-  // The pickers stand above their anchors, under the header (ui/abovePlacement.js: the footer scrolls what does not fit, so they are not drawn inside it).
-  useAbove(emojiPicker, emojiAnchor, emojiOpen && !disabled, category);
-  useAbove(mentionPicker, inputBox, Boolean(mention) && !disabled, `${matches.length}:${full}`);
+  // Design 3 is dark (ui/kbdFlags.js, `?kbd=3`); by default the composer is as before it: another field on the follow-the-viewport path, its pickers
+  // absolute above the footer, 发送 `disabled`.
+  const design3 = kbdMode() === 3;
+  // With design 3, the on-screen keyboard (ui/composerKeyboard.js): the opening tap focuses this one field where the keyboard will not cover it, and the
+  // shell keeps its top while its height follows the visible part. The platform's own click of that tap lands beside the lifted field, so the caret is
+  // settled here, as the click would have (a draft ending in `@…` opens the @ list: fix round 1, #1). Every focus the composer gives itself is `preventScroll`.
+  useComposerKeyboard(inputRef, rootRef, { enabled: design3 && !disabled, resetKey: conv.id, onOpen: (el) => settleCaret(el) });
+  // With design 3 the pickers stand above their anchors, under the header (ui/abovePlacement.js: the footer scrolls what does not fit, so they are not drawn inside it).
+  useAbove(emojiPicker, emojiAnchor, design3 && emojiOpen && !disabled, category);
+  useAbove(mentionPicker, inputBox, design3 && Boolean(mention) && !disabled, `${matches.length}:${full}`);
 
   /**
    * The box's text became `value` (by the browser, or by the composer itself): `afterEdit`; `inputType` the browser's
@@ -306,7 +317,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     const el = inputRef.current;
     selection.current = { start: range.start, end: range.end };
     if (el && typeof document.execCommand === "function") {
-      el.focus({ preventScroll: true });
+      focusField(el);
       el.setSelectionRange(range.start, range.end);
       let done = false;
       try {
@@ -319,7 +330,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     const value = current.current.text.slice(0, range.start) + snippet + current.current.text.slice(range.end);
     changed(value);
     caretAfter.current = range.start + snippet.length;
-    requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+    requestAnimationFrame(() => focusField(inputRef.current));
   };
   const replace = (snippet, range=selection.current) => {
     if(disabled) return;
@@ -339,7 +350,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     insert(prefix, range);
     const cursor=range.start+prefix.length;
     detect(current.current.text,cursor); setEmojiOpen(false);
-    requestAnimationFrame(()=>{inputRef.current?.focus({ preventScroll: true });inputRef.current?.setSelectionRange(cursor,cursor);});
+    requestAnimationFrame(()=>{focusField(inputRef.current);inputRef.current?.setSelectionRange(cursor,cursor);});
   };
   const send = () => {
     if(!canSend) return;
@@ -457,9 +468,12 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
         <ul className="sr-only" id={tagsId}>{tags.map(t=><li key={`${t.start}:${t.id}`}>{`提到 ${mentionName(text.slice(t.start,t.start+t.length))}`}</li>)}</ul>
         <p className="sr-only" aria-live="polite"><span key={told.n}>{told.text}</span></p>
       </div>
-      {/* Unavailable as `aria-disabled` (a screen reader hears it so), not `disabled`: a disabled button gets no mousedown, and Safari's press on it
-          blurred the field and closed the keyboard; its press is held by the footer's guard (ui/composerKeyboard.js), its click refused by `send`. */}
-      <Btn variant="primary" className="send" aria-disabled={!canSend || undefined} reason={block?.text ?? sendNote ?? chipsHold} onClick={()=>send()}>发送</Btn>
+      {/* With design 3 unavailable as `aria-disabled` (a screen reader hears it so), not `disabled`: a disabled button gets no mousedown, and Safari's press
+          on it blurred the field and closed the keyboard; its press is held by the footer's guard (ui/composerKeyboard.js), its click refused by `send`.
+          As before design 3 (the default) `disabled`. */}
+      {design3
+        ? <Btn variant="primary" className="send" aria-disabled={!canSend || undefined} reason={block?.text ?? sendNote ?? chipsHold} onClick={()=>send()}>发送</Btn>
+        : <Btn variant="primary" className="send" disabled={!canSend} reason={block?.text ?? sendNote ?? chipsHold} onClick={()=>send()}>发送</Btn>}
     </div>
     {chipsHold && <p className="composer-hint">{chipsHold}</p>}
     {staged?.notice && <p className="composer-hint">{staged.notice.text}</p>}
@@ -496,12 +510,12 @@ function StagedChips({ conv, items, inputRef }) {
     const next = focusNext.current;
     if (next === null) return;
     focusNext.current = null;
-    (row.current?.querySelector(`[data-chip="${CSS.escape(next)}"] .staging-remove`) ?? inputRef.current)?.focus({ preventScroll: true });
+    focusField(row.current?.querySelector(`[data-chip="${CSS.escape(next)}"] .staging-remove`) ?? inputRef.current);
   });
   const remove = (key) => {
     const next = items[items.findIndex((i) => i.key === key) + 1]?.key ?? null;
     // (After the last chip the row goes with it: the box takes the focus now.)
-    if (next === null) inputRef.current?.focus({ preventScroll: true });
+    if (next === null) focusField(inputRef.current);
     focusNext.current = next;
     actions.unstage(conv.id, key);
   };
