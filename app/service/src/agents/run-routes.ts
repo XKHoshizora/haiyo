@@ -7,7 +7,7 @@ import { uuidParam } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
 import { modelRouteOf } from "../models/resolve.ts";
 import { readOwnedAgent } from "./store.ts";
-import { dismissRun, groupRuns, haltAgents, latestRun, ownedAgentOf, retryRun, stopRun, toWireRun, wireRunSchema } from "./runs.ts";
+import { dismissRun, groupRuns, haltAgents, latestRun, ownedAgentOf, retryRun, stopRun, toWireRun, wireRunSchema, withRefusedRoutes } from "./runs.ts";
 
 const empty = z.object({});
 const idParams = z.object({ id: uuidParam });
@@ -45,6 +45,7 @@ export function registerRunRoutes(app: FastifyInstance, { readLimit }: { readLim
       // A failure the owner dismissed is no longer shown. One shown is retryable by the Agent's model as it is now.
       if (!run || (run.status === "failed" && run.dismissed_at !== null)) return { run: null };
       const agent = run.status === "failed" ? await readOwnedAgent(db, me.id, agentId) : null;
+      await withRefusedRoutes(db, [run]);
       return { run: toWireRun(run, agent ? await modelRouteOf(db, config, agent) : undefined) };
     },
   );

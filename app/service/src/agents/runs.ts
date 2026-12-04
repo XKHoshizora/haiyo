@@ -135,12 +135,28 @@ export interface RunRow {
   tellable?: boolean | null;
   /** With `tellable` true: the moment it stops (its whisper is a day old), for the wire's `retryableUntil`. */
   tellable_until?: Date | null;
-  /** The route its call was admitted on (models/resolve.ts `routeOf`); null when it was never admitted. Never on the wire. */
+  /**
+   * The route its call was admitted on (models/resolve.ts `routeOf`); null when it was never admitted. Read only for a run refused
+   * `model_refused` (`withRefusedRoutes`), the one whose `retryable` turns on it; never on the wire.
+   */
   route?: string | null;
 }
 
 /** Columns of `agent_runs r` in the shape of `RunRow`. */
-export const RUN_COLUMNS = "r.id, r.status, r.error, r.resets_at, r.dismissed_at, r.route";
+export const RUN_COLUMNS = "r.id, r.status, r.error, r.resets_at, r.dismissed_at";
+
+/**
+ * Each failed one of `rows` refused `model_refused` gets its `route` (`RunRow.route`), in place: so `retryable` can tell whether the
+ * Agent's route now is the one refused. One statement, and only when there is such a run (no other read changes); others are left as
+ * they are.
+ */
+export async function withRefusedRoutes<R extends RunRow>(q: Queryable, rows: readonly R[]): Promise<readonly R[]> {
+  const refused = rows.filter((r) => r.status === "failed" && r.error === "model_refused" && r.route === undefined);
+  if (refused.length === 0) return rows;
+  const found = await q.query<{ id: string; route: string | null }>("select id, route from agent_runs where id = any($1::uuid[])", [refused.map((r) => r.id)]);
+  for (const r of refused) r.route = found.rows.find((f) => f.id === r.id)?.route ?? null;
+  return rows;
+}
 
 /**
  * `retryable`: by its one rule (`retryable`, with the Agent's model's route as `modelRoutes` gives it, where known), never for a run
@@ -234,6 +250,7 @@ export async function groupRuns(q: Queryable, readerId: string, conversationId: 
   const mine = rows.filter((row) => row.owner_id === readerId);
   const usable = new Map(mine.map((row, i) => [row.agent_id, i]));
   const now = await modelRoutes(q, config, readerId, mine.map(agentModelOf));
+  await withRefusedRoutes(q, mine);
   // The reader's own failed told replies: offered 重试 only while their whispers may be told again (THE rule).
   await withTellable(q, mine.filter((row) => row.status === "failed"), config.whispers.elsewhereTtlHours);
   const entries: GroupRunEntry[] = [];

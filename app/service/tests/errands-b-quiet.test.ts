@@ -229,6 +229,11 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     "fix round 4, item 7: the social switch's cleanup says in its first look whether a queued run there serves an errand",
   ],
   [" and r.status = ? and ($2::boolean or r.errand_id is null) returning", " and r.status = ? returning", "fix round 4, item 7: an errand run the cleanup did not look for is left queued"],
+  [
+    "admitted_at = $8, route = $9 where id = $1",
+    "admitted_at = $8 where id = $1",
+    "provider protocols T4 fix round 2: the admission's update also records the route the run is called on (metering/admit.ts `admitRun`, agent_runs.route) — no statement more, no lock more",
+  ],
 ];
 // Integration part 2, seam 7 (measured on the integrated tree, both lanes merged, 2026-11-29): the eight scenarios make exactly 070c83b's
 // statements, locks and shapes with no entry more — lane A's rewordings (A10's `notReport`, A13a's endings select, A13b's `mine`, fix round
