@@ -241,8 +241,8 @@ let started = false;
  */
 export function startShell() {
   if (!inShell()) return Promise.resolve(null);
-  // (Before the first render: with design 3 the stylesheet sizes the app to the web view's root there, styles.css `html[data-kbd="3"][data-shell] .app`;
-  // as before design 3, the default, nothing reads it.)
+  // (Before the first render: in the "plain" and "design3" keyboard modes the stylesheet sizes the app to the web view's root there, styles.css
+  // `html[data-kbd][data-shell] .app`; the mode itself is decided by ui/kbdFlags.js, from `hello`'s build.)
   document.documentElement.setAttribute("data-shell", "");
   if (!started) {
     started = true;

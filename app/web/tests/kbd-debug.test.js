@@ -4,6 +4,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readout, startKbdDebug } from "../src/ui/kbdDebug.js";
 import { resetComposerKeyboard } from "../src/ui/composerKeyboard.js";
+import { resetKbdFlags, startKbdFlags } from "../src/ui/kbdFlags.js";
+import { memoryStorage } from "./kbd-helpers.js";
+
+/** The readout for the mode `search` asks for (`?kbd=3`, or "" for jsdom's own UA: old, auto). */
+const startFor = (search) => {
+  startKbdFlags(search, memoryStorage());
+  return startKbdDebug();
+};
 
 let vv;
 const listeners = {};
@@ -35,6 +43,7 @@ afterEach(() => {
   stop = () => {};
   delete window.visualViewport;
   resetComposerKeyboard();
+  resetKbdFlags();
   vi.useRealTimers();
   vi.restoreAllMocks();
   document.body.innerHTML = "";
@@ -47,7 +56,7 @@ describe("the keyboard readout", () => {
   it("a fixed box at the end of the body, above everything, takes no pointer, hidden from assistive tech; it moves no focus", () => {
     const field = document.querySelector("textarea");
     field.focus();
-    stop = startKbdDebug(0);
+    stop = startFor("");
     expect(document.activeElement).toBe(field);
     expect(document.body.lastElementChild).toBe(box());
     expect(box().style.position).toBe("fixed");
@@ -56,7 +65,7 @@ describe("the keyboard readout", () => {
     expect(box().getAttribute("aria-hidden")).toBe("true");
     expect(document.querySelector("#root").contains(box())).toBe(false);
     // Once per page.
-    startKbdDebug(0);
+    startKbdDebug();
     expect(document.querySelectorAll("[data-kbd-debug]")).toHaveLength(1);
   });
 
@@ -66,9 +75,9 @@ describe("the keyboard readout", () => {
     app.setAttribute("data-keyboard", "");
     app.style.height = "538px";
     Object.assign(vv, { height: 538, offsetTop: 12.5 });
-    stop = startKbdDebug(3);
+    stop = startFor("?kbd=3");
     expect(lines()).toEqual([
-      "kbd 3",
+      "kbd design3 forced",
       "vv 538.0 12.5 1.00",
       `ih 874 ch ${document.documentElement.clientHeight} sy 0.0`,
       "ta 790.3 854.3",
@@ -79,22 +88,33 @@ describe("the keyboard readout", () => {
     ]);
     expect(box().textContent).not.toMatch(/秘密|secret|12345/);
     // Every token is a number, "-", or one of the readout's own words.
-    const own = new Set(["kbd", "vv", "ih", "ch", "sy", "ta", "lift", "cyc", "fb", "frm", "kb", "net", "t", "rz", "-", "visual", "layout"]);
+    const own = new Set(["kbd", "plain", "design3", "old", "auto", "forced", "vv", "ih", "ch", "sy", "ta", "lift", "cyc", "fb", "frm", "kb", "net", "t", "rz", "-", "visual", "layout"]);
     for (const token of box().textContent.split(/\s+/)) expect(own.has(token) || /^-?\d+(\.\d+)?$/.test(token), token).toBe(true);
     stop();
-    stop = startKbdDebug(0);
-    expect(lines()[0]).toBe("kbd 0");
+    stop = startFor("");
+    expect(lines()[0]).toBe("kbd old auto");
+  });
+
+  it("the first line follows a mode set late (our shell's hello after startup): kbd old auto, then kbd plain auto", async () => {
+    let answer;
+    startKbdFlags("", memoryStorage(), { inShell: () => true, hello: () => new Promise((done) => (answer = done)) });
+    stop = startKbdDebug();
+    expect(lines()[0]).toBe("kbd old auto");
+    answer({ build: "4" });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(lines()[0]).toBe("kbd plain auto");
   });
 
   it("at the visible part's corner: a panned page carries it along (a transform: no layout)", () => {
-    stop = startKbdDebug(0);
+    stop = startFor("");
     vv.offsetTop = 336;
     fire("scroll");
     expect(box().style.transform).toBe("translate(0px, 336px)");
   });
 
   it("visualViewport resizes counted since the last focusin; ms since that focusin; updated every frame while a field has the focus, not after", () => {
-    stop = startKbdDebug(3);
+    stop = startFor("?kbd=3");
     const field = document.querySelector("textarea");
     field.focus();
     expect(lines()[7]).toBe("t 0 rz 0");
@@ -120,7 +140,7 @@ describe("the keyboard readout", () => {
   });
 
   it("stop: the box and its listeners go", () => {
-    stop = startKbdDebug(0);
+    stop = startFor("");
     stop();
     stop = () => {};
     expect(box()).toBeNull();

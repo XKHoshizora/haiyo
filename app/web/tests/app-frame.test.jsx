@@ -43,7 +43,7 @@ const fire = async (type) => {
 /** AppShell.jsx's wiring of the shell, by the mode read at startup. */
 function Shell() {
   const ref = useRef(null);
-  const design3 = kbdMode() === 3;
+  const design3 = kbdMode() === "design3";
   useShellFrame(ref, { enabled: design3 });
   useVisibleLayer(ref, screenFrameFor, !design3);
   return (
@@ -55,8 +55,8 @@ function Shell() {
 const shell = () => document.querySelector(".app");
 
 describe.each([
-  ["kbd 0 (default, as before design 3): every field, the composer included", ""],
-  ["kbd 3: any field but the composer", "?kbd=3"],
+  ["old (jsdom's own UA: not iOS Safari; as before design 3): every field, the composer included", ""],
+  ["design3 (?kbd=3): any field but the composer", "?kbd=3"],
 ])("the app's shell follows the visible part — %s", (_name, search) => {
   beforeEach(() => {
     startKbdFlags(search, memoryStorage());

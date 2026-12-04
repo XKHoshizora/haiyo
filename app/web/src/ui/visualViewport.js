@@ -60,7 +60,7 @@ export function sheetFrameFor(vv, windowHeight, natural = null) {
 }
 
 /**
- * The app's own frame (the shell, `.app`) for the visible part `vv`: for every field as before design 3 (the default), and with `?kbd=3` while a field
+ * The app's own frame (the shell, `.app`) for the visible part `vv`: for every field in the "old" keyboard mode (ui/kbdFlags.js), and in "design3" while a field
  * OTHER than the chat's composer has the focus (the composer's is then `composerFrameFor`, ui/composerKeyboard.js): the keyboard's frame (`frameFor`) when the page is not zoomed, `null` otherwise. On iOS the keyboard shrinks
  * the visual viewport and not the layout one, and Safari pans the visible part down to the focused field; fixed to the visible part (its top at `offsetTop`,
  * its height the visible height) the shell's first row stays on screen. `keyboard`: the visible part is shorter than the window (no home indicator stands on
@@ -165,9 +165,9 @@ export function writeFrame(el, style, written = null) {
  * Keeps the element `ref` points at on the visible part: its style is written directly at each visual-viewport `resize` and `scroll` (not through
  * React state: a state update per scroll event renders a frame late on iOS, where the viewport moves while the person drags), `data-frame` marks it
  * while it differs from the window (`data-keyboard` too while the style says `keyboard`), and the properties go again when the visible part is the
- * whole window. `styleFor(vv, windowHeight)`: the style — `layerStyleFor` for a layer, `screenFrameFor` for the app's shell (as before design 3; with
- * `?kbd=3` the shell has its own hook, ui/composerKeyboard.js `useShellFrame`). The events of a frame (the visual viewport's resize and scroll come in pairs, the window's own too) are gathered into one write just
- * before the next paint, and a frame equal to the one written is not written again (`writeFrame`). `enabled` false: nothing (the shell with `?kbd=3`).
+ * whole window. `styleFor(vv, windowHeight)`: the style — `layerStyleFor` for a layer, `screenFrameFor` for the app's shell (the "old" keyboard mode; in
+ * "design3" the shell has its own hook, ui/composerKeyboard.js `useShellFrame`, in "plain" ui/plainShell.js). The events of a frame (the visual viewport's resize and scroll come in pairs, the window's own too) are gathered into one write just
+ * before the next paint, and a frame equal to the one written is not written again (`writeFrame`). `enabled` false: nothing (the shell in another mode).
  */
 export function useVisibleLayer(ref, styleFor = layerStyleFor, enabled = true) {
   useEffect(() => {

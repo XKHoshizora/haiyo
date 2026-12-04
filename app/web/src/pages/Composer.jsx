@@ -15,13 +15,13 @@ import { Smile, Image, Paperclip, AtSign, X, FileText } from "../icons.js";
 import { useCoarsePointer } from "../ui/pointer.js";
 import { useComposerKeyboard } from "../ui/composerKeyboard.js";
 import { useAbove } from "../ui/abovePlacement.js";
-import { kbdMode } from "../ui/kbdFlags.js";
+import { kbdMode, useKbdMode } from "../ui/kbdFlags.js";
 import "../styles/staging.css";
 
-/** The composer's own focus calls: `preventScroll` with design 3 (`?kbd=3`: the keyboard never scrolls the document), plain as before it (the default). */
+/** The composer's own focus calls: `preventScroll` in design 3 (ui/kbdFlags.js: the keyboard never scrolls the document), plain in the other modes. */
 const focusField = (el) => {
   if (!el) return;
-  if (kbdMode() === 3) el.focus({ preventScroll: true });
+  if (kbdMode() === "design3") el.focus({ preventScroll: true });
   else el.focus();
 };
 
@@ -277,9 +277,9 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     }
     detect(el.value, el.selectionStart, el.selectionEnd);
   };
-  // Design 3 is dark (ui/kbdFlags.js, `?kbd=3`); by default the composer is as before it: another field on the follow-the-viewport path, its pickers
-  // absolute above the footer, 发送 `disabled`.
-  const design3 = kbdMode() === 3;
+  // Design 3 is iOS Safari's keyboard mode (ui/kbdFlags.js); in "old" and "plain" the composer is as before it: another field, its pickers absolute above
+  // the footer, 发送 `disabled`.
+  const design3 = useKbdMode() === "design3";
   // With design 3, the on-screen keyboard (ui/composerKeyboard.js): the opening tap focuses this one field where the keyboard will not cover it, and the
   // shell keeps its top while its height follows the visible part. The platform's own click of that tap lands beside the lifted field, so the caret is
   // settled here, as the click would have (a draft ending in `@…` opens the @ list: fix round 1, #1). Every focus the composer gives itself is `preventScroll`.
@@ -470,7 +470,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
       </div>
       {/* With design 3 unavailable as `aria-disabled` (a screen reader hears it so), not `disabled`: a disabled button gets no mousedown, and Safari's press
           on it blurred the field and closed the keyboard; its press is held by the footer's guard (ui/composerKeyboard.js), its click refused by `send`.
-          As before design 3 (the default) `disabled`. */}
+          In the other modes (ui/kbdFlags.js) `disabled`, as before design 3. */}
       {design3
         ? <Btn variant="primary" className="send" aria-disabled={!canSend || undefined} reason={block?.text ?? sendNote ?? chipsHold} onClick={()=>send()}>发送</Btn>
         : <Btn variant="primary" className="send" disabled={!canSend} reason={block?.text ?? sendNote ?? chipsHold} onClick={()=>send()}>发送</Btn>}
