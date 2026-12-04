@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { boxFor, frameFor, sheetFrameFor } from "../src/ui/visualViewport.js";
+import { boxFor, frameFor, screenFrameFor, sheetFrameFor } from "../src/ui/visualViewport.js";
 
 describe("boxFor: the box a fixed layer takes to cover exactly what the person sees", () => {
   it("is nothing while the page is not zoomed and not moved (inset: 0 already does)", () => {
@@ -63,5 +63,34 @@ describe("sheetFrameFor: a bottom sheet that stands on the visible part, above t
   it("never less than a few rows, and nothing without a visual viewport (the stylesheet's own height then)", () => {
     expect(sheetFrameFor({ scale: 1, offsetLeft: 0, offsetTop: 0, width: 402, height: 200 }, 874).height).toBe(200);
     expect(sheetFrameFor(null, 874)).toBeNull();
+  });
+});
+
+describe("screenFrameFor: the app's shell is the visible part, so the iOS keyboard shortens the list and never pushes the chat's header off screen", () => {
+  const whole = { scale: 1, offsetLeft: 0, offsetTop: 0, width: 402, height: 874 };
+
+  it("is nothing while the visible part is the whole window: a desktop, Android Chrome (its layout viewport shrinks with the keyboard), no keyboard", () => {
+    expect(screenFrameFor(whole, 874)).toBeNull();
+    // Android resizes the window itself: the visible part is still all of it.
+    expect(screenFrameFor({ ...whole, height: 520 }, 520)).toBeNull();
+    expect(screenFrameFor(null, 874)).toBeNull();
+  });
+
+  it("the keyboard up (iOS: the window keeps its height, the visual viewport shrinks): as high as what is left, at its top, keyboard marked", () => {
+    expect(screenFrameFor({ ...whole, height: 520 }, 874)).toEqual({ position: "fixed", inset: "auto", left: 0, top: 0, width: 402, height: 520, keyboard: true });
+  });
+
+  it("Safari panned the visible part down to the focused field (or the page was scrolled before the focus): the frame starts where the visible part does", () => {
+    expect(screenFrameFor({ ...whole, offsetTop: 354, height: 520 }, 874)).toMatchObject({ top: 354, height: 520, keyboard: false });
+    expect(screenFrameFor({ ...whole, offsetTop: 120, height: 520 }, 874)).toMatchObject({ top: 120, height: 520, keyboard: true });
+  });
+
+  it("the keyboard changes height (the emoji keyboard, an IME's candidate bar): the frame follows it", () => {
+    expect(screenFrameFor({ ...whole, height: 476 }, 874)).toMatchObject({ top: 0, height: 476 });
+    expect(screenFrameFor({ ...whole, height: 431.5 }, 874)).toMatchObject({ top: 0, height: 431.5 });
+  });
+
+  it("a pinch-zoomed page is the person's own zoom: nothing (the whole app is never counter-scaled)", () => {
+    expect(screenFrameFor({ ...whole, scale: 2, offsetLeft: 100, offsetTop: 200, width: 201, height: 437 }, 874)).toBeNull();
   });
 });
