@@ -443,10 +443,11 @@ test("a stranger cannot open someone's Agent conversation by its address: the sa
 test("a refusal of 创建 Agent pressed with the form scrolled to its top is brought into view, wholly above the sticky bar", async ({ people }) => {
   const ann = await people.member("Ann");
   const page = ann.page;
-  // The service's refusal of a full tier, answered in place of the real create (the limit itself is not what this test is about).
+  // The service's refusal of a full tier, answered in place of the real create (the limit itself is not what this test is about), in the
+  // service's own shape: `{ error: "agent_limit" }` (api/http.js reads the code from a string `error`; anything else is 「操作没有成功」).
   await page.route("**/api/agents", (route) =>
     route.request().method() === "POST"
-      ? route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ error: { code: "agent_limit", message: "agent limit reached" } }) })
+      ? route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ error: "agent_limit" }) })
       : route.fallback(),
   );
   await goTo(page, "Agent");
@@ -461,6 +462,8 @@ test("a refusal of 创建 Agent pressed with the form scrolled to its top is bro
   await form.locator(".form-bar").getByRole("button", { name: "创建 Agent", exact: true }).click();
   const notice = scroller.locator(":scope > .notice").filter({ hasText: "上限" });
   await expect(notice).toBeVisible();
+  // Its last words (the tier's number, once the usage is read): what is measured is the notice as it stays.
+  await expect(notice).toContainText(/最多 \d+ 个/);
   await expect(notice).toBeInViewport({ ratio: 1 });
   await expect(async () => {
     const [box, bar] = [await notice.boundingBox(), await form.locator(".form-bar").boundingBox()];
