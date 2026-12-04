@@ -179,8 +179,18 @@ The web view ends where a docked keyboard begins (UIKit's keyboard layout guide)
 `innerHeight`, `clientHeight`, `svh`/`lvh` and the visual viewport all shrink together, `visualViewport.offsetTop` and
 `scrollY` stay 0, and `env(safe-area-inset-bottom)` is 0 while the keyboard is up (the web view no longer reaches the
 home indicator). With no keyboard the web view reaches the bottom edge as before. A floating or split iPad keyboard
-leaves the frame alone; a hardware keyboard on iPhone shrinks it by WebKit's form bar only (68 pt), which would
-otherwise cover the bottom of the page.
+leaves the frame alone, and so does a hardware keyboard on iPhone (there is no form bar to make room for).
+
+WebKit's form accessory bar (⌃ ⌄ ✓, a floating capsule since iOS 26) is not shown: native chat apps have none, and it
+cost the page 68 pt above every keyboard. WKWebView has no setting for it; the bar is the input accessory view of
+WebKit's content view, so `FormAccessoryBar` gives that view a run-time subclass whose `inputAccessoryView` is nil
+(the technique of the Capacitor and Cordova keyboard plugins; only the class it builds on is private, found by name,
+and if WebKit renames it the bar simply comes back and the shell logs `form-accessory-bar-kept`). The file sheet keeps
+the bar. Without it the keyboard closes when the page blurs the field (a tap on the message list does) and through the
+keyboard's own controls; measured on the iPhone 18 Pro simulator (iOS 27.2), the page is 546 pt with English
+(478 with the bar), 500 with 九宫格 pinyin (432), 538 with kana (470) and 486 with the emoji keyboard (418), and the
+composer's bottom sits on the keyboard's top. Not yet checked on iPad, where WebKit may place its form controls in the
+keyboard's shortcut bar instead.
 
 Two WebKit behaviours are kept out of the page (`WebViewHolder`, measured 2026-12-04 on iOS 27.2, chat page):
 

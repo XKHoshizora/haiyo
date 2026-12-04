@@ -72,6 +72,9 @@ final class ShellViewController: UIViewController, BridgeHost {
         #if DEBUG
         webView.isInspectable = true
         #endif
+        if !FormAccessoryBar.remove(from: webView) {
+            ShellLog.note("form-accessory-bar-kept")
+        }
         self.webView = webView
 
         cover.backgroundColor = background
