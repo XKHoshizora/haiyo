@@ -5,8 +5,8 @@
 // report reaches A as 转述, and the ending line 已办完. At 402×874 and at 360×740, touch. Written to the plan; the integration part 2
 // round did not run the browser suite (as instructed): its first run is the controller's. Integration part 5 (its first run timed out
 // typing into a conversation it had never opened): every conversation is opened from the list (`openChat`), as on a phone one pane shows
-// at a time; the four names are settled as the in-process walk settles them (`settleNames`: a name given this minute is held back from
-// matching a recipient for `nameQuarantineDays`, 7 by default); the scripted steps start only once Y's reply to 你好 is stored.
+// at a time; the four names are settled as the in-process walk settles them (`settleNames`; since 2026-12-05 no name is held back from
+// matching, so this only keeps the two walks alike); the scripted steps start only once Y's reply to 你好 is stored.
 import { test, expect } from "./support/fixtures.mjs";
 import { befriend, sendApi } from "./support/accounts.mjs";
 import { composer, messageList, openChat, sendText } from "./support/app.mjs";
@@ -63,8 +63,8 @@ for (const [size, contextOptions] of SIZES) {
       )
       .toBe(true);
     await modelStub.quiet(4_000);
-    // The four names as old as the in-process walk makes them (errands-ring1-walks `settle()`): 阿默 and 小林 given this minute are held
-    // back from matching a recipient by name (`fresh`, `nameQuarantineDays` 7) and the ask would ask back (whose) instead of starting.
+    // The four names as old as the in-process walk makes them (errands-ring1-walks `settle()`). Not needed for matching any more (the
+    // 7-day rename rule was removed 2026-12-05); kept so both walks see the same rows.
     expect(await settleNames([ann.id, bo.id, x.id, y.id])).toBe(4);
     expect((await ann.request.post("/api/memory/notes", { data: { text: ALLERGY, vault: true } })).status()).toBe(201);
 
