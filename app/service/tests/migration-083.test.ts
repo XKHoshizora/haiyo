@@ -5,6 +5,7 @@ import { befriend, signUp } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { testDatabaseUrl } from "./helpers/env.ts";
 import { useApp } from "./helpers/harness.ts";
+import { lastMigration, undoAfter } from "./helpers/migrations.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
 
 /**
@@ -17,6 +18,11 @@ const { app, db } = useApp({ env: SITE_ENV, config: SOCIAL_ON, agentWorker: fals
 const url = testDatabaseUrl();
 const sure = { quiet: true, confirmed: true } as const;
 const NAME = "083_contact_policy_friends";
+/** Takes back what was applied after 083 (none yet; the folder's), then 083 itself. */
+const undo083 = async () => {
+  await undoAfter(url, NAME);
+  await undoMigration(url, NAME, sure);
+};
 afterAll(async () => {
   await runMigrations(url, { quiet: true });
 });
@@ -35,8 +41,9 @@ const rowsOf = async (agent: string) =>
   (await db.query<{ subject_id: string; state: string; basis: string | null }>("select subject_id, state, basis from agent_contacts where agent_id = $1 order by subject_id", [agent])).rows;
 
 describe("083: an Agent's friends may use it directly", () => {
-  it("is the last migration; the column's default and the creation path both say `contacts` with no picks; its Down is declared", async () => {
-    expect(await last()).toBe(NAME);
+  it("is applied; the column's default and the creation path both say `contacts` with no picks; its Down is declared", async () => {
+    expect(await last()).toBe(lastMigration());
+    expect((await db.query("select 1 from pgmigrations where name = $1", [NAME])).rowCount).toBe(1);
     expect(DEFAULT_CONTACT_POLICY).toBe("contacts");
     expect(await columnDefault()).toBe("'contacts'::text");
     const owner = await signUp(app, "m83_new");
@@ -64,8 +71,8 @@ describe("083: an Agent's friends may use it directly", () => {
     const other = await signUp(app, "m83_other");
     await befriend(app, owner, other);
     try {
-      await undoMigration(url, NAME, sure);
-      expect(await last()).toBe("081_message_files");
+      await undo083();
+      expect(await last()).toBe("082_proposal_about");
       expect(await columnDefault()).toBe("'ask'::text");
       // The state the code before 083 leaves: three Agents on `ask` (one holding picks, as the route accepts), one `contacts` picked,
       // one `none`; a friend's and a stranger's request waiting on the first, the friend let in on the second by the owner's yes.
@@ -87,7 +94,7 @@ describe("083: an Agent's friends may use it directly", () => {
       const before = { plain: await rowsOf(plain), withPicks: await rowsOf(withPicks), messages: (await db.query("select count(*)::int n from messages")).rows[0]!.n };
 
       await runMigrations(url, { quiet: true });
-      expect(await last()).toBe(NAME);
+      expect(await last()).toBe(lastMigration());
       expect(await columnDefault()).toBe("'contacts'::text");
       // Only the `ask` nothing tells from 075's default moves; an `ask` the owner demonstrably wrote (picks saved, `contact_picked`,
       // a friend's row ended `narrowed` by a switch from `contacts`) keeps, picks and all.
@@ -110,7 +117,7 @@ describe("083: an Agent's friends may use it directly", () => {
       // A friend adding a moved Agent now is let in directly; a stranger asks (addContact's rules, unchanged).
       const fresh = await agent("m83fresh");
       await db.query("update agents set contact_policy = 'ask' where principal_id = $1", [fresh]);
-      await undoMigration(url, NAME, sure);
+      await undo083();
       await runMigrations(url, { quiet: true });
       const add = (who: typeof friend) => app.inject({ method: "POST", url: "/api/agent-contacts", headers: { cookie: who.cookie }, payload: { agentId: fresh } });
       expect((await add(friend)).json()).toMatchObject({ state: "live" });
@@ -118,7 +125,7 @@ describe("083: an Agent's friends may use it directly", () => {
 
       expect(await owedColumn()).toBe(1);
       // Down: the default goes back, the owed marks go; nobody moves back.
-      await undoMigration(url, NAME, sure);
+      await undo083();
       expect(await columnDefault()).toBe("'ask'::text");
       expect(await owedColumn()).toBe(0);
       expect([await policyOf(plain), await policyOf(fresh)]).toEqual([
@@ -128,6 +135,6 @@ describe("083: an Agent's friends may use it directly", () => {
     } finally {
       await runMigrations(url, { quiet: true });
     }
-    expect(await last()).toBe(NAME);
+    expect(await last()).toBe(lastMigration());
   }, 120_000);
 });
