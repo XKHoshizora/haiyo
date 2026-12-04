@@ -1,6 +1,7 @@
 import type http from "node:http";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createAgentPort } from "../src/agents/port-impl.ts";
+import { assertModelChoice } from "../src/agents/store.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import { createToolbox } from "../src/agents/tools/index.ts";
 import type { Config, Protocol } from "../src/config.ts";
@@ -9,6 +10,7 @@ import { createProvider, updateProvider, type ProviderModel } from "../src/provi
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
+import { backendPid, waitersBehind } from "./helpers/locks.ts";
 import { answerCanned, protocolOfPath, protocolStub, type ProtocolStub, type StubRequest } from "./helpers/models.ts";
 import { closeAllSockets } from "./helpers/ws.ts";
 
@@ -18,7 +20,9 @@ import { closeAllSockets } from "./helpers/ws.ts";
  * model on that interface (`model_refused`) ends the reply after one request — never replayed plain, never tried again by itself.
  */
 
-const { app, db } = useApp({ env: SITE_ENV, allowInsecureLocal: true, agentWorker: false });
+// Automatic retries ON, with no wait (fix round 1): a failure the system would try again is claimable at once, so "another worker pass
+// finds nothing" means no retry was queued — the 503 control below shows one is.
+const { app, db } = useApp({ env: { ...SITE_ENV, AGENTS: JSON.stringify({ autoRetryDelaysMs: [0] }) }, allowInsecureLocal: true, agentWorker: false });
 
 let stub: ProtocolStub;
 beforeAll(async () => {
@@ -164,6 +168,90 @@ describe("a reply goes through its model's interface, and a refusal there is fin
     expect(await instance().runOnce()).toBe(true);
     expect(stub.requests).toHaveLength(0);
     expect((await runsOf(s.conv)).map((r) => [r.status, r.error])).toEqual([["failed", "address_not_allowed"]]);
+  });
+
+  it("control: the same reply answered 503 (passing) IS tried again by the system — so the refusals' empty queues above mean something", async () => {
+    const s = await scene("aif_503", "anthropic");
+    stub.answer((_req, res) => {
+      res.writeHead(503, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "upstream overloaded" } }));
+    });
+    await say(s.owner, s.conv, "你好");
+    expect(await instance().runOnce()).toBe(true);
+    expect((await runsOf(s.conv)).map((r) => r.status)).toEqual(["failed", "queued"]);
+    expect(await instance().runOnce()).toBe(true);
+    expect(stub.requests).toHaveLength(2);
+  });
+
+  it("a saved key that cannot be opened, on a model no interface can call: model_gone (unavailable decides first), nothing sent", async () => {
+    const s = await scene("aif_unreadable_off");
+    const { rows } = await db.query<{ models: Array<Record<string, unknown>> }>("select models from providers where id = $1", [s.provider.id]);
+    const models = rows[0]!.models.map((m) => ({ ...m, sources: [{ address: stub.baseUrl, kind: "list", declared: ["openai_responses"] }] }));
+    await db.query("update providers set models = $2::jsonb, key_cipher = '\\x00' where id = $1", [s.provider.id, JSON.stringify(models)]);
+    await say(s.owner, s.conv, "你好");
+    expect(await instance().runOnce()).toBe(true);
+    expect(stub.requests).toHaveLength(0);
+    expect((await runsOf(s.conv)).map((r) => [r.status, r.error])).toEqual([["failed", "model_gone"]]);
+  });
+
+  it("control: a saved key that cannot be opened, on a model that can be called: provider_rejected, as before", async () => {
+    const s = await scene("aif_unreadable");
+    await db.query("update providers set key_cipher = '\\x00' where id = $1", [s.provider.id]);
+    await say(s.owner, s.conv, "你好");
+    expect(await instance().runOnce()).toBe(true);
+    expect(stub.requests).toHaveLength(0);
+    expect((await runsOf(s.conv)).map((r) => [r.status, r.error])).toEqual([["failed", "provider_rejected"]]);
+  });
+
+  it("a persona draft whose key is not for the interface's origin: 400 address_not_allowed (not provider_rejected), nothing sent", async () => {
+    const s = await scene("aif_draft_origin", "anthropic");
+    await db.query("update providers set key_origins = $2::text[] where id = $1", [s.provider.id, ["https://elsewhere.example.com"]]);
+    const r = await api(app, s.owner, "POST", "/api/agents/draft-persona", { name: "x", model: { source: "provider", providerId: s.provider.id, model: GPT } });
+    expect(r).toEqual({ status: 400, json: { error: "address_not_allowed" } });
+    expect(stub.requests).toHaveLength(0);
+  });
+
+  it("a refused run is not offered 重试, and the retry route refuses it (409 model_refused): nothing sent again", async () => {
+    const s = await scene("aif_retry", "anthropic");
+    answerBy(new Set(["anthropic"]));
+    await say(s.owner, s.conv, "你好");
+    expect(await instance().runOnce()).toBe(true);
+    const run = (await api(app, s.owner, "GET", `/api/conversations/${s.conv}/run`)).json.run;
+    expect(run).toMatchObject({ status: "failed", error: "model_refused", retryable: false });
+    const runId = (await db.query<{ id: string }>("select id from agent_runs where conversation_id = $1 and purpose = 'reply'", [s.conv])).rows[0]!.id;
+    expect(await api(app, s.owner, "POST", `/api/conversations/${s.conv}/runs/retry`, { runId })).toEqual({ status: 409, json: { error: "model_refused" } });
+    expect(await instance().runOnce()).toBe(false);
+    expect(stub.requests).toHaveLength(1);
+  });
+
+  it("an Agent save that waits behind an edit removing its model's only declared interface sees the edit: 400, not a save on an unavailable model", async () => {
+    const s = await scene("aif_race");
+    const { rows } = await db.query<{ models: Array<Record<string, unknown>> }>("select models from providers where id = $1", [s.provider.id]);
+    const models = rows[0]!.models.map((m) => ({ ...m, sources: [{ address: stub.baseUrl, kind: "list", declared: ["openai_chat"] }] }));
+    await db.query("update providers set models = $2::jsonb where id = $1", [s.provider.id, JSON.stringify(models)]);
+    const choice = { source: "provider", providerId: s.provider.id, model: GPT } as const;
+    // Before the edit the model is called through OpenAI Chat: a choice.
+    await db.tx((t) => assertModelChoice(t, s.owner.id, choice, "none", app.deps.config));
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let editing!: () => void;
+    const edited = new Promise<void>((r) => (editing = r));
+    let pid = 0;
+    const edit = db.tx(async (t) => {
+      pid = await backendPid(t);
+      await updateProvider(t, s.owner.id, s.provider.id, { interfaces: ["anthropic"] }, secret());
+      editing();
+      await held;
+    });
+    await edited;
+    const save = db.tx((t) => assertModelChoice(t, s.owner.id, choice, "none", app.deps.config)).then(
+      () => "saved",
+      (err: { status?: number; code?: string }) => `${err.status} ${err.code}`,
+    );
+    expect(await waitersBehind(db, pid)).toBe(true);
+    release();
+    await edit;
+    expect(await save).toBe("400 invalid_request");
   });
 
   it("an errand's run refused ends its errand as its model's (errands/engine.ts causeOf)", () => {
