@@ -460,6 +460,78 @@ describe("#5 the safe-area padding follows the keyboard, across rotations and fo
   });
 });
 
+describe("follow-up 2: in the shell that resizes its web view the padding goes in the frame the root shrinks (before innerHeight follows)", () => {
+  /** The root's own height (the web view's), which the shell's relayout changes ~580ms before innerHeight and the safe-area inset follow. */
+  let rootHeight;
+  let observers;
+  beforeEach(() => {
+    rootHeight = 874;
+    observers = [];
+    Object.defineProperty(document.documentElement, "clientHeight", { configurable: true, get: () => rootHeight });
+    window.ResizeObserver = class {
+      constructor(cb) {
+        this.cb = cb;
+        this.els = new Set();
+        observers.push(this);
+      }
+      observe(el) {
+        this.els.add(el);
+      }
+      unobserve(el) {
+        this.els.delete(el);
+      }
+      disconnect() {
+        this.els.clear();
+      }
+    };
+  });
+  afterEach(() => {
+    document.documentElement.removeAttribute("data-shell");
+    delete document.documentElement.clientHeight;
+    delete window.ResizeObserver;
+  });
+  /** The root relayouts: every observer of <html> is told, as a ResizeObserver is, after layout and before paint. */
+  const rootResized = (height) => {
+    rootHeight = height;
+    act(() => {
+      for (const o of observers) if (o.els.has(document.documentElement)) o.cb([{ target: document.documentElement }], o);
+    });
+  };
+
+  it("<html data-shell>: the root at 538 while innerHeight and the visual viewport still say 874 — data-keyboard at once, no frame waited for; back when the root grows", async () => {
+    document.documentElement.setAttribute("data-shell", "");
+    mount();
+    await frame();
+    tap();
+    await frame();
+    expect(shell().hasAttribute("data-keyboard")).toBe(false);
+    rootResized(538);
+    expect(shell().hasAttribute("data-keyboard"), "the padding goes in the frame the short layout first paints").toBe(true);
+    // (innerHeight and the visual viewport follow later: nothing changes then.)
+    setLayout(538);
+    vv.height = 538;
+    await fire("resize");
+    expect(shell().hasAttribute("data-keyboard")).toBe(true);
+    expect(shell().style.position, "the layout is the visible part: nothing framed").toBe("");
+    // The keyboard dismissed with the focus kept: the layout and the visual viewport back to 874.
+    rootResized(874);
+    setLayout(874);
+    vv.height = 874;
+    await fire("resize");
+    expect(shell().hasAttribute("data-keyboard")).toBe(false);
+  });
+
+  it("an ordinary browser (no data-shell): the root's height alone changes nothing — the rule reads innerHeight as before, and <html> is not observed", async () => {
+    mount();
+    await frame();
+    tap();
+    await frame();
+    rootResized(538);
+    expect(shell().hasAttribute("data-keyboard")).toBe(false);
+    expect(observers.some((o) => o.els.has(document.documentElement))).toBe(false);
+  });
+});
+
 describe("HARDEN the opening gesture's edges", () => {
   it("a touch carried into another conversation (the textarea reused) focuses nothing", async () => {
     const { rerender } = mount();

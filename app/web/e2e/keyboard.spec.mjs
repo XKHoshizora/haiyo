@@ -118,6 +118,30 @@ test("402x874: a drag on the composer does not focus it; a second tap while focu
   await expectChatInVisiblePart(page, "after the second tap");
 });
 
+test("402x874: a tap on 发送 with the composer empty (unavailable) keeps the focus in the field and the keyboard up; nothing is sent (follow-up 1)", async ({ people }) => {
+  const ann = await people.member("Ann", { contextOptions: SIZES[0][1] });
+  const { page, chat } = await openAgentChat(ann, `空发${uniq(4)}`);
+  await focusKeyboard(page, { keyboard: KEYBOARD, reveal: true });
+  await composer(chat).tap();
+  await expect(composer(chat)).toBeFocused();
+  await expect.poll(async () => (await keyboardState(page)).keyboard).toBe(KEYBOARD);
+  await frames(page);
+  const send = chat.getByRole("button", { name: "发送", exact: true });
+  // Heard as unavailable (aria-disabled), still an element that gets the press.
+  await expect(send).toHaveAttribute("aria-disabled", "true");
+  await expect(send).toBeDisabled();
+  const bubbles = await chat.locator(".bubble").count();
+  // A raw tap at its centre (a locator's tap waits for an enabled element).
+  const box = await send.boundingBox();
+  await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+  await frames(page);
+  await expect(composer(chat)).toBeFocused();
+  expect((await keyboardState(page)).keyboard, "the keyboard stayed up").toBe(KEYBOARD);
+  expect(await shellStyle(page)).toMatchObject({ keyboard: true });
+  expect(await chat.locator(".bubble").count(), "nothing was sent").toBe(bubbles);
+  await expectChatInVisiblePart(page, "after the tap on the unavailable 发送");
+});
+
 test("402x874: a focus with no touch (code, Tab, VoiceOver) is never intercepted: no lift; the reveal it causes is scrolled back once and counted, the header's top stays 0", async ({ people }) => {
   const ann = await people.member("Ann", { contextOptions: SIZES[0][1] });
   const { page, chat } = await openAgentChat(ann, `无触${uniq(4)}`);

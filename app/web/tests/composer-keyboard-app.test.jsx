@@ -182,6 +182,47 @@ describe("#2 every footer control works with the keyboard up in Safari's event o
     expect(shellHeight()).toBe("538px");
   });
 
+  it("follow-up 1: 发送 with an empty composer is unavailable but still receives the press — its mousedown is held so the field keeps the focus (Safari would blur it and close the keyboard); a screen reader hears it unavailable; nothing is sent", async () => {
+    const { api } = await openGroup();
+    act(() => input().focus());
+    await keyboardUp();
+    const send = screen.getByRole("button", { name: "发送" });
+    // Unavailable, as a screen reader hears it (aria-disabled), and still an element that gets its events (not the `disabled` attribute).
+    expect(send.getAttribute("aria-disabled")).toBe("true");
+    expect(send.disabled).toBe(false);
+    touch("touchstart", send);
+    touch("touchend", send);
+    const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    act(() => void send.dispatchEvent(down));
+    expect(down.defaultPrevented, "the press does not take the focus from the field").toBe(true);
+    fireEvent.mouseUp(send);
+    fireEvent.click(send);
+    await flush();
+    expect(api.sendMessage).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(input());
+    expect(shellHeight()).toBe("538px");
+  });
+
+  it("follow-up 1: every footer control keeps the field's focus on its press (发送 enabled, @, 取消回复…), except those meant to take it: 表情 and the two pickers behave as before", async () => {
+    await openGroup();
+    act(() => input().focus());
+    await keyboardUp();
+    edit("你好");
+    const pressed = (name) => {
+      const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+      act(() => void screen.getByRole("button", { name }).dispatchEvent(down));
+      return down.defaultPrevented;
+    };
+    expect(pressed("发送")).toBe(true);
+    expect(pressed("@ 会话成员")).toBe(true);
+    expect(pressed("表情")).toBe(false);
+    expect(pressed("发送图片或视频")).toBe(false);
+    expect(pressed("发送文件")).toBe(false);
+    // With the field not focused nothing is held (a desktop click on 发送 after typing elsewhere behaves as ever).
+    act(() => input().blur());
+    expect(pressed("发送")).toBe(false);
+  });
+
   it("the @ list: an option pressed (its mousedown keeps the focus) inserts the tag; the frame never moves", async () => {
     await openGroup();
     act(() => input().focus());

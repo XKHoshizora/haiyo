@@ -50,6 +50,15 @@ const tell = (what) => shells.forEach((fn) => fn(what));
 const zoomed = (vv) => Boolean(vv) && Math.abs(vv.scale - 1) >= 0.01;
 const editable = (el) => el instanceof HTMLElement && (el.matches("input, textarea, select") || el.isContentEditable);
 const widthKey = () => Math.round(window.innerWidth);
+/** Inside the iOS app's own shell (shell/bridge.js `startShell` marks <html data-shell>), which may size its web view to the keyboard. */
+const inNativeShell = () => document.documentElement.hasAttribute("data-shell");
+/**
+ * The layout viewport's height, as the padding rule and the cycles read it. In a browser `innerHeight`, as ever. In the native shell the root's own height
+ * (`clientHeight`): when the shell sizes its web view to the keyboard, the root relayouts ~375ms after the tap while `innerHeight` and
+ * `env(safe-area-inset-bottom)` follow ~580ms later (iOS 27.2 simulator, the Mac's recordings, 2026-12-04) — read from innerHeight, the home indicator's
+ * 34pt stayed under the composer for that gap and then dropped.
+ */
+const layoutHeight = () => (inNativeShell() && document.documentElement.clientHeight > 0 ? document.documentElement.clientHeight : window.innerHeight);
 
 /** For tests and the recordings' readout: whether a session is on, the last cycle's kind, the safety net's count. */
 export function composerKeyboardState() {
@@ -71,7 +80,7 @@ function closedLayout() {
 function noteClosedLayout() {
   if (editable(document.activeElement)) return;
   const key = widthKey();
-  closedLayouts.set(key, nextClosedLayout(closedLayouts.get(key), window.innerHeight));
+  closedLayouts.set(key, nextClosedLayout(closedLayouts.get(key), layoutHeight()));
 }
 
 function raise(field, offset, at) {
@@ -99,10 +108,10 @@ function startSession(field, area) {
   session = {
     field,
     area,
-    layoutAtFocus: window.innerHeight,
+    layoutAtFocus: layoutHeight(),
     widthAtFocus: window.innerWidth,
     visualAtFocus: visual,
-    minLayout: window.innerHeight,
+    minLayout: layoutHeight(),
     minVisual: visual,
     zoomed: zoomed(vv),
     rotated: false,
@@ -127,7 +136,7 @@ const stale = (s) => !s.press && !s.area.contains(document.activeElement);
 function sample(s, vv) {
   if (zoomed(vv)) s.zoomed = true;
   if (Math.abs(window.innerWidth - s.widthAtFocus) >= 1) s.rotated = true;
-  s.minLayout = Math.min(s.minLayout, window.innerHeight);
+  s.minLayout = Math.min(s.minLayout, layoutHeight());
   s.minVisual = Math.min(s.minVisual, vv.height);
 }
 
@@ -188,7 +197,8 @@ export function useShellFrame(ref) {
         sample(s, vv);
         undoReveal(s, vv, el);
       }
-      const style = s ? composerFrameFor(vv, window.innerHeight, closedLayout() ?? window.innerHeight) : held ? null : screenFrameFor(vv, window.innerHeight);
+      const layout = layoutHeight();
+      const style = s ? composerFrameFor(vv, layout, closedLayout() ?? layout) : held ? null : screenFrameFor(vv, window.innerHeight);
       written = writeFrame(el, style, written);
       settleLift(vv);
     };
@@ -226,8 +236,19 @@ export function useShellFrame(ref) {
     window.addEventListener("orientationchange", resized);
     window.addEventListener("scroll", scrolled, { passive: true });
     document.addEventListener("focusin", focusIn);
+    // In the native shell the root's own box is what shrinks first with the keyboard (`layoutHeight`): its observer runs after that layout and before its
+    // paint, so the padding rule is decided in the frame the short layout is first drawn. Ordinary browsers keep their events and frame alone.
+    let rootObserver = null;
+    if (inNativeShell() && typeof ResizeObserver !== "undefined") {
+      rootObserver = new ResizeObserver(() => {
+        if (pending) cancelAnimationFrame(pending);
+        apply();
+      });
+      rootObserver.observe(document.documentElement);
+    }
     return () => {
       shells.delete(told);
+      rootObserver?.disconnect();
       if (pending) cancelAnimationFrame(pending);
       vv.removeEventListener("resize", resized);
       vv.removeEventListener("scroll", scrolled);
@@ -264,7 +285,8 @@ export function useComposerKeyboard(fieldRef, areaRef, { enabled = true, resetKe
       const top = vv?.offsetTop ?? 0;
       const r = field.getBoundingClientRect();
       const closed = closedLayout();
-      const keyboardUp = height < window.innerHeight - KEYBOARD_MIN_PX || (closed !== null && window.innerHeight < closed - KEYBOARD_MIN_PX);
+      const layout = layoutHeight();
+      const keyboardUp = height < layout - KEYBOARD_MIN_PX || (closed !== null && layout < closed - KEYBOARD_MIN_PX);
       if (keyboardUp && r.top >= top - 0.5 && r.bottom <= top + height + 0.5) return;
       const offset = liftOffset({ top: r.top, height: r.height }, height, top);
       if (offset <= 0) return;
@@ -350,8 +372,18 @@ export function useComposerKeyboard(fieldRef, areaRef, { enabled = true, resetKe
     };
 
     // The tap's own mouse events land on what lies under the finger while the field is lifted (the field's frame): they must not take the focus back.
+    // And a press on any control of the footer while the field has the focus keeps it there (Safari blurs the field, closing the keyboard, at a
+    // button's mousedown) — unless the control is meant to take it (`data-takes-focus`: 表情, the two pickers). An unavailable control is
+    // `aria-disabled`, not `disabled`, so that its press reaches this guard too (a `disabled` button gets no mousedown to hold).
     const mouseDown = (e) => {
-      if (lifted?.field === field && e.target !== field) e.preventDefault();
+      if (e.target === field) return;
+      if (lifted?.field === field) {
+        e.preventDefault();
+        return;
+      }
+      if (document.activeElement !== field) return;
+      if (e.target instanceof Element && e.target.closest("[data-takes-focus]")) return;
+      e.preventDefault();
     };
     // A key typed (a hardware keyboard: no resize comes) with the field's box already inside the visible part: the lift goes at once.
     const keyDown = () => {

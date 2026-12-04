@@ -406,15 +406,15 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     {chips.length > 0 && <StagedChips conv={conv} items={chips} inputRef={inputRef} />}
     <div className="composer-tools">
       <div className="menu-anchor" ref={emojiAnchor}>
-        <IconBtn ref={emojiButton} label="表情" disabled={disabled} aria-expanded={emojiOpen} aria-controls="emoji-picker" onClick={()=>{setEmojiOpen(!emojiOpen);setMention(null);}}><Smile size={22}/></IconBtn>
+        <IconBtn ref={emojiButton} label="表情" data-takes-focus="" disabled={disabled} aria-expanded={emojiOpen} aria-controls="emoji-picker" onClick={()=>{setEmojiOpen(!emojiOpen);setMention(null);}}><Smile size={22}/></IconBtn>
         {emojiOpen && <div className="emoji-picker" id="emoji-picker" role="dialog" aria-label="选择表情" ref={emojiPicker}>
           <div className="emoji-heading"><strong>表情</strong><IconBtn label="关闭表情" onClick={closeEmoji}><X size={16}/></IconBtn></div>
           <div className="emoji-tabs" role="tablist" aria-label="表情分类">{Object.keys(EMOJI).map(c=><button key={c} type="button" role="tab" aria-selected={category===c} onClick={()=>setCategory(c)}>{c}</button>)}</div>
           <div className="emoji-grid">{EMOJI[category].map(emoji=><button key={emoji} type="button" aria-label={`插入表情 ${emoji}`} onClick={()=>replace(emoji)}>{emoji}</button>)}</div>
         </div>}
       </div>
-      <IconBtn label="发送图片或视频" disabled={disabled} onClick={()=>imagePicker.current?.click()}><Image size={22}/></IconBtn>
-      <IconBtn label="发送文件" disabled={disabled} onClick={()=>filePicker.current?.click()}><Paperclip size={22}/></IconBtn>
+      <IconBtn label="发送图片或视频" data-takes-focus="" disabled={disabled} onClick={()=>imagePicker.current?.click()}><Image size={22}/></IconBtn>
+      <IconBtn label="发送文件" data-takes-focus="" disabled={disabled} onClick={()=>filePicker.current?.click()}><Paperclip size={22}/></IconBtn>
       <input ref={imagePicker} type="file" accept="image/*,video/*" multiple hidden tabIndex={-1} aria-label="选择图片或视频" onChange={picked}/>
       <input ref={filePicker} type="file" multiple hidden tabIndex={-1} aria-label="选择文件" onChange={picked}/>
       {people.length>0 && <IconBtn label="@ 会话成员" disabled={disabled} aria-expanded={Boolean(mention)} onClick={openMentions}><AtSign size={22}/></IconBtn>}
@@ -457,7 +457,9 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
         <ul className="sr-only" id={tagsId}>{tags.map(t=><li key={`${t.start}:${t.id}`}>{`提到 ${mentionName(text.slice(t.start,t.start+t.length))}`}</li>)}</ul>
         <p className="sr-only" aria-live="polite"><span key={told.n}>{told.text}</span></p>
       </div>
-      <Btn variant="primary" className="send" disabled={!canSend} reason={block?.text ?? sendNote ?? chipsHold} onClick={()=>send()}>发送</Btn>
+      {/* Unavailable as `aria-disabled` (a screen reader hears it so), not `disabled`: a disabled button gets no mousedown, and Safari's press on it
+          blurred the field and closed the keyboard; its press is held by the footer's guard (ui/composerKeyboard.js), its click refused by `send`. */}
+      <Btn variant="primary" className="send" aria-disabled={!canSend || undefined} reason={block?.text ?? sendNote ?? chipsHold} onClick={()=>send()}>发送</Btn>
     </div>
     {chipsHold && <p className="composer-hint">{chipsHold}</p>}
     {staged?.notice && <p className="composer-hint">{staged.notice.text}</p>}

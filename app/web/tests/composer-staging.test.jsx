@@ -267,14 +267,14 @@ describe("发送 and why it waits", () => {
     const { uploads } = await openApp();
     await openChat("小安");
     await pick([fakeFile("a.txt", 5)]);
-    expect(sendButton().disabled).toBe(true);
+    expect(sendButton().getAttribute("aria-disabled")).toBe("true");
     expect(hints()).toContain("附件还在上传（0/1）");
     await act(async () => uploads.fail(0, apiError(0, "network_error")));
     await flush();
-    expect(sendButton().disabled).toBe(true);
+    expect(sendButton().getAttribute("aria-disabled")).toBe("true");
     expect(hints()).toContain("有 1 个附件上传失败：重试或移除后再发送");
     await type("有字也不行");
-    expect(sendButton().disabled).toBe(true);
+    expect(sendButton().getAttribute("aria-disabled")).toBe("true");
   });
 
   it("one chip, no words: 发送 sends today's body by today's route, the composer clears, and 已发送 is said once it is stored", async () => {
@@ -284,7 +284,7 @@ describe("发送 and why it waits", () => {
     await pick([fakeFile("报告.pdf", 2048)]);
     await act(async () => uploads.finish(0, answer));
     await flush();
-    expect(sendButton().disabled).toBe(false);
+    expect(sendButton().getAttribute("aria-disabled")).toBe(null);
     fireEvent.click(sendButton());
     await flush();
     expect(api.sendMessage.mock.calls.map((c) => c[1])).toEqual([{ clientTxn: "tx-1", attachmentId: answer.id }]);
@@ -313,7 +313,7 @@ describe("发送 and why it waits", () => {
     await pick([fakeFile("a.txt", 5), fakeFile("b.txt", 5)]);
     await act(async () => (uploads.finish(0), uploads.finish(1)));
     await flush();
-    expect(sendButton().disabled).toBe(true);
+    expect(sendButton().getAttribute("aria-disabled")).toBe("true");
     expect(hints()).toContain("现在一条消息只能带 1 个附件");
     fireEvent.keyDown(box(), { key: "Enter" });
     await flush();
