@@ -40,7 +40,6 @@ import { optionsOf, pickOption } from "./select-helpers.js";
 import { parseCss, read, rulesFor } from "./css-rules.js";
 import { effectiveLevel } from "../src/pages/ModelPicker.jsx";
 import { ModelGoneTag } from "../src/pages/Agents.jsx";
-import { FORM_ONE_COLUMN_QUERY } from "../src/pages/AgentForm.jsx";
 import { StoreProvider, emptyState } from "../src/data/store.jsx";
 
 beforeEach(() => {
@@ -754,13 +753,14 @@ describe("the form's cards (the owner's layout, 2026-12-05)", () => {
   /** A setting card's heading button. */
   const toggle = (title) => within(form()).getByRole("button", { name: title });
   /**
-   * The window as a phone (the form in one column) or wide (two columns) for the rest of the test; `resize(to)` changes it as a rotation or a
-   * resized window would, telling the media queries' listeners.
+   * The window as a phone (the app's mobile width, 860px or less) or wide (anything wider: a desktop window, a tablet; the form then in one
+   * column or two, which only the stylesheet decides) for the rest of the test; `resize(to)` changes it as a rotation or a resized window
+   * would, telling the media queries' listeners.
    */
   const screenAs = (kind) => {
     let now = kind;
     const listeners = new Set();
-    const PHONE_QUERIES = ["(max-width: 640px)", "(max-width: 860px)", "(pointer: coarse)", FORM_ONE_COLUMN_QUERY];
+    const PHONE_QUERIES = ["(max-width: 640px)", "(max-width: 860px)", "(pointer: coarse)"];
     window.matchMedia = (query) => ({
       get matches() {
         return now === "phone" && PHONE_QUERIES.includes(query);
@@ -778,7 +778,7 @@ describe("the form's cards (the owner's layout, 2026-12-05)", () => {
     };
   };
   const asPhone = () => screenAs("phone");
-  /** A setting card's summary line (the toggle's description) in the one-column form. */
+  /** A setting card's summary line (the toggle's description) on a phone. */
   const summary = (title) => {
     const button = toggle(title);
     const line = document.getElementById(button.getAttribute("aria-describedby"));
@@ -858,7 +858,7 @@ describe("the form's cards (the owner's layout, 2026-12-05)", () => {
     expect(regionNames()).toEqual(["基本设置（必填）", "Agent 档案", "回复方式", "群聊", "记忆"]);
   });
 
-  it("wide (two columns): the four setting cards are always open and not collapsible — a plain heading, no button, no chevron, no summary", async () => {
+  it("wider than a phone (one column or two: a desktop window, a tablet): the four setting cards are always open and not collapsible — a plain heading, no button, no chevron, no summary", async () => {
     for (const setUp of [() => {}, () => screenAs("wide")]) {
       setUp();
       await openAgents({ models: ALL });
@@ -1019,23 +1019,25 @@ describe("the form's cards (the owner's layout, 2026-12-05)", () => {
     for (const field of form().querySelectorAll("input, textarea, select")) expect(field.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("the stylesheet: two columns only above the form's one-column breakpoint (the query the form reads), the bar sticky, scrolled-to fields kept clear of it", () => {
+  it("the stylesheet: two columns (7:5) once the form's own content box is 720px wide — a container query on the form, no media query — the bar sticky, scrolled-to fields kept clear of it", () => {
     const css = parseCss(read("src/styles.css"));
     const decl = (selector, condition = null) => Object.assign({}, ...rulesFor(css, selector, condition).map((r) => r.decl));
-    const max = Number(/\d+/.exec(FORM_ONE_COLUMN_QUERY)[0]);
+    expect(decl(".agent-form").container).toBe("agentform / inline-size");
     expect(decl(".agent-form")["scroll-padding-bottom"]).toMatch(/^\d+px$/);
     expect(decl(".form-columns").display).toBe("flex");
-    const wide = decl(".form-columns", `(min-width: ${max + 1}px)`);
+    const wide = decl(".form-columns", "agentform (min-width: 720px)");
     expect(wide.display).toBe("grid");
-    expect(wide["grid-template-columns"]).toBe("minmax(0, 3fr) minmax(0, 2fr)");
+    expect(wide["grid-template-columns"]).toBe("minmax(0, 7fr) minmax(0, 5fr)");
+    // The columns follow nothing else: no viewport media query lays them out.
+    expect(css.filter((r) => r.selectors.includes(".form-columns") && r.conditions.length > 0).map((r) => r.conditions)).toEqual([["agentform (min-width: 720px)"]]);
     expect(decl(".form-bar").position).toBe("sticky");
     expect(decl(".form-bar").bottom).toContain("env(safe-area-inset-bottom)");
     expect(decl(".page-body")["padding-bottom"]).toContain("env(safe-area-inset-bottom)");
   });
 
-  it("the stylesheet, one column (the phone bar): the status line on a row of its own, 取消 and the primary side by side across the width (the primary wider), the home indicator's room inside the bar, which sits at the foot after the last card", () => {
+  it("the stylesheet, a phone (the app's mobile width, 860px): the status line on a row of its own, 取消 and the primary side by side across the width (the primary wider), the home indicator's room inside the bar, which sits at the foot after the last card", () => {
     const css = parseCss(read("src/styles.css"));
-    const narrow = (selector) => Object.assign({}, ...rulesFor(css, selector, FORM_ONE_COLUMN_QUERY).map((r) => r.decl));
+    const narrow = (selector) => Object.assign({}, ...rulesFor(css, selector, "(max-width: 860px)").map((r) => r.decl));
     expect(narrow(".form-bar .form-status").flex).toBe("1 1 100%");
     expect(narrow(".form-bar > .btn").flex).toBe("1 1 0");
     expect(Number(narrow(".form-bar > .btn-primary")["flex-grow"])).toBeGreaterThan(1);

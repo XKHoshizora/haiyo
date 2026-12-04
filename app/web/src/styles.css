@@ -1029,16 +1029,16 @@ form.page-body .member-rows { max-width: var(--field-w); }
 /* A notice inside a form stops at the fields' width, like the inputs around it. */
 form.page-body .notice { max-width: var(--field-w); box-sizing: border-box; }
 /* The Agent form (pages/AgentForm.jsx, the owner's layout of 2026-12-05): cards on the page — on the left 基本设置 (the page's anchor) and
-   Agent 档案, on the right the four setting cards; a sticky bar at the foot. Two columns from 1448px (ui/breakpoints.js
-   `FORM_ONE_COLUMN_MAX`: the form's 960px of content beside the rail and the list), the setting cards always open there; one column
-   below, where the setting cards open and close by their headings (the "phone" form). CSS only: the DOM keeps the one-column order. A
-   field reached by Tab or by an error is scrolled clear of the bar (scroll-padding). */
-.agent-form { scroll-padding-bottom: 120px; }
+   Agent 档案, on the right the four setting cards; a sticky bar at the foot. Two columns (7:5, the left about 58%) once the form's own
+   content box is 720px wide — a container query, so a 1280px window beside the rail and the list has them — one column below. CSS only:
+   the DOM keeps the one-column order. (Whether the setting cards open and close is the phone's alone, ui/breakpoints.js `ONE_COLUMN_MAX`.)
+   A field reached by Tab or by an error is scrolled clear of the bar (scroll-padding). */
+.agent-form { container: agentform / inline-size; scroll-padding-bottom: 120px; }
 .form-columns { display: flex; flex-direction: column; gap: 14px; max-width: calc(var(--field-w) + 34px); }
 .form-col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .agent-form > .notice, .agent-form > .form-bar { max-width: calc(var(--field-w) + 34px); }
-@media (min-width: 1448px) {
-  .form-columns { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; gap: 16px; max-width: 1200px; }
+@container agentform (min-width: 720px) {
+  .form-columns { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); align-items: start; gap: 16px; max-width: 1200px; }
   .agent-form > .notice, .agent-form > .form-bar { max-width: 1200px; }
 }
 .form-card {
@@ -1102,10 +1102,10 @@ form.page-body .notice { max-width: var(--field-w); box-sizing: border-box; }
 }
 .form-bar .form-status { flex: 1 1 200px; min-width: 0; }
 .form-bar .form-status .reason { margin: 2px 0; }
-/* The one-column form: the bar at the very foot (the form keeps no padding under it, so it never lifts off the bottom at the end), the
-   home indicator's room inside it; the status line on a row of its own, 取消 and the primary button side by side across the width, the
-   primary the wider. In the flow after the last card (and its margin), it never covers it. */
-@media (max-width: 1447px) {
+/* A phone (the app's mobile width, ui/breakpoints.js `ONE_COLUMN_MAX`): the bar at the very foot (the form keeps no padding under it, so it
+   never lifts off the bottom at the end), the home indicator's room inside it; the status line on a row of its own, 取消 and the primary
+   button side by side across the width, the primary the wider. In the flow after the last card (and its margin), it never covers it. */
+@media (max-width: 860px) {
   .agent-form { padding-bottom: 0; }
   .form-bar {
     bottom: 0; margin-top: 18px; padding-bottom: calc(10px + env(safe-area-inset-bottom));

@@ -8,7 +8,7 @@ import { levelCeilingText, ownKeyText } from "../data/othersCopy.js";
 import { Btn, Field, Modal, Notice, Reason, Switch, focusInvalid } from "../ui/primitives.jsx";
 import { isEscape } from "../ui/keys.js";
 import { Select } from "../ui/Select.jsx";
-import { FORM_ONE_COLUMN_MAX } from "../ui/breakpoints.js";
+import { ONE_COLUMN_MAX } from "../ui/breakpoints.js";
 import { useMediaQuery } from "../ui/pointer.js";
 import { ChevronDown, ChevronLeft, Lock, Sparkles } from "../icons.js";
 import { AgentAppellations } from "./AgentAppellations.jsx";
@@ -224,13 +224,14 @@ export const CARD_TITLES = {
 };
 
 /**
- * The form in one column (styles.css has the same breakpoint for the layout, `FORM_ONE_COLUMN_MAX`): the "phone" form, whose four setting
- * cards open and close by their headings. Wider, two columns, the cards always open and not collapsible.
+ * A phone: the app's mobile width (one column at a time, ui/breakpoints.js `ONE_COLUMN_MAX`). Only there do the four setting cards open and
+ * close by their headings, with a summary under each title. Anywhere wider they are always open, whether the form is in one column or two
+ * (that is the stylesheet's alone: a container query on the form's own width).
  */
-export const FORM_ONE_COLUMN_QUERY = `(max-width: ${FORM_ONE_COLUMN_MAX}px)`;
+const PHONE_FORM_QUERY = `(max-width: ${ONE_COLUMN_MAX}px)`;
 
-/** Where there are no media queries (a test's window): the wide form. */
-const oneColumnNow = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && Boolean(window.matchMedia(FORM_ONE_COLUMN_QUERY)?.matches);
+/** Where there are no media queries (a test's window): not a phone. */
+const phoneNow = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && Boolean(window.matchMedia(PHONE_FORM_QUERY)?.matches);
 
 const optionLabel = (list, id) => list.find(([value]) => value === id)?.[1] ?? "";
 const levelLabel = (id) => optionLabel(LEVELS, id);
@@ -238,7 +239,7 @@ const levelLabel = (id) => optionLabel(LEVELS, id);
 const MEMORY_ASK_LABEL = MEMORY_SWITCHES.find(([key]) => key === "memoryAsk")[1];
 
 /**
- * The one-line summaries under the setting cards' titles in the one-column form, from the form's own option labels: what each card is set
+ * The one-line summaries under the setting cards' titles on a phone, from the form's own option labels: what each card is set
  * to now. Parts that the card does not show are not said (the thinking level only on a model that thinks; 主动参与 only while its switch
  * is offered). Never 它.
  */
@@ -271,7 +272,7 @@ function FormCard({ title, icon = null, sub = null, className = "", children }) 
 /**
  * One of the four setting cards of the right column: a region named by its title.
  *
- * In the wide form (`collapsible` false) a plain heading, always open. In the one-column form its heading is the button that opens and
+ * Wider than a phone (`collapsible` false) a plain heading, always open. On a phone its heading is the button that opens and
  * closes it — named by the title, described by the one-line `summary` shown under it (so the summary is said once, as the description);
  * `startOpen` is its first state, kept across a resize. Closed, what it holds stays mounted but `hidden` — out of the tab order and of the
  * accessibility tree. `opening` (a number, 0 for none) opens it whenever it changes to another non-zero value: a field in it has an error
@@ -343,10 +344,10 @@ export function AgentForm({ agent = null }) {
   const [touched, setTouched] = useState(false);
   /** How many times the form was sent with a field in error (each opens the closed card that holds one: `SettingsCard` `opening`). */
   const [attempts, setAttempts] = useState(0);
-  /** The form in one column now (live): its setting cards are collapsible; in two columns they are always open. */
-  const oneColumn = useMediaQuery(FORM_ONE_COLUMN_QUERY);
-  /** The setting cards' first state: closed when the form opens in one column, open otherwise (read once; then each card's own). */
-  const [cardsOpen] = useState(() => !oneColumnNow());
+  /** A phone now (live, so a phone turned into a wider window drops the buttons): only there are the setting cards collapsible. */
+  const phone = useMediaQuery(PHONE_FORM_QUERY);
+  /** The setting cards' first state: closed when the form opens on a phone, open otherwise (read once; then each card's own). */
+  const [cardsOpen] = useState(() => !phoneNow());
   /** The avatar picked for an Agent that does not exist yet (sent right after the create). */
   const [avatarFile, setAvatarFile] = useState(null);
   /** The service's refusal of the last create or save: {code, text}. */
@@ -694,7 +695,7 @@ export function AgentForm({ agent = null }) {
     else draft();
   };
 
-  // What each setting card is set to, under its title in the one-column form (live).
+  // What each setting card is set to, under its title on a phone (live).
   const summaries = {
     reply: CARD_SUMMARIES.reply({ replyMode: f.replyMode, reasoning: choice && levels.length > 1 ? reasoning : null }),
     group: CARD_SUMMARIES.group({ groupMentions: f.groupMentions, proactive: proactiveOffered || proactiveOffOnly ? f.proactive : null }),
@@ -814,7 +815,7 @@ export function AgentForm({ agent = null }) {
             <p className="form-note">{agent ? "修改从下一次回复起生效。" : createdNote(webOffered)}</p>
           </div>
           <div className="form-col">
-            <SettingsCard title={CARD_TITLES.reply} summary={summaries.reply} collapsible={oneColumn} startOpen={cardsOpen}>
+            <SettingsCard title={CARD_TITLES.reply} summary={summaries.reply} collapsible={phone} startOpen={cardsOpen}>
               {choice && levels.length > 1 && (
                 <Field label="思考程度" hint="思考越多，回复越慢，用量也越多。">
                   <Select
@@ -835,7 +836,7 @@ export function AgentForm({ agent = null }) {
               </Field>
             </SettingsCard>
             {/* Its one field that can be wrong (一次接话最多花费): shown in error, the card opens by itself. */}
-            <SettingsCard title={CARD_TITLES.group} summary={summaries.group} collapsible={oneColumn} startOpen={cardsOpen} opening={shown("chainBudget") ? attempts : 0}>
+            <SettingsCard title={CARD_TITLES.group} summary={summaries.group} collapsible={phone} startOpen={cardsOpen} opening={shown("chainBudget") ? attempts : 0}>
               <Field label={groupMentionsQuestion(agent?.name ?? null)} hint="被叫到时会在群里回复，费用算你的。">
                 <Select value={f.groupMentions} onChange={setValue("groupMentions")} listLabel={groupMentionsQuestion(agent?.name ?? null)} options={GROUP_MENTIONS.map(([id, label]) => ({ value: id, label }))} />
               </Field>
@@ -871,13 +872,13 @@ export function AgentForm({ agent = null }) {
             </SettingsCard>
             {/* The abilities it may use (only those the site offers: with none, no card). */}
             {webOffered && (
-              <SettingsCard title={CARD_TITLES.abilities} summary={summaries.abilities} collapsible={oneColumn} startOpen={cardsOpen}>
+              <SettingsCard title={CARD_TITLES.abilities} summary={summaries.abilities} collapsible={phone} startOpen={cardsOpen}>
                 <div className="field switch-row">
                   <Switch checked={f.webSearch} onChange={setSwitch("webSearch")} label={WEB_LABEL} hint={webHelper(state.webSearchPoints)} hintClass="field-hint" />
                 </div>
               </SettingsCard>
             )}
-            <SettingsCard title={CARD_TITLES.memory} summary={summaries.memory} collapsible={oneColumn} startOpen={cardsOpen}>
+            <SettingsCard title={CARD_TITLES.memory} summary={summaries.memory} collapsible={phone} startOpen={cardsOpen}>
               <div className="field switch-row">
                 <Switch checked={f.memory} onChange={setMemory} label="记忆" hint={MEMORY_HELPER} hintClass="field-hint" />
               </div>
