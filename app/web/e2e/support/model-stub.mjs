@@ -39,6 +39,12 @@ const GREETING_MARK = "简短地向主人打个招呼";
 const GREETING_ALONE = "（主人刚刚创建了你，还没有说话。）";
 export const GREETING_REPLY = "你好，我是你刚刚创建的 Agent。想让我成为什么样的伙伴？";
 /**
+ * And the hello of an Agent created with a persona (prompt.ts `helloLine`; owner, 2026-12-04), answered so too: it comes whenever a spec
+ * makes an Agent with a persona and a model.
+ */
+const HELLO_MARK = "这是你和主人的第一次见面";
+export const HELLO_REPLY = "你好，我按你写的设定来，有事随时叫我。";
+/**
  * Two more of the service's own calls (user test of 2026-12-04), answered the same way, never taking a scripted step: the reply queued
  * when the owner confirms a proposal (prompt.ts `CONFIRMED_LINE`, its turn `CONFIRMED_TURN`), and the one more call a proposal that
  * came with no words of its own makes for them (`OWN_WORDS_TURN`, worker.ts `withOwnWords`).
@@ -320,6 +326,11 @@ export function startModelStub() {
       if (greeting.system.includes(GREETING_MARK) && greeting.user === GREETING_ALONE) {
         record.greeting = true;
         stream(req, res, record, { text: GREETING_REPLY }, protocol).catch(() => res.destroy());
+        return;
+      }
+      if (greeting.system.includes(HELLO_MARK) && greeting.user === GREETING_ALONE) {
+        record.greeting = true;
+        stream(req, res, record, { text: HELLO_REPLY }, protocol).catch(() => res.destroy());
         return;
       }
       if (greeting.system.includes(CONFIRMED_MARK) && greeting.user.endsWith(CONFIRMED_ALONE)) {
