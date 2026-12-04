@@ -260,6 +260,13 @@ describe("not a refusal: failing as before", () => {
     expect(stub.requests).toHaveLength(2);
   });
 
+  it("… and when the request without the tools gets the same words, that 400 is the call's provider_unavailable, as before", async () => {
+    stub.answer(always(400, json({ error: { message: "This model does not support tools.", type: "invalid_request_error", param: "tools", code: null } })));
+    const { error } = await run(gateway.stream(call("openai_chat", { tools: [WEB], upstreamId: `site:refusal-names-tools-twice` })));
+    expect(error).toMatchObject({ code: "provider_unavailable", upstreamStatus: 400 });
+    expect(stub.requests).toHaveLength(2);
+  });
+
   it("… and 'model does not support thinking' drops the thinking switch", async () => {
     stub.answer(first(400, json({ error: { message: "model does not support thinking" } })));
     const { events } = await run(gateway.stream(call("openai_chat", { thinkingSwitch: true, upstreamId: `site:refusal-names-thinking` })));

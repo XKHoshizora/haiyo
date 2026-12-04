@@ -844,7 +844,7 @@ const sendsReplay = (call: ModelCall, sent: readonly OptionalField[], lowered: b
  *
  * Before anything else, an upstream that does not serve the model on this interface (`interfaceRefusal`) ends the call
  * `model_refused` at once, after that one request: nothing is lowered, left out or remembered — but a refusal read only
- * from its words that names a field the request sent (`NAMES`) is that field's, as it always was.
+ * from its words that names an optional field (`NAMES`) is about that field, and handled as it always was.
  *
  * Next, a request that sent an earlier reply's tool use in its own form (`sendsReplay`) and was answered 400 or
  * 422 before anything came back is made once more with that replay lowered (`replay_lowered`, counted by the caller):
@@ -887,9 +887,10 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
         return;
       } catch (err) {
         // A permanent refusal of the model on this interface is thrown at once: no lowering, no field drop (§7). A body
-        // that only by its words refuses and names a field this request sent is that field's refusal, handled as always.
+        // that only by its words refuses and names an optional field (sent now or left out after an earlier refusal) is
+        // about that field, and handled as always.
         const refusal = call.signal.aborted ? null : refusalOf(err, call.model);
-        if (refusal !== null && (refusal.by === "code" || !sent.some((field) => NAMES[field].test(refusal.text)))) {
+        if (refusal !== null && (refusal.by === "code" || !Object.values(NAMES).some((name) => name.test(refusal.text)))) {
           throw new ModelError("model_refused", refusal.status);
         }
         if (native && !started && !call.signal.aborted && rejected(err)) {
