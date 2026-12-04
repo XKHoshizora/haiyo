@@ -227,7 +227,8 @@ for (const [size, contextOptions] of SIZES) {
     const FACT = "主人住在杭州滨江区，家里养了一只猫。";
     expect(FACT).toContain(PERSONA_FACT_MARK);
     // The persona aid reads each new persona once, a question per sentence: the judgement stub finds FACT a fact, and the others not.
-    const agent = await agentRead(ann, { name: `小周${uniq(4)}`, persona: `你是一个说话简洁的助手。${FACT}遇到不懂的事要直说。` }, ["你是一个说话简洁的助手。", FACT, "遇到不懂的事要直说。"]);
+    // (It reads with no chat model; this Agent has none, so it says no hello — owner, 2026-12-04 — and the card is the one unread message.)
+    const agent = await agentRead(ann, { name: `小周${uniq(4)}`, persona: `你是一个说话简洁的助手。${FACT}遇到不懂的事要直说。`, model: null }, ["你是一个说话简洁的助手。", FACT, "遇到不懂的事要直说。"]);
     const name = agent.name;
 
     // ── The persona card: an unread message in the Agent's own conversation, first in the list, with its question and two buttons.

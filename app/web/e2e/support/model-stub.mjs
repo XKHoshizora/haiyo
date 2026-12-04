@@ -38,6 +38,22 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const GREETING_MARK = "简短地向主人打个招呼";
 const GREETING_ALONE = "（主人刚刚创建了你，还没有说话。）";
 export const GREETING_REPLY = "你好，我是你刚刚创建的 Agent。想让我成为什么样的伙伴？";
+/**
+ * And the hello of an Agent created with a persona (prompt.ts `helloLine`; owner, 2026-12-04), answered so too: it comes whenever a spec
+ * makes an Agent with a persona and a model.
+ */
+const HELLO_MARK = "这是你和主人的第一次见面";
+export const HELLO_REPLY = "你好，我按你写的设定来，有事随时叫我。";
+/**
+ * Two more of the service's own calls (user test of 2026-12-04), answered the same way, never taking a scripted step: the reply queued
+ * when the owner confirms a proposal (prompt.ts `CONFIRMED_LINE`, its turn `CONFIRMED_TURN`), and the one more call a proposal that
+ * came with no words of its own makes for them (`OWN_WORDS_TURN`, worker.ts `withOwnWords`).
+ */
+const CONFIRMED_MARK = "主人刚刚确认了你的设定提议，新的设定已经生效。";
+const CONFIRMED_ALONE = "（主人刚刚点了确认，设定提议已经生效。）";
+export const CONFIRMED_REPLY = "好了，新设定已经生效。以后想改，到我的「资料」里点「编辑」就行。";
+const OWN_WORDS_ASK = "（系统：你上一条回复只有设定卡片，没有你自己说的话。";
+export const OWN_WORDS_REPLY = "这是我整理的设定卡片，你点确认之前什么都不会变。";
 
 /** The words that tell a memory call from a reply: a distinctive phrase of the memory review's and the hearsay call's system text. */
 const MEMORY_MARKS = { review: "记忆整理员", hearsay: "听说整理员" };
@@ -312,6 +328,21 @@ export function startModelStub() {
         stream(req, res, record, { text: GREETING_REPLY }, protocol).catch(() => res.destroy());
         return;
       }
+      if (greeting.system.includes(HELLO_MARK) && greeting.user === GREETING_ALONE) {
+        record.greeting = true;
+        stream(req, res, record, { text: HELLO_REPLY }, protocol).catch(() => res.destroy());
+        return;
+      }
+      if (greeting.system.includes(CONFIRMED_MARK) && greeting.user.endsWith(CONFIRMED_ALONE)) {
+        record.confirmed = true;
+        stream(req, res, record, { text: CONFIRMED_REPLY }, protocol).catch(() => res.destroy());
+        return;
+      }
+      if (greeting.user.includes(OWN_WORDS_ASK)) {
+        record.ownWords = true;
+        stream(req, res, record, { text: OWN_WORDS_REPLY }, protocol).catch(() => res.destroy());
+        return;
+      }
       const memoryKind = req.method === "POST" ? memoryKindOf(body) : null;
       if (memoryKind) {
         record.memory = memoryKind;
@@ -411,9 +442,12 @@ export const modelStub = {
   release: (text = "") => call("release", { text }),
   /** `{requests, pending, holding}`. */
   state: () => call("state"),
-  /** The streaming calls received so far (model calls, not model lists, not the memory feature's nor a greeting), oldest first. */
+  /**
+   * The streaming calls received so far (model calls, not model lists, not the memory feature's, a greeting, a proposal's confirmation
+   * or the call asking a bare card for its words), oldest first.
+   */
   async calls() {
-    return (await call("state")).requests.filter((r) => r.method === "POST" && !r.memory && !r.greeting);
+    return (await call("state")).requests.filter((r) => r.method === "POST" && !r.memory && !r.greeting && !r.confirmed && !r.ownWords);
   },
   /**
    * The calls of the memory feature so far, oldest first: `kind` "review" or "hearsay" (all when omitted). Each is a recorded

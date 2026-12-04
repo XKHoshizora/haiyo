@@ -36,6 +36,12 @@ export interface Prepared {
    */
   readonly tools: readonly ToolSpec[];
   readonly toolRun: ToolRun | null;
+  /**
+   * A reply in the Agent's own conversation, where it may carry a persona proposal (agents/persona.ts): one whose card came with no
+   * words of its own is asked once more for them (worker.ts `withOwnWords`; user test of 2026-12-04), that call held first at its
+   * text's bytes within `contextTokens`, plus its images and PDFs (`fixedTokens`). Absent: anywhere else — no proposal is made there.
+   */
+  readonly ownWords?: { readonly contextTokens: number; readonly fixedTokens: number };
 }
 
 /** What bounds a reply's tool rounds besides the site's `TOOLS` (the worker's `ToolLimits`): the run's own numbers. */

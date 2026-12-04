@@ -25,6 +25,9 @@ export const IMAGE_HINT = "当前模型看不到图片，只会知道文件名";
 const PERSONA_MAX = 20000;
 const INTRO_MAX = 40;
 const FIELD_MAX = 20;
+/** A proposal's 称呼 (the form's 怎么称呼你) and each of its 关于你 items, as the service checks them. */
+const APPELLATION_MAX = 20;
+const ABOUT_ITEM_MAX = 100;
 const chars = (text) => [...text].length;
 
 /** Whether the Agent's model sees images: true or false, or null when that is not known here (no model, not loaded). */
@@ -419,6 +422,17 @@ export function useDecision() {
   return { mounted, busy, refusal, pending, decide };
 }
 
+/**
+ * The page's line while a new Agent greets its owner (owner, 2026-12-04): what is happening, in the page's voice — never a message, never
+ * the Agent speaking.
+ */
+export const greetingLine = (name) => `已创建。${name} 正在向你打招呼…`;
+
+/**
+ * What a set-up greeting that could not be made adds to the failed-reply line (a greeting is never retried: `run.greets`): how to go on.
+ */
+export const GREETING_FAILED_NEXT = "给它发一条消息，就会开始设定。";
+
 /** How a reply in a group ended that trying again cannot change: a member halted it, or its Agent was taken out. */
 const NOT_RETRIED = new Set(["halted", "agent_removed"]);
 
@@ -490,6 +504,7 @@ export function RunStatusLine({ conv, run, agentId = null }) {
           </>
         )}
         {runFailureText(run, now, source)}
+        {run.greets && <span className="notice-sub">{GREETING_FAILED_NEXT}</span>}
         {note && <span className="notice-sub">{note}</span>}
       </Notice>
     </li>
@@ -551,18 +566,36 @@ function foldedText(text) {
   return head === text ? null : `${head}…`;
 }
 
+/** Where a proposal's 关于你 goes on 确认, as the Agent's 使用共用的“关于我” says (memory/about.ts on the service). */
+const aboutWhere = (state, agentId) =>
+  state.agents[agentId]?.sharedNotes === false ? `确认后，这几条会记进${nameOf(state, agentId)}自己的记忆。` : "确认后，这几条会记进你的「关于我」。";
+
 /**
- * The proposal opened in an editor (its 简介 / 擅长领域 only when it proposes them). Confirming sends only what I changed
- * (nothing changed: no edits), and only that is checked: a value the Agent proposed is the proposal's, not mine.
- * `busy` is the card's: one decision at a time, from the card or from here.
+ * What a confirmed card says of a 关于你 item that was not written (the service's `notKept`, fix round): the memory writer refuses it
+ * (`rule`), or there was no room left where it would go (`full`).
  */
-function ProposalEditor({ proposal, name, busy, onClose, onConfirm }) {
+const notKeptLine = (state, agentId, n) =>
+  n.why === "full"
+    ? `没有记下：「${n.text}」（${state.agents[agentId]?.sharedNotes === false ? `${nameOf(state, agentId)}自己的记忆` : "「关于我」"}已经记满了）`
+    : `没有记下：「${n.text}」（这类内容不会记进笔记）`;
+
+/**
+ * The proposal opened in an editor (its 简介 / 擅长领域 / 怎么称呼你 / 关于你 only when it proposes them). Confirming sends only
+ * what I changed (nothing changed: no edits), and only that is checked: a value the Agent proposed is the proposal's, not mine.
+ * The 称呼 emptied is taken out (怎么称呼你 stays as it is); a 关于你 item emptied or removed is not written. `busy` is the card's:
+ * one decision at a time, from the card or from here.
+ */
+function ProposalEditor({ proposal, name, where, busy, onClose, onConfirm }) {
   const mounted = useMounted();
   const hasIntro = typeof proposal.intro === "string";
   const hasField = typeof proposal.field === "string";
+  const hasCall = typeof proposal.appellation === "string";
+  const proposedAbout = Array.isArray(proposal.about) ? proposal.about : [];
   const [persona, setPersona] = useState(proposal.persona ?? "");
   const [intro, setIntro] = useState(proposal.intro ?? "");
   const [field, setField] = useState(proposal.field ?? "");
+  const [call, setCall] = useState(proposal.appellation ?? "");
+  const [about, setAbout] = useState(proposedAbout);
   const [tried, setTried] = useState(false);
   const [refusal, setRefusal] = useState(null);
   const edits = {};
@@ -570,15 +603,20 @@ function ProposalEditor({ proposal, name, busy, onClose, onConfirm }) {
   if (body !== (proposal.persona ?? "")) edits.persona = body;
   if (hasIntro && intro.trim() !== proposal.intro) edits.intro = intro.trim();
   if (hasField && field.trim() !== proposal.field) edits.field = field.trim();
+  if (hasCall && call.trim() !== proposal.appellation) edits.appellation = call.trim() === "" ? null : call.trim();
+  const kept = about.map((item) => item.trim()).filter((item) => item !== "");
+  if (kept.length !== proposedAbout.length || kept.some((item, i) => item !== proposedAbout[i])) edits.about = kept;
   const errors = {
     persona: !("persona" in edits) ? "" : !body ? "人格文档不能为空" : chars(body) > PERSONA_MAX ? `人格文档不超过 ${PERSONA_MAX} 个字` : "",
     intro: "intro" in edits && chars(edits.intro) > INTRO_MAX ? `简介不超过 ${INTRO_MAX} 个字` : "",
     field: "field" in edits && chars(edits.field) > FIELD_MAX ? `擅长领域不超过 ${FIELD_MAX} 个字` : "",
+    call: typeof edits.appellation === "string" && chars(edits.appellation) > APPELLATION_MAX ? `称呼不超过 ${APPELLATION_MAX} 个字` : "",
+    about: "about" in edits && kept.some((item) => chars(item) > ABOUT_ITEM_MAX) ? `每一条不超过 ${ABOUT_ITEM_MAX} 个字` : "",
   };
   const shown = (key) => (tried ? errors[key] : "");
   const submit = async () => {
     setTried(true);
-    if (errors.persona || errors.intro || errors.field) {
+    if (errors.persona || errors.intro || errors.field || errors.call || errors.about) {
       focusInvalid();
       return;
     }
@@ -615,6 +653,31 @@ function ProposalEditor({ proposal, name, busy, onClose, onConfirm }) {
           <input value={field} onChange={(e) => setField(e.target.value)} />
         </Field>
       )}
+      {hasCall && (
+        <Field label={`${name}怎么称呼你`} hint="清空：不改现在的称呼" error={shown("call")}>
+          <input value={call} onChange={(e) => setCall(e.target.value)} />
+        </Field>
+      )}
+      {proposedAbout.length > 0 && (
+        <fieldset className="proposal-about-edit">
+          <legend>关于你</legend>
+          {about.map((item, i) => (
+            <div className="proposal-about-row" key={i}>
+              <input aria-label={`关于你第 ${i + 1} 条`} value={item} onChange={(e) => setAbout(about.map((x, j) => (j === i ? e.target.value : x)))} />
+              <IconBtn label={`删除关于你第 ${i + 1} 条`} onClick={() => setAbout(about.filter((_, j) => j !== i))}>
+                <X size={16} aria-hidden="true" />
+              </IconBtn>
+            </div>
+          ))}
+          {about.length === 0 && <p className="field-hint">都删掉了：确认后不会记下任何一条。</p>}
+          {shown("about") && (
+            <p className="field-msg" role="alert">
+              {shown("about")}
+            </p>
+          )}
+          <Reason>{where}</Reason>
+        </fieldset>
+      )}
       <Reason>{`确认后，${name}从下一次回复起按新的人格文档回复。人格文档只影响回复的方式，不授予任何权限。`}</Reason>
       {refusal && (
         <p className="field-msg" role="alert">
@@ -626,8 +689,8 @@ function ProposalEditor({ proposal, name, busy, onClose, onConfirm }) {
 }
 
 /**
- * The persona an Agent proposes in a reply (`msg.proposal`): the persona (folded beyond a few lines), the 简介 and
- * 擅长领域 it names, and by its state 确认 / 修改后确认 / 放弃 or what became of it. A refusal (the proposal went stale or
+ * The persona an Agent proposes in a reply (`msg.proposal`): the persona (folded beyond a few lines), the 简介, 擅长领域 and
+ * 怎么称呼你 it names, its 关于你 list (what it learned about me, written to my notes on 确认; user test of 2026-12-04), and by its state 确认 / 修改后确认 / 放弃 or what became of it. A refusal (the proposal went stale or
  * was superseded meanwhile) fetches the card again (the actions do), and its sentence stays on the card until the card
  * shows its real state.
  */
@@ -638,6 +701,10 @@ export function ProposalCard({ msg, conv }) {
   const [expanded, setExpanded] = useState(false);
   const [editing, setEditing] = useState(false);
   const persona = p.persona ?? "";
+  // 关于你: what the Agent learned about me, kept out of its persona; offered only while its memory is on (the service sends none else).
+  const about = Array.isArray(p.about) ? p.about : [];
+  // Once confirmed: the items that were not written, and the 称呼 set in the profile that was kept in place of the card's (fix round).
+  const notKept = Array.isArray(p.notKept) ? p.notKept : [];
   const folded = foldedText(persona);
   const open = p.status === "open";
   // A deleted Agent's proposals can no longer be decided (an open one is then only "not confirmed").
@@ -668,10 +735,37 @@ export function ProposalCard({ msg, conv }) {
             <dd>{p.field}</dd>
           </div>
         )}
+        {p.appellation && (
+          <div>
+            <dt>{`${nameOf(state, conv.agentId)}怎么称呼你`}</dt>
+            <dd>
+              {p.keptAppellation ?? p.appellation}
+              {p.keptAppellation && <span className="field-hint">{`保留了你在资料里设的称呼，没有改成「${p.appellation}」。`}</span>}
+            </dd>
+          </div>
+        )}
         <div>
           <dt>人格文档</dt>
           <dd className="proposal-persona">{folded === null || expanded ? persona : folded}</dd>
         </div>
+        {about.length > 0 && (
+          <div>
+            <dt>关于你</dt>
+            <dd>
+              <ul className="proposal-about" aria-label="关于你">
+                {about.map((item, i) => (
+                  <li key={i}>{item}</li>
+                ))}
+              </ul>
+              {open && <span className="field-hint">{aboutWhere(state, conv.agentId)}</span>}
+              {notKept.map((n, i) => (
+                <span className="field-hint proposal-not-kept" key={i}>
+                  {notKeptLine(state, conv.agentId, n)}
+                </span>
+              ))}
+            </dd>
+          </div>
+        )}
       </dl>
       {folded !== null && (
         <Btn small variant="text" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
@@ -697,7 +791,7 @@ export function ProposalCard({ msg, conv }) {
           {refusal}
         </p>
       )}
-      {editing && decidable && <ProposalEditor proposal={p} name={nameOf(state, conv.agentId)} busy={busy} onClose={() => setEditing(false)} onConfirm={confirmEdited} />}
+      {editing && decidable && <ProposalEditor proposal={p} name={nameOf(state, conv.agentId)} where={aboutWhere(state, conv.agentId)} busy={busy} onClose={() => setEditing(false)} onConfirm={confirmEdited} />}
     </div>
   );
 }

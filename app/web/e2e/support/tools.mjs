@@ -2,6 +2,7 @@
 // and a recorder of everything one person's browsers receive from the service.
 import { expect } from "@playwright/test";
 import { createGroupApi, uniq } from "./accounts.mjs";
+import { greetingSettled } from "./app.mjs";
 
 /** The site's free model (system.mjs `siteModels`) as an Agent's model. */
 export const FREE = { source: "site", id: "e2e-free" };
@@ -14,12 +15,19 @@ export const hanTag = (n = 4) => Array.from({ length: n }, () => HAN[Math.floor(
 /** The persona `agentApi` gives an Agent when none is named. */
 export const DEFAULT_PERSONA = "你是一个乐于助人的助手。";
 
+/**
+ * Resolves once the Agent's hello has ended (app.mjs `greetingSettled`: it is a reply of its own conversation, charged like any).
+ * `model: null`: an Agent with no model, which says no hello — for a spec about something else that counts its owner's messages or usage.
+ */
 export async function agentApi(owner, { name, intro, persona = DEFAULT_PERSONA, model = FREE }) {
-  const data = { namePart: `ag_${uniq(10)}`, name, model, persona };
+  const data = { namePart: `ag_${uniq(10)}`, name, persona };
+  if (model !== null) data.model = model;
   if (intro) data.intro = intro;
   const res = await owner.request.post("/api/agents", { data });
   expect(res.status(), await res.text()).toBe(201);
-  return res.json();
+  const created = await res.json();
+  await greetingSettled(owner.request, created);
+  return created;
 }
 
 /** A group of `creator` and `members` (the creator's friends), made through the API: `{id, title}`. */

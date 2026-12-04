@@ -100,6 +100,11 @@ export interface ContextEntry {
    * left out — cut from the front to what the budget holds when it does not fit whole (`ContextPlan`).
    */
   pinned?: true;
+  /**
+   * The turn a new Agent's greeting answered (agents/context.ts `loadPage`; fix round, review #6): what is so, in the system's voice — no
+   * message of anyone's, so never "something to answer" (`hasOwnerTurn`). Absent on every other entry.
+   */
+  created?: true;
 }
 
 /** What an attachment is shown as instead of its name: an image, a PDF, or the text of a file (cut already). */

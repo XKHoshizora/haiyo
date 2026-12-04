@@ -208,7 +208,33 @@ const MULTIATTACH_KNOWN: ReadonlyArray<readonly [now: string, before: string, wh
 ];
 // (The multiattach entries come first: they are written with today's helpers, and an older entry — B3's `notReport` — would otherwise
 // rewrite part of them before they are matched.)
+/**
+ * The first meeting's hello and the persona card (lane fix-onboard, owner 2026-12-04, and its fix round): text changed on these paths, no
+ * statement and no lock more (the counts above equal, measured before these entries were added). A column more returned, a predicate
+ * more held; none takes a row lock it did not. First: `RUN_COLUMNS` (runs.ts) is spelled inside older entries' text.
+ */
+const ONBOARD_KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> = [
+  ["r.dismissed_at, r.greets", "r.dismissed_at", "fix-onboard: RUN_COLUMNS also returns `greets` (WireRun.greets)"],
+  ["x.dismissed_at, x.greets, x.lane", "x.dismissed_at, x.lane", "fix-onboard: a member's latest run also returns `greets`"],
+  [" and not r.confirms and r.lane <> ?", " and r.lane <> ?", "fix-onboard: a confirmation's reply is never folded into"],
+  [" and (r.greets or r.confirms) returning", " and r.greets returning", "fix-onboard: an owner's message also cancels a queued confirmation's reply"],
+  ["r.greets, r.confirms, r.owner_retry", "r.greets, r.owner_retry", "fix-onboard: the auto-retry read also returns `confirms`"],
+  ["greets, confirms, retry_of", "greets, retry_of", "fix-onboard: the run's state read also returns `confirms`"],
+  ["origin_seq is not null as origin, greets, confirms,", "origin_seq is not null as origin,", "fix-onboard: the post's run read also returns `greets` and `confirms`"],
+  [" as placed, r.greets is true as greeting,", " as placed,", "fix-onboard fix round (review #6): the page says which row is the greeting"],
+  [
+    " pp.field as proposal_field, pp.appellation as proposal_appellation, pp.about as proposal_about,",
+    " pp.field as proposal_field,",
+    "fix-onboard: the page returns a proposal's 称呼 and 关于你",
+  ],
+  [
+    "(m.seq > $3 and (coalesce(r.covers_seq, m.seq) > $3 or r.greets is true))",
+    "(m.seq > $3 and coalesce(r.covers_seq, m.seq) > $3)",
+    "fix-onboard fix round (review #6): the greeting (covers 0) is read in the first topic",
+  ],
+];
 const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> = [
+  ...ONBOARD_KNOWN,
   ...MULTIATTACH_KNOWN,
   ["case when $11::boolean and m.sender_id = $1 then r.id::text end as run_id, ", "", "B11: the context's page read also returns the posting run's id"],
   [" and ((m.body -> ?) is distinct from ?::jsonb)", "", "B3: the page, the calls seen and the Agent's search leave out reports (`notReport`)"],

@@ -17,6 +17,8 @@ const { app, db } = useApp({ agentWorker: false });
 const url = testDatabaseUrl();
 const sure = { quiet: true, confirmed: true } as const;
 const NAME = "081_message_files";
+/** The migration over it (the set-up proposal's, 2026-12-04): taken back first, and back with the rest. */
+const OVER = "082_proposal_about";
 afterAll(async () => {
   await runMigrations(url, { quiet: true });
 });
@@ -45,8 +47,8 @@ const upSql = (): string => {
 };
 
 describe("081: the files' names, the coverage record, the fingerprint and the tombstones", () => {
-  it("is the last migration and has added everything; its Down is declared (the lines, the fingerprints, the tombstones)", async () => {
-    expect(await last()).toBe(NAME);
+  it("is applied, under 082 alone, and has added everything; its Down is declared (the lines, the fingerprints, the tombstones)", async () => {
+    expect(await last()).toBe(OVER);
     expect(await picture()).toEqual(UP);
     const removes = DOWN_REMOVES[NAME] ?? "";
     expect(removes).toMatch(/attachment_coverage/);
@@ -72,6 +74,8 @@ describe("081: the files' names, the coverage record, the fingerprint and the to
     const conv = agent.conversationId;
     const att = (n: number) => ({ id: `00000000-0000-4000-8000-00000000000${n}`, name: `doc-${n}.pdf`, size: n, inline: false, mime: "application/pdf" });
     try {
+      await undoMigration(url, OVER, sure);
+      expect(await last()).toBe(NAME);
       await undoMigration(url, NAME, sure);
       expect(await last()).toBe("080_name_changed_at");
       expect(await picture()).toEqual(DOWN);
@@ -97,7 +101,7 @@ describe("081: the files' names, the coverage record, the fingerprint and the to
       expect(await picture()).toEqual(DOWN);
 
       await runMigrations(url, { quiet: true });
-      expect(await last()).toBe(NAME);
+      expect(await last()).toBe(OVER);
       expect(await picture()).toEqual(UP);
       const names = await db.query<{ seq: string; names: string | null }>(
         "select seq::text, message_file_names(body) as names from messages where conversation_id = $1 and seq = any($2::bigint[]) order by seq",

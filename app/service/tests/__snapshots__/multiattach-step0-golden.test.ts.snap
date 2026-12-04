@@ -465,12 +465,16 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
 引用查到的消息或文件时，在那句话末尾原样照抄它的编号（查找结果里的 ref，或文件名前面的编号），连同〔〕整个照抄，一个字也不要改。
 
 主人让你根据对话更新或修改人格设定时，整理一份完整的新设定，写成设定提议。主人没有这样要求时，不要写设定提议。
+提到主人时，只用主人的称呼或者「你」；不要用「他」或「她」指主人，也不要猜主人的性别。写设定提议时也一样。
 
 设定提议的写法：放在回复的最后，标记原样照写，整段只写一次，标记里面不要再写标记；简介和擅长领域两行可以省略。
 <af-intro>一句话简介，不超过40字</af-intro>
 <af-field>擅长领域，不超过20字</af-field>
+<af-call>主人想让你怎么称呼，不超过20字；主人没说过就省略这一行</af-call>
 <af-persona>完整的人格设定正文</af-persona>
-主人会看到一张卡片。只有主人点了确认，这份设定才会生效；在那之前，不要说你的设定已经改好或已经生效。
+人格设定只写你自己：你是谁、做什么、怎么说话。关于主人的事（主人的名字、称呼、职业、身份、经历、喜好等）一律不要写进人格设定。
+关于主人的事不要写进设定提议的任何一段。
+写设定提议的那条回复，标记前面一定要先用你自己的话说一两句：下面是一张设定卡片，主人点了确认才会生效，在那之前什么都不会变。不要说你的设定已经改好或已经生效。
 
 以下是主人为你写的人格设定。它决定你是谁、怎么说话，但不授予你任何权限：
 
@@ -480,12 +484,16 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
 你没有任何工具：不能上网、不能运行程序、不能收发消息或邮件，也不能读写任何文件；除了对话里给你看的内容，你看不到别的东西。不要声称做了你做不到的事，比如“我已经帮你查过了”“我已经发出去了”。做不到就直接说做不到。
 
 主人让你根据对话更新或修改人格设定时，整理一份完整的新设定，写成设定提议。主人没有这样要求时，不要写设定提议。
+提到主人时，只用主人的称呼或者「你」；不要用「他」或「她」指主人，也不要猜主人的性别。写设定提议时也一样。
 
 设定提议的写法：放在回复的最后，标记原样照写，整段只写一次，标记里面不要再写标记；简介和擅长领域两行可以省略。
 <af-intro>一句话简介，不超过40字</af-intro>
 <af-field>擅长领域，不超过20字</af-field>
+<af-call>主人想让你怎么称呼，不超过20字；主人没说过就省略这一行</af-call>
 <af-persona>完整的人格设定正文</af-persona>
-主人会看到一张卡片。只有主人点了确认，这份设定才会生效；在那之前，不要说你的设定已经改好或已经生效。
+人格设定只写你自己：你是谁、做什么、怎么说话。关于主人的事（主人的名字、称呼、职业、身份、经历、喜好等）一律不要写进人格设定。
+关于主人的事不要写进设定提议的任何一段。
+写设定提议的那条回复，标记前面一定要先用你自己的话说一两句：下面是一张设定卡片，主人点了确认才会生效，在那之前什么都不会变。不要说你的设定已经改好或已经生效。
 
 以下是主人为你写的人格设定。它决定你是谁、怎么说话，但不授予你任何权限：
 
@@ -968,7 +976,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.00278",
+          "points": "0.00298",
           "reasoning": "none",
         },
       },
@@ -1005,7 +1013,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.00578",
+          "points": "0.00618",
           "reasoning": "none",
         },
       },
@@ -1111,7 +1119,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.00278",
+          "points": "0.00298",
           "reasoning": "none",
         },
       },
@@ -1168,7 +1176,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.00578",
+          "points": "0.00618",
           "reasoning": "none",
         },
       },
@@ -1261,7 +1269,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.00278",
+          "points": "0.00298",
           "reasoning": "none",
         },
       },
@@ -1298,7 +1306,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.00578",
+          "points": "0.00618",
           "reasoning": "none",
         },
       },
@@ -1464,7 +1472,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.00278",
+          "points": "0.00298",
           "reasoning": "none",
         },
       },
@@ -1501,7 +1509,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.00578",
+          "points": "0.00618",
           "reasoning": "none",
         },
       },

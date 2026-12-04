@@ -22,7 +22,7 @@ import {
   streamingBubble,
 } from "./support/app.mjs";
 import { canControlService } from "./support/control.mjs";
-import { modelStub } from "./support/model-stub.mjs";
+import { CONFIRMED_REPLY, HELLO_REPLY, modelStub } from "./support/model-stub.mjs";
 import { capture } from "./support/shots.mjs";
 
 test.beforeEach(async () => {
@@ -213,10 +213,11 @@ test("used-up free allowance: the reply says so with its reset time; after a gra
   const tag = uniq(4);
   const chat = await createAgentUi(ann.page, { name, persona: "你是一个记账助手。" });
 
-  // Each reply reports 100 tokens in and 70 out: 0.701 points at the free model's prices, of the 1-point allowance (the
-  // second is charged the 0.299 left, the rest forgiven).
+  // Its hello when it was made (owner, 2026-12-04) reported the stub's usual 20 tokens in and 10 out: 0.1002 points at the free
+  // model's prices, of the 1-point allowance. The first reply reports 100 in and 60 out (0.601: 0.7012 used), the second 100 in and
+  // 70 out (0.701: it is charged the 0.2988 left, the rest forgiven).
   const heavy = { usage: { input: 100, output: 70 } };
-  await modelStub.script({ text: `第一次回答 ${tag}`, ...heavy }, { text: `第二次回答 ${tag}`, ...heavy });
+  await modelStub.script({ text: `第一次回答 ${tag}`, usage: { input: 100, output: 60 } }, { text: `第二次回答 ${tag}`, ...heavy });
   await sendText(ann.page, name, `问题一 ${tag}`);
   await expectStored(chat, `第一次回答 ${tag}`);
   await sendText(ann.page, name, `问题二 ${tag}`);
@@ -254,7 +255,8 @@ test("used-up free allowance: the reply says so with its reset time; after a gra
   await expect(row("当前余额")).toContainText("4.39 点");
   const recent = usage.getByRole("list", { name: "最近用量" }).getByRole("listitem");
   await expect(recent.filter({ hasText: "演示高级模型（本站）" })).toContainText("0.601 点 · 1 次回复");
-  await expect(recent.filter({ hasText: "演示快速模型（本站）" })).toContainText("1 点 · 2 次回复");
+  // (Its hello and the two answers.)
+  await expect(recent.filter({ hasText: "演示快速模型（本站）" })).toContainText("1 点 · 3 次回复");
   await capture(ann.page, "settings-usage");
 });
 
@@ -270,7 +272,9 @@ test("a reply the model service fails is a status line with 重试, not a messag
   // A site model's failure: the site's to fix, so the sentence does not send the owner to their settings.
   await expect(line).toContainText("站点提供的这个模型暂时用不了，请稍后重试，或换一个模型。");
   await expect(line).not.toHaveAttribute("data-msg");
-  await expect(agentMessagesWith(chat, "")).toHaveCount(0);
+  // Of the Agent's messages only its hello when it was made (owner, 2026-12-04): the failure is none.
+  await expect(agentMessagesWith(chat, "")).toHaveCount(1);
+  await expect(agentMessagesWith(chat, HELLO_REPLY)).toHaveCount(1);
   await capture(ann.page, "agent-run-failed-retry");
   await line.getByRole("button", { name: "重试" }).click();
   await expectStored(chat, `重试后的回答 ${tag}`);
@@ -278,9 +282,14 @@ test("a reply the model service fails is a status line with 重试, not a messag
   expect(await modelStub.calls()).toHaveLength(2);
 });
 
-/** A reply holding a persona proposal: optional text before it, then the block (app/service README, Persona proposals). */
-const proposing = (before, { persona, intro, field }) =>
-  `${before}\n${intro ? `<af-intro>${intro}</af-intro>\n` : ""}${field ? `<af-field>${field}</af-field>\n` : ""}<af-persona>${persona}</af-persona>`;
+/**
+ * A reply holding a persona proposal: optional text before it, then the block (app/service README, Persona proposals) — with the set-up's
+ * 称呼 (`call`) and 关于你 (`about`, one item a line) when given (user test of 2026-12-04).
+ */
+const proposing = (before, { persona, intro, field, call, about }) =>
+  `${before}\n${intro ? `<af-intro>${intro}</af-intro>\n` : ""}${field ? `<af-field>${field}</af-field>\n` : ""}${call ? `<af-call>${call}</af-call>\n` : ""}${
+    about ? `<af-about>\n${about.join("\n")}\n</af-about>\n` : ""
+  }<af-persona>${persona}</af-persona>`;
 
 test("a proposal in a reply is a card; a newer one supersedes it; confirming puts its persona on the Agent", async ({ people }) => {
   const ann = await people.member("Ann");
@@ -299,17 +308,24 @@ test("a proposal in a reply is a card; a newer one supersedes it; confirming put
   await expect(firstCard).toContainText("旅行规划");
   await expect(chat).not.toContainText("<af-");
 
-  await modelStub.reply(proposing("改好了，请看第二版。", { persona: p2 }));
+  // What it learned about Ann stays out of the persona: the card's own list, 关于你, and the 称呼 she asked for.
+  const about = [`喜欢慢节奏的旅行 ${tag}`, `每年秋天出门一次 ${tag}`];
+  await modelStub.reply(proposing("改好了，请看第二版。", { persona: p2, call: "安姐", about }));
   await sendText(ann.page, name, `再简洁一点，先问预算 ${tag}`);
   const secondCard = agentMessagesWith(chat, "请看第二版").locator(".proposal-card");
   await expect(secondCard).toContainText("待你确认");
   await expect(firstCard).toContainText("已被新的提议取代");
   await expect(firstCard.getByRole("button")).toHaveCount(0);
+  await expect(secondCard.getByRole("list", { name: "关于你" }).getByRole("listitem")).toHaveText(about);
+  await expect(secondCard).toContainText("安姐");
+  await expect(secondCard).toContainText("确认后，这几条会记进你的「关于我」。");
   await capture(ann.page, "agent-proposal");
 
   await secondCard.getByRole("button", { name: "确认", exact: true }).click();
   await expect(secondCard).toContainText("已采用");
   await expect(secondCard.getByRole("button", { name: "确认", exact: true })).toHaveCount(0);
+  // It then says so itself, in its own words (the stub answers the confirmation's call with CONFIRMED_REPLY).
+  await expect(agentMessagesWith(chat, CONFIRMED_REPLY)).toHaveCount(1);
   const detail = await openAgentDetail(ann.page, name);
   await expect(detail.locator(".kv-row").filter({ hasText: "人格文档" })).toContainText(p2);
   // The second proposal named no 简介: the first one's was never applied.

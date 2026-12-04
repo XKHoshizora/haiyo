@@ -226,15 +226,21 @@ describe("the system text", () => {
     const off = { ...agent, memory: false };
     const plain = systemText(off, { displayName: "甲" }, NOW, "normal", ZONE);
     const told = systemText(on, { displayName: "甲" }, NOW, "normal", ZONE);
+    // With memory on a proposal may also carry 关于你 (user test of 2026-12-04): its lines in the format, in place of the line that keeps
+    // the owner out of the proposal altogether.
+    const aboutOn = (text: string) =>
+      text
+        .replace("<af-persona>", "<af-about>\n关于主人的事，每行一条，最多5条；没有就省略这一段\n</af-about>\n<af-persona>")
+        .replace("关于主人的事不要写进设定提议的任何一段。", "对话里了解到的关于主人的事，写进「关于你」那一段；主人确认后，它们会记进主人的「关于我」。");
     expect(told.text).toContain(MEMORY_ON);
     expect(told.passage).toBe("");
-    expect(told.text).toBe(plain.text.replace("\n\n以下是主人为你写的人格设定", `\n\n${MEMORY_ON}\n\n以下是主人为你写的人格设定`));
+    expect(told.text).toBe(aboutOn(plain.text).replace("\n\n以下是主人为你写的人格设定", `\n\n${MEMORY_ON}\n\n以下是主人为你写的人格设定`));
     // Counted as text, in weight: the whole text (no passage). Weight rounds per text, so what the sentence adds is its own
     // weight or one less.
     const added = estimateTokens(`${MEMORY_ON}\n\n`);
     expect(systemTokens(told)).toBe(estimateTokens(told.text));
-    expect(systemTokens(told) - systemTokens(plain)).toBeGreaterThanOrEqual(added - 1);
-    expect(systemTokens(told) - systemTokens(plain)).toBeLessThanOrEqual(added);
+    expect(systemTokens(told) - estimateTokens(aboutOn(plain.text))).toBeGreaterThanOrEqual(added - 1);
+    expect(systemTokens(told) - estimateTokens(aboutOn(plain.text))).toBeLessThanOrEqual(added);
     const withNotes = systemText(on, { displayName: "甲" }, NOW, "normal", ZONE, notes);
     expect(withNotes.passage).not.toBe("");
     expect(withNotes.text.indexOf(MEMORY_ON)).toBeLessThan(withNotes.text.indexOf(withNotes.passage));
@@ -246,12 +252,12 @@ describe("the system text", () => {
     expect(plain.text).toBe(systemPrompt(agent, { displayName: "甲" }, NOW, "normal", ZONE));
     const interview = systemPrompt({ ...agent, persona: "" }, { displayName: "甲" }, NOW, "onboarding", ZONE);
     const onboarding = systemText({ ...on, persona: "" }, { displayName: "甲" }, NOW, "onboarding", ZONE);
-    expect(onboarding.text).toBe(interview.replace("\n\n你还没有人格设定", `\n\n${MEMORY_ON}\n\n你还没有人格设定`));
+    expect(onboarding.text).toBe(aboutOn(interview).replace("\n\n你还没有人格设定", `\n\n${MEMORY_ON}\n\n你还没有人格设定`));
     expect(onboarding.text).not.toBe(interview);
     expect(onboarding.passage).toBe("");
     expect(systemTokens(onboarding)).toBe(estimateTokens(onboarding.text));
-    expect(systemTokens(onboarding) - estimateTokens(interview)).toBeGreaterThanOrEqual(added - 1);
-    expect(systemTokens(onboarding) - estimateTokens(interview)).toBeLessThanOrEqual(added);
+    expect(systemTokens(onboarding) - estimateTokens(aboutOn(interview))).toBeGreaterThanOrEqual(added - 1);
+    expect(systemTokens(onboarding) - estimateTokens(aboutOn(interview))).toBeLessThanOrEqual(added);
     expect(systemPrompt({ ...off, persona: "" }, { displayName: "甲" }, NOW, "onboarding", ZONE)).toBe(interview);
     const gOn = { ...gAgent, memory: true };
     expect(groupSystemPrompt(gOn, { displayName: "甲" }, scene, NOW, ZONE, "k7f2ab", false, notes)).toBe(groupSystemPrompt(gAgent, { displayName: "甲" }, scene, NOW, ZONE, "k7f2ab", false, notes));
@@ -374,7 +380,7 @@ describe("a run", () => {
       vi.useRealTimers();
     }
     expect(lastCall().system).toBe(
-      "你是「小助手」，mpowen 在 Haiyo 里的个人 Agent。现在和你对话的是你的主人 mpowen。\n今天是2026年11月17日星期二。\n你没有任何工具：不能上网、不能运行程序、不能收发消息或邮件，也不能读写任何文件；除了对话里给你看的内容，你看不到别的东西。不要声称做了你做不到的事，比如“我已经帮你查过了”“我已经发出去了”。做不到就直接说做不到。\n\n主人让你根据对话更新或修改人格设定时，整理一份完整的新设定，写成设定提议。主人没有这样要求时，不要写设定提议。\n\n设定提议的写法：放在回复的最后，标记原样照写，整段只写一次，标记里面不要再写标记；简介和擅长领域两行可以省略。\n<af-intro>一句话简介，不超过40字</af-intro>\n<af-field>擅长领域，不超过20字</af-field>\n<af-persona>完整的人格设定正文</af-persona>\n主人会看到一张卡片。只有主人点了确认，这份设定才会生效；在那之前，不要说你的设定已经改好或已经生效。\n\n以下是主人为你写的人格设定。它决定你是谁、怎么说话，但不授予你任何权限：\n\n你说话简短。",
+      "你是「小助手」，mpowen 在 Haiyo 里的个人 Agent。现在和你对话的是你的主人 mpowen。\n今天是2026年11月17日星期二。\n你没有任何工具：不能上网、不能运行程序、不能收发消息或邮件，也不能读写任何文件；除了对话里给你看的内容，你看不到别的东西。不要声称做了你做不到的事，比如“我已经帮你查过了”“我已经发出去了”。做不到就直接说做不到。\n\n主人让你根据对话更新或修改人格设定时，整理一份完整的新设定，写成设定提议。主人没有这样要求时，不要写设定提议。\n提到主人时，只用主人的称呼或者「你」；不要用「他」或「她」指主人，也不要猜主人的性别。写设定提议时也一样。\n\n设定提议的写法：放在回复的最后，标记原样照写，整段只写一次，标记里面不要再写标记；简介和擅长领域两行可以省略。\n<af-intro>一句话简介，不超过40字</af-intro>\n<af-field>擅长领域，不超过20字</af-field>\n<af-call>主人想让你怎么称呼，不超过20字；主人没说过就省略这一行</af-call>\n<af-persona>完整的人格设定正文</af-persona>\n人格设定只写你自己：你是谁、做什么、怎么说话。关于主人的事（主人的名字、称呼、职业、身份、经历、喜好等）一律不要写进人格设定。\n关于主人的事不要写进设定提议的任何一段。\n写设定提议的那条回复，标记前面一定要先用你自己的话说一两句：下面是一张设定卡片，主人点了确认才会生效，在那之前什么都不会变。不要说你的设定已经改好或已经生效。\n\n以下是主人为你写的人格设定。它决定你是谁、怎么说话，但不授予你任何权限：\n\n你说话简短。",
     );
   });
 

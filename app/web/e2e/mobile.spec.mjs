@@ -1033,7 +1033,8 @@ test("ui2 H, I, J, N, O: deleted Agents behind one entry and quiet in the list, 
   await befriend(ann, cy);
   const page = ann.page;
   const names = [`小查${uniq(3)}`, `小搜${uniq(3)}`];
-  for (const name of names) await agentApi(ann, { name });
+  // (With no model: no hello, so the usage page below has nothing charged to show.)
+  for (const name of names) await agentApi(ann, { name, model: null });
   await page.reload();
   // Delete one of them on its page.
   await goTo(page, "Agent");
