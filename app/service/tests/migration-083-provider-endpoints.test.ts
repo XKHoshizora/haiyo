@@ -302,4 +302,52 @@ describe("083: one provider, several interfaces", () => {
       await runMigrations(url, { quiet: true });
     }
   }, 120_000);
+
+  // Fix round 1 (prov-T1-review-codex.md B6): a Chat provider with models `m` and `openai_chat:m` — Up's new key for `m` is the
+  // old key of `openai_chat:m`, and Down's new key for `openai_chat:m` is Up's key for `m`.
+  it("ratio keys that meet across the rekeying: Up and Down each keep both, with their values", async () => {
+    const owner = await signUp(app, "m83_ratios");
+    const values = async () => (await db.query<{ key: string; ratio: number; samples: number }>("select key, ratio::float8 as ratio, samples from token_ratios order by key")).rows;
+    try {
+      await undoMigration(url, NAME, sure);
+      const id = await oldRow(owner.id, "meet", "openai_chat", "https://meet.example.com/v1");
+      await db.query("insert into token_ratios (key, ratio, samples, updated_at) values ($1, 1.25, 7, now()), ($2, 0.75, 3, now())", [`provider:${id}:m`, `provider:${id}:openai_chat:m`]);
+      await runMigrations(url, { quiet: true });
+      expect(await last()).toBe(NAME);
+      expect(await values()).toEqual([
+        { key: `provider:${id}:openai_chat:m`, ratio: 1.25, samples: 7 },
+        { key: `provider:${id}:openai_chat:openai_chat:m`, ratio: 0.75, samples: 3 },
+      ]);
+      await undoMigration(url, NAME, sure);
+      expect(await values()).toEqual([
+        { key: `provider:${id}:m`, ratio: 1.25, samples: 7 },
+        { key: `provider:${id}:openai_chat:m`, ratio: 0.75, samples: 3 },
+      ]);
+    } finally {
+      await runMigrations(url, { quiet: true });
+    }
+  }, 120_000);
+
+  // Fix round 1 (B7): the final check counts every original provider, one whose interface row is missing too.
+  it("Up raises, and changes nothing, when a provider ends without its interface row", async () => {
+    const owner = await signUp(app, "m83_missing");
+    try {
+      await undoMigration(url, NAME, sure);
+      await oldRow(owner.id, "kept", "openai_chat", "https://kept.example.com/v1");
+      await oldRow(owner.id, "lost", "openai_chat", "https://lost.example.com/v1");
+      // A fault only a test makes: the row's interface goes as Up rewrites the row.
+      await db.query("create function public.m83_lose() returns trigger language plpgsql as $f$ begin delete from provider_endpoints where provider_id = new.id; return new; end $f$");
+      await db.query("create trigger m83_lose after update on providers for each row when (new.name = 'lost') execute function public.m83_lose()");
+      try {
+        await expect(runMigrations(url, { quiet: true })).rejects.toThrow(/would not keep their request URL/);
+        expect(await last()).toBe(BEFORE);
+        expect(await picture()).toEqual(DOWN);
+      } finally {
+        await db.query("drop trigger if exists m83_lose on providers");
+        await db.query("drop function if exists public.m83_lose()");
+      }
+    } finally {
+      await runMigrations(url, { quiet: true });
+    }
+  }, 120_000);
 });

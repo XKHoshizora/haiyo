@@ -21,7 +21,11 @@ import {
   type ProviderModel,
   type ProviderPatch,
 } from "../src/providers/store.ts";
-import { signUp, type Actor } from "./helpers/actors.ts";
+import { createAgentPort } from "../src/agents/port-impl.ts";
+import { isRunEnd } from "../src/agents/runtime/port.ts";
+import { modelRoute } from "../src/providers/interfaces.ts";
+import { api, signUp, type Actor } from "./helpers/actors.ts";
+import { providerBody } from "./helpers/providers.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 
@@ -265,7 +269,7 @@ describe("the listing snapshot and applying a sync", () => {
 });
 
 describe("what is learned is per interface", () => {
-  it("markTools* write learned[protocol]; the owner's own word wins; without a protocol, the model's route", async () => {
+  it("markTools* write learned[protocol]; the owner's own word wins", async () => {
     const owner = await signUp(app, "pe_learn");
     const made = await create(owner, {
       main: { url: "https://relay.example.com", asTyped: false },
@@ -278,8 +282,8 @@ describe("what is learned is per interface", () => {
     expect(await db.tx((t) => markToolsOn(t, owner.id, made.id, "gpt-6", "openai_chat"))).toBe(false);
     // The owner said: nothing to learn on top of it.
     expect(await db.tx((t) => markToolsOn(t, owner.id, made.id, "said", "openai_chat"))).toBe(false);
-    // No protocol: the one its route goes through (claude-sonnet-5-5 → Anthropic, by its family).
-    expect(await db.tx((t) => markToolsOff(t, owner.id, made.id, "claude-sonnet-5-5"))).toBe(true);
+    // Always the interface given (the one the reply was called through), never worked out again here (fix round 1, B4).
+    expect(await db.tx((t) => markToolsOff(t, owner.id, made.id, "claude-sonnet-5-5", "anthropic"))).toBe(true);
     const models = (await loadProviderForCall(db, owner.id, made.id, secret()))!.models;
     expect(models.map((m) => [m.name, m.tools, m.learned])).toEqual([
       ["gpt-6", undefined, { anthropic: { tools: false }, openai_chat: { tools: true } }],
@@ -334,9 +338,18 @@ describe("destination changes (route_change)", () => {
     expect(destinationChanges({ interfaces: one, models }, { interfaces: one, models: declared }, agents).map((c) => [c.model, c.from, c.to])).toEqual([
       ["claude-sonnet-5-5", { protocol: "anthropic", origin: "https://relay.example.com" }, null],
     ]);
-    // A path on the same origin, a model no Agent uses, a model taken off the list: no change to ask about.
+    // A path on the same origin, a model no Agent uses: no change to ask about.
     const path = { ...one, endpoints: [{ protocol: "anthropic" as const, baseUrl: "https://relay.example.com/v2" }] };
-    expect(destinationChanges({ interfaces: one, models }, { interfaces: path, models: [pinned] }, agents)).toEqual([]);
+    expect(destinationChanges({ interfaces: one, models }, { interfaces: path, models }, agents)).toEqual([]);
+    expect(destinationChanges({ interfaces: one, models }, { interfaces: one, models }, [{ id: "a4", name: "丁", model: "nobody-has-it" }])).toEqual([]);
+    // Fix round 1: a model taken off the list is usable → unavailable, one put back unavailable → usable (a missing side is null).
+    const RELAY = { protocol: "anthropic", origin: "https://relay.example.com" };
+    expect(destinationChanges({ interfaces: one, models }, { interfaces: path, models: [pinned] }, agents).map((c) => [c.model, c.from, c.to])).toEqual([
+      ["claude-sonnet-5-5", RELAY, null],
+    ]);
+    expect(destinationChanges({ interfaces: one, models: [pinned] }, { interfaces: one, models }, agents).map((c) => [c.model, c.from, c.to])).toEqual([
+      ["claude-sonnet-5-5", null, RELAY],
+    ]);
   });
 
   it("an edit that moves a live Agent is 409 route_change with its Agents and writes nothing; with confirm it is written; a rename asks nothing", async () => {
@@ -345,7 +358,7 @@ describe("destination changes (route_change)", () => {
     const agent = await mustCreateAgent(app, owner, { model: { source: "provider", providerId: made.id, model: "gpt-6" }, persona: "简短。" });
     const before = await endpointsOf(made.id);
     const name = (await db.query<{ n: string }>("select display_name as n from principals where id = $1", [agent.id])).rows[0]!.n;
-    const answer = await refusal(update(owner, made.id, { interfaces: ["openai_chat", "anthropic"] }));
+    const answer = await refusal(update(owner, made.id, { interfaces: ["openai_chat", "anthropic"], confirm: false }));
     expect(answer).toEqual({
       status: 409,
       code: "route_change",
@@ -361,8 +374,147 @@ describe("destination changes (route_change)", () => {
       },
     });
     expect(await endpointsOf(made.id)).toEqual(before);
-    expect((await update(owner, made.id, { name: "renamed" })).name).toBe("renamed");
+    expect((await update(owner, made.id, { name: "renamed", confirm: false })).name).toBe("renamed");
     const confirmed = await update(owner, made.id, { interfaces: ["openai_chat", "anthropic"], confirm: true });
     expect(confirmed.endpoints.map((e) => e.protocol)).toEqual(["openai_chat", "anthropic"]);
+  });
+});
+
+/** Fix round 1 of T1 (prov-T1-review-codex.md): each BLOCK finding, shown first by the case that fails without its fix. */
+describe("fix round 1", () => {
+  const main = { url: "https://relay.example.com", asTyped: false };
+  const CHAT = "https://relay.example.com/v1";
+  const CLAUDE = "https://claude.example.net/v1";
+  const learnedOf = async (id: string, name: string) =>
+    ((await stored(id)).models as Array<{ name: string; learned?: unknown }>).find((m) => m.name === name)?.learned;
+  /** Runs `body` in a transaction held open until `release`; `ready` settles once `body` has run. */
+  function held<T>(body: (t: Parameters<Parameters<typeof db.tx>[0]>[0]) => Promise<T>) {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let ran!: (value: T) => void;
+    const ready = new Promise<T>((r) => (ran = r));
+    const done = db.tx(async (t) => {
+      ran(await body(t));
+      await gate;
+    });
+    done.catch(() => {});
+    return { ready, release: () => release(), done };
+  }
+  const settledWithin = (p: Promise<unknown>, ms: number) => Promise.race([p.then(() => true, () => true), new Promise<boolean>((r) => setTimeout(() => r(false), ms))]);
+
+  it("A3: today's PATCH cannot send `confirm`, so the store asks for it only of a caller that does (confirm: false); an edit through today's route that moves a live Agent is not stuck", async () => {
+    const owner = await signUp(app, "pe_fr_a3");
+    const made = await api(app, owner, "POST", "/api/providers", providerBody({ protocol: "anthropic", models: [{ name: "gpt-6" }] }));
+    expect(made.status).toBe(201);
+    await mustCreateAgent(app, owner, { model: { source: "provider", providerId: made.json.id, model: "gpt-6" }, persona: "简短。" });
+    const moved = await api(app, owner, "PATCH", `/api/providers/${made.json.id}`, { baseUrl: "https://elsewhere.example.org/v1", apiKey: "sk-another-key-0000WXYZ" });
+    expect(moved.status).toBe(200);
+    // The same edit from a caller that offers the confirmation is asked.
+    expect(await refusal(update(owner, made.json.id, { main: { url: "https://third.example.net", asTyped: false }, apiKey: "sk-third-key-0000QRST", confirm: false }))).toMatchObject({
+      status: 409,
+      code: "route_change",
+    });
+  });
+
+  it("B1: a key saved while an address edit holds the row reads the interfaces that edit wrote — a removed override is not restored, nor the key authorised there", async () => {
+    const owner = await signUp(app, "pe_fr_b1a");
+    const made = await create(owner, { main, interfaces: ["openai_chat", "anthropic"], overrides: [{ protocol: "anthropic", baseUrl: CLAUDE }] });
+    const edit = held((t) => updateProvider(t, owner.id, made.id, { overrides: [{ protocol: "anthropic", baseUrl: null }] }, secret()));
+    await edit.ready;
+    const rekey = update(owner, made.id, { apiKey: "sk-rotated-key-0000LMNO" });
+    expect(await settledWithin(rekey, 500)).toBe(false);
+    edit.release();
+    await edit.done;
+    const after = await rekey;
+    expect(after.endpoints.map((e) => [e.protocol, e.override])).toEqual([
+      ["openai_chat", null],
+      ["anthropic", null],
+    ]);
+    expect(after.keyOrigins).toEqual(["https://relay.example.com"]);
+  });
+
+  it("B1: an Agent cannot take the provider between an edit's route check and its commit", async () => {
+    const owner = await signUp(app, "pe_fr_b1b");
+    const made = await create(owner, { protocol: "anthropic", baseUrl: "https://relay.example.com/v1", models: [model("gpt-6")] });
+    const edit = held((t) => updateProvider(t, owner.id, made.id, { interfaces: ["openai_chat", "anthropic"], confirm: false }, secret()));
+    await edit.ready;
+    const attach = mustCreateAgent(app, owner, { model: { source: "provider", providerId: made.id, model: "gpt-6" }, persona: "简短。" });
+    attach.catch(() => {});
+    const early = await settledWithin(attach, 1500);
+    edit.release();
+    await edit.done;
+    await attach;
+    expect(early).toBe(false);
+  });
+
+  it("B2: a snapshot read at addresses the provider no longer has is listing_stale — stored, refreshed, or applied after an address edit", async () => {
+    const owner = await signUp(app, "pe_fr_b2");
+    const made = await create(owner, { main, interfaces: ["openai_chat"], models: [model("m")] });
+    const atChat: ListingSnapshot = { entries: [{ name: "m", sources: [{ address: CHAT, kind: "list", declared: ["anthropic"] }] }], reads: [{ protocols: ["openai_chat"], address: CHAT, listed: true }] };
+    const rev = await db.tx((t) => storeListing(t, owner.id, made.id, atChat));
+    await update(owner, made.id, { main: { url: "https://elsewhere.example.org", asTyped: false }, apiKey: "sk-another-key-0000WXYZ" });
+    // Applying the revision read before the edit.
+    expect(await refusal(update(owner, made.id, { models: [model("m")], listingRev: rev }))).toMatchObject({ status: 409, code: "listing_stale" });
+    // Storing, or refreshing with, a listing fetched at the old address.
+    expect(await refusal(db.tx((t) => storeListing(t, owner.id, made.id, atChat)))).toMatchObject({ status: 409, code: "listing_stale" });
+    expect(await refusal(db.tx((t) => mergeListedModels(t, owner.id, made.id, ["m"], 32000, { listing: atChat })))).toMatchObject({ status: 409, code: "listing_stale" });
+    expect(((await stored(made.id)).models as Array<{ sources?: unknown }>)[0]!.sources).toBeUndefined();
+    // One read at the address it has now is taken.
+    const atNew: ListingSnapshot = {
+      entries: [{ name: "m", sources: [{ address: "https://elsewhere.example.org/v1", kind: "list" }] }],
+      reads: [{ protocols: ["openai_chat"], address: "https://elsewhere.example.org/v1", listed: true }],
+    };
+    expect((await db.tx((t) => mergeListedModels(t, owner.id, made.id, ["m"], 32000, { listing: atNew }))).models[0]!.sources).toEqual(atNew.entries[0]!.sources);
+  });
+
+  it("B3: a sync keeps only sources of a read that gave no list this time — not a retired address's, and a native read does not erase an OpenAI sibling's", () => {
+    const interfaces = { baseUrl: "https://new.example.com", baseAsTyped: false, endpoints: [{ protocol: "openai_chat" as const, baseUrl: null }, { protocol: "anthropic" as const, baseUrl: null }] };
+    // Listed before at a retired address, with a declaration; listed now at the new one, declaring nothing.
+    const retired: ProviderModel = { ...model("m"), sources: [{ address: "https://old.example.com/v1", kind: "list", declared: ["anthropic"] }] };
+    const now: ListingSnapshot = {
+      entries: [{ name: "m", sources: [{ address: "https://new.example.com/v1", kind: "list" }] }],
+      reads: [{ protocols: ["openai_chat", "anthropic"], address: "https://new.example.com/v1", listed: true }],
+    };
+    const [synced] = applyListing([retired], now);
+    expect(synced!.sources).toEqual([{ address: "https://new.example.com/v1", kind: "list" }]);
+    expect(modelRoute(synced!, interfaces)).toMatchObject({ via: "openai_chat" });
+
+    // Same origin: OpenAI Chat at /v1 gave no list this time (its sibling's declaration stays); Anthropic at /anthropic did.
+    const sibling = { address: "https://h.example.com/api/models", kind: "sibling" as const, declared: ["openai_chat" as const] };
+    const both: ProviderModel = { ...model("s"), sources: [sibling, { address: "https://h.example.com/anthropic", kind: "list" }] };
+    const native: ListingSnapshot = {
+      entries: [{ name: "s", sources: [{ address: "https://h.example.com/anthropic", kind: "list" }] }],
+      reads: [
+        { protocols: ["openai_chat"], address: "https://h.example.com/v1", listed: false },
+        { protocols: ["anthropic"], address: "https://h.example.com/anthropic", listed: true },
+      ],
+    };
+    expect(applyListing([both], native)[0]!.sources).toEqual([{ address: "https://h.example.com/anthropic", kind: "list" }, sibling]);
+  });
+
+  it("B4: a reply records what it found against the interface it was called through, though an edit moved the model meanwhile", async () => {
+    const owner = await signUp(app, "pe_fr_b4");
+    const made = await create(owner, { protocol: "anthropic", baseUrl: "https://relay.example.com/v1", models: [model("gpt-6")] });
+    const agent = await mustCreateAgent(app, owner, { model: { source: "provider", providerId: made.id, model: "gpt-6" }, persona: "简短。" });
+    const sent = await api(app, owner, "POST", `/api/conversations/${agent.conversationId}/messages`, { text: "查一下。", clientTxn: "pe-fr-b4" });
+    expect(sent.status).toBe(201);
+    const { db: pool, blobs, conversations, reads } = app.deps;
+    const port = createAgentPort({ db: pool, config: app.deps.config, blobs, realtime: app.realtime, conversations, reads, log: app.log });
+    const run = (await port.claimNext())!;
+    expect(run).not.toBeNull();
+    expect(isRunEnd(await port.begin(run))).toBe(false);
+    // Called through Anthropic; now OpenAI Chat is ticked and the model goes there.
+    await update(owner, made.id, { interfaces: ["openai_chat", "anthropic"], confirm: true });
+    await port.toolsUnusable(run, "refused");
+    expect(await learnedOf(made.id, "gpt-6")).toEqual({ anthropic: { tools: false } });
+    await port.release(run);
+  });
+
+  it("B5: with the owner's `tools: true`, a refusal is learned but tells nobody — what replies are offered did not change", async () => {
+    const owner = await signUp(app, "pe_fr_b5");
+    const made = await create(owner, { main, interfaces: ["openai_chat"], models: [model("said", { tools: true }), model("free")] });
+    expect(await db.tx((t) => markToolsOff(t, owner.id, made.id, "said", "openai_chat"))).toBe(false);
+    expect(await learnedOf(made.id, "said")).toEqual({ openai_chat: { tools: false } });
+    expect(await db.tx((t) => markToolsOff(t, owner.id, made.id, "free", "openai_chat"))).toBe(true);
   });
 });
