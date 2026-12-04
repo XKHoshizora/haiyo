@@ -329,6 +329,94 @@ describe("after 确认", () => {
   });
 });
 
+// Fix round, review #7: what the owner confirmed is what the card and the model show afterwards.
+describe("修改后确认 is what stays", () => {
+  it("the edited persona, intro, field, 称呼 and 关于你 (an item removed) are kept on the proposal: the reloaded card and the model's later context show them", async () => {
+    const { owner, agent, conv, id } = await proposed();
+    const edit = { persona: "你叫书虫，说话很短。", intro: "读书笔记小帮手", field: "读书", appellation: "青青", about: [ITEMS[1]!] };
+    expect((await confirm(owner, agent.id, id, edit)).status).toBe(200);
+    await setAside();
+    const card = (await fromAgent(owner, conv, agent.id)).find((m) => m.proposal?.id === id).proposal;
+    expect(card).toEqual({ id, status: "confirmed", persona: edit.persona, intro: edit.intro, field: edit.field, appellation: "青青", about: [ITEMS[1]] });
+    gateway.reply("好的。");
+    expect((await say(owner, conv, "我们继续吧")).status).toBe(201);
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const shown = callsHere().at(-1)!.messages.flatMap((m) => m.parts.map((p) => (p.type === "text" ? p.text : ""))).join("\n");
+    expect(shown).toContain(`<af-persona>${edit.persona}</af-persona>`);
+    expect(shown).toContain("<af-intro>读书笔记小帮手</af-intro>");
+    expect(shown).toContain("<af-call>青青</af-call>");
+    expect(shown).toContain(ITEMS[1]);
+    expect(shown).not.toContain(ITEMS[0]);
+    expect(shown).not.toContain(PERSONA);
+  });
+
+  it("an untouched 称呼 suggestion never overwrites the 称呼 its owner set in the profile after the card was made: the profile's is kept, and the answer and the card say so", async () => {
+    const { owner, agent, conv, id } = await proposed();
+    expect((await api(app, owner, "PATCH", `/api/agents/${agent.id}`, { ownerAppellation: "老师" })).status).toBe(200);
+    const res = await confirm(owner, agent.id, id);
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({ ownerAppellation: "老师", keptAppellation: "老师" });
+    expect((await api(app, owner, "GET", `/api/agents/${agent.id}`)).json.ownerAppellation).toBe("老师");
+    const card = (await fromAgent(owner, conv, agent.id)).find((m) => m.proposal?.id === id).proposal;
+    expect(card).toMatchObject({ status: "confirmed", appellation: "阿青", keptAppellation: "老师" });
+    await setAside();
+
+    // Edited on the card, the owner's latest word is the card's: it is set.
+    const b = await proposed();
+    expect((await api(app, b.owner, "PATCH", `/api/agents/${b.agent.id}`, { ownerAppellation: "老师" })).status).toBe(200);
+    const edited = await confirm(b.owner, b.agent.id, b.id, { appellation: "青青" });
+    expect(edited.json.ownerAppellation).toBe("青青");
+    expect(edited.json).not.toHaveProperty("keptAppellation");
+  });
+});
+
+// Fix round, review #8: an item that will not be written is said so, never dropped unsaid.
+describe("关于你 by the memory writer's own rules", () => {
+  it("an item the writer refuses (a link) is not written; the confirm's answer and the card name it; the others are written", async () => {
+    const { owner, agent, conv, id } = await proposed();
+    const res = await confirm(owner, agent.id, id, { about: ["我在 example.org 发文章", ITEMS[1]!] });
+    expect(res.status).toBe(200);
+    expect(res.json.notKept).toEqual([{ text: "我在 example.org 发文章", why: "rule" }]);
+    expect(texts(await listOwnerNotes(db, owner.id))).toEqual([ITEMS[1]]);
+    const card = (await fromAgent(owner, conv, agent.id)).find((m) => m.proposal?.id === id).proposal;
+    expect(card.notKept).toEqual([{ text: "我在 example.org 发文章", why: "rule" }]);
+  });
+
+  it("what the room's limits leave out is named too (why: full)", async () => {
+    const memory = app.deps.config.memory as { roomNotes?: number };
+    const before = memory.roomNotes;
+    memory.roomNotes = 1;
+    try {
+      const { owner, agent, id } = await proposed();
+      const res = await confirm(owner, agent.id, id);
+      expect(res.status).toBe(200);
+      expect(res.json.notKept).toEqual([{ text: ITEMS[1], why: "full" }]);
+      expect(texts(await listOwnerNotes(db, owner.id))).toEqual([ITEMS[0]]);
+    } finally {
+      memory.roomNotes = before;
+    }
+  });
+
+  it("an item already there word for word is no loss: not written again, not named", async () => {
+    const a = await proposed();
+    expect((await confirm(a.owner, a.agent.id, a.id, { about: [ITEMS[0]!] })).json).not.toHaveProperty("notKept");
+    await setAside();
+    const second = await mustCreateAgent(app, a.owner, { model: FAST, persona: "", name: "书虫三号" });
+    await answered(a.owner, second.conversationId, proposal());
+    const again = (await lastFromAgent(a.owner, second.conversationId, second.id)).proposal.id;
+    expect((await confirm(a.owner, second.id, again)).json).not.toHaveProperty("notKept");
+    expect(texts(await listOwnerNotes(db, a.owner.id))).toEqual(ITEMS);
+  });
+
+  it("the instruction says where the items go as 使用共用的“关于我” says: the shared 关于我, or the Agent's own memory", async () => {
+    const off = await owned({ sharedNotes: false });
+    await answered(off.owner, off.conv, "你好！");
+    const system = callsHere().at(-1)!.system;
+    expect(system).toContain("主人确认后，它们会记进你自己的记忆。");
+    expect(system).not.toContain("「关于我」");
+  });
+});
+
 // Fix round, review #3: one check for "may carry a card", shared by prompting, the re-ask and posting.
 describe("which replies may carry a card", () => {
   it("a confirmation's reply is told no proposal rules; a bare block it writes is no card, is not asked again, and posts nothing (charged nothing)", async () => {

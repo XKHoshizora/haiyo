@@ -21,7 +21,7 @@ import { expireOfAgent } from "../whispers/store.ts";
 import { rememberAbout } from "../memory/about.ts";
 import { createAgent, queueConfirmation, resetTopic } from "./conversation.ts";
 import { leaveGroupsOfDeleted } from "./group-leave.ts";
-import { aboutItem, ABOUT_MAX, agentField, agentIntro, agentPersona, confirmProposal, discardProposal, draftPersona, proposedPersona } from "./persona.ts";
+import { aboutItem, ABOUT_MAX, agentField, agentIntro, agentPersona, confirmProposal, discardProposal, draftPersona, proposedPersona, recordNotKept } from "./persona.ts";
 import { endWhatPauseMissed, interruptRuns, wireRunSchema } from "./runs.ts";
 import { hasVerticalSpace } from "./runtime/prompt.ts";
 import {
@@ -167,6 +167,16 @@ const agentView = z.object({
   deleted: z.boolean(),
   conversationId: z.string(),
   createdAt: z.string(),
+});
+
+/**
+ * The answer of 确认 (fix round, reviews #7 and #8): the Agent, and what was not done as the card said — the 关于你 items not written
+ * (`notKept`: `rule`, what the memory writer refuses; `full`, no room) and the 称呼 set in the profile after the card was made, kept in place
+ * of the card's (`keptAppellation`). Each absent when there is none.
+ */
+const confirmedView = agentView.extend({
+  notKept: z.array(z.object({ text: z.string(), why: z.enum(["rule", "full"]) })).optional(),
+  keptAppellation: z.string().optional(),
 });
 
 /**
@@ -577,26 +587,32 @@ export function registerAgentRoutes(
             about: z.array(aboutItem).max(ABOUT_MAX).optional(),
           })
           .nullish(),
-        response: { 200: agentView },
+        response: { 200: confirmedView },
       },
     },
     async (req) => {
       const me = await requirePrincipal(req);
       await writeLimit(req, me.id);
       // In one transaction: the Agent changed, its confirmation reply queued (before the account is locked: the lock order), then the
-      // card's 关于你 written to the notes as its switches say (memory/about.ts).
+      // card's 关于你 written to the notes as its switches say (memory/about.ts), and what was not written kept on the proposal.
       const done = await db.tx(async (t) => {
         const confirmed = await confirmProposal(t, me.id, req.params.id, req.params.proposalId, req.body ?? {});
         if (!confirmed) return null;
         const said = await queueConfirmation(t, confirmed.agent, config);
-        const notice = await rememberAbout(t, confirmed.agent, confirmed.about, config);
-        return { agent: confirmed.agent, said, notice };
+        const { notice, notKept } = await rememberAbout(t, confirmed.agent, confirmed.about, config);
+        await recordNotKept(t, confirmed.proposalId, notKept);
+        return { agent: confirmed.agent, said, notice, notKept, keptAppellation: confirmed.keptAppellation };
       });
       if (!done) throw staleProposal();
       if (done.notice) conversations.publish({ messages: [done.notice], conversations: [] }, req.log);
       app.realtime.pushAgentChanged(me.id, done.agent.id);
       if (done.said) app.agentPort.announce(done.said);
-      return viewOf(done.agent);
+      // What 确认 did not do as the card said (fix round, reviews #7 and #8): the 关于你 items not written, and the profile's 称呼 kept.
+      return {
+        ...(await viewOf(done.agent)),
+        ...(done.notKept.length > 0 ? { notKept: done.notKept } : {}),
+        ...(done.keptAppellation !== null ? { keptAppellation: done.keptAppellation } : {}),
+      };
     },
   );
 

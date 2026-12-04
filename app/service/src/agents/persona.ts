@@ -8,7 +8,7 @@ import type { Reminded } from "../metering/reminders.ts";
 import { ModelError, type ModelGateway } from "../models/gateway.ts";
 import { resolveModel } from "../models/resolve.ts";
 import { characters, hasVisibleText, stripUnsafeText, userText } from "../schemas.ts";
-import { hasVerticalSpace } from "./runtime/prompt.ts";
+import { hasVerticalSpace, shownAppellation } from "./runtime/prompt.ts";
 import { assertModelChoice, lockOwnedAgent, updateAgent, type AgentModel, type AgentRow } from "./store.ts";
 
 /**
@@ -267,10 +267,27 @@ export interface PersonaEdit {
   about?: string[] | undefined;
 }
 
-/** A confirmed proposal: the Agent as it is now, and the 关于你 items to write to the owner's notes (memory/about.ts `rememberAbout`). */
+/**
+ * A confirmed proposal: the Agent as it is now, the proposal's id, the 关于你 items to write to the owner's notes (memory/about.ts
+ * `rememberAbout`), and the 称呼 its owner set in the profile after the card was made, kept in place of the card's untouched suggestion
+ * (`keptAppellation`; null: none kept).
+ */
 export interface Confirmed {
   agent: AgentRow;
+  proposalId: string;
   about: string[];
+  keptAppellation: string | null;
+}
+
+/** A 关于你 item 确认 did not write, and why (memory/about.ts `rememberAbout`): `rule`, what the memory writer refuses; `full`, no room. */
+export interface NotKept {
+  text: string;
+  why: "rule" | "full";
+}
+
+/** What a confirmed card says of the items not written (`persona_proposals.not_kept`), in the confirm's transaction. */
+export async function recordNotKept(t: Tx, proposalId: string, notKept: readonly NotKept[]): Promise<void> {
+  if (notKept.length > 0) await t.query("update persona_proposals set not_kept = $2::jsonb where id = $1", [proposalId, JSON.stringify(notKept)]);
 }
 
 /**
@@ -281,8 +298,12 @@ export interface Confirmed {
  * else the proposal's (an intro or field the proposal does not name stays as it is), checked by the rules of an edit
  * (400), stored (`updateAgent`), the persona version raised by one, and the proposal `confirmed`. A 称呼 the proposal names (or the
  * owner's edit of it) becomes what the Agent calls its owner — the field the form's 怎么称呼你 writes (`ownerAppellation`); none named,
- * or taken out, leaves it as it is. Its 关于你 (the owner's edit where given, else the proposal's) is handed back, not written here: the
- * caller writes it in this transaction by the memory's rules (memory/about.ts). Nothing else of the Agent can change here.
+ * or taken out, leaves it as it is — and so does a 称呼 its owner set in the profile after the card was made, which an untouched suggestion
+ * of the card never overwrites (fix round, review #7: compared here, under the lock every edit of the Agent takes; `keptAppellation`
+ * says which was kept). Its 关于你 (the owner's edit where given, else the proposal's) is handed back, not written here: the caller writes
+ * it in this transaction by the memory's rules (memory/about.ts) and records what was not written (`recordNotKept`). Nothing else of the
+ * Agent can change here. The proposal row keeps what was CONFIRMED — the persona, intro, field, 称呼 and 关于你 as the owner edited them,
+ * an item removed gone — so the reloaded card and the model's later context (agents/context.ts) show the owner's edits.
  */
 export async function confirmProposal(t: Tx, ownerId: string, agentId: string, proposalId: string, edit: PersonaEdit): Promise<Confirmed | null> {
   const { agent, proposal } = await lockProposal(t, ownerId, agentId, proposalId);
@@ -296,19 +317,36 @@ export async function confirmProposal(t: Tx, ownerId: string, agentId: string, p
   if (!persona.success || !intro.success || !field.success || appellation?.success === false || about.some((a) => !a.success) || about.length > ABOUT_MAX) {
     throw new AppError(400, "invalid_request");
   }
+  // A suggestion the owner did not touch, while the profile now names a 称呼 of its own (set after the card: a card offers one only while
+  // none shows): the profile's stays.
+  const profile = shownAppellation(agent.ownerAppellation);
+  const keptAppellation = edit.appellation === undefined && appellation?.success === true && profile !== null && agent.ownerAppellation !== appellation.data ? agent.ownerAppellation : null;
   const updated = await updateAgent(t, agent, {
     persona: persona.data,
     intro: intro.data,
     field: field.data,
-    ...(appellation?.success ? { ownerAppellation: appellation.data } : {}),
+    ...(appellation?.success && keptAppellation === null ? { ownerAppellation: appellation.data } : {}),
   });
   // Confirming is always a new version, even of a persona text that did not change.
   const personaVersion = agent.personaVersion + 1;
   if (updated.personaVersion !== personaVersion) {
     await t.query("update agents set persona_version = $2 where principal_id = $1", [agent.id, personaVersion]);
   }
-  await t.query("update persona_proposals set status = 'confirmed' where id = $1", [proposal.id]);
-  return { agent: { ...updated, personaVersion }, about: [...new Set(about.map((a) => a.data!))] };
+  const items = [...new Set(about.map((a) => a.data!))];
+  await t.query(
+    `update persona_proposals set status = 'confirmed', persona = $2, intro = $3, field = $4, appellation = $5, about = $6::jsonb, kept_appellation = $7
+      where id = $1`,
+    [
+      proposal.id,
+      persona.data,
+      edit.intro ?? proposal.intro,
+      edit.field ?? proposal.field,
+      appellation?.success ? appellation.data : null,
+      items.length > 0 ? JSON.stringify(items) : null,
+      keptAppellation,
+    ],
+  );
+  return { agent: { ...updated, personaVersion }, proposalId: proposal.id, about: items, keptAppellation };
 }
 
 /**

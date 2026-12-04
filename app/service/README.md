@@ -1205,6 +1205,12 @@ so confirming a persona never puts facts about you in it (the persona aid has no
 proposal says, in its own words, what the card is and that nothing changes until you confirm it; one that came with no
 words of its own is asked once more for them, with no tools (`src/agents/runtime/worker.ts` `withOwnWords`, held and
 charged as a further call of the same reply), its words put before the card — none given, the card stays alone.
+Only an ordinary reply of yours in the Agent's own conversation may carry a card (`src/agents/persona.ts` `mayPropose`, one
+check for the prompt, the re-ask and the post): never a greeting (the set-up greeting asks its first question), a
+confirmation's reply or a run of an errand; their text gets no proposal rules and any block in it is dropped. A greeting or
+a confirmation's reply that delivers no message (say, a reasoning model that spent its output thinking) charges nothing:
+its usage is recorded, the whole cost forgiven. What a greeting said is shown to later calls of the first topic, after the
+turn it answered.
 
 **The block.** An Agent's reply proposes when its text (as stored: message-text rules, trimmed) holds exactly
 
@@ -1240,8 +1246,9 @@ That is the Agent's own earlier output in its own turn; it is never read for a b
 counts toward the context budget like any text, and like any message it is not shown after a new topic.
 
 **On the wire** (owner only): the reply carries `"proposal": {"id", "status", "persona", "intro"?, "field"?, "appellation"?,
-"about"?}` (Wire shapes); `intro` / `field` / `appellation` only when the proposal names them, `about` (the 关于你 items)
-only when it names some and the Agent's memory is on now. `status`: `open`; `confirmed`; `discarded`; `superseded`
+"about"?, "keptAppellation"?, "notKept"?}` (Wire shapes); `intro` / `field` / `appellation` only when the proposal names them, `about` (the 关于你 items)
+only when it names some and the Agent's memory is on now; once confirmed, what you confirmed, with `keptAppellation` (the
+profile's 称呼, kept in place of the card's) and `notKept` (items not written, `{text, why}`, while memory is on) when there are any. `status`: `open`; `confirmed`; `discarded`; `superseded`
 (a newer proposal of the Agent came); `stale` (your persona changed since the proposal was made — by an edit or by
 confirming another — so it would overwrite what you have now: shown so at once, stored so once a confirmation runs into
 it; the card should say "配置已变更，请重新生成提议"). Anybody else reading the message (there is nobody but you and the
@@ -1258,15 +1265,21 @@ again; their `proposal.status` may have changed. (A persona edit sends `agent` t
 proposal's 称呼 taken out) and `about` (at most 5 items of 1–100 characters, one line each; `[]`: none) — and no other key
 (400: a confirmation can change nothing else). Under the Agent's lock: the persona, intro and field become your edit where
 given, else the proposal's (an intro or field the proposal does not name stays as it is); the 称呼 (yours, else the
-proposal's) becomes `ownerAppellation`, none leaving it as it is; `personaVersion` rises by one (also when the persona
-text is the same); the proposal is `confirmed`. In the same transaction the Agent's reply saying so is queued (`agent_runs.confirms`,
+proposal's) becomes `ownerAppellation`, none leaving it as it is — but a 称呼 you set in the profile after the card was made
+is never overwritten by a suggestion you did not touch (compared under the lock; `keptAppellation` says it was kept);
+`personaVersion` rises by one (also when the persona text is the same); the proposal is `confirmed`, and keeps what you
+confirmed — your edits of the persona, intro, field, 称呼 and 关于你, an item you removed gone — so the card and what the
+model sees of it later show them. In the same transaction the Agent's reply saying so is queued (`agent_runs.confirms`,
 migration 082: told to say in its own words that the settings are in effect and are changed in its page's 资料 → 编辑;
 quiet as a hello — a failure is not shown, your next message takes its place; not queued while it has a reply queued
 or running there, is paused, has no model or is over your own replies a minute), and the 关于你 items (yours, else the
 proposal's) are written through the ordinary memory write (`src/memory/about.ts` `rememberAbout`, one `applied` change
 you can undo, with its `memory_changed` notice): with memory off nothing; with 使用共用的“关于我” on to your shared 关于我,
 off to the Agent's own notes; in the vault; 先问我再记 is satisfied by this confirmation; an item already there word for
-word is not added again. The next reply is given the new persona. → 200 Agent. Allowed while the Agent is
+word is not added again. Each item is judged by the memory writer's own rules: one it refuses (a link or bare domain, a
+secret, an instruction, over the longest entry: `rule`) or the room's limits leave out (`full`) is not written and is
+named — on the answer and, kept on the proposal, on the card (`notKept`). The next reply is given the new persona. → 200
+Agent, with `notKept: [{text, why}]` and `keptAppellation` when there are any. Allowed while the Agent is
 paused. 404 `not_found` exactly as for an id that does not exist unless the Agent is yours and the proposal is that
 Agent's; 409 `agent_deleted`; 409 `stale_proposal` when the proposal is not `open`, or when your persona has changed
 since it was made (the proposal is then marked `stale`); your persona stays as it is. Limit: 30 per minute with the

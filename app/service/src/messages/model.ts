@@ -532,6 +532,10 @@ const wireShape = {
       appellation: z.string().optional(),
       /** Its 关于你 (1–5 items written to the owner's notes on 确认), while the Agent's memory is on. */
       about: z.array(z.string()).optional(),
+      /** Confirmed (fix round, review #7): the 称呼 set in the profile after the card was made, kept in place of `appellation`. */
+      keptAppellation: z.string().optional(),
+      /** Confirmed (fix round, review #8): the 关于你 items not written — `rule`, what the memory writer refuses; `full`, no room left. */
+      notKept: z.array(z.object({ text: z.string(), why: z.enum(["rule", "full"]) })).optional(),
     })
     .optional(),
   /**

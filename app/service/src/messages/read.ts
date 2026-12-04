@@ -117,6 +117,10 @@ interface ProposalRow {
   appellation: string | null;
   /** Its 关于你: null when it names none, or the Agent's memory is off now (then it is not offered: memory/about.ts). */
   about: string[] | null;
+  /** Confirmed: the 称呼 set in the profile after the card was made, kept in place of its suggestion (null: none). */
+  kept_appellation: string | null;
+  /** Confirmed: its 关于你 items not written, and why (null: none; or the Agent's memory is off now, as `about`). */
+  not_kept: Array<{ text: string; why: "rule" | "full" }> | null;
   /** Open, but the Agent's persona has moved past the version it was made against. */
   stale: boolean;
 }
@@ -136,6 +140,7 @@ async function proposalsOf(q: Queryable, msgs: StoredMessage[]): Promise<Map<str
   if (ids.length === 0) return new Map();
   const { rows } = await q.query<ProposalRow>(
     `select pp.id, pp.message_id::text, p.owner_id, pp.status, pp.persona, pp.intro, pp.field, pp.appellation, case when a.memory then pp.about end as about,
+            pp.kept_appellation, case when a.memory then pp.not_kept end as not_kept,
             (pp.status = 'open' and pp.base_persona_version <> a.persona_version) as stale
        from persona_proposals pp
        join agents a on a.principal_id = pp.agent_id
@@ -155,6 +160,8 @@ function toWireProposal(r: ProposalRow): WireProposal {
     ...(r.field === null ? {} : { field: r.field }),
     ...(r.appellation === null ? {} : { appellation: r.appellation }),
     ...(r.about === null || r.about.length === 0 ? {} : { about: r.about }),
+    ...(r.kept_appellation === null ? {} : { keptAppellation: r.kept_appellation }),
+    ...(r.not_kept === null || r.not_kept.length === 0 ? {} : { notKept: r.not_kept }),
   };
 }
 
