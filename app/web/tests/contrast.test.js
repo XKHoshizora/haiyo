@@ -72,6 +72,8 @@ const BACKGROUNDS = {
   "a paused notice": over(bg(".notice-pause"), darkest),
   "the visibility banner": over(bg(".vis-banner"), darkest),
   "a 保险箱 (vault)": over(bg(".memory-vault"), darkest),
+  "the Agent form's first block (先定这三样)": over(bg(".form-first"), darkest),
+  "a notice in the Agent form's first block (the provider note)": over(bg(".notice"), over(bg(".form-first"), darkest)),
   "the model panel of a member": over(bg(".member-rows .member-body > .model-panel"), over(bg(".side-col"), darkest)),
   "a dialog": over(bg(".modal"), darkest),
   "a picker": over(bg(".model-pop"), darkest),

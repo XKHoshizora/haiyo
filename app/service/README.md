@@ -1063,8 +1063,9 @@ to 100 000 with at most 6 decimals, no sign or exponent: `"50"`, `"12.5"`; defau
 
 #### `POST /api/agents/draft-persona`
 
-*Session: required.* Spec 6.7 "留空自动起草": the model writes a persona for an Agent you are about to create. Body (no
-other key): `name` (the rule of an Agent's name), optionally `intro` (≤ 40) and `field` (≤ 20) as on creation, and
+*Session: required.* Spec 6.7 "留空自动起草": the model writes a persona for an Agent you are creating or editing. Body (no
+other key): `name` (the rule of an Agent's name), optionally `intro` (≤ 40), `field` (≤ 20) and `ownerAppellation`
+(how you want it to address you: 1–20 characters, one line; `null` is the same as leaving it out) as on creation, and
 `model` (required, not `null`), checked exactly as on creation (a site model that is configured, or a provider of yours
 that lists the model; 400 otherwise). → 200 `{"persona"}`: the model's text with every `<af-…>` and `</af-…>` tag removed
 — again until none is left, so none forms from the pieces of others, and an unfinished one at the end too —, under the
@@ -1076,9 +1077,13 @@ save the Agent to keep it.
   after; one usage record of purpose `draft` (`GET /api/usage` lists it with `agentId: null`). No transaction is open
   during the call.
 - What the model is given: a fixed instruction in Chinese (write a persona in the second person: who it is, what it
-  helps with, its tone; it has no tools and the persona grants no rights) as the system text, which nothing of yours
-  enters; your `name`, `intro` and `field` only as data in the user turn — a fixed line, then them as JSON
-  (`{"名称", "简介", "擅长领域"}`, empty strings for what you left out). Reasoning `none`; the model's output limit.
+  helps with, its tone; addressing you as the data says when it says; when its model supports tools it can search its
+  conversations' messages and read the text files sent to it, and search the web while you have 联网搜索 on; it cannot
+  run programs or change files; the
+  persona grants no rights) as the system text, which nothing of yours enters; your `name`, `intro` and `field` only as
+  data in the user turn — a fixed line, then them as JSON (`{"名称", "简介", "擅长领域"}`, empty strings for what you
+  left out), with `"对主人的称呼"` after them only when you gave `ownerAppellation` (not `null`). The `model` only chooses who writes
+  the draft: it is never in the data. Reasoning `none`; the model's output limit.
 - Refused before any call, with nothing recorded: 400 for the model; 402 `no_quota` when nothing is left (as a reply;
   a draft never waits for your replies' holds: Metering, Money that does not block; its settlement may write a reminder
   about your money: Metering, Reminders); 400

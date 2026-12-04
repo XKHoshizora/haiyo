@@ -87,6 +87,14 @@ test("an Agent without a persona greets; its reply streams in piece by piece; af
       const count = await textBox(form.getByText(/^\d+ \/ 20000$/));
       const middle = (b) => b.y + b.height / 2;
       expect(Math.abs(middle(count) - middle(draft)), `count ${JSON.stringify(count)} beside 帮我起草 ${JSON.stringify(draft)}`).toBeLessThanOrEqual(2);
+      // The two blocks (the owner's decisions, 2026-12-04): 先定这三样 is a tinted card, on screen above 下面的可以先空着 and its first group.
+      const firstBlock = form.getByRole("region", { name: "先定这三样" });
+      const later = form.getByRole("heading", { name: "下面的可以先空着" });
+      const who = form.getByRole("region", { name: "它是谁" });
+      const [card, quiet, group] = [await firstBlock.boundingBox(), await later.boundingBox(), await who.boundingBox()];
+      expect(card.y + card.height).toBeLessThanOrEqual(quiet.y);
+      expect(quiet.y + quiet.height).toBeLessThanOrEqual(group.y);
+      expect(await firstBlock.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe("rgba(0, 0, 0, 0)");
       await capture(ann.page, "agent-create");
       await capture(ann.page, "agent-create-persona", { show: form.getByRole("button", { name: "帮我起草" }) });
     },
