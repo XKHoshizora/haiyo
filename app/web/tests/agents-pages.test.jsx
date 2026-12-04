@@ -125,6 +125,8 @@ const chooseModel = async (name) => {
 const levels = () => optionsOf(inMain().getByLabelText("思考程度")).map(([, text]) => text);
 const createButton = () => inMain().getByRole("button", { name: /^创建 Agent$|^创建中…$/ });
 const personaBox = () => inMain().getByLabelText("人格文档");
+/** The form's live line by its buttons (what holds it back). */
+const statusLine = () => document.querySelector(".main-col .form-actions .form-status");
 const sectionShown = () => document.querySelector(".rail-item.active").textContent;
 /** The open chat's title (before the Agent tag the header puts after an Agent's name). */
 const chatTitle = () => document.querySelector(".main-col .chat-head h2").firstChild.textContent;
@@ -397,8 +399,8 @@ describe("creating an Agent", () => {
     const says = (text, disabled) => {
       expect(submit().textContent).toBe(text);
       expect(submit().disabled).toBe(disabled);
-      // Nothing generic beside it: the button itself says what is missing.
-      expect(document.querySelector(".main-col .form-actions .reason")).toBeNull();
+      // The live line by the buttons says the same (nothing generic), and nothing once nothing is missing.
+      expect(statusLine().textContent).toBe(disabled ? text : "");
     };
     // The account name is suggested, so at first two things are missing.
     says("还差：名称、模型", true);
@@ -425,6 +427,82 @@ describe("creating an Agent", () => {
     expect(createAgent).not.toHaveBeenCalled();
   });
 
+  it("missing fields reach keyboard and screen-reader users: one persistent status line, Enter focuses the first missing field, the three are aria-required", async () => {
+    const createAgent = vi.fn();
+    await openAgents({ api: { createAgent } });
+    await openCreate();
+    const live = statusLine();
+    expect(live.getAttribute("role")).toBe("status");
+    for (const label of ["名称", "账号名"]) expect(inMain().getByLabelText(label).getAttribute("aria-required"), label).toBe("true");
+    expect(modelBox().getAttribute("aria-required")).toBe("true");
+    const enter = async () => {
+      fireEvent.submit(inMain().getByLabelText("名称").closest("form"));
+      await flush();
+    };
+    // Nothing typed: 名称 first.
+    await enter();
+    expect(document.activeElement).toBe(inMain().getByLabelText("名称"));
+    expect(live.textContent).toBe("还差：名称、模型");
+    // A name: the model's picker.
+    type("名称", "MyBot");
+    await enter();
+    expect(document.activeElement).toBe(modelBox());
+    expect(statusLine()).toBe(live);
+    // The account name emptied: it comes before the model.
+    type("账号名", "");
+    await enter();
+    expect(document.activeElement).toBe(inMain().getByLabelText("账号名"));
+    expect(live.textContent).toBe("还差：账号名、模型");
+    expect(createAgent).not.toHaveBeenCalled();
+    // The model chosen, 名称 emptied again: a model already chosen is not where the focus goes.
+    type("账号名", "mybot");
+    await chooseModel("小模型 · 免费");
+    type("名称", "");
+    await enter();
+    expect(document.activeElement).toBe(inMain().getByLabelText("名称"));
+    expect(live.textContent).toBe("还差一样：名称");
+    // On the edit page the two it has are required too (the account name is read-only there).
+    cleanup();
+    await openAgents({ agents: [agentOf(AG1, { model: SITE_MODEL })] });
+    await openRow("小助手");
+    await click(inMain().getByRole("button", { name: /编辑/ }));
+    expect(inMain().getByLabelText("名称").getAttribute("aria-required")).toBe("true");
+    expect(modelBox().getAttribute("aria-required")).toBe("true");
+    type("名称", " ");
+    fireEvent.submit(inMain().getByLabelText("名称").closest("form"));
+    await flush();
+    expect(document.activeElement).toBe(inMain().getByLabelText("名称"));
+    expect(statusLine().textContent).toBe("还差一样：名称");
+    expect(inMain().getByRole("button", { name: "还差一样：名称" }).disabled).toBe(true);
+  });
+
+  it("while the models load or no provider exists, that reason stays AND a missing 名称 or 账号名 is still said (not the model)", async () => {
+    const providers = deferred();
+    await openAgents({ api: { listProviders: vi.fn(() => providers.promise) } });
+    await openCreate();
+    const reasons = () => [...statusLine().querySelectorAll(".reason")].map((r) => r.textContent);
+    expect(reasons()).toEqual(["正在读取可用的模型…", "还差一样：名称"]);
+    expect(inMain().getByRole("button", { name: "还差一样：名称" }).disabled).toBe(true);
+    type("账号名", "");
+    expect(reasons()).toEqual(["正在读取可用的模型…", "还差：名称、账号名"]);
+    fireEvent.submit(inMain().getByLabelText("名称").closest("form"));
+    await flush();
+    expect(document.activeElement).toBe(inMain().getByLabelText("名称"));
+    type("名称", "MyBot");
+    type("账号名", "mybot");
+    expect(reasons()).toEqual(["正在读取可用的模型…"]);
+    expect(inMain().getByRole("button", { name: "创建 Agent" }).disabled).toBe(true);
+    cleanup();
+
+    await openAgents({ models: { siteModels: [], providerDefaults: MODELS.providerDefaults }, providers: [] });
+    await openCreate();
+    expect(reasons()).toEqual(["还没有可用的模型，需要先添加模型供应商", "还差一样：名称"]);
+    expect(inMain().getByRole("button", { name: "还差一样：名称" }).disabled).toBe(true);
+    type("名称", "MyBot");
+    expect(reasons()).toEqual(["还没有可用的模型，需要先添加模型供应商"]);
+    expect(inMain().getByRole("button", { name: "创建 Agent" }).disabled).toBe(true);
+  });
+
   it("no 必填 / 选填 words or asterisks; no 主人 row on the create or the edit page", async () => {
     await openAgents({ agents: [agentOf(AG1, { model: SITE_MODEL })] });
     await openCreate();
@@ -445,6 +523,7 @@ describe("creating an Agent", () => {
     const submit = inMain().getByRole("button", { name: "创建 Agent" });
     expect(submit.disabled).toBe(true);
     expect(document.querySelector(".main-col .form-actions .reason").textContent).toBe("正在读取可用的模型…");
+    expect(statusLine().textContent).toBe("正在读取可用的模型…");
   });
 
   it("suggests an account name from an ASCII name, a random one otherwise, and never changes one I typed", async () => {
@@ -656,7 +735,7 @@ describe("the form's two blocks (the owner's decisions, 2026-12-04)", () => {
   const labelsIn = (el) =>
     [...el.querySelectorAll(".field > label, .field > .field-label, label.check")].filter((l) => !l.closest(".avatar-editor .field")).map((l) => l.textContent.trim());
   const regions = () => within(form()).getAllByRole("region");
-  const regionNames = () => regions().map((r) => document.getElementById(r.getAttribute("aria-labelledby")).textContent);
+  const regionNames = () => regions().map((r) => r.getAttribute("aria-label") ?? document.getElementById(r.getAttribute("aria-labelledby")).textContent);
   const GROUPS = {
     它是谁: ["头像", "怎么称呼你", "简介", "擅长领域", "人格文档"],
     怎么回复: ["思考程度", "回复别人时的思考程度", "私聊回复方式"],
@@ -688,29 +767,34 @@ describe("the form's two blocks (the owner's decisions, 2026-12-04)", () => {
     for (const style of [...form().querySelectorAll("[style]")]) expect(style.getAttribute("style")).not.toMatch(/order|flex-direction:\s*(row|column)-reverse/);
   });
 
-  it("下面的可以先空着 says the Agent will ask in the chat — by its name once it has one, never 它", async () => {
+  it("下面的可以先空着 says only what happens: an empty 人格文档 is worked out in the chat — by the Agent's name once it has one, never 它", async () => {
     await openAgents();
     await openCreate();
     const line = () => document.querySelector(".main-col .form-later p").textContent;
-    expect(line()).toBe("留空的，Agent 会在聊天里问你。");
+    expect(line()).toBe("人格文档留空的话，Agent 会在聊天里和你一起定。");
     type("名称", "小橘");
-    expect(line()).toBe("留空的，小橘会在聊天里问你。");
+    expect(line()).toBe("人格文档留空的话，小橘会在聊天里和你一起定。");
     type("名称", "  ");
-    expect(line()).toBe("留空的，Agent 会在聊天里问你。");
+    expect(line()).toBe("人格文档留空的话，Agent 会在聊天里和你一起定。");
+    expect(line()).not.toContain("它");
   });
 
-  it("editing: the same card without 先定这三样, the account name read-only in it; the same groups after it", async () => {
+  it("editing: the same card without 先定这三样 on screen (a region named 基本信息 for landmark navigation), the account name read-only in it; the same groups after it", async () => {
     await openAgents({ agents: [agentOf(AG1, { model: { source: "provider", providerId: P1, model: "gpt-x" }, proactive: true })], models: ALL });
     await openRow("小助手");
     await click(inMain().getByRole("button", { name: /编辑/ }));
     expect(mainText()).not.toContain("先定这三样");
-    const first = form().querySelector(".form-first");
+    expect(mainText()).not.toContain("基本信息");
+    const first = within(form()).getByRole("region", { name: "基本信息" });
+    expect(first.classList.contains("form-first")).toBe(true);
+    expect(first.querySelector("h3")).toBeNull();
     expect(labelsIn(first)).toEqual(["名称", "账号名", "模型"]);
     expect(first.textContent).toContain("（名字部分创建后不可修改，前面跟随你的账号名）");
-    expect(regionNames()).toEqual(Object.keys(GROUPS));
-    expect(labelsIn(regions()[0])).toEqual(["头像", "小助手怎么称呼你", "小助手怎么称呼别人", "简介", "擅长领域", "人格文档"]);
-    expect(labelsIn(regions()[2])[0]).toBe("群里谁可以叫小助手");
-    expect(first.compareDocumentPosition(regions()[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(regionNames()).toEqual(["基本信息", ...Object.keys(GROUPS)]);
+    const groups = regions().slice(1);
+    expect(labelsIn(groups[0])).toEqual(["头像", "小助手怎么称呼你", "小助手怎么称呼别人", "简介", "擅长领域", "人格文档"]);
+    expect(labelsIn(groups[2])[0]).toBe("群里谁可以叫小助手");
+    expect(first.compareDocumentPosition(groups[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("能做的事 is there only while there is an ability to switch: with no web search offered, no empty group", async () => {
@@ -719,18 +803,20 @@ describe("the form's two blocks (the owner's decisions, 2026-12-04)", () => {
     expect(regionNames()).toEqual(["先定这三样", "它是谁", "怎么回复", "在群里", "记忆"]);
   });
 
-  it("the create note says what an Agent can do today: the web search only where the site offers it, and never 'no tools'", async () => {
+  it("the create note says what an Agent can do today, only on a model with tools: text files; the web search only where the site offers it; never 'no tools'", async () => {
     await openAgents({ models: ALL });
     await openCreate();
     const note = () => [...document.querySelectorAll(".main-col .notice")].map((n) => n.textContent).find((t) => t.includes("创建后会生成"));
     expect(note()).toBe(
-      "创建后会生成一个你和 Agent 的专属会话，Agent 会在那里回复你；你也可以把 Agent 拉进你所在的群。Agent 能查找聊天记录、读会话里收到的文件，打开联网搜索时还能上网搜索，但不能运行程序，也不能操作你的电脑。",
+      "创建后会生成一个你和 Agent 的专属会话，Agent 会在那里回复你；你也可以把 Agent 拉进你所在的群。Agent 能查找聊天记录、读会话里收到的文本文件，打开联网搜索时还能上网搜索（所选模型需支持工具），但不能运行程序，也不能操作你的电脑。",
     );
     expect(mainText()).not.toContain("没有工具");
     cleanup();
     await openAgents();
     await openCreate();
-    expect(note()).toBe("创建后会生成一个你和 Agent 的专属会话，Agent 会在那里回复你；你也可以把 Agent 拉进你所在的群。Agent 能查找聊天记录、读会话里收到的文件，但不能运行程序，也不能操作你的电脑。");
+    expect(note()).toBe(
+      "创建后会生成一个你和 Agent 的专属会话，Agent 会在那里回复你；你也可以把 Agent 拉进你所在的群。Agent 能查找聊天记录、读会话里收到的文本文件（所选模型需支持工具），但不能运行程序，也不能操作你的电脑。",
+    );
   });
 });
 
@@ -760,7 +846,7 @@ describe("帮我起草", () => {
     expect(createButton().disabled).toBe(false);
   });
 
-  it("sends 怎么称呼你 (trimmed) when it is filled in, so the persona addresses me so; never one the Agent could not take", async () => {
+  it("sends 怎么称呼你 (trimmed) when it is filled in, so the persona addresses me so; not when it is empty", async () => {
     const draftPersona = vi.fn(async () => ({ persona: "你是小橘，叫主人阿星。" }));
     await ready({ draftPersona });
     type("名称", "小橘");
@@ -773,12 +859,56 @@ describe("帮我起草", () => {
     await click(inMain().getByRole("button", { name: "帮我起草" }));
     await click(within(dialog()).getByRole("button", { name: "起草并替换" }));
     expect(draftPersona).toHaveBeenLastCalledWith({ name: "小橘", model: SITE_MODEL });
-    // Too long (the service would refuse the draft): the draft is still written, without it.
+    expect(draftPersona).toHaveBeenCalledTimes(2);
+  });
+
+  it("a field it is written from that creating would refuse (怎么称呼你, 简介, 擅长领域, 名称) blocks it with that field's inline error: no call, nothing charged", async () => {
+    const draftPersona = vi.fn(async () => ({ persona: "你是小橘。" }));
+    await ready({ draftPersona });
+    const draft = () => inMain().getByRole("button", { name: "帮我起草" });
+    const hint = () => personaBox().closest(".field").querySelector(".field-hint:last-of-type").textContent;
+    type("名称", "小橘");
+    await chooseModel("小模型 · 免费");
     type("怎么称呼你", "称".repeat(21));
-    await click(inMain().getByRole("button", { name: "帮我起草" }));
-    await click(within(dialog()).getByRole("button", { name: "起草并替换" }));
-    expect(draftPersona).toHaveBeenLastCalledWith({ name: "小橘", model: SITE_MODEL });
-    expect(draftPersona).toHaveBeenCalledTimes(3);
+    // Ready by its own hint (a name and a model): nothing there tells me to fill in what is filled in.
+    expect(draft().disabled).toBe(false);
+    expect(hint()).not.toContain("填写名称并选择模型后");
+    expect(inMain().getByLabelText("怎么称呼你").getAttribute("aria-invalid")).toBeNull();
+    // (The focus moves on the next frame, as for any invalid field (`focusInvalid`): here, a timer the test runs.)
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => setTimeout(() => callback(0), 0));
+    await click(draft());
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(draftPersona).not.toHaveBeenCalled();
+    const appellation = inMain().getByLabelText("怎么称呼你");
+    expect(appellation.getAttribute("aria-invalid")).toBe("true");
+    expect(appellation.closest(".field").textContent).toContain("称呼最多 20 个字，不能换行。");
+    expect(document.activeElement).toBe(appellation);
+    // Only the fields it is written from are judged: the persona (not sent) says nothing yet.
+    fireEvent.change(personaBox(), { target: { value: "人".repeat(20001) } });
+    expect(personaBox().closest(".field").textContent).not.toContain("人格文档不超过");
+    fireEvent.change(personaBox(), { target: { value: "" } });
+    // A 41-character 简介 likewise, its own error and no hint about 名称 and 模型.
+    type("怎么称呼你", "阿星");
+    type("简介", "介".repeat(41));
+    expect(hint()).not.toContain("填写名称并选择模型后");
+    await click(draft());
+    expect(draftPersona).not.toHaveBeenCalled();
+    expect(inMain().getByLabelText("简介").closest(".field").textContent).toContain("简介不超过 40 个字");
+    // Put right: it drafts, with the appellation.
+    type("简介", "陪我读书");
+    await click(draft());
+    expect(draftPersona).toHaveBeenCalledWith({ name: "小橘", intro: "陪我读书", ownerAppellation: "阿星", model: SITE_MODEL });
+    cleanup();
+
+    // A name too long: its error, not the 名称 and 模型 hint.
+    const second = vi.fn(async () => ({ persona: "x" }));
+    await ready({ draftPersona: second });
+    type("名称", "名".repeat(21));
+    await chooseModel("小模型 · 免费");
+    expect(hint()).not.toContain("填写名称并选择模型后");
+    await click(draft());
+    expect(second).not.toHaveBeenCalled();
+    expect(inMain().getByLabelText("名称").closest(".field").textContent).toContain("名称不超过 20 个字");
   });
 
   it("sits in one row with the persona's character count, the count centred on the button", async () => {
@@ -1376,7 +1506,8 @@ describe("一次接话最多花费 (chainBudget, batch 2C)", () => {
     await openCreate();
     type("名称", "MyBot");
     await chooseModel("小模型 · 免费");
-    for (const value of ["0", "0.5", "100001", "100000.000001", "abc", "", "1e3", "-5", "1.1234567", "１０"]) {
+    // (Left empty it is not refused: it is not said — below.)
+    for (const value of ["0", "0.5", "100001", "100000.000001", "abc", "1e3", "-5", "1.1234567", "１０"]) {
       type(LABEL, value);
       await click(createButton());
       expect(box().closest(".field").textContent, value).toContain(WRONG);
@@ -1389,6 +1520,33 @@ describe("一次接话最多花费 (chainBudget, batch 2C)", () => {
     }
     await click(createButton());
     expect(createAgent.mock.calls[0][0]).toMatchObject({ chainBudget: "99.999999" });
+  });
+
+  it("left empty it is not said: create takes the service's default (shown as the placeholder), edit keeps the stored amount", async () => {
+    const createAgent = vi.fn(async () => agentOf(AG1));
+    await openAgents({ api: { createAgent } });
+    await openCreate();
+    type("名称", "MyBot");
+    await chooseModel("小模型 · 免费");
+    type(LABEL, "  ");
+    expect(box().getAttribute("placeholder")).toBe("50");
+    expect(createButton().disabled).toBe(false);
+    expect(box().getAttribute("aria-invalid")).toBeNull();
+    await click(createButton());
+    expect(createAgent).toHaveBeenCalledTimes(1);
+    expect(createAgent.mock.calls[0][0]).not.toHaveProperty("chainBudget");
+    cleanup();
+
+    const record = agentOf(AG1, { model: SITE_MODEL, chainBudget: "80" });
+    const patchAgent = vi.fn(async (_id, patch) => ({ ...record, ...patch }));
+    await openAgents({ agents: [record], api: { patchAgent } });
+    await openRow("小助手");
+    await click(inMain().getByRole("button", { name: /编辑/ }));
+    type(LABEL, "");
+    expect(box().getAttribute("placeholder")).toBe("80");
+    type("简介", "新的简介");
+    await click(inMain().getByRole("button", { name: "保存" }));
+    expect(patchAgent.mock.calls[0][1]).toEqual({ intro: "新的简介" });
   });
 
   it("editing: opens with the stored value and sends it only when it changed; the Agent's page shows it", async () => {

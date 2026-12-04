@@ -846,6 +846,18 @@ test("ui2 H, I, J, N, O: deleted Agents behind one entry and quiet in the list, 
   expect((await deletedRow.boundingBox()).y).toBeGreaterThan(entryAt.y);
   await entry.click();
   await expect(deletedRow).toHaveCount(0);
+  // From the keyboard: Space opens them below it and Enter closes them, the focus on the entry all along.
+  await entry.focus();
+  await page.keyboard.press("Space");
+  await expect(entry).toHaveAttribute("aria-expanded", "true");
+  await expect(deletedRow).toHaveCount(1);
+  await expect(entry).toBeFocused();
+  expect(Math.abs((await entry.boundingBox()).y - entryAt.y)).toBeLessThanOrEqual(1);
+  expect((await deletedRow.boundingBox()).y).toBeGreaterThan(entryAt.y);
+  await page.keyboard.press("Enter");
+  await expect(entry).toHaveAttribute("aria-expanded", "false");
+  await expect(deletedRow).toHaveCount(0);
+  await expect(entry).toBeFocused();
   // O: the message list — the deleted Agent's conversation: one chip, muted, no badge.
   await goTo(page, "消息");
   const row = page.locator(".list-col .row", { hasText: names[0] });

@@ -1035,6 +1035,9 @@ form.page-body .notice { max-width: var(--field-w); box-sizing: border-box; }
 .readonly { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); font-size: 15px; }
 .form-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 16px; max-width: var(--field-w); flex-wrap: wrap; }
 .form-actions .reason { margin-right: auto; }
+/* The live line by the buttons (pages/AgentForm.jsx): what holds the form back, one line each. Never hidden, also when empty
+   (a live region taken out of the page is often not announced when it comes back). */
+.form-actions .form-status { margin-right: auto; display: flex; flex-direction: column; }
 .checks { border: 0; padding: 0; margin: 8px 0; display: flex; flex-direction: column; gap: 8px; }
 .checks legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
 .checks label { display: flex; align-items: center; gap: 10px; font-size: 15px; }
