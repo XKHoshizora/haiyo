@@ -19,8 +19,10 @@ final class KeyboardLayoutTests: XCTestCase {
         let shell = makeShell()
         let root = try XCTUnwrap(shell.view)
         let guide = root.keyboardLayoutGuide
+        let holder = try XCTUnwrap(shell.webView.superview)
+        XCTAssertTrue(holder !== root)
         let ties = root.constraints.filter {
-            $0.isActive && $0.firstItem === shell.webView && $0.firstAttribute == .bottom
+            $0.isActive && $0.firstItem === holder && $0.firstAttribute == .bottom
         }
         XCTAssertEqual(ties.count, 1)
         let tie = try XCTUnwrap(ties.first)
@@ -28,6 +30,119 @@ final class KeyboardLayoutTests: XCTestCase {
         XCTAssertEqual(tie.secondAttribute, .top)
         XCTAssertEqual(tie.relation, .equal)
         XCTAssertEqual(tie.constant, 0)
+    }
+
+    /// The keyboard moves the holder inside its own animation; the web view takes the new size at once. A WKWebView
+    /// resized inside an animation draws the new layout anchored to the old frame and slides it (measured: the chat page
+    /// drawn up to 420 pt low for 230 ms while its own offsets never moved).
+    func testTheWebViewIsResizedWithoutAnimation() throws {
+        let shell = makeShell()
+        XCTAssertTrue(shell.webView.superview is WebViewHolder)
+        let webView = WKWebView(frame: .zero)
+        let holder = WebViewHolder(webView: webView)
+        holder.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        holder.layoutIfNeeded()
+        XCTAssertEqual(webView.frame, holder.bounds)
+        UIView.animate(withDuration: 0.5) {
+            holder.frame.size.height = 478
+            holder.layoutIfNeeded()
+        }
+        XCTAssertEqual(webView.frame, CGRect(x: 0, y: 0, width: 402, height: 478))
+        XCTAssertNil(webView.layer.animationKeys())
+        UIView.animate(withDuration: 0.5) {
+            holder.frame.size.height = 874
+            holder.layoutIfNeeded()
+        }
+        XCTAssertEqual(webView.frame, holder.bounds)
+        XCTAssertNil(webView.layer.animationKeys())
+    }
+
+    private func makeHolder(contentHeight: CGFloat) -> (WebViewHolder, UIScrollView) {
+        let webView = WKWebView(frame: .zero)
+        let holder = WebViewHolder(webView: webView)
+        holder.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        holder.layoutIfNeeded()
+        let scroll = webView.scrollView
+        scroll.contentSize = CGSize(width: 402, height: contentHeight)
+        return (holder, scroll)
+    }
+
+    private func shrink(_ holder: WebViewHolder) {
+        holder.frame.size.height = 478
+        holder.layoutIfNeeded()
+    }
+
+    /// When the view shrinks around a focused field, WebKit scrolls the document to reveal it against the old, taller
+    /// layout, then the new layout clamps it back with an animation (measured: offset 396, then drawn 365 pt low
+    /// sliding to 0). For a document that fitted its view that scroll can never stay, so the holder puts it back.
+    func testWebKitsScrollOfADocumentThatFittedIsPutBackAfterTheViewShrinks() {
+        let (holder, scroll) = makeHolder(contentHeight: 874)
+        shrink(holder)
+        scroll.contentOffset = CGPoint(x: 0, y: 396)
+        XCTAssertEqual(scroll.contentOffset, .zero)
+    }
+
+    /// One keyboard can change the height twice (measured: 874 → 546 → 478, the form bar arriving after the keys). On
+    /// the second step the old layout no longer fits the in-between height; the hold that began with the first goes on.
+    func testAHoldGoesOnThroughASecondChangeOfHeight() {
+        let (holder, scroll) = makeHolder(contentHeight: 874)
+        holder.frame.size.height = 546
+        holder.layoutIfNeeded()
+        shrink(holder)
+        scroll.contentOffset = CGPoint(x: 0, y: 396)
+        XCTAssertEqual(scroll.contentOffset, .zero)
+    }
+
+    /// The offset put back is the one the document rested at before the change (an iPad page kept below the window
+    /// controls rests at a negative offset), not zero.
+    func testTheRestingOffsetIsTheOneBeforeTheChange() {
+        let (holder, scroll) = makeHolder(contentHeight: 821)
+        scroll.contentOffset = CGPoint(x: 0, y: -53)
+        shrink(holder)
+        scroll.contentOffset = CGPoint(x: 0, y: 343)
+        XCTAssertEqual(scroll.contentOffset, CGPoint(x: 0, y: -53))
+    }
+
+    /// A document taller than its view scrolls for real: WebKit's reveal of the field stays.
+    func testADocumentThatScrollsKeepsWebKitsReveal() {
+        let (holder, scroll) = makeHolder(contentHeight: 2000)
+        shrink(holder)
+        scroll.contentOffset = CGPoint(x: 0, y: 396)
+        XCTAssertEqual(scroll.contentOffset, CGPoint(x: 0, y: 396))
+    }
+
+    /// Without a change of height, and once the hold has run out, the document's offset is left alone.
+    func testNothingIsHeldOutsideAChangeOfHeight() {
+        let (holder, scroll) = makeHolder(contentHeight: 874)
+        scroll.contentOffset = CGPoint(x: 0, y: 100)
+        XCTAssertEqual(scroll.contentOffset, CGPoint(x: 0, y: 100))
+        scroll.contentOffset = .zero
+        holder.holdOffset(at: CACurrentMediaTime() - WebViewHolder.holdDuration - 0.1)
+        scroll.contentOffset = CGPoint(x: 0, y: 100)
+        XCTAssertEqual(scroll.contentOffset, CGPoint(x: 0, y: 100))
+    }
+
+    /// A page the person has zoomed into is theirs, and a document taller than its view scrolls: nothing is held.
+    func testAZoomedOrScrollingDocumentIsNotHeld() {
+        XCTAssertTrue(WebViewHolder.holds(contentHeight: 874, viewHeight: 874, zoom: 1, minimumZoom: 1))
+        XCTAssertTrue(WebViewHolder.holds(contentHeight: 874.4, viewHeight: 874, zoom: 1, minimumZoom: 1))
+        XCTAssertFalse(WebViewHolder.holds(contentHeight: 875, viewHeight: 874, zoom: 1, minimumZoom: 1))
+        XCTAssertFalse(WebViewHolder.holds(contentHeight: 874, viewHeight: 874, zoom: 1.5, minimumZoom: 1))
+        XCTAssertFalse(WebViewHolder.holds(contentHeight: .nan, viewHeight: 874, zoom: 1, minimumZoom: 1))
+    }
+
+    /// A rotation or an iPad window changes the width: that resize animates as it did before.
+    func testAChangeOfWidthStillAnimates() {
+        let webView = WKWebView(frame: .zero)
+        let holder = WebViewHolder(webView: webView)
+        holder.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        holder.layoutIfNeeded()
+        UIView.animate(withDuration: 0.5) {
+            holder.frame.size = CGSize(width: 874, height: 402)
+            holder.layoutIfNeeded()
+        }
+        XCTAssertEqual(webView.frame, holder.bounds)
+        XCTAssertNotNil(webView.layer.animationKeys())
     }
 
     /// A floating or split keyboard covers a corner of the page, not its bottom: the frame stays. And with no keyboard
@@ -47,7 +162,7 @@ final class KeyboardLayoutTests: XCTestCase {
             $0.isActive && $0.firstAttribute == .bottom && $0.secondItem === root && $0.secondAttribute == .bottom
         }
         XCTAssertEqual(toRoot.count, 3)
-        XCTAssertFalse(toRoot.contains { $0.firstItem === shell.webView })
+        XCTAssertFalse(toRoot.contains { $0.firstItem === shell.webView || $0.firstItem === shell.webView.superview })
     }
 
     /// In a real window with a home indicator, and no keyboard up: the web view fills the window to its bottom edge.

@@ -173,6 +173,30 @@ Air 11-inch). In mobile mode the page sees an iPad user agent ending in the mark
 width in points (756 on the iPad mini, 820 on the iPad Air 11-inch, portrait) and a page scale of 1, so 1 CSS px is
 1 pt.
 
+## Keyboard
+
+The web view ends where a docked keyboard begins (UIKit's keyboard layout guide), so the page sees a smaller view:
+`innerHeight`, `clientHeight`, `svh`/`lvh` and the visual viewport all shrink together, `visualViewport.offsetTop` and
+`scrollY` stay 0, and `env(safe-area-inset-bottom)` is 0 while the keyboard is up (the web view no longer reaches the
+home indicator). With no keyboard the web view reaches the bottom edge as before. A floating or split iPad keyboard
+leaves the frame alone; a hardware keyboard on iPhone shrinks it by WebKit's form bar only (68 pt), which would
+otherwise cover the bottom of the page.
+
+Two WebKit behaviours are kept out of the page (`WebViewHolder`, measured 2026-12-04 on iOS 27.2, chat page):
+
+- A WKWebView resized inside the keyboard's animation draws the new layout anchored to the old frame and slides it in,
+  so the web view takes each new height at once; the keyboard then slides over a page that is already in place.
+- When the view shrinks around a focused field, WebKit scrolls the document to reveal the field against the old,
+  taller layout (offset 396), and the new layout clamps it back with an animation (the page drawn 365 pt low, sliding
+  to place over 190 ms). For a document that fitted its view the holder puts that scroll back for one second after a
+  change of height. A document taller than its view, or one the person zoomed into, keeps WebKit's reveal.
+
+Measured with both (iPhone 18 Pro simulator): opening, closing, a scrolled list, pinyin with typing, and switching
+keyboards while open never move the header, never scroll the document, and never trigger the page's own
+`visualViewport` code. Before: the page jumped by up to 400 pt for 0.25 s on opening and 0.55 s on closing. A list at
+its bottom stays at its bottom (the page keeps it there). Dragging the message list scrolls it; it does not close the
+keyboard (WebKit's inner scrollers have no interactive dismissal), so closing on drag would be the page's choice.
+
 ## What the web side still has to do (not in this branch)
 
 Requests for the web lanes (`docs/design/2026-11-24-store-app-draft.md`, S5, S6 and S9):
@@ -187,6 +211,9 @@ Requests for the web lanes (`docs/design/2026-11-24-store-app-draft.md`, S5, S6 
 5. Badge — `badge.set` whenever `unreadTotal` changes.
 6. Layout — list `layout` in `hello`, start from `hello`'s `layout`, follow `haiyo:layout`: keep content out of `fold`
    (two panes, one each side), and add `corner` to the top-leading controls (audit 2.7.8: `data-fold`, `--fold-*`).
+7. Keyboard — size the app by the layout viewport, `height: 100%` (or `100svh`/`100lvh`), not `100dvh`: in WKWebView
+   `dvh` follows a resize 35–100 ms late, and until then the composer stays behind the rising keyboard (measured;
+   `100%`, `svh` and `lvh` change in the same event as `innerHeight`).
 
 Until then the shell works without them: no events are handled, `open` falls back to loading the URL, and nothing asks
 for notification permission.

@@ -80,22 +80,24 @@ final class ShellViewController: UIViewController, BridgeHost {
 
         layoutObserver.onChange = { [weak self] sample in self?.layoutChanged(sample) }
 
-        // The web view ends where a docked keyboard begins, moving with the keyboard's own animation: the page sees a
-        // smaller view, its visual viewport never scrolls, and WebKit has no field to scroll into view. Without this,
-        // WebKit animated that scroll while the page's offsets jumped at once, and the page was drawn up to 400 pt out
-        // of place for up to half a second (measured 2026-12-04). A floating or split keyboard leaves the frame
-        // alone; with no keyboard the page reaches the bottom edge and pads itself with env(safe-area-inset-bottom),
-        // which becomes 0 while the keyboard is up because the web view no longer reaches the home indicator.
+        // The web view ends where a docked keyboard begins: the page sees a smaller view, its visual viewport never
+        // scrolls, and WebKit has no field to scroll into view. Without this, WebKit animated that scroll while the
+        // page's offsets jumped at once, and the page was drawn up to 400 pt out of place for up to half a second
+        // (measured 2026-12-04). A floating or split keyboard leaves the frame alone; with no keyboard the page reaches
+        // the bottom edge and pads itself with env(safe-area-inset-bottom), which becomes 0 while the keyboard is up
+        // because the web view no longer reaches the home indicator. The holder follows the keyboard; the web view
+        // takes its size at once (`WebViewHolder`).
         let keyboard = root.keyboardLayoutGuide
         keyboard.followsUndockedKeyboard = false
         keyboard.usesBottomSafeArea = false
+        let holder = WebViewHolder(webView: webView)
 
-        for v in [webView, layoutObserver, cover, offline] as [UIView] {
+        for v in [holder, layoutObserver, cover, offline] as [UIView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(v)
             NSLayoutConstraint.activate([
                 v.topAnchor.constraint(equalTo: root.topAnchor),
-                v === webView ? v.bottomAnchor.constraint(equalTo: keyboard.topAnchor) : v.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+                v === holder ? v.bottomAnchor.constraint(equalTo: keyboard.topAnchor) : v.bottomAnchor.constraint(equalTo: root.bottomAnchor),
                 v.leadingAnchor.constraint(equalTo: root.leadingAnchor),
                 v.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             ])
@@ -354,6 +356,81 @@ final class ShellViewController: UIViewController, BridgeHost {
 
     func bridgeBadgeSet(_ n: Int, completion: @escaping ([String: Any]) -> Void) {
         PushCenter.shared.setBadge(n, completion: completion)
+    }
+}
+
+/// Holds the web view and keeps the page still while the keyboard moves.
+///
+/// UIKit moves the holder inside the keyboard's animation; the web view takes a new height at once (a change of width,
+/// rotation or an iPad window, is left to animate as before). And when the view shrinks around a focused field,
+/// WebKit scrolls the document to reveal the field against the old, taller layout; a moment later the new layout
+/// clamps that scroll back with an animation (measured 2026-12-04: offset 396, then the page drawn 365 pt low and
+/// sliding to place over 190 ms, while the page's own offsets never moved). For a document that fitted its view that
+/// scroll can never stay, so for a moment after a change of height the holder puts the offset back where it rested.
+/// A document taller than its view, or one the person zoomed into, keeps WebKit's behaviour.
+final class WebViewHolder: UIView {
+    let webView: WKWebView
+    /// How long after a change of height WebKit's scroll is put back (measured: the scroll came 60–250 ms in, the new
+    /// layout up to 400 ms in).
+    static let holdDuration: CFTimeInterval = 1.0
+    private var holdUntil: CFTimeInterval = 0
+    private var restingOffset = CGPoint.zero
+    private var offsetObservation: NSKeyValueObservation?
+
+    init(webView: WKWebView) {
+        self.webView = webView
+        super.init(frame: .zero)
+        addSubview(webView)
+        offsetObservation = webView.scrollView.observe(\.contentOffset) { [weak self] scroll, _ in
+            MainActor.assumeIsolated { self?.offsetChanged(scroll) }
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Whether a document at rest is held after a change of height: it fitted its view and is not zoomed in.
+    static func holds(contentHeight: CGFloat, viewHeight: CGFloat, zoom: CGFloat, minimumZoom: CGFloat) -> Bool {
+        guard contentHeight.isFinite, viewHeight.isFinite, zoom.isFinite, minimumZoom.isFinite else { return false }
+        return contentHeight <= viewHeight + 0.5 && zoom <= minimumZoom + 0.001
+    }
+
+    /// Called before the web view takes a new height, with the document as it is in the old one. A hold already under
+    /// way goes on with its resting offset: one keyboard can change the height twice (measured 874 → 546 → 478, the
+    /// form bar arriving after the keys), and the old layout no longer fits the in-between height.
+    func holdOffset(at now: CFTimeInterval = CACurrentMediaTime()) {
+        if now < holdUntil {
+            holdUntil = now + Self.holdDuration
+            return
+        }
+        let scroll = webView.scrollView
+        guard Self.holds(contentHeight: scroll.contentSize.height, viewHeight: scroll.bounds.height,
+                         zoom: scroll.zoomScale, minimumZoom: scroll.minimumZoomScale) else {
+            holdUntil = 0
+            return
+        }
+        restingOffset = scroll.contentOffset
+        holdUntil = now + Self.holdDuration
+    }
+
+    private func offsetChanged(_ scroll: UIScrollView) {
+        guard CACurrentMediaTime() < holdUntil, scroll.contentOffset != restingOffset,
+              scroll.zoomScale <= scroll.minimumZoomScale + 0.001 else { return }
+        scroll.setContentOffset(restingOffset, animated: false)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard webView.frame != bounds else { return }
+        if webView.frame.width == bounds.width {
+            holdOffset()
+            UIView.performWithoutAnimation {
+                webView.frame = bounds
+                webView.layoutIfNeeded()
+            }
+        } else {
+            webView.frame = bounds
+        }
     }
 }
 
