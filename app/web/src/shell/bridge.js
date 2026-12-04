@@ -15,9 +15,10 @@ export const HANDLED_EVENTS = Object.freeze(["pause", "resume", "open"]);
 
 /**
  * How long a request waits for its answer (ms); null: as long as the page lives. `push.register` has no limit of ours: the shell does not time
- * the system's question (its own 30 s start once permission is granted), and a limit here would lose a late "Allow".
+ * the system's question (its own 30 s start once permission is granted), and a limit here would lose a late "Allow". `photo.pick` waits while the
+ * person looks through their photos: a long limit, only so that a shell that never answers does not hold the avatar editor's button for ever.
  */
-export const TIMEOUT_MS = Object.freeze({ default: 8_000, hello: 8_000, "push.register": null });
+export const TIMEOUT_MS = Object.freeze({ default: 8_000, hello: 8_000, "push.register": null, "photo.pick": 10 * 60_000 });
 
 /** A request that did not succeed: `code` is `unavailable` (no shell), `timeout`, or the shell's own word (`forbidden`, `malformed`, `unknown`) or `failed`. */
 export class ShellError extends Error {
@@ -80,6 +81,8 @@ export function request(name, args = {}, { timeoutMs, late } = {}) {
 }
 
 let helloReply = null;
+/** The newest valid `hello` reply that has answered (the first, a refresh, or one that came after its request timed out), or null. */
+let helloLatest = null;
 const helloWatchers = new Set();
 /** How many `hello`s were asked, and the number of the newest whose answer is what is known (a late answer never replaces a newer one). */
 let helloAsked = 0;
@@ -92,6 +95,7 @@ const validHello = (reply) => (reply && typeof reply === "object" && Number.isIn
 function publishHello(reply, asked) {
   if (asked < helloKnown) return;
   helloKnown = asked;
+  helloLatest = reply;
   helloReply = Promise.resolve(reply);
   for (const fn of [...helloWatchers]) call(fn, reply);
 }
@@ -109,7 +113,10 @@ function askHello() {
   return request("hello", { events: [...HANDLED_EVENTS] }, { late }).then(
     (reply) => {
       const valid = validHello(reply);
-      if (valid && asked > helloKnown) helloKnown = asked;
+      if (valid && asked > helloKnown) {
+        helloKnown = asked;
+        helloLatest = valid;
+      }
       return valid;
     },
     () => null,
@@ -139,10 +146,92 @@ export async function refreshHello() {
   return reply;
 }
 
+/**
+ * Whether the shell offers the call `name`: the newest valid `hello` reply that has answered (also one that came late) lists it in `calls`, an array of
+ * strings. False in a browser, before any `hello` has answered, and for a shell that sends no `calls` (the older ones).
+ */
+export function shellOffers(name) {
+  if (!inShell() || !helloLatest) return false;
+  const calls = helloLatest.calls;
+  return Array.isArray(calls) && calls.some((c) => typeof c === "string" && c === name);
+}
+
 /** Calls `fn(reply)` whenever a fresh `hello` has answered (a refresh, or an answer that came after its request timed out); returns the function that stops it. */
 export function watchHello(fn) {
   helloWatchers.add(fn);
   return () => helloWatchers.delete(fn);
+}
+
+// ───────── a photo from the system's picker (`photo.pick`)
+// The shell shows the system's photo picker itself and answers with the chosen photo as JPEG (upright, no metadata), in base64. Everything in
+// the reply is checked: anything that is not exactly a photo, or a cancel, is `{ fallback: true }` — the page then uses its file input.
+
+/** The longest side the shell is asked to scale the photo to, when the caller asks for nothing valid. */
+export const PICK_MAX_PIXEL = 1024;
+/** More base64 than this is not decoded (≈ 21 MB of JPEG, past the avatar editor's 20 MB limit). */
+const MAX_PHOTO_BASE64 = 28 * 1024 * 1024;
+/** The base64 decoded per step when the platform has no `Uint8Array.fromBase64` (a multiple of 4): ≈ 192 KB of bytes, a few ms on a phone. */
+const BASE64_STEP = 256 * 1024;
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
+/** A file name as the picker gives it: no path, no control character, not hidden, a JPEG's extension. */
+const PHOTO_NAME = /^[^./\\\u0000-\u001f\u007f][^/\\\u0000-\u001f\u007f]{0,95}\.jpe?g$/i;
+
+const nextTask = () => new Promise((done) => window.setTimeout(done, 0));
+
+/** The bytes of `data` (standard base64, padded), or null when it is not that. Long input is decoded in steps, yielding between them. */
+async function bytesOfBase64(data) {
+  if (typeof data !== "string" || data.length === 0 || data.length % 4 !== 0 || data.length > MAX_PHOTO_BASE64 || !BASE64.test(data)) return null;
+  if (typeof Uint8Array.fromBase64 === "function") {
+    try {
+      return Uint8Array.fromBase64(data, { lastChunkHandling: "strict" });
+    } catch {
+      return null;
+    }
+  }
+  const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
+  const out = new Uint8Array((data.length / 4) * 3 - padding);
+  let at = 0;
+  for (let i = 0; i < data.length; i += BASE64_STEP) {
+    if (i > 0) await nextTask();
+    let text;
+    try {
+      text = window.atob(data.slice(i, i + BASE64_STEP));
+    } catch {
+      return null;
+    }
+    for (let k = 0; k < text.length; k += 1) out[at + k] = text.charCodeAt(k);
+    at += text.length;
+  }
+  return at === out.length ? out : null;
+}
+
+/** Whether `bytes` begin as a JPEG does (SOI, then a marker). */
+const isJpeg = (bytes) => bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+
+/**
+ * Asks the shell for one photo from the system's picker, scaled to `maxPixel` on its longest side (a whole number 256–4096; anything else asks
+ * for PICK_MAX_PIXEL). Resolves — never rejects — with `{ file }` (a JPEG File), `{ cancelled: true }`, or `{ fallback: true }`: no shell, a
+ * refusal, a timeout, an `error` reply (`busy`, `unreadable`), or a reply that is not exactly a JPEG photo.
+ */
+export async function pickPhoto({ maxPixel = PICK_MAX_PIXEL } = {}) {
+  const size = Number.isInteger(maxPixel) && maxPixel >= 256 && maxPixel <= 4096 ? maxPixel : PICK_MAX_PIXEL;
+  let reply;
+  try {
+    reply = await request("photo.pick", { maxPixel: size });
+  } catch {
+    return { fallback: true };
+  }
+  if (!reply || typeof reply !== "object" || Array.isArray(reply)) return { fallback: true };
+  if (reply.cancelled === true && reply.error === undefined && reply.data === undefined) return { cancelled: true };
+  if (reply.error !== undefined || reply.type !== "image/jpeg") return { fallback: true };
+  const bytes = await bytesOfBase64(reply.data);
+  if (!bytes || !isJpeg(bytes)) return { fallback: true };
+  const name = typeof reply.name === "string" && PHOTO_NAME.test(reply.name) ? reply.name : "photo.jpg";
+  try {
+    return { file: new File([bytes], name, { type: "image/jpeg", lastModified: Date.now() }) };
+  } catch {
+    return { fallback: true };
+  }
 }
 
 // ───────── events
@@ -298,6 +387,7 @@ export function stopShell() {
   for (const [type, fn] of listeners) window.removeEventListener(type, fn);
   window.removeEventListener("pageshow", onPageShow);
   helloReply = null;
+  helloLatest = null;
   pendingOpen = null;
   openWatchers.clear();
   helloWatchers.clear();
