@@ -19,7 +19,7 @@ import { loadNotes, type ShownNote } from "../memory/passage.ts";
 import { count } from "../memory/stats.ts";
 import { markRead, type ReadEvents } from "../messages/read.ts";
 import type { ToolCall, ToolSpec } from "../models/gateway.ts";
-import { resolveModel, type Resolved } from "../models/resolve.ts";
+import { KeyOriginError, resolveModel, type Resolved } from "../models/resolve.ts";
 import { ASK_AGENT } from "./tools/ask.ts";
 import { toldHits, toldPassage } from "./tools/elsewhere.ts";
 import { RunRefs } from "./tools/refs.ts";
@@ -254,6 +254,8 @@ const NOTHING_NEW: RunEnd = { status: "done" };
 const TOO_SMALL: RunEnd = { status: "failed", error: "context_too_small" };
 /** The provider's saved key cannot be opened (`KeyUnreadableError`): as a refused key, its owner must save it again. */
 const KEY_UNREADABLE: RunEnd = { status: "failed", error: "provider_rejected" };
+/** The saved key was not entered for the origin its model is called at (`KeyOriginError`, design §2): nothing is sent. Not retryable. */
+const KEY_NOT_FOR_ORIGIN: RunEnd = { status: "failed", error: "address_not_allowed" };
 /** The Agent's model does not resolve (`resolveModel` null: off its provider's list, no longer configured): not retryable. */
 const MODEL_GONE: RunEnd = { status: "failed", error: "model_gone" };
 /** The Agent is no longer a member of the run's group: nothing is called or posted there. */
@@ -1217,6 +1219,7 @@ export class DbAgentPort implements AgentPort {
         resolved = await resolveModel(t, config, { ...agent, reasoning: levelOf(agent, state.lane, forOthers) });
 
       } catch (err) {
+        if (err instanceof KeyOriginError) return { end: KEY_NOT_FOR_ORIGIN };
         if (!(err instanceof KeyUnreadableError)) throw err;
         // As a key the provider refused: its owner must save it again. Not retryable as it is.
         log.error({ err, runId: run.id }, "agent run: the provider's saved key cannot be opened (PROVIDER_KEY_SECRET changed, or the value was moved or damaged)");
@@ -1693,6 +1696,7 @@ export class DbAgentPort implements AgentPort {
     try {
       found = await resolveModel(t, config, { ...agent, reasoning: "none" });
     } catch (err) {
+      if (err instanceof KeyOriginError) return { end: KEY_NOT_FOR_ORIGIN };
       if (!(err instanceof KeyUnreadableError)) throw err;
       log.error({ err, runId: run.id }, "agent run: the provider's saved key cannot be opened (PROVIDER_KEY_SECRET changed, or the value was moved or damaged)");
       return { end: KEY_UNREADABLE };
@@ -1776,6 +1780,7 @@ export class DbAgentPort implements AgentPort {
     try {
       found = await resolveModel(t, config, { ...agent, reasoning: "none" });
     } catch (err) {
+      if (err instanceof KeyOriginError) return { end: KEY_NOT_FOR_ORIGIN };
       if (!(err instanceof KeyUnreadableError)) throw err;
       log.error({ err, runId: run.id }, "agent run: the provider's saved key cannot be opened (PROVIDER_KEY_SECRET changed, or the value was moved or damaged)");
       return { end: KEY_UNREADABLE };

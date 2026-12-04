@@ -374,7 +374,7 @@ describe("resolveModel through a provider's interfaces", () => {
 
   it("the levels are those its interface sends: a model listing max runs at max through Anthropic, at xhigh through OpenAI Chat; a save is held to the same", async () => {
     const owner = await signUp(app, "ifc");
-    const levels = { reasoning: true, reasoningLevels: ["low", "max"] as ReasoningLevel[], contextTokens: 100_000 };
+    const levels = { reasoning: true, reasoningLevels: ["low", "max"] as Array<"low" | "max">, contextTokens: 100_000 };
     const made = await make(owner, ["openai_chat", "anthropic"], [entry("deep-a", { ...levels, interface: "anthropic" }), entry("deep-c", { ...levels, interface: "openai_chat" })]);
     expect(await of(owner, made.id, "deep-a", "max")).toMatchObject({ via: "anthropic", reasoningAllowed: ["none", "low", "max"], reasoning: "max" });
     expect(await of(owner, made.id, "deep-c", "max")).toMatchObject({ via: "openai_chat", reasoningAllowed: ["none", "low", "xhigh"], reasoning: "xhigh" });

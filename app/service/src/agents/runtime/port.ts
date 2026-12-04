@@ -137,7 +137,8 @@ export interface Estimated {
  * upstream reported). `took_too_long`: the reply's own time ran out (`AGENT_RUN_TIMEOUT_MS`, `TOOLS.runTimeoutMs`) before
  * it had anything to post — the model was reached and was still working (thinking, most often); charged only what an
  * upstream reported. `model_gone`: the Agent's model is not there to call any more — its provider model off the
- * provider's list, its provider gone, a site model no longer configured (models/resolve.ts `resolveModel` null); no
+ * provider's list or called through none of its provider's interfaces (unavailable), its provider gone, a site model no
+ * longer configured (models/resolve.ts `resolveModel` null); no
  * call is made, and only choosing another model helps. `model_refused`: the provider does not serve the model on the
  * interface it was called through (models/gateway.ts `interfaceRefusal`); permanent, never retried by itself.
  */

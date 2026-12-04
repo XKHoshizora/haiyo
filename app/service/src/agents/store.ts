@@ -4,7 +4,7 @@ import { lockConversation } from "../conversations/store.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
 import { handleOf } from "../principals/store.ts";
-import { sendableLevels } from "../models/resolve.ts";
+import { providerRoute, sendableLevels } from "../models/resolve.ts";
 import { lockProviderModels } from "../providers/store.ts";
 import { forgetSummaries } from "./summary/store.ts";
 
@@ -280,7 +280,8 @@ export async function countLiveAgents(q: Queryable, ownerId: string): Promise<nu
 /**
  * 400 `invalid_request` unless the model exists for this owner and the reasoning level suits it: a site model
  * must be in `config.siteModels` and allows `none` plus its own `reasoning` levels; a provider model must be
- * listed by a provider of this owner (providers/store.ts; a malformed `models` value lists nothing), with a context
+ * listed by a provider of this owner (providers/store.ts; a malformed `models` value lists nothing) and routed to one of its
+ * interfaces (models/resolve.ts `providerRoute`: an unavailable model is no choice; its levels are those of that interface), with a context
  * larger than the output limit its calls get (`providerDefaultMaxOutputTokens`; a site model's is checked when the
  * configuration loads), and allows `none` only, unless its `reasoning` flag is set: then `none` and its
  * `reasoningLevels` (every level when it lists none). With no model chosen yet any level is accepted (it is checked when
@@ -313,9 +314,11 @@ export async function assertModelChoice(
     // Locked `for key share` (in the caller's transaction): a concurrent delete of the provider waits or has happened.
     const provider = await lockProviderModels(q, ownerId, model.providerId);
     const entry = provider?.models.find((m) => m.name === model.model);
-    if (!provider || !entry || entry.contextTokens <= config.providerDefaultMaxOutputTokens) throw new AppError(400, "invalid_request");
+    // Through the interface it is called through (design §3); one no interface can call (unavailable) is no choice.
+    const route = provider && entry ? providerRoute(entry, provider.interfaces) : null;
+    if (!entry || route === null || entry.contextTokens <= config.providerDefaultMaxOutputTokens) throw new AppError(400, "invalid_request");
     listed = entry.reasoning ? (entry.reasoningLevels ?? REASONING_LEVELS) : [];
-    protocol = provider.protocol;
+    protocol = route.via;
   }
   const offered = sendableLevels(protocol, listed);
   for (const asked of typeof levels === "string" ? [{ level: levels } as LevelAsked] : levels) {
