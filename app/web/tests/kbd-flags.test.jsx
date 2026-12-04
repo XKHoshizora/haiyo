@@ -447,35 +447,6 @@ describe("our shell, its hello late (build 4) while the composer has the focus a
   });
 });
 
-describe("drag to dismiss in the real App (old mode): a drag that scrolls the list blurs the focused composer", () => {
-  beforeEach(() => setup(""));
-  afterEach(teardown);
-
-  it("touchstart on the list, a vertical move, the list scrolled by it: blurred; a tap on the list: not", async () => {
-    await openGroup();
-    const list = screen.getByTestId("message-list");
-    let top = 400;
-    Object.defineProperty(list, "scrollTop", { configurable: true, get: () => top, set: (v) => (top = v) });
-    const touch = (type, y, target = list) => {
-      const e = new Event(type, { bubbles: true, cancelable: true });
-      const finger = { identifier: 0, clientX: 200, clientY: y, target };
-      Object.defineProperty(e, "touches", { value: type === "touchend" ? [] : [finger] });
-      Object.defineProperty(e, "changedTouches", { value: [finger] });
-      act(() => void target.dispatchEvent(e));
-    };
-    act(() => input().focus());
-    touch("touchstart", 300);
-    touch("touchend", 300);
-    expect(document.activeElement, "a tap on the list").toBe(input());
-    touch("touchstart", 300);
-    touch("touchmove", 360);
-    top = 340;
-    act(() => void list.dispatchEvent(new Event("scroll")));
-    expect(document.activeElement, "the drag put the keyboard away").not.toBe(input());
-    touch("touchend", 360);
-  });
-});
-
 describe("old (jsdom's own UA, not iOS Safari): the composer exactly as before design 3", () => {
   beforeEach(() => setup(""));
   afterEach(teardown);

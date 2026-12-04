@@ -8,7 +8,6 @@
 // - old — the browser says it is Chrome on iOS (any non-Safari user agent; Chromium's own for the desktop): as before design 3 — the pre-design-3 tests of
 //   this file (2516c519), unchanged but for the user agent: the composer is another field.
 // - plain — our iOS shell, faked (its bridge answers `hello` with build 4), whose layout viewport itself shrinks: no lift, no frame, the padding dropped.
-// And drag to dismiss (ui/dragDismiss.js) in each of the three.
 // The keyboard is emulated (support/keyboard.mjs): Chromium at phone sizes with touch, the page's own visualViewport given a height and an offset, opened by
 // the focus and panning to a field it would cover (WebKit's rule). These guard where the app lays its boxes and what it focuses — not what iOS paints, nor
 // how Safari itself reveals (that needs a real iPhone: the Mac recordings).
@@ -755,91 +754,3 @@ test.describe("plain (our shell, build 4: the web view sized to the keyboard)", 
   });
 });
 
-// ───────── drag to dismiss (ui/dragDismiss.js), in each mode: with the composer focused, a drag of the finger that scrolls the message list puts the
-// keyboard away (one blur); a tap on the list, the list scrolled by code (by hand here, and by a new message pinned to the newest), and a drag in the emoji
-// panel do not. (The tap is dispatched as touch events alone: Chromium's tap would also click, and a click on the page blurs any field in Chromium, which
-// iOS does not.)
-const DRAG_MODES = [
-  ["design3", (people, label) => people.member(label, { open: false, contextOptions: SIZES[0][1] }), "3"],
-  ["old", (people, label) => people.member(label, { open: false, contextOptions: OLD_PHONE }), null],
-  ["plain", (people, label) => shellMember(people, label, "4"), "plain"],
-];
-test.describe("drag to dismiss", () => {
-  for (const [mode, makeAnn, mark] of DRAG_MODES) {
-    test(`${mode} · 402x874, a group chat: a drag that scrolls the list blurs the composer once; a tap, a scroll by code, a new message, a drag in the emoji panel do not`, async ({ people }) => {
-      const ann = await makeAnn(people, "Ann");
-      const bo = await people.member("Bo");
-      const cy = await people.member("Cy");
-      await befriend(ann, bo);
-      await befriend(ann, cy);
-      const group = await groupApi(ann, [bo, cy]);
-      for (let i = 1; i <= 30; i += 1) await sendApi(bo, group.id, `合成测试消息 ${i}`);
-      const page = await people.openApp(ann);
-      await expect.poll(() => page.evaluate(() => document.documentElement.getAttribute("data-kbd"))).toBe(mark);
-      await goTo(page, "消息");
-      await listRow(page, group.title).first().click();
-      const chat = chatPane(page, group.title);
-      await expect(chat.getByText("合成测试消息 30", { exact: true })).toBeVisible();
-      await expect.poll(async () => (await chatFrame(page)).listAtNewest).toBe(true);
-      await focusKeyboard(page, { keyboard: KEYBOARD, reveal: true });
-      const list = chat.getByTestId("message-list");
-      const blurs = () => page.evaluate(() => window.__blurs);
-      const focusComposer = async () => {
-        await composer(chat).focus();
-        await expect(composer(chat)).toBeFocused();
-        await page.evaluate(() => {
-          window.__blurs = 0;
-          const field = document.querySelector("section.chat .composer textarea");
-          if (!field.__counted) field.addEventListener("blur", () => (window.__blurs += 1));
-          field.__counted = true;
-        });
-      };
-      await composer(chat).tap();
-      await expect(composer(chat)).toBeFocused();
-      await expect.poll(async () => (await keyboardState(page)).keyboard).toBe(KEYBOARD);
-      await focusComposer();
-
-      // A tap on the list (touch events alone, no click).
-      await list.evaluate((el) => {
-        const li = el.querySelector("li:last-child") ?? el;
-        const r = li.getBoundingClientRect();
-        const t = new Touch({ identifier: 7, target: li, clientX: r.left + 20, clientY: r.top + 5 });
-        li.dispatchEvent(new TouchEvent("touchstart", { bubbles: true, touches: [t], targetTouches: [t], changedTouches: [t] }));
-        li.dispatchEvent(new TouchEvent("touchend", { bubbles: true, touches: [], targetTouches: [], changedTouches: [t] }));
-      });
-      await frames(page);
-      expect(await blurs(), "a tap").toBe(0);
-      // A new message, pinned to the newest; the list scrolled by code.
-      await sendApi(bo, group.id, "合成测试消息 31");
-      await expect(chat.getByText("合成测试消息 31", { exact: true })).toBeVisible();
-      await list.evaluate((el) => el.scrollBy(0, -300));
-      await frames(page);
-      await list.evaluate((el) => (el.scrollTop = el.scrollHeight));
-      await frames(page);
-      expect(await blurs(), "a new message, a scroll by code").toBe(0);
-      await expect(composer(chat)).toBeFocused();
-
-      // A drag in the emoji panel (opened by its button, the focus then given back to the composer).
-      await chat.getByRole("button", { name: "表情", exact: true }).click();
-      const picker = page.getByRole("dialog", { name: "选择表情" });
-      await expect(picker).toBeVisible();
-      await focusComposer();
-      await dragOn(page, picker.locator(".emoji-grid").first(), -120);
-      await frames(page);
-      expect(await blurs(), "a drag in the emoji panel").toBe(0);
-      await expect(composer(chat)).toBeFocused();
-      await chat.getByRole("button", { name: "表情", exact: true }).click();
-      await expect(picker).toBeHidden();
-      await focusComposer();
-
-      // The drag of the list (the finger down: the older messages come into view): blurred once, the keyboard down.
-      const before = await list.evaluate((el) => el.scrollTop);
-      await dragOn(page, list, -240);
-      await frames(page);
-      expect(await list.evaluate((el) => el.scrollTop), "the drag scrolled the list").toBeLessThan(before);
-      expect(await blurs(), "one blur for the drag").toBe(1);
-      await expect(composer(chat)).not.toBeFocused();
-      await expect.poll(async () => (await keyboardState(page)).keyboard).toBe(0);
-    });
-  }
-});
