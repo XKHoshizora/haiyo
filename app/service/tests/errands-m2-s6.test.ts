@@ -458,11 +458,10 @@ describe("S6: settled when the side that must act cannot (D10), lifted", () => {
 });
 
 describe("fix round 1 #4: frozen finals preserved across a switch-off", () => {
-  // I3 step 1: red since the lanes joined — the closing becomes one system in steps 3–4 (errm2-I3-design.md); the mark goes with the step that turns it.
-  // I3 marks (2026-12-04): left for a product decision — everything here holds but `settled` 0: the switch-off pass refuses and tells X's
-  // owed final (R1's pinned rule, errands-m2-r1 "the sweep with the errands switch off") while it keeps Y's owed (C5). Which is right at a
-  // switch-off — told now with the button, or kept owed to run by itself once back — and whether X and Y go alike, is not the design's yet.
-  test.fails("settled provisionally while Y is busy in S (Y's final owed, not queued); social switched off and back on: Y's final stays owed and runs at the frozen end_seq", async () => {
+  // I3 (controller's ruling, 2026-12-04): at a switch-off X's owed final is refused and told at once (R1's rule: A reads the closing line
+  // and keeps the button) while Y's stays owed and runs by itself once the switch is back (S6 #4, C5) — the two lanes' rules as they
+  // were built, both kept; the pass therefore counts one settled errand. Whether X and Y should go alike is parked (hardening.md).
+  test("settled provisionally while Y is busy in S (Y's final owed, not queued); social switched off and back on: Y's final stays owed and runs at the frozen end_seq", async () => {
     const s = await delivered({ nextSide: "initiator" });
     await db.query(`update errands set unsure_run = ${app.deps.config.errands.routeGrace + 2} where id = $1`, [s.errand.id]);
     const busy = (
@@ -477,7 +476,7 @@ describe("fix round 1 #4: frozen finals preserved across a switch-off", () => {
     expect((await owedOf(s.errand.id)).filter((o) => o.side === "target")).toEqual([{ side: "target", kind: "final", refused: false }]);
     const off = config();
     const whileOff = await sweep(deps({ config: { ...off, social: { ...off.social, enabled: false } } }));
-    expect(whileOff.settled).toBe(0);
+    expect(whileOff.settled).toBe(1);
     expect((await owedOf(s.errand.id)).filter((o) => o.side === "target")).toEqual([{ side: "target", kind: "final", refused: false }]);
     await db.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [busy]);
     await sweep(deps());
