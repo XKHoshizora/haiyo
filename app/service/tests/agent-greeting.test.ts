@@ -262,3 +262,136 @@ describe("a new Agent's greeting", () => {
     expect(agent.id).toBeTruthy();
   });
 });
+
+const textsOf = (call: { messages: Array<{ role: string; parts: Array<{ type: string; text?: string }> }> }) =>
+  call.messages.map((m) => [m.role, m.parts.map((p) => (p.type === "text" ? p.text : "")).join("")]);
+
+// Fix round, review #3: the set-up greeting asks; the card comes in a later ordinary reply.
+describe("a set-up greeting carries no card", () => {
+  it("is told no proposal rules (the greeting asks its first question); a block it writes anyway is no card and is not asked again for its words", async () => {
+    const owner = await signUp(app, "greet_b1");
+    const agent = await mustCreateAgent(app, owner, { model: FAST });
+    const before = gateway.calls.length;
+    gateway.reply("你好！先问一句：你主要想让我帮你做什么？<af-persona>你叫小新。</af-persona>");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(gateway.calls.length - before).toBe(1);
+    const call = gateway.calls.at(-1)!;
+    expect(call.system).toContain("每条消息只问一个问题");
+    expect(call.system).not.toContain("设定提议的写法");
+    expect(call.system).not.toContain("<af-");
+    expect(call.system.endsWith(GREETING_LINE)).toBe(true);
+    const messages = await messagesOf(owner, agent.conversationId);
+    expect(messages.map((m: { text: string; proposal?: unknown }) => [m.text, m.proposal ?? null])).toEqual([["你好！先问一句：你主要想让我帮你做什么？", null]]);
+    expect((await db.query("select 1 from persona_proposals where agent_id = $1", [agent.id])).rowCount).toBe(0);
+  });
+
+  it("a bare block is no card either: nothing to show, nothing posted, no second call", async () => {
+    const owner = await signUp(app, "greet_b2");
+    const agent = await mustCreateAgent(app, owner, { model: FAST });
+    const before = gateway.calls.length;
+    gateway.reply("<af-persona>你叫小新。</af-persona>");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(gateway.calls.length - before).toBe(1);
+    expect(await messagesOf(owner, agent.conversationId)).toEqual([]);
+  });
+});
+
+// Fix round, review #1: an automatic run that delivers nothing charges its owner nothing.
+describe("a greeting that delivers no message", () => {
+  const usageOf = async (conv: string) =>
+    (
+      await db.query<{ cost: string; free: string; balance: string; forgiven: string; input: string; output: string; hold: string }>(
+        `select u.cost_micro::text as cost, u.free_micro::text as free, u.balance_micro::text as balance, u.forgiven_micro::text as forgiven,
+                u.input_tokens as input, u.output_tokens as output, r.hold_micro::text as hold
+           from usage_records u join agent_runs r on r.id = u.run_id where r.conversation_id = $1 order by r.created_at`,
+        [conv],
+      )
+    ).rows;
+  const SPENT = { inputTokens: 600, outputTokens: 4000 };
+
+  it("a hello whose model spent its output thinking (reasoning, no text) posts nothing and is charged nothing: its usage recorded, the cost forgiven, the hold released", async () => {
+    const owner = await signUp(app, "greet_u1");
+    const agent = await mustCreateAgent(app, owner, { model: FAST, persona: "简短。" });
+    gateway.reply("", { reasoning: "想一想怎么打招呼……", usage: SPENT });
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(await messagesOf(owner, agent.conversationId)).toEqual([]);
+    expect(await runsOf(agent.conversationId)).toEqual([{ status: "cancelled", error: null, greets: true, lane: "own" }]);
+    const [u] = await usageOf(agent.conversationId);
+    expect(u).toEqual({ cost: String(600 * 1 + 4000 * 2), free: "0", balance: "0", forgiven: String(600 + 8000), input: "600", output: "4000", hold: "0" });
+  });
+
+  it("a set-up greeting that failed after its upstream reported usage (its thinking used up) is charged nothing either; its failure is still shown", async () => {
+    const owner = await signUp(app, "greet_u2");
+    const agent = await mustCreateAgent(app, owner, { model: FAST });
+    gateway.fail("thinking_exhausted", { usage: SPENT });
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(await messagesOf(owner, agent.conversationId)).toEqual([]);
+    expect((await runsOf(agent.conversationId))[0]).toMatchObject({ status: "failed", greets: true });
+    const [u] = await usageOf(agent.conversationId);
+    expect(u).toMatchObject({ free: "0", balance: "0", forgiven: u!.cost, hold: "0" });
+    expect(BigInt(u!.cost)).toBeGreaterThan(0n);
+  });
+
+  it("an ordinary reply is charged as it always was, reasoning-only included (it is posted in the Agent's own conversation)", async () => {
+    const owner = await signUp(app, "greet_u3");
+    const agent = await mustCreateAgent(app, owner, { model: FAST, persona: "简短。" });
+    gateway.reply("你好。", { usage: { inputTokens: 10, outputTokens: 5 } });
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect((await api(app, owner, "POST", `/api/conversations/${agent.conversationId}/messages`, { text: "嗯", clientTxn: "g-u3-1" })).status).toBe(201);
+    gateway.reply("", { reasoning: "想一想……", usage: SPENT });
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const [greeting, ordinary] = await usageOf(agent.conversationId);
+    expect(greeting).toMatchObject({ cost: "20", free: "20", forgiven: "0" });
+    expect(ordinary).toMatchObject({ cost: "8600", free: "8600", forgiven: "0", hold: "0" });
+  });
+});
+
+// Fix round, review #6: what the Agent said in its greeting is what later calls of the first topic see.
+describe("what the greeting said, to the calls after it", () => {
+  const CHOICES = "你好，我是阿路。我可以：一、帮你规划周末短途；二、帮你记每天的步数。你想先试哪个？";
+
+  it("the greeting offers two choices, its owner answers 第二个: the next request shows the greeting (after the creation's turn), then the answer", async () => {
+    const owner = await signUp(app, "greet_c1");
+    const agent = await mustCreateAgent(app, owner, { model: FAST, persona: "你叫阿路，帮主人安排出行。" });
+    gateway.reply(CHOICES);
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect((await api(app, owner, "POST", `/api/conversations/${agent.conversationId}/messages`, { text: "第二个", clientTxn: "g-c1-1" })).status).toBe(201);
+    gateway.reply("好，那我们从步数开始。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(textsOf(gateway.calls.at(-1)!)).toEqual([
+      ["user", GREETING_TURN],
+      ["assistant", CHOICES],
+      ["user", "第二个"],
+    ]);
+  });
+
+  it("so too when its owner wrote while it was being written: the greeting first, then what they wrote", async () => {
+    const owner = await signUp(app, "greet_c2");
+    const agent = await mustCreateAgent(app, owner, { model: FAST });
+    const hold = gateway.hang();
+    const greeting = app.agentWorker.runOnce();
+    await hold.reached;
+    expect((await api(app, owner, "POST", `/api/conversations/${agent.conversationId}/messages`, { text: "第二个", clientTxn: "g-c2-1" })).status).toBe(201);
+    hold.release(CHOICES);
+    expect(await greeting).toBe(true);
+    gateway.reply("好。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(textsOf(gateway.calls.at(-1)!)).toEqual([
+      ["user", GREETING_TURN],
+      ["assistant", CHOICES],
+      ["user", "第二个"],
+    ]);
+  });
+
+  it("after a new topic it is no longer shown (the topic's boundary holds)", async () => {
+    const owner = await signUp(app, "greet_c3");
+    const agent = await mustCreateAgent(app, owner, { model: FAST, persona: "简短。" });
+    gateway.reply(CHOICES);
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect((await api(app, owner, "POST", `/api/conversations/${agent.conversationId}/topic`)).status).toBe(201);
+    expect((await api(app, owner, "POST", `/api/conversations/${agent.conversationId}/messages`, { text: "第二个", clientTxn: "g-c3-1" })).status).toBe(201);
+    gateway.reply("好。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(textsOf(gateway.calls.at(-1)!)).toEqual([["user", "第二个"]]);
+  });
+});

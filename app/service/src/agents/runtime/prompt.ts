@@ -225,6 +225,8 @@ const PROPOSAL_PERSONA = "<af-persona>完整的人格设定正文</af-persona>";
 /** What the persona is about (user test of 2026-12-04): the Agent alone, so that confirming it never asks the owner about itself. */
 const PERSONA_ONLY_AGENT = "人格设定只写你自己：你是谁、做什么、怎么说话。关于主人的事（主人的名字、称呼、职业、身份、经历、喜好等）一律不要写进人格设定。";
 const ABOUT_WHERE = "对话里了解到的关于主人的事，写进「关于你」那一段；主人确认后，它们会记进主人的「关于我」。";
+/** The same with 使用共用的“关于我” off (`sharedNotes` false): the items go to the Agent's own notes (memory/about.ts `rememberAbout`). */
+const ABOUT_WHERE_OWN = "对话里了解到的关于主人的事，写进「关于你」那一段；主人确认后，它们会记进你自己的记忆。";
 const ABOUT_NONE = "关于主人的事不要写进设定提议的任何一段。";
 /**
  * The card never comes bare (user test of 2026-12-04): the reply that carries it says, in the Agent's words, what it is. The worker asks
@@ -236,9 +238,9 @@ const PROPOSAL_SAY =
 /**
  * How a proposal is written: the block `agents/persona.ts` `parseProposalBlock` reads (and `stream.ts` holds back), and that it is
  * only a proposal until the owner confirms it. The 称呼 line only while the owner has none (`call`), the 关于你 lines only with memory on
- * (`about`).
+ * (`about`), and where they go as 使用共用的“关于我” says (`shared`: on, or not known).
  */
-function proposalFormat(call: boolean, about: boolean): string {
+function proposalFormat(call: boolean, about: boolean, shared: boolean): string {
   return [
     PROPOSAL_HEAD,
     PROPOSAL_INTRO,
@@ -247,7 +249,7 @@ function proposalFormat(call: boolean, about: boolean): string {
     ...(about ? [PROPOSAL_ABOUT] : []),
     PROPOSAL_PERSONA,
     PERSONA_ONLY_AGENT,
-    about ? ABOUT_WHERE : ABOUT_NONE,
+    about ? (shared ? ABOUT_WHERE : ABOUT_WHERE_OWN) : ABOUT_NONE,
     PROPOSAL_SAY,
   ].join("\n");
 }
@@ -295,7 +297,7 @@ export const OWN_WORDS_TURN =
  * A new Agent's first reply (agents/conversation.ts `createAgent`, `agent_runs.greets`): its system text ends with this, so
  * that it greets its owner in its own words — the service never says a fixed sentence as the Agent (principle P2).
  */
-export const GREETING_LINE = "这是你和主人的第一次对话：用你自己的口吻，简短地向主人打个招呼。";
+export const GREETING_LINE = "这是你和主人的第一次对话：用你自己的口吻，简短地向主人打个招呼，再问第一个问题。这一条消息不要写设定提议。";
 /**
  * And, when its owner has not written yet, the one turn it is shown (a call needs one): what is so, in the system's voice,
  * never anything anyone wrote.
@@ -345,9 +347,12 @@ const composed = (before: string, passage: string, after = ""): SystemText => ({
  * fixed sentence `MEMORY_ON` comes before the persona, and so before the notes passage (in onboarding: before the interview); off or
  * absent, the text is as it was. `tools` (the reply is offered tools, port-impl.ts `begin`): the sentence that it has none
  * (`NO_TOOLS`, its own line) gives way to the tools' passage (`toolsPassage`) on its lines; false (the default), the text is as it was.
+ * `proposals` (agents/persona.ts `mayPropose`; fix round, review #3): false for a reply that may carry no card — a greeting, a
+ * confirmation's reply —, whose text then has no proposal rules (`proposalFormat`, `NORMAL`) and the no-他/她 rule without its proposal
+ * clause. `agent.sharedNotes` false: the 关于你 items are said to go to the Agent's own memory (absent: as on).
  */
 export function systemText(
-  agent: { name: string; persona: string; ownerAppellation: string | null; memory?: boolean },
+  agent: { name: string; persona: string; ownerAppellation: string | null; memory?: boolean; sharedNotes?: boolean },
   owner: { displayName: string },
   now: Date,
   mode: PromptMode,
@@ -355,6 +360,7 @@ export function systemText(
   notes: PromptNotes = NO_NOTES,
   tools: ToolsPrompt = false,
   replyLanguage?: ReplyLanguage,
+  proposals = true,
 ): SystemText {
   const appellation = shownAppellation(agent.ownerAppellation);
   const preamble = [
@@ -366,12 +372,16 @@ export function systemText(
   const memory = agent.memory === true ? `${MEMORY_ON}\n\n` : "";
   // The 称呼 is asked, and offered in the proposal, only while the owner has set none (or nothing of it shows: then it is as none).
   const call = appellation === null;
-  const format = proposalFormat(call, agent.memory === true);
-  if (mode === "onboarding") return composed(`${preamble}\n\n${memory}${onboarding(call)}\n${OWNER_NO_PRONOUN}\n\n${format}`, "");
+  const format = proposalFormat(call, agent.memory === true, agent.sharedNotes !== false);
+  if (mode === "onboarding") {
+    return composed(proposals ? `${preamble}\n\n${memory}${onboarding(call)}\n${OWNER_NO_PRONOUN}\n\n${format}` : `${preamble}\n\n${memory}${onboarding(call)}\n${OWNER_NO_GENDER}`, "");
+  }
   const passage = notesPassage(notes, "own", timeZone, labelSafe(owner.displayName));
-  // The hello of an Agent created with a persona: the persona and its notes, and no word of proposals (nothing to set up).
-  if (mode === "hello") return composed(`${preamble}\n\n${OWNER_NO_GENDER}\n\n${memory}${PERSONA_HEADING}\n\n${agent.persona}${passage === "" ? "" : "\n\n"}`, passage);
-  return composed(`${preamble}\n\n${NORMAL}\n${OWNER_NO_PRONOUN}\n\n${format}\n\n${memory}${PERSONA_HEADING}\n\n${agent.persona}${passage === "" ? "" : "\n\n"}`, passage);
+  const after = `${memory}${PERSONA_HEADING}\n\n${agent.persona}${passage === "" ? "" : "\n\n"}`;
+  // The hello of an Agent created with a persona, and any reply that may carry no card: the persona and its notes, and no word of
+  // proposals.
+  if (mode === "hello" || !proposals) return composed(`${preamble}\n\n${OWNER_NO_GENDER}\n\n${after}`, passage);
+  return composed(`${preamble}\n\n${NORMAL}\n${OWNER_NO_PRONOUN}\n\n${format}\n\n${after}`, passage);
 }
 
 /** The system text of a reply in the Agent's own conversation (`systemText`'s `text`). */

@@ -19,7 +19,7 @@ import { placeOf } from "../social/place.ts";
 import { reach } from "../social/reach.ts";
 import { cleanModelText, hasVisibleText } from "../schemas.ts";
 import { addressRanges, codeRanges, mentionsAtSend } from "./mentions.ts";
-import { parseProposalBlock, storeProposal } from "./persona.ts";
+import { mayPropose, parseProposalBlock, storeProposal } from "./persona.ts";
 import { maxCallsOf, storedToolCalls } from "./replay.ts";
 import { RunNotRunning, type ToolTrace } from "./runtime/port.ts";
 import { withoutMarkPlaced } from "./runtime/prompt.ts";
@@ -383,13 +383,14 @@ export async function postAsAgent(
     told: boolean;
     origin: boolean;
     greets: boolean;
+    confirms: boolean;
     errand_id: string | null;
     errand_step: ErrandStep | null;
     errand_turn: number | null;
     errand_revision: number | null;
     errand_thread_seq: string | null;
   }>(
-    `select status, interrupted, lane, caller_id, covers_seq::text as covers, whisper_id is not null as told, origin_seq is not null as origin, greets,
+    `select status, interrupted, lane, caller_id, covers_seq::text as covers, whisper_id is not null as told, origin_seq is not null as origin, greets, confirms,
             errand_id, errand_step, errand_turn, errand_revision, errand_thread_seq::text as errand_thread_seq
        from agent_runs where id = $1 and agent_id = $2 and conversation_id = $3`,
     [runId, agentId, conversationId],
@@ -440,9 +441,12 @@ export async function postAsAgent(
   const searched = refs && Array.isArray(reply.queries) ? reply.queries.map((q) => (typeof q === "string" ? takeCites(q, refs, { cite: false }).text : q)) : reply.queries;
   // In a group nothing is a proposal, and no block of one is shown; nor in an acknowledgement.
   // Its 关于你 only with memory on, its 称呼 only while the owner has none (persona.ts `parseProposalBlock`; prompt.ts `proposalFormat`).
-  // A new Agent's hello (a persona given at creation, owner 2026-12-04) makes no proposal: any block is dropped, as in an acknowledgement.
-  const hello = own && run.rows[0].greets && agent.persona !== "";
-  const blockless = !own || ack || hello;
+  // Nor in any reply that may carry no card (persona.ts `mayPropose`, the one check prompting and the re-ask share; fix round, review #3):
+  // a greeting, a confirmation's reply, a run that serves an errand — any block is dropped, as in an acknowledgement.
+  const blockless = ack || !mayPropose(run.rows[0], own);
+  // A greeting or a confirmation's reply (an automatic run: nobody asked for it) is posted only with visible text — never as reasoning
+  // alone (fix round, review #1: one that delivers nothing is charged nothing, port-impl.ts `recordIn`).
+  const automatic = run.rows[0].greets || run.rows[0].confirms;
   const proposal = !blockless ? parseProposalBlock(said.text, { about: agent.memory, call: agent.ownerAppellation === null }) : null;
   const proposalId = proposal ? randomUUID() : null;
   /**
@@ -483,7 +487,7 @@ export async function postAsAgent(
   const text = placed.text;
   // In a group a reply with no visible text shows its members nothing, whatever it thought: nothing is posted. In its own
   // conversation a proposal is something to show (its card), with no text.
-  if (!hasVisibleText(text) && proposalId === null && (!own || !hasVisibleText(reasoning))) return null;
+  if (!hasVisibleText(text) && proposalId === null && (!own || automatic || !hasVisibleText(reasoning))) return null;
 
   const body: MessageBody = { text };
   if (reasoning !== "") body.reasoning = reasoning;

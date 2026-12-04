@@ -49,6 +49,17 @@ export interface ProposedPersona {
   about?: string[] | null;
 }
 
+/**
+ * Whether a reply may carry a proposal's card (fix round, review #3): the ONE check prompting (port-impl.ts `begin`: the proposal rules in
+ * its system text), the re-ask for its own words (`Prepared.ownWords`, worker.ts `withOwnWords`) and posting (conversation.ts
+ * `postAsAgent`: whether its text is read for a block) share. Only an ordinary reply of its owner's own lane in the Agent's own conversation
+ * (`own`): never a greeting (`greets`: the set-up greeting asks; the card comes in a later ordinary reply), never a confirmation's reply
+ * (`confirms`), never a run that serves an errand (its opening, step or report: text that can reach another owner) and never a told reply
+ * (a group's). A group or a social conversation is never `own`.
+ */
+export const mayPropose = (run: { greets: boolean; confirms: boolean; errand_id: string | null; lane: string; told: boolean }, own: boolean): boolean =>
+  own && run.lane === "own" && !run.greets && !run.confirms && run.errand_id === null && !run.told;
+
 /** The most items a proposal's 关于你 holds. */
 export const ABOUT_MAX = 5;
 /** One item of 关于你: one line of user text, as a note is short. */

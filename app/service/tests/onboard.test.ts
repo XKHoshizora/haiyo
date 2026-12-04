@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ABOUT_MAX } from "../src/agents/persona.ts";
+import { ABOUT_MAX, mayPropose } from "../src/agents/persona.ts";
 import { CONFIRMED_LINE, CONFIRMED_TURN, OWN_WORDS_TURN, OWNER_NO_PRONOUN } from "../src/agents/runtime/prompt.ts";
 import { listAgentNotes, listOwnerNotes } from "../src/memory/store.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
@@ -326,6 +326,47 @@ describe("after 确认", () => {
     gateway.fail("provider_unavailable");
     expect(await app.agentWorker.runOnce()).toBe(true);
     expect((await runsOf(b.conv)).at(-1)).toEqual({ status: "cancelled", error: null, confirms: true });
+  });
+});
+
+// Fix round, review #3: one check for "may carry a card", shared by prompting, the re-ask and posting.
+describe("which replies may carry a card", () => {
+  it("a confirmation's reply is told no proposal rules; a bare block it writes is no card, is not asked again, and posts nothing (charged nothing)", async () => {
+    const { owner, agent, conv, id } = await proposed();
+    expect((await confirm(owner, agent.id, id)).status).toBe(200);
+    const before = callsHere().length;
+    gateway.reply(proposal({ said: "" }).trim(), { usage: { inputTokens: 300, outputTokens: 200 } });
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(callsHere().length - before).toBe(1);
+    const call = callsHere()[before]!;
+    expect(call.system).not.toContain("设定提议的写法");
+    expect(call.system).not.toContain("<af-");
+    expect(call.system).not.toContain("主人让你根据对话更新或修改人格设定时");
+    expect(call.system.endsWith(`\n\n${CONFIRMED_LINE}`)).toBe(true);
+    // Nothing new: the card it answered is the last message, and no proposal was made.
+    expect((await lastFromAgent(owner, conv, agent.id)).proposal).toMatchObject({ id, status: "confirmed" });
+    expect((await db.query("select count(*)::int as n from persona_proposals where agent_id = $1", [agent.id])).rows[0].n).toBe(1);
+    expect((await runsOf(conv)).at(-1)).toEqual({ status: "cancelled", error: null, confirms: true });
+    const u = (await db.query("select u.cost_micro::text as cost, u.forgiven_micro::text as forgiven from usage_records u join agent_runs r on r.id = u.run_id where r.conversation_id = $1 and r.confirms", [conv])).rows[0];
+    expect(u).toEqual({ cost: "700", forgiven: "700" });
+  });
+
+  it("a confirmation's words with a block after them: the words are posted, the block dropped (no card)", async () => {
+    const { owner, agent, conv, id } = await proposed();
+    expect((await confirm(owner, agent.id, id)).status).toBe(200);
+    gateway.reply(`好了，新设定已经生效。\n${proposal({ said: "" }).trim()}`);
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const reply = await lastFromAgent(owner, conv, agent.id);
+    expect([reply.text, reply.proposal ?? null]).toEqual(["好了，新设定已经生效。", null]);
+  });
+
+  it("the rule itself: only an ordinary reply of the owner's own lane in the Agent's own conversation", () => {
+    const ordinary = { greets: false, confirms: false, errand_id: null, lane: "own", told: false };
+    expect(mayPropose(ordinary, true)).toBe(true);
+    expect(mayPropose(ordinary, false)).toBe(false);
+    for (const not of [{ greets: true }, { confirms: true }, { errand_id: "e1" }, { lane: "others" }, { lane: "proactive" }, { told: true }]) {
+      expect([not, mayPropose({ ...ordinary, ...not }, true)]).toEqual([not, false]);
+    }
   });
 });
 

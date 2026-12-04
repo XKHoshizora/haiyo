@@ -53,6 +53,7 @@ import { albumCoverageSchema, type AttachmentCoverage } from "../messages/model.
 import { loadOpening, loadReport, type OpeningLoad } from "../errands/loaders.ts";
 import { FINAL_LINE, RESULT_FRAMING_BYTES } from "./runtime/loop.ts";
 import { openingText, postAsAgent, standingAcknowledgement, type AgentReply } from "./conversation.ts";
+import { mayPropose } from "./persona.ts";
 import { namePartCalls } from "./mentions.ts";
 import type { Reviewer } from "../memory/reviewer.ts";
 import type { ProactiveScheduler } from "./proactive/scheduler.ts";
@@ -1291,6 +1292,9 @@ export class DbAgentPort implements AgentPort {
       // offered tools (`tools`) is not told it has none; one offered none is, as always.
       // A new Agent's first reply whose owner gave it a persona: a hello, with no proposal rules (owner, 2026-12-04).
       const hello = isHello(state, agent, place);
+      // Whether the reply may carry a proposal's card (persona.ts `mayPropose`, the one check; fix round, review #3): else its system text
+      // has no proposal rules.
+      const proposes = mayPropose(state, run.conversationId === agent.conversationId);
       const system =
         (offered: boolean) =>
         (mark: string, speakers: readonly Speaker[]): SystemText => {
@@ -1302,7 +1306,7 @@ export class DbAgentPort implements AgentPort {
 
             : socialScene
               ? socialSystemText(agent, socialScene.owners, socialScene.other, now, config.siteTimezone, mark, notes, tools, replyLanguage, askedBy ?? undefined)
-              : systemText(agent, { displayName }, now, agent.persona === "" ? "onboarding" : hello ? "hello" : "normal", config.siteTimezone, notes, tools, replyLanguage);
+              : systemText(agent, { displayName }, now, agent.persona === "" ? "onboarding" : hello ? "hello" : "normal", config.siteTimezone, notes, tools, replyLanguage, proposes);
           // A new Agent's first reply greets its owner in its own words (`greets`): the fixed instruction last — with no persona yet
           // the set-up's start (`GREETING_LINE`), with one a hello in its persona's voice (`helloLine`; owner, 2026-12-04).
           if (state.greets && place === "own") {
@@ -1622,9 +1626,9 @@ export class DbAgentPort implements AgentPort {
           },
           inputChars: input,
           tools,
-          // In the Agent's own conversation a reply may carry a proposal's card, which never comes bare (worker.ts `withOwnWords`) — but
-          // never a hello's, which makes no proposal (`isHello`).
-          ...(run.conversationId === agent.conversationId && !isHello(state, agent, "own") ? { ownWords: { contextTokens: resolved.contextTokens, fixedTokens: context.fixedTokens } } : {}),
+          // A reply that may carry a proposal's card (persona.ts `mayPropose`, the one check; fix round, review #3): its card never comes
+          // bare (worker.ts `withOwnWords`). Never a greeting's, a confirmation's or an errand run's.
+          ...(mayPropose(state, run.conversationId === agent.conversationId) ? { ownWords: { contextTokens: resolved.contextTokens, fixedTokens: context.fixedTokens } } : {}),
           toolRun:
             offer === null || tools.length === 0
               ? null
@@ -2403,7 +2407,11 @@ export class DbAgentPort implements AgentPort {
       const removed = refused && run.conversationId !== agent.conversationId && this.flags.get(run.id)?.place !== "social" && !(await currentMembership(t, run.conversationId, agent.id));
       const final = recorded(end, { posted: reply !== undefined, interrupted: state.rows[0].interrupted, social: state.rows[0].social, agent, removed });
       const ours = final.status === "failed" && final.error === "busy";
-      const settled = await settle(t, config, run.id, usage, fallback, final.status, now, { forgiveAll: ours, log: this.deps.log });
+      // An automatic run — a greeting (either kind) or a confirmation's reply: nobody asked for it — that delivered no message charges its
+      // owner nothing (fix round, review #1): a reasoning model that spent its output thinking, a failure after the upstream reported
+      // usage. Its usage is recorded, the whole cost forgiven, its hold released. An ordinary reply settles as it always did.
+      const undelivered = (state.rows[0].greets || state.rows[0].confirms) && reply === undefined;
+      const settled = await settle(t, config, run.id, usage, fallback, final.status, now, { forgiveAll: ours || undelivered, log: this.deps.log });
       // In the same transaction, under the account lock settlement took: the reminder about money it calls for, if any,
       // recorded (its whisper is made after commit, `finish`) — for the Agent's own conversation, or, its Agent deleted,
       // the conversation of the Agent its owner used last.
