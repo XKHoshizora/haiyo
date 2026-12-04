@@ -10,8 +10,9 @@ import { lockPots } from "../metering/wallet.ts";
 import { resolveModel } from "../models/resolve.ts";
 import type { RunEnd } from "../agents/runtime/port.ts";
 import type { Tx } from "../db.ts";
-import { BUILT, type Built, type QueueClamp } from "./basis.ts";
+import { BUILT, extensionsBuilt, type Built, type QueueClamp } from "./basis.ts";
 import { CLOSING } from "./deliver.ts";
+import { endLostExtension, recoverExtension } from "./extension.ts";
 import { unreadInThread, unreportedSpeech } from "./loaders.ts";
 import type { Route, RunEnded } from "./seams.ts";
 import { addDelivery, cardVersion, countMessage, countRoute, endErrand, endOrHalt, isHalted, lineFor, lockErrand, owe, oweFinal, owedKey, queueSummary, queueTurn, requeueOnce, settleErrand, takeOwed } from "./store.ts";
@@ -850,7 +851,8 @@ export async function endCancelled(
  *   `"spent"` → `unavailable` (`lost`);
  * - a `report` its state still admits → `requeueOnce` of its kind; `"spent"` → nothing more is tried, and for the initiator's `final`
  *   the `done` line is delivered;
- * - an `extension` (M2, B10) → nothing here.
+ * - an `extension` → milestone 1: nothing here. Milestone 2, R7 (D9), once extensions are built: on an `open` errand, its `passed` row owed
+ *   again once (`recoverExtension`), the second death `unavailable` (`lost`, X's side; B told `peer_stopped`: `endLostExtension`).
  * Then what is owed of that Agent in that conversation (`takeOwed`), when nothing was queued above.
  *
  * `clamp` (milestone 2, S0b fix round 2, item C): what every queue here is held to — the caller's override (basis.ts `queueClamp`: the
@@ -988,6 +990,17 @@ export const runEnded = (async (
         }
         break;
       }
+      case "extension": {
+        // Milestone 2, R7 (D9): X's extension that ended without its post (lost, refused at its post, interrupted) while its thread is still
+        // open and its row `passed` — the obligation its queueing took is owed again EXACTLY ONCE (extension.ts `recoverExtension`, the one
+        // retry the sweep's recovery shares; `takeOwed` below queues it); its second death ends the thread lost on X's side, as a turn lost
+        // twice does (`lost`, then both finals below). Anything else (not built, not open, the row not `passed`, something still keeping it)
+        // changes nothing here.
+        if (!extensionsBuilt(clamp.built) || e.state !== "open") break;
+        // (R7 fix round 1, finding 7: the ending the sweep's recovery makes — `endLostExtension`, B told `peer_stopped` — not a bare `lost`.)
+        if ((await recoverExtension(t, e, clamp.built!)) === "spent") ended = await endLostExtension(t, e.id, clamp.built!);
+        break;
+      }
       default:
         break;
     }
@@ -995,7 +1008,10 @@ export const runEnded = (async (
   // Milestone 2 (R1, R5; D12): an ending here (for a cause, or a turn lost twice) owes X's final at the frozen endpoint — unless X itself is
   // what cannot run (paused, deleted, its model gone) — and, across owners, Y's final beside it (`oweFinal(target)`). Never from a report's
   // own end (except an interim, fix round 1 finding 4). Clamped: nothing (`reportsBuilt` / `oweFinals`).
-  const xCannot = run.side === "initiator" && (cause === "paused" || cause === "deleted" || cause === "model" || cause === "too_long");
+  // (R7 fix round 1, finding 6: an extension too long for X's context is its whole thread and A's addition — X's final reads revision R's
+  // set in pages, so it is still owed.)
+  const xCannot =
+    run.side === "initiator" && (cause === "paused" || cause === "deleted" || cause === "model" || (cause === "too_long" && run.step !== "extension"));
   if (ended !== null && (run.step !== "report" || run.report === "interim")) {
     // (I3 step 4: both finals are owed by the ending itself; an X that cannot run has its final refused at its admission, which tells A
     // and leaves the button.)

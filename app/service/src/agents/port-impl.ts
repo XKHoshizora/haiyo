@@ -23,7 +23,7 @@ import { resolveModel, type Resolved } from "../models/resolve.ts";
 import { ASK_AGENT } from "./tools/ask.ts";
 import { toldHits, toldPassage } from "./tools/elsewhere.ts";
 import { RunRefs } from "./tools/refs.ts";
-import { CONSULT_OWNER, type RunScope } from "./tools/index.ts";
+import { CONSULT_OWNER, SEARCH_WEB, type RunScope } from "./tools/index.ts";
 import { KeyUnreadableError } from "../providers/crypto.ts";
 import { markToolsOff, markToolsOn } from "../providers/store.ts";
 import type { Hub } from "../sync/hub.ts";
@@ -48,7 +48,7 @@ import {
 } from "./context.ts";
 import { maxCallsOf } from "./replay.ts";
 import { contextBudget, holdsNewest, minimalTokens, partText, type ContextEntry } from "./runtime/context.ts";
-import { coveredSince, loadEndReport, loadOpening, loadReport, loadStep, pageBefore, type EndReportLoad, type OpeningLoad, type ReportLoad, type ReportRange } from "../errands/loaders.ts";
+import { coveredSince, loadEndReport, loadExtension, loadOpening, loadReport, loadStep, pageBefore, type EndReportLoad, type OpeningLoad, type ReportLoad, type ReportRange } from "../errands/loaders.ts";
 import { FINAL_LINE, RESULT_FRAMING_BYTES } from "./runtime/loop.ts";
 import { openingText, postAsAgent, routeBeforePost, standingAcknowledgement, turnText, type AgentReply, type RoutedPost, type StepPost } from "./conversation.ts";
 import { namePartCalls } from "./mentions.ts";
@@ -72,9 +72,9 @@ import {
   type Usage,
 } from "./runtime/port.ts";
 import { detectLanguage, type ReplyLanguage } from "./runtime/language.ts";
-import { drawMark, endReportSystemText, fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, newMark, NO_NOTES, openingSystemText, OWN_WORDS_RULES, passageBudget, REPORT_TURN, reportSystemText, socialSystemText, STEP_TURN, stepSystemText, systemText, systemTokens, type PromptNotes, type SystemText, type ToolsPrompt, type WebPrompt } from "./runtime/prompt.ts";
+import { cleanText, drawMark, endReportSystemText, EXTENSION_TURN, extensionSystemText, fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, newMark, NO_NOTES, openingSystemText, OWN_WORDS_RULES, passageBudget, REPORT_TURN, reportSystemText, socialSystemText, STEP_TURN, stepSystemText, systemText, systemTokens, type PromptNotes, type SystemText, type ToolsPrompt, type WebPrompt } from "./runtime/prompt.ts";
 import { errandSearch, holdSearch as preHoldSearch, SearchRefused, type HeldSearch, type RefusedBy } from "./tools/web/hold.ts";
-import { fuseLine, WEB_NO_MONEY, WEB_UNAVAILABLE, type ErrandGuard, type WebScope } from "./tools/web/tool.ts";
+import { fuseLine, WEB_NO_MONEY, WEB_QUERY_PRIVATE, WEB_UNAVAILABLE, type ErrandGuard, type WebScope } from "./tools/web/tool.ts";
 import {
   actOnTriggered,
   budgetReachedWith,
@@ -603,6 +603,11 @@ interface StepPending {
   agent: AgentRow;
   /** R6 (D11): the errand's four names as it froze them (082's columns; none before they are written), for the web search's guard. */
   names: readonly string[];
+  /**
+   * Milestone 2, R7 (D7): the run is X's EXTENSION at revision R + 1 — `revision` is then R, what everything is read at (`loadExtension`),
+   * the guard state too. Absent: a step.
+   */
+  extension?: true;
 }
 
 /**
@@ -1438,6 +1443,9 @@ export class DbAgentPort implements AgentPort {
         // Milestone 2, R2 (D5, D6): X's step once steps are built — a run of its own kind in S, its request `loadStep`'s alone, read
         // after this transaction in one snapshot with the guard state (`stepSnapshot`). Clamped: the social arm below, as at milestone 1.
         if (state.errand_step === "step" && reportsBuilt(this.deps.built)) return this.stepPlan(t, run, agent, state, errand!);
+        // Milestone 2, R7 (D7): X's extension once extensions are built (admission refuses it before) — a run of its own kind in S, its
+        // request `loadExtension`'s alone (revision R and its own instruction), read after this transaction in one snapshot as a step's is.
+        if (state.errand_step === "extension" && extensionsBuilt(this.deps.built)) return this.stepPlan(t, run, agent, state, errand!, true);
       } else if (social && (await runAccess(t, agent, state, this.deps.config)) !== "ok") return { end: ACCESS_ENDED };
       // In a group: the Agent must still be a member there (nothing else may have marked the run yet); the same in a social conversation.
       const scene = group ? await loadGroupScene(t, agent, run.conversationId) : null;
@@ -2077,8 +2085,10 @@ export class DbAgentPort implements AgentPort {
    * (no reasoning, its output at most `ERRANDS.stepOutputTokens`), its ratio, and the offer — `consult_owner` alone (`where.errand` "step"),
    * where a reply may be offered tools at all. Nothing of the step's input is read here: it is read after this transaction, in ONE snapshot
    * with the guard state (`stepSnapshot`). Only X's own run (admission holds a step to its initiator).
+   * Milestone 2, R7 (D7): X's EXTENSION (`extension`) the same way, at its revision R + 1 read at R; offered the guarded web search alone
+   * (where X has it: its searches work from revision R too), never `consult_owner` — the extension is A's answer.
    */
-  private async stepPlan(t: Tx, run: RunTicket, agent: AgentRow, state: RunState, errand: ErrandRow): Promise<{ end: RunEnd } | { pending: StepPending }> {
+  private async stepPlan(t: Tx, run: RunTicket, agent: AgentRow, state: RunState, errand: ErrandRow, extension = false): Promise<{ end: RunEnd } | { pending: StepPending }> {
     const { config, log } = this.deps;
     if (run.agentId !== errand.initiatorId || errand.conversationId === null) return { end: ACCESS_ENDED };
     let found: Resolved | null;
@@ -2095,9 +2105,13 @@ export class DbAgentPort implements AgentPort {
     const ratio = await readRatio(t, key);
     // (R6, D5/D11: the guarded web search where X has it — `where.web`, as every reply's offer says it; the toolbox decides.)
     let offer: Offer | null =
-      config.tools.enabled && resolved.tools && this.deps.toolbox ? this.deps.toolbox.offer(run, { place: "social", errand: "step", consult: true, ...(agent.webSearch ? { web: true } : {}) }) : null;
+      config.tools.enabled && resolved.tools && this.deps.toolbox
+        ? this.deps.toolbox.offer(run, { place: "social", errand: "step", ...(extension ? {} : { consult: true }), ...(agent.webSearch ? { web: true } : {}) })
+        : null;
     if (offer !== null && offer.tools.length === 0) offer = null;
     const n = errand.names;
+    // (R7: an extension's revision is R + 1, unpublished; what it reads is R.)
+    const revision = state.errand_revision ?? (extension ? errand.revision + 1 : errand.revision);
     return {
       pending: {
         names: n === null ? [] : [n.a, n.b, n.x, n.y].filter((s): s is string => typeof s === "string"),
@@ -2108,9 +2122,10 @@ export class DbAgentPort implements AgentPort {
         covers: Number(state.covers_seq ?? 0),
         offer,
         errandId: errand.id,
-        revision: state.errand_revision ?? errand.revision,
+        revision: extension ? revision - 1 : revision,
         conversationId: errand.conversationId,
         agent,
+        ...(extension ? { extension: true as const } : {}),
       },
     };
   }
@@ -2122,7 +2137,8 @@ export class DbAgentPort implements AgentPort {
    * when it is offered) and one fixed turn (`STEP_TURN`); a mark drawn for the post (none of it in the request).
    * Fix round 1, finding 5: X's name and persona and its owner's name are read in the same snapshot; the thread is given WHOLE (D5: from
    * its opening through what the run covers) when that fits, and only what does not fit is made smaller — the thread at half its weight,
-   * with the tool then without — down to weight 1 of it; only then `context_too_small`.
+   * with the tool then without — down to weight 1 of it; only then `context_too_small`. An extension (R7 fix round 1, finding 6) is never
+   * made smaller: its whole thread fits, or it ends `context_too_small` at once.
    */
   private async stepSnapshot(p: StepPending): Promise<{ end: RunEnd } | FirstPlan> {
     const { config, db } = this.deps;
@@ -2139,7 +2155,8 @@ export class DbAgentPort implements AgentPort {
       const x = who.rows[0];
       if (x === undefined) return { end: ACCESS_ENDED };
       const step: StepBasis = { basis: basisHash(guard), items: guard.items, revision: p.revision };
-      const turn: ContextEntry = { role: "user", text: STEP_TURN, attachment: null };
+      // (R7, D7: an extension's own turn; its post is `acceptExtension`'s, which guards its text against revision R itself.)
+      const turn: ContextEntry = { role: "user", text: p.extension ? EXTENSION_TURN : STEP_TURN, attachment: null };
       const loadedWith = (system: SystemText, reserved: number, mark: string): LoadedContext => ({
         system,
         speakers: [],
@@ -2157,8 +2174,14 @@ export class DbAgentPort implements AgentPort {
       const fits = (loaded: LoadedContext): boolean => holdsNewest(loaded.entries, loaded.budget, loaded.planRatio);
       const plain = { basis: p.basis, resolved, key: p.key, ratio: p.ratio, covers: p.covers, told: false, forOthers: false, social: null, step };
       for (let weight = Number.POSITIVE_INFINITY; ; ) {
-        const input = await loadStep(s, { errandId: p.errandId, revision: p.revision, conversationId: p.conversationId, upTo: p.covers, maxWeight: weight });
-        const systemWith = (consult: boolean): SystemText => stepSystemText({ name: x.name, persona: x.persona }, { displayName: x.owner }, input, now, config.siteTimezone, consult);
+        const range = { errandId: p.errandId, revision: p.revision, conversationId: p.conversationId, upTo: p.covers, maxWeight: weight };
+        // R7 (D7): an extension reads revision R and its own instruction (`loadExtension` at its revision R + 1), nothing staged.
+        const extended = p.extension ? await loadExtension(s, { ...range, revision: p.revision + 1 }) : null;
+        const input = extended ?? (await loadStep(s, range));
+        const systemWith = (tool: boolean): SystemText =>
+          extended !== null
+            ? extensionSystemText({ name: x.name, persona: x.persona }, { displayName: x.owner }, extended, now, config.siteTimezone, tool)
+            : stepSystemText({ name: x.name, persona: x.persona }, { displayName: x.owner }, input, now, config.siteTimezone, tool);
         const withTool = p.offer === null ? null : systemWith(true);
         const without = systemWith(false);
         // The mark the post takes out of the reply: one that occurs nowhere in what the request says.
@@ -2172,8 +2195,11 @@ export class DbAgentPort implements AgentPort {
           const web = p.offer.web === "offered";
           // (R6 fix round 1, finding 1: `shown` is every text A's card lists at the run's revision, read in this snapshot whatever X may read
           // now — a note X lost the right to read stays on the card and in the opening, so its words still never leave the service.)
+          // (R7, D7: an extension's query guard holds the card of R + 1 too — the notes its pass staged, which it is not given, never leave
+          // the service by a query either: A's instruction may name them.)
+          const card = p.extension ? p.revision + 1 : p.revision;
           const searching = web
-            ? { shown: [...new Set([...input.notes, ...(await cardNoteTexts(s, p.errandId, p.revision))])], ownerAsked: false, guard: { names: [...p.names, x.name, x.owner, input.to.name, input.to.handle] } }
+            ? { shown: [...new Set([...input.notes, ...(await cardNoteTexts(s, p.errandId, card))])], ownerAsked: false, guard: { names: [...p.names, x.name, x.owner, input.to.name, input.to.handle] } }
             : {};
           // (Finding 8: the numbers the request already holds are read before any `w` number is minted, as every other input's are.)
           const refs = new RunRefs({}, web);
@@ -2182,6 +2208,9 @@ export class DbAgentPort implements AgentPort {
         }
         const loaded = loadedWith(without, 0, mark);
         if (fits(loaded)) return { ...plain, loaded, offer: null, reserved: 0, withoutTools: null, tools: null };
+        // (R7 fix round 1, finding 6 — D7, O3: an extension is given the WHOLE thread or nothing: never a part of it, so it never answers
+        // with an earlier condition silently missing. It ends `context_too_small` — `too_long`, which A reads, X's final still owed.)
+        if (p.extension) return { end: TOO_SMALL };
         // (The whole thread did not fit: half of what it weighed, and so on down to weight 1 — a step is never given no thread at all.)
         const given = Number.isFinite(weight) ? weight : input.thread.reduce((n, m) => n + textWeight(m.text), 0);
         const next = given <= 1 ? null : nextPageWeight(given);
@@ -2615,6 +2644,22 @@ export class DbAgentPort implements AgentPort {
     return "posted";
   }
 
+  /**
+   * Milestone 2, R7 (D7): X's extension's post — no message of this port's. Its text, made as a turn's is (`turnText`: its tokens out, cut
+   * at `MESSAGE_TEXT_MAX`, the run's mark out), goes to `acceptExtension` (S3's seam), which guards it against revision R outside any
+   * transaction and posts it in ONE commit with the revision raised to R + 1, the card version bumped and the extension row `posted` — or
+   * ends the thread (private, a switch, the fuse) or refuses it, telling whom that concerns after its commit. "posted" only when it posted;
+   * otherwise "refused" (the run's end then goes by the engine: `runEnded`). "empty" for a text with nothing visible. Nothing is logged here.
+   */
+  private async postExtension(run: RunTicket, said: Reply, flags: RunFlags): Promise<"posted" | "refused" | "empty"> {
+    const { replayed: _replayed, ...written } = said;
+    const text = turnText({ ...written, refs: flags.tools?.refs ?? null }, flags.mark ?? null);
+    if (text === null) return "empty";
+    const errands = this.deps.errands;
+    if (!errands) throw new Error("errands: not built");
+    return (await errands.acceptExtension(run.id, text)) === "posted" ? "posted" : "refused";
+  }
+
   emit(run: RunTicket, delta: Delta): void {
     // Checked now and again when the hub delivers it, against the flags it was emitted under: once the pause, delete or
     // removal from the run's group has answered, no delta goes out, however late it is delivered. A run that has
@@ -2641,6 +2686,16 @@ export class DbAgentPort implements AgentPort {
     const rounds = flags.roundsWithResults;
     // An ask may make an errand that owes its opening here: this reply's end takes it (`recordIn`), before what waited.
     if (call.name === ASK_AGENT) flags.asked = true;
+    // R7 fix round 1, finding 3 (D7): an extension's query is held to revision R's guard items too — the verbatim guard its text is held to
+    // (`guardHit`: a 4-digit number or a date of a vault note not yet released, which A's instruction may carry), before the toolbox's own
+    // query guard; a hit is refused in the query guard's words, so the engine is never called. Nothing of it is logged but the count.
+    if (call.name === SEARCH_WEB && flags.errand === "extension" && flags.step !== undefined) {
+      const query = cleanText(typeof (call.input as { query?: unknown } | null)?.query === "string" ? (call.input as { query: string }).query : "");
+      if (guardHit(query, flags.step.items)) {
+        this.deps.log.info({ metric: "web_query_refused" }, "web search: a query was refused before it left the service");
+        return Promise.resolve({ output: { error: WEB_QUERY_PRIVATE } });
+      }
+    }
     const scope: WebScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, mark: flags.mark, shownFrom: flags.tools.shownFrom, ...web, ...(rounds > 0 ? { roundsWithResults: rounds } : {}) };
     if (call.name !== CONSULT_OWNER) return box.run(scope, call, signal);
     // Milestone 2 (R4, carried K1; D4): `consult_owner` answered `noted` — the post's claim counts the consultation once (`RoutedPost`).
@@ -2883,6 +2938,8 @@ export class DbAgentPort implements AgentPort {
     if (flags?.errand === "opening") return this.postOpening(run, said);
     // Nor does a report: its text is the report's row (B9).
     if (flags?.errand === "report") return this.postReport(run, said);
+    // Nor does an extension: its text goes to `acceptExtension` (R7, D7), which posts it.
+    if (flags?.errand === "extension") return this.postExtension(run, said, flags);
     const mark = flags?.mark ?? null;
     try {
       // Errands (B3; fix round 1, ruling i): the key reflects the requests that were answered — a told passage always (it is in the
