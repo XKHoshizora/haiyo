@@ -504,8 +504,6 @@ export interface ErrandsConfig {
   holdSeconds: number;
   /** The quiet window of a phone's errand pushes, in minutes. */
   pushQuietMinutes: number;
-  /** A name given or changed within this many days is held back from matching a recipient. */
-  nameQuarantineDays: number;
   /** The most characters the reveals check reads; the most notes a tie may name. */
   revealsMax: number;
   tieMaxNotes: number;
@@ -542,7 +540,17 @@ const threshold = (measured: number | null = null) => z.number().min(0).max(1).n
 // it off: `crossOwner`, when absent, follows `enabled` (so `{"enabled": false}` alone turns the whole feature off and starts).
 // The owner's ruling of 2026-11-29 (later the same day) raised the daily numbers: `threadsPerDay` 10 → 50, `threadsPerTargetOwnerDay`
 // 2 → 20, `judgePerOwnerDay` 700 → 3500 (50 errands at 68 judge calls = 3400; README, Errands, Configuration).
-const errandsSchema = z.strictObject({
+/**
+ * `nameQuarantineDays` held a name given or changed within that many days back from matching a recipient — a rule nobody could know
+ * of, removed (the owner's rule, 2026-12-05). A setting that still names it starts, and it is read as nothing.
+ */
+const retiredErrandsKeys = (v: unknown): unknown => {
+  if (typeof v !== "object" || v === null || Array.isArray(v) || !Object.hasOwn(v, "nameQuarantineDays")) return v;
+  const { nameQuarantineDays: _retired, ...rest } = v as Record<string, unknown>;
+  return rest;
+};
+
+const errandsSchema = z.preprocess(retiredErrandsKeys, z.strictObject({
   enabled: z.boolean().default(true),
   crossOwner: z.boolean().optional(),
   onlyOwners: z.array(z.uuid()).max(100).default([]),
@@ -574,7 +582,6 @@ const errandsSchema = z.strictObject({
   lateReports: whole(2, 0, 20),
   holdSeconds: whole(10, 0, 600),
   pushQuietMinutes: whole(10, 0, 1440),
-  nameQuarantineDays: whole(7, 0, 365),
   revealsMax: whole(300, 1, 5000),
   tieMaxNotes: whole(2, 1, 20),
   judgePerOwnerDay: whole(3500, 1, 100_000),
@@ -592,7 +599,7 @@ const errandsSchema = z.strictObject({
   waitsYesAt: threshold(),
   waitsNoAt: threshold(),
   settledYesAt: threshold(),
-}).transform((e) => ({ ...e, crossOwner: e.crossOwner ?? e.enabled }));
+}).transform((e) => ({ ...e, crossOwner: e.crossOwner ?? e.enabled })));
 
 /** How a reply that failed for a passing reason is tried again by the system (`AGENTS`; README "Agents and runs", Automatic retry). */
 export interface AgentsConfig {

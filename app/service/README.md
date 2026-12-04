@@ -3682,8 +3682,8 @@ so that nothing of an unsent errand shows on the other side.
 - `interimReports` (3; 0–20), `lateReports` (2; 0–20): interim and late reports a side, at most.
 - `holdSeconds` (10; 0–600): how long the opening is held on the owner's card before it is sent.
 - `pushQuietMinutes` (10; 0–1440): the quiet window of a phone's errand pushes.
-- `nameQuarantineDays` (7; 0–365): another owner's Agent whose name (or its owner's) was given or changed within this many days
-  (`principals.name_changed_at`) is never selected by that name — only by its handle (the recipient resolver, src/errands/resolve.ts).
+- `nameQuarantineDays`: retired (2026-12-05). A name given or changed lately is matched as any other — no rule a user cannot
+  know of stops an errand. A setting that still names the key starts, and the key is ignored.
 - `revealsMax` (300; 1–5000), `tieMaxNotes` (2; 1–20): the most the reveals check reads; the most of the owner's notes (every version the
   notes pass saw of each counted) a tie word may occur in. The tie — a word the instruction and a vault note share, rare among the owner's
   notes, not a name — is a **coarse filter, not a guarantee**: it stops a vague pointer (「那件事」) and a note unrelated to the

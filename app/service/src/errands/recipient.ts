@@ -26,7 +26,6 @@ interface CircleRow {
   owner_handle: string;
   self: boolean;
   own: boolean;
-  fresh: boolean;
   disc_x: boolean;
   friend: boolean;
   row_live: boolean;
@@ -74,7 +73,6 @@ const CIRCLE = (socialOn: string): string => `
   )
   select p.id, lower(${handleOf("p")}) as handle, p.display_name as name, p.owner_id, o.display_name as owner_name, o.handle::text as owner_handle,
          p.id = $2 as self, p.owner_id = $1 as own,
-         (p.name_changed_at > now() - make_interval(days => $5) or o.name_changed_at > now() - make_interval(days => $5)) as fresh,
          (p.owner_id = $1 or (${discoverableSql({ agent: "p.id", viewer: "$1::uuid", socialOn })} and ${discoverableSql({ agent: "p.id", viewer: "$2::uuid", socialOn })})) as disc_x,
          exists (select 1 from friendships f where f.a_id = least($1::uuid, p.owner_id) and f.b_id = greatest($1::uuid, p.owner_id)) as friend,
          exists (select 1 from agent_contacts c where c.agent_id = p.id and c.subject_id in ($1::uuid, $2::uuid) and c.state = 'live') as row_live,
@@ -96,7 +94,6 @@ function flagsOf(r: CircleRow, onlyOwners: readonly string[]): Flags {
   const listed = ownerMayErrand(onlyOwners, r.owner_id);
   return {
     own: r.own,
-    fresh: !r.own && r.fresh,
     friend: r.friend,
     rowLive: r.row_live,
     history: r.history,
@@ -121,7 +118,6 @@ export async function circleOf(
     o.agentId,
     typedHandles(o.text),
     [...stored.keys()],
-    config.errands.nameQuarantineDays,
   ]);
   return rows.map((r) => {
     const f = flagsOf(r, config.errands.onlyOwners);
@@ -148,12 +144,11 @@ export async function flagsNow(
   config: Pick<Config, "errands" | "social">,
   o: { ownerId: string; agentId: string; targetId: string },
 ): Promise<Flags | null> {
-  const { rows } = await q.query<CircleRow>(`select * from (${CIRCLE(config.social.enabled ? "true" : "false")}) c where c.id = $6`, [
+  const { rows } = await q.query<CircleRow>(`select * from (${CIRCLE(config.social.enabled ? "true" : "false")}) c where c.id = $5`, [
     o.ownerId,
     o.agentId,
     [],
     [o.targetId],
-    config.errands.nameQuarantineDays,
     o.targetId,
   ]);
   const r = rows[0];
