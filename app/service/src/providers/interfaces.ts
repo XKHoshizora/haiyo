@@ -1,6 +1,6 @@
 import { PROTOCOLS, type Protocol } from "../config.ts";
-import { DEFAULT_VERSION, namesVersion, type RootAddress } from "./base-url.ts";
-import { makerFamily, modelFamily, type ModelFamily } from "./hints.ts";
+import { DEFAULT_VERSION, namesVersion, rootUrl, type RootAddress } from "./base-url.ts";
+import { makerFamily, modelHints, type ModelFamily } from "./hints.ts";
 
 /**
  * One provider, several interfaces (docs/design/2026-12-04-provider-endpoints.md §2, §3): the pure rules every other
@@ -91,21 +91,51 @@ export function derivedBaseUrl(main: string, asTyped: boolean, protocol: Protoco
 }
 
 /**
- * The address an interface is called at: its stored override, else what the main address derives. An empty override is
- * none (a stored one is a whole address).
+ * The address an interface is called at: its stored override, else what the main address derives (§2: `override ??
+ * derived`). An empty override is an override — nothing is derived under it; nothing is sent to it either
+ * (`keyMaySend`). The store and the routes never write one: an override is a whole address or null.
  */
 export function effectiveBaseUrl(main: string, asTyped: boolean, protocol: Protocol, override?: string | null): string {
-  return override ? override : derivedBaseUrl(main, asTyped, protocol);
+  return override ?? derivedBaseUrl(main, asTyped, protocol);
+}
+
+/** Whether `address` ends in the version `rootUrl` takes off again: `/v1` or `/v1beta` as its last path segment. */
+function endsInVersion(address: string): boolean {
+  try {
+    return /\/v1(?:beta)?$/.test(new URL(address).pathname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The main address as the form shows it, so that saving it again keeps every interface's effective address. A main
+ * address used as typed is shown with the `#` that says so. So is one that is not as typed but ends in `/v1` or
+ * `/v1beta`: `rootUrl` takes such a version off again, and a main address that names a version derives itself for
+ * every interface whatever the flag — so the flag changes on that save, and no address does.
+ */
+export function shownMainAddress(main: string, asTyped: boolean): string {
+  return asTyped || endsInVersion(main) ? `${main}#` : main;
+}
+
+/** Whether `main` is an address the form shows and saves again as it stands (no `#`, nothing taken off, nothing normalised). */
+function isShownAgain(main: string): boolean {
+  const again = rootUrl(main);
+  return again !== null && again.url === main && !again.asTyped;
 }
 
 /**
  * The main address an old row gets in the migration (§1), so that the one interface it had derives its old URL byte
  * for byte with no override. `storedUrl` is what `providerBaseUrl(protocol, typed)` stored, or what a row stored
  * before that rule.
- *  - It ends in its protocol's own version and what precedes it names no version: the URL without that version.
- *  - Else a segment of its path names a version: the URL itself — as typed when it ends in `/v1` or `/v1beta`, which
- *    `rootUrl` would take off again were the owner to save the form with the address unchanged.
- *  - Else: the URL itself, as typed.
+ *  - It ends in its protocol's own version, what precedes it names no version, and what remains is an address the
+ *    form shows and saves again as it stands: the URL without that version, not as typed (§1's first case).
+ *  - Else a segment of its path names a version: the URL itself, not as typed (§1's second case). Two kinds of old URL
+ *    come here that §1 does not spell out, both for want of the first case holding: one that ends in its protocol's
+ *    version and names a version before that (`/v1/openai/v1` would otherwise derive `/v1/openai`), and one that ends
+ *    in its protocol's version after a `//` (`/team//v1` would otherwise leave `/team/`, which no typed value gives
+ *    back). §1 has to name both before T1 copies this into SQL (the T0 report says how).
+ *  - Else: the URL itself, as typed (§1's third case).
  */
 export function legacyMainAddress(protocol: Protocol, storedUrl: string): RootAddress {
   let path: string;
@@ -116,8 +146,8 @@ export function legacyMainAddress(protocol: Protocol, storedUrl: string): RootAd
   }
   const version = `/${DEFAULT_VERSION[protocol]}`;
   const without = path.endsWith(version) ? storedUrl.slice(0, -version.length) : null;
-  if (without !== null && !namesVersion(without)) return { url: without, asTyped: false };
-  if (namesVersion(storedUrl)) return { url: storedUrl, asTyped: /\/(?:v1|v1beta)$/.test(path) };
+  if (without !== null && !namesVersion(without) && isShownAgain(without)) return { url: without, asTyped: false };
+  if (namesVersion(storedUrl)) return { url: storedUrl, asTyped: false };
   return { url: storedUrl, asTyped: true };
 }
 
@@ -133,23 +163,23 @@ const ENDPOINT_TYPES = new Map<string, Protocol>([
 
 /**
  * What a listing's raw `supported_endpoint_types` declares, as interfaces in `ENDPOINT_ORDER`: `openai` →
- * `openai_chat`, `openai-response` → `openai_responses`, `anthropic` → `anthropic`, `gemini` → `gemini` (each value
- * trimmed and lower-cased). Anything else — another value, a value that is no text, a field that is no list — is
- * ignored; an empty result is no declaration.
+ * `openai_chat`, `openai-response` → `openai_responses`, `anthropic` → `anthropic`, `gemini` → `gemini`. Only those
+ * four literals count, as they are written: ` OpenAI ` and `OPENAI` are other values. Anything else — another value, a
+ * value that is no text, a field that is no list — is ignored; an empty result is no declaration.
  */
 export function mapEndpointTypes(raw: unknown): Protocol[] {
   if (!Array.isArray(raw)) return [];
-  return protocolSet(raw.map((value) => (typeof value === "string" ? ENDPOINT_TYPES.get(value.trim().toLowerCase()) : undefined)));
+  return protocolSet(raw.map((value) => (typeof value === "string" ? ENDPOINT_TYPES.get(value) : undefined)));
 }
 
 /**
  * The model's family: what its listing's `owned_by` says (`anthropic` / `claude` → anthropic; `google` / `gemini` /
  * `vertex` / `vertex-ai` → google; any other name → other; `custom`, `system`, `organization-owner`, `user` and an
- * empty value name nobody), else the lab of the model's entry in the catalogue (hints.ts `modelFamily`, the lookup
- * `modelHints` uses), else undefined (unknown).
+ * empty value name nobody — the literals of §3, matched as written), else the catalogue (`modelHints(name).family`,
+ * the lab of the entry the same lookup finds), else undefined (unknown).
  */
 export function familyOf(ownedBy: string | null | undefined, name: string): ModelFamily | undefined {
-  return makerFamily(ownedBy) ?? modelFamily(name);
+  return makerFamily(ownedBy) ?? modelHints(name).family;
 }
 
 // --- which interface a model is called through (§3) --------------------------------------------------------------
@@ -195,6 +225,18 @@ function addressKey(address: string): string {
   }
 }
 
+/** Whether a listing at `source`'s address is a listing at `effective`: the same address for a "list" source, the same origin for a "sibling" one. */
+function listsAt(source: ModelSource, effective: string): boolean {
+  return source.kind === "list" ? addressKey(effective) === addressKey(source.address) : originOf(effective) !== null && originOf(effective) === originOf(source.address);
+}
+
+/** Whether the provider serves any of its interfaces at the address `source` listed the model at. A catalogue source is at no address of the provider's. */
+function servedHere(source: ModelSource, provider: ProviderInterfaces): boolean {
+  return (
+    source.kind !== "catalogue" && provider.endpoints.some((endpoint) => listsAt(source, effectiveBaseUrl(provider.baseUrl, provider.baseAsTyped, endpoint.protocol, endpoint.baseUrl)))
+  );
+}
+
 /**
  * What the model's sources declare, and which of it this provider serves: `declared` is every interface a "list" or
  * "sibling" source declares (a catalogue source declares nothing), `usable` those of them the provider has AND whose
@@ -210,17 +252,21 @@ export function declarationsOf(model: RoutableModel, provider: ProviderInterface
       declared.add(protocol);
       const row = provider.endpoints.find((endpoint) => endpoint.protocol === protocol);
       if (row === undefined) continue;
-      const effective = effectiveBaseUrl(provider.baseUrl, provider.baseAsTyped, protocol, row.baseUrl);
-      const listedHere = source.kind === "list" ? addressKey(effective) === addressKey(source.address) : originOf(effective) !== null && originOf(effective) === originOf(source.address);
-      if (listedHere) usable.add(protocol);
+      if (listsAt(source, effectiveBaseUrl(provider.baseUrl, provider.baseAsTyped, protocol, row.baseUrl))) usable.add(protocol);
     }
   }
   return { declared: ENDPOINT_ORDER.filter((protocol) => declared.has(protocol)), usable: ENDPOINT_ORDER.filter((protocol) => usable.has(protocol)) };
 }
 
-/** The model's family: the first `owned_by` among its sources that names a maker, else the catalogue's. */
-function familyOfModel(model: RoutableModel): ModelFamily | undefined {
-  const owner = model.sources?.find((source) => makerFamily(source.ownedBy) !== undefined)?.ownedBy;
+/**
+ * The model's family: the `owned_by` of the first source that names a maker at an address the provider still serves
+ * — a listing kept from an address that has since been edited away does not say whose model it is — else that of the
+ * first source that names one anywhere, else the catalogue's.
+ */
+function familyOfModel(model: RoutableModel, provider: ProviderInterfaces): ModelFamily | undefined {
+  const sources = model.sources ?? [];
+  const names = (source: ModelSource): boolean => makerFamily(source.ownedBy) !== undefined;
+  const owner = (sources.find((source) => servedHere(source, provider) && names(source)) ?? sources.find(names))?.ownedBy;
   return familyOf(owner, model.name);
 }
 
@@ -244,7 +290,7 @@ export function modelRoute(model: RoutableModel, provider: ProviderInterfaces): 
   const chosen = model.interfaceBy === "owner" || (model.interfaceBy === "migration" && provider.endpoints.length === 1);
   if (pinned !== null && chosen && has(pinned)) return { via: pinned, basis: "owner" };
 
-  const family = familyOfModel(model);
+  const family = familyOfModel(model, provider);
   const { declared, usable } = declarationsOf(model, provider);
   if (declared.length > 0) {
     if (usable.length > 0) return { via: FAMILY_PREFERENCE[family ?? "other"].find((protocol) => usable.includes(protocol))!, basis: "declared" };

@@ -44,16 +44,17 @@ const GOOGLE_MAKERS = new Set(["google", "gemini", "vertex", "vertex-ai"]);
 const UNNAMED_MAKERS = new Set(["custom", "system", "organization-owner", "user"]);
 
 /**
- * The family of the maker `maker` names (trimmed, lower case): `anthropic` / `claude` → anthropic; `google` / `gemini` /
- * `vertex` / `vertex-ai` → google; any other name → other. `custom`, `system`, `organization-owner`, `user` and an empty
- * value name nobody: undefined, and the caller looks further (the catalogue's lab). So is anything that is not a text.
+ * The family of the maker `maker` names, by the wire literals of §3 and nothing else: `anthropic` / `claude` →
+ * anthropic; `google` / `gemini` / `vertex` / `vertex-ai` → google; any other name → other. `custom`, `system`,
+ * `organization-owner`, `user` and an empty value name nobody: undefined, and the caller looks further (the catalogue's
+ * lab). So is anything that is not a text. Nothing is trimmed or lower-cased: `GOOGLE` is not `google`, and a value
+ * with spaces around it is another value.
  */
 export function makerFamily(maker: unknown): ModelFamily | undefined {
   if (typeof maker !== "string") return undefined;
-  const name = maker.trim().toLowerCase();
-  if (name === undefined || name === "" || UNNAMED_MAKERS.has(name)) return undefined;
-  if (ANTHROPIC_MAKERS.has(name)) return "anthropic";
-  if (GOOGLE_MAKERS.has(name)) return "google";
+  if (maker === "" || UNNAMED_MAKERS.has(maker)) return undefined;
+  if (ANTHROPIC_MAKERS.has(maker)) return "anthropic";
+  if (GOOGLE_MAKERS.has(maker)) return "google";
   return "other";
 }
 
@@ -87,6 +88,12 @@ export interface ModelHints extends NameHints, Abilities {
   contextTokens?: number;
   /** The levels the model's own lab offers, when the catalogue has them (only for the model itself, like the abilities: not by prefix). */
   reasoningLevels?: ModelLevel[];
+  /**
+   * Which maker's models the name belongs to, as far as the catalogue knows: the family of the `lab` of the entry
+   * found for it (design §3 `familyOf`). Not a hint: it is never shown and never sent, and it is not enumerable, so
+   * spreading or copying `modelHints(name)` gives exactly what it gave before. Read it directly.
+   */
+  family?: ModelFamily;
 }
 
 const catalogEntry = z.strictObject({
@@ -203,35 +210,35 @@ for (const entry of CATALOG) index(undated(entry.id), entry);
  * has its base's (`o1-mini` never called tools as `o1` does, nor took its levels; a relay's `gpt-4-all` is its own thing).
  * So whatever a page calls the catalogue's word is one kind of match. Such a model's tools are learned from its replies
  * instead (providers/store.ts `markToolsOn`, `markToolsOff`), and it is offered every level.
+ *
+ * Beside the hints, `family`: the family of the lab of the entry found for the name (undefined when none is found, or
+ * its lab names nobody). It is not a hint — never shown, never sent — and not enumerable, so that what a caller spreads
+ * or copies is what it was.
  */
 export function modelHints(raw: string): ModelHints {
   const name = lastPart(raw);
-  const guessed = inferModelHints(name);
   const found = findEntry(name);
-  if (found === undefined) return { ...guessed, known: false };
+  if (found === undefined) return withFamily({ ...inferModelHints(name), known: false }, undefined);
   const { entry, itself } = found;
-  return {
-    vision: entry.vision,
-    pdf: entry.pdf,
-    reasoning: entry.reasoning,
-    chat: entry.chat,
-    known: true,
-    label: entry.name,
-    ...(entry.contextTokens === undefined ? {} : { contextTokens: entry.contextTokens }),
-    ...(itself?.reasoningLevels === undefined ? {} : { reasoningLevels: itself.reasoningLevels }),
-    ...(itself === undefined ? {} : ABLE.get(itself.id)),
-  };
+  return withFamily(
+    {
+      vision: entry.vision,
+      pdf: entry.pdf,
+      reasoning: entry.reasoning,
+      chat: entry.chat,
+      known: true,
+      label: entry.name,
+      ...(entry.contextTokens === undefined ? {} : { contextTokens: entry.contextTokens }),
+      ...(itself?.reasoningLevels === undefined ? {} : { reasoningLevels: itself.reasoningLevels }),
+      ...(itself === undefined ? {} : ABLE.get(itself.id)),
+    },
+    makerFamily(entry.lab),
+  );
 }
 
-/**
- * The family of the model `raw` names, as far as the catalogue knows: the family of the lab of the entry `modelHints`
- * finds for it — the model itself, or the longest id it starts with when the name rules do not call it no chat model.
- * Undefined for a name the catalogue does not know, or whose lab names nobody. Not a hint and never shown: what the
- * interface rules read (providers/interfaces.ts `familyOf`), so it is not part of what `modelHints` answers.
- */
-export function modelFamily(raw: string): ModelFamily | undefined {
-  const found = findEntry(lastPart(raw));
-  return found === undefined ? undefined : makerFamily(found.entry.lab);
+/** `hints` with its `family` — the family of the lab of the entry the lookup found, which the caller passes. Not enumerable. */
+function withFamily(hints: ModelHints, family: ModelFamily | undefined): ModelHints {
+  return Object.defineProperty(hints, "family", { value: family, enumerable: false, writable: true, configurable: true });
 }
 
 /** Names of models that do not chat: embeddings, rerankers, speech, image and video generation, moderation, music. */

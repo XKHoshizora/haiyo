@@ -307,7 +307,7 @@ describe("mapEndpointTypes: supported_endpoint_types as interfaces", () => {
 
   it("only the wire literals count: another case, or spaces around a value, is another value and declares nothing", () => {
     expect(mapEndpointTypes([" OpenAI ", "OPENAI", "Openai", "openai-response ", "ANTHROPIC", "Gemini\n"])).toEqual([]);
-    expect(mapEndpointTypes([" openai", "anthropic "])).toEqual(["anthropic"]);
+    expect(mapEndpointTypes([" openai", "anthropic"])).toEqual(["anthropic"]);
   });
 
   it("ignores every other value: an empty result is no declaration", () => {
