@@ -84,6 +84,9 @@ const ROOT_CASES: Array<[string, { url: string; asTyped: boolean } | null]> = [
     ["https://example.com/v1beta/openai/v1beta", { url: "https://example.com/v1beta/openai", asTyped: false }],
     ["https://v1", { url: "https://v1", asTyped: false }],
     ["https://v1/v1", { url: "https://v1", asTyped: false }],
+    // The `/` before the version stays: each interface derives `/team//v1` (`/team//v1beta`), what was typed.
+    ["https://example.com/team//v1", { url: "https://example.com/team/", asTyped: false }],
+    ["https://example.com//v1beta/", { url: "https://example.com/", asTyped: false }],
     // Typed with a trailing #, it is kept as typed: nothing removed, nothing added later.
     ["https://api.longcat.chat/openai#", { url: "https://api.longcat.chat/openai", asTyped: true }],
     ["https://api.longcat.chat/openai/#", { url: "https://api.longcat.chat/openai", asTyped: true }],
@@ -190,9 +193,34 @@ describe("shownMainAddress: the main address as the form shows it", () => {
     expect(shownMainAddress("https://host.example/v1", true)).toBe("https://host.example/v1#");
   });
 
-  it("a main address that ends in /v1 or /v1beta is shown as typed: saved as it stands, rootUrl would take that off again", () => {
-    for (const main of ["https://host.example/v1", "https://host.example/v1beta", "https://host.example/v1/v1", "https://host.example/v1/openai/v1", "https://host.example/team//v1"]) {
-      expect(shownMainAddress(main, false)).toBe(`${main}#`);
+  it("a main address not used as typed is never shown with #: one rootUrl would change is shown with a /v1 for rootUrl to take off", () => {
+    for (const main of ["https://host.example/v1", "https://host.example/v1beta", "https://host.example/v1/v1", "https://host.example/v1/openai/v1", "https://host.example/team//v1", "https://host.example/team/", "https://host.example/"]) {
+      expect([main, shownMainAddress(main, false)]).toEqual([main, `${main}/v1`]);
+    }
+  });
+
+  it("show → save → show is the identity, and an unchanged save keeps asTyped exactly as stored, for every fixture", () => {
+    const mains: Array<[string, { url: string; asTyped: boolean }, boolean]> = [];
+    for (const [typed, main] of ROOT_CASES) if (main !== null) mains.push([typed, main, false]);
+    const paths = ["", "/v1", "/v1beta", "/v2", "/api/paas/v4", "/v1/openai", "/v1/openai/v1", "/openai", "/v1beta/openai/v1beta", "/V1", "/team//v1", "//v1", "//v1beta", "/v1//openai/v1", "/v1/v1", "/team/v1"];
+    for (const protocol of PROTOCOLS) {
+      for (const path of paths) {
+        for (const hash of ["", "#"]) {
+          const typed = `https://host.example${path}${hash}`;
+          mains.push([typed, rootUrl(typed)!, false]);
+          mains.push([`${protocol} ${typed}`, legacyMainAddress(protocol, providerBaseUrl(protocol, typed)!), false]);
+          const local = `http://127.0.0.1:9999${path}${hash}`;
+          mains.push([local, rootUrl(local, true)!, true]);
+          mains.push([`${protocol} ${local}`, legacyMainAddress(protocol, providerBaseUrl(protocol, local, true)!), true]);
+        }
+      }
+    }
+    for (const [label, main, local] of mains) {
+      const shown = shownMainAddress(main.url, main.asTyped);
+      if (!main.asTyped) expect([label, shown.endsWith("#")]).toEqual([label, false]);
+      const saved = rootUrl(shown, local);
+      expect([label, saved]).toEqual([label, main]);
+      expect([label, shownMainAddress(saved!.url, saved!.asTyped)]).toEqual([label, shown]);
     }
   });
 
@@ -250,15 +278,14 @@ describe("the migration: an old row keeps its interface and its URL, with no ove
     ["openai_chat", "https://api.longcat.chat/openai#", "https://api.longcat.chat/openai", true],
     ["gemini", "https://proxy.example.com/google#", "https://proxy.example.com/google", true],
     ["anthropic", " https://proxy.example.com/claude# ", "https://proxy.example.com/claude", true],
-    // The exceptions §1 does not spell out. An old URL that ends in its protocol's version AND names a version before
-    // that: taking the last segment off would derive another address, so the URL itself is the main address. And one
-    // that ends in its protocol's version after a `//`: what remains is no address the form can show and save again.
-    // Both name a version, so both are not as typed, and both are shown as typed (shownMainAddress).
+    // §1's first case after a `//`: the URL without its version keeps the `/` before it, so that it derives the old URL.
+    ["openai_chat", "https://example.com/team//v1", "https://example.com/team/", false],
+    ["gemini", "https://example.com//v1beta", "https://example.com/", false],
+    // §1's one exception: an old URL that ends in its protocol's version AND names a version before that. Taking the
+    // last segment off would derive another address, so the URL itself is the main address (§1's second case).
     ["openai_chat", "https://example.com/v1/openai/v1", "https://example.com/v1/openai/v1", false],
     ["openai_chat", "https://example.com/v1beta/openai/v1beta", "https://example.com/v1beta/openai/v1beta", false],
     ["gemini", "https://example.com/v1/v1beta", "https://example.com/v1/v1beta", false],
-    ["openai_chat", "https://example.com/team//v1", "https://example.com/team//v1", false],
-    ["gemini", "https://example.com//v1beta", "https://example.com//v1beta", false],
   ];
 
   it("chooses the main address of the table, and the old URL is what derives from it", () => {
@@ -282,6 +309,30 @@ describe("the migration: an old row keeps its interface and its URL, with no ove
     const main = legacyMainAddress("openai_chat", old);
     const saved = rootUrl(shownMainAddress(main.url, main.asTyped))!;
     expect(effectiveBaseUrl(saved.url, saved.asTyped, "openai_chat", null)).toBe(old);
+  });
+
+  it("enabling Gemini on a migrated Chat address derives /v1beta, never /v1 — odd paths and loopback http in test mode too", () => {
+    const table: Array<[string, boolean, string]> = [
+      ["https://api.deepseek.com", false, "https://api.deepseek.com/v1beta"],
+      ["https://api.deepseek.com/v1", false, "https://api.deepseek.com/v1beta"],
+      ["https://example.com/team/v1", false, "https://example.com/team/v1beta"],
+      ["https://example.com/team//v1", false, "https://example.com/team//v1beta"],
+      ["https://example.com//v1", false, "https://example.com//v1beta"],
+      ["http://127.0.0.1:9999", true, "http://127.0.0.1:9999/v1beta"],
+      ["http://127.0.0.1:9999/v1", true, "http://127.0.0.1:9999/v1beta"],
+      ["http://127.0.0.1:9999/team//v1", true, "http://127.0.0.1:9999/team//v1beta"],
+    ];
+    for (const protocol of ["openai_chat", "openai_responses", "anthropic"] as const) {
+      for (const [typed, local, gemini] of table) {
+        const old = providerBaseUrl(protocol, typed, local)!;
+        const main = legacyMainAddress(protocol, old);
+        expect([protocol, typed, effectiveBaseUrl(main.url, main.asTyped, protocol, null)]).toEqual([protocol, typed, old]);
+        expect([protocol, typed, effectiveBaseUrl(main.url, main.asTyped, "gemini", null)]).toEqual([protocol, typed, gemini]);
+        // …and still after the form is saved unchanged.
+        const saved = rootUrl(shownMainAddress(main.url, main.asTyped), local)!;
+        expect([protocol, typed, effectiveBaseUrl(saved.url, saved.asTyped, "gemini", null)]).toEqual([protocol, typed, gemini]);
+      }
+    }
   });
 
   it("why the exceptions: §1's stripping does not reproduce an old URL that names a version before its last segment", () => {
@@ -424,6 +475,16 @@ describe("modelRoute: 1. the owner's choice", () => {
       expect([model.interface, model.interfaceBy, modelRoute(model, p)]).toEqual([model.interface, model.interfaceBy, { via: "openai_chat", basis: "default" }]);
     }
   });
+
+  it("an unmarked pin, with both the pinned interface and another enabled: automatic routing wins", () => {
+    const p = follows("https://host.example", "openai_chat", "anthropic");
+    // A Claude model pinned to Chat without interfaceBy goes to Anthropic (its family's) …
+    expect(modelRoute({ name: "claude-sonnet-5-5", interface: "openai_chat" }, p)).toEqual({ via: "anthropic", basis: "family" });
+    // … a GPT model pinned to Anthropic goes to Chat …
+    expect(modelRoute({ name: "gpt-6-sol", interface: "anthropic" }, p)).toEqual({ via: "openai_chat", basis: "family" });
+    // … and one that declares Chat goes to Chat, whatever the unmarked pin names.
+    expect(modelRoute({ name: "claude-sonnet-5-5", interface: "anthropic", sources: [listed("https://host.example", ["openai_chat"])] }, p)).toEqual({ via: "openai_chat", basis: "declared" });
+  });
 });
 
 describe("modelRoute: 2. what the model declares", () => {
@@ -535,9 +596,54 @@ describe("modelRoute: 2. what the model declares", () => {
     ]) {
       expect(modelRoute({ name: "my-private-model", sources }, p)).toEqual({ via: "anthropic", basis: "declared" });
     }
-    // Nothing at a current address names a maker: the kept listing's word is still the model's family.
+    // Nothing at a current address names a maker: a kept listing contributes nothing, its word on the maker neither —
+    // the catalogue decides (an unknown name: the preference of "other").
     const unnamed = listed("https://new.example/v1", ["anthropic", "gemini"], "custom");
-    expect(modelRoute({ name: "my-private-model", sources: [kept, unnamed] }, p)).toEqual({ via: "gemini", basis: "declared" });
+    for (const sources of [
+      [kept, unnamed],
+      [unnamed, kept],
+    ]) {
+      expect(modelRoute({ name: "my-private-model", sources }, p)).toEqual({ via: "anthropic", basis: "declared" });
+      expect(modelRoute({ name: "gemini-2.5-pro", sources }, p)).toEqual({ via: "gemini", basis: "declared" });
+    }
+  });
+
+  it("a listing at an address that still serves another interface, but not one it declared, contributes nothing — in either order", () => {
+    // Only Chat is still at the old address; Anthropic and Gemini moved to the new one. The Google listing kept from the
+    // old address declared Gemini, which is not served there any more.
+    const p = withOverrides("https://old.example", false, ["openai_chat", null], ["anthropic", "https://new.example/v1"], ["gemini", "https://new.example/v1"]);
+    const kept = listed("https://old.example/v1", ["gemini"], "google");
+    const current = listed("https://new.example/v1", ["anthropic", "gemini"], "anthropic");
+    for (const sources of [
+      [kept, current],
+      [current, kept],
+    ]) {
+      expect(modelRoute({ name: "my-private-model", sources }, p)).toEqual({ via: "anthropic", basis: "declared" });
+      expect(declarationsOf({ name: "my-private-model", sources }, p)).toEqual({ declared: ["anthropic", "gemini"], usable: ["anthropic", "gemini"] });
+    }
+  });
+
+  it("the order of the sources never changes the route: every permutation of every fixture answers the same", () => {
+    const p = withOverrides("https://old.example", false, ["openai_chat", null], ["anthropic", "https://new.example/v1"], ["gemini", "https://new.example/v1"]);
+    const pool: ModelSource[] = [
+      listed("https://old.example/v1", ["gemini"], "google"),
+      listed("https://old.example/v1", ["openai_chat"], "openai"),
+      listed("https://new.example/v1", ["anthropic", "gemini"], "anthropic"),
+      listed("https://new.example/v1", ["gemini", "anthropic"], "google"),
+      listed("https://new.example/v1", [], "google"),
+      listed("https://gone.example/v1", ["anthropic"], "anthropic"),
+      { address: "https://new.example/api/models", kind: "sibling", declared: ["anthropic", "openai_chat"], ownedBy: "claude" },
+      { address: "https://old.example", kind: "catalogue", ownedBy: "vertex" },
+    ];
+    const permutations = <T>(items: T[]): T[][] => (items.length <= 1 ? [items] : items.flatMap((item, i) => permutations([...items.slice(0, i), ...items.slice(i + 1)]).map((rest) => [item, ...rest])));
+    for (let bits = 1; bits < 1 << pool.length; bits++) {
+      const chosen = pool.filter((_, i) => (bits & (1 << i)) !== 0);
+      if (chosen.length > 4) continue;
+      for (const name of ["my-private-model", "claude-sonnet-5-5", "gemini-2.5-pro"]) {
+        const first = modelRoute({ name, sources: chosen }, p);
+        for (const order of permutations(chosen)) expect([bits, name, modelRoute({ name, sources: order }, p)]).toEqual([bits, name, first]);
+      }
+    }
   });
 
   it("a value that is not the wire literal declares nothing: a Gemini-only model is called through Gemini", () => {
@@ -663,8 +769,26 @@ describe("keyMaySend: a saved key goes only to an origin it was entered for", ()
   it("an origin is compared as the URL parser writes it", () => {
     expect(keyMaySend("https://host.example/v1", ["https://HOST.example:443"])).toBe(true);
     expect(keyMaySend("https://host.example/v1", ["https://host.example/"])).toBe(true);
-    // A stored origin with a path is still that origin; one with another path is the same origin too.
-    expect(keyMaySend("https://host.example/v1/chat/completions", ["https://host.example/v1"])).toBe(true);
-    expect(keyMaySend("https://host.example/v1", ["https://host.example/v2"])).toBe(true);
+  });
+
+  it("only a bare origin in the stored set counts: an entry with a path, credentials, a query or a fragment allows nothing", () => {
+    for (const entry of [
+      "https://host.example/v1",
+      "https://host.example/v2",
+      "https://host.example//",
+      "https://user:pw@host.example",
+      "https://user@host.example",
+      "https://@host.example",
+      "https://host.example?",
+      "https://host.example/?x=1",
+      "https://host.example#",
+      "https://host.example/#frag",
+      " https://host.example",
+      "https://host.example ",
+    ]) {
+      expect([entry, keyMaySend("https://host.example/v1/chat/completions", [entry])]).toEqual([entry, false]);
+    }
+    // A bad entry beside a good one does not spoil the good one.
+    expect(keyMaySend("https://host.example/v1", ["https://user:pw@evil.test", "https://host.example"])).toBe(true);
   });
 });
