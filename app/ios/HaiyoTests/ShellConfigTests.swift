@@ -23,6 +23,17 @@ final class ShellConfigTests: XCTestCase {
         XCTAssertNotNil(Bundle.main.url(forResource: "PrivacyInfo", withExtension: "xcprivacy"))
     }
 
+    /// `PushStatus` keeps the last notification answer in UserDefaults, an API that needs a reason: the manifest
+    /// declares it (CA92.1, data the app wrote itself), or App Store Connect flags the upload (ITMS-91053).
+    func testThePrivacyManifestDeclaresUserDefaults() throws {
+        let url = try XCTUnwrap(Bundle.main.url(forResource: "PrivacyInfo", withExtension: "xcprivacy"))
+        let plist = try XCTUnwrap(PropertyListSerialization.propertyList(from: Data(contentsOf: url), format: nil) as? [String: Any])
+        let types = plist["NSPrivacyAccessedAPITypes"] as? [[String: Any]] ?? []
+        let defaults = types.first { $0["NSPrivacyAccessedAPIType"] as? String == "NSPrivacyAccessedAPICategoryUserDefaults" }
+        XCTAssertEqual(defaults?["NSPrivacyAccessedAPITypeReasons"] as? [String], ["CA92.1"])
+        XCTAssertEqual(types.count, 1, "only UserDefaults is used of the APIs that need a reason")
+    }
+
     /// The APNs environment in the service's words, from the app's own signed profile (a signed envelope around an XML
     /// property list): development-signed → sandbox; distribution-signed, or no profile (App Store) → production;
     /// the simulator → sandbox.
