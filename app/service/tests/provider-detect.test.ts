@@ -1,0 +1,408 @@
+import type http from "node:http";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { guardedFetch } from "../src/providers/guard.ts";
+import type { SiblingTable } from "../src/providers/listing-siblings.ts";
+import { createProviderProbe, DETECT_DEADLINE_MS, PROBE_GUARD, type DetectTarget, type Detected } from "../src/providers/probe.ts";
+import { createSlots } from "../src/slots.ts";
+import { protocolStub, type ProtocolStub, type StubHandler } from "./helpers/models.ts";
+
+/**
+ * Which interfaces a provider serves (docs/design/2026-12-04-provider-endpoints.md §4), against a local stub: one listing at
+ * the derived OpenAI Chat address (with discovery), one probe model per interface, one non-streaming request per interface
+ * to its effective address, and only the interface's own 200 shape counts as present. Nothing is stored; the key goes only
+ * to the origins it may go to (§2, §12).
+ */
+
+const KEY = "sk-live-Q7f3K9pX2mZ8vB4n";
+const send = (res: http.ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) => {
+  res.writeHead(status, { "content-type": "application/json", ...headers });
+  res.end(typeof body === "string" ? body : JSON.stringify(body));
+};
+const NOT_SUPPORT = { code: "InvalidParameter", message: "Not support" };
+/** The measured refusal of §0: a GPT model asked for on Anthropic Messages. */
+const MEASURED_400 = { error: { code: "model_not_supported", message: "channel does not support native Anthropic Messages API for model gpt-4o-mini", type: "new_api_error" } };
+/** One entry as the owner's gateway lists it: no `supported_endpoint_types`, `owned_by` is all it declares. */
+const gateway = (id: string, owned_by: string) => ({
+  id,
+  object: "model",
+  created: 1_764_806_400,
+  owned_by,
+  display_name: id,
+  pricing: { input: 1, output: 2 },
+  is_free: false,
+  modalities: ["text"],
+  effective_pricing: { input: 1, output: 2 },
+});
+const list = (...data: unknown[]) => ({ object: "list", data });
+
+/** The four answers that count as present, one per interface. */
+const SHAPES = {
+  chat: { id: "c", object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", content: "h" }, finish_reason: "length" }] },
+  responses: { id: "r", object: "response", status: "incomplete", output: [] },
+  messages: { id: "m", type: "message", role: "assistant", content: [{ type: "text", text: "h" }] },
+  gemini: { candidates: [{ content: { parts: [{ text: "h" }] } }] },
+};
+
+let stub: ProtocolStub;
+let other: ProtocolStub;
+beforeAll(async () => {
+  stub = await protocolStub();
+  other = await protocolStub();
+});
+afterAll(async () => {
+  await stub.close();
+  await other.close();
+});
+beforeEach(() => {
+  stub.reset();
+  other.reset();
+});
+
+const origin = (s: ProtocolStub) => new URL(s.baseUrl).origin;
+const guard = () => guardedFetch({ ...PROBE_GUARD, calls: createSlots(8), allowInsecureLocal: true });
+const NO_SIBLINGS: SiblingTable = { rules: [], generic: [] };
+const probeWith = (table: SiblingTable = NO_SIBLINGS, detectMs?: number) => createProviderProbe(guard(), table, undefined, detectMs);
+const at = (over: Partial<DetectTarget> = {}): DetectTarget => ({ baseUrl: origin(stub), baseAsTyped: false, apiKey: KEY, ...over });
+const seen = (s: ProtocolStub = stub) => s.requests.map((r) => `${r.method} ${r.path}`);
+const posts = (s: ProtocolStub = stub) => seen(s).filter((r) => r.startsWith("POST "));
+/** Answers by `METHOD path`: the table's entries, else 404 "Not support". */
+const byRoute = (answers: Record<string, (res: http.ServerResponse) => void>): StubHandler => (req, res) => (answers[`${req.method} ${req.path}`] ?? ((r) => send(r, 404, NOT_SUPPORT)))(res);
+const results = (detected: Detected[]) => detected.map((d) => [d.protocol, d.result]);
+
+/** A listing with one model of each family, and every interface answering its own shape. */
+const THREE = list(gateway("gpt-4o-mini", "openai"), gateway("claude-3-5-haiku-20241022", "anthropic"), gateway("gemini-2.0-flash", "google"));
+const allServed = (listing: unknown = THREE): StubHandler =>
+  byRoute({
+    "GET /v1/models": (res) => send(res, 200, listing),
+    "POST /v1/chat/completions": (res) => send(res, 200, SHAPES.chat),
+    "POST /v1/responses": (res) => send(res, 200, SHAPES.responses),
+    "POST /v1/messages": (res) => send(res, 200, SHAPES.messages),
+    "POST /v1beta/models/gemini-2.0-flash:generateContent": (res) => send(res, 200, SHAPES.gemini),
+  });
+
+describe("detect: the requests", () => {
+  it("paths, headers and bodies: one listing at the derived Chat address, then one request per interface at its own address in its own form", async () => {
+    stub.answer(allServed());
+    await probeWith().detect(at());
+    expect(seen()[0]).toBe("GET /v1/models");
+    expect(posts().sort()).toEqual(
+      ["POST /v1/chat/completions", "POST /v1/responses", "POST /v1/messages", "POST /v1beta/models/gemini-2.0-flash:generateContent"].sort(),
+    );
+    expect(stub.requests).toHaveLength(5);
+    const by = (path: string) => stub.requests.find((r) => r.path === path)!;
+    expect(by("/v1/models").headers.authorization).toBe(`Bearer ${KEY}`);
+
+    const chat = by("/v1/chat/completions");
+    expect([chat.headers.authorization, chat.headers["x-api-key"], chat.headers["content-type"]]).toEqual([`Bearer ${KEY}`, undefined, "application/json"]);
+    expect(chat.body).toEqual({ model: "gpt-4o-mini", messages: [{ role: "user", content: "hi" }], max_tokens: 1 });
+
+    const responses = by("/v1/responses");
+    expect(responses.headers.authorization).toBe(`Bearer ${KEY}`);
+    expect(responses.body).toEqual({ model: "gpt-4o-mini", input: "hi", max_output_tokens: 16, store: false });
+
+    const messages = by("/v1/messages");
+    expect([messages.headers["x-api-key"], messages.headers["anthropic-version"], messages.headers.authorization]).toEqual([KEY, "2023-06-01", undefined]);
+    expect(messages.body).toEqual({ model: "claude-3-5-haiku-20241022", max_tokens: 1, messages: [{ role: "user", content: "hi" }] });
+
+    const gemini = by("/v1beta/models/gemini-2.0-flash:generateContent");
+    expect([gemini.headers["x-goog-api-key"], gemini.headers.authorization, gemini.headers["x-api-key"]]).toEqual([KEY, undefined, undefined]);
+    expect(gemini.body).toEqual({ contents: [{ parts: [{ text: "hi" }] }], generationConfig: { maxOutputTokens: 1 } });
+    // Nothing is streamed.
+    for (const r of stub.requests.filter((q) => q.method === "POST")) expect([r.path, r.body.stream]).toEqual([r.path, undefined]);
+  });
+
+  it("an override is called at its own address; the listing stays at the derived Chat address; a main address used as typed is used as it is", async () => {
+    stub.answer(allServed());
+    other.answer(byRoute({ "POST /alt/messages": (res) => send(res, 200, SHAPES.messages) }));
+    const detected = await probeWith().detect(at({ overrides: { anthropic: `${origin(other)}/alt` } }));
+    expect(results(detected)).toEqual([
+      ["openai_chat", "present"],
+      ["openai_responses", "present"],
+      ["anthropic", "present"],
+      ["gemini", "present"],
+    ]);
+    expect(seen(other)).toEqual(["POST /alt/messages"]);
+    expect(posts()).not.toContain("POST /v1/messages");
+
+    stub.reset();
+    stub.answer(
+      byRoute({
+        "GET /gw/models": (res) => send(res, 200, THREE),
+        "POST /gw/chat/completions": (res) => send(res, 200, SHAPES.chat),
+        "POST /gw/models/gemini-2.0-flash:generateContent": (res) => send(res, 200, SHAPES.gemini),
+      }),
+    );
+    const typed = await probeWith().detect(at({ baseUrl: `${origin(stub)}/gw`, baseAsTyped: true }));
+    expect(results(typed)).toEqual([
+      ["openai_chat", "present"],
+      ["openai_responses", "not_detected"],
+      ["anthropic", "not_detected"],
+      ["gemini", "present"],
+    ]);
+  });
+
+  it("the Gemini model id is URL-encoded as one path segment", async () => {
+    const id = "tuned/gemini x:1?a#b";
+    stub.answer(byRoute({ "GET /v1/models": (res) => send(res, 200, list(gateway(id, "google"))) }));
+    await probeWith().detect(at());
+    expect(posts()).toEqual([`POST /v1beta/models/${encodeURIComponent(id)}:generateContent`]);
+    expect(encodeURIComponent(id)).toBe("tuned%2Fgemini%20x%3A1%3Fa%23b");
+  });
+});
+
+describe("detect: what counts as present", () => {
+  it("each interface's own 200 shape ticks it, and every interface is answered, in ENDPOINT_ORDER", async () => {
+    stub.answer(allServed());
+    const detected = await probeWith().detect(at());
+    expect(detected).toEqual([
+      { protocol: "openai_chat", result: "present", upstreamStatus: "200" },
+      { protocol: "openai_responses", result: "present", upstreamStatus: "200" },
+      { protocol: "anthropic", result: "present", upstreamStatus: "200" },
+      { protocol: "gemini", result: "present", upstreamStatus: "200" },
+    ]);
+  });
+
+  it("a 200 in another interface's shape, or one that is no JSON, is not_detected: identical answers never give four ticks", async () => {
+    const wrong: Array<[string, (res: http.ServerResponse) => void]> = [
+      ["the same generic 200 everywhere", (res) => send(res, 200, { ok: true })],
+      ["html", (res) => send(res, 200, "<html>welcome</html>", { "content-type": "text/html" })],
+      ["choices that is no array", (res) => send(res, 200, { choices: {}, object: "responses", type: "messages", candidates: "x" })],
+    ];
+    for (const [label, answer] of wrong) {
+      stub.reset();
+      stub.answer((req, res) => (req.path === "/v1/models" ? send(res, 200, THREE) : answer(res)));
+      const detected = await probeWith().detect(at());
+      expect([label, results(detected)]).toEqual([label, [["openai_chat", "not_detected"], ["openai_responses", "not_detected"], ["anthropic", "not_detected"], ["gemini", "not_detected"]]]);
+    }
+    // Each shape only where it belongs: Chat's on Responses, Responses' on Messages, and so on.
+    stub.reset();
+    stub.answer(
+      byRoute({
+        "GET /v1/models": (res) => send(res, 200, THREE),
+        "POST /v1/chat/completions": (res) => send(res, 200, SHAPES.gemini),
+        "POST /v1/responses": (res) => send(res, 200, SHAPES.chat),
+        "POST /v1/messages": (res) => send(res, 200, SHAPES.responses),
+        "POST /v1beta/models/gemini-2.0-flash:generateContent": (res) => send(res, 200, SHAPES.messages),
+      }),
+    );
+    expect(results(await probeWith().detect(at())).map(([, r]) => r)).toEqual(["not_detected", "not_detected", "not_detected", "not_detected"]);
+  });
+
+  it("the measured 400 (a GPT model refused on Anthropic Messages) is not_detected, with its status and none of its words", async () => {
+    stub.answer(
+      byRoute({
+        "GET /v1/models": (res) => send(res, 200, list(gateway("gpt-4o-mini", "openai"))),
+        "POST /v1/chat/completions": (res) => send(res, 200, SHAPES.chat),
+        "POST /v1/messages": (res) => send(res, 400, MEASURED_400),
+      }),
+    );
+    const detected = await probeWith().detect(at());
+    expect(detected.find((d) => d.protocol === "openai_chat")).toEqual({ protocol: "openai_chat", result: "present", upstreamStatus: "200" });
+    // No Anthropic-family model is listed: Anthropic gets no request, and is not_detected.
+    expect(detected.find((d) => d.protocol === "anthropic")).toEqual({ protocol: "anthropic", result: "not_detected" });
+    expect(posts()).not.toContain("POST /v1/messages");
+
+    // With a model that declares Anthropic Messages, the request is made, and the measured 400 is not_detected.
+    stub.reset();
+    stub.answer(
+      byRoute({
+        "GET /v1/models": (res) => send(res, 200, list({ ...gateway("gpt-4o-mini", "openai"), supported_endpoint_types: ["anthropic", "openai"] })),
+        "POST /v1/messages": (res) => send(res, 400, MEASURED_400),
+      }),
+    );
+    const again = await probeWith().detect(at());
+    expect(again.find((d) => d.protocol === "anthropic")).toEqual({ protocol: "anthropic", result: "not_detected", upstreamStatus: "400" });
+    expect(JSON.stringify(again)).not.toContain("channel");
+    expect(stub.requests.find((r) => r.path === "/v1/messages")!.body.model).toBe("gpt-4o-mini");
+  });
+
+  it("401 and 403 are key_refused; a 500, a 429 and a 404 are not_detected", async () => {
+    const statuses: Array<[number, Detected["result"]]> = [
+      [401, "key_refused"],
+      [403, "key_refused"],
+      [500, "not_detected"],
+      [429, "not_detected"],
+      [404, "not_detected"],
+    ];
+    for (const [status, result] of statuses) {
+      stub.reset();
+      stub.answer((req, res) => (req.path === "/v1/models" ? send(res, 200, THREE) : send(res, status, { error: { message: `no ${KEY}` } })));
+      const detected = await probeWith().detect(at());
+      expect([status, detected.map((d) => [d.result, d.upstreamStatus])]).toEqual([status, Array.from({ length: 4 }, () => [result, String(status)])]);
+      expect(JSON.stringify(detected)).not.toContain(KEY.slice(0, 8));
+    }
+  });
+
+  it("a redirect is not followed: not_detected, and the other origin receives nothing", async () => {
+    stub.answer((req, res) => (req.path === "/v1/models" ? send(res, 200, THREE) : send(res, 307, "", { location: `${origin(other)}${req.path}` })));
+    other.answer(allServed());
+    const detected = await probeWith().detect(at());
+    expect(detected.map((d) => d.result)).toEqual(["not_detected", "not_detected", "not_detected", "not_detected"]);
+    expect(other.requests).toEqual([]);
+  });
+});
+
+describe("detect: where the key may go", () => {
+  it("an address whose origin is not among the key's origins is blocked: nothing is sent there", async () => {
+    stub.answer(allServed());
+    other.answer(allServed());
+    // The edit case: the key was entered for the stub's origin only, and an override names another.
+    const detected = await probeWith().detect(at({ overrides: { anthropic: `${origin(other)}/v1` }, keyOrigins: [origin(stub)] }));
+    expect(detected.find((d) => d.protocol === "anthropic")).toEqual({ protocol: "anthropic", result: "blocked" });
+    expect(other.requests).toEqual([]);
+    expect(detected.filter((d) => d.protocol !== "anthropic").map((d) => d.result)).toEqual(["present", "present", "present"]);
+  });
+
+  it("the listing's origin not among the key's origins: nothing at all is sent, and every interface on that origin is blocked", async () => {
+    stub.answer(allServed());
+    const detected = await probeWith().detect(at({ keyOrigins: [origin(other)] }));
+    expect(stub.requests).toEqual([]);
+    expect(detected.map((d) => d.result)).toEqual(["blocked", "blocked", "blocked", "blocked"]);
+  });
+
+  it("without keyOrigins, the key goes only to the typed origins: the main address and the overrides", async () => {
+    stub.answer(allServed());
+    other.answer(byRoute({ "POST /v1/messages": (res) => send(res, 200, SHAPES.messages) }));
+    const detected = await probeWith().detect(at({ overrides: { anthropic: `${origin(other)}/v1` } }));
+    expect(detected.map((d) => d.result)).toEqual(["present", "present", "present", "present"]);
+    expect(seen(other)).toEqual(["POST /v1/messages"]);
+  });
+
+  it("an address the guard refuses (a private network address) is blocked, even when it is among the key's origins", async () => {
+    stub.answer(allServed());
+    const strict = createProviderProbe(guardedFetch({ ...PROBE_GUARD, calls: createSlots(8) }), NO_SIBLINGS);
+    const detected = await strict.detect({ baseUrl: "https://10.0.0.5", baseAsTyped: false, apiKey: KEY });
+    // The guard refuses the listing before any connection, so there is no candidate: no interface gets a request.
+    expect(detected.map((d) => d.result)).toEqual(["not_detected", "not_detected", "not_detected", "not_detected"]);
+    stub.answer(byRoute({ "GET /v1/models": (res) => send(res, 200, THREE) }));
+    const mixed = await createProviderProbe(guardedFetch({ ...PROBE_GUARD, calls: createSlots(8), allowInsecureLocal: true }), NO_SIBLINGS).detect(
+      at({ overrides: { openai_chat: "https://10.0.0.5/v1" }, keyOrigins: [origin(stub), "https://10.0.0.5"] }),
+    );
+    expect(mixed.find((d) => d.protocol === "openai_chat")).toEqual({ protocol: "openai_chat", result: "blocked" });
+  });
+
+  it("an address with credentials in it is blocked: the key is not sent there", async () => {
+    stub.answer(allServed());
+    const port = new URL(stub.baseUrl).port;
+    const detected = await probeWith().detect(at({ overrides: { anthropic: `http://user:pw@127.0.0.1:${port}/v1` } }));
+    expect(detected.find((d) => d.protocol === "anthropic")).toEqual({ protocol: "anthropic", result: "blocked" });
+    expect(posts()).not.toContain("POST /v1/messages");
+  });
+});
+
+describe("detect: the probe model", () => {
+  it("no candidate means no request: a listing of GPT models only gives Anthropic and Gemini no request", async () => {
+    stub.answer(allServed(list(gateway("gpt-4o-mini", "openai"), gateway("o3", "openai"))));
+    const detected = await probeWith().detect(at());
+    expect(results(detected)).toEqual([
+      ["openai_chat", "present"],
+      ["openai_responses", "present"],
+      ["anthropic", "not_detected"],
+      ["gemini", "not_detected"],
+    ]);
+    expect(posts().sort()).toEqual(["POST /v1/chat/completions", "POST /v1/responses"]);
+    expect(detected.find((d) => d.protocol === "anthropic")!.upstreamStatus).toBeUndefined();
+  });
+
+  it("an empty or failed listing: no candidate anywhere, no request but the listing", async () => {
+    for (const answer of [(res: http.ServerResponse) => send(res, 200, list()), (res: http.ServerResponse) => send(res, 500, "boom")]) {
+      stub.reset();
+      stub.answer(byRoute({ "GET /v1/models": answer }));
+      const detected = await probeWith().detect(at());
+      expect(detected.map((d) => d.result)).toEqual(["not_detected", "not_detected", "not_detected", "not_detected"]);
+      expect(seen()).toEqual(["GET /v1/models"]);
+    }
+  });
+
+  it("a model that declares the interface is chosen first; else the family's own; preferring one that does not reason; never one that does not chat", async () => {
+    stub.answer(
+      allServed(
+        list(
+          gateway("text-embedding-3-small", "openai"),
+          gateway("o3", "openai"),
+          gateway("gpt-4o-mini", "openai"),
+          { ...gateway("gpt-5", "custom"), supported_endpoint_types: ["openai-response"] },
+          gateway("claude-sonnet-4-5", "anthropic"),
+          gateway("claude-3-5-haiku-20241022", "anthropic"),
+          gateway("gemini-2.5-pro", "google"),
+        ),
+      ),
+    );
+    await probeWith().detect(at());
+    const model = (path: string) => stub.requests.find((r) => r.path === path)?.body.model;
+    expect([model("/v1/chat/completions"), model("/v1/responses"), model("/v1/messages")]).toEqual(["gpt-4o-mini", "gpt-5", "claude-3-5-haiku-20241022"]);
+    // A reasoning model is still a candidate when it is the only one.
+    expect(posts()).toContain("POST /v1beta/models/gemini-2.5-pro:generateContent");
+  });
+
+  it("owned_by that names nobody: the catalogue's family", async () => {
+    stub.answer(allServed(list(gateway("claude-3-5-haiku-20241022", "custom"), gateway("gemini-2.0-flash", "system"))));
+    await probeWith().detect(at());
+    expect(posts().sort()).toEqual(["POST /v1/messages", "POST /v1beta/models/gemini-2.0-flash:generateContent"]);
+  });
+
+  it("a listed id that holds a piece of the key is never sent as a model", async () => {
+    stub.answer(allServed(list(gateway(`gpt-${KEY.slice(4, 12)}`, "openai"))));
+    const detected = await probeWith().detect(at());
+    expect(posts()).toEqual([]);
+    expect(detected.map((d) => d.result)).toEqual(["not_detected", "not_detected", "not_detected", "not_detected"]);
+  });
+
+  it("the listing discovers: a sibling's list gives the candidates", async () => {
+    stub.answer(
+      byRoute({
+        "GET /s/models": (res) => send(res, 200, THREE),
+        "POST /v1/chat/completions": (res) => send(res, 200, SHAPES.chat),
+      }),
+    );
+    const detected = await probeWith({ rules: [{ hostSuffixes: ["127.0.0.1"], paths: ["/s/models"] }], generic: [] }).detect(at());
+    expect(seen().slice(0, 2)).toEqual(["GET /v1/models", "GET /s/models"]);
+    expect(detected[0]).toEqual({ protocol: "openai_chat", result: "present", upstreamStatus: "200" });
+  });
+});
+
+describe("detect: one deadline", () => {
+  it("is twenty seconds", () => {
+    expect(DETECT_DEADLINE_MS).toBe(20_000);
+  });
+
+  it("spans discovery: the base answers late, the sibling never; it all ends at the deadline from the start", async () => {
+    stub.answer((req, res) => {
+      if (req.path === "/s1/models") return; // never answers
+      setTimeout(() => send(res, 404, NOT_SUPPORT), 300);
+    });
+    const probe = probeWith({ rules: [{ hostSuffixes: ["127.0.0.1"], paths: ["/s1/models"] }], generic: [] }, 400);
+    const started = performance.now();
+    const detected = await probe.detect(at());
+    const took = performance.now() - started;
+    expect([took >= 380, took < 650]).toEqual([true, true]);
+    expect(detected.map((d) => d.result)).toEqual(["not_detected", "not_detected", "not_detected", "not_detected"]);
+    expect(seen()).toEqual(["GET /v1/models", "GET /s1/models"]);
+  });
+
+  it("spans the probes too: a probe that never answers ends at the deadline, and the others keep their results", async () => {
+    stub.answer((req, res) => {
+      if (req.path === "/v1/models") return send(res, 200, THREE);
+      if (req.path === "/v1/chat/completions") return send(res, 200, SHAPES.chat);
+      // every other probe never answers
+    });
+    const started = performance.now();
+    const detected = await probeWith(NO_SIBLINGS, 400).detect(at());
+    const took = performance.now() - started;
+    expect([took >= 380, took < 650]).toEqual([true, true]);
+    expect(results(detected)).toEqual([
+      ["openai_chat", "present"],
+      ["openai_responses", "not_detected"],
+      ["anthropic", "not_detected"],
+      ["gemini", "not_detected"],
+    ]);
+  });
+
+  it("a caller's own signal ends it too", async () => {
+    stub.answer(() => {}); // nothing ever answers
+    const started = performance.now();
+    const detected = await probeWith().detect(at(), { signal: AbortSignal.timeout(200) });
+    expect(performance.now() - started).toBeLessThan(500);
+    expect(detected.map((d) => d.result)).toEqual(["not_detected", "not_detected", "not_detected", "not_detected"]);
+  });
+});
