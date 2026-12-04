@@ -4,7 +4,7 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { test, expect } from "./support/fixtures.mjs";
 import { befriend, uniq } from "./support/accounts.mjs";
-import { chatPane, goTo, listRow, openChat, sendFile } from "./support/app.mjs";
+import { chatPane, goTo, listRow, openChat, openSettingsCard, sendFile } from "./support/app.mjs";
 import { canControlService } from "./support/control.mjs";
 import { modelStub } from "./support/model-stub.mjs";
 import { addApi, agentApi, groupApi } from "./support/tools.mjs";
@@ -115,6 +115,9 @@ for (const [size, viewport] of PHONES) {
     await expect(page.getByRole("region", { name: "创建 Agent" })).toBeVisible();
     const body = page.locator("form.page-body");
     await expect(body).toBeVisible();
+    // The phone form's setting cards start closed: all opened, so the form is as long as it can be.
+    const createForm = page.getByRole("region", { name: "创建 Agent" });
+    for (const title of ["回复方式", "群聊", "能力", "记忆"]) await openSettingsCard(createForm, title);
     // The block the owner's band covered: 主动参与群聊 on, with 话多话少 and the daily number under it.
     const proactive = page.getByRole("switch", { name: /主动参与群聊/ }).or(page.getByRole("checkbox", { name: /主动参与群聊/ }));
     // (Loud: a pass always means the block was there.)
@@ -138,6 +141,7 @@ for (const [size, viewport] of PHONES) {
     await listRow(page, agent.name).click();
     await page.getByRole("button", { name: "编辑" }).click();
     await expect(page.getByRole("region", { name: "编辑 Agent" })).toBeVisible();
+    for (const title of ["回复方式", "群聊", "能力", "记忆"]) await openSettingsCard(page.getByRole("region", { name: "编辑 Agent" }), title);
     await scrollAndCheck(page, page.locator("form.page-body"), `edit-${size}`);
   });
 }

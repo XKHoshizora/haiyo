@@ -502,6 +502,10 @@ test("the Agent form at 375 (the owner's layout, 2026-12-05): one column, the fo
   for (let i = 1; i < boxes.length; i += 1) expect(boxes[i].y).toBeGreaterThanOrEqual(boxes[i - 1].y + boxes[i - 1].height);
   for (const name of ["回复方式", "群聊", "记忆"]) await expect(form.getByRole("button", { name, exact: true })).toHaveAttribute("aria-expanded", "false");
   await expect(form.getByLabel("私聊回复方式", { exact: true })).toBeHidden();
+  // Each closed card says what it is set to, on one line under its title.
+  await expect(form.locator(".form-card-head").filter({ hasText: "记忆" }).locator(".form-card-summary")).toHaveText("记忆：开 · 直接记");
+  const summaryBox = await form.locator(".form-card-summary").first().boundingBox();
+  expect(summaryBox.height).toBeLessThan(24);
   await form.getByRole("button", { name: "回复方式", exact: true }).tap();
   await expect(form.getByRole("button", { name: "回复方式", exact: true })).toHaveAttribute("aria-expanded", "true");
   await expect(form.getByLabel("私聊回复方式", { exact: true })).toBeVisible();
@@ -514,10 +518,21 @@ test("the Agent form at 375 (the owner's layout, 2026-12-05): one column, the fo
   expect(barBox.y + barBox.height).toBeLessThanOrEqual(812);
   await expect(form.locator(".form-bar").getByRole("button", { name: "创建 Agent", exact: true })).toBeDisabled();
   await expect(form.locator(".form-bar [role='status']")).toContainText("名称");
+  // The phone bar: the status line on its own row above; 取消 and the primary side by side across the width, the primary the wider.
+  const [status, cancel, primary] = [
+    await form.locator(".form-bar [role='status']").boundingBox(),
+    await form.locator(".form-bar").getByRole("button", { name: "取消" }).boundingBox(),
+    await form.locator(".form-bar").getByRole("button", { name: "创建 Agent", exact: true }).boundingBox(),
+  ];
+  expect(status.y + status.height).toBeLessThanOrEqual(cancel.y);
+  expect(Math.abs(cancel.y - primary.y)).toBeLessThanOrEqual(1);
+  expect(primary.width).toBeGreaterThan(cancel.width);
+  expect(cancel.x - barBox.x).toBeLessThanOrEqual(16);
+  expect(barBox.x + barBox.width - (primary.x + primary.width)).toBeLessThanOrEqual(16);
   expect(await noSideways(page)).toBe(true);
 });
 
-test("the Agent form on a wide screen (1600): two columns — 基本设置 and Agent 档案 on the left, the setting cards open on the right", async ({ people }) => {
+test("the Agent form on a wide screen (1600): two columns — 基本设置 and Agent 档案 on the left, the setting cards always open on the right, not collapsible", async ({ people }) => {
   const ann = await people.member("Ann", { contextOptions: { viewport: { width: 1600, height: 1000 } } });
   const page = ann.page;
   await goTo(page, "Agent");
@@ -530,7 +545,10 @@ test("the Agent form on a wide screen (1600): two columns — 基本设置 and A
   expect(Math.abs(reply.y - basics.y)).toBeLessThanOrEqual(1);
   // The left column is the wider.
   expect(basics.width).toBeGreaterThan(reply.width);
-  for (const name of ["回复方式", "群聊", "记忆"]) await expect(form.getByRole("button", { name, exact: true })).toHaveAttribute("aria-expanded", "true");
+  // Not collapsible there: no heading button, every card open.
+  await expect(form.locator(".form-card-head button")).toHaveCount(0);
+  await expect(form.getByLabel("私聊回复方式", { exact: true })).toBeVisible();
+  await expect(form.getByRole("switch", { name: "使用共用的“关于我”" })).toBeVisible();
 });
 
 test("history at 1280: a conversation is an address, selecting another is a push, Back walks them; a link opens it", async ({ people }) => {
