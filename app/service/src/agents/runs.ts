@@ -959,7 +959,7 @@ async function pairsOf(t: Tx, agentIds: readonly string[], conversationId: strin
   const { rows } = await t.query<{ id: string; agent_id: string; foldable: boolean; lane: Lane; caller_id: string | null }>(
     `select r.id, r.agent_id, r.lane, r.caller_id,
             (r.status = 'queued' and r.held_back_by is null and r.retry_of is null and not r.owner_retry and r.whisper_id is null and not r.greets
-             and r.lane <> 'proactive' and r.errand_id is null) as foldable
+             and not r.confirms and r.lane <> 'proactive' and r.errand_id is null) as foldable
        from agent_runs r where r.agent_id = any($1::uuid[]) and r.conversation_id = $2 and r.status in ('queued', 'running')
       order by r.id for update of r`,
     [[...agentIds], conversationId],
@@ -1823,10 +1823,11 @@ export async function maybeTrigger(t: Tx, lock: WriteLock, message: StoredMessag
   const caller = callerOf(agent.ownerId, message.senderId);
   const askers = [message.senderId];
   // A new Agent's greeting still queued gives way: it answers no message, so the owner's gets an ordinary reply (whose
-  // failure is shown, with 重试) — never folded into a greeting that ends quietly.
+  // failure is shown, with 重试) — never folded into a greeting that ends quietly. So does a proposal's confirmation
+  // (`confirms`, conversation.ts `queueConfirmation`): the owner has moved on.
   const greeting = await t.query<RunRow>(
     `update agent_runs as r set status = 'cancelled', finished_at = now()
-      where r.agent_id = $1 and r.conversation_id = $2 and r.status = 'queued' and r.greets returning ${RUN_COLUMNS}`,
+      where r.agent_id = $1 and r.conversation_id = $2 and r.status = 'queued' and (r.greets or r.confirms) returning ${RUN_COLUMNS}`,
     [agent.id, conversationId],
   );
   const gaveWay: Announced[] = greeting.rows.map((r) => ({ ownerId: agent.ownerId, conversationId, run: toWireRun(r) }));
@@ -2054,13 +2055,14 @@ export async function scheduleAutoRetry(
     covers: string | null;
     whisper_id: string | null;
     greets: boolean;
+    confirms: boolean;
     owner_retry: boolean;
     auto_attempt: number;
     original: string;
     original_at: Date;
     errand: boolean;
   }>(
-    `select r.purpose, r.lane, r.caller_id, r.triggered_by, r.asker_ids, r.covers_seq::text as covers, r.whisper_id, r.greets, r.owner_retry, r.auto_attempt,
+    `select r.purpose, r.lane, r.caller_id, r.triggered_by, r.asker_ids, r.covers_seq::text as covers, r.whisper_id, r.greets, r.confirms, r.owner_retry, r.auto_attempt,
             coalesce(r.retry_of, r.id) as original, coalesce(o.created_at, r.created_at) as original_at, r.errand_id is not null as errand
        from agent_runs r left join agent_runs o on o.id = r.retry_of
       where r.id = $1 and r.agent_id = $2 and r.conversation_id = $3`,
@@ -2068,7 +2070,7 @@ export async function scheduleAutoRetry(
   );
   const run = rows[0];
   // (A run that serves an errand is never retried so: its turn is queued again by the errands' own rule, once — errands/engine.ts.)
-  if (!run || run.purpose !== "reply" || run.lane === "proactive" || run.whisper_id !== null || run.greets || run.owner_retry || run.errand) return null;
+  if (!run || run.purpose !== "reply" || run.lane === "proactive" || run.whisper_id !== null || run.greets || run.confirms || run.owner_retry || run.errand) return null;
   const attempt = run.auto_attempt + 1;
   if (attempt > delays.length) return { gaveUp: "attempts" };
   const notBefore = new Date(now.getTime() + delays[attempt - 1]!);

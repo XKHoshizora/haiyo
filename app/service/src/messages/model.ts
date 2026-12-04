@@ -528,6 +528,10 @@ const wireShape = {
       persona: z.string(),
       intro: z.string().optional(),
       field: z.string().optional(),
+      /** How the Agent is to call its owner (the 怎么称呼你 field), when the proposal names it. */
+      appellation: z.string().optional(),
+      /** Its 关于你 (1–5 items written to the owner's notes on 确认), while the Agent's memory is on. */
+      about: z.array(z.string()).optional(),
     })
     .optional(),
   /**

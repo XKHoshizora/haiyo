@@ -516,6 +516,8 @@ interface MessageRow {
   proposal_persona: string | null;
   proposal_intro: string | null;
   proposal_field: string | null;
+  proposal_appellation: string | null;
+  proposal_about: string[] | null;
   /**
    * Only for a run with `ContextRun.replay`, and only of the Agent's own messages: what its replay is built from — the
    * message's id, when it was posted, and its body's `toolCalls`, `webSources` and `webCites` as stored. Null otherwise.
@@ -702,7 +704,7 @@ async function loadPage(
             m.body ->> 'text' as text, ${attachmentsSql("m")} as attachments,
             case when $14::boolean and m.seq > $3 and m.kind = 'file' then ${ownFilesSql("m")} end as own_files,
             m.body -> 'replyToSeq' as reply_to, r.covers_seq::text as answers, ${notAcknowledgement("m")} as placed,
-            pp.persona as proposal_persona, pp.intro as proposal_intro, pp.field as proposal_field,
+            pp.persona as proposal_persona, pp.intro as proposal_intro, pp.field as proposal_field, pp.appellation as proposal_appellation, pp.about as proposal_about,
             case when $11::boolean and m.sender_id = $1 then m.id::text end as message_id,
             case when $11::boolean and m.sender_id = $1 then r.id::text end as run_id,
             case when $11::boolean and m.sender_id = $1 then m.created_at end as created_at,
@@ -773,7 +775,7 @@ async function loadPage(
     const quotedText = replyTo === null ? undefined : quotes.get(replyTo);
     const quotedFile = replyTo === null ? undefined : quotedFiles.get(replyTo);
     const seq = Number(r.seq);
-    const block = role === "assistant" && r.proposal_persona !== null ? renderProposalBlock({ persona: r.proposal_persona, intro: r.proposal_intro, field: r.proposal_field }) : null;
+    const block = role === "assistant" && r.proposal_persona !== null ? renderProposalBlock({ persona: r.proposal_persona, intro: r.proposal_intro, field: r.proposal_field, appellation: r.proposal_appellation, about: r.proposal_about }) : null;
     // An earlier reply that looked something up, with visible text, in a run that replays: its calls (harness design §3),
     // and an acknowledgement marked as one, so that it heads its answer's turn after the results (runtime/context.ts).
     const scope = run.replay;

@@ -1,0 +1,359 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { ABOUT_MAX } from "../src/agents/persona.ts";
+import { CONFIRMED_LINE, CONFIRMED_TURN, OWN_WORDS_TURN, OWNER_NO_PRONOUN } from "../src/agents/runtime/prompt.ts";
+import { listAgentNotes, listOwnerNotes } from "../src/memory/store.ts";
+import { api, signUp, type Actor } from "./helpers/actors.ts";
+import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
+import { useApp } from "./helpers/harness.ts";
+import { scriptedJudge } from "./helpers/judge.ts";
+import { scriptedGateway } from "./helpers/models.ts";
+import { SOCIAL_ON } from "./helpers/social.ts";
+import { closeAllSockets } from "./helpers/ws.ts";
+
+/**
+ * The set-up conversation (user test of 2026-12-04, lane fix-onboard): the Agent asks one thing a message, the most useful first, the
+ * 称呼 among the rest while the owner has none; it never guesses the owner's gender; its proposal keeps what it learned about the owner
+ * out of the persona, in a 关于你 list that 确认 writes to 关于我 through the ordinary memory write, as the Agent's switches say; the
+ * card never comes bare; after 确认 the Agent says, in its own words, that the settings are in effect and where they are changed. Every
+ * model and judge here is scripted; every text is made up.
+ */
+
+const JUDGE = {
+  model: "jev-1",
+  channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }],
+  timeoutMs: 500,
+  dailyLimit: 20_000,
+};
+const gateway = scriptedGateway();
+const judge = scriptedJudge();
+const { app, db } = useApp({
+  env: { ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: false }) },
+  config: { ...SOCIAL_ON, judge: JUDGE },
+  models: gateway,
+  judge,
+  agentWorker: false,
+});
+const FAST = { source: "site", id: "fast" } as const;
+
+let first = 0;
+beforeEach(() => {
+  first = gateway.calls.length;
+  judge.calls.splice(0);
+  judge.answer(() => ({ persona_fact: 0.05 }));
+});
+afterEach(async () => {
+  await closeAllSockets();
+  expect(gateway.pending()).toBe(0);
+});
+const callsHere = () => gateway.calls.slice(first);
+
+let n = 0;
+async function owned(over: Record<string, unknown> = {}) {
+  const tag = `${++n}${Math.random().toString(36).slice(2, 5)}`;
+  const owner = await signUp(app, `onb${tag}`);
+  const agent = await mustCreateAgent(app, owner, { model: FAST, persona: "", name: "书虫", ...over });
+  return { owner, agent, conv: agent.conversationId as string };
+}
+let txn = 0;
+const say = (owner: Actor, conv: string, text: string) => api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text, clientTxn: `o${++txn}` });
+/** The owner writes, the Agent answers `modelText` (one run); `then` scripts what it says when asked once more. */
+async function answered(owner: Actor, conv: string, modelText: string, then?: () => void) {
+  gateway.reply(modelText);
+  then?.();
+  expect((await say(owner, conv, "好的")).status).toBe(201);
+  expect(await app.agentWorker.runOnce()).toBe(true);
+}
+const fromAgent = async (owner: Actor, conv: string, agentId: string): Promise<any[]> =>
+  (await api(app, owner, "GET", `/api/conversations/${conv}/messages`)).json.messages.filter((m: any) => m.senderId === agentId);
+const lastFromAgent = async (owner: Actor, conv: string, agentId: string) => (await fromAgent(owner, conv, agentId)).at(-1);
+const confirm = (who: Actor, agentId: string, proposalId: string, body?: unknown) => api(app, who, "POST", `/api/agents/${agentId}/proposals/${proposalId}/confirm`, body);
+const discard = (who: Actor, agentId: string, proposalId: string) => api(app, who, "POST", `/api/agents/${agentId}/proposals/${proposalId}/discard`);
+const texts = (notes: Array<{ text: string }>) => notes.map((x) => x.text);
+const changes = async (agentId: string) =>
+  (await db.query<{ status: string }>("select status from memory_changes where agent_id = $1 order by created_at, id", [agentId])).rows.map((r) => r.status);
+const noticesIn = async (conv: string) =>
+  (await db.query("select seq from messages where conversation_id = $1 and kind = 'system' and body ->> 'event' = 'memory_changed'", [conv])).rowCount;
+/** The confirmations queued so far, set aside (cancelled) so the next `runOnce` makes the reply a test scripts. */
+const setAside = () => db.query("update agent_runs set status = 'cancelled', finished_at = now() where confirms and status = 'queued'");
+const runsOf = async (conv: string) =>
+  (await db.query<{ status: string; error: string | null; confirms: boolean }>("select status, error, confirms from agent_runs where conversation_id = $1 order by created_at, id", [conv])).rows;
+
+// Made-up words: the Agent's persona (who it is, what it does, how it speaks) and what it learned about its owner.
+const PERSONA = "你叫书虫，是一个帮忙整理读书笔记的助手。你说话简短、温和。";
+const ITEMS = ["在一家书店工作", "喜欢喝乌龙茶"];
+const SAID = "我把刚才聊的整理成了一张设定卡片，你点确认之前什么都不会变。";
+const proposal = (over: { call?: string; about?: readonly string[]; persona?: string; said?: string } = {}) =>
+  [
+    over.said ?? SAID,
+    "<af-intro>帮你整理读书笔记</af-intro>",
+    ...(over.call === undefined ? ["<af-call>阿青</af-call>"] : over.call === "" ? [] : [`<af-call>${over.call}</af-call>`]),
+    `<af-about>\n${(over.about ?? ITEMS).map((i) => `- ${i}`).join("\n")}\n</af-about>`,
+    `<af-persona>${over.persona ?? PERSONA}</af-persona>`,
+  ].join("\n");
+/** An Agent with no persona that has proposed `text`, and the proposal's id. */
+async function proposed(over: Record<string, unknown> = {}, text = proposal()) {
+  const made = await owned(over);
+  await answered(made.owner, made.conv, text);
+  const reply = await lastFromAgent(made.owner, made.conv, made.agent.id);
+  return { ...made, reply, id: reply.proposal?.id as string };
+}
+
+describe("the set-up instruction (what the scripted model is told)", () => {
+  it("one question a message, the most useful first (what it should mainly help with), at most a few more each in its own message, a stop as soon as it has enough; the 称呼 asked while none is set, never first; never 他 or 她 for the owner", async () => {
+    const { owner, conv, agent } = await owned();
+    await answered(owner, conv, "你好！你主要想让我帮你做什么？");
+    const [call] = callsHere();
+    const system = call!.system;
+    for (const piece of [
+      "每条消息只问一个问题。",
+      "第一个问题问最有用的那件事：主人主要想让你帮忙做什么。",
+      "之后最多再问几个问题",
+      "每条消息还是只问一个。",
+      "其中要问一次主人希望你怎么称呼，但不要第一个问。",
+      "了解得够写设定了就停下来，不要再问",
+      OWNER_NO_PRONOUN,
+      "<af-call>",
+    ]) {
+      expect([piece, system.includes(piece)]).toEqual([piece, true]);
+    }
+    // No canned sentence is said for the Agent: the instruction is all there is, and the reply is the model's.
+    expect((await lastFromAgent(owner, conv, agent.id)).text).toBe("你好！你主要想让我帮你做什么？");
+    // The text itself never speaks of the owner as 他 or 她 (其他 is "other"), beyond the rule that forbids it.
+    expect(system.replace(OWNER_NO_PRONOUN, "")).not.toMatch(/(?<!其)[他她]/u);
+  });
+
+  it("the persona is about the Agent alone and what it learned of the owner goes in 关于你 (memory on); the card comes with a sentence of its own saying nothing changes until confirmed", async () => {
+    const { owner, conv } = await owned();
+    await answered(owner, conv, "你好！");
+    const system = callsHere()[0]!.system;
+    expect(system).toContain("人格设定只写你自己：你是谁、做什么、怎么说话。关于主人的事（主人的名字、称呼、职业、身份、经历、喜好等）一律不要写进人格设定。");
+    expect(system).toContain("<af-about>");
+    expect(system).toContain("写进「关于你」那一段；主人确认后，它们会记进主人的「关于我」。");
+    expect(system).toContain("标记前面一定要先用你自己的话说一两句：下面是一张设定卡片，主人点了确认才会生效，在那之前什么都不会变。");
+  });
+
+  it("with the 称呼 set it is used and not asked, nor proposed; with memory off there is no 关于你 and owner facts stay out of the proposal altogether", async () => {
+    const { owner, conv, agent } = await owned({ ownerAppellation: "阿青", memory: false });
+    await answered(owner, conv, proposal());
+    const system = callsHere()[0]!.system;
+    expect(system).toContain("称呼你的主人为「阿青」。");
+    expect(system).toContain("主人已经说过希望你怎么称呼（见上面），直接这样称呼，不要再问。");
+    expect(system).not.toContain("其中要问一次主人希望你怎么称呼");
+    expect(system).not.toContain("<af-call>");
+    expect(system).not.toContain("<af-about>");
+    expect(system).toContain("关于主人的事不要写进设定提议的任何一段。");
+    expect(system).toContain(OWNER_NO_PRONOUN);
+    // A proposal that names them anyway: the block is taken out, neither is offered.
+    const reply = await lastFromAgent(owner, conv, agent.id);
+    expect(reply.text).toBe(SAID);
+    expect(reply.proposal).toEqual({ id: expect.any(String), status: "open", persona: PERSONA, intro: "帮你整理读书笔记" });
+    const row = (await db.query("select appellation, about from persona_proposals where id = $1", [reply.proposal.id])).rows[0];
+    expect(row).toEqual({ appellation: null, about: null });
+  });
+
+  it("once it has a persona, every reply in its own conversation is still told never to guess the owner's gender, and to keep the owner out of a persona it proposes", async () => {
+    const { owner, conv } = await owned({ persona: PERSONA });
+    await answered(owner, conv, "好的。");
+    const system = callsHere()[0]!.system;
+    expect(system).toContain(OWNER_NO_PRONOUN);
+    expect(system).toContain("人格设定只写你自己");
+  });
+});
+
+describe("关于你 and the 称呼 on 确认", () => {
+  it("the card carries both; 确认 sets 怎么称呼你 and writes each item to the shared 关于我 (in the vault) through the memory write, with its notice; the persona keeps only the Agent", async () => {
+    const { owner, agent, conv, reply, id } = await proposed();
+    expect(reply.text).toBe(SAID);
+    expect(reply.proposal).toEqual({ id: expect.any(String), status: "open", persona: PERSONA, intro: "帮你整理读书笔记", appellation: "阿青", about: ITEMS });
+    const res = await confirm(owner, agent.id, id);
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({ persona: PERSONA, ownerAppellation: "阿青", personaVersion: 1 });
+    const notes = await listOwnerNotes(db, owner.id);
+    expect(texts(notes)).toEqual(ITEMS);
+    expect(notes.every((x) => x.vault)).toBe(true);
+    expect(await listAgentNotes(db, agent.id)).toEqual([]);
+    expect(await changes(agent.id)).toEqual(["applied"]);
+    expect(await noticesIn(conv)).toBe(1);
+    for (const item of ITEMS) expect(res.json.persona).not.toContain(item);
+  });
+
+  it("with the shared 关于我 off, the items go to the Agent's own notes, where a review keeps what it learns about the owner then", async () => {
+    const { owner, agent, id } = await proposed({ sharedNotes: false });
+    expect((await confirm(owner, agent.id, id)).status).toBe(200);
+    expect(texts(await listAgentNotes(db, agent.id))).toEqual(ITEMS);
+    expect(await listOwnerNotes(db, owner.id)).toEqual([]);
+  });
+
+  it("先问我再记 on: the confirmation is the asking — written at once (applied), no second card", async () => {
+    const { owner, agent, id } = await proposed({ memoryAsk: true });
+    expect((await confirm(owner, agent.id, id)).status).toBe(200);
+    expect(texts(await listOwnerNotes(db, owner.id))).toEqual(ITEMS);
+    expect(await changes(agent.id)).toEqual(["applied"]);
+  });
+
+  it("记忆 off: the list is not offered (also when memory was turned off after the proposal), and 确认 writes nothing", async () => {
+    const { owner, agent, conv, id } = await proposed();
+    expect((await api(app, owner, "PATCH", `/api/agents/${agent.id}`, { memory: false })).status).toBe(200);
+    const reply = await lastFromAgent(owner, conv, agent.id);
+    expect(reply.proposal).not.toHaveProperty("about");
+    expect(reply.proposal.appellation).toBe("阿青");
+    expect((await confirm(owner, agent.id, id, { about: ["在一家书店工作"] })).status).toBe(200);
+    expect(await listOwnerNotes(db, owner.id)).toEqual([]);
+    expect(await listAgentNotes(db, agent.id)).toEqual([]);
+    expect(await changes(agent.id)).toEqual([]);
+  });
+
+  it("修改后确认: the owner edits or removes items and the 称呼; what breaks the rules is 400 and changes nothing", async () => {
+    const { owner, agent, id } = await proposed();
+    for (const bad of [
+      { about: Array.from({ length: ABOUT_MAX + 1 }, (_, i) => `第${i}条`) },
+      { about: ["两行\n的一条"] },
+      { about: [""] },
+      { about: ["长".repeat(101)] },
+      { appellation: "称".repeat(21) },
+      { appellation: "一\n二" },
+    ]) {
+      expect([bad, (await confirm(owner, agent.id, id, bad)).status]).toEqual([bad, 400]);
+    }
+    expect(await listOwnerNotes(db, owner.id)).toEqual([]);
+    const res = await confirm(owner, agent.id, id, { about: ["在一家旧书店工作"], appellation: null });
+    expect(res.json).toMatchObject({ ownerAppellation: null });
+    expect(texts(await listOwnerNotes(db, owner.id))).toEqual(["在一家旧书店工作"]);
+  });
+
+  it("an emptied list writes nothing; an edited 称呼 is the one set; an item already in 关于我 word for word is not added again", async () => {
+    const a = await proposed();
+    expect((await confirm(a.owner, a.agent.id, a.id, { about: [], appellation: "青青" })).json).toMatchObject({ ownerAppellation: "青青" });
+    expect(await listOwnerNotes(db, a.owner.id)).toEqual([]);
+    expect(await changes(a.agent.id)).toEqual([]);
+    await setAside();
+
+    const b = await proposed();
+    expect((await confirm(b.owner, b.agent.id, b.id, { about: [ITEMS[0]!] })).status).toBe(200);
+    await setAside();
+    // A second Agent of the same owner proposes the same item and one more: only the new one is written.
+    const second = await mustCreateAgent(app, b.owner, { model: FAST, persona: "", name: "书虫二号" });
+    await answered(b.owner, second.conversationId, proposal());
+    const again = (await lastFromAgent(b.owner, second.conversationId, second.id)).proposal.id;
+    expect((await confirm(b.owner, second.id, again)).status).toBe(200);
+    expect(texts(await listOwnerNotes(db, b.owner.id))).toEqual(ITEMS);
+  });
+
+  it("放弃 writes nothing: no note, no 称呼, no change", async () => {
+    const { owner, agent, id } = await proposed();
+    expect((await discard(owner, agent.id, id)).status).toBe(200);
+    expect(await listOwnerNotes(db, owner.id)).toEqual([]);
+    expect(await changes(agent.id)).toEqual([]);
+    expect((await api(app, owner, "GET", `/api/agents/${agent.id}`)).json).toMatchObject({ persona: "", ownerAppellation: null });
+  });
+});
+
+describe("the card never comes bare", () => {
+  const BARE = proposal({ said: "" }).trim();
+
+  it("a reply that is only the block is asked once more, with no tools, for a sentence of its own: the conversation, its reply, then the system's request; the words go before the card", async () => {
+    const { owner, agent, conv } = await owned();
+    const words = "这是我给自己写的设定卡片，你确认之前什么都不会变。";
+    await answered(owner, conv, BARE, () => gateway.reply(words));
+    const [made, asked] = callsHere();
+    expect(callsHere()).toHaveLength(2);
+    expect(asked!.tools ?? []).toEqual([]);
+    expect(asked!.messages.slice(0, -2)).toEqual(made!.messages);
+    expect(asked!.messages.at(-2)).toEqual({ role: "assistant", parts: [{ type: "text", text: BARE }] });
+    expect(asked!.messages.at(-1)).toEqual({ role: "user", parts: [{ type: "text", text: OWN_WORDS_TURN }] });
+    const reply = await lastFromAgent(owner, conv, agent.id);
+    expect(reply.text).toBe(words);
+    expect(reply.proposal).toMatchObject({ status: "open", persona: PERSONA, about: ITEMS });
+    // Settled once, on both calls.
+    expect((await runsOf(conv)).map((r) => r.status)).toEqual(["done"]);
+  });
+
+  it("asked once more, a whole proposal of its own with words takes the place of the bare one; any block after words alone is dropped", async () => {
+    const a = await owned();
+    await answered(a.owner, a.conv, BARE, () => gateway.reply(proposal({ said: "重新整理了一下，确认前不会生效。", persona: "你叫书虫，说话简短。" })));
+    const reply = await lastFromAgent(a.owner, a.conv, a.agent.id);
+    expect(reply.text).toBe("重新整理了一下，确认前不会生效。");
+    expect(reply.proposal.persona).toBe("你叫书虫，说话简短。");
+
+    const b = await owned();
+    await answered(b.owner, b.conv, BARE, () => gateway.reply("确认之前什么都不会变。<af-persona>半截"));
+    const kept = await lastFromAgent(b.owner, b.conv, b.agent.id);
+    expect(kept.text).toBe("确认之前什么都不会变。");
+    expect(kept.proposal.persona).toBe(PERSONA);
+  });
+
+  it("a proposal that came with its words is posted as it is, after one call", async () => {
+    const { owner, agent, conv } = await owned();
+    await answered(owner, conv, proposal());
+    expect(callsHere()).toHaveLength(1);
+    expect((await lastFromAgent(owner, conv, agent.id)).text).toBe(SAID);
+  });
+});
+
+describe("after 确认", () => {
+  it("its reply is queued and told to say in its own words that the settings are in effect and where to change them (the 资料 tab's 编辑); no tools; what it says is the model's", async () => {
+    const { owner, agent, conv, id } = await proposed();
+    expect(CONFIRMED_LINE).toContain("「资料」");
+    expect(CONFIRMED_LINE).toContain("「编辑」");
+    expect((await confirm(owner, agent.id, id)).status).toBe(200);
+    expect((await runsOf(conv)).at(-1)).toEqual({ status: "queued", error: null, confirms: true });
+    const before = callsHere().length;
+    const words = "好了，新设定已经生效。以后想改，到我的「资料」里点「编辑」就行。";
+    gateway.reply(words);
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const call = callsHere()[before]!;
+    expect(call.system.endsWith(`\n\n${CONFIRMED_LINE}`)).toBe(true);
+    expect(call.system).toContain(PERSONA);
+    expect(call.tools ?? []).toEqual([]);
+    expect(call.messages.at(-1)).toEqual({ role: "user", parts: [{ type: "text", text: CONFIRMED_TURN }] });
+    expect((await lastFromAgent(owner, conv, agent.id)).text).toBe(words);
+    expect((await runsOf(conv)).at(-1)).toMatchObject({ status: "done", confirms: true });
+  });
+
+  it("the owner writing first: the confirmation gives way (cancelled) and the message gets an ordinary reply; a failure ends quietly", async () => {
+    const a = await proposed();
+    expect((await confirm(a.owner, a.agent.id, a.id)).status).toBe(200);
+    gateway.reply("好的。");
+    expect((await say(a.owner, a.conv, "谢谢")).status).toBe(201);
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect((await runsOf(a.conv)).slice(-2)).toEqual([
+      { status: "cancelled", error: null, confirms: true },
+      { status: "done", error: null, confirms: false },
+    ]);
+
+    const b = await proposed();
+    expect((await confirm(b.owner, b.agent.id, b.id)).status).toBe(200);
+    gateway.fail("provider_unavailable");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect((await runsOf(b.conv)).at(-1)).toEqual({ status: "cancelled", error: null, confirms: true });
+  });
+});
+
+describe("the persona aid after the new set-up (scripted judge)", () => {
+  // The judge scores a sentence about the owner's life high and one that only says who the Agent is low, as the calibrated question does.
+  const OWNER_FACT = "主人在一家书店工作。";
+  const score = (state: string) => ({ persona_fact: state.includes(OWNER_FACT) || state.includes("书店") ? 0.87 : 0.05 });
+  const aid = () => app.noteJudge.runOnce();
+  const cards = async (conv: string) =>
+    (await db.query("select seq from messages where conversation_id = $1 and kind = 'system' and body ->> 'event' = 'persona_fact'", [conv])).rowCount;
+
+  it("a persona confirmed from a proposal whose owner facts went to 关于你 says only who the Agent is: no card; one that held an owner fact gets one", async () => {
+    await db.query("update agents set persona_checked_version = persona_version");
+    judge.answer(score);
+    const now = await proposed();
+    expect((await confirm(now.owner, now.agent.id, now.id)).status).toBe(200);
+    expect(await aid()).toBe(2);
+    expect(judge.calls.map((c) => c.state.split("\n")[0])).toEqual(["句子：你叫书虫，是一个帮忙整理读书笔记的助手。", "句子：你说话简短、温和。"]);
+    expect(await cards(now.conv)).toBe(0);
+    // What it learned of the owner is in 关于我, not in the persona.
+    expect(texts(await listOwnerNotes(db, now.owner.id))).toEqual(ITEMS);
+    await setAside();
+
+    // The old shape: the same fact written into the persona is carded.
+    judge.calls.splice(0);
+    const old = await proposed({}, proposal({ about: [], persona: `${PERSONA}${OWNER_FACT}` }).replace(/<af-about>\n\n<\/af-about>\n/u, ""));
+    expect((await confirm(old.owner, old.agent.id, old.id)).status).toBe(200);
+    expect(await aid()).toBe(3);
+    expect(await cards(old.conv)).toBe(1);
+  });
+});

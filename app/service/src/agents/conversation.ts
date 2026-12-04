@@ -209,6 +209,29 @@ export async function createAgent(
   return { agent, change: { messages: [], conversations: [{ conversationId, principalIds: [ownerId, id] }] }, greeting };
 }
 
+/**
+ * The reply queued when its owner confirms a persona proposal (persona.ts `confirmProposal`; user test of 2026-12-04): the Agent says
+ * in its own words, in one short message, that the settings are in effect and where they are changed — its run is told so
+ * (`agent_runs.confirms`, port-impl.ts `begin`), never a fixed sentence posted as the Agent (principle P2). Queued as the greeting is:
+ * an ordinary reply of the owner's own lane covering the conversation's latest message and answering no call, quiet (a failure is
+ * not shown; the owner's next message takes its place). Not queued — and nothing posted in its place — when the Agent is paused or has
+ * no model, already has a reply queued or running there (that reply reads the new persona), or is over the owner's own replies a
+ * minute. In the confirm's transaction, which holds the conversation and the Agent (`lockOwnedAgent`), before anything locks the
+ * account (the order: conversation → agents → run rows → accounts).
+ */
+export async function queueConfirmation(t: Tx, agent: AgentRow, config: RunLimits): Promise<Announced | null> {
+  if (agent.paused || agent.deleted || agent.model === null) return null;
+  const active = await t.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running') limit 1", [
+    agent.id,
+    agent.conversationId,
+  ]);
+  if (active.rowCount !== 0 || (await overLaneLimit(t, agent.ownerId, "own", config))) return null;
+  const latest = await t.query<{ seq: string }>("select seq::text from conversations where id = $1", [agent.conversationId]);
+  const queued = await queueRun(t, agent, agent.conversationId, Number(latest.rows[0]!.seq), "human", callerOf(agent.ownerId, agent.ownerId), [agent.ownerId], []);
+  await t.query("update agent_runs set confirms = true, call_seqs = '{}' where id = $1", [queued.run.id]);
+  return queued;
+}
+
 /** An Agent's reply as the worker hands it over, with what its tools looked up when they ran (messages/lookups.ts). */
 export interface AgentReply extends LookupFields {
   text: string;
@@ -404,7 +427,8 @@ export async function postAsAgent(
   let reasoning = refs ? takeCites(cleanModelText(reply.reasoning), refs, { cite: false }).text : cleanModelText(reply.reasoning);
   const searched = refs && Array.isArray(reply.queries) ? reply.queries.map((q) => (typeof q === "string" ? takeCites(q, refs, { cite: false }).text : q)) : reply.queries;
   // In a group nothing is a proposal, and no block of one is shown; nor in an acknowledgement.
-  const proposal = own && !ack ? parseProposalBlock(said.text) : null;
+  // Its 关于你 only with memory on, its 称呼 only while the owner has none (persona.ts `parseProposalBlock`; prompt.ts `proposalFormat`).
+  const proposal = own && !ack ? parseProposalBlock(said.text, { about: agent.memory, call: agent.ownerAppellation === null }) : null;
   const proposalId = proposal ? randomUUID() : null;
   /**
    * What is kept of the text `p`, step by step: in a group and in an acknowledgement no block; its proposal's block taken

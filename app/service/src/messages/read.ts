@@ -114,6 +114,9 @@ interface ProposalRow {
   persona: string;
   intro: string | null;
   field: string | null;
+  appellation: string | null;
+  /** Its 关于你: null when it names none, or the Agent's memory is off now (then it is not offered: memory/about.ts). */
+  about: string[] | null;
   /** Open, but the Agent's persona has moved past the version it was made against. */
   stale: boolean;
 }
@@ -132,7 +135,7 @@ async function proposalsOf(q: Queryable, msgs: StoredMessage[]): Promise<Map<str
   const ids = [...new Set(msgs.map(proposalIdOf).filter((id): id is string => id !== null))];
   if (ids.length === 0) return new Map();
   const { rows } = await q.query<ProposalRow>(
-    `select pp.id, pp.message_id::text, p.owner_id, pp.status, pp.persona, pp.intro, pp.field,
+    `select pp.id, pp.message_id::text, p.owner_id, pp.status, pp.persona, pp.intro, pp.field, pp.appellation, case when a.memory then pp.about end as about,
             (pp.status = 'open' and pp.base_persona_version <> a.persona_version) as stale
        from persona_proposals pp
        join agents a on a.principal_id = pp.agent_id
@@ -150,6 +153,8 @@ function toWireProposal(r: ProposalRow): WireProposal {
     persona: r.persona,
     ...(r.intro === null ? {} : { intro: r.intro }),
     ...(r.field === null ? {} : { field: r.field }),
+    ...(r.appellation === null ? {} : { appellation: r.appellation }),
+    ...(r.about === null || r.about.length === 0 ? {} : { about: r.about }),
   };
 }
 

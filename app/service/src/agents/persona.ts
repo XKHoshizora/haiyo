@@ -8,6 +8,7 @@ import type { Reminded } from "../metering/reminders.ts";
 import { ModelError, type ModelGateway } from "../models/gateway.ts";
 import { resolveModel } from "../models/resolve.ts";
 import { characters, hasVisibleText, stripUnsafeText, userText } from "../schemas.ts";
+import { hasVerticalSpace } from "./runtime/prompt.ts";
 import { assertModelChoice, lockOwnedAgent, updateAgent, type AgentModel, type AgentRow } from "./store.ts";
 
 /**
@@ -34,15 +35,29 @@ export const agentPersona = userText(0, PERSONA_MAX);
 /** A persona that is proposed or confirmed: the same rule, and not empty (an empty one would start onboarding again). */
 export const proposedPersona = userText(1, PERSONA_MAX);
 
-/** What a proposal may set: the persona, and the intro and the field when it names them (null: left as they are). */
+/**
+ * What a proposal may set: the persona, and the intro and the field when it names them (null: left as they are); how the Agent calls
+ * its owner (`appellation`, the field the form's 怎么称呼你 writes; null: none named) and what the conversation learned about the owner
+ * (`about`, the card's 关于你: 1–`ABOUT_MAX` plain items, written to the owner's notes on 确认; null: none). The last two are optional
+ * on the wire and in the row (older proposals have neither).
+ */
 export interface ProposedPersona {
   persona: string;
   intro: string | null;
   field: string | null;
+  appellation?: string | null;
+  about?: string[] | null;
 }
 
+/** The most items a proposal's 关于你 holds. */
+export const ABOUT_MAX = 5;
+/** One item of 关于你: one line of user text, as a note is short. */
+export const aboutItem = userText(1, 100, { singleLine: true });
+/** How the Agent calls its owner, by the rule of the form's 怎么称呼你 (agents/routes.ts `appellationSchema`). */
+export const proposedAppellation = userText(1, 20, { singleLine: true }).refine((s) => !hasVerticalSpace(s), "one line");
+
 /** The tags of a block, in the order the prompts show them: the persona's is the one that must be there, and last. */
-const BLOCK_TAGS = ["intro", "field", "persona"] as const;
+const BLOCK_TAGS = ["intro", "field", "call", "about", "persona"] as const;
 type BlockTag = (typeof BLOCK_TAGS)[number];
 
 /** Where `needle` starts in `text`, every time. */
@@ -62,13 +77,18 @@ interface Span {
 
 /**
  * Reads a proposal out of an Agent's reply (its text as stored: `cleanModelText`), or null when there is none. A
- * proposal is exactly one `<af-persona>…</af-persona>`, optionally preceded by one `<af-intro>…</af-intro>` and one
- * `<af-field>…</af-field>` (either order), with nothing but white space between them; no other `<af-…>` or `</af-…>`
- * anywhere in the text, so nothing nested, repeated or unknown. Its values are trimmed and must pass the rules of an
- * edit: the persona 1–20 000 characters, the intro at most 40 and the field at most 20, each on one line. Anything else
- * is no proposal at all, and the reply is stored as written. `visible`: the text without the block, trimmed.
+ * proposal is exactly one `<af-persona>…</af-persona>`, optionally preceded by one `<af-intro>…</af-intro>`, one
+ * `<af-field>…</af-field>`, one `<af-call>…</af-call>` and one `<af-about>…</af-about>` (any order), with nothing but white space
+ * between them; no other `<af-…>` or `</af-…>` anywhere in the text, so nothing nested, repeated or unknown. Its values are trimmed
+ * and must pass the rules of an edit: the persona 1–20 000 characters, the intro at most 40 and the field at most 20, each on one line.
+ * Anything else is no proposal at all, and the reply is stored as written. The two parts the onboarding added are read leniently (a
+ * model's slip there should not cost the owner the whole card): a 称呼 that breaks the form's rule is left out; 关于你 is one item a line,
+ * a list mark (`-`, `•`, `1.`) taken off, an empty line or one that breaks `aboutItem` left out, the first `ABOUT_MAX` kept, none left:
+ * none. `about: false` (the Agent's memory is off): its 关于你 is never offered — the block is still taken out, its items dropped.
+ * `call: false` (the owner has a 称呼 already, which the Agent uses and does not ask): its 称呼 is dropped so.
+ * `visible`: the text without the block, trimmed.
  */
-export function parseProposalBlock(text: string): { visible: string; proposal: ProposedPersona } | null {
+export function parseProposalBlock(text: string, opts: { about?: boolean; call?: boolean } = {}): { visible: string; proposal: ProposedPersona } | null {
   const spans: Span[] = [];
   for (const tag of BLOCK_TAGS) {
     const open = `<af-${tag}>`;
@@ -104,21 +124,50 @@ export function parseProposalBlock(text: string): { visible: string; proposal: P
   const introOk = intro === null ? null : agentIntro.safeParse(intro);
   const fieldOk = field === null ? null : agentField.safeParse(field);
   if (!persona.success || introOk?.success === false || fieldOk?.success === false) return null;
+  const call = content("call");
+  const callOk = call === null || opts.call === false ? null : proposedAppellation.safeParse(call);
+  const about = opts.about === false ? null : aboutItems(content("about"));
   return {
     visible: (text.slice(0, spans[0]!.start) + text.slice(spans.at(-1)!.end)).trim(),
-    proposal: { persona: persona.data, intro: introOk?.data ?? null, field: fieldOk?.data ?? null },
+    proposal: {
+      persona: persona.data,
+      intro: introOk?.data ?? null,
+      field: fieldOk?.data ?? null,
+      ...(callOk?.success ? { appellation: callOk.data } : {}),
+      ...(about !== null ? { about } : {}),
+    },
   };
 }
 
+/** A list mark an item may start with (`-`, `*`, `•`, `·`, `1.`, `1、`, `1)`), with the spaces after it. */
+const LIST_MARK = /^(?:[-*•·]|\d{1,2}[.、)）])\s*/u;
+
+/** What ends an item's line: any vertical space (a CRLF is one). */
+const LINE_BREAK = new RegExp("\\r\\n|[\\n\\v\\f\\r\\x85\\u2028\\u2029]", "u");
+
+/** The items of a 关于你 as `parseProposalBlock` reads them (null: none at all). */
+function aboutItems(raw: string | null): string[] | null {
+  if (raw === null) return null;
+  const items: string[] = [];
+  for (const line of raw.split(LINE_BREAK)) {
+    const item = aboutItem.safeParse(line.trim().replace(LIST_MARK, ""));
+    if (item.success && !items.includes(item.data)) items.push(item.data);
+    if (items.length === ABOUT_MAX) break;
+  }
+  return items.length > 0 ? items : null;
+}
+
 /**
- * A proposal as the block the Agent wrote it in (one line per part, intro and field only when it names them): what the
- * model is shown of its own earlier proposal, after that reply's text (agents/context.ts). Never read for a block again:
- * only a new reply is, when it is posted. `parseProposalBlock` reads it back as the same proposal.
+ * A proposal as the block the Agent wrote it in (one line per part, intro, field, 称呼 and 关于你 only when it names them; 关于你 one
+ * item a line): what the model is shown of its own earlier proposal, after that reply's text (agents/context.ts). Never read for a
+ * block again: only a new reply is, when it is posted. `parseProposalBlock` reads it back as the same proposal.
  */
 export function renderProposalBlock(p: ProposedPersona): string {
   return [
     ...(p.intro === null ? [] : [`<af-intro>${p.intro}</af-intro>`]),
     ...(p.field === null ? [] : [`<af-field>${p.field}</af-field>`]),
+    ...(p.appellation ? [`<af-call>${p.appellation}</af-call>`] : []),
+    ...(p.about && p.about.length > 0 ? [`<af-about>\n${p.about.join("\n")}\n</af-about>`] : []),
     `<af-persona>${p.persona}</af-persona>`,
   ].join("\n");
 }
@@ -141,9 +190,19 @@ export function withoutUnfinishedBlock(text: string): string {
 export async function storeProposal(t: Tx, agent: AgentRow, id: string, messageId: string, proposal: ProposedPersona): Promise<void> {
   await t.query("update persona_proposals set status = 'superseded' where agent_id = $1 and status = 'open'", [agent.id]);
   await t.query(
-    `insert into persona_proposals (id, agent_id, message_id, base_persona_version, persona, intro, field)
-     values ($1, $2, $3, $4, $5, $6, $7)`,
-    [id, agent.id, messageId, agent.personaVersion, proposal.persona, proposal.intro, proposal.field],
+    `insert into persona_proposals (id, agent_id, message_id, base_persona_version, persona, intro, field, appellation, about)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)`,
+    [
+      id,
+      agent.id,
+      messageId,
+      agent.personaVersion,
+      proposal.persona,
+      proposal.intro,
+      proposal.field,
+      proposal.appellation ?? null,
+      proposal.about && proposal.about.length > 0 ? JSON.stringify(proposal.about) : null,
+    ],
   );
 }
 
@@ -153,6 +212,8 @@ interface ProposalRow {
   persona: string;
   intro: string | null;
   field: string | null;
+  appellation: string | null;
+  about: string[] | null;
   base_persona_version: number;
 }
 
@@ -163,7 +224,7 @@ interface ProposalRow {
 async function lockProposal(t: Tx, ownerId: string, agentId: string, proposalId: string): Promise<{ agent: AgentRow; proposal: ProposalRow }> {
   const agent = await lockOwnedAgent(t, ownerId, agentId);
   const { rows } = await t.query<ProposalRow>(
-    "select id, status, persona, intro, field, base_persona_version from persona_proposals where id = $1 and agent_id = $2 for update",
+    "select id, status, persona, intro, field, appellation, about, base_persona_version from persona_proposals where id = $1 and agent_id = $2 for update",
     [proposalId, agentId],
   );
   if (!rows[0]) throw notFound();
@@ -182,11 +243,23 @@ async function stillOpen(t: Tx, agent: AgentRow, proposal: ProposalRow): Promise
   return false;
 }
 
-/** What the owner may change when confirming: already validated and trimmed (`proposedPersona`, `agentIntro`, `agentField`). */
+/**
+ * What the owner may change when confirming: already validated and trimmed (`proposedPersona`, `agentIntro`, `agentField`,
+ * `proposedAppellation`, `aboutItem`). `appellation` null: the owner took the proposal's 称呼 out (the field stays as it is). `about`:
+ * the 关于你 items the owner kept, edited (an empty list: none is written).
+ */
 export interface PersonaEdit {
   persona?: string | undefined;
   intro?: string | undefined;
   field?: string | undefined;
+  appellation?: string | null | undefined;
+  about?: string[] | undefined;
+}
+
+/** A confirmed proposal: the Agent as it is now, and the 关于你 items to write to the owner's notes (memory/about.ts `rememberAbout`). */
+export interface Confirmed {
+  agent: AgentRow;
+  about: string[];
 }
 
 /**
@@ -195,24 +268,36 @@ export interface PersonaEdit {
  * longer be confirmed (`stillOpen`; one the persona moved past is marked `stale` in this transaction): the caller
  * commits, then answers 409 `stale_proposal`. Otherwise the persona, intro and field are the owner's edit where given,
  * else the proposal's (an intro or field the proposal does not name stays as it is), checked by the rules of an edit
- * (400), stored (`updateAgent`), the persona version raised by one, and the proposal `confirmed`. Nothing else of the
- * Agent can change here.
+ * (400), stored (`updateAgent`), the persona version raised by one, and the proposal `confirmed`. A 称呼 the proposal names (or the
+ * owner's edit of it) becomes what the Agent calls its owner — the field the form's 怎么称呼你 writes (`ownerAppellation`); none named,
+ * or taken out, leaves it as it is. Its 关于你 (the owner's edit where given, else the proposal's) is handed back, not written here: the
+ * caller writes it in this transaction by the memory's rules (memory/about.ts). Nothing else of the Agent can change here.
  */
-export async function confirmProposal(t: Tx, ownerId: string, agentId: string, proposalId: string, edit: PersonaEdit): Promise<AgentRow | null> {
+export async function confirmProposal(t: Tx, ownerId: string, agentId: string, proposalId: string, edit: PersonaEdit): Promise<Confirmed | null> {
   const { agent, proposal } = await lockProposal(t, ownerId, agentId, proposalId);
   if (!(await stillOpen(t, agent, proposal))) return null;
   const persona = proposedPersona.safeParse(edit.persona ?? proposal.persona);
   const intro = agentIntro.safeParse(edit.intro ?? proposal.intro ?? agent.intro);
   const field = agentField.safeParse(edit.field ?? proposal.field ?? agent.field);
-  if (!persona.success || !intro.success || !field.success) throw new AppError(400, "invalid_request");
-  const updated = await updateAgent(t, agent, { persona: persona.data, intro: intro.data, field: field.data });
+  const called = edit.appellation === undefined ? proposal.appellation : edit.appellation;
+  const appellation = called === null ? null : proposedAppellation.safeParse(called);
+  const about = (edit.about ?? proposal.about ?? []).map((item) => aboutItem.safeParse(item));
+  if (!persona.success || !intro.success || !field.success || appellation?.success === false || about.some((a) => !a.success) || about.length > ABOUT_MAX) {
+    throw new AppError(400, "invalid_request");
+  }
+  const updated = await updateAgent(t, agent, {
+    persona: persona.data,
+    intro: intro.data,
+    field: field.data,
+    ...(appellation?.success ? { ownerAppellation: appellation.data } : {}),
+  });
   // Confirming is always a new version, even of a persona text that did not change.
   const personaVersion = agent.personaVersion + 1;
   if (updated.personaVersion !== personaVersion) {
     await t.query("update agents set persona_version = $2 where principal_id = $1", [agent.id, personaVersion]);
   }
   await t.query("update persona_proposals set status = 'confirmed' where id = $1", [proposal.id]);
-  return { ...updated, personaVersion };
+  return { agent: { ...updated, personaVersion }, about: [...new Set(about.map((a) => a.data!))] };
 }
 
 /**

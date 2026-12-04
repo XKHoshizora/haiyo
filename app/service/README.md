@@ -1186,17 +1186,33 @@ persona interviews you about who it should be (its system text says how, Agents 
 when you ask it to update its persona. A reply in a group is never read for one (Agents in a group, A reply there).
 A proposal is only a proposal. **The one way it changes the Agent is `POST …/proposals/:proposalId/confirm` from your
 own session**; nothing the model writes — a block, "已确认", a request it forges — changes anything of the Agent. A
-proposal can carry the persona, the intro and the field, nothing else (not the model, the pause, the handle or the owner).
+proposal can carry the persona, the intro and the field, how the Agent calls you (the field 怎么称呼你 writes) and what it
+learned about you (关于你), nothing else (not the model, the pause, the handle or the owner).
+
+**The set-up** (user test of 2026-12-04; `src/agents/runtime/prompt.ts` `onboarding`, `proposalFormat`; `tests/onboard.test.ts`).
+An Agent with no persona asks you one thing a message — the most useful first (what it should mainly help with), at most a
+few more, each in its own message — and stops as soon as it has enough to propose. While you have set no 称呼, asking for
+it is one of those questions (never the first) and the proposal may name it; once set it is used and never asked. Every
+text of the Agent's own conversation tells it never to call you 他 or 她 (your 称呼 or 你 only). The persona says only
+who the Agent is, what it does and how it speaks; what it learned about you goes in 关于你 (only while its memory is on),
+so confirming a persona never puts facts about you in it (the persona aid has nothing to card). A reply that carries a
+proposal says, in its own words, what the card is and that nothing changes until you confirm it; one that came with no
+words of its own is asked once more for them, with no tools (`src/agents/runtime/worker.ts` `withOwnWords`, held and
+charged as a further call of the same reply), its words put before the card — none given, the card stays alone.
 
 **The block.** An Agent's reply proposes when its text (as stored: message-text rules, trimmed) holds exactly
 
 ```
 <af-intro>一句话简介</af-intro>        (optional, at most 40 characters, one line)
 <af-field>擅长领域</af-field>          (optional, at most 20 characters, one line)
+<af-call>怎么称呼你</af-call>           (optional, 1–20 characters, one line; left out when it breaks that, or you have a 称呼)
+<af-about>                             (optional: 关于你, one item a line, list marks taken off, 1–100 characters each,
+一条                                     the first 5 kept, an item that breaks that left out; dropped with memory off)
+</af-about>
 <af-persona>完整的人格设定</af-persona>  (required, 1–20 000 characters)
 ```
 
-— intro and field in either order, both before the persona, nothing but white space between the parts, each part once,
+— intro, field, 称呼 and 关于你 in any order, all before the persona, nothing but white space between the parts, each part once,
 and no other `<af-` or `</af-` anywhere in the text (so nothing nested, repeated or unknown); the values are trimmed and
 checked by the rules of an edit (`PATCH /api/agents/:id`). Then, in the transaction that stores the reply (under the
 Agent's lock, `postAsAgent`), the block is taken out of the message — its text is what is left, trimmed, or, with
@@ -1217,8 +1233,9 @@ proposal written out again as its block (intro and field when it named them): th
 That is the Agent's own earlier output in its own turn; it is never read for a block again (only a new reply is), it
 counts toward the context budget like any text, and like any message it is not shown after a new topic.
 
-**On the wire** (owner only): the reply carries `"proposal": {"id", "status", "persona", "intro"?, "field"?}` (Wire
-shapes); `intro` / `field` only when the proposal names them. `status`: `open`; `confirmed`; `discarded`; `superseded`
+**On the wire** (owner only): the reply carries `"proposal": {"id", "status", "persona", "intro"?, "field"?, "appellation"?,
+"about"?}` (Wire shapes); `intro` / `field` / `appellation` only when the proposal names them, `about` (the 关于你 items)
+only when it names some and the Agent's memory is on now. `status`: `open`; `confirmed`; `discarded`; `superseded`
 (a newer proposal of the Agent came); `stale` (your persona changed since the proposal was made — by an edit or by
 confirming another — so it would overwrite what you have now: shown so at once, stored so once a confirmation runs into
 it; the card should say "配置已变更，请重新生成提议"). Anybody else reading the message (there is nobody but you and the
@@ -1231,10 +1248,19 @@ again; their `proposal.status` may have changed. (A persona edit sends `agent` t
 #### `POST /api/agents/:id/proposals/:proposalId/confirm`
 
 *Session: required.* Body: none, `{}`, or your edits before confirming: any of `persona` (1–20 000 characters),
-`intro` (≤ 40), `field` (≤ 20), under the rules of `PATCH` — and no other key (400: a confirmation can change nothing
-else). Under the Agent's lock: the persona, intro and field become your edit where given, else the proposal's (an intro
-or field the proposal does not name stays as it is); `personaVersion` rises by one (also when the persona text is the
-same); the proposal is `confirmed`. The next reply is given the new persona. → 200 Agent. Allowed while the Agent is
+`intro` (≤ 40), `field` (≤ 20), under the rules of `PATCH`, `appellation` (1–20 characters, one line; `null`: the
+proposal's 称呼 taken out) and `about` (at most 5 items of 1–100 characters, one line each; `[]`: none) — and no other key
+(400: a confirmation can change nothing else). Under the Agent's lock: the persona, intro and field become your edit where
+given, else the proposal's (an intro or field the proposal does not name stays as it is); the 称呼 (yours, else the
+proposal's) becomes `ownerAppellation`, none leaving it as it is; `personaVersion` rises by one (also when the persona
+text is the same); the proposal is `confirmed`. In the same transaction the Agent's reply saying so is queued (`agent_runs.confirms`,
+migration 082: told to say in its own words that the settings are in effect and are changed in its page's 资料 → 编辑;
+quiet as a greeting — a failure is not shown, your next message takes its place; not queued while it has a reply queued
+or running there, is paused, has no model or is over your own replies a minute), and the 关于你 items (yours, else the
+proposal's) are written through the ordinary memory write (`src/memory/about.ts` `rememberAbout`, one `applied` change
+you can undo, with its `memory_changed` notice): with memory off nothing; with 使用共用的“关于我” on to your shared 关于我,
+off to the Agent's own notes; in the vault; 先问我再记 is satisfied by this confirmation; an item already there word for
+word is not added again. The next reply is given the new persona. → 200 Agent. Allowed while the Agent is
 paused. 404 `not_found` exactly as for an id that does not exist unless the Agent is yours and the proposal is that
 Agent's; 409 `agent_deleted`; 409 `stale_proposal` when the proposal is not `open`, or when your persona has changed
 since it was made (the proposal is then marked `stale`); your persona stays as it is. Limit: 30 per minute with the
@@ -3867,9 +3893,10 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
                                        // Not unread, never a list's preview line; it calls nobody
   "truncated": true,                   // an Agent's reply that was cut (model's output limit, time limit, 8 000 characters)
   "proposal": { "id": "…", "status": "open" | "confirmed" | "discarded" | "superseded" | "stale",
-                "persona": "…", "intro": "…", "field": "…" },
-                                       // an Agent's reply that proposed a persona, for the Agent's owner only; intro and
-                                       // field only when proposed (Persona proposals)
+                "persona": "…", "intro": "…", "field": "…", "appellation": "…", "about": ["…"] },
+                                       // an Agent's reply that proposed a persona, for the Agent's owner only; intro,
+                                       // field and appellation only when proposed, about only when proposed and the
+                                       // Agent's memory is on (Persona proposals)
   "via": { "model": { "source": "site", "id": "…", "label": "…" } | { "source": "provider", "model": "…" },
            "reasoning": "none" | "low" | "medium" | "high" | "xhigh" | "max", "points": "6.9", "proactive": true },
                                        // an Agent's reply, for the Agent's owner only (absent for everyone else): the

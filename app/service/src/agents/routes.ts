@@ -18,9 +18,10 @@ import { agentName, userText, uuidParam } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
 import { pushWhispers } from "../whispers/routes.ts";
 import { expireOfAgent } from "../whispers/store.ts";
-import { createAgent, resetTopic } from "./conversation.ts";
+import { rememberAbout } from "../memory/about.ts";
+import { createAgent, queueConfirmation, resetTopic } from "./conversation.ts";
 import { leaveGroupsOfDeleted } from "./group-leave.ts";
-import { agentField, agentIntro, agentPersona, confirmProposal, discardProposal, draftPersona, proposedPersona } from "./persona.ts";
+import { aboutItem, ABOUT_MAX, agentField, agentIntro, agentPersona, confirmProposal, discardProposal, draftPersona, proposedPersona } from "./persona.ts";
 import { endWhatPauseMissed, interruptRuns } from "./runs.ts";
 import { hasVerticalSpace } from "./runtime/prompt.ts";
 import {
@@ -564,17 +565,35 @@ export function registerAgentRoutes(
       schema: {
         params: proposalParams,
         querystring: empty,
-        body: z.strictObject({ persona: proposedPersona.optional(), intro: intro.optional(), field: field.optional() }).nullish(),
+        body: z
+          .strictObject({
+            persona: proposedPersona.optional(),
+            intro: intro.optional(),
+            field: field.optional(),
+            appellation: appellationSchema.nullable().optional(),
+            about: z.array(aboutItem).max(ABOUT_MAX).optional(),
+          })
+          .nullish(),
         response: { 200: agentView },
       },
     },
     async (req) => {
       const me = await requirePrincipal(req);
       await writeLimit(req, me.id);
-      const confirmed = await db.tx((t) => confirmProposal(t, me.id, req.params.id, req.params.proposalId, req.body ?? {}));
-      if (!confirmed) throw staleProposal();
-      app.realtime.pushAgentChanged(me.id, confirmed.id);
-      return viewOf(confirmed);
+      // In one transaction: the Agent changed, its confirmation reply queued (before the account is locked: the lock order), then the
+      // card's 关于你 written to the notes as its switches say (memory/about.ts).
+      const done = await db.tx(async (t) => {
+        const confirmed = await confirmProposal(t, me.id, req.params.id, req.params.proposalId, req.body ?? {});
+        if (!confirmed) return null;
+        const said = await queueConfirmation(t, confirmed.agent, config);
+        const notice = await rememberAbout(t, confirmed.agent, confirmed.about, config);
+        return { agent: confirmed.agent, said, notice };
+      });
+      if (!done) throw staleProposal();
+      if (done.notice) conversations.publish({ messages: [done.notice], conversations: [] }, req.log);
+      app.realtime.pushAgentChanged(me.id, done.agent.id);
+      if (done.said) app.agentPort.announce(done.said);
+      return viewOf(done.agent);
     },
   );
 
