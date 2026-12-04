@@ -569,7 +569,8 @@ describe("replies learn their model's ratio; what they are held at does not depe
       gateway.reply("好的。", { usage: { inputTokens: reported, outputTokens: 3 } });
       await app.agentWorker.runOnce();
       const run = await runOf(agent.conversationId);
-      const key = `provider:${provider.id}:same-model`;
+      // Keyed by the interface too (design 2026-12-04 §8): the provider's one, OpenAI Chat.
+      const key = `provider:${provider.id}:openai_chat:same-model`;
       expect(run.ratio_key).toBe(key);
       expect(run.input_estimate).toBeGreaterThanOrEqual(200);
       return { owner, agent, provider, key, sample: Math.min(2, Math.max(0.8, reported / run.input_estimate!)) };

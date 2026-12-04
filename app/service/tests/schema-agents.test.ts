@@ -31,9 +31,12 @@ describe("agent, provider, metering and run tables", () => {
   }
 
   async function provider(owner: string, name = "mine"): Promise<string> {
+    // One interface, OpenAI Chat, at https://api.example.test/v1 (migration 083's shape: a main address and its interface).
     const { rows } = await db.query<{ id: string }>(
-      `insert into providers (owner_id, name, protocol, base_url, key_cipher, key_last4)
-       values ($1, $2, 'openai_chat', 'https://api.example.test/v1', '\\x00', 'abcd') returning id`,
+      `with p as (insert into providers (owner_id, name, base_url, key_cipher, key_last4)
+                  values ($1, $2, 'https://api.example.test', '\\x00', 'abcd') returning id),
+            e as (insert into provider_endpoints (provider_id, protocol) select id, 'openai_chat' from p)
+       select id from p`,
       [owner, name],
     );
     return rows[0]!.id;
@@ -230,15 +233,12 @@ describe("agent, provider, metering and run tables", () => {
     const prov = await provider(owner);
     await rejectedWith(
       UNIQUE_VIOLATION,
-      `insert into providers (owner_id, name, protocol, base_url, key_cipher, key_last4) values ($1, 'mine', 'gemini', 'https://x.test', '\\x00', 'abcd')`,
+      `insert into providers (owner_id, name, base_url, key_cipher, key_last4) values ($1, 'mine', 'https://x.test', '\\x00', 'abcd')`,
       [owner],
     );
     await provider(other); // same name, other owner: fine
-    await rejectedWith(
-      CHECK_VIOLATION,
-      `insert into providers (owner_id, name, protocol, base_url, key_cipher, key_last4) values ($1, 'odd', 'smoke_signal', 'https://x.test', '\\x00', 'abcd')`,
-      [owner],
-    );
+    // An interface is one of the four (since 083 a provider's interfaces are rows of provider_endpoints).
+    await rejectedWith(CHECK_VIOLATION, `insert into provider_endpoints (provider_id, protocol) values ($1, 'smoke_signal')`, [prov]);
     const agent = await agentPrincipal(owner, "bot_c");
     await db.query(`insert into agents (principal_id, model_source, provider_id, provider_model) values ($1, 'provider', $2, 'm')`, [agent, prov]);
     await rejectedWith(`${FOREIGN_KEY_VIOLATION}|23001`, `delete from providers where id = $1`, [prov]);

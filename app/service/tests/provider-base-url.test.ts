@@ -109,14 +109,15 @@ describe("the routes store what the rule says", () => {
     expect((await patch(chat.id, { baseUrl: "https://api.example.com/openai" })).json.baseUrl).toBe("https://api.example.com/openai/v1");
     expect((await patch(gemini.id, { baseUrl: "https://api.example.com/google" })).json.baseUrl).toBe("https://api.example.com/google/v1beta");
     expect((await patch(gemini.id, { baseUrl: "https://api.example.com/google#" })).json.baseUrl).toBe("https://api.example.com/google");
-    expect(await patch(chat.id, { baseUrl: "https://other.example.com" })).toEqual({ status: 400, json: { error: "invalid_request" } });
+    expect(await patch(chat.id, { baseUrl: "https://other.example.com" })).toEqual({ status: 400, json: { error: "key_required" } });
     expect((await patch(chat.id, { baseUrl: "https://other.example.com", apiKey: "sk-test-another-0001" })).json.baseUrl).toBe("https://other.example.com/v1");
     expect((await patch(chat.id, { baseUrl: "#" })).status).toBe(400);
   });
 
   it("a provider stored before the rule keeps its address: nothing rewrites it, and an edit without baseUrl leaves it", async () => {
     const { owner, res } = await create({ baseUrl: "https://api.example.com/v1" });
-    await db.query("update providers set base_url = 'https://api.deepseek.com' where id = $1", [res.json.id]);
+    // Such a row as migration 083 left it: its URL is the main address, used as typed, and its key is for that origin.
+    await db.query("update providers set base_url = 'https://api.deepseek.com', base_as_typed = true, key_origins = '{https://api.deepseek.com}' where id = $1", [res.json.id]);
     expect((await api(app, owner, "GET", "/api/providers")).json.providers[0].baseUrl).toBe("https://api.deepseek.com");
     expect((await api(app, owner, "PATCH", `/api/providers/${res.json.id}`, { name: "Renamed" })).json.baseUrl).toBe("https://api.deepseek.com");
   });

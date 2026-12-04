@@ -51,6 +51,9 @@ describe("creating and reading providers", () => {
       baseUrl: "https://api.example.com/v1",
       apiKey: "sk-live-abcdef-WXYZ1234",
       models: res.json.models,
+      // Its one interface, following its main address, and where the key may go (design 2026-12-04 §2).
+      interfaces: { baseUrl: "https://api.example.com", baseAsTyped: false, endpoints: [{ protocol: "openai_chat", baseUrl: null }] },
+      keyOrigins: ["https://api.example.com"],
     });
     const other = await signUp(app, "otto");
     expect(await loadProviderForCall(db, other.id, res.json.id, secret())).toBeNull();
@@ -189,7 +192,8 @@ describe("editing", () => {
     const before = await cipherOf();
     for (const baseUrl of ["https://other.example/v1", "https://api.example.com:8443/v1", "https://api.example.com.evil.test/v1", "https://203.0.113.9/v1"]) {
       for (const body of [{ baseUrl }, { baseUrl, name: "Moved" }, { baseUrl, models: [{ name: "m" }] }]) {
-        expect([body, await api(app, owner, "PATCH", `/api/providers/${p.id}`, body)]).toEqual([body, { status: 400, json: { error: "invalid_request" } }]);
+        // 接口地址换了域名，需要重新填写密钥 (design 2026-12-04 §2, §9).
+        expect([body, await api(app, owner, "PATCH", `/api/providers/${p.id}`, body)]).toEqual([body, { status: 400, json: { error: "key_required" } }]);
       }
     }
     expect((await api(app, owner, "GET", "/api/providers")).json.providers).toEqual([p]);
@@ -557,9 +561,14 @@ describe("what the catalogue knows of a saved model reaches its owner beside wha
     expect(await db.tx((t) => markToolsOff(t, owner.id, created.id, able[0]!))).toBe(true);
     const saved = await api(app, owner, "PATCH", `/api/providers/${created.id}`, { models: echo(page) });
     expect(saved.status).toBe(200);
-    // The failure found stays, shown as stored, with the catalogue's word beside it.
-    expect((await storedOf(created.id)).map((m) => [m.name, m.tools])).toEqual([[able[0], false], [able[1], undefined], ["house-blend", undefined]]);
-    expect(saved.json.models.map((m: Record<string, unknown>) => [m.tools, m.reportedTools])).toEqual([[false, true], [undefined, true], [undefined, undefined]]);
+    // The failure found stays, as learned on its interface (design 2026-12-04 §8); the view's `tools` is its owner's word only,
+    // with the catalogue's word beside it.
+    expect((await storedOf(created.id)).map((m) => [m.name, m.tools, m.learned])).toEqual([
+      [able[0], undefined, { openai_chat: { tools: false } }],
+      [able[1], undefined, undefined],
+      ["house-blend", undefined, undefined],
+    ]);
+    expect(saved.json.models.map((m: Record<string, unknown>) => [m.tools, m.reportedTools])).toEqual([[undefined, true], [undefined, true], [undefined, undefined]]);
   });
 
   it("a save that says nothing of a model's tools keeps what is stored: a page read while it said true does not undo a failure found later, and a stored false stays false", async () => {
@@ -573,10 +582,16 @@ describe("what the catalogue knows of a saved model reaches its owner beside wha
     const untouched = page.map((m) => ({ name: m.name, vision: true, pdf: m.pdf, reasoning: m.reasoning, contextTokens: m.contextTokens }));
     const saved = await api(app, owner, "PATCH", `/api/providers/${created.id}`, { models: untouched });
     expect(saved.status).toBe(200);
-    expect((await storedOf(created.id)).map((m) => [m.vision, m.tools])).toEqual([[true, false], [true, false], [true, true]]);
+    // Its owner's words stay as they were; the failure found stays as learned on its interface (design 2026-12-04 §8: the
+    // owner's word wins over it).
+    expect((await storedOf(created.id)).map((m) => [m.vision, m.tools, m.learned])).toEqual([
+      [true, true, { openai_chat: { tools: false } }],
+      [true, false, undefined],
+      [true, true, undefined],
+    ]);
     // A click is a word of its own: it is stored as sent.
     const clicked = await api(app, owner, "PATCH", `/api/providers/${created.id}`, { models: untouched.map((m, i) => (i === 1 ? { ...m, tools: true } : m)) });
-    expect(clicked.json.models.map((m: Record<string, unknown>) => m.tools)).toEqual([false, true, true]);
+    expect(clicked.json.models.map((m: Record<string, unknown>) => m.tools)).toEqual([true, true, true]);
   });
 
   it("a name that only starts with a known model's id is reported nothing: not reportedTools, not what it takes and answers with", async () => {
@@ -751,8 +766,11 @@ describe("an Agent's provider model", () => {
     const insert = async (name: string, models: string) =>
       (
         await db.query<{ id: string }>(
-          `insert into providers (owner_id, name, protocol, base_url, key_cipher, key_last4, models)
-           values ($1, $2, 'openai_chat', 'https://api.example.com/v1', '\\x00', 'abcd', $3::jsonb) returning id`,
+          // One interface, OpenAI Chat, at https://api.example.com/v1 (migration 083's shape).
+          `with p as (insert into providers (owner_id, name, base_url, key_cipher, key_last4, models)
+                      values ($1, $2, 'https://api.example.com', '\\x00', 'abcd', $3::jsonb) returning id),
+                e as (insert into provider_endpoints (provider_id, protocol) select id, 'openai_chat' from p)
+           select id from p`,
           [owner.id, name, models],
         )
       ).rows[0]!.id;

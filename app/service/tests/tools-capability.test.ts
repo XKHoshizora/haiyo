@@ -101,6 +101,11 @@ async function providerAgent(name: string, over: Record<string, unknown> = {}) {
 /** The provider's `models` as stored. */
 const storedModels = async (providerId: string) =>
   (await db.query<{ models: Array<Record<string, unknown>> }>("select models from providers where id = $1", [providerId])).rows[0]!.models;
+/**
+ * What was learned of a stored model through the provider's one interface, OpenAI Chat (design 2026-12-04 §8: what a reply
+ * finds is kept per interface, apart from its owner's own `tools`).
+ */
+const learnedTools = (m: Record<string, unknown>) => (m.learned as { openai_chat?: { tools?: boolean } } | undefined)?.openai_chat?.tools;
 const whispersOf = async (ownerId: string) =>
   (
     await db.query<{ conversation_id: string; agent_id: string; kind: string; body: unknown; status: string; after_seq: string }>(
@@ -157,16 +162,17 @@ describe("a provider's model: given tools until it is found unable, then marked 
     expect(refused.system).not.toContain(NO_TOOLS);
 
     const stored = await storedModels(providerId);
-    expect(stored.map((m) => [m.name, m.tools])).toEqual([
-      ["pm", false],
-      ["pm2", undefined],
+    expect(stored.map((m) => [m.name, m.tools, learnedTools(m)])).toEqual([
+      ["pm", undefined, false],
+      ["pm2", undefined, undefined],
     ]);
     expect(await whispersOf(owner.id)).toEqual([
       { conversation_id: own, agent_id: agent.id, kind: "tools_off", body: { text: TOOLS_OFF, actions: [] }, status: "open", after_seq: String(askSeq) },
     ]);
     const frame = await socket.next((e) => e.type === "whisper");
     expect(frame.whisper).toMatchObject({ conversationId: own, agentId: agent.id, afterSeq: askSeq, kind: "tools_off", text: TOOLS_OFF, actions: [], status: "open" });
-    expect(await wireModel(owner, providerId, "pm")).toMatchObject({ name: "pm", tools: false });
+    // What was learned is not its owner's word: the view's `tools` stays as its owner left it.
+    expect(await wireModel(owner, providerId, "pm")).not.toHaveProperty("tools");
     expect(await wireModel(owner, providerId, "pm2")).not.toHaveProperty("tools");
 
     // The next reply: no tools offered (the toolbox is not even asked), the sentence that it has none, an estimate
@@ -197,7 +203,7 @@ describe("a provider's model: given tools until it is found unable, then marked 
     await work();
     // The reply's last call (the tool phase ended at the second garbled call) and what it posted.
     expect(gateway.calls.at(-1)!.toolChoice).toBe("none");
-    expect((await storedModels(providerId)).find((m) => m.name === "pm")!.tools).toBe(false);
+    expect(learnedTools((await storedModels(providerId)).find((m) => m.name === "pm")!)).toBe(false);
     expect((await whispersOf(owner.id)).map((w) => [w.kind, w.body])).toEqual([["tools_off", { text: TOOLS_OFF, actions: [] }]]);
 
     await say(owner, own, "好。");
@@ -206,23 +212,23 @@ describe("a provider's model: given tools until it is found unable, then marked 
     plainCall(gateway.calls.at(-1)!);
   });
 
-  it("turned on again by its owner: an edit or a sync that does not name it keeps it off; `tools: true` offers them again, and a refusal then marks it and tells its owner again", async () => {
+  it("turned on again by its owner: an edit or a sync that does not name it keeps it off; `tools: true` offers them again and wins over what was learned (design 2026-12-04 §8), so a refusal then tells nobody again", async () => {
     const { owner, providerId, own } = await providerAgent("dov");
     await say(owner, own, "查一下。");
     gateway.refuseTools("直接答。");
     await work();
-    expect(await wireModel(owner, providerId, "pm")).toMatchObject({ tools: false });
+    expect(learnedTools((await storedModels(providerId)).find((m) => m.name === "pm")!)).toBe(false);
 
     // An edit of the list that says nothing of it (an older form) keeps what is stored, and so does 同步模型.
     const edited = await api(app, owner, "PATCH", `/api/providers/${providerId}`, { models: [{ name: "pm", vision: true }, { name: "pm2" }] });
     expect(edited.status).toBe(200);
-    expect(edited.json.models.find((m: { name: string }) => m.name === "pm")).toMatchObject({ vision: true, tools: false });
+    expect(edited.json.models.find((m: { name: string }) => m.name === "pm")).toMatchObject({ vision: true });
     const synced = await api(app, owner, "POST", `/api/providers/${providerId}/models/refresh`);
     expect(synced.status).toBe(200);
-    expect(synced.json.provider.models.map((m: { name: string; tools?: boolean }) => [m.name, m.tools])).toEqual([
-      ["pm", false],
-      ["pm2", undefined],
-      ["other", undefined],
+    expect((await storedModels(providerId)).map((m) => [m.name, m.tools, learnedTools(m)])).toEqual([
+      ["pm", undefined, false],
+      ["pm2", undefined, undefined],
+      ["other", undefined, undefined],
     ]);
     await say(owner, own, "再问。");
     gateway.reply("答。");
@@ -237,9 +243,14 @@ describe("a provider's model: given tools until it is found unable, then marked 
     gateway.refuseTools("还是不行，直接答。");
     await work();
     expect(gateway.calls.at(-1)!.tools).toEqual([SEARCH]);
-    // Found unable once more: off again, and its owner told again (they asked to try).
-    expect((await storedModels(providerId)).find((m) => m.name === "pm")!.tools).toBe(false);
-    expect(await whispersOf(owner.id)).toHaveLength(2);
+    // Found unable once more: what was learned says so already, and its owner's word stands — nothing is written, nobody is
+    // told again, and the next reply is offered them still.
+    expect((await storedModels(providerId)).map((m) => [m.name, m.tools, learnedTools(m)])[0]).toEqual(["pm", true, false]);
+    expect(await whispersOf(owner.id)).toHaveLength(1);
+    await say(owner, own, "再试一次。");
+    gateway.reply("好。");
+    await work();
+    expect(gateway.calls.at(-1)!.tools).toEqual([SEARCH]);
   });
 
   it("two replies finding it out at the same moment write it once and tell its owner once", async () => {
@@ -258,7 +269,7 @@ describe("a provider's model: given tools until it is found unable, then marked 
       runs.push(run!);
     }
     await Promise.all([port.toolsUnusable(runs[0]!, "refused"), port.toolsUnusable(runs[1]!, "garbled")]);
-    expect((await storedModels(providerId)).find((m) => m.name === "pm")!.tools).toBe(false);
+    expect(learnedTools((await storedModels(providerId)).find((m) => m.name === "pm")!)).toBe(false);
     expect(await whispersOf(owner.id)).toHaveLength(1);
     for (const run of runs) await port.release(run);
   });
@@ -294,9 +305,9 @@ describe("a provider's model: given tools until it is found unable, then marked 
     expect(await db.tx((t) => markToolsOff(t, owner.id, providerId, "nope"))).toBe(false);
     expect(await db.tx((t) => markToolsOff(t, stranger.id, providerId, "pm2"))).toBe(false);
     expect(await db.tx((t) => markToolsOff(t, owner.id, providerId, "pm"))).toBe(false);
-    expect((await storedModels(providerId)).map((m) => [m.name, m.tools])).toEqual([
-      ["pm", false],
-      ["pm2", undefined],
+    expect((await storedModels(providerId)).map((m) => [m.name, m.tools, learnedTools(m)])).toEqual([
+      ["pm", undefined, false],
+      ["pm2", undefined, undefined],
     ]);
   });
 
@@ -343,7 +354,7 @@ describe("a provider's model: given tools until it is found unable, then marked 
     expect(isRunEnd(await port.begin(run))).toBe(false);
     expect((await api(app, owner, "DELETE", `/api/conversations/${g}/members/${owner.id}`)).status).toBe(200);
     await port.toolsUnusable(run, "refused");
-    expect((await storedModels(providerId)).find((m) => m.name === "pm")!.tools).toBe(false);
+    expect(learnedTools((await storedModels(providerId)).find((m) => m.name === "pm")!)).toBe(false);
     expect(await whispersOf(owner.id)).toEqual([]);
     await port.release(run);
   });
@@ -376,11 +387,12 @@ describe("a provider's model found able: stored `tools: true` once, after a repl
     gateway.callTools([{ name: "search", input: { query: "店" } }]);
     gateway.reply("叫蜀香。");
     await work();
-    expect((await storedModels(providerId)).map((m) => [m.name, m.tools])).toEqual([
-      ["pm", true],
-      ["pm2", undefined],
+    expect((await storedModels(providerId)).map((m) => [m.name, m.tools, learnedTools(m)])).toEqual([
+      ["pm", undefined, true],
+      ["pm2", undefined, undefined],
     ]);
-    expect(await wireModel(owner, providerId, "pm")).toMatchObject({ name: "pm", tools: true });
+    // What was learned is not its owner's word: the view's `tools` stays as its owner left it.
+    expect(await wireModel(owner, providerId, "pm")).not.toHaveProperty("tools");
     expect(await wireModel(owner, providerId, "pm2")).not.toHaveProperty("tools");
     // A success is not news: no whisper, no frame.
     expect(await whispersOf(owner.id)).toEqual([]);
@@ -448,7 +460,7 @@ describe("a provider's model found able: stored `tools: true` once, after a repl
     ]);
     gateway.reply("我直接说吧。");
     await work();
-    expect((await storedModels(providerId)).find((m) => m.name === "pm")!.tools).toBe(false);
+    expect(learnedTools((await storedModels(providerId)).find((m) => m.name === "pm")!)).toBe(false);
     expect((await whispersOf(owner.id)).map((w) => w.kind)).toEqual(["tools_off"]);
   });
 
@@ -465,7 +477,11 @@ describe("a provider's model found able: stored `tools: true` once, after a repl
     expect(await db.tx((t) => markToolsOn(t, owner.id, providerId, "a"))).toBe(false);
     // A failure found afterwards still marks it off.
     expect(await db.tx((t) => markToolsOff(t, owner.id, providerId, "a"))).toBe(true);
-    expect((await storedModels(providerId)).map((m) => [m.name, m.tools])).toEqual([["a", false], ["off", false], ["on", true]]);
+    expect((await storedModels(providerId)).map((m) => [m.name, m.tools, learnedTools(m)])).toEqual([
+      ["a", undefined, false],
+      ["off", false, undefined],
+      ["on", true, undefined],
+    ]);
   });
 
   it("a site model's reply whose tool call ran changes nothing and logs no tool input or output", async () => {
