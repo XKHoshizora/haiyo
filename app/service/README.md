@@ -3646,7 +3646,9 @@ has every errands gate closed, as for a judge that does not answer: the ask answ
 **The ask** (`ask_agent`, offered to an Agent's reply in its own conversation to its owner's message, both switches on): it takes no
 argument; the service reads the recipient from the owner's own typed words. Its answers, each told by the Agent in its own words: `started`;
 `not_named`, `ambiguous` (with the candidates' handles, or none when there is nothing the owner may be shown), `whose` (a name of an Agent
-not yet dealt with); `not_asked` (the judgement found no request); `needs_approval` (a request to the other owner was made); `declined`;
+not yet dealt with); `person` (no Agent read, and the words name the owner's friend — a person, by display name or `@handle` — whom an
+errand cannot reach yet: the Agent offers one of that friend's Agents it could ask, at most three handles listed, or a draft for the owner
+to send; stored, counted `errand_ask_person`); `not_asked` (the judgement found no request); `needs_approval` (a request to the other owner was made); `declined`;
 `limit`; `in_thread` (the asking Agent is itself the target of an open thread: the owner is to say it there); `unavailable`, `too_often`,
 `busy`, `not_now` (not stored: a 重试 asks again). `busy` when a live thread on the pair is the asker's own or already posted; the reciprocal
 ask — the other owner's Agent asking back while an errand toward it has not been posted yet (`drafting`, `holding`) — answers `unavailable`,

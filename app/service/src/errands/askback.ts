@@ -46,6 +46,10 @@ export type RecordReason =
   // Fix round 4: a clarification naming a candidate no longer readable (B-iii); an ask-back whose record could not be read (B-ii).
   | "gone"
   | "unreadable"
+  // User test 2026-12-04 (errands/person.ts): no Agent read, the owner's friend (a person) named. Stored as a `not_named` row (079's outcome
+  // check is frozen) whose record has this reason and, as S, the friend's Agents the asking Agent could be sent to: the tool answers
+  // `person`, with their handles rendered now.
+  | "person"
   | null;
 
 export interface AskRecord {
