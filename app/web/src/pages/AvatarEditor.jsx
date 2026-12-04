@@ -4,8 +4,12 @@ import { useStore } from "../data/store.jsx";
 import { ME } from "../data/identities.js";
 import { Avatar, Btn } from "../ui/primitives.jsx";
 import { PICK_ACCEPT, pickProblem } from "../ui/avatarCrop.js";
+import { PICK_MAX_PIXEL, pickPhoto, shellOffers } from "../shell/bridge.js";
 import { AvatarDialog } from "./AvatarDialog.jsx";
 import { useAction } from "./useAction.js";
+
+/** What the line under the buttons says when the shell's picker failed: its answer came too late to open the file input, the next press does. */
+export const PICK_AGAIN = "没能打开相册，再点一次";
 
 /**
  * Pick a picture, adjust it in the 调整头像 dialog (`AvatarDialog`), and use what the dialog saves: a 512 × 512 crop, never
@@ -45,6 +49,9 @@ export function AvatarEditor({
   const rootRef = useRef(null);
   const browseRef = useRef(null);
   const [refocus, setRefocus] = useState(false);
+  const picking = useRef(false); // the shell's picker is open: a second press does nothing
+  const inputNext = useRef(false); // the shell's picker failed: the next press opens the file input
+  const alive = useRef(true);
   const holding = typeof onPick === "function";
 
   const discard = () => {
@@ -52,12 +59,13 @@ export function AvatarEditor({
     urlRef.current = null;
     setHeld(null);
   };
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
       if (urlRef.current) URL.revokeObjectURL(urlRef.current);
-    },
-    [],
-  );
+    };
+  }, []);
 
   // Focus goes to the first button only when it is enabled again (it is disabled while the removal was busy).
   useEffect(() => {
@@ -82,7 +90,11 @@ export function AvatarEditor({
   const choose = (event) => {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (!file) return;
+    if (file) consider(file);
+  };
+
+  /** A picked file (from the file input or the shell's picker): refused with a reason, or into the dialog. */
+  const consider = (file) => {
     const problem = pickProblem(file);
     setError(problem);
     // A refusal is shown twice: in the line under the buttons, which stays, and as a notice — on a phone the line is small and, coming
@@ -121,7 +133,34 @@ export function AvatarEditor({
       setRefocus(true); // the button that was pressed is gone: the first one takes the focus once nothing is busy
     }
   };
-  const browse = () => inputRef.current?.click();
+  // Inside our iOS shell that offers it, the shell shows the system's photo picker (one tap to choose; WebKit's own panel asks to confirm a
+  // single photo again on iOS 27). Its answer comes after the press's user activation has ended, so a failure cannot open the file input then:
+  // the line under the buttons says to press again, and that press opens the file input. Everywhere else: the file input, as always.
+  const browse = () => {
+    if (picking.current) return;
+    if (!inputNext.current && shellOffers("photo.pick")) {
+      pickFromShell();
+      return;
+    }
+    inputNext.current = false;
+    setError((e) => (e === PICK_AGAIN ? "" : e));
+    inputRef.current?.click();
+  };
+  const pickFromShell = async () => {
+    picking.current = true;
+    const result = await pickPhoto({ maxPixel: PICK_MAX_PIXEL });
+    picking.current = false;
+    if (!alive.current) return;
+    if (result.file) {
+      consider(result.file);
+      return;
+    }
+    if (!result.cancelled) {
+      inputNext.current = true;
+      setError(PICK_AGAIN);
+    }
+    browseRef.current?.focus();
+  };
 
   // The first button is one element in every state (its label changes), so the dialog's focus return always finds it. It is not
   // disabled while the dialog stores the avatar: the page is inert under the dialog then, and the dialog's own closing commit is
