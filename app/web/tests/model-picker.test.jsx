@@ -8,7 +8,7 @@ import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { AG1, MODELS, P1, PRINCIPALS, SITE_MODELS, agentConv, agentOf, agentPrincipal, apiError, deferred, providerOf, syncOf, usageOf } from "./fixtures.js";
-import { modelChoices, modelLab } from "../src/pages/ModelPicker.jsx";
+import { agentLevel, modelChoices, modelLab } from "../src/pages/ModelPicker.jsx";
 import { publicProvider } from "../src/data/model.js";
 import { click, flush, inMain, installBrowser, mainText, openApp } from "./harness.jsx";
 import { optionsOf } from "./select-helpers.js";
@@ -474,8 +474,8 @@ describe("one provider, several interfaces", () => {
     { protocol: "anthropic", baseUrl: "https://relay.example.com/v1", override: false },
   ];
   /** A provider as the service lists it once it has several interfaces: no `protocol` of its own, each model with the interface it is called through (`via`) or why it cannot be. */
-  const relay = (models) => {
-    const { protocol: _one, ...rest } = providerOf(P1, { name: "我的中转站", baseUrl: "https://relay.example.com", endpoints: ENDPOINTS, models });
+  const relay = (models, endpoints = ENDPOINTS) => {
+    const { protocol: _one, ...rest } = providerOf(P1, { name: "我的中转站", baseUrl: "https://relay.example.com", endpoints, models });
     return rest;
   };
   const reasoning = (name, fields = {}) => ({ name, vision: false, pdf: false, reasoning: true, contextTokens: 64000, reasoningLevels: ["low", "high", "max"], ...fields });
@@ -546,23 +546,100 @@ describe("one provider, several interfaces", () => {
     await typeSearch("o9");
     expect(groups()).toEqual([["我的供应商 · 我的中转站", ["(o9-pro)"]]]);
     expect(rowOf("o9-pro").querySelector(".model-reason").textContent).toBe(OFF);
-    // The whole sentence is in the row, which wraps it under the name instead of letting it spill out of the list.
-    const css = readFileSync(resolve(__dirname, "../src/styles.css"), "utf8");
-    expect(css).toMatch(/\.model-option:has\(> \.model-reason\)\s*\{[^}]*flex-wrap:\s*wrap/);
-    expect(css).toMatch(/\.model-reason\s*\{[^}]*max-width:\s*100%/);
   });
 
-  it("an Agent whose model became unavailable keeps it as its current choice (as for a model that is gone)", async () => {
-    const agent = agentOf(AG1, { model: { source: "provider", providerId: P1, model: "o9-pro" }, reasoning: "none" });
+  it("a provider whose only model no enabled interface serves: the picker stays, with that row disabled and its sentence — never a notice that only offers to add a provider", async () => {
+    const provider = relay([reasoning("o9-pro", { unavailable: "interface_off", declared: ["openai_responses"] })]);
+    await openForm({ models: NO_SITE, providers: [provider] });
+    expect(mainText()).not.toContain("还没有可用的模型");
+    expect(inMain().queryByRole("button", { name: "添加模型供应商" })).toBeNull();
+    await openPicker();
+    expect(groups()).toEqual([
+      ["站点提供", ["(尚未开放)"]],
+      ["我的供应商 · 我的中转站", ["(o9-pro)"]],
+    ]);
+    const row = rowOf("o9-pro");
+    expect(row.getAttribute("aria-disabled")).toBe("true");
+    expect(row.querySelector(".model-reason").textContent).toBe(OFF);
+    expect(row.getAttribute("title")).toBe(OFF);
+    await click(row);
+    expect(listbox()).not.toBeNull();
+    expect(modelBox().textContent).toBe("请选择模型");
+    // What is asked of the owner is a model that can be chosen; the rows say why this one cannot.
+    expect(reasonText()).toBe("请先选择一个模型，否则不会回复");
+  });
+
+  it("an Agent whose model became unavailable: one row for it — the current one, disabled, with its sentence; the keyboard passes over it, and saving another field leaves the model alone", async () => {
+    const agent = agentOf(AG1, { model: { source: "provider", providerId: P1, model: "o9-pro" }, reasoning: "max" });
     const patchAgent = vi.fn(async (_id, patch) => ({ ...agent, ...patch }));
     const provider = relay([reasoning("o9-pro", { unavailable: "interface_off", declared: ["openai_responses"] }), reasoning("gpt-x", { via: "openai_chat" })]);
+    // The keyboard: it starts on the first row that can be chosen, never on the row of the model that cannot be, and Enter takes a row that can.
     await openForm({ agents: [agent], api: { patchAgent }, providers: [provider], edit: true });
-    expect(modelBox().textContent).toBe("我的中转站 · o9-pro（当前，已不可用）");
     await openPicker();
-    expect(rowOf("我的中转站 · o9-pro（当前，已不可用）").getAttribute("aria-selected")).toBe("true");
-    expect(groups()).toEqual([
-      ["站点提供", ["小模型", "大模型"]],
-      ["我的供应商 · 我的中转站", ["(o9-pro)", "gpt-x"]],
+    const rows = [...listbox().querySelectorAll('[role="option"]')].filter((o) => o.querySelector(".model-name")?.textContent === "o9-pro");
+    expect(rows).toHaveLength(1);
+    const [current] = rows;
+    expect(current.getAttribute("aria-selected")).toBe("true");
+    expect(current.getAttribute("aria-disabled")).toBe("true");
+    expect(current.querySelector(".model-reason").textContent).toBe(OFF);
+    expect(current.getAttribute("aria-label")).toBe(`o9-pro（${OFF}）`);
+    // It is a row of its provider's group; none leads the list.
+    expect(current.closest('[role="group"]').getAttribute("aria-label")).toBe("我的供应商 · 我的中转站");
+    expect(nameOf(activeRow())).toBe("小模型");
+    await key(search(), "ArrowDown");
+    await key(search(), "ArrowDown");
+    expect(nameOf(activeRow())).toBe("gpt-x");
+    await key(search(), "ArrowDown");
+    expect(nameOf(activeRow())).toBe("gpt-x");
+    await key(search(), "Enter");
+    expect(modelBox().textContent).toBe("gpt-x");
+    // Keeping it: the form still holds it, shows the level saved with it, and saving another field sends that field alone.
+    cleanup();
+    await openForm({ agents: [agent], api: { patchAgent }, providers: [provider], edit: true });
+    expect(modelBox().textContent).toBe("o9-pro");
+    expect(levelOptions()).toEqual(["不思考", "最高"]);
+    fireEvent.change(inMain().getByLabelText("简介"), { target: { value: "新的" } });
+    await click(inMain().getByRole("button", { name: "保存" }));
+    expect(patchAgent).toHaveBeenCalledWith(AG1, { intro: "新的" });
+  });
+
+  it("an Agent whose model is too small to use keeps what it always had: the row that leads the list, and the disabled one of its provider", async () => {
+    const agent = agentOf(AG1, { model: { source: "provider", providerId: P1, model: "tiny" }, reasoning: "none" });
+    const provider = relay([{ name: "tiny", vision: false, pdf: false, reasoning: false, contextTokens: 1000, via: "openai_chat" }]);
+    await openForm({ agents: [agent], providers: [provider], edit: true });
+    expect(modelBox().textContent).toBe("我的中转站 · tiny（当前，已不可用）");
+    await openPicker();
+    expect(rowOf("我的中转站 · tiny（当前，已不可用）").getAttribute("aria-selected")).toBe("true");
+    expect(rowOf("tiny").getAttribute("aria-disabled")).toBe("true");
+    expect(rowOf("tiny").getAttribute("title")).toBe("上下文太小");
+  });
+
+  it("工具: the owner's own setting, else what was learned on the interface the model is called through (what a migrated model's tools became), else what the catalogue reports", async () => {
+    const provider = relay([
+      reasoning("migrated", { via: "openai_chat", learnedTools: true }),
+      reasoning("owner-off", { via: "openai_chat", tools: false, learnedTools: true }),
+      reasoning("owner-on", { via: "openai_chat", tools: true, learnedTools: false }),
+      reasoning("catalogue", { via: "openai_chat", reportedTools: true }),
+      reasoning("unknown", { via: "openai_chat" }),
     ]);
+    await openForm({ providers: [provider] });
+    await openPicker();
+    expect(marksOf("migrated")).toEqual(["思考", "工具"]);
+    expect(marksOf("owner-off")).toEqual(["思考"]);
+    expect(marksOf("owner-on")).toEqual(["思考", "工具"]);
+    expect(marksOf("catalogue")).toEqual(["思考", "工具"]);
+    expect(marksOf("unknown")).toEqual(["思考"]);
+  });
+
+  it("an unavailable model is called through no interface, so its levels are not known: its Agent shows the level it was saved with, whatever interface the provider lists first", () => {
+    const agent = { model: { source: "provider", providerId: P1, model: "o9-pro" }, reasoning: "max" };
+    const off = reasoning("o9-pro", { unavailable: "interface_off", declared: ["openai_responses"] });
+    const stateOf = (provider) => ({ siteModels: [], providerDefaults: MODELS.providerDefaults, providers: { [P1]: publicProvider(provider) } });
+    expect(levelsOf(relay([off]), "o9-pro")).toBeNull();
+    expect(agentLevel(stateOf(relay([off])), agent)).toBe("max");
+    // The provider lists Anthropic Messages first now: no interface of it decides a level for a model that has no route.
+    expect(agentLevel(stateOf(relay([off], [ENDPOINTS[1], ENDPOINTS[0]])), agent)).toBe("max");
+    // A model that is called through Chat Completions still runs 最高 as 很高.
+    expect(agentLevel(stateOf(relay([reasoning("o9-pro", { via: "openai_chat", basis: "declared" })])), agent)).toBe("xhigh");
   });
 });

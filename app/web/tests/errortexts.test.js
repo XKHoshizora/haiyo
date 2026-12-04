@@ -373,6 +373,15 @@ describe("one provider, several interfaces: what the owner reads (§9)", () => {
     expect(routeChangeText(undefined)).toBe("保存后，下面的 Agent 之后的对话会发到新的接口或地址。确定保存吗？");
   });
 
+  it("a change of the port alone is a change of address: the old origin and the new one are told apart", () => {
+    const changes = [
+      { model: "gpt-6-sol", agents: [{ id: "a1", name: "小助手" }], from: { protocol: "openai_chat", origin: "https://relay.example.com:8443" }, to: { protocol: "openai_chat", origin: "https://relay.example.com" } },
+    ];
+    expect(routeChangeText(changes)).toBe(
+      "保存后，下面的 Agent 之后的对话会发到新的接口或地址：小助手（gpt-6-sol）：OpenAI Chat Completions · relay.example.com:8443 → OpenAI Chat Completions · relay.example.com。确定保存吗？",
+    );
+  });
+
   it("key_required: the address changed origin, so the key is asked for again", () => {
     expect(providerErrorText("edit", err("key_required", 400))).toBe(KEY_REQUIRED);
     expect(providerErrorText("create", err("key_required", 400))).toBe(KEY_REQUIRED);
