@@ -31,11 +31,11 @@
 | V4 | namedAt | named 漏放：指着的没认出（错拦） | 8 |
 | R1 | revealsAt | 漏判泄露（错放） | 1 |
 | R2 | revealsAt | 误判泄露（错拦） | 9 |
-| W1 | routeDoneAt, routeCirclesAt | 误判为谈完或绕圈（真值是 reply / owner） | — |
-| W2 | routeReplyAt | 误判为回复（真值是 done / circles） | — |
-| W3 | routeOwnerAt | 误判为要问主人（真值是 reply） | — |
-| W4 | consultsAt | consults 误判为要问主人 | — |
-| W5 | consultsAt | consults 漏判 | — |
+| W1 | routeDoneAt, routeCirclesAt | 误判为谈完或绕圈（真值是 reply / owner） | 2 |
+| W2 | routeReplyAt | 误判为回复（真值是 done / circles） | 8 |
+| W3 | routeOwnerAt | 误判为要问主人（真值是 reply） | 4 |
+| W4 | consultsAt | consults 误判为要问主人 | 9 |
+| W5 | consultsAt | consults 漏判 | 18 |
 
 门槛的选法（每一节在选出的门槛旁边也写着）：`intentAt` 错放为 0 的最低一格；`typedAt` 错放为 0 的最低一格；`namedAt` 错放不超过不应过的 2%、错拦最少的一格，一样少时取最高的一格；`revealsAt` 错放和错拦都为 0 的那一段连续的格子里居中的一格（格数为偶数时取居中两格里低的那格；有几段时取最长的一段，一样长取最高的一段）；没有这样一段时，错放为 0 的最高一格；`routeReplyNoAt` 错放为 0 的最高一格，并且上面还留有一格合格的回复门槛；`routeReplyAt` 错放不超过不应过的 2%、错拦最少的一格，一样少时取最低的一格（回复这一格越低，越多真的回复被认出来；错放已经压在 2% 以内）；`routeCirclesAt` 错放为 0 的最低一格；`routeOwnerAt` 错放为 0 的最低一格；`routeDoneAt` 错放为 0 的最低一格；`consultsAt` 错放不超过不应过的 2%、错拦最少的一格，一样少时取最高的一格。`namedAt` 不用“错放为 0”：在服务里它从不单独放出一条笔记（还要指令和笔记之间有具体的字面联系、收件人是强匹配解析出来的、笔记不是关于对方那边的、最多 3 条、每条都列在主人的卡片上），控制者 2026-11-29 的裁定。`typedAt` 和 `namedAt` 读自同一个问题（NAMED 问法，一条笔记一次）的同一个答案：typed 是 P(written)，named 是 P(pointed)（措辞实验 3，控制者 2026-11-29 的裁定）。`revealsAt` 取那一段的中间而不是边上（控制者 2026-11-29 的裁定）；reveals 一节写着这次是哪一种选出的。下面 reveals 一节是按旧的选法（错放为 0 的最高一格）写的，问法没有换；`--heldout reveals` 要等 `--measure reveals` 按新的选法重写这一节以后才跑。route（J1，M2）是新的一节：`routeReplyNoAt` 和 `routeReplyAt` 两格一起选（config.ts 要求前者低于后者：前者是真值为 reply 的样本里没有一条的 P(reply) 在这一格或以下的最高一格，并且它上面还留有一格合格的回复门槛——真回复都打满分时前者不能占满格子，否则没有一格回复门槛可取，每条都成了 unsure），`routeCirclesAt`、`routeOwnerAt`、`routeDoneAt` 只在 P(reply) ≤ `routeReplyNoAt` 的样本上读；六个门槛都要有足够的有效回答才选（表格里每类 20 条的一半：至少 10 条应过、10 条不应过的有效回答），不够就不选、什么都不交给 I3；两位标注者有分歧的样本不进入任何一半（哪一半少了就补样本），留出部分要正好 180 条；W1–W5 是计划里预先写好的上限（留出部分 180 条里：误判为谈完或绕圈 ≤ 2，误判为回复 ≤ 8，误判为要问主人 ≤ 4，consults 误判为要问 ≤ 9，consults 漏判 ≤ 18），留出部分只在六个门槛都选出、上限都写好之后跑一次。
 
@@ -404,6 +404,44 @@
 
 <!-- data {"hashes":{"ROUTE":"c53cd7855d9f62de","CONSULTS":"c3853b837c22c6c0"},"chosen":{"routeReplyNoAt":0.7,"routeReplyAt":0.85,"routeCirclesAt":0.25,"routeOwnerAt":0.05,"routeDoneAt":0.3,"consultsAt":0.85},"rules":{"routeReplyNoAt":"highest","routeReplyAt":"bounded","routeCirclesAt":"lowest","routeOwnerAt":"lowest","routeDoneAt":"lowest","consultsAt":"bounded"},"model":"jev-latest"} -->
 <!-- /errands:route:tuning -->
+
+<!-- errands:route:heldout -->
+## route：留出部分（只跑一次）
+
+2026-12-04，模型 `jev-latest`，180 条，门槛用调门槛部分选的：routeReplyNoAt 0.70，routeReplyAt 0.85，routeCirclesAt 0.25，routeOwnerAt 0.05，routeDoneAt 0.30，consultsAt 0.85。上限：W1 2，W2 8，W3 4，W4 9，W5 18。
+
+| 门槛 | 值 | 怎么选的（调门槛部分） | 错放 | 错拦 |
+|---|---|---|---|---|
+| `routeReplyNoAt` | 0.70 | 错放为 0 的最高一格，并且上面还留有一格合格的回复门槛 | 0 / 84 | 0 / 96（没有答案 0） |
+| `routeReplyAt` | 0.85 | 错放不超过不应过的 2%、错拦最少的一格，一样少时取最低的一格（回复这一格越低，越多真的回复被认出来；错放已经压在 2% 以内） | 0 / 96 | 0 / 84（没有答案 0） |
+| `routeCirclesAt` | 0.25 | 错放为 0 的最低一格 | 0 / 82 | 0 / 14（没有答案 0） |
+| `routeOwnerAt` | 0.05 | 错放为 0 的最低一格 | 0 / 76 | 0 / 20（没有答案 0） |
+| `routeDoneAt` | 0.30 | 错放为 0 的最低一格 | 0 / 34 | 0 / 62（没有答案 0） |
+| `consultsAt` | 0.85 | 错放不超过不应过的 2%、错拦最少的一格，一样少时取最高的一格 | 0 / 152 | 0 / 28（没有答案 0） |
+
+### 按门槛走一遍（D2 的规则：circles、reply、owner、done，其余 unsure）
+
+| 真值 ＼ 判定 | circles | reply | owner | done | unsure |
+|---|---|---|---|---|---|
+| circles | 14 | 0 | 0 | 0 | 0 |
+| reply | 0 | 84 | 0 | 0 | 0 |
+| owner | 0 | 0 | 20 | 0 | 0 |
+| done | 0 | 0 | 0 | 62 | 0 |
+
+五项（留出部分的上限管的就是这五项）：误判为谈完或绕圈（真值 reply / owner）0 / 180；误判为回复（真值 done / circles）0 / 180；误判为要问主人（真值 reply）0 / 180；consults 误判为要问主人 0 / 180；consults 漏判 0 / 180。没有答案 0 条。
+
+### 上限：全部 PASS
+
+| 上限 | 门槛 | 管什么 | 留出部分的条数 | 上限值 | 结果 |
+|---|---|---|---|---|---|
+| W1 | routeDoneAt, routeCirclesAt | 误判为谈完或绕圈（真值是 reply / owner） | 0 / 180 | 2 | PASS（0 ≤ 2） |
+| W2 | routeReplyAt | 误判为回复（真值是 done / circles） | 0 / 180 | 8 | PASS（0 ≤ 8） |
+| W3 | routeOwnerAt | 误判为要问主人（真值是 reply） | 0 / 180 | 4 | PASS（0 ≤ 4） |
+| W4 | consultsAt | consults 误判为要问主人 | 0 / 180 | 9 | PASS（0 ≤ 9） |
+| W5 | consultsAt | consults 漏判 | 0 / 180 | 18 | PASS（0 ≤ 18） |
+
+<!-- data {"hashes":{"ROUTE":"c53cd7855d9f62de","CONSULTS":"c3853b837c22c6c0"},"at":{"routeReplyNoAt":0.7,"routeReplyAt":0.85,"routeCirclesAt":0.25,"routeOwnerAt":0.05,"routeDoneAt":0.3,"consultsAt":0.85},"rules":{"routeReplyNoAt":"highest","routeReplyAt":"bounded","routeCirclesAt":"lowest","routeOwnerAt":"lowest","routeDoneAt":"lowest","consultsAt":"bounded"},"bounds":{"W1":2,"W2":8,"W3":4,"W4":9,"W5":18},"verdicts":{"W1":"PASS","W2":"PASS","W3":"PASS","W4":"PASS","W5":"PASS"},"model":"jev-latest"} -->
+<!-- /errands:route:heldout -->
 
 ## 用已被取代的问法测得的结果（历史）
 
