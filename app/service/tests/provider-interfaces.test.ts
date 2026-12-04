@@ -47,10 +47,14 @@ describe("the interfaces", () => {
     for (const other of ["openai", "openai-response", "claude", "", "OPENAI_CHAT", null, undefined, 1, {}]) expect(isProtocol(other)).toBe(false);
   });
 
-  it("protocolSet: the interfaces among the values, each once, in ENDPOINT_ORDER", () => {
+  it("protocolSet: the interfaces among the values, each once, in ENDPOINT_ORDER; a value that is no list is none", () => {
     expect(protocolSet(["gemini", "anthropic", "gemini", "openai_chat", "anthropic"])).toEqual(["openai_chat", "anthropic", "gemini"]);
     expect(protocolSet([])).toEqual([]);
     expect(protocolSet(["openai", "nonsense", 3, null])).toEqual([]);
+    expect(protocolSet("openai_chat")).toEqual([]);
+    expect(protocolSet(42)).toEqual([]);
+    expect(protocolSet(null)).toEqual([]);
+    expect(protocolSet({ openai_chat: true })).toEqual([]);
   });
 });
 
@@ -66,14 +70,16 @@ describe("rootUrl: the main address, typed once", () => {
     ["https://open.bigmodel.cn/api/paas/v4/", { url: "https://open.bigmodel.cn/api/paas/v4", asTyped: false }],
     ["https://example.com/v2", { url: "https://example.com/v2", asTyped: false }],
     ["https://example.com/v1/openai", { url: "https://example.com/v1/openai", asTyped: false }],
-    ["https://example.com/v1beta", { url: "https://example.com/v1beta", asTyped: false }],
+    ["https://example.com/v1beta/openai", { url: "https://example.com/v1beta/openai", asTyped: false }],
     ["https://example.com/v1alpha2", { url: "https://example.com/v1alpha2", asTyped: false }],
     ["https://example.com/v1beta1", { url: "https://example.com/v1beta1", asTyped: false }],
     ["https://example.com/v1x2", { url: "https://example.com/v1x2", asTyped: false }],
     ["https://example.com/v1_2", { url: "https://example.com/v1_2", asTyped: false }],
     ["https://example.com/version1", { url: "https://example.com/version1", asTyped: false }],
     ["https://example.com/V1", { url: "https://example.com/V1", asTyped: false }],
-    // One trailing /v1 or /v1beta comes off, and only one: the last segment, whole and lower case.
+    // One trailing /v1 or /v1beta comes off, whatever precedes it, and only one: the last segment, whole and lower case.
+    ["https://example.com/v1beta", { url: "https://example.com", asTyped: false }],
+    ["https://example.com/openai/v1beta", { url: "https://example.com/openai", asTyped: false }],
     ["https://example.com/v1/v1", { url: "https://example.com/v1", asTyped: false }],
     ["https://example.com/v1beta/openai/v1beta", { url: "https://example.com/v1beta/openai", asTyped: false }],
     ["https://v1", { url: "https://v1", asTyped: false }],
@@ -300,8 +306,8 @@ describe("modelRoute: 1. the owner's choice", () => {
   it("a migration pin holds only while the provider has that one interface; once a second is enabled the model is automatic", () => {
     const gpt = { name: "gpt-6-sol", interface: "anthropic" as const, interfaceBy: "migration" as const };
     expect(modelRoute(gpt, follows("https://host.example", "anthropic"))).toEqual({ via: "anthropic", basis: "owner" });
-    // The measured case: Chat is enabled beside Anthropic, and the GPT model goes to Chat.
-    expect(modelRoute(gpt, follows("https://host.example", "anthropic", "openai_chat"))).toEqual({ via: "openai_chat", basis: "default" });
+    // The measured case: Chat is enabled beside Anthropic, and the GPT model goes to Chat (its family's).
+    expect(modelRoute(gpt, follows("https://host.example", "anthropic", "openai_chat"))).toEqual({ via: "openai_chat", basis: "family" });
     // …and a Claude model the migration pinned to Chat goes back to Anthropic.
     const claude = { name: "claude-sonnet-5-5", interface: "openai_chat" as const, interfaceBy: "migration" as const };
     expect(modelRoute(claude, follows("https://host.example", "openai_chat"))).toEqual({ via: "openai_chat", basis: "owner" });
@@ -312,7 +318,7 @@ describe("modelRoute: 1. the owner's choice", () => {
       basis: "declared",
     });
     // The pin is still not an owner's choice: it never outlives the interface it names.
-    expect(modelRoute(gpt, follows("https://host.example", "openai_chat"))).toEqual({ via: "openai_chat", basis: "default" });
+    expect(modelRoute(gpt, follows("https://host.example", "openai_chat"))).toEqual({ via: "openai_chat", basis: "family" });
   });
 
   it("a pinned interface the provider does not have is no choice; an interface without interfaceBy is none either", () => {
@@ -428,17 +434,17 @@ describe("modelRoute: 2. what the model declares", () => {
 });
 
 describe("modelRoute: 3. the family, for a model that declares nothing", () => {
-  it("anthropic → Anthropic, google → Gemini, anything else → OpenAI Chat, when the provider has it", () => {
+  it("anthropic → Anthropic, google → Gemini, anything else → OpenAI Chat, when the provider has it; an unknown family is the default", () => {
     const p = follows("https://host.example", ...ENDPOINT_ORDER);
-    const table: Array<[string, Protocol]> = [
-      ["claude-sonnet-5-5", "anthropic"],
-      ["gemini-2.5-pro", "gemini"],
-      ["gpt-6-sol", "openai_chat"],
-      ["my-private-model", "openai_chat"],
+    const table: Array<[string, Protocol, "family" | "default"]> = [
+      ["claude-sonnet-5-5", "anthropic", "family"],
+      ["gemini-2.5-pro", "gemini", "family"],
+      ["gpt-6-sol", "openai_chat", "family"],
+      ["my-private-model", "openai_chat", "default"],
     ];
-    for (const [name, via] of table) {
-      expect([name, modelRoute({ name }, p)]).toEqual([name, { via, basis: "family" }]);
-      expect([name, modelRoute({ name, sources: [{ address: "https://host.example", kind: "list" }] }, p)]).toEqual([name, { via, basis: "family" }]);
+    for (const [name, via, basis] of table) {
+      expect([name, modelRoute({ name }, p)]).toEqual([name, { via, basis }]);
+      expect([name, modelRoute({ name, sources: [{ address: "https://host.example", kind: "list" }] }, p)]).toEqual([name, { via, basis }]);
     }
   });
 
@@ -496,8 +502,8 @@ describe("a provider of one interface: every model is called through it, as befo
         // …even where the listing says the model is served on the three other interfaces.
         const declared = [listed("https://host.example", others, "openai")];
         expect([protocol, name, modelRoute({ name, interface: protocol, interfaceBy: "migration", sources: declared }, p)]).toEqual([protocol, name, { via: protocol, basis: "owner" }]);
-        // A model added by hand, which declares nothing, has nowhere else to go either.
-        expect([protocol, name, modelRoute({ name }, p)]).toEqual([protocol, name, { via: protocol, basis: "default" }]);
+        // A model added by hand, which declares nothing, has nowhere else to go either (its family's interface or the default).
+        expect([protocol, name, modelRoute({ name }, p).via]).toEqual([protocol, name, protocol]);
       }
     }
   });

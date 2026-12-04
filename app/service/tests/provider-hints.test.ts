@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ABILITY_KEYS, abilitiesOf, inferModelHints, makerFamily, mergedAbilities, modelHints, type ModelFamily } from "../src/providers/hints.ts";
+import { ABILITY_KEYS, abilitiesOf, inferModelHints, makerFamily, mergedAbilities, modelFamily, modelHints, type ModelFamily } from "../src/providers/hints.ts";
 import { abilitiesIn, entryOf, hintsOf, pick, SNAPSHOT, type SnapshotEntry } from "./helpers/catalog.ts";
 import { expectLinear, LOADED_TIMEOUT_MS } from "./helpers/linear.ts";
 
@@ -10,14 +10,8 @@ import { expectLinear, LOADED_TIMEOUT_MS } from "./helpers/linear.ts";
  */
 
 // What the snapshot's own entry says (tests/helpers/catalog.ts), not values copied from it: the catalogue is updated daily.
-
-/** `hintsOf`, with the family the entry's lab gives (hints.ts `makerFamily`), which `modelHints` answers for a known model. */
-const hintsWithFamily = (e: SnapshotEntry): Record<string, unknown> => {
-  const family = makerFamily(e.lab);
-  return { ...hintsOf(e), ...(family === undefined ? {} : { family }) };
-};
-const GPT_6_SOL = hintsWithFamily(entryOf("gpt-6-sol"));
-const SONNET = hintsWithFamily(entryOf("claude-sonnet-5-5"));
+const GPT_6_SOL = hintsOf(entryOf("gpt-6-sol"));
+const SONNET = hintsOf(entryOf("claude-sonnet-5-5"));
 /** The hints of a known model without what only an exact or undated match answers (the abilities, the levels): what a variant by prefix gets. */
 const withoutAbilities = (hints: Record<string, unknown>) =>
   Object.fromEntries(Object.entries(hints).filter(([key]) => key !== "reasoningLevels" && !(ABILITY_KEYS as readonly string[]).includes(key)));
@@ -29,7 +23,7 @@ describe("modelHints: the catalogue first", () => {
     expect(modelHints("  OpenRouter/OpenAI/GPT-6-Sol ")).toEqual(GPT_6_SOL);
     expect(modelHints("claude-sonnet-5-5")).toEqual(SONNET);
     // The lab's levels when it has them; a model whose levels are a toggle or a token budget has none listed.
-    expect(modelHints("gemini-2.5-pro")).toEqual(hintsWithFamily(entryOf("gemini-2.5-pro")));
+    expect(modelHints("gemini-2.5-pro")).toEqual(hintsOf(entryOf("gemini-2.5-pro")));
     expect(modelHints("gemini-2.5-pro")).not.toHaveProperty("reasoningLevels");
     expect(modelHints("o3-mini")).toMatchObject({ known: true, reasoning: true, reasoningLevels: ["low", "medium", "high"] });
     expect(modelHints("minimax/MiniMax-M3")).toMatchObject({ known: true, label: "MiniMax-M3", reasoning: true });
@@ -273,7 +267,7 @@ describe("inferModelHints", () => {
   });
 });
 
-/** The family of a model's maker (`makerFamily`, `modelHints(name).family`): which interface a model of that maker is served on. */
+/** The family of a model's maker (`makerFamily`, `modelFamily`): which interface a model of that maker is served on. */
 describe("family", () => {
   it("makerFamily: by the maker's name, whatever its case; custom, system, organization-owner, user and nothing name none", () => {
     const table: Array<[string, ModelFamily | undefined]> = [
@@ -297,23 +291,29 @@ describe("family", () => {
       ["   ", undefined],
     ];
     for (const [maker, family] of table) expect([maker, makerFamily(maker)]).toEqual([maker, family]);
-    expect(makerFamily(undefined)).toBeUndefined();
-    expect(makerFamily(null)).toBeUndefined();
+    for (const other of [undefined, null, 42, {}, ["anthropic"]]) expect([other, makerFamily(other)]).toEqual([other, undefined]);
   });
 
-  it("modelHints answers the family of the entry's lab, by the lookup it already uses; a name it does not know has none", () => {
-    expect(modelHints("claude-sonnet-5-5").family).toBe("anthropic");
-    expect(modelHints("openai/gpt-6-sol").family).toBe("other");
-    expect(modelHints("gemini-2.5-pro").family).toBe("google");
+  it("modelFamily: the family of the entry's lab, by the lookup modelHints uses; a name it does not know has none", () => {
+    expect(modelFamily("claude-sonnet-5-5")).toBe("anthropic");
+    expect(modelFamily("openai/gpt-6-sol")).toBe("other");
+    expect(modelFamily("  OpenRouter/Google/Gemini-2.5-Pro ")).toBe("google");
     // A variant by prefix is its base's: the same entry, the same lab.
-    expect(modelHints("claude-sonnet-5-5-thinking").family).toBe("anthropic");
-    for (const name of ["my-private-model", "acme/claude-house-blend", "gpt-4o-mini-tts"]) expect([name, "family" in modelHints(name)]).toEqual([name, false]);
+    expect(modelFamily("claude-sonnet-5-5-thinking")).toBe("anthropic");
+    // Not a variant the name rules call no chat model: a speech model is not the chat model it starts with.
+    expect(modelFamily("gpt-4o-mini-tts")).toBeUndefined();
+    for (const name of ["my-private-model", "acme/claude-house-blend"]) expect([name, modelFamily(name)]).toEqual([name, undefined]);
     // Every model of the snapshot, whatever the catalogue lists today: the family of the lab of the entry its name is found by.
     const first = new Map<string, SnapshotEntry>();
     for (const e of SNAPSHOT) {
       const name = e.id.slice(e.id.lastIndexOf("/") + 1);
       if (!first.has(name)) first.set(name, e);
     }
-    for (const [name, e] of first) expect([name, modelHints(name).family]).toEqual([name, makerFamily(e.lab)]);
+    for (const [name, e] of first) expect([name, modelFamily(name)]).toEqual([name, makerFamily(e.lab)]);
+  });
+
+  it("the family is not a hint: what modelHints answers is what it answered", () => {
+    // (the listed rows of /models/list are built by spreading modelHints; nothing of the family is shown or sent)
+    for (const name of ["claude-sonnet-5-5", "gpt-6-sol", "gemini-2.5-pro", "my-private-model"]) expect([name, "family" in modelHints(name)]).toEqual([name, false]);
   });
 });
