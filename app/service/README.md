@@ -467,7 +467,10 @@ stored. Step 0 changes nothing that exists: a one-file message is read, sent and
 `createAgent` writes the same, `DEFAULT_CONTACT_POLICY`), and an Agent on `ask` that nothing tells from 075's default moves to it,
 as its owner's press of that option would (`applyPolicy`): no access ended, none created — a request already waiting, a friend's
 too, still waits for the owner. An `ask` the owner demonstrably wrote keeps: an access ended `narrowed`, `contact_picked` true, or
-saved picks. Any other `ask` cannot be told from the default and moves (the owner accepted it: no real users yet). Its Down only puts the default back to `ask`; no Agent moves back. Its number follows 081: **082 is
+saved picks. Any other `ask` cannot be told from the default and moves (the owner accepted it: no real users yet). It also adds
+`agent_contacts.approval_owed`: a person (or their Agent) whose row ended `narrowed`, `removed` or `barred` asks on the next add,
+and that request carries the mark, so if it expires, is withdrawn or declined, the next add asks again; only the owner's approval
+(the row going live) clears it. Its Down puts the default back to `ask` and drops the marks; no Agent moves back. Its number follows 081: **082 is
 taken by lanes not yet merged**, and the runner refuses a migration that sorts before one already applied ("Not run migration
 082 … is preceding already run migration 083"): merge 082 before 083 is deployed anywhere, or renumber 082 above 083 first.
 

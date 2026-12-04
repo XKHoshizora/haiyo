@@ -24,6 +24,8 @@ afterAll(async () => {
 const last = async () => (await db.query<{ name: string }>("select name from pgmigrations order by run_on desc, id desc limit 1")).rows[0]!.name;
 const columnDefault = async () =>
   (await db.query<{ d: string }>("select column_default as d from information_schema.columns where table_name = 'agents' and column_name = 'contact_policy'")).rows[0]!.d;
+const owedColumn = async () =>
+  (await db.query<{ n: number }>("select count(*)::int n from information_schema.columns where table_name = 'agent_contacts' and column_name = 'approval_owed'")).rows[0]!.n;
 const policyOf = async (id: string) =>
   (await db.query<{ policy: string; picked: boolean; picks: number }>(
     "select contact_policy as policy, contact_picked as picked, (select count(*)::int from agent_contact_picks p where p.agent_id = a.principal_id) as picks from agents a where principal_id = $1",
@@ -114,9 +116,11 @@ describe("083: an Agent's friends may use it directly", () => {
       expect((await add(friend)).json()).toMatchObject({ state: "live" });
       expect((await add(stranger)).json()).toMatchObject({ state: "requested" });
 
-      // Down: the default goes back; nobody moves back.
+      expect(await owedColumn()).toBe(1);
+      // Down: the default goes back, the owed marks go; nobody moves back.
       await undoMigration(url, NAME, sure);
       expect(await columnDefault()).toBe("'ask'::text");
+      expect(await owedColumn()).toBe(0);
       expect([await policyOf(plain), await policyOf(fresh)]).toEqual([
         { policy: "contacts", picked: false, picks: 0 },
         { policy: "contacts", picked: false, picks: 0 },

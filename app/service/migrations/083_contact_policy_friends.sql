@@ -12,7 +12,13 @@ update agents a set contact_policy = 'contacts', contact_picked = false
 where a.contact_policy = 'ask' and not a.contact_picked
   and not exists (select 1 from agent_contact_picks p where p.agent_id = a.principal_id)
   and not exists (select 1 from agent_contacts c where c.agent_id = a.principal_id and c.end_reason = 'narrowed');
+-- The owner's yes, owed (review #4 of the lane): a row ended `narrowed`, `removed` or `barred` makes the next add a request (addContact,
+-- rule 5), and that request replaces the ending. This keeps the requirement past the request's life — expired, withdrawn (`left`) or
+-- declined, the next add is a request again — until the owner approves (the row goes live: cleared).
+alter table agent_contacts add column approval_owed boolean not null default false;
 
 -- Down Migration
--- Only the default goes back: the Agents the Up moved stay on `contacts` (nothing tells them from an owner's own choice since).
+-- The default goes back, and the owed marks go (a friend removed whose request has since ended may then be let in by a default
+-- Agent without the owner's yes). The Agents the Up moved stay on `contacts` (nothing tells them from an owner's own choice since).
+alter table agent_contacts drop column if exists approval_owed;
 alter table agents alter column contact_policy set default 'ask';
