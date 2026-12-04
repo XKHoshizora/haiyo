@@ -45,7 +45,8 @@ describe("075: access bars, contact policy, reports, the persona aid", () => {
   test("a contact policy is one of three; an Agent is not disabled until someone says so", async () => {
     const owner = await human();
     const agent = await agentOf(owner);
-    expect((await db.query(`select contact_policy, contact_picked, disabled_at from agents where principal_id = $1`, [agent])).rows[0]).toEqual({ contact_policy: "ask", contact_picked: false, disabled_at: null });
+    // (075 gave the column the default `ask`; 083 made it `contacts`, the owner's friends directly: tests/migration-083.test.ts.)
+    expect((await db.query(`select contact_policy, contact_picked, disabled_at from agents where principal_id = $1`, [agent])).rows[0]).toEqual({ contact_policy: "contacts", contact_picked: false, disabled_at: null });
     await expect(db.query(`update agents set contact_policy = 'everyone' where principal_id = $1`, [agent])).rejects.toThrow(/check/);
     const picked = await human();
     await db.query(`insert into agent_contact_picks (agent_id, person_id) values ($1, $2)`, [agent, picked]);
