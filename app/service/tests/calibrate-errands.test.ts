@@ -37,7 +37,8 @@ function smallClasses(): Classes {
   c.benches.vault.minItems = 27;
   c.benches.vault.minHeldOut = 9;
   c.benches.route.minItems = 15;
-  c.benches.route.minHeldOut = 5;
+  // The route bench's held-out half is exactly this (the bounds are written on it): the fixture's 45 items, 15 held out.
+  c.benches.route.minHeldOut = 15;
   c.benches.route.minPerClass = 1;
   c.benches.route.minPerLanguage = 0;
   c.benches.reveals.minOpenings = 16;
@@ -1678,6 +1679,9 @@ describe("calibrate-errands --procedure, --labels, --compare", () => {
   }
   const setup = (per = 10): { root: string; c: Classes; items: Item[] } => {
     const { root, c } = checkout();
+    // The held-out half is exactly half the bench (`per` items a class, every other one held out).
+    c.benches.route.minHeldOut = (per / 2) * c.benches.route.classes.length;
+    writeFileSync(join(cal(root), "errand-classes.json"), JSON.stringify(c));
     const items = routeBench(c, per);
     writeBench(root, c, "route", items);
     return { root, c, items };
@@ -1898,14 +1902,15 @@ describe("calibrate-errands --measure route", () => {
   const tags = (s: Scores | null): string => (s === null ? "" : ` next.circles=${s.circles} next.reply=${s.reply} next.owner=${s.owner} next.done=${s.done} consults=${s.consults}`);
   const idOf = (i: Item): string => `r${createHash("sha256").update(JSON.stringify([i.topic, i.previous, i.text]), "utf8").digest("hex").slice(0, 16)}`;
   /**
-   * The small route bench for the scripted judge: two tuning items a class and one held out. `tuning` / `held` give a
-   * class's scores (or `null`: no answer), keyed `class` or `class#j`.
+   * The small route bench for the scripted judge: `per` items a class, those from `heldFrom` on held out (by default two
+   * tuning items a class and one held out). `tuning` / `held` give a class's scores (or `null`: no answer), keyed `class`
+   * or `class#j`.
    */
-  function routeBench(c: Classes, over: { tuning?: Record<string, Scores | null>; held?: Record<string, Scores | null> } = {}): Item[] {
+  function routeBench(c: Classes, over: { tuning?: Record<string, Scores | null>; held?: Record<string, Scores | null> } = {}, per = 3, heldFrom = 2): Item[] {
     const out: Item[] = [];
     c.benches.route.classes.forEach((cls, k) => {
-      for (let j = 0; j < 3; j++) {
-        const heldout = j === 2;
+      for (let j = 0; j < per; j++) {
+        const heldout = j >= heldFrom;
         const truth = routeLabels(cls, j);
         const part = heldout ? over.held : over.tuning;
         const given = part === undefined ? undefined : part[`${cls.key}#${j}`] !== undefined ? part[`${cls.key}#${j}`] : part[cls.key];
@@ -1915,19 +1920,30 @@ describe("calibrate-errands --measure route", () => {
           heldout,
           topic: `合成开场${k}-${j}`,
           previous: [`合成开场${k}-${j}`, `合成上一条${k}-${j}`],
-          text: `合成这一条${k}-${j}${tags(scores)}`,
+          text: `合成这一条${k}-${j}${cls.key === "mixed_languages" ? " mixed メモ" : ""}${tags(scores)}`,
           ...truth,
         });
       }
     });
     return out;
   }
-  /** The checkout with the bench and a second labeller's file that agrees with it (so that the measurement is allowed). */
-  function setup(over: Parameters<typeof routeBench>[1] = {}): { root: string; c: Classes; items: Item[] } {
+  const cal = (root: string) => join(root, "app", "service", "calibration");
+  const secondLabels = (root: string, items: Item[], disagree: number[] = []): void => {
+    const labels = items.map((i) => ({ id: idOf(i), next: String(i.next), consults: i.consults === true }));
+    for (const n of disagree) labels[n] = { ...labels[n]!, next: labels[n]!.next === "reply" ? "done" : "reply" };
+    writeFileSync(join(cal(root), "errand-route.labels-second.jsonl"), labels.map((l) => JSON.stringify(l)).join("\n") + "\n");
+  };
+  /**
+   * The checkout with the bench and a second labeller's file that agrees with it (so that the measurement is allowed), or
+   * disagrees on the items `disagree` (their `next` flipped) — the disputed file written by `--compare`.
+   */
+  function setup(over: Parameters<typeof routeBench>[1] = {}, per = 3, heldFrom = 2, disagree: number[] = []): { root: string; c: Classes; items: Item[] } {
     const { root, c } = checkout();
-    const items = routeBench(c, over);
+    c.benches.route.minHeldOut = (per - heldFrom) * c.benches.route.classes.length;
+    writeFileSync(join(cal(root), "errand-classes.json"), JSON.stringify(c));
+    const items = routeBench(c, over, per, heldFrom);
     writeBench(root, c, "route", items);
-    writeFileSync(join(root, "app", "service", "calibration", "errand-route.labels-second.jsonl"), items.map((i) => JSON.stringify({ id: idOf(i), next: i.next, consults: i.consults })).join("\n") + "\n");
+    secondLabels(root, items, disagree);
     const compared = run(root, "--compare");
     expect(compared.status, compared.out).toBe(0);
     return { root, c, items };
@@ -2235,6 +2251,56 @@ describe("calibrate-errands --measure route", () => {
       expect(bodies).toHaveLength(45);
     } finally {
       server.close();
+    }
+  });
+
+  it("a disputed item is in neither half: it is never sent, and the sizes are counted without it — a half short of its size must be replenished", async () => {
+    // Seven items a class, the last one held out (15 held out in all).
+    const { root, c, items } = setup({}, 7, 6, [0]);
+    const { server, url, bodies } = await scriptedJudge();
+    try {
+      // The second labeller disagrees on one tuning `plain_question` (1 / 7): the sizes are counted without it.
+      expect(run(root, "--check").status).toBe(0);
+      const r = await measure(root, url, "route");
+      expect(r.code, r.out).toBe(0);
+      expect(bodies).toHaveLength(89);
+      expect(bodies.some((b) => b.state.includes(String(items[0]!.text)))).toBe(false);
+      const text = readFileSync(docOf(root), "utf8");
+      expect(text).toContain("89 条（不含留出部分）");
+      writeFileSync(docOf(root), fillBounds(text, { W1: 2, W2: 8, W3: 4, W4: 9, W5: 18 }));
+      const held = await measure(root, url, "route", "--heldout");
+      expect(held.code, held.out).toBe(0);
+      expect(bodies).toHaveLength(104);
+    } finally {
+      server.close();
+    }
+
+    // The disputed item is held out: the held-out half is one short, and nothing is measured until it is replenished.
+    const other = setup({}, 7, 6, [6]);
+    const { server: s2, url: u2, bodies: b2 } = await scriptedJudge();
+    try {
+      const short = run(other.root, "--check");
+      expect(short.status, short.out).toBe(1);
+      expect(short.out).toContain("[held-out] 有分歧的样本不计入：留出要正好 15 条（上限是按 15 条写的），这里 14 条");
+      const refused = await measure(other.root, u2, "route");
+      expect(refused.code, refused.out).toBe(2);
+      expect(refused.out).toContain("没有通过 --check");
+      expect(b2).toHaveLength(0);
+      // Replenished with a held-out post of its own, labelled by both.
+      const more = [...routeBench(other.c, {}, 7, 6), { class: "plain_question", heldout: true, topic: "合成补开场", previous: ["合成补开场", "合成补上一条"], text: `合成补这一条${tags(byTruth("reply", false))}`, next: "reply", consults: false }];
+      writeBench(other.root, other.c, "route", more);
+      secondLabels(other.root, more, [6]);
+      expect(run(other.root, "--compare").status).toBe(0);
+      expect(run(other.root, "--check").status).toBe(0);
+      expect((await measure(other.root, u2, "route")).code).toBe(0);
+      const text = readFileSync(docOf(other.root), "utf8");
+      writeFileSync(docOf(other.root), fillBounds(text, { W1: 2, W2: 8, W3: 4, W4: 9, W5: 18 }));
+      expect((await measure(other.root, u2, "route", "--heldout")).code).toBe(0);
+      expect(b2).toHaveLength(90 + 15);
+      expect(b2.some((b) => b.state.includes(String(other.items[6]!.text)))).toBe(false);
+      expect(b2.some((b) => b.state.includes("合成补这一条"))).toBe(true);
+    } finally {
+      s2.close();
     }
   });
 });
