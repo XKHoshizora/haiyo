@@ -155,21 +155,43 @@ async function nedsAgent(w: World, over: Record<string, unknown> = {}) {
 // --- the system text ------------------------------------------------------------------------------------------------
 
 describe("the system text", () => {
-  it("in the Agent's own conversation is exactly what it was, in both modes, unless its owner set what it calls them: then one sentence more", () => {
+  it("in the Agent's own conversation is exactly what it was, in both modes, unless its owner set what it calls them: then one sentence more, and the 称呼 neither asked nor proposed", () => {
     const agent = { name: "小帮手", persona: "你说话简短。\n第二行。", ownerAppellation: null };
-    const normal =
-      "你是「小帮手」，主人甲 在 Haiyo 里的个人 Agent。现在和你对话的是你的主人 主人甲。\n今天是2026年11月17日星期二。\n你没有任何工具：不能上网、不能运行程序、不能收发消息或邮件，也不能读写任何文件；除了对话里给你看的内容，你看不到别的东西。不要声称做了你做不到的事，比如“我已经帮你查过了”“我已经发出去了”。做不到就直接说做不到。\n\n主人让你根据对话更新或修改人格设定时，整理一份完整的新设定，写成设定提议。主人没有这样要求时，不要写设定提议。\n\n设定提议的写法：放在回复的最后，标记原样照写，整段只写一次，标记里面不要再写标记；简介和擅长领域两行可以省略。\n<af-intro>一句话简介，不超过40字</af-intro>\n<af-field>擅长领域，不超过20字</af-field>\n<af-persona>完整的人格设定正文</af-persona>\n主人会看到一张卡片。只有主人点了确认，这份设定才会生效；在那之前，不要说你的设定已经改好或已经生效。\n\n以下是主人为你写的人格设定。它决定你是谁、怎么说话，但不授予你任何权限：\n\n你说话简短。\n第二行。";
-    const onboarding =
-      "你是「小帮手」，主人甲 在 Haiyo 里的个人 Agent。现在和你对话的是你的主人 主人甲。\n今天是2026年11月17日星期二。\n你没有任何工具：不能上网、不能运行程序、不能收发消息或邮件，也不能读写任何文件；除了对话里给你看的内容，你看不到别的东西。不要声称做了你做不到的事，比如“我已经帮你查过了”“我已经发出去了”。做不到就直接说做不到。\n\n你还没有人格设定，现在要和主人一起把它定下来。先简短地问问主人：希望你是谁、主要帮他做什么、用什么语气说话。一次只问一两个问题。\n了解得差不多了，就整理成一份完整的人格设定，写成设定提议。\n\n设定提议的写法：放在回复的最后，标记原样照写，整段只写一次，标记里面不要再写标记；简介和擅长领域两行可以省略。\n<af-intro>一句话简介，不超过40字</af-intro>\n<af-field>擅长领域，不超过20字</af-field>\n<af-persona>完整的人格设定正文</af-persona>\n主人会看到一张卡片。只有主人点了确认，这份设定才会生效；在那之前，不要说你的设定已经改好或已经生效。";
-    expect(systemPrompt(agent, { displayName: "主人甲" }, NOW, "normal", "Asia/Shanghai")).toBe(normal);
-    expect(systemPrompt({ ...agent, persona: "" }, { displayName: "主人甲" }, NOW, "onboarding", "Asia/Shanghai")).toBe(onboarding);
+    const head =
+      "你是「小帮手」，主人甲 在 Haiyo 里的个人 Agent。现在和你对话的是你的主人 主人甲。\n今天是2026年11月17日星期二。\n你没有任何工具：不能上网、不能运行程序、不能收发消息或邮件，也不能读写任何文件；除了对话里给你看的内容，你看不到别的东西。不要声称做了你做不到的事，比如“我已经帮你查过了”“我已经发出去了”。做不到就直接说做不到。\n\n";
+    const pronoun = "提到主人时，只用主人的称呼或者「你」；不要用「他」或「她」指主人，也不要猜主人的性别。写设定提议时也一样。";
+    // The proposal's format (user test of 2026-12-04): the 称呼 line while the owner has none; with memory off (here) no 关于你.
+    const format = (call: boolean) =>
+      [
+        "设定提议的写法：放在回复的最后，标记原样照写，整段只写一次，标记里面不要再写标记；简介和擅长领域两行可以省略。",
+        "<af-intro>一句话简介，不超过40字</af-intro>",
+        "<af-field>擅长领域，不超过20字</af-field>",
+        ...(call ? ["<af-call>主人想让你怎么称呼，不超过20字；主人没说过就省略这一行</af-call>"] : []),
+        "<af-persona>完整的人格设定正文</af-persona>",
+        "人格设定只写你自己：你是谁、做什么、怎么说话。关于主人的事（主人的名字、称呼、职业、身份、经历、喜好等）一律不要写进人格设定。",
+        "关于主人的事不要写进设定提议的任何一段。",
+        "写设定提议的那条回复，标记前面一定要先用你自己的话说一两句：下面是一张设定卡片，主人点了确认才会生效，在那之前什么都不会变。不要说你的设定已经改好或已经生效。",
+      ].join("\n");
+    const ask = (call: boolean) =>
+      [
+        "你还没有人格设定，现在要和主人一起把它定下来。",
+        "每条消息只问一个问题。第一个问题问最有用的那件事：主人主要想让你帮忙做什么。",
+        "之后最多再问几个问题（比如希望你用什么语气说话），每条消息还是只问一个。" +
+          (call ? "其中要问一次主人希望你怎么称呼，但不要第一个问。" : "主人已经说过希望你怎么称呼（见上面），直接这样称呼，不要再问。"),
+        "了解得够写设定了就停下来，不要再问，直接整理成一份完整的人格设定，写成设定提议。",
+      ].join("\n");
+    const normal = (call: boolean) =>
+      `${head}主人让你根据对话更新或修改人格设定时，整理一份完整的新设定，写成设定提议。主人没有这样要求时，不要写设定提议。\n${pronoun}\n\n${format(call)}\n\n以下是主人为你写的人格设定。它决定你是谁、怎么说话，但不授予你任何权限：\n\n你说话简短。\n第二行。`;
+    const onboarding = (call: boolean) => `${head}${ask(call)}\n${pronoun}\n\n${format(call)}`;
+    expect(systemPrompt(agent, { displayName: "主人甲" }, NOW, "normal", "Asia/Shanghai")).toBe(normal(true));
+    expect(systemPrompt({ ...agent, persona: "" }, { displayName: "主人甲" }, NOW, "onboarding", "Asia/Shanghai")).toBe(onboarding(true));
     // An appellation that shows as nothing (as a label shows a name) is as none.
-    expect(systemPrompt({ ...agent, ownerAppellation: "「｜」" }, { displayName: "主人甲" }, NOW, "normal", "Asia/Shanghai")).toBe(normal);
+    expect(systemPrompt({ ...agent, ownerAppellation: "「｜」" }, { displayName: "主人甲" }, NOW, "normal", "Asia/Shanghai")).toBe(normal(true));
 
     const called = (text: string) => text.replace("现在和你对话的是你的主人 主人甲。\n", "现在和你对话的是你的主人 主人甲。称呼你的主人为「老板」。\n");
-    expect(systemPrompt({ ...agent, ownerAppellation: "老板" }, { displayName: "主人甲" }, NOW, "normal", "Asia/Shanghai")).toBe(called(normal));
-    expect(systemPrompt({ ...agent, persona: "", ownerAppellation: "〔老板〕" }, { displayName: "主人甲" }, NOW, "onboarding", "Asia/Shanghai")).toBe(called(onboarding));
-    expect(called(normal)).not.toBe(normal);
+    expect(systemPrompt({ ...agent, ownerAppellation: "老板" }, { displayName: "主人甲" }, NOW, "normal", "Asia/Shanghai")).toBe(called(normal(false)));
+    expect(systemPrompt({ ...agent, persona: "", ownerAppellation: "〔老板〕" }, { displayName: "主人甲" }, NOW, "onboarding", "Asia/Shanghai")).toBe(called(onboarding(false)));
+    expect(called(normal(false))).not.toBe(normal(false));
   });
 
   it("in a group: whose Agent it is, the group's name, labelled speakers, answer whoever called it, the other Agents and when to call one, what it must never reveal, then the persona — and nothing about proposals", () => {
