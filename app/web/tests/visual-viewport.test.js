@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { boxFor, frameFor, screenFrameFor, sheetFrameFor } from "../src/ui/visualViewport.js";
+import { KEYBOARD_MIN_PX, LIFT_BOTTOM, LIFT_TOP, boxFor, composerFrameFor, frameFor, keyboardCycleOf, liftOffset, nextClosedLayout, paddingDropped, screenFrameFor, sheetFrameFor } from "../src/ui/visualViewport.js";
 
 describe("boxFor: the box a fixed layer takes to cover exactly what the person sees", () => {
   it("is nothing while the page is not zoomed and not moved (inset: 0 already does)", () => {
@@ -66,7 +66,7 @@ describe("sheetFrameFor: a bottom sheet that stands on the visible part, above t
   });
 });
 
-describe("screenFrameFor: the app's shell is the visible part, so the iOS keyboard shortens the list and never pushes the chat's header off screen", () => {
+describe("screenFrameFor: for any field but the chat's composer the app's shell is the visible part, so the keyboard never pushes the shell's first row off screen", () => {
   const whole = { scale: 1, offsetLeft: 0, offsetTop: 0, width: 402, height: 874 };
 
   it("is nothing while the visible part is the whole window: a desktop, Android Chrome (its layout viewport shrinks with the keyboard), no keyboard", () => {
@@ -107,5 +107,109 @@ describe("screenFrameFor: the app's shell is the visible part, so the iOS keyboa
 
   it("a pinch-zoomed page is the person's own zoom: nothing (the whole app is never counter-scaled)", () => {
     expect(screenFrameFor({ ...whole, scale: 2, offsetLeft: 100, offsetTop: 200, width: 201, height: 437 }, 874)).toBeNull();
+  });
+});
+
+// Design 3 (fix-kbd3-design.md): the composer's path. The numbers: an iPhone 17 Pro's 874pt window, its letters keyboard 336pt (538 left), with the
+// candidate bar 380pt (494 left); the composer's box at its foot (top 770, 64 high).
+describe("liftOffset: the opening tap paints the composer where the keyboard will not be", () => {
+  it("its top a third of the visible height down", () => {
+    expect(liftOffset({ top: 770, height: 64 }, 874)).toBe(770 - Math.round(874 / 3));
+    // (Then: top 291, bottom 355 — far above the keyboard's top edge at 538.)
+    const n = liftOffset({ top: 770, height: 64 }, 874);
+    expect(770 - n + 64).toBeLessThan(874 - 336);
+  });
+
+  it("a box drawn tall (its 360px at most) is lifted until its bottom is at the middle: the caret at its end is above the keyboard too", () => {
+    const n = liftOffset({ top: 470, height: 360 }, 874);
+    expect(470 - n + 360).toBeLessThanOrEqual(874 / 2 + 0.5);
+    expect(470 - n).toBeGreaterThanOrEqual(0);
+  });
+
+  it("never above the screen's top; nothing when the box is in the upper part already; the visible height now (a keyboard already up)", () => {
+    expect(liftOffset({ top: 600, height: 700 }, 874)).toBe(600);
+    expect(liftOffset({ top: 100, height: 64 }, 874)).toBe(0);
+    expect(liftOffset({ top: 430, height: 64 }, 538)).toBe(430 - Math.round(538 / 3));
+  });
+
+  it("fix round 1 #7: a panned visible part (a keyboard already up) — the target is inside it, never above its top", () => {
+    // Visible 336–874 (538 high): the box goes a third down from 336, not from the page's top (which is off screen).
+    expect(liftOffset({ top: 1100, height: 64 }, 538, 336)).toBe(1100 - (336 + Math.round(538 / 3)));
+    expect(liftOffset({ top: 400, height: 64 }, 538, 336)).toBe(0);
+  });
+
+  it("the fractions are the design's: a third down, the bottom no lower than the middle", () => {
+    expect(LIFT_TOP).toBeCloseTo(1 / 3);
+    expect(LIFT_BOTTOM).toBe(0.5);
+  });
+});
+
+describe("composerFrameFor: while the composer has the focus the shell keeps top 0 and only its height follows the visible part", () => {
+  const whole = { scale: 1, offsetLeft: 0, offsetTop: 0, width: 402, height: 874 };
+
+  it("the keyboard up: top 0, the visible height, the padding dropped", () => {
+    expect(composerFrameFor({ ...whole, height: 538 }, 874, 874)).toEqual({ position: "fixed", inset: "auto", left: 0, top: 0, width: 402, height: 538, keyboard: true });
+    expect(composerFrameFor({ ...whole, height: 494 }, 874, 874)).toMatchObject({ top: 0, height: 494 });
+  });
+
+  it("offsetTop positions nothing: a page panned by a reveal (or by Chrome scrolling to the field) leaves the top at 0", () => {
+    for (const offsetTop of [0, 120, 336, 380]) expect(composerFrameFor({ ...whole, height: 538, offsetTop }, 874, 874)).toMatchObject({ top: 0, left: 0, height: 538 });
+    expect(composerFrameFor({ ...whole, offsetLeft: 30, height: 538 }, 874, 874).left).toBe(0);
+  });
+
+  it("where the layout itself resizes (a web view sized to the keyboard, Android resizes-content) or on a desktop: no frame by arithmetic; the padding by the rule", () => {
+    // The layout viewport shrank with the keyboard: nothing to frame, but the home indicator's room is not on the keyboard.
+    expect(composerFrameFor({ ...whole, height: 538 }, 538, 874)).toEqual({ keyboard: true });
+    // A desktop, a hardware keyboard: nothing at all.
+    expect(composerFrameFor(whole, 874, 874)).toBeNull();
+    expect(composerFrameFor({ ...whole, width: 1280, height: 860 }, 860, 860)).toBeNull();
+  });
+
+  it("a pinch-zoomed page, or none: nothing (the stylesheet's box)", () => {
+    expect(composerFrameFor({ ...whole, scale: 2, width: 201, height: 269 }, 874, 874)).toBeNull();
+    expect(composerFrameFor(null, 874, 874)).toBeNull();
+  });
+});
+
+describe("paddingDropped: the home indicator's 34pt go while the keyboard is the shell's bottom", () => {
+  it("visible part shorter than the layout viewport, or the layout viewport shrank since the focus", () => {
+    expect(paddingDropped(538, 874, 874)).toBe(true);
+    expect(paddingDropped(538, 538, 874)).toBe(true);
+    expect(paddingDropped(874, 874, 874)).toBe(false);
+    // A sub-pixel difference is not a keyboard.
+    expect(paddingDropped(873.5, 874, 874)).toBe(false);
+    // The layout grew back past where it was (a rotation to portrait): not dropped.
+    expect(paddingDropped(874, 874, 402)).toBe(false);
+  });
+});
+
+describe("fix round 1 #5 nextClosedLayout: the layout's keyboard-closed height, kept per width across focus transfers", () => {
+  it("the first reading is taken; a larger one or a toolbar's small change replaces it; one a keyboard shorter (a web view still short after a dismissal) does not", () => {
+    expect(nextClosedLayout(undefined, 874)).toBe(874);
+    expect(nextClosedLayout(874, 900)).toBe(900);
+    expect(nextClosedLayout(874, 820)).toBe(820);
+    expect(nextClosedLayout(874, 538)).toBe(874);
+    expect(nextClosedLayout(874, 874 - KEYBOARD_MIN_PX)).toBe(874);
+  });
+});
+
+describe("keyboardCycleOf:did this keyboard cycle resize the layout viewport (then the lift is skipped next time)?", () => {
+  const cycle = { layoutAtFocus: 874, minLayout: 874, visualAtFocus: 874, minVisual: 874, zoomed: false, rotated: false };
+
+  it("iOS, Android resizes-visual: only the visual viewport shrank — 'visual'", () => {
+    expect(keyboardCycleOf({ ...cycle, minVisual: 538 })).toBe("visual");
+  });
+
+  it("a web view sized to the keyboard, Android resizes-content: both shrank — 'layout'", () => {
+    expect(keyboardCycleOf({ ...cycle, minLayout: 538, minVisual: 538 })).toBe("layout");
+  });
+
+  it("unchanged geometry (a hardware or floating keyboard, a desktop), a toolbar's small change, a zoom or a rotation: unclassified", () => {
+    expect(keyboardCycleOf(cycle)).toBeNull();
+    expect(keyboardCycleOf({ ...cycle, minVisual: 874 - KEYBOARD_MIN_PX + 1 })).toBeNull();
+    expect(keyboardCycleOf({ ...cycle, minVisual: 874 - KEYBOARD_MIN_PX })).toBe("visual");
+    expect(keyboardCycleOf({ ...cycle, minLayout: 538, minVisual: 538, zoomed: true })).toBeNull();
+    expect(keyboardCycleOf({ ...cycle, minLayout: 402, minVisual: 402, rotated: true })).toBeNull();
+    expect(keyboardCycleOf(null)).toBeNull();
   });
 });

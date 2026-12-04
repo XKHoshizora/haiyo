@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
-// The app's shell on a faked visualViewport (AppShell.jsx uses `useVisibleLayer(ref, screenFrameFor)`): with the keyboard up it is fixed to the visible
-// part — its top, its height — and marked `data-keyboard`; panned, it follows; a pinch zoom or the keyboard gone leaves the stylesheet's own box. The
-// events of a frame are written once, before the next paint (`fire` waits for that frame).
+// The app's shell on a faked visualViewport (AppShell.jsx uses ui/composerKeyboard.js `useShellFrame`) while the chat's composer does NOT have the focus —
+// any other field keeps this (ui/visualViewport.js `screenFrameFor`): with the keyboard up it is fixed to the visible part — its top, its height — and marked
+// `data-keyboard`; panned, it follows; a pinch zoom or the keyboard gone leaves the stylesheet's own box. The composer's own path: composer-keyboard.test.jsx.
+// The events of a frame are written once, before the next paint (`fire` waits for that frame).
 import React, { useRef } from "react";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { screenFrameFor, useVisibleLayer } from "../src/ui/visualViewport.js";
+import { useShellFrame } from "../src/ui/composerKeyboard.js";
 
 let vv;
 const listeners = {};
@@ -35,7 +36,7 @@ const fire = async (type) => {
 
 function Shell() {
   const ref = useRef(null);
-  useVisibleLayer(ref, screenFrameFor);
+  useShellFrame(ref);
   return (
     <div className="app" ref={ref}>
       <header className="chat-head">对话</header>
@@ -44,8 +45,8 @@ function Shell() {
 }
 const shell = () => document.querySelector(".app");
 
-describe("the app's shell follows the visible part", () => {
-  it("keyboard up: fixed to the visible part and marked; panned: it follows; the keyboard gone: the stylesheet's box again", async () => {
+describe("the app's shell follows the visible part for any field but the composer", () => {
+  it("keyboard up (a search box's): fixed to the visible part and marked; panned: it follows; the keyboard gone: the stylesheet's box again", async () => {
     render(<Shell />);
     expect(shell().getAttribute("style") ?? "").toBe("");
     expect(shell().hasAttribute("data-keyboard")).toBe(false);

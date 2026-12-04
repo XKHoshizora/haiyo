@@ -241,6 +241,8 @@ let started = false;
  */
 export function startShell() {
   if (!inShell()) return Promise.resolve(null);
+  // (Before the first render: the stylesheet sizes the app to the web view's root there, styles.css `html[data-shell] .app`.)
+  document.documentElement.setAttribute("data-shell", "");
   if (!started) {
     started = true;
     for (const [type, fn] of listeners) window.addEventListener(type, fn);
@@ -251,6 +253,7 @@ export function startShell() {
 
 /** Stops listening (tests, and nothing else). */
 export function stopShell() {
+  document.documentElement.removeAttribute("data-shell");
   if (!started) return;
   started = false;
   for (const [type, fn] of listeners) window.removeEventListener(type, fn);

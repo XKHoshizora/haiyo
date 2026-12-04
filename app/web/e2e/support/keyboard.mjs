@@ -1,23 +1,141 @@
 // An on-screen keyboard as iOS has it, for Chromium: the window (the layout viewport) keeps its height, the visual viewport shrinks by the keyboard and
-// may be panned down (`offsetTop`) to the focused field. The page's own `window.visualViewport` is kept (the app subscribed to it at mount): its
-// `height` and `offsetTop` are given on the instance and its `resize` and `scroll` events fired. Chromium still paints the whole window — this guards
-// the layout arithmetic (where the app puts its boxes for a given visual viewport), not what iOS paints or how Safari pans.
+// may be panned down (`offsetTop`) to the focused field. The page's own `window.visualViewport` is kept (the app subscribed to it at mount): its `height`
+// and `offsetTop` read an emulated state (`window.__kbd`) and its `resize` and `scroll` events are fired. Chromium still paints the whole window — this
+// guards the layout arithmetic (where the app puts its boxes for a given visual viewport), not what iOS paints or how Safari pans.
+//
+// Two ways to drive it:
+// - `iosKeyboard(page, {keyboard, pan})` sets the keyboard's height and the pan by hand (any field);
+// - `focusKeyboard(page, {keyboard, reveal})` makes it follow the focus as iOS does: a text field taking the focus opens the keyboard just after the focus
+//   (its resize comes after the focus events), and with `reveal` the page is panned by the keyboard's height when the focused field lies where the keyboard
+//   will be (WebKit's reveal rule, as measured in the simulator); the focus leaving every text field closes it. `window.scrollTo(0, 0)` pans the visible
+//   part back (what the platform does with a document scroll), so the app's safety net can be seen working.
 import { expect } from "@playwright/test";
+
+/** Installs the emulated visual viewport once per page (its state: `window.__kbd`). */
+function install(page) {
+  return page.evaluate(() => {
+    if (window.__kbd) return;
+    const vv = window.visualViewport;
+    const kbd = { keyboard: 0, pan: 0, follow: null, reveals: 0 };
+    window.__kbd = kbd;
+    Object.defineProperty(vv, "height", { configurable: true, get: () => window.innerHeight - kbd.keyboard });
+    Object.defineProperty(vv, "offsetTop", { configurable: true, get: () => kbd.pan });
+    kbd.fire = () => {
+      vv.dispatchEvent(new Event("resize"));
+      vv.dispatchEvent(new Event("scroll"));
+    };
+    const scrollTo = window.scrollTo.bind(window);
+    window.scrollTo = (...args) => {
+      scrollTo(...args);
+      const y = typeof args[0] === "object" ? args[0]?.top : args[1];
+      if (y === 0 && kbd.pan !== 0) {
+        kbd.pan = 0;
+        vv.dispatchEvent(new Event("scroll"));
+      }
+    };
+    const editable = (el) => el instanceof HTMLElement && (el.matches("textarea, input:not([type=button]):not([type=checkbox]):not([type=radio]):not([type=file])") || el.isContentEditable);
+    document.addEventListener("focusin", (e) => {
+      if (!kbd.follow || !editable(e.target)) return;
+      const field = e.target;
+      setTimeout(() => {
+        if (document.activeElement !== field || kbd.keyboard > 0) return;
+        const r = field.getBoundingClientRect();
+        kbd.keyboard = kbd.follow.keyboard;
+        // WebKit reveals the field only when it lies where the keyboard will be.
+        if (kbd.follow.reveal && r.bottom > window.innerHeight - kbd.keyboard) {
+          kbd.pan = kbd.keyboard;
+          kbd.reveals += 1;
+        }
+        kbd.fire();
+      }, 0);
+    });
+    document.addEventListener("focusout", () => {
+      if (!kbd.follow) return;
+      setTimeout(() => {
+        if (editable(document.activeElement) || kbd.keyboard === 0) return;
+        kbd.keyboard = 0;
+        kbd.pan = 0;
+        kbd.fire();
+      }, 0);
+    });
+  });
+}
+
+/** Two frames for the layout. */
+export const frames = (page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
 
 /** The keyboard `keyboard` px high (0: closed) with the visible part panned `pan` px down; then two frames for the layout. */
 export async function iosKeyboard(page, { keyboard = 0, pan = 0 } = {}) {
+  await install(page);
   await page.evaluate(
-    async ({ keyboard, pan }) => {
-      const vv = window.visualViewport;
-      const height = window.innerHeight - keyboard;
-      Object.defineProperty(vv, "height", { configurable: true, get: () => height });
-      Object.defineProperty(vv, "offsetTop", { configurable: true, get: () => pan });
-      vv.dispatchEvent(new Event("resize"));
-      vv.dispatchEvent(new Event("scroll"));
-      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    ({ keyboard, pan }) => {
+      Object.assign(window.__kbd, { keyboard, pan });
+      window.__kbd.fire();
     },
     { keyboard, pan },
   );
+  await frames(page);
+}
+
+/** The keyboard follows the focus (see above): `keyboard` its height, `reveal` whether the page is panned to a field it would cover. */
+export async function focusKeyboard(page, { keyboard, reveal = true }) {
+  await install(page);
+  await page.evaluate((follow) => {
+    window.__kbd.follow = follow;
+  }, { keyboard, reveal });
+}
+
+/** The emulation's own record: the keyboard, the pan, how often it panned to reveal a field. */
+export const keyboardState = (page) => page.evaluate(() => ({ keyboard: window.__kbd?.keyboard ?? 0, pan: window.__kbd?.pan ?? 0, reveals: window.__kbd?.reveals ?? 0 }));
+
+/**
+ * Records, at every frame until `stop()`, where the person SEES the chat's header (its top minus the visible part's pan), the composer's bottom against
+ * the visible part's bottom, and the document's scroll; and how often the composer's textarea was lifted (`data-lifted` set). `stop()` returns them.
+ */
+export async function recordFrames(page) {
+  await page.evaluate(() => {
+    const rec = { frames: [], lifts: 0, on: true };
+    window.__frames = rec;
+    const field = document.querySelector(".composer textarea");
+    // (A record whose old value is null is the attribute being set: counted even when it is gone again by the time the observer runs.)
+    rec.watch = new MutationObserver((records) => {
+      for (const r of records) if (r.oldValue === null) rec.lifts += 1;
+    });
+    if (field) rec.watch.observe(field, { attributes: true, attributeFilter: ["data-lifted"], attributeOldValue: true });
+    const tick = () => {
+      if (!rec.on) return;
+      const vv = window.visualViewport;
+      const head = document.querySelector("section.chat .chat-head")?.getBoundingClientRect();
+      const foot = document.querySelector("section.chat .composer")?.getBoundingClientRect();
+      rec.frames.push({ head: head ? head.top - vv.offsetTop : null, gap: foot ? vv.offsetTop + vv.height - foot.bottom : null, scrollY: window.scrollY, pan: vv.offsetTop });
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  return {
+    stop: () =>
+      page.evaluate(() => {
+        const rec = window.__frames;
+        rec.on = false;
+        rec.watch.disconnect();
+        return { frames: rec.frames, lifts: rec.lifts };
+      }),
+  };
+}
+
+/** The shell's safety-net count (ui/composerKeyboard.js: a reveal scrolled back). */
+export const revealResets = (page) => page.evaluate(() => Number(document.querySelector(".app").getAttribute("data-reveal-resets") ?? 0));
+
+/** A touch that starts on `locator`'s centre and moves `dy` px (a scroll or a drag, not a tap), through the DevTools protocol. */
+export async function dragOn(page, locator, dy = 40) {
+  const box = await locator.boundingBox();
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+  for (let i = 1; i <= 4; i += 1) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y - (dy * i) / 4 }] });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await cdp.detach();
 }
 
 /** An iPhone's safe-area insets (the notch's 47px on top, the home indicator's 34px below): `env(safe-area-inset-*)` reads them (Chromium's emulation). */
