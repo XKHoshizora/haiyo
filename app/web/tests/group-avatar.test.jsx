@@ -122,6 +122,8 @@ describe("changing it", () => {
     });
     const { env } = await openApp({ sync: () => mine(), api: { uploadGroupAvatar } });
     await openProfile();
+    const opener = button("更换头像");
+    opener.focus();
     const original = fakeFile("team.png", 9 * 1024 * 1024, "image/png");
     fireEvent.change(screen.getByLabelText("选择头像图片"), { target: { files: [original] } });
     await flush();
@@ -129,6 +131,8 @@ describe("changing it", () => {
     await click(within(dialog()).getByRole("button", { name: "保存" }));
     await flush();
     expect(uploadGroupAvatar).toHaveBeenCalledTimes(1);
+    // The dialog is gone: the focus is back on the button that opened it, not on the page's heading.
+    expect(document.activeElement).toBe(opener);
     const [id, sent] = uploadGroupAvatar.mock.calls[0];
     expect(id).toBe(G1);
     expect(sent).not.toBe(original);

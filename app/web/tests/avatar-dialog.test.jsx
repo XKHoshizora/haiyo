@@ -263,6 +263,23 @@ describe("saving, cancelling, focus", () => {
     expect(button("保存").disabled).toBe(false);
   });
 
+  it("says what the caller calls it: 确定 (never 保存, nor 保存中…) where nothing can be stored yet", async () => {
+    let finish;
+    const onSave = vi.fn(() => new Promise((r) => (finish = r)));
+    render(<AvatarDialog file={file()} onCancel={() => {}} onSave={onSave} saveLabel="确定" savingLabel="确定" />);
+    await flush();
+    expect(screen.queryByRole("button", { name: "保存" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "保存中…" })).toBeNull();
+    const ok = button("确定");
+    expect(ok.className).toContain("btn-save");
+    await act(async () => fireEvent.click(ok));
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(button("确定").disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: "保存中…" })).toBeNull();
+    await act(async () => finish(""));
+    expect(button("确定").disabled).toBe(false);
+  });
+
   it("a refusal from the owner is shown in the dialog, which stays with the picture where it was", async () => {
     const onSave = vi.fn(async () => "头像不能超过 2 MB。");
     await open({ onSave });

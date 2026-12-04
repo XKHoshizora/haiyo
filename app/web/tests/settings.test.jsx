@@ -297,11 +297,15 @@ describe("avatar", () => {
     await goSettings();
     const mine = () => [...document.querySelectorAll(".rail-me img, .settings-me img, .avatar-editor img")].map((i) => i.getAttribute("src"));
     expect(mine().every((src) => src === `/api/principals/${ME_ID}/avatar`)).toBe(true);
+    const opener = button("更换头像");
+    opener.focus();
     const file = png(15 * 1024 * 1024);
     await choose(file);
     expect(uploadAvatar).not.toHaveBeenCalled();
     await saveInDialog();
     expect(uploadAvatar).toHaveBeenCalledTimes(1);
+    // The dialog is gone: the focus is back on the button that opened it, not on the page's heading.
+    expect(document.activeElement).toBe(opener);
     const sent = uploadAvatar.mock.calls[0][0];
     expect(sent).not.toBe(file);
     expect(sent.type).toBe("image/webp");

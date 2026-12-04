@@ -102,11 +102,11 @@ const modelBox = () => inMain().getByLabelText("模型");
  * Opens the picker and chooses the row whose accessible name is `name` — or begins with it: a row reads its name, then
  * its marks (“小模型 · 免费 · 工具”).
  */
-/** Picks a picture, adjusts nothing, and saves the dialog: the crop is what the form then holds. */
-const pickAvatar = async (file) => {
+/** Picks a picture, adjusts nothing, and presses the dialog's own button, `label` (保存 where it stores at once, 确定 where it cannot). */
+const pickAvatar = async (file, label = "保存") => {
   fireEvent.change(inMain().getByLabelText("选择头像图片"), { target: { files: [file] } });
   await flush();
-  await click(within(dialog()).getByRole("button", { name: "保存" }));
+  await click(within(dialog()).getByRole("button", { name: label }));
 };
 const sentCrop = (call) => {
   const sent = call[call.length - 1];
@@ -503,9 +503,15 @@ describe("creating an Agent", () => {
     app = await openAgents({ api: { createAgent, uploadAgentAvatar } });
     await openCreate();
     const file = fakeFile("bot.png", 1000, "image/png");
-    await pickAvatar(file);
+    // Nothing exists to store it on yet: the dialog's button says 确定 (never 保存) and makes no request.
+    fireEvent.change(inMain().getByLabelText("选择头像图片"), { target: { files: [file] } });
+    await flush();
+    expect(within(dialog()).queryByRole("button", { name: "保存" })).toBeNull();
+    await click(within(dialog()).getByRole("button", { name: "确定" }));
+    expect(dialog()).toBeNull();
     expect(document.querySelector('img[alt="新头像预览"]').getAttribute("src")).toBe("blob:preview-1");
     expect(uploadAgentAvatar).not.toHaveBeenCalled();
+    expect(createAgent).not.toHaveBeenCalled();
     type("名称", "MyBot");
     await chooseModel("小模型 · 免费");
     await click(createButton());
@@ -514,6 +520,37 @@ describe("creating an Agent", () => {
     expect(sentCrop(uploadAgentAvatar.mock.calls[0])).not.toBe(file);
     await flush();
     expect(sectionShown()).toContain("消息");
+  });
+
+  it("holds the crop as a preview whose URL is revoked when it is dropped, replaced and when the form goes away", async () => {
+    await openAgents({ api: { uploadAgentAvatar: vi.fn() } });
+    await openCreate();
+    await pickAvatar(fakeFile("bot.png", 1000, "image/png"), "确定");
+    expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+    await pickAvatar(fakeFile("bot.png", 1000, "image/png"), "确定");
+    expect(URL.revokeObjectURL).toHaveBeenLastCalledWith("blob:preview-1");
+    await click(inMain().getByRole("button", { name: "不用这张" }));
+    expect(URL.revokeObjectURL).toHaveBeenLastCalledWith("blob:preview-2");
+    await pickAvatar(fakeFile("bot.png", 1000, "image/png"), "确定");
+    cleanup();
+    expect(URL.revokeObjectURL).toHaveBeenLastCalledWith("blob:preview-3");
+    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(3);
+  });
+
+  it("nothing picked, or the pick dropped (不用这张): 取消 leaves at once and nothing is uploaded", async () => {
+    const createAgent = vi.fn();
+    const uploadAgentAvatar = vi.fn();
+    await openAgents({ api: { createAgent, uploadAgentAvatar } });
+    await openCreate();
+    await pickAvatar(fakeFile("bot.png", 1000, "image/png"), "确定");
+    await click(inMain().getByRole("button", { name: "不用这张" }));
+    expect(document.querySelector('img[alt="新头像预览"]')).toBeNull();
+    await click(inMain().getByRole("button", { name: "取消" }));
+    expect(dialog()).toBeNull();
+    expect(document.querySelector(".list-col h1").textContent).toBe("我的 Agent");
+    expect(createAgent).not.toHaveBeenCalled();
+    expect(uploadAgentAvatar).not.toHaveBeenCalled();
   });
 
   it("an avatar that fails to upload leaves the Agent created and says why on its page", async () => {
@@ -527,7 +564,7 @@ describe("creating an Agent", () => {
     });
     app = await openAgents({ api: { createAgent, uploadAgentAvatar } });
     await openCreate();
-    await pickAvatar(fakeFile("bot.png", 1000, "image/png"));
+    await pickAvatar(fakeFile("bot.png", 1000, "image/png"), "确定");
     type("名称", "MyBot");
     await chooseModel("小模型 · 免费");
     await click(createButton());
@@ -972,139 +1009,93 @@ describe("editing an Agent", () => {
   describe("the avatar", () => {
     const png = () => fakeFile("bot.png", 1000, "image/png");
     const pick = pickAvatar;
+    /** Every place the page shows this Agent's avatar (the editor's picture and the list row). */
+    const shown = () => [...document.querySelectorAll(`img[src^="/api/principals/${AG1}/avatar"]`)].map((i) => i.getAttribute("src"));
 
-    it("is held and sent by 保存, after the other changes; the form has no separate 保存头像", async () => {
-      const order = [];
-      const patchAgent = vi.fn(async (_id, patch) => {
-        order.push("patch");
-        return { ...agent(), ...patch };
-      });
-      const uploadAgentAvatar = vi.fn(async () => {
-        order.push("avatar");
-        return { ok: true };
-      });
+    it("the dialog's 保存 stores it at once, by itself: one request, the form is not submitted and its other edits stay", async () => {
+      const patchAgent = vi.fn(async (_id, patch) => ({ ...agent(), ...patch }));
+      const uploadAgentAvatar = vi.fn(async () => ({ ok: true }));
       await openEdit({ patchAgent, uploadAgentAvatar });
+      const before = shown();
+      expect(before.length).toBeGreaterThanOrEqual(2);
+      expect(before.every((src) => src === `/api/principals/${AG1}/avatar`)).toBe(true);
       const file = png();
-      await pick(file);
-      expect(document.querySelector('img[alt="新头像预览"]')).toBeTruthy();
-      expect(inMain().queryByRole("button", { name: "保存头像" })).toBeNull();
-      expect(uploadAgentAvatar).not.toHaveBeenCalled();
       type("简介", "新简介");
-      await click(inMain().getByRole("button", { name: "保存" }));
-      expect(order).toEqual(["patch", "avatar"]);
+      await pick(file);
+      // One request, for this Agent, carrying the crop and never the picked file; nothing of the form went out.
+      expect(uploadAgentAvatar).toHaveBeenCalledTimes(1);
       expect(uploadAgentAvatar.mock.calls[0][0]).toBe(AG1);
       expect(sentCrop(uploadAgentAvatar.mock.calls[0])).not.toBe(file);
-      expect(await sentCrop(uploadAgentAvatar.mock.calls[0]).text()).toBe("cropped-bytes"); // the file held is the one sent
+      expect(await sentCrop(uploadAgentAvatar.mock.calls[0]).text()).toBe("cropped-bytes");
+      expect(patchAgent).not.toHaveBeenCalled();
+      // Still on the form, with what was typed; the dialog is closed and the new picture shows wherever the old one did.
+      expect(inMain().getByLabelText("简介").value).toBe("新简介");
+      expect(dialog()).toBeNull();
+      expect(toastText()).toBe("头像已更新");
+      const after = shown();
+      expect(after.length).toBe(before.length);
+      expect(after.every((src) => src === `/api/principals/${AG1}/avatar?v=1`)).toBe(true);
+      // The form's own 保存 then sends the other edits alone.
+      await click(inMain().getByRole("button", { name: "保存" }));
+      expect(patchAgent).toHaveBeenCalledTimes(1);
+      expect(patchAgent.mock.calls[0][1]).toEqual({ intro: "新简介" });
+      expect(uploadAgentAvatar).toHaveBeenCalledTimes(1);
       expect(document.querySelector(".main-col .lead").textContent).toBe("新简介");
     });
 
-    it("alone, 保存 uploads it without any other request", async () => {
+    it("a refusal is said in the dialog, which stays with the choice; nothing of the form is sent", async () => {
       const patchAgent = vi.fn();
-      const uploadAgentAvatar = vi.fn(async () => ({ ok: true }));
-      await openEdit({ patchAgent, uploadAgentAvatar });
-      await pick(png());
-      await click(inMain().getByRole("button", { name: "保存" }));
-      expect(uploadAgentAvatar).toHaveBeenCalledTimes(1);
-      expect(patchAgent).not.toHaveBeenCalled();
-      expect(document.querySelector(".main-col [role=tablist]")).toBeTruthy();
-    });
-
-    it("that fails to upload keeps the form, says the rest was saved, and is sent alone when saving again", async () => {
-      const patchAgent = vi.fn(async (_id, patch) => ({ ...agent(), ...patch }));
       const uploadAgentAvatar = vi.fn(async () => {
         throw apiError(413, "too_large");
       });
       await openEdit({ patchAgent, uploadAgentAvatar });
       await pick(png());
-      type("简介", "新简介");
-      await click(inMain().getByRole("button", { name: "保存" }));
-      expect(mainText()).toContain("其他修改已保存，但头像没有上传成功：头像不能超过 2 MB。");
+      expect(within(dialog()).getByRole("alert").textContent).toBe("头像不能超过 2 MB。");
       expect(toastText()).toBeNull();
-      expect(inMain().getByLabelText("简介").value).toBe("新简介");
+      expect(patchAgent).not.toHaveBeenCalled();
+      // The same picture and framing are still there: 保存 again, once the service takes it, stores it.
       uploadAgentAvatar.mockImplementation(async () => ({ ok: true }));
-      await click(inMain().getByRole("button", { name: "保存" }));
-      expect(patchAgent).toHaveBeenCalledTimes(1);
+      await click(within(dialog()).getByRole("button", { name: "保存" }));
       expect(uploadAgentAvatar).toHaveBeenCalledTimes(2);
-      expect(document.querySelector(".main-col [role=tablist]")).toBeTruthy();
-    });
-
-    it("picked and not saved: 取消 asks once before dropping it", async () => {
-      const uploadAgentAvatar = vi.fn();
-      await openEdit({ uploadAgentAvatar });
-      await pick(png());
-      await click(inMain().getByRole("button", { name: "取消" }));
-      expect(dialog().textContent).toContain("头像还没有保存，确定放弃吗？");
-      await click(within(dialog()).getByRole("button", { name: "继续编辑" }));
+      expect(await sentCrop(uploadAgentAvatar.mock.calls[1]).text()).toBe("cropped-bytes");
       expect(dialog()).toBeNull();
-      expect(inMain().getByLabelText("简介")).toBeTruthy();
-      await click(inMain().getByRole("button", { name: "取消" }));
-      await click(within(dialog()).getByRole("button", { name: "放弃" }));
-      expect(document.querySelector(".main-col [role=tablist]")).toBeTruthy();
-      expect(uploadAgentAvatar).not.toHaveBeenCalled();
+      expect(patchAgent).not.toHaveBeenCalled();
     });
 
-    it("放弃新头像？ keeps the modal contract (the page inert, focus in, Esc, focus back on 取消); its 放弃 goes to the Agent's page with the focus on its heading, never <body>", async () => {
-      await openEdit({ uploadAgentAvatar: vi.fn() });
-      await pick(png());
-      const cancel = inMain().getByRole("button", { name: "取消" });
-      cancel.focus();
-      await click(cancel);
-      const app = document.querySelector(".app").closest("body > *");
-      expect(dialog().textContent).toContain("头像还没有保存，确定放弃吗？");
-      expect(app.hasAttribute("inert")).toBe(true);
-      expect(dialog().contains(document.activeElement)).toBe(true);
-      fireEvent.keyDown(document.activeElement, { key: "Escape" });
-      await flush();
-      expect(dialog()).toBeNull();
-      expect(app.hasAttribute("inert")).toBe(false);
-      expect(document.activeElement).toBe(inMain().getByRole("button", { name: "取消" }));
-      // Its own 放弃 leaves the form for the Agent's page in the same commit as the dialog goes: the page's heading has the focus.
-      await click(inMain().getByRole("button", { name: "取消" }));
-      const drop = within(dialog()).getByRole("button", { name: "放弃" });
-      drop.focus();
-      await click(drop);
-      expect(document.querySelector(".main-col [role=tablist]")).toBeTruthy();
-      expect(document.activeElement).not.toBe(document.body);
-      expect(document.activeElement).toBe(document.querySelector(".main-col h2"));
-    });
-
-    it("holds the crop as a preview whose URL is revoked when it is dropped, replaced and when the form goes away", async () => {
-      await openEdit({ uploadAgentAvatar: vi.fn() });
-      await pick(png());
-      expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
-      expect(URL.revokeObjectURL).not.toHaveBeenCalled();
-      await pick(png());
-      expect(URL.revokeObjectURL).toHaveBeenLastCalledWith("blob:preview-1");
-      await click(inMain().getByRole("button", { name: "不用这张" }));
-      expect(URL.revokeObjectURL).toHaveBeenLastCalledWith("blob:preview-2");
-      await pick(png());
-      cleanup();
-      expect(URL.revokeObjectURL).toHaveBeenLastCalledWith("blob:preview-3");
-      expect(URL.revokeObjectURL).toHaveBeenCalledTimes(3);
-    });
-
-    it("the dialog is not inside the form (Enter on its slider cannot submit it), and focus stays on the same button after 保存", async () => {
-      await openEdit({ uploadAgentAvatar: vi.fn() });
-      const chooseBtn = inMain().getByRole("button", { name: "选择头像" });
+    it("the dialog is not inside the form (Enter on its slider cannot submit it), and focus is back on 更换头像 after 保存", async () => {
+      const patchAgent = vi.fn();
+      const uploadAgentAvatar = vi.fn(async () => ({ ok: true }));
+      await openEdit({ patchAgent, uploadAgentAvatar });
+      const chooseBtn = inMain().getByRole("button", { name: "更换头像" });
       chooseBtn.focus();
       fireEvent.change(inMain().getByLabelText("选择头像图片"), { target: { files: [png()] } });
       await flush();
       expect(dialog().closest("form")).toBeNull();
       await click(within(dialog()).getByRole("button", { name: "保存" }));
       expect(document.activeElement).toBe(chooseBtn);
-      expect(chooseBtn.textContent).toBe("换一张");
+      expect(chooseBtn.textContent).toBe("更换头像");
+      expect(patchAgent).not.toHaveBeenCalled();
     });
 
-    it("nothing picked, or the pick dropped (不用这张): 取消 leaves at once and nothing is uploaded", async () => {
+    it("nothing picked: the form's 保存 leaves at once and uploads nothing", async () => {
+      const patchAgent = vi.fn();
+      const uploadAgentAvatar = vi.fn();
+      await openEdit({ patchAgent, uploadAgentAvatar });
+      await click(inMain().getByRole("button", { name: "保存" }));
+      expect(uploadAgentAvatar).not.toHaveBeenCalled();
+      expect(patchAgent).not.toHaveBeenCalled();
+      expect(document.querySelector(".main-col [role=tablist]")).toBeTruthy();
+    });
+
+    it("cancelling the dialog uploads nothing and leaves the form as it was", async () => {
       const uploadAgentAvatar = vi.fn();
       await openEdit({ uploadAgentAvatar });
-      await pick(png());
-      await click(inMain().getByRole("button", { name: "不用这张" }));
-      expect(document.querySelector('img[alt="新头像预览"]')).toBeNull();
-      await click(inMain().getByRole("button", { name: "取消" }));
+      fireEvent.change(inMain().getByLabelText("选择头像图片"), { target: { files: [png()] } });
+      await flush();
+      await click(within(dialog()).getByRole("button", { name: "取消" }));
       expect(dialog()).toBeNull();
-      expect(document.querySelector(".main-col [role=tablist]")).toBeTruthy();
       expect(uploadAgentAvatar).not.toHaveBeenCalled();
+      expect(inMain().getByLabelText("简介")).toBeTruthy();
     });
   });
 });
