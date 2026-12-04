@@ -350,9 +350,15 @@ describe("one provider, several interfaces: what the owner reads (§9)", () => {
       "供应商说明这个模型要通过 Anthropic Messages、OpenAI Chat Completions 使用，但这个供应商没有启用它。请在“各接口地址”里勾选它，或在这个模型的“高级”里选一个接口。",
     );
     expect(modelUnavailableText("address_changed", ["anthropic"])).toBe(ADDRESS_CHANGED);
-    // The view names what was declared; without it (or with nothing that is one of ours) the sentence still says what to do.
-    expect(modelUnavailableText("interface_off", [])).toBe("供应商说明这个模型要通过别的接口使用，但这个供应商没有启用它。请在“各接口地址”里勾选它，或在这个模型的“高级”里选一个接口。");
-    expect(modelUnavailableText("interface_off", ["nonsense"])).toBe(modelUnavailableText("interface_off", []));
+    // The view names what was declared; without it (or with nothing that is one of ours) there is no interface to offer for ticking, so
+    // the sentence never says 别的接口: it names the one next step that exists, choosing an interface in the model's 高级.
+    const NONE_NAMED = "这个模型不能通过这个供应商现在启用的接口使用。请在这个模型的“高级”里选一个接口。";
+    for (const declared of [[], undefined, null, ["nonsense"]]) {
+      const text = modelUnavailableText("interface_off", declared);
+      expect(text, String(declared)).toBe(NONE_NAMED);
+      expect(text).not.toContain("别的接口");
+      expect(text).not.toContain("各接口地址");
+    }
     expect(modelUnavailableText("address_changed")).toBe(ADDRESS_CHANGED);
     // Anything else is not a reason the service gives.
     expect([modelUnavailableText(undefined), modelUnavailableText("something_new"), modelUnavailableText(null, ["anthropic"])]).toEqual([null, null, null]);

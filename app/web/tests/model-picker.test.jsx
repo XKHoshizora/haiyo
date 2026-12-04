@@ -12,6 +12,9 @@ import { agentLevel, modelChoices, modelLab } from "../src/pages/ModelPicker.jsx
 import { publicProvider } from "../src/data/model.js";
 import { click, flush, inMain, installBrowser, mainText, openApp } from "./harness.jsx";
 import { optionsOf } from "./select-helpers.js";
+import { effective, stylesheet } from "./css-rules.js";
+
+const RULES = stylesheet();
 
 beforeEach(installBrowser);
 afterEach(() => {
@@ -593,10 +596,11 @@ describe("one provider, several interfaces", () => {
     expect(nameOf(activeRow())).toBe("gpt-x");
     await key(search(), "Enter");
     expect(modelBox().textContent).toBe("gpt-x");
-    // Keeping it: the form still holds it, shows the level saved with it, and saving another field sends that field alone.
+    // Keeping it: the closed picker says whose model it is and that it cannot be used now (as for a model that is gone), the form
+    // shows the level saved with it, and saving another field sends that field alone.
     cleanup();
     await openForm({ agents: [agent], api: { patchAgent }, providers: [provider], edit: true });
-    expect(modelBox().textContent).toBe("o9-pro");
+    expect(modelBox().textContent).toBe("我的中转站 · o9-pro（当前，已不可用）");
     expect(levelOptions()).toEqual(["不思考", "最高"]);
     fireEvent.change(inMain().getByLabelText("简介"), { target: { value: "新的" } });
     await click(inMain().getByRole("button", { name: "保存" }));
@@ -641,5 +645,62 @@ describe("one provider, several interfaces", () => {
     expect(agentLevel(stateOf(relay([off], [ENDPOINTS[1], ENDPOINTS[0]])), agent)).toBe("max");
     // A model that is called through Chat Completions still runs 最高 as 很高.
     expect(agentLevel(stateOf(relay([reasoning("o9-pro", { via: "openai_chat", basis: "declared" })])), agent)).toBe("xhigh");
+  });
+
+  it("an unavailable model: each level field shows the level saved for THAT field, whichever interface the provider lists first", () => {
+    // Saved levels that an interface would change (很高 and 中 are not listed; Chat Completions would send 最高 as 很高), each distinct.
+    const agent = { model: { source: "provider", providerId: P1, model: "o9-pro" }, reasoning: "xhigh", othersReasoning: "max", proactiveReasoning: "medium" };
+    const off = reasoning("o9-pro", { unavailable: "interface_off", declared: ["openai_responses"] });
+    for (const endpoints of [ENDPOINTS, [ENDPOINTS[1], ENDPOINTS[0]]]) {
+      const state = { siteModels: [], providerDefaults: MODELS.providerDefaults, providers: { [P1]: publicProvider(relay([off], endpoints)) } };
+      const order = endpoints.map((e) => e.protocol).join(",");
+      expect([order, agentLevel(state, agent), agentLevel(state, agent, agent.othersReasoning), agentLevel(state, agent, agent.proactiveReasoning)]).toEqual([order, "xhigh", "max", "medium"]);
+    }
+  });
+
+  it("a refresh of a cached provider that fails (503) never empties what was shown: the closed picker and the one selected row still say the saved model", async () => {
+    const agent = agentOf(AG1, { model: { source: "provider", providerId: P1, model: "o9-pro" }, reasoning: "none" });
+    const provider = relay([reasoning("o9-pro", { unavailable: "interface_off", declared: ["openai_responses"] }), reasoning("gpt-x", { via: "openai_chat" })]);
+    // The Agent's page reads my providers once (held from then on); the form's own read of them fails.
+    const listProviders = vi.fn(async () => ({ providers: [provider] }));
+    listProviders.mockResolvedValueOnce({ providers: [provider] }).mockRejectedValue(apiError(503, "busy"));
+    await openForm({ agents: [agent], api: { listProviders }, edit: true });
+    expect(listProviders).toHaveBeenCalledTimes(2);
+    expect(mainText()).toContain("没能读取你的模型供应商，请重试。");
+    expect(modelBox().textContent).toBe("我的中转站 · o9-pro（当前，已不可用）");
+    await openPicker();
+    const selected = [...listbox().querySelectorAll('[role="option"][aria-selected="true"]')];
+    expect(selected).toHaveLength(1);
+    expect(selected[0].getAttribute("aria-disabled")).toBe("true");
+    expect(selected[0].querySelector(".model-name").textContent).toBe("我的中转站 · o9-pro（当前，已不可用）");
+    expect(selected[0].querySelector(".model-reason").textContent).toBe(OFF);
+  });
+
+  it("at 375 px a long sentence on a disabled row wraps under the model name: the row wraps, the sentence takes a line of its own and breaks, nothing in the row is kept on one line", async () => {
+    window.matchMedia = (query) => ({ matches: ["(max-width: 480px)", "(max-width: 640px)", "(max-width: 860px)", "(max-width: 1280px)"].includes(query), media: query, addEventListener() {}, removeEventListener() {} });
+    try {
+      await openForm({ providers: [relay([reasoning("o9-pro-with-a-rather-long-model-name", { unavailable: "interface_off", declared: ["openai_responses", "anthropic"] })])] });
+      await openPicker();
+      const row = rowOf("o9-pro-with-a-rather-long-model-name");
+      const reason = row.querySelector(".model-reason");
+      const rowClasses = [...row.classList];
+      const reasonClasses = [...reason.classList];
+      // The name comes first and the sentence after it (under it, once the row wraps).
+      expect([...row.children].indexOf(reason)).toBeGreaterThan([...row.children].indexOf(row.querySelector(".model-name")));
+      // What the stylesheet makes of these very elements (their classes as rendered), at every width.
+      expect(effective(RULES, rowClasses, "flex-wrap")).toBe("wrap");
+      expect(effective(RULES, reasonClasses, "flex")).toBe("1 1 100%");
+      expect(effective(RULES, reasonClasses, "min-width")).toBe("0");
+      expect(effective(RULES, reasonClasses, "overflow-wrap")).toBe("anywhere");
+      // No rule for a narrow screen (the 480 px sheet included) puts the row or its sentence back on one line.
+      for (const rule of RULES.filter((r) => r.selectors.some((s) => [...rowClasses, ...reasonClasses].some((c) => s.endsWith(`.${c}`))))) {
+        expect(rule.decl["flex-wrap"] ?? "wrap", rule.selectors.join()).not.toBe("nowrap");
+        expect(rule.decl["white-space"] ?? "normal", rule.selectors.join()).not.toBe("nowrap");
+      }
+      // A row that can be chosen keeps its one line (its marks at the right).
+      expect(effective(RULES, [...rowOf("小模型").classList], "flex-wrap")).not.toBe("wrap");
+    } finally {
+      delete window.matchMedia;
+    }
   });
 });
