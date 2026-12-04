@@ -1028,19 +1028,52 @@ form.page-body .member-rows { max-width: var(--field-w); }
 .field { display: flex; flex-direction: column; gap: 5px; margin: 10px 0; max-width: var(--field-w); }
 /* A notice inside a form stops at the fields' width, like the inputs around it. */
 form.page-body .notice { max-width: var(--field-w); box-sizing: border-box; }
-/* The Agent form (pages/AgentForm.jsx): its first block (名称, 账号名, 模型) is the page's anchor — a tinted, bordered card as wide as
-   the fields in it; then one quiet heading over what may stay empty, and each group of those under a short plain heading. */
-.form-first {
-  margin: 4px 0 0; padding: 4px 16px 6px; max-width: calc(var(--field-w) + 32px); box-sizing: border-box;
-  border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--purple-tint);
+/* The Agent form (pages/AgentForm.jsx, the owner's layout of 2026-12-05): cards on the page — on the left 基本设置 (the page's anchor) and
+   Agent 档案, on the right the four setting cards, each opened and closed by its heading; a sticky bar at the foot. Two columns once the
+   form's content is 960px wide (a container query: CSS only, the DOM keeps the phone's one-column order), one before. A field reached by
+   Tab or by an error is scrolled clear of the bar (scroll-padding). */
+.agent-form { container: agentform / inline-size; scroll-padding-bottom: 104px; }
+.form-columns { display: flex; flex-direction: column; gap: 14px; max-width: calc(var(--field-w) + 34px); }
+.form-col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.agent-form > .notice, .agent-form > .form-bar { max-width: calc(var(--field-w) + 34px); }
+@container agentform (min-width: 960px) {
+  .form-columns { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; gap: 16px; max-width: 1200px; }
+  .agent-form > .notice, .agent-form > .form-bar { max-width: 1200px; }
 }
-.form-first > h3 { margin: 10px 0 2px; font-size: 17px; font-weight: 700; }
+.form-card {
+  min-width: 0; padding: 6px 16px 10px; box-sizing: border-box;
+  border: 1px solid var(--line); border-radius: var(--radius); background: rgba(255, 255, 255, 0.8); box-shadow: 0 6px 20px rgba(50, 40, 110, 0.05);
+}
+.form-card > .form-card-title { display: flex; align-items: center; gap: 8px; margin: 10px 0 2px; font-size: 17px; font-weight: 700; }
+.form-card-icon { flex: none; color: var(--purple); }
+.form-card-sub { font-size: 13px; color: var(--ink-3); }
+.form-later > p + p { margin-top: 2px; }
 .form-first .notice { margin-bottom: 10px; }
-.form-later { margin: 26px 0 0; max-width: var(--field-w); }
-.form-later > h3 { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink-2); }
-.form-later > p { margin: 2px 0 0; }
-.form-group { margin: 16px 0 0; min-width: 0; }
-.form-group > h4 { margin: 0 0 2px; padding-top: 12px; max-width: var(--field-w); border-top: 1px solid var(--line); font-size: 16px; font-weight: 700; }
+/* A setting card's heading is its button: the whole row, a 44px target, the chevron at its right pointing up while the card is open. */
+.form-card > .form-card-head { margin: 2px 0 0; font-size: 17px; font-weight: 700; }
+.form-card-toggle {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 44px; padding: 0;
+  border: 0; background: none; font: inherit; color: inherit; text-align: left;
+}
+.form-card-chevron { flex: none; color: var(--ink-2); transition: transform 0.15s; }
+.form-card-toggle[aria-expanded="true"] .form-card-chevron { transform: rotate(180deg); }
+.form-card-body > .field:first-child { margin-top: 2px; }
+/* What happens once it is made: quiet text under the left column's cards. */
+.form-note { padding: 0 4px; font-size: 13px; color: var(--ink-3); max-width: var(--field-w); }
+/* A switch row: the label and its hint on the left, the switch at the right of the label; a hairline between two switch rows. */
+.switch-row { gap: 2px; margin: 0; padding: 12px 0; }
+.form-card .switch-row { border-top: 1px solid var(--line); }
+.form-card-body > .switch-row:first-child, .form-card .field:not(.switch-row) + .switch-row { border-top: 0; }
+.switch-row > .check { display: flex; justify-content: space-between; gap: 16px; font-size: 15px; font-weight: 600; }
+.switch-row > .field-hint { padding-right: 56px; }
+.switch-row > .check input[role="switch"] {
+  order: 1; flex: none; width: 40px; height: 24px; margin: 0; border-radius: 12px; cursor: pointer;
+  -webkit-appearance: none; appearance: none; transition: background-position 0.15s, background-color 0.15s;
+  background: radial-gradient(circle closest-side, #fff 92%, transparent) no-repeat 3px 50% / 18px 18px, #8f8aae;
+}
+.switch-row > .check input[role="switch"]:checked { background-color: var(--purple); background-position: 19px 50%; }
+.switch-row > .check input[role="switch"]:disabled { opacity: 0.45; cursor: not-allowed; }
+@media (forced-colors: active) { .switch-row > .check input[role="switch"] { -webkit-appearance: auto; appearance: auto; width: 18px; height: 18px; } }
 .appellation-rows .member-body > input, .appellation-rows .member-body > .select-trigger { margin-top: 6px; }
 .field label, .field-label { font-weight: 600; font-size: 14px; }
 .field input, .field select, .field textarea, .human-input input {
@@ -1057,6 +1090,14 @@ form.page-body .notice { max-width: var(--field-w); box-sizing: border-box; }
 /* The live line by the buttons (pages/AgentForm.jsx): what holds the form back, one line each. Never hidden, also when empty
    (a live region taken out of the page is often not announced when it comes back). */
 .form-actions .form-status { margin-right: auto; display: flex; flex-direction: column; }
+/* The Agent form's bar: a card stuck to the foot of the page's scroll area (clear of the home indicator), in the flow at the end, so
+   scrolled to the bottom it sits under the last field and covers nothing. The status line takes what room the buttons leave, or a row. */
+.form-bar {
+  position: sticky; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 2; margin-top: 16px; padding: 10px 14px;
+  border: 1px solid var(--line); border-radius: var(--radius); background: rgba(255, 255, 255, 0.94); box-shadow: 0 8px 24px rgba(50, 40, 110, 0.1);
+}
+.form-bar .form-status { flex: 1 1 200px; min-width: 0; }
+.form-bar .form-status .reason { margin: 2px 0; }
 .checks { border: 0; padding: 0; margin: 8px 0; display: flex; flex-direction: column; gap: 8px; }
 .checks legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
 .checks label { display: flex; align-items: center; gap: 10px; font-size: 15px; }

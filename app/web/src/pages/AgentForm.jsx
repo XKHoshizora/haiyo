@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useUp } from "../state/appHistory.js";
 import { useStore } from "../data/store.jsx";
 import { commonErrorText } from "../data/errorTexts.js";
@@ -8,7 +8,8 @@ import { levelCeilingText, ownKeyText } from "../data/othersCopy.js";
 import { Btn, Field, Modal, Notice, Reason, Switch, focusInvalid } from "../ui/primitives.jsx";
 import { isEscape } from "../ui/keys.js";
 import { Select } from "../ui/Select.jsx";
-import { ChevronLeft, Lock } from "../icons.js";
+import { ONE_COLUMN_MAX } from "../ui/breakpoints.js";
+import { ChevronDown, ChevronLeft, Lock, Sparkles } from "../icons.js";
 import { AgentAppellations } from "./AgentAppellations.jsx";
 import { AvatarEditor } from "./AvatarEditor.jsx";
 import { useDecision } from "./AgentChatBits.jsx";
@@ -186,19 +187,19 @@ function ceilingOf(state, choice, level) {
 }
 
 /**
- * The submit button while something an Agent needs is still empty (`missing`, in the form's order): one, by name
- * (「还差一样：模型」), or all of them (「还差：名称、模型」).
+ * The status line of the bottom bar while something an Agent needs is still empty (`missing`, in the form's order): one, by name
+ * (「还差一样：模型」), or all of them (「还差：名称、模型」). (The button itself always reads 创建 Agent or 保存, disabled meanwhile.)
  */
 export const missingText = (missing) => (missing.length === 1 ? `还差一样：${missing[0]}` : `还差：${missing.join("、")}`);
 
 /**
- * Under 下面的可以先空着: what happens when one of them is left empty — only an empty 人格文档 starts the conversation in which the
+ * Under 下面的可以先空着 (in the card Agent 档案, while the persona is empty): what happens when one of them is left empty — only an empty 人格文档 starts the conversation in which the
  * Agent (by its name as typed, 「Agent」 before it has one) works it out with me (the service's onboarding).
  */
 export const laterLine = (name) => `人格文档留空的话，${name ? name : "Agent "}会在聊天里和你一起定。`;
 
 /**
- * The note at the end of the create form: where it replies, and what it can do — what a reply is offered, and only on a model
+ * The quiet note at the foot of the create form's left column: where it replies, and what it can do — what a reply is offered, and only on a model
  * that takes tools (the service's tools/index.ts `toolSpecs`: its conversations' messages, the text files sent there; the
  * web search only while the site offers it and 联网搜索 is on).
  */
@@ -211,37 +212,64 @@ const DRAFT_FIELDS = ["name", "intro", "field", "ownerAppellation"];
 /** Where each of the three things an Agent needs is filled in (focused when the form is sent while it is missing). */
 const NEEDED_AT = { 名称: '[data-need="名称"]', 账号名: '[data-need="账号名"]', 模型: ".form-first .model-trigger" };
 
-/** The accessible name of the first block where it has no heading (the edit form). */
-export const FIRST_BLOCK_NAME = "基本信息";
+/** The titles of the form's cards (the owner's layout, 2026-12-05), in their order — the phone's one column, and the DOM's. */
+export const CARD_TITLES = {
+  basics: (editing) => (editing ? "基本设置" : "基本设置（必填）"),
+  profile: "Agent 档案",
+  reply: "回复方式",
+  group: "群聊",
+  abilities: "能力",
+  memory: "记忆",
+};
 
 /**
- * The first block of the form (名称, 账号名, 模型): a tinted card, the page's anchor, always a region. With a `title` it is
- * named by that heading (the create form); without, the same card, unheaded, named 基本信息 for screen readers only (the
- * edit form).
+ * The four setting cards start collapsed on a phone (the layout's one column at a time, styles.css `ONE_COLUMN_MAX`), open
+ * everywhere else. Read once, when the form opens: a card opened or closed by hand stays so.
  */
-function FirstBlock({ title, children }) {
+const settingsStartOpen = () =>
+  !(typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(`(max-width: ${ONE_COLUMN_MAX}px)`)?.matches);
+
+/**
+ * One of the two cards of the left column (基本设置, Agent 档案): a region named by its heading, with what is said under the heading
+ * (`sub`) and an icon before it (`icon`).
+ */
+function FormCard({ title, icon = null, sub = null, className = "", children }) {
   const id = useId();
-  if (!title)
-    return (
-      <section className="form-first" aria-label={FIRST_BLOCK_NAME}>
-        {children}
-      </section>
-    );
   return (
-    <section className="form-first" aria-labelledby={id}>
-      <h3 id={id}>{title}</h3>
+    <section className={`form-card ${className}`.trim()} aria-labelledby={id}>
+      <h3 id={id} className="form-card-title">
+        {icon}
+        {title}
+      </h3>
+      {sub}
       {children}
     </section>
   );
 }
 
-/** One group of the settings that may stay empty: a region named by its short heading. */
-function FormGroup({ title, children }) {
+/**
+ * One of the four setting cards of the right column: a region named by its heading, which is the button that opens and closes it
+ * (`startOpen` its first state). Closed, what it holds stays mounted but `hidden` — out of the tab order and of the accessibility tree.
+ * `opening` (a number, 0 for none) opens it whenever it changes to another non-zero value: a field in it has an error to show.
+ */
+function SettingsCard({ title, startOpen, opening = 0, children }) {
   const id = useId();
+  const [open, setOpen] = useState(startOpen);
+  // Before the paint and before the frame in which the field in error takes the focus (`focusInvalid`), which a hidden box would refuse.
+  useLayoutEffect(() => {
+    if (opening) setOpen(true);
+  }, [opening]);
   return (
-    <section className="form-group" aria-labelledby={id}>
-      <h4 id={id}>{title}</h4>
-      {children}
+    <section className="form-card form-settings" aria-labelledby={`${id}-title`}>
+      <h3 id={`${id}-title`} className="form-card-head">
+        <button type="button" className="form-card-toggle" aria-expanded={open} aria-controls={`${id}-body`} onClick={() => setOpen((was) => !was)}>
+          {title}
+          <ChevronDown size={18} aria-hidden="true" className="form-card-chevron" />
+        </button>
+      </h3>
+      <div id={`${id}-body`} className="form-card-body" hidden={!open}>
+        {children}
+      </div>
     </section>
   );
 }
@@ -272,6 +300,10 @@ export function AgentForm({ agent = null }) {
   const [f, setF] = useState(() => ({ ...recordFields(agent), handle: agent ? "" : suggestHandle("", random) }));
   const [handleTyped, setHandleTyped] = useState(false);
   const [touched, setTouched] = useState(false);
+  /** How many times the form was sent with a field in error (each opens the closed card that holds one: `SettingsCard` `opening`). */
+  const [attempts, setAttempts] = useState(0);
+  /** The setting cards' first state (`settingsStartOpen`), fixed when the form opens. */
+  const [cardsOpen] = useState(settingsStartOpen);
   /** The avatar picked for an Agent that does not exist yet (sent right after the create). */
   const [avatarFile, setAvatarFile] = useState(null);
   /** The service's refusal of the last create or save: {code, text}. */
@@ -385,7 +417,7 @@ export function AgentForm({ agent = null }) {
 
   // What keeps the form from being sent that is not a field left empty (said beside the buttons, as before).
   const blockReason = sources.status === "loading" ? "正在读取可用的模型…" : !choice && sources.nothing ? "还没有可用的模型，需要先添加模型供应商" : "";
-  // The three things an Agent needs, still empty: the submit button and the status line by it say them (`missingText`)
+  // The three things an Agent needs, still empty: the status line of the bottom bar says them (`missingText`)
   // until none is. While a reason above holds, the model is not something to fill in now: only 名称 and 账号名 are said.
   const missing = [!name && "名称", !agent && !f.handle.trim() && "账号名", !choice && "模型"].filter(Boolean);
   const missingShown = blockReason ? missing.filter((what) => what !== "模型") : missing;
@@ -577,6 +609,7 @@ export function AgentForm({ agent = null }) {
     setTouched(true);
     setRefusal(null);
     if (invalid) {
+      setAttempts((n) => n + 1);
       focusInvalid(event.currentTarget);
       return;
     }
@@ -638,200 +671,216 @@ export function AgentForm({ agent = null }) {
           <h2>{agent ? `编辑 ${agent.name}` : "创建 Agent"}</h2>
         </div>
       </header>
-      <form ref={formRef} className="page-body form" onSubmit={submit} noValidate>
+      <form ref={formRef} className="page-body form agent-form" onSubmit={submit} noValidate>
         {changedElsewhere && <Notice tone="warn">这个 Agent 的配置刚刚在别处有改动，保存会用你这里的内容覆盖你改过的几项。</Notice>}
-        {/* The three things an Agent needs: the page's anchor. Headed 先定这三样 only where it is made (nothing is "first" when editing). */}
-        <FirstBlock title={editing ? null : "先定这三样"}>
-          <Field label="名称" error={shown("name")}>
-            <input value={f.name} onChange={setName} autoComplete="off" placeholder="例如：我的美食助手" aria-required="true" data-need="名称" />
-          </Field>
-          {agent ? (
-            <div className="field">
-              <span className="field-label">账号名</span>
-              <p className="readonly"><Lock size={14} aria-hidden="true" /> {agent.handle}（名字部分创建后不可修改，前面跟随你的账号名）</p>
-            </div>
-          ) : (
-            <Field label="账号名" hint="2 到 24 位小写字母、数字或下划线，接在你的账号名后面，创建后不可修改" error={handleError}>
-              <NamePartInput prefix={`${state.account?.handle ?? ""}.`} value={f.handle} onChange={setHandle} autoComplete="off" autoCapitalize="none" spellCheck={false} aria-required="true" data-need="账号名" />
-            </Field>
-          )}
-          <ModelPicker
-            sources={sources}
-            options={options}
-            value={f.model}
-            onChange={setModel}
-            required
-            focus={state.nav.agentFocus === "model"}
-            onFocused={() => dispatch({ type: "nav", patch: { agentFocus: null } })}
-          />
-        </FirstBlock>
-        <div className="form-later">
-          <h3>下面的可以先空着</h3>
-          <p className="field-hint">{laterLine(name)}</p>
-        </div>
-        <FormGroup title="形象和性格">
-          <div className="field">
-            <span className="field-label">头像</span>
-            {agent ? (
-              /* The Agent exists: the dialog's 保存 stores the avatar at once, by itself; the form's own 保存 sends only its fields.
-                 While that save is under way the picker does not open: it ends by leaving the page, and would take the dialog with it. */
-              <AvatarEditor id={agent.id} upload={(file) => settled(actions.uploadAgentAvatar(agent.id, file))} errorText={refusalText} disabled={busy !== null} />
-            ) : (
-              /* Not created yet: nothing can be stored, so the crop is held until 创建. */
-              <AvatarEditor id={null} onPick={pickAvatar} disabled={busy !== null} />
-            )}
-          </div>
-          <Field label={agent ? `${agent.name}怎么称呼你` : "怎么称呼你"} hint="最多 20 个字。只影响怎么叫你，不影响谁是主人。" error={shown("ownerAppellation")}>
-            <input value={f.ownerAppellation} onChange={set("ownerAppellation")} autoComplete="off" placeholder="留空就用你的名字" />
-          </Field>
-          {/* An Agent must exist to name others for it. */}
-          {agent && <AgentAppellations agent={agent} />}
-          <Field label="简介" error={shown("intro")}>
-            <input value={f.intro} onChange={set("intro")} autoComplete="off" placeholder="一句话介绍这个 Agent 能做什么" />
-          </Field>
-          <Field label="擅长领域" error={shown("field")}>
-            <input value={f.field} onChange={set("field")} autoComplete="off" placeholder="例如：旅行规划" />
-          </Field>
-          <div className={`field ${personaError ? "field-error" : ""}`}>
-            <label htmlFor={personaId}>人格文档</label>
-            <textarea
-              id={personaId}
-              rows={10}
-              value={f.persona}
-              onChange={setPersona}
-              readOnly={busy === "draft"}
-              aria-invalid={personaError ? true : undefined}
-              aria-describedby={describedBy}
-            />
-            <div className="member-actions">
-              <Btn small disabled={!draftReady || busy !== null} reason="填写名称并选择模型后可以起草" onClick={askDraft}>
-                {busy === "draft" ? "起草中…" : "帮我起草"}
-              </Btn>
-              <span id={`${personaId}-count`} className="field-hint">{chars(persona)} / {PERSONA_MAX}</span>
-            </div>
-            {personaError && <p id={`${personaId}-error`} className="field-msg" role="alert">{personaError}</p>}
-            {draftNote?.error && <p id={`${personaId}-draft`} className="field-msg" role="alert">{draftNote.error}</p>}
-            {draftNote?.done && <p className="field-hint" role="status">{agent ? "已填入起草的内容，保存后才会生效。" : "已填入起草的内容，创建后才会生效。"}</p>}
-            <p id={`${personaId}-hint`} className="field-hint">
-              决定 Agent 是谁、怎么说话、擅长什么。只影响回复的方式，不授予任何权限。{!draftReady && "填写名称并选择模型后，可以帮你起草。"}留空时，会先在会话里问你几个问题。
-            </p>
-          </div>
-        </FormGroup>
-        <FormGroup title="怎么回复">
-          {choice && levels.length > 1 && (
-            <Field label="思考程度" hint="思考越多，回复越慢，用量也越多。">
-              <Select
-                value={reasoning}
-                onChange={setValue("reasoning")}
-                listLabel="思考程度"
-                options={LEVELS.filter(([id]) => levels.includes(id)).map(([id, label]) => ({ value: id, label }))}
+        {/* Two columns of cards on a wide form (styles.css: CSS only), one on a phone; the DOM is the phone's order — the left column's
+            cards, then the right's — so the tab order is the reading order in both. */}
+        <div className="form-columns">
+          <div className="form-col">
+            {/* The three things an Agent needs: the page's anchor. */}
+            <FormCard title={CARD_TITLES.basics(editing)} icon={<Sparkles size={18} aria-hidden="true" className="form-card-icon" />} className="form-first">
+              <Field label="名称" error={shown("name")}>
+                <input value={f.name} onChange={setName} autoComplete="off" placeholder="例如：我的美食助手" aria-required="true" data-need="名称" />
+              </Field>
+              {agent ? (
+                <div className="field">
+                  <span className="field-label">账号名</span>
+                  <p className="readonly"><Lock size={14} aria-hidden="true" /> {agent.handle}（名字部分创建后不可修改，前面跟随你的账号名）</p>
+                </div>
+              ) : (
+                <Field label="账号名" hint="2 到 24 位小写字母、数字或下划线，接在你的账号名后面，创建后不可修改" error={handleError}>
+                  <NamePartInput prefix={`${state.account?.handle ?? ""}.`} value={f.handle} onChange={setHandle} autoComplete="off" autoCapitalize="none" spellCheck={false} aria-required="true" data-need="账号名" />
+                </Field>
+              )}
+              <ModelPicker
+                sources={sources}
+                options={options}
+                value={f.model}
+                onChange={setModel}
+                required
+                focus={state.nav.agentFocus === "model"}
+                onFocused={() => dispatch({ type: "nav", patch: { agentFocus: null } })}
               />
-            </Field>
-          )}
-          {thinks && (
-            <Field label={OTHERS_LEVEL_LABEL} hint={levelHint(othersReasoning)}>
-              <Select value={othersReasoning} onChange={setValue("othersReasoning")} listLabel={OTHERS_LEVEL_LABEL} options={levelOptions} />
-            </Field>
-          )}
-          <Field label="私聊回复方式" hint="“点名”就是在消息里 @ 这个 Agent。">
-            <Select value={f.replyMode} onChange={setValue("replyMode")} listLabel="私聊回复方式" options={REPLY_MODES.map(([id, label]) => ({ value: id, label }))} />
-          </Field>
-        </FormGroup>
-        <FormGroup title="在群里">
-          <Field label={groupMentionsQuestion(agent?.name ?? null)} hint="被叫到时会在群里回复，费用算你的。">
-            <Select value={f.groupMentions} onChange={setValue("groupMentions")} listLabel={groupMentionsQuestion(agent?.name ?? null)} options={GROUP_MENTIONS.map(([id, label]) => ({ value: id, label }))} />
-          </Field>
-          <Field
-            label="一次接话最多花费（点）"
-            hint={CHAIN_HINTS[webOffered ? "web" : "off"]}
-            error={shown("chainBudget")}
-          >
-            {budgetBox("chainBudget")}
-          </Field>
-          {(proactiveOffered || proactiveOffOnly) && (
-            <>
+            </FormCard>
+            <FormCard
+              title={CARD_TITLES.profile}
+              sub={
+                <div className="form-later">
+                  <p className="form-card-sub">下面的可以先空着</p>
+                  {/* Only while there is no persona: then the Agent works it out with me in the chat. */}
+                  {!persona && <p className="field-hint">{laterLine(name)}</p>}
+                </div>
+              }
+            >
               <div className="field">
-                <Switch checked={f.proactive} onChange={setProactive} label="主动参与群聊" hint={proactiveOffered ? PROACTIVE_HELPER : PROACTIVE_LOST} hintClass="field-hint" />
+                <span className="field-label">头像</span>
+                {agent ? (
+                  /* The Agent exists: the dialog's 保存 stores the avatar at once, by itself; the form's own 保存 sends only its fields.
+                     While that save is under way the picker does not open: it ends by leaving the page, and would take the dialog with it. */
+                  <AvatarEditor id={agent.id} upload={(file) => settled(actions.uploadAgentAvatar(agent.id, file))} errorText={refusalText} disabled={busy !== null} />
+                ) : (
+                  /* Not created yet: nothing can be stored, so the crop is held until 创建. */
+                  <AvatarEditor id={null} onPick={pickAvatar} disabled={busy !== null} />
+                )}
               </div>
-              {proactiveAsked && (
-                <>
-                  <Field label="话多话少">
-                    <Select value={f.proactiveLevel} onChange={setValue("proactiveLevel")} listLabel="话多话少" options={PROACTIVE_LEVELS.map(([id, label]) => ({ value: id, label }))} />
-                  </Field>
-                  {thinks && (
-                    <Field label={PROACTIVE_LEVEL_LABEL} hint={levelHint(proactiveReasoning)}>
-                      <Select value={proactiveReasoning} onChange={setValue("proactiveReasoning")} listLabel={PROACTIVE_LEVEL_LABEL} options={levelOptions} />
-                    </Field>
-                  )}
-                </>
+              <Field label={agent ? `${agent.name}怎么称呼你` : "怎么称呼你"} hint="最多 20 个字。只影响怎么叫你，不影响谁是主人。" error={shown("ownerAppellation")}>
+                <input value={f.ownerAppellation} onChange={set("ownerAppellation")} autoComplete="off" placeholder="留空就用你的名字" />
+              </Field>
+              {/* An Agent must exist to name others for it. */}
+              {agent && <AgentAppellations agent={agent} />}
+              <Field label="简介" error={shown("intro")}>
+                <input value={f.intro} onChange={set("intro")} autoComplete="off" placeholder="一句话介绍这个 Agent 能做什么" />
+              </Field>
+              <Field label="擅长领域" error={shown("field")}>
+                <input value={f.field} onChange={set("field")} autoComplete="off" placeholder="例如：旅行规划" />
+              </Field>
+              <div className={`field ${personaError ? "field-error" : ""}`}>
+                <label htmlFor={personaId}>人格文档</label>
+                <textarea
+                  id={personaId}
+                  rows={10}
+                  value={f.persona}
+                  onChange={setPersona}
+                  readOnly={busy === "draft"}
+                  aria-invalid={personaError ? true : undefined}
+                  aria-describedby={describedBy}
+                />
+                <div className="member-actions">
+                  <Btn small disabled={!draftReady || busy !== null} reason="填写名称并选择模型后可以起草" onClick={askDraft}>
+                    {busy === "draft" ? "起草中…" : "帮我起草"}
+                  </Btn>
+                  <span id={`${personaId}-count`} className="field-hint">{chars(persona)} / {PERSONA_MAX}</span>
+                </div>
+                {personaError && <p id={`${personaId}-error`} className="field-msg" role="alert">{personaError}</p>}
+                {draftNote?.error && <p id={`${personaId}-draft`} className="field-msg" role="alert">{draftNote.error}</p>}
+                {draftNote?.done && <p className="field-hint" role="status">{agent ? "已填入起草的内容，保存后才会生效。" : "已填入起草的内容，创建后才会生效。"}</p>}
+                <p id={`${personaId}-hint`} className="field-hint">
+                  决定 Agent 是谁、怎么说话、擅长什么。只影响回复的方式，不授予任何权限。{!draftReady && "填写名称并选择模型后，可以帮你起草。"}留空时，会先在会话里问你几个问题。
+                </p>
+              </div>
+            </FormCard>
+            {/* What happens once it is made (or saved): quiet text at the foot of the left column. */}
+            <p className="form-note">{agent ? "修改从下一次回复起生效。" : createdNote(webOffered)}</p>
+          </div>
+          <div className="form-col">
+            <SettingsCard title={CARD_TITLES.reply} startOpen={cardsOpen}>
+              {choice && levels.length > 1 && (
+                <Field label="思考程度" hint="思考越多，回复越慢，用量也越多。">
+                  <Select
+                    value={reasoning}
+                    onChange={setValue("reasoning")}
+                    listLabel="思考程度"
+                    options={LEVELS.filter(([id]) => levels.includes(id)).map(([id, label]) => ({ value: id, label }))}
+                  />
+                </Field>
               )}
-            </>
-          )}
-          <div className="field">
-            <Switch checked={f.whisperElsewhere} onChange={setSwitch("whisperElsewhere")} label={ELSEWHERE_LABEL} hint={ELSEWHERE_HELPER} hintClass="field-hint" />
-          </div>
-        </FormGroup>
-        {/* The abilities it may use (only those the site offers: with none, no group). */}
-        {webOffered && (
-          <FormGroup title="能做的事">
-            <div className="field">
-              <Switch checked={f.webSearch} onChange={setSwitch("webSearch")} label={WEB_LABEL} hint={webHelper(state.webSearchPoints)} hintClass="field-hint" />
-            </div>
-          </FormGroup>
-        )}
-        <FormGroup title="记忆">
-          <div className="field">
-            <Switch checked={f.memory} onChange={setMemory} label="记忆" hint={MEMORY_HELPER} hintClass="field-hint" />
-          </div>
-          {editing && (
-            <div className={askCatchUp ? "memory-catch-up" : undefined} ref={catchUpRef}>
-              {/* Announced: the switch itself stays off until it is answered, so a screen reader is told the question. Its live region is
-                  there all along, empty and unseen, and the question is put into it (one that arrives with its text inside is often not
-                  announced); emptied again when the question closes. */}
-              <p role="status" className={askCatchUp ? undefined : "sr-only"}>
-                {askCatchUp ? catchUpQuestion(agent?.name ?? "Agent") : ""}
-              </p>
-              {askCatchUp && (
+              {thinks && (
+                <Field label={OTHERS_LEVEL_LABEL} hint={levelHint(othersReasoning)}>
+                  <Select value={othersReasoning} onChange={setValue("othersReasoning")} listLabel={OTHERS_LEVEL_LABEL} options={levelOptions} />
+                </Field>
+              )}
+              <Field label="私聊回复方式" hint="“点名”就是在消息里 @ 这个 Agent。">
+                <Select value={f.replyMode} onChange={setValue("replyMode")} listLabel="私聊回复方式" options={REPLY_MODES.map(([id, label]) => ({ value: id, label }))} />
+              </Field>
+            </SettingsCard>
+            {/* Its one field that can be wrong (一次接话最多花费): shown in error, the card opens by itself. */}
+            <SettingsCard title={CARD_TITLES.group} startOpen={cardsOpen} opening={shown("chainBudget") ? attempts : 0}>
+              <Field label={groupMentionsQuestion(agent?.name ?? null)} hint="被叫到时会在群里回复，费用算你的。">
+                <Select value={f.groupMentions} onChange={setValue("groupMentions")} listLabel={groupMentionsQuestion(agent?.name ?? null)} options={GROUP_MENTIONS.map(([id, label]) => ({ value: id, label }))} />
+              </Field>
+              <Field
+                label="一次接话最多花费（点）"
+                hint={CHAIN_HINTS[webOffered ? "web" : "off"]}
+                error={shown("chainBudget")}
+              >
+                {budgetBox("chainBudget")}
+              </Field>
+              {(proactiveOffered || proactiveOffOnly) && (
                 <>
-                  {state.memoryCatchUp && <p className="field-hint">{catchUpBounds(state.memoryCatchUp)}</p>}
-                  <div className="card-actions">
-                    <Btn variant="primary" disabled={catchUp.busy !== null} onClick={() => answerCatchUp(false)}>
-                      {catchUp.busy === "later" ? "处理中…" : "只记以后的"}
-                    </Btn>
-                    <Btn disabled={catchUp.busy !== null} onClick={() => answerCatchUp(true)}>
-                      {catchUp.busy === "back" ? "处理中…" : "也回顾一下"}
-                    </Btn>
+                  <div className="field switch-row">
+                    <Switch checked={f.proactive} onChange={setProactive} label="主动参与群聊" hint={proactiveOffered ? PROACTIVE_HELPER : PROACTIVE_LOST} hintClass="field-hint" />
                   </div>
-                  {catchUp.refusal && (
-                    <p className="field-msg" role="alert">
-                      {catchUp.refusal}
-                    </p>
+                  {proactiveAsked && (
+                    <>
+                      <Field label="话多话少">
+                        <Select value={f.proactiveLevel} onChange={setValue("proactiveLevel")} listLabel="话多话少" options={PROACTIVE_LEVELS.map(([id, label]) => ({ value: id, label }))} />
+                      </Field>
+                      {thinks && (
+                        <Field label={PROACTIVE_LEVEL_LABEL} hint={levelHint(proactiveReasoning)}>
+                          <Select value={proactiveReasoning} onChange={setValue("proactiveReasoning")} listLabel={PROACTIVE_LEVEL_LABEL} options={levelOptions} />
+                        </Field>
+                      )}
+                    </>
                   )}
                 </>
               )}
-            </div>
-          )}
-          {/* A disabled fieldset turns off every switch inside it: with 记忆 off the other two do nothing. */}
-          <fieldset className="memory-switches" disabled={!f.memory}>
-            {MEMORY_SWITCHES.map(([key, label, hint]) => (
-              <div className="field" key={key}>
-                <Switch checked={f[key]} onChange={setSwitch(key)} label={label} hint={hint} hintClass="field-hint" />
+              <div className="field switch-row">
+                <Switch checked={f.whisperElsewhere} onChange={setSwitch("whisperElsewhere")} label={ELSEWHERE_LABEL} hint={ELSEWHERE_HELPER} hintClass="field-hint" />
               </div>
-            ))}
-          </fieldset>
-        </FormGroup>
-        <Notice tone="info">{agent ? "修改从下一次回复起生效。" : createdNote(webOffered)}</Notice>
+            </SettingsCard>
+            {/* The abilities it may use (only those the site offers: with none, no card). */}
+            {webOffered && (
+              <SettingsCard title={CARD_TITLES.abilities} startOpen={cardsOpen}>
+                <div className="field switch-row">
+                  <Switch checked={f.webSearch} onChange={setSwitch("webSearch")} label={WEB_LABEL} hint={webHelper(state.webSearchPoints)} hintClass="field-hint" />
+                </div>
+              </SettingsCard>
+            )}
+            <SettingsCard title={CARD_TITLES.memory} startOpen={cardsOpen}>
+              <div className="field switch-row">
+                <Switch checked={f.memory} onChange={setMemory} label="记忆" hint={MEMORY_HELPER} hintClass="field-hint" />
+              </div>
+              {editing && (
+                <div className={askCatchUp ? "memory-catch-up" : undefined} ref={catchUpRef}>
+                  {/* Announced: the switch itself stays off until it is answered, so a screen reader is told the question. Its live region is
+                      there all along, empty and unseen, and the question is put into it (one that arrives with its text inside is often not
+                      announced); emptied again when the question closes. */}
+                  <p role="status" className={askCatchUp ? undefined : "sr-only"}>
+                    {askCatchUp ? catchUpQuestion(agent?.name ?? "Agent") : ""}
+                  </p>
+                  {askCatchUp && (
+                    <>
+                      {state.memoryCatchUp && <p className="field-hint">{catchUpBounds(state.memoryCatchUp)}</p>}
+                      <div className="card-actions">
+                        <Btn variant="primary" disabled={catchUp.busy !== null} onClick={() => answerCatchUp(false)}>
+                          {catchUp.busy === "later" ? "处理中…" : "只记以后的"}
+                        </Btn>
+                        <Btn disabled={catchUp.busy !== null} onClick={() => answerCatchUp(true)}>
+                          {catchUp.busy === "back" ? "处理中…" : "也回顾一下"}
+                        </Btn>
+                      </div>
+                      {catchUp.refusal && (
+                        <p className="field-msg" role="alert">
+                          {catchUp.refusal}
+                        </p>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+              {/* A disabled fieldset turns off every switch inside it: with 记忆 off the other two do nothing. */}
+              <fieldset className="memory-switches" disabled={!f.memory}>
+                {MEMORY_SWITCHES.map(([key, label, hint]) => (
+                  <div className="field switch-row" key={key}>
+                    <Switch checked={f[key]} onChange={setSwitch(key)} label={label} hint={hint} hintClass="field-hint" />
+                  </div>
+                ))}
+              </fieldset>
+            </SettingsCard>
+          </div>
+        </div>
         {refusal && refusal.code !== "handle_taken" && <Notice tone="warn">{limitText}</Notice>}
-        <div className="form-actions">
+        {/* The bar at the foot of the page's scroll area (sticky): the status line, then 取消 and the primary button. */}
+        <div className="form-actions form-bar">
           {/* One live line, there all along (so what is put into it is announced): the reason that is not a field, and what is still
-              to be filled in — the only place a keyboard or screen-reader user meets it (the disabled button is skipped by Tab). */}
+              to be filled in — the only place it is said (the button reads 创建 Agent or 保存 throughout; disabled, it is skipped by Tab). */}
           <div className="form-status" role="status">
             <Reason>{blockReason}</Reason>
             <Reason>{missingShown.length > 0 ? missingText(missingShown) : ""}</Reason>
           </div>
           <Btn onClick={back}>取消</Btn>
           <Btn variant="primary" type="submit" disabled={Boolean(blockReason) || missing.length > 0 || busy !== null} reason={blockReason}>
-            {busy === "save" ? (agent ? "保存中…" : "创建中…") : missingShown.length > 0 ? missingText(missingShown) : agent ? "保存" : "创建 Agent"}
+            {busy === "save" ? (agent ? "保存中…" : "创建中…") : agent ? "保存" : "创建 Agent"}
           </Btn>
         </div>
       </form>
