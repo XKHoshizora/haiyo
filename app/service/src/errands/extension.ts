@@ -172,8 +172,9 @@ async function basisMoved(t: Tx, runId: string, errandId: string, revision: numb
 /**
  * The extension's text could not pass its privacy checks (fix round 1, #3; D2's pre-emption: privacy is an ending at a post): in ONE
  * transaction under the post's locks, while the errand is still `open` at R in S and the run still the extension's — the thread ended
- * `private` (a hit) or `unavailable (judge)` (`reveals` could not be counted), as the opening's post ends it; both finals owed and B told
- * `peer_stopped` (never the privacy reason; deliver.ts `closeOpenedErrand`); the run marked. So the refusal is recorded before the run ends
+ * `private` (a hit) or `unavailable (judge)` (`reveals` could not run: no judge, a count used up — A reads `privacy_spent`; R7x, finding 8),
+ * as the opening's post ends it; both finals owed and B told `peer_stopped` (never the privacy reason; the closing is store.ts
+ * `endErrand`'s, given `built`); the run marked. So the refusal is recorded before the run ends
  * — a crash after it loses nothing — and the `passed` row never wedges the thread (the next ask finds no open thread to extend).
  */
 async function endForPrivacy(deps: ExtensionDeps, head: ErrandRow, runId: string, revision: number, cause: "hit" | "judge", built: Built): Promise<"private" | "refused"> {
@@ -184,8 +185,13 @@ async function endForPrivacy(deps: ExtensionDeps, head: ErrandRow, runId: string
     // here; the run is marked `notes_changed` and regenerated from the state as it is now.
     if (await basisMoved(t, runId, e.id, revision)) return "moved" as const;
     await markRun(t, runId, "errand_ended");
-    const out = cause === "hit" ? await endErrand(t, e.id, "private") : await endErrand(t, e.id, "unavailable", { cause: "judge" });
-    await closeOpenedErrand(t, e.id, { line: "peer_stopped", built });
+    // (R7x, finding 8: `reveals` that could not run is no hit — `unavailable (judge)`, A reading §4's `privacy_spent`, as a step's
+    // `no_count` (agents/conversation.ts `errandRefusal`). The closing is the base action's (`built`: both finals owed, B told
+    // `peer_stopped` — store.ts `targetLineOf` for both endings), so no second `closeOpenedErrand` here.)
+    const out =
+      cause === "hit"
+        ? await endErrand(t, e.id, "private", { built })
+        : await endErrand(t, e.id, "unavailable", { cause: "judge", line: "privacy_spent", built });
     return { ended: out };
   });
   if (ended === null) return "private";
@@ -244,7 +250,10 @@ export async function acceptExtension(deps: ExtensionDeps, runId: string, cleane
       return endForPrivacy(deps, head, runId, revision, "hit", built);
     }
     const checked = (await reveals(deps, head, cleanedText, revision, { items: snapshot.items })).verdict;
-    if (checked !== "clean") return endForPrivacy(deps, head, runId, revision, checked === "hit" ? "hit" : "judge", built);
+    // (R7x, finding 8: `reveals` that could not run — a count used up (`no_count`), or no judge configured, where every hit it returns is a
+    // call refused `no_judge` unless the threshold is null (then each item is a hit by rule: a real one) — is `judge`, never a hit.)
+    const unjudged = checked === "no_count" || (checked === "hit" && (deps.judge === null || deps.config.judge === null) && deps.config.errands.revealsAt !== null);
+    if (checked !== "clean") return endForPrivacy(deps, head, runId, revision, unjudged ? "judge" : "hit", built);
     const basis = basisHash(snapshot);
     const out = await deps.db.tx(async (t): Promise<PostOutcome> => {
       queued = null;

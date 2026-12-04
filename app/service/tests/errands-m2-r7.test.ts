@@ -54,9 +54,18 @@ const cleanJudge = () => scriptedJudge().answer(() => ({ "reveals_*": 0.1 }));
 
 function rig(
   built: Built,
-  o: { gateway?: ScriptedGateway; judge?: Judge | null; beforeCall?: () => Promise<void>; results?: Array<{ url: string; title: string; snippet: string }>; contextTokens?: number } = {},
+  o: {
+    gateway?: ScriptedGateway;
+    judge?: Judge | null;
+    beforeCall?: () => Promise<void>;
+    results?: Array<{ url: string; title: string; snippet: string }>;
+    contextTokens?: number;
+    /** (R7x, finding 8: A's judge count for the day — 0, used up.) */
+    judgePerOwnerDay?: number;
+  } = {},
 ) {
-  const base = config();
+  const plain = config();
+  const base: Config = o.judgePerOwnerDay === undefined ? plain : { ...plain, errands: { ...plain.errands, judgePerOwnerDay: o.judgePerOwnerDay } };
   const c: Config = o.contextTokens === undefined ? base : { ...base, siteModels: base.siteModels.map((m) => ({ ...m, contextTokens: o.contextTokens! })) };
   const judge = o.judge === undefined ? cleanJudge() : o.judge;
   const queries: string[] = [];
@@ -281,7 +290,7 @@ describe("R7 (D7): the post — publish before first use, in one commit (AcceptE
     w.gateway.reply("我主人补充一下：五月二号到六号他都有空。");
     expect(await w.worker.runOnce()).toBe(true);
     expect(await xMessages(r.s, r.x)).toEqual([ALWAYS.opening]);
-    // (Fix round 1, finding 8: WHICH ending — `private` today, `unavailable` with `privacy_spent` once lane S lands need 5 — is S3's.)
+    // (Which ending — `unavailable (judge)` with A's `privacy_spent` — is pinned by "finding 8" below.)
     expect((await readErrand(db, r.errand.id))!.state).toBe("ended");
     await dropQueued(r.errand.id);
   });
@@ -441,13 +450,48 @@ describe("R7 fix round 1 (errm2-R7-review-codex.md)", () => {
     await dropQueued(r.errand.id);
   });
 
-  test.fails("finding 8 (need, extension.ts): `reveals` that cannot run is no privacy hit — the thread ends unavailable and A reads `privacy_spent`", async () => {
+  /** Finding 8's ending, whichever way `reveals` could not run: nothing posted; `unavailable (judge)`; A reads `privacy_spent` alone, B `peer_stopped`; both finals owed. */
+  const unjudgedEnding = async (r: Ready) => {
+    expect(await xMessages(r.s, r.x)).toEqual([ALWAYS.opening]);
+    const e = (await readErrand(db, r.errand.id))!;
+    expect([e.state, e.endReason, e.endCause, e.revision]).toEqual(["ended", "unavailable", "judge", 1]);
+    expect(await linesOf(r.errand.id, r.a.id)).toEqual(["privacy_spent"]);
+    expect(await linesOf(r.errand.id, r.b.id)).toEqual(["peer_stopped"]);
+    // (One final obligation a side: the closing's, written once.)
+    const finals = await db.query<{ side: string }>("select side from errand_owed where errand_id = $1 and kind = 'final' order by side", [r.errand.id]);
+    expect(finals.rows.map((f) => f.side)).toEqual(["initiator", "target"]);
+    expect((await extensionRuns(r.errand.id))[0]).toMatchObject({ status: "cancelled", error: "errand_ended" });
+  };
+
+  test("finding 8: `reveals` with no judge configured is no privacy hit — the thread ends unavailable (judge), A reads `privacy_spent`, B `peer_stopped`", async () => {
     const r = await extensionReady("spent");
     const w = rig(LIFTED, { judge: null });
     w.gateway.reply("我主人补充一下：五月二号到六号他都有空。");
     expect(await w.worker.runOnce()).toBe(true);
-    expect((await readErrand(db, r.errand.id))!.endReason).toBe("unavailable");
-    expect(await linesOf(r.errand.id, r.a.id)).toContain("privacy_spent");
+    await unjudgedEnding(r);
+    await dropQueued(r.errand.id);
+  });
+
+  test("finding 8: `reveals` with A's judge count used up is no privacy hit either — the same ending", async () => {
+    const r = await extensionReady("spentcount");
+    const w = rig(LIFTED, { judgePerOwnerDay: 0 });
+    w.gateway.reply("我主人补充一下：五月二号到六号他都有空。");
+    expect(await w.worker.runOnce()).toBe(true);
+    await unjudgedEnding(r);
+    await dropQueued(r.errand.id);
+  });
+
+  test("finding 8: a real hit stays `private` — the judge says the text reveals a vault note; A reads `private`, B `peer_stopped`", async () => {
+    const r = await extensionReady("realhit");
+    const w = rig(LIFTED, { judge: scriptedJudge().answer(() => ({ "reveals_*": 0.9 })) });
+    w.gateway.reply("我主人补充一下：五月二号到六号他都有空。");
+    expect(await w.worker.runOnce()).toBe(true);
+    expect(await xMessages(r.s, r.x)).toEqual([ALWAYS.opening]);
+    const e = (await readErrand(db, r.errand.id))!;
+    expect([e.state, e.endReason, e.endCause]).toEqual(["ended", "private", null]);
+    expect(await linesOf(r.errand.id, r.a.id)).not.toContain("privacy_spent");
+    expect(await linesOf(r.errand.id, r.b.id)).toEqual(["peer_stopped"]);
+    await dropQueued(r.errand.id);
   });
 
   test.fails("finding 9 (need, seams.ts / extension.ts): a searched extension keeps its sources and cites in the message it posts", async () => {
