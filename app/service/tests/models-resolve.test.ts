@@ -411,6 +411,15 @@ describe("resolveModel through a provider's interfaces", () => {
     expect(await of(owner, made.id, "chat")).toMatchObject({ via: "openai_chat", call: { baseUrl: `${MAIN}/v1` } });
   });
 
+  it("the call carries the origins its key was entered for, so the gateway checks every request's final url against them (A1); a site model's call carries none", async () => {
+    const owner = await signUp(app, "ifk");
+    const made = await make(owner, ["openai_chat", "anthropic"], [entry("pinned", { interface: "anthropic" })], [{ protocol: "anthropic", baseUrl: "https://claude.example.net/v1" }]);
+    const resolved = await of(owner, made.id, "pinned");
+    expect(resolved!.call.keyOrigins).toEqual([MAIN, "https://claude.example.net"]);
+    const site = await resolveModel(db, config(), { model: { source: "site", id: "fast" }, ownerId: owner.id });
+    expect(site!.call).not.toHaveProperty("keyOrigins");
+  });
+
   it("a provider with one interface (as every migrated one) is called exactly as before: its protocol, its URL", async () => {
     const owner = await signUp(app, "iff");
     const provider = (await api(app, owner, "POST", "/api/providers", providerBody({ protocol: "anthropic", baseUrl: "https://api.example.com/api/paas/v4", models: [{ name: "only" }] }))).json;

@@ -224,6 +224,57 @@ describe("a reply goes through its model's interface, and a refusal there is fin
     expect(stub.requests).toHaveLength(1);
   });
 
+  /** A GPT reply refused on Anthropic (the owner's pin): its run's id. */
+  async function refusedOnAnthropic(name: string) {
+    const s = await scene(name, "anthropic");
+    answerBy(new Set(["anthropic"]));
+    await say(s.owner, s.conv, "你好");
+    expect(await instance().runOnce()).toBe(true);
+    expect((await runsOf(s.conv)).map((r) => [r.status, r.error])).toEqual([["failed", "model_refused"]]);
+    const runId = (await db.query<{ id: string }>("select id from agent_runs where conversation_id = $1 and purpose = 'reply'", [s.conv])).rows[0]!.id;
+    return { ...s, runId };
+  }
+  const pinTo = (s: { owner: Actor; provider: { id: string } }, pin: Protocol) =>
+    db.tx((t) => updateProvider(t, s.owner.id, s.provider.id, { models: [entry(GPT, { interface: pin })] }, secret()));
+  const shown = async (s: { owner: Actor; conv: string }) => (await api(app, s.owner, "GET", `/api/conversations/${s.conv}/run`)).json.run;
+
+  it("B2: once the owner switches the model's interface to one that serves it, 重试 is offered again and the retry runs through it", async () => {
+    const s = await refusedOnAnthropic("aif_switch_if");
+    await pinTo(s, "openai_chat");
+    expect(await shown(s)).toMatchObject({ status: "failed", error: "model_refused", retryable: true });
+    expect((await api(app, s.owner, "POST", `/api/conversations/${s.conv}/runs/retry`, { runId: s.runId })).status).toBe(201);
+    expect(await instance().runOnce()).toBe(true);
+    expect(paths()).toEqual(["/v1/messages", "/v1/chat/completions"]);
+    expect((await runsOf(s.conv)).map((r) => [r.status, r.error])).toEqual([
+      ["failed", "model_refused"],
+      ["done", null],
+    ]);
+  });
+
+  it("B2: once the owner switches the Agent to another model, 重试 is offered again and the retry runs on that model", async () => {
+    const s = await refusedOnAnthropic("aif_switch_model");
+    const config: Config = { ...app.deps.config, siteModels: app.deps.config.siteModels.map((m) => (m.id === "fast" ? { ...m, baseUrl: stub.baseUrl } : m)) };
+    expect((await api(app, s.owner, "PATCH", `/api/agents/${s.agent.id}`, { model: { source: "site", id: "fast" } })).status).toBe(200);
+    expect(await shown(s)).toMatchObject({ status: "failed", error: "model_refused", retryable: true });
+    expect((await api(app, s.owner, "POST", `/api/conversations/${s.conv}/runs/retry`, { runId: s.runId })).status).toBe(201);
+    stub.answer(answerCanned);
+    expect(await instance(config).runOnce()).toBe(true);
+    expect((await runsOf(s.conv)).map((r) => [r.status, r.error])).toEqual([
+      ["failed", "model_refused"],
+      ["done", null],
+    ]);
+  });
+
+  it("B2: switched away and back to the refused interface, the route is the refused one again: not offered, 409 model_refused, nothing sent", async () => {
+    const s = await refusedOnAnthropic("aif_switch_back");
+    await pinTo(s, "openai_chat");
+    await pinTo(s, "anthropic");
+    expect(await shown(s)).toMatchObject({ status: "failed", error: "model_refused", retryable: false });
+    expect(await api(app, s.owner, "POST", `/api/conversations/${s.conv}/runs/retry`, { runId: s.runId })).toEqual({ status: 409, json: { error: "model_refused" } });
+    expect(await instance().runOnce()).toBe(false);
+    expect(stub.requests).toHaveLength(1);
+  });
+
   it("an Agent save that waits behind an edit removing its model's only declared interface sees the edit: 400, not a save on an unavailable model", async () => {
     const s = await scene("aif_race");
     const { rows } = await db.query<{ models: Array<Record<string, unknown>> }>("select models from providers where id = $1", [s.provider.id]);
@@ -248,9 +299,13 @@ describe("a reply goes through its model's interface, and a refusal there is fin
       () => "saved",
       (err: { status?: number; code?: string }) => `${err.status} ${err.code}`,
     );
-    expect(await waitersBehind(db, pid)).toBe(true);
-    release();
-    await edit;
+    // (The edit's transaction is let go whatever the assertion finds: a failure here must not leave it open for teardown.)
+    try {
+      expect(await waitersBehind(db, pid)).toBe(true);
+    } finally {
+      release();
+      await edit;
+    }
     expect(await save).toBe("400 invalid_request");
   });
 
