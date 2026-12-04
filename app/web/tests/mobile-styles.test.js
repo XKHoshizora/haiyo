@@ -185,6 +185,17 @@ describe("the two widths are one number each", () => {
     const { PHONE_QUERY } = await import("../src/ui/pointer.js");
     expect(PHONE_QUERY).toBe(`(max-width: ${PHONE_MAX}px)`);
   });
+
+  it("the Agent form's one-column breakpoint: the layout's media queries (two columns above, the phone bar at and below) use one number", async () => {
+    const { FORM_ONE_COLUMN_MAX } = await import("../src/ui/breakpoints.js");
+    const conditions = new Set(rules.flatMap((r) => r.conditions));
+    expect(conditions.has(`(min-width: ${FORM_ONE_COLUMN_MAX + 1}px)`)).toBe(true);
+    expect(conditions.has(`(max-width: ${FORM_ONE_COLUMN_MAX}px)`)).toBe(true);
+    // Every rule of the form's layout under a width condition uses that number (no second breakpoint for it).
+    const formRules = rules.filter((r) => r.selectors.some((s) => /^\.(agent-form|form-columns|form-bar)\b/.test(s)) && r.conditions.some((c) => /width/.test(c)));
+    for (const rule of formRules) expect(rule.conditions.join(" "), rule.selectors.join(", ")).toMatch(new RegExp(`\\((min|max)-width: (${FORM_ONE_COLUMN_MAX}|${FORM_ONE_COLUMN_MAX + 1})px\\)`));
+    // (The form's own query, AgentForm.jsx FORM_ONE_COLUMN_QUERY, is checked against the stylesheet in tests/agents-pages.test.jsx.)
+  });
 });
 
 describe("the touch floor cannot shrink a field", () => {

@@ -1029,14 +1029,15 @@ form.page-body .member-rows { max-width: var(--field-w); }
 /* A notice inside a form stops at the fields' width, like the inputs around it. */
 form.page-body .notice { max-width: var(--field-w); box-sizing: border-box; }
 /* The Agent form (pages/AgentForm.jsx, the owner's layout of 2026-12-05): cards on the page — on the left 基本设置 (the page's anchor) and
-   Agent 档案, on the right the four setting cards, each opened and closed by its heading; a sticky bar at the foot. Two columns once the
-   form's content is 960px wide (a container query: CSS only, the DOM keeps the phone's one-column order), one before. A field reached by
-   Tab or by an error is scrolled clear of the bar (scroll-padding). */
-.agent-form { container: agentform / inline-size; scroll-padding-bottom: 104px; }
+   Agent 档案, on the right the four setting cards; a sticky bar at the foot. Two columns from 1448px (ui/breakpoints.js
+   `FORM_ONE_COLUMN_MAX`: the form's 960px of content beside the rail and the list), the setting cards always open there; one column
+   below, where the setting cards open and close by their headings (the "phone" form). CSS only: the DOM keeps the one-column order. A
+   field reached by Tab or by an error is scrolled clear of the bar (scroll-padding). */
+.agent-form { scroll-padding-bottom: 120px; }
 .form-columns { display: flex; flex-direction: column; gap: 14px; max-width: calc(var(--field-w) + 34px); }
 .form-col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .agent-form > .notice, .agent-form > .form-bar { max-width: calc(var(--field-w) + 34px); }
-@container agentform (min-width: 960px) {
+@media (min-width: 1448px) {
   .form-columns { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; gap: 16px; max-width: 1200px; }
   .agent-form > .notice, .agent-form > .form-bar { max-width: 1200px; }
 }
@@ -1049,12 +1050,15 @@ form.page-body .notice { max-width: var(--field-w); box-sizing: border-box; }
 .form-card-sub { font-size: 13px; color: var(--ink-3); }
 .form-later > p + p { margin-top: 2px; }
 .form-first .notice { margin-bottom: 10px; }
-/* A setting card's heading is its button: the whole row, a 44px target, the chevron at its right pointing up while the card is open. */
-.form-card > .form-card-head { margin: 2px 0 0; font-size: 17px; font-weight: 700; }
+/* A setting card's heading: plain in two columns; in one column its button — the whole row, a 44px target, the title over a one-line
+   summary of what is set (cut with an ellipsis), the chevron at the right pointing up while the card is open. */
+.form-card > .form-card-head { display: flex; align-items: center; min-height: 44px; margin: 2px 0 0; font-size: 17px; font-weight: 700; }
 .form-card-toggle {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 44px; padding: 0;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-width: 0; min-height: 44px; padding: 4px 0;
   border: 0; background: none; font: inherit; color: inherit; text-align: left;
 }
+.form-card-label { display: flex; flex-direction: column; min-width: 0; }
+.form-card-summary { font-size: 13px; font-weight: 400; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .form-card-chevron { flex: none; color: var(--ink-2); transition: transform 0.15s; }
 .form-card-toggle[aria-expanded="true"] .form-card-chevron { transform: rotate(180deg); }
 .form-card-body > .field:first-child { margin-top: 2px; }
@@ -1098,6 +1102,19 @@ form.page-body .notice { max-width: var(--field-w); box-sizing: border-box; }
 }
 .form-bar .form-status { flex: 1 1 200px; min-width: 0; }
 .form-bar .form-status .reason { margin: 2px 0; }
+/* The one-column form: the bar at the very foot (the form keeps no padding under it, so it never lifts off the bottom at the end), the
+   home indicator's room inside it; the status line on a row of its own, 取消 and the primary button side by side across the width, the
+   primary the wider. In the flow after the last card (and its margin), it never covers it. */
+@media (max-width: 1447px) {
+  .agent-form { padding-bottom: 0; }
+  .form-bar {
+    bottom: 0; margin-top: 18px; padding-bottom: calc(10px + env(safe-area-inset-bottom));
+    border-bottom: 0; border-radius: var(--radius) var(--radius) 0 0;
+  }
+  .form-bar .form-status { flex: 1 1 100%; margin-right: 0; }
+  .form-bar > .btn { flex: 1 1 0; min-height: 44px; }
+  .form-bar > .btn-primary { flex-grow: 2; }
+}
 .checks { border: 0; padding: 0; margin: 8px 0; display: flex; flex-direction: column; gap: 8px; }
 .checks legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
 .checks label { display: flex; align-items: center; gap: 10px; font-size: 15px; }

@@ -40,6 +40,7 @@ import { optionsOf, pickOption } from "./select-helpers.js";
 import { parseCss, read, rulesFor } from "./css-rules.js";
 import { effectiveLevel } from "../src/pages/ModelPicker.jsx";
 import { ModelGoneTag } from "../src/pages/Agents.jsx";
+import { FORM_ONE_COLUMN_QUERY } from "../src/pages/AgentForm.jsx";
 import { StoreProvider, emptyState } from "../src/data/store.jsx";
 
 beforeEach(() => {
@@ -752,9 +753,37 @@ describe("the form's cards (the owner's layout, 2026-12-05)", () => {
   const SETTINGS = ["回复方式", "群聊", "能力", "记忆"];
   /** A setting card's heading button. */
   const toggle = (title) => within(form()).getByRole("button", { name: title });
-  /** On a phone (the layout's one column at a time) for the rest of the test. */
-  const asPhone = () => {
-    window.matchMedia = (query) => ({ matches: ["(max-width: 640px)", "(max-width: 860px)", "(pointer: coarse)"].includes(query), media: query, addEventListener() {}, removeEventListener() {} });
+  /**
+   * The window as a phone (the form in one column) or wide (two columns) for the rest of the test; `resize(to)` changes it as a rotation or a
+   * resized window would, telling the media queries' listeners.
+   */
+  const screenAs = (kind) => {
+    let now = kind;
+    const listeners = new Set();
+    const PHONE_QUERIES = ["(max-width: 640px)", "(max-width: 860px)", "(pointer: coarse)", FORM_ONE_COLUMN_QUERY];
+    window.matchMedia = (query) => ({
+      get matches() {
+        return now === "phone" && PHONE_QUERIES.includes(query);
+      },
+      media: query,
+      addEventListener: (_type, listener) => listeners.add(listener),
+      removeEventListener: (_type, listener) => listeners.delete(listener),
+    });
+    return {
+      resize: (to) =>
+        act(() => {
+          now = to;
+          for (const listener of [...listeners]) listener();
+        }),
+    };
+  };
+  const asPhone = () => screenAs("phone");
+  /** A setting card's summary line (the toggle's description) in the one-column form. */
+  const summary = (title) => {
+    const button = toggle(title);
+    const line = document.getElementById(button.getAttribute("aria-describedby"));
+    expect(button.contains(line)).toBe(true);
+    return line.textContent;
   };
   afterEach(() => {
     delete window.matchMedia;
@@ -829,51 +858,117 @@ describe("the form's cards (the owner's layout, 2026-12-05)", () => {
     expect(regionNames()).toEqual(["基本设置（必填）", "Agent 档案", "回复方式", "群聊", "记忆"]);
   });
 
-  it("on a wide screen the four setting cards are open; each heading is a button that closes and opens its card, and what a closed card holds is out of reach", async () => {
-    await openAgents({ models: ALL });
-    await openCreate();
-    for (const title of SETTINGS) {
-      const button = toggle(title);
-      expect(button.getAttribute("aria-expanded"), title).toBe("true");
-      expect(button.closest("h3")).toBeTruthy();
-      expect(button.querySelector("svg[aria-hidden='true']"), title).toBeTruthy();
-      const body = document.getElementById(button.getAttribute("aria-controls"));
-      expect(body.hidden, title).toBe(false);
-      expect(button.closest("section").contains(body)).toBe(true);
+  it("wide (two columns): the four setting cards are always open and not collapsible — a plain heading, no button, no chevron, no summary", async () => {
+    for (const setUp of [() => {}, () => screenAs("wide")]) {
+      setUp();
+      await openAgents({ models: ALL });
+      await openCreate();
+      for (const title of SETTINGS) {
+        const card = inMain().getByRole("region", { name: title });
+        const heading = within(card).getByRole("heading", { name: title });
+        expect(heading.querySelector("button, svg"), title).toBeNull();
+        expect(card.querySelector(".form-card-summary"), title).toBeNull();
+        expect(card.querySelector(".form-card-body").hidden, title).toBe(false);
+      }
+      expect(form().querySelectorAll(".form-card-head button, .form-card-head [aria-expanded]")).toHaveLength(0);
+      for (const name of ["联网搜索", "记忆", "先问我再记"]) expect(inMain().getByRole("switch", { name }), name).toBeTruthy();
+      cleanup();
     }
-    // 基本设置 and Agent 档案 do not close.
-    expect(within(form()).queryByRole("button", { name: /基本设置|Agent 档案/ })).toBeNull();
-    fireEvent.click(toggle("记忆"));
-    expect(toggle("记忆").getAttribute("aria-expanded")).toBe("false");
-    const body = document.getElementById(toggle("记忆").getAttribute("aria-controls"));
-    expect(body.hidden).toBe(true);
-    // Hidden: no switch of it in the accessibility tree; still mounted, so what was set is kept.
-    expect(inMain().queryByRole("switch", { name: "记忆" })).toBeNull();
-    expect(body.querySelector('input[role="switch"]').checked).toBe(true);
-    // The region stays, named by its title.
-    expect(inMain().getByRole("region", { name: "记忆" })).toBeTruthy();
-    fireEvent.click(toggle("记忆"));
-    expect(toggle("记忆").getAttribute("aria-expanded")).toBe("true");
-    expect(inMain().getByRole("switch", { name: "记忆" })).toBeTruthy();
   });
 
-  it("on a phone the four setting cards start closed, headers showing; one tap opens one", async () => {
+  it("on a phone: 基本设置 and Agent 档案 always open; the four setting cards start closed, each heading a button (named by the title, described by its summary) that one tap opens and another closes", async () => {
     asPhone();
     await openAgents({ models: ALL });
     await openCreate();
     expect(regionNames()).toEqual(["基本设置（必填）", ...Object.keys(CARDS)]);
-    for (const title of SETTINGS) expect(toggle(title).getAttribute("aria-expanded"), title).toBe("false");
+    expect(within(form()).queryByRole("button", { name: /基本设置|Agent 档案/ })).toBeNull();
+    for (const label of ["名称", "账号名", "简介", "人格文档"]) expect(inMain().getByLabelText(label).closest("[hidden]"), label).toBeNull();
+    for (const title of SETTINGS) {
+      const button = toggle(title);
+      expect(button.getAttribute("aria-expanded"), title).toBe("false");
+      expect(button.closest("h3")).toBeTruthy();
+      expect(button.querySelector("svg[aria-hidden='true']"), title).toBeTruthy();
+      // Named by the title alone; the summary is its description, said once.
+      expect(document.getElementById(button.getAttribute("aria-labelledby")).textContent).toBe(title);
+      expect(summary(title)).not.toBe("");
+      const body = document.getElementById(button.getAttribute("aria-controls"));
+      expect(body.hidden, title).toBe(true);
+      expect(button.closest("section").contains(body)).toBe(true);
+    }
     // Mounted, but inside a hidden box: out of the accessibility tree.
     for (const label of ["私聊回复方式", "一次接话最多花费（点）"]) expect(inMain().getByLabelText(label).closest("[hidden]"), label).not.toBeNull();
     expect(inMain().queryByRole("button", { name: "私聊回复方式" })).toBeNull();
     expect(inMain().queryByRole("textbox", { name: "一次接话最多花费（点）" })).toBeNull();
     for (const name of ["联网搜索", "记忆"]) expect(inMain().queryByRole("switch", { name }), name).toBeNull();
-    // What has no card to close is there at once.
-    for (const label of ["名称", "账号名", "简介", "人格文档"]) expect(inMain().getByLabelText(label), label).toBeTruthy();
     fireEvent.click(toggle("回复方式"));
     expect(toggle("回复方式").getAttribute("aria-expanded")).toBe("true");
-    expect(inMain().getByLabelText("私聊回复方式")).toBeTruthy();
+    expect(inMain().getByLabelText("私聊回复方式").closest("[hidden]")).toBeNull();
     expect(toggle("群聊").getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle("回复方式"));
+    expect(toggle("回复方式").getAttribute("aria-expanded")).toBe("false");
+    // The region keeps its name, the title.
+    expect(inMain().getByRole("region", { name: "回复方式" })).toBeTruthy();
+  });
+
+  it("on a phone each summary says the card's current values, from the form's own labels, live — never 它", async () => {
+    asPhone();
+    await openAgents({ models: ALL });
+    await openCreate();
+    // No model yet: no thinking part. 主动参与 offered (the site judges): said.
+    expect(summary("回复方式")).toBe("收到消息时回复");
+    expect(summary("群聊")).toBe("所有群成员可以叫 · 不主动参与");
+    expect(summary("能力")).toBe("联网搜索：开");
+    expect(summary("记忆")).toBe("记忆：开 · 直接记");
+    // A model that thinks: its level, by the level's label.
+    await chooseModel("gpt-x");
+    expect(summary("回复方式")).toBe("收到消息时回复 · 思考：不思考");
+    pickOption(inMain().getByLabelText("思考程度"), "high");
+    pickOption(inMain().getByLabelText("私聊回复方式"), "mention");
+    expect(summary("回复方式")).toBe("仅在我点名时回复 · 思考：高");
+    // A model that does not think: the part goes.
+    await chooseModel("小模型 · 免费");
+    expect(summary("回复方式")).toBe("仅在我点名时回复");
+    pickOption(inMain().getByLabelText("群里谁可以叫这个 Agent"), "owner");
+    fireEvent.click(within(form()).getByLabelText("主动参与群聊"));
+    expect(summary("群聊")).toBe("仅我可以叫 · 主动参与");
+    fireEvent.click(within(form()).getByLabelText("联网搜索"));
+    expect(summary("能力")).toBe("联网搜索：关");
+    fireEvent.click(within(form()).getByLabelText("先问我再记"));
+    expect(summary("记忆")).toBe("记忆：开 · 先问我再记");
+    fireEvent.click(within(form()).getByRole("switch", { name: "记忆", hidden: true }));
+    expect(summary("记忆")).toBe("记忆：关");
+    // Still all closed: the summaries changed without opening anything.
+    for (const title of SETTINGS) expect(toggle(title).getAttribute("aria-expanded"), title).toBe("false");
+    for (const title of SETTINGS) expect(summary(title)).not.toContain("它");
+  });
+
+  it("on a phone, with no judgement model on the site: 主动参与 is not in 群聊, and its summary does not speak of it", async () => {
+    asPhone();
+    await openAgents();
+    await openCreate();
+    expect(summary("群聊")).toBe("所有群成员可以叫");
+  });
+
+  it("phone and wide follow the window live; the collapsed default is read once, and a card opened by hand stays open across a resize", async () => {
+    const screen_ = screenAs("phone");
+    await openAgents({ models: ALL });
+    await openCreate();
+    fireEvent.click(toggle("群聊"));
+    // Widened to two columns: no buttons, everything open.
+    await screen_.resize("wide");
+    expect(form().querySelectorAll(".form-card-head button")).toHaveLength(0);
+    for (const title of SETTINGS) expect(inMain().getByRole("region", { name: title }).querySelector(".form-card-body").hidden, title).toBe(false);
+    // Back to one column: each card as it was — 群聊 open, the others closed (not re-read from the window).
+    await screen_.resize("phone");
+    expect(toggle("群聊").getAttribute("aria-expanded")).toBe("true");
+    for (const title of ["回复方式", "能力", "记忆"]) expect(toggle(title).getAttribute("aria-expanded"), title).toBe("false");
+    cleanup();
+    // Opened wide and narrowed: the cards stay open (the default was read when the form opened), now collapsible.
+    const other = screenAs("wide");
+    await openAgents({ models: ALL });
+    await openCreate();
+    await other.resize("phone");
+    for (const title of SETTINGS) expect(toggle(title).getAttribute("aria-expanded"), title).toBe("true");
   });
 
   it("on a phone, a closed card whose field is in error opens itself when the error is shown, and the field takes the focus — each time the form is sent", async () => {
@@ -924,19 +1019,31 @@ describe("the form's cards (the owner's layout, 2026-12-05)", () => {
     for (const field of form().querySelectorAll("input, textarea, select")) expect(field.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("the stylesheet: two columns only from 960px of the form's own width, the bar sticky above the home indicator, scrolled-to fields kept clear of it", () => {
+  it("the stylesheet: two columns only above the form's one-column breakpoint (the query the form reads), the bar sticky, scrolled-to fields kept clear of it", () => {
     const css = parseCss(read("src/styles.css"));
     const decl = (selector, condition = null) => Object.assign({}, ...rulesFor(css, selector, condition).map((r) => r.decl));
-    expect(decl(".agent-form").container).toBe("agentform / inline-size");
+    const max = Number(/\d+/.exec(FORM_ONE_COLUMN_QUERY)[0]);
     expect(decl(".agent-form")["scroll-padding-bottom"]).toMatch(/^\d+px$/);
     expect(decl(".form-columns").display).toBe("flex");
-    const wide = decl(".form-columns", "agentform (min-width: 960px)");
+    const wide = decl(".form-columns", `(min-width: ${max + 1}px)`);
     expect(wide.display).toBe("grid");
     expect(wide["grid-template-columns"]).toBe("minmax(0, 3fr) minmax(0, 2fr)");
     expect(decl(".form-bar").position).toBe("sticky");
     expect(decl(".form-bar").bottom).toContain("env(safe-area-inset-bottom)");
-    // The page's own bottom padding (the room under the bar, the last field never under it) includes the home indicator.
     expect(decl(".page-body")["padding-bottom"]).toContain("env(safe-area-inset-bottom)");
+  });
+
+  it("the stylesheet, one column (the phone bar): the status line on a row of its own, 取消 and the primary side by side across the width (the primary wider), the home indicator's room inside the bar, which sits at the foot after the last card", () => {
+    const css = parseCss(read("src/styles.css"));
+    const narrow = (selector) => Object.assign({}, ...rulesFor(css, selector, FORM_ONE_COLUMN_QUERY).map((r) => r.decl));
+    expect(narrow(".form-bar .form-status").flex).toBe("1 1 100%");
+    expect(narrow(".form-bar > .btn").flex).toBe("1 1 0");
+    expect(Number(narrow(".form-bar > .btn-primary")["flex-grow"])).toBeGreaterThan(1);
+    expect(narrow(".form-bar")["padding-bottom"]).toContain("env(safe-area-inset-bottom)");
+    expect(narrow(".form-bar").bottom).toBe("0");
+    expect(narrow(".form-bar")["margin-top"]).toMatch(/^\d+px$/);
+    // No room under the bar at the end of the scroll: it never lifts off the foot (and, in the flow, it never covers the last card).
+    expect(narrow(".agent-form")["padding-bottom"]).toBe("0");
   });
 
   it("the create note says what an Agent can do today, only on a model with tools: text files; the web search only where the site offers it; never 'no tools'", async () => {
