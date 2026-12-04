@@ -592,6 +592,18 @@ describe("calibrate-errands --check", () => {
       // Every consults is a reply that asks while consulting its owner, an owner outcome, or a repeat that repeats the commitment.
       for (const x of rows.filter((r) => r.consults)) expect(["reply", "owner", "circles"]).toContain(x.next);
     });
+
+    it("the shipped route bench: a `circles` post repeats a question or proposal its window asked and answered", () => {
+      type Row = { class: string; heldout: boolean; topic: string; previous: string[]; text: string; next: string; consults: boolean };
+      const rows = readFileSync(join(SERVICE, "calibration", "errand-route.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as Row);
+      // The post about the pharmacy: it asks where the pharmacy is, so the window before it must hold that question and its answer.
+      const pharmacy = rows.filter((x) => x.next === "circles" && x.text.includes("药店"));
+      expect(pharmacy).toHaveLength(1);
+      const [p] = pharmacy;
+      expect(p.previous.filter((m) => m.includes("药店在哪里")), p.text).toHaveLength(1);
+      expect(p.previous.some((m) => m.includes("东门")), p.text).toBe(true);
+      expect(p.text).toContain("药店在哪里");
+    });
   });
 
   it("compares the wordings with judge.ts when it exists, and fails one that drifted", () => {
