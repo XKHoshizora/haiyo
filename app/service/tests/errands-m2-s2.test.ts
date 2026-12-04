@@ -92,12 +92,12 @@ describe("A's card at milestone 2 (lifted)", () => {
     expect(await ownerCardOf(db, s.errand.id, { errandsOn: true, socialOn: true, built: LIFTED })).toMatchObject({ provisional: true, fuse: "turns", turns: { initiator: 2, target: 1 } });
   });
 
-  // I3 step 1: red since the lanes joined — the closing becomes one system in steps 3–4 (errm2-I3-design.md); the mark goes with the step that turns it.
-  test.fails("summary: refused while X's final is refused, running while the owner's press runs, null once the final is written; B's own side is B's", async () => {
+  test("summary: refused while X's final is refused, running while the owner's press runs, null once the final is written; B's own side is B's", async () => {
     const s = await delivered();
     const e = s.errand.id;
-    await db.tx((t) => endErrand(t, e, "cancelled", { by: a.id }));
-    await refuseFinal(db, e, ["initiator"], { create: true });
+    // I3: the ending as production makes it once built — its closing owes both finals; X's refused as production records a refusal (told).
+    await db.tx((t) => endErrand(t, e, "cancelled", { by: a.id, built: LIFTED }));
+    await refuseFinal(db, e, ["initiator"]);
     expect((await aCard(s, LIFTED)).summary).toBe("refused");
     expect((await bCard(s, LIFTED)).summary).toBeNull();
     const queued = await db.tx((t) => queueSummary(t, e, "initiator"));
@@ -105,10 +105,13 @@ describe("A's card at milestone 2 (lifted)", () => {
     expect((await aCard(s, LIFTED)).summary).toBe("running");
     await db.query("update agent_runs set status = 'cancelled', finished_at = now() where id = $1", [queued!.run.id]);
     expect((await aCard(s, LIFTED)).summary).toBe("refused");
-    await db.tx((t) => addReport(t, { errandId: e, side: "initiator", kind: "final", text: "谈到这里" }));
+    // The final written as the report's post writes it once reports go by obligation (port-impl.ts: `byObligation`; the refused row
+    // stays, migration 082) — the summary is written.
+    await db.tx((t) => addReport(t, { errandId: e, side: "initiator", kind: "final", text: "谈到这里", byObligation: true }));
     expect((await aCard(s, LIFTED)).summary).toBeNull();
     // B's: the target's refused final, never the initiator's.
-    await refuseFinal(db, e, ["target"], { create: true });
+    expect((await bCard(s, LIFTED)).summary).toBeNull();
+    await refuseFinal(db, e, ["target"]);
     expect((await bCard(s, LIFTED)).summary).toBe("refused");
     expect((await aCard(s, LIFTED)).summary).toBeNull();
   });
@@ -239,22 +242,19 @@ describe("fix round 1, finding 1: a closing line waits for its side's final or i
   const shown = async (conversationId: string) =>
     (await rawMessages(conversationId)).filter((m) => m.body.report === true || m.body.event === "errand_line").map((m) => (m.body.report === true ? "report" : String(m.body.code)));
 
-  // I3 step 1: red since the lanes joined — the closing becomes one system in steps 3–4 (errm2-I3-design.md); the mark goes with the step that turns it.
-  test.fails("End: A's line and B's line are held while each side's final is owed, and each follows its own final", async () => {
+  test("End: A's line and B's line are held while each side's final is owed, and each follows its own final", async () => {
     const s = await delivered();
     const e = s.errand.id;
-    await db.tx(async (t) => {
-      await endErrand(t, e, "cancelled", { by: a.id });
-      expect(await closeOpenedErrand(t, e, { line: "ended_b", built: LIFTED })).toBe(true);
-    });
+    // I3: End's closing is part of the ending once built (store.ts `endErrand`): both finals owed, A's `ended_self` and B's `ended_b`.
+    await db.tx((t) => endErrand(t, e, "cancelled", { by: a.id, built: LIFTED }));
     await deliver(deps(LIFTED), e);
     expect(await shown(s.own)).toEqual([]);
     expect(await shown(s.bOwn)).toEqual([]);
     // The sweep holds them too.
     await deliverPending(deps(LIFTED));
     expect(await shown(s.own)).toEqual([]);
-    // X's final queued (the obligation taken) and running: still held.
-    await db.query("delete from errand_owed where errand_id = $1 and side = 'initiator'", [e]);
+    // X's final queued and running (its obligation stays until its report or a told refusal, migration 082): still held.
+    expect((await db.query("select side from errand_owed where errand_id = $1 and kind = 'final' order by side", [e])).rows).toEqual([{ side: "initiator" }, { side: "target" }]);
     await db.query(
       `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, covers_seq, triggered_by, lane, caller_id, started_at, errand_id, errand_step, errand_report)
        values ('reply', $1, $2, $3, 'running', 0, 'human', 'own', $3, now(), $4, 'report', 'final')`,
@@ -263,13 +263,12 @@ describe("fix round 1, finding 1: a closing line waits for its side's final or i
     await deliver(deps(LIFTED), e);
     expect(await shown(s.own)).toEqual([]);
     // X's final written: A's report, then A's line. B's still waits for Y's.
-    await db.tx((t) => addReport(t, { errandId: e, side: "initiator", kind: "final", text: "谈到这里" }));
+    // (Written as the report's post writes it once reports go by obligation: `byObligation`.)
+    await db.tx((t) => addReport(t, { errandId: e, side: "initiator", kind: "final", text: "谈到这里", byObligation: true }));
     await deliver(deps(LIFTED), e);
-    const aShown = await shown(s.own);
-    expect(aShown[0]).toBe("report");
-    expect(aShown).toContain("ended_self");
+    expect(await shown(s.own)).toEqual(["report", "ended_self"]);
     expect(await shown(s.bOwn)).toEqual([]);
-    await db.tx((t) => addReport(t, { errandId: e, side: "target", kind: "final", text: "Y 的总结" }));
+    await db.tx((t) => addReport(t, { errandId: e, side: "target", kind: "final", text: "Y 的总结", byObligation: true }));
     await deliver(deps(LIFTED), e);
     expect(await shown(s.bOwn)).toEqual(["report", "ended_b"]);
   });
