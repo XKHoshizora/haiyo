@@ -304,7 +304,7 @@ describe("R2 (D6): one snapshot, errand_basis, the checks outside the transactio
     const e = (await readErrand(db, st.errand.id))!;
     expect([e.state, e.endReason, e.endCause]).toEqual(["ended", "unavailable", "judge"]);
     const lines = (await db.query<{ code: string }>("select code from errand_deliveries where errand_id = $1 and kind = 'line'", [st.errand.id])).rows.map((l) => l.code);
-    expect(lines).toEqual(["privacy_spent"]);
+    expect(lines).toEqual(["privacy_spent", "peer_stopped"]); // (I3 step 4: B is told the thread stopped — never A's reason)
   });
 
   test("the basis moved during the call → nothing posted, regenerated ONCE free; moved again → a lost turn (the one retry spent)", async () => {

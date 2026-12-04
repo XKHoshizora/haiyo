@@ -497,8 +497,9 @@ export async function interruptRuns(
   const byObligation = reportsBuilt(built);
   const endedToo = byObligation
     ? `
-                or (e.state = 'ended' and e.initiator_id = $1
-                    and (exists (select 1 from errand_owed o where o.errand_id = e.id and o.side = 'initiator' and o.kind = 'final' and o.refused_at is null)
+                or (e.state = 'ended' and (e.initiator_id = $1 or e.target_id = $1)
+                    and (exists (select 1 from errand_owed o where o.errand_id = e.id and o.side = case when e.initiator_id = $1 then 'initiator' else 'target' end
+                                   and o.kind = 'final' and o.refused_at is null)
                          or exists (select 1 from agent_runs x where x.errand_id = e.id and x.agent_id = $1 and x.status in ('queued', 'running') and x.errand_step = 'report')))`
     : "";
   // (`errands`, integration part 2: the errands whose ending or `done` line this wrote — present only when there is one — for the caller's
@@ -552,7 +553,9 @@ export async function interruptRuns(
   const endedRunning: string[] = [];
   const touched: string[] = [];
   for (const e of errands.rows) {
-    if (byObligation && e.side === "initiator" && (e.state === "done" || e.state === "ended")) {
+    // (I3 step 4, step 3's review #1: EITHER side's — Y's final and late for B are owed and queued by the closing now; left unrefused, a
+    // paused Y's cancelled ticket would hold B's closing line for good.)
+    if (byObligation && (e.state === "done" || e.state === "ended")) {
       // (R1 fix round 2.) X's report tickets queued here, cancelled below with the pause's reason: each recorded refused from its run; then
       // what else X owes of reports there; each with its line (engine.ts `refuseReport`, `refuseReports`). A running one, marked below,
       // is refused at its end (`reportEnded`).
@@ -564,8 +567,8 @@ export async function interruptRuns(
       );
       // (R1S, S2: a late one refused re-derives B's later words — under the cap, else told; a caller with no configuration: told.)
       const late = { clamp: { built: built!, turnsPerSide: 1 }, ...(config ? { config } : {}) };
-      for (const r of tickets.rows) await refuseReport(t, row, { id: r.id, report: r.errand_report }, late);
-      await refuseReports(t, row, late);
+      for (const r of tickets.rows) await refuseReport(t, row, { id: r.id, report: r.errand_report, side: e.side }, late);
+      await refuseReports(t, row, late, e.side);
       touched.push(e.id);
       continue;
     }
@@ -2080,8 +2083,16 @@ async function interjection(t: Tx, conversationId: string, agentIds: readonly st
       // late report ticket the owner's words cancelled is owed again FROM ITS TICKET — its endpoint (a final's `end_seq`, never S's later
       // words), revision and tries, free (`keepOwed`) — and queued again at once (the owner's own press again while the final stands
       // refused), on a `done` errand and an `ended` one alike. Never left for nobody.
-      if (byObligation && e !== null && r.agent_id === e.initiatorId && r.errand_step === "report" && (r.errand_report === "final" || r.errand_report === "late")) {
-        const again = await requeueReport(t, e, r.id, r.errand_report, queueClamp(config.errands.turnsPerSide, built, config.errands.lifetimeHours));
+      // (I3 step 4, step 3's review #1: either side's ticket — Y's too, for B.)
+      if (byObligation && e !== null && (r.agent_id === e.initiatorId || r.agent_id === e.targetId) && r.errand_step === "report" && (r.errand_report === "final" || r.errand_report === "late")) {
+        const again = await requeueReport(
+          t,
+          e,
+          r.id,
+          r.errand_report,
+          queueClamp(config.errands.turnsPerSide, built, config.errands.lifetimeHours),
+          r.agent_id === e.initiatorId ? "initiator" : "target",
+        );
         if (again !== null) requeued.push({ ownerId: again.ownerId, conversationId: again.conversationId, run: again.run });
         continue;
       }

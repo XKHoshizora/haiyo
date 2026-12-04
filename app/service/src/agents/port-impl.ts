@@ -108,7 +108,8 @@ import { originOnly } from "./origin.ts";
 import { lockAgent, lockAgentsOf, type AgentRow } from "./store.ts";
 import type { ErrandsDeps, RouteChecks } from "../errands/seams.ts";
 import { basisHash, clampForbids, clampForbidsSql, clampParams, effectiveTurns, extensionsBuilt, queueClamp, type Built } from "../errands/basis.ts";
-import { closingLine, endCancelled, fuseMet, oweFinals, pastLifetime, settleAtPost, type NextAdmissible, oweUnread, reportEnded, reportsBuilt, runEnded, type CancelledRun, type ThreadTurns } from "../errands/engine.ts";
+import { bumpCard } from "../errands/deliver.ts";
+import { closingLine, closingOf, endCancelled, fuseMet, pastLifetime, takeFinals, settleAtPost, type NextAdmissible, oweUnread, reportEnded, reportsBuilt, runEnded, type CancelledRun, type ThreadTurns } from "../errands/engine.ts";
 import { exactTs } from "../memory/write.ts";
 import { guardHit, guardState, reveals, type GuardItem } from "../errands/guard.ts";
 import { addDelivery, addReport, endClosed, endErrand, endOrHalt, lockErrand, oweFinal, owedSql, readErrand, reportWritten, requeueOnce, takeOwed } from "../errands/store.ts";
@@ -1240,7 +1241,8 @@ export class DbAgentPort implements AgentPort {
     if (access === "no_access" || errand === null) return { end: ACCESS_ENDED, ended: null };
     await t.query("update agent_runs set interrupted = coalesce(interrupted, 'access_ended') where id = $1", [run.id]);
     // (A refusal by `reach`: the side by whose setting closed the way, integration part 3 item 2, `endClosed`.)
-    const ended = access === "switch" ? await endErrand(t, errand.id, "unavailable", { cause: "switch" }) : await endClosed(t, errand);
+    const closing = closingOf(this.deps.built);
+    const ended = access === "switch" ? await endErrand(t, errand.id, "unavailable", { cause: "switch", ...closing }) : await endClosed(t, errand, closing.built);
     this.deps.log.info({ metric: "errand_access_ended", at: "begin", why: access }, "errand run: refused at its begin; the errand ended");
     return { end: ACCESS_ENDED, ended: { errandId: errand.id, ended } };
   }
@@ -1818,15 +1820,12 @@ export class DbAgentPort implements AgentPort {
         // nothing of the cause to the asker — and the run with it (its mark, `errand_ended`); what that ended goes on after commit.
         const cause = errand === null ? null : err instanceof AskerRefused ? err.refused : err instanceof OthersLimit && state.errand_id !== null ? ("others_limit" as const) : null;
         if (cause !== null && errand !== null) {
-          const ended = await endErrand(t, errand.id, "unavailable", { cause, side: "target" });
+          const closing = closingOf(this.deps.built);
+          const ended = await endErrand(t, errand.id, "unavailable", { cause, side: "target", ...closing });
           if (cause !== "others_limit") log.info({ metric: "errand_per_asker_refused", cause }, "errand turn: its asker's number is reached; the errand ended");
           else log.info({ metric: "others_limit_refused", at: "admission" }, "agent run: its owner's number for others' use is reached; the errand ended");
-          // Milestone 2 (R1, R5; D12; fix round 1, finding 4): this ending owes X's final at the endpoint it froze (a no-op clamped), and
-          // across owners Y's final beside it (`oweFinal(target)`).
-          if (reportsBuilt(this.deps.built) && errand.ownerId !== errand.targetOwnerId && errand.openedAt !== null) {
-            await oweFinal(t, errand.id, "target");
-          }
-          const queued = await oweFinals(t, errand.id, queueClamp(config.errands.turnsPerSide, this.deps.built, config.errands.lifetimeHours));
+          // Milestone 2 (D12; I3 step 4): the ending owed both finals at the endpoint it froze (a no-op clamped); queued here.
+          const queued = await takeFinals(t, errand.id, queueClamp(config.errands.turnsPerSide, this.deps.built, config.errands.lifetimeHours));
           return { end: ENDED_AT_ADMISSION, recordedEnd: await this.endHere(t, run, { status: "cancelled", error: "errand_ended" }), errandEnded: { errandId: errand.id, ended, queued } };
         }
         if (err instanceof OthersLimit) {
@@ -2516,7 +2515,9 @@ export class DbAgentPort implements AgentPort {
       const access = !config.errands.enabled || !config.social.enabled ? "switch" : (await reach(t, e.initiatorId, e.targetId, "social", config)) !== "ok" ? "reach" : null;
       if (access !== null) {
         await t.query("update agent_runs set interrupted = coalesce(interrupted, 'access_ended') where id = $1", [run.id]);
-        const ended = e.state === "done" || e.state === "ended" ? null : access === "switch" ? await endErrand(t, e.id, "unavailable", { cause: "switch" }) : await endClosed(t, e);
+        const closing = closingOf(this.deps.built);
+        const ended =
+          e.state === "done" || e.state === "ended" ? null : access === "switch" ? await endErrand(t, e.id, "unavailable", { cause: "switch", ...closing }) : await endClosed(t, e, closing.built);
         this.deps.log.info({ metric: "errand_access_ended", at: "report", why: access }, "errand report: refused at its post; nothing written");
         return { refused: { errandId: e.id, ended } };
       }
@@ -2528,6 +2529,10 @@ export class DbAgentPort implements AgentPort {
         if ((page.rowCount ?? 0) > 0) return { page: true };
       }
       const added = await addReport(t, { errandId: e.id, side, kind: r.errand_report, text, ...(byObligation ? { byObligation } : {}) });
+      // I3 step 4 (step 3's review #5; deliver.ts `bumpCard`'s rule: every writer of what a card shows raises its version in its own
+      // transaction): a FINAL written changes its side's card — the summary no longer `running`, B's `endReport` — so a copy read during
+      // the owner's paid retry can never replace the finished card. Lifted only (two statements; none clamped).
+      if (byObligation && added !== null && r.errand_report === "final") await bumpCard(t, e.id, this.deps.built);
       // R1S (migration 082's trigger: a report obligation ends only by its report or a told refusal): once reports go by obligation a ticket
       // never takes its row (store.ts `takeOwed`). R2 fix round 2, F1: the post does NOT discharge it — the report reaches its owner through
       // the outbox, and a pending outbox row is no evidence that they were told. The post NAMES its report on the obligation (`report_id`:

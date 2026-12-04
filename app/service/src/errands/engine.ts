@@ -11,6 +11,7 @@ import { resolveModel } from "../models/resolve.ts";
 import type { RunEnd } from "../agents/runtime/port.ts";
 import type { Tx } from "../db.ts";
 import { BUILT, type Built, type QueueClamp } from "./basis.ts";
+import { CLOSING } from "./deliver.ts";
 import { unreadInThread, unreportedSpeech } from "./loaders.ts";
 import type { Route, RunEnded } from "./seams.ts";
 import { addDelivery, cardVersion, countMessage, countRoute, endErrand, endOrHalt, isHalted, lineFor, lockErrand, owe, oweFinal, owedKey, queueSummary, queueTurn, requeueOnce, settleErrand, takeOwed } from "./store.ts";
@@ -161,13 +162,12 @@ export async function settleAtPost(
   clamp: QueueClamp,
 ): Promise<{ queued: QueuedTurn | null; thread: ThreadTurns } | null> {
   const fuse: Fuse | undefined = how === "fuse_turns" ? "turns" : how === "fuse_hours" ? "hours" : undefined;
-  const settled = await settleErrand(t, e.id, config.errands.lifetimeHours, { provisional: how === "provisional", ...(fuse ? { fuse } : {}) });
+  const settled = await settleErrand(t, e.id, config.errands.lifetimeHours, { provisional: how === "provisional", ...(fuse ? { fuse } : {}), ...closing(clamp) });
   if (!settled) return null;
   // Fix round 1, finding 4 (D2, D3: "both finals owed"; D12: one final per owner): Y's final is owed in this commit too, at the same frozen
   // endpoint, across owners only (a same-owner thread has X's alone). Never run before R5 (store.ts `LIFTED_RUNNABLE`): it stays owed, and a
   // crash right after this commit still leaves it for the sweep.
-  if (e.ownerId !== e.targetOwnerId) await oweFinal(t, e.id, "target");
-  return { queued: await oweFinals(t, e.id, clamp), thread: { outcome: how, x: e.initiatorTurns, y: e.targetTurns } };
+  return { queued: await takeFinals(t, e.id, clamp), thread: { outcome: how, x: e.initiatorTurns, y: e.targetTurns } };
 }
 
 /**
@@ -183,11 +183,9 @@ export async function stopForBudget(
   cause: "asker_share" | "asker_turns",
   clamp: QueueClamp,
 ): Promise<{ queued: QueuedTurn | null; ended: EndedRuns | null; thread: ThreadTurns } | null> {
-  const ended = await endErrand(t, e.id, "unavailable", { cause, line: "share_self" });
+  const ended = await endErrand(t, e.id, "unavailable", { cause, line: "share_self", ...closing(clamp) });
   if (ended === null) return null;
-  await addDelivery(t, { errandId: e.id, ownerId: e.targetOwnerId, agentId: e.targetId, kind: "line", code: "stopped_b" });
-  if (e.ownerId !== e.targetOwnerId) await oweFinal(t, e.id, "target");
-  return { queued: await oweFinals(t, e.id, clamp), ended, thread: { outcome: "budget", x: e.initiatorTurns, y: e.targetTurns } };
+  return { queued: await takeFinals(t, e.id, clamp), ended, thread: { outcome: "budget", x: e.initiatorTurns, y: e.targetTurns } };
 }
 
 /**
@@ -271,12 +269,12 @@ export async function postTurn(
     }
   }
   if (e.initiatorTurns < cap || e.targetTurns < cap) return posted;
-  posted.settled = await settleErrand(t, e.id, config.errands.lifetimeHours);
+  posted.settled = await settleErrand(t, e.id, config.errands.lifetimeHours, closing(clamp));
   if (!posted.settled) return posted;
   // Milestone 2 (R1, D12): the final is an obligation fixed to the endpoint the settling froze (`oweFinals`), so a final queued later
   // still covers exactly the thread to `end_seq`. Clamped (milestone 1), the final owed as before.
   if (reportsBuilt(clamp.built)) {
-    posted.queued = await oweFinals(t, e.id, clamp);
+    posted.queued = await takeFinals(t, e.id, clamp);
     return posted;
   }
   const queued = await queueTurn(t, e.id, "initiator", "final");
@@ -328,15 +326,14 @@ async function endIfUnavailable(
   if (ag && !ag.deleted && !ag.paused && !ag.disabled) return null;
   const ended =
     !ag || ag.deleted
-      ? await endErrand(t, e.id, "unavailable", { cause: "deleted", side })
+      ? await endErrand(t, e.id, "unavailable", { cause: "deleted", side, ...closing(clamp) })
       : ag.disabled
-        ? await endErrand(t, e.id, "declined", { side })
-        : await endErrand(t, e.id, "unavailable", { cause: "paused", side });
+        ? await endErrand(t, e.id, "declined", { side, ...closing(clamp), ...(reportsBuilt(clamp.built) ? { targetLine: side === "target" ? ("stopped_b" as const) : ("peer_stopped" as const) } : {}) })
+        : await endErrand(t, e.id, "unavailable", { cause: "paused", side, ...closing(clamp) });
   if (ended === null) return null;
   // (R4 re-review 2) X's final is owed whichever side cannot go on — as every other ending owes it (`stopForBudget`, `settleAtPost`): an
   // unavailable X's final is refused at its admission with that cause recorded, which is what lets A ask for the summary once X is back.
-  if (side === "initiator" && e.ownerId !== e.targetOwnerId) await oweFinal(t, e.id, "target");
-  const queued = await oweFinals(t, e.id, clamp);
+  const queued = await takeFinals(t, e.id, clamp);
   return { ended, queued };
 }
 
@@ -453,6 +450,31 @@ export async function oweFinals(t: Tx, errandId: string, clamp: QueueClamp = {})
   if (!reportsBuilt(clamp.built)) return null;
   const e = await lockErrand(t, errandId);
   if (!e || e.conversationId === null || e.openedAt === null) return null;
+  return oweAndTakeX(t, e, clamp);
+}
+
+/** The closing's option of the two base actions (store.ts `endErrand` / `settleErrand`), from a queue's clamp: what is built, once reports go by obligation. */
+export const closingOf = (built?: Built): { built?: Built } => (reportsBuilt(built) && built ? { built } : {});
+const closing = (clamp: QueueClamp): { built?: Built } => closingOf(clamp.built);
+
+/**
+ * I3 step 4 (design I3-5, taker 1): right after a closing (the base action owed both finals; the caller holds S's row), each side's final
+ * queued when its Agent has no run in S — X's, and across owners Y's (`takeTargetReport`: a run for A, lane `others`). The first run
+ * queued (X's before Y's) for the caller to announce; the other is the worker's next claim. Null clamped, or for an errand that never opened.
+ */
+export async function takeFinals(t: Tx, errandId: string, clamp: QueueClamp = {}): Promise<QueuedTurn | null> {
+  if (!reportsBuilt(clamp.built)) return null;
+  const e = await lockErrand(t, errandId);
+  if (!e || e.conversationId === null || e.openedAt === null) return null;
+  const x = await takeOwed(t, { agentId: e.initiatorId, conversationId: e.conversationId }, clamp);
+  const y =
+    e.ownerId === e.targetOwnerId
+      ? null
+      : ((await takeOwed(t, { agentId: e.targetId, conversationId: e.conversationId }, clamp)) ?? (await takeTargetReport(t, { agentId: e.targetId, conversationId: e.conversationId }, clamp)));
+  return x ?? y;
+}
+
+async function oweAndTakeX(t: Tx, e: ErrandRow, clamp: QueueClamp): Promise<QueuedTurn | null> {
   // Fix round 1, finding 9: a final of X's already queued or running for this errand (it took the obligation as it was queued) is that
   // obligation — owed again beside it, it would run a second paid call whose report the one-final rule then drops.
   const active = await t.query(
@@ -461,7 +483,7 @@ export async function oweFinals(t: Tx, errandId: string, clamp: QueueClamp = {})
   );
   if ((active.rowCount ?? 0) > 0) return null;
   await oweFinal(t, e.id, "initiator");
-  return takeOwed(t, { agentId: e.initiatorId, conversationId: e.conversationId }, clamp);
+  return takeOwed(t, { agentId: e.initiatorId, conversationId: e.conversationId! }, clamp);
 }
 
 /**
@@ -860,12 +882,12 @@ export const runEnded = (async (
   // (R4, carried K2: the recorded cause of a settling — `closingLine`; milestone 1 records none, so this is its `done` line exactly.)
   const doneLine = () => addDelivery(t, { errandId: e.id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: closingLine(e) });
   const lost = async () => {
-    ended = await endErrand(t, e.id, "unavailable", { cause: "lost", side: run.side });
+    ended = await endErrand(t, e.id, "unavailable", { cause: "lost", side: run.side, ...closing(clamp) });
   };
   const again = (o: { free?: boolean } = {}) => requeueOnce(t, e.id, run.side, owedOf(run, e), { ...clamp, ...o });
   if (cause !== null) {
     if (finalOfInitiator) await doneLine();
-    ended = await endErrand(t, e.id, "unavailable", { cause, side: run.side });
+    ended = await endErrand(t, e.id, "unavailable", { cause, side: run.side, ...closing(clamp) });
   } else if (!wrote) {
     switch (run.step) {
       case "step":
@@ -975,8 +997,9 @@ export const runEnded = (async (
   // own end (except an interim, fix round 1 finding 4). Clamped: nothing (`reportsBuilt` / `oweFinals`).
   const xCannot = run.side === "initiator" && (cause === "paused" || cause === "deleted" || cause === "model" || cause === "too_long");
   if (ended !== null && (run.step !== "report" || run.report === "interim")) {
-    if (reportsBuilt(clamp.built) && e.ownerId !== e.targetOwnerId && e.conversationId !== null && e.openedAt !== null) await oweFinal(t, e.id, "target");
-    if (!xCannot) queued ??= await oweFinals(t, e.id, clamp);
+    // (I3 step 4: both finals are owed by the ending itself; an X that cannot run has its final refused at its admission, which tells A
+    // and leaves the button.)
+    if (!xCannot) queued ??= await takeFinals(t, e.id, clamp);
   }
   const conversationId = run.step === "opening" ? e.ownConversationId : e.conversationId;
   if (conversationId !== null) queued ??= await takeOwed(t, { agentId: run.side === "initiator" ? e.initiatorId : e.targetId, conversationId }, clamp);
@@ -1307,7 +1330,7 @@ async function refuseTold(
     }
   }
   const told = refusedLine(e, side, kind, Number(upto));
-  const line = o.line ? await o.line(key, Number(upto)) : await lineTo(t, e, side, told.code, told.n, key);
+  const line = o.line ? await o.line(key, Number(upto)) : (((kind === "final" ? await adoptClosing(t, e, side, key) : null)) ?? (await lineTo(t, e, side, told.code, told.n, key)));
   if (at !== undefined) {
     await t.query("update errand_obligations set refused_at = now(), tries = tries + 1, line_id = $2, upto_seq = coalesce(upto_seq, $3::bigint) where id = $1", [at.id, line, upto]);
   } else {
@@ -1318,6 +1341,34 @@ async function refuseTold(
     );
   }
   return true;
+}
+
+/**
+ * I3 step 4 (design v3, "one held delivery per side"): the line that tells `side`'s owner its FINAL was refused is that side's closing
+ * line itself when it is still held (written by the ending or the settling, not yet in the owner's chat, naming no obligation yet) — it
+ * is made the refusal's line (its `owed_key` the obligation's), so the owner reads ONE line for the thread's end, never the ending's and
+ * then the refusal's with the same words. Worded truthfully: B's `provisional_b` (「…{Y} 在总结里写了」) becomes `done_b` — no summary
+ * was written. Its id; null when no closing line is held (delivered already, an errand closed while clamped): the caller writes the
+ * refusal's own line then, as before.
+ */
+async function adoptClosing(t: Tx, e: ErrandRow, side: Side, key: string): Promise<string | null> {
+  const ownerId = side === "initiator" ? e.ownerId : e.targetOwnerId;
+  const agentId = side === "initiator" ? e.initiatorId : e.targetId;
+  const { rows } = await t.query<{ id: string }>(
+    `update errand_deliveries d
+        set owed_key = $4,
+            code = case when d.code = 'provisional_b' and not exists (select 1 from errand_deliveries x where x.errand_id = d.errand_id and x.owner_id = d.owner_id
+                                                                     and x.kind = 'line' and x.code = 'done_b' and x.n = d.n)
+                        then 'done_b' else d.code end
+      where d.id = (select c.id from errand_deliveries c
+                     where c.errand_id = $1 and c.owner_id = $2 and c.agent_id = $3 and c.kind = 'line' and c.message_id is null and c.owed_key is null
+                       and c.code = any($5::text[])
+                     order by c.id limit 1)
+        and not exists (select 1 from errand_deliveries m where m.errand_id = $1 and m.owner_id = $2 and m.kind = 'line' and m.owed_key = $4)
+      returning d.id`,
+    [e.id, ownerId, agentId, key, [...CLOSING]],
+  );
+  return rows[0]?.id ?? null;
 }
 
 /**

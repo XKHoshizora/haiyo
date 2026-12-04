@@ -112,6 +112,8 @@ const textsOf = async (s: string, who: string) =>
   (await db.query<{ text: string; seq: string }>("select body ->> 'text' as text, seq::text as seq from messages where conversation_id = $1 and sender_id = $2 and kind = 'text' order by seq", [s, who])).rows;
 const linesOf = async (errandId: string) =>
   (await db.query<{ owner_id: string; code: string; n: string }>("select owner_id, code, n::text as n from errand_deliveries where errand_id = $1 and kind = 'line' order by created_at, id", [errandId])).rows;
+/** I3 step 4: an ending or settling owes each owner's final and queues both when both Agents are free in S. */
+const BOTH_FINALS = [["report", "final"], ["report", "final"]];
 const queuedOf = async (errandId: string) =>
   (
     await db.query<{ step: string; report: string | null; turn: number | null }>(
@@ -320,10 +322,13 @@ describe("K4 (R3 finding 6): both fuses at admission and at queue; the next turn
     expect([(await errandOf(e1.errand.id)).state, (await errandOf(e1.errand.id)).fuse]).toEqual(["done", "hours"]);
     // Final is queued and runs even past both 72h and turns fuse!
     await db.query("update errands set initiator_fuse = 20 where id = $1", [e1.errand.id]);
-    expect(await queuedOf(e1.errand.id)).toEqual([["report", "final"]]);
+    expect(await queuedOf(e1.errand.id)).toEqual(BOTH_FINALS);
+    // (I3 step 4: each owner's final runs — X's for A and Y's for B.)
     r1.gateway.reply(SUMMARY);
     expect(await r1.worker.runOnce()).toBe(true);
-    expect((await db.query<{ kind: string }>("select kind from errand_reports where errand_id = $1", [e1.errand.id])).rows.map((x) => x.kind)).toEqual(["final"]);
+    r1.gateway.reply(SUMMARY);
+    expect(await r1.worker.runOnce()).toBe(true);
+    expect((await db.query<{ kind: string }>("select kind from errand_reports where errand_id = $1", [e1.errand.id])).rows.map((x) => x.kind)).toEqual(["final", "final"]);
     expect((await linesOf(e1.errand.id)).filter((l) => l.owner_id === a.id).map((l) => l.code)).toEqual(["fuse_hours"]);
 
     // 2. Queued interim at turns fuse (20): refused at admission, settles `turns`, X's final queued.
@@ -343,7 +348,9 @@ describe("K4 (R3 finding 6): both fuses at admission and at queue; the next turn
     expect((await runOf(q2.run.id)).error).toBe("errand_ended");
     expect((await db.query("select 1 from errand_reports where errand_id = $1", [e2.errand.id])).rowCount).toBe(0);
     expect([(await errandOf(e2.errand.id)).state, (await errandOf(e2.errand.id)).fuse]).toEqual(["done", "turns"]);
-    expect(await queuedOf(e2.errand.id)).toEqual([["report", "final"]]);
+    expect(await queuedOf(e2.errand.id)).toEqual(BOTH_FINALS);
+    r2.gateway.reply(SUMMARY);
+    expect(await r2.worker.runOnce()).toBe(true);
     r2.gateway.reply(SUMMARY);
     expect(await r2.worker.runOnce()).toBe(true);
     expect((await linesOf(e2.errand.id)).filter((l) => l.owner_id === a.id).map((l) => l.code)).toEqual(["fuse_turns"]);
@@ -364,7 +371,9 @@ describe("K4 (R3 finding 6): both fuses at admission and at queue; the next turn
     expect((await runOf(q3.run.id)).status).toBe("cancelled");
     expect((await runOf(q3.run.id)).error).toBe("errand_ended");
     expect([(await errandOf(e3.errand.id)).state, (await errandOf(e3.errand.id)).fuse]).toEqual(["done", "hours"]);
-    expect(await queuedOf(e3.errand.id)).toEqual([["report", "final"]]);
+    expect(await queuedOf(e3.errand.id)).toEqual(BOTH_FINALS);
+    r3.gateway.reply(SUMMARY);
+    expect(await r3.worker.runOnce()).toBe(true);
     r3.gateway.reply(SUMMARY);
     expect(await r3.worker.runOnce()).toBe(true);
     expect((await linesOf(e3.errand.id)).filter((l) => l.owner_id === a.id).map((l) => l.code)).toEqual(["fuse_hours"]);
@@ -381,7 +390,7 @@ describe("K4 (R3 finding 6): both fuses at admission and at queue; the next turn
     });
     const e = await errandOf(th.errand.id);
     expect([e.state, e.fuse]).toEqual(["done", "hours"]);
-    expect(await queuedOf(th.errand.id)).toEqual([["report", "final"]]);
+    expect(await queuedOf(th.errand.id)).toEqual(BOTH_FINALS);
     expect((await oweds(db, th.errand.id)).map((o) => [o.side, o.kind])).toEqual([
       ["initiator", "final"],
       ["target", "final"],
@@ -427,7 +436,8 @@ describe("K4 (R3 finding 6): both fuses at admission and at queue; the next turn
     ]);
     // (Nothing queued yet: X's step run is still X's run in S, unmarked — its post stands — so X's final is taken at its end.)
     expect((await db.query<{ interrupted: string | null }>("select interrupted from agent_runs where id = $1", [st.run])).rows[0]!.interrupted).toBeNull();
-    expect(await queuedOf(st.e.errand.id)).toEqual([]);
+    // (I3 step 4: Y is free in S — Y's final for B is queued by the ending.)
+    expect(await queuedOf(st.e.errand.id)).toEqual([["report", "final"]]);
     expect((await oweds(db, st.e.errand.id)).map((o) => [o.side, o.kind])).toEqual([
       ["initiator", "final"],
       ["target", "final"],
@@ -438,7 +448,7 @@ describe("K4 (R3 finding 6): both fuses at admission and at queue; the next turn
       const ran = { errandId: st.e.errand.id, step: "step" as const, report: null, side: "initiator" as const, turn: 2, revision: 0, threadSeq: 2, id: st.run };
       return (await runEnded(t, ran, { status: "done" }, LIFT20, config())).queued;
     });
-    expect([next?.errand.step, (await queuedOf(st.e.errand.id))]).toEqual(["final", [["report", "final"]]]);
+    expect([next?.errand.step, (await queuedOf(st.e.errand.id))]).toEqual(["final", BOTH_FINALS]);
   });
 
   test("budget before the fuse: a side at the fuse AND the next turn unpaid — the ending is the budget's (D2's pre-emption)", async () => {
@@ -643,7 +653,7 @@ describe("R4 (D10): an owner's message in an open thread (lifted)", () => {
     expect([e.state, e.fuse, e.targetFuse]).toEqual(["done", "turns", 20]);
     expect((await runOf(th.run)).status).toBe("cancelled");
     expect((await runOf(th.run)).error).toBe("errand_ended");
-    expect(await queuedOf(th.errand.id)).toEqual([["report", "final"]]);
+    expect(await queuedOf(th.errand.id)).toEqual(BOTH_FINALS);
     expect(triggered.runs.map((r) => [r.run.id === th.run ? "step" : "final", r.run.status])).toEqual([
       ["step", "cancelled"],
       ["final", "queued"],
@@ -662,7 +672,8 @@ describe("R4 (D10): an owner's message in an open thread (lifted)", () => {
     expect([e.state, e.fuse]).toEqual(["done", "turns"]);
     expect((await runOf(th.run)).interrupted).toBe("errand_ended");
     expect(triggered.stopped).toContain(th.run);
-    expect(await queuedOf(th.errand.id)).toEqual([]);
+    // (I3 step 4: X is still running its obsolete step; Y is free — Y's final is queued.)
+    expect(await queuedOf(th.errand.id)).toEqual([["report", "final"]]);
     await db.query("update agent_runs set status = 'cancelled', error = 'errand_ended', finished_at = now() where id = $1", [th.run]);
     const next = await db.tx(async (t) => {
       await lockConversation(t, th.s);
@@ -670,7 +681,7 @@ describe("R4 (D10): an owner's message in an open thread (lifted)", () => {
       return (await runEnded(t, ran, { status: "cancelled", error: "errand_ended" }, LIFT20, config())).queued;
     });
     expect(next?.errand.step).toBe("final");
-    expect(await queuedOf(th.errand.id)).toEqual([["report", "final"]]);
+    expect(await queuedOf(th.errand.id)).toEqual(BOTH_FINALS);
   });
 
   test("R4 review 6: a single owner pauses idle Y then speaks during X's turn — paused Y is never queued, the errand ends unavailable (paused), and X's final is owed/queued", async () => {
@@ -719,7 +730,7 @@ describe("R4 (D10): an owner's message in an open thread (lifted)", () => {
     expect(swept.settled).toBe(1);
     const after = await errandOf(e.errand.id);
     expect(after.state).toBe("done");
-    expect(await queuedOf(e.errand.id)).toEqual([["report", "final"]]);
+    expect(await queuedOf(e.errand.id)).toEqual(BOTH_FINALS);
     expect((await oweds(db, e.errand.id)).map((o) => [o.side, o.kind])).toEqual([["initiator", "final"], ["target", "final"]]);
     expect((await errandOf(under.errand.id)).state).toBe("open");
   });
@@ -764,11 +775,12 @@ describe("R4 (D10): an owner's message in an open thread (lifted)", () => {
     const step: StepPost = { basis, revision: 0, text: "那周六中午？", verdict: "clean" };
     const routed: RoutedPost = { route: { outcome: "reply", consults: false }, asksYou: async () => {} };
     await db.tx((t) => postAsAgent(t, e.x, s, q.run.id, { text: "那周六中午？", reasoning: "", stopped: false, truncated: false }, "k7f2ab", config(), "reply", e.errand.id, LIFTED, step, routed));
-    expect((await db.query("select id from agent_runs where errand_id = $1 and agent_id = $2", [e.errand.id, e.y])).rowCount).toBe(0);
+    // (No TURN is queued for a paused Y. I3 step 4: the ending owes Y's final too; its ticket is refused at its admission and B is told.)
+    expect((await db.query("select id from agent_runs where errand_id = $1 and agent_id = $2 and errand_step <> 'report'", [e.errand.id, e.y])).rowCount).toBe(0);
     const after = await errandOf(e.errand.id);
     expect([after.state, after.endReason, after.endCause, after.endSide]).toEqual(["ended", "unavailable", "paused", "target"]);
     expect((await runOf(q.run.id)).interrupted).toBeNull();
-    expect((await oweds(db, e.errand.id)).map((o) => [o.side, o.kind])).toEqual([["initiator", "final"]]);
+    expect((await oweds(db, e.errand.id)).map((o) => [o.side, o.kind])).toEqual([["initiator", "final"], ["target", "final"]]);
 
     // 2. Common queue (takeOwed / queueTurn, lifted): refuses to queue an answer for a paused Y.
     const e2 = await seedErrand(app, { a, b, state: "open", nextSide: "target" });

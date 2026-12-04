@@ -99,7 +99,7 @@ export async function endingCounted(q: Queryable, code: string, errandId: string
  * Milestone 2 (D12, S2 fix round 1, finding 1): the closing lines — an ending's, a settling's, a stop's, to A or to B — delivered only after
  * that side's final report row or its recorded refusal.
  */
-const CLOSING: ReadonlySet<string> = new Set<LineCode>([
+export const CLOSING: ReadonlySet<string> = new Set<LineCode>([
   ...(ENDING as ReadonlySet<LineCode>),
   "too_long",
   "provisional",

@@ -274,8 +274,7 @@ describe("fix round 1, finding 1: a closing line waits for its side's final or i
     expect(await shown(s.bOwn)).toEqual(["report", "ended_b"]);
   });
 
-  // I3 step 1: red since the lanes joined — the closing becomes one system in steps 3–4 (errm2-I3-design.md); the mark goes with the step that turns it.
-  test.fails("a refused final releases its side's line; a final that is neither owed nor running holds nothing", async () => {
+  test("a refused final releases its side's line; a final that is neither owed nor running holds nothing", async () => {
     const s = await delivered();
     const e = s.errand.id;
     await db.tx(async (t) => {

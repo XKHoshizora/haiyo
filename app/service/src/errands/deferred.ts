@@ -2,6 +2,8 @@ import type { EndedRuns } from "../agents/group-leave.ts";
 import { lockAgents } from "../agents/store.ts";
 import { lockConversation } from "../conversations/store.ts";
 import type { Db, Tx } from "../db.ts";
+import type { Built } from "./basis.ts";
+import { closingOf, takeFinals } from "./engine.ts";
 import { endErrand, haltedEnding, haltedPrefix, lockErrand } from "./store.ts";
 import type { ErrandRow } from "./types.ts";
 
@@ -22,9 +24,9 @@ export async function lockForEnding(t: Tx, e: Pick<ErrandRow, "id" | "conversati
  * again: still open, it ends through `endErrand` with the reason, cause and side its mark carries — exactly what the caller's own
  * transaction wrote before I3, one commit later (the reason is NOT asked again: a pause lifted or an access given back in between ended
  * the errand before I3 too). No longer open (ended or settled meanwhile by a holder of its locks): nothing. The mark goes either way.
- * What the ending ended, or null. (An open errand's S never changes, so the locks taken from the unlocked read are the errand's.)
+ * What the ending ended, or null. `deps.built`: what is built (the closing; the constants when absent). (An open errand's S never changes, so the locks taken from the unlocked read are the errand's.)
  */
-export async function endDeferred(deps: { db: Db }, errandId: string): Promise<EndedRuns | null> {
+export async function endDeferred(deps: { db: Db; built?: Built }, errandId: string): Promise<EndedRuns | null> {
   const prefix = haltedPrefix(errandId);
   const marked = await deps.db.query("select 1 from errand_marks where starts_with(key, $1) limit 1", [prefix]);
   if ((marked.rowCount ?? 0) === 0) return null;
@@ -40,6 +42,10 @@ export async function endDeferred(deps: { db: Db }, errandId: string): Promise<E
     const key = gone.rows.map((r) => r.key).sort()[0];
     if (!e || e.state !== "open" || key === undefined) return null;
     const { reason, ...o } = haltedEnding(key);
-    return endErrand(t, e.id, reason, o);
+    // (I3 step 4: the ending closes the thread — both finals owed, B's line by the ending — and, S's row held here, each side's final is
+    // queued when its Agent is free; the worker's next claim finds it.)
+    const ended = await endErrand(t, e.id, reason, { ...o, ...closingOf(deps.built) });
+    if (ended !== null) await takeFinals(t, e.id, deps.built ? { built: deps.built, turnsPerSide: 1 } : {});
+    return ended;
   });
 }

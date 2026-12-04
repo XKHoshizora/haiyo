@@ -280,8 +280,7 @@ describe("S6: due turns by effectiveTurns and the counters, lifted", () => {
     expect((await runsOf(s.errand.id)).map((r) => r.errand_step)).toEqual(["report", "report"]);
   });
 
-  // I3 step 1: red since the lanes joined — the closing becomes one system in steps 3–4 (errm2-I3-design.md); the mark goes with the step that turns it.
-  test.fails("fix round 1 #2: X's fuse at turnsPerSide while Y's answer is owed: settled by the fuse before anything is queued — no answer run", async () => {
+  test("fix round 1 #2: X's fuse at turnsPerSide while Y's answer is owed: settled by the fuse before anything is queued — no answer run", async () => {
     const s = await due("unsure_run = 0");
     await db.query("update errands set initiator_fuse = 20 where id = $1", [s.errand.id]);
     await db.query("insert into errand_owed (errand_id, side, kind, revision) select id, 'target', 'answer', revision from errands where id = $1", [s.errand.id]);
@@ -311,8 +310,7 @@ describe("S6: due turns by effectiveTurns and the counters, lifted", () => {
     expect((await runsOf(s.errand.id)).map((r) => r.errand_step)).toEqual(["report", "report"]);
   });
 
-  // I3 step 1: red since the lanes joined — the closing becomes one system in steps 3–4 (errm2-I3-design.md); the mark goes with the step that turns it.
-  test.fails("fix round 1 #2: dead passed extension or staged extension at the fuse: settled fuse_turns — neither extension run nor notes pass starts", async () => {
+  test("fix round 1 #2: dead passed extension or staged extension at the fuse: settled fuse_turns — neither extension run nor notes pass starts", async () => {
     const dead = await deadExtension();
     await db.query("update errands set initiator_fuse = 20 where id = $1", [dead.errand.id]);
     await sweep(deps());
@@ -388,8 +386,7 @@ describe("S6: settled when the side that must act cannot (D10), lifted", () => {
     expect(await runsOf(s.errand.id)).toEqual([]);
   });
 
-  // I3 step 1: red since the lanes joined — the closing becomes one system in steps 3–4 (errm2-I3-design.md); the mark goes with the step that turns it.
-  test.fails("fix round 1 #7: nobody's turn settles with A's idempotent done — X's final refused, A still reads done; X's final written, report then one done, counted once", async () => {
+  test("fix round 1 #7: nobody's turn settles with A's idempotent done — X's final refused, A still reads done; X's final written, report then one done, counted once", async () => {
     const refused = await delivered({ nextSide: null });
     await sweep(deps());
     expect(await linesOf(refused.errand.id)).toEqual(pair({ owner_id: a.id, code: "done" }, { owner_id: b.id, code: "done_b" }));

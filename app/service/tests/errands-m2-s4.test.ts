@@ -207,8 +207,7 @@ describe("K3: End's closing lines", () => {
     expect((await linesOf(s.errand.id)).some((l) => l.code === "ended_b")).toBe(false);
   });
 
-  // I3 step 1: red since the lanes joined — the closing becomes one system in steps 3–4 (errm2-I3-design.md); the mark goes with the step that turns it.
-  test.fails("A's line is released only once a final or a recorded refusal exists for A's obligation: a final run that ended with neither still holds it", async () => {
+  test("A's line is released only once a final or a recorded refusal exists for A's obligation: a final run that ended with neither still holds it", async () => {
     const s = await delivered();
     expect((await api(app, a, "POST", `/api/errands/${s.errand.id}/end`, {})).status).toBe(200);
     await app.deps.errands.idle();

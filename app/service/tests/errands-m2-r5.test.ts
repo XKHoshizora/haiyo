@@ -1041,7 +1041,7 @@ describe("R5 fix round 1 (task review)", () => {
     }
   }
 
-  test.fails("finding 1: a settlement at the far fuse (B's message in S) writes both finals, Y's to B (until I3: the closing owes and queues both finals)", async () => {
+  test("finding 1: a settlement at the far fuse (B's message in S) writes both finals, Y's to B (until I3: the closing owes and queues both finals)", async () => {
     const t0 = await thread("f1settle");
     await db.query("update errands set initiator_fuse = 20, next_side = 'initiator' where id = $1", [t0.errand.id]);
     const seq = await say(t0.s, t0.b.id, "我补充一句。", "r5f1-b");

@@ -37,9 +37,9 @@ const stateOf = async (id: string) => {
 };
 const marked = (id: string): Promise<boolean> => isHalted(db, id);
 const linesOf = async (id: string): Promise<string[]> =>
-  (await db.query<{ code: string }>("select code from errand_deliveries where errand_id = $1 and kind = 'line' order by created_at, id", [id])).rows.map((r) => r.code);
+  (await db.query<{ code: string }>("select code from errand_deliveries where errand_id = $1 and kind = 'line' order by code", [id])).rows.map((r) => r.code);
 const runsOf = async (id: string) =>
-  (await db.query<{ status: string; error: string | null }>("select status, error from agent_runs where errand_id = $1 order by id", [id])).rows.map((r) => [r.status, r.error]);
+  (await db.query<{ status: string; error: string | null }>("select status, error from agent_runs where errand_id = $1 order by status, id", [id])).rows.map((r) => [r.status, r.error]);
 
 /** An open two-owner thread, X's opening in S and Y's answer queued. */
 async function answerDue(a: Actor, b: Actor): Promise<SeededErrand> {
@@ -69,8 +69,10 @@ describe("I3-4: an ending asked without S's row is made after commit, under the 
     await app.deps.errands.idle();
     expect(await stateOf(s.errand.id)).toEqual(["ended", "unavailable", "paused", "target"]);
     expect(await marked(s.errand.id)).toBe(false);
-    expect(await linesOf(s.errand.id)).toEqual(["unavailable_other"]);
-    expect(await runsOf(s.errand.id)).toEqual([["cancelled", "errand_ended"]]);
+    // (I3 step 4: the ending closes the thread — B is told too.)
+    expect(await linesOf(s.errand.id)).toEqual(["stopped_b", "unavailable_other"]);
+    // The halted answer, and each owner's final queued by the ending (Y's is refused at its admission while Y is paused, and B is told).
+    expect(await runsOf(s.errand.id)).toEqual([["cancelled", "errand_ended"], ["queued", null], ["queued", null]]);
   });
 
   test("between the two commits: the pause's transaction halts the runs and marks the errand — still open, nothing told; endDeferred then ends it", async () => {
@@ -121,7 +123,8 @@ describe("I3-4: an ending asked without S's row is made after commit, under the 
     real(s.errand.id);
     await errands.idle();
     expect(await stateOf(s.errand.id)).toEqual(["ended", "unavailable", "paused", "target"]);
-    expect(await linesOf(s.errand.id)).toEqual(["unavailable_other"]);
+    // (I3 step 4: the ending closes the thread — B is told too.)
+    expect(await linesOf(s.errand.id)).toEqual(["stopped_b", "unavailable_other"]);
   });
 
   test("A withdraws X's own access to Y: ended declined with no side — A reads declined, as before", async () => {
@@ -142,7 +145,8 @@ describe("I3-4: an ending asked without S's row is made after commit, under the 
     await app.deps.errands.idle();
     expect(await stateOf(s.errand.id)).toEqual(["ended", "unavailable", "paused", "target"]);
     expect(await marked(s.errand.id)).toBe(false);
-    expect(await linesOf(s.errand.id)).toEqual(["unavailable_other"]);
+    // (I3 step 4: the ending closes the thread — B is told too.)
+    expect(await linesOf(s.errand.id)).toEqual(["stopped_b", "unavailable_other"]);
   });
 
   test("access taken away (B removes X from Y's contacts): ended declined as the other side's act, after commit", async () => {

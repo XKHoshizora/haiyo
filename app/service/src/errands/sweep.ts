@@ -8,7 +8,7 @@ import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../messages/model.ts
 import { BUILT, clampParams, extensionsBuilt, heldBackSql, queueClamp, type Built, type QueueClamp } from "./basis.ts";
 import { endDeferred, lockForEnding } from "./deferred.ts";
 import { closeOpenedErrand, deliverPending, endingCounted, isEndingLine, m2Wire, republishCards, type DeliverDeps, type TargetLineCode } from "./deliver.ts";
-import { DERIVES_LATER, refuseReports, reportsBuilt, settleAtPost } from "./engine.ts";
+import { closingOf, DERIVES_LATER, refuseReports, reportsBuilt, settleAtPost } from "./engine.ts";
 import { endLostExtension, EXTENSION_RETRY, recoverExtension } from "./extension.ts";
 import { CONSULTS_LIMIT } from "./route.ts";
 import type { AfterCommit } from "./seams.ts";
@@ -188,7 +188,8 @@ async function endUnder(
     ended = null;
     const e = await lockForEnding(t, head);
     if (!e || !isLive(e.state) || !(await still(e, t))) return false;
-    ended = await endErrand(t, head.id, reason, o);
+    // (I3 step 4: the ending closes an errand that opened — both finals owed, B's line by the ending.)
+    ended = await endErrand(t, head.id, reason, { ...o, ...closingOf(deps.built) });
     if (ended === null) return false;
     await t.query("delete from errand_marks where starts_with(key, $1)", [`errand-accepted:${head.id}:`]);
     return true;
@@ -518,7 +519,7 @@ async function dueTurns(deps: SweepDeps, swept: Swept): Promise<void> {
       if (side === undefined) return null;
       const queued = await requeueOnce(t, e.id, side, side === "target" ? "answer" : "step", clampOf(deps));
       if (queued !== "spent") return queued;
-      ended = await endErrand(t, e.id, "unavailable", { cause: "lost", side });
+      ended = await endErrand(t, e.id, "unavailable", { cause: "lost", side, ...closingOf(deps.built) });
       return "spent" as const;
     });
     if (out === null || out === "deferred") continue;

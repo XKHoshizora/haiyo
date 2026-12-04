@@ -4,7 +4,7 @@ import type { Config } from "../config.ts";
 import type { Change } from "../conversations/events.ts";
 import { currentMembership, lockConversation, VISIBLE_JOIN } from "../conversations/store.ts";
 import { basisHash, BUILT, effectiveTurns, lockContacts, lockForPost, lockMemoryOf, queueClamp, type Built } from "../errands/basis.ts";
-import { fuseReached, oweFinals, pastLifetime, postTurn, routeCounters, settleAtPost, type RoutedPost, type ThreadTurns, type TurnPosted } from "../errands/engine.ts";
+import { closingOf, fuseReached, pastLifetime, takeFinals, postTurn, routeCounters, settleAtPost, type RoutedPost, type ThreadTurns, type TurnPosted } from "../errands/engine.ts";
 import { guardHit, guardState } from "../errands/guard.ts";
 import type { Route, RouteChecks } from "../errands/seams.ts";
 import { claimTurn, endClosed, endErrand, errandOfRun, lockErrand } from "../errands/store.ts";
@@ -779,12 +779,12 @@ async function errandRefusal(
   }
   if (!config.errands.enabled || !config.social.enabled || (e.targetOwnerId !== e.ownerId && !config.errands.crossOwner)) {
     await mark("access_ended");
-    return { refused: "access_ended", ended: { errandId: e.id, ended: await endErrand(t, e.id, "unavailable", { cause: "switch" }) } };
+    return { refused: "access_ended", ended: { errandId: e.id, ended: await endErrand(t, e.id, "unavailable", { cause: "switch", ...closingOf(built) }) } };
   }
   if ((await reach(t, e.initiatorId, e.targetId, "social", config)) !== "ok") {
     await mark("access_ended");
     // Integration part 3, item 2: the side by whose setting closed the way (`endClosed`).
-    return { refused: "access_ended", ended: { errandId: e.id, ended: await endClosed(t, e) } };
+    return { refused: "access_ended", ended: { errandId: e.id, ended: await endClosed(t, e, closingOf(built).built) } };
   }
   // THE CLAMP (S0b): a turn past `effectiveTurns` is never posted.
   const turns = effectiveTurns(config.errands.turnsPerSide, built);
@@ -833,8 +833,10 @@ async function errandRefusal(
       await mark("errand_ended");
       // (R2 fix round 2, F3: A's judge count used up — §4: A is told `privacy_spent`, the reason and cause milestone 1's opening ends with.)
       const ended =
-        step.verdict === "no_count" ? await endErrand(t, e.id, "unavailable", { cause: "judge", line: "privacy_spent" }) : await endErrand(t, e.id, "private");
-      const queued = await oweFinals(t, e.id, queueClamp(config.errands.turnsPerSide, built, config.errands.lifetimeHours));
+        step.verdict === "no_count"
+          ? await endErrand(t, e.id, "unavailable", { cause: "judge", line: "privacy_spent", ...closingOf(built) })
+          : await endErrand(t, e.id, "private", closingOf(built));
+      const queued = await takeFinals(t, e.id, queueClamp(config.errands.turnsPerSide, built, config.errands.lifetimeHours));
       return { refused: "errand_ended", ended: { errandId: e.id, ended, queued } };
     }
   }

@@ -429,8 +429,7 @@ describe("S5: a limit that stops the thread (stopByLimit)", () => {
     });
   }
 
-  // I3 step 1: red since the lanes joined — the closing becomes one system in steps 3–4 (errm2-I3-design.md); the mark goes with the step that turns it.
-  test.fails("each closing line waits for its side's final (or its refusal); A's, once delivered, counts the ending errand_ended once", async () => {
+  test("each closing line waits for its side's final (or its refusal); A's, once delivered, counts the ending errand_ended once", async () => {
     const s = await delivered();
     await db.tx((t) => stopByLimit(t, s.errand.id, "points", LIFTED));
     const metrics: Array<Record<string, unknown>> = [];

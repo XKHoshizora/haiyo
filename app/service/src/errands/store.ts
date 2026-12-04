@@ -4,7 +4,8 @@ import type { Queryable, Tx } from "../db.ts";
 import { exactTs } from "../memory/write.ts";
 import { handleOf } from "../principals/store.ts";
 import { closedBySubject } from "../social/reach.ts";
-import { BUILT, clampParams, heldBackSql, type QueueClamp } from "./basis.ts";
+import { BUILT, clampParams, heldBackSql, type Built, type QueueClamp } from "./basis.ts";
+import { closeOpenedErrand, type TargetLineCode } from "./deliver.ts";
 import type {
   CounterChange,
   DeliveryKind,
@@ -590,9 +591,9 @@ function endLine(e: ErrandRow, reason: EndReason, o: { by?: string; cause?: EndC
  * side (A reads `declined`); anything else (B's policy, stop, block, decline, an ended row, Y gone) → `target` (A reads exactly what an
  * `unavailable` of the other side reads, deliver.ts `shownLine` / `shownReason`, context.ts `askedOf`).
  */
-export async function endClosed(t: Tx, e: Pick<ErrandRow, "id" | "initiatorId" | "targetId">): Promise<EndedRuns | null> {
+export async function endClosed(t: Tx, e: Pick<ErrandRow, "id" | "initiatorId" | "targetId">, built?: Built): Promise<EndedRuns | null> {
   const own = await closedBySubject(t, e.initiatorId, e.targetId);
-  return endErrand(t, e.id, "declined", own ? {} : { side: "target" });
+  return endErrand(t, e.id, "declined", { ...(own ? {} : { side: "target" as const }), ...(built ? { built } : {}) });
 }
 
 /** SQL: S's last seq now, of errand row `errands` (D12's endpoint); null while the errand has no S. */
@@ -603,9 +604,19 @@ const S_END = "(select coalesce(max(m.seq), 0) from messages m where m.conversat
  * everything owed (`errand_owed`), `next_side` and `listening_until` cleared; `end_seq` frozen at S's last seq (D12: the caller holds S's
  * row when there is one — End's order, opening.ts — so nothing later in S is covered by a report). Its active runs (`lockActiveRuns`, after
  * the errand's row): a queued one `cancelled` (`errand_ended`), a running one marked `interrupted`. One `line` delivery for A. B gets no
- * line.
+ * line — at milestone 1.
+ * I3 step 4 (design I3-1, I3-2: THE closing is part of the ending): given `o.built` (what is built; every caller of an errand that may
+ * have opened hands it in) the ending also closes an errand that OPENED, in the same statement sequence (deliver.ts `closeOpenedErrand`):
+ * each owner's final owed at the frozen endpoint (one for a same-owner thread) and B's closing line — `o.targetLine` when the caller
+ * names it (null: none), else by the ending (`targetLineOf`). Each side's line is then held until that side's final or its refusal.
+ * Queueing the finals is the caller's, when it holds S's row (engine.ts `takeFinals`); else the sweep's or the next run end's.
  */
-export async function endErrand(t: Tx, id: string, reason: EndReason, o: { by?: string; cause?: EndCause; side?: Side; line?: LineCode } = {}): Promise<EndedRuns | null> {
+export async function endErrand(
+  t: Tx,
+  id: string,
+  reason: EndReason,
+  o: { by?: string; cause?: EndCause; side?: Side; line?: LineCode; built?: Built; targetLine?: TargetLineCode | null } = {},
+): Promise<EndedRuns | null> {
   const e = await lockErrand(t, id);
   if (!e || !(e.state === "drafting" || e.state === "holding" || e.state === "open")) return null;
   await t.query(
@@ -620,7 +631,23 @@ export async function endErrand(t: Tx, id: string, reason: EndReason, o: { by?: 
   // (`o.line`, R2 fix round 2, F3: the line an ending tells A when its reason and cause alone do not say it — a lifted step's privacy
   // judgement refused for A's spent count, §4's `privacy_spent`. Milestone 1 passes none: `endLine`'s.)
   await addDelivery(t, { errandId: id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: o.line ?? endLine(e, reason, o) });
+  if (o.built) await closeOpenedErrand(t, id, { line: o.targetLine !== undefined ? o.targetLine : targetLineOf(e, reason, o), built: o.built });
   return halted;
+}
+
+/**
+ * B's closing line for an ending (§4's table "What each owner reads, by cause"; I3-2: one table, read by `endErrand`): End — `ended_b`
+ * when A pressed it, B's own 「已结束。」 (`ended_self`) when B did; the target's side could not go on (its Agent, B's number, A's share
+ * of it) → `stopped_b`; the initiator's side could not, or a privacy check stopped the thread (never A's reason) → `peer_stopped`; a
+ * switch, an access taken away, an expiry → none (B's card says it).
+ */
+export function targetLineOf(e: Pick<ErrandRow, "ownerId">, reason: EndReason, o: { by?: string; cause?: EndCause; side?: Side }): TargetLineCode | null {
+  if (reason === "cancelled") return o.by === e.ownerId ? "ended_b" : "ended_self";
+  if (reason === "private") return "peer_stopped";
+  if (reason !== "unavailable") return null;
+  if (o.cause === "switch") return null;
+  if (o.side === "target" || o.cause === "asker_share" || o.cause === "asker_turns" || o.cause === "others_limit") return "stopped_b";
+  return "peer_stopped";
 }
 
 /** Errand `id`'s active runs as an ending leaves them (`lockActiveRuns`, after the errand's row): a queued one `cancelled` (`errand_ended`), a running one marked `interrupted`. */
@@ -694,7 +721,12 @@ export async function endOrHalt(
  * S's row). Milestone 2: `o.provisional` (D2: settled by the grace or by unanswered consultations) and `o.fuse` (D3) are recorded with it.
  * True iff a row changed.
  */
-export async function settleErrand(t: Tx, id: string, lifetimeHours: number, o: { provisional?: boolean; fuse?: Fuse } = {}): Promise<boolean> {
+export async function settleErrand(
+  t: Tx,
+  id: string,
+  lifetimeHours: number,
+  o: { provisional?: boolean; fuse?: Fuse; built?: Built; targetLine?: TargetLineCode | null } = {},
+): Promise<boolean> {
   const { rows } = await t.query(
     // Only a report can still run on a done errand: anything else owed goes with the settling.
     `with settled as (
@@ -706,8 +738,15 @@ export async function settleErrand(t: Tx, id: string, lifetimeHours: number, o: 
      select id from settled`,
     [id, lifetimeHours, o.provisional === true, o.fuse ?? null],
   );
-  if (rows.length > 0) await bumpVersion(t, id);
-  return rows.length > 0;
+  if (rows.length === 0) return false;
+  await bumpVersion(t, id);
+  // I3 step 4 (as `endErrand`): the settling closes the thread — both finals owed, B's line by how it settled (the far fuse, provisionally,
+  // or done) unless the caller names it.
+  if (o.built) {
+    const line: TargetLineCode = o.fuse === "turns" ? "fuse_turns" : o.fuse === "hours" ? "fuse_hours" : o.provisional === true ? "provisional_b" : "done_b";
+    await closeOpenedErrand(t, id, { line: o.targetLine !== undefined ? o.targetLine : line, built: o.built });
+  }
+  return true;
 }
 
 /** The pair `x`, `y`'s done errands stop listening (either direction). */
