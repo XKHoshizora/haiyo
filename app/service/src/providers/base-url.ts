@@ -57,7 +57,9 @@ export interface RootAddress {
  * The main address stored for what the owner typed — one address for all of a provider's interfaces, from which each
  * derives its own (providers/interfaces.ts `derivedBaseUrl`) — or null when it may not be one. Checked and normalised
  * as `providerBaseUrl` does; typed with a trailing `#`, it is kept as typed (`asTyped`); else one trailing `/v1` or
- * `/v1beta` is taken off, whatever the path before it. Whether an address may be one does not depend on the protocol.
+ * `/v1beta` is taken off, whatever the path before it — and only that: a `/` before it stays (`…/team//v1` →
+ * `…/team/`), so that every interface derives the path that was typed (`…/team//v1`, Gemini `…/team//v1beta`). Whether
+ * an address may be one does not depend on the protocol.
  */
 export function rootUrl(typed: string, allowInsecureLocal = false): RootAddress | null {
   const raw = typed.trim();
@@ -66,5 +68,5 @@ export function rootUrl(typed: string, allowInsecureLocal = false): RootAddress 
   if (base === null) return null;
   if (asTyped) return { url: base, asTyped: true };
   const url = new URL(base);
-  return { url: `${url.origin}${url.pathname.replace(/\/v1(?:beta)?$/, "").replace(/\/+$/, "")}`, asTyped: false };
+  return { url: `${url.origin}${url.pathname.replace(/\/+$/, "").replace(/\/v1(?:beta)?$/, "")}`, asTyped: false };
 }

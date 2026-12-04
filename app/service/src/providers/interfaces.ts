@@ -1,5 +1,5 @@
 import { PROTOCOLS, type Protocol } from "../config.ts";
-import { DEFAULT_VERSION, namesVersion, rootUrl, type RootAddress } from "./base-url.ts";
+import { DEFAULT_VERSION, namesVersion, type RootAddress } from "./base-url.ts";
 import { makerFamily, modelHints, type ModelFamily } from "./hints.ts";
 
 /**
@@ -109,32 +109,27 @@ function endsInVersion(address: string): boolean {
 }
 
 /**
- * The main address as the form shows it, so that saving it again keeps every interface's effective address. A main
- * address used as typed is shown with the `#` that says so. So is one that is not as typed but ends in `/v1` or
- * `/v1beta`: `rootUrl` takes such a version off again, and a main address that names a version derives itself for
- * every interface whatever the flag — so the flag changes on that save, and no address does.
+ * The main address as the form shows it (§10's view `baseUrl`), so that saving it unchanged stores it again exactly —
+ * the same URL and the same `asTyped` — and so keeps every interface's effective address. A main address used as
+ * typed is shown with the `#` that says so; one that is not is never shown with a `#`. `rootUrl` takes a trailing `/`
+ * and then one trailing `/v1` or `/v1beta` off what is saved without `#`: a main address it would change so (one that
+ * ends in `/`, `/v1` or `/v1beta`) is shown with a `/v1` after it, which is what `rootUrl` takes off again. Every other
+ * main address is shown as it is. Pure text: it holds alike for an address only tests may use (loopback http).
  */
 export function shownMainAddress(main: string, asTyped: boolean): string {
-  return asTyped || endsInVersion(main) ? `${main}#` : main;
-}
-
-/** Whether `main` is an address the form shows and saves again as it stands (no `#`, nothing taken off, nothing normalised). */
-function isShownAgain(main: string): boolean {
-  const again = rootUrl(main);
-  return again !== null && again.url === main && !again.asTyped;
+  if (asTyped) return `${main}#`;
+  return main.endsWith("/") || endsInVersion(main) ? `${main}/v1` : main;
 }
 
 /**
  * The main address an old row gets in the migration (§1), so that the one interface it had derives its old URL byte
  * for byte with no override. `storedUrl` is what `providerBaseUrl(protocol, typed)` stored, or what a row stored
  * before that rule.
- *  - It ends in its protocol's own version, what precedes it names no version, and what remains is an address the
- *    form shows and saves again as it stands: the URL without that version, not as typed (§1's first case).
- *  - Else a segment of its path names a version: the URL itself, not as typed (§1's second case). Two kinds of old URL
- *    come here that §1 does not spell out, both for want of the first case holding: one that ends in its protocol's
- *    version and names a version before that (`/v1/openai/v1` would otherwise derive `/v1/openai`), and one that ends
- *    in its protocol's version after a `//` (`/team//v1` would otherwise leave `/team/`, which no typed value gives
- *    back). §1 has to name both before T1 copies this into SQL (the T0 report says how).
+ *  - It ends in its protocol's own version and the URL without that version names no version: the URL without it, not
+ *    as typed (§1's first case). A `/` before the version stays (`…/team//v1` → `…/team/`).
+ *  - Else a segment of its path names a version: the URL itself, not as typed (§1's second case). This includes §1's
+ *    one exception to the first case: an old URL that ends in its protocol's version and names a version before that
+ *    (`…/v1/openai/v1`), whose stripped form would derive itself (`…/v1/openai`), not the old URL.
  *  - Else: the URL itself, as typed (§1's third case).
  */
 export function legacyMainAddress(protocol: Protocol, storedUrl: string): RootAddress {
@@ -146,7 +141,7 @@ export function legacyMainAddress(protocol: Protocol, storedUrl: string): RootAd
   }
   const version = `/${DEFAULT_VERSION[protocol]}`;
   const without = path.endsWith(version) ? storedUrl.slice(0, -version.length) : null;
-  if (without !== null && !namesVersion(without) && isShownAgain(without)) return { url: without, asTyped: false };
+  if (without !== null && !namesVersion(without)) return { url: without, asTyped: false };
   if (namesVersion(storedUrl)) return { url: storedUrl, asTyped: false };
   return { url: storedUrl, asTyped: true };
 }
@@ -230,11 +225,25 @@ function listsAt(source: ModelSource, effective: string): boolean {
   return source.kind === "list" ? addressKey(effective) === addressKey(source.address) : originOf(effective) !== null && originOf(effective) === originOf(source.address);
 }
 
-/** Whether the provider serves any of its interfaces at the address `source` listed the model at. A catalogue source is at no address of the provider's. */
-function servedHere(source: ModelSource, provider: ProviderInterfaces): boolean {
-  return (
-    source.kind !== "catalogue" && provider.endpoints.some((endpoint) => listsAt(source, effectiveBaseUrl(provider.baseUrl, provider.baseAsTyped, endpoint.protocol, endpoint.baseUrl)))
-  );
+/** The effective address of each interface the provider has. */
+function effectiveAddresses(provider: ProviderInterfaces): Array<[Protocol, string]> {
+  return provider.endpoints.map((endpoint) => [endpoint.protocol, effectiveBaseUrl(provider.baseUrl, provider.baseAsTyped, endpoint.protocol, endpoint.baseUrl)]);
+}
+
+/**
+ * Whether `source` still speaks for the model on this provider (design §5: declarations keep their source). A source
+ * that declares something: when one of its declared interfaces is on the address that listed the model. One that
+ * declares nothing: when any interface is on that address. A catalogue source: when an interface is on its origin.
+ * A listing kept from an address that no longer serves what it declared contributes nothing — not its maker either.
+ */
+function speaksHere(source: ModelSource, provider: ProviderInterfaces): boolean {
+  const addresses = effectiveAddresses(provider);
+  if (source.kind === "catalogue") {
+    const origin = originOf(source.address);
+    return origin !== null && addresses.some(([, address]) => originOf(address) === origin);
+  }
+  const declared = protocolSet(source.declared ?? []);
+  return addresses.some(([protocol, address]) => (declared.length === 0 || declared.includes(protocol)) && listsAt(source, address));
 }
 
 /**
@@ -259,15 +268,17 @@ export function declarationsOf(model: RoutableModel, provider: ProviderInterface
 }
 
 /**
- * The model's family: the `owned_by` of the first source that names a maker at an address the provider still serves
- * — a listing kept from an address that has since been edited away does not say whose model it is — else that of the
- * first source that names one anywhere, else the catalogue's.
+ * The model's family, whatever order its sources are in: the maker the `owned_by` of every source that still speaks
+ * for it here names (`speaksHere`), when they name one and the same; else — none names one, or they disagree — the
+ * catalogue's (`familyOf` without an `owned_by`). A source that does not speak here is not read.
  */
 function familyOfModel(model: RoutableModel, provider: ProviderInterfaces): ModelFamily | undefined {
-  const sources = model.sources ?? [];
-  const names = (source: ModelSource): boolean => makerFamily(source.ownedBy) !== undefined;
-  const owner = (sources.find((source) => servedHere(source, provider) && names(source)) ?? sources.find(names))?.ownedBy;
-  return familyOf(owner, model.name);
+  const named = new Set<ModelFamily>();
+  for (const source of model.sources ?? []) {
+    const family = makerFamily(source.ownedBy);
+    if (family !== undefined && speaksHere(source, provider)) named.add(family);
+  }
+  return named.size === 1 ? [...named][0] : familyOf(undefined, model.name);
 }
 
 /**
@@ -308,9 +319,11 @@ export function modelRoute(model: RoutableModel, provider: ProviderInterfaces): 
 
 /**
  * Whether the saved key may be sent to `url`: its origin is one of `keyOrigins`, the origins the key was entered for
- * (compared as the URL parser writes them). False — and so nothing is sent — for a text that is no URL, a scheme no
- * request goes to, a URL that carries credentials, and an empty set. Every request that carries the saved key passes
- * this on its final URL before it goes through `guardedFetch`.
+ * (compared as the URL parser writes them). Only a bare origin in `keyOrigins` counts — an http(s) scheme, a host and
+ * a port, at most a lone `/` after them: an entry with a path, credentials, a query, a fragment or spaces allows
+ * nothing. False — and so nothing is sent — for a text that is no URL, a scheme no request goes to, a URL that carries
+ * credentials, and an empty set. Every request that carries the saved key passes this on its final URL before it goes
+ * through `guardedFetch`.
  */
 export function keyMaySend(url: string, keyOrigins: readonly string[]): boolean {
   let target: URL;
@@ -320,5 +333,19 @@ export function keyMaySend(url: string, keyOrigins: readonly string[]): boolean 
     return false;
   }
   if (originOf(url) === null || target.username !== "" || target.password !== "") return false;
-  return keyOrigins.some((origin) => originOf(origin) === target.origin);
+  return keyOrigins.some((entry) => bareOrigin(entry) === target.origin);
+}
+
+/** The origin `entry` is, as the URL parser writes it, when it is a bare http(s) origin (a lone trailing `/` at most); else null. */
+function bareOrigin(entry: string): string | null {
+  // What the parser would forgive or fold away (spaces, `@`, `?`, `#`, a backslash, a scheme without `//`) is no bare origin.
+  if (/[\s@?#\\]/.test(entry) || !/^https?:\/\/[^/]/i.test(entry)) return null;
+  let url: URL;
+  try {
+    url = new URL(entry);
+  } catch {
+    return null;
+  }
+  if (url.username !== "" || url.password !== "" || url.pathname !== "/" || url.search !== "" || url.hash !== "") return null;
+  return originOf(entry);
 }

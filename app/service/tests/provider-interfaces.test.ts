@@ -785,6 +785,9 @@ describe("keyMaySend: a saved key goes only to an origin it was entered for", ()
       "https://host.example/#frag",
       " https://host.example",
       "https://host.example ",
+      "https://host.example\\",
+      "https:host.example",
+      "https:/host.example",
     ]) {
       expect([entry, keyMaySend("https://host.example/v1/chat/completions", [entry])]).toEqual([entry, false]);
     }

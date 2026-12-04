@@ -38,12 +38,17 @@ Up:
 - **Each old row keeps exactly its interface and URL, without a stored override.** One `provider_endpoints` row
   `(id, protocol, null)` per provider, and the main address is chosen so that `derivedBaseUrl` (§2) reproduces the old URL
   byte for byte:
-  - old URL ends in its protocol's default version (`/v1`; `/v1beta` for Gemini) → main address = the URL without it,
+  - old URL ends in its protocol's default version (`/v1`; `/v1beta` for Gemini) **and the URL without it names no
+    version** → main address = the URL without it (exactly those characters taken off: `…/team//v1` → `…/team/`),
     `base_as_typed = false`;
-  - else, some path segment names a version (`/api/paas/v4`) → main address = the URL, `base_as_typed = false`;
+  - else, some path segment names a version (`/api/paas/v4`) → main address = the URL, `base_as_typed = false`. This
+    includes an old URL that ends in its version and names one before it (`…/v1/openai/v1`): stripped, it would derive
+    `…/v1/openai`, not its old URL;
   - else (it was typed with `#`) → main address = the URL, `base_as_typed = true`.
 
-  A final statement checks that every row reproduces its old URL, and raises otherwise.
+  The rule that wins: every existing provider's effective request URL is reproduced byte for byte. A final statement
+  checks that every row reproduces its old URL, and raises otherwise. `interfaces.ts` `legacyMainAddress` is this rule;
+  the SQL mirrors it.
 - `key_origins = array[<origin of the old URL>]`.
 - Every model entry gets `interface: <old protocol>` and `interfaceBy: "migration"`. A legacy `tools` value moves to
   `learned.<old protocol>.tools`; it was observed or set on that interface only.
@@ -263,7 +268,7 @@ The site path is covered by the same functions. Its sentence is in §9.
 
 ## 10. Wire
 
-- **View:** `{ id, name, keyLast4, baseUrl /* main; trailing "#" when as typed */, endpoints: Array<{ protocol, baseUrl /* effective */, override: boolean }>, models: Array<modelView & { interface?: Protocol, interfaceBy?: "owner" | "migration", declared?: Protocol[] /* usable declarations */, via?: Protocol, basis?, unavailable?: "interface_off" | "address_changed" }> }`.
+- **View:** `{ id, name, keyLast4, baseUrl /* main as shownMainAddress shows it: trailing "#" when as typed, and only then; a main address rootUrl would change (ending in "/", "/v1" or "/v1beta") gets "/v1" after it, so an unchanged save stores it again exactly */, endpoints: Array<{ protocol, baseUrl /* effective */, override: boolean }>, models: Array<modelView & { interface?: Protocol, interfaceBy?: "owner" | "migration", declared?: Protocol[] /* usable declarations */, via?: Protocol, basis?, unavailable?: "interface_off" | "address_changed" }> }`.
   - `protocol` goes from the view.
   - `sources` and `learned` are not shown.
   - The view's `tools` is the owner's setting only. `learnedTools` is a read-only mark for `via`, beside `reportedTools`.
