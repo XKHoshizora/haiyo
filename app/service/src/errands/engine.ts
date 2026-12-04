@@ -1003,6 +1003,9 @@ export const runEnded = (async (
   }
   const conversationId = run.step === "opening" ? e.ownConversationId : e.conversationId;
   if (conversationId !== null) queued ??= await takeOwed(t, { agentId: run.side === "initiator" ? e.initiatorId : e.targetId, conversationId }, clamp);
+  // I3 step 4 (its review #1; design I3-5, taker 2): Y's slot is free now — a target report owed there (Y's final after the very answer
+  // that settled the thread, a late one) is taken at this run's end, as X's is by `takeOwed`. Lifted, across owners (`takeTargetReport`).
+  if (conversationId !== null && run.side === "target" && run.step !== "opening") queued ??= await takeTargetReport(t, { agentId: e.targetId, conversationId }, clamp);
   return thread === undefined ? { queued, ended } : { queued, ended, thread };
 }) satisfies RunEnded;
 

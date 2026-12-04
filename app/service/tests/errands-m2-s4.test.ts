@@ -187,8 +187,7 @@ const settle = async (errandId: string) => {
 };
 
 describe("K3: End's closing lines", () => {
-  // I3 step 1: red since the lanes joined — the closing becomes one system in steps 3–4 (errm2-I3-design.md); the mark goes with the step that turns it.
-  test.fails("B presses End: B's line is B's own (「已结束。」, ended_self to B), A's is ended_other; each waits for its side's final, B's released by Y's recorded refusal", async () => {
+  test("B presses End: B's line is B's own (「已结束。」, ended_self to B), A's is ended_other; each waits for its side's final, B's released by Y's recorded refusal", async () => {
     const s = await delivered();
     expect((await api(app, b, "POST", `/api/errands/${s.errand.id}/end`, {})).status).toBe(200);
     await app.deps.errands.idle();
@@ -594,8 +593,7 @@ describe("fix round 1", () => {
     expect(statements).toContain("update errand_notes en set how = $4, revision = $5 from unnest($2::text[], $3::uuid[]) as x (kind, id)\n        where en.errand_id = $1 and en.note_kind = x.kind and en.note_id = x.id");
   });
 
-  // I3 step 1: red since the lanes joined — the closing becomes one system in steps 3–4 (errm2-I3-design.md); the mark goes with the step that turns it.
-  test.fails("#8 B presses End: both closing lines delivered, the ending counted errand_ended once", async () => {
+  test("#8 B presses End: both closing lines delivered, the ending counted errand_ended once", async () => {
     const s = await delivered();
     expect(await endThread({ db, config: app.deps.config, log, built: LIFTED }, s.errand.id, b.id)).toBe("ended");
     await app.errandsSweep.run();

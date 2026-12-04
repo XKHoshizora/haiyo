@@ -141,8 +141,7 @@ describe("K1: a passed extension whose run died", () => {
     expect(await owedOf(s.errand.id)).toEqual([]);
   });
 
-  // I3 step 1: red since the lanes joined — the closing becomes one system in steps 3–4 (errm2-I3-design.md); the mark goes with the step that turns it.
-  test.fails("its restored run dies too: the next sweep ends the thread as the owners see it — A unavailable_self, B peer_stopped, both finals owed — and owes no extension (never both)", async () => {
+  test("its restored run dies too: the next sweep ends the thread as the owners see it — A unavailable_self, B peer_stopped, both finals owed — and owes no extension (never both)", async () => {
     const s = await deadExtension();
     await sweep(deps());
     await failRuns(s.errand.id, "extension");
@@ -205,8 +204,7 @@ describe("K2: a failed End final", () => {
 // S6: the sweep.
 
 describe("S6: 72 hours → fuse_hours (D3), lifted", () => {
-  // I3 step 1: red since the lanes joined — the closing becomes one system in steps 3–4 (errm2-I3-design.md); the mark goes with the step that turns it.
-  test.fails("an open thread 72 h after it opened settles by the fuse — never expired: fuse hours, A and B read fuse_hours, both finals owed, the endpoint frozen", async () => {
+  test("an open thread 72 h after it opened settles by the fuse — never expired: fuse hours, A and B read fuse_hours, both finals owed, the endpoint frozen", async () => {
     const s = await delivered();
     await db.query("update errands set opened_at = now() - interval '73 hours' where id = $1", [s.errand.id]);
     await sweep(deps());
@@ -289,8 +287,7 @@ describe("S6: due turns by effectiveTurns and the counters, lifted", () => {
     expect((await runsOf(s.errand.id)).map((r) => r.errand_step)).toEqual(["report", "report"]);
   });
 
-  // I3 step 1: red since the lanes joined — the closing becomes one system in steps 3–4 (errm2-I3-design.md); the mark goes with the step that turns it.
-  test.fails("fix round 1 #2: thread reaches 72 hours after the sweep's initial scan while Y's answer is owed: rechecked under lock — settled fuse_hours, no answer run", async () => {
+  test("fix round 1 #2: thread reaches 72 hours after the sweep's initial scan while Y's answer is owed: rechecked under lock — settled fuse_hours, no answer run", async () => {
     const s = await due("unsure_run = 0");
     await db.query("update errands set opened_at = now() - interval '71 hours 59 minutes' where id = $1", [s.errand.id]);
     await db.query("insert into errand_owed (errand_id, side, kind, revision) select id, 'target', 'answer', revision from errands where id = $1", [s.errand.id]);
@@ -301,8 +298,7 @@ describe("S6: due turns by effectiveTurns and the counters, lifted", () => {
     expect((await runsOf(s.errand.id)).map((r) => r.errand_step)).toEqual(["report", "report"]);
   });
 
-  // I3 step 1: red since the lanes joined — the closing becomes one system in steps 3–4 (errm2-I3-design.md); the mark goes with the step that turns it.
-  test.fails("fix round 1 #2: routing counter at provisional limit while Y's answer is owed: settled provisionally before queueing — no answer run", async () => {
+  test("fix round 1 #2: routing counter at provisional limit while Y's answer is owed: settled provisionally before queueing — no answer run", async () => {
     const s = await due(`unsure_run = ${app.deps.config.errands.routeGrace + 2}`);
     await db.query("insert into errand_owed (errand_id, side, kind, revision) select id, 'target', 'answer', revision from errands where id = $1", [s.errand.id]);
     await sweep(deps());

@@ -1,3 +1,4 @@
+import type { Built } from "./basis.ts";
 import type { EndedRuns } from "../agents/group-leave.ts";
 import type { RunEnd } from "../agents/runtime/port.ts";
 import type { Config } from "../config.ts";
@@ -47,7 +48,7 @@ export type AskerAdmissible = (
   config: Pick<Config, "errands" | "others" | "siteTimezone">,
   errand: ErrandRow,
   now: Date,
-  o?: { kind?: "answer" | "report" },
+  o?: { kind?: "answer" | "report"; built?: Built },
 ) => Promise<"ok" | "asker_share" | "asker_turns">;
 export type GuardText = (errandId: string, cleanedText: string) => Promise<boolean>;
 /**

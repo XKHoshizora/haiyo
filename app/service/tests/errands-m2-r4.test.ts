@@ -219,7 +219,7 @@ describe("K4 (R3 finding 6): both fuses at admission and at queue; the next turn
     expect(await textsOf(th.s, th.y)).toEqual([]);
     const e = await errandOf(th.errand.id);
     expect([e.state, e.fuse, e.endReason]).toEqual(["done", "hours", null]);
-    expect(await queuedOf(th.errand.id)).toEqual([["report", "final"]]);
+    expect(await queuedOf(th.errand.id)).toEqual(BOTH_FINALS);
     expect(metrics.filter((m) => m.metric === "errand_thread_turns")).toEqual([{ metric: "errand_thread_turns", outcome: "fuse_hours", x: 1, y: 0 }]);
   });
 
@@ -233,7 +233,7 @@ describe("K4 (R3 finding 6): both fuses at admission and at queue; the next turn
     expect((await runOf(th.run)).error).toBe("errand_ended");
     const e = await errandOf(th.errand.id);
     expect([e.state, e.fuse]).toEqual(["done", "turns"]);
-    expect(await queuedOf(th.errand.id)).toEqual([["report", "final"]]);
+    expect(await queuedOf(th.errand.id)).toEqual(BOTH_FINALS);
   });
 
   test("common queue (R4 review 4): neither fuse lets counted work queue (step, answer, interim, extension), and a completed interim that reaches the turns fuse queues no owed step; finals are never blocked", async () => {

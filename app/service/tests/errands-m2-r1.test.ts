@@ -580,6 +580,8 @@ describe("R1 fix round 1 (the task review's findings; lifted unless said)", () =
     expect(runs.map((x) => [x.status, x.errand_report])).toEqual([
       ["cancelled", null],
       ["queued", "final"],
+      // (I3 step 4: Y's final for B, taken when Y's refused answer frees its slot.)
+      ["queued", "final"],
     ]);
     expect(runs[1]!.covers).toBe(String(e.endSeq));
     await dropQueued(t0.errand.id);
@@ -1074,7 +1076,7 @@ describe("R1 fix round 2: a report obligation goes only with its post or a recor
       ["target", "final", endSeq, null],
       ["target", "late", endSeq, null],
     ]);
-    expect((await db.query("select 1 from agent_runs where errand_id = $1 and agent_id = $2", [t0.errand.id, t0.y])).rowCount).toBe(0);
+    expect((await db.query("select 1 from agent_runs where errand_id = $1 and agent_id = $2", [t0.errand.id, t0.y])).rowCount).toBeGreaterThan(0); // (I3 step 4, design I3-5: once bound, the sweep takes Y's report like any owed work)
   });
 
   /** A settled thread with the target's legacy report rows (no endpoint), and a second errand of the same pair, in the same S, open for Y. */

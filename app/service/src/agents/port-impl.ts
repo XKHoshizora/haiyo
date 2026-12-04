@@ -1983,8 +1983,8 @@ export class DbAgentPort implements AgentPort {
       if (!errands) throw new Error("errands: not built");
       const answer =
         kind === "report"
-          ? await errands.askerAdmissible(t, this.deps.config, errand, at, { kind: "report" })
-          : await errands.askerAdmissible(t, this.deps.config, errand, at);
+          ? await errands.askerAdmissible(t, this.deps.config, errand, at, { kind: "report", ...(this.deps.built ? { built: this.deps.built } : {}) })
+          : await errands.askerAdmissible(t, this.deps.config, errand, at, this.deps.built ? { built: this.deps.built } : {});
       if (answer !== "ok") throw new AskerRefused(answer);
     };
   }
@@ -2966,7 +2966,7 @@ export class DbAgentPort implements AgentPort {
     // seam. A seam not built answers nothing: no budget ending.)
     const errands = this.deps.errands;
     const nextAdmissible: NextAdmissible | undefined =
-      errands === undefined ? undefined : (t, e, now) => errands.askerAdmissible(t, this.deps.config, e, now).catch((err: unknown) => (isNotBuilt(err) ? "ok" : Promise.reject(err)));
+      errands === undefined ? undefined : (t, e, now) => errands.askerAdmissible(t, this.deps.config, e, now, this.deps.built ? { built: this.deps.built } : {}).catch((err: unknown) => (isNotBuilt(err) ? "ok" : Promise.reject(err)));
     return { route, ...(flags.consulted ? { consulted: true } : {}), asksYou: asksYouLine, ...(nextAdmissible ? { nextAdmissible } : {}) };
   }
 

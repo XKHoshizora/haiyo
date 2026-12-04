@@ -8,7 +8,7 @@ import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../messages/model.ts
 import { BUILT, clampParams, extensionsBuilt, heldBackSql, queueClamp, type Built, type QueueClamp } from "./basis.ts";
 import { endDeferred, lockForEnding } from "./deferred.ts";
 import { closeOpenedErrand, deliverPending, endingCounted, isEndingLine, m2Wire, republishCards, type DeliverDeps, type TargetLineCode } from "./deliver.ts";
-import { closingOf, DERIVES_LATER, refuseReports, reportsBuilt, settleAtPost } from "./engine.ts";
+import { closingOf, DERIVES_LATER, refuseReports, reportsBuilt, settleAtPost, takeTargetReport } from "./engine.ts";
 import { endLostExtension, EXTENSION_RETRY, recoverExtension } from "./extension.ts";
 import { CONSULTS_LIMIT } from "./route.ts";
 import type { AfterCommit } from "./seams.ts";
@@ -302,7 +302,9 @@ async function owedRuns(deps: SweepDeps, swept: Swept): Promise<void> {
   // (R2 fix round 2, F2: lifted, a legacy target report row is bound to its errand's endpoint first — guarded by the table from then on —
   // and never taken, here or by any `takeOwed`: store.ts `bindTargetReports`, `LIFTED_RUNNABLE`.)
   if (reportsBuilt(deps.built)) await bindTargetReports(deps.db);
-  const target = reportsBuilt(deps.built) ? "o.side = 'target' and o.kind not in ('final', 'late')" : "o.side = 'target'";
+  // (I3 step 4, its review #1; design I3-5, taker 3: a target report still owed — not refused — is the sweep's too, taken below by
+  // `takeTargetReport` when `takeOwed` has nothing for that Agent there.)
+  const target = reportsBuilt(deps.built) ? "o.side = 'target' and (o.kind not in ('final', 'late') or o.refused_at is null)" : "o.side = 'target'";
   const steps = (deps.built ?? BUILT).steps;
   const { rows } = await deps.db.query<{ agent_id: string; conversation_id: string }>(
     `select distinct x.agent_id, x.conversation_id from (
@@ -324,7 +326,8 @@ async function owedRuns(deps: SweepDeps, swept: Swept): Promise<void> {
       // Milestone 2 (S6 fix round 1 #2; D2, D3), once steps are built: no turn or extension is queued past the fuse or routing counters —
       // an open thread in S at a limit (clock read now, fuse turns, routing counters) settles first under the ending's locks.
       if (steps) settled = await settleLimitsIn(t, deps, r.conversation_id);
-      return takeOwed(t, { agentId: r.agent_id, conversationId: r.conversation_id }, clampOf(deps));
+      const at = { agentId: r.agent_id, conversationId: r.conversation_id };
+      return (await takeOwed(t, at, clampOf(deps))) ?? (reportsBuilt(deps.built) ? await takeTargetReport(t, at, clampOf(deps)) : null);
     });
     for (const f of settled as SettledAtLimit[]) {
       count(swept, f.as);

@@ -114,8 +114,7 @@ const shownTo = async (errandId: string, ownerId: string) =>
 const lines = async (errandId: string) =>
   (await db.query<{ owner_id: string; code: string }>("select owner_id, code from errand_deliveries where errand_id = $1 and kind = 'line' order by code", [errandId])).rows;
 
-// I3 step 1: red since the lanes joined — the closing becomes one system in steps 3–4 (errm2-I3-design.md); the mark goes with the step that turns it.
-test.fails("#1: A presses End on an opened two-owner thread: both finals owed and B's ended_b written in End's transaction; each line follows its side's final or refusal", async () => {
+test("#1: A presses End on an opened two-owner thread: both finals owed and B's ended_b written in End's transaction; each line follows its side's final or refusal", async () => {
   const s = await opened();
   const before = Number((await db.query<{ v: string }>("select version::text as v from errands where id = $1", [s.errand.id])).rows[0]!.v);
   expect((await api(app, a, "POST", `/api/errands/${s.errand.id}/end`, {})).status).toBe(200);
