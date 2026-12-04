@@ -574,11 +574,7 @@ export async function postAsAgent(
   const read = unrefused === null ? mentioned : { ...mentioned, mentions: unrefused.length === 0 ? null : unrefused };
   // What its text cites, beside it, as `found` is kept: in a group only that group's messages (each reader is sent only
   // those they can see, messages/read.ts) — where a link can be drawn, in its plain and its rendered text alike.
-  const drawn = drawnCites(text, placed.cites, read.mentions ?? []);
-  const cites = drawn.filter((c): c is Cite => c.kind !== "w");
-  if (cites.length > 0) body.cites = cites;
-  // A reply whose run was handed web pages (tools/web): every one of them, cited or not, and where its text cites them.
-  Object.assign(body, webFields(refs, drawn));
+  Object.assign(body, citedFields(text, placed.cites, refs, read.mentions ?? []));
   const message = await insertMessage(t, conversationId, agentId, "text", body, runId, read);
   if (proposal && proposalId !== null) await storeProposal(t, agent, proposalId, message.id, proposal.proposal);
   // An Agent posts only in its own conversation and in groups it is a member of: elsewhere than its own is a group. Who
@@ -647,6 +643,28 @@ export interface StepPost {
  * nothing visible is left. Pure: the guard and `reveals` run on it before the post, which posts only this very text.
  */
 export function turnText(reply: Pick<AgentReply, "text" | "refs" | "truncated" | "stopped">, mark: string | null): string | null {
+  return turnPlaced(reply, mark)?.text ?? null;
+}
+
+/**
+ * What an Agent's reply stores of what its text cites (`postAsAgent`'s one writer; R7x, finding 9: the extension's post too): where a link
+ * can be drawn (`drawnCites`, past `mentions`), its message citations (`cites`) and — a run handed web pages (tools/web) — every one of them,
+ * cited or not, and where its text cites them (`webFields`: `webSources`, `webCites`; a stored `webSources` is what a reader's `plainLinks`
+ * goes by, messages/read.ts).
+ */
+export function citedFields(
+  text: string,
+  placed: Placed["cites"],
+  refs: RunRefs | null,
+  mentions: ReadonlyArray<{ start: number; length: number }>,
+): Partial<Pick<MessageBody, "cites" | "webSources" | "webCites">> {
+  const drawn = drawnCites(text, placed, mentions);
+  const cites = drawn.filter((c): c is Cite => c.kind !== "w");
+  return { ...(cites.length > 0 ? { cites } : {}), ...webFields(refs, drawn) };
+}
+
+/** `turnText` with where its text cites (`Placed`): what the extension's post stores beside the text (`citedFields`). */
+export function turnPlaced(reply: Pick<AgentReply, "text" | "refs" | "truncated" | "stopped">, mark: string | null): Placed | null {
   const refs = reply.refs ?? null;
   const kept = (p: Placed, tokens: boolean): Placed => {
     let out = withoutUnfinishedBlockPlaced(p);
@@ -666,7 +684,7 @@ export function turnText(reply: Pick<AgentReply, "text" | "refs" | "truncated" |
     const asWritten = kept(trimPlaced({ text: cleanModelText(reply.text), cites: [] }), false);
     if (hasVisibleText(asWritten.text)) placed = asWritten;
   }
-  return hasVisibleText(placed.text) ? placed.text : null;
+  return hasVisibleText(placed.text) ? placed : null;
 }
 
 /**

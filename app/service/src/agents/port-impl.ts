@@ -50,7 +50,7 @@ import { maxCallsOf } from "./replay.ts";
 import { contextBudget, holdsNewest, minimalTokens, partText, type ContextEntry } from "./runtime/context.ts";
 import { coveredSince, loadEndReport, loadExtension, loadOpening, loadReport, loadStep, pageBefore, type EndReportLoad, type OpeningLoad, type ReportLoad, type ReportRange } from "../errands/loaders.ts";
 import { FINAL_LINE, RESULT_FRAMING_BYTES } from "./runtime/loop.ts";
-import { openingText, postAsAgent, routeBeforePost, standingAcknowledgement, turnText, type AgentReply, type RoutedPost, type StepPost } from "./conversation.ts";
+import { citedFields, openingText, postAsAgent, routeBeforePost, standingAcknowledgement, turnPlaced, turnText, type AgentReply, type RoutedPost, type StepPost } from "./conversation.ts";
 import { namePartCalls } from "./mentions.ts";
 import type { Reviewer } from "../memory/reviewer.ts";
 import type { ProactiveScheduler } from "./proactive/scheduler.ts";
@@ -2679,11 +2679,14 @@ export class DbAgentPort implements AgentPort {
    */
   private async postExtension(run: RunTicket, said: Reply, flags: RunFlags): Promise<"posted" | "refused" | "empty"> {
     const { replayed: _replayed, ...written } = said;
-    const text = turnText({ ...written, refs: flags.tools?.refs ?? null }, flags.mark ?? null);
-    if (text === null) return "empty";
+    const refs = flags.tools?.refs ?? null;
+    const placed = turnPlaced({ ...written, refs }, flags.mark ?? null);
+    if (placed === null) return "empty";
     const errands = this.deps.errands;
     if (!errands) throw new Error("errands: not built");
-    return (await errands.acceptExtension(run.id, text)) === "posted" ? "posted" : "refused";
+    // (R7x, finding 9: what its text cites goes with it — `citedFields`, the writer a step's post uses: its validated `webSources` and
+    // `webCites`, so a reader gets `plainLinks` too. In S no one is mentioned: no mention ranges, as `postAsAgent` there.)
+    return (await errands.acceptExtension(run.id, placed.text, citedFields(placed.text, placed.cites, refs, []))) === "posted" ? "posted" : "refused";
   }
 
   emit(run: RunTicket, delta: Delta): void {

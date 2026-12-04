@@ -3,6 +3,7 @@ import type { EndedRuns } from "../agents/group-leave.ts";
 import type { RunEnd } from "../agents/runtime/port.ts";
 import type { Config } from "../config.ts";
 import type { Tx } from "../db.ts";
+import type { MessageBody } from "../messages/model.ts";
 import type { ErrandRow, QueuedTurn, RouteOutcome, RouteScores, RunErrand, ToolState } from "./types.ts";
 
 /**
@@ -21,8 +22,12 @@ export type AcceptOpening = (runId: string, cleanedText: string) => Promise<"hel
  * text is guarded against revision R's unreleased items; then the revision raised to R + 1, the card version bumped and the extension row
  * marked `posted`, with the message — and the card republished after commit. `private`: the guard held it (nothing posted); `refused`:
  * the run or the errand no longer admits it.
+ * `cited` (R7x, finding 9; optional, so the seam's two-argument calls are unchanged): what the reply's text cites, stored with the message
+ * as a step's post stores it (agents/conversation.ts `citedFields`: `cites`, `webSources`, `webCites`).
  */
-export type AcceptExtension = (runId: string, cleanedText: string) => Promise<"posted" | "refused" | "private">;
+export type AcceptExtension = (runId: string, cleanedText: string, cited?: ExtensionCited) => Promise<"posted" | "refused" | "private">;
+/** What an extension's message keeps beside its text (agents/conversation.ts `citedFields`), validated by the port that made the text. */
+export type ExtensionCited = Partial<Pick<MessageBody, "cites" | "webSources" | "webCites">>;
 /**
  * Milestone 2, D2 (J1's judgement, S1's rule): a post's routing, decided BEFORE the post's transaction (R3). `outcome` the first of D2's
  * rules that holds (`unsure_*` when none does, or the judge could not answer); `consults` J2's yes (P(consults) ≥ `consultsAt`).

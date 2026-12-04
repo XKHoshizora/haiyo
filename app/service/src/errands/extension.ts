@@ -8,7 +8,7 @@ import { reach } from "../social/reach.ts";
 import { basisHash, BUILT, extensionsBuilt, lockContacts, lockForPost, lockMemoryOf, queueClamp, type Built } from "./basis.ts";
 import { closeOpenedErrand, markCardPush, republishCards, versionRaised, type DeliverDeps } from "./deliver.ts";
 import { guardHit, guardState, reveals, type GuardDeps } from "./guard.ts";
-import type { AcceptExtension, AfterCommit } from "./seams.ts";
+import type { AcceptExtension, AfterCommit, ExtensionCited } from "./seams.ts";
 import { addDelivery, addExtension, endClosed, endErrand, errandOfRun, lockErrand, postExtension, queueTurn, readErrand, settleErrand } from "./store.ts";
 import type { ErrandRow, Fuse, QueuedTurn } from "./types.ts";
 
@@ -231,7 +231,7 @@ async function endForPrivacy(deps: ExtensionDeps, head: ErrandRow, runId: string
  *     both finals owed — and Y is not queued → `posted`.
  * After commit: the message to S's sockets, the cards pushed again, `afterCommit` with the queued turn or the ending (it delivers the lines).
  */
-export async function acceptExtension(deps: ExtensionDeps, runId: string, cleanedText: string): Promise<"posted" | "refused" | "private"> {
+export async function acceptExtension(deps: ExtensionDeps, runId: string, cleanedText: string, cited: ExtensionCited = {}): Promise<"posted" | "refused" | "private"> {
   const built = deps.built ?? BUILT;
   if (!extensionsBuilt(built)) return "refused";
   const of = await errandOfRun(deps.db, runId);
@@ -298,7 +298,8 @@ export async function acceptExtension(deps: ExtensionDeps, runId: string, cleane
       // `postExtension` raised the card version: the mark below raises it no more (S4 fix round 1, #7: one raise a commit).
       await versionRaised(t, e.id);
       await markCardPush(t, e.id, built);
-      const message = await insertMessage(t, s, e.initiatorId, "text", { text: cleanedText }, runId, null);
+      // (R7x, finding 9: with what its text cites, as a step's post stores it — agents/conversation.ts `citedFields`, the port's.)
+      const message = await insertMessage(t, s, e.initiatorId, "text", { text: cleanedText, ...cited }, runId, null);
       await addDelivery(t, { errandId: e.id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: "said", n: message.seq });
       await t.query(
         `with step as (delete from errand_owed where errand_id = $1 and side = 'initiator' and kind = 'step')
@@ -406,5 +407,5 @@ export async function endLostExtension(t: Tx, errandId: string, built: Built): P
 
 /** The `AcceptExtension` seam over `deps` (service.ts wires it: a written need of S3). */
 export function createAcceptExtension(deps: ExtensionDeps): AcceptExtension {
-  return (runId, cleanedText) => acceptExtension(deps, runId, cleanedText);
+  return (runId, cleanedText, cited) => acceptExtension(deps, runId, cleanedText, cited);
 }

@@ -16,6 +16,7 @@ import { addDelivery, addExtension, passExtension, readErrand, readExtension, ta
 import type { Judge } from "../src/judge/client.ts";
 import { exactTs } from "../src/memory/write.ts";
 import { insertMessage } from "../src/messages/model.ts";
+import { getMessage } from "../src/messages/read.ts";
 import type { ModelGateway } from "../src/models/gateway.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
@@ -494,13 +495,44 @@ describe("R7 fix round 1 (errm2-R7-review-codex.md)", () => {
     await dropQueued(r.errand.id);
   });
 
-  test.fails("finding 9 (need, seams.ts / extension.ts): a searched extension keeps its sources and cites in the message it posts", async () => {
+  test("finding 9: a searched extension keeps its sources and cites in the message it posts — and its readers get `plainLinks`, as a step's", async () => {
     const r = await extensionReady("cites", { web: true });
     const w = rig(LIFTED, { results: [{ url: "https://weather.example.test/a", title: "成都天气", snippet: "周六晴" }] });
     w.gateway.callTools([{ name: SEARCH_WEB, input: { query: "成都 周六 天气" } }]).reply("我主人补充：五月二号到六号都有空，那天成都晴〔w1〕。");
     expect(await w.worker.runOnce()).toBe(true);
-    const body = (await db.query<{ body: { webSources?: unknown[] } }>("select body from messages where conversation_id = $1 and sender_id = $2 order by seq desc limit 1", [r.s, r.x])).rows[0]!.body;
-    expect(body.webSources?.length ?? 0).toBeGreaterThan(0);
+    const row = (await db.query<{ seq: string; body: { text: string; webSources?: unknown[]; webCites?: Array<{ at: number; n: number }> } }>(
+      "select seq::text as seq, body from messages where conversation_id = $1 and sender_id = $2 order by seq desc limit 1",
+      [r.s, r.x],
+    )).rows[0]!;
+    // Stored as `postAsAgent` stores a step's (`citedFields`): the page handed, its token out of the text, where the text cites it.
+    expect(row.body.webSources).toEqual([{ n: 1, url: "https://weather.example.test/a", title: "成都天气" }]);
+    expect(row.body.text).not.toContain("〔w1〕");
+    expect(row.body.webCites).toEqual([{ at: row.body.text.indexOf("晴") + 1, n: 1 }]);
+    // What B reads of it in S: the page, the cite, and its links shown as plain text.
+    const wire = (await getMessage(db, r.b.id, r.s, Number(row.seq), app.deps.config, LIFTED))!;
+    expect(wire).toMatchObject({ plainLinks: true, webSources: [{ n: 1, url: "https://weather.example.test/a", title: "成都天气" }], webCites: [{ n: 1 }] });
+    await dropQueued(r.errand.id);
+  });
+
+  test("finding 9: an extension that searched and cites nothing still keeps the pages it was handed (`plainLinks`); one that did not search keeps none", async () => {
+    const r = await extensionReady("nocite", { web: true });
+    const w = rig(LIFTED, { results: [{ url: "https://weather.example.test/b", title: "天气", snippet: "晴" }] });
+    w.gateway.callTools([{ name: SEARCH_WEB, input: { query: "成都 天气" } }]).reply("我主人补充一下：五月二号到六号他都有空。");
+    expect(await w.worker.runOnce()).toBe(true);
+    const body = async (s: string, x: string) =>
+      (await db.query<{ body: Record<string, unknown> }>("select body from messages where conversation_id = $1 and sender_id = $2 order by seq desc limit 1", [s, x])).rows[0]!.body;
+    const searched = await body(r.s, r.x);
+    expect(searched.webSources).toEqual([{ n: 1, url: "https://weather.example.test/b", title: "天气" }]);
+    expect(searched.webCites).toBeUndefined();
+    await dropQueued(r.errand.id);
+    const q = await extensionReady("noweb");
+    const v = rig(LIFTED);
+    v.gateway.reply("我主人补充一下：五月二号到六号他都有空。");
+    expect(await v.worker.runOnce()).toBe(true);
+    const plain = await body(q.s, q.x);
+    expect(plain.webCites).toBeUndefined();
+    expect((plain.webSources as unknown[] | undefined) ?? []).toEqual([]);
+    await dropQueued(q.errand.id);
   });
 });
 
