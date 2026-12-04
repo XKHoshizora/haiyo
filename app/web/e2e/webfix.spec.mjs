@@ -4,7 +4,7 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { test, expect } from "./support/fixtures.mjs";
 import { befriend, uniq } from "./support/accounts.mjs";
-import { chatPane, goTo, listRow, openChat, sendFile } from "./support/app.mjs";
+import { chatPane, goTo, listRow, openChat, openSettingsCard, sendFile } from "./support/app.mjs";
 import { canControlService } from "./support/control.mjs";
 import { modelStub } from "./support/model-stub.mjs";
 import { addApi, agentApi, groupApi } from "./support/tools.mjs";
@@ -78,13 +78,19 @@ async function inkIn(page, boxes) {
   }
 }
 
-/** The labels, headings and hints of the scroller that stand wholly inside its visible part now. */
+/**
+ * The labels, headings and hints of the scroller that stand wholly inside its visible part now — above its sticky bottom bar, when it has
+ * one (the Agent form's): a hint under the bar is not visible, and the bar's own text and buttons must not stand in for it.
+ */
 async function visibleBlocks(page, scroller) {
   return page.evaluate((selector) => {
     const root = document.querySelector(selector).getBoundingClientRect();
+    const bar = document.querySelector(`${selector} .form-bar`)?.getBoundingClientRect();
+    const bottom = Math.min(root.bottom, bar ? bar.top : root.bottom);
     return [...document.querySelectorAll(`${selector} .field-label, ${selector} h3, ${selector} .field-hint`)]
+      .filter((el) => !el.closest(".form-bar"))
       .map((el) => el.getBoundingClientRect())
-      .filter((r) => r.width > 40 && r.height > 8 && r.top >= root.top + 2 && r.bottom <= root.bottom - 2)
+      .filter((r) => r.width > 40 && r.height > 8 && r.top >= root.top + 2 && r.bottom <= bottom - 2)
       .map((r) => ({ x: r.x, y: r.y, width: r.width, height: r.height }));
   }, scroller);
 }
@@ -115,6 +121,9 @@ for (const [size, viewport] of PHONES) {
     await expect(page.getByRole("region", { name: "创建 Agent" })).toBeVisible();
     const body = page.locator("form.page-body");
     await expect(body).toBeVisible();
+    // The phone form's setting cards start closed: all opened, so the form is as long as it can be.
+    const createForm = page.getByRole("region", { name: "创建 Agent" });
+    for (const title of ["回复方式", "群聊", "能力", "记忆"]) await openSettingsCard(createForm, title);
     // The block the owner's band covered: 主动参与群聊 on, with 话多话少 and the daily number under it.
     const proactive = page.getByRole("switch", { name: /主动参与群聊/ }).or(page.getByRole("checkbox", { name: /主动参与群聊/ }));
     // (Loud: a pass always means the block was there.)
@@ -138,6 +147,7 @@ for (const [size, viewport] of PHONES) {
     await listRow(page, agent.name).click();
     await page.getByRole("button", { name: "编辑" }).click();
     await expect(page.getByRole("region", { name: "编辑 Agent" })).toBeVisible();
+    for (const title of ["回复方式", "群聊", "能力", "记忆"]) await openSettingsCard(page.getByRole("region", { name: "编辑 Agent" }), title);
     await scrollAndCheck(page, page.locator("form.page-body"), `edit-${size}`);
   });
 }

@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { test, expect } from "./support/fixtures.mjs";
 import { grantPoints, uniq } from "./support/accounts.mjs";
 import {
+  FREE_MODEL,
   PAID_MODEL,
   agentMessagesWith,
   chooseModelUi,
@@ -87,14 +88,21 @@ test("an Agent without a persona greets; its reply streams in piece by piece; af
       const count = await textBox(form.getByText(/^\d+ \/ 20000$/));
       const middle = (b) => b.y + b.height / 2;
       expect(Math.abs(middle(count) - middle(draft)), `count ${JSON.stringify(count)} beside 帮我起草 ${JSON.stringify(draft)}`).toBeLessThanOrEqual(2);
-      // The two blocks (the owner's decisions, 2026-12-04): 先定这三样 is a tinted card, on screen above 下面的可以先空着 and its first group.
-      const firstBlock = form.getByRole("region", { name: "先定这三样" });
-      const later = form.getByRole("heading", { name: "下面的可以先空着" });
-      const who = form.getByRole("region", { name: "形象和性格" });
-      const [card, quiet, group] = [await firstBlock.boundingBox(), await later.boundingBox(), await who.boundingBox()];
-      expect(card.y + card.height).toBeLessThanOrEqual(quiet.y);
-      expect(quiet.y + quiet.height).toBeLessThanOrEqual(group.y);
+      // The cards (the owner's layout, 2026-12-05): 基本设置（必填） is a card on screen above Agent 档案, whose quiet line 下面的可以先空着
+      // is inside it. (At 1280 the form is two columns: both in the left one.)
+      const firstBlock = form.getByRole("region", { name: "基本设置（必填）" });
+      const profile = form.getByRole("region", { name: "Agent 档案" });
+      const later = profile.getByText("下面的可以先空着", { exact: true });
+      const [card, quiet, group] = [await firstBlock.boundingBox(), await later.boundingBox(), await profile.boundingBox()];
+      expect(card.y + card.height).toBeLessThanOrEqual(group.y);
+      expect(quiet.y).toBeGreaterThanOrEqual(group.y);
+      expect(quiet.y + quiet.height).toBeLessThanOrEqual(group.y + group.height);
       expect(await firstBlock.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe("rgba(0, 0, 0, 0)");
+      // The bottom bar stays in view at the foot of the scroll area, the primary button reading 创建 Agent.
+      const bar = form.locator(".form-bar");
+      const barBox = await bar.boundingBox();
+      expect(barBox.y + barBox.height).toBeLessThanOrEqual(ann.page.viewportSize().height);
+      await expect(bar.getByRole("button", { name: "创建 Agent", exact: true })).toBeEnabled();
       await capture(ann.page, "agent-create");
       await capture(ann.page, "agent-create-persona", { show: form.getByRole("button", { name: "帮我起草" }) });
     },
@@ -414,4 +422,32 @@ test("a stranger cannot open someone's Agent conversation by its address: the sa
   await eve.page.goto("/");
   await goTo(eve.page, "消息");
   await expect(eve.page.getByText(name)).toHaveCount(0);
+});
+
+test("a refusal of 创建 Agent pressed with the form scrolled to its top is brought into view, wholly above the sticky bar", async ({ people }) => {
+  const ann = await people.member("Ann");
+  const page = ann.page;
+  // The service's refusal of a full tier, answered in place of the real create (the limit itself is not what this test is about).
+  await page.route("**/api/agents", (route) =>
+    route.request().method() === "POST"
+      ? route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ error: { code: "agent_limit", message: "agent limit reached" } }) })
+      : route.fallback(),
+  );
+  await goTo(page, "Agent");
+  await page.getByRole("button", { name: "创建 Agent", exact: true }).click();
+  const form = page.getByRole("region", { name: "创建 Agent" });
+  await form.getByLabel("名称", { exact: true }).fill(`满额${uniq(4)}`);
+  await chooseModelUi(page, form, FREE_MODEL);
+  const scroller = page.locator("form.agent-form");
+  await scroller.evaluate((el) => el.scrollTo(0, 0));
+  // The form is longer than the window, so the place the refusal is said starts out of view.
+  expect(await scroller.evaluate((el) => el.scrollHeight > el.clientHeight + 200)).toBe(true);
+  await form.locator(".form-bar").getByRole("button", { name: "创建 Agent", exact: true }).click();
+  const notice = scroller.locator(":scope > .notice").filter({ hasText: "上限" });
+  await expect(notice).toBeVisible();
+  await expect(notice).toBeInViewport({ ratio: 1 });
+  await expect(async () => {
+    const [box, bar] = [await notice.boundingBox(), await form.locator(".form-bar").boundingBox()];
+    expect(box.y + box.height).toBeLessThanOrEqual(bar.y);
+  }).toPass();
 });

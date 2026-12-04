@@ -72,8 +72,9 @@ const BACKGROUNDS = {
   "a paused notice": over(bg(".notice-pause"), darkest),
   "the visibility banner": over(bg(".vis-banner"), darkest),
   "a 保险箱 (vault)": over(bg(".memory-vault"), darkest),
-  "the Agent form's first block (先定这三样)": over(bg(".form-first"), darkest),
-  "a notice in the Agent form's first block (the provider note)": over(bg(".notice"), over(bg(".form-first"), darkest)),
+  "a card of the Agent form (基本设置, Agent 档案, the setting cards)": over(bg(".form-card"), darkest),
+  "a notice in a card of the Agent form (the provider note)": over(bg(".notice"), over(bg(".form-card"), darkest)),
+  "the Agent form's bottom bar": over(bg(".form-bar"), darkest),
   "the model panel of a member": over(bg(".member-rows .member-body > .model-panel"), over(bg(".side-col"), darkest)),
   "a dialog": over(bg(".modal"), darkest),
   "a picker": over(bg(".model-pop"), darkest),
@@ -130,6 +131,24 @@ describe("the marks of a model row", () => {
   it("the legend's words and icons (the muted ink) reach 4.5:1 on the picker they stand in", () => {
     const ink = colour(plain(".model-legend").color);
     expect(Number(ratio(ink, over(bg(".model-pop"), darkest)).toFixed(2))).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+describe("the Agent form's switch", () => {
+  // A drawn switch (pages/AgentForm.jsx switch rows): its track is the part that must be seen, 3:1 (WCAG 1.4.11) on the card it sits
+  // in, and the white thumb 3:1 on the track, off and on. Both tracks are the house's tokens, tested here (no colour of its own).
+  const SWITCH = '.switch-row > .check input[role="switch"]';
+  const card = over(bg(".form-card"), darkest);
+  const tracks = { off: plain(SWITCH)["background-color"], on: plain(`${SWITCH}:checked`)["background-color"] };
+
+  it("has its tracks from tokens: off the muted ink, on the purple", () => {
+    expect(tracks).toEqual({ off: "var(--ink-3)", on: "var(--purple)" });
+  });
+
+  it.each(Object.keys(tracks))("its %s track reaches 3:1 on the card and the white thumb 3:1 on it", (state) => {
+    const track = colour(tracks[state]);
+    expect(Number(ratio(track, card).toFixed(2)), state).toBeGreaterThanOrEqual(3);
+    expect(Number(ratio(colour("#fff"), track).toFixed(2)), state).toBeGreaterThanOrEqual(3);
   });
 });
 

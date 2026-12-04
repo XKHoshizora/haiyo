@@ -185,6 +185,13 @@ describe("the two widths are one number each", () => {
     const { PHONE_QUERY } = await import("../src/ui/pointer.js");
     expect(PHONE_QUERY).toBe(`(max-width: ${PHONE_MAX}px)`);
   });
+
+  it("the Agent form has two widths only: its columns by its own width (the container query at 720px), its phone bar by the app's mobile width", async () => {
+    const { ONE_COLUMN_MAX } = await import("../src/ui/breakpoints.js");
+    const formRules = rules.filter((r) => r.selectors.some((s) => /^\.(agent-form|form-columns|form-bar)\b/.test(s)) && r.conditions.some((c) => /width/.test(c)));
+    expect(formRules.length).toBeGreaterThan(0);
+    for (const rule of formRules) expect(["agentform (min-width: 720px)", `(max-width: ${ONE_COLUMN_MAX}px)`], rule.selectors.join(", ")).toContain(rule.conditions.at(-1));
+  });
 });
 
 describe("the touch floor cannot shrink a field", () => {

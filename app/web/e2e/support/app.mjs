@@ -234,6 +234,15 @@ export async function chooseOptionUi(page, form, label, option) {
 }
 
 /**
+ * Opens one of the Agent form's setting cards (回复方式, 群聊, 能力, 记忆) when it is closed: on a phone (a window of 860px or less) they
+ * start closed behind their heading's button; anywhere wider they have no button and are always open (then this does nothing).
+ */
+export async function openSettingsCard(form, title) {
+  const toggle = form.locator(".form-card-head").getByRole("button", { name: title, exact: true });
+  if ((await toggle.count()) > 0 && (await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
+}
+
+/**
  * Agent → 创建 Agent → the form (名称, the model picked by its label, optionally 简介, 擅长领域, 思考程度, 人格文档) →
  * 创建 Agent. `onFilled(form)` runs just before that click. Resolves with the Agent's conversation, which opens by itself.
  */
@@ -245,7 +254,10 @@ export async function createAgentUi(page, { name, model = FREE_MODEL, intro, fie
   if (intro) await form.getByLabel("简介", { exact: true }).fill(intro);
   if (field) await form.getByLabel("擅长领域", { exact: true }).fill(field);
   await chooseModelUi(page, form, model);
-  if (reasoning) await chooseOptionUi(page, form, "思考程度", reasoning);
+  if (reasoning) {
+    await openSettingsCard(form, "回复方式");
+    await chooseOptionUi(page, form, "思考程度", reasoning);
+  }
   if (persona) await form.getByLabel("人格文档", { exact: true }).fill(persona);
   if (onFilled) await onFilled(form);
   await form.getByRole("button", { name: "创建 Agent", exact: true }).click();

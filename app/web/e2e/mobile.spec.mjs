@@ -4,7 +4,9 @@
 import { test, expect } from "./support/fixtures.mjs";
 import { befriend, createGroupApi, sendApi, uniq } from "./support/accounts.mjs";
 import { agentApi } from "./support/tools.mjs";
-import { chatPane, createAgentUi, goTo, listRow, openChat, pickAvatarUi, sendFile } from "./support/app.mjs";
+import { chatPane, chooseModelUi, createAgentUi, goTo, listRow, openAgentDetail, openChat, pickAvatarUi, sendFile } from "./support/app.mjs";
+import { canControlService } from "./support/control.mjs";
+import { modelStub } from "./support/model-stub.mjs";
 import { png } from "./support/files.mjs";
 import { polishShot } from "./support/shots.mjs";
 
@@ -487,6 +489,219 @@ test("history at 375: a new Agent ends in its chat and Back is the Agents list (
   // Forward is the chat again.
   await page.goForward();
   await expect(page).toHaveURL(/\/chat\/[0-9a-f-]{36}$/);
+});
+
+test("the Agent form at 375 (the owner's layout, 2026-12-05): one column, the four setting cards closed until tapped, the bar above the home indicator never over the last field", async ({ people }) => {
+  const ann = await people.member("Ann", { contextOptions: PHONE });
+  const page = ann.page;
+  await bar(page).getByRole("button", { name: "Agent" }).click();
+  await page.getByRole("button", { name: "创建 Agent" }).click();
+  const form = page.getByRole("region", { name: "创建 Agent" });
+  const titles = ["基本设置（必填）", "Agent 档案", "回复方式", "群聊", "记忆"];
+  const boxes = [];
+  for (const name of titles) boxes.push(await form.getByRole("region", { name, exact: true }).boundingBox());
+  // One column, in this order, top to bottom.
+  for (let i = 1; i < boxes.length; i += 1) expect(boxes[i].y).toBeGreaterThanOrEqual(boxes[i - 1].y + boxes[i - 1].height);
+  for (const name of ["回复方式", "群聊", "记忆"]) await expect(form.getByRole("button", { name, exact: true })).toHaveAttribute("aria-expanded", "false");
+  await expect(form.getByLabel("私聊回复方式", { exact: true })).toBeHidden();
+  // Each closed card says what it is set to, on one line under its title.
+  await expect(form.locator(".form-card-head").filter({ hasText: "记忆" }).locator(".form-card-summary")).toHaveText("记忆：开 · 直接记");
+  const summaryBox = await form.locator(".form-card-summary").first().boundingBox();
+  expect(summaryBox.height).toBeLessThan(24);
+  await form.getByRole("button", { name: "回复方式", exact: true }).tap();
+  await expect(form.getByRole("button", { name: "回复方式", exact: true })).toHaveAttribute("aria-expanded", "true");
+  await expect(form.getByLabel("私聊回复方式", { exact: true })).toBeVisible();
+  // Scrolled to the end: the last switch sits wholly above the bar, which is inside the screen.
+  await form.getByRole("button", { name: "记忆", exact: true }).tap();
+  const last = form.getByRole("switch", { name: "使用共用的“关于我”" });
+  await page.locator(".main-col form").evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  const [lastBox, barBox] = [await last.locator("xpath=ancestor::div[contains(@class,'field')][1]").boundingBox(), await form.locator(".form-bar").boundingBox()];
+  expect(lastBox.y + lastBox.height).toBeLessThanOrEqual(barBox.y);
+  expect(barBox.y + barBox.height).toBeLessThanOrEqual(812);
+  await expect(form.locator(".form-bar").getByRole("button", { name: "创建 Agent", exact: true })).toBeDisabled();
+  await expect(form.locator(".form-bar [role='status']")).toContainText("名称");
+  // The phone bar: the status line on its own row above; 取消 and the primary side by side across the width, the primary the wider.
+  const [status, cancel, primary] = [
+    await form.locator(".form-bar [role='status']").boundingBox(),
+    await form.locator(".form-bar").getByRole("button", { name: "取消" }).boundingBox(),
+    await form.locator(".form-bar").getByRole("button", { name: "创建 Agent", exact: true }).boundingBox(),
+  ];
+  expect(status.y + status.height).toBeLessThanOrEqual(cancel.y);
+  expect(Math.abs(cancel.y - primary.y)).toBeLessThanOrEqual(1);
+  expect(primary.width).toBeGreaterThan(cancel.width);
+  expect(cancel.x - barBox.x).toBeLessThanOrEqual(16);
+  expect(barBox.x + barBox.width - (primary.x + primary.width)).toBeLessThanOrEqual(16);
+  expect(await noSideways(page)).toBe(true);
+});
+
+/** The Agent form's create page, opened at the window's present size; resolves with its region. */
+async function openAgentCreate(page) {
+  await goTo(page, "Agent");
+  await page.getByRole("button", { name: "创建 Agent", exact: true }).click();
+  const form = page.getByRole("region", { name: "创建 Agent" });
+  await expect(form.getByRole("region", { name: "回复方式", exact: true })).toBeVisible();
+  return form;
+}
+
+/**
+ * The Agent form's layout as drawn: the form's own content width, how many columns, the left column's share, and whatever does not fit
+ * in a card (a select, a box, a switch row, a label, the read-only account name, a hint or a button of the 回顾 question reaching past
+ * its card, a box whose text overflows it, a switch's label on more than one line, the form scrolling sideways).
+ */
+const formLayout = (page) =>
+  page.locator("form.agent-form").evaluate((form) => {
+    const style = getComputedStyle(form);
+    const width = form.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    const cols = [...form.querySelectorAll(".form-columns > .form-col")].map((c) => c.getBoundingClientRect());
+    const twoColumns = cols.length === 2 && Math.abs(cols[0].top - cols[1].top) < 1 && cols[1].left >= cols[0].right;
+    const misfits = [];
+    const PARTS = ".select-trigger, .field input:not([type=checkbox]):not([type=file]), .switch-row > .check, .switch-row input[role=switch], .field-hint, .field > label, .field-label, .readonly, .memory-catch-up p, .memory-catch-up .btn";
+    for (const card of form.querySelectorAll(".form-columns .form-card")) {
+      const edge = card.getBoundingClientRect();
+      const name = card.querySelector(".form-card-head, .form-card-title")?.textContent;
+      for (const el of card.querySelectorAll(PARTS)) {
+        const box = el.getBoundingClientRect();
+        if (box.width === 0) continue;
+        const what = `${name}: ${el.className || el.tagName} ${el.textContent.slice(0, 12)}`;
+        if (box.left < edge.left - 0.5 || box.right > edge.right + 0.5) misfits.push(`${what} past the card`);
+        if (el.matches("input, .select-trigger") && el.scrollWidth > el.clientWidth + 1) misfits.push(`${what} overflows`);
+        if (el.matches(".switch-row > .check") && box.height > 32) misfits.push(`${what} on more than one line (${Math.round(box.height)}px)`);
+      }
+    }
+    if (form.scrollWidth > form.clientWidth + 1) misfits.push("the form scrolls sideways");
+    return { width, twoColumns, leftShare: cols.length === 2 ? cols[0].width / (cols[0].width + cols[1].width) : 1, misfits };
+  });
+
+/** Every setting it can show, shown: 主动参与群聊 on (话多话少 under it; the e2e site has a judgement model, so the switch is there). */
+async function showEverySetting(form) {
+  const proactive = form.getByRole("switch", { name: "主动参与群聊" });
+  await expect(proactive, "the e2e site offers 主动参与群聊").toHaveCount(1);
+  await proactive.check();
+  await expect(form.getByLabel("话多话少", { exact: true })).toBeVisible();
+}
+
+/** A provider of `person`'s own (the model stub's address) with one model that thinks; resolves with the provider and the model's name. */
+async function thinkingProvider(person) {
+  const tag = uniq(6);
+  const model = `think-${tag}`;
+  const made = await person.request.post("/api/providers", {
+    data: { name: `想${tag}`, protocol: "anthropic", baseUrl: modelStub.baseUrl, apiKey: `sk-e2e-${tag}-not-real`, models: [{ name: model, reasoning: true }] },
+  });
+  expect(made.status(), await made.text()).toBe(201);
+  return { provider: await made.json(), model };
+}
+
+/** The four thinking selects a model that thinks brings, with 主动参与 on: each is there before anything is measured. */
+async function expectThinkingSelects(form) {
+  for (const label of ["思考程度", "回复别人时的思考程度", "话多话少", "主动回复时的思考程度"]) await expect(form.getByLabel(label, { exact: true }), label).toBeVisible();
+}
+
+/** Widens the window 2px at a time from 1200 (a one-column form) until the form's own width reaches 720px; resolves with the layout then. */
+async function widenToTwoColumns(page) {
+  let layout = await formLayout(page);
+  expect(layout.width).toBeLessThan(720);
+  expect(layout.twoColumns).toBe(false);
+  for (let width = 1200; width <= 1260 && !layout.twoColumns; width += 2) {
+    await page.setViewportSize({ width, height: 900 });
+    layout = await formLayout(page);
+  }
+  expect(layout.twoColumns, JSON.stringify(layout)).toBe(true);
+  expect(layout.width).toBeGreaterThanOrEqual(720);
+  expect(layout.width).toBeLessThan(722);
+  return layout;
+}
+
+for (const width of [1280, 1440]) {
+  test(`the Agent form at ${width}: two columns (the form's own width is 720px or more) — 基本设置 and Agent 档案 on the left (about 58%), the setting cards open on the right without heading buttons, every field fitting`, async ({ people }) => {
+    const ann = await people.member("Ann", { contextOptions: { viewport: { width, height: 900 } } });
+    const page = ann.page;
+    const form = await openAgentCreate(page);
+    await showEverySetting(form);
+    const layout = await formLayout(page);
+    expect(layout.width).toBeGreaterThanOrEqual(720);
+    expect(layout.twoColumns, JSON.stringify(layout)).toBe(true);
+    expect(layout.leftShare).toBeGreaterThan(0.56);
+    expect(layout.leftShare).toBeLessThan(0.61);
+    expect(layout.misfits).toEqual([]);
+    const box = (name) => form.getByRole("region", { name, exact: true }).boundingBox();
+    const [basics, profile, reply] = [await box("基本设置（必填）"), await box("Agent 档案"), await box("回复方式")];
+    expect(profile.y).toBeGreaterThanOrEqual(basics.y + basics.height);
+    expect(reply.x).toBeGreaterThanOrEqual(basics.x + basics.width);
+    expect(Math.abs(reply.y - basics.y)).toBeLessThanOrEqual(1);
+    // Not a phone: no heading button, every card open.
+    await expect(form.locator(".form-card-head button")).toHaveCount(0);
+    await expect(form.getByLabel("私聊回复方式", { exact: true })).toBeVisible();
+    await expect(form.getByRole("switch", { name: "使用共用的“关于我”" })).toBeVisible();
+  });
+}
+
+test("the Agent form at its narrowest two columns (a 720px form): the right column (about 290px) still holds every select of a model that thinks, the number box and the switch rows", async ({ people }) => {
+  test.skip(!canControlService, "needs the model stub as a provider's address");
+  const ann = await people.member("Ann", { contextOptions: { viewport: { width: 1200, height: 900 } } });
+  const page = ann.page;
+  const { model } = await thinkingProvider(ann);
+  const form = await openAgentCreate(page);
+  await chooseModelUi(page, form, model);
+  await showEverySetting(form);
+  await expectThinkingSelects(form);
+  // Widened 2px at a time from a one-column form until the form's own width reaches 720px (the window that gives it depends on the scrollbar).
+  const layout = await widenToTwoColumns(page);
+  await expectThinkingSelects(form);
+  const right = await form.getByRole("region", { name: "群聊", exact: true }).boundingBox();
+  expect(right.width).toBeGreaterThan(280);
+  expect(right.width).toBeLessThan(300);
+  expect(layout.misfits).toEqual([]);
+  await expect(form.locator(".form-card-head button")).toHaveCount(0);
+});
+
+test("the Agent form at its narrowest two columns, editing: a 20-letter Latin name (群里谁可以叫…, …怎么称呼你, the 回顾 question), a 24-letter account name, the four thinking selects and the 回顾 question's buttons all stay inside their cards", async ({ people }) => {
+  test.skip(!canControlService, "needs the model stub as a provider's address");
+  const ann = await people.member("Ann", { contextOptions: { viewport: { width: 1200, height: 900 } } });
+  const page = ann.page;
+  const { provider, model } = await thinkingProvider(ann);
+  // The widest valid name in one unbreakable run: twenty capital Ws. 记忆 saved off, so turning it on asks whether to look back.
+  const name = "W".repeat(20);
+  const namePart = `ag_${uniq(16)}_wide`;
+  expect(namePart).toHaveLength(24);
+  const created = await ann.request.post("/api/agents", {
+    data: { namePart, name, persona: "你是一个乐于助人的助手。", model: { source: "provider", providerId: provider.id, model }, proactive: true, memory: false },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  const detail = await openAgentDetail(page, name);
+  await detail.getByRole("button", { name: /编辑/ }).click();
+  const form = page.getByRole("region", { name: "编辑 Agent" });
+  await expect(form.getByRole("region", { name: "记忆", exact: true })).toBeVisible();
+  await expect(form.getByRole("switch", { name: "主动参与群聊" })).toBeChecked();
+  await expectThinkingSelects(form);
+  await expect(form.getByLabel(`群里谁可以叫${name}`, { exact: true })).toBeVisible();
+  await expect(form.getByText(`${name}怎么称呼你`, { exact: true })).toBeVisible();
+  await expect(form.locator(".readonly")).toContainText(namePart);
+  const layout0 = await widenToTwoColumns(page);
+  expect(layout0.misfits).toEqual([]);
+  // 记忆 turned on: the question, by the Agent's name, with its two buttons, in the right column.
+  await form.getByRole("switch", { name: "记忆" }).click();
+  await expect(form.getByText(`关掉期间聊过的内容，要不要也让${name}回顾一下？`)).toBeVisible();
+  for (const label of ["只记以后的", "也回顾一下"]) await expect(form.getByRole("button", { name: label, exact: true })).toBeVisible();
+  const layout = await formLayout(page);
+  expect(layout.twoColumns, JSON.stringify(layout)).toBe(true);
+  expect(layout.misfits).toEqual([]);
+});
+
+test("the Agent form at 1000 (a narrow desktop window): one column, the setting cards open and not collapsible — only a phone has the heading buttons and summaries", async ({ people }) => {
+  const ann = await people.member("Ann", { contextOptions: { viewport: { width: 1000, height: 900 } } });
+  const page = ann.page;
+  const form = await openAgentCreate(page);
+  const layout = await formLayout(page);
+  expect(layout.width).toBeLessThan(720);
+  expect(layout.twoColumns).toBe(false);
+  const titles = ["基本设置（必填）", "Agent 档案", "回复方式", "群聊", "记忆"];
+  const boxes = [];
+  for (const name of titles) boxes.push(await form.getByRole("region", { name, exact: true }).boundingBox());
+  for (let i = 1; i < boxes.length; i += 1) expect(boxes[i].y).toBeGreaterThanOrEqual(boxes[i - 1].y + boxes[i - 1].height);
+  await expect(form.locator(".form-card-head button")).toHaveCount(0);
+  await expect(form.locator(".form-card-summary")).toHaveCount(0);
+  await expect(form.getByLabel("私聊回复方式", { exact: true })).toBeVisible();
+  expect(layout.misfits).toEqual([]);
 });
 
 test("history at 1280: a conversation is an address, selecting another is a push, Back walks them; a link opens it", async ({ people }) => {
