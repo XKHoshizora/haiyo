@@ -298,7 +298,7 @@ function reference(messages: readonly string[], rows: readonly RRow[], verdictOf
   else if (byHandle) elig = Y.own || Y.history || Y.friend || Y.rowLive || confirmed ? "ok" : "first_contact";
   else if (!nk.occ.some((o) => !o.tainted)) elig = "not_eligible";
   else if (Y.own) elig = "ok";
-  else if (Y.fresh || Y.comemberOnly) elig = "not_eligible";
+  else if (Y.comemberOnly) elig = "not_eligible";
   else elig = Y.history || ((Y.friend || Y.rowLive) && co(y, nk)) ? "ok" : "not_eligible";
   if (elig !== "ok") return out(`whose ${elig} [${y}]`, K);
   if (clar !== undefined && !clar.asked.has(y)) return out(`ambiguous outside [${y}]`, K);
@@ -396,7 +396,6 @@ function world(r: Rng, names: ReadonlyArray<readonly string[]> = NAMES): World {
       self,
       circle: self || chance(r, 0.85),
       own,
-      fresh: !own && chance(r, 0.15),
       friend: !own && chance(r, 0.4),
       rowLive: !own && chance(r, 0.3),
       history: !own && chance(r, 0.35),
@@ -690,7 +689,7 @@ describe("resolver v4: properties (R-j scopes)", () => {
   test("B2's limit under R-e: an invisible code point between a base and its marks can change the key (U+034F blocks canonical reordering before the fold drops it)", () => {
     const row = (id: string, name: string, ownerId: string): Row => ({
       id, name, handle: `${ownerId.toLowerCase()}.${id}`, ownerId, ownerName: ownerId === "L" ? "Lin" : "Bea", ownerHandle: ownerId === "L" ? "lin" : "bea",
-      self: false, circle: true, own: false, fresh: false, friend: false, rowLive: false, history: true, comemberOnly: false, discX: true, only: true,
+      self: false, circle: true, own: false, friend: false, rowLive: false, history: true, comemberOnly: false, discX: true, only: true,
     });
     const x: Row = { ...row("X", "小助", "A"), ownerHandle: "ann", self: true, own: true, history: false };
     const rows = [x, row("L1", "Ma\u{301}\u{34F}\u{323}", "L"), row("B1", "Ma\u{323}\u{301}", "B")];
@@ -803,7 +802,7 @@ describe("resolver v4: properties (R-j scopes)", () => {
       if (pair === undefined) continue;
       twins++;
       const [p, q] = pair;
-      const FLAGS = ["own", "fresh", "friend", "rowLive", "history", "comemberOnly", "discX", "only"] as const;
+      const FLAGS = ["own", "friend", "rowLive", "history", "comemberOnly", "discX", "only"] as const;
       const swapped = w.rows.map((x) => {
         if (x.id !== p!.id && x.id !== q!.id) return x;
         const from = x.id === p!.id ? q! : p!;
@@ -837,7 +836,7 @@ describe("resolver v4: properties (R-j scopes)", () => {
     expect(ownerNamedAt).toBeGreaterThan(0);
   });
 
-  test("B7 strength (R-b, R-c): a selection is STRONG exactly when it is by a passed handle of an own, history or friend's Agent, or by a name that denotes it alone in the circle (in a clarification's earlier turns: by the stored mapping) when it is own or has history; a fresh or co-member-only Agent of another owner only by handle", () => {
+  test("B7 strength (R-b, R-c): a selection is STRONG exactly when it is by a passed handle of an own, history or friend's Agent, or by a name that denotes it alone in the circle (in a clarification's earlier turns: by the stored mapping) when it is own or has history; a co-member-only Agent of another owner only by handle", () => {
     let strong = 0;
     let weak = 0;
     for (let seed = 1; seed <= SEEDS * 4; seed++) {
@@ -859,7 +858,7 @@ describe("resolver v4: properties (R-j scopes)", () => {
         expected = k.ids.length === 1 && (y.own || y.history);
       }
       expect(d.strong, w1).toBe(expected);
-      if (!y.own && (y.fresh || y.comemberOnly)) expect(d.selection.by, w1).toBe("handle");
+      if (!y.own && y.comemberOnly) expect(d.selection.by, w1).toBe("handle");
       if (d.strong) strong++;
       else weak++;
     }

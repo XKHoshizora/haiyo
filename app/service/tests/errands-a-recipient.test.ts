@@ -79,12 +79,12 @@ beforeEach(async () => {
 });
 
 describe("circleOf: the circle C and U (A0, R-h)", () => {
-  test("A's own Agents and X itself are in C; X is `self`; A's own are never fresh", async () => {
+  test("A's own Agents and X itself are in C; X is `self`", async () => {
     const mine = await agent(a, "阿白");
     await db.query("update principals set name_changed_at = now() where id = $1", [mine.id]);
     const rows = await rowsFor("");
     expect(rows.find((r) => r.id === xId)).toMatchObject({ self: true, circle: true, own: true });
-    expect(rows.find((r) => r.id === mine.id)).toMatchObject({ self: false, circle: true, own: true, fresh: false, discX: true, only: true });
+    expect(rows.find((r) => r.id === mine.id)).toMatchObject({ self: false, circle: true, own: true, discX: true, only: true });
     expect(await resolve("让阿白去问问")).toBe(`selected ${mine.id} STRONG`);
     expect(await resolve("小助，你去问问")).toBe("not_named");
   });
@@ -181,19 +181,19 @@ describe("circleOf: the circle C and U (A0, R-h)", () => {
     expect(await resolve(`让 @${pet.handle} 去问问`)).toBe(`whose first_contact ${pet.id}`);
   });
 
-  test("fresh: a name given or changed in the last nameQuarantineDays (the Agent's or its owner's) — by name not eligible; A's own never fresh", async () => {
+  test("a name given or changed just now (the Agent's or its owner's) holds nothing back: by name as by any other (the 7-day rule is gone)", async () => {
     const lin = await person("lin", "小林");
+    await befriend(app, a, lin);
     const amo = await agent(lin, "阿默", "amo");
-    await history(amo.id);
-    await settleNames();
-    await db.query("update principals set name_changed_at = now() - interval '6 days' where id = $1", [amo.id]);
-    expect((await rowOf("", amo.id))!.fresh).toBe(true);
+    const kai = await person("kai", "小凯");
+    const tz = await agent(kai, "团子", "tz");
+    await history(tz.id);
+    await db.query("update principals set name_changed_at = now() where id in ($1, $2, $3, $4)", [amo.id, lin.id, tz.id, kai.id]);
+    expect(Object.hasOwn((await rowOf("", amo.id))!, "fresh")).toBe(false);
+    // History: by its name alone, STRONG; a friend's: with its owner's name, WEAK — bare, still not eligible (no co-occurrence).
+    expect(await resolve("让团子去问问")).toBe(`selected ${tz.id} STRONG`);
+    expect(await resolve("让小林的阿默去问问")).toBe(`selected ${amo.id} WEAK`);
     expect(await resolve("让阿默去问问")).toBe(`whose not_eligible ${amo.id}`);
-    expect(await resolve(`让 @${amo.handle} 去问问`)).toBe(`selected ${amo.id} STRONG`);
-    await db.query("update principals set name_changed_at = now() - interval '8 days' where id = $1", [amo.id]);
-    expect((await rowOf("", amo.id))!.fresh).toBe(false);
-    await db.query("update principals set name_changed_at = now() - interval '6 days' where id = $1", [lin.id]);
-    expect((await rowOf("", amo.id))!.fresh).toBe(true);
   });
 
   test("onlyOwners: an Agent of an unlisted owner is read (it still competes) but `only` is false — never selected", async () => {
