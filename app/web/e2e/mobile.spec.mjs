@@ -837,6 +837,15 @@ test("ui2 H, I, J, N, O: deleted Agents behind one entry and quiet in the list, 
   await expect(page.locator(".list-col .row-name", { hasText: names[0] })).toHaveCount(0);
   await expect(page.locator(".list-col .row-name", { hasText: names[1] })).toHaveCount(1);
   await polishShot(page, "ui2-agents-collapsed");
+  // The entry stays where it is: pressed again, the deleted Agent opens BELOW it (the entry does not jump down the list); a second press closes it.
+  const entryAt = await entry.boundingBox();
+  await entry.click();
+  const deletedRow = page.locator(".list-col .row-name", { hasText: names[0] });
+  await expect(deletedRow).toHaveCount(1);
+  expect(Math.abs((await entry.boundingBox()).y - entryAt.y)).toBeLessThanOrEqual(1);
+  expect((await deletedRow.boundingBox()).y).toBeGreaterThan(entryAt.y);
+  await entry.click();
+  await expect(deletedRow).toHaveCount(0);
   // O: the message list — the deleted Agent's conversation: one chip, muted, no badge.
   await goTo(page, "消息");
   const row = page.locator(".list-col .row", { hasText: names[0] });
