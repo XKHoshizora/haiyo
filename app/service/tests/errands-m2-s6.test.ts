@@ -538,8 +538,7 @@ describe("fix round 1 #9: A's closing counted consistently on delivery and crash
     expect(mHours.filter((m) => m.metric === "errand_ended")).toEqual([{ metric: "errand_ended", reason: "done" }]);
   });
 
-  // I3 step 1: red since the lanes joined — the closing becomes one system in steps 3–4 (errm2-I3-design.md); the mark goes with the step that turns it.
-  test.fails("crash replay (sweep unpublished): counts A's ending once for fuse_turns, provisional, points_self and B-ended, never B's copy; as shipped points_self counts nothing", async () => {
+  test("crash replay (sweep unpublished): counts A's ending once for fuse_turns, provisional, points_self and B-ended, never B's copy; as shipped points_self counts nothing", async () => {
     for (const [how, expected] of [
       ["fuse", "done"],
       ["provisional", "done"],
@@ -580,8 +579,11 @@ describe("fix round 1 #9: A's closing counted consistently on delivery and crash
     // As shipped: a pending points_self unpublished mark is not an M1 ending — counts no errand_ended.
     const shipped = await delivered();
     await db.tx((t) => stopByLimit(t, shipped.errand.id, "points", LIFTED));
-    await db.query("update errand_owed set refused_at = now(), tries = 1 where errand_id = $1", [shipped.errand.id]);
+    // (Both finals refused as production records a refusal — told, on the obligation; migration 082 admits no bare `refused_at`.)
+    await refuseFinal(db, shipped.errand.id);
     await deliver({ db, log, built: LIFTED }, shipped.errand.id);
+    // (A's points_self delivered — the line whose replay as shipped must count nothing.)
+    expect(await shownTo(shipped.errand.id, a.id)).toContain("points_self");
     await db.query(
       `insert into errand_marks (key, at) select 'errand-unpublished:' || d.id::text, now() - interval '1 hour' from errand_deliveries d
         where d.errand_id = $1 and d.kind = 'line' and d.message_id is not null on conflict (key) do update set at = excluded.at`,
