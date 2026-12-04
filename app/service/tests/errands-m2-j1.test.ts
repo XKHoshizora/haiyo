@@ -4,6 +4,7 @@ import { siteDay } from "../src/accounts/store.ts";
 import type { Config } from "../src/config.ts";
 import { askRoute, CONSULTS, ROUTE, ROUTE_QUESTION, type ErrandJudgeDeps } from "../src/errands/judge.ts";
 import { createAskRoute, createRouteChecks } from "../src/errands/route.ts";
+import { createErrands } from "../src/errands/service.ts";
 import { withoutLinksAndCalls } from "../src/errands/text.ts";
 import type { RunErrand, Side } from "../src/errands/types.ts";
 import { JudgeError } from "../src/judge/client.ts";
@@ -259,5 +260,17 @@ describe("D2 over the real askRoute: the routing of a post", () => {
     expect(lines.filter((l) => l.metric === "errand_route")).toEqual([]);
     const logged = JSON.stringify(lines);
     for (const text of texts) expect(logged).not.toContain(text);
+  });
+
+  // The wiring is not J1's file (service.ts is S1's, app.ts the controller's): as `createErrands` is called today — no
+  // `askRoute` — a routed post with thresholds set never reaches the judge, whatever the judge would say. Kept as
+  // `test.fails` (it fails now, and says so when the wiring lands): the written need of the fix round is `service.ts:132`,
+  // `deps.askRoute ?? createAskRoute({ db, judge, config, log })`.
+  test.fails("as wired today (no `askRoute` passed to `createErrands`): a post with thresholds set is `unsure_failed` and the judge is not asked", async () => {
+    const { e } = await openThread("wired");
+    const wired = createErrands({ db, config: config({ ...SET, judgePerOwnerDay: 50 }), log, judge });
+    judge.answer(() => next({ reply: 0.9, owner: 0.05, done: 0.03, circles: 0.02, consults: 0.1 }));
+    expect(await wired.routeChecks(runOf(e), "你们周六有空吗？")).toEqual({ outcome: "reply", consults: false });
+    expect(judge.calls).toHaveLength(1);
   });
 });
