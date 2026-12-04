@@ -33,10 +33,10 @@ const P = 1_000_000n;
  */
 const RING = ["074_others_step_l", "075_agent_social_access", "076_others_reasoning", "077_call_refusals", "078_deferred_calls"];
 /**
- * The migrations applied after the ring's — the errands' two (079, 080) and several attachments (081): taken back first (081, then
- * 080, then 079) before any of the ring's can be.
+ * The migrations applied after the ring's — the errands' two (079, 080), several attachments (081) and provider interfaces (083):
+ * taken back first (083, then 081, then 080, then 079) before any of the ring's can be.
  */
-const AFTER = ["079_errands", "080_name_changed_at", "081_message_files"];
+const AFTER = ["079_errands", "080_name_changed_at", "081_message_files", "083_provider_endpoints"];
 /** The last migration applied: the end of `AFTER`. */
 const TIP = AFTER.at(-1)!;
 /** The chain this file checks, from the ring's first to the tip: its length is the tail of `applied()` compared. */
@@ -44,11 +44,15 @@ const CHAIN = [...RING, ...AFTER];
 async function undoAfter(): Promise<void> {
   for (const name of [...AFTER].reverse()) await undoMigration(url, name, sure);
 }
-/** Whether 079's table, 080's column and 081's table are there: [errands, principals.name_changed_at, attachment_expiries]. */
+/**
+ * Whether 079's table, 080's column, 081's table and 083's table are there: [errands, principals.name_changed_at,
+ * attachment_expiries, provider_endpoints].
+ */
 const afterThere = async () => [
   (await db.query<{ t: string | null }>("select to_regclass('public.errands')::text as t")).rows[0]!.t !== null,
   (await db.query("select 1 from information_schema.columns where table_name = 'principals' and column_name = 'name_changed_at'")).rowCount === 1,
   (await db.query<{ t: string | null }>("select to_regclass('public.attachment_expiries')::text as t")).rows[0]!.t !== null,
+  (await db.query<{ t: string | null }>("select to_regclass('public.provider_endpoints')::text as t")).rows[0]!.t !== null,
 ];
 /** The runner's refusal to undo anything but the tip. */
 const notTheTip = new RegExp(`last migration applied is ${TIP}`);
@@ -226,7 +230,7 @@ describe("074 and 075 through the runner, on rows in production's shape", () => 
     await db.query("create table access_bars (in_the_way int)");
     await expect(runMigrations(url, quiet)).rejects.toThrow();
     expect((await applied()).at(-1)).toBe("073_others_columns_and_social_skeleton");
-    expect(await afterThere()).toEqual([false, false, false]);
+    expect(await afterThere()).toEqual([false, false, false, false]);
     expect(await numbers()).toEqual(before);
     expect(await defaults()).toEqual({ others_budget_micro: "20000000", proactive_budget_micro: "20000000" });
     await db.query("alter table access_bars rename to access_bars_in_the_way");
@@ -242,7 +246,7 @@ describe("074 and 075 through the runner, on rows in production's shape", () => 
     expect(await levelColumns()).toEqual([]);
     expect(await refusalsTable()).toBe(false);
     expect(await deferredTable()).toBe(false);
-    expect(await afterThere()).toEqual([false, false, false]);
+    expect(await afterThere()).toEqual([false, false, false, false]);
     await db.query("drop table agent_reports_one_open_idx");
 
     // ── Second way: both applied, and the new container never serves; the old code is what answers, on the new schema. It reads the
