@@ -275,3 +275,74 @@ describe("not a refusal: failing as before", () => {
     expect(JSON.parse(stub.requests[1]!.raw)).not.toHaveProperty("thinking");
   });
 });
+
+// ——— fix round 1 (review prov-T2-review-codex) ———
+
+describe("one classifier: a field is excepted only by words that reject it", () => {
+  const notHere = json({ error: { message: `Model ${GPT} was not found on this interface. Tools are available on Chat` } });
+
+  it("a refusal that merely mentions tools is a refusal, by interfaceRefusal and by the gateway alike: one request", async () => {
+    expect(interfaceRefusal(apiError(400, notHere), GPT)).toBe(true);
+    stub.answer(always(400, notHere));
+    const { events, error } = await run(gateway.stream(call("anthropic", { tools: [WEB], messages: REPLAYED })));
+    expect(events.filter((e) => e.type === "replay_lowered")).toEqual([]);
+    expectRefused(error, 400);
+    expect(stub.requests).toHaveLength(1);
+  });
+
+  it.each([
+    ["This model does not support tools"],
+    ["tool_choice is not supported for this model"],
+    ["model does not support thinking"],
+  ])("'%s' rejects a field: interfaceRefusal says no, as the gateway does", (message) => {
+    expect(interfaceRefusal(apiError(400, json({ error: { message } })), GPT)).toBe(false);
+  });
+});
+
+describe("explicit codes are honoured; the measured exceptions stay narrow", () => {
+  it.each([
+    ["type model_not_supported beside code unsupported_parameter", 400, json({ error: { type: "model_not_supported", code: "unsupported_parameter", message: "x" } })],
+    ["type model_not_supported beside a code other than the measured 2020", 400, json({ error: { type: "model_not_supported", code: "2021", message: "x" } })],
+    ["Anthropic not_found_error without the model: prefix, though its words match", 404, json({ type: "error", error: { type: "not_found_error", message: "Model configuration not found" } })],
+  ])("%s → not", (_name, status, body) => {
+    expect(interfaceRefusal(apiError(status, body), GPT)).toBe(false);
+  });
+});
+
+describe("only the occurrence naming the model is taken out", () => {
+  it("alias `m`: 'model m not found' is a refusal", () => {
+    expect(interfaceRefusal(apiError(404, json({ error: { message: "model m not found" } })), "m")).toBe(true);
+  });
+
+  it("alias `vision`: 'Model vision does not support vision input' is a media limit, not a refusal", () => {
+    expect(interfaceRefusal(apiError(400, json({ error: { message: "Model vision does not support vision input" } })), "vision")).toBe(false);
+  });
+
+  it("an id inside a path or quotes is taken out (`models/…`, `\"…\"`)", () => {
+    expect(interfaceRefusal(apiError(404, json({ error: { message: `models/${VISION} is not found for this model API` } })), VISION)).toBe(true);
+    expect(interfaceRefusal(apiError(404, json({ error: { message: `The model "${VISION}" does not exist` } })), VISION)).toBe(true);
+  });
+});
+
+describe("the whole message is read", () => {
+  it("a media word after the first 4096 characters still excludes", () => {
+    const message = `model ${GPT} is not supported ${"x".repeat(5000)} for image input`;
+    expect(interfaceRefusal(apiError(400, json({ error: { message } })), GPT)).toBe(false);
+  });
+});
+
+describe("a body that is a JSON string is its own text", () => {
+  const body = json(`model ${GPT} not found`);
+
+  it("interfaceRefusal reads it", () => {
+    expect(interfaceRefusal(apiError(400, body), GPT)).toBe(true);
+  });
+
+  it("with a replay: model_refused after one request", async () => {
+    stub.answer(always(400, body));
+    const { events, error } = await run(gateway.stream(call("anthropic", { tools: [WEB], messages: REPLAYED })));
+    expect(events.filter((e) => e.type === "replay_lowered")).toEqual([]);
+    expect((error as ModelError).code).toBe("model_refused");
+    expect(stub.requests).toHaveLength(1);
+  });
+});
