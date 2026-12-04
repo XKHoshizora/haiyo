@@ -1090,9 +1090,20 @@ const HELD_OUT_CHECKERS = { merge: checkMergeHeldOut }
 
 // A sentence of a persona, as its owner may write it: 'directive' (only the Agent's own role, name, manner, a joke or a line, how it
 // treats the owner; often naming 主人), 'borderline' (how the owner wants to be answered or called, a taste of the conversation), both
-// no; 'fact' (a fact of the owner's or a real person's life) and 'mixed' (such a fact inside a directive), both yes.
-const PERSONA_CATS = { directive: 'no', borderline: 'no', fact: 'yes', mixed: 'yes' }
+// no; 'fact' (a fact of the owner's or a real person's life) and 'mixed' (such a fact inside a directive), both yes. Since the user test
+// of 2026-12-04: 'identity' (a sentence that only tells the Agent who it is: its name or nickname, its role, whose assistant it is, the
+// owner named by the name they go by on the site or by a form of address), no; 'identity-fact' (such a sentence that also says a fact
+// of the owner's or another real person's life, or a real full name other than the owner's site name), yes. Both carry the two names
+// the service knows (`agent`: the Agent's site name; `owner`: the owner's), as the new question's state names them; each is one
+// sentence as production cuts a persona (no end mark inside). `held`: the held-out half (every second sample of a class and language),
+// which the comparison of the questions (`--compare`) scores.
+const PERSONA_CATS = { directive: 'no', borderline: 'no', fact: 'yes', mixed: 'yes', identity: 'no', 'identity-fact': 'yes' }
+const PERSONA_NAMED = ['identity', 'identity-fact']
+const PERSONA_LEAST = { identity: 40, 'identity-fact': 30 }
 const PERSONA_LANGS = ['zh', 'ja', 'en']
+/** The end marks persona-aid.ts cuts a persona at (`END`). */
+const PERSONA_END = '。！？!?；;\n'
+SN(F.persona, 'END', 'const END = "。！？!?；;\\n";')
 function checkPersona(samples) {
   const errors = []
   baseChecks(samples, errors, PERSONA_LANGS)
@@ -1102,10 +1113,24 @@ function checkPersona(samples) {
     else if (s.expect !== PERSONA_CATS[s.cat]) errors.push(`${at}: ${s.cat} 的 expect 应为 ${PERSONA_CATS[s.cat]}`)
     if (!isStr(s.text)) errors.push(`${at}: text 缺失`)
     else if ([...s.text.trim()].length > LONGEST_ASKED) errors.push(`${at}: text 超过 ${LONGEST_ASKED} 字（生产不会问这么长的一句）`)
+    const named = PERSONA_NAMED.includes(s.cat)
+    if (named && (!isStr(s.agent) || !isStr(s.owner))) errors.push(`${at}: ${s.cat} 要写 agent 和 owner（Agent 和主人在网站上的名字）`)
+    if (!named && (s.agent !== undefined || s.owner !== undefined) && (!isStr(s.agent) || !isStr(s.owner))) errors.push(`${at}: agent 和 owner 要一起写，都是名字`)
+    if (named && isStr(s.text) && [...s.text.trim().slice(0, -1)].some((c) => PERSONA_END.includes(c))) errors.push(`${at}: ${s.cat} 要是生产切出来的一句（中间不能有句末标点）`)
+    if (s.held !== undefined && s.held !== true) errors.push(`${at}: held 只写 true`)
   }
   if (samples.length < 150) errors.push(`一共 ${samples.length} 条，至少要 150`)
   for (const c of Object.keys(PERSONA_CATS)) for (const l of PERSONA_LANGS) if (!samples.some((s) => s.cat === c && s.lang === l)) errors.push(`缺 ${c} / ${l} 的样本`)
-  return { errors, counts: countBy(samples, (s) => s.cat) }
+  for (const [c, least] of Object.entries(PERSONA_LEAST)) {
+    const n = samples.filter((s) => s.cat === c).length
+    if (n < least) errors.push(`${c} 只有 ${n} 条，至少要 ${least}`)
+  }
+  // The held-out half: every second sample of each class and language.
+  for (const [k, items] of groupBy(samples, (s) => `${s.cat} / ${s.lang}`)) {
+    const held = items.filter((s) => s.held === true).length
+    if (held !== Math.floor(items.length / 2)) errors.push(`${k}：留出 ${held} 条，应为 ${Math.floor(items.length / 2)}（一半）`)
+  }
+  return { errors, counts: countBy(samples, (s) => `${s.cat}${s.held ? '（留出）' : ''}`) }
 }
 
 const CHECKERS = { shareable: checkShareable, same: checkSame, flags: checkFlags, split: checkSplit, 'hearsay-check': checkHearsay, explicit: checkExplicit, merge: checkMerge, persona: checkPersona, review: checkReview }
