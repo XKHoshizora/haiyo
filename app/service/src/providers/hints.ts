@@ -1,6 +1,6 @@
 import { z } from "zod";
 import catalogFile from "./model-catalog.json" with { type: "json" };
-import { modelLevels, type ModelLevel } from "./store.ts";
+import { modelLevels, type ModelLevel } from "./levels.ts";
 
 /**
  * What a provider's model can do, as far as its name tells: hints for its owner, who can change them when adding it

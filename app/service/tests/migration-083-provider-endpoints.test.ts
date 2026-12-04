@@ -1,6 +1,8 @@
 import { afterAll, describe, expect, it } from "vitest";
 import type { Protocol } from "../src/config.ts";
+import { ratioKey } from "../src/metering/tokens.ts";
 import { DOWN_REMOVES, runMigrations, undoMigration } from "../src/migrate.ts";
+import { resolveModel } from "../src/models/resolve.ts";
 import { sealKey } from "../src/providers/crypto.ts";
 import { effectiveBaseUrl, legacyMainAddress } from "../src/providers/interfaces.ts";
 import { createProvider, listProviders, loadProviderForCall } from "../src/providers/store.ts";
@@ -161,6 +163,16 @@ describe("083: one provider, several interfaces", () => {
         ["able", "anthropic", "migration", undefined, { anthropic: { tools: true } }],
       ]);
       expect([listed.protocol, listed.baseUrl]).toEqual(["anthropic", "https://relay.example.com/v1"]);
+      // A reply on each resolves as before: the same protocol and address, tools offered as the old `tools` said, and the ratio
+      // it reads is the one it learned before (rekeyed below).
+      const resolved = async (name: string) => {
+        const r = (await resolveModel(db, app.deps.config, { ownerId: owner.id, model: { source: "provider", providerId: pinned, model: name } }))!;
+        return { protocol: r.call.protocol, baseUrl: r.call.baseUrl, tools: r.tools, toolsUnknown: r.toolsUnknown, ratioKey: ratioKey(r) };
+      };
+      const at = { protocol: "anthropic", baseUrl: "https://relay.example.com/v1" };
+      expect(await resolved("gpt-x")).toEqual({ ...at, tools: false, toolsUnknown: false, ratioKey: `provider:${pinned}:anthropic:gpt-x` });
+      expect(await resolved("plain")).toEqual({ ...at, tools: true, toolsUnknown: true, ratioKey: `provider:${pinned}:anthropic:plain` });
+      expect(await resolved("able")).toEqual({ ...at, tools: true, toolsUnknown: false, ratioKey: `provider:${pinned}:anthropic:able` });
 
       // Ratios keyed by interface; a site model's untouched.
       expect(await ratios()).toEqual(

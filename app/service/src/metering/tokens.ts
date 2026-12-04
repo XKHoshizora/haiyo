@@ -1,3 +1,4 @@
+import type { Protocol } from "../config.ts";
 import type { Queryable, Tx } from "../db.ts";
 
 /**
@@ -11,7 +12,7 @@ import type { Queryable, Tx } from "../db.ts";
  *
  * What one model really counts for a weight is its own (its tokenizer, how it wraps a turn): its ratio (`readRatio`),
  * learned from the input tokens upstreams report for replies (`learnRatio`, table `token_ratios`, by model and never by
- * owner: `ratioKey`). A context is planned at that ratio when it is above 1 (`planRatio`), and keeps `CONTEXT_HEADROOM` of
+ * owner, and for a provider's model by the interface it is called through: `ratioKey`). A context is planned at that ratio when it is above 1 (`planRatio`), and keeps `CONTEXT_HEADROOM` of
  * its room free; a call settled with no usage reported is charged its estimate corrected by it (`correctedEstimate`).
  * What admission holds is not an estimate but a bound, and no ratio is in it (`holdTokens`).
  */
@@ -154,14 +155,18 @@ const providerPrefix = (providerId: string): string => `provider:${providerId}:`
 
 /**
  * What a model's ratio is kept under: `site:<id>` for a site model, shared by every owner's calls of it;
- * `provider:<provider row id>:<model name>` for a model of an owner's provider — that provider row's own (its usage is
- * whatever the owner's endpoint reports, so it teaches no one else), and never the owner's id, a key or an address.
- * Throws for a provider model resolved without its row's id (`resolveModel` always gives it): a bug.
+ * `provider:<provider row id>:<interface>:<model name>` for a model of an owner's provider — that provider row's own (its usage
+ * is whatever the owner's endpoint reports, so it teaches no one else), and the interface's it is called through (design
+ * 2026-12-04 §8: one model counts as its interface wraps it), and never the owner's id, a key or an address. The interface is
+ * `via` (`resolved.via`), else the call's protocol (`resolved.call.protocol`: the interface a resolved provider model is called
+ * through). Throws for a provider model resolved without its row's id or an interface (`resolveModel` always gives them): a bug.
  */
-export function ratioKey(resolved: { source: "site" | "provider"; name: string; providerId?: string }): string {
+export function ratioKey(resolved: { source: "site" | "provider"; name: string; providerId?: string; via?: Protocol; call?: { protocol: Protocol } }): string {
   if (resolved.source === "site") return `site:${resolved.name}`;
   if (resolved.providerId === undefined) throw new Error("ratioKey: a provider model was resolved without its provider's id");
-  return `${providerPrefix(resolved.providerId)}${resolved.name}`;
+  const via = resolved.via ?? resolved.call?.protocol;
+  if (via === undefined) throw new Error("ratioKey: a provider model was resolved without its interface");
+  return `${providerPrefix(resolved.providerId)}${via}:${resolved.name}`;
 }
 
 /** Deletes every ratio of the provider row `providerId`, in the caller's transaction (the provider's deletion: providers/store.ts). */

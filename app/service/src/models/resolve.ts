@@ -1,7 +1,7 @@
 import type { AgentRow } from "../agents/store.ts";
 import { REASONING_LEVELS, type Config, type ReasoningAllowance, type ReasoningLevel, type SiteModel } from "../config.ts";
 import type { Queryable } from "../db.ts";
-import { listProviders, loadProviderForCall } from "../providers/store.ts";
+import { listProviders, loadProviderForCall, toolsOf } from "../providers/store.ts";
 import type { ModelCall } from "./gateway.ts";
 
 /** An Agent's model, ready to call: where and how, what it can take, and (site models) what it costs. */
@@ -195,7 +195,8 @@ export async function resolveModel(
     reasoningAllowed,
     reasoning,
     providerId: choice.providerId,
-    tools: listed.tools !== false,
-    toolsUnknown: listed.tools === undefined,
+    // Its owner's word, else what was learned on the interface it is called through (providers/store.ts `toolsOf`).
+    tools: toolsOf(listed, provider.protocol) !== false,
+    toolsUnknown: toolsOf(listed, provider.protocol) === undefined,
   };
 }

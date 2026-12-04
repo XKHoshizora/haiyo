@@ -26,8 +26,8 @@ export async function runMigrations(databaseUrl: string, opts: { quiet?: boolean
 /**
  * What a migration's Down removes, in words an operator can weigh before running it (`migrate:down` prints it). Declared for the
  * migrations a deploy may have to take back (ring 1a's three, 074 to 076, deploy together, and 073 under them; 077 and 078, the
- * limits redesign's; 079 and 080, the errands'; and 081, several attachments in one message's); for any other the operator is told to
- * read the file's Down.
+ * limits redesign's; 079 and 080, the errands'; 081, several attachments in one message's; and 083, one provider with several
+ * interfaces); for any other the operator is told to read the file's Down.
  */
 export const DOWN_REMOVES: Readonly<Record<string, string>> = {
   "073_others_columns_and_social_skeleton":
@@ -48,6 +48,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "080's Down drops principals.name_changed_at: when each name was last given or changed is lost, so no name is held back from matching any more. No other row changes. It must be undone before 079 can be.",
   "081_message_files":
     "081's Down drops agent_runs.attachment_coverage (every coverage line: which of an album's files a reply's model looked at, so the asker is no longer told), messages.client_fingerprint (every retry fingerprint: a repeated send key then returns the stored message whatever the retry carries, as before), the table attachment_expiries (every expiry tombstone: a send naming a swept upload is told not_yours instead of expired), and the function message_file_names with its index (search by any file of a message; 007's index for the first file stays). No message changes. Never undo it while messages with several attachments exist: the code before 081's release cannot read them (README, Deployment). It must be undone before 080 can be.",
+  "083_provider_endpoints":
+    "083's Down puts every provider back to one protocol and one URL: its first interface (OpenAI Chat, Responses, Anthropic, Gemini, in that order) at the URL it is called at now (its own address, else the one the main address gives it; an address used as typed is stored without its #, as before 083). It REFUSES, and undoes nothing, while a provider has more than one interface, an interface has an address of its own other than the one the main address gives, or a model has an interface chosen by its owner, a declaration (sources) or something learned on an interface other than its provider's first: to undo anyway, run it with PGOPTIONS='-c app.provider_endpoints_force=on', and then these are lost for good — the other interfaces, every per-model choice made after 083, every declaration, the listing snapshot, and what was learned on other interfaces (whether tools work there, and their token ratios). The rest of what was learned on the first interface goes back where the code before 083 reads it. Stop the instance and its workers first: the code before 083 cannot run on this schema, nor this code on the old one (README, Deployment). It must be undone before 081 can be.",
 };
 
 /**
