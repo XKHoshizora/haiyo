@@ -6,7 +6,7 @@ import { insertMessage, type StoredMessage } from "../messages/model.ts";
 import type { EndedRuns } from "../agents/group-leave.ts";
 import { reach } from "../social/reach.ts";
 import { basisHash, BUILT, extensionsBuilt, lockContacts, lockForPost, lockMemoryOf, queueClamp, type Built } from "./basis.ts";
-import { closeOpenedErrand, markCardPush, republishCards, versionRaised, type DeliverDeps } from "./deliver.ts";
+import { markCardPush, republishCards, versionRaised, type DeliverDeps } from "./deliver.ts";
 import { guardHit, guardState, reveals, type GuardDeps } from "./guard.ts";
 import type { AcceptExtension, AfterCommit, ExtensionCited } from "./seams.ts";
 import { addDelivery, addExtension, endClosed, endErrand, errandOfRun, lockErrand, postExtension, queueTurn, readErrand, settleErrand } from "./store.ts";
@@ -136,21 +136,6 @@ async function stillRunning(t: Tx, runId: string, e: ErrandRow, s: string, revis
   return (live.rowCount ?? 0) > 0;
 }
 
-/**
- * S6 K6: store.ts `settleErrand`'s statement (frozen; the open errand `$1` settled `done`, listening `$2` hours after it opened, `end_seq`
- * frozen at S's last seq, the fuse `$3`, not provisional, everything but a report owed dropped) WITHOUT its card-version raise — for a
- * commit that raised the version already (the extension's post), so the version moves once. The written need: `settleErrand` honouring
- * deliver.ts `versionRaised`, after which this goes.
- */
-const SETTLE_RAISED = `with settled as (
-       update errands set state = 'done', next_side = null, idle_since = null, listening_until = opened_at + make_interval(hours => $2),
-              end_seq = (select coalesce(max(m.seq), 0) from messages m where m.conversation_id = errands.conversation_id),
-              provisional = false, fuse = $3, consulting = null
-        where id = $1 and state = 'open'
-        returning id),
-     owed as (delete from errand_owed o using settled where o.errand_id = settled.id and o.kind not in ('final', 'late'))
-     select id from settled`;
-
 const markRun = (t: Tx, runId: string, reason: "access_ended" | "errand_ended" | "notes_changed") =>
   t.query("update agent_runs set interrupted = coalesce(interrupted, $2) where id = $1", [runId, reason]);
 
@@ -265,14 +250,12 @@ export async function acceptExtension(deps: ExtensionDeps, runId: string, cleane
       // Fix round 1, #2: the switches and X's way to Y, under the locks (as every post of the thread: conversation.ts `errandRefusal`).
       if (!E.enabled || !deps.config.social.enabled || (e.targetOwnerId !== e.ownerId && !E.crossOwner)) {
         await markRun(t, runId, "access_ended");
-        ended = await endErrand(t, e.id, "unavailable", { cause: "switch" });
-        await closeOpenedErrand(t, e.id, { line: null, built });
+        ended = await endErrand(t, e.id, "unavailable", { cause: "switch", built });
         return "ended";
       }
       if ((await reach(t, e.initiatorId, e.targetId, "social", deps.config)) !== "ok") {
         await markRun(t, runId, "access_ended");
-        ended = await endClosed(t, e);
-        await closeOpenedErrand(t, e.id, { line: null, built });
+        ended = await endClosed(t, e, built);
         return "ended";
       }
       // R7x, finding 2 (D6): the basis the run wrote its text against, compared with revision R's as it stands under these locks — moved →
@@ -286,11 +269,9 @@ export async function acceptExtension(deps: ExtensionDeps, runId: string, cleane
             ? "turns"
             : null;
       if (fuse !== null) {
-        const code = fuse === "hours" ? "fuse_hours" : "fuse_turns";
         await markRun(t, runId, "errand_ended");
-        await settleErrand(t, e.id, E.lifetimeHours, { fuse });
-        await addDelivery(t, { errandId: e.id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code });
-        await closeOpenedErrand(t, e.id, { line: code, built });
+        // (I3 step 7: the closing is the base action's — A's line by the fuse, both finals owed, B's line.)
+        await settleErrand(t, e.id, E.lifetimeHours, { fuse, built });
         return "ended";
       }
       if (basisHash(await guardState(t, e.id, revision)) !== basis) return "moved";
@@ -311,10 +292,8 @@ export async function acceptExtension(deps: ExtensionDeps, runId: string, cleane
       const fused = await t.query<{ at: boolean }>("select initiator_fuse >= $2 or target_fuse >= $2 as at from errands where id = $1", [e.id, E.turnsPerSide]);
       if (fused.rows[0]?.at === true) {
         // S6 K6 (S5 re-review #11, S4 #7): one version raise a commit, and only one MOVE — the post raised it (`postExtension`); the settling
-        // is store.ts `settleErrand`'s statement without its own raise (`SETTLE_RAISED`), never a second raise set back.
-        await t.query(SETTLE_RAISED, [e.id, E.lifetimeHours, "turns"]);
-        await addDelivery(t, { errandId: e.id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: "fuse_turns" });
-        await closeOpenedErrand(t, e.id, { line: "fuse_turns", built });
+        // is store.ts `settleErrand` told the version is raised (`raised`), never a second raise set back.
+        await settleErrand(t, e.id, E.lifetimeHours, { fuse: "turns", built, raised: true });
         posted = message;
         return "posted";
       }
@@ -400,9 +379,7 @@ export async function recoverExtension(
  * finals owed, B told `peer_stopped`. What the ending ended, for `AfterCommit`.
  */
 export async function endLostExtension(t: Tx, errandId: string, built: Built): Promise<EndedRuns | null> {
-  const ended = await endErrand(t, errandId, "unavailable", { cause: "lost", side: "initiator" });
-  if (ended !== null) await closeOpenedErrand(t, errandId, { line: "peer_stopped", built });
-  return ended;
+  return endErrand(t, errandId, "unavailable", { cause: "lost", side: "initiator", built });
 }
 
 /** The `AcceptExtension` seam over `deps` (service.ts wires it: a written need of S3). */

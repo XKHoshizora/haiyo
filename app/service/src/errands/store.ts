@@ -726,7 +726,7 @@ export async function settleErrand(
   t: Tx,
   id: string,
   lifetimeHours: number,
-  o: { provisional?: boolean; fuse?: Fuse; built?: Built; targetLine?: TargetLineCode | null } = {},
+  o: { provisional?: boolean; fuse?: Fuse; built?: Built; targetLine?: TargetLineCode | null; raised?: boolean } = {},
 ): Promise<boolean> {
   const { rows } = await t.query(
     // Only a report can still run on a done errand: anything else owed goes with the settling.
@@ -740,7 +740,8 @@ export async function settleErrand(
     [id, lifetimeHours, o.provisional === true, o.fuse ?? null],
   );
   if (rows.length === 0) return false;
-  await bumpVersion(t, id);
+  // (`o.raised`, I3 step 7: the commit raised the card version already — an extension's post — so it moves once.)
+  if (o.raised !== true) await bumpVersion(t, id);
   // I3 step 4 (as `endErrand`): the settling closes the thread — both finals owed, B's line by how it settled (the far fuse, provisionally,
   // or done) unless the caller names it.
   if (o.built) {

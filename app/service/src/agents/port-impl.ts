@@ -114,7 +114,7 @@ import { closingLine, closingOf, endCancelled, fuseMet, pastLifetime, takeFinals
 import { exactTs } from "../memory/write.ts";
 import { guardHit, guardState, reveals, type GuardItem } from "../errands/guard.ts";
 import { stepCovered } from "../errands/limits.ts";
-import { addDelivery, addReport, endClosed, endErrand, endOrHalt, lockErrand, oweFinal, owedSql, readErrand, reportWritten, requeueOnce, takeOwed } from "../errands/store.ts";
+import { addDelivery, addReport, endClosed, endErrand, endOrHalt, lockErrand, owedSql, readErrand, reportWritten, requeueOnce, takeOwed } from "../errands/store.ts";
 import type { Judge } from "../judge/client.ts";
 import { onSnapshot } from "../db.ts";
 import { ownerMayErrand } from "../errands/owners.ts";

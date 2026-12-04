@@ -7,13 +7,13 @@ import type { Db, Tx } from "../db.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../messages/model.ts";
 import { BUILT, clampParams, extensionsBuilt, heldBackSql, queueClamp, type Built, type QueueClamp } from "./basis.ts";
 import { endDeferred, lockForEnding } from "./deferred.ts";
-import { closeOpenedErrand, deliverPending, endingCounted, isEndingLine, m2Wire, republishCards, type DeliverDeps, type TargetLineCode } from "./deliver.ts";
+import { deliverPending, endingCounted, isEndingLine, m2Wire, republishCards, type DeliverDeps, type TargetLineCode } from "./deliver.ts";
 import { closingOf, DERIVES_LATER, fuseMet, refuseReports, reportsBuilt, settleAtPost, takeTargetReport } from "./engine.ts";
 import { endLostExtension, EXTENSION_RETRY, recoverExtension } from "./extension.ts";
 import { CONSULTS_LIMIT } from "./route.ts";
 import type { AfterCommit } from "./seams.ts";
-import { addDelivery, bindTargetReports, endErrand, lockErrand, oweFinal, owedSql, requeueOnce, settleErrand, takeOwed } from "./store.ts";
-import type { EndCause, EndReason, ErrandRow, Fuse, LineCode, QueuedTurn, Side } from "./types.ts";
+import { addDelivery, bindTargetReports, endErrand, lockErrand, owedSql, requeueOnce, settleErrand, takeOwed } from "./store.ts";
+import type { EndCause, EndReason, ErrandRow, Fuse, QueuedTurn, Side } from "./types.ts";
 
 /**
  * Errands (托办), lane A, A12: the sweep's row conditions (docs/design/2026-11-28-errands-plan.md, A12 and its added sentences; fix round
@@ -777,8 +777,7 @@ async function dueTurnsBuilt(deps: SweepDeps, swept: Swept): Promise<void> {
       if (side === null) return settled({ b: "done_b" }, "stranded");
       const queued = await requeueOnce(t, e.id, side, side === "target" ? "answer" : "step", clampOf(deps));
       if (queued !== "spent") return queued;
-      ended = await endErrand(t, e.id, "unavailable", { cause: "lost", side });
-      await closeOpenedErrand(t, e.id, { line: side === "target" ? "stopped_b" : "peer_stopped", built });
+      ended = await endErrand(t, e.id, "unavailable", { cause: "lost", side, built });
       finals = await takeFinals(t, deps, e);
       return "spent" as const;
     });
