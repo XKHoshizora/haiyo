@@ -559,7 +559,7 @@ async function runAccess(t: Tx, agent: AgentRow, state: Pick<RunState, "caller_i
 
 /** An errand's answer refused at admission by its asker's numbers (`askerAdmissible`; plan B6a). */
 class AskerRefused extends Error {
-  constructor(readonly refused: "asker_share" | "asker_turns") {
+  constructor(readonly refused: "asker_share") {
     super(`errand turn refused at admission: ${refused}`);
   }
 }
@@ -610,7 +610,7 @@ interface StepPending {
   conversationId: string;
   /** X (its name and persona are read again in the snapshot, with the input: fix round 1, finding 5). */
   agent: AgentRow;
-  /** R6 (D11): the errand's four names as it froze them (082's columns; none before they are written), for the web search's guard. */
+  /** R6 (D11): the errand's four names as it froze them (084's columns; none before they are written), for the web search's guard. */
   names: readonly string[];
   /**
    * Milestone 2, R7 (D7): the run is X's EXTENSION at revision R + 1 — `revision` is then R, what everything is read at (`loadExtension`),
@@ -779,7 +779,7 @@ async function lockErrandOf(t: Tx, runId: string, errandId?: string | null): Pro
  */
 /**
  * Errands (fix round 2, ruling 5): a column of the end's own `update agent_runs as r … returning` — whether an opening (or its rewrite) is
- * owed of the run's Agent in the run's conversation, A's own (082: an `errand_owed` row; at milestone 1 an initiator owes one thing at a
+ * owed of the run's Agent in the run's conversation, A's own (084: an `errand_owed` row; at milestone 1 an initiator owes one thing at a
  * time, so it is what it owes). Read only while errands are on.
  */
 const OWED_HERE =
@@ -1884,7 +1884,7 @@ export class DbAgentPort implements AgentPort {
           else log.info({ metric: "others_limit_refused", at: "admission" }, "errand report: its owner's number for others' use is reached; no summary for B");
           return { end: ENDED_AT_ADMISSION, recordedEnd: await this.endHere(t, run, { status: "failed", error: "no_quota" }) };
         }
-        // An errand's turn refused at admission (B6a): its owner's number (`others_limit`) or its asker's (`asker_share`, `asker_turns`)
+        // An errand's turn refused at admission (B6a): its owner's number (`others_limit`) or its asker's share (`asker_share`)
         // ends the errand `unavailable` on the target's side in THIS transaction — no call, nothing held, no refusal on anyone's message,
         // nothing of the cause to the asker — and the run with it (its mark, `errand_ended`); what that ended goes on after commit.
         const cause = errand === null ? null : err instanceof AskerRefused ? err.refused : err instanceof OthersLimit && state.errand_id !== null ? ("others_limit" as const) : null;
@@ -2624,7 +2624,7 @@ export class DbAgentPort implements AgentPort {
       // transaction): a FINAL written changes its side's card — the summary no longer `running`, B's `endReport` — so a copy read during
       // the owner's paid retry can never replace the finished card. Lifted only (two statements; none clamped).
       if (byObligation && added !== null && r.errand_report === "final") await bumpCard(t, e.id, this.deps.built);
-      // R1S (migration 082's trigger: a report obligation ends only by its report or a told refusal): once reports go by obligation a ticket
+      // R1S (migration 084's trigger: a report obligation ends only by its report or a told refusal): once reports go by obligation a ticket
       // never takes its row (store.ts `takeOwed`). R2 fix round 2, F1: the post does NOT discharge it — the report reaches its owner through
       // the outbox, and a pending outbox row is no evidence that they were told. The post NAMES its report on the obligation (`report_id`:
       // this one, with its delivery to its owner, whose endpoint reaches the obligation's — checked by the trigger), which binds the

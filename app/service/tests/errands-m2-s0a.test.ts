@@ -28,11 +28,11 @@ import {
 import type { LineCode } from "../src/errands/types.ts";
 import { insertMessage, type SystemEvent } from "../src/messages/model.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
-import { seedErrand, setOwed, type SeededErrand } from "./helpers/errands.ts";
+import { CLAMPED, M1_QUEUE, seedErrand, setOwed, type SeededErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 
 /**
- * Errands milestone 2, S0a (docs/design/2026-12-01-errands-m2-plan.md, §3): the store over migration 082's shape — what an errand owes as
+ * Errands milestone 2, S0a (docs/design/2026-12-01-errands-m2-plan.md, §3): the store over migration 084's shape — what an errand owes as
  * rows (milestone 1's one-a-side rule kept), the card version and the four names as columns, a report's endpoint on its row, the frozen
  * endpoint of an ending, the counters, the owner's summary and the extension rows — and the 14 new line codes with their pins. Behaviour,
  * read back from the database; milestone 1's own suites show nothing else changed.
@@ -56,7 +56,7 @@ async function say(s: SeededErrand, sender: string, n = 1): Promise<number> {
 }
 const owedKinds = async (id: string) => (await oweds(db, id)).map((o) => `${o.side}:${o.kind}`);
 /**
- * R1S (migration 082's trigger: a report obligation ends only by its report or a told refusal): a `line` delivery telling `side`'s owner —
+ * R1S (migration 084's trigger: a report obligation ends only by its report or a told refusal): a `line` delivery telling `side`'s owner —
  * what a refusal names (`refuseOwed`'s `lineId`). Its id.
  */
 // (R2, carried C1: `refuseOwed` writes the line itself, FOR the obligation it refuses — the test names only its code.)
@@ -100,12 +100,12 @@ describe("the 14 new line codes (§4)", () => {
     expect(loadConfig({ ...base, ERRANDS: '{"turnsPerSide":20}' }).errands.turnsPerSide).toBe(20);
     expect(() => loadConfig({ ...base, ERRANDS: '{"turnsPerSide":21}' })).toThrow(/ERRANDS/);
     expect(ERRAND_LINES.fuse_turns).toContain("已经来回谈了 20 轮");
-    // Before the flip: one turn a side, every routing threshold closed, the grace 2.
-    expect(E).toMatchObject({ turnsPerSide: 1, routeReplyAt: null, routeReplyNoAt: null, routeOwnerAt: null, routeDoneAt: null, routeCirclesAt: null, consultsAt: null, routeGrace: 2 });
+    // I3's flip shipped them (was: one turn a side, every routing threshold closed): 20 a side, J1's tuning half, the grace 2.
+    expect(E).toMatchObject({ turnsPerSide: 20, routeReplyAt: 0.85, routeReplyNoAt: 0.7, routeOwnerAt: 0.05, routeDoneAt: 0.3, routeCirclesAt: 0.25, consultsAt: 0.85, routeGrace: 2 });
   });
 });
 
-describe("the row (082's columns)", () => {
+describe("the row (084's columns)", () => {
   test("a new errand: version 0, no names, every counter 0, nobody consulted, no fuse, not provisional, no endpoint", async () => {
     const s = await seedErrand(app, { a, b, state: "open" });
     expect(s.errand).toMatchObject({
@@ -175,7 +175,8 @@ describe("what an errand owes (errand_owed)", () => {
     const last = await say(s, s.y, 3);
     await tx((t) => owe(t, id, "initiator", "final"));
     await tx((t) => owe(t, id, "initiator", "late", { keep: true }));
-    const first = await tx((t) => takeOwed(t, { agentId: s.x, conversationId: s.s! }));
+    // (Milestone 1's take, the clamp named since I3's flip: the row taken with its ticket.)
+    const first = await tx((t) => takeOwed(t, { agentId: s.x, conversationId: s.s! }, M1_QUEUE));
     expect(first?.errand.step).toBe("final");
     expect(await owedKinds(id)).toEqual(["initiator:late"]);
     const covers = async (runId: string) => Number((await db.query<{ c: string }>("select covers_seq::text as c from agent_runs where id = $1", [runId])).rows[0]!.c);
@@ -465,7 +466,7 @@ describe("fix round 1, finding 4: a refused final is kept, never run by the swee
     expect(await tx(async (t) => refuseOwed(t, run, await told(s, "initiator")))).toBe(true);
     await tx((t) => owe(t, id, "initiator", "late", { keep: true }));
     expect((await readErrand(db, id))!.initiatorOwed).toBe("late");
-    expect((await tx((t) => takeOwed(t, { agentId: s.x, conversationId: s.s! })))?.errand.step).toBe("late");
+    expect((await tx((t) => takeOwed(t, { agentId: s.x, conversationId: s.s! }, M1_QUEUE)))?.errand.step).toBe("late");
     expect(await owedKinds(id)).toEqual(["initiator:final"]);
   });
 });

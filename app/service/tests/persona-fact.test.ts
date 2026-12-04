@@ -332,9 +332,9 @@ describe("the persona aid's worker", () => {
 
   it("the site's half: at half of memory's share of the site's day nothing more is asked, the version stays read (fix 1, F1)", async () => {
     await clearBacklog();
-    // judgeShare 0.5 of dailyLimit 20 000: memory stops at 10 000, the persona aid at half of that.
+    // judgeShare 0.25 (I3's flip; 0.5 before) of this file's dailyLimit 20 000: memory stops at 5 000, the persona aid at half of that.
     const half = (app.deps.config.memory.judgeShare * JUDGE.dailyLimit) / 2;
-    expect(half).toBe(5000);
+    expect(half).toBe(2500);
     const w = await world(`${FACT}${FACT2}`);
     await setSiteUsed(half - 1);
     judge.answer(scoring({ [FACT]: 0.9 }));

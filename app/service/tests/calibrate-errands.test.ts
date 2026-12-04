@@ -840,9 +840,12 @@ describe("calibrate-errands --check", () => {
     expect(unrecorded.out).toContain("[threshold] config.ts 的 routeReplyAt 默认值是 0.73");
     expect(unrecorded.out).toContain("（ROUTE，hash ");
     expect(unrecorded.status).toBe(1);
-    // The real config.ts: its four measured thresholds are read from the schema and compared with calibration.md.
+    // The real config.ts: its ten measured thresholds (the routing six since I3's flip) are read from the schema and compared with
+    // calibration.md.
     const real = run(join(SERVICE, "..", ".."), "--check");
-    expect(real.out, real.out).toContain("[threshold] config.ts 设定了 intentAt, typedAt, namedAt, revealsAt。");
+    expect(real.out, real.out).toContain(
+      "[threshold] config.ts 设定了 intentAt, typedAt, namedAt, revealsAt, routeReplyAt, routeReplyNoAt, routeOwnerAt, routeDoneAt, routeCirclesAt, consultsAt。",
+    );
     expect(real.status, real.out).toBe(0);
   });
 });

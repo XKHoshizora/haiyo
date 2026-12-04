@@ -33,10 +33,10 @@ const P = 1_000_000n;
  */
 const RING = ["074_others_step_l", "075_agent_social_access", "076_others_reasoning", "077_call_refusals", "078_deferred_calls"];
 /**
- * The migrations applied after the ring's — the errands' two (079, 080), several attachments (081) and the errands' milestone 2 (082): taken
- * back first (082, then 081, then 080, then 079) before any of the ring's can be.
+ * The migrations applied after the ring's — the errands' two (079, 080), several attachments (081) and the errands' milestone 2 (084): taken
+ * back first (084, then 081, then 080, then 079) before any of the ring's can be.
  */
-const AFTER = ["079_errands", "080_name_changed_at", "081_message_files", "082_errands_m2"];
+const AFTER = ["079_errands", "080_name_changed_at", "081_message_files", "084_errands_m2"];
 /** The last migration applied: the end of `AFTER`. */
 const TIP = AFTER.at(-1)!;
 /** The chain this file checks, from the ring's first to the tip: its length is the tail of `applied()` compared. */
@@ -44,7 +44,7 @@ const CHAIN = [...RING, ...AFTER];
 async function undoAfter(): Promise<void> {
   for (const name of [...AFTER].reverse()) await undoMigration(url, name, sure);
 }
-/** Whether 079's table, 080's column, 081's table and 082's table are there: [errands, principals.name_changed_at, attachment_expiries, errand_owed]. */
+/** Whether 079's table, 080's column, 081's table and 084's table are there: [errands, principals.name_changed_at, attachment_expiries, errand_owed]. */
 const afterThere = async () => [
   (await db.query<{ t: string | null }>("select to_regclass('public.errands')::text as t")).rows[0]!.t !== null,
   (await db.query("select 1 from information_schema.columns where table_name = 'principals' and column_name = 'name_changed_at'")).rowCount === 1,

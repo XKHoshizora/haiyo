@@ -15,7 +15,7 @@ import type { ModelCall, ModelGateway } from "../src/models/gateway.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { CLAMPED, seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
@@ -35,7 +35,6 @@ const { app, db } = useApp({
 });
 
 const LIFTED: Built = { steps: true, extensions: true };
-const CLAMPED: Built = { steps: false, extensions: false };
 const LIFT20: QueueClamp = { built: LIFTED, turnsPerSide: 20 };
 const JUDGE = { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 500, dailyLimit: 100_000 };
 
@@ -140,7 +139,7 @@ async function answerDue(tag: string): Promise<Thread> {
 }
 
 const LISTED = "列出笔记主人下月去成都出差";
-/** X's lifted step queued, turn 2, at revision 1, a note listed `use` at 1; the errand's four names frozen (082's columns). */
+/** X's lifted step queued, turn 2, at revision 1, a note listed `use` at 1; the errand's four names frozen (084's columns). */
 async function stepDue(tag: string): Promise<Thread> {
   const e = await thread(tag, "initiator");
   const id = e.errand.id;

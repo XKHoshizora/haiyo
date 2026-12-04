@@ -99,7 +99,7 @@ const BY_CASCADE: ReadonlySet<string> = new Set(["errand_obligations"]);
 
 /**
  * Empties every table but the migrations' by DELETE, children first (`tablesChildrenFirst`), and restarts every sequence — in ONE
- * statement (several in one simple query), in one transaction. Not TRUNCATE (R2 fix round 2, F1): migration 082 refuses every TRUNCATE
+ * statement (several in one simple query), in one transaction. Not TRUNCATE (R2 fix round 2, F1): migration 084 refuses every TRUNCATE
  * that reaches `errand_owed` — and a TRUNCATE of `errands`, `errand_reports`, `errand_deliveries` or any table they reference reaches it by
  * its cascade. A report obligation (`errand_obligations`) is refused its own DELETE too ("a report obligation ends only by its report or
  * a told refusal") but for its errand's cascade (R2S D5): the clean-up deletes no obligation itself and sets no trigger aside — it deletes
@@ -309,7 +309,9 @@ export function useApp(
     // names AGENTS or its config `agents`: a test that scripts a failure sees the failure.
     const config = env?.AGENTS !== undefined || configured?.agents !== undefined ? swept : { ...swept, agents: { autoRetryDelaysMs: [] } };
     database = createDb(config.databaseUrl, { statementTimeoutMs: config.dbStatementTimeoutMs, acquireTimeoutMs: config.dbAcquireTimeoutMs });
-    instance = await buildApp({ config, db: database, ...overrides }, options);
+    // (I3's flip: a file's `errandsBuilt` is the whole app's world — the app's `built` too, which the social routes' endings and recovery
+    // read — unless the file gives `built` itself; one built for the errands and another for the routes would end nothing either way.)
+    instance = await buildApp({ config, db: database, ...(errandsBuilt && overrides.built === undefined ? { built: errandsBuilt } : {}), ...overrides }, options);
     await instance.ready();
   });
 

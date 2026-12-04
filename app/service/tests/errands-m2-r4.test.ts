@@ -16,7 +16,7 @@ import { addExtension, addReport, countRoute, owe, oweds, passExtension, postExt
 import { insertMessage } from "../src/messages/model.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { CLAMPED, seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -37,7 +37,6 @@ const { app, db } = useApp({
 });
 
 const LIFTED: Built = { steps: true, extensions: true };
-const CLAMPED: Built = { steps: false, extensions: false };
 const LIFT20: QueueClamp = { built: LIFTED, turnsPerSide: 20 };
 
 const config = (over: Partial<Config["errands"]> = {}): Config => ({
@@ -519,7 +518,7 @@ describe("K1 (R3 finding 1): the worker's post is routed (lifted)", () => {
   });
 
   test("clamped (milestone 1): a route the seam would give changes nothing — settled at the cap of 1, no counter, no line, no thread log", async () => {
-    const th = await answerQueued("k1m1", { queue: { turnsPerSide: 1 } });
+    const th = await answerQueued("k1m1", { queue: { built: CLAMPED, turnsPerSide: 1 } });
     const r = rig(async () => ({ outcome: "owner", consults: true }), CLAMPED);
     r.gateway.reply(ANSWER);
     expect(await r.worker.runOnce()).toBe(true);
@@ -724,7 +723,7 @@ describe("R4 (D10): an owner's message in an open thread (lifted)", () => {
     await db.tx((t) => owe(t, under.errand.id, "initiator", "step", { keep: true, ...LIFT20 }));
 
     // Clamped (milestone 1): the catch-all reads nothing — the thread at the fuse stays as it is.
-    expect((await sweep({ db, config: config(), log, notesPass: () => {}, post: async () => {} })).settled).toBe(0);
+    expect((await sweep({ db, config: config(), log, built: CLAMPED, notesPass: () => {}, post: async () => {} })).settled).toBe(0);
     expect((await errandOf(e.errand.id)).state).toBe("open");
     const swept = await sweep({ db, config: config(), log, built: LIFTED, notesPass: () => {}, post: async () => {} });
     expect(swept.settled).toBe(1);
@@ -796,7 +795,7 @@ describe("R4 (D10): an owner's message in an open thread (lifted)", () => {
   });
 
   test("clamped (milestone 1): an owner's message in an open thread counts and resets nothing — the interjection as before (Y's queued answer cancelled and owed again, free)", async () => {
-    const th = await answerQueued("d10m1", { set: { unsure_run: 1, target_consults: 1 }, queue: { turnsPerSide: 1 } });
+    const th = await answerQueued("d10m1", { set: { unsure_run: 1, target_consults: 1 }, queue: { built: CLAMPED, turnsPerSide: 1 } });
     await ownerSays(th.s, th.b, "我来说。", "d10m1-b", CLAMPED);
     const e = await errandOf(th.errand.id);
     expect(counts(e)).toEqual({ turns: [1, 0], fuse: [1, 0], next: "target", unsure: 1, consults: [0, 1], consulting: null });

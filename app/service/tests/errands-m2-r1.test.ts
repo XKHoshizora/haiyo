@@ -18,7 +18,7 @@ import { sweep } from "../src/errands/sweep.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { seedErrand, setOwed, type SeededErrand } from "./helpers/errands.ts";
+import { CLAMPED, M1_QUEUE, seedErrand, setOwed, type SeededErrand } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
@@ -35,7 +35,6 @@ const { app, db } = useApp({
 });
 
 const LIFTED: Built = { steps: true, extensions: true };
-const CLAMPED: Built = { steps: false, extensions: false };
 const LIFT20: QueueClamp = { built: LIFTED, turnsPerSide: 20 };
 
 const config = (over: Partial<Config["errands"]> = {}): Config => ({
@@ -358,7 +357,7 @@ describe("R1: X's final by obligation (lifted)", () => {
     const q = await db.tx(async (t) => {
       await lockConversation(t, t0.s);
       await endErrand(t, t0.errand.id, "cancelled", { by: t0.a.id });
-      return oweFinals(t, t0.errand.id, {});
+      return oweFinals(t, t0.errand.id, M1_QUEUE);
     });
     expect(q).toBe(null);
     expect(await oweds(db, t0.errand.id)).toEqual([]);
@@ -417,7 +416,7 @@ describe("R1: a final the owner's points cannot pay (D12; lifted)", () => {
     await db.tx(async (t) => {
       await lockConversation(t, t0.s);
       await settleErrand(t, t0.errand.id, 72);
-      await queueTurn(t, t0.errand.id, "initiator", "final");
+      await queueTurn(t, t0.errand.id, "initiator", "final", M1_QUEUE);
     });
     await withModel([t0.x], PAID);
     const r = rig(CLAMPED);
@@ -461,7 +460,7 @@ describe("R1: late per obligation (lifted)", () => {
     await db.tx(async (t) => {
       await lockConversation(t, t0.s);
       await settleErrand(t, t0.errand.id, 72);
-      await queueTurn(t, t0.errand.id, "initiator", "final");
+      await queueTurn(t, t0.errand.id, "initiator", "final", M1_QUEUE);
     });
     const r = rig(CLAMPED, config({ stepThreadWeight: 22 }));
     r.gateway.reply("对方说周六可以。");
@@ -469,7 +468,7 @@ describe("R1: late per obligation (lifted)", () => {
     for (const [i, line] of LINES.slice(1, 5).entries()) await say(t0.s, i % 2 === 0 ? t0.b.id : t0.y, line, `lateC-${i}`);
     await db.tx(async (t) => {
       await lockConversation(t, t0.s);
-      await queueTurn(t, t0.errand.id, "initiator", "late");
+      await queueTurn(t, t0.errand.id, "initiator", "late", M1_QUEUE);
     });
     r.gateway.reply("后来一");
     r.gateway.reply("后来二");
@@ -524,7 +523,7 @@ describe("R1 fix round 1 (the task review's findings; lifted unless said)", () =
     await say(t0.s, t0.b.id, "其实周日更好。", "f2-after");
     await db.tx(async (t) => {
       await lockConversation(t, t0.s);
-      await queueTurn(t, t0.errand.id, "initiator", "final");
+      await queueTurn(t, t0.errand.id, "initiator", "final", M1_QUEUE);
     });
     const r = rig(LIFTED);
     r.gateway.reply("对方说周六可以。");
@@ -666,7 +665,7 @@ describe("R1 fix round 1 (the task review's findings; lifted unless said)", () =
   });
 
   test("#6: a late message past `lateReports` says `late_spent` to A once (lifted); clamped, nothing (milestone 1)", async () => {
-    for (const [tag, clamp] of [["f6L", LIFT20], ["f6C", {}]] as const) {
+    for (const [tag, clamp] of [["f6L", LIFT20], ["f6C", M1_QUEUE]] as const) {
       const t0 = await thread(tag);
       await db.tx(async (t) => {
         await lockConversation(t, t0.s);
@@ -741,7 +740,7 @@ describe("R1 fix round 1 (the task review's findings; lifted unless said)", () =
     await db.tx(async (t) => {
       await lockConversation(t, t0.s);
       await settleErrand(t, t0.errand.id, 72);
-      await queueTurn(t, t0.errand.id, "initiator", "final");
+      await queueTurn(t, t0.errand.id, "initiator", "final", M1_QUEUE);
     });
     const r = rig(CLAMPED);
     r.gateway.reply("对方说周六可以。");
@@ -1422,7 +1421,7 @@ describe("R1S S5: the lock-order oracle, extended — switch-off cancellation an
         await db.tx(async (t) => {
           await lockConversation(t, t0.s);
           await settleErrand(t, t0.errand.id, 72);
-          await queueTurn(t, t0.errand.id, "initiator", "final");
+          await queueTurn(t, t0.errand.id, "initiator", "final", M1_QUEUE);
         });
       const off = { ...config(), errands: { ...config().errands, enabled: false } };
       const into: Seen[][] = [];
@@ -2095,7 +2094,7 @@ describe("R2S D3: when the access ends, a report awaiting delivery keeps the lis
     await dropQueued(t0.errand.id);
   });
 
-  // FAILS until the written need W7 of the R3 report lands (a frozen S seq at the held cutoff — a column, 082 — read by loaders.ts
+  // FAILS until the written need W7 of the R3 report lands (a frozen S seq at the held cutoff — a column, 084 — read by loaders.ts
   // `unreportedSpeech`; neither is this row's): B's words, from a transaction begun before the cutoff, are written after it and still owed.
   test.fails("R3 fix round 1, finding 7 [D3]: the reverse order — B's transaction BEGINS before the access ends, the closing transaction commits, and only then does B write; those words came after the cutoff and owe nothing", async () => {
     const t0 = await thread("k3rev");
@@ -2227,7 +2226,7 @@ describe("R3, carried K1 [D1]: a legacy report row with no endpoint is bound bef
         await lockConversation(t, t0.s);
         await settleErrand(t, t0.errand.id, 72);
       });
-      // A row as 082's Up writes it from milestone 1's marker: no endpoint, so no key and no trigger of the table's.
+      // A row as 084's Up writes it from milestone 1's marker: no endpoint, so no key and no trigger of the table's.
       await db.query("insert into errand_owed (errand_id, side, kind, revision) select id, 'initiator', $2, revision from errands where id = $1", [t0.errand.id, kind]);
       const q = await db.tx(async (t) => {
         await lockConversation(t, t0.s);
@@ -2272,7 +2271,7 @@ describe("R3, carried K1 [D1]: a legacy report row with no endpoint is bound bef
     await dropQueued(t0.errand.id);
   });
 
-  test("R3 fix round 1, finding 2 (why 082's Up does not bind): a final bound to its endpoint is refused by the shipped (clamped) ticket — milestone 1's own `takeOwed` deletes what it takes, which the table refuses for a bound row; the unbound marker goes as milestone 1 takes it", async () => {
+  test("R3 fix round 1, finding 2 (why 084's Up does not bind): a final bound to its endpoint is refused by the shipped (clamped) ticket — milestone 1's own `takeOwed` deletes what it takes, which the table refuses for a bound row; the unbound marker goes as milestone 1 takes it", async () => {
     const t0 = await thread("k1up");
     await db.tx(async (t) => {
       await lockConversation(t, t0.s);

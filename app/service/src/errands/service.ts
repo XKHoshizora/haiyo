@@ -6,11 +6,12 @@ import type { Built } from "./basis.ts";
 import { endDeferred } from "./deferred.ts";
 import { deliver, republishCards, type DeliverDeps } from "./deliver.ts";
 import { reportsBuilt, runEnded } from "./engine.ts";
+import { acceptExtension } from "./extension.ts";
 import { createGuardText } from "./guard.ts";
 import { askerAdmissible } from "./limits.ts";
 import { startNotesPass } from "./notes.ts";
 import { acceptOpening, postOpening, withdraw, type PostDeps, type PostOutcome } from "./opening.ts";
-import { askRouteNotBuilt, createRouteChecks } from "./route.ts";
+import { createAskRoute, createRouteChecks } from "./route.ts";
 import { errandsNotBuilt, type AskRoute, type ErrandsDeps } from "./seams.ts";
 import { sweep } from "./sweep.ts";
 import type { QueuedTurn } from "./types.ts";
@@ -36,7 +37,7 @@ export type ErrandsServiceDeps = Omit<AskToolDeps, "started" | "push"> & {
   now?: () => number;
   /** Milestone 2, S0b (basis.ts): what is built — default the constants, which app.ts passes; the sweep queues under its clamp. */
   built?: Built;
-  /** Milestone 2, S1: J1's routing judgement (`AskRoute`); until it lands, `askRouteNotBuilt` (no answer: every routing unsure). */
+  /** Milestone 2, S1: the routing judgement (`AskRoute`); default J1's `createAskRoute` over the service's judge (tests give a double). */
   askRoute?: AskRoute;
 };
 
@@ -126,10 +127,18 @@ export function createErrands(deps: ErrandsServiceDeps): Errands {
     // (Assigned whole: the seam's `o` — an answer, or B9y's report — reaches it.)
     askerAdmissible,
     guardText: createGuardText(deps),
+    // Milestone 2, S3 (I3's flip): X's extension, posted under the same guard as the opening.
+    acceptExtension: (runId, cleanedText, cited) =>
+      acceptExtension(
+        { ...deps, afterCommit, ...(deps.conversations ? { conversations: deps.conversations } : {}), ...(deps.realtime ? { realtime: deps.realtime } : {}), ...(deps.built ? { built: deps.built } : {}) },
+        runId,
+        cleanedText,
+        cited,
+      ),
     acceptOpening: (runId, cleanedText) => acceptOpening({ ...deps, afterCommit, held, now, ...(deps.realtime ? { realtime: deps.realtime } : {}) }, runId, cleanedText),
     afterCommit,
     // Milestone 2, S1 (D2): a post's routing, for R3's post; over J1's judgement when given.
-    routeChecks: createRouteChecks({ db: deps.db, config: deps.config, log: deps.log, askRoute: deps.askRoute ?? askRouteNotBuilt }),
+    routeChecks: createRouteChecks({ db: deps.db, config: deps.config, log: deps.log, askRoute: deps.askRoute ?? createAskRoute(deps) }),
     withdraw: (errandId, byId) => withdraw(postDeps, errandId, byId),
     idle: async () => {
       while (pending.size > 0) await Promise.allSettled([...pending]);

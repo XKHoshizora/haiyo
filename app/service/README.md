@@ -255,8 +255,8 @@ request is refused),
 `ERRANDS` (the switches and numbers of errands, 托办, JSON, every field optional; Agent social, Errands: `enabled` and `crossOwner`
 (booleans, default `true`, the owner's ruling of 2026-11-29; `crossOwner`, when absent, follows `enabled`, and is taken only with it),
 `onlyOwners` (empty: every owner), every count, share, weight and threshold listed there with its default and range; any other key, a
-value out of range, `crossOwner: true` with `enabled: false`, `judgeShare` with `MEMORY`'s over 1, or `waitsNoAt` above `waitsYesAt`
-stops the start; unset: ON for every owner (with `SOCIAL.enabled` on too); `{"enabled": false}` turns it off, and nothing of errands is
+value out of range, `crossOwner: true` with `enabled: false`, `judgeShare` with `MEMORY`'s over 1, `routeReplyNoAt` not below
+`routeReplyAt`, or a removed key (`askerTurnsPerDay`, `waitsYesAt`, `waitsNoAt`, `settledYesAt`) stops the start; unset: ON for every owner (with `SOCIAL.enabled` on too); `{"enabled": false}` turns it off, and nothing of errands is
 then reachable),
 `AGENTS` (how a reply that failed for a passing reason is tried again by the system, JSON, every field optional;
 Replies, Automatic retry: `autoRetryDelaysMs` (the waits before each automatic retry of one original call, in ms; at
@@ -450,8 +450,8 @@ copy of the production database (restore a backup, run `migrate`, measure) — t
 messages, and that time is the outage. (Written by T0 of the several-attachments lane; T1, which owns this README for that
 lane, keeps this paragraph.)
 
-**Migration 082 (errands, milestone 2, step 0): stop, migrate, start; and its take-back.** Stop the single instance AND its
-workers before it (stop → migrate → start the new binary): the code before 082 reads and writes the two owed markers it drops,
+**Migration 084 (errands, milestone 2, step 0): stop, migrate, start; and its take-back.** Stop the single instance AND its
+workers before it (stop → migrate → start the new binary): the code before 084 reads and writes the two owed markers it drops,
 so no two binaries ever run on one schema. Its Down is the take-back, and it REFUSES unless the rollback can lose or change no
 owed work: it goes through only when every errand is in a state milestone 1 could have produced AND no errand work is in flight.
 It refuses, saying how many errands (never a row's contents), while ANY errand run is queued or under way — admitted or not,
@@ -460,7 +460,7 @@ interrupted or not (a final frozen at a settling's endpoint, or one queued with 
 or one with a fixed endpoint, a refusal, a try or another revision; an extension not posted; a report whose recorded endpoint
 differs from the one its run gives; an open thread past one turn a side; consulting, a fuse's or a provisional settling, or
 routing counted; a delivery number above 32767 (`DOWN_REMOVES`, `migrate:down` prints it). **To roll back: finish or end the
-in-flight errands, stop the instance, then roll back** (`node dist/cli.js migrate:down --name 082_errands_m2
+in-flight errands, stop the instance, then roll back** (`node dist/cli.js migrate:down --name 084_errands_m2
 --i-understand-this-deletes-data --in-production`), and start the old binary. A refused Down changes nothing.
 
 **Rehearse before the deploy**, against the site's database, from where the take-back would be run:
@@ -577,7 +577,7 @@ headers (cookies) are never logged.
 `vitest` global setup runs the migrations once on `TEST_DATABASE_URL`. `useApp()` in
 `tests/helpers/harness.ts` builds the app once per file (without an answer floor unless the file asks for one,
 `tests/answer-floor.test.ts`) and empties every table except `pgmigrations` before each test — by DELETE, children before the
-tables they reference, and its sequences restarted, in one statement (migration 082 refuses any TRUNCATE that reaches
+tables they reference, and its sequences restarted, in one statement (migration 084 refuses any TRUNCATE that reaches
 `errand_obligations`, and any DELETE of a report obligation but its errand's cascade; the clean-up deletes no obligation itself and
 sets no trigger aside: the obligations go with the errands it deletes). Its `env` is also put
 in `process.env` while the file runs (a site model's key is read from there when called). Test files run
@@ -3564,7 +3564,9 @@ answered again; lowered to it or below, refused. Limit: 30 a minute, shared only
 Errands (托办; docs/design/2026-11-28-errands-v2-design.md, docs/design/2026-11-28-errands-plan.md): in their own conversation with
 their Agent X, an owner A tells X to go and talk something over with another Agent Y (someone else's, or one of A's own); A sees the
 opening whole before it leaves, the two Agents exchange a bounded thread, and each reports to its own owner. Milestone 1 ("one exchange")
-is built (src/errands/, migrations 079 and 080) and ON by default, for every owner (the owner's ruling of 2026-11-29: `ERRANDS` unset is
+and milestone 2 (docs/design/2026-12-01-errands-m2-plan.md: a thread of up to `turnsPerSide` messages a side, routed after each post by
+the judgement model, owners consulted, extensions, each owner's final report; migration 084) are built (src/errands/, migrations 079, 080
+and 084) and ON by default, for every owner (the owner's ruling of 2026-11-29: `ERRANDS` unset is
 both switches on, `onlyOwners` empty, the measured thresholds below); it needs Agent social on as well (`SOCIAL.enabled`). The operator
 turns it off with `ERRANDS` `{"enabled": false}`: then nothing of it is reachable — the Agent is never offered `ask_agent`, each route below
 answers 404 to everyone signed in, nothing leaves the outbox, and no statement or lock is added to work that is not an errand's; the
@@ -3589,13 +3591,13 @@ so that nothing of an unsent errand shows on the other side.
 - `onlyOwners` (`[]`; at most 100 principal uuids): the owners errands are for — only a listed owner may start one, and an Agent of an
   unlisted owner is never selected as the recipient (its name still counts as a name typed: a turn naming it asks back); empty (the
   default): every owner, nobody excluded.
-- `turnsPerSide` (1; 1–20): messages a side, at most, in one thread.
+- `turnsPerSide` (20; 1–20): messages a side, at most, in one thread — the far fuse (a thread at it settles; milestone 1 shipped 1).
 - `lifetimeHours` (72; 1–720): how long a thread lives.
 - `extensions` (2; 0–20): how often the owner may add to a thread under way.
 - `threadsPerDay` (50; 1–1000), `threadsPerTargetOwnerDay` (20; 1–1000): threads of one owner's that reached `open` in a site day, in
   all and toward one other owner's Agents; one more is refused.
-- `askerTurnsPerDay` (8; 1–1000): answers the other owner B's Agents may run in a site day for errands one asking owner A started
-  (admitted `answer` runs); one more ends the errand.
+- (`askerTurnsPerDay` was removed with milestone 2: B's side is bounded by the share below and the far fuse, not by a count of answers;
+  any value of it stops the start, naming it.)
 - `askerShare` (0.5; 0–1), `askerTurnShare` (0.85; 0–1): the share of B's own daily number for others' use (300 when B set none) that
   the points of A's errands may take in a site day, and the part of that share answers may take (a report may use the whole share).
 - `notesUse` (8; 0–50), `notesNamed` (3; 0–20), `notesRelated` (5; 0–20): notes the notes pass may select to use, as named, as related.
@@ -3603,7 +3605,7 @@ so that nothing of an unsent errand shows on the other side.
 - `notesPerCall` (20; 1–100), `notesCalls` (6; 1–50), `revealsCalls` (15; 1–100): notes per judge call, judge calls of a notes pass and of the reveals check.
 - `openingWeight` (4000; 1–200 000), `ownWordSearches` (3; 0–10), `openingOutputTokens` (800; 1–100 000): the opening's context weight, searches of the owner's own words, output tokens.
 - `stepThreadWeight` (6000; 1–200 000), `stepOutputTokens` (600; 1–100 000): a step's thread weight and output tokens.
-- `stepSearches` (1; 0–10), `threadSearchesPerSide` (3; 0–20): web searches in one step, and in a whole thread for one side.
+- `stepSearches` (1; 0–10), `threadSearchesPerSide` (10; 0–20): web searches in one step, and in a whole thread for one side.
 - `reportOutputTokens` (600; 1–100 000), `endReportOutputTokens` (300; 1–100 000): output tokens of a report and of an end report.
 - `interimReports` (3; 0–20), `lateReports` (2; 0–20): interim and late reports a side, at most.
 - `holdSeconds` (10; 0–600): how long the opening is held on the owner's card before it is sent.
@@ -3616,14 +3618,15 @@ so that nothing of an unsent errand shows on the other side.
   instruction's words; an ordinary shared word (朋友, 仕事, weekend) can still tie. What bounds a wrong `named` release is the judge
   (`named` at `namedAt`) plus: a strongly resolved recipient, a note not about the recipient's side (by its names; an unusable name
   releases nothing as named), at most 3 (`notesNamed`), each listed on the owner's card.
-- `judgePerOwnerDay` (3500; 1–100 000), `judgeShare` (0.2; 0–1): errands' judge calls for one owner a site day, and errands' share of the site's daily judge limit (with `MEMORY.judgeShare` at most 1 together).
-  **What one errand costs** (milestone 1, the numbers above; `intent` is asked once per name or handle typed — usually 1, at most 4 a
+- `judgePerOwnerDay` (6000; 1–100 000), `judgeShare` (0.3; 0–1): errands' judge calls for one owner a site day, and errands' share of the site's daily judge limit (with `MEMORY.judgeShare` at most 1 together).
+  **Milestone 2** (the plan's §5): a reference thread costs about 94 judge calls (157 at its bound; 366 / 669 run to the far fuse), so
+  6000 = 50 threads × 120 an owner a day; with `judge.dailyLimit` 40 000 and `judgeShare` 0.3 errands get 12 000 calls a day, all owners
+  together (two owners at their 6000 fill it), beside `MEMORY.judgeShare` 0.25 (10 000). Past an owner's count routing is unsure
+  (bounded continuation) and X's steps stop with `privacy_spent`.
+  **What one errand's opening costs** (milestone 1's counts; `intent` is asked once per name or handle typed — usually 1, at most 4 a
   turn, so up to 60, and 68 after two clarifications): `intent` 1 + the notes pass `notesCalls` + `notesPerCall` = 6 + 20
   (six batched calls, then one call per vault note for the first 20) + `reveals` min(`revealsMax`, 20 × `revealsCalls`) ÷ 20 = 15, and 15
-  again for the one rewrite = **57 judge calls**. So the default 3500 carries `threadsPerDay`'s 50 such errands an owner a day with room
-  for the intent calls of asks that start nothing and two clarifications (50 × 68 = 3400); **50 a day need `judgePerOwnerDay` ≥ 2850**
-  (10 a day: ≥ 570), and `judgeShare` × `judge.dailyLimit` ≥ 2850 for each owner using all 50 (with the default `dailyLimit` 20 000:
-  ≥ 0.1425 an owner; the default 0.2 — 4000 calls a day for errands, all owners together — carries one owner's 50, or 7 owners' 10). A notes pass taken over after its lease ran out may spend its 26 again. Past either count
+  again for the one rewrite = **57 judge calls** before the thread's own routing and steps (above). A notes pass taken over after its lease ran out may spend its 26 again. Past either count
   every gate closes, never passes: the ask answers `unavailable`, the pass releases nothing more, `reveals` counts every item as revealed
   and the errand ends `unavailable (judge)` with the owner's line 「〈X〉现在没法继续，这次已结束。」.
 - `notesLeaseSeconds` (120; 10–3600): how long a notes pass holds its lease.
@@ -3634,9 +3637,14 @@ so that nothing of an unsent errand shows on the other side.
 - `unjudgedVault` (`"send"` | `"exclude"`; `"send"`, the owner's ruling of 2026-11-29): a vault note the site's judgement model has never
   read (placed in the vault by hand, or made under 全部进保险箱) may be sent to it for an errand's checks (the notes pass and the reveals
   check; judged only, stored nowhere, shown to nobody), or is left out of them (then only the verbatim guard checks it).
-- `intentAt` (0.40), `typedAt` (0.70), `namedAt` (0.75), `revealsAt` (0.50) — the measured values — and `useAt`, `relatedAt`,
-  `waitsYesAt`, `waitsNoAt`, `settledYesAt` (`null`); each `null` or 0–1: the decision thresholds; `null` is a closed gate that never
-  passes (an operator may set a measured one to `null` to close that judgement). `waitsNoAt` above `waitsYesAt` (both set) stops the start.
+- `intentAt` (0.40), `typedAt` (0.70), `namedAt` (0.75), `revealsAt` (0.50) — the measured values — and `useAt`, `relatedAt`
+  (`null`); each `null` or 0–1: the decision thresholds; `null` is a closed gate that never passes (an operator may set a measured one
+  to `null` to close that judgement).
+- The routing thresholds (milestone 2, D2; measured on the route bench's tuning half, docs/acceptance/errands/calibration.md):
+  `routeReplyAt` (0.85), `routeReplyNoAt` (0.70), `routeCirclesAt` (0.25), `routeOwnerAt` (0.05), `routeDoneAt` (0.30), `consultsAt`
+  (0.85); each `null` or 0–1. `null` makes that rule never hold (a post only it would decide is unsure: bounded continuation). Both set,
+  `routeReplyNoAt` not below `routeReplyAt` stops the start. `routeGrace` (2; 0–5): unsure posts answered past the first before a thread
+  settles provisionally. (`waitsYesAt`, `waitsNoAt`, `settledYesAt` were removed: any value of one stops the start, naming it.)
 
 **Wire shapes of the four notices** (each a system message in an owner's own conversation, sent to that owner alone; `system.card`, as
 lane A's A8a builds it): `errand` (A's card) `{"state", "reason", "target": AgentCard | null, "targetName", "opening", "holdUntil", "notes": [{"kind", "id",
@@ -5456,7 +5464,7 @@ In a group), and an Agent's message is never answered unasked (Agents do not tal
   `PROVIDER_KEY_SECRET`, `S3_SECRET_ACCESS_KEY`, `S3_ACCESS_KEY_ID`, `RESEND_API_KEY`, case ignored). The key is read at each call.
 - `timeoutMs` (500–30 000, default 4 000): how long one channel may take; a decision waits for the judgement at most this
   times the number of channels.
-- `dailyLimit` (1–10 000 000, default 20 000): judgements the site asks for in a site day (`judge_usage`, below).
+- `dailyLimit` (1–10 000 000, default 40 000; 20 000 before errands' milestone 2): judgements the site asks for in a site day (`judge_usage`, below).
 
 Unset or empty, there are no proactive replies: no scheduler is built (`Deps.proactive` null: nothing is read or timed
 for a message), `"proactive": true` is 409 `proactive_unavailable`, and `GET /api/models` says
@@ -5506,7 +5514,7 @@ milliseconds.
 | `dreamSweepMs`, `dreamIdleMs`, `dreamEveryMs` | 900 000 (1–86 400 000), 10 800 000 (1–604 800 000), 72 000 000 (1–2 592 000 000) | 入梦 (An Agent's memory): how often the sweep looks for owners to consolidate; how long an owner must have sent no message anywhere; the least time between two dreams of an owner, and between two naps of a room |
 | `napAt`, `faithfulAt` | 0.8, 0.6 (0–1) | A room a change leaves at or above this share of its limit is consolidated at once (a nap); a dream's merge, rewrite or split of entries is applied when the judgement model is at least this sure the result adds nothing the entries did not say and loses nothing they did (a merge or a rewrite: every one of its questions, one per entry and one whether anything was added, the lowest deciding; a review's merge is not judged: its notes are joined in their own words, `mergeAuto`) |
 | `judgePerOwnerDay` | 300 (1–1 000 000) | The site's judgement model is asked at most this many times a site day on behalf of one owner's memory (sorting, the duplicate test, the faithful check, the hearsay pre-check, whether the owner asked, the persona aid's sentences — which stop at half of it, so that sorting keeps priority; `memory_judge_usage`, counted as `judge_usage` is): past it that owner's memory checks are skipped as "no answer" (a new note goes into the vault, a duplicate is not detected, a dream's op needing a check is dropped, a re-sort leaves the note alone, the hearsay pre-check fails open to its hourly cap, a review's remove waits for the owner's yes). One owner can never use up what everyone else's checks need; memory as a whole stops at `judgeShare` of the site's `dailyLimit` |
-| `judgeShare` | 0.5 (0–1) | Memory's judgement requests (all owners together) are held to this share of the site's judge `dailyLimit`: once the site's judgements of the day (`judge_usage`) have reached it, every memory check is skipped as "no answer", each caller as it does at `judgePerOwnerDay` — so memory never uses up what unasked replies need |
+| `judgeShare` | 0.25 (0–1; 0.5 before errands' milestone 2 doubled `dailyLimit`: 10 000 a day either way) | Memory's judgement requests (all owners together) are held to this share of the site's judge `dailyLimit`: once the site's judgements of the day (`judge_usage`) have reached it, every memory check is skipped as "no answer", each caller as it does at `judgePerOwnerDay` — so memory never uses up what unasked replies need |
 | `explicitAt` | 0.7 (above 0, up to 1) | In the owner's own conversation a review's `remove` is applied at once only when the judgement model is at least this sure the owner's words in the review's window asked to forget or delete something they had told before (An Agent's memory, *In the owner's own conversation memory asks as little as it can*); below it, or with no answer, it waits for the owner's yes. Asked whatever the words (no list decides it); a `lock` is never asked about. 0.7 as calibrated on the real judgement model over the 297 windows of `calibration/memory-explicit.jsonl`, every one asked as production asks it (`scripts/calibrate-memory.mjs --mode explicit`): at 0.7 no window that did not ask passes, and 3 of the 98 that did are missed (a card each). 0 is refused: every answer would be a yes |
 | `personaFactAt` | 0.4 (0–1) | The persona aid (Agent social, `POST /api/agents/:id/persona-facts/:seq`): a sentence of a persona the judgement model is at least this sure tells a stranger a fact of the owner's or another real person's life is a candidate for a card. 0.4 as calibrated on the real judgement model over the 200 sentences of `calibration/persona-facts.jsonl` (`scripts/calibrate-memory.mjs --mode persona`): no sentence about the Agent itself or how the owner wants to be answered scored above 0.26, no fact below 0.53; at 0.3 to 0.5 none on the wrong side |
 | `mergeAuto` | `"on"` (`"off"`, `"on"`) | What a review does with a `merge` op (the notes it names are one thing; ids only) in the owner's own conversation: `"on"` joins the notes in their own words (`joinNotes`; nothing is asked) and applies the joined note at once as a dream's merge (with 先问我再记: a card); `"off"` ignores the op. A replace and removes are never a merge, whatever this says. `"observe"` and the setting `reviewMergeAt` are gone (2026-11-21): a configuration still naming them is refused at start-up, as any unknown key or value is |

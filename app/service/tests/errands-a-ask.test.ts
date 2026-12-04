@@ -9,6 +9,10 @@ import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
+import { pinMilestone1 } from "./helpers/errands.ts";
+
+// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
+pinMilestone1();
 
 /**
  * Errands, lane A, A3 (docs/design/2026-11-28-errands-plan.md; "The opening run in A's own conversation", 1): `askAgent`, the one

@@ -11,9 +11,12 @@ import { insertMessage } from "../src/messages/model.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { seedSocial } from "./helpers/social.ts";
-import { type SeededErrand, seedErrand, setOwed } from "./helpers/errands.ts";
+import { type SeededErrand, seedErrand, setOwed, pinMilestone1 } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
+
+// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
+pinMilestone1();
 
 /**
  * Errands lane B, fix round 1 (controller ruling f): every ending of an errand run makes exactly ONE outcome on its errand — never zero,

@@ -3,12 +3,36 @@ import { ensureSocial } from "../../src/conversations/store.ts";
 import type { Db, Queryable, Tx } from "../../src/db.ts";
 import { refuseReport, refuseReports } from "../../src/errands/engine.ts";
 import { lockErrand, owedSql, readErrand } from "../../src/errands/store.ts";
+import { BUILT, type Built, type QueueClamp } from "../../src/errands/basis.ts";
 import type { ErrandRow, ErrandState, Owed, Side } from "../../src/errands/types.ts";
 import type { Actor } from "./actors.ts";
 import { mustCreateAgent } from "./agents.ts";
 
 // Errands fixtures (plan, Step 0, Task 0.2; milestone 2's S0a added `owedColumn` and `setOwed`). FROZEN from Step 0's merge: both errands
 // lanes seed their errands through this function, so a change here is a change of what every lane's tests stand on.
+
+/**
+ * I3's flip: milestone 1's clamp, which no longer ships (basis.ts `STEPS_BUILT` and `EXTENSIONS_BUILT` are true) but whose code still
+ * exists — one exchange, no extension. A test of milestone 1's behaviour passes it as `built` (a service's, a port's, a queue's) or as
+ * `errandsBuilt` (the app's), with milestone 1's numbers where they matter (`M1_ERRANDS`).
+ */
+export const CLAMPED: Readonly<Built> = { steps: false, extensions: false };
+
+/** Milestone 1's shipped numbers, which I3's flip raised: a test pinned to the clamp passes those its assertion stands on. */
+export const M1_ERRANDS = { turnsPerSide: 1, threadSearchesPerSide: 3 } as const;
+
+/** The queue's clamp as milestone 1 queued (store.ts `queueTurn`, `takeOwed`; basis.ts `QueueClamp`): `CLAMPED`, one turn a side. */
+export const M1_QUEUE: QueueClamp = { built: CLAMPED, turnsPerSide: 1 };
+
+/**
+ * For a whole suite of milestone 1 (lane A's `errands-a-*`, lane B's `errands-b-*`: written against the constants as they were shipped,
+ * the clamp, through hundreds of calls that leave `built` out): called once at the top of the file, before its app is built, it makes
+ * that file's `BUILT` — what every `built` left out reads at its call, and what app.ts passes — `CLAMPED`. One file only: vitest gives each
+ * test file its own modules. The lifted rules are milestone 2's suites' (`errands-m2-*`), which name `built` wherever they lift.
+ */
+export function pinMilestone1(): void {
+  Object.assign(BUILT as Built, CLAMPED);
+}
 
 export interface SeededErrand {
   errand: ErrandRow;
@@ -64,7 +88,7 @@ export async function seedErrand(
   return { errand: errand!, x, y, own, s };
 }
 
-// ---------- what an errand owes (milestone 2's migration 082: `errand_owed` rows, where milestone 1 had the columns `initiator_owed` and
+// ---------- what an errand owes (milestone 2's migration 084: `errand_owed` rows, where milestone 1 had the columns `initiator_owed` and
 // `target_owed`). Fixtures that set or read a marker go through these two, so they say what they said before.
 
 /**
@@ -90,7 +114,7 @@ export async function setOwed(q: Queryable, errandId: string, side: Side, kind: 
 
 /**
  * I3 step 1 (the lanes joined): report run `runId` refused as production records it — on its obligation, TOLD with its side's line
- * (engine.ts `refuseReport`; migration 082 admits no untold refusal). True iff the run is a report run of a party to its errand.
+ * (engine.ts `refuseReport`; migration 084 admits no untold refusal). True iff the run is a report run of a party to its errand.
  */
 export async function refuseRun(t: Tx, runId: string): Promise<boolean> {
   const { rows } = await t.query<{ errand_id: string; report: "final" | "late"; side: "initiator" | "target" }>(
@@ -109,7 +133,7 @@ export async function refuseRun(t: Tx, runId: string): Promise<boolean> {
 
 /**
  * I3 step 3: `sides`' finals of errand `errandId` refused as production records a refusal — on the obligation row, TOLD with its side's
- * line (engine.ts `refuseReports`; migration 082 admits no bare `refused_at`). Only finals that are owed, unless `create` (then a side
+ * line (engine.ts `refuseReports`; migration 084 admits no bare `refused_at`). Only finals that are owed, unless `create` (then a side
  * that owes none is first made to owe it at the frozen endpoint, else 0).
  */
 export async function refuseFinal(db: Db, errandId: string, sides: readonly Side[] = ["initiator", "target"], o: { create?: boolean } = {}): Promise<void> {

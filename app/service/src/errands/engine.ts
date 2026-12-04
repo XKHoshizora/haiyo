@@ -88,7 +88,7 @@ export type ThreadOutcome = "done" | "provisional" | "fuse_turns" | "fuse_hours"
  * under B's number and A's share (the `AskerAdmissible` seam, S5's limits). `ok`, or the cause it would be refused for. Asked at X's post,
  * under its locks, after privacy and before the fuse: the post itself was admitted and may finish.
  */
-export type NextAdmissible = (t: Tx, e: ErrandRow, now: Date) => Promise<"ok" | "asker_share" | "asker_turns">;
+export type NextAdmissible = (t: Tx, e: ErrandRow, now: Date) => Promise<"ok" | "asker_share">;
 /** `errand_thread_turns {outcome, x, y}` (D3: every finished thread, numbers only): how, and each side's turns. */
 export interface ThreadTurns {
   outcome: ThreadOutcome;
@@ -175,7 +175,7 @@ export async function settleAtPost(
 export async function stopForBudget(
   t: Tx,
   e: ErrandRow,
-  cause: "asker_share" | "asker_turns",
+  cause: "asker_share",
   clamp: QueueClamp,
 ): Promise<{ queued: QueuedTurn | null; ended: EndedRuns | null; thread: ThreadTurns } | null> {
   const ended = await endErrand(t, e.id, "unavailable", { cause, side: "target", line: "share_self", ...closing(clamp) });
@@ -207,7 +207,7 @@ export async function postTurn(
   claim: { errandId: string; turn: number; side?: Side },
   config: { errands: { turnsPerSide: number; lifetimeHours: number; routeGrace?: number } },
   clamp: QueueClamp = {},
-  routed?: RoutedPost & { seq: number; budget?: "asker_share" | "asker_turns" },
+  routed?: RoutedPost & { seq: number; budget?: "asker_share" },
 ): Promise<TurnPosted> {
   const e = await lockErrand(t, claim.errandId);
   const posted: TurnPosted = { errandId: claim.errandId, n: claim.turn, settled: false, queued: null };
@@ -272,7 +272,8 @@ export async function postTurn(
     posted.queued = await takeFinals(t, e.id, clamp);
     return posted;
   }
-  const queued = await queueTurn(t, e.id, "initiator", "final");
+  // (I3's flip: the post's own clamp — the default is the lifted constants now, which would queue milestone 1's final as milestone 2's.)
+  const queued = await queueTurn(t, e.id, "initiator", "final", clamp);
   posted.queued = queued === "deferred" ? null : queued;
   return posted;
 }
@@ -626,7 +627,7 @@ async function oweLate(t: Tx, e: ErrandRow, config: { errands: { lateReports: nu
   if (side === "target" && e.ownerId === e.targetOwnerId) return false;
   // Fix round 2 (findings 3, 5, 6): the late one is owed BESIDE whatever else the side owes — a final by obligation covers only to `end_seq`,
   // the late one what came after, so a final owed and then refused never takes later words with it.
-  // R1S (migration 082's trigger): a late obligation is FIXED to S's last seq as it is owed (`upto_seq`: under S's row, the message that
+  // R1S (migration 084's trigger): a late obligation is FIXED to S's last seq as it is owed (`upto_seq`: under S's row, the message that
   // owes it is the last), and that endpoint never moves. While one stands (or is refused awaiting delivery of its line), this message is
   // past its endpoint: derived when that one is discharged (deliver.ts `storeDelivery`), never merged into it.
   const pending = await t.query("select 1 from errand_owed o where o.errand_id = $1 and o.side = $2 and o.kind = 'late'", [e.id, side]);
@@ -702,7 +703,7 @@ async function dischargedSides(t: Tx, errandId: string, after: number): Promise<
 /** Milestone 1's `oweLate` statement, exactly. */
 async function oweLateM1(t: Tx, errandId: string, config: { errands: { lateReports: number } }): Promise<boolean> {
   const owed = await t.query(
-    // (`late` ranks below every other obligation in the store's `owe`: one owed there stays, and no `late` is added beside it. 082: the
+    // (`late` ranks below every other obligation in the store's `owe`: one owed there stays, and no `late` is added beside it. 084: the
     // obligation is an `errand_owed` row; the errand's row is taken as the marker's `update` took it.)
     `with e as (
        select e.id, e.revision from errands e
@@ -925,7 +926,7 @@ export const runEnded = (async (
         // by an ending elsewhere) is not tried again. A live errand was ended where that was found; a `done` one gets its one outcome here:
         // it stops listening (no later message owes a report), no report of it stays owed, and X's final closes on A's screen (`done` line).
         if (end.status === "cancelled" && end.error === "access_ended") {
-          // R1S (migration 082's trigger: a report obligation ends only by its report or a told refusal): once reports go by obligation (X's
+          // R1S (migration 084's trigger: a report obligation ends only by its report or a told refusal): once reports go by obligation (X's
           // final and late go by `reportEnded`; here an interim, or a report of the other side), only an access that ENDED — the run marked
           // so where a switch or `reach` was found closed — closes the thread's reports, each told (`refuseReports`), never deleted. A ticket
           // its errand did not admit as it is (`no_access`, unmarked: an interim begun after its thread settled) changes nothing of them.
@@ -1159,7 +1160,7 @@ const REFUSED_FINAL = `select 1 from errand_obligations o where o.errand_id = $1
 const RUN_ENDPOINT = "case when r.errand_report = 'final' then least(r.covers_seq, e.end_seq) else r.covers_seq end";
 
 /**
- * Milestone 2 (R1S, R5; migration 082's trigger `errand_owed_discharge`): X's or Y's final or late report ticket `runId` that ended
+ * Milestone 2 (R1S, R5; migration 084's trigger `errand_owed_discharge`): X's or Y's final or late report ticket `runId` that ended
  * without its post and without a refusal leaves its obligation owed — its tries brought up to `LOST_RUNS`, its endpoint/kind/revision
  * immutable. Only while its errand still runs it (a final: `done` or `ended`, its side's final not written; a late: `done`; Y's across
  * owners only). Takes the errand's row first. True iff owed now.
@@ -1292,7 +1293,7 @@ export function closingLine(e: Pick<ErrandRow, "provisional" | "fuse">, side: Si
 }
 
 /**
- * R1S, R2S, R5 (migration 082: a report obligation ends only by its report or a TOLD refusal): `side`'s obligation of `kind` on errand `e`
+ * R1S, R2S, R5 (migration 084: a report obligation ends only by its report or a TOLD refusal): `side`'s obligation of `kind` on errand `e`
  * recorded refused, naming the line that tells its owner (`line`: else `refusedLine`'s), written for its delivery key — one try more.
  * Discharged in the transaction that STORES that line in the owner's chat (deliver.ts `storeDelivery`). Refused before: one try more and no
  * new line. The caller holds the errand's row. True iff refused now.

@@ -11,12 +11,12 @@ import { DOWN_REMOVES, runMigrations, undoMigration } from "../src/migrate.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { testDatabaseUrl } from "./helpers/env.ts";
-import { seedErrand, setOwed } from "./helpers/errands.ts";
+import { CLAMPED, seedErrand, setOwed } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
 
 /**
- * Migration 082 (errands milestone 2, plan revision 3, §3 "Migration 082"), through the real runner on this database: Up from milestone 1's
+ * Migration 084 (errands milestone 2, plan revision 3, §3 "Migration 084"), through the real runner on this database: Up from milestone 1's
  * shape on a populated database (errands in all five states, a queued step, an admitted running answer, a report owed, a report row
  * written before its run finished, a held opening, the version and names marks) — its backfills, then start-up recovery (`recoverRuns`)
  * and the sweep, after which every owed thing has proceeded exactly once; Down back to milestone 1's shape (the markers, the marks and the
@@ -26,7 +26,7 @@ import { SOCIAL_ON } from "./helpers/social.ts";
 const { app, db } = useApp({ env: { ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true, crossOwner: true }) }, agentWorker: false, config: SOCIAL_ON });
 const url = testDatabaseUrl();
 const sure = { quiet: true, confirmed: true } as const;
-const NAME = "082_errands_m2";
+const NAME = "084_errands_m2";
 afterAll(async () => {
   await runMigrations(url, { quiet: true });
 });
@@ -36,7 +36,7 @@ const column = async (table: string, name: string) =>
   (await db.query<{ data_type: string }>("select data_type from information_schema.columns where table_schema = 'public' and table_name = $1 and column_name = $2", [table, name])).rows[0]?.data_type ?? null;
 /**
  * R2S: errand `id` deleted with what it has — its outbox rows, reports, notes, extensions, instructions and runs, then the errand itself,
- * whose cascade takes its obligations (the one delete migration 082 lets reach a report obligation). One transaction.
+ * whose cascade takes its obligations (the one delete migration 084 lets reach a report obligation). One transaction.
  */
 const dropErrand = (id: string) =>
   db.tx(async (t) => {
@@ -56,17 +56,21 @@ const sweepDeps = (): SweepDeps => ({
   realtime: { pushNoticeAgain: () => {} },
   push: { errandReceived: () => {} },
 });
-/** Start-up as `app.ts` does it (recovery before the worker), then one sweep. */
+/**
+ * Start-up as `app.ts` does it (recovery before the worker), then one sweep. I3's flip: pinned to the clamp (`CLAMPED`) — this walk is
+ * milestone 1's data moved by milestone 1's rules (every owed thing taken by its queueing, Down's markers written over it); lifted, a
+ * queued final stays bound as its obligation until its report, which Down's markers here would have to refuse first.
+ */
 async function startUp(): Promise<void> {
-  await recoverRuns(db, app.deps.config, silent);
-  await sweep(sweepDeps());
+  await recoverRuns(db, app.deps.config, silent, undefined, CLAMPED);
+  await sweep({ ...sweepDeps(), built: CLAMPED });
 }
 
 /**
- * Fix round 1, finding 8: milestone 1's OWN start-up code, for the database after Down. The last commit before 082 on this branch
+ * Fix round 1, finding 8: milestone 1's OWN start-up code, for the database after Down. The last commit before 084 on this branch
  * (`M1_COMMIT`: lane/multiattach merged, 081 its tip) has its `app/service/src` written out by git into `dist/` (git-ignored) under this
  * package, so that its imports of `pg`, `fastify` … resolve to this package's `node_modules`, and its `recoverRuns` and `sweep` are run as
- * they were shipped — on the markers, never on 082's tables.
+ * they were shipped — on the markers, never on 084's tables.
  */
 const M1_COMMIT = "6b4ed28395356663bbfdd8f3e43f0bde4add6472";
 async function m1StartUp(): Promise<() => Promise<void>> {
@@ -133,7 +137,7 @@ async function pair() {
 }
 type Pair = Awaited<ReturnType<typeof pair>>;
 
-describe("082 on milestone 1's data", () => {
+describe("084 on milestone 1's data", () => {
   test("Up backfills; recovery and the sweep move every owed thing once; Down restores milestone 1's shape; Up again; the schema as the first Up left it", async () => {
     expect(await last()).toBe(NAME);
     expect(DOWN_REMOVES[NAME]).toMatch(/REFUSES/);
@@ -145,7 +149,7 @@ describe("082 on milestone 1's data", () => {
       expect(await column("errands", "initiator_owed")).toBe("text");
       expect(await column("errand_deliveries", "n")).toBe("smallint");
 
-      // ---- milestone 1's rows, as its code wrote them (raw SQL: the code of this tree reads 082's shape).
+      // ---- milestone 1's rows, as its code wrote them (raw SQL: the code of this tree reads 084's shape).
       const errand = async (p: Pair, cols: Record<string, unknown>): Promise<string> => {
         const row: Record<string, unknown> = { owner_id: a.id, initiator_id: p.x, target_id: p.y, target_owner_id: b.id, own_conversation_id: p.own, strong: true, ...cols };
         const keys = Object.keys(row);
@@ -221,7 +225,7 @@ describe("082 on milestone 1's data", () => {
       expect(await active()).toEqual(after);
 
       // ---- Down is refused while errand work is in flight (fix round 2): the four errands with a run queued.
-      await expect(undoMigration(url, NAME, sure)).rejects.toThrow(/082 Down refused \(3:[^)]*\): 4 errand\(s\)/);
+      await expect(undoMigration(url, NAME, sure)).rejects.toThrow(/084 Down refused \(3:[^)]*\): 4 errand\(s\)/);
       expect(await last()).toBe(NAME);
       // The deploy note's order: finish or end the in-flight errands, stop the instance, then roll back. Here every run is ended.
       await db.query("update agent_runs set status = 'cancelled', finished_at = now() where errand_id is not null and status in ('queued', 'running')");
@@ -288,10 +292,10 @@ describe("082 on milestone 1's data", () => {
   }, 240_000);
 });
 
-describe("082's Down refuses, saying how many errands, while errand work is in flight or a row holds a state milestone 1 cannot represent (each alone; nothing undone)", () => {
+describe("084's Down refuses, saying how many errands, while errand work is in flight or a row holds a state milestone 1 cannot represent (each alone; nothing undone)", () => {
   /** Refused by refusal `n`, counting `count` errands — a count, never a row's contents (fix round 2). */
   const refused = async (n: number, count = 1) => {
-    await expect(undoMigration(url, NAME, sure)).rejects.toThrow(new RegExp(`082 Down refused \\(${n}:[^)]*\\): ${count} errand\\(s\\)`));
+    await expect(undoMigration(url, NAME, sure)).rejects.toThrow(new RegExp(`084 Down refused \\(${n}:[^)]*\\): ${count} errand\\(s\\)`));
     expect(await last()).toBe(NAME);
     expect((await db.query<{ t: string | null }>("select to_regclass('public.errand_owed')::text as t")).rows[0]!.t).not.toBeNull();
   };

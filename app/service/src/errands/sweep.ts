@@ -244,7 +244,7 @@ async function switches(deps: SweepDeps, on: boolean, swept: Swept): Promise<voi
         if (reportsBuilt(deps.built)) {
           // (S2: a late one refused re-derives under the cap; the switch is off, so the sweep queues nothing of it until it is back.)
           await refuseReports(t, e, { config: deps.config, clamp: clampOf(deps) });
-          // (R1S, migration 082's trigger: the target's side's report obligations — Y's reports, R5 — are never deleted here: they stay owed
+          // (R1S, migration 084's trigger: the target's side's report obligations — Y's reports, R5 — are never deleted here: they stay owed
           // for R5's refusal with its line to B. R2 carried C5: one with NO endpoint (a legacy row) too — null reads "through the errand's
           // end", never "nothing owed". Anything else of that side goes, as before.)
           await t.query("delete from errand_owed where errand_id = $1 and side = 'target' and kind not in ('final', 'late')", [e.id]);
@@ -295,7 +295,7 @@ async function notesPasses(deps: SweepDeps, swept: Swept): Promise<void> {
 }
 
 /**
- * 3. Every obligation (`errand_owed`, 082; was a marker) whose Agent's slot in that obligation's conversation is free: that conversation's
+ * 3. Every obligation (`errand_owed`, 084; was a marker) whose Agent's slot in that obligation's conversation is free: that conversation's
  * row (L3), then `takeOwed`.
  * R2 fix round 1, finding 4 (carried C5): once reports go by obligation, the target's report obligations (Y's `final` and `late`, R5's) are
  * not swept into a ticket — taking one would delete a legacy row (no endpoint) and its run would be refused at admission: it stays owed,

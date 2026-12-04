@@ -11,9 +11,12 @@ import { sweep, type SweepDeps, type Swept } from "../src/errands/sweep.ts";
 import type { StoredMessage } from "../src/messages/model.ts";
 import { befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
-import { owedColumn, type SeededErrand, seedErrand, setOwed } from "./helpers/errands.ts";
+import { owedColumn, type SeededErrand, seedErrand, setOwed, pinMilestone1 } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
+
+// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
+pinMilestone1();
 
 /**
  * Errands, lane A, A12 (docs/design/2026-11-28-errands-plan.md, A12 and its added sentences; T14; fix round 3's list "For A12"; the run

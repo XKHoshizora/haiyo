@@ -107,9 +107,9 @@ const READABLE = (m: string): string => `${m}.kind in ('text', 'file') and (${m}
         and ${m}.sender_id in (e.initiator_id, e.target_id, e.owner_id, e.target_owner_id)`;
 
 /**
- * Fix round 3, ruling 3; fix round 4, item 4: SQL, the seq a report row `p` covered up to — its endpoint: the row's own `upto_seq` (082;
- * store.ts `addReport` records it by the rule below, and 082 filled it so for every row before it). A row without one (written straight
- * into the database) reads it, as before 082, from the report run that wrote the row — of `p`'s errand, kind and side's Agent, begun at
+ * Fix round 3, ruling 3; fix round 4, item 4: SQL, the seq a report row `p` covered up to — its endpoint: the row's own `upto_seq` (084;
+ * store.ts `addReport` records it by the rule below, and 084 filled it so for every row before it). A row without one (written straight
+ * into the database) reads it, as before 084, from the report run that wrote the row — of `p`'s errand, kind and side's Agent, begun at
  * or before the row was made, the latest (an Agent's report runs of one errand follow one another in S, one active run there: the
  * store's `reportWritten` rule read the other way) — which recorded, as its `errand_thread_seq` (a report holds no turn, so the column is
  * free for it), the endpoint of what it was given (`ReportLoad.endpoint`). A row no run recorded that for is taken to cover nothing: the

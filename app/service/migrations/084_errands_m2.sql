@@ -1,11 +1,11 @@
 -- Up Migration
--- Errands (托办), milestone 2, step 0 (docs/design/2026-12-01-errands-m2-plan.md, §3 "Migration 082", D13): milestone 1's stopgaps
+-- Errands (托办), milestone 2, step 0 (docs/design/2026-12-01-errands-m2-plan.md, §3 "Migration 084", D13): milestone 1's stopgaps
 -- become columns and tables — the card version and the four names (until now `errand_marks` records), the one owed marker a side (now
 -- `errand_owed`, one row per obligation), a report's endpoint (`errand_reports.upto_seq`, until now read from its run) — and the thread's
 -- milestone-2 counters, the extension rows and the step's basis are added, unused until the lanes write them.
 --
 -- DEPLOY RULE: stop the single instance AND its workers before this migration (stop → migrate → start the new binary). No two binaries
--- ever run on one schema: the code before 082 reads and writes `errands.initiator_owed` / `target_owed`, which this drops. The same for
+-- ever run on one schema: the code before 084 reads and writes `errands.initiator_owed` / `target_owed`, which this drops. The same for
 -- its Down. It lands only after 081. It runs inside the deploy's one transaction (migrate.ts): nothing here needs to be outside one.
 
 -- 1. The errand's row: the card version (was the `errand-version:<id>` mark's moment, in microseconds), the four names it was asked with
@@ -56,7 +56,7 @@ begin
   end loop;
 end $$;
 -- Else none: an errand without a (readable) names mark keeps all four null, so that its notices go on reading the names as they are now,
--- as they did before 082 (deliver.ts `noticeWithAskNames` → null; system.ts renders with the names now) — never a snapshot taken here,
+-- as they did before 084 (deliver.ts `noticeWithAskNames` → null; system.ts renders with the names now) — never a snapshot taken here,
 -- which a later rename would no longer follow. Down then writes a mark only where there are names: the absence comes back as it was.
 
 -- The fuse counts every counted act of a side (D3); at milestone 1 that is its turns.
@@ -334,31 +334,31 @@ begin
   select count(distinct r.errand_id) into bad from agent_runs r
    where r.errand_id is not null and r.status in ('queued', 'running');
   if bad > 0 then
-    raise exception '082 Down refused (3: an errand run queued or under way; finish or end the in-flight errands, stop the instance, then roll back): % errand(s)', bad;
+    raise exception '084 Down refused (3: an errand run queued or under way; finish or end the in-flight errands, stop the instance, then roll back): % errand(s)', bad;
   end if;
   -- 1. An obligation milestone 1 never runs: anything owed on an ended errand (store.ts admitted nothing there), or a report of the
   --    target's side (only the initiator reported).
   select count(distinct o.errand_id) into bad from errand_owed o join errands e on e.id = o.errand_id
    where e.state = 'ended' or (o.side = 'target' and o.kind in ('final', 'late'));
   if bad > 0 then
-    raise exception '082 Down refused (1: owed work on an ended errand, or a report owed by the target''s side): % errand(s)', bad;
+    raise exception '084 Down refused (1: owed work on an ended errand, or a report owed by the target''s side): % errand(s)', bad;
   end if;
   -- 2. More than one obligation on one side (milestone 1 holds one marker a side).
   select count(distinct errand_id) into bad from (select errand_id from errand_owed group by errand_id, side having count(*) > 1) x;
   if bad > 0 then
-    raise exception '082 Down refused (2: two or more obligations on one side): % errand(s)', bad;
+    raise exception '084 Down refused (2: two or more obligations on one side): % errand(s)', bad;
   end if;
   -- (3, the runs in flight, is checked first, above.)
   -- 4. An extension not posted yet.
   select count(distinct errand_id) into bad from errand_extensions where state <> 'posted';
   if bad > 0 then
-    raise exception '082 Down refused (4: an extension not posted): % errand(s)', bad;
+    raise exception '084 Down refused (4: an extension not posted): % errand(s)', bad;
   end if;
   -- 5. An open thread milestone 1's one turn a side cannot continue: past turn 1 on a side, or routing counted.
   select count(*) into bad from errands
    where state = 'open' and (initiator_turns > 1 or target_turns > 1 or unsure_run <> 0 or initiator_consults <> 0 or target_consults <> 0);
   if bad > 0 then
-    raise exception '082 Down refused (5: an open thread past one turn a side, or with routing counted): % errand(s)', bad;
+    raise exception '084 Down refused (5: an open thread past one turn a side, or with routing counted): % errand(s)', bad;
   end if;
   -- 6. A report whose recorded endpoint is not the one milestone 1 reads from its run (loaders.ts `reportEndSql`).
   select count(distinct e.id) into bad from errand_reports p join errands e on e.id = p.errand_id
@@ -372,12 +372,12 @@ begin
            and o.client_txn = 'errand:' || e.id::text || ':opening') - 1,
        0);
   if bad > 0 then
-    raise exception '082 Down refused (6: a report whose endpoint milestone 1 would read otherwise): % errand(s)', bad;
+    raise exception '084 Down refused (6: a report whose endpoint milestone 1 would read otherwise): % errand(s)', bad;
   end if;
   -- 7. A delivery number above smallint.
   select count(distinct errand_id) into bad from errand_deliveries where n > 32767;
   if bad > 0 then
-    raise exception '082 Down refused (7: a delivery number above 32767): % errand(s)', bad;
+    raise exception '084 Down refused (7: a delivery number above 32767): % errand(s)', bad;
   end if;
   -- 8. An obligation carrying what one marker cannot (fix round 1, finding 1): a fixed endpoint (`upto_seq`: milestone 1 would cover S to
   --    its last seq instead), a refusal or a try (`refused_at`, `tries`: milestone 1 would run a refused final by itself, and forget the
@@ -386,14 +386,14 @@ begin
    where o.upto_seq is not null or o.refused_at is not null or o.line_id is not null or o.report_id is not null or o.tries <> 0
       or o.revision <> e.revision + case when o.kind = 'extension' then 1 else 0 end;
   if bad > 0 then
-    raise exception '082 Down refused (8: an obligation with a fixed endpoint, a refusal or a try, or another revision): % errand(s)', bad;
+    raise exception '084 Down refused (8: an obligation with a fixed endpoint, a refusal or a try, or another revision): % errand(s)', bad;
   end if;
   -- 9. Fix round 2: milestone 2's own state on any errand, which milestone 1 never writes and cannot keep: an owner being consulted, a
   --    settling by a fuse or a provisional one, routing counted (on any state; 5 is an open thread's).
   select count(*) into bad from errands
    where consulting is not null or fuse is not null or provisional or unsure_run <> 0 or initiator_consults <> 0 or target_consults <> 0;
   if bad > 0 then
-    raise exception '082 Down refused (9: an errand being consulted on, settled by a fuse or provisionally, or with routing counted): % errand(s)', bad;
+    raise exception '084 Down refused (9: an errand being consulted on, settled by a fuse or provisionally, or with routing counted): % errand(s)', bad;
   end if;
 end $$;
 

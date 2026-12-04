@@ -11,6 +11,10 @@ import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 import { seedSocial } from "./helpers/social.ts";
+import { pinMilestone1 } from "./helpers/errands.ts";
+
+// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
+pinMilestone1();
 
 /**
  * Errands lane B, fix round 1 (controller ruling a): ORDINARY REPLIES PAY NOTHING. With `ERRANDS.enabled` false, a reply — own, with a

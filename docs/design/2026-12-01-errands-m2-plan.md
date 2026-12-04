@@ -140,14 +140,14 @@ without routing and steps, the vault card's 说 staged `{applied: false}`, `open
   numbering. Every finished thread logs `errand_thread_turns {outcome, x, y}` (numbers only).
 - **D4. Consulting an owner is an action, with the judge as a backstop.** Errand runs get `consult_owner({about})`. **Y**: after its
   message posts, B gets the line `asks_you` in B–Y linked to that exact message of S (`errand_deliveries.n` = the S message seq,
-  widened to `bigint` by 082); B answers **as B, in S**. **X**: an interim report to A; A answers in his own chat (R10). J2 `consults`
+  widened to `bigint` by 084); B answers **as B, in S**. **X**: an interim report to A; A answers in his own chat (R10). J2 `consults`
   does the same when the text says so without the tool. Never queues or stops a turn by itself (D2's counts do).
 - **D5. X's step input.** X's persona; the opening as displayed (`opening_text`); the notes **listed on A's committed card** at their
   permitted versions (`errand_notes` at the errand's revision or below, `deliver.ts:613`'s rule); A's released instructions of revisions
   ≥ 1 (never revision 0's raw instruction); this errand's thread from its opening through `covers_seq` (X's, Y's, A's and B's messages,
   cleaned, labelled). Nothing else. The only augmentation is guarded web search (D10).
 - **D6. The step's post.** The input and the guard state are read in **one snapshot** (`onSnapshot`), and the snapshot's `basisHash`
-  is stored on the run (`agent_runs.errand_basis`, 082). The guard and `reveals` run on the text outside any transaction. At post,
+  is stored on the run (`agent_runs.errand_basis`, 084). The guard and `reveals` run on the text outside any transaction. At post,
   under **the opening's lock order exactly** (§0.1, steps 1–6, from `errands/basis.ts`), the clock is read, then the basis is recomputed
   (`guardState` → `basisHash`) and compared, `guardHit` is re-run on the text, and the turn is claimed; then the writes and commit. On a
   difference the step regenerates once from the new state; a second difference makes the turn a lost turn (the sweep's one retry).
@@ -190,9 +190,9 @@ without routing and steps, the vault card's 说 staged `{applied: false}`, `open
     lane `own`, caller that owner, on the owner's own points (B's press is B's points, not the share). Refused again → the app's usual
     inline points error, the button stays. A final written → the button goes. One final per owner still holds.
   - Late coverage and retries are tracked per obligation (`errand_owed.upto_seq bigint`, `tries`); the report run keeps recording its
-    endpoint as `errand_thread_seq` as at M1, so the old rule reads the same endpoint (082's Down relies on it).
+    endpoint as `errand_thread_seq` as at M1, so the old rule reads the same endpoint (084's Down relies on it).
   - Closing lines are delivered only after their report row or a recorded refusal.
-- **D13. Stopgaps become columns (082).** The card version, the four names, `errand_reports.upto_seq`, `errand_owed`. The acceptance
+- **D13. Stopgaps become columns (084).** The card version, the four names, `errand_reports.upto_seq`, `errand_owed`. The acceptance
   basis, quiet windows, unpublished marks, the ask-back record, rewrite marks and `material_since` stay in `errand_marks`.
 
 ---
@@ -257,7 +257,7 @@ run in order. Tests come first, in each task's own `tests/errands-m2-<id>.test.t
   `errands/judge.ts`, `tests/calibrate-errands.test.ts`, `docs/acceptance/errands/calibration.md`.
 - **Frozen after Step 0** (any change is the controller's): `errands/store.ts`, `types.ts`, `seams.ts`, `basis.ts`,
   `conversations/system.ts`, the line table of `web/data/errandCopy.js`, `app/web/tests/errand-copy.test.js`, `migrate.ts`,
-  `migrations/082_*`, `tests/helpers/errands.ts`, and **`config.ts`, whose one writer is Step 0 (S0a) and then only I3's flip commit**.
+  `migrations/084_*`, `tests/helpers/errands.ts`, and **`config.ts`, whose one writer is Step 0 (S0a) and then only I3's flip commit**.
   No lane task edits `config.ts`; a lane test sets values through the test config, never the schema.
 
 **The clamp and its lift (ruling 1, ruling 6).** `errands/basis.ts` exports `STEPS_BUILT = false` and `EXTENSIONS_BUILT = false`,
@@ -269,7 +269,7 @@ lifts the clamp is I3's flip commit, which sets both constants to `true`.** R2 a
 
 | Id | One line | Files owned | After / in parallel with |
 |---|---|---|---|
-| **S0a** | Migration 082 and the store over it, behaviour-preserving; all config keys; the line codes with both renderers and their parity test | `migrations/082_errands_m2.sql`, `errands/store.ts` (`owe`/`takeOwed`/`oweds` over `errand_owed`, `refuseOwed`, `queueSummary`, `end_seq` in `endErrand`/`settleErrand`, `bumpVersion`/`cardVersion`, `addReport({uptoSeq})`, `errand_extensions` CRUD, the counters), `errands/types.ts` (rows, `LineCode` + 14, `VaultCardWire` note `version`), `errands/seams.ts` (`RouteChecks`, `Route`, `AcceptExtension`, `ConsultOwner`), `config.ts` (the keys of §5 at M1-preserving defaults, the six thresholds null, `routeGrace` 2, `removedKey` for the three waits thresholds), `migrate.ts`, `conversations/system.ts` (`ERRAND_LINES`), `web/data/errandCopy.js` (`LINE_CODES`, `lineText`), `app/web/tests/errand-copy.test.js` (27 codes), `tests/helpers/errands.ts`, `tests/errands-m2-s0a.test.ts`, `tests/errands-m2-082.test.ts`; mechanical edits to every reader/writer of `*_owed` and of the version/name marks (`ask.ts:279`, `runs.ts:505–529`, `port-impl.ts:618–623`, `engine.ts`, `sweep.ts`, `deliver.ts:151`, `:503`, `loaders.ts:104`), the old-column assertions (`errands-b-engine-m1`, `-b-report`, `-b-late`, `-b-fix4`, `errands-config`), the four chain suites at tip 082 | first; on the branch that carries 081 |
+| **S0a** | Migration 084 and the store over it, behaviour-preserving; all config keys; the line codes with both renderers and their parity test | `migrations/084_errands_m2.sql`, `errands/store.ts` (`owe`/`takeOwed`/`oweds` over `errand_owed`, `refuseOwed`, `queueSummary`, `end_seq` in `endErrand`/`settleErrand`, `bumpVersion`/`cardVersion`, `addReport({uptoSeq})`, `errand_extensions` CRUD, the counters), `errands/types.ts` (rows, `LineCode` + 14, `VaultCardWire` note `version`), `errands/seams.ts` (`RouteChecks`, `Route`, `AcceptExtension`, `ConsultOwner`), `config.ts` (the keys of §5 at M1-preserving defaults, the six thresholds null, `routeGrace` 2, `removedKey` for the three waits thresholds), `migrate.ts`, `conversations/system.ts` (`ERRAND_LINES`), `web/data/errandCopy.js` (`LINE_CODES`, `lineText`), `app/web/tests/errand-copy.test.js` (27 codes), `tests/helpers/errands.ts`, `tests/errands-m2-s0a.test.ts`, `tests/errands-m2-084.test.ts`; mechanical edits to every reader/writer of `*_owed` and of the version/name marks (`ask.ts:279`, `runs.ts:505–529`, `port-impl.ts:618–623`, `engine.ts`, `sweep.ts`, `deliver.ts:151`, `:503`, `loaders.ts:104`), the old-column assertions (`errands-b-engine-m1`, `-b-report`, `-b-late`, `-b-fix4`, `errands-config`), the four chain suites at tip 084 | first; on the branch that carries 081 |
 | **S0b** | `basis.ts` and the clamp: the opening's lock functions moved unchanged; the clamp at queue, dispatch, post and sweep; `crossOwner` and 72 h at post; the `built` dependency | `errands/basis.ts` (new: `lockForPost`, `lockContacts` (extracted from `opening.ts:148–153`), `lockMemoryOf`, `basisHash`, `acceptedPrefix`, `STEPS_BUILT`, `EXTENSIONS_BUILT`, `effectiveTurns`), `errands/store.ts` (queue), `agents/port-impl.ts` (`ADMITTED`), `agents/conversation.ts` (`errandRefusal`), `errands/sweep.ts` (`turnDue`), `errands/opening.ts` (imports only), `errands/service.ts` + `app.ts` (the dependency), `tests/errands-m2-s0b.test.ts` (the lock-order oracle of §0.1 recorded on the opening before and after the move; the clamp at all four points with `turnsPerSide` 20 configured and a seeded admitted turn-2 step) | S0a |
 | **R1** | Reports by obligation: `loadReport(side, whole)`; finals to `end_seq`, paged with a running summary; empty suffix never suppresses a final; `refuseOwed` + `no_summary` on a refused final; the owner-triggered final (lane `own`, caller the owner); late per obligation | `loaders.ts`, `engine.ts`, `port-impl.ts` (reportPlan, postReport) | S0b |
 | **R2** | X's step (D5, D6): `loadStep` and `guardState` in one snapshot, `errand_basis` on the run, guard + `reveals` outside the tx, post under `basis.ts`'s order, one regeneration; `consult_owner` for `step` and `answer` | `loaders.ts`, `prompt.ts`, `port-impl.ts`, `conversation.ts`, `tools/index.ts` | R1 |
@@ -289,14 +289,14 @@ lifts the clamp is I3's flip commit, which sets both constants to `true`.** R2 a
 | **W1** | A's card across turns (§4): footer by `nextSide` / `consulting` / `provisional` / `fuse` / `summary`, 结束 while open, the idle banner, the withdrawn line once, 「让 {X} 总结一下」 (api + action) | `ErrandCard.jsx`, `social.js`, `ChatView.jsx`, `errandCopy.js`, `model.js`, `actions.js`, `api/routes.js` | S0b (wire types frozen in S0a) |
 | **W2** | B's side: `asks_you` + 去回复 (S at that message, composer focused), B's lines, Y's reports' source line, 「让 {Y} 总结一下」 | `ErrandReceivedCard.jsx`, `ErrandBits.jsx`, `viewmodel.js` | W1 |
 | **W3** | The vault card sends ids, versions, revision; e2e: a trip with routing (scripted judge, non-null test thresholds), Y consulting B, B answering in S, an extension whose note appears on the card first, both finals, a refused final and its button; a second configuration with `turnsPerSide` 3 for the fuse — committed as `test.fixme("until I3's flip")` | `ErrandVaultCard.jsx`, `e2e/errands.spec.mjs` | W2, R3, R4, R5, R7, S1, S3, S4, S5, J1 |
-| **I3** | Integration (walks 1 and 3 whole; T7 / T8 / T13; the restart matrix of §3's 082 tests at every M2 moment), then **the flip in one commit**: `STEPS_BUILT` and `EXTENSIONS_BUILT` true, `turnsPerSide` 1 → 20 (72 h unchanged), the six route thresholds from J1's tuning half, `askerTurnsPerDay` removed (`removedKey`, `limits.ts:91`), the judge numbers, site shares and `threadSearchesPerSide` of §5, W3's `fixme` removed, the deployment notes and approved budgets | `tests/errands-int-m2-*.test.ts`; controller: `config.ts`, `basis.ts`, `.env.example`, README, deploy notes | last |
+| **I3** | Integration (walks 1 and 3 whole; T7 / T8 / T13; the restart matrix of §3's 084 tests at every M2 moment), then **the flip in one commit**: `STEPS_BUILT` and `EXTENSIONS_BUILT` true, `turnsPerSide` 1 → 20 (72 h unchanged), the six route thresholds from J1's tuning half, `askerTurnsPerDay` removed (`removedKey`, `limits.ts:91`), the judge numbers, site shares and `threadSearchesPerSide` of §5, W3's `fixme` removed, the deployment notes and approved budgets | `tests/errands-int-m2-*.test.ts`; controller: `config.ts`, `basis.ts`, `.env.example`, README, deploy notes | last |
 
 **Order**: S0a → S0b → in parallel R (R1 → … → R7), S (S1 ‖ S2 → S3 → S4 → S5 → S6), W (W1 → W2 → W3), J (J1 → J2) → I3. Cross-lane
 links use the seams frozen in S0a, with doubles until the real thing lands.
 
-### Migration 082 (081 belongs to another built feature; 083 to a third)
-- **Deploy rule**: stop the single instance **and its workers** before 082 (stop → migrate → start the new binary); no two binaries
-  ever run on one schema. The same for Down. 082 lands only after 081.
+### Migration 084 (written as 082; renumbered at I3's flip: 081, 082 and 083 belong to other features)
+- **Deploy rule**: stop the single instance **and its workers** before 084 (stop → migrate → start the new binary); no two binaries
+  ever run on one schema. The same for Down. 084 lands only after 081 (and 082, 083 where the branch carries them).
 - **Up**: `errands.version bigint` (from `errand-version:` marks, microseconds, else 0); `owner_name`, `target_owner_name`,
   `initiator_name`, `target_name` (from `errand-names:` marks, else current display names); `unsure_run`, `initiator_consults`,
   `target_consults`, `initiator_fuse`, `target_fuse` (`smallint default 0`; bounded by the fuse and grace), `consulting text check in
@@ -317,10 +317,10 @@ links use the seams frozen in S0a, with doubles until the real thing lands.
 
   Otherwise it restores both markers from the rows, the version and names into their marks, drops the new columns, tables and indexes,
   and narrows `n`. It never silently loses owed work.
-- **Tests** (`tests/errands-m2-082.test.ts`): a populated database with errands in all five states, a queued step, an admitted
+- **Tests** (`tests/errands-m2-084.test.ts`): a populated database with errands in all five states, a queued step, an admitted
   (running) answer, a report owed, a report row written before its run finished, a held opening; Up → **startup recovery** (`app.ts:691`
   `recoverRuns`, then the sweep) → every owed thing proceeds exactly once; Down → the M1 shape and recovery again; Up again. Each of the
-  seven refusals, alone. The four chain suites at tip 082.
+  seven refusals, alone. The four chain suites at tip 084.
 
 ---
 
@@ -490,7 +490,7 @@ protect an Agent pair.
 | C5 an interjection strands both | null `next_side` ignored (`sweep.ts:294`); End and the claim already serialised | D10, R4, S6 |
 | C6 search after End | End leaves `running` (`store.ts:424`); the hold checks status only | D11, R6 |
 | C7 terminal reports lost | `final` not admitted in `ended` (`store.ts:103`) | D12, R1, R5 |
-| C8 migration overlap and Down | old columns read and written in four places; four suites pin 080 | §3 Migration 082 |
+| C8 migration overlap and Down | old columns read and written in four places; four suites pin 080 | §3 Migration 084 |
 | I9 punctuation routing; I10 budget; I11 order | revision 1's D3; 57 at M1 and 4 000 site-wide; unowned files | D2, J1; §5; §3 |
 
 All accepted; C1's report citation and C5's End serialisation were partly wrong (noted in revision 2).
@@ -521,7 +521,7 @@ Rejected: none.
 ## 8. What the code makes impossible or constrains
 
 - **Nothing in O1–O3, R10 or the round-2 rulings is impossible.** Constraints:
-  1. 082 applies only after 081 (the runner's order check): S0a builds on the branch that carries 081.
+  1. 084 applies only after 081 (the runner's order check): S0a builds on the branch that carries 081.
   2. "A final for each owner" cannot be guaranteed by admission: neither A's pool nor B's N reserves across runs (`others.ts:18–20`).
      The guarantee is therefore the honest line and the owner-triggered summary, not a report.
   3. B's overshoot is bounded only by the ceilings of the answers in flight (no reservation exists to bound it tighter).

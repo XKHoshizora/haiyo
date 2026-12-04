@@ -8,9 +8,12 @@ import { applyPolicy, endGrants, removeContact, setBar } from "../src/social/age
 import { blockPrincipal, unblockPrincipal } from "../src/social/blocks.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { owedColumn, type SeededErrand, seedErrand } from "./helpers/errands.ts";
+import { owedColumn, type SeededErrand, seedErrand, pinMilestone1 } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
+
+// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
+pinMilestone1();
 
 /**
  * Errands, lane A, A13a (docs/design/2026-11-28-errands-plan.md, A13a and its added sentence; T14; v2 §3.7 "`endGrants`: the Agents in id

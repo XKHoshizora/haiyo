@@ -143,10 +143,10 @@ interface DeliveryRow {
   code: string;
   n: number;
   report_id: string | null;
-  /** The delivery key of the obligation this row was written for (082, R2S: a refusal's line, or a report by obligation). */
+  /** The delivery key of the obligation this row was written for (084, R2S: a refusal's line, or a report by obligation). */
   owed_key: string | null;
 }
-// (`n` is a `bigint` since 082 — an `asks_you` line's is the S message seq — which the driver gives as text: read as a JavaScript number,
+// (`n` is a `bigint` since 084 — an `asks_you` line's is the S message seq — which the driver gives as text: read as a JavaScript number,
 // exact below 2^53, as the `smallint` was, so that a notice's body still carries it as a number.)
 const DELIVERY_COLUMNS = "d.id, d.errand_id, d.owner_id, d.agent_id, d.kind, d.code, d.n::float8 as n, d.report_id, d.owed_key";
 
@@ -167,7 +167,7 @@ const switchedOn = (deps: Pick<DeliverDeps, "config">): boolean => deps.config?.
  * `revision`, for a line `code` and `n`.
  */
 async function messageOf(t: Tx, conversationId: string, d: DeliveryRow): Promise<{ message: StoredMessage; reportKind?: ReportKind }> {
-  // (R2S: a report written for an obligation is stored under that obligation's delivery key — what migration 082 discharges it by.)
+  // (R2S: a report written for an obligation is stored under that obligation's delivery key — what migration 084 discharges it by.)
   const txn = d.kind === "report" && d.owed_key !== null ? d.owed_key : deliveryTxn({ errandId: d.errand_id, kind: d.kind, code: d.code, n: d.n });
   if (d.kind === "report") {
     const { rows } = await t.query<{ text: string; kind: ReportKind; conversation_id: string | null }>(
@@ -222,7 +222,7 @@ const shownReason = (e: Pick<ErrandFacts, "end_reason" | "end_side">): EndReason
 
 /**
  * The four display names an errand was asked with — A (its owner), B (Y's owner), X, Y — as they were in the ask's transaction: the
- * columns `errands.owner_name`, `target_owner_name`, `initiator_name`, `target_name` (082; until then an `errand-names:` record in
+ * columns `errands.owner_name`, `target_owner_name`, `initiator_name`, `target_name` (084; until then an `errand-names:` record in
  * `errand_marks`). Every notice delivered later (a line after a rename, B's card at the post) and B's card's `askedBy` use them, never the
  * names at delivery or read time: nobody follows the other side's renames through an errand. An errand with none (all four null: written
  * straight into the database) reads the names now, as an errand with no record did before.
@@ -355,7 +355,7 @@ interface LateCap {
  * R2 fix round 2, F1 (D12: "a report obligation is discharged only by its report or a recorded refusal that tells its owner" — and a report
  * tells its owner only once its message is in the owner's chat): in the transaction that has just STORED report delivery `d`'s message, the
  * report obligation it was written for (`d.owed_key`, its delivery key; the obligation names the report, `report_id` — both written by its
- * post, port-impl.ts `postReport`) is discharged — never deleted (R2S): its `report_message_id` set to that message, which migration 082
+ * post, port-impl.ts `postReport`) is discharged — never deleted (R2S): its `report_message_id` set to that message, which migration 084
  * accepts only when the message carries the obligation's key as its `client_txn` and lies in the owner's own chat — and, for a late
  * one, what B said past its endpoint is owed again here (engine.ts `deriveLate`; S2). Nothing earlier discharges it: a worker that dies
  * between the outbox row and its message leaves it owed, and the sweep delivers that same outbox row (`deliverPending`), so no second
@@ -385,7 +385,7 @@ async function dischargeReported(t: Tx, d: DeliveryRow & { report_id: string; ow
 /**
  * R2S (D2: a refusal tells its owner only once its line is in the owner's chat): in the transaction that has just STORED `line` delivery
  * `d`'s message, the report obligation it was written for (`d.owed_key`, its delivery key) — refused naming this line (`line_id`) — is
- * discharged: its `refusal_line_id` set to the line, which migration 082 accepts only when that line carries the obligation's key and its
+ * discharged: its `refusal_line_id` set to the line, which migration 084 accepts only when that line carries the obligation's key and its
  * message is stored in the owner's own chat under the line's own `client_txn`. For a late one, what B said past its endpoint is owed again
  * here (engine.ts `deriveLate`; S2, C2) — against the listening cutoff those words were written under, which is kept while the late one
  * stands (engine.ts `DERIVES_LATER`). Nothing earlier discharges a refusal: a line still in the outbox leaves its obligation owed, refused
@@ -495,12 +495,18 @@ export async function deliver(deps: DeliverDeps, errandId: string): Promise<numb
   // S6 K4 (S5 re-review #7): X's final writes A's generic `done` line (store.ts `addReport`, frozen) whatever closed the thread; when A
   // already has the closing's own line (an ending's, a stop's, the fuse's, a provisional settling's) that `done` is a second ending — never
   // delivered nor counted: the row goes, one statement, before anything is read. As shipped nothing is added.
+  // I3's flip: never a `done` line an obligation's told refusal names (`line_id`: a done final refused is told `done`, engine.ts
+  // `refusedLine`) — that line is the refusal's evidence, its delivery the obligation's discharge; deleting it is refused by the table
+  // (`errand_owed_line`) and would stop this errand's outbox for good. Nor is a settled (`done`) thread's `points_self` its closing: there
+  // it is X's final refused for A's points (engine.ts `reportEnded`, beside `no_summary`) — a points stop ends the errand `ended` — so the
+  // settling's own `done` line (store.ts `settleErrand`, held until that refusal) stays A's one closing line.
   if (m2) {
     await deps.db.query(
       `delete from errand_deliveries d using errands e
         where d.errand_id = $1 and e.id = d.errand_id and d.kind = 'line' and d.code = 'done' and d.message_id is null and d.owner_id = e.owner_id
+          and not exists (select 1 from errand_obligations o where o.line_id = d.id)
           and exists (select 1 from errand_deliveries c where c.errand_id = d.errand_id and c.owner_id = d.owner_id and c.kind = 'line'
-                        and c.code = any($2::text[]) and c.code <> 'done')`,
+                        and c.code = any($2::text[]) and c.code <> 'done' and not (c.code = 'points_self' and e.state = 'done'))`,
       [errandId, [...CLOSING]],
     );
   }
@@ -692,7 +698,7 @@ export async function addTargetLine(t: Tx, errandId: string, code: TargetLineCod
 
 /**
  * D4: Y asked B (`consult_owner`, or J2's `consults` on Y's message) — B's line `asks_you` linked to that exact message of S: `n` = its seq
- * in S (`errand_deliveries.n`, `bigint` since 082), so that B's 去回复 opens S at it (the line's `conversationId` and its `n`). Only for a
+ * in S (`errand_deliveries.n`, `bigint` since 084), so that B's 去回复 opens S at it (the line's `conversationId` and its `n`). Only for a
  * message of Y's in the errand's S posted by a run of THIS errand (its `client_txn` the run's id; fix round 1, finding 6: a pair's errands
  * share S, so Y's message of an earlier errand is never linked), once the errand opened; once per message. Unlike B's other lines it is
  * written for a same-owner thread too: Y's owner is the one asked. In the caller's transaction; true iff written, and then `bumpCard` (fix
@@ -955,7 +961,7 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
     `select e.id, e.owner_id, e.initiator_id, e.target_id, e.target_owner_id, e.conversation_id, e.state, e.end_reason, e.end_cause, e.end_side,
             e.ended_by, e.opening_text, e.hold_until, e.revision,
             not exists (select 1 from errands o where o.owner_id = e.owner_id and (o.created_at, o.id) < (e.created_at, e.id)) as first,
-            -- The card version (seam 4; 082's column): 0 before the errand's first change.
+            -- The card version (seam 4; 084's column): 0 before the errand's first change.
             e.version::text as version,
             pa.display_name as a_name, px.display_name as x_name, py.display_name as y_name,
             exists (select 1 from agents yd where yd.principal_id = e.target_id and yd.deleted_at is not null) as y_gone,

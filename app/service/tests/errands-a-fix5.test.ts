@@ -15,10 +15,13 @@ import { blockPrincipal } from "../src/social/blocks.ts";
 import { unfriend } from "../src/social/friends.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { type SeededErrand, seedErrand, setOwed } from "./helpers/errands.ts";
+import { type SeededErrand, seedErrand, setOwed, pinMilestone1 } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
+
+// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
+pinMilestone1();
 
 /**
  * Errands, lane A, fix round 5 (the review of block 4, findings 1, 4, 5, 8).

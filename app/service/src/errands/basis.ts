@@ -27,9 +27,9 @@ import type { ErrandRow } from "./types.ts";
  */
 
 /** X's step (R2) is built: a side's turns are `ERRANDS.turnsPerSide`. Until then 1. */
-export const STEPS_BUILT = false;
+export const STEPS_BUILT = true;
 /** The extension run (R7) is built: an extension is queued, admitted and posted. Until then refused. */
-export const EXTENSIONS_BUILT = false;
+export const EXTENSIONS_BUILT = true;
 
 /** What is built, as the errands' and the runs' dependencies carry it (`built`): the constants, unless a lane test lifts them. */
 export interface Built {

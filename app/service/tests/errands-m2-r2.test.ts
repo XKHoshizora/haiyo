@@ -19,7 +19,7 @@ import { insertMessage } from "../src/messages/model.ts";
 import { orderedPair } from "../src/social/pair.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { CLAMPED, seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge, type ScriptedJudge } from "./helpers/judge.ts";
@@ -37,7 +37,6 @@ const { app, db } = useApp({
 });
 
 const LIFTED: Built = { steps: true, extensions: true };
-const CLAMPED: Built = { steps: false, extensions: false };
 const LIFT20: QueueClamp = { built: LIFTED, turnsPerSide: 20 };
 const JUDGE = { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 500, dailyLimit: 100_000 };
 
@@ -564,9 +563,11 @@ describe("R2: milestone 1 unchanged", () => {
   });
 });
 
-describe("R2, carried C3: milestone 1 unchanged — the press route is no route until built", () => {
-  test("shipped, POST /api/errands/:id/summary is the app's own 404 for an unknown path: the same answer, no statement, no press counted", async () => {
-    expect(BUILT.steps).toBe(false);
+// I3's flip: the constants are lifted, so as shipped the press route IS a route — its answer is the route's, not the unknown path's. (The
+// clamp's answer, the app's own 404 before any statement, is errands-m2-s5-shipped's, its app pinned to `CLAMPED`.)
+describe("R2, carried C3: the press route is a route once built — as shipped since I3's flip", () => {
+  test("shipped, POST /api/errands/:id/summary is the route's own answer (statements read), not the router's 404 for an unknown path", async () => {
+    expect(BUILT.steps).toBe(true);
     const a = await signUp(app, "r2c3a");
     const b = await signUp(app, "r2c3b");
     const s = await seedErrand(app, { a, b, state: "done" });
@@ -585,9 +586,11 @@ describe("R2, carried C3: milestone 1 unchanged — the press route is no route 
       pool.query = query;
       pool.connect = connect;
     }
+    // (Nothing refused to press on this errand: the route's own not_found, the same words as the router's 404 — but the route's: it read
+    // the session and the errand, where the router's answer reads nothing.)
+    expect(unknown.status).toBe(404);
     expect(pressed.status).toBe(404);
-    expect(pressed).toEqual(unknown);
-    expect(statements).toBe(0);
-    expect(app.routeList.some((r) => r.url === "/api/errands/:id/summary")).toBe(false);
+    expect(statements).toBeGreaterThan(0);
+    expect(app.routeList.some((r) => r.url === "/api/errands/:id/summary")).toBe(true);
   });
 });

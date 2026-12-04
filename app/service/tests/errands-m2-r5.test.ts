@@ -16,7 +16,7 @@ import { addReport, endErrand, lockErrand, oweFinal, oweds, owedKey, queueSummar
 import { insertMessage } from "../src/messages/model.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { CLAMPED, seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
@@ -34,7 +34,6 @@ const { app, db } = useApp({
 });
 
 const LIFTED = { steps: true, extensions: true };
-const CLAMPED = { steps: false, extensions: false };
 const LIFT20 = { built: LIFTED, turnsPerSide: 20, lifetimeHours: 72 };
 const FREE = ["site", "fast"] as const;
 const PAID = ["site", "thinker"] as const;

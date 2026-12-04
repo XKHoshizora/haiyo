@@ -11,7 +11,7 @@ import { syncConversation, syncView } from "../src/sync/read.ts";
 import { conversationEntrySchema } from "../src/sync/routes.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { refuseFinal, seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { CLAMPED, refuseFinal, seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
 
@@ -21,8 +21,10 @@ import { SOCIAL_ON } from "./helpers/social.ts";
  * `version`; a line's `conversationId`; B's lines only once the thread opened; `asks_you` with `n` = the S message seq; the cards pushed again
  * after every claim; S's `consulting` in sync. Every one of them only with the clamp lifted (`built`): as shipped the wire is milestone 1's,
  * key for key (the last describe pins it), until I3's flip.
+ * I3's flip: the constants are lifted, so what this file called "as shipped" — no `built` named — is pinned to the clamp (`CLAMPED`: the
+ * app, the outbox's deps, the cards read); the lifted wire through the app's own routes is errands-m2-s2-lifted.
  */
-const { app, db } = useApp({ env: { ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true, crossOwner: true }) }, config: SOCIAL_ON, agentWorker: false });
+const { app, db } = useApp({ env: { ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true, crossOwner: true }) }, config: SOCIAL_ON, agentWorker: false, errandsBuilt: CLAMPED });
 
 const LIFTED = { steps: true, extensions: true } as const satisfies Built;
 const log = { info: () => {}, error: () => {}, debug: () => {}, warn: () => {} } as unknown as FastifyBaseLogger;
@@ -33,7 +35,7 @@ const deps = (built?: Built): DeliverDeps => ({
   conversations: app.deps.conversations,
   // A hub double that completes each push it is handed (S4 fix round 1, #1: only an affirmative completion lets the card-push mark go).
   realtime: { pushNoticeAgain: async (conversationId, ownerId, seq) => (pushedAgain.push({ conversationId, ownerId, seq }), true) },
-  ...(built ? { built } : {}),
+  built: built ?? CLAMPED,
 });
 
 let a: Actor;
@@ -51,7 +53,7 @@ const noticeIn = async (conversationId: string, event: string): Promise<StoredMe
 /** The card-push mark's generation (`errand_marks.at`, exact), or null when there is none. */
 const pushMark = async (errandId: string): Promise<string | null> =>
   (await db.query<{ g: string }>(`select ${exactTs("at")} as g from errand_marks where key = $1`, [cardPushKey(errandId)])).rows[0]?.g ?? null;
-const cardOf = async (m: StoredMessage, built?: Built) => (await errandWireOf(db, [m], { errandsOn: true, socialOn: true, ...(built ? { built } : {}) })).get(m.id)!.card as unknown as Record<string, unknown>;
+const cardOf = async (m: StoredMessage, built?: Built) => (await errandWireOf(db, [m], { errandsOn: true, socialOn: true, built: built ?? CLAMPED })).get(m.id)!.card as unknown as Record<string, unknown>;
 
 /** An open thread with A's card and B's card delivered. */
 async function delivered(o: { nextSide?: "initiator" | "target" } = {}): Promise<SeededErrand & { bOwn: string }> {
@@ -106,7 +108,7 @@ describe("A's card at milestone 2 (lifted)", () => {
     await db.query("update agent_runs set status = 'cancelled', finished_at = now() where id = $1", [queued!.run.id]);
     expect((await aCard(s, LIFTED)).summary).toBe("refused");
     // The final written as the report's post writes it once reports go by obligation (port-impl.ts: `byObligation`; the refused row
-    // stays, migration 082) — the summary is written.
+    // stays, migration 084) — the summary is written.
     await db.tx((t) => addReport(t, { errandId: e, side: "initiator", kind: "final", text: "谈到这里", byObligation: true }));
     expect((await aCard(s, LIFTED)).summary).toBeNull();
     // B's: the target's refused final, never the initiator's.
@@ -166,7 +168,7 @@ describe("fix round 2, #8: errandWireOf with lifted flags is typed with every va
     if (!("open" in lifted)) throw new Error("not the vault card");
     const version: string = lifted.notes[0]!.version;
     expect(version).toBe(rows[0]!.version);
-    const shipped = (await errandWireOf(db, [vault], { errandsOn: true })).get(vault.id)!.card!;
+    const shipped = (await errandWireOf(db, [vault], { errandsOn: true, built: CLAMPED })).get(vault.id)!.card!;
     if (!("open" in shipped)) throw new Error("not the vault card");
     // @ts-expect-error — as shipped the note's version is optional: no consumer can read it as a string.
     const none: string = shipped.notes[0]!.version;
@@ -253,7 +255,7 @@ describe("fix round 1, finding 1: a closing line waits for its side's final or i
     // The sweep holds them too.
     await deliverPending(deps(LIFTED));
     expect(await shown(s.own)).toEqual([]);
-    // X's final queued and running (its obligation stays until its report or a told refusal, migration 082): still held.
+    // X's final queued and running (its obligation stays until its report or a told refusal, migration 084): still held.
     expect((await db.query("select side from errand_owed where errand_id = $1 and kind = 'final' order by side", [e])).rows).toEqual([{ side: "initiator" }, { side: "target" }]);
     await db.query(
       `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, covers_seq, triggered_by, lane, caller_id, started_at, errand_id, errand_step, errand_report)
@@ -466,7 +468,7 @@ describe("as shipped (the clamp not lifted): milestone 1's wire, key for key", (
     await db.query("update errands set consulting = 'target', provisional = true where id = $1", [s.errand.id]);
     expect(Object.keys(await aCard(s)).sort()).toEqual(A_KEYS);
     expect(Object.keys(await bCard(s)).sort()).toEqual(B_KEYS);
-    expect(Object.keys((await ownerCardOf(db, s.errand.id, { errandsOn: true, socialOn: true }))!).sort()).toEqual(A_KEYS);
+    expect(Object.keys((await ownerCardOf(db, s.errand.id, { errandsOn: true, socialOn: true, built: CLAMPED }))!).sort()).toEqual(A_KEYS);
     const page = (await api(app, a, "GET", `/api/conversations/${s.own}/messages?limit=100`)).json;
     expect(Object.keys(page.messages.find((m: { system?: { event: string } }) => m.system?.event === "errand").system.card).sort()).toEqual(A_KEYS);
     const bPage = (await api(app, b, "GET", `/api/conversations/${s.bOwn}/messages?limit=100`)).json;
@@ -500,10 +502,10 @@ describe("as shipped (the clamp not lifted): milestone 1's wire, key for key", (
     const statements: string[] = [];
     await db.tx(async (t) => {
       const spy = new Proxy(t, { get: (o, k) => (k === "query" ? (sql: string, p?: unknown[]) => (statements.push(sql), o.query(sql, p)) : Reflect.get(o, k)) });
-      expect(await addTargetLine(spy, s.errand.id, "ended_b")).toBe(false);
-      expect(await addAsksYou(spy, s.errand.id, ySeq)).toBe(false);
-      await markCardPush(spy, s.errand.id);
-      await bumpCard(spy, s.errand.id);
+      expect(await addTargetLine(spy, s.errand.id, "ended_b", CLAMPED)).toBe(false);
+      expect(await addAsksYou(spy, s.errand.id, ySeq, CLAMPED)).toBe(false);
+      await markCardPush(spy, s.errand.id, CLAMPED);
+      await bumpCard(spy, s.errand.id, CLAMPED);
     });
     expect(statements).toEqual([]);
     expect((await db.query("select count(*)::int as n from errand_deliveries where errand_id = $1 and kind = 'line'", [s.errand.id])).rows[0]).toEqual({ n: 0 });
@@ -525,7 +527,7 @@ describe("as shipped (the clamp not lifted): milestone 1's wire, key for key", (
     await db.tx(async (t) => {
       await endErrand(t, s.errand.id, "cancelled", { by: a.id });
       const spy = new Proxy(t, { get: (o, k) => (k === "query" ? (sql: string, p?: unknown[]) => (statements.push(sql), o.query(sql, p)) : Reflect.get(o, k)) });
-      expect(await closeOpenedErrand(spy, s.errand.id, { line: "ended_b" })).toBe(false);
+      expect(await closeOpenedErrand(spy, s.errand.id, { line: "ended_b", built: CLAMPED })).toBe(false);
     });
     expect(statements).toEqual([]);
   });
@@ -533,7 +535,7 @@ describe("as shipped (the clamp not lifted): milestone 1's wire, key for key", (
   test("S's errand in sync: no consulting", async () => {
     const s = await seedErrand(app, { a, b, state: "open", nextSide: "target" });
     await db.query("update errands set consulting = 'target' where id = $1", [s.errand.id]);
-    expect((await syncConversation(db, a.id, s.s!, app.deps.config))!.errand).toEqual({ id: s.errand.id, state: "open", initiatorId: s.x, targetId: s.y, nextSide: "target", idle: false, listening: false });
+    expect((await syncConversation(db, a.id, s.s!, app.deps.config, CLAMPED))!.errand).toEqual({ id: s.errand.id, state: "open", initiatorId: s.x, targetId: s.y, nextSide: "target", idle: false, listening: false });
     expect((await api(app, a, "GET", `/api/conversations/${s.s}`)).json.errand).not.toHaveProperty("consulting");
   });
 });

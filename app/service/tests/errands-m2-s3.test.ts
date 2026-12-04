@@ -14,7 +14,7 @@ import type { QueuedTurn } from "../src/errands/types.ts";
 import { exactTs } from "../src/memory/write.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
-import { seedErrand } from "./helpers/errands.ts";
+import { CLAMPED, seedErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
@@ -26,6 +26,7 @@ import { SOCIAL_ON } from "./helpers/social.ts";
  * notes pass for R + 1 (`use` ≤ `extensionUse`, every named vault note offered: J3 → `ask`); `passed` and the owed row in its one commit;
  * `busy` only for a live thread that is not X's own open one. And the post (`acceptExtension`, D7): guarded against revision R, the
  * revision raised, the row `posted`, the message, A's card listing the new notes from that commit. As shipped: milestone 1's answers.
+ * I3's flip: the constants are lifted, so "as shipped" here — no `built` named — is pinned to the clamp (`CLAMPED`, the helpers' default).
  */
 const LIFTED: Built = { steps: true, extensions: true };
 const JUDGE = {
@@ -75,7 +76,7 @@ const tool = (o: { built?: Built; c?: Config } = {}) =>
     config: o.c ?? config(),
     log,
     started: (id) => void started.push(id),
-    ...(o.built ? { built: o.built } : {}),
+    built: o.built ?? CLAMPED,
     ...(continues !== null ? { continues: continuesDouble } : {}),
   });
 let told: Array<QueuedTurn | null | undefined> = [];
@@ -85,7 +86,7 @@ const notesDeps = (o: { built?: Built; c?: Config } = {}): NotesDeps => ({
   config: o.c ?? config(),
   log,
   afterCommit: (_id, x) => void told.push(x?.queued),
-  ...(o.built ? { built: o.built } : {}),
+  built: o.built ?? CLAMPED,
 });
 const extDeps = (o: { built?: Built; c?: Config } = {}): ExtensionDeps => ({
   db,
@@ -93,7 +94,7 @@ const extDeps = (o: { built?: Built; c?: Config } = {}): ExtensionDeps => ({
   config: o.c ?? config(),
   log,
   afterCommit: (_id, x) => void told.push(x?.queued),
-  ...(o.built ? { built: o.built } : {}),
+  built: o.built ?? CLAMPED,
 });
 
 let a: Actor;

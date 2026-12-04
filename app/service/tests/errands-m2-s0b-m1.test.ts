@@ -8,7 +8,7 @@ import { exactTs } from "../src/memory/write.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { signUp } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { seedErrand } from "./helpers/errands.ts";
+import { CLAMPED, M1_QUEUE, seedErrand } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 
@@ -22,6 +22,8 @@ import { useApp } from "./helpers/harness.ts";
  * This file imports nothing of S0b (no `errands/basis.ts`, the post's `built` left out): both tests pass on 1fda8a6f, the commit before
  * S0b, as on the fixed code. The post's own outcome at the moment of expiry (ended there, the run `errand_ended`) is in
  * errands-m2-s0b.test.ts.
+ * I3's flip: the constants are lifted (there, 72 h settles the thread `fuse_hours`, D3), so milestone 1's outcomes are pinned to the clamp
+ * that still exists (`CLAMPED`, passed to the post, the queue and the sweep — the one thing of S0b this file now names).
  */
 const { app, db } = useApp({
   ...hermetic({ ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true, crossOwner: true }) }, { social: { enabled: true } }),
@@ -57,7 +59,7 @@ async function shownAnswer(tag: string, o: { expired: boolean }) {
   const note = (
     await db.query<{ id: string; v: string }>(`insert into owner_notes (owner_id, text, vault) values ($1, '周末有空', false) returning id, ${exactTs("updated_at")} as v`, [b])
   ).rows[0]!;
-  const q = await db.tx((t) => queueTurn(t, seeded.errand.id, "target", "answer"));
+  const q = await db.tx((t) => queueTurn(t, seeded.errand.id, "target", "answer", M1_QUEUE));
   if (q === "deferred") throw new Error("deferred");
   await db.query("update agent_runs set status = 'running', started_at = now(), errand_thread_seq = 1, shown_notes = $2::jsonb where id = $1", [
     q.run.id,
@@ -65,7 +67,7 @@ async function shownAnswer(tag: string, o: { expired: boolean }) {
   ]);
   await db.query("update owner_notes set vault = true where id = $1", [note.id]);
   if (o.expired) await db.query("update errands set opened_at = now() - interval '73 hours' where id = $1", [seeded.errand.id]);
-  const posted = await db.tx((t) => postAsAgent(t, seeded.y, s, q.run.id, { text: "周六可以。", reasoning: "", stopped: false, truncated: false }, "k7f2ab", twenty(), "reply", seeded.errand.id));
+  const posted = await db.tx((t) => postAsAgent(t, seeded.y, s, q.run.id, { text: "周六可以。", reasoning: "", stopped: false, truncated: false }, "k7f2ab", twenty(), "reply", seeded.errand.id, CLAMPED));
   return { errandId: seeded.errand.id, s, y: seeded.y, runId: q.run.id, posted };
 }
 
@@ -73,7 +75,7 @@ describe("the answer's post with a changed shown note: milestone 1's outcomes (t
   test("the thread expired AND a shown note changed → nothing posted, and the thread ends expired", async () => {
     const r = await shownAnswer("exp", { expired: true });
     expect(r.posted).toMatchObject({ refused: "errand_ended" });
-    await sweep({ db, config: twenty(), log, post: async () => {}, notesPass: () => {} });
+    await sweep({ db, config: twenty(), log, post: async () => {}, notesPass: () => {}, built: CLAMPED });
     expect(await textsOf(r.s, r.y)).toEqual([]);
     const e = (await readErrand(db, r.errandId))!;
     expect([e.state, e.endReason, e.targetTurns]).toEqual(["ended", "expired", 0]);

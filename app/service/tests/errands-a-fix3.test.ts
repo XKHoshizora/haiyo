@@ -13,12 +13,15 @@ import { toWireForReaders } from "../src/messages/read.ts";
 import { endGrants, interruptOthersRuns } from "../src/social/agent-contacts.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { owedColumn, type SeededErrand, seedErrand } from "./helpers/errands.ts";
+import { owedColumn, type SeededErrand, seedErrand, pinMilestone1 } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
 import { holdThen, someoneWaits, waitersBehind } from "./helpers/locks.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
 import { closeAllSockets, connect } from "./helpers/ws.ts";
+
+// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
+pinMilestone1();
 
 /**
  * Errands, lane A, fix round 3 (the review of block 3, findings C1–C2 and I3–I10, with the controller's rulings 1–10): what an accepted

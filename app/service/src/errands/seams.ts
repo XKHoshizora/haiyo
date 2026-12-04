@@ -54,7 +54,7 @@ export type AskerAdmissible = (
   errand: ErrandRow,
   now: Date,
   o?: { kind?: "answer" | "report"; built?: Built },
-) => Promise<"ok" | "asker_share" | "asker_turns">;
+) => Promise<"ok" | "asker_share">;
 export type GuardText = (errandId: string, cleanedText: string) => Promise<boolean>;
 /**
  * The one place a queued errand run is told to the worker: it wakes the worker for `queued`, and pushes the run to its owner only when

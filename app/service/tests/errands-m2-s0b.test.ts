@@ -19,7 +19,7 @@ import { insertMessage } from "../src/messages/model.ts";
 import { orderedPair } from "../src/social/pair.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { owedColumn, seedErrand, setOwed, type SeededErrand } from "./helpers/errands.ts";
+import { CLAMPED, M1_QUEUE, owedColumn, seedErrand, setOwed, type SeededErrand } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
@@ -286,7 +286,8 @@ async function thread(tag: string, o: { answered?: boolean; stepped?: boolean } 
   return { ...seeded, s };
 }
 
-const queue = (errandId: string, side: Side, what: Owed, built?: Built) => db.tx((t) => queueTurn(t, errandId, side, what, built ? { built, turnsPerSide: 20 } : {}));
+// (I3's flip: the clamp is no longer the constants — absent `built` is the clamp named, `CLAMPED`, as it was the constants before.)
+const queue = (errandId: string, side: Side, what: Owed, built?: Built) => db.tx((t) => queueTurn(t, errandId, side, what, built ? { built, turnsPerSide: 20 } : M1_QUEUE));
 const runsOf = async (errandId: string) =>
   (
     await db.query<{ id: string; status: string; error: string | null; errand_step: string; errand_report: string | null; errand_turn: number | null }>(
@@ -298,19 +299,21 @@ const owedOf = async (errandId: string) =>
   (await db.query<{ initiator_owed: string | null; target_owed: string | null }>(`select ${owedColumn("initiator")}, ${owedColumn("target")} from errands where id = $1`, [errandId])).rows[0]!;
 const textsOf = async (s: string, sender: string) =>
   (await db.query<{ text: string }>("select body ->> 'text' as text from messages where conversation_id = $1 and sender_id = $2 and kind <> 'system' order by seq", [s, sender])).rows.map((r) => r.text);
-const sweepDeps = (built?: Built) => ({ db, config: twenty(), log, post: async () => {}, notesPass: () => {}, ...(built ? { built } : {}) });
+const sweepDeps = (built: Built = CLAMPED) => ({ db, config: twenty(), log, post: async () => {}, notesPass: () => {}, built });
 
 describe("the clamp's constants", () => {
-  test("steps and extensions are not built; effectiveTurns is 1 whatever turnsPerSide says, until lifted", () => {
-    expect([STEPS_BUILT, EXTENSIONS_BUILT, BUILT]).toEqual([false, false, { steps: false, extensions: false }]);
-    expect([effectiveTurns(1), effectiveTurns(20), effectiveTurns(20, BUILT)]).toEqual([1, 1, 1]);
+  // I3's flip: the constants are lifted — was "steps and extensions are not built; effectiveTurns is 1 … until lifted".
+  test("as shipped steps and extensions are built: effectiveTurns is turnsPerSide; the clamp (CLAMPED) still gives 1 whatever it says", () => {
+    expect([STEPS_BUILT, EXTENSIONS_BUILT, BUILT]).toEqual([true, true, { steps: true, extensions: true }]);
+    expect([effectiveTurns(1), effectiveTurns(20), effectiveTurns(20, BUILT)]).toEqual([1, 20, 20]);
+    expect([effectiveTurns(1, CLAMPED), effectiveTurns(20, CLAMPED)]).toEqual([1, 1]);
     expect(effectiveTurns(20, LIFTED)).toBe(20);
   });
 });
 
 describe("the clamp with turnsPerSide 20 configured: milestone 1's one exchange, nothing more", () => {
   test("Y's answer posts and the thread settles at once: done, nobody next, X's final queued — no step owed or queued", async () => {
-    const { worker, gateway } = rig({ ...BUILT });
+    const { worker, gateway } = rig({ ...CLAMPED });
     const t = await thread("walk");
     await queue(t.errand.id, "target", "answer");
     gateway.reply("周六可以。");
@@ -331,7 +334,7 @@ describe("the clamp with turnsPerSide 20 configured: milestone 1's one exchange,
     expect(await owedOf(step.errand.id)).toEqual({ initiator_owed: "step", target_owed: null });
     expect(await runsOf(step.errand.id)).toEqual([]);
     // The owed step taken by `takeOwed` alone (a run's end, the sweep): not queued either.
-    expect(await db.tx((t) => takeOwed(t, { agentId: step.x, conversationId: step.s }))).toBeNull();
+    expect(await db.tx((t) => takeOwed(t, { agentId: step.x, conversationId: step.s }, M1_QUEUE))).toBeNull();
     const lifted = await db.tx((t) => takeOwed(t, { agentId: step.x, conversationId: step.s }, LIFT20));
     expect(lifted?.errand.step).toBe("step");
     expect((await runsOf(step.errand.id)).map((r) => [r.errand_step, r.errand_turn, r.status])).toEqual([["step", 2, "queued"]]);
@@ -349,7 +352,7 @@ describe("the clamp with turnsPerSide 20 configured: milestone 1's one exchange,
   test("DISPATCH: a queued turn 2 is refused — no model call, nothing posted, the thread untouched; lifted, Y's turn 2 posts", async () => {
     const t = await thread("d-answer", { stepped: true });
     await queue(t.errand.id, "target", "answer", LIFTED);
-    const clamped = rig({ ...BUILT });
+    const clamped = rig({ ...CLAMPED });
     expect(await clamped.worker.runOnce()).toBe(false);
     expect(clamped.gateway.calls).toHaveLength(0);
     expect(await textsOf(t.s, t.y)).toEqual(["周六可以。"]);
@@ -359,7 +362,7 @@ describe("the clamp with turnsPerSide 20 configured: milestone 1's one exchange,
 
     const s = await thread("d-step", { answered: true });
     await queue(s.errand.id, "initiator", "step", LIFTED);
-    const r2 = rig({ ...BUILT });
+    const r2 = rig({ ...CLAMPED });
     expect(await r2.worker.runOnce()).toBe(false);
     expect(r2.gateway.calls).toHaveLength(0);
     // Refused by the clamp itself (`access_ended`): not the generic social path, where M1 ends a step with no plan quietly.
@@ -402,7 +405,7 @@ describe("the clamp with turnsPerSide 20 configured: milestone 1's one exchange,
   }
 
   test("POST: an admitted turn-2 step does not post under the clamp — no message, no claim, the run marked errand_ended; lifted, it posts only with its checks (R2: no checks → no claim)", async () => {
-    const { t, runId, posted } = await postStep("p-step", { ...BUILT });
+    const { t, runId, posted } = await postStep("p-step", { ...CLAMPED });
     expect(posted).toEqual({ refused: "errand_ended" });
     expect(await textsOf(t.s, t.x)).toEqual(["你好，我替主人来问问周末的安排。"]);
     const e = (await readErrand(db, t.errand.id))!;
@@ -452,7 +455,7 @@ describe("the clamp with turnsPerSide 20 configured: milestone 1's one exchange,
 
     const both = await thread("k-both", { answered: true });
     await db.query("insert into errand_owed (errand_id, side, kind, revision) values ($1, 'initiator', 'step', 0), ($1, 'initiator', 'final', 0)", [both.errand.id]);
-    const taken = await db.tx((t) => takeOwed(t, { agentId: both.x, conversationId: both.s }));
+    const taken = await db.tx((t) => takeOwed(t, { agentId: both.x, conversationId: both.s }, M1_QUEUE));
     expect(taken?.errand.step).toBe("final");
     expect((await runsOf(both.errand.id)).map((r) => [r.errand_step, r.errand_report])).toEqual([["report", "final"]]);
   });
@@ -487,7 +490,7 @@ describe("extensions are refused until built (EXTENSIONS_BUILT)", () => {
 
   test("QUEUE and SWEEP: an owed extension is never queued — it stays owed (never dropped), and holds up no due turn; lifted, it is queued for revision 1", async () => {
     const t = await extended("x-queue");
-    expect(await db.tx((q) => takeOwed(q, { agentId: t.x, conversationId: t.s }))).toBeNull();
+    expect(await db.tx((q) => takeOwed(q, { agentId: t.x, conversationId: t.s }, M1_QUEUE))).toBeNull();
     await sweep(sweepDeps());
     // Fix round 1, finding 2: Y's first answer, due with no run, is queued again by the sweep; X's extension stays owed beside it.
     expect((await runsOf(t.errand.id)).map((r) => [r.errand_step, r.errand_turn, r.status])).toEqual([["answer", 1, "queued"]]);
@@ -501,7 +504,7 @@ describe("extensions are refused until built (EXTENSIONS_BUILT)", () => {
   test("DISPATCH: a queued extension run is refused (at the claim, fix round 2) — no model call, nothing posted, the revision unchanged", async () => {
     const t = await extended("x-begin");
     await db.tx((q) => takeOwed(q, { agentId: t.x, conversationId: t.s }, LIFT20));
-    const r = rig({ ...BUILT });
+    const r = rig({ ...CLAMPED });
     expect(await r.worker.runOnce()).toBe(false);
     expect(r.gateway.calls).toHaveLength(0);
     expect(await textsOf(t.s, t.x)).toEqual(["你好，我替主人来问问周末的安排。"]);
@@ -512,7 +515,7 @@ describe("extensions are refused until built (EXTENSIONS_BUILT)", () => {
 
 describe("the post re-reads crossOwner and the thread's lifetime (C2 of round 1)", () => {
   test("ERRANDS.crossOwner switched off while Y wrote → nothing posted, the errand ended unavailable (switch)", async () => {
-    const r = rig({ ...BUILT });
+    const r = rig({ ...CLAMPED });
     const t = await thread("c-off");
     await queue(t.errand.id, "target", "answer");
     const held = r.gateway.hang();
@@ -527,7 +530,7 @@ describe("the post re-reads crossOwner and the thread's lifetime (C2 of round 1)
   });
 
   test("the thread past opened_at + lifetimeHours at the post → nothing posted, the errand ended expired", async () => {
-    const r = rig({ ...BUILT });
+    const r = rig({ ...CLAMPED });
     const t = await thread("h-72");
     await queue(t.errand.id, "target", "answer");
     const held = r.gateway.hang();
@@ -569,7 +572,7 @@ describe("the post re-reads crossOwner and the thread's lifetime (C2 of round 1)
     });
     await holding;
     const c = twenty();
-    const posting = db.tx((tx) => postAsAgent(tx, t.y, t.s, q.run.id, { text: "周六可以。", reasoning: "", stopped: false, truncated: false }, "k7f2ab", c, "reply", t.errand.id, { ...BUILT }));
+    const posting = db.tx((tx) => postAsAgent(tx, t.y, t.s, q.run.id, { text: "周六可以。", reasoning: "", stopped: false, truncated: false }, "k7f2ab", c, "reply", t.errand.id, { ...CLAMPED }));
     // The post is waiting on the room (its advisory lock not granted).
     for (let i = 0; i < 100; i++) {
       const w = await db.query("select 1 from pg_locks where locktype = 'advisory' and not granted");
@@ -607,7 +610,7 @@ describe("fix round 2, item A: a ticket the clamp forbids is never started (turn
 
   test("CLAIM: the legacy turn-2 step is not claimed — no started_at, never told running, ended cancelled/access_ended, the step owed again", async () => {
     const { t, runId } = await legacy("a-legacy");
-    const r = rig({ ...BUILT });
+    const r = rig({ ...CLAMPED });
     expect(await r.worker.runOnce()).toBe(false);
     expect(r.gateway.calls).toHaveLength(0);
     expect(await runRow(runId)).toEqual({ status: "cancelled", error: "access_ended", started: false });
@@ -626,7 +629,7 @@ describe("fix round 2, item A: a ticket the clamp forbids is never started (turn
     await db.query("update errands set notes_revision = 1 where id = $1", [x.errand.id]);
     await setOwed(db, x.errand.id, "initiator", "extension");
     const ext = await db.tx((q) => takeOwed(q, { agentId: x.x, conversationId: x.s }, LIFT20));
-    const r = rig({ ...BUILT });
+    const r = rig({ ...CLAMPED });
     expect(await r.worker.runOnce()).toBe(false);
     expect(await runRow(runId)).toMatchObject({ status: "cancelled", started: false });
     expect(await runRow(ext!.run.id)).toEqual({ status: "cancelled", error: "access_ended", started: false });
@@ -642,7 +645,7 @@ describe("fix round 2, item A: a ticket the clamp forbids is never started (turn
 
   test("RECOVERY at start-up ends a legacy ticket the same way, whatever the errands switch", async () => {
     const { t, runId } = await legacy("a-start");
-    await recoverRuns(db, twenty({ enabled: false }), log);
+    await recoverRuns(db, twenty({ enabled: false }), log, undefined, CLAMPED);
     expect(await runRow(runId)).toEqual({ status: "cancelled", error: "access_ended", started: false });
     expect(await owedOf(t.errand.id)).toEqual({ initiator_owed: "step", target_owed: null });
   });
@@ -669,7 +672,7 @@ describe("fix round 2, item B: the answer's post — an expired thread ends expi
     await db.query("update owner_notes set vault = true where id = $1", [note.id]);
     await db.query("update errands set opened_at = now() - interval '73 hours' where id = $1", [t.errand.id]);
     const posted = await db.tx((tx) =>
-      postAsAgent(tx, t.y, t.s, q.run.id, { text: "周六可以。", reasoning: "", stopped: false, truncated: false }, "k7f2ab", twenty(), "reply", t.errand.id, { ...BUILT }),
+      postAsAgent(tx, t.y, t.s, q.run.id, { text: "周六可以。", reasoning: "", stopped: false, truncated: false }, "k7f2ab", twenty(), "reply", t.errand.id, { ...CLAMPED }),
     );
     expect(posted).toMatchObject({ refused: "errand_ended" });
     expect((await db.query("select interrupted from agent_runs where id = $1", [q.run.id])).rows[0]).toEqual({ interrupted: "errand_ended" });
@@ -692,7 +695,7 @@ describe("fix round 2, item C: run end and recovery queue under the same overrid
 
   test("RECOVERY with turnsPerSide 20: clamped, the lost turn 2 stays owed (nothing queued); lifted, it is queued again at turn 2", async () => {
     const c = await runningStep("c-rec");
-    await recoverRuns(db, twenty(), log, () => new Date(), { ...BUILT });
+    await recoverRuns(db, twenty(), log, () => new Date(), { ...CLAMPED });
     expect(await stepsOf(c.t.errand.id)).toEqual([["step", 2, "cancelled"]]);
     expect(await owedOf(c.t.errand.id)).toEqual({ initiator_owed: "step", target_owed: null });
 
@@ -706,7 +709,7 @@ describe("fix round 2, item C: run end and recovery queue under the same overrid
 
   test("RELEASE (the port's recovery) with turnsPerSide 20: clamped, turn 2 stays owed; lifted, it is queued again", async () => {
     const c = await runningStep("c-rel");
-    expect(await rig({ ...BUILT }).port.releaseRun(c.runId)).toBe(true);
+    expect(await rig({ ...CLAMPED }).port.releaseRun(c.runId)).toBe(true);
     expect(await stepsOf(c.t.errand.id)).toEqual([["step", 2, "cancelled"]]);
     expect(await owedOf(c.t.errand.id)).toEqual({ initiator_owed: "step", target_owed: null });
 

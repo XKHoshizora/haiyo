@@ -156,7 +156,7 @@ interface AgentFacts {
  *     `too_often`;
  *  5. a live thread on the pair, either direction → `busy` (A14, M2, makes X's own open one an extension) — unless every live one is
  *     another owner's not yet posted (`drafting`, `holding`): then `unavailable`, what step 3 answers (fix round 4, A7);
- *  6. the errand `drafting`, `strong` as resolved, no S, the opening owed (an `errand_owed` row, 082), its four names as they are now
+ *  6. the errand `drafting`, `strong` as resolved, no S, the opening owed (an `errand_owed` row, 084), its four names as they are now
  *     (deliver.ts `storeAskNames`); the instruction `started` at revision 0; A's card into the outbox.
  * After commit, `started` → `deps.started(errandId)` (the notes pass). Only step 6 writes, and step 2's request with its instruction
  * (`needs_approval`, stored in the same transaction: finding 11 of the block 2 review).
@@ -360,7 +360,7 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
         );
     if (live.rows[0]) return { state: live.rows[0].hidden ? "unavailable" : "busy" };
 
-    // The errand and its opening owed (082: an `errand_owed` row, was the marker `initiator_owed`), in one statement.
+    // The errand and its opening owed (084: an `errand_owed` row, was the marker `initiator_owed`), in one statement.
     const inserted = await t.query<{ id: string }>(
       `with e as (insert into errands (owner_id, initiator_id, target_id, target_owner_id, own_conversation_id, strong, state)
                   values ($1, $2, $3, $4, $5, $6, 'drafting') returning id, revision),

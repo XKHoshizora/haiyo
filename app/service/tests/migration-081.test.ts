@@ -18,7 +18,7 @@ const url = testDatabaseUrl();
 const sure = { quiet: true, confirmed: true } as const;
 const NAME = "081_message_files";
 /** The migration applied after it (the errands' milestone 2): taken back first, put back with it. */
-const AFTER = "082_errands_m2";
+const AFTER = "084_errands_m2";
 afterAll(async () => {
   await runMigrations(url, { quiet: true });
 });
@@ -49,7 +49,7 @@ const upSql = (): string => {
 };
 
 describe("081: the files' names, the coverage record, the fingerprint and the tombstones", () => {
-  it("is applied, under 082 alone, and has added everything; its Down is declared (the lines, the fingerprints, the tombstones)", async () => {
+  it("is applied, under 084 alone, and has added everything; its Down is declared (the lines, the fingerprints, the tombstones)", async () => {
     expect(await lastTwo()).toEqual([AFTER, NAME]);
     expect(await picture()).toEqual(UP);
     const removes = DOWN_REMOVES[NAME] ?? "";

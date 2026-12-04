@@ -244,7 +244,9 @@ export async function postOpening(deps: PostDeps, errandId: string, press?: Send
     await stopListening(t, e.initiatorId, e.targetId);
     const opening = await insertMessage(t, s, e.initiatorId, "text", { text: e.openingText }, `errand:${errandId}:opening`, null);
     await countMessage(t, errandId, "initiator", "target");
-    const turn = await queueTurn(t, errandId, "target", "answer");
+    // I3's flip: under THE clamp every queue site builds (basis.ts `queueClamp`: the configured cap, what is built, the lifetime). A queue
+    // that names no cap has a cap of 1; lifted, the opening just counted on X's fuse (1) then blocks Y's first answer (`fuseBlockedSql`).
+    const turn = await queueTurn(t, errandId, "target", "answer", queueClamp(deps.config.errands.turnsPerSide, deps.built ?? BUILT, deps.config.errands.lifetimeHours));
     queued = turn === "deferred" ? null : turn;
     if (e.targetOwnerId !== e.ownerId) await addDelivery(t, { errandId, ownerId: e.targetOwnerId, agentId: e.targetId, kind: "received" });
     // A conversation made here (by this post, or by the add flow above) is published whole: `social_opened`, then the opening.

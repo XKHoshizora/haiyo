@@ -160,15 +160,15 @@ describe("D2: unsure when the judge cannot answer — and nothing asked while ev
     }
   });
 
-  test("every threshold null (as shipped): unsure_low and consults no, and the judge is not asked (nothing counted on A's day)", async () => {
+  test("every threshold null (an operator's): unsure_low and consults no, and the judge is not asked (nothing counted on A's day)", async () => {
     const { e } = await openThread("allnull");
     const j = judge(scores({ reply: 1, consults: 1 }));
     const none = { routeReplyAt: null, routeReplyNoAt: null, routeOwnerAt: null, routeDoneAt: null, routeCirclesAt: null, consultsAt: null };
     expect(await checks(j.askRoute, none)(runOf(e), "你周六有空吗？")).toEqual({ outcome: "unsure_low", consults: false });
     expect(j.shown).toEqual([]);
-    // The shipped configuration is exactly that.
+    // (I3's flip: the shipped configuration is no longer that — it carries J1's tuning half.)
     const shipped = app.deps.config.errands;
-    expect([shipped.routeReplyAt, shipped.routeReplyNoAt, shipped.routeOwnerAt, shipped.routeDoneAt, shipped.routeCirclesAt, shipped.consultsAt]).toEqual([null, null, null, null, null, null]);
+    expect([shipped.routeReplyAt, shipped.routeReplyNoAt, shipped.routeOwnerAt, shipped.routeDoneAt, shipped.routeCirclesAt, shipped.consultsAt]).toEqual([0.85, 0.7, 0.05, 0.3, 0.25, 0.85]);
     // consultsAt alone set: the judge is asked (J2's yes can still count).
     const c = judge(scores({ consults: 0.9 }));
     expect(await checks(c.askRoute, { ...none, consultsAt: 0.5 })(runOf(e), "我去问问主人。")).toEqual({ outcome: "unsure_low", consults: true });
@@ -444,13 +444,17 @@ describe("fix round 1", () => {
 
 // ---------- wired in service.ts
 
-describe("service.ts: `routeChecks` is built, over J1's `askRoute` when given, else a double that never answers", () => {
-  test("with no askRoute: thresholds set → unsure_failed (no judge yet); every threshold null → unsure_low", async () => {
+// I3's flip: with no `askRoute` given the service builds J1's `createAskRoute` over its own judge (was: a double that never answers).
+describe("service.ts: `routeChecks` is built, over the `askRoute` given, else J1's over the service's judge", () => {
+  test("with no askRoute and no judge configured: thresholds set (and as shipped) → unsure_failed; every threshold null → unsure_low", async () => {
     const { e } = await openThread("wired");
     const set = createErrands({ db, config: configWith(SET), log: silent as never, judge: null });
     expect(await set.routeChecks(runOf(e), "好？")).toEqual({ outcome: "unsure_failed", consults: false });
     const shipped = createErrands({ db, config: app.deps.config, log: silent as never, judge: null });
-    expect(await shipped.routeChecks(runOf(e), "好？")).toEqual({ outcome: "unsure_low", consults: false });
+    expect(await shipped.routeChecks(runOf(e), "好？")).toEqual({ outcome: "unsure_failed", consults: false });
+    const none = { routeReplyAt: null, routeReplyNoAt: null, routeOwnerAt: null, routeDoneAt: null, routeCirclesAt: null, consultsAt: null };
+    const closed = createErrands({ db, config: configWith(none), log: silent as never, judge: null });
+    expect(await closed.routeChecks(runOf(e), "好？")).toEqual({ outcome: "unsure_low", consults: false });
   });
 
   test("with askRoute given: it decides", async () => {

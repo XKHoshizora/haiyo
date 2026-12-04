@@ -31,7 +31,7 @@ import type {
  * Every function takes the caller's transaction or connection; none takes a conversation row or an Agent row; none logs. In the lock
  * order the `errands` row comes after `agent_contacts` and before run rows (L2: a transaction that holds a run row and will touch an
  * errand took the errand first). FROZEN from Step 0's merge. Milestone 2's S0a (docs/design/2026-12-01-errands-m2-plan.md, §3) moved it
- * onto migration 082 — what is owed in `errand_owed`, the version and the names as columns, a report's endpoint on its row — without
+ * onto migration 084 — what is owed in `errand_owed`, the version and the names as columns, a report's endpoint on its row — without
  * changing what milestone 1 does, and added the functions milestone 2's lanes build on; frozen again after it.
  */
 
@@ -43,9 +43,9 @@ const RANK_SQL = `array[${OWED_RANK.map((k) => `'${k}'`).join(", ")}]::text[]`;
 const RANK_TEXT = OWED_RANK.join(",");
 
 /**
- * SQL (082): what `side` of errand row `e` owes — its highest-ranked `errand_owed` row's kind (`OWED_RANK`), null when it owes nothing. At
+ * SQL (084): what `side` of errand row `e` owes — its highest-ranked `errand_owed` row's kind (`OWED_RANK`), null when it owes nothing. At
  * milestone 1 a side owes one thing at a time (`owe` replaces a lower obligation), so this is that side's one obligation, read where the
- * marker column `<side>_owed` was read until 082. A REFUSED obligation (`refused_at`, D12: a final its owner's points could not pay) is not
+ * marker column `<side>_owed` was read until 084. A REFUSED obligation (`refused_at`, D12: a final its owner's points could not pay) is not
  * counted: it runs only when its owner asks (`queueSummary`), never by `takeOwed` or the sweep (fix round 1, finding 4). At milestone 1
  * nothing is ever refused, so this is the marker exactly.
  */
@@ -103,8 +103,8 @@ const LIFTED_RUNNABLE = (side: Side): string => ` and o.report_id is null${side 
 
 /**
  * R2 fix round 2, F2 (carried C5): once reports go by obligation, every target report obligation (`final`, `late`) with no endpoint — a
- * legacy row — on a `done` or `ended` errand is BOUND to its errand's frozen endpoint (`end_seq`; an errand settled before 082 froze none:
- * S's last seq, what milestone 1 would have covered), so that migration 082's trigger guards it from then on: it leaves the owed state only
+ * legacy row — on a `done` or `ended` errand is BOUND to its errand's frozen endpoint (`end_seq`; an errand settled before 084 froze none:
+ * S's last seq, what milestone 1 would have covered), so that migration 084's trigger guards it from then on: it leaves the owed state only
  * by its report or a told refusal (R5's, to B). Never run (`LIFTED_RUNNABLE`). One statement; how many were bound. The sweep's (`owedRuns`).
  */
 export async function bindTargetReports(q: Queryable): Promise<number> {
@@ -118,7 +118,7 @@ export async function bindTargetReports(q: Queryable): Promise<number> {
 }
 
 /**
- * R2S (migration 082, `errand_owed_key`): the DELIVERY KEY of report obligation (`final`, `late`) of `side` on errand `errandId` fixed to
+ * R2S (migration 084, `errand_owed_key`): the DELIVERY KEY of report obligation (`final`, `late`) of `side` on errand `errandId` fixed to
  * `upto` — what its report's message carries as its `client_txn` and its refusal's line as `errand_deliveries.owed_key`; the table checks
  * both by equality with its generated `delivery_key`. The same text as the SQL function.
  */
@@ -372,7 +372,7 @@ const admittedSql = (col: string, side: Side): string =>
          else false end)`;
 
 /**
- * `side` owes `what` (an `errand_owed` row, 082), keeping what it owes already when that ranks as high or higher (`OWED_RANK`) and
+ * `side` owes `what` (an `errand_owed` row, 084), keeping what it owes already when that ranks as high or higher (`OWED_RANK`) and
  * otherwise replacing it — milestone 1's one marker a side — only while the errand's state admits `what` (`opening`, `rewrite`: drafting;
  * `extension`, `step`, `answer`, `interim`: open; `final`, `late`: open or done); otherwise nothing is written, so nothing an errand can
  * never run is left owed. The row's revision is the errand's (+ 1 for an `extension`). With `o.keep` (milestone 2: one row per
@@ -451,9 +451,9 @@ export async function takeOwed(t: Tx, at: { agentId: string; conversationId: str
   if ((active.rowCount ?? 0) > 0) return null;
   const forRevision = marker === "extension" ? e.revision + 1 : e.revision;
   // R3, carried K1 (R2S review, D1; fix round 1, finding 2): once reports go by obligation, a final or a late with NO endpoint (a legacy
-  // row, written from milestone 1's marker by 082's Up or by milestone 1's `owe` before the flip) is BOUND before its run is made: a final
+  // row, written from milestone 1's marker by 084's Up or by milestone 1's `owe` before the flip) is BOUND before its run is made: a final
   // to its errand's frozen endpoint (`end_seq`, D12: never S's later seq, so its run covers `end_seq` and is admitted; an errand settled
-  // before 082 froze none: S's last seq, what milestone 1 covered), a late one to S's last seq. From then on it has its delivery key, and
+  // before 084 froze none: S's last seq, what milestone 1 covered), a late one to S's last seq. From then on it has its delivery key, and
   // the table's delete guard and pointer rule cover it; the run below covers what it is bound to.
   if (lifted && (marker === "final" || marker === "late")) {
     await t.query(
@@ -496,7 +496,7 @@ export async function takeOwed(t: Tx, at: { agentId: string; conversationId: str
       marker,
     ],
   );
-  // R1S (migration 082's trigger: a report obligation ends only by its report or a told refusal): once reports go by obligation (X's step
+  // R1S (migration 084's trigger: a report obligation ends only by its report or a told refusal): once reports go by obligation (X's step
   // built, `clamp.built`), a ticket never takes a final or a late fixed to its endpoint — it is an attempt at it; the row stands until the
   // report's post or a told refusal discharges it, so a ticket cancelled or lost leaves it owed (the sweep or the next run's end queues it
   // again). Everything else is taken as it was; clamped, milestone 1's statement exactly.
@@ -546,7 +546,7 @@ export async function requeueOnce(t: Tx, errandId: string, side: Side, what: Owe
 }
 
 /**
- * The errand's card version raised (`errands.version`, 082; integration part 2, seam 4: until 082 the moment of an `errand-version:` mark):
+ * The errand's card version raised (`errands.version`, 084; integration part 2, seam 4: until 084 the moment of an `errand-version:` mark):
  * the clock's moment in microseconds since the epoch, strictly above the one before even when the clock does not move (`greatest`). Every
  * card of the errand carries it (A's `errand`, B's `errand_received`, the vault card; deliver.ts `errandWireOf`), so that a client applies
  * only a copy newer than the one it holds. In the caller's transaction, which holds the errand's row (so two raises never interleave).
@@ -580,7 +580,7 @@ function endLine(e: ErrandRow, reason: EndReason, o: { by?: string; cause?: EndC
     case "unavailable":
       // An instruction too long to be given whole (integration part 2, seam 5): its own line.
       if (o.cause === "too_long") return "too_long";
-      return o.side === "target" || o.cause === "asker_share" || o.cause === "asker_turns" || o.cause === "others_limit" ? "unavailable_other" : "unavailable_self";
+      return o.side === "target" || o.cause === "asker_share" || o.cause === "others_limit" ? "unavailable_other" : "unavailable_self";
     default:
       return reason;
   }
@@ -647,7 +647,7 @@ export function targetLineOf(e: Pick<ErrandRow, "ownerId">, reason: EndReason, o
   if (reason === "private") return "peer_stopped";
   if (reason !== "unavailable") return null;
   if (o.cause === "switch") return null;
-  if (o.side === "target" || o.cause === "asker_share" || o.cause === "asker_turns" || o.cause === "others_limit") return "stopped_b";
+  if (o.side === "target" || o.cause === "asker_share" || o.cause === "others_limit") return "stopped_b";
   return "peer_stopped";
 }
 
@@ -770,7 +770,7 @@ export async function stopListening(t: Tx, x: string, y: string): Promise<void> 
 }
 
 /**
- * A report of `side`: numbered after that side's reports so far; its endpoint recorded (`upto_seq`, 082: `r.uptoSeq`, else what loaders.ts
+ * A report of `side`: numbered after that side's reports so far; its endpoint recorded (`upto_seq`, 084: `r.uptoSeq`, else what loaders.ts
  * `reportEndSql` reads for it — the `errand_thread_seq` of the latest report run of its errand, kind and side's Agent begun by now, else
  * the opening message's seq − 1, else 0 — so that the row says what milestone 1 read from its run); `interim` and `late` counted on the
  * row (an interim on its side's fuse too, D3); a `report` delivery to that side's owner (and for the initiator's `final` a `done` line);
@@ -829,7 +829,7 @@ export async function addReport(t: Tx, r: { errandId: string; side: Side; kind: 
   return { n };
 }
 
-// ---------- milestone 2: obligations, the owner's summary, extensions (082; none is called at milestone 1)
+// ---------- milestone 2: obligations, the owner's summary, extensions (084; none is called at milestone 1)
 
 function toOwed(r: Raw): OwedRow {
   return {
@@ -882,7 +882,7 @@ export async function oweFinal(t: Tx, errandId: string, side: Side): Promise<boo
  * owner's press, `queueSummary`, which leaves it), updated in place, its endpoint and revision kept (fix round 1, finding 4). It stays owed
  * and refused: the sweep never runs it (`owedSql`), the owner's card offers 「让 {Agent} 总结一下」. True iff recorded; false for a run that
  * is no report of a party to its errand, or a final once that side's final is written. One statement after the errand's row (`for update`).
- * R1S (migration 082's trigger: a report obligation ends only by its report or a TOLD refusal): the `line` delivery `told` (its code and
+ * R1S (migration 084's trigger: a report obligation ends only by its report or a TOLD refusal): the `line` delivery `told` (its code and
  * number) is written here FOR this obligation (`lineFor`: its delivery key on the line, R2S) to that side's owner, and the refusal names
  * it (`line_id`) — the table refuses a refusal naming any other line. Refused before (told or not yet): one try more, its line kept, no new
  * line. R2S (D2): the refusal is NOT its discharge — the obligation is discharged, and a late one's later words re-derived (C2), in the
@@ -944,7 +944,7 @@ export async function refuseOwed(
 
 /**
  * R1S (C1), R2S: the `line` delivery to `ownerId` telling `code` (number `n`) FOR the obligation whose delivery key is `owedKey` (`owedKey`,
- * recorded on the line: `errand_deliveries.owed_key`) — its id, which that obligation's refusal names (`line_id`; migration 082 accepts no
+ * recorded on the line: `errand_deliveries.owed_key`) — its id, which that obligation's refusal names (`line_id`; migration 084 accepts no
  * line of another key, and discharges the obligation only once this line is stored). Written, or the one line written for this key before
  * (one line a key). A line of the same outbox key (`addDelivery`'s: errand, owner, code and number) written for something else is never
  * taken for it: this one is then numbered past every line of its code. One statement.
@@ -973,7 +973,7 @@ export async function lineFor(t: Tx, l: { errandId: string; ownerId: string; age
  * stays, refused, so that a second refusal of this run counts on it (`refuseOwed`) and a run that ends otherwise leaves the button; it is
  * pressed no more once that side's final is written. Null, doing nothing, when the side has no refused final whose final is unwritten, the
  * errand has no S, or that side's Agent has an active run in S (pressed again while it runs). The caller holds S's row (L3), as for
- * `takeOwed`. R2S: a refused final is DISCHARGED once its told line is in its owner's chat (migration 082) — no longer in `errand_owed`,
+ * `takeOwed`. R2S: a refused final is DISCHARGED once its told line is in its owner's chat (migration 084) — no longer in `errand_owed`,
  * what is owed — so the press reads every obligation row (`errand_obligations`); only reports by obligation reach this (the route).
  */
 export async function queueSummary(t: Tx, errandId: string, side: Side): Promise<QueuedTurn | null> {

@@ -16,7 +16,7 @@ import { exactTs, lockRoom } from "../src/memory/write.ts";
 import { Hub } from "../src/sync/hub.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { refuseRun, seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { CLAMPED, refuseRun, seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
@@ -479,7 +479,8 @@ describe("S4: the vault card's exact consent (D8, lifted)", () => {
 });
 
 describe("S4 as shipped, and with steps alone built", () => {
-  const postDeps = (built?: Built): PostDeps => ({ db, config: app.deps.config, log, ...(built ? { built } : {}) });
+  // (I3's flip: "as shipped" — no `built` named — is pinned to the clamp, `CLAMPED`.)
+  const postDeps = (built?: Built): PostDeps => ({ db, config: app.deps.config, log, built: built ?? CLAMPED });
 
   test("as shipped (the constants): a 说 is milestone 1's — the displayed notes ignored, staged at R + 1, {applied: false}, no extension, the card version raised", async () => {
     const s = await offered();
@@ -588,7 +589,7 @@ describe("fix round 1", () => {
       tx: <T>(fn: (t: Tx) => Promise<T>) =>
         db.tx((t) => fn(new Proxy(t, { get: (o, k) => (k === "query" ? (sql: string, p?: unknown[]) => (statements.push(sql), o.query(sql, p)) : Reflect.get(o, k)) }))),
     } as Db;
-    expect(await answerVault({ db: recording, config: app.deps.config, log }, s.errand.id, a.id, "all", true)).toEqual({ applied: false });
+    expect(await answerVault({ db: recording, config: app.deps.config, log, built: CLAMPED }, s.errand.id, a.id, "all", true)).toEqual({ applied: false });
     expect(statements).toContain(
       "select note_kind as kind, note_id::text as id, how, revision from errand_notes\n        where errand_id = $1 and vault and ($2::text is null or (note_kind = $2 and note_id = $3::uuid))\n        order by note_kind, note_id for update",
     );

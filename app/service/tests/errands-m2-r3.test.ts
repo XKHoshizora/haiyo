@@ -15,7 +15,7 @@ import type { RouteOutcome } from "../src/errands/types.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { CLAMPED, seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 
@@ -35,7 +35,6 @@ const { app, db } = useApp({
 });
 
 const LIFTED: Built = { steps: true, extensions: true };
-const CLAMPED: Built = { steps: false, extensions: false };
 const LIFT20: QueueClamp = { built: LIFTED, turnsPerSide: 20 };
 
 const config = (over: Partial<Config["errands"]> = {}): Config => ({
@@ -436,7 +435,7 @@ describe("R3 clamped (milestone 1): a route handed in changes nothing", () => {
   }
 
   test("the same statements as without it, the same rows: settled at the cap of 1, no routing counter, no asks_you, X's final queued as milestone 1 queues it", async () => {
-    const clamped: QueueClamp = { turnsPerSide: 1 };
+    const clamped: QueueClamp = { built: CLAMPED, turnsPerSide: 1 };
     const plain = await answering("m1-plain", { set: { unsure_run: 1 }, queue: clamped });
     const routedOne = await answering("m1-routed", { set: { unsure_run: 1 }, queue: clamped });
     const a = await statementsOf(plain, undefined);

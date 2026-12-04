@@ -96,7 +96,7 @@ describe("079: errands", () => {
     expect(await errand(w, { state: "ended", end_reason: "withdrawn" })).toBeTruthy();
   });
 
-  test("a side's obligation takes only its side's values (082: errand_owed, where 079 had a marker column a side), once per kind", async () => {
+  test("a side's obligation takes only its side's values (084: errand_owed, where 079 had a marker column a side), once per kind", async () => {
     const w = await world();
     const e = await errand(w);
     const owe = (side: string, kind: string) => db.query("insert into errand_owed (errand_id, side, kind, revision) values ($1, $2, $3, 0)", [e, side, kind]);
@@ -150,8 +150,8 @@ describe("079: errands", () => {
 });
 
 const last = async () => (await db.query<{ name: string }>("select name from pgmigrations order by run_on desc, id desc limit 1")).rows[0]!.name;
-/** The last migration (errands milestone 2, 082), then several attachments (081): applied after 080, so taken back before it each time. */
-const TIP = "082_errands_m2";
+/** The last migration (errands milestone 2, 084), then several attachments (081): applied after 080, so taken back before it each time. */
+const TIP = "084_errands_m2";
 const FILES = "081_message_files";
 /**
  * What `information_schema` (and the catalogue's constraints and indexes) says of the public schema. The columns in their order, but

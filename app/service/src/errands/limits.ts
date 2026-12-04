@@ -24,8 +24,7 @@ const stepsBuilt = (built: Pick<Built, "steps"> = BUILT): boolean => built.steps
  *  - A's own: threads A started that reached `open` in the site day — `threadsPerDay` in all, `threadsPerTargetOwnerDay` toward one target
  *    owner's Agents (read at the ask, step 3, cross-owner only);
  *  - per asker (`askerAdmissible`, read at the admission of a run of Y's): per asking owner A, per target owner B, per site day — the
- *    admitted `answer` runs of A's errands on B's Agents (`askerTurnsPerDay`), and what the runs of B's side of A's errands settled that day
- *    against the asker's share of B's own number N.
+ *    runs of B's side of A's errands settled that day against the asker's share of B's own number N.
  * Counts only; nothing here logs.
  */
 
@@ -63,7 +62,7 @@ export async function threadsReached(
   return r.total >= config.errands.threadsPerDay || r.target >= config.errands.threadsPerTargetOwnerDay;
 }
 
-/** What the runs of the target's side of A's errands toward B did in the site day: admitted answers, and settled micro-points. */
+/** What the runs of the target's side of A's errands toward B settled in the site day, in micro-points. */
 async function askerUseToday(
   q: Queryable,
   config: Pick<Config, "siteTimezone">,
@@ -71,32 +70,31 @@ async function askerUseToday(
   targetOwnerId: string,
   now: Date,
   lifted: boolean,
-): Promise<{ turns: number; micro: bigint }> {
+): Promise<{ micro: bigint }> {
   const [from, to] = today(config, now);
   // A run of the target's side: the run's Agent is the errand's target (so the same owner's own Agent asking is never counted as B's side).
   // Milestone 2 (S5 fix round 1 #4), lifted only: and a run for A (`others`, caller A) — B's own press of Y's final (lane `own`, caller B,
   // on B's own points, D12) is no use of A's share. As shipped every run of the target's side is `others` for A: the statement as it was.
   const forA = lifted ? " and r.lane = 'others' and r.caller_id = e.owner_id" : "";
-  const { rows } = await q.query<{ turns: number; micro: string }>(
+  const { rows } = await q.query<{ micro: string }>(
     `with mine as (
-       select r.id, r.errand_step, r.admitted_at, r.source, coalesce(r.retry_of, r.id) as chain
+       select r.id, r.admitted_at, r.source, coalesce(r.retry_of, r.id) as chain
          from agent_runs r join errands e on e.id = r.errand_id
         where e.owner_id = $1 and e.target_owner_id = $2 and r.agent_id = e.target_id and r.purpose = 'reply'${forA})
-     select (select count(*) from mine where errand_step = 'answer' and admitted_at >= $3 and admitted_at < $4)::int as turns,
-            ((select coalesce(sum(u.free_micro + u.balance_micro), 0) from usage_records u join mine m on m.id = u.run_id
+     select ((select coalesce(sum(u.free_micro + u.balance_micro), 0) from usage_records u join mine m on m.id = u.run_id
                where u.created_at >= $3 and u.created_at < $4)
              + $5::bigint * (select count(distinct chain) from mine where source = 'provider' and admitted_at >= $3 and admitted_at < $4))::text as micro`,
     [ownerId, targetOwnerId, from, to, OWN_KEY_NOMINAL_MICRO.toString()],
   );
-  return { turns: rows[0]!.turns, micro: BigInt(rows[0]!.micro) };
+  return { micro: BigInt(rows[0]!.micro) };
 }
 
 /**
  * The `AskerAdmissible` seam: whether a run of Y's for `errand` may be admitted now by the per-asker numbers (A = `errand.ownerId`, B =
  * `errand.targetOwnerId`), under B's account lock (as `othersAdmissible` reads B's number):
- *  - `o.kind` `answer` (absent: an answer): A's errands' admitted answers on B's Agents today at `askerTurnsPerDay` or more →
- *    `asker_turns`; what B's side of A's errands settled today at `askerTurnShare` of the share or more → `asker_share`;
- *  - `o.kind` `report` (Y's end report, B9y): admitted up to the whole share — at the share or more → `asker_share`; turns do not refuse it.
+ *  - `o.kind` `answer` (absent: an answer): what B's side of A's errands settled today at `askerTurnShare` of the share or more →
+ *    `asker_share` (the count of answers, `askerTurnsPerDay` → `asker_turns`, was removed by I3's flip);
+ *  - `o.kind` `report` (Y's end report, B9y): admitted up to the whole share — at the share or more → `asker_share`.
  * The share is ⌊N × askerShare⌋ points, N being B's own number (`accounts.others_points_micro`, else `OTHERS.pointsPerDay`). What B's side
  * settled is the one measure of `metering/others.ts` restricted to those runs: settled charges today, plus the nominal count of a chain on a
  * provider's model admitted today. A's ordinary chats with B's Agents are no errand's and count toward neither number. The seam's type
@@ -104,7 +102,7 @@ async function askerUseToday(
  *
  * Milestone 2 (S5, §5): Y's answer is admitted while A's use of B's others' points today is below 0.85 × ⌊N × 0.5⌋ (127.5 of N 300) and
  * Y's final (any report of Y's) below the whole share (150) — admission thresholds, nothing reserved (an answer admitted below runs to its
- * end). `o.built` (absent: the constants): once steps are built the count of answers refuses nothing (see below). B's N itself is
+ * end). `o.built` (absent: the constants): lifted, only B's side's runs for A count (`askerUseToday`). B's N itself is
  * admission's own check (metering/admit.ts `othersAdmissible`).
  */
 export async function askerAdmissible(
@@ -113,15 +111,13 @@ export async function askerAdmissible(
   errand: Pick<ErrandRow, "ownerId" | "targetOwnerId">,
   now: Date,
   o: { kind?: "answer" | "report"; built?: Built } = {},
-): Promise<"ok" | "asker_share" | "asker_turns"> {
+): Promise<"ok" | "asker_share"> {
   const E = config.errands;
   await lockAccount(t, errand.targetOwnerId);
   const used = await askerUseToday(t, config, errand.ownerId, errand.targetOwnerId, now, stepsBuilt(o.built));
   const report = o.kind === "report";
-  // Milestone 2 (S5, §5; O1: no count caps as product rules): once steps are built a thread runs to its far fuse (20 answers a side), so
-  // the count of answers (`askerTurnsPerDay`, removed at I3's flip) refuses nothing — B's answer threshold is the share alone. As shipped
-  // (the constants) it is milestone 1's.
-  if (!report && !stepsBuilt(o.built) && used.turns >= E.askerTurnsPerDay) return "asker_turns";
+  // Milestone 2 (S5, §5; O1: no count caps as product rules): a thread runs to its far fuse (20 answers a side), so no count of answers
+  // refuses anything (`askerTurnsPerDay` was removed by I3's flip) — B's answer threshold is the share alone.
   const n = await othersLimitOf(t, config, errand.targetOwnerId);
   // ⌊N × askerShare⌋ points, in micro-points.
   const shareMicro = ((n * ppm(E.askerShare)) / (PPM * MICRO_PER_POINT)) * MICRO_PER_POINT;

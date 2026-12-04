@@ -745,7 +745,7 @@ async function shownNoteChanged(t: Tx, runId: string, ownerId: string, agentId: 
  * The claim an errand's turn makes with its message (errands/store.ts `claimTurn`); `budget` (R4, carried K4): the post's next turn could
  * not be paid — read by `postTurn` after the message, never written by the claim.
  */
-type ErrandClaim = Parameters<typeof claimTurn>[1] & { budget?: "asker_share" | "asker_turns" };
+type ErrandClaim = Parameters<typeof claimTurn>[1] & { budget?: "asker_share" };
 
 /**
  * An errand run's last look before its post (plan B2b; T14, T16), under the conversation's row, both Agents' and now the errand's: only

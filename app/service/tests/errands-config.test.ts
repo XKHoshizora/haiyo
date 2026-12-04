@@ -15,18 +15,19 @@ const THRESHOLDS = ["intentAt", "useAt", "typedAt", "namedAt", "relatedAt", "rev
 /**
  * The plan's Task 0.2 table, with the owner's ruling of 2026-11-29 (integration part 3, item 4: 「应该默认打开」, 「对全站开放」): both switches
  * on, `onlyOwners` empty = every owner, the four measured thresholds set; and the daily numbers raised by the ruling of later that day:
- * `threadsPerDay` 50, `threadsPerTargetOwnerDay` 20, `judgePerOwnerDay` 3500.
+ * `threadsPerDay` 50, `threadsPerTargetOwnerDay` 20; and milestone 2's, set by I3's flip (plan §5, "Numbers proposed"): `turnsPerSide`
+ * 20, `judgePerOwnerDay` 6000, `judgeShare` 0.3, `threadSearchesPerSide` 10, the six routing thresholds of J1's tuning half,
+ * `askerTurnsPerDay` gone.
  */
 const DEFAULTS = {
   enabled: true,
   crossOwner: true,
   onlyOwners: [],
-  turnsPerSide: 1,
+  turnsPerSide: 20,
   lifetimeHours: 72,
   extensions: 2,
   threadsPerDay: 50,
   threadsPerTargetOwnerDay: 20,
-  askerTurnsPerDay: 8,
   askerShare: 0.5,
   askerTurnShare: 0.85,
   notesUse: 8,
@@ -42,7 +43,7 @@ const DEFAULTS = {
   stepThreadWeight: 6000,
   stepOutputTokens: 600,
   stepSearches: 1,
-  threadSearchesPerSide: 3,
+  threadSearchesPerSide: 10,
   reportOutputTokens: 600,
   endReportOutputTokens: 300,
   interimReports: 3,
@@ -52,8 +53,8 @@ const DEFAULTS = {
   nameQuarantineDays: 7,
   revealsMax: 300,
   tieMaxNotes: 2,
-  judgePerOwnerDay: 3500,
-  judgeShare: 0.2,
+  judgePerOwnerDay: 6000,
+  judgeShare: 0.3,
   notesLeaseSeconds: 120,
   sweepMs: 60_000,
   vaultNamed: "release",
@@ -64,13 +65,13 @@ const DEFAULTS = {
   namedAt: 0.75,
   relatedAt: null,
   revealsAt: 0.5,
-  // Milestone 2 (S0a): the six routing thresholds closed until I3's flip, and the grace.
-  routeReplyAt: null,
-  routeReplyNoAt: null,
-  routeOwnerAt: null,
-  routeDoneAt: null,
-  routeCirclesAt: null,
-  consultsAt: null,
+  // Milestone 2: the six routing thresholds as J1's tuning half measured them (I3's flip), and the grace.
+  routeReplyAt: 0.85,
+  routeReplyNoAt: 0.7,
+  routeOwnerAt: 0.05,
+  routeDoneAt: 0.3,
+  routeCirclesAt: 0.25,
+  consultsAt: 0.85,
   routeGrace: 2,
 };
 
@@ -81,7 +82,6 @@ const RANGES: Record<string, [number, number, boolean]> = {
   extensions: [0, 20, true],
   threadsPerDay: [1, 1000, true],
   threadsPerTargetOwnerDay: [1, 1000, true],
-  askerTurnsPerDay: [1, 1000, true],
   askerShare: [0, 1, false],
   askerTurnShare: [0, 1, false],
   notesUse: [0, 50, true],
@@ -125,14 +125,30 @@ describe("ERRANDS", () => {
     expect(Object.keys(RANGES).length + 5).toBe(Object.keys(DEFAULTS).length);
   });
 
-  test("the four measured thresholds default to their measured values, the others read null (a closed gate); each takes null or a number from 0 to 1", () => {
+  test("the ten measured thresholds default to their measured values, the others read null (a closed gate); each takes null or a number from 0 to 1", () => {
     const c = loadConfig({ ...base }).errands;
-    const MEASURED = { intentAt: 0.4, typedAt: 0.7, namedAt: 0.75, revealsAt: 0.5 } as const;
+    const MEASURED = {
+      intentAt: 0.4,
+      typedAt: 0.7,
+      namedAt: 0.75,
+      revealsAt: 0.5,
+      // I3's flip: J1's tuning half (docs/acceptance/errands/calibration.md, route).
+      routeReplyAt: 0.85,
+      routeReplyNoAt: 0.7,
+      routeOwnerAt: 0.05,
+      routeDoneAt: 0.3,
+      routeCirclesAt: 0.25,
+      consultsAt: 0.85,
+    } as const;
     for (const k of THRESHOLDS) expect(c[k], k).toBe(k in MEASURED ? MEASURED[k as keyof typeof MEASURED] : null);
     expect(errands({ intentAt: 0.7, routeReplyNoAt: 0.2, routeReplyAt: 0.6 })).toMatchObject({ intentAt: 0.7, routeReplyNoAt: 0.2, routeReplyAt: 0.6 });
     expect(errands({ useAt: null }).useAt).toBeNull();
-    // An operator may still close a measured one.
+    // An operator may still close a measured one — the routing thresholds too: an explicit null stays null (that rule never holds).
     expect(errands({ intentAt: null, typedAt: null, namedAt: null, revealsAt: null })).toMatchObject({ intentAt: null, typedAt: null, namedAt: null, revealsAt: null });
+    const closed = { routeReplyAt: null, routeReplyNoAt: null, routeOwnerAt: null, routeDoneAt: null, routeCirclesAt: null, consultsAt: null };
+    expect(errands(closed)).toMatchObject(closed);
+    // One closed, the rest as measured.
+    expect(errands({ routeDoneAt: null })).toMatchObject({ routeDoneAt: null, routeReplyNoAt: 0.7, routeReplyAt: 0.85 });
   });
 
   test("the switches: on by default; the operator's {enabled: false} turns the feature off (crossOwner then follows it off) and starts", () => {
@@ -142,9 +158,11 @@ describe("ERRANDS", () => {
   });
 
   test.each(Object.entries(RANGES))("%s: its bounds are taken; below its minimum and above its maximum stop the start naming ERRANDS", (key, [min, max, whole]) => {
-    // judgeShare's maximum, 1, is taken only with memory's share at 0 (the cross-check): that is the row's world.
-    const errands = (v: unknown) =>
-      loadConfig({ ...base, ...(key === "judgeShare" ? { MEMORY: '{"judgeShare":0}' } : {}), ERRANDS: JSON.stringify(v) }).errands;
+    // judgeShare's maximum, 1, is taken only with memory's share at 0 (the cross-check): that is the row's world. Likewise routeReplyAt's
+    // and routeReplyNoAt's whole range is taken only with the other closed (both set, No must be below: D2's cross-check, its own test).
+    const other = key === "routeReplyAt" ? { routeReplyNoAt: null } : key === "routeReplyNoAt" ? { routeReplyAt: null } : {};
+    const errands = (v: object) =>
+      loadConfig({ ...base, ...(key === "judgeShare" ? { MEMORY: '{"judgeShare":0}' } : {}), ERRANDS: JSON.stringify({ ...other, ...v }) }).errands;
     expect(errands({ [key]: min })[key as keyof typeof DEFAULTS]).toBe(min);
     expect(errands({ [key]: max })[key as keyof typeof DEFAULTS]).toBe(max);
     const step = whole ? 1 : 0.01;
@@ -174,7 +192,7 @@ describe("ERRANDS", () => {
     // (Integration part 3, item 4: `enabled` defaults to true, so `crossOwner: true` alone is taken; only an explicit `enabled: false` with it stops.)
     expect(errands({ crossOwner: true }).crossOwner).toBe(true);
     expect(() => errands({ enabled: false, crossOwner: true })).toThrow(/ERRANDS.*crossOwner|crossOwner.*ERRANDS/);
-    // Memory's share at its default (0.5) and errands' at 0.9: over 1.
+    // Memory's share at its default (0.25) and errands' at 0.9: over 1.
     expect(() => errands({ judgeShare: 0.9 })).toThrow(/ERRANDS/);
     expect(errands({ judgeShare: 0.5 }).judgeShare).toBe(0.5);
     expect(() => loadConfig({ ...base, MEMORY: '{"judgeShare":0.9}', ERRANDS: '{"judgeShare":0.2}' })).toThrow(/ERRANDS/);
@@ -184,6 +202,14 @@ describe("ERRANDS", () => {
     expect(() => errands({ routeReplyNoAt: 0.6, routeReplyAt: 0.6 })).toThrow(/ERRANDS.*routeReplyNoAt/);
     expect(errands({ routeReplyNoAt: 0.7 }).routeReplyNoAt).toBe(0.7);
     expect(errands({ routeReplyAt: 0.6, routeReplyNoAt: 0.59 }).routeReplyAt).toBe(0.6);
+  });
+
+  test("I3's flip removed askerTurnsPerDay: any value of it stops the start, saying so; it is no key of the result", () => {
+    for (const v of [8, 100, null, 1]) {
+      expect(() => errands({ askerTurnsPerDay: v }), String(v)).toThrow(/^Invalid configuration: ERRANDS: /);
+      expect(() => errands({ askerTurnsPerDay: v }), String(v)).toThrow("askerTurnsPerDay was removed (errands milestone 2)");
+    }
+    expect(Object.hasOwn(errands({}), "askerTurnsPerDay")).toBe(false);
   });
 
   test("milestone 2 removed waitsYesAt, waitsNoAt and settledYesAt: any value of one stops the start, saying so and what replaced it", () => {

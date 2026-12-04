@@ -20,7 +20,7 @@ import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../src/messages/mode
 import type { Resolved } from "../src/models/resolve.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
-import { refuseFinal, seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { CLAMPED, refuseFinal, seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
 import { setOwnerLimit } from "./helpers/others.ts";
@@ -321,10 +321,12 @@ describe("S5: B's answer threshold and report admission (§5)", () => {
     expect(await admitted(s.errand, "report", LIFTED)).toBe("ok");
   });
 
-  test("as shipped the count of answers is milestone 1's: the 9th answer of the day is asker_turns", async () => {
+  // (I3's flip removed `askerTurnsPerDay`: milestone 1's count of answers is gone, clamped or lifted — was "the 9th answer is asker_turns".)
+  test("no count of answers: the 9th answer of the day is admitted — as shipped, clamped and lifted alike", async () => {
     const s = await seedErrand(app, { a, b, state: "open" });
     for (let i = 0; i < 8; i++) await yRun(s.errand, s.s!, { provider: true });
-    expect(await admitted(s.errand, "answer")).toBe("asker_turns");
+    expect(await admitted(s.errand, "answer")).toBe("ok");
+    expect(await admitted(s.errand, "answer", CLAMPED)).toBe("ok");
     expect(await admitted(s.errand, "answer", LIFTED)).toBe("ok");
   });
 });
@@ -385,14 +387,14 @@ describe("S5: A's step only while A's pots cover it and one final page (§5)", (
     expect(await covered({ free: STEP + PAGE, built: LIFTED, runId: held })).toBe("ok");
   });
 
-  test("A's own provider key: nothing is checked → ok; as shipped (the constants): ok, and not one statement", async () => {
+  test("A's own provider key: nothing is checked → ok; clamped (milestone 1's constants): ok, and not one statement", async () => {
     expect(await covered({ free: 0n, resolved: model({ source: "provider" }), built: LIFTED })).toBe("ok");
     const statements: string[] = [];
     const recording = {
       ...db,
       tx: <T,>(fn: (t: Tx) => Promise<T>) => db.tx((t) => fn(new Proxy(t, { get: (o, k) => (k === "query" ? (sql: string, p?: unknown[]) => (statements.push(sql), o.query(sql, p)) : Reflect.get(o, k)) }))),
     } as Db;
-    expect(await covered({ free: 0n, q: recording })).toBe("ok");
+    expect(await covered({ free: 0n, q: recording, built: CLAMPED })).toBe("ok");
     expect(statements).toEqual([]);
   });
 });
@@ -448,19 +450,19 @@ describe("S5: a limit that stops the thread (stopByLimit)", () => {
     expect(metrics.filter((m) => m.metric === "errand_ended")).toEqual([{ metric: "errand_ended", reason: "unavailable" }]);
   });
 
-  test("as shipped (the constants): milestone 1's ending — A's line as milestone 1 writes it, nothing for B, nothing owed", async () => {
+  test("clamped (milestone 1's constants): milestone 1's ending — A's line as milestone 1 writes it, nothing for B, nothing owed", async () => {
     const s = await delivered();
-    await db.tx((t) => stopByLimit(t, s.errand.id, "share"));
+    await db.tx((t) => stopByLimit(t, s.errand.id, "share", CLAMPED));
     expect(await linesOf(s.errand.id)).toEqual([{ owner_id: a.id, code: "unavailable_other" }]);
     expect(await owedOf(s.errand.id)).toEqual([]);
   });
 
-  test("fix round 1 #2: as shipped a pending points_self line (written lifted) is no ending of milestone 1's — delivered with the constants it counts no errand_ended", async () => {
+  test("fix round 1 #2: clamped, a pending points_self line (written lifted) is no ending of milestone 1's — delivered clamped it counts no errand_ended", async () => {
     const s = await delivered();
     await db.tx((t) => stopByLimit(t, s.errand.id, "points", LIFTED));
     const metrics: Array<Record<string, unknown>> = [];
     const counting = { ...log, info: (o: Record<string, unknown>) => void metrics.push(o) } as unknown as FastifyBaseLogger;
-    await deliver({ db, log: counting }, s.errand.id);
+    await deliver({ db, log: counting, built: CLAMPED }, s.errand.id);
     expect((await db.query("select 1 from errand_deliveries where errand_id = $1 and code = 'points_self' and message_id is not null", [s.errand.id])).rowCount).toBe(1);
     expect(metrics.filter((m) => m.metric === "errand_ended")).toEqual([]);
   });
@@ -707,7 +709,7 @@ describe("S5: the ask and B's answer threshold (lifted)", () => {
   }
   const errandsOf = async (x: string) => (await db.query<{ n: number }>("select count(*)::int as n from errands where initiator_id = $1", [x])).rows[0]!.n;
 
-  test("a new thread toward B's Agent while A's share of B's is at the answer threshold → limit, nothing written; as shipped → started (milestone 1)", async () => {
+  test("a new thread toward B's Agent while A's share of B's is at the answer threshold → limit, nothing written; clamped → started (milestone 1)", async () => {
     judge.answer(() => ({ intent: intentIs(0.9) }));
     const x = await agentOf(a, "xa", "小记");
     const y = await agentOf(b, "amo", "阿默");
@@ -716,7 +718,7 @@ describe("S5: the ask and B's answer threshold (lifted)", () => {
     const before = await errandsOf(x.id);
     expect((await asked(x, `问问 @${y.handle} 周末有没有空`, LIFTED)).state).toBe("limit");
     expect(await errandsOf(x.id)).toBe(before);
-    expect((await asked(x, `问问 @${y.handle} 周六有没有空`)).state).toBe("started");
+    expect((await asked(x, `问问 @${y.handle} 周六有没有空`, CLAMPED)).state).toBe("started");
   });
 
   // Fix round 1 #5: an extension is X's (A's points), not Y's: A's instruction is never discarded with the daily thread count's answer while

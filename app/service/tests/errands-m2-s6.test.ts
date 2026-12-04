@@ -11,7 +11,7 @@ import { endThread } from "../src/errands/opening.ts";
 import { sweep, type SweepDeps } from "../src/errands/sweep.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { refuseFinal, refuseRun, seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { CLAMPED, refuseFinal, refuseRun, seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
 import { scriptedGateway } from "./helpers/models.ts";
@@ -58,14 +58,14 @@ const config = (errands: Partial<Config["errands"]> = {}): Config => ({
   social: { ...app.deps.config.social, enabled: true },
   errands: { ...app.deps.config.errands, enabled: true, crossOwner: true, turnsPerSide: 20, ...errands },
 });
-/** The sweep's deps on `config()` (`turnsPerSide` 20), lifted unless `shipped`. */
+/** The sweep's deps on `config()` (`turnsPerSide` 20), lifted unless `shipped` — milestone 1's constants, pinned to `CLAMPED` since I3's flip. */
 const deps = (o: { shipped?: boolean; config?: Config } = {}): SweepDeps => ({
   db,
   config: o.config ?? config(),
   log,
   post: async () => {},
   notesPass: () => {},
-  ...(o.shipped ? {} : { built: LIFTED }),
+  built: o.shipped ? CLAMPED : LIFTED,
 });
 
 /** An open two-owner thread with A's card and B's card delivered. */
@@ -578,7 +578,7 @@ describe("fix round 1 #9: A's closing counted consistently on delivery and crash
     // As shipped: a pending points_self unpublished mark is not an M1 ending — counts no errand_ended.
     const shipped = await delivered();
     await db.tx((t) => stopByLimit(t, shipped.errand.id, "points", LIFTED));
-    // (Both finals refused as production records a refusal — told, on the obligation; migration 082 admits no bare `refused_at`.)
+    // (Both finals refused as production records a refusal — told, on the obligation; migration 084 admits no bare `refused_at`.)
     await refuseFinal(db, shipped.errand.id);
     await deliver({ db, log, built: LIFTED }, shipped.errand.id);
     // (A's points_self delivered — the line whose replay as shipped must count nothing.)

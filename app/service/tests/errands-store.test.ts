@@ -23,8 +23,11 @@ import type { EndCause, EndReason, ErrandState, LineCode, Owed, QueuedTurn, Side
 import { exactTs } from "../src/memory/write.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent } from "./helpers/agents.ts";
-import { seedErrand, setOwed, type SeededErrand } from "./helpers/errands.ts";
+import { seedErrand, setOwed, type SeededErrand, pinMilestone1 } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
+
+// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
+pinMilestone1();
 
 /** `errands/store.ts` (errands Step 0, Task 0.2): all SQL of the errand's row, against the plan's table, column by column. */
 const { app, db } = useApp({ agentWorker: false });
@@ -38,7 +41,7 @@ beforeEach(async () => {
 });
 
 /**
- * `update errands set <sql>` on errand `id`. (082: an assignment `initiator_owed = …` / `target_owed = …` is what that side owes, an
+ * `update errands set <sql>` on errand `id`. (084: an assignment `initiator_owed = …` / `target_owed = …` is what that side owes, an
  * `errand_owed` row now: written through `setOwed`, the rest as before.)
  */
 async function set(id: string, sql: string, params: unknown[] = []): Promise<void> {
@@ -54,7 +57,7 @@ async function set(id: string, sql: string, params: unknown[] = []): Promise<voi
   if (rest.trim() !== "") await db.query(`update errands set ${rest} where id = $1`, [id, ...params]);
   for (const [side, kind] of owed) await setOwed(db, id, side, kind);
 }
-/** The errand's row as JSON, with what it owes (082: `errand_owed`, in a fixed order) — so that "nothing changed" still covers it. */
+/** The errand's row as JSON, with what it owes (084: `errand_owed`, in a fixed order) — so that "nothing changed" still covers it. */
 const rowJson = async (id: string) =>
   (
     await db.query<{ j: unknown }>(
@@ -449,7 +452,9 @@ describe("endErrand", () => {
     { reason: "needs_approval", line: "needs_approval" },
     { reason: "unavailable", side: "target", cause: "model", line: "unavailable_other" },
     { reason: "unavailable", cause: "asker_share", line: "unavailable_other" },
-    { reason: "unavailable", cause: "asker_turns", line: "unavailable_other" },
+    // (I3's flip: `askerTurnsPerDay` is gone, so no ending is made with `asker_turns` any more — a stored cause only, read on B's card. Its
+    // row is now the asker's share found at Y's admission, named with its side, as port-impl.ts ends it.)
+    { reason: "unavailable", side: "target", cause: "asker_share", line: "unavailable_other" },
     { reason: "unavailable", cause: "others_limit", line: "unavailable_other" },
     { reason: "unavailable", side: "initiator", cause: "money", line: "unavailable_self" },
     { reason: "unavailable", line: "unavailable_self" },

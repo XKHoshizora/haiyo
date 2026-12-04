@@ -9,10 +9,13 @@ import { addDelivery, disclosedSet } from "../src/errands/store.ts";
 import { exactTs } from "../src/memory/write.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { owedColumn, type SeededErrand, seedErrand } from "./helpers/errands.ts";
+import { owedColumn, type SeededErrand, seedErrand, pinMilestone1 } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
+
+// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
+pinMilestone1();
 
 /**
  * Errands, lane A, A11 (docs/design/2026-11-28-errands-plan.md, A11 and its added sentences; fix round 3, need 7): the four routes — 撤回

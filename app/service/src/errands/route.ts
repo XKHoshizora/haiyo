@@ -10,7 +10,7 @@ import type { CounterChange, ErrandRow, ErrandStep, RouteOutcome, RouteScores, S
 /**
  * Errands (托办), milestone 2, S1: a post's routing (docs/design/2026-12-01-errands-m2-plan.md, D2; §2 J1 and J2). `createRouteChecks`
  * is the seam `RouteChecks` (R3 calls it for an Agent's post in an open thread, BEFORE the post's transaction): it shows the judge
- * (`AskRoute`, J1's `createAskRoute`; `askRouteNotBuilt` until I3 wires it) the thread's topic, the last ≤ 4 cleaned messages and the post, and reads its scores against
+ * (`AskRoute`: judge.ts `askRoute`, wired by service.ts) the thread's topic, the last ≤ 4 cleaned messages and the post, and reads its scores against
  * D2's thresholds. `routeCounters` and `routeEnd` are D2's "what each does", for R3's claim; `logRoute` is the one `errand_route` count.
  * Routing never stops a post: whatever goes wrong is an unsure outcome (O2). Reads only, on one read-only snapshot closed before the
  * judge's call; no lock; no text is logged.
@@ -163,9 +163,6 @@ export function createRouteChecks(deps: RouteDeps): RouteChecks {
 export function createAskRoute(deps: ErrandJudgeDeps): AskRoute {
   return (ownerId, state) => askRoute(deps, ownerId, state);
 }
-
-/** The double the wiring still uses until I3 passes `createAskRoute`: no judge, so no answer (`failed`). Reached only with a threshold set. */
-export const askRouteNotBuilt: AskRoute = async () => "failed";
 
 /**
  * D2, what an outcome does to the counters of the post's claim (`claimTurn`'s `counters`; the fuse is the claim's own): a confident outcome

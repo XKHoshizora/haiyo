@@ -200,10 +200,11 @@ const checks = (over: Partial<Config["errands"]> = SET, j: ErrandJudgeDeps["judg
 };
 
 describe("D2 over the real askRoute: the routing of a post", () => {
-  test("as shipped (every threshold null): unsure_low, and the judge is not asked — nothing counted", async () => {
+  // I3's flip: the shipped thresholds are the tuning half's (was: every one null); an operator's nulls still close every rule.
+  test("as shipped the six thresholds are J1's tuning half; every threshold null: unsure_low, and the judge is not asked — nothing counted", async () => {
     const { e } = await openThread("shipped");
     const shipped = app.deps.config.errands;
-    expect([shipped.routeReplyAt, shipped.routeReplyNoAt, shipped.routeOwnerAt, shipped.routeDoneAt, shipped.routeCirclesAt, shipped.consultsAt]).toEqual([null, null, null, null, null, null]);
+    expect([shipped.routeReplyAt, shipped.routeReplyNoAt, shipped.routeOwnerAt, shipped.routeDoneAt, shipped.routeCirclesAt, shipped.consultsAt]).toEqual([0.85, 0.7, 0.05, 0.3, 0.25, 0.85]);
     judge.answer(() => next({ reply: 1, consults: 1 }));
     expect(await checks({ routeReplyAt: null, routeReplyNoAt: null, routeOwnerAt: null, routeDoneAt: null, routeCirclesAt: null, consultsAt: null })(runOf(e), "你们周六有空吗？")).toEqual({ outcome: "unsure_low", consults: false });
     expect(judge.calls).toEqual([]);
@@ -262,11 +263,9 @@ describe("D2 over the real askRoute: the routing of a post", () => {
     for (const text of texts) expect(logged).not.toContain(text);
   });
 
-  // The wiring is not J1's file (service.ts is S1's, app.ts the controller's): as `createErrands` is called today — no
-  // `askRoute` — a routed post with thresholds set never reaches the judge, whatever the judge would say. Kept as
-  // `test.fails` (it fails now, and says so when the wiring lands): the written need of the fix round is `service.ts:132`,
-  // `deps.askRoute ?? createAskRoute({ db, judge, config, log })`.
-  test.fails("as wired today (no `askRoute` passed to `createErrands`): a post with thresholds set is `unsure_failed` and the judge is not asked", async () => {
+  // The wiring is not J1's file (service.ts is S1's, app.ts the controller's). Was `test.fails` until the wiring landed; I3's flip wired it
+  // (`service.ts`: `deps.askRoute ?? createAskRoute(deps)`), so it is a plain test: `createErrands` with no `askRoute` asks the judge.
+  test("as wired (no `askRoute` passed to `createErrands`): a post with thresholds set is routed by the judge, one call", async () => {
     const { e } = await openThread("wired");
     const wired = createErrands({ db, config: config({ ...SET, judgePerOwnerDay: 50 }), log, judge });
     judge.answer(() => next({ reply: 0.9, owner: 0.05, done: 0.03, circles: 0.02, consults: 0.1 }));

@@ -8,7 +8,10 @@ import type { Announced } from "../agents/runs.ts";
 export type Side = "initiator" | "target";
 export type ErrandState = "drafting" | "holding" | "open" | "done" | "ended";
 export type EndReason = "cancelled" | "withdrawn" | "private" | "expired" | "declined" | "unavailable" | "needs_approval";
-/** `too_long` (integration part 2): an opening's instruction the model's context could not hold whole. */
+/**
+ * `too_long` (integration part 2): an opening's instruction the model's context could not hold whole. `asker_turns` is no longer produced
+ * (`askerTurnsPerDay` removed by I3's flip); it stays for errands stored before it, read back (`errands.end_cause`) and shown on B's card.
+ */
 export type EndCause = "asker_share" | "asker_turns" | "others_limit" | "paused" | "deleted" | "model" | "money" | "lost" | "switch" | "judge" | "too_long";
 export type StoredOutcome = "started" | "extended" | "not_named" | "ambiguous" | "whose" | "not_asked" | "in_thread" | "needs_approval" | "declined" | "limit";
 export type ToolState = StoredOutcome | "unavailable" | "too_often" | "busy" | "not_now";
@@ -30,7 +33,7 @@ export type Fuse = "turns" | "hours";
 
 /**
  * The row, camel-cased column for column (ids as strings, timestamps as Date, bigints as number). `initiatorOwed` / `targetOwed` are no
- * columns since migration 082: each is the side's highest-ranked `errand_owed` row (store.ts `OWED_RANK`), null when it owes nothing — at
+ * columns since migration 084: each is the side's highest-ranked `errand_owed` row (store.ts `OWED_RANK`), null when it owes nothing — at
  * milestone 1 a side never owes two things at once, so it is that side's one obligation, as the marker was.
  */
 export interface ErrandRow { id: string; ownerId: string; initiatorId: string; targetId: string; targetOwnerId: string;
@@ -41,9 +44,9 @@ export interface ErrandRow { id: string; ownerId: string; initiatorId: string; t
   targetReports: number; initiatorLate: number; targetLate: number; extensions: number; waits: number; initiatorOwed: Owed | null;
   targetOwed: Owed | null; requeued: boolean; idleSince: Date | null; createdAt: Date; openedAt: Date | null; endedAt: Date | null;
   listeningUntil: Date | null;
-  /** The card version (082; was the `errand-version:` mark): rises with every change a card shows. */
+  /** The card version (084; was the `errand-version:` mark): rises with every change a card shows. */
   version: number;
-  /** The four names the errand was asked with (082; was the `errand-names:` mark); all null for an errand written with none. */
+  /** The four names the errand was asked with (084; was the `errand-names:` mark); all null for an errand written with none. */
   names: { a: string; b: string; x: string; y: string } | null;
   /** D2: consecutive unsure routing outcomes; D2's unanswered consultations a side. */
   unsureRun: number; initiatorConsults: number; targetConsults: number;
@@ -56,12 +59,12 @@ export interface ErrandRow { id: string; ownerId: string; initiatorId: string; t
   /** D12: S's last seq when the thread ended or settled; null before. */
   endSeq: number | null }
 
-/** One obligation of a side (`errand_owed`, 082): what it owes, at which revision, how far it is to cover, tried how often, refused when. */
+/** One obligation of a side (`errand_owed`, 084): what it owes, at which revision, how far it is to cover, tried how often, refused when. */
 export interface OwedRow { errandId: string; side: Side; kind: Owed; revision: number; uptoSeq: number | null; tries: number;
   refusedAt: Date | null; createdAt: Date }
 
 export type ExtensionState = "staged" | "passed" | "posted";
-/** An extension of an open thread (`errand_extensions`, 082; D9). */
+/** An extension of an open thread (`errand_extensions`, 084; D9). */
 export interface ExtensionRow { errandId: string; revision: number; callSeqs: number[]; reportId: string | null; state: ExtensionState;
   createdAt: Date }
 
