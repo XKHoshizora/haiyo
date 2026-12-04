@@ -199,6 +199,33 @@ describe("the Agent's page", () => {
     await click(inList().getByText("小助手", { selector: ".row-name" }));
     expect(mainText()).not.toContain("回应别人时");
   });
+
+  it.each([["Chat Completions first", ["openai_chat", "anthropic"]], ["Anthropic Messages first", ["anthropic", "openai_chat"]]])(
+    "a model that lost its route (%s): the main level, the level for others and the proactive one each stay visible, as saved for that field",
+    async (_order, protocols) => {
+      const endpoints = protocols.map((protocol) => ({ protocol, baseUrl: "https://relay.example.com/v1", override: false }));
+      const { protocol: _one, ...provider } = providerOf(P1, {
+        name: "我的中转站",
+        endpoints,
+        models: [{ name: "o9-pro", vision: false, pdf: false, reasoning: true, contextTokens: 64000, reasoningLevels: ["low", "high", "max"], unavailable: "interface_off", declared: ["openai_responses"] }],
+      });
+      // Saved levels an interface would change (很高 and 中 are not listed; Chat Completions sends 最高 as 很高), each distinct.
+      const record = agentOf(AG1, {
+        model: { source: "provider", providerId: P1, model: "o9-pro" },
+        modelUsable: false,
+        reasoning: "xhigh",
+        othersReasoning: "max",
+        proactive: true,
+        proactiveReasoning: "medium",
+      });
+      await openAgents({ agents: [record], api: { listProviders: vi.fn(async () => ({ providers: [provider] })) } });
+      await click(inList().getByText("小助手", { selector: ".row-name" }));
+      const rowText = (label) => [...document.querySelectorAll(".main-col .kv-row")].find((r) => r.querySelector("dt").textContent === label)?.querySelector("dd").textContent ?? null;
+      expect(rowText("思考程度")).toBe("很高");
+      expect(rowText("回应别人时")).toBe("思考：最高");
+      expect(rowText("主动参与群聊")).toContain(" · 主动回复时思考：中");
+    },
+  );
 });
 
 describe("fix round 3, ruling 5: no level is offered or shown that no reply runs at", () => {
