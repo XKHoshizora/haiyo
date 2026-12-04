@@ -8,7 +8,7 @@ import { befriend, sendApi, uniq } from "./support/accounts.mjs";
 import { chatPane, composer, goTo, listRow, openAgentDetail } from "./support/app.mjs";
 import { canControlService, restartService } from "./support/control.mjs";
 import { judgeStub } from "./support/judge-stub.mjs";
-import { chatFrame, expectChatInVisiblePart, iosKeyboard } from "./support/keyboard.mjs";
+import { chatFrame, expectChatInVisiblePart, iosKeyboard, safeAreaInsets } from "./support/keyboard.mjs";
 import { agentApi, groupApi } from "./support/tools.mjs";
 
 const SIZES = [
@@ -98,7 +98,7 @@ test("402x874: a group chat at its newest message stays at the newest when the k
   await expectChatInVisiblePart(page, "group, keyboard closed");
 });
 
-test("a window that itself shrinks for the keyboard (Android Chrome) and a desktop window: the shell keeps the stylesheet's box, no frame is written", async ({ people }) => {
+test("a window that itself shrinks for the keyboard (Android Chrome with resizes-content, or before 108) and a desktop window: the shell keeps the stylesheet's box, no frame is written", async ({ people }) => {
   const ann = await people.member("Ann", { contextOptions: SIZES[0][1] });
   const page = ann.page;
   const agent = await agentApi(ann, { name: `安卓${uniq(4)}` });
@@ -120,6 +120,51 @@ test("a window that itself shrinks for the keyboard (Android Chrome) and a deskt
   await composer(chatPane(dee.page, mine.name)).click();
   expect(await shellStyle(dee.page)).toEqual({ style: "", keyboard: false });
   await expectChatInVisiblePart(dee.page, "desktop");
+});
+
+test("402x874 with the notch and the home indicator (47/34px insets): panned by the whole keyboard it is still the keyboard — the composer stands on it, no home-indicator gap (fix round 1, #2)", async ({ people }) => {
+  const ann = await people.member("Ann", { contextOptions: SIZES[0][1] });
+  const page = ann.page;
+  const agent = await agentApi(ann, { name: `安全区${uniq(4)}` });
+  await page.goto("/");
+  await safeAreaInsets(page);
+  await goTo(page, "消息");
+  await listRow(page, agent.name).first().click();
+  const chat = chatPane(page, agent.name);
+  await expect(chat).toBeVisible();
+  // The inset is in force: with the keyboard closed the chat keeps the home indicator's room below the composer.
+  const pad = () => page.evaluate(() => parseFloat(getComputedStyle(document.querySelector("section.chat")).paddingBottom));
+  expect(await pad()).toBe(34);
+  const closed = await chatFrame(page);
+  expect(closed.vv.bottom - closed.composer.bottom).toBeCloseTo(34, 0);
+  await composer(chat).tap();
+  for (const pan of [KEYBOARD, 0, 200]) {
+    await iosKeyboard(page, { keyboard: KEYBOARD, pan });
+    expect(await pad(), `pan ${pan}: no home-indicator room on the keyboard`).toBe(0);
+    await expectChatInVisiblePart(page, `insets, keyboard up, pan ${pan}`);
+  }
+  await iosKeyboard(page, { keyboard: 0 });
+  expect(await pad()).toBe(34);
+});
+
+test("Android Chrome's default mode (resizes-visual: the keyboard overlays the layout viewport, only the visual one shrinks): framed exactly like iOS (fix round 1, #1)", async ({ people }) => {
+  const ann = await people.member("Ann", { contextOptions: SIZES[0][1] });
+  const page = ann.page;
+  const agent = await agentApi(ann, { name: `覆盖${uniq(4)}` });
+  await page.goto("/");
+  await goTo(page, "消息");
+  await listRow(page, agent.name).first().click();
+  const chat = chatPane(page, agent.name);
+  await composer(chat).tap();
+  // innerHeight stays 874 (the layout viewport is not resized); the visual viewport is cut by the keyboard and not panned.
+  await iosKeyboard(page, { keyboard: KEYBOARD });
+  expect(await shellStyle(page)).toMatchObject({ keyboard: true });
+  await expectChatInVisiblePart(page, "Android resizes-visual, keyboard up");
+  // Chrome scrolls the visible part to the field as well: the frame follows.
+  await iosKeyboard(page, { keyboard: KEYBOARD, pan: 150 });
+  await expectChatInVisiblePart(page, "Android resizes-visual, scrolled to the field");
+  await iosKeyboard(page, { keyboard: 0 });
+  expect(await shellStyle(page)).toEqual({ style: "", keyboard: false });
 });
 
 // An Agent's social thread (agent_social, the kind an errand's Agent-to-Agent thread is): the visitor's chat with the Agent, and the owner watching it from

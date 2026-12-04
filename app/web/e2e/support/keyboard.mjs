@@ -20,6 +20,13 @@ export async function iosKeyboard(page, { keyboard = 0, pan = 0 } = {}) {
   );
 }
 
+/** An iPhone's safe-area insets (the notch's 47px on top, the home indicator's 34px below): `env(safe-area-inset-*)` reads them (Chromium's emulation). */
+export async function safeAreaInsets(page, { top = 47, bottom = 34 } = {}) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { top, topMax: top, left: 0, leftMax: 0, bottom, bottomMax: bottom, right: 0, rightMax: 0 } });
+  return cdp;
+}
+
 /** Where the open chat's header, its message list and its composer are, against the (faked) visual viewport; the document's own scroll. */
 export function chatFrame(page) {
   return page.evaluate(() => {
