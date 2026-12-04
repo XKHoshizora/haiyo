@@ -110,7 +110,7 @@ export function paddingDropped(visualHeight, layoutHeight, layoutAtFocus) {
 
 /**
  * The shell's frame while the chat's composer has the focus: `top: 0` always, its height the visible height. Where the layout viewport is the visible part
- * (it resizes itself, a desktop, no keyboard) nothing is framed — the stylesheet's `100dvh` is that height already — and only the padding rule may speak
+ * (it resizes itself, a desktop, no keyboard) nothing is framed — the stylesheet's `100%` is that height already — and only the padding rule may speak
  * (`{keyboard: true}`). `null` without a visual viewport, on a pinch-zoomed page, or when there is nothing to change.
  */
 export function composerFrameFor(vv, layoutHeight, layoutAtFocus) {
