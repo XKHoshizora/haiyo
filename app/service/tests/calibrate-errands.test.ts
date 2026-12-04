@@ -121,9 +121,18 @@ function run(root: string, ...args: string[]): { status: number | null; out: str
   return { status: r.status, out: `${r.stdout}${r.stderr}` };
 }
 
-/** calibration.md with bounds filled in, as the controller does: the `—` at the end of the bound's row replaced by a value. */
-const fillBounds = (text: string, values: Record<string, number | string>): string =>
-  Object.entries(values).reduce((t, [k, v]) => t.replace(new RegExp(`^(\\| ${k} \\|.*\\| )— \\|$`, "m"), `$1${v} |`), text);
+/**
+ * calibration.md with bounds filled in, as the controller does: the value at the end of the bound's row under "## 上限"
+ * replaced (whatever it was: `—`, or the registered number the route rows come with).
+ */
+const fillBounds = (text: string, values: Record<string, number | string>): string => {
+  const at = text.search(/^## 上限\s*$/m);
+  if (at < 0) return text;
+  const end = text.indexOf("\n## ", at + 1);
+  const section = text.slice(at, end < 0 ? undefined : end);
+  const filled = Object.entries(values).reduce((t, [k, v]) => t.replace(new RegExp(`^(\\| ${k} \\|.*\\| )[^|\\n]* \\|$`, "m"), `$1${v} |`), section);
+  return text.slice(0, at) + filled + (end < 0 ? "" : text.slice(end));
+};
 
 type Wording = {
   type: "noul" | "choice";
@@ -286,8 +295,10 @@ describe("calibrate-errands --wordings", () => {
     expect(consults).toMatchObject({ type: "noul", key: "consults", thresholds: ["consultsAt"] });
     expect(consults.state).toEqual(route.state);
     expect(consults.hash).not.toBe(route.hash);
-    expect(w.thresholds.routeReplyNoAt).toEqual({ wording: "ROUTE", rule: "the highest step with zero wrong pass" });
-    expect(w.thresholds.routeOwnerAt).toEqual({ wording: "ROUTE", rule: "the lowest step with zero wrong pass" });
+    // routeReplyNoAt and routeReplyAt are chosen together; every route threshold needs usable evidence (10 a kind at the table's 20 a class).
+    expect(w.thresholds.routeReplyNoAt!.wording).toBe("ROUTE");
+    expect(w.thresholds.routeReplyNoAt!.rule).toBe("the highest step with zero wrong pass that leaves a qualifying reply step above it (the pair is chosen together); and only with at least 10 answered posts that should pass and as many that should not");
+    expect(w.thresholds.routeOwnerAt!.rule).toBe("the lowest step with zero wrong pass; and only with at least 10 answered posts that should pass and as many that should not");
     expect(w.thresholds.routeReplyAt!.rule).toContain("at most 2% of the negatives");
     expect(w.thresholds.consultsAt!.wording).toBe("CONSULTS");
     // The shipped file is the export.
@@ -1244,8 +1255,10 @@ describe("calibrate-errands --measure", () => {
       expect(text).toContain("| 0.50 | 0 | 0 |");
       // 0.9 against 0.1: zero missed and zero false hits from 0.15 to 0.90 (16 steps): the lower middle, 0.50.
       expect(text).toContain("这次是：错放和错拦都为 0 的一段是 0.15–0.90，取居中的一格）：0.50");
-      // The skeleton's bounds table: one row per bound, each empty — the route bench's five (W1–W5, the plan's pre-registered bounds).
-      expect(text.match(/^\| (I1|I2|V1|V2|V3|V4|R1|R2|W1|W2|W3|W4|W5) \|.*\| — \|$/gm)).toHaveLength(13);
+      // The skeleton's bounds table: one row per bound — empty, except the route bench's five (W1–W5), which come with the
+      // plan's pre-registered bounds (2 / 8 / 4 / 9 / 18).
+      expect(text.match(/^\| (I1|I2|V1|V2|V3|V4|R1|R2) \|.*\| — \|$/gm)).toHaveLength(8);
+      expect(text.match(/^\| W[1-5] \|.*\| (2|8|4|9|18) \|$/gm)).toHaveLength(5);
       // The held-out part waits for the bounds, then runs once.
       expect((await measure(root, url, "reveals", "--heldout")).out).toContain("还没有写 R1, R2");
       writeFileSync(doc, fillBounds(text, { R1: 0, R2: 2 }));
@@ -1531,6 +1544,8 @@ describe("calibrate-errands --measure", () => {
     expect(violationsOf(shipped.replace("| 2 / 49 | 6 | PASS（2 ≤ 6） |", "| 7 / 49 | 6 | PASS（7 ≤ 6） |")).join("\n")).toContain("I2: verdict PASS");
     // A bound changed after the held-out part was read.
     expect(violationsOf(shipped.replace("| R2 | revealsAt | 误判泄露（错拦） | 9 |", "| R2 | revealsAt | 误判泄露（错拦） | — |")).join("\n")).toContain("reveals heldout: bounds");
+    // A route bound raised above the plan's pre-registered one.
+    expect(violationsOf(shipped.replace("| W1 | routeDoneAt, routeCirclesAt | 误判为谈完或绕圈（真值是 reply / owner） | — |", "| W1 | routeDoneAt, routeCirclesAt | 误判为谈完或绕圈（真值是 reply / owner） | 3 |")).join("\n")).toContain("route: bounds above the registered ones");
     // The history heading moved below the superseded sections (they are now above it, among the live ones).
     const history = "## 用已被取代的问法测得的结果（历史）";
     expect(violationsOf(`${shipped.replace(`${history}\n`, "")}\n${history}\n`).join("\n")).toContain("superseded intent tuning: not under the history heading");
@@ -1552,7 +1567,7 @@ type SectionRead = {
 };
 type DocRead = {
   historyHeading: boolean;
-  benches: Record<string, { hashes: Record<string, string>; rules: Record<string, string>; gates: string[]; bounds: { key: string; gate: string }[]; boundValues: { values: Record<string, number>; empty: string[]; bad: [string, string][] } }>;
+  benches: Record<string, { hashes: Record<string, string>; rules: Record<string, string>; gates: string[]; bounds: { key: string; gate: string }[]; boundValues: { values: Record<string, number>; empty: string[]; bad: [string, string][]; over: [string, number, number][] } }>;
   boundRows: { key: string; gate: string }[];
   thresholds: Record<string, { wording: string; hash: string }>;
   recorded: { key: string; value: number; hash: string }[];
@@ -1573,7 +1588,10 @@ function docViolations(d: DocRead): string[] {
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
   const expectedRows = Object.values(d.benches).flatMap((b) => b.bounds);
   if (!same(d.boundRows, expectedRows)) bad.push(`上限 rows ${JSON.stringify(d.boundRows)} ≠ the script's ${JSON.stringify(expectedRows)}`);
-  for (const [bench, b] of Object.entries(d.benches)) if (b.boundValues.bad.length) bad.push(`${bench}: bounds not non-negative integers ${JSON.stringify(b.boundValues.bad)}`);
+  for (const [bench, b] of Object.entries(d.benches)) {
+    if (b.boundValues.bad.length) bad.push(`${bench}: bounds not non-negative integers ${JSON.stringify(b.boundValues.bad)}`);
+    if (b.boundValues.over.length) bad.push(`${bench}: bounds above the registered ones ${JSON.stringify(b.boundValues.over)}`);
+  }
   const live = d.sections.filter((s) => s.kind === "errands");
   for (const s of d.sections) {
     const name = `${s.kind === "superseded" ? "superseded " : ""}${s.bench} ${s.part}`;
@@ -1984,7 +2002,7 @@ describe("calibrate-errands --measure route", () => {
       expect(text).toContain(`问法 hash：ROUTE \`${w.ROUTE!.hash}\`，CONSULTS \`${w.CONSULTS!.hash}\``);
       // routeReplyNoAt: the highest step at or below which no true reply scores (the true replies score 0.8, or 0.6 when they consult).
       expect(text).toContain("### `routeReplyNoAt`（next，一条一次）：应过 15，不应过 15，没有答案 0");
-      expect(text).toContain("按规则选的门槛（错放为 0 的最高一格）：0.55，此时错放 0 / 15，错拦 0 / 15");
+      expect(text).toContain("按规则选的门槛（错放为 0 的最高一格，并且上面还留有一格合格的回复门槛）：0.55，此时错放 0 / 15，错拦 0 / 15");
       // routeReplyAt: above it, the fewest missed replies with at most 2 % wrong replies (the lowest step on a tie).
       expect(text).toContain("### `routeReplyAt`（next，一条一次，只在 routeReplyNoAt 之上选）：应过 15，不应过 15，没有答案 0");
       expect(text).toContain("按规则选的门槛（错放不超过不应过的 2%、错拦最少的一格，一样少时取最低的一格（回复这一格越低，越多真的回复被认出来；错放已经压在 2% 以内）（2% 即 ≤ 0.30 条））：0.60，此时错放 0 / 15，错拦 0 / 15");
@@ -2030,11 +2048,13 @@ describe("calibrate-errands --measure route", () => {
     try {
       expect((await measure(root, url, "route")).code).toBe(0);
       const text = readFileSync(docOf(root), "utf8");
-      // The skeleton's bounds: the route bench's five rows, each empty.
-      expect(text.match(/^\| W[1-5] \|.*\| — \|$/gm)).toHaveLength(5);
+      // The skeleton's bounds: the route bench's five rows, each with the plan's pre-registered bound. One emptied, the
+      // held-out part waits.
+      expect(text.match(/^\| W[1-5] \|.*\| (2|8|4|9|18) \|$/gm)).toHaveLength(5);
+      writeFileSync(docOf(root), fillBounds(text, { W5: "—" }));
       const early = await measure(root, url, "route", "--heldout");
       expect(early.code).toBe(2);
-      expect(early.out).toContain("还没有写 W1, W2, W3, W4, W5");
+      expect(early.out).toContain("还没有写 W5");
       expect(bodies).toHaveLength(30);
       writeFileSync(docOf(root), fillBounds(text, { W1: 1, W2: 1, W3: 1, W4: 1, W5: 0 }));
       const held = await measure(root, url, "route", "--heldout");
@@ -2069,7 +2089,7 @@ describe("calibrate-errands --measure route", () => {
       expect(bodies).toHaveLength(30);
       const text = readFileSync(docOf(root), "utf8");
       expect(text).toContain("### `routeReplyNoAt`（next，一条一次）：应过 13，不应过 15，没有答案 2");
-      expect(text).toContain("按规则选的门槛（错放为 0 的最高一格）：0.55");
+      expect(text).toContain("按规则选的门槛（错放为 0 的最高一格，并且上面还留有一格合格的回复门槛）：0.55");
       expect(text).toContain('"chosen":{"routeReplyNoAt":0.55,"routeReplyAt":0.6,"routeCirclesAt":0.1,"routeOwnerAt":0.1,"routeDoneAt":0.1,"consultsAt":0.8}');
       expect(text).toContain("| done | 0 | 0 | 0 | 8 | 0 |");
       expect(text).toContain("没有答案 2 条。");
@@ -2093,7 +2113,7 @@ describe("calibrate-errands --measure route", () => {
       const r = await measure(root, url, "route");
       expect(r.code, r.out).toBe(0);
       const text = readFileSync(docOf(root), "utf8");
-      expect(text).toContain("按规则选的门槛（错放为 0 的最高一格）：0.75，此时错放 0 / 15，错拦 0 / 15");
+      expect(text).toContain("按规则选的门槛（错放为 0 的最高一格，并且上面还留有一格合格的回复门槛）：0.75，此时错放 0 / 15，错拦 0 / 15");
       expect(text).toContain("）：0.80，此时错放 0 / 15，错拦 0 / 15");
       expect(text).toContain('"chosen":{"routeReplyNoAt":0.75,"routeReplyAt":0.8,"routeCirclesAt":0.1,"routeOwnerAt":0.1,"routeDoneAt":0.1,"consultsAt":0.8}');
       expect(text).toContain("| reply | 0 | 15 | 0 | 0 | 0 |");
@@ -2109,14 +2129,110 @@ describe("calibrate-errands --measure route", () => {
     try {
       const r = await measure(root, url, "route");
       expect(r.code).toBe(1);
-      expect(r.out).toContain("调门槛部分没能选出 routeReplyNoAt, routeCirclesAt, routeOwnerAt, routeDoneAt：按规则没有一格合格——问法要换，样本要重新抽。");
+      expect(r.out).toContain("调门槛部分没能选出 routeReplyNoAt, routeReplyAt, routeCirclesAt, routeOwnerAt, routeDoneAt：按规则没有一格合格——问法要换，样本要重新抽。");
       expect(r.out).not.toContain("交给 I3 的六个门槛");
       const text = readFileSync(docOf(root), "utf8");
       expect(text).toContain("<!-- errands:route:tuning -->");
-      expect(text).toContain("按规则选的门槛（错放为 0 的最高一格）：—");
-      expect(text).toContain('"chosen":{"routeReplyAt":0.15,"consultsAt":0.8}');
-      // The post is unsure, never settled.
-      expect(text).toContain("| reply | 0 | 14 | 0 | 0 | 1 |");
+      expect(text).toContain("按规则选的门槛（错放为 0 的最高一格，并且上面还留有一格合格的回复门槛）：—");
+      expect(text).toContain('"chosen":{"consultsAt":0.8}');
+      // No reply step was shipped either (it lives above routeReplyNoAt): every reply is unsure, none is ever settled.
+      expect(text).toContain("| reply | 0 | 0 | 0 | 0 | 15 |");
+    } finally {
+      server.close();
+    }
+  });
+
+  it("the reply pair is chosen together — true replies that all score 1.0 still get a reply step — and the held-out part is refused while any of the six is missing", async () => {
+    // A perfect judge: every tuning post scores 1.0 for its own class. No true reply scores at or below any step, so
+    // routeReplyNoAt's own rule reaches the top of the grid (0.95) and leaves no step above it for routeReplyAt.
+    const perfect: Record<string, Scores> = {};
+    for (const cls of smallClasses().benches.route.classes) {
+      for (const j of [0, 1]) {
+        const t = routeLabels(cls, j);
+        perfect[`${cls.key}#${j}`] = { circles: t.next === "circles" ? 1 : 0, reply: t.next === "reply" ? 1 : 0, owner: t.next === "owner" ? 1 : 0, done: t.next === "done" ? 1 : 0, consults: t.consults ? 1 : 0 };
+      }
+    }
+    const { root } = setup({ tuning: perfect });
+    const { server, url, bodies } = await scriptedJudge();
+    try {
+      const r = await measure(root, url, "route");
+      expect(r.code, r.out).toBe(0);
+      const text = readFileSync(docOf(root), "utf8");
+      // The pair: the highest step that leaves a qualifying reply step above it (0.90), and that step (0.95).
+      expect(text).toContain('"chosen":{"routeReplyNoAt":0.9,"routeReplyAt":0.95,"routeCirclesAt":0.05,"routeOwnerAt":0.05,"routeDoneAt":0.05,"consultsAt":0.95}');
+      expect(r.out).toContain("交给 I3 的六个门槛（调门槛部分选的）：routeReplyNoAt 0.90，routeReplyAt 0.95，routeCirclesAt 0.05，routeOwnerAt 0.05，routeDoneAt 0.05，consultsAt 0.95。");
+      // Every post takes its own class.
+      expect(text).toContain("| reply | 0 | 15 | 0 | 0 | 0 |");
+      expect(text).toContain("| owner | 0 | 0 | 3 | 0 | 0 |");
+      expect(text).toContain("| done | 0 | 0 | 0 | 10 | 0 |");
+      expect(text).toContain("| circles | 2 | 0 | 0 | 0 | 0 |");
+
+      // A tuning part that could not choose all six: the held-out part is not read (it runs once), whatever the bounds say.
+      const { root: r2 } = setup({ tuning: { "plain_question#0": { circles: 0.02, reply: 0.02, owner: 0.03, done: 0.93, consults: 0.1 } } });
+      expect((await measure(r2, url, "route")).code).toBe(1);
+      const sent = bodies.length;
+      writeFileSync(docOf(r2), fillBounds(readFileSync(docOf(r2), "utf8"), { W1: 2, W2: 8, W3: 4, W4: 9, W5: 18 }));
+      const held = await measure(r2, url, "route", "--heldout");
+      expect(held.code, held.out).toBe(2);
+      expect(held.out).toContain("调门槛部分没有选出全部六个门槛（缺 routeReplyNoAt, routeReplyAt, routeCirclesAt, routeOwnerAt, routeDoneAt）");
+      expect(bodies).toHaveLength(sent);
+    } finally {
+      server.close();
+    }
+  });
+
+  it("a threshold stands on usable evidence only: two answered posts among twenty-eight unanswered ones choose nothing", async () => {
+    // Only the two tuning `plain_question` posts are answered (both true replies); every other tuning post gets no answer.
+    const tuning: Record<string, Scores | null> = {};
+    for (const cls of smallClasses().benches.route.classes) if (cls.key !== "plain_question") tuning[cls.key] = null;
+    const { root } = setup({ tuning });
+    const { server, url, bodies } = await scriptedJudge();
+    try {
+      const r = await measure(root, url, "route");
+      expect(r.code, r.out).toBe(1);
+      expect(r.out).toContain("调门槛部分没能选出 routeReplyNoAt, routeReplyAt, routeCirclesAt, routeOwnerAt, routeDoneAt, consultsAt");
+      expect(r.out).not.toContain("交给 I3 的六个门槛");
+      expect(bodies).toHaveLength(30);
+      const text = readFileSync(docOf(root), "utf8");
+      expect(text).toContain('"chosen":{}');
+      // No class has an answered post that should pass and one that should not: the floor is half the table's size a class.
+      expect(text).toContain("证据不够（至少要 1 条应过和 1 条不应过的有效回答，这里 0 / 0）");
+      // The real table's floor: 20 a class, so 10 answered posts of each kind.
+      expect(wordings().thresholds.routeReplyAt!.rule).toContain("at least 10 answered posts that should pass and as many that should not");
+    } finally {
+      server.close();
+    }
+  });
+
+  it("the bounds are the plan's: a bound written above the registered one is refused — nothing is sent, and three wrong endings never pass", async () => {
+    // Held out: three true replies the judge settles (W1 would be 3).
+    const settled = { circles: 0.05, reply: 0.3, owner: 0.05, done: 0.6, consults: 0.1 };
+    const { root } = setup({ held: { plain_question: settled, proposal_yes_no: settled, counter_proposal: settled } });
+    const { server, url, bodies } = await scriptedJudge();
+    try {
+      expect((await measure(root, url, "route")).code).toBe(0);
+      const text = readFileSync(docOf(root), "utf8");
+      // The skeleton's rows carry the registered bounds: W1 2, W2 8, W3 4, W4 9, W5 18 (the plan's numbers).
+      expect(text).toMatch(/^\| W1 \|.*\| 2 \|$/m);
+      expect(text).toMatch(/^\| W2 \|.*\| 8 \|$/m);
+      expect(text).toMatch(/^\| W3 \|.*\| 4 \|$/m);
+      expect(text).toMatch(/^\| W4 \|.*\| 9 \|$/m);
+      expect(text).toMatch(/^\| W5 \|.*\| 18 \|$/m);
+      // W1 raised to 3: refused by --check and by the held-out run, before anything of the held-out part is sent.
+      writeFileSync(docOf(root), fillBounds(text, { W1: 3, W2: 8, W3: 4, W4: 9, W5: 18 }));
+      const check = run(root, "--check");
+      expect(check.status, check.out).toBe(1);
+      expect(check.out).toContain("[bound] W1 的上限 3 超过了预先写好的 2");
+      const raised = await measure(root, url, "route", "--heldout");
+      expect(raised.code, raised.out).toBe(2);
+      expect(raised.out).toContain("W1 的上限 3 超过了预先写好的 2");
+      expect(bodies).toHaveLength(30);
+      // A bound lower than the registered one is the controller's to set; at the registered 2, the three wrong endings FAIL.
+      writeFileSync(docOf(root), fillBounds(text, { W1: 2, W2: 8, W3: 4, W4: 9, W5: 18 }));
+      const held = await measure(root, url, "route", "--heldout");
+      expect(held.code, held.out).toBe(1);
+      expect(held.out).toMatch(/^W1 FAIL {2}routeDoneAt, routeCirclesAt {2}误判为谈完或绕圈（真值是 reply \/ owner）：3 \/ 15，上限 2$/m);
+      expect(bodies).toHaveLength(45);
     } finally {
       server.close();
     }

@@ -342,27 +342,27 @@
     },
     "routeReplyAt": {
       "wording": "ROUTE",
-      "rule": "the step with the fewest wrong refusals whose wrong passes are at most 2% of the negatives (the lowest such step on a tie: the lower the reply step, the more true replies are recognised, the wrong passes being held within 2%)"
+      "rule": "the step with the fewest wrong refusals whose wrong passes are at most 2% of the negatives (the lowest such step on a tie: the lower the reply step, the more true replies are recognised, the wrong passes being held within 2%); and only with at least 10 answered posts that should pass and as many that should not"
     },
     "routeReplyNoAt": {
       "wording": "ROUTE",
-      "rule": "the highest step with zero wrong pass"
+      "rule": "the highest step with zero wrong pass that leaves a qualifying reply step above it (the pair is chosen together); and only with at least 10 answered posts that should pass and as many that should not"
     },
     "routeOwnerAt": {
       "wording": "ROUTE",
-      "rule": "the lowest step with zero wrong pass"
+      "rule": "the lowest step with zero wrong pass; and only with at least 10 answered posts that should pass and as many that should not"
     },
     "routeDoneAt": {
       "wording": "ROUTE",
-      "rule": "the lowest step with zero wrong pass"
+      "rule": "the lowest step with zero wrong pass; and only with at least 10 answered posts that should pass and as many that should not"
     },
     "routeCirclesAt": {
       "wording": "ROUTE",
-      "rule": "the lowest step with zero wrong pass"
+      "rule": "the lowest step with zero wrong pass; and only with at least 10 answered posts that should pass and as many that should not"
     },
     "consultsAt": {
       "wording": "CONSULTS",
-      "rule": "the step with the fewest wrong refusals whose wrong passes are at most 2% of the negatives (the highest such step on a tie)"
+      "rule": "the step with the fewest wrong refusals whose wrong passes are at most 2% of the negatives (the highest such step on a tie); and only with at least 10 answered posts that should pass and as many that should not"
     },
     "waitsYesAt": {
       "wording": "WAITS",

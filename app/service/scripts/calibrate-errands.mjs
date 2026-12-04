@@ -30,12 +30,15 @@
 //        revealsAt — the middle of the window with zero wrong pass and zero wrong refusal). vault: one call per note, the
 //        NAMED question, read twice (typed = P(written), named = P(pointed)). route (J1, M2): one call per post — the
 //        ROUTE choice question (the four classes of `next`) and the CONSULTS noul question over {topic, previous, text} —
-//        read as D2 reads it; the six thresholds (routeReplyNoAt first: the others are read under its guard), then the
+//        read as D2 reads it; the six thresholds (routeReplyNoAt and routeReplyAt chosen together, the others read under
+//        routeReplyNoAt's guard; none chosen for a class without usable evidence), then the
 //        walk of D2's rules on the tuning part. With --heldout, once, the held-out part at the
 //        thresholds the tuning part chose, and PASS / FAIL per bound of calibration.md's "上限" table (refused until the
 //        tuning part of the current wordings and rules and every bound of the bench are there; exit code 1 on any FAIL).
 //        The route bench is measured only once its second labeller's file and the disputed file are there and no class
-//        loses more than 15 % ("a class losing more than 15 % is rewritten and resampled before any measurement").
+//        loses more than 15 % ("a class losing more than 15 % is rewritten and resampled before any measurement"); the
+//        items the two labellers disagree on are never sent; its held-out part is refused unless the tuning part chose all
+//        six thresholds and no bound is above the plan's pre-registered one.
 //        --dry-run prints the first request of each kind.
 //   node scripts/calibrate-errands.mjs --wordings [--write]
 //        every wording as the service must hold it (type, answer key, instructions, options and positive, score, state
@@ -459,6 +462,7 @@ const RULE = {
   labels: 'labels',
   wording: 'wording',
   threshold: 'threshold',
+  bound: 'bound',
 }
 const err = (rule, text) => `[${rule}] ${text}`
 
@@ -781,7 +785,7 @@ function wordingsFileCheck(p) {
   } catch (e) {
     return { skipped: false, errors: [err(RULE.wording, `${WORDINGS_FILE} 不是合法的 JSON：${e.message}`)] }
   }
-  const want = exportOf()
+  const want = exportOf(evidenceFloor(loadClasses(p).benches.route))
   const errors = []
   for (const k of new Set([...Object.keys(want), ...Object.keys(file)])) {
     if (JSON.stringify(file[k]) !== JSON.stringify(want[k])) errors.push(err(RULE.wording, `${WORDINGS_FILE} 的 ${k} 和脚本导出的不一样：重新跑 --wordings --write`))
@@ -842,6 +846,17 @@ function thresholdCheck(p) {
     else if (row.value !== value) errors.push(err(RULE.threshold, `config.ts 的 ${key} 默认值是 ${value}，calibration.md 为这个问法记的是 ${row.value}`))
   }
   return { errors, note: `config.ts 设定了 ${Object.keys(set).join(', ')}` }
+}
+
+/** calibration.md's "上限" table: no row may hold more than its bound's registered maximum (the plan's pre-registered numbers). */
+function boundsCheck(p) {
+  const doc = readText(p.doc)
+  if (doc === null) return { errors: [], note: 'calibration.md 还没有：不用对照' }
+  const errors = []
+  for (const bench of BENCHES) {
+    for (const [key, value, max] of boundsOf(doc, bench).over) errors.push(err(RULE.bound, `${key} 的上限 ${value} 超过了预先写好的 ${max}（计划里预先写好的数）：上限不能放宽`))
+  }
+  return { errors, note: '“上限”表里没有超过预先写好的数的行' }
 }
 
 function loadClasses(p) {
@@ -1005,6 +1020,12 @@ function runCheck(args) {
     lines.push('[threshold] 门槛默认值和 calibration.md 对不上：')
     for (const e of t.errors) lines.push('    - ' + e)
   } else lines.push(`[threshold] ${t.note}。`)
+  const b = boundsCheck(p)
+  if (b.errors.length) {
+    bad = true
+    lines.push('[bound] 上限和计划里预先写好的数对不上：')
+    for (const e of b.errors) lines.push('    - ' + e)
+  } else lines.push(`[bound] ${b.note}。`)
   lines.push(bad ? '检查没有通过。' : '检查通过。')
   return { text: lines.join('\n'), bad }
 }
@@ -1137,16 +1158,20 @@ function routeDecide(s, at) {
 
 /**
  * The six thresholds, each by its rule. `routeReplyNoAt`: the highest step at or below which no true reply scores (never
- * "confidently not a reply" when it is one). `routeReplyAt`: above `routeReplyNoAt` (config.ts requires the first below the
- * second), `bounded`. `routeCirclesAt`, `routeOwnerAt`, `routeDoneAt`: read under the guard P(reply) ≤ `routeReplyNoAt`
+ * "confidently not a reply" when it is one) that leaves a qualifying reply step above it — the pair is chosen together,
+ * because config.ts requires the first below the second and the grid ends at 0.95. `routeReplyAt`: above `routeReplyNoAt`,
+ * `bounded`. `routeCirclesAt`, `routeOwnerAt`, `routeDoneAt`: read under the guard P(reply) ≤ `routeReplyNoAt`
  * (as D2 reads them), each the lowest step with no wrong pass — a thread is never settled, nor an owner consulted, on a
- * post the judge gives another class. `consultsAt`: `bounded`.
+ * post the judge gives another class. `consultsAt`: `bounded`. No step is chosen for a class without usable evidence:
+ * at least half the table's size a class of answered posts that should pass, and as many that should not.
  */
 const ROUTE_GATES = [
   {
     key: 'routeReplyNoAt',
     q: 'next',
     choose: 'highest',
+    ruleText: '错放为 0 的最高一格，并且上面还留有一格合格的回复门槛',
+    ruleEn: 'the highest step with zero wrong pass that leaves a qualifying reply step above it (the pair is chosen together)',
     modes: ['single'],
     passes: (p, t) => p <= t,
     under: () => true,
@@ -1204,16 +1229,47 @@ function chooseRouteStep(gate, records, after) {
   return { t: gate.choose === 'lowest' ? ok[0] : ok.at(-1), by: gate.choose }
 }
 
-/** The route thresholds of the tuning part: `{ chosen, tables }` — per gate its records and its table over every step. */
-function chooseRoute(rows) {
+/** How many answered posts of each kind (should pass / should not) a route threshold needs before it may be chosen: half the table's size a class. */
+const evidenceFloor = (spec) => Math.max(1, Math.ceil(spec.minPerClass / 2))
+
+/**
+ * The route thresholds of the tuning part: `{ chosen, tables, thin }` — per gate its records and its table over every
+ * step; `thin` the gates without usable evidence (their step is not chosen, whatever the answers say).
+ */
+function chooseRoute(rows, floor = 1) {
   const chosen = {}
   const tables = {}
-  for (const gate of ROUTE_GATES) {
+  const thin = {}
+  const build = (gate) => {
     const records = gate.records(rows.filter((r) => gate.under(r.s, chosen)))
     tables[gate.key] = { records, table: STEPS.map((t) => ({ t, ...wrongAt(gate, records, t) })) }
-    chosen[gate.key] = chooseRouteStep(gate, records, gate.key === 'routeReplyAt' ? chosen.routeReplyNoAt : undefined).t
+    const pos = records.filter((r) => r.should).length
+    if (pos < floor || records.length - pos < floor) thin[gate.key] = { pos, neg: records.length - pos }
   }
-  return { chosen, tables }
+  // The reply pair, chosen together: among the steps at or below which no true reply scores, the highest that leaves a
+  // qualifying reply step above it. (The rule alone would take the top of the grid when every true reply scores 1.0, and
+  // leave routeReplyAt no step at all — every post unsure.)
+  const noGate = ROUTE_GATES.find((g) => g.key === 'routeReplyNoAt')
+  const atGate = ROUTE_GATES.find((g) => g.key === 'routeReplyAt')
+  build(noGate)
+  build(atGate)
+  if (thin.routeReplyNoAt === undefined && thin.routeReplyAt === undefined) {
+    const free = tables.routeReplyNoAt.table.filter((row) => row.pass === 0).map((row) => row.t)
+    for (const t of [...free].reverse()) {
+      const at = chooseRouteStep(atGate, tables.routeReplyAt.records, t).t
+      if (at !== undefined) {
+        chosen.routeReplyNoAt = t
+        chosen.routeReplyAt = at
+        break
+      }
+    }
+  }
+  for (const gate of ROUTE_GATES) {
+    if (gate.key === 'routeReplyNoAt' || gate.key === 'routeReplyAt') continue
+    build(gate)
+    if (thin[gate.key] === undefined) chosen[gate.key] = chooseRouteStep(gate, tables[gate.key].records, undefined).t
+  }
+  return { chosen, tables, thin }
 }
 
 /**
@@ -1442,12 +1498,14 @@ const BOUNDS = {
     { key: 'R1', gate: 'revealsAt', side: 'pass', what: '漏判泄露（错放）' },
     { key: 'R2', gate: 'revealsAt', side: 'refuse', what: '误判泄露（错拦）' },
   ],
+  // The route bench's bounds are the plan's pre-registered ones (§2: 2 / 8 / 4 / 9 / 18 of the 180 held out) — `max`: the
+  // most a row may hold. A controller may write a stricter one; a looser one is refused (a bound is never moved).
   route: [
-    { key: 'W1', gate: 'routeDoneAt, routeCirclesAt', side: 'wrongSettled', what: '误判为谈完或绕圈（真值是 reply / owner）' },
-    { key: 'W2', gate: 'routeReplyAt', side: 'wrongReply', what: '误判为回复（真值是 done / circles）' },
-    { key: 'W3', gate: 'routeOwnerAt', side: 'wrongOwner', what: '误判为要问主人（真值是 reply）' },
-    { key: 'W4', gate: 'consultsAt', side: 'consultsWrongYes', what: 'consults 误判为要问主人' },
-    { key: 'W5', gate: 'consultsAt', side: 'consultsMissed', what: 'consults 漏判' },
+    { key: 'W1', gate: 'routeDoneAt, routeCirclesAt', side: 'wrongSettled', what: '误判为谈完或绕圈（真值是 reply / owner）', max: 2 },
+    { key: 'W2', gate: 'routeReplyAt', side: 'wrongReply', what: '误判为回复（真值是 done / circles）', max: 8 },
+    { key: 'W3', gate: 'routeOwnerAt', side: 'wrongOwner', what: '误判为要问主人（真值是 reply）', max: 4 },
+    { key: 'W4', gate: 'consultsAt', side: 'consultsWrongYes', what: 'consults 误判为要问主人', max: 9 },
+    { key: 'W5', gate: 'consultsAt', side: 'consultsMissed', what: 'consults 漏判', max: 18 },
   ],
 }
 const wordingHashes = (bench) => Object.fromEntries([...new Set(GATES[bench].map((g) => THRESHOLD_WORDING[g.key]))].map((w) => [w, wordingHash(w)]))
@@ -1470,14 +1528,14 @@ function skeleton() {
     '',
     '| 上限 | 门槛 | 管什么 | 值 |',
     '|---|---|---|---|',
-    ...BENCHES.flatMap((b) => BOUNDS[b].map((x) => `| ${x.key} | ${x.gate} | ${x.what} | — |`)),
+    ...BENCHES.flatMap((b) => BOUNDS[b].map((x) => `| ${x.key} | ${x.gate} | ${x.what} | ${x.max ?? '—'} |`)),
     '',
     RULES_DOC,
     '',
   ]
   return lines.join('\n')
 }
-const BOUNDS_DOC = '先读调门槛部分的结果，再在这里写上限，然后才能跑留出部分（`--heldout <bench>`）。每个上限是留出部分上允许的最多条数（一个非负整数，例如 `0`、`3`），写在这一行最后的“值”一栏，替换 `—`；别的几栏不要改。一个 bench 的上限只要有一个还是 `—`（或不是非负整数），`--heldout` 就不跑那个 bench。留出部分跑完后，每个上限一行 PASS（条数 ≤ 上限）或 FAIL。'
+const BOUNDS_DOC = '先读调门槛部分的结果，再在这里写上限，然后才能跑留出部分（`--heldout <bench>`）。每个上限是留出部分上允许的最多条数（一个非负整数，例如 `0`、`3`），写在这一行最后的“值”一栏，替换 `—`；别的几栏不要改。一个 bench 的上限只要有一个还是 `—`（或不是非负整数），`--heldout` 就不跑那个 bench。route 的 W1–W5 是计划里预先写好的数（留出部分 180 条里 2 / 8 / 4 / 9 / 18），已经填在表里：可以写得更严，不能写得更宽（写得更宽，`--check` 和 `--heldout` 都不通过——上限不能挪）。留出部分跑完后，每个上限一行 PASS（条数 ≤ 上限）或 FAIL。'
 const RULES_DOC = `门槛的选法（每一节在选出的门槛旁边也写着）：${Object.values(GATES).flat().map((g) => `\`${g.key}\` ${g.ruleText ?? RULE_TEXT[g.choose]}`).join('；')}。`
 /** The heading the sections measured with superseded wordings are kept under; new sections are written above it. */
 const SUPERSEDED_HEADING = '## 用已被取代的问法测得的结果（历史）'
@@ -1505,19 +1563,22 @@ const dataOf = (section) => {
   return m ? JSON.parse(m[1]) : null
 }
 /**
- * A bench's bounds from the table under "## 上限" (only there): `{ values: { key: n }, empty: [key], bad: [[key, text]] }`
- * — a value is the row's last cell, a non-negative integer; `—`, an empty cell or a missing row is empty; anything else bad.
+ * A bench's bounds from the table under "## 上限" (only there): `{ values: { key: n }, empty: [key], bad: [[key, text]],
+ * over: [[key, value, max]] }` — a value is the row's last cell, a non-negative integer; `—`, an empty cell or a missing
+ * row is empty; anything else bad; a value above the bound's registered `max` (the plan's number) is `over`.
  */
 function boundsOf(doc, bench) {
   const at = (doc ?? '').search(/^## 上限\s*$/m)
   const section = at < 0 ? '' : doc.slice(at).split(/\n## /)[0]
-  const out = { values: {}, empty: [], bad: [] }
-  for (const { key } of BOUNDS[bench]) {
+  const out = { values: {}, empty: [], bad: [], over: [] }
+  for (const { key, max } of BOUNDS[bench]) {
     const m = new RegExp(`^\\|\\s*${key}\\s*\\|[^\\n]*\\|\\s*([^|\\n]*?)\\s*\\|\\s*$`, 'm').exec(section)
     const cell = m ? m[1] : ''
     if (cell === '' || cell === '—' || cell === '-') out.empty.push(key)
-    else if (/^\d+$/.test(cell)) out.values[key] = Number(cell)
-    else out.bad.push([key, cell])
+    else if (/^\d+$/.test(cell)) {
+      out.values[key] = Number(cell)
+      if (max !== undefined && Number(cell) > max) out.over.push([key, Number(cell), max])
+    } else out.bad.push([key, cell])
   }
   return out
 }
@@ -1551,11 +1612,11 @@ const ROUTE_GATE_NOTE = {
 }
 
 /** The route bench's tuning section: each threshold's table and chosen step, then D2's rules walked on the tuning part. */
-function routeTuningReport(results, units, model) {
+function routeTuningReport(results, units, model, floor) {
   const lines = []
   const out = (s = '') => lines.push(s)
   const { rows, missing } = routeRows(results, units)
-  const { chosen, tables } = chooseRoute(rows)
+  const { chosen, tables, thin } = chooseRoute(rows, floor)
   out('## route：调门槛部分')
   out()
   out(`${new Date().toISOString().slice(0, 10)}，模型 \`${model}\`，${units.length} 条（不含留出部分），${results.length} 个请求（失败 ${results.filter((r) => !r.ok).length}）。问法 hash：${Object.entries(wordingHashes('route')).map(([w, h]) => `${w} \`${h}\``).join('，')}。`)
@@ -1571,9 +1632,21 @@ function routeTuningReport(results, units, model) {
     out('|---|---|---|')
     for (const row of table) out(`| ${f2(row.t)} | ${row.pass} | ${row.refuse} |`)
     out()
-    const w = pick === undefined ? null : wrongAt(gate, records, pick)
+    const rule = gate.ruleText ?? RULE_TEXT[gate.choose]
     const bound = gate.choose === 'bounded' ? `（2% 即 ≤ ${f2(WRONG_PASS_SHARE * neg)} 条）` : ''
-    out(`按规则选的门槛（${gate.ruleText ?? RULE_TEXT[gate.choose]}${bound}）：${f2(pick)}${w ? `，此时错放 ${w.pass} / ${neg}，错拦 ${w.refuse} / ${pos}` : ''}`)
+    if (pick !== undefined) {
+      const w = wrongAt(gate, records, pick)
+      out(`按规则选的门槛（${rule}${bound}）：${f2(pick)}，此时错放 ${w.pass} / ${neg}，错拦 ${w.refuse} / ${pos}`)
+    } else {
+      const why = thin[gate.key]
+        ? `证据不够（至少要 ${floor} 条应过和 ${floor} 条不应过的有效回答，这里 ${thin[gate.key].pos} / ${thin[gate.key].neg}）`
+        : gate.key === 'routeReplyNoAt'
+          ? '上面没有一格合格的回复门槛'
+          : gate.key === 'routeReplyAt'
+            ? '没有一格合格的回复门槛在 routeReplyNoAt 之上'
+            : '按规则没有一格合格'
+      out(`按规则选的门槛（${rule}${bound}）：—（${why}）`)
+    }
   }
   out()
   out('### 按选的门槛走一遍（D2 的规则：circles、reply、owner、done，其余 unsure）')
@@ -1616,8 +1689,8 @@ function routeHeldOutReport(results, units, model, tuning, bounds, verdicts) {
   return lines.join('\n')
 }
 
-function tuningReport(bench, results, units, model) {
-  if (bench === 'route') return routeTuningReport(results, units, model)
+function tuningReport(bench, results, units, model, floor) {
+  if (bench === 'route') return routeTuningReport(results, units, model, floor)
   const lines = []
   const out = (s = '') => lines.push(s)
   const chosen = {}
@@ -1774,6 +1847,16 @@ async function runMeasure(args) {
       process.exitCode = 2
       return
     }
+    if (bench === 'route') {
+      // The held-out part runs once: it is not read at all while the tuning part lacks any of the six thresholds (the walk
+      // would settle nothing wrongly and print five PASS lines that mean nothing).
+      const lacking = ROUTE_GATES.filter((g) => tuning.chosen?.[g.key] === undefined).map((g) => g.key)
+      if (lacking.length) {
+        console.error(`调门槛部分没有选出全部六个门槛（缺 ${lacking.join(', ')}）：先重跑 --measure route（问法要换，或者样本要重新抽）；留出部分只跑一次，不在缺门槛的时候读。`)
+        process.exitCode = 2
+        return
+      }
+    }
     const found = boundsOf(doc, bench)
     if (found.empty.length || found.bad.length) {
       const say = [
@@ -1781,6 +1864,12 @@ async function runMeasure(args) {
         found.bad.length ? `${found.bad.map(([k, v]) => `${k} 的值 ${JSON.stringify(v)}`).join('，')} 不是非负整数` : '',
       ].filter(Boolean)
       console.error(`calibration.md 的“上限”表里${say.join('；')}：先写好 ${bench} 的上限（${BOUNDS[bench].map((b) => b.key).join(', ')}），再读留出部分。`)
+      process.exitCode = 2
+      return
+    }
+    if (found.over.length) {
+      // A bound is never moved: the plan's pre-registered numbers are the most a row may hold.
+      console.error(`calibration.md 的“上限”表里${found.over.map(([k, v, max]) => `${k} 的上限 ${v} 超过了预先写好的 ${max}`).join('，')}：上限不能放宽（计划里预先写好的数），要换问法、重新抽样。`)
       process.exitCode = 2
       return
     }
@@ -1812,7 +1901,7 @@ async function runMeasure(args) {
   }
   const results = await pool(tasks, args.concurrency, async (task) => ({ task, ...(await judgeCall(env, task.body)) }))
   const verdicts = args.heldout ? boundVerdicts(bench, results, units, tuning.chosen, bounds) : null
-  const text = args.heldout ? heldOutReport(bench, results, units, model, tuning, bounds, verdicts) : tuningReport(bench, results, units, model)
+  const text = args.heldout ? heldOutReport(bench, results, units, model, tuning, bounds, verdicts) : tuningReport(bench, results, units, model, evidenceFloor(spec))
   writeSection(p.doc, bench, args.heldout ? 'heldout' : 'tuning', text)
   console.log(text)
   console.log(`\n已写入 ${relative(process.cwd(), p.doc)}`)
@@ -2156,9 +2245,10 @@ async function runExperiment(args) {
 
 // ---------- the export (--wordings; calibration/errand-wordings.json)
 
-/** Every wording as the service must hold it, for src/errands/judge.ts to be written from. */
-function exportOf() {
+/** Every wording as the service must hold it, for src/errands/judge.ts to be written from. `floor`: the route thresholds' evidence floor. */
+function exportOf(floor = evidenceFloor(loadClasses(paths(resolve(HERE, '..', '..', '..'))).benches.route)) {
   const gateOf = Object.fromEntries(Object.values(GATES).flat().map((g) => [g.key, g]))
+  const ruleOf = (g) => `${g.ruleEn ?? RULE_EN[g.choose]}${THRESHOLD_WORDING[g.key] === 'ROUTE' || THRESHOLD_WORDING[g.key] === 'CONSULTS' ? `; and only with at least ${floor} answered posts that should pass and as many that should not` : ''}`
   return {
     _doc: [
       'Generated by `node scripts/calibrate-errands.mjs --wordings --write`; do not edit by hand (`--check` compares this file with the script).',
@@ -2189,7 +2279,7 @@ function exportOf() {
     ),
     pieces: registry.filter((e) => e.kind === 'raw').map((e) => ({ name: e.name, raw: e.value })),
     thresholds: Object.fromEntries(
-      Object.entries(THRESHOLD_WORDING).map(([k, name]) => [k, { wording: name, ...(gateOf[k] ? { rule: gateOf[k].ruleEn ?? RULE_EN[gateOf[k].choose] } : { rule: 'not measured by this script' }) }]),
+      Object.entries(THRESHOLD_WORDING).map(([k, name]) => [k, { wording: name, ...(gateOf[k] ? { rule: ruleOf(gateOf[k]) } : { rule: 'not measured by this script' }) }]),
     ),
   }
 }
@@ -2199,7 +2289,7 @@ function exportOf() {
 async function main() {
   const args = parseArgs(process.argv.slice(2))
   if (args.wordings) {
-    const text = JSON.stringify(exportOf(), null, 2) + '\n'
+    const text = JSON.stringify(exportOf(evidenceFloor(loadClasses(paths(args.root)).benches.route)), null, 2) + '\n'
     process.stdout.write(text)
     if (args.write) {
       const path = join(paths(args.root).cal, WORDINGS_FILE)
