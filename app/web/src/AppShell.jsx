@@ -337,7 +337,9 @@ export default function Shell() {
   const mode = useKbdMode();
   useShellFrame(shellRef, { enabled: mode === "design3" });
   useVisibleLayer(shellRef, screenFrameFor, mode === "old");
-  usePlainShell(shellRef, mode === "plain");
+  // (Inside our shell — shell/bridge.js marks <html data-shell> before the first render — the keyboard-closed height is kept in every mode: plain may come
+  // with a late `hello` while the keyboard is up.)
+  usePlainShell(shellRef, mode === "plain", document.documentElement.hasAttribute("data-shell"));
 
   return (
     <div className="app" ref={shellRef} data-pane={pane} data-side={side ? "open" : "closed"} data-tabbar={tabbar ? "on" : "off"}>

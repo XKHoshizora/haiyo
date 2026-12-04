@@ -12,7 +12,7 @@ import { App } from "../src/App.jsx";
 import { createDataLayer } from "../src/data/store.jsx";
 import { composerKeyboardState, resetComposerKeyboard } from "../src/ui/composerKeyboard.js";
 import { NOT_SAFARI_MARKERS, buildOf, kbdDebug, kbdMode, keyboardMode, resetKbdFlags, startKbdFlags, watchKbdMode } from "../src/ui/kbdFlags.js";
-import { plainPadding } from "../src/ui/plainShell.js";
+import { PLAIN_SETTLE_MS, plainPadding } from "../src/ui/plainShell.js";
 import { ANN, D1, G1, ME, PRINCIPALS, direct, emptySocial, fakeTimers, fakeTransport, group, syncOf } from "./fixtures.js";
 import { memoryStorage } from "./kbd-helpers.js";
 
@@ -89,13 +89,18 @@ describe("startKbdFlags: the mode at startup, our shell's hello arriving late, t
   const settle = () => act(async () => {
     for (let i = 0; i < 4; i += 1) await Promise.resolve();
   });
-  /** A shell whose hello answers when the test says. */
+  /** A shell whose hello answers when the test says; `later(reply)`: a later hello published to `watchHello` (a refresh, a late original answer). */
   const lateShell = () => {
-    const shell = { inShell: () => true, asked: 0 };
+    const shell = { inShell: () => true, asked: 0, watchers: new Set() };
     shell.hello = () => {
       shell.asked += 1;
       return new Promise((done) => (shell.answer = done));
     };
+    shell.watchHello = (fn) => {
+      shell.watchers.add(fn);
+      return () => shell.watchers.delete(fn);
+    };
+    shell.later = (reply) => shell.watchers.forEach((fn) => fn(reply));
     return shell;
   };
 
@@ -132,20 +137,41 @@ describe("startKbdFlags: the mode at startup, our shell's hello arriving late, t
     }
   });
 
-  it("hello arriving while a text field has the focus: the mode is set when the focus leaves every text field, not under it", async () => {
-    document.body.innerHTML = '<textarea aria-label="消息内容"></textarea><input aria-label="另一个"><button>外面</button>';
-    const [field, other, button] = [document.querySelector("textarea"), document.querySelector("input"), document.querySelector("button")];
+  it("hello arriving while a text field has the focus (search, then the composer): plain at once, the focus not moved", async () => {
+    document.body.innerHTML = '<input aria-label="搜索"><textarea aria-label="消息内容"></textarea>';
+    const [search, field] = [document.querySelector("input"), document.querySelector("textarea")];
     const shell = lateShell();
     startKbdFlags("", memoryStorage(), { nav: nav(UA.shell), ...shell });
-    field.focus();
+    search.focus();
     shell.answer({ build: "4" });
     await settle();
-    expect(kbdMode(), "not under the focused field").toBe("old");
-    other.focus();
-    expect(kbdMode(), "the focus went to another field").toBe("old");
-    button.focus();
-    expect(kbdMode()).toBe("plain");
+    expect(kbdMode(), "set on arrival, under the focused field").toBe("plain");
+    expect(document.activeElement).toBe(search);
+    field.focus();
+    expect(kbdMode(), "the composer's first focus is plain").toBe("plain");
     document.body.innerHTML = "";
+  });
+
+  it("a hello that timed out (null), then answered later (watchHello: a refresh, the late original answer): plain then; a later build 3 never takes it back", async () => {
+    const shell = lateShell();
+    startKbdFlags("", memoryStorage(), { nav: nav(UA.shell), ...shell });
+    shell.answer(null);
+    await settle();
+    expect(kbdMode()).toBe("old");
+    shell.later({ build: "3" });
+    expect(kbdMode()).toBe("old");
+    shell.later({ build: "4" });
+    expect(kbdMode()).toBe("plain");
+    expect(document.documentElement.getAttribute("data-kbd")).toBe("plain");
+    expect(shell.watchers.size, "nothing more to wait for").toBe(0);
+  });
+
+  it("forced, or not in a shell: later hellos are not listened to", () => {
+    const shell = lateShell();
+    startKbdFlags("?kbd=0", memoryStorage(), { nav: nav(UA.shell), ...shell });
+    expect(shell.watchers.size).toBe(0);
+    startKbdFlags("", memoryStorage(), { nav: nav(UA.chromeIos), ...shell, inShell: () => false });
+    expect(shell.watchers.size).toBe(0);
   });
 
   it("the override wins and is stored: ?kbd=3, ?kbd=0, ?kbd=plain; ?kbd=auto clears it; inside a forced shell hello is not waited for", async () => {
@@ -295,15 +321,28 @@ function tapInput() {
 
 describe("plainPadding: the plain shell's padding rule", () => {
   it("dropped while the root is shorter than its keyboard-closed height; the closed height read only with no field focused, a keyboard-short reading refused", () => {
-    expect(plainPadding(874, undefined, false)).toEqual({ dropped: false, closed: 874 });
-    expect(plainPadding(538, 874, true)).toEqual({ dropped: true, closed: 874 });
+    expect(plainPadding(874, undefined, false)).toEqual({ dropped: false, closed: 874, open: false });
+    expect(plainPadding(538, { closed: 874 }, true)).toEqual({ dropped: true, closed: 874, open: true });
     // The dismissal: the field blurred, the web view still short for a moment.
-    expect(plainPadding(538, 874, false)).toEqual({ dropped: true, closed: 874 });
-    expect(plainPadding(874, 874, false)).toEqual({ dropped: false, closed: 874 });
+    expect(plainPadding(538, { closed: 874, open: true }, false)).toEqual({ dropped: true, closed: 874, open: true });
+    expect(plainPadding(874, { closed: 874, open: true }, false)).toEqual({ dropped: false, closed: 874, open: false });
     // Focused before any closed reading at this width (a rotation with the keyboard up): nothing known, nothing dropped.
-    expect(plainPadding(300, undefined, true)).toEqual({ dropped: false, closed: undefined });
-    // A small change with no field focused (not a keyboard): the new closed height.
-    expect(plainPadding(860, 874, false)).toEqual({ dropped: false, closed: 860 });
+    expect(plainPadding(300, undefined, true)).toEqual({ dropped: false, closed: undefined, open: false });
+    // A small change with no field focused and no keyboard seen (not a keyboard): the new closed height.
+    expect(plainPadding(860, { closed: 874 }, false)).toEqual({ dropped: false, closed: 860, open: false });
+  });
+
+  it("the dismissal keeps the pre-keyboard baseline: the root growing back through 800 (within a keyboard's height of 874) still drops the padding, until 874", () => {
+    let kept = plainPadding(874, undefined, false);
+    kept = plainPadding(538, kept, true);
+    kept = plainPadding(538, kept, false);
+    const mid = plainPadding(800, kept, false);
+    expect(mid, "an intermediate height of the dismissal").toEqual({ dropped: true, closed: 874, open: true });
+    expect(plainPadding(874, mid, false)).toEqual({ dropped: false, closed: 874, open: false });
+    // A root that settles short of the baseline with no field focused (the shell's own layout changed meanwhile): that is the new closed height.
+    expect(plainPadding(800, mid, false, true)).toEqual({ dropped: false, closed: 800, open: false });
+    // …but not while a field has the focus.
+    expect(plainPadding(800, mid, true, true)).toEqual({ dropped: true, closed: 874, open: true });
   });
 });
 
@@ -350,9 +389,61 @@ describe("plain (our shell from build 4; here ?kbd=plain with <html data-shell>)
     await flush();
     expect(app().hasAttribute("data-keyboard")).toBe(true);
     await keyboard(0);
+    // Growing back through 800 (within a keyboard's height of the closed 874): still the dismissal, no padding yet.
+    await root(800);
+    expect(app().hasAttribute("data-keyboard"), "the padding returns only at the pre-keyboard baseline").toBe(true);
     await root(874);
     expect(app().hasAttribute("data-keyboard")).toBe(false);
     expect(app().getAttribute("style") ?? "").toBe("");
+  });
+
+  it("a root that stops short of the baseline after a dismissal (the shell's layout changed meanwhile): the padding back after PLAIN_SETTLE_MS", async () => {
+    await openGroup();
+    act(() => input().focus());
+    await root(538);
+    act(() => screen.getByRole("button", { name: "表情" }).focus());
+    await root(800);
+    // (The focus change's frame.)
+    act(() => vi.advanceTimersByTime(20));
+    expect(app().hasAttribute("data-keyboard")).toBe(true);
+    act(() => vi.advanceTimersByTime(PLAIN_SETTLE_MS - 100));
+    expect(app().hasAttribute("data-keyboard"), "not settled yet").toBe(true);
+    act(() => vi.advanceTimersByTime(100));
+    expect(app().hasAttribute("data-keyboard")).toBe(false);
+  });
+});
+
+describe("our shell, its hello late (build 4) while the composer has the focus and the keyboard is up: old → plain at once, no jump", () => {
+  let rootHeight = 874;
+  let answer;
+  beforeEach(() => {
+    setup("");
+    document.documentElement.setAttribute("data-shell", "");
+    rootHeight = 874;
+    Object.defineProperty(document.documentElement, "clientHeight", { configurable: true, get: () => rootHeight });
+    const env = { nav: { userAgent: UA.shell }, inShell: () => true, hello: () => new Promise((done) => (answer = done)), watchHello: () => () => {} };
+    startKbdFlags("", memoryStorage(), env);
+  });
+  afterEach(() => {
+    teardown();
+    document.documentElement.removeAttribute("data-shell");
+    delete document.documentElement.clientHeight;
+  });
+
+  it("the keyboard-closed height kept from the start: at the handoff the padding stays dropped, the old frame goes, the focus stays", async () => {
+    await openGroup();
+    expect(kbdMode()).toBe("old");
+    act(() => input().focus());
+    // The shell sizes its web view to the keyboard: the root and the visual viewport shrink (innerHeight follows later).
+    rootHeight = 538;
+    await keyboard(336);
+    expect(app().hasAttribute("data-keyboard"), "old, before the handoff").toBe(true);
+    await act(async () => answer({ bridge: 1, push: "granted", build: "4" }));
+    await flush();
+    expect(kbdMode()).toBe("plain");
+    expect(document.activeElement, "the focus not moved").toBe(input());
+    expect(app().hasAttribute("data-keyboard"), "no home-indicator padding shown at the handoff").toBe(true);
+    expect(app().getAttribute("style") ?? "", "no frame in plain").toBe("");
   });
 });
 
