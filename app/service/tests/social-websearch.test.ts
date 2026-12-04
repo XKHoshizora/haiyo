@@ -201,10 +201,14 @@ describe("a visitor's turn on the owner's provider model whose entry says nothin
     expect(engine.queries).toEqual([CANARY]);
     expect(await w.posted()).toEqual(["查到了。"]);
     expect(await w.run()).toMatchObject({ status: "done", lane: "others", caller: w.visitor.id });
-    // The whole change of the provider's row: the one fact, on the model that ran.
+    // The whole change of the provider's row: the one fact, on the model that ran — learned on the interface its reply went
+    // through (design 2026-12-04 §8), apart from its owner's own `tools`.
     const after = await stored();
-    expect(after.map((m) => [m.name, m.tools])).toEqual([["pm", true], ["pm2", undefined]]);
-    const rest = (models: Array<Record<string, unknown>>) => models.map(({ tools: _tools, ...other }) => other);
+    expect(after.map((m) => [m.name, m.tools, m.learned])).toEqual([
+      ["pm", undefined, { openai_chat: { tools: true } }],
+      ["pm2", undefined, undefined],
+    ]);
+    const rest = (models: Array<Record<string, unknown>>) => models.map(({ learned: _learned, ...other }) => other);
     expect(rest(after)).toEqual(rest(before));
     const row = JSON.stringify((await db.query("select * from providers where id = $1", [made.providerId])).rows[0]);
     expect(row).not.toContain(w.visitor.id);
