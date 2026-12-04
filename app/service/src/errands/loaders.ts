@@ -519,7 +519,7 @@ export async function loadStep(q: Queryable, o: { errandId: string; revision: nu
   const instructions = await q.query<{ text: string | null }>(
     `select (select string_agg(coalesce(m.body ->> 'text', ''), E'\\n' order by m.seq)
                from messages m
-              where m.conversation_id = i.own_conversation_id and m.seq = any(i.call_seqs) and m.sender_id = e.owner_id) as text
+              where m.conversation_id = i.own_conversation_id and m.seq = any(i.call_seqs) and m.sender_id = e.owner_id and m.kind = 'text') as text
        from errand_instructions i join errands e on e.id = i.errand_id
       where i.errand_id = $1 and i.revision >= 1 and i.revision <= $2
       order by i.revision, i.created_at, i.id`,
@@ -587,14 +587,15 @@ export interface ExtensionLoad extends StepLoad {
  * opening as displayed, the notes A's committed card lists at R, A's released instructions of revisions 1 to R, this errand's thread
  * through `upTo`), so a note staged at R + 1 by the extension's pass is not there, nor is the instruction row stored at R + 1. The
  * extension's own instruction is read apart (`instruction`) from its `errand_extensions` row: the text of A's messages at its call seqs in
- * A's own conversation (A's own messages only). SQL only, nothing logged; the caller reads it in ONE snapshot with `guardState` at R.
+ * A's own conversation (A's own TEXT messages only — fix round 1, finding 1: a file's caption sharing those seqs is never an instruction,
+ * as the notes pass never read it, notes.ts; so are the released instructions, `loadStep`). SQL only, nothing logged; the caller reads it in ONE snapshot with `guardState` at R.
  */
 export async function loadExtension(q: Queryable, o: { errandId: string; revision: number; conversationId: string; upTo: number; maxWeight: number }): Promise<ExtensionLoad> {
   const step = await loadStep(q, { ...o, revision: o.revision - 1 });
   const { rows } = await q.query<{ text: string | null }>(
     `select (select string_agg(coalesce(m.body ->> 'text', ''), E'\\n' order by m.seq)
                from messages m
-              where m.conversation_id = e.own_conversation_id and m.seq = any(x.call_seqs) and m.sender_id = e.owner_id) as text
+              where m.conversation_id = e.own_conversation_id and m.seq = any(x.call_seqs) and m.sender_id = e.owner_id and m.kind = 'text') as text
        from errand_extensions x join errands e on e.id = x.errand_id
       where x.errand_id = $1 and x.revision = $2`,
     [o.errandId, o.revision],
