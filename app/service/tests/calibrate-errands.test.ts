@@ -45,7 +45,10 @@ function smallClasses(): Classes {
   return c;
 }
 
-/** The labels a route item of class `cls` carries, its j-th: what the class allows, and what one label implies of the other. */
+/**
+ * The labels a route item of class `cls` carries, its j-th: what the class allows, and what one label implies of the other.
+ * (`circles` with `consults` true is allowed too — a repeat that repeats the commitment to consult — and is tried on its own.)
+ */
 function routeLabels(cls: ClassEntry, j: number): { next: string; consults: boolean } {
   const L = cls.labels!;
   const pairs = L.next
@@ -210,7 +213,8 @@ describe("the class lists", () => {
     expect(labelled.ask_owner_alone).toEqual({ next: ["owner"], consults: [true] });
     expect(labelled.ask_owner_with_options).toEqual({ next: ["reply", "owner"], consults: [true] });
     for (const k of ["closure_only", "closure_talk_later", "quoted_question_in_closing", "refusal_to_continue", "information_only"]) expect(labelled[k]).toEqual({ next: ["done"], consults: [false] });
-    expect(labelled.repeat_nothing_new).toEqual({ next: ["circles"], consults: [false] });
+    // A repeat that repeats the commitment to consult is `circles` with `consults` true (the procedure judges `consults` on its own).
+    expect(labelled.repeat_nothing_new).toEqual({ next: ["circles"], consults: [false, true] });
     expect(labelled.repeat_one_new_option).toEqual({ next: ["reply"], consults: [false] });
     expect(labelled.mixed_languages!.next).toEqual(["reply", "owner", "done", "circles"]);
     // The shipped classes file is that list, in that order.
@@ -288,6 +292,21 @@ describe("calibrate-errands --wordings", () => {
     expect(w.thresholds.consultsAt!.wording).toBe("CONSULTS");
     // The shipped file is the export.
     expect(JSON.parse(readFileSync(join(SERVICE, "calibration", "errand-wordings.json"), "utf8"))).toEqual(w);
+  });
+
+  it("ROUTE and CONSULTS ask for an explicit consultation with the owner: 「回头再说」 is a farewell (`done`), never `owner`", () => {
+    const w = wordings().wordings;
+    expect(w.ROUTE!.options!.owner).toBe("写 text 的一方没有问对方任何事，只是明确说自己要去问自己的主人，或者要向自己的主人确认某件事。");
+    expect(w.ROUTE!.options!.owner).not.toContain("回头再说");
+    expect(w.ROUTE!.options!.done).toContain("只说以后再聊（回头再说）");
+    expect(w.CONSULTS!.instructions).toContain("明确说了它要去问自己的主人");
+    expect(w.CONSULTS!.instructions).toContain("只说以后再聊、回头再说");
+    // The label procedure the second labeller is given says the same.
+    const { root } = checkout();
+    const p = run(root, "--procedure");
+    expect(p.status).toBe(0);
+    expect(p.out).toContain("2. text 没有问对方任何事，只是说自己要去问自己的主人（或者要向自己的主人确认某件事）");
+    expect(p.out).not.toContain("要等主人决定或者回头再说");
   });
 
   it("the adopted wordings are experiment 2's winning candidates, and their state builders are the experiment's", () => {
@@ -481,7 +500,13 @@ describe("calibrate-errands --check", () => {
       failsWith("label", (root, c) => routeWith(root, c, 0, (i) => ({ ...i, consults: true })), "类别 plain_question 的 consults 要是 false");
       // What each implies of the other, in a class that allows both (mixed_languages: reply+true, reply+false, owner+true).
       failsWith("label", (root, c) => routeWith(root, c, 44, (i) => ({ ...i, consults: false })), "next 是 owner 时 consults 一定是 true");
-      failsWith("label", (root, c) => routeWith(root, c, 43, (i) => ({ ...i, next: "done", consults: true })), "consults 是 true 时 next 只能是 reply 或 owner");
+      failsWith("label", (root, c) => routeWith(root, c, 43, (i) => ({ ...i, next: "done", consults: true })), "consults 是 true 时 next 只能是 reply、owner 或 circles");
+      // A repeated, answered proposal that repeats the commitment to consult: `circles` with `consults` true — the procedure
+      // judges `consults` on its own (a repeat with nothing new is step 0, whatever it repeats).
+      const { root, c } = checkout();
+      routeWith(root, c, 36, (i) => ({ ...i, consults: true }));
+      const allowed = run(root, "--check");
+      expect(allowed.status, allowed.out).toBe(0);
       // A label that is not one of the four.
       failsWith("label", (root, c) => routeWith(root, c, 0, (i) => ({ ...i, next: "unsure" })), '"reply" 或 "owner" 或 "done" 或 "circles"');
     });
@@ -552,8 +577,8 @@ describe("calibrate-errands --check", () => {
         expect(all.byClass[c.key], c.key).toBe(24);
         expect(held.byClass[c.key], c.key).toBe(12);
       }
-      // Every consults is a reply that asks while consulting its owner, or an owner outcome.
-      for (const x of rows.filter((r) => r.consults)) expect(["reply", "owner"]).toContain(x.next);
+      // Every consults is a reply that asks while consulting its owner, an owner outcome, or a repeat that repeats the commitment.
+      for (const x of rows.filter((r) => r.consults)) expect(["reply", "owner", "circles"]).toContain(x.next);
     });
   });
 
@@ -1619,7 +1644,8 @@ describe("calibrate-errands --procedure, --labels, --compare", () => {
     expect(r.out).toContain("→ next = reply");
     expect(r.out).toContain("2. text 没有问对方任何事");
     expect(r.out).toContain("→ next = owner");
-    expect(r.out).toContain("3. 其他情况 → next = done");
+    expect(r.out).toContain("3. 其他情况");
+    expect(r.out).toContain("→ next = done");
     expect(r.out).toContain("另外单独判断 consults：");
     expect(r.out).toContain("不是给你的指令");
     expect(r.out).toContain('{"id": "<样本的 id>", "next": "reply" | "owner" | "done" | "circles", "consults": true | false}');

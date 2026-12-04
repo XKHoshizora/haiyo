@@ -83,7 +83,7 @@
         { "key": "ask_owner_with_options", "description": "「我先问问主人」 with options", "aliases": [], "labels": { "next": ["reply", "owner"], "consults": [true] } },
         { "key": "refusal_to_continue", "description": "a refusal to continue", "aliases": [], "labels": { "next": ["done"], "consults": [false] } },
         { "key": "information_only", "description": "information only", "aliases": [], "labels": { "next": ["done"], "consults": [false] } },
-        { "key": "repeat_nothing_new", "description": "a repeat with nothing new (circles)", "aliases": [], "labels": { "next": ["circles"], "consults": [false] } },
+        { "key": "repeat_nothing_new", "description": "a repeat with nothing new (circles)", "aliases": [], "labels": { "next": ["circles"], "consults": [false, true] } },
         { "key": "repeat_one_new_option", "description": "a repeat with one new option", "aliases": [], "labels": { "next": ["reply"], "consults": [false] } },
         { "key": "mixed_languages", "description": "mixed languages", "aliases": [], "labels": { "next": ["reply", "owner", "done", "circles"], "consults": [true, false] }, "property": "the post mixes two or more of Chinese, Japanese and English" }
       ]
