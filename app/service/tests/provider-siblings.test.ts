@@ -434,10 +434,10 @@ describe("listEntries: no piece of the key in anything listed", () => {
   });
 
   it("the raw id is checked before it is normalised: a piece that only Gemini's models/ prefix completes still drops the entry", async () => {
-    const key = "zzmodels/qq-98765432";
+    const key = "xxs/qq-9876543210";
     stub.answer(byPath({ "/v1beta/models": (res) => send(res, 200, { models: [{ name: "models/qq-98" }, { name: "models/ok" }] }) }));
-    // What is left after the prefix holds no piece of the key; the raw name does ("dels/q").
-    expect([holdsKeyPiece("qq-98", key), holdsKeyPiece("models/qq-98", key)]).toEqual([false, true]);
+    // What is left after the prefix holds no piece of the key; the raw name does ("s/qq-9"); the other raw name does not.
+    expect([holdsKeyPiece("qq-98", key), holdsKeyPiece("models/qq-98", key), holdsKeyPiece("models/ok", key)]).toEqual([false, true, false]);
     const entries = await probeWith().listEntries({ protocol: "gemini", baseUrl: `${origin(stub)}/v1beta`, apiKey: key });
     expect(entries.map((e) => e.name)).toEqual(["ok"]);
   });
