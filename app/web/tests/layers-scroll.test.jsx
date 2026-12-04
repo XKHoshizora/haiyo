@@ -129,10 +129,17 @@ describe("the scrollers behind a layer (styles.css)", () => {
   const sheets = FILES.map((file) => readFileSync(path.join(root, file), "utf8"));
   const rules = sheets.flatMap((css) => parseCss(css));
   const locks = rules.filter((r) => r.selectors.some((s) => s.startsWith("body > [inert] :is(")));
+  // The keyboard's design 3 is dark (ui/kbdFlags.js): its scrollers (the composer's footer, the emoji picker) are scoped to html[data-kbd="3"], and so is
+  // their lock.
+  const DESIGN3 = 'html[data-kbd="3"] ';
+  const scopedLocks = rules.filter((r) => r.selectors.some((s) => s.startsWith(`${DESIGN3}body > [inert] :is(`)));
+  const namedIn = (lock) => new Set(/:is\(([^)]*)\)/.exec(lock.selectors[0])[1].split(",").map((s) => s.trim()));
 
   it("the rules in the stylesheets: on a coarse hover-less pointer and on any WebKit on iOS or iPadOS, keyed on what the layers make inert, they hide overflow", () => {
     expect(locks.map((r) => r.conditions.join()).sort()).toEqual(["(-webkit-touch-callout: none)", "(hover: none) and (pointer: coarse)"]);
     for (const lock of locks) expect(lock.decl.overflow).toBe("hidden");
+    expect(scopedLocks.map((r) => r.conditions.join()).sort()).toEqual(["(-webkit-touch-callout: none)", "(hover: none) and (pointer: coarse)"]);
+    for (const lock of scopedLocks) expect(lock.decl.overflow).toBe("hidden");
   });
 
   it("they name every box of the stylesheets that scrolls (a rule that gives a selector overflow auto or scroll is in the list), and textarea, which scrolls by default", () => {
@@ -143,8 +150,13 @@ describe("the scrollers behind a layer (styles.css)", () => {
     }
     expect(scrollers.size).toBeGreaterThan(10);
     for (const lock of locks) {
-      const named = new Set(/:is\(([^)]*)\)/.exec(lock.selectors[0])[1].split(",").map((s) => s.trim()));
-      for (const s of scrollers) expect(named.has(s), `${lock.conditions}: ${s}`).toBe(true);
+      const named = namedIn(lock);
+      const scoped = namedIn(scopedLocks.find((r) => r.conditions.join() === lock.conditions.join()));
+      for (const s of scrollers) {
+        // A design-3 scroller is named in the base list or in design 3's own, under the same condition.
+        if (s.startsWith(DESIGN3)) expect(named.has(s.slice(DESIGN3.length)) || scoped.has(s.slice(DESIGN3.length)), `${lock.conditions}: ${s}`).toBe(true);
+        else expect(named.has(s), `${lock.conditions}: ${s}`).toBe(true);
+      }
     }
   });
 

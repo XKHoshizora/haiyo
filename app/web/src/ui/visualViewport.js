@@ -60,8 +60,8 @@ export function sheetFrameFor(vv, windowHeight, natural = null) {
 }
 
 /**
- * The app's own frame (the shell, `.app`) for the visible part `vv` while a field OTHER than the chat's composer has the focus (the composer's is
- * `composerFrameFor`, ui/composerKeyboard.js): the keyboard's frame (`frameFor`) when the page is not zoomed, `null` otherwise. On iOS the keyboard shrinks
+ * The app's own frame (the shell, `.app`) for the visible part `vv`: for every field as before design 3 (the default), and with `?kbd=3` while a field
+ * OTHER than the chat's composer has the focus (the composer's is then `composerFrameFor`, ui/composerKeyboard.js): the keyboard's frame (`frameFor`) when the page is not zoomed, `null` otherwise. On iOS the keyboard shrinks
  * the visual viewport and not the layout one, and Safari pans the visible part down to the focused field; fixed to the visible part (its top at `offsetTop`,
  * its height the visible height) the shell's first row stays on screen. `keyboard`: the visible part is shorter than the window (no home indicator stands on
  * the keyboard's top edge). Where the layout viewport itself shrinks and on a desktop the visible part is the whole window: `null`, the stylesheet's size.
@@ -119,16 +119,16 @@ export function paddingDropped(visualHeight, layoutHeight, layoutClosed) {
 }
 
 /**
- * The shell's frame while the chat's composer has the focus: `top: 0` always, its height the visible height. Where the layout viewport is the visible part
- * (it resizes itself, a desktop, no keyboard) nothing is framed — the stylesheet's height is that height already — and only the padding rule may speak
- * (`{keyboard: true}`). `null` without a visual viewport, on a pinch-zoomed page, or when there is nothing to change. `layoutClosed`: `paddingDropped`'s.
+ * The shell's frame while the chat's composer has the focus: `top: 0` always, its height the visible height — at every reading, by any amount, never
+ * compared with a threshold (the dark re-land: a shrink the frame ignores is a composer under the keys). Never taller than the layout height
+ * (`layoutHeight`: a web view sized to the keyboard is shorter before its visual viewport says so). `null` without a visual viewport or on a pinch-zoomed
+ * page. `layoutClosed`: `paddingDropped`'s.
  */
 export function composerFrameFor(vv, layoutHeight, layoutClosed) {
   if (!vv || Math.abs(vv.scale - 1) >= 0.01) return null;
   const keyboard = paddingDropped(vv.height, layoutHeight, layoutClosed);
-  if (!(vv.height < layoutHeight - 1)) return keyboard ? { keyboard } : null;
   const round = (n) => Math.round(n * 100) / 100;
-  return { position: "fixed", inset: "auto", left: 0, top: 0, width: round(vv.width), height: round(vv.height), keyboard };
+  return { position: "fixed", inset: "auto", left: 0, top: 0, width: round(vv.width), height: round(Math.min(vv.height, layoutHeight)), keyboard };
 }
 
 /**
@@ -165,14 +165,14 @@ export function writeFrame(el, style, written = null) {
  * Keeps the element `ref` points at on the visible part: its style is written directly at each visual-viewport `resize` and `scroll` (not through
  * React state: a state update per scroll event renders a frame late on iOS, where the viewport moves while the person drags), `data-frame` marks it
  * while it differs from the window (`data-keyboard` too while the style says `keyboard`), and the properties go again when the visible part is the
- * whole window. `styleFor(vv, windowHeight)`: the style (`layerStyleFor` for a layer; the app's shell has its own hook, ui/composerKeyboard.js
- * `useShellFrame`). The events of a frame (the visual viewport's resize and scroll come in pairs, the window's own too) are gathered into one write just
- * before the next paint, and a frame equal to the one written is not written again (`writeFrame`).
+ * whole window. `styleFor(vv, windowHeight)`: the style — `layerStyleFor` for a layer, `screenFrameFor` for the app's shell (as before design 3; with
+ * `?kbd=3` the shell has its own hook, ui/composerKeyboard.js `useShellFrame`). The events of a frame (the visual viewport's resize and scroll come in pairs, the window's own too) are gathered into one write just
+ * before the next paint, and a frame equal to the one written is not written again (`writeFrame`). `enabled` false: nothing (the shell with `?kbd=3`).
  */
-export function useVisibleLayer(ref, styleFor = layerStyleFor) {
+export function useVisibleLayer(ref, styleFor = layerStyleFor, enabled = true) {
   useEffect(() => {
     const vv = window.visualViewport;
-    if (!vv) return undefined;
+    if (!vv || !enabled) return undefined;
     let written = null;
     let pending = 0;
     const apply = () => {
@@ -197,7 +197,7 @@ export function useVisibleLayer(ref, styleFor = layerStyleFor) {
       window.removeEventListener("resize", schedule);
       window.removeEventListener("orientationchange", schedule);
     };
-  }, [ref, styleFor]);
+  }, [ref, styleFor, enabled]);
 }
 
 /** `boxFor` of the window's visual viewport, kept current while the person pinches or scrolls it. */

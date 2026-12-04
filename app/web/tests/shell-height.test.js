@@ -2,7 +2,8 @@
 // The shell's height (fix round 1 of fix-kbd3, review #4): `100dvh` in every ordinary browser — a root-relative `100%` can keep a toolbar-expanded height
 // there and leave a strip under the composer after the keyboard closes — and the root's `100%` only inside the iOS app's own shell, where its web view's
 // resize reaches `100%` at once while dvh follows 35–100 ms late (measured 2026-12-04, iOS 27.2). The shell is told by `inShell()` at startup
-// (shell/bridge.js `startShell`, run before the first render), which marks <html data-shell>.
+// (shell/bridge.js `startShell`, run before the first render), which marks <html data-shell>. Since the dark re-land (2026-12-05) that 100% is design 3's
+// (`html[data-kbd="3"][data-shell]`); by default the shell is 100dvh as before design 3.
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installShell } from "./shell-fake.js";
@@ -27,9 +28,10 @@ afterEach(() => {
 });
 
 describe("the shell's height: 100dvh in a browser, the root's 100% only in the native shell", () => {
-  it("the stylesheet: `.app` is 100dvh high; `html[data-shell] .app` is 100%", () => {
+  it("the stylesheet: `.app` is 100dvh high; 100% only in the shell with design 3 (`?kbd=3`, the dark re-land: as before design 3 it stays 100dvh there too)", () => {
     expect(rule(".app")).toMatch(/height:\s*100dvh/);
-    expect(rule("html[data-shell] .app")).toMatch(/height:\s*100%/);
+    expect(rule('html[data-kbd="3"][data-shell] .app')).toMatch(/height:\s*100%/);
+    expect(rule("html[data-shell] .app")).toBeNull();
   });
 
   it("an ordinary browser: <html> is not marked", async () => {

@@ -32,6 +32,12 @@ export const TAP_MAX_MS = 350;
 export const LIFT_DEADLINE_MS = 600;
 /** How long a press inside the footer, released, waits for its click before the focus is reconciled anyway (ms; WebKit's click follows the touchend at once). */
 export const PRESS_CLICK_MS = 500;
+/**
+ * The fallback (the dark re-land, 2026-12-05: on the owner's iPhone no viewport shrank, the lift had stopped WebKit's reveal, the composer stayed under the
+ * keys): this long (ms) after the focus, with the field lifted or a reveal undone in this session, neither viewport has shrunk at all and no key was typed —
+ * the lift goes, the safety net is off for this session, and the reveal is handed back to WebKit (`handBack`).
+ */
+export const LIFT_FALLBACK_MS = 1200;
 
 /** The composer's keyboard cycle while its area has the focus (one at a time): the field, its area, what the viewports did since the focus, a press. */
 let session = null;
@@ -43,6 +49,8 @@ let resets = 0;
 let lifted = null;
 /** The layout viewport's keyboard-closed height per window width (`nextClosedLayout`). */
 const closedLayouts = new Map();
+/** The fallback's blur–focus is under way: its own focusout / focusin are not a session's end or start. */
+let refocusing = false;
 /** The shell's hook, told when a session starts or ends. */
 const shells = new Set();
 const tell = (what) => shells.forEach((fn) => fn(what));
@@ -50,15 +58,26 @@ const tell = (what) => shells.forEach((fn) => fn(what));
 const zoomed = (vv) => Boolean(vv) && Math.abs(vv.scale - 1) >= 0.01;
 const editable = (el) => el instanceof HTMLElement && (el.matches("input, textarea, select") || el.isContentEditable);
 const widthKey = () => Math.round(window.innerWidth);
+/** Inside the iOS app's own shell (shell/bridge.js `startShell` marks <html data-shell>), which may size its web view to the keyboard. */
+const inNativeShell = () => document.documentElement.hasAttribute("data-shell");
+/**
+ * The layout viewport's height, as the padding rule and the cycles read it. In a browser `innerHeight`, as ever. In the native shell the root's own height
+ * (`clientHeight`): when the shell sizes its web view to the keyboard, the root relayouts ~375ms after the tap while `innerHeight` and
+ * `env(safe-area-inset-bottom)` follow ~580ms later (iOS 27.2 simulator, the Mac's recordings, 2026-12-04) — read from innerHeight, the home indicator's
+ * 34pt stayed under the composer for that gap and then dropped.
+ */
+const layoutHeight = () => (inNativeShell() && document.documentElement.clientHeight > 0 ? document.documentElement.clientHeight : window.innerHeight);
 
-/** For tests and the recordings' readout: whether a session is on, the last cycle's kind, the safety net's count. */
+/** For tests and the readout (ui/kbdDebug.js): whether a session is on, the last cycle's kind, the safety net's count, the lift, this session's fallback. */
 export function composerKeyboardState() {
-  return { session: Boolean(session), lastCycle, resets, lifted: Boolean(lifted) };
+  return { session: Boolean(session), lastCycle, resets, lifted: Boolean(lifted), fallback: Boolean(session?.fallback) };
 }
 /** Tests only: forget every cycle. */
 export function resetComposerKeyboard() {
   if (lifted) lower();
+  if (session) clearTimeout(session.fallbackTimer);
   session = null;
+  refocusing = false;
   lastCycle = null;
   resets = 0;
   closedLayouts.clear();
@@ -71,7 +90,7 @@ function closedLayout() {
 function noteClosedLayout() {
   if (editable(document.activeElement)) return;
   const key = widthKey();
-  closedLayouts.set(key, nextClosedLayout(closedLayouts.get(key), window.innerHeight));
+  closedLayouts.set(key, nextClosedLayout(closedLayouts.get(key), layoutHeight()));
 }
 
 function raise(field, offset, at) {
@@ -96,25 +115,36 @@ function unliftedFits(vv) {
 function startSession(field, area) {
   const vv = window.visualViewport;
   const visual = vv?.height ?? window.innerHeight;
-  session = {
+  const s = {
     field,
     area,
-    layoutAtFocus: window.innerHeight,
+    layoutAtFocus: layoutHeight(),
     widthAtFocus: window.innerWidth,
     visualAtFocus: visual,
-    minLayout: window.innerHeight,
+    minLayout: layoutHeight(),
     minVisual: visual,
     zoomed: zoomed(vv),
+    // A page zoomed at the focus is WebKit's for the whole session: never lifted, never framed, no net, no fallback.
+    zoomedAtStart: zoomed(vv),
     rotated: false,
     correcting: false,
     press: false,
+    // The fallback's evidence and state: the field was lifted / a reveal was undone in this session; a key or an input came; the fallback is on.
+    hadLift: false,
+    netActed: false,
+    typed: false,
+    fallback: false,
+    fallbackTimer: 0,
   };
+  session = s;
+  s.fallbackTimer = setTimeout(() => considerFallback(s), LIFT_FALLBACK_MS);
   tell("start");
 }
 function endSession() {
   const s = session;
   if (!s) return;
   session = null;
+  clearTimeout(s.fallbackTimer);
   const kind = keyboardCycleOf(s);
   if (kind) lastCycle = kind;
   if (lifted?.field === s.field) lower();
@@ -127,7 +157,7 @@ const stale = (s) => !s.press && !s.area.contains(document.activeElement);
 function sample(s, vv) {
   if (zoomed(vv)) s.zoomed = true;
   if (Math.abs(window.innerWidth - s.widthAtFocus) >= 1) s.rotated = true;
-  s.minLayout = Math.min(s.minLayout, window.innerHeight);
+  s.minLayout = Math.min(s.minLayout, layoutHeight());
   s.minVisual = Math.min(s.minVisual, vv.height);
 }
 
@@ -135,16 +165,63 @@ const panned = (vv) => Math.abs(window.scrollY) >= 0.5 || Math.abs(vv.offsetTop)
 
 /** The safety net: a scrolled document or a panned visual viewport is scrolled back, once per occurrence, and counted — only while the focus is in the footer. A pinch zoom's pan is the person's own. */
 function undoReveal(s, vv, shell) {
-  if (zoomed(vv) || !s.area.contains(document.activeElement)) return;
+  if (s.zoomedAtStart || s.fallback || zoomed(vv) || !s.area.contains(document.activeElement)) return;
   if (!panned(vv)) {
     s.correcting = false;
     return;
   }
   if (s.correcting) return;
   s.correcting = true;
+  s.netActed = true;
   resets += 1;
   shell.setAttribute("data-reveal-resets", String(resets));
   window.scrollTo(0, 0);
+}
+
+/** Whether either viewport is shorter now, or was at any reading, than at the focus — by any amount. */
+function shrunk(s) {
+  const vv = window.visualViewport;
+  const visual = vv?.height ?? window.innerHeight;
+  return Math.min(s.minVisual, visual) < s.visualAtFocus || Math.min(s.minLayout, layoutHeight()) < s.layoutAtFocus;
+}
+
+/** LIFT_FALLBACK_MS after the focus (`startSession`): nothing shrank, no key, and this session lifted the field or undid a reveal — the fallback. */
+function considerFallback(s) {
+  if (session !== s || s.zoomedAtStart || s.typed || !(s.hadLift || s.netActed) || shrunk(s)) return;
+  s.fallback = true;
+  s.correcting = false;
+  if (lifted?.field === s.field) lower();
+  handBack(s.field);
+  tell("fallback");
+}
+
+/**
+ * The reveal handed back to WebKit, with no user gesture and the keyboard up: a blur and a focus of the same field in one task (the keyboard has no turn to
+ * go down in between; the new focus, the field in its place now, is what makes WebKit reveal a focused element above its keyboard — the lift had made the
+ * first focus look visible), its selection kept; then `scrollIntoView({block: "end"})`, which needs no gesture and moves the document and the visual
+ * viewport where the engine knows the keyboard's height (it does nothing where it does not, hence the focus first).
+ */
+function handBack(field) {
+  if (document.activeElement === field) {
+    const { selectionStart, selectionEnd, selectionDirection } = field;
+    refocusing = true;
+    try {
+      field.blur();
+      field.focus();
+      field.setSelectionRange(selectionStart, selectionEnd, selectionDirection ?? "none");
+    } finally {
+      refocusing = false;
+    }
+  }
+  field.scrollIntoView?.({ block: "end", inline: "nearest" });
+}
+
+/** The fallback's session is design 3's again once a viewport shrinks after all: the frame follows, the net scrolls the reveal back. */
+function resumeAfterFallback(s) {
+  if (s.fallback && shrunk(s)) {
+    s.fallback = false;
+    s.correcting = false;
+  }
 }
 
 /**
@@ -166,10 +243,10 @@ function settleLift(vv) {
  * events of a frame gathered into one write before the next paint; at the composer's focus on the next frame; at its end at once (and the stylesheet's box
  * is kept until the next resize, or another field's focus, says otherwise).
  */
-export function useShellFrame(ref) {
+export function useShellFrame(ref, { enabled = true } = {}) {
   useEffect(() => {
     const vv = window.visualViewport;
-    if (!vv) return undefined;
+    if (!vv || !enabled) return undefined;
     let written = null;
     let pending = 0;
     let held = false;
@@ -186,11 +263,25 @@ export function useShellFrame(ref) {
       const s = session;
       if (s) {
         sample(s, vv);
+        // A rotation under the lift: its offset was the other orientation's.
+        if (s.rotated && lifted?.field === s.field) lower();
+        resumeAfterFallback(s);
         undoReveal(s, vv, el);
       }
-      const style = s ? composerFrameFor(vv, window.innerHeight, closedLayout() ?? window.innerHeight) : held ? null : screenFrameFor(vv, window.innerHeight);
-      written = writeFrame(el, style, written);
+      written = writeFrame(el, frameOf(s, vv), written);
       settleLift(vv);
+    };
+    /**
+     * The shell's style now: with the composer's session design 3's frame at every event (`composerFrameFor`: top 0, the visible height, any size); a session
+     * zoomed at its focus none (WebKit's); a session in its fallback the old follow-the-viewport frame (WebKit's reveal is what shows the composer then);
+     * no session: `screenFrameFor` for any other field, nothing while held after the composer's.
+     */
+    const frameOf = (s, vv) => {
+      if (!s) return held ? null : screenFrameFor(vv, window.innerHeight);
+      if (s.zoomedAtStart) return null;
+      if (s.fallback) return screenFrameFor(vv, window.innerHeight);
+      const layout = layoutHeight();
+      return composerFrameFor(vv, layout, closedLayout() ?? layout);
     };
     const schedule = () => {
       if (!pending) pending = requestAnimationFrame(() => apply());
@@ -226,8 +317,19 @@ export function useShellFrame(ref) {
     window.addEventListener("orientationchange", resized);
     window.addEventListener("scroll", scrolled, { passive: true });
     document.addEventListener("focusin", focusIn);
+    // In the native shell the root's own box is what shrinks first with the keyboard (`layoutHeight`): its observer runs after that layout and before its
+    // paint, so the padding rule is decided in the frame the short layout is first drawn. Ordinary browsers keep their events and frame alone.
+    let rootObserver = null;
+    if (inNativeShell() && typeof ResizeObserver !== "undefined") {
+      rootObserver = new ResizeObserver(() => {
+        if (pending) cancelAnimationFrame(pending);
+        apply();
+      });
+      rootObserver.observe(document.documentElement);
+    }
     return () => {
       shells.delete(told);
+      rootObserver?.disconnect();
       if (pending) cancelAnimationFrame(pending);
       vv.removeEventListener("resize", resized);
       vv.removeEventListener("scroll", scrolled);
@@ -236,7 +338,7 @@ export function useShellFrame(ref) {
       window.removeEventListener("scroll", scrolled);
       document.removeEventListener("focusin", focusIn);
     };
-  }, [ref]);
+  }, [ref, enabled]);
 }
 
 /**
@@ -264,7 +366,8 @@ export function useComposerKeyboard(fieldRef, areaRef, { enabled = true, resetKe
       const top = vv?.offsetTop ?? 0;
       const r = field.getBoundingClientRect();
       const closed = closedLayout();
-      const keyboardUp = height < window.innerHeight - KEYBOARD_MIN_PX || (closed !== null && window.innerHeight < closed - KEYBOARD_MIN_PX);
+      const layout = layoutHeight();
+      const keyboardUp = height < layout - KEYBOARD_MIN_PX || (closed !== null && layout < closed - KEYBOARD_MIN_PX);
       if (keyboardUp && r.top >= top - 0.5 && r.bottom <= top + height + 0.5) return;
       const offset = liftOffset({ top: r.top, height: r.height }, height, top);
       if (offset <= 0) return;
@@ -275,6 +378,7 @@ export function useComposerKeyboard(fieldRef, areaRef, { enabled = true, resetKe
         lower();
         return;
       }
+      if (own()) session.hadLift = true;
       const end = field.value.length;
       field.setSelectionRange(end, end);
       opened.current?.(field);
@@ -350,20 +454,35 @@ export function useComposerKeyboard(fieldRef, areaRef, { enabled = true, resetKe
     };
 
     // The tap's own mouse events land on what lies under the finger while the field is lifted (the field's frame): they must not take the focus back.
+    // And a press on any control of the footer while the field has the focus keeps it there (Safari blurs the field, closing the keyboard, at a
+    // button's mousedown) — unless the control is meant to take it (`data-takes-focus`: 表情, the two pickers). An unavailable control is
+    // `aria-disabled`, not `disabled`, so that its press reaches this guard too (a `disabled` button gets no mousedown to hold).
     const mouseDown = (e) => {
-      if (lifted?.field === field && e.target !== field) e.preventDefault();
+      if (e.target === field) return;
+      if (lifted?.field === field) {
+        e.preventDefault();
+        return;
+      }
+      if (document.activeElement !== field) return;
+      if (e.target instanceof Element && e.target.closest("[data-takes-focus]")) return;
+      e.preventDefault();
     };
     // A key typed (a hardware keyboard: no resize comes) with the field's box already inside the visible part: the lift goes at once.
+    // (A key or an input — a third-party or IME keyboard may send no keydown — also says the keyboard is there: no fallback for this session.)
     const keyDown = () => {
+      if (own()) session.typed = true;
       if (lifted?.field === field && lifted.focused && unliftedFits(window.visualViewport)) lower();
     };
+    const typed = () => {
+      if (own()) session.typed = true;
+    };
     const focusIn = (e) => {
-      if (e.target !== field || own()) return;
+      if (refocusing || e.target !== field || own()) return;
       if (session) endSession();
       startSession(field, area);
     };
     const focusOut = (e) => {
-      if (!own()) return;
+      if (refocusing || !own()) return;
       const to = e.relatedTarget;
       if (to instanceof Node && area.contains(to)) return;
       // Safari's button press: the field is blurred (to nothing) before the click; the press decides when it is released.
@@ -372,12 +491,13 @@ export function useComposerKeyboard(fieldRef, areaRef, { enabled = true, resetKe
     };
     // A focus anywhere outside the area ends the session even if no focusout came from it (a focused control removed with its row).
     const docFocusIn = (e) => {
-      if (own() && !area.contains(e.target)) endSession();
+      if (!refocusing && own() && !area.contains(e.target)) endSession();
     };
 
     field.addEventListener("touchstart", touchStart, { passive: true });
     field.addEventListener("touchcancel", touchCancel);
     field.addEventListener("keydown", keyDown);
+    field.addEventListener("input", typed);
     area.addEventListener("touchstart", pressStart, { passive: true });
     area.addEventListener("mousedown", pressStart);
     area.addEventListener("mousedown", mouseDown);
@@ -397,6 +517,7 @@ export function useComposerKeyboard(fieldRef, areaRef, { enabled = true, resetKe
       field.removeEventListener("touchstart", touchStart);
       field.removeEventListener("touchcancel", touchCancel);
       field.removeEventListener("keydown", keyDown);
+      field.removeEventListener("input", typed);
       area.removeEventListener("touchstart", pressStart);
       area.removeEventListener("mousedown", pressStart);
       area.removeEventListener("mousedown", mouseDown);

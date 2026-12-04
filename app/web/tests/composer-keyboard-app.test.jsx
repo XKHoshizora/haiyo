@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-// The composer's keyboard handling in the whole app (fix round 1 of fix-kbd3: fix-kbd3-review-codex.md #1 and #2), on a faked visualViewport with the iOS
+// The composer's keyboard handling in the whole app with design 3 on (`?kbd=3`, ui/kbdFlags.js; the default, as before design 3: kbd-flags.test.jsx)
+// (fix round 1 of fix-kbd3: fix-kbd3-review-codex.md #1 and #2), on a faked visualViewport with the iOS
 // keyboard up (874 → 538): the opening tap settles the caret as the platform's own click would (a draft ending in `@…` opens the @ list, so Enter picks and
 // never sends an unfinished mention as plain text); and every footer control — 发送, attaching, 表情, the @ list — works in Safari's event order (the press,
 // the field blurred with relatedTarget null, then the click) with the shell's frame held until its click, so the control never moves under the finger.
@@ -9,7 +10,9 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { App } from "../src/App.jsx";
 import { createDataLayer } from "../src/data/store.jsx";
 import { resetComposerKeyboard } from "../src/ui/composerKeyboard.js";
+import { resetKbdFlags, startKbdFlags } from "../src/ui/kbdFlags.js";
 import { ANN, D1, G1, ME, PRINCIPALS, direct, emptySocial, fakeTimers, fakeTransport, group, syncOf } from "./fixtures.js";
+import { memoryStorage } from "./kbd-helpers.js";
 
 const NOW = new Date(2026, 10, 16, 12, 0).getTime();
 let vv;
@@ -23,6 +26,8 @@ beforeEach(() => {
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
   vi.spyOn(Element.prototype, "getClientRects").mockImplementation(() => [{ top: 0 }]);
   history.replaceState(null, "", "/");
+  // Design 3 is dark: these run with the device's flag on (`?kbd=3`).
+  startKbdFlags("?kbd=3", memoryStorage());
   resetComposerKeyboard();
   for (const key of Object.keys(listeners)) delete listeners[key];
   vv = {
@@ -45,6 +50,7 @@ afterEach(() => {
   cleanup();
   delete window.visualViewport;
   resetComposerKeyboard();
+  resetKbdFlags();
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -180,6 +186,47 @@ describe("#2 every footer control works with the keyboard up in Safari's event o
     expect(document.activeElement).toBe(input());
     await frame();
     expect(shellHeight()).toBe("538px");
+  });
+
+  it("follow-up 1: 发送 with an empty composer is unavailable but still receives the press — its mousedown is held so the field keeps the focus (Safari would blur it and close the keyboard); a screen reader hears it unavailable; nothing is sent", async () => {
+    const { api } = await openGroup();
+    act(() => input().focus());
+    await keyboardUp();
+    const send = screen.getByRole("button", { name: "发送" });
+    // Unavailable, as a screen reader hears it (aria-disabled), and still an element that gets its events (not the `disabled` attribute).
+    expect(send.getAttribute("aria-disabled")).toBe("true");
+    expect(send.disabled).toBe(false);
+    touch("touchstart", send);
+    touch("touchend", send);
+    const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    act(() => void send.dispatchEvent(down));
+    expect(down.defaultPrevented, "the press does not take the focus from the field").toBe(true);
+    fireEvent.mouseUp(send);
+    fireEvent.click(send);
+    await flush();
+    expect(api.sendMessage).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(input());
+    expect(shellHeight()).toBe("538px");
+  });
+
+  it("follow-up 1: every footer control keeps the field's focus on its press (发送 enabled, @, 取消回复…), except those meant to take it: 表情 and the two pickers behave as before", async () => {
+    await openGroup();
+    act(() => input().focus());
+    await keyboardUp();
+    edit("你好");
+    const pressed = (name) => {
+      const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+      act(() => void screen.getByRole("button", { name }).dispatchEvent(down));
+      return down.defaultPrevented;
+    };
+    expect(pressed("发送")).toBe(true);
+    expect(pressed("@ 会话成员")).toBe(true);
+    expect(pressed("表情")).toBe(false);
+    expect(pressed("发送图片或视频")).toBe(false);
+    expect(pressed("发送文件")).toBe(false);
+    // With the field not focused nothing is held (a desktop click on 发送 after typing elsewhere behaves as ever).
+    act(() => input().blur());
+    expect(pressed("发送")).toBe(false);
   });
 
   it("the @ list: an option pressed (its mousedown keeps the focus) inserts the tag; the frame never moves", async () => {
