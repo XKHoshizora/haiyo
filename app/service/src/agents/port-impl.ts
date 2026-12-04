@@ -1,7 +1,7 @@
 import type { FastifyBaseLogger } from "fastify";
 import { MICRO_PER_POINT, siteDay } from "../accounts/store.ts";
 import type { BlobStore } from "../attachments/blob.ts";
-import type { Config } from "../config.ts";
+import type { Config, Protocol } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
 import { currentMembership, lockConversation } from "../conversations/store.ts";
 import type { Db, Tx } from "../db.ts";
@@ -194,7 +194,8 @@ export const TOOLS_OFF: WhisperBody = { text: "这个模型不支持查东西，
  * The model a run's call went to, kept from `begin` in this process (`RunFlags.model`): what `toolsUnusable` and
  * `toolsWorked` mark. `toolsUnknown`: its entry said nothing of tools when the reply began (`Resolved.toolsUnknown`).
  */
-type RunModel = { source: "site"; id: string } | { source: "provider"; providerId: string; name: string; toolsUnknown: boolean };
+/** A provider model's `protocol`: the interface its reply is called through, as resolved when it began (what `markTools*` learn on). */
+type RunModel = { source: "site"; id: string } | { source: "provider"; providerId: string; name: string; protocol: Protocol; toolsUnknown: boolean };
 
 /** What `extend` prices a reply's later calls by, kept from `begin` in this process (`RunFlags.money`). */
 interface RunMoney {
@@ -1660,7 +1661,7 @@ export class DbAgentPort implements AgentPort {
     flags.material = carriedMaterial(false, result.prepared.call.messages);
     flags.toldMaterial = first.told;
     const { resolved } = first;
-    flags.model = resolved.source === "site" ? { source: "site", id: resolved.name } : { source: "provider", providerId: resolved.providerId!, name: resolved.name, toolsUnknown: resolved.toolsUnknown === true };
+    flags.model = resolved.source === "site" ? { source: "site", id: resolved.name } : { source: "provider", providerId: resolved.providerId!, name: resolved.name, protocol: resolved.call.protocol, toolsUnknown: resolved.toolsUnknown === true };
     // In its own conversation, where what its call shows begins (`RunScope.shownFrom`): known once its context is built.
     flags.tools = result.prepared.tools.length > 0 && first.tools !== null ? { ...first.tools, shownFrom: flags.place !== "own" ? null : context.shownFrom } : null;
     return result.prepared;
@@ -2087,7 +2088,7 @@ export class DbAgentPort implements AgentPort {
       return;
     }
     const told = await db.tx(async (t) => {
-      if (!(await markToolsOff(t, run.ownerId, model.providerId, model.name))) return null;
+      if (!(await markToolsOff(t, run.ownerId, model.providerId, model.name, model.protocol))) return null;
       return createWhisper(t, { conversationId: run.conversationId, ownerId: run.ownerId, agentId: run.agentId, kind: "tools_off", body: TOOLS_OFF }, log);
     });
     if (told) realtime.pushWhisper(told);
@@ -2104,7 +2105,7 @@ export class DbAgentPort implements AgentPort {
     const model = this.flags.get(run.id)?.model;
     if (!model || model.source !== "provider" || !model.toolsUnknown) return;
     model.toolsUnknown = false;
-    await this.deps.db.tx((t) => markToolsOn(t, run.ownerId, model.providerId, model.name));
+    await this.deps.db.tx((t) => markToolsOn(t, run.ownerId, model.providerId, model.name, model.protocol));
   }
 
   /**

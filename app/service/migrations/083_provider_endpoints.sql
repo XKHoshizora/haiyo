@@ -93,32 +93,45 @@ update providers p
  where jsonb_typeof(p.models) = 'array';
 
 -- Token ratios are per interface (§8): provider:<id>:<model> → provider:<id>:<protocol>:<model>; also the key a reply not yet
--- settled was held by (agent_runs.ratio_key: what its settlement learns into).
-with moved as (
-  delete from token_ratios r
-   using providers p
-   where left(r.key, char_length('provider:' || p.id || ':')) = 'provider:' || p.id || ':'
-  returning r.key, r.ratio, r.samples, r.updated_at, p.id as pid, p.protocol
-)
-insert into token_ratios (key, ratio, samples, updated_at)
-select 'provider:' || pid || ':' || protocol || ':' || substr(key, char_length('provider:' || pid || ':') + 1), ratio, samples, updated_at
-  from moved;
+-- settled was held by (agent_runs.ratio_key: what its settlement learns into). A new key may be another row's old one (a Chat
+-- provider's `m` and `openai_chat:m`), so every row is staged, every original deleted, and only then are the new rows inserted
+-- and checked value for value.
+create temp table pe_ratios on commit drop as
+  select 'provider:' || p.id || ':' || p.protocol || ':' || substr(r.key, char_length('provider:' || p.id || ':') + 1) as key,
+         r.key as old_key, r.ratio, r.samples, r.updated_at
+    from token_ratios r
+    join providers p on left(r.key, char_length('provider:' || p.id || ':')) = 'provider:' || p.id || ':';
+delete from token_ratios r using pe_ratios s where r.key = s.old_key;
+insert into token_ratios (key, ratio, samples, updated_at) select key, ratio, samples, updated_at from pe_ratios;
+do $$
+begin
+  if exists (
+    select 1 from pe_ratios s left join token_ratios r on r.key = s.key
+     where r.key is null or r.ratio is distinct from s.ratio or r.samples is distinct from s.samples or r.updated_at is distinct from s.updated_at
+  ) then
+    raise exception '083_provider_endpoints: a token ratio was not carried to its new key; nothing was changed';
+  end if;
+end $$;
+drop table pe_ratios;
 update agent_runs r
    set ratio_key = 'provider:' || p.id || ':' || p.protocol || ':' || substr(r.ratio_key, char_length('provider:' || p.id || ':') + 1)
   from providers p
  where r.status in ('queued', 'running')
    and left(r.ratio_key, char_length('provider:' || p.id || ':')) = 'provider:' || p.id || ':';
 
--- The rule that wins: every provider's effective request URL is what it was, byte for byte, with no override.
+-- The rule that wins: every provider's effective request URL is what it was, byte for byte, with no override. Every original
+-- row is counted: one without its provider row or its interface row fails the check too.
 do $$
 declare
   bad integer;
 begin
   select count(*) into bad
     from pe_old o
-    join providers p on p.id = o.id
-    join provider_endpoints e on e.provider_id = o.id and e.protocol = o.protocol
-   where e.base_url is not null
+    left join providers p on p.id = o.id
+    left join provider_endpoints e on e.provider_id = o.id and e.protocol = o.protocol
+   where p.id is null
+      or e.provider_id is null
+      or e.base_url is not null
       or pg_temp.pe_derived(p.base_url, p.base_as_typed, o.protocol) is distinct from o.old_url
       or (select count(*) from provider_endpoints x where x.provider_id = o.id) <> 1;
   if bad > 0 then
@@ -223,16 +236,25 @@ delete from token_ratios r
  where left(r.key, char_length('provider:' || p.id || ':')) = 'provider:' || p.id || ':'
    and split_part(substr(r.key, char_length('provider:' || p.id || ':') + 1), ':', 1) in ('openai_chat', 'openai_responses', 'anthropic', 'gemini')
    and split_part(substr(r.key, char_length('provider:' || p.id || ':') + 1), ':', 1) <> p.protocol;
-with moved as (
-  delete from token_ratios r
-   using providers p
-   where left(r.key, char_length('provider:' || p.id || ':' || p.protocol || ':')) = 'provider:' || p.id || ':' || p.protocol || ':'
-  returning r.key, r.ratio, r.samples, r.updated_at, p.id as pid, p.protocol
-)
-insert into token_ratios (key, ratio, samples, updated_at)
-select 'provider:' || pid || ':' || substr(key, char_length('provider:' || pid || ':' || protocol || ':') + 1), ratio, samples, updated_at
-  from moved
-    on conflict (key) do nothing;
+-- As in Up: staged, every original deleted, then inserted (a key that is still taken raises: nothing is dropped silently) and
+-- checked value for value.
+create temp table pe_ratios on commit drop as
+  select 'provider:' || p.id || ':' || substr(r.key, char_length('provider:' || p.id || ':' || p.protocol || ':') + 1) as key,
+         r.key as old_key, r.ratio, r.samples, r.updated_at
+    from token_ratios r
+    join providers p on left(r.key, char_length('provider:' || p.id || ':' || p.protocol || ':')) = 'provider:' || p.id || ':' || p.protocol || ':';
+delete from token_ratios r using pe_ratios s where r.key = s.old_key;
+insert into token_ratios (key, ratio, samples, updated_at) select key, ratio, samples, updated_at from pe_ratios;
+do $$
+begin
+  if exists (
+    select 1 from pe_ratios s left join token_ratios r on r.key = s.key
+     where r.key is null or r.ratio is distinct from s.ratio or r.samples is distinct from s.samples or r.updated_at is distinct from s.updated_at
+  ) then
+    raise exception '083_provider_endpoints Down: a token ratio was not carried back to its old key; nothing was undone';
+  end if;
+end $$;
+drop table pe_ratios;
 update agent_runs r
    set ratio_key = 'provider:' || p.id || ':' || substr(r.ratio_key, char_length('provider:' || p.id || ':' || p.protocol || ':') + 1)
   from providers p

@@ -282,11 +282,11 @@ describe("a provider's model: given tools until it is found unable, then marked 
     let marked!: (value: boolean) => void;
     const firstMarked = new Promise<boolean>((done) => (marked = done));
     const first = db.tx(async (t) => {
-      marked(await markToolsOff(t, owner.id, providerId, "pm"));
+      marked(await markToolsOff(t, owner.id, providerId, "pm", "openai_chat"));
       await gate;
     });
     expect(await firstMarked).toBe(true);
-    const second = db.tx((t) => markToolsOff(t, owner.id, providerId, "pm"));
+    const second = db.tx((t) => markToolsOff(t, owner.id, providerId, "pm", "openai_chat"));
     // The second waits for the first's row lock.
     let waiting = false;
     for (let i = 0; i < 150 && !waiting; i++) {
@@ -302,9 +302,9 @@ describe("a provider's model: given tools until it is found unable, then marked 
     expect(await second).toBe(false);
     // Nothing to write for a model not listed, a provider not theirs, or one marked already.
     const stranger = await signUp(app, "gus");
-    expect(await db.tx((t) => markToolsOff(t, owner.id, providerId, "nope"))).toBe(false);
-    expect(await db.tx((t) => markToolsOff(t, stranger.id, providerId, "pm2"))).toBe(false);
-    expect(await db.tx((t) => markToolsOff(t, owner.id, providerId, "pm"))).toBe(false);
+    expect(await db.tx((t) => markToolsOff(t, owner.id, providerId, "nope", "openai_chat"))).toBe(false);
+    expect(await db.tx((t) => markToolsOff(t, stranger.id, providerId, "pm2", "openai_chat"))).toBe(false);
+    expect(await db.tx((t) => markToolsOff(t, owner.id, providerId, "pm", "openai_chat"))).toBe(false);
     expect((await storedModels(providerId)).map((m) => [m.name, m.tools, learnedTools(m)])).toEqual([
       ["pm", undefined, false],
       ["pm2", undefined, undefined],
@@ -468,15 +468,15 @@ describe("a provider's model found able: stored `tools: true` once, after a repl
     const owner = await signUp(app, "lars");
     const stranger = await signUp(app, "mona");
     const providerId = await provider(owner, [{ name: "a" }, { name: "off", tools: false }, { name: "on", tools: true }]);
-    expect(await db.tx((t) => markToolsOn(t, owner.id, providerId, "off"))).toBe(false);
-    expect(await db.tx((t) => markToolsOn(t, owner.id, providerId, "on"))).toBe(false);
-    expect(await db.tx((t) => markToolsOn(t, owner.id, providerId, "nope"))).toBe(false);
-    expect(await db.tx((t) => markToolsOn(t, stranger.id, providerId, "a"))).toBe(false);
+    expect(await db.tx((t) => markToolsOn(t, owner.id, providerId, "off", "openai_chat"))).toBe(false);
+    expect(await db.tx((t) => markToolsOn(t, owner.id, providerId, "on", "openai_chat"))).toBe(false);
+    expect(await db.tx((t) => markToolsOn(t, owner.id, providerId, "nope", "openai_chat"))).toBe(false);
+    expect(await db.tx((t) => markToolsOn(t, stranger.id, providerId, "a", "openai_chat"))).toBe(false);
     expect((await storedModels(providerId)).map((m) => [m.name, m.tools])).toEqual([["a", undefined], ["off", false], ["on", true]]);
-    expect(await db.tx((t) => markToolsOn(t, owner.id, providerId, "a"))).toBe(true);
-    expect(await db.tx((t) => markToolsOn(t, owner.id, providerId, "a"))).toBe(false);
+    expect(await db.tx((t) => markToolsOn(t, owner.id, providerId, "a", "openai_chat"))).toBe(true);
+    expect(await db.tx((t) => markToolsOn(t, owner.id, providerId, "a", "openai_chat"))).toBe(false);
     // A failure found afterwards still marks it off.
-    expect(await db.tx((t) => markToolsOff(t, owner.id, providerId, "a"))).toBe(true);
+    expect(await db.tx((t) => markToolsOff(t, owner.id, providerId, "a", "openai_chat"))).toBe(true);
     expect((await storedModels(providerId)).map((m) => [m.name, m.tools, learnedTools(m)])).toEqual([
       ["a", undefined, false],
       ["off", false, undefined],

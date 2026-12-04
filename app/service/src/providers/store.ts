@@ -401,13 +401,16 @@ export async function createProvider(t: Tx, ownerId: string, input: NewProvider,
 }
 
 /**
- * Locks the owner's provider row (`for no key update`: an Agent may still take it meanwhile, a delete may not) and
- * returns it; 404 when there is none, or it is someone else's.
+ * Locks the owner's provider row `for update` and then reads it, with its interfaces, in a statement of its own; 404 when there
+ * is none, or it is someone else's. `for update` conflicts with the `for key share` an Agent takes it by (`lockProviderModels`,
+ * and the foreign key of `agents.provider_id`), so no Agent takes it between the edit's route check (`refuseRouteChanges`) and
+ * its commit. The read comes after the lock, in a new statement (a new snapshot under read committed): an edit that waited for
+ * another one reads the interfaces and models that one wrote, not those of the moment it began waiting.
  */
 async function lockOwnedProvider(t: Tx, ownerId: string, id: string): Promise<ProviderRow> {
-  const found = await readOwned(t, ownerId, id, "for no key update of p");
-  if (!found) throw notFound();
-  return found;
+  const { rows } = await t.query("select 1 from providers where id = $1 and owner_id = $2 for update", [id, ownerId]);
+  if (rows.length === 0) throw notFound();
+  return (await readOwned(t, ownerId, id))!;
 }
 
 export interface ProviderPatch {
@@ -433,7 +436,11 @@ export interface ProviderPatch {
   models?: ModelPatch[];
   /** Applying a sync (design §5): the revision of the listing snapshot the owner chose from. Not the stored one: 409 `listing_stale`. */
   listingRev?: number;
-  /** The owner confirmed the destination changes (`route_change`) the edit makes. */
+  /**
+   * The destination changes the edit makes (design §6): `true`, the owner confirmed them; `false`, not yet — an edit that would
+   * move a live Agent is 409 `route_change`. Absent: not asked — the caller cannot offer the confirmation (today's PATCH, whose
+   * body has no `confirm`), so the check is not made; it begins with the route that sends `confirm` (T5).
+   */
   confirm?: boolean;
 }
 
@@ -458,10 +465,13 @@ export async function updateProvider(t: Tx, ownerId: string, id: string, patch: 
   let models = patch.models?.map((m) => mergeModel(m, current.models.find((c) => c.name === m.name))) ?? current.models;
   if (patch.listingRev !== undefined) {
     const listing = await readListing(t, ownerId, id);
-    if (listing === null || listing.snapshot === null || listing.rev !== patch.listingRev) throw new AppError(409, "listing_stale");
+    // Read at addresses the provider will not have after this edit (an address edit since, or in this one): stale too.
+    if (listing === null || listing.snapshot === null || listing.rev !== patch.listingRev || !snapshotFits(listing.snapshot, endpoints)) {
+      throw new AppError(409, "listing_stale");
+    }
     models = applyListing(models, listing.snapshot);
   }
-  if (patch.confirm !== true) {
+  if (patch.confirm === false) {
     await refuseRouteChanges(t, id, { interfaces: providerInterfaces(current), models: current.models }, { interfaces: { baseUrl: main.url, baseAsTyped: main.asTyped, endpoints: endpoints.map((e) => ({ protocol: e.protocol, baseUrl: e.override })) }, models });
   }
 
@@ -483,8 +493,9 @@ export async function updateProvider(t: Tx, ownerId: string, id: string, patch: 
  * Adds the names a provider listed to its models (new ones with conservative defaults: no vision, no PDF, no
  * reasoning, `defaultContextTokens`, nothing said of tools), keeping every model already there with its flags — `tools`
  * too —, up to `MAX_MODELS`. With `listing` (`/models/refresh`: list and apply in one transaction, under the row lock), the
- * snapshot is stored as a new revision and its sources applied to every model (`applyListing`). A change of where a live
- * Agent's next turn goes is 409 `route_change` unless `confirm`.
+ * snapshot is stored as a new revision and its sources applied to every model (`applyListing`); one read at addresses the
+ * provider no longer has (it was fetched before an edit committed) is 409 `listing_stale`. With `confirm: false`, a change of
+ * where a live Agent's next turn goes is 409 `route_change` (`ProviderPatch.confirm`).
  */
 export async function mergeListedModels(
   t: Tx,
@@ -495,6 +506,7 @@ export async function mergeListedModels(
   opts: { listing?: ListingSnapshot; confirm?: boolean } = {},
 ): Promise<ProviderRow> {
   const current = await lockOwnedProvider(t, ownerId, id);
+  if (opts.listing !== undefined && !snapshotFits(opts.listing, current.endpoints)) throw new AppError(409, "listing_stale");
   let models = [...current.models];
   const known = new Set(models.map((m) => m.name));
   for (const name of names) {
@@ -504,7 +516,7 @@ export async function mergeListedModels(
     models.push({ name, vision: false, pdf: false, reasoning: false, contextTokens: defaultContextTokens });
   }
   if (opts.listing !== undefined) models = applyListing(models, opts.listing);
-  if (opts.confirm !== true) {
+  if (opts.confirm === false) {
     const interfaces = providerInterfaces(current);
     await refuseRouteChanges(t, id, { interfaces, models: current.models }, { interfaces, models });
   }
@@ -539,16 +551,35 @@ export function unlistedOf(snapshot: ListingSnapshot): Protocol[] {
 }
 
 /**
- * Stores `snapshot` as the owner's provider's listing, a new revision; answers it. 404 when it is not theirs. Under the
- * provider's row.
+ * Whether `snapshot` was read at the addresses `endpoints` have: one read per distinct effective address, serving exactly the
+ * interfaces on it. A snapshot read before an address or interface edit does not fit what the provider has after it.
+ */
+function snapshotFits(snapshot: ListingSnapshot, endpoints: readonly EndpointRow[]): boolean {
+  const want = new Map<string, Protocol[]>();
+  for (const e of endpoints) want.set(addressKey(e.baseUrl), protocolSet([...(want.get(addressKey(e.baseUrl)) ?? []), e.protocol]));
+  if (snapshot.reads.length !== want.size) return false;
+  return snapshot.reads.every((r) => {
+    const protocols = want.get(addressKey(r.address));
+    const read = protocolSet(r.protocols);
+    return protocols !== undefined && protocols.length === read.length && protocols.every((p, i) => p === read[i]);
+  });
+}
+
+/**
+ * Stores `snapshot` as the owner's provider's listing, a new revision; answers it. 404 when it is not theirs; 409
+ * `listing_stale` when it was not read at the addresses the provider has now (an edit committed after it was fetched). Under the
+ * provider's row, locked first.
  */
 export async function storeListing(t: Tx, ownerId: string, id: string, snapshot: ListingSnapshot): Promise<number> {
+  const { rows: found } = await t.query("select 1 from providers where id = $1 and owner_id = $2 for no key update", [id, ownerId]);
+  if (found.length === 0) throw notFound();
+  // Read after the lock, in a new statement: the interfaces an edit committed while this waited for it.
+  if (!snapshotFits(snapshot, (await readOwned(t, ownerId, id))!.endpoints)) throw new AppError(409, "listing_stale");
   const { rows } = await t.query<{ rev: number }>(
     "update providers set listing = $3::jsonb, listing_rev = listing_rev + 1 where id = $1 and owner_id = $2 returning listing_rev as rev",
     [id, ownerId, JSON.stringify(snapshot)],
   );
-  if (!rows[0]) throw notFound();
-  return rows[0].rev;
+  return rows[0]!.rev;
 }
 
 /** The owner's provider's listing snapshot and its revision (`snapshot` null when it has none, or it is unreadable); null when it is not theirs. */
@@ -578,24 +609,29 @@ function addressKey(address: string): string {
   }
 }
 
-/** Whether `source` came from the read at `address`: the same address for a "list" source, the same origin for any other. */
-function cameFrom(source: ModelSource, address: string): boolean {
-  if (source.kind === "list") return addressKey(source.address) === addressKey(address);
-  const origin = originOf(address);
+/**
+ * Whether `source` came from `read`: a "list" source from the read at its very address; a sibling or catalogue source from
+ * discovery, which runs on an OpenAI-form listing only (design §5) — a read serving Chat or Responses on its origin.
+ */
+function cameFrom(source: ModelSource, read: ListingRead): boolean {
+  if (source.kind === "list") return addressKey(source.address) === addressKey(read.address);
+  if (!read.protocols.some((p) => p === "openai_chat" || p === "openai_responses")) return false;
+  const origin = originOf(read.address);
   return origin !== null && origin === originOf(source.address);
 }
 
 /**
- * The sources of every model whose name is in `snapshot` (design §5): the snapshot's, and every stored one from an address
- * that gave no list this time (none of the snapshot's reads that listed is where it came from). A model whose name is not in
- * the snapshot is as it was.
+ * The sources of every model whose name is in `snapshot` (design §5): the snapshot's, and every stored one that came from a read
+ * that gave no list this time (and from none that did). A stored source no read of this snapshot accounts for — an address the
+ * provider no longer has — goes. A model whose name is not in the snapshot is as it was.
  */
 export function applyListing(models: readonly ProviderModel[], snapshot: ListingSnapshot): ProviderModel[] {
-  const listedReads = snapshot.reads.filter((r) => r.listed).map((r) => r.address);
+  const listed = snapshot.reads.filter((r) => r.listed);
+  const unlisted = snapshot.reads.filter((r) => !r.listed);
   return models.map((m) => {
     const entry = snapshot.entries.find((e) => e.name === m.name);
     if (entry === undefined) return m;
-    const kept = (m.sources ?? []).filter((s) => !listedReads.some((address) => cameFrom(s, address)));
+    const kept = (m.sources ?? []).filter((s) => unlisted.some((r) => cameFrom(s, r)) && !listed.some((r) => cameFrom(s, r)));
     const sources: ModelSource[] = [];
     for (const source of [...entry.sources, ...kept]) {
       if (!sources.some((s) => s.kind === source.kind && addressKey(s.address) === addressKey(source.address))) sources.push(source);
@@ -638,26 +674,28 @@ function destinationOf(model: ProviderModel, interfaces: ProviderInterfaces): De
 const sameDestination = (a: Destination | null, b: Destination | null): boolean => (a === null || b === null ? a === b : a.protocol === b.protocol && a.origin === b.origin);
 
 /**
- * Every model a live Agent uses, on the list before and after, whose next turn would go elsewhere: another interface, another
- * origin, or between usable and unavailable (design §6). In the order of the Agents given; each model once, with its Agents. A
- * model taken off the list or put on it is not asked about here (its Agents can or cannot be called; the edit tells them).
+ * Every model a live Agent uses whose next turn would go elsewhere: another interface, another origin, or between usable and
+ * unavailable (design §6). A model not on the list (before or after) cannot be called there, as an unavailable one: taking it off
+ * the list is a change to null, putting it back one from null. In the order of the Agents given; each model once, with its Agents.
  */
 export function destinationChanges(before: RouteState, after: RouteState, agents: ReadonlyArray<{ id: string; name: string; model: string }>): RouteChange[] {
   const out: RouteChange[] = [];
+  const seen = new Set<string>();
   for (const agent of agents) {
     const known = out.find((c) => c.model === agent.model);
     if (known) {
       known.agents.push({ id: agent.id, name: agent.name });
       continue;
     }
+    if (seen.has(agent.model)) continue;
+    seen.add(agent.model);
     const was = before.models.find((m) => m.name === agent.model);
     const is = after.models.find((m) => m.name === agent.model);
-    if (was === undefined || is === undefined) continue;
-    const from = destinationOf(was, before.interfaces);
-    const to = destinationOf(is, after.interfaces);
+    const from = was === undefined ? null : destinationOf(was, before.interfaces);
+    const to = is === undefined ? null : destinationOf(is, after.interfaces);
     if (!sameDestination(from, to)) out.push({ model: agent.model, agents: [{ id: agent.id, name: agent.name }], from, to });
   }
-  return out.filter((c) => c.agents.length > 0);
+  return out;
 }
 
 /** The live Agents on provider `providerId`, with their models, oldest first. */
@@ -682,64 +720,60 @@ async function refuseRouteChanges(q: Queryable, providerId: string, before: Rout
 // --- what is learned (design §8) -----------------------------------------------------------------------------------
 
 /**
- * Marks that the owner's provider model `model` cannot use tools through `protocol` (`learned[protocol].tools: false`;
- * agents/port-impl.ts `toolsUnusable`, once a reply found it unable to use them): only when the provider is theirs, the model
- * is on its list, and what was learned there is not `false` already. Without `protocol`: the interface its route goes through
- * now (nothing, when it has none). True when this wrote it — then only that entry changed, as stored —, false when there was
- * nothing to write. Under the provider's row (`for no key update`, the lock an edit of it takes), so of two replies finding it
- * out at the same moment one writes and the other, waiting for it, finds it written. Nothing that holds a conversation's or an
- * Agent's row then takes a provider's other than `for key share` (`lockProviderModels`), which this does not wait for: it may
- * come first in a transaction.
+ * Marks that the owner's provider model `model` cannot use tools through `protocol` — the interface the reply was called
+ * through, as resolved when it began (agents/port-impl.ts `toolsUnusable`, once a reply found it unable to use them), never
+ * worked out again now: an edit since may route the model elsewhere. Writes `learned[protocol].tools: false` when the provider
+ * is theirs, the model is on its list, and what was learned there is not `false` already. True only when that changed what
+ * replies through `protocol` are offered — its owner said nothing of tools (their `tools` wins: `toolsOf`) —, which is when
+ * its owner is told; then only that entry changed, as stored. False otherwise, written or not. Under the provider's row
+ * (`for no key update`), so of two replies finding it out at the same moment one writes and the other, waiting for it, finds
+ * it written. Nothing that holds a conversation's or an Agent's row then takes a provider's other than `for key share`
+ * (`lockProviderModels`), which this does not wait for: it may come first in a transaction.
  */
-export function markToolsOff(t: Tx, ownerId: string, providerId: string, model: string, protocol?: Protocol): Promise<boolean> {
-  return markTools(t, ownerId, providerId, model, false, protocol, (learned) => learned !== false);
+export async function markToolsOff(t: Tx, ownerId: string, providerId: string, model: string, protocol: Protocol): Promise<boolean> {
+  const wrote = await markTools(t, ownerId, providerId, model, false, protocol, (learned) => learned !== false);
+  return wrote !== null && wrote.owner === undefined;
 }
 
 /**
- * The other half: stores `learned[protocol].tools: true` after a reply through that interface in which a tool call ran
- * (agents/port-impl.ts `toolsWorked`) — only when nothing is said of it: neither its owner (`tools`) nor what was learned there.
- * Otherwise as `markToolsOff`.
+ * The other half: stores `learned[protocol].tools: true` after a reply through `protocol` (as resolved when it began) in which a
+ * tool call ran (agents/port-impl.ts `toolsWorked`) — only when nothing is said of it: neither its owner (`tools`) nor what was
+ * learned there. True when this wrote it. Otherwise as `markToolsOff`.
  */
-export function markToolsOn(t: Tx, ownerId: string, providerId: string, model: string, protocol?: Protocol): Promise<boolean> {
-  return markTools(t, ownerId, providerId, model, true, protocol, (learned, owner) => learned === undefined && owner === undefined);
+export async function markToolsOn(t: Tx, ownerId: string, providerId: string, model: string, protocol: Protocol): Promise<boolean> {
+  return (await markTools(t, ownerId, providerId, model, true, protocol, (learned, owner) => learned === undefined && owner === undefined)) !== null;
 }
 
-/** Writes `learned[protocol].tools = value` on that model's entry when `writable` says so (`markToolsOff`, `markToolsOn`). */
+/**
+ * Writes `learned[protocol].tools = value` on that model's entry when `writable` says so (`markToolsOff`, `markToolsOn`);
+ * answers its owner's `tools` when it wrote, null when it did not.
+ */
 async function markTools(
   t: Tx,
   ownerId: string,
   providerId: string,
   model: string,
   value: boolean,
-  protocol: Protocol | undefined,
+  protocol: Protocol,
   writable: (learned: boolean | undefined, owner: boolean | undefined) => boolean,
-): Promise<boolean> {
-  const { rows } = await t.query<{ models: unknown; base_url: string; base_as_typed: boolean; endpoints: ProviderDbRow["endpoints"] }>(
-    `select models, base_url, base_as_typed, ${endpointsOf("providers")} from providers where id = $1 and owner_id = $2 for no key update`,
-    [providerId, ownerId],
-  );
-  const row = rows[0];
-  const stored = row?.models;
-  if (!row || !Array.isArray(stored)) return false;
+): Promise<{ owner: boolean | undefined } | null> {
+  if (!isProtocol(protocol)) return null;
+  const { rows } = await t.query<{ models: unknown }>("select models from providers where id = $1 and owner_id = $2 for no key update", [providerId, ownerId]);
+  const stored = rows[0]?.models;
+  if (!Array.isArray(stored)) return null;
   // The entry `parseModels` reads for that name: the first whole, valid one.
   for (const [i, entry] of stored.entries()) {
     const parsed = storedModel.safeParse(entry);
     if (!parsed.success || parsed.data.name !== model) continue;
     const found = toModel(parsed.data);
-    let on = protocol;
-    if (on === undefined) {
-      const endpoints = endpointRows(row.base_url, row.base_as_typed, row.endpoints);
-      on = modelRoute(found, providerInterfaces({ mainUrl: row.base_url, baseAsTyped: row.base_as_typed, endpoints })).via;
-      if (on === undefined) return false;
-    }
-    if (!writable(found.learned?.[on]?.tools, found.tools)) return false;
+    if (!writable(found.learned?.[protocol]?.tools, found.tools)) return null;
     const raw = entry as Record<string, unknown>;
     const learned = (raw.learned !== null && typeof raw.learned === "object" ? raw.learned : {}) as Record<string, Record<string, unknown> | undefined>;
-    const models = stored.map((e, j) => (j === i ? { ...raw, learned: { ...learned, [on]: { ...learned[on], tools: value } } } : e));
+    const models = stored.map((e, j) => (j === i ? { ...raw, learned: { ...learned, [protocol]: { ...learned[protocol], tools: value } } } : e));
     await t.query("update providers set models = $2::jsonb where id = $1", [providerId, JSON.stringify(models)]);
-    return true;
+    return { owner: found.tools };
   }
-  return false;
+  return null;
 }
 
 /**

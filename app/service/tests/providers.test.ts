@@ -558,7 +558,7 @@ describe("what the catalogue knows of a saved model reaches its owner beside wha
     expect((await api(app, owner, "PATCH", `/api/providers/${created.id}`, { models: echo(page) })).status).toBe(200);
     expect(await storedOf(created.id)).toEqual(before);
     // A reply finds the first model unable while that page is still open; the page is then saved as it was read.
-    expect(await db.tx((t) => markToolsOff(t, owner.id, created.id, able[0]!))).toBe(true);
+    expect(await db.tx((t) => markToolsOff(t, owner.id, created.id, able[0]!, "openai_chat"))).toBe(true);
     const saved = await api(app, owner, "PATCH", `/api/providers/${created.id}`, { models: echo(page) });
     expect(saved.status).toBe(200);
     // The failure found stays, as learned on its interface (design 2026-12-04 §8); the view's `tools` is its owner's word only,
@@ -576,8 +576,9 @@ describe("what the catalogue knows of a saved model reaches its owner beside wha
     const created = await mustCreate(owner, { baseUrl: stub.baseUrl(), models: [{ name: able[0]!, tools: true }, { name: able[1]!, tools: false }, { name: able[2]!, tools: true }] });
     const page = (await api(app, owner, "GET", "/api/providers")).json.providers[0].models as Array<Record<string, unknown>>;
     expect(page.map((m) => m.tools)).toEqual([true, false, true]);
-    // The page stays open; a reply finds the first model unable after all.
-    expect(await db.tx((t) => markToolsOff(t, owner.id, created.id, able[0]!))).toBe(true);
+    // The page stays open; a reply finds the first model unable after all. It is learned, but its owner's `tools: true` still
+    // wins, so what replies are offered did not change and nobody is told (T1 fix round 1, B5).
+    expect(await db.tx((t) => markToolsOff(t, owner.id, created.id, able[0]!, "openai_chat"))).toBe(false);
     // The page is saved for another change, with no word of tools (the boxes were not clicked).
     const untouched = page.map((m) => ({ name: m.name, vision: true, pdf: m.pdf, reasoning: m.reasoning, contextTokens: m.contextTokens }));
     const saved = await api(app, owner, "PATCH", `/api/providers/${created.id}`, { models: untouched });
