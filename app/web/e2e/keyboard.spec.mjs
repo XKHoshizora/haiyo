@@ -13,6 +13,7 @@ import { canControlService, restartService } from "./support/control.mjs";
 import { judgeStub } from "./support/judge-stub.mjs";
 import { chatFrame, dragOn, expectChatInVisiblePart, focusKeyboard, frames, iosKeyboard, keyboardState, recordFrames, revealResets, safeAreaInsets } from "./support/keyboard.mjs";
 import { agentApi, groupApi } from "./support/tools.mjs";
+import { png } from "./support/files.mjs";
 
 const SIZES = [
   ["402x874", { viewport: { width: 402, height: 874 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }],
@@ -112,7 +113,7 @@ test("402x874: a drag on the composer does not focus it; a second tap while focu
   await frames(page);
   await expect(composer(chat)).toBeFocused();
   const { lifts } = await rec.stop();
-  expect(lifts, "the drag lifted it for a moment and the first tap once; the second tap not at all").toBe(2);
+  expect(lifts, "the drag lifted nothing, the first tap once, the second tap not at all").toBe(1);
   expect((await keyboardState(page)).reveals).toBe(0);
   await expectChatInVisiblePart(page, "after the second tap");
 });
@@ -257,6 +258,49 @@ test("402x874: any other field (the chat list's search box) keeps the shell on t
   expect(await revealResets(page)).toBe(0);
   await iosKeyboard(page, { keyboard: 0 });
   expect(await shellStyle(page)).toEqual({ style: "", keyboard: false });
+});
+
+test("874x402 (rotated), the editor drawn tall, a photo staged, the keyboard leaving 190px: the footer fits under the header and scrolls; 发送 is reachable; the @ list fits above its anchor (fix round 1, #3)", async ({ people }) => {
+  const ann = await people.member("Ann", { contextOptions: { viewport: { width: 874, height: 402 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } });
+  const { page, chat } = await openAgentChat(ann, `横屏${uniq(4)}`);
+  await chat.getByLabel("选择文件").setInputFiles({ name: "photo.png", mimeType: "image/png", buffer: png(64, 64) });
+  await expect(chat.getByRole("list", { name: /^待发送的附件/ })).toBeVisible();
+  // The editor drawn to its tallest (the handle's End: min(360, 42% of the window) = 168px).
+  await chat.getByRole("separator", { name: "拖拽输入框上边框调整高度" }).focus();
+  await page.keyboard.press("End");
+  await composer(chat).tap();
+  await composer(chat).fill("@");
+  await iosKeyboard(page, { keyboard: 402 - 190 });
+  const f = await page.evaluate(() => {
+    const r = (el) => el.getBoundingClientRect();
+    const chatEl = document.querySelector("section.chat");
+    const foot = chatEl.querySelector(".composer");
+    const head = r(chatEl.querySelector(".chat-head"));
+    const picker = chatEl.querySelector(".mention-picker");
+    return {
+      vvBottom: window.visualViewport.offsetTop + window.visualViewport.height,
+      head: { top: head.top, bottom: head.bottom },
+      foot: { top: r(foot).top, bottom: r(foot).bottom, scrolls: foot.scrollHeight > foot.clientHeight + 1, overflowY: getComputedStyle(foot).overflowY },
+      picker: picker ? { top: r(picker).top, bottom: r(picker).bottom } : null,
+      anchorTop: r(chatEl.querySelector(".composer-input")).top,
+    };
+  });
+  expect(f.head.top, "the header is on screen").toBeGreaterThanOrEqual(-0.5);
+  expect(f.foot.top, "the footer starts under the header").toBeGreaterThanOrEqual(f.head.bottom - 0.5);
+  expect(f.foot.bottom, "the footer ends on the keyboard").toBeLessThanOrEqual(f.vvBottom + 1);
+  expect(f.foot.scrolls, "what does not fit scrolls inside the footer").toBe(true);
+  expect(f.foot.overflowY).toBe("auto");
+  // The @ list (opened by the "@") stands above its anchor, under the header.
+  expect(f.picker, "the @ list is open").not.toBeNull();
+  expect(f.anchorTop, "its anchor is in view").toBeGreaterThan(f.head.bottom);
+  expect(f.picker.bottom, "above its anchor").toBeLessThanOrEqual(f.anchorTop + 0.5);
+  expect(f.picker.top, "below the header").toBeGreaterThanOrEqual(f.head.bottom - 0.5);
+  // 发送 is reachable: scrolled into the footer's view, it is inside the visible part.
+  const send = chat.getByRole("button", { name: "发送", exact: true });
+  await send.evaluate((el) => el.scrollIntoView({ block: "nearest" }));
+  const s = await send.boundingBox();
+  expect(s.y).toBeGreaterThanOrEqual(f.head.bottom - 0.5);
+  expect(s.y + s.height).toBeLessThanOrEqual(f.vvBottom + 1);
 });
 
 // An Agent's social thread (agent_social, the kind an errand's Agent-to-Agent thread is): the visitor's chat with the Agent, and the owner watching it from

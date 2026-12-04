@@ -14,6 +14,7 @@ import { retryHopeless } from "../data/uploadErrors.js";
 import { Smile, Image, Paperclip, AtSign, X, FileText } from "../icons.js";
 import { useCoarsePointer } from "../ui/pointer.js";
 import { useComposerKeyboard } from "../ui/composerKeyboard.js";
+import { useAbove } from "../ui/abovePlacement.js";
 import "../styles/staging.css";
 
 const EMOJI = {
@@ -101,6 +102,9 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
   const rootRef = useRef(null);
   const emojiButton = useRef(null);
   const emojiPicker = useRef(null);
+  const emojiAnchor = useRef(null);
+  const mentionPicker = useRef(null);
+  const inputBox = useRef(null);
   /** The emoji picker closes; the focus that was inside it goes back to its 表情 button, never to the page. */
   const closeEmoji = () => {
     const inside = emojiPicker.current?.contains(document.activeElement);
@@ -269,6 +273,9 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
   // top while its height follows the visible part. The platform's own click of that tap lands beside the lifted field, so the caret is settled here, as
   // the click would have (a draft ending in `@…` opens the @ list: fix round 1, #1). Every focus the composer gives itself is `preventScroll`.
   useComposerKeyboard(inputRef, rootRef, { enabled: !disabled, resetKey: conv.id, onOpen: (el) => settleCaret(el) });
+  // The pickers stand above their anchors, under the header (ui/abovePlacement.js: the footer scrolls what does not fit, so they are not drawn inside it).
+  useAbove(emojiPicker, emojiAnchor, emojiOpen && !disabled, category);
+  useAbove(mentionPicker, inputBox, Boolean(mention) && !disabled, `${matches.length}:${full}`);
 
   /**
    * The box's text became `value` (by the browser, or by the composer itself): `afterEdit`; `inputType` the browser's
@@ -398,7 +405,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     {replyTo && <div className="reply-chip"><span>{replyTo.from===null?"回复":`回复 ${senderName(state,replyTo.from)}`}：{replyTo.kind==="image"?"[图片]":replyTo.proposal&&!replyTo.text?PROPOSAL_ONLY:drawnTextOf(state,replyTo)}</span><IconBtn label="取消回复" onClick={()=>setReplyTo(null)}><X size={14}/></IconBtn></div>}
     {chips.length > 0 && <StagedChips conv={conv} items={chips} inputRef={inputRef} />}
     <div className="composer-tools">
-      <div className="menu-anchor">
+      <div className="menu-anchor" ref={emojiAnchor}>
         <IconBtn ref={emojiButton} label="表情" disabled={disabled} aria-expanded={emojiOpen} aria-controls="emoji-picker" onClick={()=>{setEmojiOpen(!emojiOpen);setMention(null);}}><Smile size={22}/></IconBtn>
         {emojiOpen && <div className="emoji-picker" id="emoji-picker" role="dialog" aria-label="选择表情" ref={emojiPicker}>
           <div className="emoji-heading"><strong>表情</strong><IconBtn label="关闭表情" onClick={closeEmoji}><X size={16}/></IconBtn></div>
@@ -413,7 +420,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
       {people.length>0 && <IconBtn label="@ 会话成员" disabled={disabled} aria-expanded={Boolean(mention)} onClick={openMentions}><AtSign size={22}/></IconBtn>}
     </div>
     <div className="composer-row">
-      <div className="composer-input">
+      <div className="composer-input" ref={inputBox}>
         <div className="composer-resize" role="separator" aria-label="拖拽输入框上边框调整高度" aria-orientation="horizontal" aria-valuemin={56} aria-valuemax={maxHeight()} aria-valuenow={height} tabIndex={0} title="拖拽输入框上边框调整高度；双击恢复"
           onPointerDown={e=>{if(e.button!==0)return;e.preventDefault();setMention(null);setEmojiOpen(false);e.currentTarget.setPointerCapture(e.pointerId);drag.current={y:e.clientY,height:inputRef.current?.getBoundingClientRect().height || height};}}
           onPointerMove={e=>{if(drag.current)setHeight(clampHeight(drag.current.height+drag.current.y-e.clientY));}}
@@ -421,7 +428,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
           onPointerCancel={()=>{drag.current=null;}}
           onDoubleClick={()=>setHeight(64)}
           onKeyDown={e=>{if(["ArrowUp","ArrowDown","Home","End"].includes(e.key)){e.preventDefault();setHeight(e.key==="Home"?56:e.key==="End"?maxHeight():clampHeight(height+(e.key==="ArrowUp"?20:-20)));}}} />
-        {mention && !disabled && <div className="mention-picker" id="mention-picker" role="listbox" aria-label="选择要提及的成员">
+        {mention && !disabled && <div className="mention-picker" ref={mentionPicker} id="mention-picker" role="listbox" aria-label="选择要提及的成员">
           <div className="mention-heading">提及会话中的成员 {!touch && <small>↑↓ 选择 · Enter 确认</small>}</div>
           {full ? <p className="mention-empty">{MENTIONS_FULL_TEXT}</p> : !matches.length && <p className="mention-empty">没有匹配的成员</p>}
           {matches.map((id,i)=><button key={id} id={`mention-${id}`} role="option" aria-selected={i===selected} type="button" onMouseDown={e=>e.preventDefault()} onClick={()=>chooseMention(id)}>

@@ -858,7 +858,10 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .reason svg { flex: none; margin-top: 3px; }
 
 .quick-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 22px 0; }
-.composer { position: relative; flex-shrink: 0; border-top: 1px solid var(--line); padding: 3px 22px 8px; }
+/* The footer is never taller than what the chat has under its header (a rotated phone with the keyboard up leaves ~190px; the editor drawn tall, a staged
+   photo and the tools need more): it shrinks to it, the message list having given up its room first, and scrolls what does not fit (fix round 1 of
+   fix-kbd3, review #3). Its pickers are fixed above their anchors so that this scroller never cuts them (ui/abovePlacement.js). */
+.composer { position: relative; flex-shrink: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; border-top: 1px solid var(--line); padding: 3px 22px 8px; }
 .composer-resize { position: absolute; height: 8px; top: -4px; left: 10px; right: 10px; cursor: ns-resize; touch-action: none; z-index: 5; border-radius: 6px; }
 .composer-resize::after { content: ""; position: absolute; top: 3px; left: 0; right: 0; height: 2px; border-radius: 3px; background: var(--purple); opacity: 0; }
 .composer-resize:focus-visible::after { opacity: .65; }
@@ -921,8 +924,12 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .mention .sr-only { user-select: none; }
 .btn.send { height: 48px; min-width: 86px; font-size: 17px; border-radius: 12px; }
 .composer-hint { margin-top: 4px; font-size: 12px; color: var(--ink-2); }
-.emoji-picker, .mention-picker { position: absolute; z-index: 45; bottom: calc(100% + 8px); left: 0; background: #fcfaff; border: 1px solid var(--line-strong); box-shadow: 0 10px 30px #41347524; border-radius: 14px; padding: 10px; }
-.emoji-picker { width: min(300px, calc(100vw - 100px)); }
+/* Fixed, placed by ui/abovePlacement.js: its bottom 8px above its anchor, at most as high as the room between the chat's header and the anchor
+   (`--above-room`), scrolling inside past that. */
+.emoji-picker, .mention-picker { position: fixed; z-index: 45; top: 0; left: 0; background: #fcfaff; border: 1px solid var(--line-strong); box-shadow: 0 10px 30px #41347524; border-radius: 14px; padding: 10px; }
+.emoji-picker { width: min(300px, calc(100vw - 100px)); max-height: var(--above-room, none); overflow-y: auto; display: flex; flex-direction: column; }
+.emoji-picker > * { flex: none; }
+.emoji-picker > .emoji-grid { flex: 0 1 auto; min-height: 0; }
 .emoji-heading { display: flex; align-items: center; justify-content: space-between; font-size: 14px; }
 .emoji-heading .icon-btn { width: 24px; height: 24px; }
 .emoji-tabs { display: flex; gap: 4px; padding: 6px 0; }
@@ -932,7 +939,7 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .emoji-grid button { border: 0; background: transparent; border-radius: 8px; font-size: 24px; min-height: 36px; padding: 3px; }
 .emoji-grid button:focus-visible { background: var(--purple-soft); }
 @media (hover: hover) { .emoji-grid button:hover { background: var(--purple-soft); } }
-.mention-picker { width: min(340px,100%); max-height: min(300px,36dvh); overflow-y: auto; scrollbar-width: thin; scrollbar-color: #b6a7e4 transparent; padding: 6px; }
+.mention-picker { width: min(340px, var(--above-width, 100%)); max-height: min(300px, 36dvh, var(--above-room, 300px)); overflow-y: auto; scrollbar-width: thin; scrollbar-color: #b6a7e4 transparent; padding: 6px; }
 .mention-heading { padding: 4px 6px 7px; font-size: 12px; color: var(--ink-2); }
 .mention-heading small { display: block; font-size: 11px; color: var(--ink-3); }
 .mention-picker button { display: flex; align-items: center; gap: 9px; width: 100%; padding: 6px; border: 0; border-radius: 8px; background: transparent; text-align: left; }
