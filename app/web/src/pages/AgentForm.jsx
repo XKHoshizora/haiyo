@@ -182,6 +182,49 @@ function ceilingOf(state, choice, level) {
   return typeof state.othersOwnKeyPoints === "string" ? ownKeyText(state.othersOwnKeyPoints) : null;
 }
 
+/**
+ * The submit button while something an Agent needs is still empty (`missing`, in the form's order): one, by name
+ * (「还差一样：模型」), or all of them (「还差：名称、模型」).
+ */
+export const missingText = (missing) => (missing.length === 1 ? `还差一样：${missing[0]}` : `还差：${missing.join("、")}`);
+
+/** Under 下面的可以先空着: who will ask about what is left empty — the Agent by its name as typed, 「Agent」 before it has one. */
+export const laterLine = (name) => `留空的，${name ? name : "Agent "}会在聊天里问你。`;
+
+/**
+ * The note at the end of the create form: where it replies, and what it can do — what a reply is offered (the service's
+ * tools/index.ts `toolSpecs`: its conversations' messages, the files sent there; the web search only while the site offers
+ * it and 联网搜索 is on).
+ */
+export const createdNote = (webOffered) =>
+  `创建后会生成一个你和 Agent 的专属会话，Agent 会在那里回复你；你也可以把 Agent 拉进你所在的群。Agent 能查找聊天记录、读会话里收到的文件${webOffered ? "，打开联网搜索时还能上网搜索" : ""}，但不能运行程序，也不能操作你的电脑。`;
+
+/**
+ * The first block of the form (名称, 账号名, 模型): a tinted card, the page's anchor. With a `title` it is a region named by
+ * it (the create form); without, the same card, unheaded (the edit form).
+ */
+function FirstBlock({ title, children }) {
+  const id = useId();
+  if (!title) return <div className="form-first">{children}</div>;
+  return (
+    <section className="form-first" aria-labelledby={id}>
+      <h3 id={id}>{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+/** One group of the settings that may stay empty: a region named by its short heading. */
+function FormGroup({ title, children }) {
+  const id = useId();
+  return (
+    <section className="form-group" aria-labelledby={id}>
+      <h4 id={id}>{title}</h4>
+      {children}
+    </section>
+  );
+}
+
 /** A setting as it would be stored (the text fields trimmed, points as sent), to compare with the record's. */
 const storedValue = (setting, f) => {
   if (setting === "persona") return personaOf(f.persona);
@@ -316,14 +359,10 @@ export function AgentForm({ agent = null }) {
   const shown = (key) => (touched ? errors[key] : "");
   const handleError = shown("handle") || (refusal?.code === "handle_taken" ? refusal.text : "");
 
-  const blockReason =
-    sources.status === "loading"
-      ? "正在读取可用的模型…"
-      : choice
-        ? ""
-        : sources.nothing
-          ? "还没有可用的模型，需要先添加模型供应商"
-          : "请先选择一个模型，否则不会回复";
+  // What keeps the form from being sent that is not a field left empty (said beside the buttons, as before).
+  const blockReason = sources.status === "loading" ? "正在读取可用的模型…" : !choice && sources.nothing ? "还没有可用的模型，需要先添加模型供应商" : "";
+  // The three things an Agent needs, still empty: the submit button says them (`missingText`) until none is.
+  const missing = [!name && "名称", !agent && !f.handle.trim() && "账号名", !choice && "模型"].filter(Boolean);
   const canDraft = !errors.name && !errors.intro && !errors.field && Boolean(choice) && !choice.stale;
 
   /** A setting chosen (a Select's value) or typed (`set`: an input's change). */
@@ -495,7 +534,7 @@ export function AgentForm({ agent = null }) {
 
   const submit = async (event) => {
     event.preventDefault();
-    if (busy !== null || blockReason) return;
+    if (busy !== null || blockReason || missing.length > 0) return;
     setTouched(true);
     setRefusal(null);
     if (invalid) {
@@ -512,6 +551,9 @@ export function AgentForm({ agent = null }) {
     const body = { name };
     if (intro) body.intro = intro;
     if (field) body.field = field;
+    // How I want to be addressed (when it is one the Agent could take): the persona drafted calls me so. (The model only
+    // writes the draft: it is not part of it.)
+    if (ownerAppellation && !errors.ownerAppellation) body.ownerAppellation = ownerAppellation;
     body.model = choice.model;
     const res = await run("draft", () => settled(actions.draftPersona(body)), () => "");
     if (!res.ok) {
@@ -551,137 +593,145 @@ export function AgentForm({ agent = null }) {
       </header>
       <form ref={formRef} className="page-body form" onSubmit={submit} noValidate>
         {changedElsewhere && <Notice tone="warn">这个 Agent 的配置刚刚在别处有改动，保存会用你这里的内容覆盖你改过的几项。</Notice>}
-        <div className="field">
-          <span className="field-label">头像</span>
+        {/* The three things an Agent needs: the page's anchor. Headed 先定这三样 only where it is made (nothing is "first" when editing). */}
+        <FirstBlock title={editing ? null : "先定这三样"}>
+          <Field label="名称" error={shown("name")}>
+            <input value={f.name} onChange={setName} autoComplete="off" placeholder="例如：我的美食助手" />
+          </Field>
           {agent ? (
-            /* The Agent exists: the dialog's 保存 stores the avatar at once, by itself; the form's own 保存 sends only its fields.
-               While that save is under way the picker does not open: it ends by leaving the page, and would take the dialog with it. */
-            <AvatarEditor id={agent.id} upload={(file) => settled(actions.uploadAgentAvatar(agent.id, file))} errorText={refusalText} disabled={busy !== null} />
-          ) : (
-            /* Not created yet: nothing can be stored, so the crop is held until 创建. */
-            <AvatarEditor id={null} onPick={pickAvatar} disabled={busy !== null} />
-          )}
-        </div>
-        <Field label="名称" error={shown("name")}>
-          <input value={f.name} onChange={setName} autoComplete="off" placeholder="例如：我的美食助手" />
-        </Field>
-        {agent ? (
-          <div className="field">
-            <span className="field-label">账号名</span>
-            <p className="readonly"><Lock size={14} aria-hidden="true" /> {agent.handle}（名字部分创建后不可修改，前面跟随你的账号名）</p>
-          </div>
-        ) : (
-          <Field label="账号名" hint="2 到 24 位小写字母、数字或下划线，接在你的账号名后面，创建后不可修改" error={handleError}>
-            <NamePartInput prefix={`${state.account?.handle ?? ""}.`} value={f.handle} onChange={setHandle} autoComplete="off" autoCapitalize="none" spellCheck={false} />
-          </Field>
-        )}
-        <div className="field">
-          <span className="field-label">主人</span>
-          <p className="readonly"><Lock size={14} aria-hidden="true" /> 你（不可修改）</p>
-        </div>
-        <Field label="简介" error={shown("intro")}>
-          <input value={f.intro} onChange={set("intro")} autoComplete="off" placeholder="一句话介绍这个 Agent 能做什么" />
-        </Field>
-        <Field label="擅长领域" error={shown("field")}>
-          <input value={f.field} onChange={set("field")} autoComplete="off" placeholder="例如：旅行规划" />
-        </Field>
-        <ModelPicker
-          sources={sources}
-          options={options}
-          value={f.model}
-          onChange={setModel}
-          focus={state.nav.agentFocus === "model"}
-          onFocused={() => dispatch({ type: "nav", patch: { agentFocus: null } })}
-        />
-        {choice && levels.length > 1 && (
-          <Field label="思考程度" hint="思考越多，回复越慢，用量也越多。">
-            <Select
-              value={reasoning}
-              onChange={setValue("reasoning")}
-              listLabel="思考程度"
-              options={LEVELS.filter(([id]) => levels.includes(id)).map(([id, label]) => ({ value: id, label }))}
-            />
-          </Field>
-        )}
-        <div className={`field ${personaError ? "field-error" : ""}`}>
-          <label htmlFor={personaId}>人格文档</label>
-          <textarea
-            id={personaId}
-            rows={10}
-            value={f.persona}
-            onChange={setPersona}
-            readOnly={busy === "draft"}
-            aria-invalid={personaError ? true : undefined}
-            aria-describedby={describedBy}
-          />
-          <div className="member-actions">
-            <Btn small disabled={!canDraft || busy !== null} reason="填写名称并选择模型后可以起草" onClick={askDraft}>
-              {busy === "draft" ? "起草中…" : "帮我起草"}
-            </Btn>
-            <span id={`${personaId}-count`} className="field-hint">{chars(persona)} / {PERSONA_MAX}</span>
-          </div>
-          {personaError && <p id={`${personaId}-error`} className="field-msg" role="alert">{personaError}</p>}
-          {draftNote?.error && <p id={`${personaId}-draft`} className="field-msg" role="alert">{draftNote.error}</p>}
-          {draftNote?.done && <p className="field-hint" role="status">{agent ? "已填入起草的内容，保存后才会生效。" : "已填入起草的内容，创建后才会生效。"}</p>}
-          <p id={`${personaId}-hint`} className="field-hint">
-            决定 Agent 是谁、怎么说话、擅长什么。只影响回复的方式，不授予任何权限。{!canDraft && "填写名称并选择模型后，可以帮你起草。"}留空时，会先在会话里问你几个问题。
-          </p>
-        </div>
-        <Field label="私聊回复方式" hint="“点名”就是在消息里 @ 这个 Agent。">
-          <Select value={f.replyMode} onChange={setValue("replyMode")} listLabel="私聊回复方式" options={REPLY_MODES.map(([id, label]) => ({ value: id, label }))} />
-        </Field>
-        <Field label={groupMentionsQuestion(agent?.name ?? null)} hint="被叫到时会在群里回复，费用算你的。">
-          <Select value={f.groupMentions} onChange={setValue("groupMentions")} listLabel={groupMentionsQuestion(agent?.name ?? null)} options={GROUP_MENTIONS.map(([id, label]) => ({ value: id, label }))} />
-        </Field>
-        <Field
-          label="一次接话最多花费（点）"
-          hint={CHAIN_HINTS[webOffered ? "web" : "off"]}
-          error={shown("chainBudget")}
-        >
-          {budgetBox("chainBudget")}
-        </Field>
-        {thinks && (
-          <Field label={OTHERS_LEVEL_LABEL} hint={levelHint(othersReasoning)}>
-            <Select value={othersReasoning} onChange={setValue("othersReasoning")} listLabel={OTHERS_LEVEL_LABEL} options={levelOptions} />
-          </Field>
-        )}
-        {(proactiveOffered || proactiveOffOnly) && (
-          <>
             <div className="field">
-              <Switch checked={f.proactive} onChange={setProactive} label="主动参与群聊" hint={proactiveOffered ? PROACTIVE_HELPER : PROACTIVE_LOST} hintClass="field-hint" />
+              <span className="field-label">账号名</span>
+              <p className="readonly"><Lock size={14} aria-hidden="true" /> {agent.handle}（名字部分创建后不可修改，前面跟随你的账号名）</p>
             </div>
-            {proactiveAsked && (
-              <>
-                <Field label="话多话少">
-                  <Select value={f.proactiveLevel} onChange={setValue("proactiveLevel")} listLabel="话多话少" options={PROACTIVE_LEVELS.map(([id, label]) => ({ value: id, label }))} />
-                </Field>
-                {thinks && (
-                  <Field label={PROACTIVE_LEVEL_LABEL} hint={levelHint(proactiveReasoning)}>
-                    <Select value={proactiveReasoning} onChange={setValue("proactiveReasoning")} listLabel={PROACTIVE_LEVEL_LABEL} options={levelOptions} />
-                  </Field>
-                )}
-              </>
-            )}
-          </>
-        )}
-        <div className="field">
-          <Switch checked={f.whisperElsewhere} onChange={setSwitch("whisperElsewhere")} label={ELSEWHERE_LABEL} hint={ELSEWHERE_HELPER} hintClass="field-hint" />
+          ) : (
+            <Field label="账号名" hint="2 到 24 位小写字母、数字或下划线，接在你的账号名后面，创建后不可修改" error={handleError}>
+              <NamePartInput prefix={`${state.account?.handle ?? ""}.`} value={f.handle} onChange={setHandle} autoComplete="off" autoCapitalize="none" spellCheck={false} />
+            </Field>
+          )}
+          <ModelPicker
+            sources={sources}
+            options={options}
+            value={f.model}
+            onChange={setModel}
+            focus={state.nav.agentFocus === "model"}
+            onFocused={() => dispatch({ type: "nav", patch: { agentFocus: null } })}
+          />
+        </FirstBlock>
+        <div className="form-later">
+          <h3>下面的可以先空着</h3>
+          <p className="field-hint">{laterLine(name)}</p>
         </div>
-        {webOffered && (
+        <FormGroup title="它是谁">
           <div className="field">
-            <Switch checked={f.webSearch} onChange={setSwitch("webSearch")} label={WEB_LABEL} hint={webHelper(state.webSearchPoints)} hintClass="field-hint" />
+            <span className="field-label">头像</span>
+            {agent ? (
+              /* The Agent exists: the dialog's 保存 stores the avatar at once, by itself; the form's own 保存 sends only its fields.
+                 While that save is under way the picker does not open: it ends by leaving the page, and would take the dialog with it. */
+              <AvatarEditor id={agent.id} upload={(file) => settled(actions.uploadAgentAvatar(agent.id, file))} errorText={refusalText} disabled={busy !== null} />
+            ) : (
+              /* Not created yet: nothing can be stored, so the crop is held until 创建. */
+              <AvatarEditor id={null} onPick={pickAvatar} disabled={busy !== null} />
+            )}
           </div>
-        )}
-        <fieldset className="form-section">
-          <legend>称呼</legend>
           <Field label={agent ? `${agent.name}怎么称呼你` : "怎么称呼你"} hint="最多 20 个字。只影响怎么叫你，不影响谁是主人。" error={shown("ownerAppellation")}>
             <input value={f.ownerAppellation} onChange={set("ownerAppellation")} autoComplete="off" placeholder="留空就用你的名字" />
           </Field>
           {/* An Agent must exist to name others for it. */}
           {agent && <AgentAppellations agent={agent} />}
-        </fieldset>
-        <fieldset className="form-section">
-          <legend>记忆</legend>
+          <Field label="简介" error={shown("intro")}>
+            <input value={f.intro} onChange={set("intro")} autoComplete="off" placeholder="一句话介绍这个 Agent 能做什么" />
+          </Field>
+          <Field label="擅长领域" error={shown("field")}>
+            <input value={f.field} onChange={set("field")} autoComplete="off" placeholder="例如：旅行规划" />
+          </Field>
+          <div className={`field ${personaError ? "field-error" : ""}`}>
+            <label htmlFor={personaId}>人格文档</label>
+            <textarea
+              id={personaId}
+              rows={10}
+              value={f.persona}
+              onChange={setPersona}
+              readOnly={busy === "draft"}
+              aria-invalid={personaError ? true : undefined}
+              aria-describedby={describedBy}
+            />
+            <div className="member-actions">
+              <Btn small disabled={!canDraft || busy !== null} reason="填写名称并选择模型后可以起草" onClick={askDraft}>
+                {busy === "draft" ? "起草中…" : "帮我起草"}
+              </Btn>
+              <span id={`${personaId}-count`} className="field-hint">{chars(persona)} / {PERSONA_MAX}</span>
+            </div>
+            {personaError && <p id={`${personaId}-error`} className="field-msg" role="alert">{personaError}</p>}
+            {draftNote?.error && <p id={`${personaId}-draft`} className="field-msg" role="alert">{draftNote.error}</p>}
+            {draftNote?.done && <p className="field-hint" role="status">{agent ? "已填入起草的内容，保存后才会生效。" : "已填入起草的内容，创建后才会生效。"}</p>}
+            <p id={`${personaId}-hint`} className="field-hint">
+              决定 Agent 是谁、怎么说话、擅长什么。只影响回复的方式，不授予任何权限。{!canDraft && "填写名称并选择模型后，可以帮你起草。"}留空时，会先在会话里问你几个问题。
+            </p>
+          </div>
+        </FormGroup>
+        <FormGroup title="怎么回复">
+          {choice && levels.length > 1 && (
+            <Field label="思考程度" hint="思考越多，回复越慢，用量也越多。">
+              <Select
+                value={reasoning}
+                onChange={setValue("reasoning")}
+                listLabel="思考程度"
+                options={LEVELS.filter(([id]) => levels.includes(id)).map(([id, label]) => ({ value: id, label }))}
+              />
+            </Field>
+          )}
+          {thinks && (
+            <Field label={OTHERS_LEVEL_LABEL} hint={levelHint(othersReasoning)}>
+              <Select value={othersReasoning} onChange={setValue("othersReasoning")} listLabel={OTHERS_LEVEL_LABEL} options={levelOptions} />
+            </Field>
+          )}
+          <Field label="私聊回复方式" hint="“点名”就是在消息里 @ 这个 Agent。">
+            <Select value={f.replyMode} onChange={setValue("replyMode")} listLabel="私聊回复方式" options={REPLY_MODES.map(([id, label]) => ({ value: id, label }))} />
+          </Field>
+        </FormGroup>
+        <FormGroup title="在群里">
+          <Field label={groupMentionsQuestion(agent?.name ?? null)} hint="被叫到时会在群里回复，费用算你的。">
+            <Select value={f.groupMentions} onChange={setValue("groupMentions")} listLabel={groupMentionsQuestion(agent?.name ?? null)} options={GROUP_MENTIONS.map(([id, label]) => ({ value: id, label }))} />
+          </Field>
+          <Field
+            label="一次接话最多花费（点）"
+            hint={CHAIN_HINTS[webOffered ? "web" : "off"]}
+            error={shown("chainBudget")}
+          >
+            {budgetBox("chainBudget")}
+          </Field>
+          {(proactiveOffered || proactiveOffOnly) && (
+            <>
+              <div className="field">
+                <Switch checked={f.proactive} onChange={setProactive} label="主动参与群聊" hint={proactiveOffered ? PROACTIVE_HELPER : PROACTIVE_LOST} hintClass="field-hint" />
+              </div>
+              {proactiveAsked && (
+                <>
+                  <Field label="话多话少">
+                    <Select value={f.proactiveLevel} onChange={setValue("proactiveLevel")} listLabel="话多话少" options={PROACTIVE_LEVELS.map(([id, label]) => ({ value: id, label }))} />
+                  </Field>
+                  {thinks && (
+                    <Field label={PROACTIVE_LEVEL_LABEL} hint={levelHint(proactiveReasoning)}>
+                      <Select value={proactiveReasoning} onChange={setValue("proactiveReasoning")} listLabel={PROACTIVE_LEVEL_LABEL} options={levelOptions} />
+                    </Field>
+                  )}
+                </>
+              )}
+            </>
+          )}
+          <div className="field">
+            <Switch checked={f.whisperElsewhere} onChange={setSwitch("whisperElsewhere")} label={ELSEWHERE_LABEL} hint={ELSEWHERE_HELPER} hintClass="field-hint" />
+          </div>
+        </FormGroup>
+        {/* The abilities it may use (only those the site offers: with none, no group). */}
+        {webOffered && (
+          <FormGroup title="能做的事">
+            <div className="field">
+              <Switch checked={f.webSearch} onChange={setSwitch("webSearch")} label={WEB_LABEL} hint={webHelper(state.webSearchPoints)} hintClass="field-hint" />
+            </div>
+          </FormGroup>
+        )}
+        <FormGroup title="记忆">
           <div className="field">
             <Switch checked={f.memory} onChange={setMemory} label="记忆" hint={MEMORY_HELPER} hintClass="field-hint" />
           </div>
@@ -721,18 +771,14 @@ export function AgentForm({ agent = null }) {
               </div>
             ))}
           </fieldset>
-        </fieldset>
-        <Notice tone="info">
-          {agent
-            ? "修改从下一次回复起生效。"
-            : "创建后会生成一个你和 Agent 的专属会话。Agent 没有工具、文件或电脑权限，会在专属会话里回复你；你也可以把 Agent 拉进你所在的群。"}
-        </Notice>
+        </FormGroup>
+        <Notice tone="info">{agent ? "修改从下一次回复起生效。" : createdNote(webOffered)}</Notice>
         {refusal && refusal.code !== "handle_taken" && <Notice tone="warn">{limitText}</Notice>}
         <div className="form-actions">
           <Reason>{blockReason}</Reason>
           <Btn onClick={back}>取消</Btn>
-          <Btn variant="primary" type="submit" disabled={Boolean(blockReason) || busy !== null} reason={blockReason}>
-            {busy === "save" ? (agent ? "保存中…" : "创建中…") : agent ? "保存" : "创建 Agent"}
+          <Btn variant="primary" type="submit" disabled={Boolean(blockReason) || missing.length > 0 || busy !== null} reason={blockReason}>
+            {busy === "save" ? (agent ? "保存中…" : "创建中…") : !blockReason && missing.length > 0 ? missingText(missing) : agent ? "保存" : "创建 Agent"}
           </Btn>
         </div>
       </form>
