@@ -60,15 +60,12 @@ export function sheetFrameFor(vv, windowHeight, natural = null) {
 }
 
 /**
- * The app's own frame (the shell, `.app`) for the visible part `vv`: the keyboard's frame (`frameFor`) when the page is not zoomed, `null` otherwise. On iOS the
- * keyboard shrinks the visual viewport and not the layout one, so a shell `100dvh` high runs on under the keyboard, and Safari pans the visible part down to the
- * focused field — the shell's first row, the chat's header, leaves the screen. Fixed to the visible part instead (its top at `offsetTop`, its height the
- * visible height), the header stays its first row and the message list, the one scroller between header and composer, is what gets shorter. `keyboard`:
- * the visible part is shorter than the window — the keyboard took that height, however far the browser panned what is left (panned by the whole keyboard,
- * the visible part's bottom is the window's bottom, and it is still the keyboard's top edge, where no home indicator stands). No platform is singled out:
- * where the layout viewport itself shrinks (Android Chrome with `interactive-widget=resizes-content`, or a Chrome older than 108) and on a desktop the
- * visible part is the whole window, `null`, the stylesheet's size; where only the visual viewport shrinks (iOS, and Android Chrome's default
- * `resizes-visual`, which has the same defect) the shell is framed. A pinch zoom is the person's own: never undone by a counter-scale of the whole app (`null` too).
+ * The app's own frame (the shell, `.app`) for the visible part `vv` while a field OTHER than the chat's composer has the focus (the composer's is
+ * `composerFrameFor`, ui/composerKeyboard.js): the keyboard's frame (`frameFor`) when the page is not zoomed, `null` otherwise. On iOS the keyboard shrinks
+ * the visual viewport and not the layout one, and Safari pans the visible part down to the focused field; fixed to the visible part (its top at `offsetTop`,
+ * its height the visible height) the shell's first row stays on screen. `keyboard`: the visible part is shorter than the window (no home indicator stands on
+ * the keyboard's top edge). Where the layout viewport itself shrinks and on a desktop the visible part is the whole window: `null`, the stylesheet's size.
+ * A pinch zoom is the person's own: never undone by a counter-scale of the whole app (`null` too).
  */
 export function screenFrameFor(vv, windowHeight) {
   if (!vv || Math.abs(vv.scale - 1) >= 0.01) return null;
@@ -77,15 +74,90 @@ export function screenFrameFor(vv, windowHeight) {
   return { ...frame, keyboard: vv.height < windowHeight - 1 };
 }
 
+// ───────── the chat composer and the on-screen keyboard (design 3, fix-kbd3-design.md; the controller is ui/composerKeyboard.js)
+// The keyboard never scrolls the document: the shell keeps `top: 0` and only its HEIGHT follows the visual viewport's; `offsetTop` positions nothing.
+
+/** Where the lifted composer's top goes: this fraction of the visible height down (the design's "~1/3"). */
+export const LIFT_TOP = 1 / 3;
+/**
+ * …and its bottom no lower than this fraction (a box drawn tall, up to 360px, is lifted further): WebKit reveals the caret, which is at the box's end on the
+ * opening tap, and the keyboard (336pt of an 874pt iPhone, more with the candidate bar) never reaches the visible part's upper half.
+ */
+export const LIFT_BOTTOM = 1 / 2;
+/**
+ * A change of a viewport's height smaller than this is not a keyboard (Safari's toolbar collapsing is ~50–80px; the smallest on-screen keyboard, a
+ * hardware keyboard's shortcut bar aside, is well over 200px): a cycle that changed less is left unclassified.
+ */
+export const KEYBOARD_MIN_PX = 120;
+
+/**
+ * How far up (px, ≥ 0) the composer's box `{top, height}` (layout coordinates) is translated for the opening tap so that it lies in the part the keyboard
+ * will not cover (`visualHeight`, the visible height now): its top at LIFT_TOP of it, its bottom no lower than LIFT_BOTTOM, never above the top. 0: it is
+ * there already (no lift).
+ */
+export function liftOffset(box, visualHeight) {
+  const target = Math.max(0, Math.min(visualHeight * LIFT_TOP, visualHeight * LIFT_BOTTOM - box.height));
+  return Math.max(0, Math.round(box.top - target));
+}
+
+/**
+ * Whether the chat drops its bottom safe-area padding (the home indicator's 34pt): the visible part is shorter than the layout viewport (the keyboard's top edge
+ * is the shell's bottom), or the layout viewport itself shrank since the composer took the focus (a web view or a browser sized to the keyboard).
+ */
+export function paddingDropped(visualHeight, layoutHeight, layoutAtFocus) {
+  return visualHeight < layoutHeight - 1 || (layoutAtFocus > 0 && layoutHeight < layoutAtFocus - 1);
+}
+
+/**
+ * The shell's frame while the chat's composer has the focus: `top: 0` always, its height the visible height. Where the layout viewport is the visible part
+ * (it resizes itself, a desktop, no keyboard) nothing is framed — the stylesheet's `100dvh` is that height already — and only the padding rule may speak
+ * (`{keyboard: true}`). `null` without a visual viewport, on a pinch-zoomed page, or when there is nothing to change.
+ */
+export function composerFrameFor(vv, layoutHeight, layoutAtFocus) {
+  if (!vv || Math.abs(vv.scale - 1) >= 0.01) return null;
+  const keyboard = paddingDropped(vv.height, layoutHeight, layoutAtFocus);
+  if (!(vv.height < layoutHeight - 1)) return keyboard ? { keyboard } : null;
+  const round = (n) => Math.round(n * 100) / 100;
+  return { position: "fixed", inset: "auto", left: 0, top: 0, width: round(vv.width), height: round(vv.height), keyboard };
+}
+
+/**
+ * What one keyboard cycle of the composer (focus to focus gone) showed: `"layout"` the layout viewport shrank by a keyboard (a web view sized to it, Android's
+ * `resizes-content`), `"visual"` only the visual one did (iOS, Android's default `resizes-visual`), `null` nothing a keyboard does (a hardware or floating
+ * keyboard, a desktop) or nothing comparable (the page was zoomed, or rotated: the window's width changed). `cycle`: `{layoutAtFocus, minLayout,
+ * visualAtFocus, minVisual, zoomed, rotated}`.
+ */
+export function keyboardCycleOf(cycle) {
+  if (!cycle || cycle.zoomed || cycle.rotated) return null;
+  if (cycle.layoutAtFocus - cycle.minLayout >= KEYBOARD_MIN_PX) return "layout";
+  if (cycle.visualAtFocus - cycle.minVisual >= KEYBOARD_MIN_PX) return "visual";
+  return null;
+}
+
 const LAYER_PROPERTIES = ["position", "inset", "left", "top", "width", "height", "transform", "transformOrigin"];
+
+/**
+ * Writes `style` (a frame of the functions above, or `null`) on `el` unless it is `written` (the key returned by the last write): the properties it has, the
+ * others cleared; `data-frame` while it places the element, `data-keyboard` while it says `keyboard`. Returns the key written.
+ */
+export function writeFrame(el, style, written = null) {
+  const key = style ? JSON.stringify(style) : "";
+  if (key === written) return written;
+  for (const prop of LAYER_PROPERTIES) el.style[prop] = style && prop in style ? (typeof style[prop] === "number" ? `${style[prop]}px` : style[prop]) : "";
+  if (style?.position) el.setAttribute("data-frame", "");
+  else el.removeAttribute("data-frame");
+  if (style?.keyboard) el.setAttribute("data-keyboard", "");
+  else el.removeAttribute("data-keyboard");
+  return key;
+}
 
 /**
  * Keeps the element `ref` points at on the visible part: its style is written directly at each visual-viewport `resize` and `scroll` (not through
  * React state: a state update per scroll event renders a frame late on iOS, where the viewport moves while the person drags), `data-frame` marks it
  * while it differs from the window (`data-keyboard` too while the style says `keyboard`), and the properties go again when the visible part is the
- * whole window. `styleFor(vv, windowHeight)`: the style — `layerStyleFor` for a layer, `screenFrameFor` for the app's shell. The events of a frame
- * (the visual viewport's resize and scroll come in pairs, the window's own too) are gathered into one write just before the next paint, and a frame
- * equal to the one written is not written again.
+ * whole window. `styleFor(vv, windowHeight)`: the style (`layerStyleFor` for a layer; the app's shell has its own hook, ui/composerKeyboard.js
+ * `useShellFrame`). The events of a frame (the visual viewport's resize and scroll come in pairs, the window's own too) are gathered into one write just
+ * before the next paint, and a frame equal to the one written is not written again (`writeFrame`).
  */
 export function useVisibleLayer(ref, styleFor = layerStyleFor) {
   useEffect(() => {
@@ -97,15 +169,7 @@ export function useVisibleLayer(ref, styleFor = layerStyleFor) {
       pending = 0;
       const el = ref.current;
       if (!el) return;
-      const style = styleFor(vv, window.innerHeight);
-      const key = style ? JSON.stringify(style) : "";
-      if (key === written) return;
-      written = key;
-      for (const prop of LAYER_PROPERTIES) el.style[prop] = style && prop in style ? (typeof style[prop] === "number" ? `${style[prop]}px` : style[prop]) : "";
-      if (style) el.setAttribute("data-frame", "");
-      else el.removeAttribute("data-frame");
-      if (style?.keyboard) el.setAttribute("data-keyboard", "");
-      else el.removeAttribute("data-keyboard");
+      written = writeFrame(el, styleFor(vv, window.innerHeight), written);
     };
     const schedule = () => {
       if (!pending) pending = requestAnimationFrame(apply);
