@@ -462,8 +462,9 @@ async function storedAnswer(deps: AskToolDeps, run: Run, row: StoredRow): Promis
     // R-a: a first contact is answered as such on a retry too.
     return record?.reason === "first_contact" ? { state: row.outcome, handles, reason: "first_contact" } : { state: row.outcome, handles };
   }
-  if (row.outcome === "not_named") {
-    // An errand asked of a person (person.ts): answered `person` again, the friend's Agents of its record rendered now.
+  if (row.outcome === "not_named" && deps.config.errands.crossOwner) {
+    // An errand asked of a person (person.ts): answered `person` again, the friend's Agents of its record rendered now (cross-owner errands
+    // off since: plain `not_named`, as a fresh ask answers then).
     const record = await readRecord(deps.db, row.id);
     if (record?.reason === "person") return personAnswer(deps, run, { among: record.asked.map((a) => a.id) });
   }
@@ -725,7 +726,7 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
   for (let attempt = 1; ; attempt++) switch (d.outcome) {
     case "veto": {
       // A veto made only by a named friend's `@handle` (a person with no Agent in the circle), with no Agent key read: a person.
-      const friends = reading.keys.length === 0 ? await friendsNamed(deps.db, run.ownerId, reading.folded) : [];
+      const friends = config.errands.crossOwner && reading.keys.length === 0 ? await friendsNamed(deps.db, run.ownerId, reading.folded) : [];
       const person = vetoIsFriends(reading, friends) ? await asPerson(friends) : null;
       if (person !== null) return person;
       return keep({ state: "not_named", reason: "veto" }, { reason: "veto", strong: null, asked: [], mapped: [], keys: [] });
@@ -738,7 +739,8 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
       );
       // (The peer is kept as the instruction's `matched_id`: a retry answers it again.)
       if (peer.rows[0]) return keep({ state: "in_thread", peer: peer.rows[0].handle }, { reason: "none", strong: null, asked: [], mapped: [], keys: [] }, peer.rows[0].id);
-      const person = await asPerson(await friendsNamed(deps.db, run.ownerId, reading.folded));
+      // Cross-owner errands off: no friend is looked up, the answer stays `not_named` (as for a selected Agent of another owner).
+      const person = config.errands.crossOwner ? await asPerson(await friendsNamed(deps.db, run.ownerId, reading.folded)) : null;
       if (person !== null) return person;
       return keep({ state: "not_named", reason: "none" }, { reason: "none", strong: null, asked: [], mapped: [], keys: [] });
     }

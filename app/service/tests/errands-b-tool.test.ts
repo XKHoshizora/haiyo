@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAgentPort, type DbAgentPort } from "../src/agents/port-impl.ts";
 import { ASK_RULES } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
-import { ASK_AGENT, ASK_MATERIAL, ASK_NOTES } from "../src/agents/tools/ask.ts";
+import { ASK_AGENT, ASK_MATERIAL, ASK_NOTES, askSpec } from "../src/agents/tools/ask.ts";
 import { createToolbox, SEARCH_WEB } from "../src/agents/tools/index.ts";
 import type { WebEngine, WebResult } from "../src/agents/tools/web/engine.ts";
 import type { Config } from "../src/config.ts";
@@ -147,6 +147,16 @@ describe("ask_agent in a reply's rounds", () => {
     expect(asked.map((a) => [a.agentId, a.ownerId, a.conversationId])).toEqual([[agent.id, owner.id, own]]);
     expect(Object.keys(asked[0]!).sort()).toEqual(["agentId", "conversationId", "ownerId", "runId"]);
     expect(resultOf(gateway.calls[1]!, ASK_AGENT)).toEqual({ about: ASK_MATERIAL, state: "started", note: ASK_NOTES.started });
+  });
+
+  it("when to call it (user test 2026-12-04, fix round 1): an explicit request by the owner to contact a NAMED recipient, Agent or not known to be one — the system answers which", () => {
+    expect(askSpec.description).toBe(
+      "主人在这条消息里明确让你去找一个点了名的对象说一件事、转告或商量时用：对方是另一个 Agent，或者你看不出对方是 Agent 还是人，都可以用，系统会答复是哪种。不需要参数：找谁、说什么，由系统从主人亲手写的话里读出来。结果里的 state 是这次的状态，note 是它的意思。",
+    );
+    expect(ASK_RULES[0]).toBe(
+      "还有一个工具 ask_agent：只有主人在这条消息里明确让你去找一个点了名的对象说一件事、转告或商量时才用——对方是另一个 Agent（别人的，或主人自己的另一个），或者你看不出对方是 Agent 还是人，都可以用，系统会答复是哪种；主人没这样要求、或者没说找谁时不要用。",
+    );
+    for (const text of [askSpec.description, ASK_RULES[0]]) for (const must of ["明确让你", "点了名", "看不出对方是 Agent 还是人", "系统会答复"]) expect([must, text.includes(must)]).toEqual([must, true]);
   });
 
   it("every state has its own fixed note; none calls an Agent 「它」 or holds an exclamation mark", () => {

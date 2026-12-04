@@ -148,13 +148,26 @@ describe("an errand asked of a person", () => {
     expect(persons()).toEqual([{ metric: "errand_ask_person", listed: 3 }]);
   });
 
-  test("a friend whose only Agent is hidden: none listed; with cross-owner errands off: none listed", async () => {
+  test("a friend whose only Agent is hidden: person, none listed", async () => {
     await befriend(app, a, zhou);
     const hidden = await agentOf(zhou, "zs", "周的秘书");
     await db.query("update agents set contact_policy = 'none' where principal_id = $1", [hidden.id]);
     expect((await turn(ASKED)).got).toEqual({ state: "person", handles: [] });
-    await db.query("update agents set contact_policy = 'contacts' where principal_id = $1", [hidden.id]);
-    expect((await turn(`${ASKED}呀`, config({ crossOwner: false }))).got).toEqual({ state: "person", handles: [] });
+  });
+
+  test("cross-owner errands off: no friend looked up, not_named — by name and by @handle; a stored person replayed with the switch off since: not_named", async () => {
+    await befriend(app, a, zhou);
+    await agentOf(zhou, "za", "周的助手");
+    await db.query("update principals set name_changed_at = now() - interval '30 days'");
+    const off = config({ crossOwner: false });
+    expect((await turn(ASKED, off)).got.state).toBe("not_named");
+    expect((await turn(`帮我问问 @${zhou.handle} 去不去`, off)).got.state).toBe("not_named");
+    expect(persons()).toHaveLength(0);
+    const { runId, got } = await turn(`${ASKED}呀`);
+    expect(got.state).toBe("person");
+    const seqs = (await db.query<{ s: string[] }>("select call_seqs::text[] as s from agent_runs where id = $1", [runId])).rows[0]!.s.map(Number);
+    const again = await run(seqs);
+    expect((await tool(off)({ runId: again, agentId: x.id, ownerId: a.id, conversationId: x.own })).state).toBe("not_named");
   });
 
   test("the stored outcome answers a retry: the same state and handles, one instruction, nothing judged", async () => {
@@ -185,7 +198,8 @@ describe("an errand asked of a person", () => {
     const scope = { id: runId, agentId: x.id, ownerId: a.id, conversationId: x.own, roundsWithResults: 0 } as unknown as RunScope;
     const shown = (await askAgentTool({ ...errandsNotBuilt, ask: tool() }, scope)).output;
     expect(shown).toEqual({ about: ASK_MATERIAL, state: "person", note: ASK_NOTES.person, handles: [helper.handle] });
-    for (const bad of ["没认出", "没能认出", "@账号", "账号是", "它", "！", "!"]) expect([bad, ASK_NOTES.person.includes(bad)]).toEqual([bad, false]);
-    for (const must of ["好友", "一个人", "不是 Agent", "还不能", "handles", "写好", "自己发"]) expect([must, ASK_NOTES.person.includes(must)]).toEqual([must, true]);
+    // Number-neutral (fix round 1): the accounts belong to the friend(s) mentioned, never to one 「这位」 friend; the owner is asked which one.
+    for (const bad of ["没认出", "没能认出", "@账号", "账号是", "它", "这位", "！", "!"]) expect([bad, ASK_NOTES.person.includes(bad)]).toEqual([bad, false]);
+    for (const must of ["好友", "不是 Agent", "还不能替主人联系一个人", "handles", "属于主人提到的好友", "想找哪一个", "写好", "自己发"]) expect([must, ASK_NOTES.person.includes(must)]).toEqual([must, true]);
   });
 });
