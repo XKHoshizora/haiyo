@@ -11,7 +11,7 @@ import { endThread } from "../src/errands/opening.ts";
 import { sweep, type SweepDeps } from "../src/errands/sweep.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { refuseRun, seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { refuseFinal, refuseRun, seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
@@ -522,10 +522,10 @@ describe("fix round 1 #9: A's closing counted consistently on delivery and crash
         });
       } else if (how === "points") {
         await db.tx((t) => stopByLimit(t, s.errand.id, "points", LIFTED));
-        await db.query("update errand_owed set refused_at = now(), tries = 1 where errand_id = $1", [s.errand.id]);
+        await refuseFinal(db, s.errand.id);
       } else if (how === "end_by_b") {
         expect(await endThread({ db, config: app.deps.config, log, built: LIFTED }, s.errand.id, b.id)).toBe("ended");
-        await db.query("update errand_owed set refused_at = now(), tries = 1 where errand_id = $1", [s.errand.id]);
+        await refuseFinal(db, s.errand.id);
       } else {
         await db.tx(async (t) => {
           await addReport(t, { errandId: s.errand.id, side: "initiator", kind: "final", text: "（总结）" });

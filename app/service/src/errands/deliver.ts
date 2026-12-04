@@ -115,34 +115,21 @@ const CLOSING: ReadonlySet<string> = new Set<LineCode>([
   "stopped_b",
 ]);
 
-/** The `errand_marks` key prefix of every `finalFailedKey` (`CLOSING_HELD` spells it out). */
-export const FINAL_FAILED = "errand-final-failed:";
-/**
- * S6 fix round 1 #8: `errand_marks` key — side `side`'s final of errand `errandId` was given up after its one retry (its runs died: a
- * technical failure, never the owner's allowance, so no refusal is recorded): its closing line is released (`CLOSING_HELD`) and the sweep
- * tries no more (sweep.ts `deadFinals`).
- */
-export const finalFailedKey = (errandId: string, side: Side): string => `${FINAL_FAILED}${errandId}:${side}`;
-
 /**
  * SQL, a condition of `deliver`'s statement on delivery `d` (with `m2Wire` only; `$3` the `CLOSING` codes): not a closing line whose side's
- * final is still to come. A line's side is its Agent's (X: the initiator's, Y: the target's). It is held while that side has no final report
- * and no refused final, AND its final is owed (unrefused) or a final run of that Agent exists for the errand (the obligation taken by its
- * queueing) — S4 K3: whatever that run's status, so a run that ended with neither a report nor a recorded refusal (failed, cancelled) still
- * holds the line: it is released only once a final or a refusal exists for that obligation. A final never owed and never run (a thread that
- * never opened, a same-owner thread's one final) holds nothing. Released by the `deliver` after the report's commit (or the refusal's), and
- * by the sweep — and (S6 fix round 1 #8) once that side's final was given up after its one retry, a technical failure (`finalFailedKey`).
+ * final is still to come. A line's side is its Agent's (X: the initiator's, Y: the target's). I3 step 3 (design I3-3): what holds it is that
+ * side's FINAL OBLIGATION ROW (`errand_obligations`, which a run's queueing does not take and a told refusal does not remove) — held while
+ * the row stands neither written (no final report of that side) nor refused (`refused_at`). A final never owed (a thread that never opened,
+ * a same-owner thread's one final) holds nothing. A final whose runs died is R's to refuse and tell (engine.ts `reportEnded`: owed again
+ * once, then refused with its line) — the one retry count; the refusal releases the line. Released by the `deliver` after the report's
+ * commit (or the refusal's), and by the sweep.
  */
 const CLOSING_HELD = `
           and not (d.kind = 'line' and d.code = any($3::text[]) and exists (
                 select 1 from errands e, lateral (select case when d.agent_id = e.initiator_id then 'initiator' else 'target' end as side) w
                  where e.id = d.errand_id
                    and not exists (select 1 from errand_reports p where p.errand_id = e.id and p.side = w.side and p.kind = 'final')
-                   and not exists (select 1 from errand_owed o where o.errand_id = e.id and o.side = w.side and o.kind = 'final' and o.refused_at is not null)
-                   and not exists (select 1 from errand_marks k where k.key = '${FINAL_FAILED}' || e.id::text || ':' || w.side)
-                   and (exists (select 1 from errand_owed o where o.errand_id = e.id and o.side = w.side and o.kind = 'final')
-                        or exists (select 1 from agent_runs r where r.errand_id = e.id and r.agent_id = d.agent_id and r.errand_step = 'report'
-                                     and r.errand_report = 'final'))))`;
+                   and exists (select 1 from errand_obligations o where o.errand_id = e.id and o.side = w.side and o.kind = 'final' and o.refused_at is null)))`;
 
 /** A delivery's `client_txn`: `errand:<id>:<kind>:<code>:<n>` (v2 §3.5), unique per sender and conversation. */
 export const deliveryTxn = (d: { errandId: string; kind: DeliveryKind; code: string; n: number }): string => `errand:${d.errandId}:${d.kind}:${d.code}:${d.n}`;
@@ -891,14 +878,27 @@ interface M2Facts {
   end_report: boolean;
 }
 
-/** SQL: one side's summary state on errand `e` (D12): a refused final owed, and whether a final report run of that side's Agent is active. */
-const summarySql = (side: Side): string => {
+/**
+ * SQL: one side's summary state on errand `e` as its card shows it (D12; I3 step 3, design I3-3 — THE decision, read by the card and by
+ * the press, limits.ts `summaryPress` through `summaryState`): null once that side's final report is written (the button goes with the
+ * report — also one written by the owner's paid retry, whose obligation row stays refused) or while its final is merely owed; with its
+ * final obligation refused (`errand_obligations`: told or still to be told — the view of what is owed drops a refusal once it is told)
+ * `running` while a final report run of that side's Agent is active, else `refused` (the button).
+ */
+export const summarySql = (side: Side): string => {
   const agent = side === "initiator" ? "e.initiator_id" : "e.target_id";
-  return `case when exists (select 1 from errand_owed o where o.errand_id = e.id and o.side = '${side}' and o.kind = 'final' and o.refused_at is not null)
+  return `case when exists (select 1 from errand_reports p where p.errand_id = e.id and p.side = '${side}' and p.kind = 'final') then null
+            when exists (select 1 from errand_obligations o where o.errand_id = e.id and o.side = '${side}' and o.kind = 'final' and o.refused_at is not null)
             then case when exists (select 1 from agent_runs r where r.errand_id = e.id and r.agent_id = ${agent} and r.errand_step = 'report'
                                      and r.errand_report = 'final' and r.status in ('queued', 'running'))
                       then 'running' else 'refused' end end`;
 };
+
+/** `side`'s summary state on errand `errandId` now (`summarySql`: the card's own decision), for the press. */
+export async function summaryState(q: Queryable, errandId: string, side: Side): Promise<"refused" | "running" | null> {
+  const { rows } = await q.query<{ s: "refused" | "running" | null }>(`select ${summarySql(side)} as s from errands e where e.id = $1`, [errandId]);
+  return rows[0]?.s ?? null;
+}
 
 /**
  * SQL: the select-list item `m2` of the cards' statement, with `m2Wire` only (the statement as shipped is milestone 1's text). `consulting`

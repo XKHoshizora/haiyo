@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { ensureSocial } from "../../src/conversations/store.ts";
-import type { Queryable, Tx } from "../../src/db.ts";
-import { refuseReport } from "../../src/errands/engine.ts";
+import type { Db, Queryable, Tx } from "../../src/db.ts";
+import { refuseReport, refuseReports } from "../../src/errands/engine.ts";
 import { lockErrand, owedSql, readErrand } from "../../src/errands/store.ts";
 import type { ErrandRow, ErrandState, Owed, Side } from "../../src/errands/types.ts";
 import type { Actor } from "./actors.ts";
@@ -105,4 +105,27 @@ export async function refuseRun(t: Tx, runId: string): Promise<boolean> {
   if (!e) return false;
   await refuseReport(t, e, { id: runId, report: run.report, side: run.side });
   return true;
+}
+
+/**
+ * I3 step 3: `sides`' finals of errand `errandId` refused as production records a refusal — on the obligation row, TOLD with its side's
+ * line (engine.ts `refuseReports`; migration 082 admits no bare `refused_at`). Only finals that are owed, unless `create` (then a side
+ * that owes none is first made to owe it at the frozen endpoint, else 0).
+ */
+export async function refuseFinal(db: Db, errandId: string, sides: readonly Side[] = ["initiator", "target"], o: { create?: boolean } = {}): Promise<void> {
+  await db.tx(async (t) => {
+    const e = await lockErrand(t, errandId);
+    if (!e) throw new Error("refuseFinal: no errand");
+    for (const side of sides) {
+      if (o.create) {
+        await t.query(
+          `insert into errand_owed (errand_id, side, kind, revision, upto_seq)
+           select e.id, $2, 'final', e.revision, coalesce(e.end_seq, 0) from errands e
+            where e.id = $1 and not exists (select 1 from errand_obligations x where x.errand_id = e.id and x.side = $2 and x.kind = 'final')`,
+          [errandId, side],
+        );
+      }
+      await refuseReports(t, e, undefined, side);
+    }
+  });
 }

@@ -7,7 +7,7 @@ import type { Db, Tx } from "../db.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../messages/model.ts";
 import { BUILT, clampParams, extensionsBuilt, heldBackSql, queueClamp, type Built, type QueueClamp } from "./basis.ts";
 import { endDeferred, lockForEnding } from "./deferred.ts";
-import { closeOpenedErrand, deliverPending, endingCounted, FINAL_FAILED, finalFailedKey, isEndingLine, m2Wire, republishCards, type DeliverDeps, type TargetLineCode } from "./deliver.ts";
+import { closeOpenedErrand, deliverPending, endingCounted, isEndingLine, m2Wire, republishCards, type DeliverDeps, type TargetLineCode } from "./deliver.ts";
 import { DERIVES_LATER, refuseReports, reportsBuilt, settleAtPost } from "./engine.ts";
 import { endLostExtension, EXTENSION_RETRY, recoverExtension } from "./extension.ts";
 import { CONSULTS_LIMIT } from "./route.ts";
@@ -135,7 +135,6 @@ export async function sweep(deps: SweepDeps): Promise<Swept> {
         // so the owners see it) — both before the owed runs below.
         await step(() => stagedExtensions(deps, swept));
         await step(() => deadExtensions(deps, swept));
-        await step(() => deadFinals(deps, swept));
       }
       await step(() => owedRuns(deps, swept));
       await step(() => dueHolds(deps, now, swept));
@@ -397,62 +396,10 @@ async function deadExtensions(deps: SweepDeps, swept: Swept): Promise<void> {
   }
 }
 
-/** `errand_marks` key: side `side`'s final of errand `errandId` was owed again once after its run died (`deadFinals`). */
-const finalRetryKey = (errandId: string, side: Side): string => `${FINAL_RETRY}${errandId}:${side}`;
-const FINAL_RETRY = "errand-final-retry:";
-
 /**
- * SQL (`errands e`, the side `w.side` whose Agent is `w.agent_id`): that side's final was run and died — no report, nothing owed, no run
- * live, and not given up already (deliver.ts `finalFailedKey`).
- */
-const FINAL_DIED = `e.state in ('done', 'ended') and e.end_seq is not null and e.conversation_id is not null
-  and exists (select 1 from agent_runs r where r.errand_id = e.id and r.agent_id = w.agent_id and r.errand_step = 'report' and r.errand_report = 'final')
-  and not exists (select 1 from agent_runs r where r.errand_id = e.id and r.agent_id = w.agent_id and r.errand_step = 'report' and r.errand_report = 'final'
-                    and r.status in ('queued', 'running'))
-  and not exists (select 1 from errand_reports p where p.errand_id = e.id and p.side = w.side and p.kind = 'final')
-  and not exists (select 1 from errand_owed o where o.errand_id = e.id and o.side = w.side and o.kind = 'final')
-  and not exists (select 1 from errand_marks k where k.key = '${FINAL_FAILED}' || e.id::text || ':' || w.side)`;
-const SIDES = `cross join lateral (values ('initiator'::text, e.initiator_id), ('target'::text, e.target_id)) as w (side, agent_id)`;
-
-/**
- * 2c. Milestone 2 (S6 K2; D12), once its wire is built: a final of a `done` or `ended` thread whose run died (failed, cancelled, or ended with
- * neither a report nor a recorded refusal) holds its side's closing line (deliver.ts `CLOSING_HELD`) — under the ending's locks: owed again
- * EXACTLY ONCE at the frozen endpoint (store.ts `oweFinal`) and queued in S when that side's Agent is free there; its second death recorded
- * as a TECHNICAL failure (fix round 1 #8: never a refusal — that would blame the owner's allowance): `finalFailedKey` written, which releases
- * the side's closing line and stops further retries.
- */
-async function deadFinals(deps: SweepDeps, swept: Swept): Promise<void> {
-  const { rows } = await deps.db.query<Head & { side: Side }>(
-    `select e.id, e.conversation_id as "conversationId", e.initiator_id as "initiatorId", e.target_id as "targetId", w.side
-       from errands e ${SIDES} where ${FINAL_DIED} order by e.ended_at nulls last, e.id, w.side`,
-  );
-  for (const h of rows) {
-    let queued: QueuedTurn | null = null;
-    const out = await deps.db.tx(async (t) => {
-      queued = null;
-      const e = await lockForEnding(t, h);
-      if (!e || e.conversationId === null) return null;
-      const still = await t.query(`select 1 from errands e ${SIDES} where e.id = $1 and w.side = $2 and ${FINAL_DIED}`, [e.id, h.side]);
-      if ((still.rowCount ?? 0) === 0) return null;
-      const retry = await t.query("insert into errand_marks (key) values ($1) on conflict (key) do nothing", [finalRetryKey(e.id, h.side)]);
-      if ((retry.rowCount ?? 0) > 0) {
-        if (!(await oweFinal(t, e.id, h.side))) return null;
-        queued = await takeOwed(t, { agentId: h.side === "initiator" ? e.initiatorId : e.targetId, conversationId: e.conversationId }, clampOf(deps));
-        return "recovered" as const;
-      }
-      await t.query("insert into errand_marks (key) values ($1) on conflict (key) do nothing", [finalFailedKey(e.id, h.side)]);
-      return "failed" as const;
-    });
-    if (out === null) continue;
-    count(swept, out);
-    deps.afterCommit?.(h.id, out === "recovered" ? { queued: queued as QueuedTurn | null } : undefined);
-  }
-}
-
-/**
- * 10b. Milestone 2 (S6): the retry/failure records nothing reads any more — an extension's once its errand is no longer open at the revision
- * below it, a final's retry once that side's final is written, refused, or given up (`finalFailedKey`), and a given-up final's mark once its
- * errand is gone. One statement.
+ * 10b. Milestone 2 (S6): the retry records nothing reads any more — an extension's once its errand is no longer open at the revision below
+ * it. (I3 step 3: a final's retries are counted on its obligation and its failed tickets, engine.ts `reportEnded` — no mark of its own;
+ * marks an older build left are swept away here.) One statement.
  */
 async function retryHousekeeping(deps: SweepDeps): Promise<void> {
   await deps.db.query(
@@ -460,14 +407,7 @@ async function retryHousekeeping(deps: SweepDeps): Promise<void> {
       where (starts_with(k.key, '${EXTENSION_RETRY}')
              and not exists (select 1 from errands e where e.id::text = split_part(k.key, ':', 2) and e.state = 'open'
                                and e.revision = split_part(k.key, ':', 3)::int - 1))
-         or (starts_with(k.key, '${FINAL_RETRY}')
-             and not exists (select 1 from errands e where e.id::text = split_part(k.key, ':', 2)
-                               and not exists (select 1 from errand_reports p where p.errand_id = e.id and p.side = split_part(k.key, ':', 3) and p.kind = 'final')
-                               and not exists (select 1 from errand_owed o where o.errand_id = e.id and o.side = split_part(k.key, ':', 3) and o.kind = 'final'
-                                                 and o.refused_at is not null)
-                               and not exists (select 1 from errand_marks f where f.key = '${FINAL_FAILED}' || e.id::text || ':' || split_part(k.key, ':', 3))))
-         or (starts_with(k.key, '${FINAL_FAILED}')
-             and not exists (select 1 from errands e where e.id::text = split_part(k.key, ':', 2)))`,
+         or starts_with(k.key, 'errand-final-retry:') or starts_with(k.key, 'errand-final-failed:')`,
   );
 }
 

@@ -12,7 +12,7 @@ import { maxCostMicro } from "../metering/prices.ts";
 import { lockPots, readParts } from "../metering/wallet.ts";
 import { resolveModel, type Resolved } from "../models/resolve.ts";
 import { BUILT, type Built } from "./basis.ts";
-import { bumpCard, closeOpenedErrand, m2Wire, type TargetLineCode } from "./deliver.ts";
+import { bumpCard, closeOpenedErrand, m2Wire, summaryState, type TargetLineCode } from "./deliver.ts";
 import { cardVersion, endErrand, lockErrand, queueSummary } from "./store.ts";
 import type { EndCause, ErrandRow, LineCode, QueuedTurn, Side } from "./types.ts";
 
@@ -273,13 +273,14 @@ export async function summaryPress(
     // S6 K5 (S5 re-review #8): an eligible press (that side's owner, its final refused, the card's version) that `queueSummary` could not
     // queue because that side's Agent is busy in S with an UNRELATED run is no 404: the retryable 503 `busy` (the button stays; pressed
     // again once the Agent is free it queues). Busy with the final this press queues (pressed again while it runs) stays 404. One statement.
-    const busy = await t.query(
-      `select 1 from errand_owed o where o.errand_id = $1 and o.side = $2 and o.kind = 'final' and o.refused_at is not null
-          and exists (select 1 from agent_runs r where r.agent_id = $3 and r.conversation_id = $4 and r.status in ('queued', 'running')
-                        and not coalesce(r.errand_id = $1 and r.errand_step = 'report' and r.errand_report = 'final', false))`,
-      [e.id, side, agentId, e.conversationId],
-    );
-    if ((busy.rowCount ?? 0) > 0) throw new AppError(503, "busy");
+    // I3 step 3 (design I3-3): eligible is what the card shows as the button (`summaryState` `refused`: the obligation row, told or not).
+    if ((await summaryState(t, e.id, side)) === "refused") {
+      const busy = await t.query(
+        "select 1 from agent_runs r where r.agent_id = $1 and r.conversation_id = $2 and r.status in ('queued', 'running') limit 1",
+        [agentId, e.conversationId],
+      );
+      if ((busy.rowCount ?? 0) > 0) throw new AppError(503, "busy");
+    }
     return null;
   }
   let resolved: Resolved | null = null;

@@ -18,7 +18,7 @@ import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../src/messages/mode
 import type { Resolved } from "../src/models/resolve.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
-import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { refuseFinal, seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
 import { setOwnerLimit } from "./helpers/others.ts";
@@ -441,7 +441,7 @@ describe("S5: a limit that stops the thread (stopByLimit)", () => {
         (r) => r.code,
       );
     expect(await shown()).toEqual([]);
-    await db.query("update errand_owed set refused_at = now(), tries = 1 where errand_id = $1", [s.errand.id]);
+    await refuseFinal(db, s.errand.id);
     await deliver({ db, log: counting, built: LIFTED }, s.errand.id);
     expect(await shown()).toEqual(["peer_stopped", "points_self"]);
     expect(metrics.filter((m) => m.metric === "errand_ended")).toEqual([{ metric: "errand_ended", reason: "unavailable" }]);
@@ -556,7 +556,7 @@ describe("S5: a limit that stops the thread (stopByLimit)", () => {
 async function endedWithRefused(refused: ReadonlyArray<"initiator" | "target">): Promise<SeededErrand> {
   const s = await delivered();
   expect(await endThread({ db, config: app.deps.config, log, built: LIFTED }, s.errand.id, a.id)).toBe("ended");
-  await db.query("update errand_owed set refused_at = now(), tries = 1 where errand_id = $1 and kind = 'final' and side = any($2::text[])", [s.errand.id, refused]);
+  await refuseFinal(db, s.errand.id, refused);
   return s;
 }
 const runsOf = async (errandId: string) =>
@@ -567,8 +567,7 @@ const runsOf = async (errandId: string) =>
 const press = (who: Actor, errandId: string, version: number) => post(who, `/api/errands/${errandId}/summary`, { version });
 
 describe("S5: POST /api/errands/:id/summary (lifted)", () => {
-  // I3 step 1: red since the lanes joined — the closing becomes one system in steps 3–4 (errm2-I3-design.md); the mark goes with the step that turns it.
-  test.fails("A, X's final refused, at the card's version → 200: X's final queued as A's own run to the frozen end; the refusal stands (the button goes with the report); the card's version raised, its push marked, its summary running", async () => {
+  test("A, X's final refused, at the card's version → 200: X's final queued as A's own run to the frozen end; the refusal stands (the button goes with the report); the card's version raised, its push marked, its summary running", async () => {
     const s = await endedWithRefused(["initiator"]);
     const version = await versionOf(s.errand.id);
     expect(await press(a, s.errand.id, version)).toEqual({ status: 200, json: { ok: true } });
@@ -586,15 +585,13 @@ describe("S5: POST /api/errands/:id/summary (lifted)", () => {
     expect(await runsOf(s.errand.id)).toHaveLength(1);
   });
 
-  // I3 step 1: red since the lanes joined — the closing becomes one system in steps 3–4 (errm2-I3-design.md); the mark goes with the step that turns it.
-  test.fails("B, Y's final refused → 200: Y's final queued as B's own run (owner and caller B, lane own), on B's own points", async () => {
+  test("B, Y's final refused → 200: Y's final queued as B's own run (owner and caller B, lane own), on B's own points", async () => {
     const s = await endedWithRefused(["target"]);
     expect(await press(b, s.errand.id, await versionOf(s.errand.id))).toEqual({ status: 200, json: { ok: true } });
     expect(await runsOf(s.errand.id)).toEqual([expect.objectContaining({ agent_id: s.y, owner_id: b.id, caller_id: b.id, lane: "own", status: "queued", errand_report: "final" })]);
   });
 
-  // I3 step 1: red since the lanes joined — the closing becomes one system in steps 3–4 (errm2-I3-design.md); the mark goes with the step that turns it.
-  test.fails("anything else → 404, nothing queued: another side's refused final, a stale version, a stranger, no refused final, an open thread", async () => {
+  test("anything else → 404, nothing queued: another side's refused final, a stale version, a stranger, no refused final, an open thread", async () => {
     const s = await endedWithRefused(["initiator"]);
     const v = await versionOf(s.errand.id);
     expect(await press(b, s.errand.id, v)).toEqual(NOT_FOUND);
@@ -609,8 +606,7 @@ describe("S5: POST /api/errands/:id/summary (lifted)", () => {
     expect(await runsOf(none.errand.id)).toEqual([]);
   });
 
-  // I3 step 1: red since the lanes joined — the closing becomes one system in steps 3–4 (errm2-I3-design.md); the mark goes with the step that turns it.
-  test.fails("A's points cannot pay it now (a paid-tier model, no balance): the app's usual 402 no_quota inline, nothing queued, the refusal and the version as they were", async () => {
+  test("A's points cannot pay it now (a paid-tier model, no balance): the app's usual 402 no_quota inline, nothing queued, the refusal and the version as they were", async () => {
     const s = await endedWithRefused(["initiator"]);
     await db.query("update agents set model_source = 'site', site_model_id = 'thinker', provider_id = null, provider_model = null where principal_id = $1", [s.x]);
     await setBalance(a.id, 0n);
@@ -624,8 +620,7 @@ describe("S5: POST /api/errands/:id/summary (lifted)", () => {
     expect(await versionOf(s.errand.id)).toBe(v);
   });
 
-  // I3 step 1: red since the lanes joined — the closing becomes one system in steps 3–4 (errm2-I3-design.md); the mark goes with the step that turns it.
-  test.fails("S6 K5 (S5 re-review #8): an eligible press while X is busy in S with an UNRELATED run → the retryable 503 busy (never 404), nothing changed; pressed again once X is free → 200, queued", async () => {
+  test("S6 K5 (S5 re-review #8): an eligible press while X is busy in S with an UNRELATED run → the retryable 503 busy (never 404), nothing changed; pressed again once X is free → 200, queued", async () => {
     const s = await endedWithRefused(["initiator"]);
     const other = (
       await db.query<{ id: string }>(
@@ -649,13 +644,12 @@ describe("S5: POST /api/errands/:id/summary (lifted)", () => {
 
   test("fix round 1 #8: an open thread with a refused final row (no frozen endpoint) → 404, nothing queued", async () => {
     const s = await delivered();
-    await db.query("insert into errand_owed (errand_id, side, kind, revision, tries, refused_at) values ($1, 'initiator', 'final', 0, 1, now())", [s.errand.id]);
+    await refuseFinal(db, s.errand.id, ["initiator"], { create: true });
     expect(await press(a, s.errand.id, await versionOf(s.errand.id))).toEqual(NOT_FOUND);
     expect(await runsOf(s.errand.id)).toEqual([]);
   });
 
-  // I3 step 1: red since the lanes joined — the closing becomes one system in steps 3–4 (errm2-I3-design.md); the mark goes with the step that turns it.
-  test.fails("fix round 1 #9: a press waiting on the presser's account across midnight reads the new day's allowance (the clock read under the account lock)", async () => {
+  test("fix round 1 #9: a press waiting on the presser's account across midnight reads the new day's allowance (the clock read under the account lock)", async () => {
     const s = await endedWithRefused(["initiator"]);
     await db.query("update agents set model_source = 'site', site_model_id = 'fast', provider_id = null, provider_model = null where principal_id = $1", [s.x]);
     await setBalance(a.id, 0n);

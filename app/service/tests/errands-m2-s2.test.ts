@@ -11,7 +11,7 @@ import { syncConversation, syncView } from "../src/sync/read.ts";
 import { conversationEntrySchema } from "../src/sync/routes.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { refuseFinal, seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
 
@@ -97,7 +97,7 @@ describe("A's card at milestone 2 (lifted)", () => {
     const s = await delivered();
     const e = s.errand.id;
     await db.tx((t) => endErrand(t, e, "cancelled", { by: a.id }));
-    await db.query("insert into errand_owed (errand_id, side, kind, revision, upto_seq, tries, refused_at) values ($1, 'initiator', 'final', 0, 0, 1, now())", [e]);
+    await refuseFinal(db, e, ["initiator"], { create: true });
     expect((await aCard(s, LIFTED)).summary).toBe("refused");
     expect((await bCard(s, LIFTED)).summary).toBeNull();
     const queued = await db.tx((t) => queueSummary(t, e, "initiator"));
@@ -108,7 +108,7 @@ describe("A's card at milestone 2 (lifted)", () => {
     await db.tx((t) => addReport(t, { errandId: e, side: "initiator", kind: "final", text: "谈到这里" }));
     expect((await aCard(s, LIFTED)).summary).toBeNull();
     // B's: the target's refused final, never the initiator's.
-    await db.query("insert into errand_owed (errand_id, side, kind, revision, upto_seq, tries, refused_at) values ($1, 'target', 'final', 0, 0, 1, now())", [e]);
+    await refuseFinal(db, e, ["target"], { create: true });
     expect((await bCard(s, LIFTED)).summary).toBe("refused");
     expect((await aCard(s, LIFTED)).summary).toBeNull();
   });
@@ -287,7 +287,7 @@ describe("fix round 1, finding 1: a closing line waits for its side's final or i
     expect(await shown(s.own)).toEqual([]);
     // Nothing owed on B's side (a same-owner thread's one final, or one never owed): B's line is not held.
     expect(await shown(s.bOwn)).toEqual(["ended_b"]);
-    await db.query("update errand_owed set refused_at = now() where errand_id = $1 and side = 'initiator'", [e]);
+    await refuseFinal(db, e, ["initiator"]);
     await deliver(deps(LIFTED), e);
     expect(await shown(s.own)).toEqual(["ended_self"]);
   });
