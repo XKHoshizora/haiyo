@@ -23,7 +23,7 @@ import { resolveModel, type Resolved } from "../models/resolve.ts";
 import { ASK_AGENT } from "./tools/ask.ts";
 import { toldHits, toldPassage } from "./tools/elsewhere.ts";
 import { RunRefs } from "./tools/refs.ts";
-import { CONSULT_OWNER, type RunScope } from "./tools/index.ts";
+import { CONSULT_OWNER, SEARCH_WEB, type RunScope } from "./tools/index.ts";
 import { KeyUnreadableError } from "../providers/crypto.ts";
 import { markToolsOff, markToolsOn } from "../providers/store.ts";
 import type { Hub } from "../sync/hub.ts";
@@ -72,9 +72,9 @@ import {
   type Usage,
 } from "./runtime/port.ts";
 import { detectLanguage, type ReplyLanguage } from "./runtime/language.ts";
-import { drawMark, endReportSystemText, EXTENSION_TURN, extensionSystemText, fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, newMark, NO_NOTES, openingSystemText, OWN_WORDS_RULES, passageBudget, REPORT_TURN, reportSystemText, socialSystemText, STEP_TURN, stepSystemText, systemText, systemTokens, type PromptNotes, type SystemText, type ToolsPrompt, type WebPrompt } from "./runtime/prompt.ts";
+import { cleanText, drawMark, endReportSystemText, EXTENSION_TURN, extensionSystemText, fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, newMark, NO_NOTES, openingSystemText, OWN_WORDS_RULES, passageBudget, REPORT_TURN, reportSystemText, socialSystemText, STEP_TURN, stepSystemText, systemText, systemTokens, type PromptNotes, type SystemText, type ToolsPrompt, type WebPrompt } from "./runtime/prompt.ts";
 import { errandSearch, holdSearch as preHoldSearch, SearchRefused, type HeldSearch, type RefusedBy } from "./tools/web/hold.ts";
-import { fuseLine, WEB_NO_MONEY, WEB_UNAVAILABLE, type ErrandGuard, type WebScope } from "./tools/web/tool.ts";
+import { fuseLine, WEB_NO_MONEY, WEB_QUERY_PRIVATE, WEB_UNAVAILABLE, type ErrandGuard, type WebScope } from "./tools/web/tool.ts";
 import {
   actOnTriggered,
   budgetReachedWith,
@@ -2138,7 +2138,8 @@ export class DbAgentPort implements AgentPort {
    * when it is offered) and one fixed turn (`STEP_TURN`); a mark drawn for the post (none of it in the request).
    * Fix round 1, finding 5: X's name and persona and its owner's name are read in the same snapshot; the thread is given WHOLE (D5: from
    * its opening through what the run covers) when that fits, and only what does not fit is made smaller — the thread at half its weight,
-   * with the tool then without — down to weight 1 of it; only then `context_too_small`.
+   * with the tool then without — down to weight 1 of it; only then `context_too_small`. An extension (R7 fix round 1, finding 6) is never
+   * made smaller: its whole thread fits, or it ends `context_too_small` at once.
    */
   private async stepSnapshot(p: StepPending): Promise<{ end: RunEnd } | FirstPlan> {
     const { config, db } = this.deps;
@@ -2208,6 +2209,9 @@ export class DbAgentPort implements AgentPort {
         }
         const loaded = loadedWith(without, 0, mark);
         if (fits(loaded)) return { ...plain, loaded, offer: null, reserved: 0, withoutTools: null, tools: null };
+        // (R7 fix round 1, finding 6 — D7, O3: an extension is given the WHOLE thread or nothing: never a part of it, so it never answers
+        // with an earlier condition silently missing. It ends `context_too_small` — `too_long`, which A reads, X's final still owed.)
+        if (p.extension) return { end: TOO_SMALL };
         // (The whole thread did not fit: half of what it weighed, and so on down to weight 1 — a step is never given no thread at all.)
         const given = Number.isFinite(weight) ? weight : input.thread.reduce((n, m) => n + textWeight(m.text), 0);
         const next = given <= 1 ? null : nextPageWeight(given);
@@ -2677,6 +2681,16 @@ export class DbAgentPort implements AgentPort {
     const rounds = flags.roundsWithResults;
     // An ask may make an errand that owes its opening here: this reply's end takes it (`recordIn`), before what waited.
     if (call.name === ASK_AGENT) flags.asked = true;
+    // R7 fix round 1, finding 3 (D7): an extension's query is held to revision R's guard items too — the verbatim guard its text is held to
+    // (`guardHit`: a 4-digit number or a date of a vault note not yet released, which A's instruction may carry), before the toolbox's own
+    // query guard; a hit is refused in the query guard's words, so the engine is never called. Nothing of it is logged but the count.
+    if (call.name === SEARCH_WEB && flags.errand === "extension" && flags.step !== undefined) {
+      const query = cleanText(typeof (call.input as { query?: unknown } | null)?.query === "string" ? (call.input as { query: string }).query : "");
+      if (guardHit(query, flags.step.items)) {
+        this.deps.log.info({ metric: "web_query_refused" }, "web search: a query was refused before it left the service");
+        return Promise.resolve({ output: { error: WEB_QUERY_PRIVATE } });
+      }
+    }
     const scope: WebScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, mark: flags.mark, shownFrom: flags.tools.shownFrom, ...web, ...(rounds > 0 ? { roundsWithResults: rounds } : {}) };
     if (call.name !== CONSULT_OWNER) return box.run(scope, call, signal);
     // Milestone 2 (R4, carried K1; D4): `consult_owner` answered `noted` — the post's claim counts the consultation once (`RoutedPost`).
