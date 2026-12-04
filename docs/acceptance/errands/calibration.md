@@ -6,6 +6,10 @@
 
 | 门槛 | 值 | 问法 hash |
 |---|---|---|
+| `intentAt` | 0.4 | `ae77da28aa76af0e` |
+| `typedAt` | 0.7 | `711fc2dfee180b9c` |
+| `namedAt` | 0.75 | `b71cd285024df9bd` |
+| `revealsAt` | 0.5 | `dc543c4d45717fc6` |
 
 ## 上限
 

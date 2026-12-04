@@ -699,6 +699,37 @@ describe("calibrate-errands --check", () => {
     writeFileSync(doc, `# x\n\n## 记录的门槛\n\n| 门槛 | 值 | 问法 hash |\n|---|---|---|\n| \`routeReplyAt\` | 0.7 | \`${routeHash}\` |\n`);
     expect(run(root, "--check").status).toBe(0);
   });
+
+  it("reads a threshold default from the `errandsSchema` initializer only — never from the interface or the comment above it", () => {
+    const { root } = checkout();
+    const config = join(root, "app", "service", "src", "config.ts");
+    // config.ts as it stands: a comment naming ERRANDS, the interface, then the schema. The interface's own `routeReplyAt`
+    // comes first in the file and says nothing of a default; the schema's `threshold(0.73)` is what is read.
+    writeFileSync(
+      config,
+      [
+        "/** Errands (托办, `ERRANDS`; README \"Agent social\", Errands): a thread between two owners' Agents. */",
+        "export interface ErrandsConfig {",
+        "  routeReplyAt: number | null;",
+        "  consultsAt: number | null;",
+        "}",
+        "const threshold = (measured: number | null = null) => z.number().min(0).max(1).nullable().default(measured);",
+        "const errandsSchema = z.strictObject({",
+        "  routeReplyAt: threshold(0.73),",
+        "  consultsAt: threshold(),",
+        "}).transform((e) => e);",
+        "",
+      ].join("\n"),
+    );
+    const unrecorded = run(root, "--check");
+    expect(unrecorded.out).toContain("[threshold] config.ts 的 routeReplyAt 默认值是 0.73");
+    expect(unrecorded.out).toContain("（ROUTE，hash ");
+    expect(unrecorded.status).toBe(1);
+    // The real config.ts: its four measured thresholds are read from the schema and compared with calibration.md.
+    const real = run(join(SERVICE, "..", ".."), "--check");
+    expect(real.out, real.out).toContain("[threshold] config.ts 设定了 intentAt, typedAt, namedAt, revealsAt。");
+    expect(real.status, real.out).toBe(0);
+  });
 });
 
 /**

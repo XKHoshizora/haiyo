@@ -789,13 +789,20 @@ function wordingsFileCheck(p) {
   return { skipped: false, errors }
 }
 
-/** The threshold defaults config.ts gives `ERRANDS` (only those that are set: a number), or null when there is no `ERRANDS`. */
+/**
+ * The threshold defaults config.ts gives `ERRANDS` (only those that are set: a number), or null when there is no `ERRANDS`.
+ * Read from the `errandsSchema` initializer alone — from its `=` to the line its object literal closes on — never from the
+ * interface or the comments above it, which name the same keys without a default (`routeReplyAt: number | null;`): the
+ * first match in the file is the interface's, and a threshold set in the schema would go unread.
+ */
 function configThresholds(p) {
   const src = readText(join(p.service, CONFIG_FILE))
   if (src === null) return null
-  const start = src.search(/\berrands\w*Schema\s*=|\bERRANDS\b/)
-  if (start < 0) return null
-  const tail = src.slice(start)
+  const start = /\berrandsSchema\s*=\s*/.exec(src)
+  if (start === null) return null
+  const rest = src.slice(start.index + start[0].length)
+  const end = rest.search(/^}/m)
+  const tail = end < 0 ? rest : rest.slice(0, end)
   const out = {}
   for (const key of Object.keys(THRESHOLD_WORDING)) {
     const m = new RegExp(`\\b${key}\\s*:\\s*([^\\n]*)`).exec(tail)
