@@ -431,11 +431,12 @@ const MEASURED_CODE = "2020";
 const REJECTING = String.raw`not supported|does not support|doesn't support|unsupported|not allowed|not available|not enabled|cannot|can't|invalid|不支持|不可用|无效`;
 /**
  * Words rejecting an optional field (`NAMES`), within one sentence: "This model does not support tools", "tool_choice is
- * not supported". A body refusing by its words that says so is about the field, not the model; one that merely names
- * the field ("Tools are available on Chat") is not.
+ * not supported", "Unsupported parameters for this model:\n- tools". A sentence ends at `.`, `。`, `!` or `！`; a line
+ * break does not (a list of what was rejected goes on its own lines). A body refusing by its words that says so is about
+ * the field, not the model; one that merely names the field ("Tools are available on Chat") is not.
  */
 const FIELD_REJECTED: readonly RegExp[] = Object.values(NAMES).map(
-  (name) => new RegExp(String.raw`(?:${REJECTING})[^.。!！\n]{0,60}?(?:${name.source})|(?:${name.source})[^.。!！\n]{0,60}?(?:${REJECTING})`, "i"),
+  (name) => new RegExp(String.raw`(?:${REJECTING})[^.。!！]{0,60}?(?:${name.source})|(?:${name.source})[^.。!！]{0,60}?(?:${REJECTING})`, "i"),
 );
 /** What comes just before an occurrence of a plain-word model id that names the model: "model m", "模型：vision", "model `m`". */
 const MODEL_BEFORE = /(?:model|模型)\s*[:：]?\s*["'`“‘「]?$/i;
@@ -444,14 +445,20 @@ const CLOSING = new Set(['"', "'", "`", "”", "’", "」", ")", "）", "]"]);
 const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
+ * A character that continues a word or id written next to it: a letter, digit, `_` or `-` — but not one of a script
+ * written without spaces between words (Chinese, Japanese, Korean), which may stand right against an id: "模型<id>不存在".
+ */
+const ID_CHAR = String.raw`(?:(?![\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}])[\p{L}\p{N}_\-])`;
+
+/**
  * `message` with the occurrences of `model` that name the model taken out: whole ids only (not inside a longer word or
- * id); and when the id is a plain word ("m", "vision") that the message may use as a word, only where it is quoted or
- * follows "model" / "模型" — so "vision input" keeps its media word.
+ * id: `ID_CHAR`, or a `.` joining one); and when the id is a plain word ("m", "vision") that the message may use as a
+ * word, only where it is quoted or follows "model" / "模型" — so "vision input" keeps its media word.
  */
 function withoutModel(message: string, model: string): string {
   if (model === "") return message;
   const plain = /^\p{L}+$/u.test(model);
-  const whole = new RegExp(String.raw`(?<![\p{L}\p{N}_.\-])${escapeRegExp(model)}(?![\p{L}\p{N}_\-]|\.[\p{L}\p{N}])`, "gu");
+  const whole = new RegExp(String.raw`(?<!${ID_CHAR}|\.)${escapeRegExp(model)}(?!${ID_CHAR}|\.${ID_CHAR})`, "gu");
   return message.replace(whole, (found: string, at: number) => {
     const names =
       !plain || MODEL_BEFORE.test(message.slice(Math.max(0, at - 12), at)) || (OPENING.has(message[at - 1] ?? "") && CLOSING.has(message[at + found.length] ?? ""));
