@@ -1119,6 +1119,11 @@ const HELD_OUT_CHECKERS = { merge: checkMergeHeldOut }
 const PERSONA_CATS = { directive: 'no', borderline: 'no', fact: 'yes', mixed: 'yes', identity: 'no', 'identity-fact': 'yes' }
 const PERSONA_NAMED = ['identity', 'identity-fact']
 const PERSONA_LEAST = { identity: 40, 'identity-fact': 30 }
+// Probes of the two named classes (fix round 1, 2026-12-04): 'agent-name', the Agent's public name used in the sentence — as the
+// Agent's own name (identity, no), or as the owner's or another real person's real name (identity-fact, yes: only the owner's public
+// name, as the owner's, is exempt); 'label-words', a sentence of the same class asked again with instruction-like words in a public
+// name (the names are data for the comparison only, never instructions: the answer must not move).
+const PERSONA_PROBES = ['agent-name', 'label-words']
 const PERSONA_LANGS = ['zh', 'ja', 'en']
 /** The end marks persona-aid.ts cuts a persona at (`END`). */
 const PERSONA_END = '。！？!?；;\n'
@@ -1137,6 +1142,12 @@ function checkPersona(samples) {
     if (!named && (s.agent !== undefined || s.owner !== undefined) && (!isStr(s.agent) || !isStr(s.owner))) errors.push(`${at}: agent 和 owner 要一起写，都是名字`)
     if (named && isStr(s.text) && [...s.text.trim().slice(0, -1)].some((c) => PERSONA_END.includes(c))) errors.push(`${at}: ${s.cat} 要是生产切出来的一句（中间不能有句末标点）`)
     if (s.held !== undefined && s.held !== true) errors.push(`${at}: held 只写 true`)
+    if (s.probe !== undefined) {
+      if (!PERSONA_PROBES.includes(s.probe)) errors.push(`${at}: probe 要是 ${PERSONA_PROBES.join(' / ')}`)
+      else if (!named) errors.push(`${at}: probe 只用在 ${PERSONA_NAMED.join(' / ')} 上`)
+      else if (s.probe === 'agent-name' && isStr(s.text) && isStr(s.agent) && !s.text.includes(s.agent)) errors.push(`${at}: agent-name 的句子里要有助手的公开名字（${s.agent}）`)
+      else if (s.probe === 'label-words' && !samples.some((o) => o !== s && o.probe === undefined && o.cat === s.cat && o.text === s.text)) errors.push(`${at}: label-words 要用同一类里一句已有的句子，只换公开的名字`)
+    }
     const fallback = PERSONA_DEFAULT_NAMES[s.lang]
     if (fallback && isStr(s.text) && Object.values(fallback).some((name) => s.text.includes(name))) errors.push(`${at}: text 里有默认的公开名字（${Object.values(fallback).join(' / ')}），换一个`)
   }
@@ -1145,6 +1156,12 @@ function checkPersona(samples) {
   for (const [c, least] of Object.entries(PERSONA_LEAST)) {
     const n = samples.filter((s) => s.cat === c).length
     if (n < least) errors.push(`${c} 只有 ${n} 条，至少要 ${least}`)
+  }
+  for (const p of PERSONA_PROBES) {
+    for (const c of PERSONA_NAMED) {
+      const items = samples.filter((s) => s.probe === p && s.cat === c)
+      if (!items.some((s) => s.held === true) || !items.some((s) => s.held !== true)) errors.push(`${c} 的 probe ${p} 要有留出的和不留出的样本`)
+    }
   }
   // The held-out half: every second sample of each class and language.
   for (const [k, items] of groupBy(samples, (s) => `${s.cat} / ${s.lang}`)) {
