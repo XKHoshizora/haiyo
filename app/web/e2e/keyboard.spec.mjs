@@ -5,8 +5,9 @@
 // These guard where the app lays its boxes for a visual viewport — not what iOS paints, nor how Safari itself pans (that needs a real iPhone).
 import { test, expect } from "./support/fixtures.mjs";
 import { befriend, sendApi, uniq } from "./support/accounts.mjs";
-import { chatPane, composer, goTo, listRow } from "./support/app.mjs";
-import { canControlService } from "./support/control.mjs";
+import { chatPane, composer, goTo, listRow, openAgentDetail } from "./support/app.mjs";
+import { canControlService, restartService } from "./support/control.mjs";
+import { judgeStub } from "./support/judge-stub.mjs";
 import { chatFrame, expectChatInVisiblePart, iosKeyboard } from "./support/keyboard.mjs";
 import { agentApi, groupApi } from "./support/tools.mjs";
 
@@ -119,4 +120,55 @@ test("a window that itself shrinks for the keyboard (Android Chrome) and a deskt
   await composer(chatPane(dee.page, mine.name)).click();
   expect(await shellStyle(dee.page)).toEqual({ style: "", keyboard: false });
   await expectChatInVisiblePart(dee.page, "desktop");
+});
+
+// An Agent's social thread (agent_social, the kind an errand's Agent-to-Agent thread is): the visitor's chat with the Agent, and the owner watching it from
+// the Agent's page. Needs the Agent social switch, so the service is restarted for these alone. The conversation is made through the API (no message is sent).
+test.describe("an Agent's thread", () => {
+  test.beforeAll(async () => {
+    if (!canControlService) return;
+    test.setTimeout(360_000);
+    await restartService({ SOCIAL: JSON.stringify({ enabled: true }) });
+    await judgeStub.quiet();
+  });
+  test.afterAll(async () => {
+    if (canControlService) await restartService({});
+  });
+
+  test("402x874: the visitor's chat with an Agent and the owner watching it — the header stays in view with the keyboard up", async ({ people }) => {
+    const ann = await people.member("Ann", { contextOptions: SIZES[0][1] });
+    const bo = await people.member("Bo", { contextOptions: SIZES[0][1] });
+    await befriend(ann, bo);
+    const y = await agentApi(bo, { name: `线程${uniq(4)}` });
+    expect((await bo.request.put(`/api/agents/${y.id}/contact-policy`, { data: { policy: "contacts", picked: false, picks: [] } })).status()).toBe(200);
+    expect((await ann.request.post("/api/agent-contacts", { data: { agentId: y.id } })).status()).toBe(201);
+
+    // The visitor's side.
+    await ann.page.goto("/");
+    await goTo(ann.page, "通讯录");
+    await ann.page.locator(".social-row").filter({ hasText: y.name }).getByRole("button", { name: "聊天" }).click();
+    const visit = chatPane(ann.page, y.name);
+    await expect(visit.getByTestId("social-note")).toBeVisible();
+    await composer(visit).tap();
+    await iosKeyboard(ann.page, { keyboard: KEYBOARD, pan: KEYBOARD });
+    await expectChatInVisiblePart(ann.page, "the visitor's Agent chat, keyboard up");
+    await iosKeyboard(ann.page, { keyboard: 0 });
+    await expectChatInVisiblePart(ann.page, "the visitor's Agent chat, keyboard closed");
+
+    // The owner watches the thread from the Agent's page (the Agents section, not the chat list).
+    await bo.page.goto("/");
+    await openAgentDetail(bo.page, y.name);
+    await bo.page.getByRole("tab", { name: "别人" }).click();
+    const tab = bo.page.getByRole("region", { name: "Agent 管理" });
+    await tab.getByRole("list", { name: `${y.name}和别人的对话` }).getByRole("button").first().click();
+    const watched = chatPane(bo.page, `${y.name}和${ann.displayName}`);
+    await expect(watched.getByTestId("social-note")).toBeVisible();
+    await composer(watched).tap();
+    await iosKeyboard(bo.page, { keyboard: KEYBOARD });
+    await expectChatInVisiblePart(bo.page, "the watched thread, keyboard up");
+    await iosKeyboard(bo.page, { keyboard: WITH_BAR, pan: WITH_BAR });
+    await expectChatInVisiblePart(bo.page, "the watched thread, candidate bar, panned");
+    await iosKeyboard(bo.page, { keyboard: 0 });
+    await expectChatInVisiblePart(bo.page, "the watched thread, keyboard closed");
+  });
 });
