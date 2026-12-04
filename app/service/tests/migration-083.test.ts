@@ -9,8 +9,8 @@ import { SOCIAL_ON } from "./helpers/social.ts";
 
 /**
  * Migration 083 (the owner's decision, 2026-12-05: 「主人是好友，agent 就也得是了」): a new Agent's 「谁可以添加<Agent 名>」 is 「我的好友可以直接添加」
- * (`contacts`, no picks), in the column's default and in `createAgent` alike; every Agent on `ask` moves to it as the owner's press of
- * that option would (applyPolicy: picks replaced by none, no row ended, none created — a waiting request stays waiting). Its Down puts
+ * (`contacts`, no picks), in the column's default and in `createAgent` alike; an Agent on `ask` that nothing tells from the old default
+ * (no picks, not picked, no row ended `narrowed`) moves to it as the owner's press of that option would (applyPolicy: picks replaced by none, no row ended, none created — a waiting request stays waiting). Its Down puts
  * the default back and moves no Agent back. Through the real runner on this database; the last step puts every migration back.
  */
 const { app, db } = useApp({ env: SITE_ENV, config: SOCIAL_ON, agentWorker: false });
@@ -48,7 +48,7 @@ describe("083: an Agent's friends may use it directly", () => {
     expect(DOWN_REMOVES[NAME]).toMatch(/stays/);
   });
 
-  it("Up moves every `ask` Agent to `contacts` with no picks, as the owner's press would: the other policies untouched, no row ended or made, a waiting request (a friend's too) still waiting; Down puts the default back and moves nobody", async () => {
+  it("Up moves an `ask` Agent nothing tells from the old default to `contacts` with no picks, as the owner's press would; an owner's demonstrable `ask` (picks, picked, a row ended narrowed) keeps; the other policies untouched, no row ended or made, a waiting request (a friend's too) still waiting; Down puts the default back and moves nobody", async () => {
     const owner = await signUp(app, "m83_owner");
     const friend = await signUp(app, "m83_friend");
     const stranger = await signUp(app, "m83_stranger");
@@ -58,6 +58,9 @@ describe("083: an Agent's friends may use it directly", () => {
     const withPicks = await agent("m83picks");
     const picked = await agent("m83picked");
     const closed = await agent("m83none");
+    const narrowed = await agent("m83narrowed");
+    const other = await signUp(app, "m83_other");
+    await befriend(app, owner, other);
     try {
       await undoMigration(url, NAME, sure);
       expect(await last()).toBe("081_message_files");
@@ -76,16 +79,26 @@ describe("083: an Agent's friends may use it directly", () => {
         [plain, friend.id, stranger.id],
       );
       await db.query("insert into agent_contacts (agent_id, subject_id, person_id, state, basis) values ($1, $2, $2, 'live', 'approved')", [withPicks, friend.id]);
+      // The owner had friends in on `contacts`, then chose 需要我同意: the friend's row ended `narrowed`.
+      await db.query("update agents set contact_policy = 'ask', contact_picked = false where principal_id = $1", [narrowed]);
+      await db.query("insert into agent_contacts (agent_id, subject_id, person_id, state, end_reason) values ($1, $2, $2, 'ended', 'narrowed')", [narrowed, friend.id]);
       const before = { plain: await rowsOf(plain), withPicks: await rowsOf(withPicks), messages: (await db.query("select count(*)::int n from messages")).rows[0]!.n };
 
       await runMigrations(url, { quiet: true });
       expect(await last()).toBe(NAME);
       expect(await columnDefault()).toBe("'contacts'::text");
-      expect([await policyOf(plain), await policyOf(withPicks), await policyOf(picked)]).toEqual([
+      // Only the `ask` nothing tells from 075's default moves; an `ask` the owner demonstrably wrote (picks saved, `contact_picked`,
+      // a friend's row ended `narrowed` by a switch from `contacts`) keeps, picks and all.
+      expect([await policyOf(plain), await policyOf(withPicks), await policyOf(picked), await policyOf(narrowed)]).toEqual([
         { policy: "contacts", picked: false, picks: 0 },
-        { policy: "contacts", picked: false, picks: 0 },
-        { policy: "contacts", picked: false, picks: 0 },
+        { policy: "ask", picked: false, picks: 1 },
+        { policy: "ask", picked: true, picks: 1 },
+        { policy: "ask", picked: false, picks: 0 },
       ]);
+      // The narrowed Agent's other friend still asks; the narrowed friend's row stays ended.
+      const otherAdd = await app.inject({ method: "POST", url: "/api/agent-contacts", headers: { cookie: other.cookie }, payload: { agentId: narrowed } });
+      expect(otherAdd.json()).toMatchObject({ state: "requested" });
+      expect((await rowsOf(narrowed)).find((r) => r.subject_id === friend.id)).toMatchObject({ state: "ended" });
       expect(await policyOf(closed)).toEqual({ policy: "none", picked: false, picks: 0 });
       expect(await policyOf(contactsPicked)).toEqual({ policy: "contacts", picked: true, picks: 1 });
       // No row ended or made, no conversation opened: both requests still wait for the owner (applyPolicy's widening creates nothing).

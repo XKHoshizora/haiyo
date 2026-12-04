@@ -464,10 +464,10 @@ this (the service is one instance, deployed by hand): the operator keeps it. Rol
 stored. Step 0 changes nothing that exists: a one-file message is read, sent and serialised exactly as before.
 
 **Migration 083 (friends by default).** The default of `agents.contact_policy` becomes `contacts` (「我的好友可以直接添加」, no picks;
-`createAgent` writes the same, `DEFAULT_CONTACT_POLICY`), and every Agent on `ask` moves to it, as its owner's press of that option
-would (`applyPolicy`): its picks replaced by none, no access ended, none created — a request already waiting, a friend's too, still
-waits for the owner. Nothing records whether an owner chose `ask` or left 075's default, so all of them move (the owner accepted
-it: no real users yet). Its Down only puts the default back to `ask`; no Agent moves back. Its number follows 081: **082 is
+`createAgent` writes the same, `DEFAULT_CONTACT_POLICY`), and an Agent on `ask` that nothing tells from 075's default moves to it,
+as its owner's press of that option would (`applyPolicy`): no access ended, none created — a request already waiting, a friend's
+too, still waits for the owner. An `ask` the owner demonstrably wrote keeps: an access ended `narrowed`, `contact_picked` true, or
+saved picks. Any other `ask` cannot be told from the default and moves (the owner accepted it: no real users yet). Its Down only puts the default back to `ask`; no Agent moves back. Its number follows 081: **082 is
 taken by lanes not yet merged**, and the runner refuses a migration that sorts before one already applied ("Not run migration
 082 … is preceding already run migration 083"): merge 082 before 083 is deployed anywhere, or renumber 082 above 083 first.
 
@@ -3387,7 +3387,7 @@ the Agent in their circle by any fragment of a name, among a person's Agents by 
 (`GET /api/principals/search`; `GET /api/principals/lookup`), or open its profile by id from a group or a share link
 (`GET /api/principals/agent-card/:id`) — finding grants nothing: every way ends in `POST /api/agent-contacts` —, are let in by the owner's one setting (「谁可以添加<Agent 名>」:
 `我的好友可以直接添加` by default — every friend of the owner is let in at once, anyone else asks —, `需要我同意`, `不让别人添加`; the
-default was `需要我同意` until migration 083, which moved every Agent on it to the new default: the owner's decision of 2026-12-05), and cost the owner at most their one number a day. Every way access
+default was `需要我同意` until migration 083, which moved every Agent on it whose owner had not demonstrably chosen it to the new default: the owner's decision of 2026-12-05), and cost the owner at most their one number a day. Every way access
 ends stops the work in flight. Two rings: **1a** (access, the conversation, the numbers, the persona aid), which is what the
 routes below are, and **1b** (what a reply to someone else may be shown of its owner's notes, and the owner's view of it: below,
 What a reply could refer to).
