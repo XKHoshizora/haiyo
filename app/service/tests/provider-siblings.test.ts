@@ -5,7 +5,8 @@ import { catalogueModels } from "../src/providers/catalogue.ts";
 import { guardedFetch } from "../src/providers/guard.ts";
 import { hostUnderSuffix, MIN_SUFFIX_LABELS } from "../src/providers/host-suffix.ts";
 import { MAX_SIBLING_REQUESTS, siblingListingUrls, type SiblingTable } from "../src/providers/listing-siblings.ts";
-import { createProviderProbe, PROBE_GUARD, ProviderCallError } from "../src/providers/probe.ts";
+import { makerFamily } from "../src/providers/hints.ts";
+import { createProviderProbe, MAX_OWNED_BY_CHARS, PROBE_GUARD, ProviderCallError } from "../src/providers/probe.ts";
 import type { Resolve } from "../src/providers/guard.ts";
 import { holdsKeyPiece } from "../src/providers/upstream-detail.ts";
 import { createSlots } from "../src/slots.ts";
@@ -304,6 +305,284 @@ describe("listModels with discovery (the probe)", () => {
   it("the guard still decides: a refused address is address_not_allowed before any sibling is built", async () => {
     const err = await failure(createProviderProbe(guardedFetch({ ...PROBE_GUARD, calls: createSlots(8) })).listModels({ protocol: "anthropic", baseUrl: "https://10.0.0.5/apps/anthropic/v1", apiKey: KEY }, { onSibling: () => {} }));
     expect(err.code).toBe("address_not_allowed");
+  });
+});
+
+// --- listEntries: every name with where it was listed (design 2026-12-04-provider-endpoints §5) ------------------------
+
+/** One entry as the owner's gateway lists it: no `supported_endpoint_types`, `owned_by` is all it declares. */
+const gatewayEntry = (id: string, owned_by: string) => ({
+  id,
+  object: "model",
+  created: 1_764_806_400,
+  owned_by,
+  display_name: id,
+  pricing: { input: 1, output: 2 },
+  is_free: false,
+  modalities: ["text"],
+  effective_pricing: { input: 1, output: 2 },
+});
+
+describe("listEntries (the probe): sources and kinds", () => {
+  it("the owner's gateway shape: a list source at the address itself, owned_by kept as given, nothing declared, nothing else of the entry", async () => {
+    stub.answer(byPath({ "/v1/models": (res) => send(res, 200, { object: "list", data: [gatewayEntry("gpt-4o-mini", "openai"), gatewayEntry("claude-sonnet-4-5", "anthropic"), gatewayEntry("x", "custom")] }) }));
+    const entries = await probeWith().listEntries(target("/v1", "openai_chat"));
+    expect(entries).toEqual([
+      { name: "gpt-4o-mini", sources: [{ address: `${origin(stub)}/v1`, kind: "list", ownedBy: "openai" }] },
+      { name: "claude-sonnet-4-5", sources: [{ address: `${origin(stub)}/v1`, kind: "list", ownedBy: "anthropic" }] },
+      { name: "x", sources: [{ address: `${origin(stub)}/v1`, kind: "list", ownedBy: "custom" }] },
+    ]);
+    expect(seen()).toEqual(["GET /v1/models"]);
+  });
+
+  it("the New API convention: supported_endpoint_types is read and mapped; other values are ignored, an empty result declares nothing", async () => {
+    const data = [
+      { id: "claude-sonnet-4-5", owned_by: "anthropic", supported_endpoint_types: ["anthropic", "openai"] },
+      { id: "o3-pro", owned_by: "openai", supported_endpoint_types: ["openai-response"] },
+      { id: "img", owned_by: "openai", supported_endpoint_types: ["image-generation", "jina-rerank"] },
+      { id: "odd", supported_endpoint_types: "openai" },
+    ];
+    stub.answer(byPath({ "/v1/models": (res) => send(res, 200, { data }) }));
+    const entries = await probeWith().listEntries(target("/v1", "openai_chat"));
+    const at = `${origin(stub)}/v1`;
+    expect(entries).toEqual([
+      { name: "claude-sonnet-4-5", sources: [{ address: at, kind: "list", declared: ["openai_chat", "anthropic"], ownedBy: "anthropic" }] },
+      { name: "o3-pro", sources: [{ address: at, kind: "list", declared: ["openai_responses"], ownedBy: "openai" }] },
+      { name: "img", sources: [{ address: at, kind: "list", ownedBy: "openai" }] },
+      { name: "odd", sources: [{ address: at, kind: "list" }] },
+    ]);
+  });
+
+  it("the Gemini form: models[].name without models/, a list source at the address", async () => {
+    stub.answer(byPath({ "/v1beta/models": (res) => send(res, 200, { models: [{ name: "models/gemini-2.0-flash" }, { name: "models/gemini-2.5-pro" }] }) }));
+    const entries = await probeWith().listEntries({ protocol: "gemini", baseUrl: `${origin(stub)}/v1beta`, apiKey: KEY });
+    expect(entries.map((e) => [e.name, e.sources])).toEqual([
+      ["gemini-2.0-flash", [{ address: `${origin(stub)}/v1beta`, kind: "list" }]],
+      ["gemini-2.5-pro", [{ address: `${origin(stub)}/v1beta`, kind: "list" }]],
+    ]);
+    expect(stub.requests[0]!.headers["x-goog-api-key"]).toBe(KEY);
+  });
+
+  it("not offered, with discovery: a sibling source at the sibling's listing URL, read in the OpenAI form", async () => {
+    stub.answer(byPath({ "/compatible-mode/v1/models": (res) => send(res, 200, { data: [{ id: "qwen-max", owned_by: "system", supported_endpoint_types: ["openai"] }] }) }));
+    const entries = await probeWith(loopbackTable(["/compatible-mode/v1/models"])).listEntries(target("/apps/anthropic/v1", "openai_chat"), { discover: true });
+    expect(entries).toEqual([{ name: "qwen-max", sources: [{ address: `${origin(stub)}/compatible-mode/v1/models`, kind: "sibling", declared: ["openai_chat"], ownedBy: "system" }] }]);
+    expect(seen()).toEqual(["GET /apps/anthropic/v1/models", "GET /compatible-mode/v1/models"]);
+    expect(stub.requests[1]!.headers.authorization).toBe(`Bearer ${KEY}`);
+  });
+
+  it("without discovery: one request, the address's own failure", async () => {
+    stub.answer(byPath({ "/s/models": (res) => send(res, 200, models("a")) }));
+    const err = await failure(probeWith(loopbackTable(["/s/models"])).listEntries(target("/apps/anthropic/v1")));
+    expect([err.code, err.upstreamStatus, seen()]).toEqual(["provider_unavailable", 404, ["GET /apps/anthropic/v1/models"]]);
+  });
+
+  it("nothing lists at a host the catalogue knows: catalogue sources at the address, declaring nothing; the address's failure is handed over, not thrown", async () => {
+    const probe = createProviderProbe(toStub(guardedFetch({ ...PROBE_GUARD, calls: createSlots(8), allowInsecureLocal: true })), loopbackTable([]));
+    stub.answer(byPath({}));
+    const handed: ProviderCallError[] = [];
+    const entries = await probe.listEntries({ protocol: "openai_chat", baseUrl: "https://api.deepseek.com/v1", apiKey: KEY }, { discover: true, onCatalogue: (f) => void handed.push(f) });
+    expect(entries.map((e) => e.name)).toEqual(catalogueModels("https://api.deepseek.com/v1"));
+    for (const e of entries) expect(e.sources).toEqual([{ address: "https://api.deepseek.com/v1", kind: "catalogue" }]);
+    expect(handed.map((f) => [f.code, f.upstreamStatus])).toEqual([["provider_unavailable", 404]]);
+    // Without discovery the catalogue is not consulted.
+    const err = await failure(probe.listEntries({ protocol: "openai_chat", baseUrl: "https://api.deepseek.com/v1", apiKey: KEY }));
+    expect(err.upstreamStatus).toBe(404);
+  });
+
+  it("the same name twice in one listing: one entry, its declarations together, the first owned_by", async () => {
+    stub.answer(
+      byPath({
+        "/v1/models": (res) =>
+          send(res, 200, {
+            data: [
+              { id: "m", owned_by: "anthropic", supported_endpoint_types: ["anthropic"] },
+              { id: "m", owned_by: "openai", supported_endpoint_types: ["openai"] },
+              { id: " m " },
+            ],
+          }),
+      }),
+    );
+    const entries = await probeWith().listEntries(target("/v1", "openai_chat"));
+    expect(entries).toEqual([{ name: "m", sources: [{ address: `${origin(stub)}/v1`, kind: "list", declared: ["openai_chat", "anthropic"], ownedBy: "anthropic" }] }]);
+  });
+});
+
+describe("listEntries: no piece of the key in anything listed", () => {
+  it("a key piece in owned_by drops owned_by (the entry stays); in the id, the entry; in an endpoint type, that value", async () => {
+    const piece = KEY.slice(8, 16);
+    stub.answer(
+      byPath({
+        "/v1/models": (res) =>
+          send(res, 200, {
+            data: [
+              { id: "a", owned_by: `org-${piece}`, supported_endpoint_types: ["openai"] },
+              { id: `b-${piece}`, owned_by: "openai" },
+              { id: "c", owned_by: "anthropic", supported_endpoint_types: ["anthropic", `x${piece}`, piece.toUpperCase()] },
+              { id: "d", owned_by: piece.toLowerCase() },
+            ],
+          }),
+      }),
+    );
+    const entries = await probeWith().listEntries(target("/v1", "openai_chat"));
+    const at = `${origin(stub)}/v1`;
+    expect(entries).toEqual([
+      { name: "a", sources: [{ address: at, kind: "list", declared: ["openai_chat"] }] },
+      { name: "c", sources: [{ address: at, kind: "list", declared: ["anthropic"], ownedBy: "anthropic" }] },
+      { name: "d", sources: [{ address: at, kind: "list" }] },
+    ]);
+    expect(holdsKeyPiece(JSON.stringify(entries), KEY)).toBe(false);
+  });
+
+  it("the raw id is checked before it is normalised: a piece that only Gemini's models/ prefix completes still drops the entry", async () => {
+    const key = "xxs/qq-9876543210";
+    stub.answer(byPath({ "/v1beta/models": (res) => send(res, 200, { models: [{ name: "models/qq-98" }, { name: "models/ok" }] }) }));
+    // What is left after the prefix holds no piece of the key; the raw name does ("s/qq-9"); the other raw name does not.
+    expect([holdsKeyPiece("qq-98", key), holdsKeyPiece("models/qq-98", key), holdsKeyPiece("models/ok", key)]).toEqual([false, true, false]);
+    const entries = await probeWith().listEntries({ protocol: "gemini", baseUrl: `${origin(stub)}/v1beta`, apiKey: key });
+    expect(entries.map((e) => e.name)).toEqual(["ok"]);
+  });
+
+  it("a sibling's owned_by with a key piece is dropped too", async () => {
+    stub.answer(byPath({ "/s/models": (res) => send(res, 200, { data: [{ id: "q", owned_by: KEY }] }) }));
+    const entries = await probeWith(loopbackTable(["/s/models"])).listEntries(target("/a/v1", "openai_chat"), { discover: true });
+    expect(entries).toEqual([{ name: "q", sources: [{ address: `${origin(stub)}/s/models`, kind: "sibling" }] }]);
+  });
+});
+
+describe("listEntries and listModels: where the key may go, and one signal", () => {
+  it("keyOrigins without the address's origin: address_not_allowed, nothing sent (listModels and test alike)", async () => {
+    stub.answer(byPath({ "/v1/models": (res) => send(res, 200, models("a")) }));
+    const p = { ...target("/v1", "openai_chat"), keyOrigins: [origin(other)] };
+    const probe = probeWith();
+    for (const run of [() => probe.listEntries(p), () => probe.listModels(p), () => probe.test(p), () => probe.listEntries(p, { discover: true })]) {
+      expect((await failure(run())).code).toBe("address_not_allowed");
+    }
+    expect(stub.requests).toEqual([]);
+  });
+
+  it("without keyOrigins the key goes to the address's own origin only, as before: the siblings there pass", async () => {
+    stub.answer(byPath({ "/s/models": (res) => send(res, 200, models("sib")) }));
+    expect(await probeWith(loopbackTable(["/s/models"])).listModels(target("/a/v1"), { onSibling: () => {} })).toEqual(["sib"]);
+    expect(await probeWith(loopbackTable(["/s/models"])).listModels({ ...target("/a/v1"), keyOrigins: [`${origin(stub)}/`] }, { onSibling: () => {} })).toEqual(["sib"]);
+  });
+
+  it("a caller's signal spans the listing and the siblings", async () => {
+    stub.answer((req, res) => {
+      if (req.path === "/s1/models") return; // never answers
+      setTimeout(() => send(res, 404, NOT_SUPPORT), 300);
+    });
+    const started = performance.now();
+    const err = await failure(probeWith(loopbackTable(["/s1/models"])).listEntries(target("/a/v1", "openai_chat"), { discover: true, signal: AbortSignal.timeout(400) }));
+    const took = performance.now() - started;
+    expect([err.code, err.upstreamStatus, took >= 380, took < 650]).toEqual(["provider_unavailable", 404, true, true]);
+    expect(seen()).toEqual(["GET /a/v1/models", "GET /s1/models"]);
+  });
+
+  it("an aborted signal sends nothing", async () => {
+    const err = await failure(probeWith().listEntries(target("/v1", "openai_chat"), { signal: AbortSignal.abort() }));
+    expect(err.code).toBe("provider_unavailable");
+    expect(stub.requests).toEqual([]);
+  });
+});
+
+describe("listing: the review's findings (fix round 1)", () => {
+  it("listModels checks Gemini's raw name before models/ comes off: a piece only the prefix completes drops the name", async () => {
+    const key = "xxs/qq-9876543210";
+    stub.answer(byPath({ "/v1beta/models": (res) => send(res, 200, { models: [{ name: "models/qq-98" }, { name: "models/ok" }] }) }));
+    expect(await probeWith().listModels({ protocol: "gemini", baseUrl: `${origin(stub)}/v1beta`, apiKey: key })).toEqual(["ok"]);
+  });
+
+  it("listEntries without discovery: a 200 with no list in it is the 200 failure, not an empty list (every form); listModels answers [] as ever", async () => {
+    const forms: Array<[string, "openai_chat" | "anthropic" | "gemini"]> = [
+      ["/v1", "openai_chat"],
+      ["/anth/v1", "anthropic"],
+      ["/v1beta", "gemini"],
+    ];
+    for (const [path, protocol] of forms) {
+      stub.reset();
+      stub.answer((_req, res) => send(res, 200, {}));
+      const p = { protocol, baseUrl: `${origin(stub)}${path}`, apiKey: KEY };
+      const err = await failure(probeWith().listEntries(p));
+      expect([protocol, err.code, err.upstreamStatus]).toEqual([protocol, "provider_unavailable", 200]);
+      expect(await probeWith().listModels(p)).toEqual([]);
+    }
+    // An empty list is a list.
+    stub.reset();
+    stub.answer((_req, res) => send(res, 200, { data: [] }));
+    expect(await probeWith().listEntries(target("/v1", "openai_chat"))).toEqual([]);
+  });
+
+  it("a sibling whose every name is dropped (a key piece, no usable name) does not hide a later sibling that lists", async () => {
+    stub.answer(
+      byPath({
+        "/s1/models": (res) => send(res, 200, { data: [{ id: `x-${KEY.slice(4, 12)}` }, { id: "   " }, { id: "a\nb" }] }),
+        "/s2/models": (res) => send(res, 200, models("good")),
+      }),
+    );
+    const entries = await probeWith(loopbackTable(["/s1/models", "/s2/models"])).listEntries(target("/a/v1", "openai_chat"), { discover: true });
+    expect(entries).toEqual([{ name: "good", sources: [{ address: `${origin(stub)}/s2/models`, kind: "sibling" }] }]);
+  });
+
+  it("discovery is for an OpenAI-form listing only: an Anthropic or Gemini address with discover makes its one request", async () => {
+    stub.answer(byPath({ "/s/models": (res) => send(res, 200, models("sib")) }));
+    for (const p of [target("/apps/anthropic/v1"), { protocol: "gemini" as const, baseUrl: `${origin(stub)}/g/v1beta`, apiKey: KEY }]) {
+      stub.reset();
+      stub.answer(byPath({ "/s/models": (res) => send(res, 200, models("sib")) }));
+      const err = await failure(probeWith(loopbackTable(["/s/models"])).listEntries(p, { discover: true }));
+      expect([p.protocol, err.upstreamStatus, stub.requests.length]).toEqual([p.protocol, 404, 1]);
+    }
+    // Responses is the OpenAI form too.
+    stub.reset();
+    stub.answer(byPath({ "/s/models": (res) => send(res, 200, models("sib")) }));
+    const entries = await probeWith(loopbackTable(["/s/models"])).listEntries({ ...target("/r/v1"), protocol: "openai_responses" }, { discover: true });
+    expect(entries.map((e) => e.name)).toEqual(["sib"]);
+  });
+
+  it("cancelled during the siblings: no further sibling, no catalogue, the caller's cancel ends it", async () => {
+    const table: SiblingTable = { rules: [{ hostSuffixes: ["api.deepseek.com"], paths: ["/s1/models", "/s2/models"] }], generic: [] };
+    const probe = createProviderProbe(toStub(guardedFetch({ ...PROBE_GUARD, calls: createSlots(8), allowInsecureLocal: true })), table);
+    stub.answer((req, res) => {
+      if (req.path === "/s1/models") return; // never answers
+      send(res, 404, NOT_SUPPORT);
+    });
+    const handed: ProviderCallError[] = [];
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 200);
+    const outcome = await probe
+      .listEntries({ protocol: "openai_chat", baseUrl: "https://api.deepseek.com/v1", apiKey: KEY }, { discover: true, signal: controller.signal, onCatalogue: (f) => void handed.push(f) })
+      .then((entries) => ({ entries }), (err: unknown) => ({ err }));
+    expect("err" in outcome).toBe(true);
+    expect(handed).toEqual([]);
+    expect(seen()).toEqual(["GET /v1/models", "GET /s1/models"]);
+  });
+
+  it("owned_by: NUL or a lone surrogate is not kept; a valid owner over MAX_OWNED_BY_CHARS is kept, bounded, its family unchanged", async () => {
+    const long = `${"maker-".repeat(30)}😀`;
+    const atBoundary = `${"m".repeat(MAX_OWNED_BY_CHARS - 1)}😀tail`;
+    stub.answer(
+      byPath({
+        "/v1/models": (res) =>
+          send(res, 200, {
+            data: [
+              { id: "nul", owned_by: "open\u0000ai" },
+              { id: "high", owned_by: "openai\uD800" },
+              { id: "low", owned_by: "\uDC00openai" },
+              { id: "long", owned_by: long },
+              { id: "pair", owned_by: atBoundary },
+              { id: "fine", owned_by: "anthropic" },
+            ],
+          }),
+      }),
+    );
+    const entries = await probeWith().listEntries(target("/v1", "openai_chat"));
+    const owner = (name: string) => entries.find((e) => e.name === name)!.sources[0]!.ownedBy;
+    expect([owner("nul"), owner("high"), owner("low"), owner("fine")]).toEqual([undefined, undefined, undefined, "anthropic"]);
+    expect(owner("long")).toBe(long.slice(0, MAX_OWNED_BY_CHARS));
+    expect([makerFamily(owner("long")), makerFamily(long)]).toEqual(["other", "other"]);
+    // A pair the bound would split is left out whole: no lone surrogate is made.
+    expect(owner("pair")).toBe("m".repeat(MAX_OWNED_BY_CHARS - 1));
+    expect(makerFamily(owner("pair"))).toBe("other");
   });
 });
 
