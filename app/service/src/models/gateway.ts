@@ -204,10 +204,11 @@ export interface ModelGateway {
 
 /**
  * The codes a model call fails with: those of a provider call (the address guard's, the provider's refusal, the rest),
- * and `thinking_exhausted`: the model stopped at its output limit having only thought — no answer, though reasoning
- * came or reasoning tokens were reported.
+ * `thinking_exhausted`: the model stopped at its output limit having only thought — no answer, though reasoning came or
+ * reasoning tokens were reported; and `model_refused`: the provider will not serve this model on the interface it was
+ * called through (`interfaceRefusal`) — permanent, never retried, not passing.
  */
-export type ModelErrorCode = ProviderCallCode | "thinking_exhausted";
+export type ModelErrorCode = ProviderCallCode | "thinking_exhausted" | "model_refused";
 
 /**
  * THE rule of a model call that failed for a reason that clears by itself (a transient failure): the provider could not
@@ -229,6 +230,7 @@ const MESSAGES: Readonly<Record<ModelErrorCode, string>> = {
   provider_unavailable: "The model provider could not be reached or did not answer properly.",
   address_not_allowed: "The model provider's address is not allowed.",
   thinking_exhausted: "The model used its whole output limit thinking and gave no answer.",
+  model_refused: "The model provider does not serve this model on the interface it was called through.",
 };
 
 /**
@@ -413,6 +415,74 @@ function refuses(err: unknown, field: OptionalField): boolean {
   }
   return false;
 }
+
+/** The codes that say the model is not served here (design 2026-12-04-provider-endpoints §7). */
+const REFUSAL_CODES: ReadonlySet<string> = new Set(["model_not_supported", "model_not_found", "unsupported_model", "model_not_available"]);
+/** Words that say the model is not served here, read only in a body with no code (§7). */
+const NOT_ON_INTERFACE =
+  /model_not_supported|model_not_found|unsupported_model|无可用渠道|(?:model|模型).{0,120}?(?:not supported|does not support|unsupported|not available|not found|does not exist|only supported|不支持|不存在|不可用)|(?:not supported|does not support|unsupported|不支持).{0,120}?(?:model|模型)/i;
+/** A body that speaks of what was sent (an image, a file…): the request is refused, not the model (§7). */
+const MEDIA_WORDS = /image|vision|pdf|audio|video|file|attachment|图片|文件/i;
+/** Statuses whose meaning is their own, whatever their body says: a key refused, a timeout, too many requests. */
+const OWN_MEANING: ReadonlySet<number> = new Set([401, 403, 408, 429]);
+
+/** What an upstream refusal is, when it is one: by its structured code, or by its text (`text`: the message as read, the model id taken out). */
+type InterfaceRefusal = { status: number; by: "code" } | { status: number; by: "text"; text: string };
+
+const record = (v: unknown): Record<string, unknown> | undefined => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined);
+
+/**
+ * `interfaceRefusal`'s reading (§7), looking through causes for the upstream's answer:
+ * 1. on a 4xx but 401, 403, 408 and 429, structured first: `error.code`, `code` or `error.type` one of `REFUSAL_CODES`
+ *    (the measured bodies carry it in `error.type`; one with `code: "2020"` beside it), or Anthropic's `not_found_error`
+ *    whose message starts `model:` → by code; any other `error.code` / `code` (non-empty) → not;
+ * 2. a body with no code, on 400, 404 or 422: its message (`error.message`, `message`, a string `error`, or a body that is
+ *    not JSON and not HTML), its first `REFUSAL_CHARS`, with the model id taken out, matching `NOT_ON_INTERFACE` and
+ *    neither `TOO_LONG` nor `MEDIA_WORDS` → by text.
+ * Only read here; nothing of the body is kept.
+ */
+function refusalOf(err: unknown, model: string): InterfaceRefusal | null {
+  const seen = new Set<unknown>();
+  let answer: APICallError | undefined;
+  for (let e: unknown = err; e != null && !seen.has(e); e = (e as { cause?: unknown }).cause) {
+    seen.add(e);
+    if (APICallError.isInstance(e)) {
+      answer = e;
+      break;
+    }
+  }
+  const status = answer?.statusCode;
+  if (answer === undefined || status === undefined || status < 400 || status >= 500 || OWN_MEANING.has(status)) return null;
+  const raw = (answer.responseBody ?? "").slice(0, REFUSAL_CHARS);
+  let parsed: Record<string, unknown> | undefined;
+  let isJson = false;
+  try {
+    parsed = record(JSON.parse(answer.responseBody ?? ""));
+    isJson = true;
+  } catch {
+    // not JSON: read as text below
+  }
+  const error = record(parsed?.error);
+  const codes = [error?.code, parsed?.code].flatMap((c) => ((typeof c === "string" && c !== "") || typeof c === "number" ? [String(c)] : []));
+  const type = typeof error?.type === "string" ? error.type : undefined;
+  if ([...codes, type].some((c) => c !== undefined && REFUSAL_CODES.has(c))) return { status, by: "code" };
+  if (type === "not_found_error" && typeof error?.message === "string" && error.message.startsWith("model:")) return { status, by: "code" };
+  if (codes.length > 0 || (status !== 400 && status !== 404 && status !== 422)) return null;
+  const message = isJson
+    ? [error?.message, parsed?.message, parsed?.error].find((m): m is string => typeof m === "string")
+    : /^\s*</.test(raw)
+      ? undefined
+      : raw;
+  if (message === undefined) return null;
+  const text = model === "" ? message.slice(0, REFUSAL_CHARS) : message.slice(0, REFUSAL_CHARS).split(model).join("");
+  return NOT_ON_INTERFACE.test(text) && !TOO_LONG.test(text) && !MEDIA_WORDS.test(text) ? { status, by: "text", text } : null;
+}
+
+/**
+ * Whether `err` is the upstream saying it does not serve `model` on the interface it was called through (§7): a permanent
+ * refusal, `model_refused` — never retried, never said to pass. `refusalOf` is the rule.
+ */
+export const interfaceRefusal = (err: unknown, model: string): boolean => refusalOf(err, model) !== null;
 
 /**
  * The call's provider options: the protocol's own, with the reasoning level's merged in, per provider namespace; a
@@ -772,7 +842,11 @@ const sendsReplay = (call: ModelCall, sent: readonly OptionalField[], lowered: b
  * call with an input), having reasoned — reasoning came, or the upstream reported reasoning tokens — ends
  * `thinking_exhausted`, with the usage it reported, instead of finishing.
  *
- * First of all, a request that sent an earlier reply's tool use in its own form (`sendsReplay`) and was answered 400 or
+ * Before anything else, an upstream that does not serve the model on this interface (`interfaceRefusal`) ends the call
+ * `model_refused` at once, after that one request: nothing is lowered, left out or remembered — but a refusal read only
+ * from its words that names a field the request sent (`NAMES`) is that field's, as it always was.
+ *
+ * Next, a request that sent an earlier reply's tool use in its own form (`sendsReplay`) and was answered 400 or
  * 422 before anything came back is made once more with that replay lowered (`replay_lowered`, counted by the caller):
  * that is the request the conversation makes with no replay, and it gets all of the above as any call does — its own
  * refusal of a field included. Nothing is remembered of the first one, nor is any field taken for refused by it.
@@ -812,6 +886,12 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
         }
         return;
       } catch (err) {
+        // A permanent refusal of the model on this interface is thrown at once: no lowering, no field drop (§7). A body
+        // that only by its words refuses and names a field this request sent is that field's refusal, handled as always.
+        const refusal = call.signal.aborted ? null : refusalOf(err, call.model);
+        if (refusal !== null && (refusal.by === "code" || !sent.some((field) => NAMES[field].test(refusal.text)))) {
+          throw new ModelError("model_refused", refusal.status);
+        }
         if (native && !started && !call.signal.aborted && rejected(err)) {
           lowered = true;
           yield { type: "replay_lowered" };
