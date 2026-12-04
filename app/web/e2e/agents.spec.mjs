@@ -21,7 +21,7 @@ import {
   streamingBubble,
 } from "./support/app.mjs";
 import { canControlService } from "./support/control.mjs";
-import { CONFIRMED_REPLY, modelStub } from "./support/model-stub.mjs";
+import { CONFIRMED_REPLY, HELLO_REPLY, modelStub } from "./support/model-stub.mjs";
 import { capture } from "./support/shots.mjs";
 
 test.beforeEach(async () => {
@@ -197,10 +197,11 @@ test("used-up free allowance: the reply says so with its reset time; after a gra
   const tag = uniq(4);
   const chat = await createAgentUi(ann.page, { name, persona: "你是一个记账助手。" });
 
-  // Each reply reports 100 tokens in and 70 out: 0.701 points at the free model's prices, of the 1-point allowance (the
-  // second is charged the 0.299 left, the rest forgiven).
+  // Its hello when it was made (owner, 2026-12-04) reported the stub's usual 20 tokens in and 10 out: 0.1002 points at the free
+  // model's prices, of the 1-point allowance. The first reply reports 100 in and 60 out (0.601: 0.7012 used), the second 100 in and
+  // 70 out (0.701: it is charged the 0.2988 left, the rest forgiven).
   const heavy = { usage: { input: 100, output: 70 } };
-  await modelStub.script({ text: `第一次回答 ${tag}`, ...heavy }, { text: `第二次回答 ${tag}`, ...heavy });
+  await modelStub.script({ text: `第一次回答 ${tag}`, usage: { input: 100, output: 60 } }, { text: `第二次回答 ${tag}`, ...heavy });
   await sendText(ann.page, name, `问题一 ${tag}`);
   await expectStored(chat, `第一次回答 ${tag}`);
   await sendText(ann.page, name, `问题二 ${tag}`);
@@ -238,7 +239,8 @@ test("used-up free allowance: the reply says so with its reset time; after a gra
   await expect(row("当前余额")).toContainText("4.39 点");
   const recent = usage.getByRole("list", { name: "最近用量" }).getByRole("listitem");
   await expect(recent.filter({ hasText: "演示高级模型（本站）" })).toContainText("0.601 点 · 1 次回复");
-  await expect(recent.filter({ hasText: "演示快速模型（本站）" })).toContainText("1 点 · 2 次回复");
+  // (Its hello and the two answers.)
+  await expect(recent.filter({ hasText: "演示快速模型（本站）" })).toContainText("1 点 · 3 次回复");
   await capture(ann.page, "settings-usage");
 });
 
@@ -254,7 +256,9 @@ test("a reply the model service fails is a status line with 重试, not a messag
   // A site model's failure: the site's to fix, so the sentence does not send the owner to their settings.
   await expect(line).toContainText("站点提供的这个模型暂时用不了，请稍后重试，或换一个模型。");
   await expect(line).not.toHaveAttribute("data-msg");
-  await expect(agentMessagesWith(chat, "")).toHaveCount(0);
+  // Of the Agent's messages only its hello when it was made (owner, 2026-12-04): the failure is none.
+  await expect(agentMessagesWith(chat, "")).toHaveCount(1);
+  await expect(agentMessagesWith(chat, HELLO_REPLY)).toHaveCount(1);
   await capture(ann.page, "agent-run-failed-retry");
   await line.getByRole("button", { name: "重试" }).click();
   await expectStored(chat, `重试后的回答 ${tag}`);

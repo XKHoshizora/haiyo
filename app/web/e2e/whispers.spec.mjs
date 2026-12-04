@@ -326,10 +326,11 @@ test("a member's call whose tool reply uses up its owner's free allowance still 
   const traffic = recordTraffic(bo.context);
   for (const person of [ann, bo]) person.page = await people.openApp(person);
 
-  // Ann's day's allowance (1 point) is nearly used by a reply of her Agent in their own conversation: 100 tokens in, 70 out is
-  // 0.701 points at the free model's prices (support/system.mjs `siteModels`).
+  // Ann's day's allowance (1 point) is nearly used by two replies of her Agent in their own conversation: its hello when it was
+  // made (owner, 2026-12-04; the stub's usual 20 tokens in and 10 out, 0.1002 points at the free model's prices, support/system.mjs
+  // `siteModels`) and an answer of 100 in and 60 out (0.601): 0.7012.
   const own = await openChat(ann.page, agent.name);
-  await modelStub.reply("好的，收到。", { usage: { input: 100, output: 70 } });
+  await modelStub.reply("好的，收到。", { usage: { input: 100, output: 60 } });
   await sendText(ann.page, agent.name, `你好 ${uniq(4)}`);
   await expect(agentMessagesWith(own, "好的，收到。")).toHaveCount(1);
   await expect(whispers(own)).toHaveCount(0);

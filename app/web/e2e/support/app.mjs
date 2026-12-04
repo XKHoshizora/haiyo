@@ -234,8 +234,28 @@ export async function chooseOptionUi(page, form, label, option) {
 }
 
 /**
+ * Waits until a new Agent's greeting — its create answer's `greeting` run: with no persona the set-up's start, with one a hello in its
+ * persona's voice (owner, 2026-12-04) — has ended, posted or ended quietly. So what a spec scripts next is never taken for it (a
+ * greeting still running when its owner writes reads that message, and the stub then answers it with the spec's step), and what a spec
+ * counts and charges afterwards is known. `request`: an API context of its owner's; `created`: the create answer.
+ */
+export async function greetingSettled(request, created) {
+  if (!created.greeting) return;
+  await expect
+    .poll(
+      async () => {
+        const { run } = await (await request.get(`/api/conversations/${created.conversationId}/run`)).json();
+        return run === null || run.id !== created.greeting.id || !["queued", "running"].includes(run.status);
+      },
+      { message: "the new Agent's greeting ended", timeout: 30_000 },
+    )
+    .toBe(true);
+}
+
+/**
  * Agent → 创建 Agent → the form (名称, the model picked by its label, optionally 简介, 擅长领域, 思考程度, 人格文档) →
- * 创建 Agent. `onFilled(form)` runs just before that click. Resolves with the Agent's conversation, which opens by itself.
+ * 创建 Agent. `onFilled(form)` runs just before that click. Resolves with the Agent's conversation, which opens by itself, once its
+ * greeting has ended (`greetingSettled`).
  */
 export async function createAgentUi(page, { name, model = FREE_MODEL, intro, field, reasoning, persona, onFilled }) {
   await goTo(page, "Agent");
@@ -248,9 +268,12 @@ export async function createAgentUi(page, { name, model = FREE_MODEL, intro, fie
   if (reasoning) await chooseOptionUi(page, form, "思考程度", reasoning);
   if (persona) await form.getByLabel("人格文档", { exact: true }).fill(persona);
   if (onFilled) await onFilled(form);
+  const answered = page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/agents");
   await form.getByRole("button", { name: "创建 Agent", exact: true }).click();
+  const answer = await answered;
   const chat = chatPane(page, name);
   await expect(chat).toBeVisible();
+  if (answer.status() === 201) await greetingSettled(page.request, await answer.json());
   return chat;
 }
 
