@@ -47,7 +47,8 @@ async function providerAgent(name: string, over: Record<string, unknown> = {}) {
   expect(created.status).toBe(201);
   const provider = created.json.id as string;
   const agent = await mustCreateAgent(app, owner, { model: { source: "provider", providerId: provider, model: "gone-1" }, persona: "简短地回答。", ...over });
-  const trim = async () => expect((await api(app, owner, "PATCH", `/api/providers/${provider}`, { models: [{ name: "keep-1" }] })).status).toBe(200);
+  // Taking a live Agent's model off the list is a destination change the owner confirms (design 2026-12-04 §6).
+  const trim = async () => expect((await api(app, owner, "PATCH", `/api/providers/${provider}`, { models: [{ name: "keep-1" }], confirm: true })).status).toBe(200);
   return { owner, provider, agent, trim };
 }
 
@@ -93,6 +94,9 @@ describe("modelUsable, the owner's view of whether the Agent's model is there to
     // Another of the owner's Agents, on the model that stays: never pushed.
     await mustCreateAgent(app, w.owner, { model: { source: "provider", providerId: w.provider, model: "keep-1" } });
     const pushed = vi.spyOn(app.realtime, "pushAgentChanged");
+    // Not confirmed: 409 route_change, nothing written, nobody pushed (design 2026-12-04 §6).
+    expect((await api(app, w.owner, "PATCH", `/api/providers/${w.provider}`, { models: [{ name: "keep-1" }] })).json.error).toBe("route_change");
+    expect(pushed).not.toHaveBeenCalled();
     await w.trim();
     expect(pushed.mock.calls).toEqual([[w.owner.id, w.agent.id]]);
     // An edit that changes no model (its name; the same list sent again, as the web's editor does) pushes nothing.
@@ -101,7 +105,7 @@ describe("modelUsable, the owner's view of whether the Agent's model is there to
     expect((await api(app, w.owner, "PATCH", `/api/providers/${w.provider}`, { models: [{ name: "keep-1" }] })).status).toBe(200);
     expect(pushed).not.toHaveBeenCalled();
     // Putting it back pushes it again.
-    expect((await api(app, w.owner, "PATCH", `/api/providers/${w.provider}`, { models: [{ name: "keep-1" }, { name: "gone-1" }] })).status).toBe(200);
+    expect((await api(app, w.owner, "PATCH", `/api/providers/${w.provider}`, { models: [{ name: "keep-1" }, { name: "gone-1" }], confirm: true })).status).toBe(200);
     expect(pushed.mock.calls).toEqual([[w.owner.id, w.agent.id]]);
   });
 });
@@ -116,7 +120,7 @@ describe("a model that comes back", () => {
     expect(await latestRun()).toMatchObject({ status: "failed", error: "model_gone", retryable: false });
     expect(await api(app, w.owner, "POST", `/api/conversations/${w.agent.conversationId}/runs/retry`, { runId: await latestRunId(db, w.agent.conversationId) })).toEqual({ status: 409, json: { error: "model_gone" } });
 
-    expect((await api(app, w.owner, "PATCH", `/api/providers/${w.provider}`, { models: [{ name: "keep-1" }, { name: "gone-1" }] })).status).toBe(200);
+    expect((await api(app, w.owner, "PATCH", `/api/providers/${w.provider}`, { models: [{ name: "keep-1" }, { name: "gone-1" }], confirm: true })).status).toBe(200);
     expect((await view(w.owner, w.agent.id)).modelUsable).toBe(true);
     expect(await latestRun()).toMatchObject({ status: "failed", error: "model_gone", retryable: true });
     expect((await api(app, w.owner, "POST", `/api/conversations/${w.agent.conversationId}/runs/retry`, { runId: await latestRunId(db, w.agent.conversationId) })).status).toBe(201);
@@ -137,7 +141,7 @@ describe("a model that comes back", () => {
     const mine = async () => (await api(app, w.owner, "GET", `/api/conversations/${g}/runs`)).json.runs[0].run;
     expect(await mine()).toMatchObject({ error: "model_gone", retryable: false });
     expect(await api(app, w.owner, "POST", `/api/conversations/${g}/runs/retry`, { runId: await latestRunId(db, g, w.agent.id) })).toEqual({ status: 409, json: { error: "model_gone" } });
-    expect((await api(app, w.owner, "PATCH", `/api/providers/${w.provider}`, { models: [{ name: "keep-1" }, { name: "gone-1" }] })).status).toBe(200);
+    expect((await api(app, w.owner, "PATCH", `/api/providers/${w.provider}`, { models: [{ name: "keep-1" }, { name: "gone-1" }], confirm: true })).status).toBe(200);
     expect(await mine()).toMatchObject({ error: "model_gone", retryable: true });
   });
 });

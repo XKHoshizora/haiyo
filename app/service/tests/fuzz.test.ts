@@ -71,7 +71,25 @@ function isProviderInUseList(error: string, key: string, value: unknown): boolea
     error === "provider_in_use" &&
     key === "agents" &&
     Array.isArray(value) &&
-    value.every((a) => a && typeof a === "object" && Object.keys(a).sort().join() === "id,name" && typeof a.id === "string" && typeof a.name === "string")
+    isAgentList(value)
+  );
+}
+const isAgentList = (value: unknown): boolean =>
+  Array.isArray(value) && value.every((a) => a && typeof a === "object" && Object.keys(a).sort().join() === "id,name" && typeof a.id === "string" && typeof a.name === "string");
+const isDestination = (d: unknown): boolean =>
+  d === null || (!!d && typeof d === "object" && Object.keys(d).sort().join() === "origin,protocol" && Object.values(d).every((v) => typeof v === "string"));
+/**
+ * The second (design 2026-12-04 §6): 409 `route_change` lists the changes a save would make, `changes: [{ model, agents, from,
+ * to }]` — the model's name, the Agents as above, and where their next turn went and would go (`{ protocol, origin }` or null).
+ */
+function isRouteChangeList(error: string, key: string, value: unknown): boolean {
+  return (
+    error === "route_change" &&
+    key === "changes" &&
+    Array.isArray(value) &&
+    value.every(
+      (c) => c && typeof c === "object" && Object.keys(c).sort().join() === "agents,from,model,to" && typeof c.model === "string" && isAgentList(c.agents) && isDestination(c.from) && isDestination(c.to),
+    )
   );
 }
 
@@ -89,7 +107,7 @@ function verdict(method: string, res: Pick<LightMyRequestResponse, "statusCode" 
   if (!json || typeof json !== "object" || Array.isArray(json)) return "4xx body is not an object";
   const { error, ...rest } = json as Record<string, unknown>;
   if (typeof error !== "string" || !SNAKE.test(error)) return "4xx body has no snake_case error";
-  if (Object.entries(rest).some(([k, v]) => typeof v !== "string" && !isProviderInUseList(error, k, v))) return "4xx body has a non-string extra field";
+  if (Object.entries(rest).some(([k, v]) => typeof v !== "string" && !isProviderInUseList(error, k, v) && !isRouteChangeList(error, k, v))) return "4xx body has a non-string extra field";
   return null;
 }
 
@@ -654,7 +672,14 @@ describe("fuzz", () => {
     expect(findings).toEqual([]);
 
     // (A 重试 must name the failed run: its body is given, so one probe gets past the shape check — T2 fix 1, F4.)
-    const given = (r: RouteEntry) => (r.method === "POST" && r.url === "/api/conversations/:id/runs/retry" ? { body: { runId: fx.failedRun } } : {});
+    // (Detection before saving has no id to take it past the checks: its body is given — a private address the guard refuses,
+    // so nothing leaves and every interface is not_detected. Design 2026-12-04 §4, T5.)
+    const given = (r: RouteEntry) =>
+      r.method === "POST" && r.url === "/api/conversations/:id/runs/retry"
+        ? { body: { runId: fx.failedRun } }
+        : r.method === "POST" && r.url === "/api/providers/detect"
+          ? { body: { baseUrl: "https://10.0.0.5/v1", apiKey: "sk-fuzz-0123456789abcdef" } }
+          : {};
     const sent = await Promise.all(routes.map((r) => probeAll(signedInAndOut(probesFor(r, fx, given(r)), fx.me.cookie), findings)));
     expect(findings).toEqual([]);
     expect(sent.flat().length).toBeGreaterThan(4000);
@@ -734,12 +759,19 @@ describe("fuzz", () => {
     await stillHealthy();
   });
 
-  it("the 4xx rule's one exception is provider_in_use's list of Agents, and nothing else", () => {
+  it("the 4xx rule's exceptions are provider_in_use's list of Agents and route_change's list of changes, and nothing else", () => {
     const json = (status: number, body: unknown) => ({ statusCode: status, headers: { "content-type": "application/json; charset=utf-8" }, body: JSON.stringify(body) });
     const inUse = { error: "provider_in_use", agents: [{ id: UUID, name: "Bot" }] };
     expect(verdict("DELETE", json(409, inUse))).toBeNull();
     expect(verdict("DELETE", json(409, { error: "provider_in_use", agents: [] }))).toBeNull();
+    const change = { model: "m", agents: [{ id: UUID, name: "Bot" }], from: { protocol: "anthropic", origin: "https://a.example" }, to: null };
+    expect(verdict("PATCH", json(409, { error: "route_change", changes: [change] }))).toBeNull();
     for (const bad of [
+      { error: "route_change", changes: [{ ...change, model: 1 }] },
+      { error: "route_change", changes: [{ ...change, to: { protocol: "gemini" } }] },
+      { error: "route_change", changes: [{ ...change, extra: "x" }] },
+      { error: "route_change", agents: [{ id: UUID, name: "Bot" }] },
+      { error: "listing_stale", changes: [change] },
       { error: "not_found", agents: [{ id: UUID, name: "Bot" }] },
       { error: "provider_in_use", agents: [{ id: UUID, name: 1 }] },
       { error: "provider_in_use", agents: [{ id: UUID, name: "Bot", key: "x" }] },
