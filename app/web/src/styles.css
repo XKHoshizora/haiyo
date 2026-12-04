@@ -612,6 +612,12 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 }
 .thinking-text { margin-top: 4px; padding: 4px 10px; border-left: 3px solid var(--line-strong); white-space: pre-wrap; word-break: break-word; }
 .proposal-persona { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* A proposal's 关于你: what the Agent learned about me (on the card a short list; in the editor one line each, with a remove button). */
+.proposal-about { margin: 0; padding-left: 18px; overflow-wrap: anywhere; }
+.proposal-about-edit { border: 0; margin: 0 0 12px; padding: 0; min-width: 0; }
+.proposal-about-edit legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
+.proposal-about-row { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.proposal-about-row input { flex: 1; min-width: 0; }
 /* Under a reply of my own Agent: which model and thinking level it used (and what it cost, when that is shown). */
 .msg-via { display: flex; align-items: center; font-size: 12px; color: var(--ink-3); overflow-wrap: anywhere; }
 .msg-via .lab-logo { margin-right: 4px; }

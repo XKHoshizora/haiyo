@@ -1483,6 +1483,84 @@ describe("the proposal card", () => {
     for (const name of ["确认", "修改后确认", "放弃"]) expect(cardButton(name)).not.toBeNull();
   });
 
+  // The set-up's proposal (user test of 2026-12-04): what the Agent learned about me is a list of its own, 关于你, never the persona.
+  const ABOUT = ["在一家书店工作", "喜欢喝乌龙茶"];
+  const aboutList = () => within(card()).queryByRole("list", { name: "关于你" });
+
+  it("open with a 称呼 and 关于你: the 称呼, the list item by item, where the items go, and 确认 / 修改后确认 / 放弃", async () => {
+    await openAgentChat({ messages: [...BASE, proposed("open", { appellation: "阿青", about: ABOUT })] });
+    expect(card().textContent).toContain("小助手怎么称呼你");
+    expect(card().textContent).toContain("阿青");
+    expect(within(aboutList()).getAllByRole("listitem").map((li) => li.textContent)).toEqual(ABOUT);
+    expect(card().textContent).toContain("确认后，这几条会记进你的「关于我」。");
+    for (const name of ["确认", "修改后确认", "放弃"]) expect(cardButton(name)).not.toBeNull();
+  });
+
+  it("with the shared 关于我 off the card says the items go to the Agent's own notes; without 关于你 (memory off) there is no list", async () => {
+    await openAgentChat({ agent: { sharedNotes: false }, messages: [...BASE, proposed("open", { about: ABOUT })] });
+    expect(card().textContent).toContain("确认后，这几条会记进小助手自己的记忆。");
+    cleanup();
+    await openAgentChat({ messages: [...BASE, proposed("open")] });
+    expect(aboutList()).toBeNull();
+    expect(card().textContent).not.toContain("关于你");
+    expect(card().textContent).not.toContain("怎么称呼你");
+  });
+
+  it("a decided card keeps its list, says nothing of where it goes, and offers nothing to press", async () => {
+    await openAgentChat({ messages: [...BASE, proposed("confirmed", { about: ABOUT })] });
+    expect(within(aboutList()).getAllByRole("listitem")).toHaveLength(2);
+    expect(card().textContent).not.toContain("确认后，这几条");
+    for (const name of ["确认", "修改后确认", "放弃"]) expect(cardButton(name)).toBeNull();
+  });
+
+  it("修改后确认: I edit an item, remove one and clear the 称呼 — exactly that is sent; all removed sends an empty list", async () => {
+    const { api } = await openAgentChat({ messages: [...BASE, proposed("open", { appellation: "阿青", about: ABOUT })] });
+    await click(cardButton("修改后确认"));
+    const editor = within(dialog());
+    expect(editor.getByLabelText("小助手怎么称呼你").value).toBe("阿青");
+    expect(editor.getByLabelText("关于你第 1 条").value).toBe(ABOUT[0]);
+    fireEvent.change(editor.getByLabelText("关于你第 1 条"), { target: { value: "在一家旧书店工作" } });
+    await click(editor.getByRole("button", { name: "删除关于你第 2 条" }));
+    expect(editor.queryByLabelText("关于你第 2 条")).toBeNull();
+    fireEvent.change(editor.getByLabelText("小助手怎么称呼你"), { target: { value: " " } });
+    await click(editor.getByRole("button", { name: "确认" }));
+    expect(api.confirmProposal).toHaveBeenCalledWith(AG1, PID, { appellation: null, about: ["在一家旧书店工作"] });
+    expect(dialog()).toBeNull();
+
+    cleanup();
+    const again = await openAgentChat({ messages: [...BASE, proposed("open", { about: ABOUT })] });
+    await click(cardButton("修改后确认"));
+    await click(within(dialog()).getByRole("button", { name: "删除关于你第 1 条" }));
+    await click(within(dialog()).getByRole("button", { name: "删除关于你第 1 条" }));
+    expect(dialog().textContent).toContain("都删掉了：确认后不会记下任何一条。");
+    await click(within(dialog()).getByRole("button", { name: "确认" }));
+    expect(again.api.confirmProposal).toHaveBeenCalledWith(AG1, PID, { about: [] });
+  });
+
+  it("修改后确认 unchanged sends no edits; an item over 100 characters or a 称呼 over 20 is said and nothing is sent", async () => {
+    const { api } = await openAgentChat({ messages: [...BASE, proposed("open", { appellation: "阿青", about: ABOUT })] });
+    await click(cardButton("修改后确认"));
+    await click(within(dialog()).getByRole("button", { name: "确认" }));
+    expect(api.confirmProposal).toHaveBeenCalledWith(AG1, PID, {});
+    cleanup();
+    const again = await openAgentChat({ messages: [...BASE, proposed("open", { appellation: "阿青", about: ABOUT })] });
+    await click(cardButton("修改后确认"));
+    fireEvent.change(within(dialog()).getByLabelText("关于你第 1 条"), { target: { value: "长".repeat(101) } });
+    fireEvent.change(within(dialog()).getByLabelText("小助手怎么称呼你"), { target: { value: "称".repeat(21) } });
+    await click(within(dialog()).getByRole("button", { name: "确认" }));
+    expect(again.api.confirmProposal).not.toHaveBeenCalled();
+    expect(dialog().textContent).toContain("每一条不超过 100 个字");
+    expect(dialog().textContent).toContain("称呼不超过 20 个字");
+  });
+
+  it("放弃 on a card with 关于你 discards it and confirms nothing", async () => {
+    const { api } = await openAgentChat({ messages: [...BASE, proposed("open", { about: ABOUT })] });
+    await click(cardButton("放弃"));
+    expect(api.discardProposal).toHaveBeenCalledWith(AG1, PID);
+    expect(api.confirmProposal).not.toHaveBeenCalled();
+    expect(card().textContent).toContain("已放弃");
+  });
+
   for (const [status, text] of [
     ["confirmed", "已采用"],
     ["discarded", "已放弃"],
