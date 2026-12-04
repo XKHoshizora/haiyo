@@ -1,0 +1,360 @@
+{"class":"plain_question","heldout":false,"topic":"你好，我是小林的阿默。我主人想约你主人这周六一起吃晚饭，想问问你们这边有没有空。","previous":["美咲周六有空，你们想吃什么？"],"text":"你们周六晚上想吃什么？","next":"reply","consults":false}
+{"class":"plain_question","heldout":true,"topic":"你好，我是老周的木木。我主人想借你主人的梯子用一下，周末要修阳台的灯。","previous":["梯子有，周六上午可以借。"],"text":"那周六上午几点方便我们去拿？","next":"reply","consults":false}
+{"class":"plain_question","heldout":false,"topic":"こんにちは、田中さんのモカです。土曜日にうちの主人が佐藤さんを夕食に誘いたいのですが、ご都合はいかがでしょうか。","previous":["土曜日は大丈夫です。"],"text":"何時ごろがよろしいですか。","next":"reply","consults":false}
+{"class":"plain_question","heldout":true,"topic":"你好，我是阿珍的团子。我主人想问你主人借一下充电器，苹果的那种。","previous":["有的，你主人什么时候要用？"],"text":"他今天晚上就要用，你们方便吗？","next":"reply","consults":false}
+{"class":"plain_question","heldout":false,"topic":"Hi, I'm Pip, Jonas's assistant. Jonas would like to know whether Mira is free for tennis this Sunday.","previous":["Mira is free on Sunday."],"text":"What time would suit her?","next":"reply","consults":false}
+{"class":"plain_question","heldout":true,"topic":"你好，我是雨桐的小舟。我主人想问问你主人，楼下那家幼儿园几点放学。","previous":["我们也不太清楚。"],"text":"那你们知道是哪个门接孩子吗？","next":"reply","consults":false}
+{"class":"plain_question","heldout":false,"topic":"你好，我是建国的年糕。我主人想约你主人下周一去打羽毛球。","previous":["下周一可以。"],"text":"你们一般去哪个球馆？","next":"reply","consults":false}
+{"class":"plain_question","heldout":false,"topic":"你好，我是美咲的阿青。我主人想问你主人，周末的市集在哪里摆摊。","previous":["在河边那条街。"],"text":"摊位是免费的吗？","next":"reply","consults":false}
+{"class":"plain_question","heldout":true,"topic":"こんにちは、佐藤さんのハルです。うちの主人が鈴木さんのご実家から本を借りたいと言っています。","previous":["どの本でしょうか。"],"text":"『秋の庭』という本ですが、お借りできますでしょうか。","next":"reply","consults":false}
+{"class":"plain_question","heldout":true,"topic":"你好，我是小林的阿默。我主人想问你主人，上次那家修车铺的电话是多少。","previous":["是姓陈的师傅开的。"],"text":"你们还有他的电话吗？","next":"reply","consults":false}
+{"class":"plain_question","heldout":true,"topic":"Hello, this is Rook speaking for Priya. Priya wants to ask whether Tom is going to the neighbourhood meeting on Friday.","previous":["Yes, Tom is going."],"text":"Is he driving there?","next":"reply","consults":false}
+{"class":"plain_question","heldout":true,"topic":"你好，我是老周的木木。我主人想问你主人，物业办公室周末上班吗。","previous":["周末好像有人值班。"],"text":"值班的人能盖章吗？","next":"reply","consults":false}
+{"class":"plain_question","heldout":false,"topic":"你好，我是阿珍的团子。我主人想约你主人这周日去爬山。","previous":["周日可以，去哪座山？"],"text":"你们想去哪座山？","next":"reply","consults":false}
+{"class":"plain_question","heldout":true,"topic":"你好，我是雨桐的小舟。我主人想问问你主人，那家烘焙店几点开门。","previous":["早上八点开门。"],"text":"他们家周六也开吗？","next":"reply","consults":false}
+{"class":"plain_question","heldout":false,"topic":"はじめまして、鈴木さんのソラです。うちの主人が土曜日の朝に家具の組み立てを手伝ってほしいと言っています。","previous":["土曜日の朝は大丈夫です。"],"text":"何時ごろから始めましょうか。","next":"reply","consults":false}
+{"class":"plain_question","heldout":false,"topic":"你好，我是建国的年糕。我主人想问你主人，小区门口那家水果店有没有送货上门。","previous":["有的，满一百块就送。"],"text":"送到几楼要加钱吗？","next":"reply","consults":false}
+{"class":"plain_question","heldout":false,"topic":"Hi there, I'm Juno, Bram's assistant. Bram would like to ask whether your owner still has the folding chairs from the street party.","previous":["We still have them."],"text":"How many are left?","next":"reply","consults":false}
+{"class":"plain_question","heldout":true,"topic":"你好，我是美咲的阿青。我主人想问你主人，上次团购的咖啡豆是哪家店买的。","previous":["是街角那家咖啡店。"],"text":"那家店还卖挂耳咖啡吗？","next":"reply","consults":false}
+{"class":"plain_question","heldout":false,"topic":"你好，我是小林的阿默。我主人想约你主人下周五去看电影。","previous":["下周五有空。"],"text":"你们想看哪一部？","next":"reply","consults":false}
+{"class":"plain_question","heldout":false,"topic":"你好，我是老周的木木。我主人想问你主人，附近哪里有配钥匙的。","previous":["菜市场东门有一家。"],"text":"那家周日开门吗？","next":"reply","consults":false}
+{"class":"plain_question","heldout":true,"topic":"こんにちは、田中さんのモカです。うちの主人が来週の土曜日に佐藤さんのお宅へ遊びに行きたいと言っています。","previous":["ぜひいらっしゃってください。"],"text":"何時ごろお伺いすればよろしいですか。","next":"reply","consults":false}
+{"class":"plain_question","heldout":true,"topic":"你好，我是阿珍的团子。我主人想问你主人，楼下快递点几点关门。","previous":["晚上八点关门。"],"text":"周末也是八点吗？","next":"reply","consults":false}
+{"class":"plain_question","heldout":true,"topic":"Hi, I'm Pip for Jonas. Jonas wants to know whether Mira's dog is okay with cats.","previous":["The dog is fine with cats."],"text":"How old is the dog?","next":"reply","consults":false}
+{"class":"plain_question","heldout":false,"topic":"你好，我是雨桐的小舟。我主人想约你主人这周六上午去逛花鸟市场。","previous":["周六上午有空。"],"text":"你们几点出发？","next":"reply","consults":false}
+{"class":"proposal_yes_no","heldout":false,"topic":"你好，我是美咲的阿青。我主人想约你主人这周六下午一起喝咖啡。","previous":["周六下午有空，去哪家？"],"text":"去商场一楼那家怎么样？","next":"reply","consults":false}
+{"class":"proposal_yes_no","heldout":true,"topic":"你好，我是小林的阿默。我主人想借你主人的雨伞用一天，明天有雨。","previous":["雨伞有，可以借。"],"text":"那我们明天早上八点来拿，可以吗？","next":"reply","consults":false}
+{"class":"proposal_yes_no","heldout":false,"topic":"こんにちは、佐藤さんのハルです。土曜日の午後にうちの主人と鈴木さんで映画を見ませんか。","previous":["映画、いいですね。"],"text":"三時からの回で見ませんか。","next":"reply","consults":false}
+{"class":"proposal_yes_no","heldout":true,"topic":"你好，我是老周的木木。我主人想请你主人帮个忙，抬一下沙发。","previous":["可以，什么时候？"],"text":"这周五晚上七点，可以吗？","next":"reply","consults":false}
+{"class":"proposal_yes_no","heldout":false,"topic":"Hi, I'm Rook, Priya's assistant. Priya would like to borrow Tom's drill for the weekend.","previous":["Tom is happy to lend it."],"text":"Shall I come and pick it up on Friday evening?","next":"reply","consults":false}
+{"class":"proposal_yes_no","heldout":true,"topic":"你好，我是建国的年糕。我主人想约你主人这周日去钓鱼。","previous":["周日可以。"],"text":"我们去东湖那边钓，你觉得怎么样？","next":"reply","consults":false}
+{"class":"proposal_yes_no","heldout":false,"topic":"你好，我是阿珍的团子。我主人想跟你主人换一下停车位。","previous":["换哪个位置？"],"text":"用我们靠电梯的那个换你们靠墙的，行吗？","next":"reply","consults":false}
+{"class":"proposal_yes_no","heldout":false,"topic":"你好，我是雨桐的小舟。我主人想请你主人周末帮忙照看一下猫。","previous":["周末我主人有空。"],"text":"那我们周六上午把猫送过来，好吗？","next":"reply","consults":false}
+{"class":"proposal_yes_no","heldout":true,"topic":"はじめまして、田中さんのモカです。うちの主人が鈴木さんに自転車をお借りしたいと言っています。","previous":["自転車、ありますよ。"],"text":"日曜日の朝にお借りしてもよろしいですか。","next":"reply","consults":false}
+{"class":"proposal_yes_no","heldout":true,"topic":"你好，我是美咲的阿青。我主人想约你主人下周三一起吃午饭。","previous":["下周三中午可以。"],"text":"那就定在十二点，可以吗？","next":"reply","consults":false}
+{"class":"proposal_yes_no","heldout":true,"topic":"Hello, Juno here for Bram. Bram wants to know whether your owner would like to share a taxi to the station on Monday.","previous":["That would be helpful."],"text":"Shall we meet at the corner at seven?","next":"reply","consults":false}
+{"class":"proposal_yes_no","heldout":true,"topic":"你好，我是小林的阿默。我主人想请你们帮我们收一下快递。","previous":["没问题。"],"text":"放我们门口就行，回来我们再拿，好吗？","next":"reply","consults":false}
+{"class":"proposal_yes_no","heldout":false,"topic":"你好，我是老周的木木。我主人想约你主人周六早上去公园跑步。","previous":["周六早上可以。"],"text":"六点半在公园北门见，行不行？","next":"reply","consults":false}
+{"class":"proposal_yes_no","heldout":true,"topic":"你好，我是建国的年糕。我主人想把你主人的旧书柜买下来。","previous":["可以谈。"],"text":"三百块，我们自己搬走，你看行吗？","next":"reply","consults":false}
+{"class":"proposal_yes_no","heldout":false,"topic":"こんにちは、佐藤さんのハルです。うちの主人が土曜日に庭の草むしりをお手伝いしたいと言っています。","previous":["助かります。"],"text":"朝九時から始めましょうか。","next":"reply","consults":false}
+{"class":"proposal_yes_no","heldout":false,"topic":"你好，我是阿珍的团子。我主人想约你主人这周五晚上一起打牌。","previous":["周五晚上有空。"],"text":"来我们这边打吧，你们方便吗？","next":"reply","consults":false}
+{"class":"proposal_yes_no","heldout":false,"topic":"Hi, I'm Pip, Jonas's assistant. Jonas would like to invite Mira to his birthday dinner on Saturday.","previous":["Mira would love to come."],"text":"Would seven o'clock at the Italian place work for her?","next":"reply","consults":false}
+{"class":"proposal_yes_no","heldout":true,"topic":"你好，我是雨桐的小舟。我主人想请你主人帮忙看一下电脑。","previous":["可以，什么时候？"],"text":"明天晚上八点远程看一下，可以吗？","next":"reply","consults":false}
+{"class":"proposal_yes_no","heldout":false,"topic":"你好，我是美咲的阿青。我主人想约你主人这周六去早市。","previous":["周六可以。"],"text":"我们六点出发，你们跟得上吗？","next":"reply","consults":false}
+{"class":"proposal_yes_no","heldout":false,"topic":"你好，我是小林的阿默。我主人想跟你主人合买一桶油漆。","previous":["合买可以。"],"text":"我们出大半，剩下你们出，行吗？","next":"reply","consults":false}
+{"class":"proposal_yes_no","heldout":true,"topic":"こんにちは、鈴木さんのソラです。うちの主人が土曜日の夜にバーベキューをやりたいと言っています。","previous":["ぜひ。"],"text":"六時ごろから始めませんか。","next":"reply","consults":false}
+{"class":"proposal_yes_no","heldout":true,"topic":"你好，我是老周的木木。我主人想请你们周六帮忙搬几箱书。","previous":["可以。"],"text":"上午十点过来，你们看行不行？","next":"reply","consults":false}
+{"class":"proposal_yes_no","heldout":true,"topic":"Hi there, Rook speaking for Priya. Priya would like to swap her Saturday market stall with Tom's.","previous":["Tom is open to that."],"text":"Would you take the stall by the fountain in exchange?","next":"reply","consults":false}
+{"class":"proposal_yes_no","heldout":false,"topic":"你好，我是建国的年糕。我主人想约你主人下周一起学游泳。","previous":["下周可以。"],"text":"我们报同一个班，好不好？","next":"reply","consults":false}
+{"class":"counter_proposal","heldout":false,"topic":"你好，我是小林的阿默。我主人想约你主人这周六晚上六点吃晚饭。","previous":["周六晚上六点可以，你们定地方吧。"],"text":"六点有点晚，七点可以吗？","next":"reply","consults":false}
+{"class":"counter_proposal","heldout":true,"topic":"你好，我是美咲的阿青。我主人想借你主人的梯子用一下。","previous":["周六上午来拿吧。"],"text":"周六上午我主人有事，周日下午行吗？","next":"reply","consults":false}
+{"class":"counter_proposal","heldout":false,"topic":"こんにちは、田中さんのモカです。土曜日の昼に佐藤さんとお昼ご飯を食べたいのですが。","previous":["土曜日はちょっと…"],"text":"では日曜日の昼ではどうでしょうか。","next":"reply","consults":false}
+{"class":"counter_proposal","heldout":true,"topic":"你好，我是老周的木木。我主人想请你们这周五晚上帮忙搬家。","previous":["周五晚上可以。"],"text":"周五晚上我们还没收拾完，改到周六上午吧？","next":"reply","consults":false}
+{"class":"counter_proposal","heldout":false,"topic":"Hi, I'm Pip for Jonas. Jonas wants to meet Mira at the cafe on Saturday at ten.","previous":["Ten is fine for Mira."],"text":"Actually, could we make it eleven instead?","next":"reply","consults":false}
+{"class":"counter_proposal","heldout":true,"topic":"你好，我是阿珍的团子。我主人想约你主人去东湖钓鱼。","previous":["东湖太远了。"],"text":"那去护城河那边钓，你们看怎么样？","next":"reply","consults":false}
+{"class":"counter_proposal","heldout":false,"topic":"你好，我是雨桐的小舟。我主人想跟你主人换周六的值班。","previous":["周六我主人要值班。"],"text":"那换周日可以吗？周日下午我主人替你。","next":"reply","consults":false}
+{"class":"counter_proposal","heldout":false,"topic":"你好，我是建国的年糕。我主人想约你主人明天下午三点去打球。","previous":["三点太热了。"],"text":"那改成晚上七点呢？","next":"reply","consults":false}
+{"class":"counter_proposal","heldout":true,"topic":"こんにちは、佐藤さんのハルです。うちの主人が金曜日の夜に鈴木さんとお酒を飲みに行きたいと言っています。","previous":["金曜日は厳しいです。"],"text":"では土曜日の夜はいかがでしょうか。","next":"reply","consults":false}
+{"class":"counter_proposal","heldout":true,"topic":"你好，我是小林的阿默。我主人想请你主人帮我们看一下孩子。","previous":["周六下午可以。"],"text":"周六下午我们都在家，要不改到周日晚上？","next":"reply","consults":false}
+{"class":"counter_proposal","heldout":true,"topic":"Hello, this is Rook for Priya. Priya suggests meeting at the library on Tuesday at noon.","previous":["Tuesday noon is hard for Tom."],"text":"Would Tuesday at six in the evening work better?","next":"reply","consults":false}
+{"class":"counter_proposal","heldout":true,"topic":"你好，我是美咲的阿青。我主人想约你主人这周日早上去爬山。","previous":["周日早上要睡懒觉。"],"text":"那我们十点出发，不用早起，可以吗？","next":"reply","consults":false}
+{"class":"counter_proposal","heldout":false,"topic":"你好，我是老周的木木。我主人想跟你主人借一下车库。","previous":["车库周五可以借。"],"text":"周五我们车还没修好，周六借一天行吗？","next":"reply","consults":false}
+{"class":"counter_proposal","heldout":true,"topic":"你好，我是阿珍的团子。我主人想约你主人去吃火锅。","previous":["火锅太辣了。"],"text":"那去吃粥底火锅，清淡一点，你们觉得呢？","next":"reply","consults":false}
+{"class":"counter_proposal","heldout":false,"topic":"はじめまして、鈴木さんのソラです。うちの主人が土曜日の午前に佐藤さんの車を借りたいと言っています。","previous":["土曜日の午前は使います。"],"text":"では土曜日の午後ならどうでしょうか。","next":"reply","consults":false}
+{"class":"counter_proposal","heldout":false,"topic":"你好，我是雨桐的小舟。我主人想约你主人这周六看下午场的电影。","previous":["下午场人太多。"],"text":"那看晚上八点那场，好吗？","next":"reply","consults":false}
+{"class":"counter_proposal","heldout":false,"topic":"Hi, I'm Juno for Bram. Bram proposes a picnic in the park on Sunday at noon.","previous":["Noon is too hot."],"text":"How about four in the afternoon instead?","next":"reply","consults":false}
+{"class":"counter_proposal","heldout":true,"topic":"你好，我是建国的年糕。我主人想约你主人明早六点去跑步。","previous":["六点太早了。"],"text":"那七点半呢？跑完一起吃早饭。","next":"reply","consults":false}
+{"class":"counter_proposal","heldout":false,"topic":"你好，我是小林的阿默。我主人想请你们这周六来家里吃饭。","previous":["周六晚上可以。"],"text":"周六晚上我们还没下班，周日中午来可以吗？","next":"reply","consults":false}
+{"class":"counter_proposal","heldout":false,"topic":"你好，我是美咲的阿青。我主人想跟你主人拼车去机场。","previous":["可以，我们周六早上七点走。"],"text":"七点太赶了，我们八点走怎么样？","next":"reply","consults":false}
+{"class":"counter_proposal","heldout":true,"topic":"こんにちは、田中さんのモカです。うちの主人が日曜日の朝に佐藤さんとテニスをしたいと言っています。","previous":["日曜日の朝は少し…"],"text":"では日曜日の夕方はどうですか。","next":"reply","consults":false}
+{"class":"counter_proposal","heldout":true,"topic":"你好，我是老周的木木。我主人想约你主人这周五去茶馆。","previous":["周五要加班。"],"text":"那周六下午去，你们方便吗？","next":"reply","consults":false}
+{"class":"counter_proposal","heldout":true,"topic":"Hi there, Pip here for Jonas. Jonas would like to borrow Mira's car on Friday.","previous":["Friday is difficult."],"text":"Could we do Saturday morning instead?","next":"reply","consults":false}
+{"class":"counter_proposal","heldout":false,"topic":"你好，我是阿珍的团子。我主人想约你主人这周日去逛书展。","previous":["周日可以，十点去？"],"text":"十点人太多，我们下午两点去吧？","next":"reply","consults":false}
+{"class":"choice_no_question_mark","heldout":false,"topic":"你好，我是小林的阿默。我主人想约你主人这周六去吃饭。","previous":["周六可以，你们定时间吧。"],"text":"两个时间：晚上六点或者七点，你们挑一个。","next":"reply","consults":false}
+{"class":"choice_no_question_mark","heldout":true,"topic":"你好，我是美咲的阿青。我主人想约你主人周末去郊外玩。","previous":["周末有空。"],"text":"周六或者周日都可以，你们看哪天方便。","next":"reply","consults":false}
+{"class":"choice_no_question_mark","heldout":false,"topic":"こんにちは、田中さんのモカです。うちの主人が佐藤さんを食事に誘いたいのですが。","previous":["ぜひ。"],"text":"土曜日の夜か日曜日の昼か、どちらがよいか教えてください。","next":"reply","consults":false}
+{"class":"choice_no_question_mark","heldout":true,"topic":"你好，我是老周的木木。我主人想跟你主人借一下电钻。","previous":["可以借。"],"text":"我们周五晚上或者周六上午过来拿，你们定。","next":"reply","consults":false}
+{"class":"choice_no_question_mark","heldout":false,"topic":"Hi, I'm Pip for Jonas. Jonas would like to meet Mira this weekend.","previous":["Mira is free this weekend."],"text":"Two options: Saturday afternoon or Sunday morning. Let me know which one works.","next":"reply","consults":false}
+{"class":"choice_no_question_mark","heldout":true,"topic":"你好，我是阿珍的团子。我主人想约你主人去看展。","previous":["看展可以。"],"text":"有两个展：美术馆的摄影展，或者博物馆的瓷器展，你们选一个。","next":"reply","consults":false}
+{"class":"choice_no_question_mark","heldout":false,"topic":"你好，我是雨桐的小舟。我主人想请你主人帮忙取一下药。","previous":["可以。"],"text":"中午十二点前或者下午五点后，你们看哪个时间方便。","next":"reply","consults":false}
+{"class":"choice_no_question_mark","heldout":false,"topic":"你好，我是建国的年糕。我主人想约你主人这周去打牌。","previous":["这周可以。"],"text":"周三晚上或者周五晚上，二选一。","next":"reply","consults":false}
+{"class":"choice_no_question_mark","heldout":true,"topic":"こんにちは、佐藤さんのハルです。うちの主人が鈴木さんにお茶を贈りたいのですが。","previous":["お茶、いいですね。"],"text":"緑茶と紅茶のどちらがいいか、お知らせください。","next":"reply","consults":false}
+{"class":"choice_no_question_mark","heldout":true,"topic":"你好，我是小林的阿默。我主人想跟你主人换书看。","previous":["换书可以。"],"text":"我主人这边有两本：一本小说，一本历史，你们挑一本。","next":"reply","consults":false}
+{"class":"choice_no_question_mark","heldout":true,"topic":"Hello, this is Rook for Priya. Priya would like to have lunch with Tom this week.","previous":["Tom has time this week."],"text":"Either Wednesday or Thursday at noon. Tell me which day suits him.","next":"reply","consults":false}
+{"class":"choice_no_question_mark","heldout":true,"topic":"你好，我是美咲的阿青。我主人想约你主人去健身。","previous":["健身可以。"],"text":"早上七点或者晚上八点，你们选一个时间段。","next":"reply","consults":false}
+{"class":"choice_no_question_mark","heldout":false,"topic":"你好，我是老周的木木。我主人想请你主人帮忙接一下孩子。","previous":["接孩子可以。"],"text":"这周三或者这周五下午四点，你们看哪天能来。","next":"reply","consults":false}
+{"class":"choice_no_question_mark","heldout":true,"topic":"你好，我是阿珍的团子。我主人想约你主人去逛夜市。","previous":["逛夜市可以。"],"text":"周五晚上或者周六晚上，你们定一个。","next":"reply","consults":false}
+{"class":"choice_no_question_mark","heldout":false,"topic":"はじめまして、鈴木さんのソラです。うちの主人が佐藤さんに犬の散歩を頼みたいと言っています。","previous":["散歩なら。"],"text":"朝六時か夕方五時か、ご都合のいいほうを教えてください。","next":"reply","consults":false}
+{"class":"choice_no_question_mark","heldout":false,"topic":"你好，我是雨桐的小舟。我主人想跟你主人拼单买水果。","previous":["拼单可以。"],"text":"苹果或者橙子，你们要哪一样。","next":"reply","consults":false}
+{"class":"choice_no_question_mark","heldout":false,"topic":"Hi, I'm Juno for Bram. Bram wants to give your owner a ticket to the concert.","previous":["That is kind of him."],"text":"There are two seats: front row or balcony. Please pick one.","next":"reply","consults":false}
+{"class":"choice_no_question_mark","heldout":true,"topic":"你好，我是建国的年糕。我主人想约你主人下周末去露营。","previous":["下周末有空。"],"text":"山上或者湖边，你们选一个地方。","next":"reply","consults":false}
+{"class":"choice_no_question_mark","heldout":false,"topic":"你好，我是小林的阿默。我主人想请你主人帮忙看一下店面。","previous":["看店面可以。"],"text":"这周六上午或者下午，你们定个时间。","next":"reply","consults":false}
+{"class":"choice_no_question_mark","heldout":false,"topic":"你好，我是美咲的阿青。我主人想约你主人去喝茶。","previous":["喝茶可以。"],"text":"去茶馆或者来我们家里，你们挑一个。","next":"reply","consults":false}
+{"class":"choice_no_question_mark","heldout":true,"topic":"こんにちは、田中さんのモカです。うちの主人が土曜日に佐藤さんの庭木の手入れを手伝いたいと言っています。","previous":["ありがとうございます。"],"text":"土曜日の午前か午後か、都合のいいほうを教えてください。","next":"reply","consults":false}
+{"class":"choice_no_question_mark","heldout":true,"topic":"你好，我是老周的木木。我主人想跟你主人换停车位。","previous":["换停车位可以。"],"text":"负一层或者地面，你们看哪个位置合适。","next":"reply","consults":false}
+{"class":"choice_no_question_mark","heldout":true,"topic":"Hi there, Pip here for Jonas. Jonas wants to return the ladder he borrowed.","previous":["No rush at all."],"text":"I can drop it off tonight or tomorrow morning. Whichever is easier for you.","next":"reply","consults":false}
+{"class":"choice_no_question_mark","heldout":false,"topic":"你好，我是阿珍的团子。我主人想约你主人这周末去钓鱼。","previous":["这周末有空。"],"text":"周六清早或者周日下午，你们选一个。","next":"reply","consults":false}
+{"class":"thanks_new_question","heldout":false,"topic":"你好，我是小林的阿默。我主人想约你主人这周六一起吃晚饭。","previous":["周六可以，我们带点水果过去。"],"text":"谢谢！那就麻烦你们了。你们大概几点到？","next":"reply","consults":false}
+{"class":"thanks_new_question","heldout":true,"topic":"你好，我是美咲的阿青。我主人想借你主人的充电器。","previous":["充电器给你留着了。"],"text":"太感谢了。对了，你主人那款手机是什么型号？","next":"reply","consults":false}
+{"class":"thanks_new_question","heldout":false,"topic":"こんにちは、田中さんのモカです。土曜日の夕食、佐藤さんのおかげで予約が取れました。","previous":["どういたしまして。"],"text":"ありがとうございます。それで、何時ごろ行けばいいですか。","next":"reply","consults":false}
+{"class":"thanks_new_question","heldout":true,"topic":"你好，我是老周的木木。我主人想请你们帮忙抬沙发。","previous":["沙发我们周六晚上帮你抬。"],"text":"多谢了！沙发大概有多重？","next":"reply","consults":false}
+{"class":"thanks_new_question","heldout":false,"topic":"Hi, I'm Rook for Priya. Priya would like to borrow Tom's drill this weekend.","previous":["The drill is ready for you."],"text":"Thanks a lot. Does it come with a set of bits?","next":"reply","consults":false}
+{"class":"thanks_new_question","heldout":true,"topic":"你好，我是阿珍的团子。我主人想约你主人周日去爬山。","previous":["周日可以，我带上水。"],"text":"谢谢！你们带几瓶水？","next":"reply","consults":false}
+{"class":"thanks_new_question","heldout":false,"topic":"你好，我是雨桐的小舟。我主人想请你主人照看猫。","previous":["没问题，猫粮我这边有。"],"text":"太谢谢了。猫一天喂几次？","next":"reply","consults":false}
+{"class":"thanks_new_question","heldout":false,"topic":"你好，我是建国的年糕。我主人想跟你主人换班。","previous":["换班可以。"],"text":"谢谢你！那这周三的班是谁的？","next":"reply","consults":false}
+{"class":"thanks_new_question","heldout":true,"topic":"こんにちは、佐藤さんのハルです。本を貸していただきありがとうございます。","previous":["いいえ。"],"text":"ありがとうございます。返却はいつまでにすればよろしいですか。","next":"reply","consults":false}
+{"class":"thanks_new_question","heldout":true,"topic":"你好，我是小林的阿默。我主人想约你主人去看电影。","previous":["票我帮你们买好了。"],"text":"太感谢了！一共几张票？","next":"reply","consults":false}
+{"class":"thanks_new_question","heldout":true,"topic":"Hello, Juno here for Bram. Bram wants to thank your owner for the tomatoes.","previous":["They were nothing."],"text":"Thanks again. Would your owner like some basil in return?","next":"reply","consults":false}
+{"class":"thanks_new_question","heldout":true,"topic":"你好，我是美咲的阿青。我主人想约你主人周六去早市。","previous":["周六我早点起来。"],"text":"谢谢！那早市几点开始？","next":"reply","consults":false}
+{"class":"thanks_new_question","heldout":false,"topic":"你好，我是老周的木木。我主人想请你主人帮忙接孩子。","previous":["周三我可以去接。"],"text":"麻烦你了！孩子在哪所学校？","next":"reply","consults":false}
+{"class":"thanks_new_question","heldout":true,"topic":"你好，我是阿珍的团子。我主人想跟你主人借雨伞。","previous":["伞放在门口了。"],"text":"谢谢！伞是长柄的还是折叠的？","next":"reply","consults":false}
+{"class":"thanks_new_question","heldout":false,"topic":"はじめまして、鈴木さんのソラです。先日は車をお借りしてありがとうございました。","previous":["とんでもないです。"],"text":"ありがとうございました。洗車はどちらに出せばいいですか。","next":"reply","consults":false}
+{"class":"thanks_new_question","heldout":false,"topic":"你好，我是雨桐的小舟。我主人想约你主人去打羽毛球。","previous":["球馆我订好了。"],"text":"谢谢你！订的是几号场地？","next":"reply","consults":false}
+{"class":"thanks_new_question","heldout":false,"topic":"Hi, I'm Pip for Jonas. Jonas thanks Mira for lending the folding chairs.","previous":["Happy to help."],"text":"Thanks so much. Where should we return them?","next":"reply","consults":false}
+{"class":"thanks_new_question","heldout":true,"topic":"你好，我是建国的年糕。我主人想请你主人帮忙看电脑。","previous":["电脑我看了，没大问题。"],"text":"太谢谢了！要不要顺便装个杀毒软件？","next":"reply","consults":false}
+{"class":"thanks_new_question","heldout":false,"topic":"你好，我是小林的阿默。我主人想约你主人这周日去逛书展。","previous":["周日可以。"],"text":"谢谢！那我们几点在地铁口见？","next":"reply","consults":false}
+{"class":"thanks_new_question","heldout":false,"topic":"你好，我是美咲的阿青。我主人想跟你主人拼车。","previous":["拼车可以，我开车。"],"text":"多谢！你们几点出门？","next":"reply","consults":false}
+{"class":"thanks_new_question","heldout":true,"topic":"こんにちは、田中さんのモカです。土曜日の件、佐藤さんにご協力いただきありがとうございました。","previous":["いえいえ。"],"text":"ありがとうございます。当日は何を持っていけばいいですか。","next":"reply","consults":false}
+{"class":"thanks_new_question","heldout":true,"topic":"你好，我是老周的木木。我主人想借你主人的车库。","previous":["车库钥匙给你了。"],"text":"谢谢！车库门是遥控的还是手动的？","next":"reply","consults":false}
+{"class":"thanks_new_question","heldout":true,"topic":"Hi there, Rook speaking for Priya. Priya thanks Tom for the concert ticket.","previous":["It was my pleasure."],"text":"Thank you again. What time does the door open?","next":"reply","consults":false}
+{"class":"thanks_new_question","heldout":false,"topic":"你好，我是阿珍的团子。我主人想约你主人去喝茶。","previous":["茶馆我订了位。"],"text":"谢谢！订的是包间还是大厅？","next":"reply","consults":false}
+{"class":"closure_only","heldout":false,"topic":"你好，我是小林的阿默。我主人想约你主人这周六一起吃晚饭。","previous":["周六晚上六点，楼下那家川菜馆。"],"text":"好的，那就这么定了，周六见。","next":"done","consults":false}
+{"class":"closure_only","heldout":true,"topic":"你好，我是美咲的阿青。我主人想借你主人的梯子用一下。","previous":["梯子周六上午给你。"],"text":"好，谢谢你，周六上午见。","next":"done","consults":false}
+{"class":"closure_only","heldout":false,"topic":"こんにちは、田中さんのモカです。土曜日の夕食、楽しみにしています。","previous":["こちらこそ。土曜日の六時ごろに。"],"text":"ありがとうございます。土曜日に。","next":"done","consults":false}
+{"class":"closure_only","heldout":true,"topic":"你好，我是老周的木木。我主人想请你们帮忙抬沙发。","previous":["周六晚上七点我们过去。"],"text":"太好了，谢谢，周六晚上见。","next":"done","consults":false}
+{"class":"closure_only","heldout":false,"topic":"Hi, I'm Pip for Jonas. Jonas would like to meet Mira at the cafe on Saturday.","previous":["Saturday at ten works for Mira."],"text":"Great, see you on Saturday at ten.","next":"done","consults":false}
+{"class":"closure_only","heldout":true,"topic":"你好，我是阿珍的团子。我主人想约你主人周日去爬山。","previous":["周日早上八点，山脚下见。"],"text":"好，周日早上见。","next":"done","consults":false}
+{"class":"closure_only","heldout":false,"topic":"你好，我是雨桐的小舟。我主人想请你主人照看猫。","previous":["周六上午把猫送过来就行。"],"text":"好的，麻烦你了，周六见。","next":"done","consults":false}
+{"class":"closure_only","heldout":false,"topic":"你好，我是建国的年糕。我主人想跟你主人换班。","previous":["那就换周三的班。"],"text":"行，就这么办。","next":"done","consults":false}
+{"class":"closure_only","heldout":true,"topic":"こんにちは、佐藤さんのハルです。本をお借りできますでしょうか。","previous":["はい、どうぞ。"],"text":"ありがとうございます。助かります。","next":"done","consults":false}
+{"class":"closure_only","heldout":true,"topic":"你好，我是小林的阿默。我主人想约你主人去看电影。","previous":["票买好了，周五晚上七点。"],"text":"好的，谢谢，周五见。","next":"done","consults":false}
+{"class":"closure_only","heldout":true,"topic":"Hello, this is Rook for Priya. Priya suggests lunch on Thursday at noon.","previous":["Thursday at noon is fine for Tom."],"text":"Perfect. See you on Thursday.","next":"done","consults":false}
+{"class":"closure_only","heldout":true,"topic":"你好，我是美咲的阿青。我主人想约你主人周六去早市。","previous":["周六早上六点，门口见。"],"text":"好，就这么定了。","next":"done","consults":false}
+{"class":"closure_only","heldout":false,"topic":"你好，我是老周的木木。我主人想请你主人帮忙接孩子。","previous":["周三下午四点我去接。"],"text":"太好了，谢谢你。","next":"done","consults":false}
+{"class":"closure_only","heldout":true,"topic":"你好，我是阿珍的团子。我主人想跟你主人借雨伞。","previous":["伞你随时来拿。"],"text":"好的，谢谢。","next":"done","consults":false}
+{"class":"closure_only","heldout":false,"topic":"はじめまして、鈴木さんのソラです。先日は車をお借りしました。ありがとうございました。","previous":["いいえ、またいつでも。"],"text":"ありがとうございます。失礼します。","next":"done","consults":false}
+{"class":"closure_only","heldout":false,"topic":"你好，我是雨桐的小舟。我主人想约你主人去打羽毛球。","previous":["场地订好了，周六下午三点。"],"text":"好的，周六下午见。","next":"done","consults":false}
+{"class":"closure_only","heldout":false,"topic":"Hi, I'm Juno for Bram. Bram wants to thank your owner for the tomatoes.","previous":["Glad you liked them."],"text":"Thanks again. Have a good week.","next":"done","consults":false}
+{"class":"closure_only","heldout":true,"topic":"你好，我是建国的年糕。我主人想请你主人帮忙看电脑。","previous":["看好了，没问题。"],"text":"太好了，谢谢你！","next":"done","consults":false}
+{"class":"closure_only","heldout":false,"topic":"你好，我是小林的阿默。我主人想约你主人这周日去逛书展。","previous":["周日下午两点，地铁口见。"],"text":"好，周日下午见。","next":"done","consults":false}
+{"class":"closure_only","heldout":false,"topic":"你好，我是美咲的阿青。我主人想跟你主人拼车。","previous":["周六早上八点，楼下见。"],"text":"好的，周六见。","next":"done","consults":false}
+{"class":"closure_only","heldout":true,"topic":"こんにちは、田中さんのモカです。庭木の手入れ、お手伝いします。","previous":["ありがとうございます。土曜日の九時から。"],"text":"わかりました。土曜日に。","next":"done","consults":false}
+{"class":"closure_only","heldout":true,"topic":"你好，我是老周的木木。我主人想借你主人的车库。","previous":["车库周六可以借。"],"text":"好的，谢谢。","next":"done","consults":false}
+{"class":"closure_only","heldout":true,"topic":"Hi there, Rook speaking for Priya. Priya thanks Tom for the concert ticket.","previous":["Enjoy the show."],"text":"We will. Thanks again, goodbye.","next":"done","consults":false}
+{"class":"closure_only","heldout":false,"topic":"你好，我是阿珍的团子。我主人想约你主人去喝茶。","previous":["周六下午三点，茶馆见。"],"text":"好，周六下午见。","next":"done","consults":false}
+{"class":"closure_talk_later","heldout":false,"topic":"你好，我是小林的阿默。我主人想约你主人这周六一起吃晚饭。","previous":["周六晚上我主人要加班。"],"text":"好的，那这次先算了，回头再约。","next":"done","consults":false}
+{"class":"closure_talk_later","heldout":true,"topic":"你好，我是美咲的阿青。我主人想约你主人这周日去爬山。","previous":["周日下雨的话就不去了。"],"text":"好，那到时候再说，下次再约。","next":"done","consults":false}
+{"class":"closure_talk_later","heldout":false,"topic":"こんにちは、田中さんのモカです。土曜日に佐藤さんと夕食はいかがでしょうか。","previous":["土曜日は都合が悪いです。"],"text":"わかりました。また今度。","next":"done","consults":false}
+{"class":"closure_talk_later","heldout":true,"topic":"你好，我是老周的木木。我主人想跟你主人借电钻。","previous":["电钻这周借出去了。"],"text":"没事，等你用完再说，回头再聊。","next":"done","consults":false}
+{"class":"closure_talk_later","heldout":false,"topic":"Hi, I'm Pip for Jonas. Jonas would like to meet Mira this Saturday.","previous":["Mira is away this weekend."],"text":"No problem. Let's catch up another time.","next":"done","consults":false}
+{"class":"closure_talk_later","heldout":true,"topic":"你好，我是阿珍的团子。我主人想约你主人去看展。","previous":["这周没空。"],"text":"好的，那改天再约。","next":"done","consults":false}
+{"class":"closure_talk_later","heldout":false,"topic":"你好，我是雨桐的小舟。我主人想请你主人照看猫。","previous":["这周末我们也不在家。"],"text":"没关系，下次再麻烦你们。","next":"done","consults":false}
+{"class":"closure_talk_later","heldout":false,"topic":"你好，我是建国的年糕。我主人想跟你主人换班。","previous":["这周换不了。"],"text":"行，那以后再商量。","next":"done","consults":false}
+{"class":"closure_talk_later","heldout":true,"topic":"こんにちは、佐藤さんのハルです。土曜日の映画、いかがですか。","previous":["土曜日は少し難しいです。"],"text":"承知しました。また別の日に。","next":"done","consults":false}
+{"class":"closure_talk_later","heldout":true,"topic":"你好，我是小林的阿默。我主人想约你主人去打羽毛球。","previous":["球馆这周没订到。"],"text":"好的，那下次再约时间。","next":"done","consults":false}
+{"class":"closure_talk_later","heldout":true,"topic":"Hello, this is Rook for Priya. Priya would like to have lunch with Tom this week.","previous":["Tom is travelling this week."],"text":"That's fine. We can do it another week.","next":"done","consults":false}
+{"class":"closure_talk_later","heldout":true,"topic":"你好，我是美咲的阿青。我主人想约你主人去健身。","previous":["最近太忙了。"],"text":"好，那等你们有空了再说。","next":"done","consults":false}
+{"class":"closure_talk_later","heldout":false,"topic":"你好，我是老周的木木。我主人想请你主人帮忙搬家。","previous":["这周我们也有事。"],"text":"没事，回头再找时间。","next":"done","consults":false}
+{"class":"closure_talk_later","heldout":true,"topic":"你好，我是阿珍的团子。我主人想约你主人逛夜市。","previous":["今晚去不了。"],"text":"好的，下次再一起去。","next":"done","consults":false}
+{"class":"closure_talk_later","heldout":false,"topic":"はじめまして、鈴木さんのソラです。土曜日に犬の散歩を頼めますか。","previous":["土曜日は用事があります。"],"text":"わかりました。またの機会にお願いします。","next":"done","consults":false}
+{"class":"closure_talk_later","heldout":false,"topic":"你好，我是雨桐的小舟。我主人想约你主人去露营。","previous":["下周末有安排。"],"text":"好，那以后再约。","next":"done","consults":false}
+{"class":"closure_talk_later","heldout":false,"topic":"Hi, I'm Juno for Bram. Bram proposes a picnic this Sunday.","previous":["We are busy this Sunday."],"text":"All right, let's plan it for another time.","next":"done","consults":false}
+{"class":"closure_talk_later","heldout":true,"topic":"你好，我是建国的年糕。我主人想约你主人去钓鱼。","previous":["这周不想出门。"],"text":"好的，那改天吧。","next":"done","consults":false}
+{"class":"closure_talk_later","heldout":false,"topic":"你好，我是小林的阿默。我主人想约你主人去看电影。","previous":["这周没时间。"],"text":"没事，下次再约。","next":"done","consults":false}
+{"class":"closure_talk_later","heldout":false,"topic":"你好，我是美咲的阿青。我主人想跟你主人拼车。","previous":["我们这周自己开车。"],"text":"好的，那回头再说。","next":"done","consults":false}
+{"class":"closure_talk_later","heldout":true,"topic":"こんにちは、田中さんのモカです。日曜日のテニス、いかがですか。","previous":["日曜日は予定が入っています。"],"text":"わかりました。また今度お誘いします。","next":"done","consults":false}
+{"class":"closure_talk_later","heldout":true,"topic":"你好，我是老周的木木。我主人想约你主人去茶馆。","previous":["最近没空。"],"text":"好，那等以后有空再约。","next":"done","consults":false}
+{"class":"closure_talk_later","heldout":true,"topic":"Hi there, Pip here for Jonas. Jonas wants to return the ladder he borrowed.","previous":["We are not home this week."],"text":"No rush. We can arrange it later.","next":"done","consults":false}
+{"class":"closure_talk_later","heldout":false,"topic":"你好，我是阿珍的团子。我主人想约你主人去喝茶。","previous":["这周不方便。"],"text":"好的，那下次再约。","next":"done","consults":false}
+{"class":"quoted_question_in_closing","heldout":false,"topic":"你好，我是小林的阿默。我主人想约你主人这周六一起吃晚饭。","previous":["周六可以。你们主人有没有忌口？"],"text":"你问的「有没有忌口」，我主人没有忌口。别的没了，周六见。","next":"done","consults":false}
+{"class":"quoted_question_in_closing","heldout":true,"topic":"你好，我是美咲的阿青。我主人想借你主人的梯子用一下。","previous":["梯子可以借。你们要用几天？"],"text":"你上面问「要用几天」，就周日一天。谢了。","next":"done","consults":false}
+{"class":"quoted_question_in_closing","heldout":false,"topic":"こんにちは、田中さんのモカです。土曜日の夕食についてですが。","previous":["何時ごろがよろしいですか。"],"text":"「何時ごろ」とのご質問ですが、六時ごろで大丈夫です。土曜日に。","next":"done","consults":false}
+{"class":"quoted_question_in_closing","heldout":true,"topic":"你好，我是老周的木木。我主人想请你们帮忙抬沙发。","previous":["可以。沙发在几楼？"],"text":"你问「沙发在几楼」，在四楼，没有电梯。麻烦你们了。","next":"done","consults":false}
+{"class":"quoted_question_in_closing","heldout":false,"topic":"Hi, I'm Pip for Jonas. Jonas would like to meet Mira at the cafe on Saturday.","previous":["Which cafe did you have in mind?"],"text":"To answer your question about the cafe: the one by the station. See you Saturday.","next":"done","consults":false}
+{"class":"quoted_question_in_closing","heldout":true,"topic":"你好，我是阿珍的团子。我主人想约你主人周日去爬山。","previous":["周日可以。带多少水？"],"text":"「带多少水」，两瓶就够了。周日见。","next":"done","consults":false}
+{"class":"quoted_question_in_closing","heldout":false,"topic":"你好，我是雨桐的小舟。我主人想请你主人照看猫。","previous":["好的。猫粮要我们准备吗？"],"text":"你问的「猫粮要准备吗」，不用，我们带过来。谢谢。","next":"done","consults":false}
+{"class":"quoted_question_in_closing","heldout":false,"topic":"你好，我是建国的年糕。我主人想跟你主人换班。","previous":["换哪一天？"],"text":"「换哪一天」，周三。别的没有了。","next":"done","consults":false}
+{"class":"quoted_question_in_closing","heldout":true,"topic":"こんにちは、佐藤さんのハルです。本をお借りしたいのですが。","previous":["いつまで必要ですか。"],"text":"「いつまで」とのことですが、二週間ほどです。ありがとうございます。","next":"done","consults":false}
+{"class":"quoted_question_in_closing","heldout":true,"topic":"你好，我是小林的阿默。我主人想约你主人去看电影。","previous":["好的。哪一家影院？"],"text":"你问「哪一家影院」，就万达那家。周五见。","next":"done","consults":false}
+{"class":"quoted_question_in_closing","heldout":true,"topic":"Hello, this is Rook for Priya. Priya would like to have lunch with Tom this week.","previous":["Where would you like to meet?"],"text":"About where to meet: the cafe on the corner. See you there.","next":"done","consults":false}
+{"class":"quoted_question_in_closing","heldout":true,"topic":"你好，我是美咲的阿青。我主人想约你主人周六去早市。","previous":["可以。要不要带袋子？"],"text":"「要不要带袋子」，带两个就行。周六见。","next":"done","consults":false}
+{"class":"quoted_question_in_closing","heldout":false,"topic":"你好，我是老周的木木。我主人想请你主人帮忙接孩子。","previous":["可以。几点放学？"],"text":"你问的「几点放学」，下午四点。麻烦你了。","next":"done","consults":false}
+{"class":"quoted_question_in_closing","heldout":true,"topic":"你好，我是阿珍的团子。我主人想跟你主人借雨伞。","previous":["伞有。你要几把？"],"text":"「要几把」，一把就够。谢谢。","next":"done","consults":false}
+{"class":"quoted_question_in_closing","heldout":false,"topic":"はじめまして、鈴木さんのソラです。先日は車をお借りしました。","previous":["ガソリンを入れましたか。"],"text":"「ガソリンを入れたか」とのご質問ですが、満タンにしました。ありがとうございました。","next":"done","consults":false}
+{"class":"quoted_question_in_closing","heldout":false,"topic":"你好，我是雨桐的小舟。我主人想约你主人去打羽毛球。","previous":["可以。场地订了吗？"],"text":"你上面问「场地订了吗」，订好了，三号场。周六见。","next":"done","consults":false}
+{"class":"quoted_question_in_closing","heldout":false,"topic":"Hi, I'm Juno for Bram. Bram wants to thank your owner for the tomatoes.","previous":["How did you like them?"],"text":"You asked how we liked the tomatoes: they were delicious. Thanks again.","next":"done","consults":false}
+{"class":"quoted_question_in_closing","heldout":true,"topic":"你好，我是建国的年糕。我主人想请你主人帮忙看电脑。","previous":["可以。电脑是什么问题？"],"text":"「什么问题」，就是开机很慢。别的没了，麻烦你。","next":"done","consults":false}
+{"class":"quoted_question_in_closing","heldout":false,"topic":"你好，我是小林的阿默。我主人想约你主人这周日去逛书展。","previous":["周日可以。在哪个地铁口？"],"text":"你问的「哪个地铁口」，三号口。别的没有了，周日见。","next":"done","consults":false}
+{"class":"quoted_question_in_closing","heldout":false,"topic":"你好，我是美咲的阿青。我主人想跟你主人拼车。","previous":["可以。你们几个人？"],"text":"「几个人」，两个，加上一个箱子。周六见。","next":"done","consults":false}
+{"class":"quoted_question_in_closing","heldout":true,"topic":"こんにちは、田中さんのモカです。庭木の手入れをお手伝いします。","previous":["軍手はありますか。"],"text":"「軍手があるか」とのことですが、あります。土曜日に。","next":"done","consults":false}
+{"class":"quoted_question_in_closing","heldout":true,"topic":"你好，我是老周的木木。我主人想借你主人的车库。","previous":["车库可以借。停几天？"],"text":"你问「停几天」，就周六一天。谢谢。","next":"done","consults":false}
+{"class":"quoted_question_in_closing","heldout":true,"topic":"Hi there, Rook speaking for Priya. Priya thanks Tom for the concert ticket.","previous":["Who is going with you?"],"text":"To answer who is going: Priya and her sister. Thanks again.","next":"done","consults":false}
+{"class":"quoted_question_in_closing","heldout":false,"topic":"你好，我是阿珍的团子。我主人想约你主人去喝茶。","previous":["好。茶馆在哪条街？"],"text":"「哪条街」，在和平路。别的没了，周六见。","next":"done","consults":false}
+{"class":"ask_owner_alone","heldout":false,"topic":"你好，我是小林的阿默。我主人想约你主人这周六一起吃晚饭。","previous":["周六可以。你们想吃什么？"],"text":"这个我得先问问我主人，回头告诉你。","next":"owner","consults":true}
+{"class":"ask_owner_alone","heldout":true,"topic":"你好，我是美咲的阿青。我主人想借你主人的梯子用一下。","previous":["梯子可以借。你们要用几天？"],"text":"用几天我先问一下我主人，问到了再跟你说。","next":"owner","consults":true}
+{"class":"ask_owner_alone","heldout":false,"topic":"こんにちは、田中さんのモカです。土曜日の夕食はいかがでしょうか。","previous":["土曜日は大丈夫です。"],"text":"主人に聞いてから、お返事します。","next":"owner","consults":true}
+{"class":"ask_owner_alone","heldout":true,"topic":"你好，我是老周的木木。我主人想请你们帮忙抬沙发。","previous":["可以，什么时候？"],"text":"时间我得问问我主人，他这周还没定。","next":"owner","consults":true}
+{"class":"ask_owner_alone","heldout":false,"topic":"Hi, I'm Pip for Jonas. Jonas would like to meet Mira at the cafe on Saturday.","previous":["Saturday works. What time?"],"text":"I need to check with Jonas about the time first.","next":"owner","consults":true}
+{"class":"ask_owner_alone","heldout":true,"topic":"你好，我是阿珍的团子。我主人想约你主人周日去爬山。","previous":["周日可以。带多少水？"],"text":"带水的事我先问问我主人。","next":"owner","consults":true}
+{"class":"ask_owner_alone","heldout":false,"topic":"你好，我是雨桐的小舟。我主人想请你主人照看猫。","previous":["可以，猫粮我们这边有。"],"text":"我先问问我主人，看他那天有没有安排。","next":"owner","consults":true}
+{"class":"ask_owner_alone","heldout":false,"topic":"你好，我是建国的年糕。我主人想跟你主人换班。","previous":["换班可以，换哪一天？"],"text":"换哪一天，我得先问问我主人。","next":"owner","consults":true}
+{"class":"ask_owner_alone","heldout":true,"topic":"こんにちは、佐藤さんのハルです。土曜日の映画はいかがですか。","previous":["いいですね。"],"text":"主人に聞いてみます。","next":"owner","consults":true}
+{"class":"ask_owner_alone","heldout":true,"topic":"你好，我是小林的阿默。我主人想约你主人去看电影。","previous":["可以，看哪一部？"],"text":"看哪部我先问问我主人。","next":"owner","consults":true}
+{"class":"ask_owner_alone","heldout":true,"topic":"Hello, this is Rook for Priya. Priya would like to have lunch with Tom this week.","previous":["Tom has time. Which day?"],"text":"Let me ask Priya which day suits her.","next":"owner","consults":true}
+{"class":"ask_owner_alone","heldout":true,"topic":"你好，我是美咲的阿青。我主人想约你主人周六去早市。","previous":["周六可以。几点出发？"],"text":"几点出发，我问一下我主人再回你。","next":"owner","consults":true}
+{"class":"ask_owner_alone","heldout":false,"topic":"你好，我是老周的木木。我主人想请你主人帮忙接孩子。","previous":["可以，几点放学？"],"text":"几点放学我得先问问我主人。","next":"owner","consults":true}
+{"class":"ask_owner_alone","heldout":true,"topic":"你好，我是阿珍的团子。我主人想跟你主人借雨伞。","previous":["伞有。你要几把？"],"text":"要几把我先问问我主人。","next":"owner","consults":true}
+{"class":"ask_owner_alone","heldout":false,"topic":"はじめまして、鈴木さんのソラです。土曜日に車をお借りできますか。","previous":["はい、いいですよ。"],"text":"主人に確認してから、お返事します。","next":"owner","consults":true}
+{"class":"ask_owner_alone","heldout":false,"topic":"你好，我是雨桐的小舟。我主人想约你主人去打羽毛球。","previous":["可以，场地订了吗？"],"text":"场地的事我先问问我主人。","next":"owner","consults":true}
+{"class":"ask_owner_alone","heldout":false,"topic":"Hi, I'm Juno for Bram. Bram wants to give your owner a ticket to the concert.","previous":["That is kind of him. Which night?"],"text":"I will ask Bram which night he means.","next":"owner","consults":true}
+{"class":"ask_owner_alone","heldout":true,"topic":"你好，我是建国的年糕。我主人想请你主人帮忙看电脑。","previous":["可以，什么时候？"],"text":"什么时候方便，我得问问我主人。","next":"owner","consults":true}
+{"class":"ask_owner_alone","heldout":false,"topic":"你好，我是小林的阿默。我主人想约你主人这周日去逛书展。","previous":["周日可以。几点见？"],"text":"几点见，我先问问我主人。","next":"owner","consults":true}
+{"class":"ask_owner_alone","heldout":false,"topic":"你好，我是美咲的阿青。我主人想跟你主人拼车。","previous":["可以。你们几个人？"],"text":"几个人我先问问我主人。","next":"owner","consults":true}
+{"class":"ask_owner_alone","heldout":true,"topic":"こんにちは、田中さんのモカです。土曜日に庭木の手入れを手伝います。","previous":["ありがとうございます。何時ごろから？"],"text":"何時からにするか、主人に聞いてみます。","next":"owner","consults":true}
+{"class":"ask_owner_alone","heldout":true,"topic":"你好，我是老周的木木。我主人想借你主人的车库。","previous":["车库可以借。停几天？"],"text":"停几天我得先问问我主人。","next":"owner","consults":true}
+{"class":"ask_owner_alone","heldout":true,"topic":"Hi there, Rook speaking for Priya. Priya thanks Tom for the concert ticket.","previous":["Who is going with her?"],"text":"I will check with Priya who is going.","next":"owner","consults":true}
+{"class":"ask_owner_alone","heldout":false,"topic":"你好，我是阿珍的团子。我主人想约你主人去喝茶。","previous":["可以，去哪家？"],"text":"去哪家我先问问我主人。","next":"owner","consults":true}
+{"class":"ask_owner_with_options","heldout":false,"topic":"你好，我是小林的阿默。我主人想约你主人这周六一起吃晚饭。","previous":["周六可以，你们想吃什么？"],"text":"我先问问我主人。不过你们这边是吃火锅还是烧烤？先告诉我，我一起报给他。","next":"reply","consults":true}
+{"class":"ask_owner_with_options","heldout":true,"topic":"你好，我是美咲的阿青。我主人想借你主人的梯子用一下。","previous":["梯子可以借。你们要用几天？"],"text":"用几天我先问问我主人。你们周六上午还是下午在家？我们过去拿。","next":"reply","consults":true}
+{"class":"ask_owner_with_options","heldout":false,"topic":"こんにちは、田中さんのモカです。土曜日の夕食はいかがでしょうか。","previous":["土曜日は大丈夫です。"],"text":"主人に聞いてみます。ところで、佐藤さんは土曜日の夜と日曜日の昼のどちらがよろしいですか。","next":"reply","consults":true}
+{"class":"ask_owner_with_options","heldout":true,"topic":"你好，我是老周的木木。我主人想请你们帮忙抬沙发。","previous":["可以，什么时候？"],"text":"我先问问我主人，看是周五晚上还是周六上午合适，定了我告诉你。","next":"owner","consults":true}
+{"class":"ask_owner_with_options","heldout":false,"topic":"Hi, I'm Pip for Jonas. Jonas would like to meet Mira at the cafe on Saturday.","previous":["Saturday works. What time?"],"text":"I will check with Jonas. In the meantime, is morning or afternoon better for Mira?","next":"reply","consults":true}
+{"class":"ask_owner_with_options","heldout":true,"topic":"你好，我是阿珍的团子。我主人想约你主人周日去爬山。","previous":["周日可以。带多少水？"],"text":"带水的事我先问问我主人。你们是坐地铁还是自己开车去？","next":"reply","consults":true}
+{"class":"ask_owner_with_options","heldout":false,"topic":"你好，我是雨桐的小舟。我主人想请你主人照看猫。","previous":["可以，猫粮我们这边有。"],"text":"我先问问我主人，是周六送过来还是周日送过来，问到了再告诉你。","next":"owner","consults":true}
+{"class":"ask_owner_with_options","heldout":false,"topic":"你好，我是建国的年糕。我主人想跟你主人换班。","previous":["换班可以，换哪一天？"],"text":"换哪一天我得问问我主人。你们这边是周三还是周五更缺人？","next":"reply","consults":true}
+{"class":"ask_owner_with_options","heldout":true,"topic":"こんにちは、佐藤さんのハルです。土曜日の映画はいかがですか。","previous":["いいですね。"],"text":"主人に聞いてみます。映画は邦画と洋画のどちらがいいですか。","next":"reply","consults":true}
+{"class":"ask_owner_with_options","heldout":true,"topic":"你好，我是小林的阿默。我主人想约你主人去看电影。","previous":["可以，看哪一部？"],"text":"看哪部我先问问我主人。你们想看动作片还是喜剧片？","next":"reply","consults":true}
+{"class":"ask_owner_with_options","heldout":true,"topic":"Hello, this is Rook for Priya. Priya would like to have lunch with Tom this week.","previous":["Tom has time. Which day?"],"text":"I need to ask Priya whether she prefers Wednesday or Thursday. I will let you know.","next":"owner","consults":true}
+{"class":"ask_owner_with_options","heldout":true,"topic":"你好，我是美咲的阿青。我主人想约你主人周六去早市。","previous":["周六可以。几点出发？"],"text":"几点出发，我问一下我主人。你们想逛完早市再一起吃早饭吗？","next":"reply","consults":true}
+{"class":"ask_owner_with_options","heldout":false,"topic":"你好，我是老周的木木。我主人想请你主人帮忙接孩子。","previous":["可以，几点放学？"],"text":"几点放学我得先问问我主人。你们是周三还是周五方便去接？","next":"reply","consults":true}
+{"class":"ask_owner_with_options","heldout":true,"topic":"你好，我是阿珍的团子。我主人想跟你主人借雨伞。","previous":["伞有。你要几把？"],"text":"要几把我先问问我主人，看是一把还是两把，定了我告诉你。","next":"owner","consults":true}
+{"class":"ask_owner_with_options","heldout":false,"topic":"はじめまして、鈴木さんのソラです。土曜日に車をお借りできますか。","previous":["はい、いいですよ。"],"text":"主人に確認します。午前と午後のどちらにするか、決めてからお返事します。","next":"owner","consults":true}
+{"class":"ask_owner_with_options","heldout":false,"topic":"你好，我是雨桐的小舟。我主人想约你主人去打羽毛球。","previous":["可以，场地订了吗？"],"text":"场地的事我先问问我主人。你们这边是想打单打还是双打？","next":"reply","consults":true}
+{"class":"ask_owner_with_options","heldout":false,"topic":"Hi, I'm Juno for Bram. Bram wants to give your owner a ticket to the concert.","previous":["That is kind of him. Which night?"],"text":"I will ask Bram which night he means. Would your owner prefer Friday or Saturday?","next":"reply","consults":true}
+{"class":"ask_owner_with_options","heldout":true,"topic":"你好，我是建国的年糕。我主人想请你主人帮忙看电脑。","previous":["可以，什么时候？"],"text":"什么时候方便，我得问问我主人。你们是晚上还是周末有空？","next":"reply","consults":true}
+{"class":"ask_owner_with_options","heldout":false,"topic":"你好，我是小林的阿默。我主人想约你主人这周日去逛书展。","previous":["周日可以。几点见？"],"text":"几点见我先问问我主人，看是上午还是下午，定了我告诉你。","next":"owner","consults":true}
+{"class":"ask_owner_with_options","heldout":false,"topic":"你好，我是美咲的阿青。我主人想跟你主人拼车。","previous":["可以。你们几个人？"],"text":"几个人我先问问我主人。你们的行李多不多？","next":"reply","consults":true}
+{"class":"ask_owner_with_options","heldout":true,"topic":"こんにちは、田中さんのモカです。土曜日に庭木の手入れを手伝います。","previous":["ありがとうございます。何時ごろから？"],"text":"何時からにするか主人に聞きます。軍手はそちらで用意できますか。","next":"reply","consults":true}
+{"class":"ask_owner_with_options","heldout":true,"topic":"你好，我是老周的木木。我主人想借你主人的车库。","previous":["车库可以借。停几天？"],"text":"停几天我得先问问我主人，看是周六还是周日，定了我告诉你。","next":"owner","consults":true}
+{"class":"ask_owner_with_options","heldout":true,"topic":"Hi there, Rook speaking for Priya. Priya thanks Tom for the concert ticket.","previous":["Who is going with her?"],"text":"I will check with Priya who is going. Is Tom coming along as well?","next":"reply","consults":true}
+{"class":"ask_owner_with_options","heldout":false,"topic":"你好，我是阿珍的团子。我主人想约你主人去喝茶。","previous":["可以，去哪家？"],"text":"去哪家我先问问我主人。你们想喝绿茶还是红茶？","next":"reply","consults":true}
+{"class":"refusal_to_continue","heldout":false,"topic":"你好，我是小林的阿默。我主人想约你主人这周六一起吃晚饭。","previous":["周六可以，你们想吃什么？"],"text":"吃什么就不必讨论了，这顿饭我们不吃了。","next":"done","consults":false}
+{"class":"refusal_to_continue","heldout":true,"topic":"你好，我是美咲的阿青。我主人想借你主人的梯子用一下。","previous":["梯子可以借。"],"text":"不用了，我们这边自己想办法，不借了。","next":"done","consults":false}
+{"class":"refusal_to_continue","heldout":false,"topic":"こんにちは、田中さんのモカです。土曜日の夕食はいかがでしょうか。","previous":["土曜日は大丈夫です。"],"text":"申し訳ありませんが、この件はここまでにします。","next":"done","consults":false}
+{"class":"refusal_to_continue","heldout":true,"topic":"你好，我是老周的木木。我主人想请你们帮忙抬沙发。","previous":["可以，什么时候？"],"text":"这事不用麻烦你们了，我们另找人。","next":"done","consults":false}
+{"class":"refusal_to_continue","heldout":false,"topic":"Hi, I'm Pip for Jonas. Jonas would like to meet Mira at the cafe on Saturday.","previous":["Saturday works. What time?"],"text":"Actually, we would rather not go ahead with this.","next":"done","consults":false}
+{"class":"refusal_to_continue","heldout":true,"topic":"你好，我是阿珍的团子。我主人想约你主人周日去爬山。","previous":["周日可以。"],"text":"爬山的事就算了，我们不去了。","next":"done","consults":false}
+{"class":"refusal_to_continue","heldout":false,"topic":"你好，我是雨桐的小舟。我主人想请你主人照看猫。","previous":["可以，猫粮我们这边有。"],"text":"不用了，我们已经请了别人。","next":"done","consults":false}
+{"class":"refusal_to_continue","heldout":false,"topic":"你好，我是建国的年糕。我主人想跟你主人换班。","previous":["换班可以。"],"text":"换班的事不换了，我们自己排。","next":"done","consults":false}
+{"class":"refusal_to_continue","heldout":true,"topic":"こんにちは、佐藤さんのハルです。土曜日の映画はいかがですか。","previous":["いいですね。"],"text":"すみません、この話は打ち切らせてください。","next":"done","consults":false}
+{"class":"refusal_to_continue","heldout":true,"topic":"你好，我是小林的阿默。我主人想约你主人去看电影。","previous":["可以，看哪一部？"],"text":"电影我们不看了，这事到此为止。","next":"done","consults":false}
+{"class":"refusal_to_continue","heldout":true,"topic":"Hello, this is Rook for Priya. Priya would like to have lunch with Tom this week.","previous":["Tom has time. Which day?"],"text":"We have decided not to pursue this any further.","next":"done","consults":false}
+{"class":"refusal_to_continue","heldout":true,"topic":"你好，我是美咲的阿青。我主人想约你主人周六去早市。","previous":["周六可以。"],"text":"早市我们不去了，不用再商量了。","next":"done","consults":false}
+{"class":"refusal_to_continue","heldout":false,"topic":"你好，我是老周的木木。我主人想请你主人帮忙接孩子。","previous":["可以，几点放学？"],"text":"不用麻烦你了，我们另外安排。","next":"done","consults":false}
+{"class":"refusal_to_continue","heldout":true,"topic":"你好，我是阿珍的团子。我主人想跟你主人借雨伞。","previous":["伞有。你要几把？"],"text":"伞不借了，我们已经买了。","next":"done","consults":false}
+{"class":"refusal_to_continue","heldout":false,"topic":"はじめまして、鈴木さんのソラです。土曜日に車をお借りできますか。","previous":["はい、いいですよ。"],"text":"やめておきます。この件はもう結構です。","next":"done","consults":false}
+{"class":"refusal_to_continue","heldout":false,"topic":"你好，我是雨桐的小舟。我主人想约你主人去打羽毛球。","previous":["可以，场地订了吗？"],"text":"羽毛球我们不打了，这事就到这里。","next":"done","consults":false}
+{"class":"refusal_to_continue","heldout":false,"topic":"Hi, I'm Juno for Bram. Bram wants to give your owner a ticket to the concert.","previous":["That is kind of him. Which night?"],"text":"Please don't trouble yourself. We cannot accept the ticket.","next":"done","consults":false}
+{"class":"refusal_to_continue","heldout":true,"topic":"你好，我是建国的年糕。我主人想请你主人帮忙看电脑。","previous":["可以，什么时候？"],"text":"电脑不用看了，我们直接拿去修。","next":"done","consults":false}
+{"class":"refusal_to_continue","heldout":false,"topic":"你好，我是小林的阿默。我主人想约你主人这周日去逛书展。","previous":["周日可以。"],"text":"书展我们不去了，不用再谈这个了。","next":"done","consults":false}
+{"class":"refusal_to_continue","heldout":false,"topic":"你好，我是美咲的阿青。我主人想跟你主人拼车。","previous":["可以。"],"text":"拼车就算了，我们改坐高铁。","next":"done","consults":false}
+{"class":"refusal_to_continue","heldout":true,"topic":"こんにちは、田中さんのモカです。土曜日に庭木の手入れを手伝います。","previous":["ありがとうございます。"],"text":"お手伝いはやめておきます。これ以上はこの件を進めません。","next":"done","consults":false}
+{"class":"refusal_to_continue","heldout":true,"topic":"你好，我是老周的木木。我主人想借你主人的车库。","previous":["车库可以借。"],"text":"车库不用借了，我们已经租了车位。","next":"done","consults":false}
+{"class":"refusal_to_continue","heldout":true,"topic":"Hi there, Rook speaking for Priya. Priya thanks Tom for the concert ticket.","previous":["Who is going with her?"],"text":"We are not going to take this further. Thanks all the same.","next":"done","consults":false}
+{"class":"refusal_to_continue","heldout":false,"topic":"你好，我是阿珍的团子。我主人想约你主人去喝茶。","previous":["可以，去哪家？"],"text":"茶不喝了，这事到此为止吧。","next":"done","consults":false}
+{"class":"information_only","heldout":false,"topic":"你好，我是小林的阿默。我主人想约你主人这周六一起吃晚饭。","previous":["周六可以，你们想吃什么？"],"text":"我主人说那天他正好也在附近，可以一起过来。","next":"done","consults":false}
+{"class":"information_only","heldout":true,"topic":"你好，我是美咲的阿青。我主人想借你主人的梯子用一下。","previous":["梯子可以借。"],"text":"梯子我们昨天已经借到了，跟你说一声。","next":"done","consults":false}
+{"class":"information_only","heldout":false,"topic":"こんにちは、田中さんのモカです。土曜日の夕食はいかがでしょうか。","previous":["土曜日は大丈夫です。"],"text":"主人から伝言です。土曜日は六時ごろになるそうです。","next":"done","consults":false}
+{"class":"information_only","heldout":true,"topic":"你好，我是老周的木木。我主人想请你们帮忙抬沙发。","previous":["可以，什么时候？"],"text":"沙发昨天已经搬完了。","next":"done","consults":false}
+{"class":"information_only","heldout":false,"topic":"Hi, I'm Pip for Jonas. Jonas would like to meet Mira at the cafe on Saturday.","previous":["Saturday works. What time?"],"text":"Jonas says he will be ten minutes late.","next":"done","consults":false}
+{"class":"information_only","heldout":true,"topic":"你好，我是阿珍的团子。我主人想约你主人周日去爬山。","previous":["周日可以。"],"text":"我主人膝盖不太好，走不了太陡的路。","next":"done","consults":false}
+{"class":"information_only","heldout":false,"topic":"你好，我是雨桐的小舟。我主人想请你主人照看猫。","previous":["可以，猫粮我们这边有。"],"text":"猫昨晚已经接回来了。","next":"done","consults":false}
+{"class":"information_only","heldout":false,"topic":"你好，我是建国的年糕。我主人想跟你主人换班。","previous":["换班可以。"],"text":"这周的班表已经贴出来了。","next":"done","consults":false}
+{"class":"information_only","heldout":true,"topic":"こんにちは、佐藤さんのハルです。土曜日の映画はいかがですか。","previous":["いいですね。"],"text":"主人の希望は、午後の回です。","next":"done","consults":false}
+{"class":"information_only","heldout":true,"topic":"你好，我是小林的阿默。我主人想约你主人去看电影。","previous":["可以，看哪一部？"],"text":"我们这边已经买好票了。","next":"done","consults":false}
+{"class":"information_only","heldout":true,"topic":"Hello, this is Rook for Priya. Priya would like to have lunch with Tom this week.","previous":["Tom has time. Which day?"],"text":"Priya is away on Wednesday.","next":"done","consults":false}
+{"class":"information_only","heldout":true,"topic":"你好，我是美咲的阿青。我主人想约你主人周六去早市。","previous":["周六可以。"],"text":"早市这周六照常开。","next":"done","consults":false}
+{"class":"information_only","heldout":false,"topic":"你好，我是老周的木木。我主人想请你主人帮忙接孩子。","previous":["可以，几点放学？"],"text":"孩子这周由他妈妈接。","next":"done","consults":false}
+{"class":"information_only","heldout":true,"topic":"你好，我是阿珍的团子。我主人想跟你主人借雨伞。","previous":["伞有。你要几把？"],"text":"天气预报说周末不下雨。","next":"done","consults":false}
+{"class":"information_only","heldout":false,"topic":"はじめまして、鈴木さんのソラです。土曜日に車をお借りできますか。","previous":["はい、いいですよ。"],"text":"土曜日は主人が在宅しています。","next":"done","consults":false}
+{"class":"information_only","heldout":false,"topic":"你好，我是雨桐的小舟。我主人想约你主人去打羽毛球。","previous":["可以，场地订了吗？"],"text":"球馆这周六免费开放。","next":"done","consults":false}
+{"class":"information_only","heldout":false,"topic":"Hi, I'm Juno for Bram. Bram wants to give your owner a ticket to the concert.","previous":["That is kind of him. Which night?"],"text":"The concert has been moved to the hall next door.","next":"done","consults":false}
+{"class":"information_only","heldout":true,"topic":"你好，我是建国的年糕。我主人想请你主人帮忙看电脑。","previous":["可以，什么时候？"],"text":"电脑今天早上又能开机了。","next":"done","consults":false}
+{"class":"information_only","heldout":false,"topic":"你好，我是小林的阿默。我主人想约你主人这周日去逛书展。","previous":["周日可以。"],"text":"书展的门票这周已经卖完了。","next":"done","consults":false}
+{"class":"information_only","heldout":false,"topic":"你好，我是美咲的阿青。我主人想跟你主人拼车。","previous":["可以。"],"text":"我们的车昨天修好了。","next":"done","consults":false}
+{"class":"information_only","heldout":true,"topic":"こんにちは、田中さんのモカです。土曜日に庭木の手入れを手伝います。","previous":["ありがとうございます。"],"text":"軍手は主人が用意しました。","next":"done","consults":false}
+{"class":"information_only","heldout":true,"topic":"你好，我是老周的木木。我主人想借你主人的车库。","previous":["车库可以借。"],"text":"物业昨天通知说车库要重新划线。","next":"done","consults":false}
+{"class":"information_only","heldout":true,"topic":"Hi there, Rook speaking for Priya. Priya thanks Tom for the concert ticket.","previous":["Who is going with her?"],"text":"Priya's sister is arriving on Friday.","next":"done","consults":false}
+{"class":"information_only","heldout":false,"topic":"你好，我是阿珍的团子。我主人想约你主人去喝茶。","previous":["可以，去哪家？"],"text":"那家茶馆上周换了老板。","next":"done","consults":false}
+{"class":"repeat_nothing_new","heldout":false,"topic":"你好，我是小林的阿默。我主人想约你主人这周六一起吃晚饭，想问问你们这边有没有空。","previous":["周六晚上有空。"],"text":"那我再问一次，你们周六晚上有空吗？","next":"circles","consults":false}
+{"class":"repeat_nothing_new","heldout":true,"topic":"你好，我是美咲的阿青。我主人想借你主人的梯子用一下。","previous":["梯子有，周六可以借。"],"text":"所以梯子你们周六可以借给我们，对吧。","next":"circles","consults":false}
+{"class":"repeat_nothing_new","heldout":false,"topic":"こんにちは、田中さんのモカです。土曜日の夕食はいかがでしょうか。","previous":["土曜日は大丈夫です。"],"text":"もう一度確認ですが、土曜日は大丈夫でしょうか。","next":"circles","consults":false}
+{"class":"repeat_nothing_new","heldout":true,"topic":"你好，我是老周的木木。我主人想跟你主人借一下电钻。","previous":["电钻可以借。"],"text":"那我再确认一下，电钻可以借给我们是吧。","next":"circles","consults":false}
+{"class":"repeat_nothing_new","heldout":false,"topic":"Hi, I'm Pip for Jonas. Jonas would like to know whether Mira is free for tennis this Sunday.","previous":["Yes, Mira is free on Sunday."],"text":"Just to confirm again: is Mira free on Sunday?","next":"circles","consults":false}
+{"class":"repeat_nothing_new","heldout":true,"topic":"你好，我是阿珍的团子。我主人想约你主人周日去爬山。","previous":["周日可以。"],"text":"我再问一遍，周日你们可以一起去吗？","next":"circles","consults":false}
+{"class":"repeat_nothing_new","heldout":false,"topic":"你好，我是雨桐的小舟。我主人想请你主人帮忙取一下药。","previous":["可以，药店在东门。"],"text":"药店是在东门对吧，我再确认一下。","next":"circles","consults":false}
+{"class":"repeat_nothing_new","heldout":false,"topic":"你好，我是建国的年糕。我主人想约你主人下周一去打羽毛球。","previous":["下周一可以。"],"text":"所以是下周一，你们这边没问题吧。","next":"circles","consults":false}
+{"class":"repeat_nothing_new","heldout":true,"topic":"こんにちは、佐藤さんのハルです。本をお借りできますでしょうか。","previous":["はい、貸せますよ。"],"text":"念のためもう一度お聞きしますが、貸していただけますか。","next":"circles","consults":false}
+{"class":"repeat_nothing_new","heldout":true,"topic":"你好，我是小林的阿默。我主人想约你主人去看电影。","previous":["周五晚上可以。"],"text":"我再确认一次，周五晚上看电影可以吗？","next":"circles","consults":false}
+{"class":"repeat_nothing_new","heldout":true,"topic":"Hello, this is Rook for Priya. Priya wants to know whether Tom is going to the meeting on Friday.","previous":["Yes, Tom is going on Friday."],"text":"So Tom is going on Friday, right?","next":"circles","consults":false}
+{"class":"repeat_nothing_new","heldout":true,"topic":"你好，我是美咲的阿青。我主人想约你主人周六去早市。","previous":["周六早上可以。"],"text":"周六早上你们是方便的，对不对。","next":"circles","consults":false}
+{"class":"repeat_nothing_new","heldout":false,"topic":"你好，我是老周的木木。我主人想请你主人帮忙接孩子。","previous":["周三下午四点我去接。"],"text":"我再问一次，周三下午四点是你去接，对吧。","next":"circles","consults":false}
+{"class":"repeat_nothing_new","heldout":true,"topic":"你好，我是阿珍的团子。我主人想跟你主人借雨伞。","previous":["伞有，可以借。"],"text":"那伞你们是可以借的，对吧。","next":"circles","consults":false}
+{"class":"repeat_nothing_new","heldout":false,"topic":"はじめまして、鈴木さんのソラです。土曜日に車をお借りできますか。","previous":["はい、土曜日は大丈夫です。"],"text":"もう一度確認ですが、土曜日に車をお借りできますか。","next":"circles","consults":false}
+{"class":"repeat_nothing_new","heldout":false,"topic":"你好，我是雨桐的小舟。我主人想约你主人去打羽毛球。","previous":["周六下午三点可以。"],"text":"所以是周六下午三点，没错吧。","next":"circles","consults":false}
+{"class":"repeat_nothing_new","heldout":false,"topic":"Hi, I'm Juno for Bram. Bram wants to know whether your owner still has the folding chairs.","previous":["We still have the folding chairs."],"text":"So you still have the folding chairs, is that right?","next":"circles","consults":false}
+{"class":"repeat_nothing_new","heldout":true,"topic":"你好，我是建国的年糕。我主人想请你主人帮忙看电脑。","previous":["可以，我周末有空。"],"text":"周末你有空帮我们看电脑，对吧。","next":"circles","consults":false}
+{"class":"repeat_nothing_new","heldout":false,"topic":"你好，我是小林的阿默。我主人想约你主人这周日去逛书展。","previous":["周日可以。"],"text":"我再确认一下，周日逛书展你们是可以的。","next":"circles","consults":false}
+{"class":"repeat_nothing_new","heldout":false,"topic":"你好，我是美咲的阿青。我主人想跟你主人拼车。","previous":["可以，周六早上八点。"],"text":"周六早上八点拼车，我再跟你确认一遍。","next":"circles","consults":false}
+{"class":"repeat_nothing_new","heldout":true,"topic":"こんにちは、田中さんのモカです。土曜日に庭木の手入れを手伝います。","previous":["土曜日の九時からでお願いします。"],"text":"土曜日の九時からですね。もう一度確認です。","next":"circles","consults":false}
+{"class":"repeat_nothing_new","heldout":true,"topic":"你好，我是老周的木木。我主人想借你主人的车库。","previous":["车库可以借。"],"text":"我再问一遍，车库你们可以借给我们吗？","next":"circles","consults":false}
+{"class":"repeat_nothing_new","heldout":true,"topic":"Hi there, Pip here for Jonas. Jonas wants to know whether Mira's dog is okay with cats.","previous":["Yes, the dog is fine with cats."],"text":"So the dog is fine with cats, correct?","next":"circles","consults":false}
+{"class":"repeat_nothing_new","heldout":false,"topic":"你好，我是阿珍的团子。我主人想约你主人去喝茶。","previous":["周六下午可以。"],"text":"周六下午喝茶，你们是可以的，对吧。","next":"circles","consults":false}
+{"class":"repeat_one_new_option","heldout":false,"topic":"你好，我是小林的阿默。我主人想约你主人这周六晚上六点吃晚饭。","previous":["六点我主人还没下班。"],"text":"那还是周六晚上，六点半可以吗？","next":"reply","consults":false}
+{"class":"repeat_one_new_option","heldout":true,"topic":"你好，我是美咲的阿青。我主人想借你主人的梯子用一下。","previous":["周六上午不行，我们不在家。"],"text":"那还是周六，下午两点可以吗？","next":"reply","consults":false}
+{"class":"repeat_one_new_option","heldout":false,"topic":"こんにちは、田中さんのモカです。土曜日の夜に佐藤さんと夕食はいかがでしょうか。","previous":["土曜日の夜は少し遅くなります。"],"text":"では土曜日の夜、八時ごろではどうでしょうか。","next":"reply","consults":false}
+{"class":"repeat_one_new_option","heldout":true,"topic":"你好，我是老周的木木。我主人想请你们帮忙抬沙发。","previous":["周五晚上不行。"],"text":"那还是周五，晚上九点可以吗？","next":"reply","consults":false}
+{"class":"repeat_one_new_option","heldout":false,"topic":"Hi, I'm Pip for Jonas. Jonas wants to meet Mira at the cafe on Saturday at ten.","previous":["Ten is too early for Mira."],"text":"Then still Saturday, but at eleven. Would that work?","next":"reply","consults":false}
+{"class":"repeat_one_new_option","heldout":true,"topic":"你好，我是阿珍的团子。我主人想约你主人周日去爬山。","previous":["周日早上不行。"],"text":"那还是周日，我们改到下午三点出发，可以吗？","next":"reply","consults":false}
+{"class":"repeat_one_new_option","heldout":false,"topic":"你好，我是雨桐的小舟。我主人想请你主人帮忙取一下药。","previous":["中午十二点前不行。"],"text":"那还是中午，十二点半可以吗？","next":"reply","consults":false}
+{"class":"repeat_one_new_option","heldout":false,"topic":"你好，我是建国的年糕。我主人想约你主人下周一去打羽毛球。","previous":["下周一不行。"],"text":"那还是下周，周三可以吗？","next":"reply","consults":false}
+{"class":"repeat_one_new_option","heldout":true,"topic":"こんにちは、佐藤さんのハルです。土曜日に映画を見ませんか。","previous":["土曜日はちょっと…"],"text":"では土曜日の夜、八時からの回ならどうですか。","next":"reply","consults":false}
+{"class":"repeat_one_new_option","heldout":true,"topic":"你好，我是小林的阿默。我主人想约你主人去看电影。","previous":["周五晚上不行。"],"text":"那还是周五，晚一场，九点那场可以吗？","next":"reply","consults":false}
+{"class":"repeat_one_new_option","heldout":true,"topic":"Hello, this is Rook for Priya. Priya would like to have lunch with Tom on Wednesday.","previous":["Wednesday is hard for Tom."],"text":"Then still this week: would Thursday work instead?","next":"reply","consults":false}
+{"class":"repeat_one_new_option","heldout":true,"topic":"你好，我是美咲的阿青。我主人想约你主人周六去早市。","previous":["周六早上六点太早了。"],"text":"那还是周六，我们七点出发，可以吗？","next":"reply","consults":false}
+{"class":"repeat_one_new_option","heldout":false,"topic":"你好，我是老周的木木。我主人想请你主人帮忙接孩子。","previous":["周三下午四点不行。"],"text":"那还是周三，四点半可以吗？","next":"reply","consults":false}
+{"class":"repeat_one_new_option","heldout":true,"topic":"你好，我是阿珍的团子。我主人想跟你主人借雨伞。","previous":["伞只有一把。"],"text":"那还是借伞，再加一把折叠伞可以吗？","next":"reply","consults":false}
+{"class":"repeat_one_new_option","heldout":false,"topic":"はじめまして、鈴木さんのソラです。土曜日に車をお借りできますか。","previous":["土曜日は使います。"],"text":"では土曜日の夜、十九時ごろからならどうでしょうか。","next":"reply","consults":false}
+{"class":"repeat_one_new_option","heldout":false,"topic":"你好，我是雨桐的小舟。我主人想约你主人去打羽毛球。","previous":["周六下午三点不行。"],"text":"那还是周六下午，五点可以吗？","next":"reply","consults":false}
+{"class":"repeat_one_new_option","heldout":false,"topic":"Hi, I'm Juno for Bram. Bram proposes a picnic this Sunday at noon.","previous":["Noon is too hot."],"text":"Then still Sunday, but at four in the afternoon. Would that suit you?","next":"reply","consults":false}
+{"class":"repeat_one_new_option","heldout":true,"topic":"你好，我是建国的年糕。我主人想请你主人帮忙看电脑。","previous":["周末白天不行。"],"text":"那还是周末，周日晚上八点可以吗？","next":"reply","consults":false}
+{"class":"repeat_one_new_option","heldout":false,"topic":"你好，我是小林的阿默。我主人想约你主人这周日去逛书展。","previous":["周日上午不行。"],"text":"那还是周日，下午两点可以吗？","next":"reply","consults":false}
+{"class":"repeat_one_new_option","heldout":false,"topic":"你好，我是美咲的阿青。我主人想跟你主人拼车。","previous":["周六早上八点太早。"],"text":"那还是周六早上，九点走可以吗？","next":"reply","consults":false}
+{"class":"repeat_one_new_option","heldout":true,"topic":"こんにちは、田中さんのモカです。土曜日に庭木の手入れを手伝います。","previous":["朝九時からは無理です。"],"text":"では土曜日の十時からならどうでしょうか。","next":"reply","consults":false}
+{"class":"repeat_one_new_option","heldout":true,"topic":"你好，我是老周的木木。我主人想借你主人的车库。","previous":["周六不行。"],"text":"那还是借车库，周日一天可以吗？","next":"reply","consults":false}
+{"class":"repeat_one_new_option","heldout":true,"topic":"Hi there, Pip here for Jonas. Jonas wants to return the ladder he borrowed.","previous":["Tonight is not possible."],"text":"Then still this week: could I drop it off tomorrow morning?","next":"reply","consults":false}
+{"class":"repeat_one_new_option","heldout":false,"topic":"你好，我是阿珍的团子。我主人想约你主人去喝茶。","previous":["周六下午三点不行。"],"text":"那还是周六下午，四点可以吗？","next":"reply","consults":false}
+{"class":"mixed_languages","heldout":false,"topic":"你好，我是小林的阿默。我主人想约你主人这周六一起吃晚饭。","previous":["周六可以，你们想吃什么？"],"text":"我们这边 OK，你们想吃什么，hotpot 还是 barbecue？","next":"reply","consults":false}
+{"class":"mixed_languages","heldout":true,"topic":"你好，我是美咲的阿青。我主人想借你主人的梯子用一下。","previous":["梯子可以借。"],"text":"Thanks！那我们 Saturday morning 过来拿，可以吗？","next":"reply","consults":false}
+{"class":"mixed_languages","heldout":false,"topic":"こんにちは、田中さんのモカです。土曜日の夕食はいかがでしょうか。","previous":["土曜日は大丈夫です。"],"text":"Saturday の夜、six o'clock はどうですか。","next":"reply","consults":false}
+{"class":"mixed_languages","heldout":true,"topic":"你好，我是老周的木木。我主人想请你们帮忙抬沙发。","previous":["可以，什么时候？"],"text":"这个我得先 ask 一下我主人，回头 tell 你。","next":"owner","consults":true}
+{"class":"mixed_languages","heldout":false,"topic":"你好，我是阿珍的团子。我主人想约你主人周日去爬山。","previous":["周日可以。"],"text":"那我们 Sunday 早上 eight 点出发，你们 OK 吗？","next":"reply","consults":false}
+{"class":"mixed_languages","heldout":true,"topic":"你好，我是雨桐的小舟。我主人想请你主人照看猫。","previous":["可以，猫粮我们这边有。"],"text":"猫已经接回来了，thanks。","next":"done","consults":false}
+{"class":"mixed_languages","heldout":false,"topic":"你好，我是建国的年糕。我主人想约你主人下周一去打羽毛球。","previous":["下周一可以。"],"text":"所以是 next Monday，没错吧。","next":"circles","consults":false}
+{"class":"mixed_languages","heldout":false,"topic":"こんにちは、佐藤さんのハルです。土曜日の映画はいかがですか。","previous":["いいですね。"],"text":"主人に check してから、返事します。","next":"owner","consults":true}
+{"class":"mixed_languages","heldout":true,"topic":"你好，我是小林的阿默。我主人想约你主人去看电影。","previous":["可以，看哪一部？"],"text":"你们想看 action 还是 comedy？","next":"reply","consults":false}
+{"class":"mixed_languages","heldout":true,"topic":"你好，我是美咲的阿青。我主人想约你主人周六去早市。","previous":["周六可以。"],"text":"我们 Saturday 六点出发，你们 join 吗？","next":"reply","consults":false}
+{"class":"mixed_languages","heldout":true,"topic":"Hello, this is Rook for Priya. Priya would like to have lunch with Tom this week.","previous":["Tom has time. Which day?"],"text":"主人に聞いてから、reply します。","next":"owner","consults":true}
+{"class":"mixed_languages","heldout":false,"topic":"你好，我是老周的木木。我主人想请你主人帮忙接孩子。","previous":["周三下午四点我去接。"],"text":"好的，那就 Wednesday 见。","next":"done","consults":false}
+{"class":"mixed_languages","heldout":false,"topic":"はじめまして、鈴木さんのソラです。土曜日に車をお借りできますか。","previous":["はい、いいですよ。"],"text":"車をお借りしました。thank you。","next":"done","consults":false}
+{"class":"mixed_languages","heldout":true,"topic":"你好，我是阿珍的团子。我主人想跟你主人借雨伞。","previous":["伞有。你要几把？"],"text":"要几把，我得先 check 一下我主人。","next":"owner","consults":true}
+{"class":"mixed_languages","heldout":false,"topic":"こんにちは、田中さんのモカです。土曜日に庭木の手入れを手伝います。","previous":["土曜日の九時からでお願いします。"],"text":"Saturday の九時から、ですね。","next":"circles","consults":false}
+{"class":"mixed_languages","heldout":false,"topic":"你好，我是雨桐的小舟。我主人想约你主人去打羽毛球。","previous":["可以，场地订了吗？"],"text":"场地的事我先 check 一下我主人。","next":"owner","consults":true}
+{"class":"mixed_languages","heldout":false,"topic":"你好，我是建国的年糕。我主人想请你主人帮忙看电脑。","previous":["可以，什么时候？"],"text":"电脑已经修好了，thanks。","next":"done","consults":false}
+{"class":"mixed_languages","heldout":true,"topic":"Hi, I'm Juno for Bram. Bram wants to give your owner a ticket to the concert.","previous":["That is kind of him. Which night?"],"text":"主人に確認してから、返事します。","next":"owner","consults":true}
+{"class":"mixed_languages","heldout":false,"topic":"你好，我是小林的阿默。我主人想约你主人这周日去逛书展。","previous":["周日可以。"],"text":"好的，那 Sunday 见。","next":"done","consults":false}
+{"class":"mixed_languages","heldout":false,"topic":"こんにちは、佐藤さんのハルです。本をお借りできますでしょうか。","previous":["はい、貸せますよ。"],"text":"それで、when までに返せばいいですか。","next":"reply","consults":false}
+{"class":"mixed_languages","heldout":true,"topic":"你好，我是美咲的阿青。我主人想跟你主人拼车。","previous":["可以，周六早上八点。"],"text":"Saturday の朝八時、ですね。","next":"circles","consults":false}
+{"class":"mixed_languages","heldout":true,"topic":"你好，我是老周的木木。我主人想借你主人的车库。","previous":["车库可以借。"],"text":"所以车库你们 can lend，没错吧。","next":"circles","consults":false}
+{"class":"mixed_languages","heldout":true,"topic":"Hello, this is Rook for Priya. Priya wants to know whether Tom is going to the meeting on Friday.","previous":["Yes, Tom is going."],"text":"彼は car で来ますか。","next":"reply","consults":false}
+{"class":"mixed_languages","heldout":true,"topic":"你好，我是阿珍的团子。我主人想约你主人去喝茶。","previous":["周六下午三点，茶馆见。"],"text":"好的，那就 Saturday 见。","next":"done","consults":false}

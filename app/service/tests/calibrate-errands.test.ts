@@ -512,6 +512,38 @@ describe("calibrate-errands --check", () => {
       // A `mixed_languages` item that is all one language.
       failsWith("class", (root, c) => routeWith(root, c, 42, (i) => ({ ...i, text: "合成这一条42" })), "mixed_languages（mixed languages）：这一条没有混用语言");
     });
+
+    it("the shipped route bench passes the check, class by class and language by language", () => {
+      const r = run(join(SERVICE, "..", ".."), "--check");
+      expect(r.status, r.out).toBe(0);
+      expect(r.out).toContain("[route] errand-route.jsonl：360 条（留出 180）");
+      for (const cls of REAL_CLASSES.benches.route.classes) expect(r.out, cls.key).toContain(`${cls.key} 24`);
+      expect(r.out).toContain("语言：中文 239，日文 65，英文 56");
+      expect(r.out).toContain("[labels] errand-route.labels-second.jsonl: missing (pending)");
+      expect(r.out).toContain("检查通过。");
+    });
+
+    it("the shipped route bench: what its labels come to, in each half", () => {
+      type Row = { class: string; heldout: boolean; next: string; consults: boolean };
+      const rows = readFileSync(join(SERVICE, "calibration", "errand-route.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as Row);
+      const count = (part: Row[]) => ({
+        next: { reply: part.filter((x) => x.next === "reply").length, owner: part.filter((x) => x.next === "owner").length, done: part.filter((x) => x.next === "done").length, circles: part.filter((x) => x.next === "circles").length },
+        consults: part.filter((x) => x.consults).length,
+        byClass: Object.fromEntries(REAL_CLASSES.benches.route.classes.map((c) => [c.key, part.filter((x) => x.class === c.key).length])),
+      });
+      const all = count(rows);
+      const held = count(rows.filter((x) => x.heldout));
+      expect(all.next).toEqual({ reply: 169, owner: 37, done: 126, circles: 28 });
+      expect(all.consults).toBe(54);
+      expect(held.next).toEqual({ reply: 84, owner: 20, done: 62, circles: 14 });
+      expect(held.consults).toBe(28);
+      for (const c of REAL_CLASSES.benches.route.classes) {
+        expect(all.byClass[c.key], c.key).toBe(24);
+        expect(held.byClass[c.key], c.key).toBe(12);
+      }
+      // Every consults is a reply that asks while consulting its owner, or an owner outcome.
+      for (const x of rows.filter((r) => r.consults)) expect(["reply", "owner"]).toContain(x.next);
+    });
   });
 
   it("compares the wordings with judge.ts when it exists, and fails one that drifted", () => {
