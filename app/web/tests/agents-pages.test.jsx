@@ -814,6 +814,34 @@ describe("creating an Agent", () => {
     expect(scrolled.find(([el]) => el === notice)[1]).toMatchObject({ block: "nearest" });
   });
 
+  it("the refusal is scrolled to again when its text grows (agent_limit gains the tier's number once the usage is read)", async () => {
+    const scrolled = [];
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function scrollIntoView() {
+      scrolled.push(this);
+    });
+    const createAgent = vi.fn(async () => {
+      throw apiError(403, "agent_limit");
+    });
+    const usage = deferred();
+    let reads = 0;
+    // The page's own first read answers at once, without a limit (the notice starts with the plain words); the one the refusal asks for waits.
+    const getUsage = vi.fn(async () => (reads++ === 0 ? usageOf({ agentLimit: undefined }) : usage.promise));
+    await openAgents({ api: { createAgent, getUsage } });
+    await openCreate();
+    type("名称", "MyBot");
+    await chooseModel("小模型 · 免费");
+    scrolled.length = 0;
+    await click(createButton());
+    const notice = () => [...document.querySelectorAll(".main-col form > .notice")].find((n) => n.textContent.includes("上限"));
+    expect(notice().textContent).not.toContain("最多");
+    const before = scrolled.filter((el) => el === notice()).length;
+    expect(before).toBeGreaterThan(0);
+    await act(async () => usage.resolve(usageOf({ agentLimit: 20, agentCount: 20 })));
+    await flush();
+    expect(notice().textContent).toContain("最多 20 个");
+    expect(scrolled.filter((el) => el === notice()).length).toBeGreaterThan(before);
+  });
+
   it("while it is sent the button keeps its words (创建 Agent / 保存), disabled, and the form cannot be sent twice", async () => {
     const pending = deferred();
     const createAgent = vi.fn(() => pending.promise);
@@ -1251,6 +1279,10 @@ describe("the form's cards (the owner's layout, 2026-12-05)", () => {
       height = 96;
       act(() => observers.forEach((o) => o.callback([])));
       expect(form().style.getPropertyValue("--form-bar-room")).toBe(`${96 + BAR_FOCUS_GAP}px`);
+      // The form's own bottom padding (a desktop's) lifts the stuck bar too: it is counted.
+      form().style.paddingBottom = "28px";
+      act(() => observers.forEach((o) => o.callback([])));
+      expect(form().style.getPropertyValue("--form-bar-room")).toBe(`${96 + 28 + BAR_FOCUS_GAP}px`);
     } finally {
       if (had) globalThis.ResizeObserver = had;
       else delete globalThis.ResizeObserver;

@@ -1056,8 +1056,8 @@ form.page-body .notice { max-width: var(--field-w); box-sizing: border-box; }
    Agent 档案, on the right the four setting cards; a sticky bar at the foot. Two columns (7:5, the left about 58%) once the form's own
    content box is 720px wide — a container query, so a 1280px window beside the rail and the list has them — one column below. CSS only:
    the DOM keeps the one-column order. (Whether the setting cards open and close is the phone's alone, ui/breakpoints.js `ONE_COLUMN_MAX`.)
-   A field reached by Tab or by an error is scrolled clear of the bar (scroll-padding): by the bar's height as drawn, which the form
-   measures (`--form-bar-room`, AgentForm.jsx `BAR_FOCUS_GAP`); 120px until it has. A notice directly in the form (a change elsewhere,
+   A field reached by Tab or by an error is scrolled clear of the bar (scroll-padding): by the bar's height as drawn and its lift (its
+   `bottom` and the form's own bottom padding), which the form measures (`--form-bar-room`, AgentForm.jsx `BAR_FOCUS_GAP`); 120px until it has. A notice directly in the form (a change elsewhere,
    a refusal) is as wide as the columns above it — the selector outweighs `form.page-body .notice`. */
 .agent-form { container: agentform / inline-size; scroll-padding-bottom: var(--form-bar-room, 120px); }
 .form-columns { display: flex; flex-direction: column; gap: 14px; max-width: calc(var(--field-w) + 34px); }
