@@ -82,6 +82,9 @@ final class PushCenter: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    /// What `hello` gives for the permission, without waiting long for the system (`PushStatus`).
+    private(set) lazy var helloStatus = PushStatus { [unowned self] completion in self.status(completion: completion) }
+
     /// At most this many `push.register` calls wait for APNs at once; more get `{ error: "busy" }`.
     static let maxWaiting = 4
     /// A token that has not come after this long is answered with `{ error: "timeout" }` (simulator, no network).

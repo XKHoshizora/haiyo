@@ -333,9 +333,10 @@ final class ShellViewController: UIViewController, BridgeHost {
     }
 
     /// The page's events take effect when the answer is delivered (the `delivered` closure), not here: an answer
-    /// refused at delivery (the page changed meanwhile) must change nothing.
+    /// refused at delivery (the page changed meanwhile) must change nothing. The reply does not wait long for the
+    /// notification permission (`PushStatus`): the page chooses its keyboard mode from `build`.
     func bridgeHello(events: Set<String>, completion: @escaping ([String: Any], @escaping () -> Void) -> Void) {
-        PushCenter.shared.status { [weak self, config] push in
+        PushCenter.shared.helloStatus.current { [weak self, config] push in
             var reply: [String: Any] = [
                 "bridge": 1,
                 "shell": config.version,
