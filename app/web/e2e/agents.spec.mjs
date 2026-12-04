@@ -87,14 +87,21 @@ test("an Agent without a persona greets; its reply streams in piece by piece; af
       const count = await textBox(form.getByText(/^\d+ \/ 20000$/));
       const middle = (b) => b.y + b.height / 2;
       expect(Math.abs(middle(count) - middle(draft)), `count ${JSON.stringify(count)} beside 帮我起草 ${JSON.stringify(draft)}`).toBeLessThanOrEqual(2);
-      // The two blocks (the owner's decisions, 2026-12-04): 先定这三样 is a tinted card, on screen above 下面的可以先空着 and its first group.
-      const firstBlock = form.getByRole("region", { name: "先定这三样" });
-      const later = form.getByRole("heading", { name: "下面的可以先空着" });
-      const who = form.getByRole("region", { name: "形象和性格" });
-      const [card, quiet, group] = [await firstBlock.boundingBox(), await later.boundingBox(), await who.boundingBox()];
-      expect(card.y + card.height).toBeLessThanOrEqual(quiet.y);
-      expect(quiet.y + quiet.height).toBeLessThanOrEqual(group.y);
+      // The cards (the owner's layout, 2026-12-05): 基本设置（必填） is a card on screen above Agent 档案, whose quiet line 下面的可以先空着
+      // is inside it. (At 1280 the form is narrower than 960px: one column.)
+      const firstBlock = form.getByRole("region", { name: "基本设置（必填）" });
+      const profile = form.getByRole("region", { name: "Agent 档案" });
+      const later = profile.getByText("下面的可以先空着", { exact: true });
+      const [card, quiet, group] = [await firstBlock.boundingBox(), await later.boundingBox(), await profile.boundingBox()];
+      expect(card.y + card.height).toBeLessThanOrEqual(group.y);
+      expect(quiet.y).toBeGreaterThanOrEqual(group.y);
+      expect(quiet.y + quiet.height).toBeLessThanOrEqual(group.y + group.height);
       expect(await firstBlock.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe("rgba(0, 0, 0, 0)");
+      // The bottom bar stays in view at the foot of the scroll area, the primary button reading 创建 Agent.
+      const bar = form.locator(".form-bar");
+      const barBox = await bar.boundingBox();
+      expect(barBox.y + barBox.height).toBeLessThanOrEqual(ann.page.viewportSize().height);
+      await expect(bar.getByRole("button", { name: "创建 Agent", exact: true })).toBeEnabled();
       await capture(ann.page, "agent-create");
       await capture(ann.page, "agent-create-persona", { show: form.getByRole("button", { name: "帮我起草" }) });
     },

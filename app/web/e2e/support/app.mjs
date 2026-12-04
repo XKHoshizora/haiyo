@@ -245,7 +245,12 @@ export async function createAgentUi(page, { name, model = FREE_MODEL, intro, fie
   if (intro) await form.getByLabel("简介", { exact: true }).fill(intro);
   if (field) await form.getByLabel("擅长领域", { exact: true }).fill(field);
   await chooseModelUi(page, form, model);
-  if (reasoning) await chooseOptionUi(page, form, "思考程度", reasoning);
+  if (reasoning) {
+    // On a phone the setting cards start closed: 思考程度 is in 回复方式.
+    const card = form.getByRole("button", { name: "回复方式", exact: true });
+    if ((await card.getAttribute("aria-expanded")) === "false") await card.click();
+    await chooseOptionUi(page, form, "思考程度", reasoning);
+  }
   if (persona) await form.getByLabel("人格文档", { exact: true }).fill(persona);
   if (onFilled) await onFilled(form);
   await form.getByRole("button", { name: "创建 Agent", exact: true }).click();
