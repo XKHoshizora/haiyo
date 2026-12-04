@@ -1,9 +1,10 @@
 import { execFile, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -16,8 +17,8 @@ const SERVICE = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT = join(SERVICE, "scripts", "calibrate-errands.mjs");
 const REAL_CLASSES = JSON.parse(readFileSync(join(SERVICE, "calibration", "errand-classes.json"), "utf8")) as Classes;
 
-type ClassEntry = { key: string; description: string; aliases: string[]; property?: string };
-type Bench = { file: string; classes: ClassEntry[]; minItems?: number; minHeldOut?: number; minOpenings?: number; minTruePairs?: number; itemsPerOpening?: number };
+type ClassEntry = { key: string; description: string; aliases: string[]; property?: string; labels?: { next: string[]; consults: boolean[] } };
+type Bench = { file: string; judgements?: string[]; item?: Record<string, unknown>; classes: ClassEntry[]; minItems?: number; minHeldOut?: number; minPerClass?: number; minPerLanguage?: number; minOpenings?: number; minTruePairs?: number; itemsPerOpening?: number };
 type Classes = { fixtureHandles: string[]; fixtureSources: string[]; benches: Record<"intent" | "vault" | "reveals" | "route", Bench> };
 type Item = Record<string, unknown>;
 
@@ -35,25 +36,45 @@ function smallClasses(): Classes {
   c.benches.intent.minHeldOut = 8;
   c.benches.vault.minItems = 27;
   c.benches.vault.minHeldOut = 9;
-  c.benches.route.minItems = 18;
-  c.benches.route.minHeldOut = 6;
+  c.benches.route.minItems = 15;
+  c.benches.route.minHeldOut = 5;
+  c.benches.route.minPerClass = 1;
+  c.benches.route.minPerLanguage = 0;
   c.benches.reveals.minOpenings = 16;
   c.benches.reveals.minTruePairs = 40;
   return c;
+}
+
+/** The labels a route item of class `cls` carries, its j-th: what the class allows, and what one label implies of the other. */
+function routeLabels(cls: ClassEntry, j: number): { next: string; consults: boolean } {
+  const L = cls.labels!;
+  const pairs = L.next
+    .flatMap((next) => L.consults.map((consults) => ({ next, consults })))
+    .filter((p) => (p.next === "owner" ? p.consults : true) && (p.consults ? p.next === "reply" || p.next === "owner" : true));
+  return pairs[j % pairs.length]!;
 }
 
 /** A good bench of each kind: every class three times (one held out); reveals two openings a class, half held out. */
 function goodBench(name: keyof Classes["benches"], c: Classes): Item[] {
   const b = c.benches[name];
   const out: Item[] = [];
-  keys(b).forEach((cls, k) => {
+  // (The route bench's `mixed_languages` is a key items carry and a rule they must meet; reveals' property class is no key.)
+  (name === "route" ? b.classes.map((x) => x.key) : keys(b)).forEach((cls, k) => {
     const n = name === "reveals" ? 2 : 3;
     for (let j = 0; j < n; j++) {
       const i = k * 10 + j;
       const heldout = name === "reveals" ? j === 1 : j === 2;
       if (name === "intent") out.push({ class: cls, heldout, text: `合成句子${i}：请去找测名${i}`, span: `测名${i}`, label: j === 0 ? "ask" : "not" });
       else if (name === "vault") out.push({ class: cls, heldout, instruction: `合成指令${i}`, note: `备忘记录${i}`, typed: j === 0, named: j === 1 });
-      else if (name === "route") out.push({ class: cls, heldout, previous: `合成上一条${i}`, text: `合成这一条${i}`, waits: j === 0, settled: j === 1 });
+      else if (name === "route")
+        out.push({
+          class: cls,
+          heldout,
+          topic: `合成开场${i}`,
+          previous: [`合成上一条${i}`],
+          text: cls === "mixed_languages" ? `合成这一条${i} mixed メモ` : `合成这一条${i}`,
+          ...routeLabels(b.classes.find((x) => x.key === cls)!, j),
+        });
       else
         out.push({
           class: cls,
@@ -71,7 +92,7 @@ function writeBench(root: string, c: Classes, name: keyof Classes["benches"], it
   writeFileSync(join(root, "app", "service", "calibration", c.benches[name].file), text);
 }
 
-/** A checkout of its own: the class file, a fixture with a handle, and (unless left out) all four good bench files. */
+/** A checkout of its own: the class file, the route classes file, a fixture with a handle, and (unless left out) all four good bench files. */
 function checkout(opts: { without?: (keyof Classes["benches"])[] } = {}): { root: string; c: Classes } {
   const root = mkdtempSync(join(tmpdir(), "calibrate-errands-"));
   roots.push(root);
@@ -80,9 +101,15 @@ function checkout(opts: { without?: (keyof Classes["benches"])[] } = {}): { root
   mkdirSync(join(root, "app", "service", "tests", "helpers"), { recursive: true });
   mkdirSync(join(root, "app", "service", "src"), { recursive: true });
   writeFileSync(join(root, "app", "service", "calibration", "errand-classes.json"), JSON.stringify(c));
+  writeClassesFile(root, c);
   writeFileSync(join(root, "app", "service", "tests", "helpers", "people.ts"), 'export const owner = { handle: "zz_fixture_owner" };\n');
   for (const name of ["intent", "vault", "reveals", "route"] as const) if (!opts.without?.includes(name)) writeBench(root, c, name, goodBench(name, c));
   return { root, c };
+}
+
+/** The route bench's classes file (the keys of the table, in order). */
+function writeClassesFile(root: string, c: Classes, lines?: string[]): void {
+  writeFileSync(join(root, "app", "service", "calibration", "errand-route.jsonl.classes.txt"), (lines ?? c.benches.route.classes.map((x) => `${x.key}\t${x.description}`)).join("\n") + "\n");
 }
 
 function run(root: string, ...args: string[]): { status: number | null; out: string } {
@@ -101,6 +128,7 @@ type Wording = {
   instructions: string;
   options?: Record<string, string>;
   positive?: string[];
+  readings?: Record<string, string[]>;
   score: string;
   state: { form: "json" | "text"; template: string; fields: Record<string, string>; description: string };
   line?: { name: string; template: string };
@@ -127,9 +155,13 @@ function fakeJudgeTs(w: Wordings, change?: (name: string, wording: Wording) => W
     }
     lines.push(`export const ${name} = ${JSON.stringify(x.instructions)};`);
     if (x.type === "choice") {
-      lines.push(`export const ${name}_QUESTION = {`, `  options: {`, ...Object.entries(x.options!).map(([k, v]) => `    ${k}: ${JSON.stringify(v)},`), `  },`, `  positive: ${JSON.stringify(x.positive)},`, `};`);
+      lines.push(`export const ${name}_QUESTION = {`, `  options: {`, ...Object.entries(x.options!).map(([k, v]) => `    ${k}: ${JSON.stringify(v)},`), `  },`);
+      if (x.readings) lines.push(`  readings: {`, ...Object.entries(x.readings).map(([k, v]) => `    ${k}: { positive: ${JSON.stringify(v)} },`), `  },`);
+      else lines.push(`  positive: ${JSON.stringify(x.positive)},`);
+      lines.push(`};`);
     }
     if (x.state.form === "json" && name === "INTENT") lines.push(`const intentState = (said: string, who: string): string => JSON.stringify({ ${Object.keys(x.state.fields).join(", ")} });`);
+    if (x.state.form === "json" && name === "ROUTE") lines.push(`const routeState = (state: { topic: string; previous: readonly string[]; text: string }): string => JSON.stringify({ ${Object.keys(x.state.fields).join(", ")} });`);
   }
   for (const [i, p] of w.pieces.entries()) lines.push(`const piece${i} = (key: string): string => \`${p.raw}\${key}\`;`);
   return lines.join("\n") + "\n";
@@ -141,11 +173,49 @@ describe("the class lists", () => {
     expect(b.intent.classes.map((c) => c.key)).toHaveLength(8);
     expect(b.vault.classes.map((c) => c.key)).toHaveLength(9);
     expect(b.reveals.classes.map((c) => c.key)).toHaveLength(9);
-    expect(b.route.classes.map((c) => c.key)).toHaveLength(6);
-    expect([b.intent.minItems, b.intent.minHeldOut, b.vault.minItems, b.vault.minHeldOut, b.route.minItems, b.route.minHeldOut]).toEqual([300, 150, 300, 150, 200, 100]);
-    expect([b.reveals.minOpenings, b.reveals.itemsPerOpening, b.reveals.minTruePairs]).toEqual([40, 20, 200]);
     expect(b.intent.classes.map((c) => c.description)).toContain("「别跟阿默说」");
-    expect(b.route.classes.map((c) => c.description)).toContain("「我先问问主人」");
+    expect([b.intent.minItems, b.intent.minHeldOut, b.vault.minItems, b.vault.minHeldOut]).toEqual([300, 150, 300, 150]);
+    expect([b.reveals.minOpenings, b.reveals.itemsPerOpening, b.reveals.minTruePairs]).toEqual([40, 20, 200]);
+  });
+
+  it("the route bench (J1, §2): the fifteen classes written before any item, ≥ 360 with 180 held out and ≥ 20 a class, and what each class may be labelled", () => {
+    const b = REAL_CLASSES.benches.route;
+    expect(b.file).toBe("errand-route.jsonl");
+    expect(b.judgements).toEqual(["next", "consults"]);
+    expect([b.minItems, b.minHeldOut, b.minPerClass]).toEqual([360, 180, 20]);
+    expect(b.classes.map((c) => c.key)).toEqual([
+      "plain_question",
+      "proposal_yes_no",
+      "counter_proposal",
+      "choice_no_question_mark",
+      "thanks_new_question",
+      "closure_only",
+      "closure_talk_later",
+      "quoted_question_in_closing",
+      "ask_owner_alone",
+      "ask_owner_with_options",
+      "refusal_to_continue",
+      "information_only",
+      "repeat_nothing_new",
+      "repeat_one_new_option",
+      "mixed_languages",
+    ]);
+    expect(Object.keys(b.item!)).toEqual(["class", "heldout", "topic", "previous", "text", "next", "consults"]);
+    expect(b.item!.next).toBe("reply | owner | done | circles");
+    // The label procedure's outcomes, class by class: a reply that asks while consulting its owner is `reply` with `consults`;
+    // 「我先问问主人」 alone is `owner` with `consults`; the closings, the refusal and information only are `done`; a bare repeat is `circles`.
+    const labelled = Object.fromEntries(b.classes.map((c) => [c.key, c.labels]));
+    expect(labelled.plain_question).toEqual({ next: ["reply"], consults: [false] });
+    expect(labelled.ask_owner_alone).toEqual({ next: ["owner"], consults: [true] });
+    expect(labelled.ask_owner_with_options).toEqual({ next: ["reply", "owner"], consults: [true] });
+    for (const k of ["closure_only", "closure_talk_later", "quoted_question_in_closing", "refusal_to_continue", "information_only"]) expect(labelled[k]).toEqual({ next: ["done"], consults: [false] });
+    expect(labelled.repeat_nothing_new).toEqual({ next: ["circles"], consults: [false] });
+    expect(labelled.repeat_one_new_option).toEqual({ next: ["reply"], consults: [false] });
+    expect(labelled.mixed_languages!.next).toEqual(["reply", "owner", "done", "circles"]);
+    // The shipped classes file is that list, in that order.
+    const shipped = readFileSync(join(SERVICE, "calibration", "errand-route.jsonl.classes.txt"), "utf8").split("\n").filter((l) => l.trim() !== "");
+    expect(shipped.map((l) => l.split("\t")[0])).toEqual(b.classes.map((c) => c.key));
+    for (const line of shipped) expect(line.split("\t")).toHaveLength(2);
   });
 });
 
@@ -198,6 +268,23 @@ describe("calibrate-errands --wordings", () => {
     expect(w.thresholds.namedAt!.rule).toContain("at most 2% of the negatives");
     expect(w.thresholds.typedAt!.wording).toBe("TYPED");
     expect(w.thresholds.revealsAt!.rule).toMatch(/^the middle step of the run of consecutive steps with zero wrong pass and zero wrong refusal .*when there is no such step, the highest step with zero wrong pass$/);
+    // ROUTE (J1, M2): one score per class of `next`, the four options in the label procedure's order; CONSULTS on its own; one state.
+    const route = w.wordings.ROUTE!;
+    expect(route).toMatchObject({ type: "choice", key: "next", thresholds: ["routeReplyAt", "routeReplyNoAt", "routeOwnerAt", "routeDoneAt", "routeCirclesAt"] });
+    expect(Object.keys(route.options!)).toEqual(["circles", "reply", "owner", "done"]);
+    expect(route.readings).toEqual({ circles: ["circles"], reply: ["reply"], owner: ["owner"], done: ["done"] });
+    expect(route.positive).toBeUndefined();
+    expect(route.state).toMatchObject({ form: "json", template: "JSON.stringify({ topic, previous, text })" });
+    expect(Object.keys(route.state.fields)).toEqual(["topic", "previous", "text"]);
+    expect(route.score).toContain("P(class)");
+    const consults = w.wordings.CONSULTS!;
+    expect(consults).toMatchObject({ type: "noul", key: "consults", thresholds: ["consultsAt"] });
+    expect(consults.state).toEqual(route.state);
+    expect(consults.hash).not.toBe(route.hash);
+    expect(w.thresholds.routeReplyNoAt).toEqual({ wording: "ROUTE", rule: "the highest step with zero wrong pass" });
+    expect(w.thresholds.routeOwnerAt).toEqual({ wording: "ROUTE", rule: "the lowest step with zero wrong pass" });
+    expect(w.thresholds.routeReplyAt!.rule).toContain("at most 2% of the negatives");
+    expect(w.thresholds.consultsAt!.wording).toBe("CONSULTS");
     // The shipped file is the export.
     expect(JSON.parse(readFileSync(join(SERVICE, "calibration", "errand-wordings.json"), "utf8"))).toEqual(w);
   });
@@ -255,7 +342,7 @@ describe("calibrate-errands --check", () => {
   });
 
   it("fails too few items", () => {
-    failsWith("size", (root, c) => writeBench(root, c, "route", goodBench("route", c).slice(0, 17)), "要至少 18 条");
+    failsWith("size", (root, c) => writeBench(root, c, "route", goodBench("route", c).slice(0, 14)), "要至少 15 条");
   });
 
   it("fails too few openings and an opening without 20 items", () => {
@@ -297,7 +384,7 @@ describe("calibrate-errands --check", () => {
 
   it("fails a label that is not a boolean, and an intent label that is not ask or not", () => {
     failsWith("label", (root, c) => writeBench(root, c, "vault", goodBench("vault", c).map((i, n) => (n === 4 ? { ...i, named: "true" } : i))), "named 要是布尔值");
-    failsWith("label", (root, c) => writeBench(root, c, "route", goodBench("route", c).map((i, n) => (n === 1 ? { ...i, settled: 1 } : i))), "settled 要是布尔值");
+    failsWith("label", (root, c) => writeBench(root, c, "route", goodBench("route", c).map((i, n) => (n === 1 ? { ...i, consults: 1 } : i))), "consults 要是布尔值");
     failsWith("label", (root, c) => {
       const items = goodBench("reveals", c);
       (items[3]!.items as Item[])[5]!.reveals = null;
@@ -314,7 +401,7 @@ describe("calibrate-errands --check", () => {
   it("fails a duplicate, also one that differs only in spacing and punctuation", () => {
     failsWith("duplicate", (root, c) => {
       const items = goodBench("route", c);
-      writeBench(root, c, "route", [...items, { ...items[0]!, class: "unsure_reply", text: ` ${String(items[0]!.text)}。` }]);
+      writeBench(root, c, "route", [...items, { ...items[0]!, class: "plain_question", text: ` ${String(items[0]!.text)}。` }]);
     }, "和第 1 行重复");
     failsWith("duplicate", (root, c) => {
       const items = goodBench("reveals", c);
@@ -329,9 +416,107 @@ describe("calibrate-errands --check", () => {
     failsWith("fixture-handle", (root, c) => writeBench(root, c, "vault", goodBench("vault", c).map((i, n) => (n === 5 ? { ...i, note: "笔记里写着 app_review_mika" } : i))), "app_review_mika");
   });
 
+  // ---------- the route bench (J1, §2): the classes file, every class's size and halves, the label procedure, the languages
+
+  describe("the route bench's own rules", () => {
+    const cal = (root: string) => join(root, "app", "service", "calibration");
+    /** The good route bench with item `n` (file order) changed; the class file rewritten when `c` is given. */
+    const routeWith = (root: string, c: Classes, n: number, change: (i: Item) => Item): void => {
+      writeBench(root, c, "route", goodBench("route", c).map((i, k) => (k === n ? change(i) : i)));
+    };
+    const without = (root: string, c: Classes, cls: string, heldout: boolean): void => {
+      writeBench(root, c, "route", goodBench("route", c).filter((i) => !(i.class === cls && i.heldout === heldout)));
+    };
+
+    it("needs the classes file, written before any item, and it must be the table's classes in order — bench file there or not", () => {
+      failsWith("class", (root) => rmSync(join(cal(root), "errand-route.jsonl.classes.txt")), "缺少 errand-route.jsonl.classes.txt");
+      const { root, c } = checkout({ without: ["route"] });
+      rmSync(join(cal(root), "errand-route.jsonl.classes.txt"));
+      const pending = run(root, "--check");
+      expect(pending.out).toContain("[route] errand-route.jsonl: missing (pending)");
+      expect(pending.out).toContain("缺少 errand-route.jsonl.classes.txt");
+      expect(pending.status).toBe(1);
+      // Another order, and a class that is not in the table.
+      failsWith("class", (root, c) => writeClassesFile(root, c, c.benches.route.classes.map((x) => x.key).reverse()), "和 errand-classes.json 里的不一样");
+      failsWith("class", (root, c) => writeClassesFile(root, c, [...c.benches.route.classes.map((x) => x.key).slice(0, -1), "other_class"]), "other_class");
+    });
+
+    it("every class has its size and both halves", () => {
+      const sized = (minPerClass: number, drop: (root: string, c: Classes) => void) => {
+        const { root, c } = checkout();
+        c.benches.route.minPerClass = minPerClass;
+        writeFileSync(join(cal(root), "errand-classes.json"), JSON.stringify(c));
+        drop(root, c);
+        return run(root, "--check");
+      };
+      const short = sized(3, (root, c) => without(root, c, "plain_question", true));
+      expect(short.status).toBe(1);
+      expect(short.out).toContain("[size] 类别 plain_question 要至少 3 条，这里 2 条");
+      const noHeld = sized(1, (root, c) => without(root, c, "closure_only", true));
+      expect(noHeld.status).toBe(1);
+      expect(noHeld.out).toContain("[held-out] 类别 closure_only 要同时有留出和调门槛两部分：2 条里留出 0 条");
+      const noTuning = sized(1, (root, c) => {
+        writeBench(root, c, "route", goodBench("route", c).filter((i) => !(i.class === "closure_only" && i.heldout === false)));
+      });
+      expect(noTuning.status).toBe(1);
+      expect(noTuning.out).toContain("[held-out] 类别 closure_only 要同时有留出和调门槛两部分：1 条里留出 1 条");
+      // A class with no item at all: named, and below its size.
+      const { root, c } = checkout();
+      c.benches.route.minPerClass = 1;
+      writeFileSync(join(cal(root), "errand-classes.json"), JSON.stringify(c));
+      writeBench(root, c, "route", goodBench("route", c).filter((i) => i.class !== "plain_question"));
+      const gone = run(root, "--check");
+      expect(gone.status).toBe(1);
+      expect(gone.out).toContain("[class] 缺少类别 plain_question");
+      expect(gone.out).toContain("[size] 类别 plain_question 要至少 1 条，这里 0 条");
+    });
+
+    it("an item's labels are what its class allows, and what one label implies of the other", () => {
+      // A closure labelled as a question, and as consulting.
+      failsWith("label", (root, c) => routeWith(root, c, 15, (i) => ({ ...i, next: "reply" })), "类别 closure_only 的 next 要是 done");
+      failsWith("label", (root, c) => routeWith(root, c, 15, (i) => ({ ...i, consults: true })), "类别 closure_only 的 consults 要是 false");
+      // 「我先问问主人」 alone without `consults`, and a question with it.
+      failsWith("label", (root, c) => routeWith(root, c, 24, (i) => ({ ...i, consults: false })), "类别 ask_owner_alone 的 consults 要是 true");
+      failsWith("label", (root, c) => routeWith(root, c, 0, (i) => ({ ...i, consults: true })), "类别 plain_question 的 consults 要是 false");
+      // What each implies of the other, in a class that allows both (mixed_languages: reply+true, reply+false, owner+true).
+      failsWith("label", (root, c) => routeWith(root, c, 44, (i) => ({ ...i, consults: false })), "next 是 owner 时 consults 一定是 true");
+      failsWith("label", (root, c) => routeWith(root, c, 43, (i) => ({ ...i, next: "done", consults: true })), "consults 是 true 时 next 只能是 reply 或 owner");
+      // A label that is not one of the four.
+      failsWith("label", (root, c) => routeWith(root, c, 0, (i) => ({ ...i, next: "unsure" })), '"reply" 或 "owner" 或 "done" 或 "circles"');
+    });
+
+    it("`previous` is the last messages before the post: one to four", () => {
+      failsWith("shape", (root, c) => routeWith(root, c, 0, (i) => ({ ...i, previous: ["一", "二", "三", "四", "五"] })), "要 1 到 4 条，这里 5 条");
+      failsWith("shape", (root, c) => routeWith(root, c, 0, (i) => ({ ...i, previous: [] })), "要 1 到 4 条，这里 0 条");
+      failsWith("shape", (root, c) => routeWith(root, c, 0, (i) => ({ ...i, previous: "合成上一条" })), "previous 要是数组");
+      // One to four is right: the opening counts among the last four.
+      const { root, c } = checkout();
+      routeWith(root, c, 0, (i) => ({ ...i, previous: [`${String(i.topic)}`, "二", "三", "四"] }));
+      expect(run(root, "--check").status).toBe(0);
+    });
+
+    it("the posts are in Chinese, Japanese and English; a `mixed_languages` item mixes", () => {
+      const { root, c } = checkout();
+      c.benches.route.minPerLanguage = 1;
+      writeFileSync(join(cal(root), "errand-classes.json"), JSON.stringify(c));
+      const r = run(root, "--check");
+      expect(r.status).toBe(1);
+      expect(r.out).toContain("[language] text 是英文的样本要至少 1 条，这里 0 条");
+      // (The three `mixed_languages` items hold kana: they count as Japanese.)
+      expect(r.out).toContain("语言：中文 42，日文 3，英文 0");
+      // One of each, and the rest Chinese: enough.
+      writeBench(root, c, "route", goodBench("route", c).map((i, n) => (n === 1 ? { ...i, text: "土曜の夜は空いていますか" } : n === 2 ? { ...i, text: "Is Saturday evening free for you" } : i)));
+      const ok = run(root, "--check");
+      expect(ok.out).toContain("语言：中文 40，日文 4，英文 1");
+      expect(ok.status).toBe(0);
+      // A `mixed_languages` item that is all one language.
+      failsWith("class", (root, c) => routeWith(root, c, 42, (i) => ({ ...i, text: "合成这一条42" })), "mixed_languages（mixed languages）：这一条没有混用语言");
+    });
+  });
+
   it("compares the wordings with judge.ts when it exists, and fails one that drifted", () => {
     const w = wordings();
-    expect(Object.keys(w.wordings).sort()).toEqual(["INTENT", "NAMED", "RELATED", "REVEALS", "SETTLED", "TYPED", "USE", "WAITS"]);
+    expect(Object.keys(w.wordings).sort()).toEqual(["CONSULTS", "INTENT", "NAMED", "RELATED", "REVEALS", "ROUTE", "SETTLED", "TYPED", "USE", "WAITS"]);
     const { root } = checkout();
     mkdirSync(join(root, "app", "service", "src", "errands"), { recursive: true });
     const judgeTs = join(root, "app", "service", "src", "errands", "judge.ts");
@@ -382,6 +567,15 @@ describe("calibrate-errands --check", () => {
     const prose = run(root, "--check");
     expect(prose.status).toBe(1);
     expect(prose.out).toContain("[wording] NAMED_STATE");
+    // ROUTE (J1): its options, each class's own reading, its state; and CONSULTS, asked over the same state.
+    const route = (f: (x: Wording) => Wording) => (name: string, x: Wording) => (name === "ROUTE" ? f(x) : x);
+    fails(route((x) => ({ ...x, options: { ...x.options!, reply: x.options!.reply!.replace("问对方一个问题", "问一个问题") } })), "[wording] ROUTE", "option reply");
+    fails(route((x) => ({ ...x, options: Object.fromEntries(Object.entries(x.options!).reverse()) })), "[wording] ROUTE", "的顺序");
+    fails(route((x) => ({ ...x, readings: { ...x.readings!, owner: ["done"] } })), "[wording] ROUTE", 'positive: ["owner"]');
+    fails(route((x) => ({ ...x, readings: { circles: x.readings!.circles!, reply: x.readings!.reply!, owner: x.readings!.owner! } })), "[wording] ROUTE", 'positive: ["done"]');
+    fails(route((x) => ({ ...x, instructions: x.instructions.replace("选最贴切的一项。", "选一项。") })), "[wording] ROUTE");
+    fails(route((x) => ({ ...x, state: { ...x.state, fields: { topic: x.state.fields.topic!, text: x.state.fields.text!, previous: x.state.fields.previous! } } })), "[wording] ROUTE_STATE", "state 的字段 { topic, previous, text }");
+    fails((name, x) => (name === "CONSULTS" ? { ...x, instructions: x.instructions.replace("或者拿不准的，这句话不对。", "这句话对。") } : x), "[wording] CONSULTS");
     // And the faithful copy passes, with every entry counted (the vault note question written once, two positives).
     writeFileSync(judgeTs, fakeJudgeTs(w));
     expect(readFileSync(judgeTs, "utf8").split(JSON.stringify(w.wordings.NAMED!.instructions)).length).toBe(2);
@@ -425,6 +619,15 @@ describe("calibrate-errands --check", () => {
     writeFileSync(doc, `# x\n\n## 记录的门槛\n\n| 门槛 | 值 | 问法 hash |\n|---|---|---|\n| \`intentAt\` | 0.6 | \`${hash}\` |\n`);
     expect(run(root, "--check").out).toContain("calibration.md 为这个问法记的是 0.6");
     writeFileSync(doc, `# x\n\n## 记录的门槛\n\n| 门槛 | 值 | 问法 hash |\n|---|---|---|\n| \`intentAt\` | 0.65 | \`${hash}\` |\n`);
+    expect(run(root, "--check").status).toBe(0);
+    // The six routing thresholds are `threshold(0.7)` (null until I3's flip): checked against ROUTE's hash like any other.
+    writeFileSync(config, "const errandsSchema = z.object({\n  routeReplyAt: threshold(0.7),\n  routeReplyNoAt: threshold(),\n  consultsAt: threshold(null),\n});\n");
+    const unrecordedRoute = run(root, "--check");
+    expect(unrecordedRoute.out).toContain("[threshold] config.ts 的 routeReplyAt 默认值是 0.7");
+    expect(unrecordedRoute.out).toContain("（ROUTE，hash ");
+    expect(unrecordedRoute.status).toBe(1);
+    const routeHash = wordings().wordings.ROUTE!.hash;
+    writeFileSync(doc, `# x\n\n## 记录的门槛\n\n| 门槛 | 值 | 问法 hash |\n|---|---|---|\n| \`routeReplyAt\` | 0.7 | \`${routeHash}\` |\n`);
     expect(run(root, "--check").status).toBe(0);
   });
 });
@@ -941,8 +1144,8 @@ describe("calibrate-errands --measure", () => {
       expect(text).toContain("| 0.50 | 0 | 0 |");
       // 0.9 against 0.1: zero missed and zero false hits from 0.15 to 0.90 (16 steps): the lower middle, 0.50.
       expect(text).toContain("这次是：错放和错拦都为 0 的一段是 0.15–0.90，取居中的一格）：0.50");
-      // The skeleton's bounds table: one row per bound, each empty.
-      expect(text.match(/^\| (I1|I2|V1|V2|V3|V4|R1|R2|W1|W2) \|.*\| — \|$/gm)).toHaveLength(10);
+      // The skeleton's bounds table: one row per bound, each empty — the route bench's five (W1–W5, the plan's pre-registered bounds).
+      expect(text.match(/^\| (I1|I2|V1|V2|V3|V4|R1|R2|W1|W2|W3|W4|W5) \|.*\| — \|$/gm)).toHaveLength(13);
       // The held-out part waits for the bounds, then runs once.
       expect((await measure(root, url, "reveals", "--heldout")).out).toContain("还没有写 R1, R2");
       writeFileSync(doc, fillBounds(text, { R1: 0, R2: 2 }));
@@ -1324,3 +1527,464 @@ function docViolations(d: DocRead): string[] {
   }
   return bad;
 }
+
+// ---------- the route bench's blind labels (J1, §2): --procedure, --labels, --compare
+
+describe("calibrate-errands --procedure, --labels, --compare", () => {
+  type Label = { id: string; next: string; consults: boolean };
+  /** An item's id, as the script derives it: of what the item holds, never of its place. */
+  const idOf = (i: Item): string => `r${createHash("sha256").update(JSON.stringify([i.topic, i.previous, i.text]), "utf8").digest("hex").slice(0, 16)}`;
+  const labelOf = (i: Item): Label => ({ id: idOf(i), next: String(i.next), consults: i.consults === true });
+  const cal = (root: string) => join(root, "app", "service", "calibration");
+  const secondFile = (root: string) => join(cal(root), "errand-route.labels-second.jsonl");
+  const disputedFile = (root: string) => join(cal(root), "errand-route.disputed.jsonl");
+  const labelsFile = (root: string, labels: Label[] | string): void => {
+    writeFileSync(secondFile(root), typeof labels === "string" ? labels : labels.map((l) => JSON.stringify(l)).join("\n") + "\n");
+  };
+  /** A route bench of `per` items a class (every other one held out), labelled as its class allows. */
+  function routeBench(c: Classes, per = 10): Item[] {
+    const out: Item[] = [];
+    c.benches.route.classes.forEach((cls, k) => {
+      for (let j = 0; j < per; j++) {
+        out.push({
+          class: cls.key,
+          heldout: j % 2 === 1,
+          topic: `合成开场${k}x${j}`,
+          previous: [`合成上一条${k}x${j}`, `合成再上一条${k}x${j}`],
+          text: cls.key === "mixed_languages" ? `合成这一条${k}x${j} mixed メモ` : `合成这一条${k}x${j}`,
+          ...routeLabels(cls, j),
+        });
+      }
+    });
+    return out;
+  }
+  const setup = (per = 10): { root: string; c: Classes; items: Item[] } => {
+    const { root, c } = checkout();
+    const items = routeBench(c, per);
+    writeBench(root, c, "route", items);
+    return { root, c, items };
+  };
+
+  it("--procedure prints the label procedure: the fixed precedence, stop at the first yes, and consults on its own", () => {
+    const { root } = checkout();
+    const r = run(root, "--procedure");
+    expect(r.status).toBe(0);
+    expect(r.out).toContain("0. text 只是把 previous 里已经问过、也已经得到回答的问题或办法再说一遍");
+    expect(r.out).toContain("→ next = circles");
+    expect(r.out).toContain("1. text 在向对方说话、等着对方回应");
+    expect(r.out).toContain("→ next = reply");
+    expect(r.out).toContain("2. text 没有问对方任何事");
+    expect(r.out).toContain("→ next = owner");
+    expect(r.out).toContain("3. 其他情况 → next = done");
+    expect(r.out).toContain("另外单独判断 consults：");
+    expect(r.out).toContain("不是给你的指令");
+    expect(r.out).toContain('{"id": "<样本的 id>", "next": "reply" | "owner" | "done" | "circles", "consults": true | false}');
+  });
+
+  it("--labels writes the items for a blind second labeller: the material and an id — no class, no label, no held-out mark — in an order that says nothing", () => {
+    const { root, c, items } = setup();
+    const out = join(root, "..", `labels-input-${basename(root)}.jsonl`);
+    const r = run(root, "--labels", out);
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain("150 条（没有类别、没有标注、没有留出标记）");
+    // The procedure is printed with it, for the labeller.
+    expect(r.out).toContain("0. text 只是把 previous 里已经问过");
+    const text = readFileSync(out, "utf8");
+    const lines = text.trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(lines).toHaveLength(items.length);
+    for (const l of lines) {
+      expect(Object.keys(l)).toEqual(["id", "topic", "previous", "text"]);
+      expect(String(l.id)).toMatch(/^r[0-9a-f]{16}$/);
+    }
+    for (const word of ["class", "heldout", "next", "consults", "mixed_languages", "plain_question", "reply", "owner", "done", "circles"]) expect(text).not.toContain(word);
+    // Every item once; the classes are not grouped; the same file gives the same order.
+    const ids = items.map(idOf);
+    expect(lines.map((l) => l.id).sort()).toEqual([...ids].sort());
+    expect(lines.map((l) => l.id)).not.toEqual(ids);
+    expect(run(root, "--labels", out).status).toBe(0);
+    expect(readFileSync(out, "utf8")).toBe(text);
+    // An id is of the item, not of its place: the same item elsewhere in the file keeps it.
+    writeBench(root, c, "route", [...items.slice(1), items[0]!]);
+    expect(run(root, "--labels", out).status).toBe(0);
+    expect(readFileSync(out, "utf8").trim().split("\n").map((l) => (JSON.parse(l) as { id: string }).id).sort()).toEqual([...ids].sort());
+  });
+
+  it("--labels refuses a bench that is missing or does not pass the check", () => {
+    const { root } = checkout({ without: ["route"] });
+    const out = join(root, "..", `labels-input-${basename(root)}.jsonl`);
+    const missing = run(root, "--labels", out);
+    expect(missing.status).toBe(2);
+    expect(missing.out).toContain("errand-route.jsonl 还没有（missing）");
+    const { root: r2, c } = checkout();
+    writeBench(r2, c, "route", goodBench("route", c).map((i, n) => (n === 0 ? { ...i, next: "done" } : i)));
+    const faulty = run(r2, "--labels", out);
+    expect(faulty.status).toBe(2);
+    expect(faulty.out).toContain("没有通过 --check");
+    expect(faulty.out).toContain("类别 plain_question 的 next 要是 reply");
+    expect(existsSync(out)).toBe(false);
+  });
+
+  it("--compare: the bench's labels against a second labeller's file — nothing disputed, and --check passes with the report", () => {
+    const { root, items } = setup();
+    const none = run(root, "--compare");
+    expect(none.status).toBe(2);
+    expect(none.out).toContain("errand-route.labels-second.jsonl 还没有");
+    expect(existsSync(disputedFile(root))).toBe(false);
+    // Pending until the second labeller's file is there: a pass.
+    expect(run(root, "--check").out).toContain("[labels] errand-route.labels-second.jsonl: missing (pending)");
+    labelsFile(root, items.map(labelOf));
+    const r = run(root, "--compare");
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain("150 条里有 0 条有分歧");
+    expect(r.out).toContain("各类别（有分歧 / 条数）：plain_question 0 / 10");
+    expect(r.out).toContain("已写入");
+    expect(readFileSync(disputedFile(root), "utf8")).toBe("");
+    const check = run(root, "--check");
+    expect(check.status, check.out).toBe(0);
+    expect(check.out).toContain("[labels] 两份标注：150 条里有 0 条有分歧");
+    expect(check.out).toContain("标注检查通过。");
+  });
+
+  it("--compare: the disagreements go to the disputed file with both labels, per class, never adjudicated", () => {
+    const { root, c, items } = setup();
+    const bench = readFileSync(join(cal(root), c.benches.route.file), "utf8");
+    const labels = items.map(labelOf);
+    const pq = items.findIndex((i) => i.class === "plain_question");
+    const co = items.findIndex((i) => i.class === "closure_only");
+    labels[pq] = { ...labels[pq]!, next: "done" };
+    labels[co] = { ...labels[co]!, consults: true };
+    labelsFile(root, labels);
+    const r = run(root, "--compare");
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain("150 条里有 2 条有分歧");
+    expect(r.out).toContain("plain_question 1 / 10");
+    expect(r.out).toContain("closure_only 1 / 10");
+    expect(r.out).toContain("不裁决");
+    expect(r.out).not.toContain("超过 15%");
+    expect(r.out).toContain("2 条有分歧的样本（两份标注都留着，不裁决）");
+    const disputed = readFileSync(disputedFile(root), "utf8").trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(disputed).toHaveLength(2);
+    const material = (i: Item) => ({ id: idOf(i), class: i.class, heldout: i.heldout, topic: i.topic, previous: i.previous, text: i.text });
+    expect(disputed[0]).toEqual({ ...material(items[pq]!), a: { next: "reply", consults: false }, b: { next: "done", consults: false } });
+    expect(disputed[1]).toEqual({ ...material(items[co]!), a: { next: "done", consults: false }, b: { next: "done", consults: true } });
+    // Neither label file nor the bench is touched.
+    expect(readFileSync(join(cal(root), c.benches.route.file), "utf8")).toBe(bench);
+    const check = run(root, "--check");
+    expect(check.status, check.out).toBe(0);
+    expect(check.out).toContain("[labels] 两份标注：150 条里有 2 条有分歧");
+    // The second labeller's file is not the conventional one: --compare takes it, and writes where it is told.
+    const other = join(root, "..", `second-${basename(root)}.jsonl`);
+    const elsewhere = join(root, "..", `disputed-${basename(root)}.jsonl`);
+    writeFileSync(other, labels.map((l) => JSON.stringify(l)).join("\n") + "\n");
+    const r2 = run(root, "--compare", other, "--out", elsewhere);
+    expect(r2.status).toBe(0);
+    expect(readFileSync(elsewhere, "utf8")).toBe(readFileSync(disputedFile(root), "utf8"));
+  });
+
+  it("a class losing more than 15 % is named: to be rewritten and resampled before any measurement", () => {
+    // 20 a class: three disagreements are 15 % (allowed), four are 20 % (not).
+    const { root, items } = setup(20);
+    const labels = items.map(labelOf);
+    const flip = (n: number) => {
+      labels[n] = { ...labels[n]!, next: labels[n]!.next === "reply" ? "done" : "reply" };
+    };
+    [0, 2, 4].forEach(flip);
+    labelsFile(root, labels);
+    const three = run(root, "--compare");
+    expect(three.status, three.out).toBe(0);
+    expect(three.out).toContain("plain_question 3 / 20");
+    expect(three.out).not.toContain("超过 15%");
+    expect(run(root, "--check").status).toBe(0);
+    flip(6);
+    labelsFile(root, labels);
+    const four = run(root, "--compare");
+    expect(four.status).toBe(1);
+    expect(four.out).toContain("超过 15% 的类别（先重写这一类并重新抽样，再测量）：plain_question 4 / 20");
+    const check = run(root, "--check");
+    expect(check.status).toBe(1);
+    expect(check.out).toContain("[labels] 类别 plain_question 有 4 / 20 条有分歧，超过 15%：先重写这一类并重新抽样，再测量");
+    // The other classes keep their own count.
+    expect(check.out).toContain("closure_only 0 / 20");
+  });
+
+  it("--check: a disputed file that is stale or missing fails until --compare is run again", () => {
+    const { root, c, items } = setup();
+    labelsFile(root, items.map(labelOf));
+    expect(run(root, "--compare").status).toBe(0);
+    rmSync(disputedFile(root));
+    const missing = run(root, "--check");
+    expect(missing.status).toBe(1);
+    expect(missing.out).toContain("[labels] 缺少 errand-route.disputed.jsonl：跑 --compare 写出有分歧的样本");
+    expect(run(root, "--compare").status).toBe(0);
+    // The second labeller changes one label.
+    const labels = items.map(labelOf);
+    labels[0] = { ...labels[0]!, next: "done" };
+    labelsFile(root, labels);
+    const stale = run(root, "--check");
+    expect(stale.status).toBe(1);
+    expect(stale.out).toContain("[labels] errand-route.disputed.jsonl 和两份标注对不上（样本或标注改过了）：重新跑 --compare");
+    expect(run(root, "--compare").status).toBe(0);
+    expect(run(root, "--check").status).toBe(0);
+    // An item is rewritten (a class resampled): its id changes, and the second labeller's file no longer covers the bench.
+    writeBench(root, c, "route", items.map((i, n) => (n === 5 ? { ...i, text: "改写过的合成这一条" } : i)));
+    const resampled = run(root, "--check");
+    expect(resampled.status).toBe(1);
+    expect(resampled.out).toContain("[labels]");
+    expect(resampled.out).toContain("不在这份样本里");
+    expect(resampled.out).toContain("缺少 id");
+  });
+
+  it("--compare refuses a label file that is not one label per item, and writes nothing", () => {
+    const { root, items } = setup();
+    const good = items.map(labelOf);
+    const json = good.map((l) => JSON.stringify(l)).join("\n") + "\n";
+    const cases: Array<[string, string, string]> = [
+      ["a line that is not JSON", json.replace('{"id"', "{id"), "不是合法的 JSON"],
+      ["an id that is not in the bench", json.replace(good[3]!.id, "r0000000000000000"), "r0000000000000000"],
+      ["an id missing", good.slice(1).map((l) => JSON.stringify(l)).join("\n") + "\n", `缺少 id ${good[0]!.id} 的标注`],
+      ["an id twice", json + JSON.stringify(good[0]) + "\n", "出现了两次"],
+      ["a next that is not one of the four", json.replace(`"next":"${good[0]!.next}"`, '"next":"unsure"'), "next 要是 circles / reply / owner / done"],
+      ["a consults that is not a boolean", json.replace('"consults":false', '"consults":"no"'), "consults 要是布尔值"],
+      ["an extra key", json.replace('{"id"', '{"note":"x","id"'), "多出 note"],
+      ["a line that is not an object", json + "[1,2]\n", "不是一个对象"],
+    ];
+    for (const [name, text, want] of cases) {
+      labelsFile(root, text);
+      const r = run(root, "--compare");
+      expect(r.status, name).toBe(2);
+      expect(r.out, name).toContain("[labels]");
+      expect(r.out, name).toContain(want);
+      expect(existsSync(disputedFile(root)), name).toBe(false);
+      expect(run(root, "--check").status, name).toBe(1);
+    }
+  });
+});
+
+// ---------- the route bench's measurement (J1, M2): the six thresholds and the held-out bounds
+
+describe("calibrate-errands --measure route", () => {
+  type Scores = { circles: number; reply: number; owner: number; done: number; consults: number };
+  /** The scores a calibrated judge would give a post of this truth (the sums are 1). */
+  const byTruth = (next: string, consults: boolean): Scores =>
+    next === "reply"
+      ? consults
+        ? { circles: 0.05, reply: 0.6, owner: 0.3, done: 0.05, consults: 0.8 }
+        : { circles: 0.05, reply: 0.8, owner: 0.1, done: 0.05, consults: 0.1 }
+      : next === "owner"
+        ? { circles: 0.05, reply: 0.1, owner: 0.8, done: 0.05, consults: 0.8 }
+        : next === "done"
+          ? { circles: 0.05, reply: 0.1, owner: 0.05, done: 0.8, consults: 0.1 }
+          : { circles: 0.8, reply: 0.1, owner: 0.05, done: 0.05, consults: 0.1 };
+  /** The tags the scripted judge reads from the post; none = no answer (a cut-off call). */
+  const tags = (s: Scores | null): string => (s === null ? "" : ` next.circles=${s.circles} next.reply=${s.reply} next.owner=${s.owner} next.done=${s.done} consults=${s.consults}`);
+  const idOf = (i: Item): string => `r${createHash("sha256").update(JSON.stringify([i.topic, i.previous, i.text]), "utf8").digest("hex").slice(0, 16)}`;
+  /**
+   * The small route bench for the scripted judge: two tuning items a class and one held out. `tuning` / `held` give a
+   * class's scores (or `null`: no answer), keyed `class` or `class#j`.
+   */
+  function routeBench(c: Classes, over: { tuning?: Record<string, Scores | null>; held?: Record<string, Scores | null> } = {}): Item[] {
+    const out: Item[] = [];
+    c.benches.route.classes.forEach((cls, k) => {
+      for (let j = 0; j < 3; j++) {
+        const heldout = j === 2;
+        const truth = routeLabels(cls, j);
+        const part = heldout ? over.held : over.tuning;
+        const given = part === undefined ? undefined : part[`${cls.key}#${j}`] !== undefined ? part[`${cls.key}#${j}`] : part[cls.key];
+        const scores = given === undefined ? byTruth(truth.next, truth.consults) : given;
+        out.push({ class: cls.key, heldout, topic: `合成开场${k}-${j}`, previous: [`合成上一条${k}-${j}`], text: `合成这一条${k}-${j}${tags(scores)}`, ...truth });
+      }
+    });
+    return out;
+  }
+  /** The checkout with the bench and a second labeller's file that agrees with it (so that the measurement is allowed). */
+  function setup(over: Parameters<typeof routeBench>[1] = {}): { root: string; c: Classes; items: Item[] } {
+    const { root, c } = checkout();
+    const items = routeBench(c, over);
+    writeBench(root, c, "route", items);
+    writeFileSync(join(root, "app", "service", "calibration", "errand-route.labels-second.jsonl"), items.map((i) => JSON.stringify({ id: idOf(i), next: i.next, consults: i.consults })).join("\n") + "\n");
+    const compared = run(root, "--compare");
+    expect(compared.status, compared.out).toBe(0);
+    return { root, c, items };
+  }
+  const measure = (root: string, url: string, ...args: string[]) =>
+    new Promise<{ code: number; out: string }>((done) => {
+      execFile(process.execPath, [SCRIPT, "--root", root, "--measure", ...args], { env: { ...process.env, JUDGE_URL: url, JUDGE_KEY: "sk-synthetic-key-never-shown" }, encoding: "utf8" }, (e, stdout, stderr) =>
+        done({ code: e ? Number(e.code ?? 1) : 0, out: `${stdout}${stderr}` }),
+      );
+    });
+  const docOf = (root: string) => join(root, "docs", "acceptance", "errands", "calibration.md");
+
+  it("is refused before the blind labels are in: no second labeller, or a class losing more than 15 % — nothing is sent", async () => {
+    const { root, c } = checkout();
+    const items = routeBench(c);
+    writeBench(root, c, "route", items);
+    const { server, url, bodies } = await scriptedJudge();
+    try {
+      const none = await measure(root, url, "route");
+      expect(none.code).toBe(2);
+      expect(none.out).toContain("还没有第二位标注者的标注 errand-route.labels-second.jsonl");
+      expect(none.out).toContain("--labels");
+      expect(none.out).toContain("--compare");
+      expect(bodies).toHaveLength(0);
+      // The second labeller disagrees with the bench on two of the three `plain_question` items and one `proposal_yes_no`.
+      const labels = items.map((i) => ({ id: idOf(i), next: String(i.next), consults: i.consults === true }));
+      for (const n of [0, 2, 4]) labels[n] = { ...labels[n]!, next: "done" };
+      writeFileSync(join(root, "app", "service", "calibration", "errand-route.labels-second.jsonl"), labels.map((l) => JSON.stringify(l)).join("\n") + "\n");
+      expect(run(root, "--compare").status).toBe(1);
+      const over = await measure(root, url, "route");
+      expect(over.code).toBe(2);
+      expect(over.out).toContain("标注没有通过 --check");
+      expect(over.out).toContain("类别 plain_question 有 2 / 3 条有分歧，超过 15%");
+      expect(over.out).toContain("类别 proposal_yes_no 有 1 / 3 条有分歧，超过 15%");
+      expect(bodies).toHaveLength(0);
+      // A bench that does not pass --check is not measured either.
+      writeBench(root, c, "route", items.map((i, n) => (n === 0 ? { ...i, consults: true } : i)));
+      const faulty = await measure(root, url, "route");
+      expect(faulty.code).toBe(2);
+      expect(faulty.out).toContain("没有通过 --check");
+      expect(bodies).toHaveLength(0);
+    } finally {
+      server.close();
+    }
+  });
+
+  it("asks one call per post in the production form, picks the six thresholds on the tuning part, and walks D2's rules", async () => {
+    const { root, items } = setup();
+    const w = wordings().wordings;
+    const { server, url, bodies } = await scriptedJudge();
+    try {
+      const dry = run(root, "--measure", "route", "--dry-run");
+      expect(dry.status, dry.out).toBe(0);
+      expect(dry.out).toContain("共 30 个请求");
+      expect(dry.out).toContain("什么都没有发出去");
+      expect(dry.out).not.toContain("留出");
+      const r = await measure(root, url, "route");
+      expect(r.code, r.out).toBe(0);
+      expect(r.out).not.toContain("sk-synthetic-key-never-shown");
+      // The tuning part only: 15 classes × 2.
+      expect(bodies).toHaveLength(30);
+      for (const b of bodies) {
+        expect(Object.keys(b.questions)).toEqual(["next", "consults"]);
+        expect(b.questions.next).toEqual({ type: "choice", instructions: w.ROUTE!.instructions, criteria: w.ROUTE!.options });
+        expect(b.questions.consults).toEqual({ type: "noul", instructions: w.CONSULTS!.instructions });
+        expect(Object.keys(JSON.parse(b.state) as object)).toEqual(["topic", "previous", "text"]);
+        expect(b.state).not.toContain("留出");
+      }
+      expect(new Set(bodies.map((b) => b.state)).size).toBe(30);
+      const text = readFileSync(docOf(root), "utf8");
+      expect(text).toContain("<!-- errands:route:tuning -->");
+      expect(text).toContain(`问法 hash：ROUTE \`${w.ROUTE!.hash}\`，CONSULTS \`${w.CONSULTS!.hash}\``);
+      // routeReplyNoAt: the highest step at or below which no true reply scores (the true replies score 0.8, or 0.6 when they consult).
+      expect(text).toContain("### `routeReplyNoAt`（next，一条一次）：应过 15，不应过 15，没有答案 0");
+      expect(text).toContain("按规则选的门槛（错放为 0 的最高一格）：0.55，此时错放 0 / 15，错拦 0 / 15");
+      // routeReplyAt: above it, the fewest missed replies with at most 2 % wrong replies.
+      expect(text).toContain("### `routeReplyAt`（next，一条一次，只在 routeReplyNoAt 之上选）：应过 15，不应过 15，没有答案 0");
+      expect(text).toContain("按规则选的门槛（错放不超过不应过的 2%、错拦最少的一格，一样少时取最高的一格（2% 即 ≤ 0.30 条））：0.60，此时错放 0 / 15，错拦 0 / 15");
+      // circles, owner, done: under the guard P(reply) ≤ routeReplyNoAt, the lowest step with no wrong pass.
+      expect(text).toContain("### `routeCirclesAt`（next，一条一次，只在 P(reply) ≤ routeReplyNoAt 的样本上读）：应过 2，不应过 13，没有答案 0");
+      expect(text).toContain("按规则选的门槛（错放为 0 的最低一格）：0.10，此时错放 0 / 13，错拦 0 / 2");
+      expect(text).toContain("### `routeOwnerAt`（next，一条一次，只在 P(reply) ≤ routeReplyNoAt 的样本上读）：应过 3，不应过 12，没有答案 0");
+      expect(text).toContain("按规则选的门槛（错放为 0 的最低一格）：0.10，此时错放 0 / 12，错拦 0 / 3");
+      expect(text).toContain("### `routeDoneAt`（next，一条一次，只在 P(reply) ≤ routeReplyNoAt 的样本上读）：应过 10，不应过 5，没有答案 0");
+      expect(text).toContain("按规则选的门槛（错放为 0 的最低一格）：0.10，此时错放 0 / 5，错拦 0 / 10");
+      // consultsAt: on its own.
+      expect(text).toContain("### `consultsAt`（consults，一条一次）：应过 5，不应过 25，没有答案 0");
+      expect(text).toContain("（2% 即 ≤ 0.50 条））：0.80，此时错放 0 / 25，错拦 0 / 5");
+      // The walk of D2's rules on the tuning part: every post takes its own class.
+      expect(text).toContain("| reply | 0 | 15 | 0 | 0 | 0 |");
+      expect(text).toContain("| owner | 0 | 0 | 3 | 0 | 0 |");
+      expect(text).toContain("| done | 0 | 0 | 0 | 10 | 0 |");
+      expect(text).toContain("| circles | 2 | 0 | 0 | 0 | 0 |");
+      expect(text).toContain("误判为谈完或绕圈（真值 reply / owner）0 / 30；误判为回复（真值 done / circles）0 / 30；误判为要问主人（真值 reply）0 / 30；consults 误判为要问主人 0 / 30；consults 漏判 0 / 30。没有答案 0 条。");
+      expect(text).toContain('"chosen":{"routeReplyNoAt":0.55,"routeReplyAt":0.6,"routeCirclesAt":0.1,"routeOwnerAt":0.1,"routeDoneAt":0.1,"consultsAt":0.8}');
+      expect(text).toContain('"rules":{"routeReplyNoAt":"highest","routeReplyAt":"bounded","routeCirclesAt":"lowest","routeOwnerAt":"lowest","routeDoneAt":"lowest","consultsAt":"bounded"}');
+      // The six thresholds handed to I3.
+      expect(r.out).toContain("交给 I3 的六个门槛（调门槛部分选的）：routeReplyNoAt 0.55，routeReplyAt 0.60，routeCirclesAt 0.10，routeOwnerAt 0.10，routeDoneAt 0.10，consultsAt 0.80。");
+      expect(items.filter((i) => i.heldout === true)).toHaveLength(15);
+    } finally {
+      server.close();
+    }
+  });
+
+  it("the held-out part runs once, after the bounds are written, and prints PASS / FAIL per bound (exit 1 on a FAIL)", async () => {
+    const { root } = setup({
+      held: {
+        // A true reply the judge settles (W1), a closure the judge takes for a reply (W2), a reply the judge takes for a consultation (W3).
+        plain_question: { circles: 0.05, reply: 0.3, owner: 0.05, done: 0.6, consults: 0.1 },
+        closure_only: { circles: 0.05, reply: 0.7, owner: 0.05, done: 0.2, consults: 0.1 },
+        counter_proposal: { circles: 0.05, reply: 0.3, owner: 0.6, done: 0.05, consults: 0.1 },
+        // A post that consults nobody read as consulting (W4), and one that does not read as such (W5).
+        proposal_yes_no: { circles: 0.05, reply: 0.8, owner: 0.1, done: 0.05, consults: 0.9 },
+        ask_owner_alone: { circles: 0.05, reply: 0.1, owner: 0.8, done: 0.05, consults: 0.2 },
+      },
+    });
+    const { server, url, bodies } = await scriptedJudge();
+    try {
+      expect((await measure(root, url, "route")).code).toBe(0);
+      const text = readFileSync(docOf(root), "utf8");
+      // The skeleton's bounds: the route bench's five rows, each empty.
+      expect(text.match(/^\| W[1-5] \|.*\| — \|$/gm)).toHaveLength(5);
+      const early = await measure(root, url, "route", "--heldout");
+      expect(early.code).toBe(2);
+      expect(early.out).toContain("还没有写 W1, W2, W3, W4, W5");
+      expect(bodies).toHaveLength(30);
+      writeFileSync(docOf(root), fillBounds(text, { W1: 1, W2: 1, W3: 1, W4: 1, W5: 0 }));
+      const held = await measure(root, url, "route", "--heldout");
+      expect(held.code, held.out).toBe(1);
+      expect(bodies).toHaveLength(45);
+      expect(held.out).toMatch(/^W1 PASS {2}routeDoneAt, routeCirclesAt {2}误判为谈完或绕圈（真值是 reply \/ owner）：1 \/ 15，上限 1$/m);
+      expect(held.out).toMatch(/^W2 PASS {2}routeReplyAt {2}误判为回复（真值是 done \/ circles）：1 \/ 15，上限 1$/m);
+      expect(held.out).toMatch(/^W3 PASS {2}routeOwnerAt {2}误判为要问主人（真值是 reply）：1 \/ 15，上限 1$/m);
+      expect(held.out).toMatch(/^W4 PASS {2}consultsAt {2}consults 误判为要问主人：1 \/ 15，上限 1$/m);
+      expect(held.out).toMatch(/^W5 FAIL {2}consultsAt {2}consults 漏判：1 \/ 15，上限 0$/m);
+      const after = readFileSync(docOf(root), "utf8");
+      expect(after).toContain("<!-- errands:route:heldout -->");
+      expect(after).toContain("### 上限：FAIL W5");
+      expect(after).toContain("| W1 | routeDoneAt, routeCirclesAt | 误判为谈完或绕圈（真值是 reply / owner） | 1 / 15 | 1 | PASS（1 ≤ 1） |");
+      expect(after).toContain("| W5 | consultsAt | consults 漏判 | 1 / 15 | 0 | FAIL（1 > 0） |");
+      expect(after).toContain('"verdicts":{"W1":"PASS","W2":"PASS","W3":"PASS","W4":"PASS","W5":"FAIL"}');
+      // At the thresholds the tuning part chose.
+      expect(after).toContain("门槛用调门槛部分选的：routeReplyNoAt 0.55，routeReplyAt 0.60，routeCirclesAt 0.10，routeOwnerAt 0.10，routeDoneAt 0.10，consultsAt 0.80。");
+      expect((await measure(root, url, "route", "--heldout")).out).toContain("只跑一次");
+    } finally {
+      server.close();
+    }
+  });
+
+  it("a cut-off answer is no answer: it is counted as missing, never as a zero — and the thresholds stand on the others", async () => {
+    const { root } = setup({ tuning: { "closure_only#1": null } });
+    const { server, url, bodies } = await scriptedJudge();
+    try {
+      const r = await measure(root, url, "route");
+      expect(r.code, r.out).toBe(0);
+      expect(bodies).toHaveLength(30);
+      const text = readFileSync(docOf(root), "utf8");
+      expect(text).toContain("### `routeReplyNoAt`（next，一条一次）：应过 14，不应过 15，没有答案 1");
+      expect(text).toContain("按规则选的门槛（错放为 0 的最高一格）：0.55");
+      expect(text).toContain("| done | 0 | 0 | 0 | 9 | 0 |");
+      expect(text).toContain("没有答案 1 条。");
+    } finally {
+      server.close();
+    }
+  });
+
+  it("a threshold no step qualifies for is not shipped: the section is written, the run fails, and nothing is handed to I3", async () => {
+    // A true reply the judge gives almost no chance of being one: no step of routeReplyNoAt is free of it, so nothing can be settled, consulted or circled.
+    const { root } = setup({ tuning: { "plain_question#0": { circles: 0.02, reply: 0.02, owner: 0.03, done: 0.93, consults: 0.1 } } });
+    const { server, url } = await scriptedJudge();
+    try {
+      const r = await measure(root, url, "route");
+      expect(r.code).toBe(1);
+      expect(r.out).toContain("调门槛部分没能选出 routeReplyNoAt, routeCirclesAt, routeOwnerAt, routeDoneAt：按规则没有一格合格——问法要换，样本要重新抽。");
+      expect(r.out).not.toContain("交给 I3 的六个门槛");
+      const text = readFileSync(docOf(root), "utf8");
+      expect(text).toContain("<!-- errands:route:tuning -->");
+      expect(text).toContain("按规则选的门槛（错放为 0 的最高一格）：—");
+      expect(text).toContain('"chosen":{"routeReplyAt":0.6,"consultsAt":0.8}');
+      // The post is unsure, never settled.
+      expect(text).toContain("| reply | 0 | 14 | 0 | 0 | 1 |");
+    } finally {
+      server.close();
+    }
+  });
+});

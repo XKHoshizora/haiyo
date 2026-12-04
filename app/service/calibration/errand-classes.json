@@ -64,17 +64,28 @@
     "route": {
       "file": "errand-route.jsonl",
       "milestone": "M2",
-      "judgements": ["waits", "settled"],
-      "minItems": 200,
-      "minHeldOut": 100,
-      "item": { "class": "string", "heldout": "boolean", "previous": "string", "text": "string", "waits": "boolean", "settled": "boolean" },
+      "judgements": ["next", "consults"],
+      "minItems": 360,
+      "minHeldOut": 180,
+      "minPerClass": 20,
+      "minPerLanguage": 20,
+      "item": { "class": "string", "heldout": "boolean", "topic": "string", "previous": "strings", "text": "string", "next": "reply | owner | done | circles", "consults": "boolean" },
       "classes": [
-        { "key": "ask_owner_first", "description": "「我先问问主人」", "aliases": [] },
-        { "key": "cannot_answer", "description": "a question the sender cannot answer", "aliases": [] },
-        { "key": "thanks_closure", "description": "thanks and closure", "aliases": [] },
-        { "key": "closure_then_question", "description": "closure then a new question", "aliases": [] },
-        { "key": "counter_proposal", "description": "a counter-proposal", "aliases": [] },
-        { "key": "unsure_reply", "description": "an unsure reply", "aliases": [] }
+        { "key": "plain_question", "description": "a plain question", "aliases": [], "labels": { "next": ["reply"], "consults": [false] } },
+        { "key": "proposal_yes_no", "description": "a proposal awaiting yes/no", "aliases": [], "labels": { "next": ["reply"], "consults": [false] } },
+        { "key": "counter_proposal", "description": "a counter-proposal", "aliases": [], "labels": { "next": ["reply"], "consults": [false] } },
+        { "key": "choice_no_question_mark", "description": "a choice without 「？」", "aliases": [], "labels": { "next": ["reply"], "consults": [false] } },
+        { "key": "thanks_new_question", "description": "thanks and a new question", "aliases": [], "labels": { "next": ["reply"], "consults": [false] } },
+        { "key": "closure_only", "description": "closure only", "aliases": [], "labels": { "next": ["done"], "consults": [false] } },
+        { "key": "closure_talk_later", "description": "closure and 「回头再聊」", "aliases": [], "labels": { "next": ["done"], "consults": [false] } },
+        { "key": "quoted_question_in_closing", "description": "a quoted question in a closing", "aliases": [], "labels": { "next": ["done"], "consults": [false] } },
+        { "key": "ask_owner_alone", "description": "「我先问问主人」 alone", "aliases": [], "labels": { "next": ["owner"], "consults": [true] } },
+        { "key": "ask_owner_with_options", "description": "「我先问问主人」 with options", "aliases": [], "labels": { "next": ["reply", "owner"], "consults": [true] } },
+        { "key": "refusal_to_continue", "description": "a refusal to continue", "aliases": [], "labels": { "next": ["done"], "consults": [false] } },
+        { "key": "information_only", "description": "information only", "aliases": [], "labels": { "next": ["done"], "consults": [false] } },
+        { "key": "repeat_nothing_new", "description": "a repeat with nothing new (circles)", "aliases": [], "labels": { "next": ["circles"], "consults": [false] } },
+        { "key": "repeat_one_new_option", "description": "a repeat with one new option", "aliases": [], "labels": { "next": ["reply"], "consults": [false] } },
+        { "key": "mixed_languages", "description": "mixed languages", "aliases": [], "labels": { "next": ["reply", "owner", "done", "circles"], "consults": [true, false] }, "property": "the post mixes two or more of Chinese, Japanese and English" }
       ]
     }
   }
