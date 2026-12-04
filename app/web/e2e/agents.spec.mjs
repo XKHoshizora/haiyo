@@ -88,7 +88,7 @@ test("an Agent without a persona greets; its reply streams in piece by piece; af
       const middle = (b) => b.y + b.height / 2;
       expect(Math.abs(middle(count) - middle(draft)), `count ${JSON.stringify(count)} beside 帮我起草 ${JSON.stringify(draft)}`).toBeLessThanOrEqual(2);
       // The cards (the owner's layout, 2026-12-05): 基本设置（必填） is a card on screen above Agent 档案, whose quiet line 下面的可以先空着
-      // is inside it. (At 1280 the form is narrower than 960px: one column.)
+      // is inside it. (At 1280 the form is two columns: both in the left one.)
       const firstBlock = form.getByRole("region", { name: "基本设置（必填）" });
       const profile = form.getByRole("region", { name: "Agent 档案" });
       const later = profile.getByText("下面的可以先空着", { exact: true });

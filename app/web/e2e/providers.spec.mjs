@@ -269,7 +269,7 @@ test("思考档位 under 高级 for every model that thinks: one the catalogue d
   await page.getByRole("button", { name: "创建 Agent", exact: true }).click();
   const agentForm = page.getByRole("region", { name: "创建 Agent" });
   const offered = async () => {
-    // (思考程度 is in 回复方式, closed in the one-column form at 1280.)
+    // (思考程度 is in 回复方式, closed on a phone; nothing to open at this size.)
     await openSettingsCard(agentForm, "回复方式");
     await agentForm.getByLabel("思考程度", { exact: true }).click();
     const list = page.getByRole("listbox", { name: "思考程度", exact: true });

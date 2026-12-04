@@ -234,8 +234,8 @@ export async function chooseOptionUi(page, form, label, option) {
 }
 
 /**
- * Opens one of the Agent form's setting cards (回复方式, 群聊, 能力, 记忆) when it is closed: in the one-column form (a window under 1448px,
- * the suite's 1280 included) they start closed behind their heading's button; in two columns they have no button and are always open.
+ * Opens one of the Agent form's setting cards (回复方式, 群聊, 能力, 记忆) when it is closed: on a phone (a window of 860px or less) they
+ * start closed behind their heading's button; anywhere wider they have no button and are always open (then this does nothing).
  */
 export async function openSettingsCard(form, title) {
   const toggle = form.locator(".form-card-head").getByRole("button", { name: title, exact: true });

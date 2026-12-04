@@ -139,7 +139,7 @@ for (const [size, contextOptions] of SIZES) {
     await expect(detail).toContainText("主动回复时不思考");
     await detail.getByRole("button", { name: /编辑/ }).click();
     const form = page.getByRole("region", { name: "编辑 Agent" });
-    // (In the one-column form the two selects are in closed cards: 回复方式 and 群聊.)
+    // (On a phone the two selects are in closed cards: 回复方式 and 群聊.)
     await openSettingsCard(form, "回复方式");
     await openSettingsCard(form, "群聊");
     const others = form.getByLabel("回复别人时的思考程度", { exact: true });
