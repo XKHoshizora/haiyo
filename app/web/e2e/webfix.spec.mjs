@@ -78,13 +78,19 @@ async function inkIn(page, boxes) {
   }
 }
 
-/** The labels, headings and hints of the scroller that stand wholly inside its visible part now. */
+/**
+ * The labels, headings and hints of the scroller that stand wholly inside its visible part now — above its sticky bottom bar, when it has
+ * one (the Agent form's): a hint under the bar is not visible, and the bar's own text and buttons must not stand in for it.
+ */
 async function visibleBlocks(page, scroller) {
   return page.evaluate((selector) => {
     const root = document.querySelector(selector).getBoundingClientRect();
+    const bar = document.querySelector(`${selector} .form-bar`)?.getBoundingClientRect();
+    const bottom = Math.min(root.bottom, bar ? bar.top : root.bottom);
     return [...document.querySelectorAll(`${selector} .field-label, ${selector} h3, ${selector} .field-hint`)]
+      .filter((el) => !el.closest(".form-bar"))
       .map((el) => el.getBoundingClientRect())
-      .filter((r) => r.width > 40 && r.height > 8 && r.top >= root.top + 2 && r.bottom <= root.bottom - 2)
+      .filter((r) => r.width > 40 && r.height > 8 && r.top >= root.top + 2 && r.bottom <= bottom - 2)
       .map((r) => ({ x: r.x, y: r.y, width: r.width, height: r.height }));
   }, scroller);
 }

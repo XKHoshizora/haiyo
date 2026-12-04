@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { test, expect } from "./support/fixtures.mjs";
 import { grantPoints, uniq } from "./support/accounts.mjs";
 import {
+  FREE_MODEL,
   PAID_MODEL,
   agentMessagesWith,
   chooseModelUi,
@@ -421,4 +422,32 @@ test("a stranger cannot open someone's Agent conversation by its address: the sa
   await eve.page.goto("/");
   await goTo(eve.page, "消息");
   await expect(eve.page.getByText(name)).toHaveCount(0);
+});
+
+test("a refusal of 创建 Agent pressed with the form scrolled to its top is brought into view, wholly above the sticky bar", async ({ people }) => {
+  const ann = await people.member("Ann");
+  const page = ann.page;
+  // The service's refusal of a full tier, answered in place of the real create (the limit itself is not what this test is about).
+  await page.route("**/api/agents", (route) =>
+    route.request().method() === "POST"
+      ? route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ error: { code: "agent_limit", message: "agent limit reached" } }) })
+      : route.fallback(),
+  );
+  await goTo(page, "Agent");
+  await page.getByRole("button", { name: "创建 Agent", exact: true }).click();
+  const form = page.getByRole("region", { name: "创建 Agent" });
+  await form.getByLabel("名称", { exact: true }).fill(`满额${uniq(4)}`);
+  await chooseModelUi(page, form, FREE_MODEL);
+  const scroller = page.locator("form.agent-form");
+  await scroller.evaluate((el) => el.scrollTo(0, 0));
+  // The form is longer than the window, so the place the refusal is said starts out of view.
+  expect(await scroller.evaluate((el) => el.scrollHeight > el.clientHeight + 200)).toBe(true);
+  await form.locator(".form-bar").getByRole("button", { name: "创建 Agent", exact: true }).click();
+  const notice = scroller.locator(":scope > .notice").filter({ hasText: "上限" });
+  await expect(notice).toBeVisible();
+  await expect(notice).toBeInViewport({ ratio: 1 });
+  await expect(async () => {
+    const [box, bar] = [await notice.boundingBox(), await form.locator(".form-bar").boundingBox()];
+    expect(box.y + box.height).toBeLessThanOrEqual(bar.y);
+  }).toPass();
 });
