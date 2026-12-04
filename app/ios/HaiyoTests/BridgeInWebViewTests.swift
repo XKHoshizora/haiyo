@@ -189,6 +189,10 @@ final class WebPageHost: BridgeHost {
     func bridgeBadgeSet(_ n: Int, completion: @escaping ([String: Any]) -> Void) {
         fake.bridgeBadgeSet(n, completion: completion)
     }
+
+    func bridgePhotoPick(maxPixel: Int, completion: @escaping ([String: Any]) -> Void) {
+        fake.bridgePhotoPick(maxPixel: maxPixel, completion: completion)
+    }
 }
 
 /// Waits for a string load to finish and counts commits for the host.

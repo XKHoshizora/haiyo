@@ -344,6 +344,7 @@ final class ShellViewController: UIViewController, BridgeHost {
                 "os": UIDevice.current.systemVersion,
                 "push": push,
                 "events": events.sorted(),
+                "calls": BridgeMessage.advertisedCalls,
             ]
             // Only for a page that handles `layout`: the values as it will see them, without the stopgap inset. The
             // value goes with this answer to its delivery.
@@ -358,6 +359,23 @@ final class ShellViewController: UIViewController, BridgeHost {
                 self.apply(self.layout.helloDelivered(events: events, replied: replied))
             }
         }
+    }
+
+    /// The picker of the `photo.pick` under way, if any.
+    var photoPicker: PhotoPicker?
+
+    /// One `photo.pick` at a time, and only when nothing else is shown over the page.
+    func bridgePhotoPick(maxPixel: Int, completion: @escaping ([String: Any]) -> Void) {
+        guard photoPicker == nil, presentedViewController == nil else {
+            completion(PhotoPick.failure(.busy))
+            return
+        }
+        let picker = PhotoPicker(maxPixel: maxPixel) { [weak self] reply in
+            self?.photoPicker = nil
+            completion(reply)
+        }
+        photoPicker = picker
+        picker.present(from: self)
     }
 
     func bridgePushRegister(completion: @escaping ([String: Any]) -> Void) {

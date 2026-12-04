@@ -34,7 +34,14 @@ final class FakeHost: BridgeHost {
         completion(["ok": true])
     }
 
-    var touched: Bool { !hellos.isEmpty || pushRegistrations > 0 || !badges.isEmpty }
+    var photoPicks: [Int] = []
+
+    func bridgePhotoPick(maxPixel: Int, completion: @escaping ([String: Any]) -> Void) {
+        photoPicks.append(maxPixel)
+        completion(["cancelled": true])
+    }
+
+    var touched: Bool { !hellos.isEmpty || pushRegistrations > 0 || !badges.isEmpty || !photoPicks.isEmpty }
 }
 
 final class BridgeMessageTests: XCTestCase {
@@ -49,6 +56,20 @@ final class BridgeMessageTests: XCTestCase {
         XCTAssertEqual(try BridgeMessage.parse(["name": "badge.set", "args": ["n": NSNumber(value: 0)]]).get(), .badgeSet(0))
         XCTAssertEqual(try BridgeMessage.parse(["name": "badge.set", "args": ["n": NSNumber(value: 12.0)]]).get(), .badgeSet(12))
         XCTAssertEqual(try BridgeMessage.parse(["name": "badge.set", "args": ["n": NSNumber(value: 99_999)]]).get(), .badgeSet(99_999))
+        XCTAssertEqual(try BridgeMessage.parse(["name": "photo.pick"]).get(), .photoPick(maxPixel: 2048))
+        XCTAssertEqual(try BridgeMessage.parse(["name": "photo.pick", "args": NSNull()]).get(), .photoPick(maxPixel: 2048))
+        XCTAssertEqual(try BridgeMessage.parse(["name": "photo.pick", "args": ["maxPixel": NSNull()]]).get(), .photoPick(maxPixel: 2048))
+        XCTAssertEqual(try BridgeMessage.parse(["name": "photo.pick", "args": ["maxPixel": NSNumber(value: 1024)]]).get(), .photoPick(maxPixel: 1024))
+        XCTAssertEqual(try BridgeMessage.parse(["name": "photo.pick", "args": ["maxPixel": NSNumber(value: 256)]]).get(), .photoPick(maxPixel: 256))
+        XCTAssertEqual(try BridgeMessage.parse(["name": "photo.pick", "args": ["maxPixel": NSNumber(value: 4096.0)]]).get(), .photoPick(maxPixel: 4096))
+    }
+
+    /// The calls a page may use beyond version 1's, named in `hello` (`calls`): a page uses one only when it is named.
+    func testTheCallsAdvertisedInHelloAreKnown() {
+        XCTAssertEqual(BridgeMessage.advertisedCalls, ["photo.pick"])
+        for name in BridgeMessage.advertisedCalls {
+            guard case .success = BridgeMessage.parse(["name": name]) else { return XCTFail("advertised but not known: \(name)") }
+        }
     }
 
     func testMalformedBodies() {
@@ -69,6 +90,12 @@ final class BridgeMessageTests: XCTestCase {
             ["name": "badge.set", "args": ["n": NSNumber(value: 100_000)]],
             ["name": "badge.set", "args": ["n": NSNumber(value: Double.infinity)]],
             ["name": "badge.set", "args": ["n": NSNumber(value: Double.nan)]],
+            ["name": "photo.pick", "args": ["maxPixel": "2048"]],
+            ["name": "photo.pick", "args": ["maxPixel": NSNumber(value: true)]],
+            ["name": "photo.pick", "args": ["maxPixel": NSNumber(value: 255)]],
+            ["name": "photo.pick", "args": ["maxPixel": NSNumber(value: 4097)]],
+            ["name": "photo.pick", "args": ["maxPixel": NSNumber(value: 1024.5)]],
+            ["name": "photo.pick", "args": "x"],
         ]
         for body in bodies {
             guard case .failure(.malformed) = BridgeMessage.parse(body) else {
@@ -134,7 +161,7 @@ final class BridgeHandlingTests: XCTestCase {
             FrameSource(isMainFrame: true, scheme: "http", host: "test.haiyo.org", port: 0),
         ]
         for source in refused {
-            for body in [["name": "hello"], ["name": "push.register"], ["name": "badge.set", "args": ["n": NSNumber(value: 3)]]] as [[String: Any]] {
+            for body in [["name": "hello"], ["name": "push.register"], ["name": "badge.set", "args": ["n": NSNumber(value: 3)]], ["name": "photo.pick"]] as [[String: Any]] {
                 let host = FakeHost()
                 let (value, error) = only(send(body, from: source, host: host))
                 XCTAssertNil(value)
@@ -167,6 +194,11 @@ final class BridgeHandlingTests: XCTestCase {
         XCTAssertNil(pushError)
         XCTAssertEqual((push as? [String: Any])?["denied"] as? Bool, true)
         XCTAssertEqual(host.pushRegistrations, 1)
+
+        let (photo, photoError) = only(send(["name": "photo.pick", "args": ["maxPixel": NSNumber(value: 512)]], from: own, host: host))
+        XCTAssertNil(photoError)
+        XCTAssertEqual((photo as? [String: Any])?["cancelled"] as? Bool, true)
+        XCTAssertEqual(host.photoPicks, [512])
     }
 
     func testInvalidMessagesFromTheOwnPageHaveNoEffect() {

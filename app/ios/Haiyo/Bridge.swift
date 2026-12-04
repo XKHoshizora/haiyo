@@ -16,6 +16,7 @@ protocol BridgeHost: AnyObject {
     func bridgeHello(events: Set<String>, completion: @escaping (_ reply: [String: Any], _ delivered: @escaping () -> Void) -> Void)
     func bridgePushRegister(completion: @escaping ([String: Any]) -> Void)
     func bridgeBadgeSet(_ n: Int, completion: @escaping ([String: Any]) -> Void)
+    func bridgePhotoPick(maxPixel: Int, completion: @escaping ([String: Any]) -> Void)
 }
 
 /// The `haiyo` script message handler. A message passes the origin gate when it arrives; its answer passes the gate
@@ -73,6 +74,7 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
             host.bridgeHello(events: events) { value, delivered in answer(value, delivered) }
         case .pushRegister: host.bridgePushRegister { answer($0, nil) }
         case let .badgeSet(n): host.bridgeBadgeSet(n) { answer($0, nil) }
+        case let .photoPick(maxPixel): host.bridgePhotoPick(maxPixel: maxPixel) { answer($0, nil) }
         }
     }
 

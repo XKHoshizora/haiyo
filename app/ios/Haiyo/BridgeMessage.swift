@@ -8,6 +8,8 @@ enum BridgeRequest: Equatable {
     case pushRegister
     /// Set the app icon badge.
     case badgeSet(Int)
+    /// One photo from the library as a JPEG at most `maxPixel` on its long side (`PhotoPick`).
+    case photoPick(maxPixel: Int)
 }
 
 /// The error string a refused message gets back (the page's promise rejects with it).
@@ -23,6 +25,9 @@ enum BridgeError: String, Error, Equatable {
 enum BridgeMessage {
     static let knownEvents: Set<String> = ["pause", "resume", "open", "layout"]
     static let maxBadge = 99_999
+    /// The calls added after version 1's (`hello`, `push.register`, `badge.set`), named in the `hello` reply as `calls`:
+    /// a page uses one only when its shell names it.
+    static let advertisedCalls = ["photo.pick"]
 
     /// Validates the body of `window.webkit.messageHandlers.haiyo.postMessage({ name, args })`.
     static func parse(_ body: Any) -> Result<BridgeRequest, BridgeError> {
@@ -43,6 +48,13 @@ enum BridgeMessage {
         case "badge.set":
             guard let n = integer(args["n"]), (0...maxBadge).contains(n) else { return .failure(.malformed) }
             return .success(.badgeSet(n))
+        case "photo.pick":
+            switch args["maxPixel"] {
+            case nil, is NSNull: return .success(.photoPick(maxPixel: PhotoPick.defaultMaxPixel))
+            case let raw:
+                guard let n = integer(raw), PhotoPick.maxPixelRange.contains(n) else { return .failure(.malformed) }
+                return .success(.photoPick(maxPixel: n))
+            }
         default:
             return .failure(.unknown)
         }
