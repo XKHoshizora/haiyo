@@ -116,7 +116,7 @@ export const APP_CLASSES = new Set(
   member-actions member-body member-rows mention-empty mention-heading mention-picker menu menu-anchor messages mine
   mini-kv modal modal-backdrop modal-body modal-foot modal-head modal-wide model-panel msg msg-action msg-divider msg-foot msg-lookups msg-main msg-meta msg-via
   msg-system muted n2 n3 n4 notice notice-actions notice-body notice-ok notice-pause notice-sub notice-warn only-mobile
-  order-list owner pad page page-body persona-card pills plain-list profile-head proposal-persona proposal-about proposal-about-edit proposal-about-row quick-bar radio-cards rail
+  order-list owner pad page page-body persona-card pills plain-list profile-head proposal-persona proposal-about proposal-about-edit proposal-about-row proposal-not-kept quick-bar radio-cards rail
   rail-bottom rail-icon rail-item rail-me rail-nav readonly reason receipt rel-rows reply-chip reply-points row row-actions row-body
   row-name row-preview row-sub row-top rows rows-empty rows-label rows-note screen screen-bar screen-body screen-human search send
   settings-me share-items side side-body side-col side-head side-hero side-list slim social-checklist spacer sr-only stack-actions steps
