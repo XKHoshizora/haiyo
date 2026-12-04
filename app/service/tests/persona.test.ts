@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { draftText, parseProposalBlock, renderProposalBlock } from "../src/agents/persona.ts";
+import { DRAFT_INSTRUCTION, draftData, draftText, parseProposalBlock, renderProposalBlock } from "../src/agents/persona.ts";
 import { recoverRuns } from "../src/agents/port-impl.ts";
 import { systemPrompt } from "../src/agents/runtime/prompt.ts";
 import { ReplyStream } from "../src/agents/runtime/stream.ts";
@@ -555,6 +555,42 @@ describe("drafting a persona", () => {
     expect(res.json.persona).toBe("字".repeat(20_000));
     const data = callsHere()[0]!.messages[0]!.parts[0]!;
     expect(data.type === "text" && data.text).toContain(JSON.stringify({ 名称: "长篇", 简介: "", 擅长领域: "" }));
+  });
+
+  it("carries how the owner wants to be addressed as data (only when given), and never the model it is written with", async () => {
+    const owner = await signUp(app, "addressed");
+    gateway.reply("你是小橘，叫主人“阿星”。");
+    expect((await draft(owner, { name: "小橘", ownerAppellation: " 阿星 ", model: FAST })).status).toBe(200);
+    const [call] = callsHere();
+    // The appellation is data in the owner's turn, trimmed as on creation; never in the instruction.
+    expect(call!.system).not.toContain("阿星");
+    const data = call!.messages[0]!.parts[0]!;
+    const text = data.type === "text" ? data.text : "";
+    expect(text).toContain(JSON.stringify({ 名称: "小橘", 简介: "", 擅长领域: "", 对主人的称呼: "阿星" }));
+    // The model chosen only writes the draft: neither its id nor the model it calls is anywhere in what it is given.
+    for (const word of ["fast", "fast-1"]) {
+      expect(text).not.toContain(word);
+      expect(call!.system).not.toContain(word);
+    }
+    expect(draftData({ name: "小橘", intro: "", field: "", ownerAppellation: null, model: FAST } as Parameters<typeof draftData>[0])).toBe(
+      `资料（JSON）：\n${JSON.stringify({ 名称: "小橘", 简介: "", 擅长领域: "" })}`,
+    );
+
+    // Its rule is the one of an Agent's ownerAppellation: one line of 1 to 20 characters, never null.
+    const bad = { status: 400, json: { error: "invalid_request" } };
+    expect(await draft(owner, { name: "x", ownerAppellation: "称".repeat(21), model: FAST })).toEqual(bad);
+    expect(await draft(owner, { name: "x", ownerAppellation: "", model: FAST })).toEqual(bad);
+    expect(await draft(owner, { name: "x", ownerAppellation: null, model: FAST })).toEqual(bad);
+    expect(await draft(owner, { name: "x", ownerAppellation: "阿\n星", model: FAST })).toEqual(bad);
+    expect(callsHere()).toHaveLength(1);
+  });
+
+  it("the instruction says what an Agent can do today: the web search when it is on, not 'no tools'", () => {
+    expect(DRAFT_INSTRUCTION).not.toContain("没有任何工具");
+    expect(DRAFT_INSTRUCTION).not.toContain("不能上网");
+    expect(DRAFT_INSTRUCTION).toContain("主人打开联网搜索时，还能上网搜索");
+    expect(DRAFT_INSTRUCTION).toContain("不授予任何权限");
+    expect(DRAFT_INSTRUCTION).toContain("对主人的称呼");
   });
 
   it("takes the model as Agent creation does, and fails with the codes a reply fails with", async () => {

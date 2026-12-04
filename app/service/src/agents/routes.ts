@@ -290,21 +290,22 @@ export function registerAgentRoutes(
     },
   );
 
-  // A persona written by the model from a name and a line or two (spec 6.7, 2): returned, never stored (persona.ts).
+  // A persona written by the model from a name and a line or two (spec 6.7, 2), addressing its owner as they asked when they
+  // said (`ownerAppellation`, the rule of the Agent's own): returned, never stored (persona.ts).
   api.post(
     "/api/agents/draft-persona",
     {
       schema: {
         params: empty,
         querystring: empty,
-        body: z.strictObject({ name: agentName, intro: intro.optional(), field: field.optional(), model: chosenModel(uuidParam) }),
+        body: z.strictObject({ name: agentName, intro: intro.optional(), field: field.optional(), ownerAppellation: appellationSchema.optional(), model: chosenModel(uuidParam) }),
         response: { 200: z.object({ persona: z.string() }) },
       },
     },
     async (req) => {
       const me = await requirePrincipal(req);
       await draftLimit(req, me.id);
-      const { name, intro: givenIntro, field: givenField, model: chosen } = req.body;
+      const { name, intro: givenIntro, field: givenField, ownerAppellation: givenAppellation, model: chosen } = req.body;
       const closing = new AbortController();
       const drafting = draftPersona(
         {
@@ -321,7 +322,7 @@ export function registerAgentRoutes(
           },
         },
         me.id,
-        { name, intro: givenIntro ?? "", field: givenField ?? "", model: chosen },
+        { name, intro: givenIntro ?? "", field: givenField ?? "", ownerAppellation: givenAppellation ?? null, model: chosen },
         closing.signal,
       );
       drafts.set(closing, drafting.catch(() => {}));
