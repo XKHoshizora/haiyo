@@ -348,10 +348,11 @@ export function registerProviderRoutes(
     providerProbe.detect ? providerProbe.detect(t) : ENDPOINT_ORDER.map((protocol) => ({ protocol, result: "not_detected" as const }));
 
   /** Every address's list of a provider about to be called (`listing-reads.ts`), each failure logged. */
-  const readLists = async (log: FastifyBaseLogger, providerId: string, target: { apiKey: string; keyOrigins: string[]; interfaces: ProviderInterfaces }, discover: boolean) => {
+  const readLists = async (log: FastifyBaseLogger, providerId: string, target: { apiKey: string; keyOrigins: string[]; interfaces: ProviderInterfaces }, discover: boolean, noListIsEmpty = false) => {
     const outcomes = await readAll(providerProbe, { apiKey: target.apiKey, keyOrigins: target.keyOrigins }, readGroups(effectiveEndpoints(target.interfaces)), {
       discover,
       limit: MAX_LISTED_NAMES,
+      noListIsEmpty,
     });
     for (const o of outcomes) if (o.failure !== undefined) logFailure(log, providerId, o.failedAs!, o.failure);
     return { outcomes, snapshot: snapshotOf(outcomes, MAX_LISTED_NAMES) };
@@ -572,7 +573,8 @@ export function registerProviderRoutes(
       try {
         target = await callTarget(req.log, me.id, req.params.id);
       } catch (err) {
-        if (err instanceof ProviderCallError) return failed(err);
+        // A saved key that cannot be opened: the interface asked for is named, as every answer to a test that asked for one (§10).
+        if (err instanceof ProviderCallError) return failed(err, asked);
         throw err;
       }
       const endpoints = effectiveEndpoints(target.interfaces);
@@ -719,24 +721,16 @@ export function registerProviderRoutes(
       const me = await requirePrincipal(req);
       await callLimit(req, me.id);
       const target = await callTarget(req.log, me.id, req.params.id);
-      const { outcomes, snapshot } = await readLists(req.log, req.params.id, target, false);
+      // Each read's own answer (`noListIsEmpty`): JSON without a list is the empty list refresh always answered; a 200 that is no
+      // JSON (HTML) is that address's failure. An address that listed is applied whatever another one answered.
+      const { outcomes, snapshot } = await readLists(req.log, req.params.id, target, false, true);
       if (snapshot === null) {
-        // A 200 with no list in it at every address: before, JSON without a list answered an empty list (nothing added), and a
-        // 200 that is no JSON (HTML) the failure. The strict reading cannot tell the two apart, so the first address is asked
-        // once more as before (`listModels`, no discovery): it throws for the latter; for the former the answer is still the
-        // empty list, storing nothing.
-        const first = outcomes[0];
-        if (first !== undefined && outcomes.every((o) => o.failure?.code === "provider_unavailable" && o.failure.upstreamStatus === 200)) {
-          try {
-            await providerProbe.listModels({ protocol: first.failedAs!, baseUrl: first.read.address, apiKey: target.apiKey, keyOrigins: target.keyOrigins });
-          } catch (err) {
-            throw toProviderCallError(err);
-          }
-          const row = await ownedRow(db, me.id, req.params.id);
-          if (row === undefined) throw notFound();
-          return { listed: [], provider: toView(row) };
-        }
-        throw firstFailure(outcomes);
+        // No address listed: an address's failure is answered (the first one's); none failed — JSON without a list at every
+        // address — is the empty list, nothing added and nothing stored.
+        if (outcomes.some((o) => o.failure !== undefined)) throw firstFailure(outcomes);
+        const row = await ownedRow(db, me.id, req.params.id);
+        if (row === undefined) throw notFound();
+        return { listed: [], provider: toView(row) };
       }
       const listed = snapshot.entries.map((e) => e.name);
       const { provider, affected } = await db.tx(async (t) => {

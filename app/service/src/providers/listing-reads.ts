@@ -1,7 +1,7 @@
 import type { Protocol } from "../config.ts";
 import { catalogueModels } from "./catalogue.ts";
 import { ENDPOINT_ORDER, type ListedEntry } from "./interfaces.ts";
-import { ProviderCallError, toProviderCallError, type ProviderProbe } from "./probe.ts";
+import { NoListInAnswer, ProviderCallError, toProviderCallError, type ProviderProbe } from "./probe.ts";
 import type { ListingRead, ListingSnapshot } from "./store.ts";
 import { modelName } from "./store.ts";
 import { holdsKeyPiece } from "./upstream-detail.ts";
@@ -120,15 +120,29 @@ async function readForm(probe: ProviderProbe, target: ReadTarget, form: Protocol
   }
 }
 
+/**
+ * How an address is read. `noListIsEmpty` (refresh): a form whose 200 was JSON without a list (`NoListInAnswer`) answered —
+ * the empty list refresh always read it as — so when no form of the address lists, the address is not listed (its sources
+ * are kept) but has no failure either, whatever another of its forms failed with; a 200 that is no JSON stays a failure.
+ * Each form's own answer decides: nothing is asked twice.
+ */
+export interface ReadOptions {
+  discover: boolean;
+  limit: number;
+  noListIsEmpty?: boolean;
+}
+
 /** One address: its forms in order until one lists (see the module comment). */
-export async function readAddress(probe: ProviderProbe, target: ReadTarget, group: ReadGroup, opts: { discover: boolean; limit: number }): Promise<ReadOutcome> {
+export async function readAddress(probe: ProviderProbe, target: ReadTarget, group: ReadGroup, opts: ReadOptions): Promise<ReadOutcome> {
   let failure: ProviderCallError | undefined;
   let failedAs: Protocol | undefined;
   let catalogue: ListedEntry[] | undefined;
+  let answeredEmpty = false;
   for (const form of formsOf(group.protocols)) {
     const outcome = await readForm(probe, target, form, group.address, opts.discover, opts.limit);
     if ("failure" in outcome) {
-      if (failure === undefined) [failure, failedAs] = [outcome.failure, form];
+      if (opts.noListIsEmpty === true && outcome.failure instanceof NoListInAnswer) answeredEmpty = true;
+      else if (failure === undefined) [failure, failedAs] = [outcome.failure, form];
       continue;
     }
     if (outcome.catalogue) {
@@ -140,12 +154,12 @@ export async function readAddress(probe: ProviderProbe, target: ReadTarget, grou
   return {
     read: { protocols: [...group.protocols], address: group.address, listed: false },
     entries: catalogue ?? [],
-    ...(failure === undefined ? {} : { failure, failedAs }),
+    ...(failure === undefined || answeredEmpty ? {} : { failure, failedAs }),
   };
 }
 
 /** Every address's outcome, read one after another in `ENDPOINT_ORDER` of their first interface. */
-export async function readAll(probe: ProviderProbe, target: ReadTarget, groups: readonly ReadGroup[], opts: { discover: boolean; limit: number }): Promise<ReadOutcome[]> {
+export async function readAll(probe: ProviderProbe, target: ReadTarget, groups: readonly ReadGroup[], opts: ReadOptions): Promise<ReadOutcome[]> {
   const out: ReadOutcome[] = [];
   for (const group of groups) out.push(await readAddress(probe, target, group, opts));
   return out;

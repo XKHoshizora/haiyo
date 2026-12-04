@@ -128,6 +128,12 @@ export class ProviderCallError extends AppError {
   }
 }
 
+/**
+ * A 200 whose JSON holds no list (`listEntries`' strict reading), told apart from a 200 that is no JSON (HTML), which is a
+ * plain `ProviderCallError`: refresh reads this one as the empty list it always answered (listing-reads.ts `noListIsEmpty`).
+ */
+export class NoListInAnswer extends ProviderCallError {}
+
 /** Any failure as a `ProviderCallError`: the guard's refusal keeps its code, anything else is `provider_unavailable`. */
 export function toProviderCallError(err: unknown): ProviderCallError {
   if (err instanceof ProviderCallError) return err;
@@ -435,7 +441,7 @@ export function createProviderProbe(
       const json = await own(p, signal);
       if (hasList(p.protocol, json) || (!discover && !strict)) return { json, form: p.protocol, address: p.baseUrl, kind: "list" };
       // A 200 that is no list is "not offered" in every form (JSON without a list as HTML): the same failure, with its words.
-      first = failed(p, 200, JSON.stringify(json).slice(0, DETAIL_BODY_BYTES));
+      first = new NoListInAnswer("provider_unavailable", 200, upstreamDetail(200, JSON.stringify(json).slice(0, DETAIL_BODY_BYTES), p.apiKey));
       if (!discover) throw first;
     } catch (err) {
       first = toProviderCallError(err);
