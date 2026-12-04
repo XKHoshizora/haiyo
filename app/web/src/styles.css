@@ -614,6 +614,7 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .proposal-persona { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* A proposal's 关于你: what the Agent learned about me (on the card a short list; in the editor one line each, with a remove button). */
 .proposal-about { margin: 0; padding-left: 18px; overflow-wrap: anywhere; }
+.proposal-not-kept { display: block; margin-top: 4px; overflow-wrap: anywhere; }
 .proposal-about-edit { border: 0; margin: 0 0 12px; padding: 0; min-width: 0; }
 .proposal-about-edit legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
 .proposal-about-row { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }

@@ -1513,6 +1513,27 @@ describe("the proposal card", () => {
     for (const name of ["确认", "修改后确认", "放弃"]) expect(cardButton(name)).toBeNull();
   });
 
+  // Fix round (reviews #7, #8): a confirmed card names what was not written, and the 称呼 kept from the profile.
+  it("a confirmed card names each 关于你 item that was not written, and why (the writer refuses it; no room left)", async () => {
+    await openAgentChat({
+      messages: [...BASE, proposed("confirmed", { about: ["我在 example.org 发文章", ...ABOUT], notKept: [{ text: "我在 example.org 发文章", why: "rule" }, { text: ABOUT[1], why: "full" }] })],
+    });
+    expect(card().textContent).toContain("没有记下：「我在 example.org 发文章」（这类内容不会记进笔记）");
+    expect(card().textContent).toContain(`没有记下：「${ABOUT[1]}」（「关于我」已经记满了）`);
+    cleanup();
+    await openAgentChat({ agent: { sharedNotes: false }, messages: [...BASE, proposed("confirmed", { about: ABOUT, notKept: [{ text: ABOUT[0], why: "full" }] })] });
+    expect(card().textContent).toContain(`没有记下：「${ABOUT[0]}」（小助手自己的记忆已经记满了）`);
+    cleanup();
+    await openAgentChat({ messages: [...BASE, proposed("confirmed", { about: ABOUT })] });
+    expect(card().textContent).not.toContain("没有记下");
+  });
+
+  it("a confirmed card whose 称呼 the profile kept says so: the kept one, and that the card's was not used", async () => {
+    await openAgentChat({ messages: [...BASE, proposed("confirmed", { appellation: "阿青", keptAppellation: "老师" })] });
+    expect(card().textContent).toContain("小助手怎么称呼你老师");
+    expect(card().textContent).toContain("保留了你在资料里设的称呼，没有改成「阿青」。");
+  });
+
   it("修改后确认: I edit an item, remove one and clear the 称呼 — exactly that is sent; all removed sends an empty list", async () => {
     const { api } = await openAgentChat({ messages: [...BASE, proposed("open", { appellation: "阿青", about: ABOUT })] });
     await click(cardButton("修改后确认"));
