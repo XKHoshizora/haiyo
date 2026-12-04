@@ -1095,6 +1095,29 @@ describe("R1 fix round 2: a report obligation goes only with its post or a recor
     return { t0, e2, targetRows };
   }
 
+  test("I3-5 (order of takers): X's step on a NEWER open errand is taken before the OLDER settled errand's final in the same S; the final next", async () => {
+    const t0 = await thread("order");
+    // The older errand settles with its closing: X's final owed at the frozen endpoint, not yet taken.
+    await db.tx(async (t) => {
+      await lockConversation(t, t0.s);
+      expect(await settleErrand(t, t0.errand.id, 72, { built: LIFTED })).toBe(true);
+    });
+    const e2 = await seedErrand(app, { a: t0.a, b: t0.b, state: "open", x: t0.x, y: t0.y, nextSide: "initiator" });
+    expect(e2.s).toBe(t0.s);
+    await db.query("update errands set initiator_turns = 1, target_turns = 1, thread_seq = 2 where id = $1", [e2.errand.id]);
+    await setOwed(db, e2.errand.id, "initiator", "step");
+    const take = () =>
+      db.tx(async (t) => {
+        await lockConversation(t, t0.s);
+        return takeOwed(t, { agentId: t0.x, conversationId: t0.s }, LIFT20);
+      });
+    const first = await take();
+    expect([first?.errand.errandId, first?.errand.step]).toEqual([e2.errand.id, "step"]);
+    await db.query("update agent_runs set status = 'cancelled', finished_at = now() where id = $1", [first!.run.id]);
+    const second = await take();
+    expect([second?.errand.errandId, second?.errand.step]).toEqual([t0.errand.id, "final"]);
+  });
+
   test("R2 fix round 2, F2: ANOTHER obligation selecting Y and S (the second errand's answer, the older errand first in line) never takes or deletes the target's legacy report rows", async () => {
     const { t0, e2, targetRows } = await legacyBeside("f2other");
     const q = await db.tx(async (t) => {

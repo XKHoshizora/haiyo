@@ -178,7 +178,7 @@ export async function stopForBudget(
   cause: "asker_share" | "asker_turns",
   clamp: QueueClamp,
 ): Promise<{ queued: QueuedTurn | null; ended: EndedRuns | null; thread: ThreadTurns } | null> {
-  const ended = await endErrand(t, e.id, "unavailable", { cause, line: "share_self", ...closing(clamp) });
+  const ended = await endErrand(t, e.id, "unavailable", { cause, side: "target", line: "share_self", ...closing(clamp) });
   if (ended === null) return null;
   return { queued: await takeFinals(t, e.id, clamp), ended, thread: { outcome: "budget", x: e.initiatorTurns, y: e.targetTurns } };
 }

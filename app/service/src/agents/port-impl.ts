@@ -113,7 +113,7 @@ import { recoverExtension } from "../errands/extension.ts";
 import { closingLine, closingOf, endCancelled, fuseMet, pastLifetime, takeFinals, settleAtPost, type NextAdmissible, oweUnread, reportEnded, reportsBuilt, runEnded, type CancelledRun, type ThreadTurns } from "../errands/engine.ts";
 import { exactTs } from "../memory/write.ts";
 import { guardHit, guardState, reveals, type GuardItem } from "../errands/guard.ts";
-import { stepCovered, stopByLimit } from "../errands/limits.ts";
+import { stepCovered } from "../errands/limits.ts";
 import { addDelivery, addReport, endClosed, endErrand, endOrHalt, lockErrand, oweFinal, owedSql, readErrand, reportWritten, requeueOnce, takeOwed } from "../errands/store.ts";
 import type { Judge } from "../judge/client.ts";
 import { onSnapshot } from "../db.ts";
@@ -1853,7 +1853,8 @@ export class DbAgentPort implements AgentPort {
               ownerId: run.ownerId,
               runId: run.id,
               resolved,
-              stepHoldMicro: maxCostMicro(resolved, held) + lastCall,
+              // (As admission holds it, metering/admit.ts: the last call's room is reserved on a free-tier model only.)
+              stepHoldMicro: maxCostMicro(resolved, held) + (resolved.tier === "free" ? lastCall : 0n),
               now: at,
               ...(this.deps.built ? { built: this.deps.built } : {}),
             });
@@ -1869,7 +1870,8 @@ export class DbAgentPort implements AgentPort {
         // I3 step 6: X's step not covered — the thread stops `unavailable (money)` in THIS transaction (as an answer refused for its asker's
         // number below): A reads `points_self`, B `peer_stopped`, both finals owed and queued; no call, nothing held.
         if (err instanceof StepNotCovered && errand !== null) {
-          const ended = await stopByLimit(t, errand.id, "points", this.deps.built);
+          // (The base ending directly, not `stopByLimit`: that one takes S and both Agents first, and admission already holds the account.)
+          const ended = await endErrand(t, errand.id, "unavailable", { cause: "money", line: "points_self", ...closingOf(this.deps.built) });
           log.info({ metric: "errand_step_not_covered" }, "errand step: its owner's points do not cover it and a final page; the errand ended");
           const queued = await takeFinals(t, errand.id, queueClamp(config.errands.turnsPerSide, this.deps.built, config.errands.lifetimeHours));
           return { end: ENDED_AT_ADMISSION, recordedEnd: await this.endHere(t, run, { status: "cancelled", error: "errand_ended" }), errandEnded: { errandId: errand.id, ended, queued } };
@@ -1888,7 +1890,8 @@ export class DbAgentPort implements AgentPort {
         const cause = errand === null ? null : err instanceof AskerRefused ? err.refused : err instanceof OthersLimit && state.errand_id !== null ? ("others_limit" as const) : null;
         if (cause !== null && errand !== null) {
           const closing = closingOf(this.deps.built);
-          const ended = await endErrand(t, errand.id, "unavailable", { cause, side: "target", ...closing });
+          // (I3 step 6, §4: A's share of B's number tells A so — `share_self` — wherever it is found, here or at X's post, `stopForBudget`.)
+          const ended = await endErrand(t, errand.id, "unavailable", { cause, side: "target", ...(closing.built && cause === "asker_share" ? { line: "share_self" as const } : {}), ...closing });
           if (cause !== "others_limit") log.info({ metric: "errand_per_asker_refused", cause }, "errand turn: its asker's number is reached; the errand ended");
           else log.info({ metric: "others_limit_refused", at: "admission" }, "agent run: its owner's number for others' use is reached; the errand ended");
           // Milestone 2 (D12; I3 step 4): the ending owed both finals at the endpoint it froze (a no-op clamped); queued here.

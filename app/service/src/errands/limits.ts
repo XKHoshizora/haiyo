@@ -140,7 +140,7 @@ export async function askerAdmissible(
  * are read by the model's class (admission's `classOfCall` rule: a free-tier model the free allowance then the balance, a paid-tier one
  * the balance alone), beside everything A's other running runs hold (`readParts`, the run `o.runId` aside): `ok` while the step and the
  * page fit in that room (pool.ts `room`), else `points_self` — the caller (agents/port-impl.ts `begin`, the admission of X's step or
- * extension: `stepHook`) then stops the thread with it (`stopByLimit(…, "points")`: A reads `points_self`, B `peer_stopped`). A check, not a reservation: A's own chat can still spend the rest, and X's final is then refused
+ * extension: `stepHook`) then stops the thread with it (the base ending with `STOPS.points`' cause and line: A reads `points_self`, B `peer_stopped`). A check, not a reservation: A's own chat can still spend the rest, and X's final is then refused
  * (`no_summary`, 「让 {X} 总结一下」). On A's own provider key nothing is debited and nothing is checked → `ok`. As shipped (steps not built,
  * `o.built` absent: the constants) → `ok` with not one statement.
  */

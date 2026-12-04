@@ -136,12 +136,15 @@ export async function sweep(deps: SweepDeps): Promise<Swept> {
         await step(() => stagedExtensions(deps, swept));
         await step(() => deadExtensions(deps, swept));
       }
+      // I3-5 (order of takers, v3): once steps are built a due turn — which has no obligation row yet — is queued BEFORE the owed runs, so
+      // no report takes the Agent's slot ahead of ordinary work. Clamped: milestone 1's order, below.
+      if (steps) await step(() => dueTurnsBuilt(deps, swept));
       await step(() => owedRuns(deps, swept));
       await step(() => dueHolds(deps, now, swept));
       await step(() => lostDrafts(deps, swept));
       // Milestone 2 (S6; D2, D3, D10), once steps are built: due turns by `effectiveTurns` and the counters, and the thread settled when
       // the side that must act cannot.
-      await step(() => (steps ? dueTurnsBuilt(deps, swept) : dueTurns(deps, swept)));
+      if (!steps) await step(() => dueTurns(deps, swept));
       await step(() => stopListening(deps, now, swept));
     }
     await step(async () => void (swept.delivered += await deliverPending(deliverDeps(deps))));

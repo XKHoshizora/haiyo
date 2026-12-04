@@ -435,7 +435,7 @@ export async function takeOwed(t: Tx, at: { agentId: string; conversationId: str
              and e.notes_revision >= e.revision + 1 and ${admittedSql(I, "initiator")})
          or (e.initiator_id = $1 and ${I} in ('step', 'interim', 'final', 'late') and e.conversation_id = $2 and ${admittedSql(I, "initiator")})
          or (e.target_id = $1 and ${T} is not null and e.conversation_id = $2 and ${admittedSql(T, "target")})
-      order by e.created_at, e.id
+      order by ${lifted ? `(case when (case when e.initiator_id = $1 then ${I} else ${T} end) in ('final', 'late') then 1 else 0 end), ` : ""}e.created_at, e.id
       limit 1
       for update of e skip locked`,
     lifted ? [at.agentId, at.conversationId, ...clampParams(clamp), clamp.lifetimeHours ?? 72] : [at.agentId, at.conversationId, ...clampParams(clamp)],
