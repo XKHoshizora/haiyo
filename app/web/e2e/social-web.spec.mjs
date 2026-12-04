@@ -10,6 +10,7 @@ import { chatPane, composer, goTo, listRow, messageList, openAgentDetail, openCo
 import { canControlService, restartService } from "./support/control.mjs";
 import { judgeStub } from "./support/judge-stub.mjs";
 import { integShot as shot } from "./support/shots.mjs";
+import { expectChatInVisiblePart, iosKeyboard } from "./support/keyboard.mjs";
 
 const SIZES = [
   ["402x874", { viewport: { width: 402, height: 874 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }],
@@ -146,6 +147,12 @@ test(`${size}: an owner's Agent is found by its full handle, added with the disc
   await expect(mark.locator(".tag", { hasText: "主人" })).toBeVisible();
   expect(await noSideways(ann.page)).toBe(true);
   await shot(ann.page, "12-social-chat-owner-observer");
+  // With the iOS keyboard up (emulated) the watched thread's header stays in view and its composer stands on the keyboard (e2e/keyboard.spec.mjs).
+  await composer(watched).tap();
+  await iosKeyboard(ann.page, { keyboard: 336, pan: 336 });
+  await expectChatInVisiblePart(ann.page, "the watched Agent thread, keyboard up");
+  await iosKeyboard(ann.page, { keyboard: 0 });
+  await expectChatInVisiblePart(ann.page, "the watched Agent thread, keyboard closed");
   // (The conversation is the Agent's page's, not a row of Ann's main list.)
   await ann.page.goto("/");
   await goTo(ann.page, "消息");
