@@ -22,7 +22,7 @@ import { rememberAbout } from "../memory/about.ts";
 import { createAgent, queueConfirmation, resetTopic } from "./conversation.ts";
 import { leaveGroupsOfDeleted } from "./group-leave.ts";
 import { aboutItem, ABOUT_MAX, agentField, agentIntro, agentPersona, confirmProposal, discardProposal, draftPersona, proposedPersona } from "./persona.ts";
-import { endWhatPauseMissed, interruptRuns } from "./runs.ts";
+import { endWhatPauseMissed, interruptRuns, wireRunSchema } from "./runs.ts";
 import { hasVerticalSpace } from "./runtime/prompt.ts";
 import {
   appellationEntriesOf,
@@ -252,7 +252,8 @@ export function registerAgentRoutes(
         params: empty,
         querystring: empty,
         body: z.strictObject({ namePart: z.string().regex(NAME_PART_PATTERN), name: agentName, ...agentSettings }),
-        response: { 201: agentView },
+        // `greeting`: its first reply, queued (owner, 2026-12-04), so that the chat it lands in shows it from its first frame.
+        response: { 201: agentView.extend({ greeting: wireRunSchema.optional() }) },
       },
     },
     async (req, reply) => {
@@ -286,8 +287,10 @@ export function registerAgentRoutes(
       conversations.publish(change, req.log);
       // Its first reply, queued (it greets its owner): to its owner, and to the worker.
       if (greets) app.agentPort.announce(greets);
-      // A new Agent's owner has named nobody.
-      return reply.code(201).send(toView(agent, [], (await modelsUsable(db, config, me.id, [agent.model]))[0]!, web));
+      // A new Agent's owner has named nobody. Its greeting's run, queued, with it: the web shows it at once, never waiting for a push
+      // that may come before the conversation is held, or for the run's own read.
+      const view = toView(agent, [], (await modelsUsable(db, config, me.id, [agent.model]))[0]!, web);
+      return reply.code(201).send(greets ? { ...view, greeting: greets.run } : view);
     },
   );
 

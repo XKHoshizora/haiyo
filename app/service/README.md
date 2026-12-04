@@ -1050,16 +1050,22 @@ to 100 000 with at most 6 decimals, no sign or exponent: `"50"`, `"12.5"`; defau
   output limit its calls get (`PROVIDER_DEFAULT_MAX_OUTPUT_TOKENS`, default 2 048: nothing would be left for the conversation), or a `reasoning` the model does not
   allow (a site model: `none` and its own levels; a provider model: `none` only unless it is flagged `reasoning`, then
   `none` and its `reasoningLevels`, every level when it lists none; with no model any level).
-- The conversation is created with the Agent, empty: nothing is ever posted as the Agent from a fixed string. Without a
-  `persona`, and with a model, its first reply is queued at once (`agent_runs.greets`, `src/agents/conversation.ts`
-  `createAgent`; `tests/agent-greeting.test.ts`): an ordinary reply of your own lane, charged and admitted like any (the
-  free allowance's rules hold), its model told by a fixed line of its system text to greet you briefly in its own words
-  (`GREETING_LINE`) and, before you have written, shown one turn that says what is so (`GREETING_TURN`); you are pushed
-  the run, and its message is unread for you like any. When it cannot be made (no model, over your replies a minute, no
-  money, the model service down) there is simply no Agent message: the run ends `cancelled` with no error (no failure,
-  no 重试), and the client shows its own hint in the empty conversation (和 {name} 说点什么吧。). `personaVersion` is 1
-  when a persona was given. Such an Agent interviews you about who it should be and proposes a persona (Persona
-  proposals, below).
+- The conversation is created with the Agent, empty: nothing is ever posted as the Agent from a fixed string. With a
+  model, its first reply is queued at once, a persona given or not (`agent_runs.greets`, `src/agents/conversation.ts`
+  `createAgent`; `tests/agent-greeting.test.ts`; owner, 2026-12-04: the first meeting always has a hello): an ordinary
+  reply of your own lane, charged and admitted like any (the free allowance's rules hold), offered no tools, and before
+  you have written shown one turn that says what is so (`GREETING_TURN`). Its model is told by a fixed line of its system
+  text what to do, in its own words: without a persona, to greet you and start the set-up (`GREETING_LINE`, Persona
+  proposals below); with one, a short hello in its persona's voice — who it is, what it can help with, how it calls you
+  (or how you may call it) and at most one light question — with no proposal rules in its system text and no proposal
+  read from its reply (`helloLine`). The answer carries the run, queued (`greeting`, a Run with `greets: true`), so the
+  client shows it being written at once; you are pushed the run, it streams as any reply, and its message is unread for
+  you like any. Not queued (no model, over your replies a minute): no `greeting`, and the client shows its own hint in the
+  empty conversation (和 {name} 说点什么吧。). When a hello cannot be made (no money, the model service down) the run ends
+  `cancelled` with no error (no failure, no 重试): there is simply no Agent message. When a set-up greeting cannot be made
+  the run ends `failed` as it failed, `retryable: false` (a greeting is never retried): the client shows its failed-reply
+  line, saying that any message of yours starts the set-up. `personaVersion` is 1 when a persona was given. An Agent with
+  no persona interviews you about who it should be and proposes a persona (Persona proposals, below).
 
 #### `POST /api/agents/draft-persona`
 
@@ -1255,7 +1261,7 @@ given, else the proposal's (an intro or field the proposal does not name stays a
 proposal's) becomes `ownerAppellation`, none leaving it as it is; `personaVersion` rises by one (also when the persona
 text is the same); the proposal is `confirmed`. In the same transaction the Agent's reply saying so is queued (`agent_runs.confirms`,
 migration 082: told to say in its own words that the settings are in effect and are changed in its page's 资料 → 编辑;
-quiet as a greeting — a failure is not shown, your next message takes its place; not queued while it has a reply queued
+quiet as a hello — a failure is not shown, your next message takes its place; not queued while it has a reply queued
 or running there, is paused, has no model or is over your own replies a minute), and the 关于你 items (yours, else the
 proposal's) are written through the ordinary memory write (`src/memory/about.ts` `rememberAbout`, one `applied` change
 you can undo, with its `memory_changed` notice): with memory off nothing; with 使用共用的“关于我” on to your shared 关于我,
@@ -1330,7 +1336,8 @@ waits is 409 `busy_run` (no second run). A 429 is passing whatever its cause, al
 an owner's own key: that owner learns why after the retries (about 2.3 minutes).
 
 **Run**: `{"id", "status": "queued" | "running" | "done" | "failed" | "stopped" | "cancelled", "error"?, "retryable",
-"retryableUntil"?, "resetsAt"?}`. `error`: for `failed` why (`provider_rejected`, `provider_unavailable`, `address_not_allowed`, `no_quota`,
+"retryableUntil"?, "resetsAt"?, "greets"?}`. `greets` (only ever `true`): a new Agent's first reply (Agents, `POST /api/agents`):
+the client says the Agent is greeting you while it is written; such a run is never `retryable`. `error`: for `failed` why (`provider_rejected`, `provider_unavailable`, `address_not_allowed`, `no_quota`,
 `context_too_small` — the model's context cannot hold your newest message, or 200 tokens of it, after the persona —,
 `thinking_exhausted` — the model used its whole output limit thinking and gave no answer; charged what the upstream
 reported; retry, or choose a lower reasoning level —, `took_too_long` — the reply's own time ran out before it had anything to post

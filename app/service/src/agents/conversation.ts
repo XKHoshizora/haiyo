@@ -30,11 +30,14 @@ import {
   overLaneLimit,
   ownedAgentOf,
   queueRun,
+  RUN_COLUMNS,
   standingCalls,
+  toWireRun,
   triggerFromAgent,
   type Announced,
   type Lane,
   type RunLimits,
+  type RunRow,
   type Triggered,
 } from "./runs.ts";
 import { refusedInGroup } from "./refusal.ts";
@@ -95,9 +98,10 @@ export interface NewAgent {
 /**
  * Creates an Agent in one transaction: its principal (kind `agent`, owned by `ownerId`), the `agents` row, the
  * dedicated conversation (type `agent`, `agent_conversations`, owner and Agent as speakers from seq 0) and, when
- * there is no persona yet and it has a model (`greet`: the service's default; the test harness turns it off), its first
- * reply, queued: an ordinary reply of its owner's own lane (charged and admitted like any) that its run is told to make
- * a greeting of (`agent_runs.greets`, port-impl.ts `begin`) — never a fixed sentence posted as the Agent (principle P2).
+ * it has a model (`greet`: the service's default; the test harness turns it off), its first reply, queued: an ordinary reply
+ * of its owner's own lane (charged and admitted like any) that its run is told to make a greeting of (`agent_runs.greets`,
+ * port-impl.ts `begin`) — the set-up's start with no persona, a hello in its persona's voice with one (owner, 2026-12-04) —
+ * never a fixed sentence posted as the Agent (principle P2).
  * Over the owner's own replies a minute it is not queued; nor is anything posted in its place: the empty conversation
  * shows its owner a hint of the client's. The owner's account lock (taken first: it also
  * serialises the count) decides the limit: 403 `agent_limit` at the tier's number of Agents that are not deleted
@@ -167,12 +171,19 @@ export async function createAgent(
      values ($1, $2, 'speaker', 0), ($1, $3, 'speaker', 0)`,
     [conversationId, ownerId, id],
   );
-  // Its first reply, which greets its owner (no persona yet: it then asks who it is to be), is its model's own: queued.
-  const greeting =
-    greet && input.persona === "" && input.model !== null && !(await overLaneLimit(t, ownerId, "own", config))
+  // Its first reply, which greets its owner, is its model's own: queued — with no persona yet the set-up's start (it then asks who
+  // it is to be), with one a hello in its persona's voice (owner, 2026-12-04: the first meeting always has a hello).
+  const queued =
+    greet && input.model !== null && !(await overLaneLimit(t, ownerId, "own", config))
       ? await queueRun(t, { id, ownerId }, conversationId, 0, "human", callerOf(ownerId, ownerId), [ownerId], [])
       : null;
-  if (greeting) await t.query("update agent_runs set greets = true, call_seqs = '{}' where id = $1", [greeting.run.id]);
+  // (Announced as it is now: marked a greeting, `WireRun.greets`.)
+  const greeting = queued
+    ? {
+        ...queued,
+        run: toWireRun((await t.query<RunRow>(`update agent_runs as r set greets = true, call_seqs = '{}' where r.id = $1 returning ${RUN_COLUMNS}`, [queued.run.id])).rows[0]!),
+      }
+    : null;
 
   const agent: AgentRow = {
     id,
@@ -371,13 +382,14 @@ export async function postAsAgent(
     covers: string;
     told: boolean;
     origin: boolean;
+    greets: boolean;
     errand_id: string | null;
     errand_step: ErrandStep | null;
     errand_turn: number | null;
     errand_revision: number | null;
     errand_thread_seq: string | null;
   }>(
-    `select status, interrupted, lane, caller_id, covers_seq::text as covers, whisper_id is not null as told, origin_seq is not null as origin,
+    `select status, interrupted, lane, caller_id, covers_seq::text as covers, whisper_id is not null as told, origin_seq is not null as origin, greets,
             errand_id, errand_step, errand_turn, errand_revision, errand_thread_seq::text as errand_thread_seq
        from agent_runs where id = $1 and agent_id = $2 and conversation_id = $3`,
     [runId, agentId, conversationId],
@@ -428,7 +440,10 @@ export async function postAsAgent(
   const searched = refs && Array.isArray(reply.queries) ? reply.queries.map((q) => (typeof q === "string" ? takeCites(q, refs, { cite: false }).text : q)) : reply.queries;
   // In a group nothing is a proposal, and no block of one is shown; nor in an acknowledgement.
   // Its 关于你 only with memory on, its 称呼 only while the owner has none (persona.ts `parseProposalBlock`; prompt.ts `proposalFormat`).
-  const proposal = own && !ack ? parseProposalBlock(said.text, { about: agent.memory, call: agent.ownerAppellation === null }) : null;
+  // A new Agent's hello (a persona given at creation, owner 2026-12-04) makes no proposal: any block is dropped, as in an acknowledgement.
+  const hello = own && run.rows[0].greets && agent.persona !== "";
+  const blockless = !own || ack || hello;
+  const proposal = !blockless ? parseProposalBlock(said.text, { about: agent.memory, call: agent.ownerAppellation === null }) : null;
   const proposalId = proposal ? randomUUID() : null;
   /**
    * What is kept of the text `p`, step by step: in a group and in an acknowledgement no block; its proposal's block taken
@@ -438,7 +453,7 @@ export async function postAsAgent(
    * pass, so that neither taking out puts the other together (N-2, N-4); then a block that it put together.
    */
   const kept = (p: Placed, tokens: boolean): { placed: Placed; truncated: boolean } => {
-    let out = !own || ack ? withoutUnfinishedBlockPlaced(p) : p;
+    let out = blockless ? withoutUnfinishedBlockPlaced(p) : p;
     if (proposal) out = hasVisibleText(proposal.visible) ? withoutProposalPlaced(out, proposal.visible) : { text: "", cites: [] };
     let cut = reply.truncated;
     const characters = Array.from(out.text);

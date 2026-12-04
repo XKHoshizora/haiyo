@@ -26,7 +26,11 @@ import type { ReplyLanguage } from "./language.ts";
  * (`withoutMark`, `withoutMarkPlaced`, `withoutMarkAtCut`).
  */
 
-export type PromptMode = "normal" | "onboarding";
+/**
+ * `onboarding`: no persona yet, the set-up conversation. `hello`: a new Agent's first reply when its owner gave it a persona at creation
+ * (`agent_runs.greets`; owner, 2026-12-04): the persona, and nothing of proposals. `normal`: any other reply.
+ */
+export type PromptMode = "normal" | "onboarding" | "hello";
 
 /**
  * The language a reply is written in (lane prompt2): every system text is Chinese and said nothing else of it, so the
@@ -251,7 +255,8 @@ function proposalFormat(call: boolean, about: boolean): string {
 /**
  * Never a guessed gender for the owner (user test of 2026-12-04): in every message and every proposal of the Agent's own conversation.
  */
-export const OWNER_NO_PRONOUN = "提到主人时，只用主人的称呼或者「你」；不要用「他」或「她」指主人，也不要猜主人的性别。写设定提议时也一样。";
+const OWNER_NO_GENDER = "提到主人时，只用主人的称呼或者「你」；不要用「他」或「她」指主人，也不要猜主人的性别。";
+export const OWNER_NO_PRONOUN = `${OWNER_NO_GENDER}写设定提议时也一样。`;
 
 /**
  * The set-up conversation (user test of 2026-12-04): one question per message, the most useful first (what it should mainly help with),
@@ -296,6 +301,22 @@ export const GREETING_LINE = "这是你和主人的第一次对话：用你自�
  * never anything anyone wrote.
  */
 export const GREETING_TURN = "（主人刚刚创建了你，还没有说话。）";
+
+/**
+ * The first meeting always has a hello (owner, 2026-12-04: 「即使都填写了，第一句话也应该让 Agent 对主人说点什么，毕竟第一次见面」): a new
+ * Agent whose owner gave it a persona at creation is told this, last, in place of `GREETING_LINE` — a short hello in its persona's
+ * voice: who it is, what it can help with as the persona says, how it addresses its owner (the 称呼 set, `called`) or how its owner may
+ * address it, and at most one light opening question. No set-up question, no proposal (its system text has no proposal rules either:
+ * `systemText`'s `hello`). Its words are the model's own (principle P2).
+ */
+export function helloLine(ownerAppellation: string | null): string {
+  const called = shownAppellation(ownerAppellation) !== null;
+  return [
+    "这是你和主人的第一次见面：主人刚刚创建了你，上面的人格设定是主人写好的。按照人格设定，用你自己的口吻，只发一条简短的消息，几句话就够：",
+    "用一句话说你是谁；按人格设定说说你能帮主人做什么；" + (called ? "开口就用上面说的称呼来称呼主人。" : "告诉主人可以怎么称呼你。"),
+    "最后最多问一个轻松的开场问题，也可以不问。不要问关于人格设定的问题，不要写设定提议。",
+  ].join("\n");
+}
 
 /**
  * What an Agent with memory on is told in its own conversation (in onboarding too, where reviews run as well; not in a group), notes or
@@ -348,6 +369,8 @@ export function systemText(
   const format = proposalFormat(call, agent.memory === true);
   if (mode === "onboarding") return composed(`${preamble}\n\n${memory}${onboarding(call)}\n${OWNER_NO_PRONOUN}\n\n${format}`, "");
   const passage = notesPassage(notes, "own", timeZone, labelSafe(owner.displayName));
+  // The hello of an Agent created with a persona: the persona and its notes, and no word of proposals (nothing to set up).
+  if (mode === "hello") return composed(`${preamble}\n\n${OWNER_NO_GENDER}\n\n${memory}${PERSONA_HEADING}\n\n${agent.persona}${passage === "" ? "" : "\n\n"}`, passage);
   return composed(`${preamble}\n\n${NORMAL}\n${OWNER_NO_PRONOUN}\n\n${format}\n\n${memory}${PERSONA_HEADING}\n\n${agent.persona}${passage === "" ? "" : "\n\n"}`, passage);
 }
 

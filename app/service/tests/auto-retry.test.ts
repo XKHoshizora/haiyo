@@ -305,9 +305,10 @@ describe("a greeting never hides its owner's message, however it ends (round 2 R
     const asked = await say(owner, conv, "你好，在吗");
     return { owner, conv, p, greeting: greeting!, asked };
   }
+  // (The greeting, a set-up one, ends failed — never retried — since 2026-12-04; the message's reply after it is what its owner is shown.)
   const expectAnswered = async (owner: Actor, conv: string, asked: number) => {
     expect((await runsOf(conv)).map((r) => [r.status, r.greets, r.covers])).toEqual([
-      ["cancelled", true, "0"],
+      ["failed", true, "0"],
       ["queued", false, String(asked)],
     ]);
     gateway.fail("provider_unavailable", { status: 400 });
@@ -315,7 +316,7 @@ describe("a greeting never hides its owner's message, however it ends (round 2 R
     expect(await slot(owner, conv)).toMatchObject({ status: "failed", error: "provider_unavailable", retryable: true });
   };
 
-  it("(a) restart recovery: the greeting ends quietly and the message gets an ordinary reply (here failing visibly, with 重试)", async () => {
+  it("(a) restart recovery: the greeting ends, never retried, and the message gets an ordinary reply (here failing visibly, with 重试)", async () => {
     const { owner, conv, asked } = await greetingRunning("ar_gr_a");
     expect(await recoverRuns(db, app.deps.config, app.log, now)).toBe(1);
     await expectAnswered(owner, conv, asked);
@@ -732,10 +733,27 @@ describe("runs the system never retries", () => {
     expect((await runsOf(g)).map((r) => [r.status, r.lane])).toEqual([["failed", "proactive"]]);
   });
 
-  it("a new Agent's greeting: its passing failure is quiet and never retried", async () => {
+  // (A set-up greeting's failure is shown since 2026-12-04 — the owner is never left with nothing; a hello's stays quiet:
+  // agent-greeting.test.ts. Neither is retried by the system.)
+  it("a new Agent's set-up greeting: its passing failure is shown, and never retried", async () => {
     const owner = await signUp(app, "ar_greet");
     const agent = await mustCreateAgent(app, owner, { model: FAST });
     // (The harness queues no greeting: queued here as creation queues it.)
+    await db.tx(async (t) => {
+      const q = await queueRun(t, { id: agent.id, ownerId: owner.id }, agent.conversationId, 0, "human", { id: owner.id, lane: "own" }, [owner.id]);
+      await t.query("update agent_runs set greets = true, call_seqs = '{}' where id = $1", [q.run.id]);
+    });
+    const { worker } = instance();
+    gateway.fail("provider_unavailable", { status: 503 });
+    expect(await worker.runOnce()).toBe(true);
+    advance(200_000);
+    expect(await worker.runOnce()).toBe(false);
+    expect((await runsOf(agent.conversationId)).map((r) => [r.status, r.error, r.greets])).toEqual([["failed", "provider_unavailable", true]]);
+  });
+
+  it("a new Agent's hello (a persona given): its passing failure is quiet, and never retried", async () => {
+    const owner = await signUp(app, "ar_hello");
+    const agent = await mustCreateAgent(app, owner, { model: FAST, persona: "简短。" });
     await db.tx(async (t) => {
       const q = await queueRun(t, { id: agent.id, ownerId: owner.id }, agent.conversationId, 0, "human", { id: owner.id, lane: "own" }, [owner.id]);
       await t.query("update agent_runs set greets = true, call_seqs = '{}' where id = $1", [q.run.id]);

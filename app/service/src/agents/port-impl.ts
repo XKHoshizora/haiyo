@@ -75,7 +75,7 @@ import {
   type Usage,
 } from "./runtime/port.ts";
 import { detectLanguage, type ReplyLanguage } from "./runtime/language.ts";
-import { CONFIRMED_LINE, CONFIRMED_TURN, fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, NO_NOTES, openingSystemText, OWN_WORDS_RULES, passageBudget, REPORT_TURN, reportSystemText, socialSystemText, systemText, systemTokens, type PromptNotes, type SystemText, type ToolsPrompt, type WebPrompt } from "./runtime/prompt.ts";
+import { CONFIRMED_LINE, CONFIRMED_TURN, fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, helloLine, NO_NOTES, openingSystemText, OWN_WORDS_RULES, passageBudget, REPORT_TURN, reportSystemText, socialSystemText, systemText, systemTokens, type PromptNotes, type SystemText, type ToolsPrompt, type WebPrompt } from "./runtime/prompt.ts";
 import { holdSearch as preHoldSearch, SearchRefused, type HeldSearch, type RefusedBy } from "./tools/web/hold.ts";
 import { fuseLine, WEB_NO_MONEY, WEB_UNAVAILABLE } from "./tools/web/tool.ts";
 import {
@@ -388,12 +388,24 @@ function countRetry(log: Partial<Pick<FastifyBaseLogger, "info">>, retried: Auto
 }
 
 /**
- * How a run that ended `end` is recorded: as it ended — but a new Agent's greeting (`greets`) that failed is `cancelled`
- * with no error, so no failure and no 重试 is shown in a conversation where nothing was said yet: there is simply no Agent
- * message, and the client's hint invites its owner to write (principle P2: never a fixed line in its place). Settlement
- * reads the end as it was.
+ * How a run that ended `end` is recorded: as it ended — but a new Agent's hello (`greets`, a persona given: `setUp` false) or a
+ * confirmation's reply (`confirms`) that failed is `cancelled` with no error, so no failure and no 重试 is shown: there is simply no
+ * Agent message, and the client's hint invites its owner to write (principle P2: never a fixed line in its place). A set-up greeting's
+ * failure is recorded as it was (`setUp`). Settlement reads the end as it was.
  */
-const quietGreeting = (end: RunEnd, state: Pick<RunState, "greets" | "confirms">): RunEnd => ((state.greets || state.confirms) && end.status === "failed" ? { status: "cancelled" } : end);
+const quietGreeting = (end: RunEnd, state: Pick<RunState, "greets" | "confirms">, agent: { persona: string } | null): RunEnd =>
+  ((state.greets && !setUp(agent)) || state.confirms) && end.status === "failed" ? { status: "cancelled" } : end;
+
+/**
+ * Whether a greeting starts the set-up (no persona yet): its failure IS shown (owner, 2026-12-04) — the person who just pressed 创建 is
+ * never left with nothing: the chat's ordinary failed-reply state, which says that any message starts the set-up. A hello (a persona
+ * given) that fails stays quiet (`quietGreeting`): nothing was promised beyond the page's line, which simply goes away. Its Agent not
+ * known: quiet.
+ */
+const setUp = (agent: { persona: string } | null): boolean => agent !== null && agent.persona === "";
+
+/** A new Agent's first reply in its own conversation whose owner gave it a persona at creation: a hello (`helloLine`), not the set-up. */
+const isHello = (state: Pick<RunState, "greets">, agent: { persona: string }, place: string): boolean => state.greets && place === "own" && agent.persona !== "";
 
 
 /**
@@ -1277,6 +1289,8 @@ export class DbAgentPort implements AgentPort {
       // The system text with the run's mark and, in a group, its roster of who is there with those who spoke: a group's
       // carries both; the Agent's own conversation has neither (it says what to call the owner, if they set that). A reply
       // offered tools (`tools`) is not told it has none; one offered none is, as always.
+      // A new Agent's first reply whose owner gave it a persona: a hello, with no proposal rules (owner, 2026-12-04).
+      const hello = isHello(state, agent, place);
       const system =
         (offered: boolean) =>
         (mark: string, speakers: readonly Speaker[]): SystemText => {
@@ -1288,9 +1302,13 @@ export class DbAgentPort implements AgentPort {
 
             : socialScene
               ? socialSystemText(agent, socialScene.owners, socialScene.other, now, config.siteTimezone, mark, notes, tools, replyLanguage, askedBy ?? undefined)
-              : systemText(agent, { displayName }, now, agent.persona === "" ? "onboarding" : "normal", config.siteTimezone, notes, tools, replyLanguage);
-          // A new Agent's first reply greets its owner in its own words (`greets`): the fixed instruction last.
-          if (state.greets && place === "own") return { text: `${text.text}\n\n${GREETING_LINE}`, rest: `${text.rest}\n\n${GREETING_LINE}`, passage: text.passage };
+              : systemText(agent, { displayName }, now, agent.persona === "" ? "onboarding" : hello ? "hello" : "normal", config.siteTimezone, notes, tools, replyLanguage);
+          // A new Agent's first reply greets its owner in its own words (`greets`): the fixed instruction last — with no persona yet
+          // the set-up's start (`GREETING_LINE`), with one a hello in its persona's voice (`helloLine`; owner, 2026-12-04).
+          if (state.greets && place === "own") {
+            const line = hello ? helloLine(agent.ownerAppellation) : GREETING_LINE;
+            return { text: `${text.text}\n\n${line}`, rest: `${text.rest}\n\n${line}`, passage: text.passage };
+          }
           // The reply queued as its owner confirmed a proposal says so in its own words (`confirms`): the fixed instruction last.
           if (state.confirms && place === "own") return { text: `${text.text}\n\n${CONFIRMED_LINE}`, rest: `${text.rest}\n\n${CONFIRMED_LINE}`, passage: text.passage };
           // What a reply `告诉他们` queued is to tell, after the rest (measured with it: `rest`).
@@ -1604,8 +1622,9 @@ export class DbAgentPort implements AgentPort {
           },
           inputChars: input,
           tools,
-          // In the Agent's own conversation a reply may carry a proposal's card, which never comes bare (worker.ts `withOwnWords`).
-          ...(run.conversationId === agent.conversationId ? { ownWords: { contextTokens: resolved.contextTokens, fixedTokens: context.fixedTokens } } : {}),
+          // In the Agent's own conversation a reply may carry a proposal's card, which never comes bare (worker.ts `withOwnWords`) — but
+          // never a hello's, which makes no proposal (`isHello`).
+          ...(run.conversationId === agent.conversationId && !isHello(state, agent, "own") ? { ownWords: { contextTokens: resolved.contextTokens, fixedTokens: context.fixedTokens } } : {}),
           toolRun:
             offer === null || tools.length === 0
               ? null
@@ -2389,8 +2408,8 @@ export class DbAgentPort implements AgentPort {
       // recorded (its whisper is made after commit, `finish`) — for the Agent's own conversation, or, its Agent deleted,
       // the conversation of the Agent its owner used last.
       const reminder = await remindInSettlement(t, config, run.ownerId, settled, now, agent.deleted ? null : agent.id);
-      // A new Agent's greeting that could not be made is no failure its owner is shown (`quietGreeting`).
-      const kept = quietGreeting(final, state.rows[0]);
+      // A new Agent's hello that could not be made is no failure its owner is shown; a set-up greeting's is (`quietGreeting`).
+      const kept = quietGreeting(final, state.rows[0], agent);
       const error = kept.status === "failed" || kept.status === "cancelled" ? (kept.error ?? null) : null;
       const resetsAt = kept.status === "failed" && kept.resetsAt !== undefined ? kept.resetsAt : null;
       // Fix round 2, ruling 5: any other reply's end, while errands are on, learns in this statement it makes anyway whether its
@@ -2667,7 +2686,7 @@ async function recoverRun(t: Tx, config: Config, runId: string, log: Pick<Fastif
   // A run settled already had its hold released with its record.
   const settled = (await t.query("select 1 from usage_records where run_id = $1", [runId])).rowCount !== 0;
   if (!settled) await settle(t, config, runId, null, NOTHING, end.status, new Date(), { forgiveAll: true, log });
-  const kept = quietGreeting(end, state);
+  const kept = quietGreeting(end, state, reply?.agent ?? null);
   const error = kept.status === "failed" || kept.status === "cancelled" ? (kept.error ?? null) : null;
   const updated = await t.query<RunRow>(`update agent_runs as r set status = $2, error = $3, finished_at = now() where r.id = $1 returning ${RUN_COLUMNS}`, [
     runId,

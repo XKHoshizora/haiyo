@@ -105,6 +105,8 @@ export const wireRunSchema = z.object({
   retryable: z.boolean(),
   retryableUntil: z.string().optional(),
   resetsAt: z.string().optional(),
+  /** A new Agent's first reply (`agent_runs.greets`): the chat says it is being greeted (owner, 2026-12-04). Absent on any other run. */
+  greets: z.literal(true).optional(),
 });
 export type WireRun = z.infer<typeof wireRunSchema>;
 
@@ -121,20 +123,24 @@ export interface RunRow {
   tellable?: boolean | null;
   /** With `tellable` true: the moment it stops (its whisper is a day old), for the wire's `retryableUntil`. */
   tellable_until?: Date | null;
+  /** A new Agent's first reply (`agent_runs.greets`); absent: not read (as false). */
+  greets?: boolean;
 }
 
 /** Columns of `agent_runs r` in the shape of `RunRow`. */
-export const RUN_COLUMNS = "r.id, r.status, r.error, r.resets_at, r.dismissed_at";
+export const RUN_COLUMNS = "r.id, r.status, r.error, r.resets_at, r.dismissed_at, r.greets";
 
 /**
  * `retryable`: by its one rule (`retryable`, with the Agent's model as `modelUsable` says, where known), never for a run
  * that did not fail — nor for a told reply whose whisper may not be told again (`tellable` false: declined, expired, a day
  * old, told; its retry would be refused `stale_whisper`); `retryableUntil`, for a told reply offered it, the moment that
  * stops (its whisper is a day old: fix round 3), so its owner's screen stops offering it then on its own. `resetsAt` only
- * for `no_quota` on a free-tier model.
+ * for `no_quota` on a free-tier model. `greets` only for a new Agent's first reply (owner, 2026-12-04): the chat shows it is being
+ * greeted, and a set-up greeting that failed is never offered 重试 (`retryRun` takes no greeting) — its owner's next message starts the
+ * set-up, which the failed line says.
  */
 export function toWireRun(r: RunRow, modelUsable?: boolean): WireRun {
-  const offered = retryable(r, modelUsable) && r.tellable !== false;
+  const offered = retryable(r, modelUsable) && r.tellable !== false && r.greets !== true;
   return {
     id: r.id,
     status: r.status,
@@ -142,6 +148,7 @@ export function toWireRun(r: RunRow, modelUsable?: boolean): WireRun {
     retryable: offered,
     ...(offered && r.tellable === true && r.tellable_until ? { retryableUntil: r.tellable_until.toISOString() } : {}),
     ...(r.error === "no_quota" && r.resets_at ? { resetsAt: r.resets_at.toISOString() } : {}),
+    ...(r.greets === true ? { greets: true as const } : {}),
   };
 }
 
@@ -183,7 +190,7 @@ export async function runSitePlace(q: Queryable, conversationId: string): Promis
  */
 type StayAlias = "m" | "am";
 const latestInStay = (m: StayAlias): string =>
-  `lateral (select x.id, x.status, x.error, x.resets_at, x.dismissed_at, x.lane from agent_runs x
+  `lateral (select x.id, x.status, x.error, x.resets_at, x.dismissed_at, x.greets, x.lane from agent_runs x
              where x.agent_id = ${m}.principal_id and x.conversation_id = ${m}.conversation_id and x.purpose = 'reply'
                and x.errand_report is null
                and x.covers_seq > ${m}.joined_seq
