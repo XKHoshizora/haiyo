@@ -186,7 +186,7 @@ export function registerSocialRoutes(app: FastifyInstance): void {
     async (req) => {
       const me = await requirePrincipal(req);
       const other = req.params.principalId;
-      const r = await run(req, (t) => unfriend(t, me.id, other), () => [me.id, other]);
+      const r = await run(req, (t) => unfriend(t, me.id, other, app.deps.built), () => [me.id, other]);
       await announceEnded(app.agentPort, r.ended);
       // Errands it ended (their lines in the outbox): delivered now, not at the sweep's next pass.
       for (const id of r.ended.errands ?? []) app.deps.errands.afterCommit(id);
@@ -217,7 +217,7 @@ export function registerSocialRoutes(app: FastifyInstance): void {
         const target = principal.rows[0];
         if (!target || (target.kind === "agent" && !target.seen)) return { ok: false, code: "not_found" };
         if (target.kind === "agent" && target.owner_id === me.id) throw new AppError(400, "invalid_request");
-        return { ok: true, ...(await blockPrincipal(t, me.id, other)) };
+        return { ok: true, ...(await blockPrincipal(t, me.id, other, app.deps.built)) };
       });
       if (!result.ok) throw new AppError(STATUS[result.code], result.code);
       // Blocking again is idempotent: the same 200, and no event when nothing changed.

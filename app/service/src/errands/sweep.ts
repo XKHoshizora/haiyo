@@ -6,6 +6,7 @@ import { lockConversation } from "../conversations/store.ts";
 import type { Db, Tx } from "../db.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../messages/model.ts";
 import { BUILT, clampParams, extensionsBuilt, heldBackSql, queueClamp, type Built, type QueueClamp } from "./basis.ts";
+import { endDeferred, lockForEnding } from "./deferred.ts";
 import { closeOpenedErrand, deliverPending, endingCounted, FINAL_FAILED, finalFailedKey, isEndingLine, m2Wire, republishCards, type DeliverDeps, type TargetLineCode } from "./deliver.ts";
 import { DERIVES_LATER, refuseReports, reportsBuilt, settleAtPost } from "./engine.ts";
 import { endLostExtension, EXTENSION_RETRY, recoverExtension } from "./extension.ts";
@@ -118,6 +119,9 @@ export async function sweep(deps: SweepDeps): Promise<Swept> {
   };
 
   await step(() => switches(deps, on, swept));
+  // I3-4 (design v3), once reports go by obligation: an ending handed on by a caller without S's row (store.ts `endOrHalt`) that its
+  // `AfterCommit` never reached — a crash between the two commits. Before anything owed is queued. Clamped: no statement.
+  if (reportsBuilt(deps.built)) await step(() => deferredEndings(deps, swept));
   if (E.enabled) {
     if (on) {
       // Expiry first (fix round 5, item 3): a thread past its lifetime is ended before any work owed on it could be admitted below.
@@ -164,15 +168,6 @@ const deliverDeps = (deps: SweepDeps): DeliverDeps => ({
   ...(deps.built ? { built: deps.built } : {}),
 });
 
-/**
- * The locks an ending of errand `e` takes before the errand's row (the plan's lock order): S's row when it has one, then both Agents'
- * rows in one statement. The errand's row, locked, after them.
- */
-async function lockForEnding(t: Tx, e: Pick<ErrandRow, "id" | "conversationId" | "initiatorId" | "targetId">): Promise<ErrandRow | null> {
-  if (e.conversationId !== null) await lockConversation(t, e.conversationId);
-  await lockAgents(t, [e.initiatorId, e.targetId]);
-  return lockErrand(t, e.id);
-}
 
 /** After an ending committed: both cards drawn again (A's line is in the outbox; for an errand that reached `open`, B's card), the ending's runs and the outbox to `AfterCommit`. */
 async function afterEnding(deps: SweepDeps, errandId: string, ended: EndedRuns | null): Promise<void> {
@@ -263,6 +258,20 @@ async function switches(deps: SweepDeps, on: boolean, swept: Swept): Promise<voi
         deps.afterCommit?.(h.id);
       }
     }
+  }
+}
+
+/**
+ * 1b. Open errands marked for a deferred ending (`errand-halted:<id>`): each ended, or left open, by `endDeferred` — its own transaction
+ * under the ending's locks, the reason read again. One statement when none is marked.
+ */
+async function deferredEndings(deps: SweepDeps, swept: Swept): Promise<void> {
+  const { rows } = await deps.db.query<{ id: string }>("select substr(key, 15) as id from errand_marks where starts_with(key, 'errand-halted:') order by key");
+  for (const r of rows) {
+    const ended = await endDeferred(deps, r.id);
+    if (ended === null) continue;
+    swept.switched++;
+    await afterEnding(deps, r.id, ended);
   }
 }
 

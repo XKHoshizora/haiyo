@@ -18,7 +18,7 @@ import type { RunEnd } from "./runtime/port.ts";
 import { agentModelOf, lockAgent, type AgentRow } from "./store.ts";
 import { mayTell, tellableRuns } from "../whispers/store.ts";
 import { endCancelled, keepOwed, lateMessage, owedOf, ownerInThread, refuseReport, refuseReports, reportsBuilt, requeueReport, type CancelledRun } from "../errands/engine.ts";
-import { addDelivery, endErrand, lockErrand, owedSql, requeueOnce } from "../errands/store.ts";
+import { addDelivery, endErrand, endOrHalt, lockErrand, owedSql, requeueOnce } from "../errands/store.ts";
 import { queueClamp, type Built } from "../errands/basis.ts";
 import type { ErrandStep, ReportKind } from "../errands/types.ts";
 
@@ -580,7 +580,8 @@ export async function interruptRuns(
       }
       continue;
     }
-    const done = await endErrand(t, e.id, "unavailable", { cause: reason === "agent_paused" ? "paused" : "deleted", side: e.side });
+    // (I3-4, design v3: a pause or delete holds the Agent's rows, not S's — lifted, an open errand is halted and ended after commit.)
+    const done = await endOrHalt(t, e.id, "unavailable", { cause: reason === "agent_paused" ? "paused" : "deleted", side: e.side }, byObligation);
     if (done === null) continue;
     touched.push(e.id);
     ended.push(...done.cancelled);

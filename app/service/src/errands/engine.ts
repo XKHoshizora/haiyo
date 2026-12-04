@@ -13,7 +13,7 @@ import type { Tx } from "../db.ts";
 import { BUILT, type Built, type QueueClamp } from "./basis.ts";
 import { unreadInThread, unreportedSpeech } from "./loaders.ts";
 import type { Route, RunEnded } from "./seams.ts";
-import { addDelivery, cardVersion, countMessage, countRoute, endErrand, lineFor, lockErrand, owe, oweFinal, owedKey, queueSummary, queueTurn, requeueOnce, settleErrand, takeOwed } from "./store.ts";
+import { addDelivery, cardVersion, countMessage, countRoute, endErrand, endOrHalt, lineFor, lockErrand, owe, oweFinal, owedKey, queueSummary, queueTurn, requeueOnce, settleErrand, takeOwed } from "./store.ts";
 import type { CounterChange, EndCause, ErrandRow, ErrandStep, Fuse, LineCode, Owed, QueuedTurn, ReportKind, RouteOutcome, RunErrand, Side } from "./types.ts";
 
 /**
@@ -808,7 +808,8 @@ export async function endCancelled(
       continue;
     }
     const side: Side = mine[0]!.agent_id === e.initiatorId ? "initiator" : "target";
-    const ended = await endErrand(t, id, "unavailable", o.withSide ? { cause, side } : { cause });
+    // (I3-4, design v3: this caller holds run rows, not S's — lifted, an open errand is halted and ended after commit, store.ts `endOrHalt`.)
+    const ended = await endOrHalt(t, id, "unavailable", o.withSide ? { cause, side } : { cause }, reportsBuilt(o.built));
     if (ended !== null) out.push({ errandId: id, ended });
   }
   return out;

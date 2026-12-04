@@ -3,8 +3,9 @@ import type { ConversationEvents } from "../conversations/events.ts";
 import type { Notifier } from "../push/notify.ts";
 import { createAskTool, type AskToolDeps } from "./ask.ts";
 import type { Built } from "./basis.ts";
-import { deliver, type DeliverDeps } from "./deliver.ts";
-import { runEnded } from "./engine.ts";
+import { endDeferred } from "./deferred.ts";
+import { deliver, republishCards, type DeliverDeps } from "./deliver.ts";
+import { reportsBuilt, runEnded } from "./engine.ts";
 import { createGuardText } from "./guard.ts";
 import { askerAdmissible } from "./limits.ts";
 import { startNotesPass } from "./notes.ts";
@@ -68,10 +69,29 @@ export function createErrands(deps: ErrandsServiceDeps): Errands {
     // Milestone 2 (S2 fix round 2, #7): the outbox reads and pushes the cards of what is built.
     ...(deps.built ? { built: deps.built } : {}),
   };
+  // I3-4 (design v3), once reports go by obligation: an ending a caller without S's row handed on (store.ts `endOrHalt`) is made here,
+  // before the outbox — `endDeferred`, its own transaction; one read and nothing more when the errand carries no mark. A failure leaves
+  // the mark for the sweep. Clamped: the two lines below as they were.
+  const deferring = reportsBuilt(deps.built);
   const afterCommit: ErrandsDeps["afterCommit"] = (errandId, o) => {
     if (o?.queued) deps.announce?.(o.queued);
     if (o?.ended) deps.ended?.(o.ended);
-    track(deliver(deliverDeps, errandId).catch(() => deps.log.error({ metric: "errand_deliver_failed" }, "an errand's delivery failed; the sweep delivers it")));
+    const failed = () => deps.log.error({ metric: "errand_deliver_failed" }, "an errand's delivery failed; the sweep delivers it");
+    if (!deferring) {
+      track(deliver(deliverDeps, errandId).catch(failed));
+      return;
+    }
+    track(
+      endDeferred(deps, errandId)
+        .then(async (ended) => {
+          if (ended === null) return;
+          deps.ended?.(ended);
+          await republishCards(deliverDeps, errandId);
+        })
+        .catch(() => deps.log.error({ metric: "errand_deferred_end_failed" }, "an errand's deferred ending failed; the sweep ends it"))
+        .then(() => deliver(deliverDeps, errandId))
+        .catch(failed),
+    );
   };
   const postDeps: PostDeps = {
     db: deps.db,

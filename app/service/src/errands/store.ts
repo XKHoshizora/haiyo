@@ -616,6 +616,15 @@ export async function endErrand(t: Tx, id: string, reason: EndReason, o: { by?: 
     [id, reason, o.cause ?? null, o.side ?? null, o.by ?? null],
   );
   await bumpVersion(t, id);
+  const halted = await haltRuns(t, id);
+  // (`o.line`, R2 fix round 2, F3: the line an ending tells A when its reason and cause alone do not say it — a lifted step's privacy
+  // judgement refused for A's spent count, §4's `privacy_spent`. Milestone 1 passes none: `endLine`'s.)
+  await addDelivery(t, { errandId: id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: o.line ?? endLine(e, reason, o) });
+  return halted;
+}
+
+/** Errand `id`'s active runs as an ending leaves them (`lockActiveRuns`, after the errand's row): a queued one `cancelled` (`errand_ended`), a running one marked `interrupted`. */
+async function haltRuns(t: Tx, id: string): Promise<EndedRuns> {
   const ids = await lockActiveRuns(t, "r.errand_id = $1", [id]);
   const queued = await t.query<RunRow & { owner_id: string; agent_id: string; conversation_id: string }>(
     `update agent_runs as r set status = 'cancelled', error = 'errand_ended', finished_at = now()
@@ -627,14 +636,37 @@ export async function endErrand(t: Tx, id: string, reason: EndReason, o: { by?: 
     "update agent_runs set interrupted = coalesce(interrupted, 'errand_ended') where id = any($1::uuid[]) and status = 'running' returning id",
     [ids],
   );
-  // (`o.line`, R2 fix round 2, F3: the line an ending tells A when its reason and cause alone do not say it — a lifted step's privacy
-  // judgement refused for A's spent count, §4's `privacy_spent`. Milestone 1 passes none: `endLine`'s.)
-  await addDelivery(t, { errandId: id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: o.line ?? endLine(e, reason, o) });
   return {
     cancelled: queued.rows.map((r) => ({ ownerId: r.owner_id, conversationId: r.conversation_id, run: toWireRun(r) })),
     running: running.rows.map((r) => r.id),
     idle: queued.rows.map((r) => ({ agentId: r.agent_id, conversationId: r.conversation_id })),
   };
+}
+
+/** The mark of an open errand whose ending waits for its own transaction (`endOrHalt`; errands/deferred.ts `endDeferred` reads and clears it). */
+export const haltedKey = (errandId: string): string => `errand-halted:${errandId}`;
+
+/**
+ * I3-4 (design v3): an ending asked by a caller that does NOT hold S's row — a pause or delete, a switch's cleanup, an access taken away, a
+ * disable: transactions about an Agent or a contact, whose locks cannot be put in the ending's order (S → Agents → errand).
+ * `lifted` (reports go by obligation) and the errand OPEN (its thread exists): nothing is ended here. Its active runs are halted exactly
+ * as an ending halts them (the caller announces them as before) and the errand is marked (`haltedKey`); the caller's `AfterCommit` then
+ * ends it in a transaction of its own under the ending's locks, if the reason still holds (`endDeferred`); the sweep does after a crash.
+ * Between the two commits nothing of it runs: its runs are gone and every admission reads availability and access again.
+ * Otherwise — clamped, or an errand not yet opened (`drafting`, `holding`: no S to take) — `endErrand`, statement for statement.
+ */
+export async function endOrHalt(
+  t: Tx,
+  id: string,
+  reason: EndReason,
+  o: { by?: string; cause?: EndCause; side?: Side; line?: LineCode },
+  lifted: boolean,
+): Promise<EndedRuns | null> {
+  if (!lifted) return endErrand(t, id, reason, o);
+  const e = await lockErrand(t, id);
+  if (!e || e.state !== "open") return endErrand(t, id, reason, o);
+  await t.query("insert into errand_marks (key, at) values ($1, clock_timestamp()) on conflict (key) do nothing", [haltedKey(id)]);
+  return haltRuns(t, id);
 }
 
 /**

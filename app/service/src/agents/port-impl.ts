@@ -111,7 +111,7 @@ import { basisHash, clampForbids, clampForbidsSql, clampParams, effectiveTurns, 
 import { closingLine, endCancelled, fuseMet, oweFinals, pastLifetime, settleAtPost, type NextAdmissible, oweUnread, reportEnded, reportsBuilt, runEnded, type CancelledRun, type ThreadTurns } from "../errands/engine.ts";
 import { exactTs } from "../memory/write.ts";
 import { guardHit, guardState, reveals, type GuardItem } from "../errands/guard.ts";
-import { addDelivery, addReport, endClosed, endErrand, lockErrand, oweFinal, owedSql, readErrand, reportWritten, requeueOnce, takeOwed } from "../errands/store.ts";
+import { addDelivery, addReport, endClosed, endErrand, endOrHalt, lockErrand, oweFinal, owedSql, readErrand, reportWritten, requeueOnce, takeOwed } from "../errands/store.ts";
 import type { Judge } from "../judge/client.ts";
 import { onSnapshot } from "../db.ts";
 import { ownerMayErrand } from "../errands/owners.ts";
@@ -1035,7 +1035,8 @@ export class DbAgentPort implements AgentPort {
       const errands: ErrandNext[] = [];
       const settled: string[] = [];
       for (const id of errandIds) {
-        const ended = await endErrand(t, id, "unavailable", { cause: "switch" });
+        // (I3-4, design v3: the cleanup holds errand and run rows, not S's — lifted, an open errand is halted and ended after commit.)
+        const ended = await endOrHalt(t, id, "unavailable", { cause: "switch" }, reportsBuilt(this.deps.built));
         if (ended !== null) errands.push({ errandId: id, ended });
         else settled.push(id);
       }

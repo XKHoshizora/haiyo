@@ -1,6 +1,7 @@
 import type { EndedRuns } from "../agents/group-leave.ts";
 import { appendDirectNotice, ensureDirect } from "../conversations/store.ts";
 import type { Queryable, Tx } from "../db.ts";
+import type { Built } from "../errands/basis.ts";
 import type { StoredMessage } from "../messages/model.ts";
 import { handleOf, type PublicPrincipal } from "../principals/store.ts";
 import { endGrants } from "./agent-contacts.ts";
@@ -151,6 +152,7 @@ export async function unfriend(
   t: Tx,
   actor: string,
   other: string,
+  built?: Built,
 ): Promise<Outcome<{ conversationId: string | null; notices: StoredMessage[]; ended: EndedRuns & { errands?: string[] } }>> {
   await lockPair(t, actor, other);
   const [lo, hi] = orderedPair(actor, other);
@@ -174,7 +176,7 @@ export async function unfriend(
   const grants = [...byAgent].map(([agentId, subjectIds]) => ({ agentId, subjectIds }));
   // No group run is touched (A-5 review m8). The unfriend is the actor's act (errands: for the other owner's errands the ending is the
   // other side's — they read `unavailable`; the actor's own read `declined`), and the errands it ended go back for `AfterCommit`.
-  const done = grants.length === 0 ? null : await endGrants(t, { grants }, "left", { groups: false, actor });
+  const done = grants.length === 0 ? null : await endGrants(t, { grants }, "left", { groups: false, actor, ...(built ? { built } : {}) });
   const ended: EndedRuns & { errands?: string[] } = {
     cancelled: done?.cancelled ?? [],
     running: done?.running ?? [],
