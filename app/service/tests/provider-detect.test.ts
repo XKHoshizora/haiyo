@@ -416,6 +416,11 @@ describe("detect: the review's findings (fix round 1)", () => {
     stub.answer(allServed(list({ ...gateway("my-audio-alias", "custom"), supported_endpoint_types: ["openai"] })));
     await probeWith().detect(at());
     expect(stub.requests.find((r) => r.path === "/v1/chat/completions")?.body.model).toBe("my-audio-alias");
+    // Among several that declare it, the hints still order them: one that chats comes before one that does not.
+    stub.reset();
+    stub.answer(allServed(list({ ...gateway("text-embedding-3-small", "openai"), supported_endpoint_types: ["openai"] }, { ...gateway("gpt-4o-mini", "openai"), supported_endpoint_types: ["openai"] })));
+    await probeWith().detect(at());
+    expect(stub.requests.find((r) => r.path === "/v1/chat/completions")?.body.model).toBe("gpt-4o-mini");
   });
 
   it("no declaration of P: a model of P's native family is a candidate even when it declares another interface", async () => {
