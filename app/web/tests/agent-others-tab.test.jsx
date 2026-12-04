@@ -36,8 +36,9 @@ const watched = (n, agentId, other = ANN, fields = {}) => ({
   ...fields,
 });
 const subject = (id, name, handle) => ({ id, handle, displayName: name, avatarVersion: 0, kind: "human" });
+// (An Agent as the service makes it since 083: 「我的好友可以直接添加」, nobody picked.)
 const contactsOf = (over = {}) => ({
-  policy: "ask",
+  policy: "contacts",
   picked: false,
   picks: [],
   rows: [
@@ -86,12 +87,26 @@ describe("the question", () => {
     expect(radio("需要我同意").checked).toBe(false);
   });
 
+  it("a new Agent (the service's default since 083, `contacts` with no picks): 「我的好友可以直接添加」 is chosen, 「只让其中几位好友」 is not, nothing to save; 「需要我同意」 is still one press away", async () => {
+    const { lane } = await openTab({ contacts: contactsOf({ rows: [] }) });
+    expect(radio("我的好友可以直接添加").checked).toBe(true);
+    expect([radio("需要我同意").checked, radio("不让别人添加").checked]).toEqual([false, false]);
+    expect(screen.getByLabelText("只让其中几位好友").checked).toBe(false);
+    expect(screen.queryByRole("list", { name: "可以直接添加的好友" })).toBeNull();
+    expect(button("保存").disabled).toBe(true);
+    fireEvent.click(radio("需要我同意"));
+    await flush();
+    await click(button("保存"));
+    expect(lane.putContactPolicy).toHaveBeenNthCalledWith(1, AG1, { policy: "ask", picked: false, picks: [], dryRun: true });
+    expect(lane.putContactPolicy).toHaveBeenNthCalledWith(2, AG1, { policy: "ask", picked: false, picks: [] });
+  });
+
   it("under 「我的好友可以直接添加」, 「只让其中几位好友」 opens the checklist of my friends; the picks are sent", async () => {
     const friends = [
       { id: ANN, handle: "ann", displayName: "小安", avatarVersion: 0 },
       { id: BO, handle: "bob", displayName: "阿波", avatarVersion: 0 },
     ];
-    const { lane } = await openTab({ friends });
+    const { lane } = await openTab({ friends, contacts: contactsOf({ policy: "ask" }) });
     expect(screen.queryByLabelText("只让其中几位好友")).toBeNull();
     fireEvent.click(radio("我的好友可以直接添加"));
     await flush();
