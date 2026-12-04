@@ -6,14 +6,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { StoreProvider, emptyState } from "../src/data/store.jsx";
 import * as bridge from "../src/shell/bridge.js";
-import { AvatarEditor, PICK_AGAIN } from "../src/pages/AvatarEditor.jsx";
-import { decodeAvatar, resetFake } from "./avatar-fake.js";
+import { AvatarEditor, PICK_AGAIN, PICK_GRACE_MS } from "../src/pages/AvatarEditor.jsx";
+import { ToastRegion } from "../src/ui/Toast.jsx";
+import { decodeAvatar, fake, resetFake } from "./avatar-fake.js";
 import { fakeFile } from "./fixtures.js";
 import { HELLO, PICK_HELLO, installShell, jpegBase64 } from "./shell-fake.js";
 
 let inputClick;
+/** Whether the editor is drawn (false: the layout stopped drawing the page it is on). */
+let drawn;
 beforeEach(() => {
   resetFake();
+  drawn = true;
+  vi.spyOn(Element.prototype, "getClientRects").mockImplementation(function rects() {
+    return !drawn && this.closest(".avatar-editor") ? [] : [{ top: 0 }];
+  });
   inputClick = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => {});
   URL.createObjectURL = vi.fn(() => "blob:preview");
   URL.revokeObjectURL = vi.fn();
@@ -38,6 +45,8 @@ function mount({ holding = false } = {}) {
   render(
     <StoreProvider initialState={emptyState()}>
       {holding ? <AvatarEditor id={null} onPick={onPick} /> : <AvatarEditor upload={upload} />}
+      <input aria-label="昵称" />
+      <ToastRegion />
     </StoreProvider>,
   );
   return { upload, onPick, opener: screen.getByRole("button", { name: holding ? "选择头像" : "更换头像" }) };
@@ -154,6 +163,8 @@ describe("inside a shell that offers photo.pick", () => {
     expect(dialog()).toBeNull();
     expect(line().textContent).toBe(PICK_AGAIN);
     expect(line().className).toBe("field-msg");
+    // Read out (the line is no alert of its own): through the toast's live region, as a refused file is.
+    expect(screen.getByRole("status").textContent).toBe(PICK_AGAIN);
     expect(document.activeElement).toBe(opener);
     await press(opener);
     expect(inputClick).toHaveBeenCalledTimes(1);
@@ -194,6 +205,99 @@ describe("inside a shell that offers photo.pick", () => {
     await settle();
     expect(dialog()).toBeTruthy();
     expect(decodeAvatar).toHaveBeenCalledTimes(1);
+  });
+
+  it(`a shell that does not answer: presses within ${PICK_GRACE_MS} ms do nothing; a press after that opens the file input, and the late answer is dropped`, async () => {
+    vi.useFakeTimers();
+    let answer;
+    const shell = await inShell(() => new Promise((done) => (answer = done)));
+    const { opener } = mount();
+    fireEvent.click(opener);
+    await act(() => vi.advanceTimersByTimeAsync(PICK_GRACE_MS - 1));
+    fireEvent.click(opener);
+    expect(inputClick).not.toHaveBeenCalled();
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    fireEvent.click(opener);
+    expect(inputClick).toHaveBeenCalledTimes(1);
+    expect(shell.named("photo.pick")).toHaveLength(1);
+    answer(PHOTO());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(dialog()).toBeNull();
+    expect(decodeAvatar).not.toHaveBeenCalled();
+    expect(line().textContent).not.toBe(PICK_AGAIN);
+  });
+
+  it("a photo chosen after the grace, before any retry, is still taken", async () => {
+    vi.useFakeTimers();
+    let answer;
+    await inShell(() => new Promise((done) => (answer = done)));
+    const { opener } = mount();
+    fireEvent.click(opener);
+    await act(() => vi.advanceTimersByTimeAsync(PICK_GRACE_MS * 20));
+    answer(PHOTO());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(inputClick).not.toHaveBeenCalled();
+    expect(dialog()).toBeTruthy();
+  });
+
+  it("a photo that comes once the editor is no longer drawn (the page beside the list gone in one column) is dropped: no dialog over another page", async () => {
+    let answer;
+    await inShell(() => new Promise((done) => (answer = done)));
+    const { opener } = mount();
+    fireEvent.click(opener);
+    await settle();
+    drawn = false;
+    screen.getByLabelText("昵称").focus();
+    answer(PHOTO());
+    await settle();
+    expect(dialog()).toBeNull();
+    expect(decodeAvatar).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(screen.getByLabelText("昵称"));
+  });
+
+  it.each([
+    ["a cancel", { cancelled: true }],
+    ["a failure", { error: "busy" }],
+  ])("%s that answers after the person moved on to another field leaves the focus there", async (what, reply) => {
+    let answer;
+    await inShell(() => new Promise((done) => (answer = done)));
+    const { opener } = mount();
+    opener.focus();
+    fireEvent.click(opener);
+    await settle();
+    const nickname = screen.getByLabelText("昵称");
+    nickname.focus();
+    answer(reply);
+    await settle();
+    expect(document.activeElement).toBe(nickname);
+    if (what === "a failure") expect(line().textContent).toBe(PICK_AGAIN);
+  });
+
+  it("a cancel when the focus was lost meanwhile (on the body) puts it back on the button", async () => {
+    let answer;
+    await inShell(() => new Promise((done) => (answer = done)));
+    const { opener } = mount();
+    opener.focus();
+    fireEvent.click(opener);
+    await settle();
+    opener.blur();
+    expect(document.activeElement).toBe(document.body);
+    answer({ cancelled: true });
+    await settle();
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it("a photo of the shell that cannot be read (the dialog says so): the next press opens the file input, not the same picker", async () => {
+    const shell = await inShell(PHOTO());
+    const { opener } = mount();
+    fake.fail = "这张图片无法读取，请换一张。";
+    await press(opener);
+    expect(within(dialog()).getByRole("alert").textContent).toBe("这张图片无法读取，请换一张。");
+    await press(within(dialog()).getByRole("button", { name: "知道了" }));
+    expect(dialog()).toBeNull();
+    await press(opener);
+    expect(inputClick).toHaveBeenCalledTimes(1);
+    expect(shell.named("photo.pick")).toHaveLength(1);
   });
 
   it("an answer that comes after the editor is gone is dropped quietly", async () => {
