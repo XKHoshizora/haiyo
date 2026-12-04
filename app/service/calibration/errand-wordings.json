@@ -342,7 +342,7 @@
     },
     "routeReplyAt": {
       "wording": "ROUTE",
-      "rule": "the step with the fewest wrong refusals whose wrong passes are at most 2% of the negatives (the highest such step on a tie)"
+      "rule": "the step with the fewest wrong refusals whose wrong passes are at most 2% of the negatives (the lowest such step on a tie: the lower the reply step, the more true replies are recognised, the wrong passes being held within 2%)"
     },
     "routeReplyNoAt": {
       "wording": "ROUTE",

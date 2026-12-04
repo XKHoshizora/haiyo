@@ -1146,6 +1146,12 @@ const ROUTE_GATES = [
     key: 'routeReplyAt',
     q: 'next',
     choose: 'bounded',
+    // Of the steps tied for the fewest missed replies, the lowest: the lower the reply step, the more true replies are
+    // recognised (the wrong ones are held within 2 % either way), so a bench whose replies all score alike is not left
+    // with every post unsure.
+    tie: 'lowest',
+    ruleText: '错放不超过不应过的 2%、错拦最少的一格，一样少时取最低的一格（回复这一格越低，越多真的回复被认出来；错放已经压在 2% 以内）',
+    ruleEn: 'the step with the fewest wrong refusals whose wrong passes are at most 2% of the negatives (the lowest such step on a tie: the lower the reply step, the more true replies are recognised, the wrong passes being held within 2%)',
     modes: ['single'],
     passes: (p, t) => p >= t,
     under: () => true,
@@ -1181,7 +1187,7 @@ const ROUTE_GATES = [
 function chooseRouteStep(gate, records, after) {
   if (records.length === 0) return { t: undefined, by: gate.choose }
   const table = STEPS.filter((t) => after === undefined || t > after).map((t) => ({ t, ...wrongAt(gate, records, t) }))
-  if (gate.choose === 'bounded') return { t: chooseBounded(table, records.filter((r) => !r.should).length)?.t, by: 'bounded' }
+  if (gate.choose === 'bounded') return { t: chooseBounded(table, records.filter((r) => !r.should).length, gate.tie)?.t, by: 'bounded' }
   const ok = table.filter((row) => row.pass === 0).map((row) => row.t)
   return { t: gate.choose === 'lowest' ? ok[0] : ok.at(-1), by: gate.choose }
 }
@@ -1460,7 +1466,7 @@ function skeleton() {
   return lines.join('\n')
 }
 const BOUNDS_DOC = '先读调门槛部分的结果，再在这里写上限，然后才能跑留出部分（`--heldout <bench>`）。每个上限是留出部分上允许的最多条数（一个非负整数，例如 `0`、`3`），写在这一行最后的“值”一栏，替换 `—`；别的几栏不要改。一个 bench 的上限只要有一个还是 `—`（或不是非负整数），`--heldout` 就不跑那个 bench。留出部分跑完后，每个上限一行 PASS（条数 ≤ 上限）或 FAIL。'
-const RULES_DOC = `门槛的选法（每一节在选出的门槛旁边也写着）：${Object.values(GATES).flat().map((g) => `\`${g.key}\` ${RULE_TEXT[g.choose]}`).join('；')}。`
+const RULES_DOC = `门槛的选法（每一节在选出的门槛旁边也写着）：${Object.values(GATES).flat().map((g) => `\`${g.key}\` ${g.ruleText ?? RULE_TEXT[g.choose]}`).join('；')}。`
 /** The heading the sections measured with superseded wordings are kept under; new sections are written above it. */
 const SUPERSEDED_HEADING = '## 用已被取代的问法测得的结果（历史）'
 const marker = (bench, part) => [`<!-- errands:${bench}:${part} -->`, `<!-- /errands:${bench}:${part} -->`]
@@ -1555,7 +1561,7 @@ function routeTuningReport(results, units, model) {
     out()
     const w = pick === undefined ? null : wrongAt(gate, records, pick)
     const bound = gate.choose === 'bounded' ? `（2% 即 ≤ ${f2(WRONG_PASS_SHARE * neg)} 条）` : ''
-    out(`按规则选的门槛（${RULE_TEXT[gate.choose]}${bound}）：${f2(pick)}${w ? `，此时错放 ${w.pass} / ${neg}，错拦 ${w.refuse} / ${pos}` : ''}`)
+    out(`按规则选的门槛（${gate.ruleText ?? RULE_TEXT[gate.choose]}${bound}）：${f2(pick)}${w ? `，此时错放 ${w.pass} / ${neg}，错拦 ${w.refuse} / ${pos}` : ''}`)
   }
   out()
   out('### 按选的门槛走一遍（D2 的规则：circles、reply、owner、done，其余 unsure）')
@@ -1581,7 +1587,7 @@ function routeHeldOutReport(results, units, model, tuning, bounds, verdicts) {
     const t = tuning.chosen[gate.key]
     const records = gate.records(rows.filter((r) => gate.under(r.s, tuning.chosen)))
     const w = t === undefined ? { pass: '—', refuse: '—' } : wrongAt(gate, records, t)
-    out(`| \`${gate.key}\` | ${f2(t)} | ${RULE_TEXT[gate.choose]} | ${w.pass} / ${records.filter((r) => !r.should).length} | ${w.refuse} / ${records.filter((r) => r.should).length}（没有答案 ${missing}） |`)
+    out(`| \`${gate.key}\` | ${f2(t)} | ${gate.ruleText ?? RULE_TEXT[gate.choose]} | ${w.pass} / ${records.filter((r) => !r.should).length} | ${w.refuse} / ${records.filter((r) => r.should).length}（没有答案 ${missing}） |`)
   }
   out()
   out('### 按门槛走一遍（D2 的规则：circles、reply、owner、done，其余 unsure）')
@@ -1967,13 +1973,14 @@ const labelOf = (target, u) => (target === 'intent' ? u.label : u[target])
 const WRONG_PASS_SHARE = 0.02
 /**
  * The second rule: among the steps whose wrong passes are at most 2% of the negatives, the one with the fewest wrong
- * refusals; of those tied, the highest step (the fewest wrong passes). Undefined when no step meets the bound.
+ * refusals; of those tied, the highest step (the fewest wrong passes) — or the lowest, for a gate that says so (`tie`,
+ * the route bench's routeReplyAt). Undefined when no step meets the bound.
  */
-function chooseBounded(table, negatives) {
+function chooseBounded(table, negatives, tie = 'highest') {
   const ok = table.filter((row) => row.pass <= WRONG_PASS_SHARE * negatives + 1e-9)
   if (ok.length === 0) return undefined
   const least = Math.min(...ok.map((row) => row.refuse))
-  return ok.filter((row) => row.refuse === least).at(-1)
+  return tie === 'lowest' ? ok.find((row) => row.refuse === least) : ok.filter((row) => row.refuse === least).at(-1)
 }
 
 /** Each candidate scored: records, the table, the chosen step (lowest with zero wrong pass), its errors, the AUC. */
@@ -2170,7 +2177,7 @@ function exportOf() {
     ),
     pieces: registry.filter((e) => e.kind === 'raw').map((e) => ({ name: e.name, raw: e.value })),
     thresholds: Object.fromEntries(
-      Object.entries(THRESHOLD_WORDING).map(([k, name]) => [k, { wording: name, ...(gateOf[k] ? { rule: RULE_EN[gateOf[k].choose] } : { rule: 'not measured by this script' }) }]),
+      Object.entries(THRESHOLD_WORDING).map(([k, name]) => [k, { wording: name, ...(gateOf[k] ? { rule: gateOf[k].ruleEn ?? RULE_EN[gateOf[k].choose] } : { rule: 'not measured by this script' }) }]),
     ),
   }
 }

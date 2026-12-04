@@ -1909,9 +1909,9 @@ describe("calibrate-errands --measure route", () => {
       // routeReplyNoAt: the highest step at or below which no true reply scores (the true replies score 0.8, or 0.6 when they consult).
       expect(text).toContain("### `routeReplyNoAt`（next，一条一次）：应过 15，不应过 15，没有答案 0");
       expect(text).toContain("按规则选的门槛（错放为 0 的最高一格）：0.55，此时错放 0 / 15，错拦 0 / 15");
-      // routeReplyAt: above it, the fewest missed replies with at most 2 % wrong replies.
+      // routeReplyAt: above it, the fewest missed replies with at most 2 % wrong replies (the lowest step on a tie).
       expect(text).toContain("### `routeReplyAt`（next，一条一次，只在 routeReplyNoAt 之上选）：应过 15，不应过 15，没有答案 0");
-      expect(text).toContain("按规则选的门槛（错放不超过不应过的 2%、错拦最少的一格，一样少时取最高的一格（2% 即 ≤ 0.30 条））：0.60，此时错放 0 / 15，错拦 0 / 15");
+      expect(text).toContain("按规则选的门槛（错放不超过不应过的 2%、错拦最少的一格，一样少时取最低的一格（回复这一格越低，越多真的回复被认出来；错放已经压在 2% 以内）（2% 即 ≤ 0.30 条））：0.60，此时错放 0 / 15，错拦 0 / 15");
       // circles, owner, done: under the guard P(reply) ≤ routeReplyNoAt, the lowest step with no wrong pass.
       expect(text).toContain("### `routeCirclesAt`（next，一条一次，只在 P(reply) ≤ routeReplyNoAt 的样本上读）：应过 2，不应过 13，没有答案 0");
       expect(text).toContain("按规则选的门槛（错放为 0 的最低一格）：0.10，此时错放 0 / 13，错拦 0 / 2");
@@ -1983,18 +1983,44 @@ describe("calibrate-errands --measure route", () => {
     }
   });
 
-  it("a cut-off answer is no answer: it is counted as missing, never as a zero — and the thresholds stand on the others", async () => {
-    const { root } = setup({ tuning: { "closure_only#1": null } });
+  it("a cut-off or malformed answer is no answer: it is counted as missing, never as a zero — and the thresholds stand on the others", async () => {
+    // One post gets no answer at all (a cut-off call), one an answer whose four probabilities sum to 0.8 (malformed).
+    const { root } = setup({ tuning: { "closure_only#1": null, "closure_talk_later#0": { circles: 0.1, reply: 0.3, owner: 0.1, done: 0.3, consults: 0.9 } } });
     const { server, url, bodies } = await scriptedJudge();
     try {
       const r = await measure(root, url, "route");
       expect(r.code, r.out).toBe(0);
       expect(bodies).toHaveLength(30);
       const text = readFileSync(docOf(root), "utf8");
-      expect(text).toContain("### `routeReplyNoAt`（next，一条一次）：应过 14，不应过 15，没有答案 1");
+      expect(text).toContain("### `routeReplyNoAt`（next，一条一次）：应过 13，不应过 15，没有答案 2");
       expect(text).toContain("按规则选的门槛（错放为 0 的最高一格）：0.55");
-      expect(text).toContain("| done | 0 | 0 | 0 | 9 | 0 |");
-      expect(text).toContain("没有答案 1 条。");
+      expect(text).toContain('"chosen":{"routeReplyNoAt":0.55,"routeReplyAt":0.6,"routeCirclesAt":0.1,"routeOwnerAt":0.1,"routeDoneAt":0.1,"consultsAt":0.8}');
+      expect(text).toContain("| done | 0 | 0 | 0 | 8 | 0 |");
+      expect(text).toContain("没有答案 2 条。");
+    } finally {
+      server.close();
+    }
+  });
+
+  it("routeReplyAt is kept strictly above routeReplyNoAt (config.ts requires it): when the two rules would meet, the reply step moves up", async () => {
+    // Every true reply scores 0.8 (so routeReplyNoAt reaches 0.75) and one closure scores 0.7 for reply: no reply step at or
+    // below 0.75 is free of a wrong reply, so the reply step must go to 0.80 — where every true reply is still answered.
+    const { root } = setup({
+      tuning: {
+        "ask_owner_with_options#0": { circles: 0.05, reply: 0.8, owner: 0.1, done: 0.05, consults: 0.8 },
+        "mixed_languages#0": { circles: 0.05, reply: 0.8, owner: 0.1, done: 0.05, consults: 0.8 },
+        "closure_talk_later#0": { circles: 0.05, reply: 0.7, owner: 0.05, done: 0.2, consults: 0.1 },
+      },
+    });
+    const { server, url } = await scriptedJudge();
+    try {
+      const r = await measure(root, url, "route");
+      expect(r.code, r.out).toBe(0);
+      const text = readFileSync(docOf(root), "utf8");
+      expect(text).toContain("按规则选的门槛（错放为 0 的最高一格）：0.75，此时错放 0 / 15，错拦 0 / 15");
+      expect(text).toContain("）：0.80，此时错放 0 / 15，错拦 0 / 15");
+      expect(text).toContain('"chosen":{"routeReplyNoAt":0.75,"routeReplyAt":0.8,"routeCirclesAt":0.1,"routeOwnerAt":0.1,"routeDoneAt":0.1,"consultsAt":0.8}');
+      expect(text).toContain("| reply | 0 | 15 | 0 | 0 | 0 |");
     } finally {
       server.close();
     }
@@ -2012,7 +2038,7 @@ describe("calibrate-errands --measure route", () => {
       const text = readFileSync(docOf(root), "utf8");
       expect(text).toContain("<!-- errands:route:tuning -->");
       expect(text).toContain("按规则选的门槛（错放为 0 的最高一格）：—");
-      expect(text).toContain('"chosen":{"routeReplyAt":0.6,"consultsAt":0.8}');
+      expect(text).toContain('"chosen":{"routeReplyAt":0.15,"consultsAt":0.8}');
       // The post is unsure, never settled.
       expect(text).toContain("| reply | 0 | 14 | 0 | 0 | 1 |");
     } finally {
