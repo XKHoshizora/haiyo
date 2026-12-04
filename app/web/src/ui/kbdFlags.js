@@ -8,7 +8,7 @@
 // A developer override wins, stored per device: `?kbd=3` design3, `?kbd=0` old, `?kbd=plain` plain; `?kbd=auto` clears it. `?kbdebug=1` / `?kbdebug=0`: the
 // on-screen readout (ui/kbdDebug.js), in every mode. Read at startup (main.jsx), before the first render; <html data-kbd> says the mode ("3", "plain", none).
 import { useSyncExternalStore } from "react";
-import { hello as shellHello, inShell as shellPresent } from "../shell/bridge.js";
+import { hello as shellHello, inShell as shellPresent, watchHello as shellWatchHello } from "../shell/bridge.js";
 
 const MODE_KEY = "agent-family:kbd";
 const DEBUG_KEY = "agent-family:kbdebug";
@@ -57,7 +57,8 @@ export function keyboardMode({ forced = null, shell = false, build = null, ua = 
 let state = null;
 let generation = 0;
 const watchers = new Set();
-let pendingMode = null;
+/** Stops listening to later `hello` replies (shell/bridge.js `watchHello`). */
+let stopWatching = () => {};
 
 function storageOf(storage) {
   if (storage !== undefined) return storage;
@@ -83,44 +84,35 @@ const write = (storage, key, value) => {
   }
 };
 
-const editable = (el) => typeof HTMLElement !== "undefined" && el instanceof HTMLElement && (el.matches("input, textarea, select") || el.isContentEditable);
-
 function mark(mode) {
   if (typeof document === "undefined") return;
   if (mode === "design3") document.documentElement.setAttribute("data-kbd", "3");
   else if (mode === "plain") document.documentElement.setAttribute("data-kbd", "plain");
   else document.documentElement.removeAttribute("data-kbd");
 }
+/**
+ * A mode learned late (the shell's `hello`): set at once, even while a text field has the focus (the focus is not moved). Only old → plain happens: the
+ * composer is the same in both, and ui/plainShell.js has kept the keyboard-closed height since the start, so a keyboard already up keeps its frame.
+ */
 function setMode(mode) {
-  pendingMode = null;
   if (!state || state.mode === mode) return;
   state = { ...state, mode };
   mark(mode);
   for (const fn of [...watchers]) fn(mode);
 }
-/** A mode learned late (the shell's `hello`): now, or — a text field has the focus — once the focus leaves every text field. */
-function arrive(mode) {
-  if (typeof document === "undefined" || !editable(document.activeElement)) {
-    setMode(mode);
-    return;
-  }
-  pendingMode = mode;
-}
-const focusLeft = (e) => {
-  if (pendingMode !== null && !editable(e.relatedTarget)) setMode(pendingMode);
-};
-if (typeof document !== "undefined") document.addEventListener("focusout", focusLeft, true);
 
 /**
  * Reads the override and the readout flag from the URL's query (`search`) and the storage, stores or clears what the URL asks, decides the mode, marks
- * <html>, and keeps the result for this page's life — but inside our shell (not forced) the mode is "old" until its `hello` has answered, then set from
- * its build. `{mode, forced, debug}`. `env`: `{nav, inShell, hello}` (tests); called again (tests), it reads afresh.
+ * <html>, and keeps the result for this page's life — but inside our shell (not forced) the mode is "old" until a `hello` has answered with build 4 or later:
+ * the first one, or one that answers later (a `hello` that timed out, then answered: shell/bridge.js `watchHello`), "plain" from then on. A shell that
+ * never answers stays "old". `{mode, forced, debug}`. `env`: `{nav, inShell, hello, watchHello}` (tests); called again (tests), it reads afresh.
  */
 export function startKbdFlags(search = globalThis.location?.search ?? "", storage, env = {}) {
   const store = storageOf(storage);
   const nav = env.nav ?? globalThis.navigator ?? {};
   const inShell = env.inShell ?? shellPresent;
   const hello = env.hello ?? shellHello;
+  const watchHello = env.watchHello ?? shellWatchHello;
   const params = new URLSearchParams(search);
   const kbd = params.get("kbd");
   const asked = kbd === "3" || kbd === "0" || kbd === "plain";
@@ -134,17 +126,22 @@ export function startKbdFlags(search = globalThis.location?.search ?? "", storag
   const shell = Boolean(inShell());
   const base = { forced, shell, ua: nav.userAgent ?? "", standalone: nav.standalone === true };
   generation += 1;
-  pendingMode = null;
+  stopWatching();
   state = { mode: keyboardMode({ ...base, build: null }), forced: forced !== null, debug };
   mark(state.mode);
   if (shell && forced === null) {
     const mine = generation;
-    Promise.resolve(hello()).then(
-      (reply) => {
-        if (mine === generation) arrive(keyboardMode({ ...base, build: buildOf(reply) }));
-      },
-      () => {},
-    );
+    // (A reply that says no build, or an older one, never takes plain back: the shell's build does not change in a page's life.)
+    const heard = (reply) => {
+      if (mine !== generation) return;
+      const mode = keyboardMode({ ...base, build: buildOf(reply) });
+      if (mode === "plain") {
+        setMode(mode);
+        stopWatching();
+      }
+    };
+    stopWatching = watchHello(heard) ?? (() => {});
+    Promise.resolve(hello()).then(heard, () => {});
   }
   for (const fn of [...watchers]) fn(state.mode);
   return state;
@@ -164,10 +161,11 @@ export function watchKbdMode(fn) {
 /** The mode, for a component: it renders again when the mode changes. */
 export const useKbdMode = () => useSyncExternalStore(watchKbdMode, kbdMode, kbdMode);
 
-/** Tests only: forget what was read (the next read reads again), a pending late mode, and the mark on <html>. */
+/** Tests only: forget what was read (the next read reads again), the watch on later `hello` replies, and the mark on <html>. */
 export function resetKbdFlags() {
   state = null;
-  pendingMode = null;
+  stopWatching();
+  stopWatching = () => {};
   generation += 1;
   if (typeof document !== "undefined") document.documentElement.removeAttribute("data-kbd");
 }

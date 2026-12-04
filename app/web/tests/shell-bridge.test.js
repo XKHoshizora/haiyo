@@ -80,6 +80,36 @@ describe("hello", () => {
     expect(shell.named("hello")).toHaveLength(3);
   });
 
+  it("a hello that times out ends as null; its answer, should it still come, is published like a fresh one (watchHello, then hello()); never over a newer one", async () => {
+    vi.useFakeTimers();
+    let answer;
+    const shell = installShell({ hello: () => new Promise((done) => (answer = done)) });
+    const heard = vi.fn();
+    bridge.watchHello(heard);
+    const first = bridge.startShell();
+    await vi.advanceTimersByTimeAsync(bridge.TIMEOUT_MS.hello);
+    await expect(first).resolves.toBeNull();
+    expect(heard).not.toHaveBeenCalled();
+    answer({ ...HELLO, build: "4" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(heard).toHaveBeenCalledTimes(1);
+    expect(heard).toHaveBeenCalledWith(expect.objectContaining({ build: "4" }));
+    await expect(bridge.hello()).resolves.toMatchObject({ build: "4" });
+    expect(shell.named("hello")).toHaveLength(1);
+    // A late answer older than a refresh that has answered does not replace it.
+    let stale;
+    shell.replies.hello = () => new Promise((done) => (stale = done));
+    const timedOut = bridge.refreshHello();
+    await vi.advanceTimersByTimeAsync(bridge.TIMEOUT_MS.hello);
+    await expect(timedOut).resolves.toBeNull();
+    shell.replies.hello = { ...HELLO, push: "denied" };
+    await expect(bridge.refreshHello()).resolves.toMatchObject({ push: "denied" });
+    stale({ ...HELLO, push: "granted" });
+    await vi.advanceTimersByTimeAsync(0);
+    await expect(bridge.hello()).resolves.toMatchObject({ push: "denied" });
+    expect(heard).toHaveBeenCalledTimes(2);
+  });
+
   it("a hello the shell refuses ends as null, once, and is not asked again", async () => {
     const shell = installShell({ hello: () => Promise.reject(new Error("forbidden")) });
     await expect(bridge.startShell()).resolves.toBeNull();
