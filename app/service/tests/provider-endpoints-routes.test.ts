@@ -503,6 +503,87 @@ describe("listing and applying a sync (§5): one read per distinct address, carr
     expect(done.status).toBe(200);
     expect(done.json.provider.models[0]).toMatchObject({ name: "o9-pro", via: "openai_responses" });
   });
+
+  /** A 200 that is JSON without a list (an empty list, as refresh always read it), and one that is no JSON (a failure). */
+  const NO_LIST = { object: "list" };
+  const HTML = "<html><body>sign in</body></html>";
+  const refresh = (who: Actor, id: string) => api(app, who, "POST", `/api/providers/${id}/models/refresh`);
+
+  it("/models/refresh, two forms at one address: each form's own answer counts, every request once; the second GET's model is added", async () => {
+    const owner = await signUp(app, "refo");
+    const p = await mustCreate(owner, { baseUrl: `${root()}/v1`, interfaces: ["openai_chat", "anthropic"] });
+    const both = ["GET /v1/models openai", "GET /v1/models anthropic"];
+
+    // The Chat form gives no list (JSON without one, or HTML); the Anthropic form's list is what is added.
+    for (const first of [NO_LIST, HTML]) {
+      stub.requests.length = 0;
+      lists.openai = first;
+      lists.anthropic = { data: [{ id: "claude-sonnet-5-5", type: "model" }] };
+      const res = await refresh(owner, p.id);
+      expect([first, res.status, res.json.listed]).toEqual([first, 200, ["claude-sonnet-5-5"]]);
+      expect(paths()).toEqual(both);
+    }
+    expect((await stored(p.id)).models.map((m) => m.name)).toEqual(["claude-sonnet-5-5"]);
+
+    // JSON without a list in one form, HTML in the other: the address answered (an empty list, nothing added, nothing stored),
+    // read from those two answers — nothing is asked a second time.
+    const rev = (await stored(p.id)).listing_rev;
+    for (const [openai, anthropic] of [[NO_LIST, HTML], [HTML, NO_LIST], [NO_LIST, NO_LIST]]) {
+      stub.requests.length = 0;
+      Object.assign(lists, { openai, anthropic });
+      const res = await refresh(owner, p.id);
+      expect([openai, anthropic, res.status, res.json.listed]).toEqual([openai, anthropic, 200, []]);
+      expect(paths()).toEqual(both);
+    }
+    expect((await stored(p.id)).listing_rev).toBe(rev);
+    expect((await stored(p.id)).models.map((m) => m.name)).toEqual(["claude-sonnet-5-5"]);
+
+    // HTML in both forms: the failure, as one interface's HTML always was; nothing asked twice.
+    stub.requests.length = 0;
+    Object.assign(lists, { openai: HTML, anthropic: HTML });
+    expect(await refresh(owner, p.id)).toEqual({ status: 502, json: { error: "provider_unavailable" } });
+    expect(paths()).toEqual(both);
+  });
+
+  it("/models/refresh, two addresses: a failed answer at one is that address's own; it neither hides nor replaces what the other gives", async () => {
+    const owner = await signUp(app, "reft");
+    const p = await mustCreate(owner, { baseUrl: `${root()}/v1`, interfaces: ["openai_chat", "anthropic"], overrides: [{ protocol: "anthropic", baseUrl: `${root()}/claude/v1` }] });
+    const two = ["GET /v1/models openai", "GET /claude/v1/models anthropic"];
+
+    // HTML at the Chat address, a list at the Anthropic one: that list is added; the Chat address is the one that gave none.
+    Object.assign(lists, { openai: HTML, claudeAt: { data: [{ id: "claude-sonnet-5-5", type: "model" }] } });
+    const listed = await refresh(owner, p.id);
+    expect([listed.status, listed.json.listed]).toEqual([200, ["claude-sonnet-5-5"]]);
+    expect(paths()).toEqual(two);
+    expect((await stored(p.id)).listing.reads).toEqual([
+      { protocols: ["openai_chat"], address: `${root()}/v1`, listed: false },
+      { protocols: ["anthropic"], address: `${root()}/claude/v1`, listed: true },
+    ]);
+    const rev = (await stored(p.id)).listing_rev;
+
+    // JSON without a list at the first address (no models there) and HTML at the second: the second's failure is answered,
+    // not the first's empty list; nothing stored, nothing asked twice.
+    stub.requests.length = 0;
+    Object.assign(lists, { openai: NO_LIST, claudeAt: HTML });
+    expect(await refresh(owner, p.id)).toEqual({ status: 502, json: { error: "provider_unavailable" } });
+    expect(paths()).toEqual(two);
+
+    // The other way round: the first's HTML is its failure; the second's JSON without a list does not answer for it.
+    stub.requests.length = 0;
+    Object.assign(lists, { openai: HTML, claudeAt: NO_LIST });
+    expect(await refresh(owner, p.id)).toEqual({ status: 502, json: { error: "provider_unavailable" } });
+    expect(paths()).toEqual(two);
+
+    // JSON without a list at both: the empty list refresh always answered; nothing stored, one request each.
+    stub.requests.length = 0;
+    Object.assign(lists, { openai: NO_LIST, claudeAt: NO_LIST });
+    const empty = await refresh(owner, p.id);
+    expect([empty.status, empty.json.listed]).toEqual([200, []]);
+    expect(paths()).toEqual(two);
+
+    expect((await stored(p.id)).listing_rev).toBe(rev);
+    expect((await stored(p.id)).models.map((m) => [m.name, m.sources])).toEqual([["claude-sonnet-5-5", [{ address: `${root()}/claude/v1`, kind: "list" }]]]);
+  });
 });
 
 describe("the test, per interface (§10)", () => {
@@ -545,6 +626,20 @@ describe("the test, per interface (§10)", () => {
     for (const body of [{ protocol: "anthropic" }, { model: STUB_MODEL, protocol: "anthropic" }]) {
       expect([body, (await api(app, owner, "POST", `/api/providers/${p.id}/test`, body)).json]).toEqual([body, { ok: false, error: "address_not_allowed", protocol: "anthropic" }]);
     }
+    expect(stub.requests).toEqual([]);
+  });
+
+  it("a saved key that cannot be opened: provider_rejected, naming the interface asked for; nothing sent", async () => {
+    const owner = await signUp(app, "tesu");
+    const p = await mustCreate(owner, { baseUrl: `${root()}/v1`, interfaces: ["openai_chat", "anthropic"], models: [{ name: STUB_MODEL }] });
+    const other = await mustCreate(owner, { name: "Other", baseUrl: `${root()}/v1`, interfaces: ["openai_chat"] });
+    // Another row's sealed key: it does not open on this row.
+    await db.query("update providers set key_cipher = (select key_cipher from providers where id = $1) where id = $2", [other.id, p.id]);
+    for (const body of [{ protocol: "anthropic" }, { model: STUB_MODEL, protocol: "anthropic" }]) {
+      expect([body, (await api(app, owner, "POST", `/api/providers/${p.id}/test`, body)).json]).toEqual([body, { ok: false, error: "provider_rejected", protocol: "anthropic" }]);
+    }
+    // Nothing asked of an interface: the answer names none (as before).
+    expect((await api(app, owner, "POST", `/api/providers/${p.id}/test`)).json).toEqual({ ok: false, error: "provider_rejected" });
     expect(stub.requests).toEqual([]);
   });
 });
