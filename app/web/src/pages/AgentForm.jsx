@@ -554,8 +554,9 @@ export function AgentForm({ agent = null }) {
         <div className="field">
           <span className="field-label">头像</span>
           {agent ? (
-            /* The Agent exists: the dialog's 保存 stores the avatar at once, by itself; the form's own 保存 sends only its fields. */
-            <AvatarEditor id={agent.id} upload={(file) => settled(actions.uploadAgentAvatar(agent.id, file))} errorText={refusalText} />
+            /* The Agent exists: the dialog's 保存 stores the avatar at once, by itself; the form's own 保存 sends only its fields.
+               While that save is under way the picker does not open: it ends by leaving the page, and would take the dialog with it. */
+            <AvatarEditor id={agent.id} upload={(file) => settled(actions.uploadAgentAvatar(agent.id, file))} errorText={refusalText} disabled={busy !== null} />
           ) : (
             /* Not created yet: nothing can be stored, so the crop is held until 创建. */
             <AvatarEditor id={null} onPick={pickAvatar} disabled={busy !== null} />

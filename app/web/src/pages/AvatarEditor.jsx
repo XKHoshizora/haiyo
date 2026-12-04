@@ -14,9 +14,10 @@ import { useAction } from "./useAction.js";
  *   shown in the dialog when it fails (the dialog stays), `doneText` toasted when it worked. My own avatar, an existing
  *   Agent's, a group's.
  * - With `onPick(file | null)` instead: the saved crop is only held (and shown), for the page to send later (an Agent's,
- *   once it exists); nothing can be stored yet, so the dialog's button says 确定, not 保存. `disabled` while the page is busy.
+ *   once it exists); nothing can be stored yet, so the dialog's button says 确定, not 保存.
  * - `onRemove()` (a promise): adds a 移除 button that takes the avatar away (a group's); `canRemove` false hides it while
  *   there is none.
+ * `disabled` (in either mode): the page is busy with its own save, which is about to leave the page — the picker does not open.
  * `id`: whose avatar shows while nothing is held (null: the blank one of an Agent not created yet); `current` shows
  * something else instead (a group's). `hint` replaces the line under it.
  */
@@ -125,9 +126,10 @@ export function AvatarEditor({
   // The first button is one element in every state (its label changes), so the dialog's focus return always finds it. It is not
   // disabled while the dialog stores the avatar: the page is inert under the dialog then, and the dialog's own closing commit is
   // what puts the focus back — a button disabled in it could not take the focus, and the focus would fall to the page's heading.
+  // It is disabled while the page's own save is under way (that save leaves the page, dialog and crop with it) and while a removal runs.
   const buttons = (
     <>
-      <Btn ref={browseRef} disabled={holding ? disabled : busy === "remove"} onClick={browse}>
+      <Btn ref={browseRef} disabled={disabled || (!holding && busy === "remove")} onClick={browse}>
         {holding ? (held ? "换一张" : "选择头像") : "更换头像"}
       </Btn>
       {/* Not "取消": the form around it has its own. */}
@@ -165,6 +167,7 @@ export function AvatarEditor({
             onSave={take}
             saveLabel={holding ? "确定" : "保存"}
             savingLabel={holding ? "确定" : "保存中…"}
+            returnTo={() => browseRef.current}
           />,
           document.body,
         )}

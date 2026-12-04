@@ -27,9 +27,10 @@ const KEY_STEP_BIG = 40;
  * dialog stays, so nothing is lost). The original file never goes anywhere. Everything is by keyboard as well: the arrow
  * keys move (Shift: bigger steps), `+` and `-` zoom, and the slider and its two buttons zoom.
  * `saveLabel` is what that button says (保存 when the crop is stored at once; 确定 when the caller only takes it for later)
- * and `savingLabel` what it says while `onSave` is under way.
+ * and `savingLabel` what it says while `onSave` is under way. `returnTo()`: the control the focus goes back to when the
+ * dialog closes (the button that opened the picker, whatever the focus was on when the picker closed).
  */
-export function AvatarDialog({ file, onCancel, onSave, saveLabel = "保存", savingLabel = "保存中…" }) {
+export function AvatarDialog({ file, onCancel, onSave, saveLabel = "保存", savingLabel = "保存中…", returnTo = null }) {
   const touch = useCoarsePointer();
   const [load, setLoad] = useState({ kind: "loading" }); // | {kind: "error", text} | {kind: "ready", image}
   const [view, setView] = useState(null);
@@ -177,6 +178,7 @@ export function AvatarDialog({ file, onCancel, onSave, saveLabel = "保存", sav
       title="调整头像"
       onClose={close}
       locked={busy}
+      returnTo={returnTo}
       footer={
         load.kind === "error" ? (
           <Btn ref={okButton} variant="primary" onClick={onCancel}>知道了</Btn>
