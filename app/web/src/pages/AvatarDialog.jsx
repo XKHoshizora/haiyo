@@ -22,12 +22,15 @@ const KEY_STEP_BIG = 40;
 
 /**
  * 调整头像: the picked picture in a square stage with a circular frame; it is moved and zoomed until the circle shows what
- * should be the avatar, and 保存 cuts that out (512 × 512, small enough for the service) and hands it to `onSave(file)`,
- * which resolves "" when it took it (the caller then closes the dialog) or a sentence to show here (the dialog stays, so
- * nothing is lost). The original file never goes anywhere. Everything is by keyboard as well: the arrow keys move
- * (Shift: bigger steps), `+` and `-` zoom, and the slider and its two buttons zoom.
+ * should be the avatar, and the primary button cuts that out (512 × 512, small enough for the service) and hands it to
+ * `onSave(file)`, which resolves "" when it took it (the caller then closes the dialog) or a sentence to show here (the
+ * dialog stays, so nothing is lost). The original file never goes anywhere. Everything is by keyboard as well: the arrow
+ * keys move (Shift: bigger steps), `+` and `-` zoom, and the slider and its two buttons zoom.
+ * `saveLabel` is what that button says (保存 when the crop is stored at once; 确定 when the caller only takes it for later)
+ * and `savingLabel` what it says while `onSave` is under way. `returnTo()`: the control the focus goes back to when the
+ * dialog closes (the button that opened the picker, whatever the focus was on when the picker closed).
  */
-export function AvatarDialog({ file, onCancel, onSave }) {
+export function AvatarDialog({ file, onCancel, onSave, saveLabel = "保存", savingLabel = "保存中…", returnTo = null }) {
   const touch = useCoarsePointer();
   const [load, setLoad] = useState({ kind: "loading" }); // | {kind: "error", text} | {kind: "ready", image}
   const [view, setView] = useState(null);
@@ -175,6 +178,7 @@ export function AvatarDialog({ file, onCancel, onSave }) {
       title="调整头像"
       onClose={close}
       locked={busy}
+      returnTo={returnTo}
       footer={
         load.kind === "error" ? (
           <Btn ref={okButton} variant="primary" onClick={onCancel}>知道了</Btn>
@@ -182,7 +186,7 @@ export function AvatarDialog({ file, onCancel, onSave }) {
           <>
             <Btn disabled={!ready || busy} onClick={() => image && setView(initialView(image.width, image.height))}>重置</Btn>
             <Btn disabled={busy} onClick={close}>取消</Btn>
-            <Btn variant="primary" className="btn-save" disabled={!ready || busy} onClick={save}>{busy ? "保存中…" : "保存"}</Btn>
+            <Btn variant="primary" className="btn-save" disabled={!ready || busy} onClick={save}>{busy ? savingLabel : saveLabel}</Btn>
           </>
         )
       }

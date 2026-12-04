@@ -208,16 +208,13 @@ export function AgentForm({ agent = null }) {
   const [f, setF] = useState(() => ({ ...recordFields(agent), handle: agent ? "" : suggestHandle("", random) }));
   const [handleTyped, setHandleTyped] = useState(false);
   const [touched, setTouched] = useState(false);
-  /** The avatar picked and not sent yet (sent after the create, or with the save). */
+  /** The avatar picked for an Agent that does not exist yet (sent right after the create). */
   const [avatarFile, setAvatarFile] = useState(null);
-  /** Why the avatar of the last save did not upload (the rest was saved). */
-  const [avatarError, setAvatarError] = useState("");
   /** The service's refusal of the last create or save: {code, text}. */
   const [refusal, setRefusal] = useState(null);
   /** The outcome of the last 帮我起草: {done: true} or {error: text}. */
   const [draftNote, setDraftNote] = useState(null);
   const [confirmDraft, setConfirmDraft] = useState(false);
-  const [confirmLeave, setConfirmLeave] = useState(false);
   /** The settings the owner changed (typed, chosen, drafted); only these are ever sent when editing. */
   const edited = useRef(new Set());
   /** The record's fields as this form last saw them, to tell what changed elsewhere. */
@@ -392,15 +389,10 @@ export function AgentForm({ agent = null }) {
     // Whatever the last draft said is about text that is no longer there.
     if (draftNote) setDraftNote(null);
   };
-  const pickAvatar = (file) => {
-    setAvatarFile(file);
-    setAvatarError("");
-  };
+  const pickAvatar = (file) => setAvatarFile(file);
 
   const up = useUp();
   const back = up;
-  // Editing: an avatar picked and not saved is not dropped without asking.
-  const leave = () => (agent && avatarFile ? setConfirmLeave(true) : back());
 
   /** A refusal to show in the form (`busy_here`: another action of this form is running, nothing to say). */
   const refused = (error) => {
@@ -489,28 +481,13 @@ export function AgentForm({ agent = null }) {
     if (thinks && edited.current.has("othersReasoning") && othersReasoning !== record.othersReasoning) patch.othersReasoning = othersReasoning;
     if (thinks && proactiveAsked && edited.current.has("proactiveReasoning") && proactiveReasoning !== record.proactiveReasoning) patch.proactiveReasoning = proactiveReasoning;
     const changes = Object.keys(patch).length > 0;
-    if (!changes && !avatarFile) {
+    if (!changes) {
       back();
       return;
     }
-    setAvatarError("");
     const formPath = window.location.pathname;
-    const res = await run(
-      "save",
-      async () => {
-        if (changes) await settled(actions.patchAgent(agent.id, patch));
-        if (!avatarFile) return null;
-        const upload = await actions.uploadAgentAvatar(agent.id, avatarFile);
-        return upload.ok ? null : upload.text;
-      },
-      () => "",
-    );
+    const res = await run("save", () => settled(actions.patchAgent(agent.id, patch)), () => "");
     if (!res.ok) return refused(res.error);
-    if (res.value) {
-      // The rest is saved (my fields now equal the record): saving again sends the avatar alone.
-      setAvatarError(changes ? `其他修改已保存，但头像没有上传成功：${res.value}` : `头像没有上传成功：${res.value}`);
-      return;
-    }
     // Saved: the form is closed like its own back button does (the Agent page is the entry below it), so no entry points back into the form just saved;
     // only if the person is still on the form (they may have left while it saved).
     up(formPath);
@@ -563,7 +540,7 @@ export function AgentForm({ agent = null }) {
 
   return (
     <section className="page" aria-label={agent ? "编辑 Agent" : "创建 Agent"}>
-      <button type="button" className="back" onClick={leave}>
+      <button type="button" className="back" onClick={back}>
         <ChevronLeft size={20} aria-hidden="true" /> 返回
       </button>
       <header className="profile-head">
@@ -576,14 +553,14 @@ export function AgentForm({ agent = null }) {
         {changedElsewhere && <Notice tone="warn">这个 Agent 的配置刚刚在别处有改动，保存会用你这里的内容覆盖你改过的几项。</Notice>}
         <div className="field">
           <span className="field-label">头像</span>
-          {/* Held until the form is saved (after the Agent is created, or with the other changes). */}
-          <AvatarEditor
-            id={agent ? agent.id : null}
-            onPick={pickAvatar}
-            disabled={busy !== null}
-            hint={agent ? "支持常见图片格式，不超过 20 MB；选好后可以拖动和缩放，保存后生效。" : undefined}
-          />
-          {avatarError && <p className="field-msg" role="alert">{avatarError}</p>}
+          {agent ? (
+            /* The Agent exists: the dialog's 保存 stores the avatar at once, by itself; the form's own 保存 sends only its fields.
+               While that save is under way the picker does not open: it ends by leaving the page, and would take the dialog with it. */
+            <AvatarEditor id={agent.id} upload={(file) => settled(actions.uploadAgentAvatar(agent.id, file))} errorText={refusalText} disabled={busy !== null} />
+          ) : (
+            /* Not created yet: nothing can be stored, so the crop is held until 创建. */
+            <AvatarEditor id={null} onPick={pickAvatar} disabled={busy !== null} />
+          )}
         </div>
         <Field label="名称" error={shown("name")}>
           <input value={f.name} onChange={setName} autoComplete="off" placeholder="例如：我的美食助手" />
@@ -753,7 +730,7 @@ export function AgentForm({ agent = null }) {
         {refusal && refusal.code !== "handle_taken" && <Notice tone="warn">{limitText}</Notice>}
         <div className="form-actions">
           <Reason>{blockReason}</Reason>
-          <Btn onClick={leave}>取消</Btn>
+          <Btn onClick={back}>取消</Btn>
           <Btn variant="primary" type="submit" disabled={Boolean(blockReason) || busy !== null} reason={blockReason}>
             {busy === "save" ? (agent ? "保存中…" : "创建中…") : agent ? "保存" : "创建 Agent"}
           </Btn>
@@ -771,20 +748,6 @@ export function AgentForm({ agent = null }) {
           }
         >
           <p>起草的内容会替换人格文档里现有的文字。</p>
-        </Modal>
-      )}
-      {confirmLeave && (
-        <Modal
-          title="放弃新头像？"
-          onClose={() => setConfirmLeave(false)}
-          footer={
-            <>
-              <Btn data-autofocus onClick={() => setConfirmLeave(false)}>继续编辑</Btn>
-              <Btn variant="danger" onClick={back}>放弃</Btn>
-            </>
-          }
-        >
-          <p>头像还没有保存，确定放弃吗？</p>
         </Modal>
       )}
     </section>

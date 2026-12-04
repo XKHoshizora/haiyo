@@ -1,8 +1,10 @@
-// The 调整头像 dialog in a real browser (decoding, the canvas, WebP encoding, pointer and keyboard), for my own avatar and for a
-// group's: the creator sets and removes it, a member sees it and has no controls, an outsider cannot tell it exists.
+// The 调整头像 dialog in a real browser (decoding, the canvas, WebP encoding, pointer and keyboard), for my own avatar, for a
+// group's and for an Agent's: the creator sets and removes a group's, a member sees it and has no controls, an outsider cannot
+// tell it exists.
 import { test, expect } from "./support/fixtures.mjs";
 import { befriend, createGroupApi, uniq } from "./support/accounts.mjs";
-import { chatPane, goTo, listRow, openChat, pickAvatarUi, saveAvatarDialog } from "./support/app.mjs";
+import { chatPane, chooseModelUi, createAgentUi, FREE_MODEL, goTo, listRow, openAgentDetail, openChat, pickAvatarUi, saveAvatarDialog } from "./support/app.mjs";
+import { canControlService } from "./support/control.mjs";
 import { png } from "./support/files.mjs";
 
 const picture = (name, width, height) => ({ name, mimeType: "image/png", buffer: png(width, height) });
@@ -240,4 +242,59 @@ test("a group's avatar: the creator sets and removes it, a member sees it and ha
   await expect(listRow(bo.page, title).first().locator(".group-avatar")).toBeVisible();
   expect((await avatarOf(bo)).status()).toBe(404);
   expect((await avatarOf(ann)).status()).toBe(404);
+});
+
+test("an existing Agent's avatar is stored by the dialog's 保存 alone; where nothing exists yet the dialog says 确定", async ({ people }) => {
+  test.skip(!canControlService, "needs the local service and its model stub");
+  const ann = await people.member("Ann");
+  const name = `头像助手${uniq(4)}`;
+  await createAgentUi(ann.page, { name });
+  const { agents } = await (await ann.request.get("/api/agents")).json();
+  const agent = agents.find((a) => a.name === name);
+  const detail = await openAgentDetail(ann.page, name);
+  await detail.getByRole("button", { name: "编辑" }).click();
+  const form = ann.page.getByRole("region", { name: "编辑 Agent" });
+  await form.getByLabel("简介", { exact: true }).fill("只改了简介");
+
+  // Every API write from the page, whatever its path (the WebSocket ticket is not a write): the dialog's 保存 must be the only
+  // thing that goes out — the form is not submitted and what was typed stays in it.
+  const sent = [];
+  ann.page.on("request", (r) => {
+    const path = new URL(r.url()).pathname;
+    if (r.method() !== "GET" && path.startsWith("/api/") && path !== "/api/ws-ticket") sent.push(`${r.method()} ${path}`);
+  });
+  const before = await form.locator(".avatar-editor img").getAttribute("src");
+  await saveAvatarDialog(await pickAvatarUi(ann.page, "更换头像", picture("bot.png", 600, 900)));
+  await expect(ann.page.getByRole("status").filter({ hasText: "头像已更新" })).toBeVisible();
+  expect(sent).toEqual([`PUT /api/agents/${agent.id}/avatar`]);
+  await expect(form.getByLabel("简介", { exact: true })).toHaveValue("只改了简介");
+  // The new picture shows where the old one did (a new version in its URL) and the service holds the 512 square crop.
+  await expect(form.locator(".avatar-editor img")).not.toHaveAttribute("src", before);
+  const served = await ann.request.get(`/api/principals/${agent.id}/avatar`);
+  expect(served.status()).toBe(200);
+  expect(served.headers()["content-type"]).toBe("image/webp");
+  const size = await ann.page.evaluate(async (src) => {
+    const bitmap = await createImageBitmap(await (await fetch(src)).blob());
+    return [bitmap.width, bitmap.height];
+  }, `/api/principals/${agent.id}/avatar?v=check`);
+  expect(size).toEqual([512, 512]);
+
+  // The form's own 保存 then sends the other edit alone.
+  await form.getByRole("button", { name: "保存", exact: true }).click();
+  await expect.poll(() => sent).toEqual([`PUT /api/agents/${agent.id}/avatar`, `PATCH /api/agents/${agent.id}`]);
+
+  // Creating: there is nothing to store an avatar on yet, so the dialog says 确定 (never 保存) and makes no request; the crop is
+  // held for 创建. The form is ready to create (a name and a model are filled in), so a 确定 that created anything would show.
+  await goTo(ann.page, "Agent");
+  await ann.page.getByRole("button", { name: "创建 Agent", exact: true }).click();
+  const create = ann.page.getByRole("region", { name: "创建 Agent" });
+  await create.getByLabel("名称", { exact: true }).fill(`还没创建的头像助手${uniq(4)}`);
+  await chooseModelUi(ann.page, create, FREE_MODEL);
+  sent.length = 0;
+  const dialog = await pickAvatarUi(ann.page, "选择头像", picture("new.png", 400, 400), "确定");
+  await expect(dialog.getByRole("button", { name: "保存", exact: true })).toHaveCount(0);
+  await saveAvatarDialog(dialog, "确定");
+  await expect(create.locator('img[alt="新头像预览"]')).toBeVisible();
+  expect(sent).toEqual([]);
+  await expect(create.getByRole("button", { name: "创建 Agent", exact: true })).toBeEnabled();
 });
