@@ -8,8 +8,8 @@ dist-server/
 .research/
 .local/
 .impeccable/
-data/
-docs/
+/data/
+/docs/
 test-results/
 playwright-report/
 *.log
