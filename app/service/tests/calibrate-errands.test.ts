@@ -460,6 +460,67 @@ describe("calibrate-errands --check", () => {
       writeBench(root, c, "route", goodBench("route", c).filter((i) => !(i.class === cls && i.heldout === heldout)));
     };
 
+    // ---------- the shipped bench, in whatever state its file is
+    type Row = { class: string; heldout: boolean; topic: string; previous: string[]; text: string; next: string; consults: boolean };
+    const shippedRows = (): Row[] => readFileSync(join(SERVICE, "calibration", "errand-route.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as Row);
+    const idOf = (i: Row): string => `r${createHash("sha256").update(JSON.stringify([i.topic, i.previous, i.text]), "utf8").digest("hex").slice(0, 16)}`;
+    /** A checkout holding the real table and the real route bench; its rows, to be changed and written back with `writeRows`. */
+    function realCheckout(): { root: string; rows: Row[] } {
+      const root = mkdtempSync(join(tmpdir(), "calibrate-errands-"));
+      roots.push(root);
+      mkdirSync(join(root, "app", "service", "calibration"), { recursive: true });
+      for (const f of ["errand-classes.json", "errand-route.jsonl", "errand-route.jsonl.classes.txt"]) writeFileSync(join(cal(root), f), readFileSync(join(SERVICE, "calibration", f), "utf8"));
+      return { root, rows: shippedRows() };
+    }
+    const writeRows = (root: string, rows: Row[]): void => writeFileSync(join(cal(root), "errand-route.jsonl"), rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+    const secondLabels = (root: string, rows: Row[], flip: number): void =>
+      writeFileSync(join(cal(root), "errand-route.labels-second.jsonl"), rows.map((i, n) => JSON.stringify({ id: idOf(i), next: n === flip ? (i.next === "reply" ? "done" : "reply") : i.next, consults: i.consults })).join("\n") + "\n");
+    /**
+     * The route bench as J1 wrote it: the sha256 of its 360 item ids, sorted (an id is of what an item holds, not of its
+     * place). While the file is this one, its exact numbers are pinned; any other state of the file — replenished, a class
+     * resampled — is held to what holds in every legitimate state.
+     */
+    const WRITTEN_IDS = "1c1c93b11f8f058ef55b6d442d312392fe1ee6d6f7dd611a62d4d5ac0c639100";
+    const asWritten = (rows: Row[]): boolean => createHash("sha256").update(rows.map(idOf).sort().join("\n"), "utf8").digest("hex") === WRITTEN_IDS;
+    /** What holds of the bench file's rows in every legitimate state. The violations. */
+    function benchFileViolations(rows: Row[]): string[] {
+      const bad: string[] = [];
+      // Every history is a window production shows (route.ts `previousOf`): the opening is its first message while the
+      // thread has fewer than five messages; a window that does not start with it belongs to a longer thread and is full.
+      for (const x of rows) if (x.previous[0] !== x.topic && x.previous.length !== 4) bad.push(`the window of ${JSON.stringify(x.text.slice(0, 12))} neither starts with the opening nor is full`);
+      // Every class: 24 rows as written, more while a dispute of that class is being replaced; each half at least 12.
+      for (const cls of REAL_CLASSES.benches.route.classes) {
+        const mine = rows.filter((x) => x.class === cls.key);
+        if (mine.length < 24) bad.push(`${cls.key}: ${mine.length} rows, fewer than 24`);
+        if (mine.filter((x) => x.heldout).length < 12) bad.push(`${cls.key}: fewer than 12 rows held out`);
+      }
+      // Every consults is a reply that asks while consulting its owner, an owner outcome, or a repeat that repeats the commitment.
+      for (const x of rows.filter((r) => r.consults)) if (!["reply", "owner", "circles"].includes(x.next)) bad.push(`consults with next ${x.next}`);
+      return bad;
+    }
+    /** What holds of `--check`'s report of the bench in every legitimate state. The violations. */
+    function benchReportViolations(out: string, rows: Row[]): string[] {
+      const bad: string[] = [];
+      // The units that count: at least 360, exactly 180 held out (the bounds are written on 180).
+      const m = /\[route\] errand-route\.jsonl：(\d+) 条（留出 (\d+)）/.exec(out);
+      if (m === null) bad.push("no [route] summary");
+      else {
+        if (Number(m[1]) < 360) bad.push(`the summary counts ${m[1]}, fewer than 360`);
+        if (Number(m[2]) !== 180) bad.push(`the summary holds out ${m[2]}, not 180`);
+      }
+      // Every class's rows in the file, and the summary's count of it (counted over the whole file) is that.
+      for (const cls of REAL_CLASSES.benches.route.classes) {
+        const n = rows.filter((x) => x.class === cls.key).length;
+        if (!out.includes(`${cls.key} ${n}`)) bad.push(`${cls.key}: the summary does not say ${n}`);
+      }
+      // The posts: at least 20 in each of the three languages (the table's).
+      const l = /语言：中文 (\d+)，日文 (\d+)，英文 (\d+)/.exec(out);
+      if (l === null) bad.push("no language counts");
+      else for (const n of l.slice(1).map(Number)) if (n < 20) bad.push(`a language has ${n} posts, fewer than 20`);
+      return bad;
+    }
+    const shippedBenchViolations = (out: string, rows: Row[]): string[] => [...benchFileViolations(rows), ...benchReportViolations(out, rows)];
+
     it("needs the classes file, written before any item, and it must be the table's classes in order — bench file there or not", () => {
       failsWith("class", (root) => rmSync(join(cal(root), "errand-route.jsonl.classes.txt")), "缺少 errand-route.jsonl.classes.txt");
       const { root, c } = checkout({ without: ["route"] });
@@ -559,21 +620,47 @@ describe("calibrate-errands --check", () => {
     });
 
     it("the shipped route bench passes the check, class by class and language by language", () => {
+      const rows = shippedRows();
       const r = run(join(SERVICE, "..", ".."), "--check");
       expect(r.status, r.out).toBe(0);
-      expect(r.out).toContain("[route] errand-route.jsonl：360 条（留出 180）");
-      for (const cls of REAL_CLASSES.benches.route.classes) expect(r.out, cls.key).toContain(`${cls.key} 24`);
-      expect(r.out).toContain("语言：中文 239，日文 65，英文 56");
+      expect(shippedBenchViolations(r.out, rows), r.out).toEqual([]);
+      if (asWritten(rows)) {
+        // The bench as J1 wrote it: its numbers, exactly.
+        expect(r.out).toContain("[route] errand-route.jsonl：360 条（留出 180）");
+        for (const cls of REAL_CLASSES.benches.route.classes) expect(r.out, cls.key).toContain(`${cls.key} 24`);
+        expect(r.out).toContain("语言：中文 239，日文 65，英文 56");
+      }
       // The labels: pending until the controller's second labeller has labelled; then the two files are checked. Either state passes.
       expect(r.out).toMatch(/^\[labels\] (errand-route\.labels-second\.jsonl: missing \(pending\)|两份标注：)/m);
       expect(r.out).toContain("检查通过。");
     });
 
+    it("what the tools legitimately produce is accepted: 25 raw rows of a class while a dispute is replaced, and a four-message window the opening has dropped out of", () => {
+      // The real bench, one held-out `plain_question` disputed and its replacement added and labelled: 361 rows, 25 of that class.
+      const { root, rows } = realCheckout();
+      const k = rows.findIndex((x) => x.class === "plain_question" && x.heldout);
+      secondLabels(root, rows, k);
+      expect(run(root, "--compare").status).toBe(0);
+      const more: Row[] = [...rows, { ...rows[k]!, text: "合成补上的一条：你们周六晚上有空吗？" }];
+      writeRows(root, more);
+      secondLabels(root, more, k);
+      expect(run(root, "--compare").status).toBe(0);
+      const check = run(root, "--check");
+      expect(check.status, check.out).toBe(0);
+      expect(more.filter((x) => x.class === "plain_question")).toHaveLength(25);
+      expect(shippedBenchViolations(check.out, more), check.out).toEqual([]);
+      // A window of four messages from which the opening has dropped out (a thread of five or more): `--check` passes, and the bench is accepted.
+      const other = realCheckout();
+      const j = other.rows.findIndex((x) => x.class === "information_only" && !x.heldout);
+      other.rows[j] = { ...other.rows[j]!, previous: ["合成更早的一条", "合成再早的一条", "合成上一条", "合成这一条之前的一条"] };
+      writeRows(other.root, other.rows);
+      const c2 = run(other.root, "--check");
+      expect(c2.status, c2.out).toBe(0);
+      expect(shippedBenchViolations(c2.out, other.rows), c2.out).toEqual([]);
+    });
+
     it("the shipped route bench: what its labels come to, in each half", () => {
-      type Row = { class: string; heldout: boolean; topic: string; previous: string[]; text: string; next: string; consults: boolean };
-      const rows = readFileSync(join(SERVICE, "calibration", "errand-route.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as Row);
-      // Every history is the window production shows: the opening itself is the first message before the post.
-      for (const x of rows) expect(x.previous[0], x.text).toBe(x.topic);
+      const rows = shippedRows();
       const count = (part: Row[]) => ({
         next: { reply: part.filter((x) => x.next === "reply").length, owner: part.filter((x) => x.next === "owner").length, done: part.filter((x) => x.next === "done").length, circles: part.filter((x) => x.next === "circles").length },
         consults: part.filter((x) => x.consults).length,
@@ -581,16 +668,20 @@ describe("calibrate-errands --check", () => {
       });
       const all = count(rows);
       const held = count(rows.filter((x) => x.heldout));
-      expect(all.next).toEqual({ reply: 169, owner: 37, done: 126, circles: 28 });
-      expect(all.consults).toBe(54);
-      expect(held.next).toEqual({ reply: 84, owner: 20, done: 62, circles: 14 });
-      expect(held.consults).toBe(28);
-      for (const c of REAL_CLASSES.benches.route.classes) {
-        expect(all.byClass[c.key], c.key).toBe(24);
-        expect(held.byClass[c.key], c.key).toBe(12);
+      if (asWritten(rows)) {
+        // The bench as J1 wrote it: what its labels come to, exactly.
+        expect(all.next).toEqual({ reply: 169, owner: 37, done: 126, circles: 28 });
+        expect(all.consults).toBe(54);
+        expect(held.next).toEqual({ reply: 84, owner: 20, done: 62, circles: 14 });
+        expect(held.consults).toBe(28);
+        for (const c of REAL_CLASSES.benches.route.classes) {
+          expect(all.byClass[c.key], c.key).toBe(24);
+          expect(held.byClass[c.key], c.key).toBe(12);
+        }
       }
-      // Every consults is a reply that asks while consulting its owner, an owner outcome, or a repeat that repeats the commitment.
-      for (const x of rows.filter((r) => r.consults)) expect(["reply", "owner", "circles"]).toContain(x.next);
+      // Whatever state the file is in: every class has its 24 rows (more while a dispute of it is being replaced) and each
+      // half at least 12; every history is a window production shows; every `consults` is what the procedure implies.
+      expect(benchFileViolations(rows)).toEqual([]);
     });
 
     it("the shipped route bench: a `circles` post repeats a question or proposal its window asked and answered", () => {
