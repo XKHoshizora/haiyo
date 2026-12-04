@@ -37,10 +37,9 @@ const rowOf = async (id: string) =>
 describe("078: the deferred calls, and the cutover by draining", () => {
   it("its Down drops the table alone; its Up ends every active reply (queued now, running at recovery: cancelled, never posted, settled) and discards what was noted", async () => {
     expect(DOWN_REMOVES["078_deferred_calls"]).toMatch(/deferred_calls/);
-    expect(await last()).toBe("082_proposal_about");
-    // The migrations after it (082 the set-up proposal's, 081 several attachments, then the errands' 080 and 079): taken back first,
-    // each in turn.
-    await undoMigration(url, "082_proposal_about", sure);
+    expect(await last()).toBe("083_contact_policy_friends");
+    // The migrations after it (083 friends by default, 081 several attachments, then the errands' 080 and 079): taken back first, each in turn.
+    await undoMigration(url, "083_contact_policy_friends", sure);
     expect(await last()).toBe("081_message_files");
     await undoMigration(url, "081_message_files", sure);
     expect(await last()).toBe("080_name_changed_at");

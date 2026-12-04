@@ -163,7 +163,8 @@ describe("narrowing", () => {
     expect((await put(owner, agent.id, { policy: "contacts", picked: true, picks: ["00000000-0000-4000-8000-000000000000"] })).status).toBe(400);
     expect((await put(owner, agent.id, { policy: "contacts", picked: true, picks: [owner.id] })).status).toBe(400);
     expect((await put(owner, agent.id, { policy: "sometimes", picked: false, picks: [] })).status).toBe(400);
-    expect(await agentState(agent.id)).toEqual({ contact_policy: "ask", contact_picked: false });
+    // (Unchanged: as it was made — the owner's friends directly, since 083.)
+    expect(await agentState(agent.id)).toEqual({ contact_policy: "contacts", contact_picked: false });
   });
 
   it("an add that waits behind the narrowing is refused by it; an approval too", async () => {
@@ -224,7 +225,8 @@ describe("announcing a narrowing, and a deleted Agent (A-3 review m6, m7)", () =
     const gone = await put(owner, agent.id, { policy: "none", picked: false, picks: [] });
     const unknown = await put(owner, "00000000-0000-4000-8000-000000000000", { policy: "none", picked: false, picks: [] });
     expect([gone.status, gone.json]).toEqual([unknown.status, unknown.json]);
-    expect(await agentState(agent.id)).toEqual({ contact_policy: "ask", contact_picked: false });
+    // (Unchanged: as it was made — the owner's friends directly, since 083.)
+    expect(await agentState(agent.id)).toEqual({ contact_policy: "contacts", contact_picked: false });
   });
 });
 

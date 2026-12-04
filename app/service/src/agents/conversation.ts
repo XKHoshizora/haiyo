@@ -16,7 +16,7 @@ import { insertMessage, MESSAGE_COLUMNS, toStored, type MessageBody, type Messag
 import { MESSAGE_TEXT_MAX } from "../messages/send.ts";
 import { exactTs, lockRoom } from "../memory/write.ts";
 import { placeOf } from "../social/place.ts";
-import { reach } from "../social/reach.ts";
+import { DEFAULT_CONTACT_POLICY, reach } from "../social/reach.ts";
 import { cleanModelText, hasVisibleText } from "../schemas.ts";
 import { addressRanges, codeRanges, mentionsAtSend } from "./mentions.ts";
 import { mayPropose, parseProposalBlock, storeProposal } from "./persona.ts";
@@ -138,8 +138,8 @@ export async function createAgent(
     `insert into agents (principal_id, intro, field, persona, persona_version, reply_mode, group_mentions, reasoning,
                          model_source, site_model_id, provider_id, provider_model, chain_budget_micro, owner_appellation,
                          proactive, proactive_level, memory, memory_ask, shared_notes, whisper_elsewhere, web_search,
-                         others_reasoning, proactive_reasoning)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23) returning created_at`,
+                         others_reasoning, proactive_reasoning, contact_policy, contact_picked)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, false) returning created_at`,
     [
       id,
       input.intro,
@@ -161,6 +161,8 @@ export async function createAgent(
       input.webSearch ?? true,
       input.othersReasoning ?? "none",
       input.proactiveReasoning ?? "none",
+      // Who may add it: the owner's friends directly, no picks (the column's default since 083, written here so neither can drift).
+      DEFAULT_CONTACT_POLICY,
     ],
   );
   const conversation = await t.query<{ id: string }>("insert into conversations (type, creator_id) values ('agent', $1) returning id", [ownerId]);

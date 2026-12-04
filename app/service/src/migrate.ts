@@ -26,9 +26,8 @@ export async function runMigrations(databaseUrl: string, opts: { quiet?: boolean
 /**
  * What a migration's Down removes, in words an operator can weigh before running it (`migrate:down` prints it). Declared for the
  * migrations a deploy may have to take back (ring 1a's three, 074 to 076, deploy together, and 073 under them; 077 and 078, the
- * limits redesign's; 079 and 080, the errands'; 081, several attachments in one message's; and 082, the set-up proposal's 称呼 and
- * 关于你); for any other the operator is told to
- * read the file's Down.
+ * limits redesign's; 079 and 080, the errands'; 081, several attachments in one message's; 082, the set-up proposal's 称呼 and
+ * 关于你; and 083, friends by default); for any other the operator is told to read the file's Down.
  */
 export const DOWN_REMOVES: Readonly<Record<string, string>> = {
   "073_others_columns_and_social_skeleton":
@@ -51,6 +50,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "081's Down drops agent_runs.attachment_coverage (every coverage line: which of an album's files a reply's model looked at, so the asker is no longer told), messages.client_fingerprint (every retry fingerprint: a repeated send key then returns the stored message whatever the retry carries, as before), the table attachment_expiries (every expiry tombstone: a send naming a swept upload is told not_yours instead of expired), and the function message_file_names with its index (search by any file of a message; 007's index for the first file stays). No message changes. Never undo it while messages with several attachments exist: the code before 081's release cannot read them (README, Deployment). It must be undone before 080 can be.",
   "082_proposal_about":
     "082's Down drops persona_proposals.appellation and persona_proposals.about (the 称呼 and the 关于你 list each proposal of the set-up named: an open card then offers neither, and its 确认 sets neither; what was confirmed already stays in the Agent's 怎么称呼你 and its owner's notes), persona_proposals.kept_appellation and persona_proposals.not_kept (what a confirmed card says of the 称呼 kept from the profile and of the items not written: the card then says neither) and agent_runs.confirms (a reply queued as its owner confirmed a proposal runs as an ordinary reply: no line telling it to say the settings are in effect, and its failure is shown). No other row changes. It must be undone before 081 can be.",
+  "083_contact_policy_friends":
+    "083's Down puts the default of agents.contact_policy back to `ask` (「需要我同意」): an Agent made after it waits for its owner's consent again. It drops agent_contacts.approval_owed (every mark that a person the owner removed, narrowed or barred still needs the owner's yes after their request expired, was withdrawn or declined: such a person is then let in by the policy again). No Agent moves back: every Agent the Up moved from `ask` to `contacts` (「我的好友可以直接添加」), and every one an owner set since, stays where it is, with the accesses its owner's friends gained meanwhile. It must be undone before 081 can be.",
 };
 
 /**

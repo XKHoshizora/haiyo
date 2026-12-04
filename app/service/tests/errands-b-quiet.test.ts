@@ -255,6 +255,11 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     "fix round 4, item 7: the social switch's cleanup says in its first look whether a queued run there serves an errand",
   ],
   [" and r.status = ? and ($2::boolean or r.errand_id is null) returning", " and r.status = ? returning", "fix round 4, item 7: an errand run the cleanup did not look for is left queued"],
+  [
+    ", (not x.with_person and (select pw.owner_id from principals pw where pw.id = x.who) is distinct from (select pk.owner_id from principals pk where pk.id = x.asked) and not exists (select ? from agent_contacts g where g.state = ? and ((g.agent_id = x.asked and g.subject_id = x.who) or (g.agent_id = x.who and g.subject_id = x.asked)))) as ungranted",
+    "",
+    "friends-default review #3: the social write rule also returns whether two owners' Agents have no live grant between them",
+  ],
 ];
 // Integration part 2, seam 7 (measured on the integrated tree, both lanes merged, 2026-11-29): the eight scenarios make exactly 070c83b's
 // statements, locks and shapes with no entry more — lane A's rewordings (A10's `notReport`, A13a's endings select, A13b's `mine`, fix round

@@ -526,7 +526,8 @@ export type AddOutcome =
   | { refused: "not_found" | "is_yours" }
   | { refused: "cooldown"; availableAt: Date };
 
-type Row = { state: ContactState; until: Date | null; end_reason: EndReason | null };
+/** `approval_owed`: the owner's yes is owed since a narrowing, removal or bar (migration 083), whatever became of the request since. */
+type Row = { state: ContactState; until: Date | null; end_reason: EndReason | null; approval_owed: boolean };
 
 /** What a change of one (Agent, subject) pair reads once it holds the locks: who is who, the Agent's facts as they are now, and the row. */
 interface Locked {
@@ -565,7 +566,7 @@ async function lockRow(t: Tx, agentId: string, subjectId: string): Promise<Locke
     [agentId],
   );
   if (!agent.rows[0] || agent.rows[0].deleted) return null;
-  const row = await t.query<Row>("select state, until, end_reason from agent_contacts where agent_id = $1 and subject_id = $2 for update", [agentId, subjectId]);
+  const row = await t.query<Row>("select state, until, end_reason, approval_owed from agent_contacts where agent_id = $1 and subject_id = $2 for update", [agentId, subjectId]);
   return { personId, ownerId: f.owner_id, subjectDeleted: f.subject_deleted, agent: { policy: agent.rows[0].contact_policy, picked: agent.rows[0].contact_picked }, row: row.rows[0] ?? null };
 }
 
@@ -583,7 +584,8 @@ const upsertLive = (t: Tx, agentId: string, subjectId: string, personId: string,
   t.query(
     `insert into agent_contacts (agent_id, subject_id, person_id, state, basis) values ($1, $2, $3, 'live', $4)
      on conflict (agent_id, subject_id) do update
-       set person_id = excluded.person_id, state = 'live', basis = excluded.basis, since = clock_timestamp(), until = null, end_reason = null, barred_by = null`,
+       set person_id = excluded.person_id, state = 'live', basis = excluded.basis, since = clock_timestamp(), until = null, end_reason = null, barred_by = null,
+           approval_owed = false`,
     [agentId, subjectId, personId, basis],
   );
 
@@ -598,7 +600,8 @@ const upsertLive = (t: Tx, agentId: string, subjectId: string, personId: string,
  *   4. the cooldown: the subject itself is the person the owner stopped (a bar the owner set by 停止往来, not a block's) in the
  *      last `cooldownDays`, or a row of any of this person's subjects on this Agent was declined and its `until` is ahead ->
  *      `cooldown` with when it ends (a stop never holds back the person's Agents: theirs becomes a request, by the bar);
- *   5. a bar between the person and the owner, or the subject's own row ended `narrowed`, `removed` or `barred` -> a request;
+ *   5. a bar between the person and the owner, or the subject's own row ended `narrowed`, `removed` or `barred` -> a request,
+ *      which carries `approval_owed`: when it expires, is withdrawn or declined, the next add is a request again, until an approval;
  *   6. `contacts`, the person a friend of the owner and (no picks, or the person is picked) -> `live`, basis `contacts`;
  *   7. otherwise a request, to wait `requestDays`.
  * Dates are the database's `now()`.
@@ -626,7 +629,7 @@ export async function addContact(t: Tx, config: Pick<Config, "social" | "others"
     return { refused: "not_found" };
   }
   let row = locked.row;
-  if (await expireIfLate(t, agentId, subjectId, row)) row = { state: "ended", until: null, end_reason: "expired" };
+  if (await expireIfLate(t, agentId, subjectId, row)) row = { state: "ended", until: null, end_reason: "expired", approval_owed: row!.approval_owed };
   if (row?.state === "live") return { state: "live", conversationId: (await ensureSocial(t, subjectId, agentId)).conversationId };
   if (row?.state === "requested") return { state: "requested", until: row.until!, created: false };
 
@@ -651,10 +654,12 @@ export async function addContact(t: Tx, config: Pick<Config, "social" | "others"
   if (waitUntil) return { refused: "cooldown", availableAt: waitUntil };
 
   const barred = ((await t.query(`select 1 from ${standingBarsSql("$1::uuid", "$2::uuid", "rb")}`, [personId, ownerId])).rowCount ?? 0) > 0;
-  const closed = (r: { state: ContactState; end_reason: EndReason | null } | undefined | null): boolean =>
-    r?.state === "ended" && (r.end_reason === "narrowed" || r.end_reason === "removed" || r.end_reason === "barred");
+  // Ended by a narrowing, a removal or a bar — or ended since with the owner's yes still owed (a request of the subject's after one of
+  // those that expired, was withdrawn or declined: review #4 of lane friends-default).
+  const closed = (r: Row | undefined | null): boolean =>
+    r?.state === "ended" && (r.approval_owed || r.end_reason === "narrowed" || r.end_reason === "removed" || r.end_reason === "barred");
   // The person's own row on this Agent counts for their Agent as well (design §1.2: "an ended row of P on this Agent").
-  const personRow = subjectId === personId ? row : (await t.query<Row>("select state, until, end_reason from agent_contacts where agent_id = $1 and subject_id = $2", [agentId, personId])).rows[0];
+  const personRow = subjectId === personId ? row : (await t.query<Row>("select state, until, end_reason, approval_owed from agent_contacts where agent_id = $1 and subject_id = $2", [agentId, personId])).rows[0];
   const closedBefore = closed(row) || closed(personRow);
   if (!barred && !closedBefore && agent.policy === "contacts" && (await areFriends(t, personId, ownerId))) {
     const picked = !agent.picked || ((await t.query("select 1 from agent_contact_picks where agent_id = $1 and person_id = $2", [agentId, personId])).rowCount ?? 0) > 0;
@@ -663,12 +668,14 @@ export async function addContact(t: Tx, config: Pick<Config, "social" | "others"
       return { state: "live", conversationId: (await ensureSocial(t, subjectId, agentId)).conversationId };
     }
   }
+  // The request replaces the subject's own ending; a yes owed by it (`closed(row)`) is carried on, for whatever becomes of the request.
   const asked = await t.query<{ until: Date }>(
-    `insert into agent_contacts (agent_id, subject_id, person_id, state, until) values ($1, $2, $3, 'requested', now() + make_interval(days => $4))
+    `insert into agent_contacts (agent_id, subject_id, person_id, state, until, approval_owed) values ($1, $2, $3, 'requested', now() + make_interval(days => $4), $5)
      on conflict (agent_id, subject_id) do update
-       set person_id = excluded.person_id, state = 'requested', basis = null, since = now(), until = excluded.until, end_reason = null, barred_by = null
+       set person_id = excluded.person_id, state = 'requested', basis = null, since = now(), until = excluded.until, end_reason = null, barred_by = null,
+           approval_owed = excluded.approval_owed
      returning until`,
-    [agentId, subjectId, personId, config.others.requestDays],
+    [agentId, subjectId, personId, config.others.requestDays, closed(row)],
   );
   return { state: "requested", until: asked.rows[0]!.until, created: true };
 }

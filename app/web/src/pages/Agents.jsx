@@ -404,7 +404,7 @@ function AgentDetail({ agent }) {
             )}
             {tab === "convs" && <Conversations agent={agent} />}
             {tab === "memory" && live && <AgentMemory agent={agent} />}
-            {tab === "others" && othersOn && <AgentOthersTab agent={agent} />}
+            {tab === "others" && othersOn && <AgentOthersTab key={agent.id} agent={agent} />}
           </div>
         </>
       )}

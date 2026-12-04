@@ -463,6 +463,17 @@ this (the service is one instance, deployed by hand): the operator keeps it. Rol
 `/api/site` says `attachmentsPerMessage: 1`, there is no album route (404), and every reader handles the albums already
 stored. Step 0 changes nothing that exists: a one-file message is read, sent and serialised exactly as before.
 
+**Migration 083 (friends by default).** The default of `agents.contact_policy` becomes `contacts` (「我的好友可以直接添加」, no picks;
+`createAgent` writes the same, `DEFAULT_CONTACT_POLICY`), and an Agent on `ask` that nothing tells from 075's default moves to it,
+as its owner's press of that option would (`applyPolicy`): no access ended, none created — a request already waiting, a friend's
+too, still waits for the owner. An `ask` the owner demonstrably wrote keeps: an access ended `narrowed`, `contact_picked` true, or
+saved picks. Any other `ask` cannot be told from the default and moves (the owner accepted it: no real users yet). It also adds
+`agent_contacts.approval_owed`: a person (or their Agent) whose row ended `narrowed`, `removed` or `barred` asks on the next add,
+and that request carries the mark, so if it expires, is withdrawn or declined, the next add asks again; only the owner's approval
+(the row going live) clears it. Its Down puts the default back to `ask` and drops the marks; no Agent moves back. Its number follows 081: **082 is
+taken by lanes not yet merged**, and the runner refuses a migration that sorts before one already applied ("Not run migration
+082 … is preceding already run migration 083"): merge 082 before 083 is deployed anywhere, or renumber 082 above 083 first.
+
 **Several attachments in one message: step 1 and the switch-on checklist.** Step 1 adds the album route
 (`POST /api/conversations/:id/albums`), the send fingerprint on both send routes, the crash-safe upload sweep with its expiry
 tombstones, and uploads at 200 an hour. The fingerprint is held to at once, at either switch: from step 1 a repeated
@@ -3424,7 +3435,8 @@ and the Agent) who speak, and the Agent's owner who watches (role `observer`, sh
 the Agent in their circle by any fragment of a name, among a person's Agents by that person's exact handle, or by its full handle
 (`GET /api/principals/search`; `GET /api/principals/lookup`), or open its profile by id from a group or a share link
 (`GET /api/principals/agent-card/:id`) — finding grants nothing: every way ends in `POST /api/agent-contacts` —, are let in by the owner's one setting (「谁可以添加<Agent 名>」:
-`需要我同意` by default, `我的好友可以直接添加`, `不让别人添加`), and cost the owner at most their one number a day. Every way access
+`我的好友可以直接添加` by default — every friend of the owner is let in at once, anyone else asks —, `需要我同意`, `不让别人添加`; the
+default was `需要我同意` until migration 083, which moved every Agent on it whose owner had not demonstrably chosen it to the new default: the owner's decision of 2026-12-05), and cost the owner at most their one number a day. Every way access
 ends stops the work in flight. Two rings: **1a** (access, the conversation, the numbers, the persona aid), which is what the
 routes below are, and **1b** (what a reply to someone else may be shown of its owner's notes, and the owner's view of it: below,
 What a reply could refer to).

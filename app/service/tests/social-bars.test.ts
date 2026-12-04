@@ -545,6 +545,8 @@ describe("unfriending (Owner decision 2026-11-25: just unfriending, as in WeChat
     const noRow = await signUp(app, "unfno");
     const yAsk = await newAgent(owner, "unfyask");
     const yFriends = await newAgent(owner, "unfyfr");
+    // (需要我同意 set by hand: a new Agent is on 「我的好友可以直接添加」 since 083.)
+    await policy(yAsk.id, "ask");
     await policy(yFriends.id, "contacts");
     for (const f of [viaFriends, approved, noRow]) await befriend(app, owner, f);
     await add(approved, yAsk.id);
