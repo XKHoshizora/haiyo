@@ -425,20 +425,55 @@ const NOT_ON_INTERFACE =
 const MEDIA_WORDS = /image|vision|pdf|audio|video|file|attachment|图片|文件/i;
 /** Statuses whose meaning is their own, whatever their body says: a key refused, a timeout, too many requests. */
 const OWN_MEANING: ReadonlySet<number> = new Set([401, 403, 408, 429]);
+/** The code the measured Responses refusal carries beside its `error.type: "model_not_supported"` (2026-12-04). */
+const MEASURED_CODE = "2020";
+/** Words that reject something. */
+const REJECTING = String.raw`not supported|does not support|doesn't support|unsupported|not allowed|not available|not enabled|cannot|can't|invalid|不支持|不可用|无效`;
+/**
+ * Words rejecting an optional field (`NAMES`), within one sentence: "This model does not support tools", "tool_choice is
+ * not supported". A body refusing by its words that says so is about the field, not the model; one that merely names
+ * the field ("Tools are available on Chat") is not.
+ */
+const FIELD_REJECTED: readonly RegExp[] = Object.values(NAMES).map(
+  (name) => new RegExp(String.raw`(?:${REJECTING})[^.。!！\n]{0,60}?(?:${name.source})|(?:${name.source})[^.。!！\n]{0,60}?(?:${REJECTING})`, "i"),
+);
+/** What comes just before an occurrence of a plain-word model id that names the model: "model m", "模型：vision", "model `m`". */
+const MODEL_BEFORE = /(?:model|模型)\s*[:：]?\s*["'`“‘「]?$/i;
+const OPENING = new Set(['"', "'", "`", "“", "‘", "「", "(", "（", "["]);
+const CLOSING = new Set(['"', "'", "`", "”", "’", "」", ")", "）", "]"]);
+const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** What an upstream refusal is, when it is one: by its structured code, or by its text (`text`: the message as read, the model id taken out). */
-type InterfaceRefusal = { status: number; by: "code" } | { status: number; by: "text"; text: string };
+/**
+ * `message` with the occurrences of `model` that name the model taken out: whole ids only (not inside a longer word or
+ * id); and when the id is a plain word ("m", "vision") that the message may use as a word, only where it is quoted or
+ * follows "model" / "模型" — so "vision input" keeps its media word.
+ */
+function withoutModel(message: string, model: string): string {
+  if (model === "") return message;
+  const plain = /^\p{L}+$/u.test(model);
+  const whole = new RegExp(String.raw`(?<![\p{L}\p{N}_.\-])${escapeRegExp(model)}(?![\p{L}\p{N}_\-]|\.[\p{L}\p{N}])`, "gu");
+  return message.replace(whole, (found: string, at: number) => {
+    const names =
+      !plain || MODEL_BEFORE.test(message.slice(Math.max(0, at - 12), at)) || (OPENING.has(message[at - 1] ?? "") && CLOSING.has(message[at + found.length] ?? ""));
+    return names ? "" : found;
+  });
+}
+
+/** What an upstream refusal is, when it is one: by its structured code, or by its text. */
+type InterfaceRefusal = { status: number; by: "code" | "text" };
 
 const record = (v: unknown): Record<string, unknown> | undefined => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined);
 
 /**
  * `interfaceRefusal`'s reading (§7), looking through causes for the upstream's answer:
- * 1. on a 4xx but 401, 403, 408 and 429, structured first: `error.code`, `code` or `error.type` one of `REFUSAL_CODES`
- *    (the measured bodies carry it in `error.type`; one with `code: "2020"` beside it), or Anthropic's `not_found_error`
- *    whose message starts `model:` → by code; any other `error.code` / `code` (non-empty) → not;
- * 2. a body with no code, on 400, 404 or 422: its message (`error.message`, `message`, a string `error`, or a body that is
- *    not JSON and not HTML), its first `REFUSAL_CHARS`, with the model id taken out, matching `NOT_ON_INTERFACE` and
- *    neither `TOO_LONG` nor `MEDIA_WORDS` → by text.
+ * 1. on a 4xx but 401, 403, 408 and 429, structured first: `error.code` or `code` one of `REFUSAL_CODES` → by code;
+ *    `error.type` one of them with no code beside it, or `model_not_supported` beside the measured `MEASURED_CODE` (both
+ *    measured bodies carry it there) → by code; any other `error.code` / `code` (non-empty) → not; Anthropic's
+ *    `not_found_error` → by code when its message starts `model:`, else not;
+ * 2. a body with no code, on 400, 404 or 422: its message (`error.message`, `message`, a string `error`, a body that is
+ *    a JSON string, or a body that is not JSON and not HTML), whole, with the occurrences naming the model taken out
+ *    (`withoutModel`), matching `NOT_ON_INTERFACE` and neither `TOO_LONG` nor `MEDIA_WORDS`, and not rejecting an optional
+ *    field (`FIELD_REJECTED`: that is the field's refusal, handled as always) → by text.
  * Only read here; nothing of the body is kept.
  */
 function refusalOf(err: unknown, model: string): InterfaceRefusal | null {
@@ -453,29 +488,37 @@ function refusalOf(err: unknown, model: string): InterfaceRefusal | null {
   }
   const status = answer?.statusCode;
   if (answer === undefined || status === undefined || status < 400 || status >= 500 || OWN_MEANING.has(status)) return null;
-  const raw = (answer.responseBody ?? "").slice(0, REFUSAL_CHARS);
-  let parsed: Record<string, unknown> | undefined;
+  const raw = answer.responseBody ?? "";
+  let decoded: unknown;
   let isJson = false;
   try {
-    parsed = record(JSON.parse(answer.responseBody ?? ""));
+    decoded = JSON.parse(raw);
     isJson = true;
   } catch {
     // not JSON: read as text below
   }
+  const parsed = record(decoded);
   const error = record(parsed?.error);
   const codes = [error?.code, parsed?.code].flatMap((c) => ((typeof c === "string" && c !== "") || typeof c === "number" ? [String(c)] : []));
   const type = typeof error?.type === "string" ? error.type : undefined;
-  if ([...codes, type].some((c) => c !== undefined && REFUSAL_CODES.has(c))) return { status, by: "code" };
-  if (type === "not_found_error" && typeof error?.message === "string" && error.message.startsWith("model:")) return { status, by: "code" };
-  if (codes.length > 0 || (status !== 400 && status !== 404 && status !== 422)) return null;
+  if (codes.some((c) => REFUSAL_CODES.has(c))) return { status, by: "code" };
+  if (type !== undefined && REFUSAL_CODES.has(type) && (codes.length === 0 || (type === "model_not_supported" && codes.join() === MEASURED_CODE))) {
+    return { status, by: "code" };
+  }
+  if (codes.length > 0) return null;
+  if (type === "not_found_error") return typeof error?.message === "string" && error.message.startsWith("model:") ? { status, by: "code" } : null;
+  if (status !== 400 && status !== 404 && status !== 422) return null;
   const message = isJson
-    ? [error?.message, parsed?.message, parsed?.error].find((m): m is string => typeof m === "string")
+    ? typeof decoded === "string"
+      ? decoded
+      : [error?.message, parsed?.message, parsed?.error].find((m): m is string => typeof m === "string")
     : /^\s*</.test(raw)
       ? undefined
       : raw;
   if (message === undefined) return null;
-  const text = model === "" ? message.slice(0, REFUSAL_CHARS) : message.slice(0, REFUSAL_CHARS).split(model).join("");
-  return NOT_ON_INTERFACE.test(text) && !TOO_LONG.test(text) && !MEDIA_WORDS.test(text) ? { status, by: "text", text } : null;
+  const text = withoutModel(message, model);
+  const refused = NOT_ON_INTERFACE.test(text) && !TOO_LONG.test(text) && !MEDIA_WORDS.test(text) && !FIELD_REJECTED.some((words) => words.test(text));
+  return refused ? { status, by: "text" } : null;
 }
 
 /**
@@ -843,8 +886,8 @@ const sendsReplay = (call: ModelCall, sent: readonly OptionalField[], lowered: b
  * `thinking_exhausted`, with the usage it reported, instead of finishing.
  *
  * Before anything else, an upstream that does not serve the model on this interface (`interfaceRefusal`) ends the call
- * `model_refused` at once, after that one request: nothing is lowered, left out or remembered — but a refusal read only
- * from its words that names an optional field (`NAMES`) is about that field, and handled as it always was.
+ * `model_refused` at once, after that one request: nothing is lowered, left out or remembered — but words rejecting an
+ * optional field (`FIELD_REJECTED`) are about that field, and handled as they always were.
  *
  * Next, a request that sent an earlier reply's tool use in its own form (`sendsReplay`) and was answered 400 or
  * 422 before anything came back is made once more with that replay lowered (`replay_lowered`, counted by the caller):
@@ -886,13 +929,10 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
         }
         return;
       } catch (err) {
-        // A permanent refusal of the model on this interface is thrown at once: no lowering, no field drop (§7). A body
-        // that only by its words refuses and names an optional field (sent now or left out after an earlier refusal) is
-        // about that field, and handled as always.
+        // A permanent refusal of the model on this interface is thrown at once: no lowering, no field drop (§7). One rule,
+        // `refusalOf`: words rejecting an optional field are that field's refusal, handled as always.
         const refusal = call.signal.aborted ? null : refusalOf(err, call.model);
-        if (refusal !== null && (refusal.by === "code" || !Object.values(NAMES).some((name) => name.test(refusal.text)))) {
-          throw new ModelError("model_refused", refusal.status);
-        }
+        if (refusal !== null) throw new ModelError("model_refused", refusal.status);
         if (native && !started && !call.signal.aborted && rejected(err)) {
           lowered = true;
           yield { type: "replay_lowered" };
