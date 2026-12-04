@@ -651,6 +651,10 @@ function checkBench(bench, spec, classes, p, handles) {
     const shapeOk = Object.keys(spec.item).every((k) => Object.hasOwn(v, k))
     if (bench === 'route' && shapeOk) {
       if (v.previous.length < 1 || v.previous.length > 4) errors.push(err(RULE.shape, `${at}：previous 是这条消息之前的最后几条消息，要 1 到 4 条，这里 ${v.previous.length} 条`))
+      // The window production shows (route.ts `previousOf`): the thread's messages from its opening on, the last four — so
+      // while the thread has fewer than five messages before the post the opening is the first of them. A window that does
+      // not start with it belongs to a thread of five messages or more, and then it is full (four).
+      else if (v.previous[0] !== v.topic && v.previous.length < 4) errors.push(err(RULE.shape, `${at}：previous 是生产里看到的窗口（route.ts 的 previousOf）：线程不到五条时第一条就是开场白 topic，这里第一条不是 topic，窗口也不满四条`))
       // The label procedure, as the class table states it: the labels this class may carry, and what each implies of the other.
       const c = spec.classes.find((x) => x.key === index.get(v.class))
       if (c?.labels) {

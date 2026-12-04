@@ -71,7 +71,8 @@ function goodBench(name: keyof Classes["benches"], c: Classes): Item[] {
           class: cls,
           heldout,
           topic: `合成开场${i}`,
-          previous: [`合成上一条${i}`],
+          // The window production shows (route.ts `previousOf`): the opening itself, then the message before the post.
+          previous: [`合成开场${i}`, `合成上一条${i}`],
           text: cls === "mixed_languages" ? `合成这一条${i} mixed メモ` : `合成这一条${i}`,
           ...routeLabels(b.classes.find((x) => x.key === cls)!, j),
         });
@@ -493,6 +494,13 @@ describe("calibrate-errands --check", () => {
       const { root, c } = checkout();
       routeWith(root, c, 0, (i) => ({ ...i, previous: [`${String(i.topic)}`, "二", "三", "四"] }));
       expect(run(root, "--check").status).toBe(0);
+      // The window production shows (route.ts `previousOf`): while the thread has fewer than five messages before the post, the
+      // opening is the first of them — a window that does not start with it belongs to a thread of five messages or more.
+      failsWith("shape", (root, c) => routeWith(root, c, 0, (i) => ({ ...i, previous: ["一", "二"] })), "第一条就是开场白 topic");
+      const longer = checkout();
+      routeWith(longer.root, longer.c, 1, (i) => ({ ...i, previous: ["一", "二", "三", "四"] }));
+      const ok = run(longer.root, "--check");
+      expect(ok.status, ok.out).toBe(0);
     });
 
     it("the posts are in Chinese, Japanese and English; a `mixed_languages` item mixes", () => {
@@ -524,8 +532,10 @@ describe("calibrate-errands --check", () => {
     });
 
     it("the shipped route bench: what its labels come to, in each half", () => {
-      type Row = { class: string; heldout: boolean; next: string; consults: boolean };
+      type Row = { class: string; heldout: boolean; topic: string; previous: string[]; text: string; next: string; consults: boolean };
       const rows = readFileSync(join(SERVICE, "calibration", "errand-route.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as Row);
+      // Every history is the window production shows: the opening itself is the first message before the post.
+      for (const x of rows) expect(x.previous[0], x.text).toBe(x.topic);
       const count = (part: Row[]) => ({
         next: { reply: part.filter((x) => x.next === "reply").length, owner: part.filter((x) => x.next === "owner").length, done: part.filter((x) => x.next === "done").length, circles: part.filter((x) => x.next === "circles").length },
         consults: part.filter((x) => x.consults).length,
@@ -1582,7 +1592,7 @@ describe("calibrate-errands --procedure, --labels, --compare", () => {
           class: cls.key,
           heldout: j % 2 === 1,
           topic: `合成开场${k}x${j}`,
-          previous: [`合成上一条${k}x${j}`, `合成再上一条${k}x${j}`],
+          previous: [`合成开场${k}x${j}`, `合成上一条${k}x${j}`, `合成再上一条${k}x${j}`],
           text: cls.key === "mixed_languages" ? `合成这一条${k}x${j} mixed メモ` : `合成这一条${k}x${j}`,
           ...routeLabels(cls, j),
         });
@@ -1823,7 +1833,14 @@ describe("calibrate-errands --measure route", () => {
         const part = heldout ? over.held : over.tuning;
         const given = part === undefined ? undefined : part[`${cls.key}#${j}`] !== undefined ? part[`${cls.key}#${j}`] : part[cls.key];
         const scores = given === undefined ? byTruth(truth.next, truth.consults) : given;
-        out.push({ class: cls.key, heldout, topic: `合成开场${k}-${j}`, previous: [`合成上一条${k}-${j}`], text: `合成这一条${k}-${j}${tags(scores)}`, ...truth });
+        out.push({
+          class: cls.key,
+          heldout,
+          topic: `合成开场${k}-${j}`,
+          previous: [`合成开场${k}-${j}`, `合成上一条${k}-${j}`],
+          text: `合成这一条${k}-${j}${tags(scores)}`,
+          ...truth,
+        });
       }
     });
     return out;
