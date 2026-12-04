@@ -13,6 +13,7 @@ import { formatSize } from "../data/viewmodel.js";
 import { retryHopeless } from "../data/uploadErrors.js";
 import { Smile, Image, Paperclip, AtSign, X, FileText } from "../icons.js";
 import { useCoarsePointer } from "../ui/pointer.js";
+import { useComposerKeyboard } from "../ui/composerKeyboard.js";
 import "../styles/staging.css";
 
 const EMOJI = {
@@ -119,6 +120,9 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
   const drag = useRef(null);
   const unsaved = useRef(null);
   const disabled = Boolean(block);
+  // The on-screen keyboard (ui/composerKeyboard.js): the opening tap focuses this one field where the keyboard will not cover it, and the shell keeps its
+  // top while its height follows the visible part. Every focus the composer gives itself is `preventScroll`: the keyboard never scrolls the page.
+  useComposerKeyboard(inputRef, rootRef, { enabled: !disabled, resetKey: conv.id });
   // What the service would store, and whether it would take it: something visible, at most TEXT_LIMIT characters.
   const body = messageText(text);
   const length = [...body].length;
@@ -201,14 +205,14 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
       removals: [],
     });
     caretAfter.current = shift + refill.text.length;
-    inputRef.current?.focus();
+    inputRef.current?.focus({ preventScroll: true });
   }, [refill?.n]);
   // A message chosen to reply to here puts the caret in the box (not a quote found again on coming back to the conversation).
   const quoted = useRef({ convId: conv.id, seq: quoteSeq });
   useEffect(() => {
     const was = quoted.current;
     quoted.current = { convId: conv.id, seq: quoteSeq };
-    if (was.convId === conv.id && quoteSeq !== null && quoteSeq !== was.seq) inputRef.current?.focus();
+    if (was.convId === conv.id && quoteSeq !== null && quoteSeq !== was.seq) inputRef.current?.focus({ preventScroll: true });
   }, [conv.id, quoteSeq]);
   // What the live region says of the chips: what a pick or a drop staged (`said`, the chat's), the line of the staging (more than
   // a message may carry, a refused album given back), and each chip whose upload failed — never on coming back to a conversation.
@@ -294,7 +298,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     const el = inputRef.current;
     selection.current = { start: range.start, end: range.end };
     if (el && typeof document.execCommand === "function") {
-      el.focus();
+      el.focus({ preventScroll: true });
       el.setSelectionRange(range.start, range.end);
       let done = false;
       try {
@@ -307,7 +311,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     const value = current.current.text.slice(0, range.start) + snippet + current.current.text.slice(range.end);
     changed(value);
     caretAfter.current = range.start + snippet.length;
-    requestAnimationFrame(() => inputRef.current?.focus());
+    requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
   };
   const replace = (snippet, range=selection.current) => {
     if(disabled) return;
@@ -327,7 +331,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     insert(prefix, range);
     const cursor=range.start+prefix.length;
     detect(current.current.text,cursor); setEmojiOpen(false);
-    requestAnimationFrame(()=>{inputRef.current?.focus();inputRef.current?.setSelectionRange(cursor,cursor);});
+    requestAnimationFrame(()=>{inputRef.current?.focus({ preventScroll: true });inputRef.current?.setSelectionRange(cursor,cursor);});
   };
   const send = () => {
     if(!canSend) return;
@@ -482,12 +486,12 @@ function StagedChips({ conv, items, inputRef }) {
     const next = focusNext.current;
     if (next === null) return;
     focusNext.current = null;
-    (row.current?.querySelector(`[data-chip="${CSS.escape(next)}"] .staging-remove`) ?? inputRef.current)?.focus();
+    (row.current?.querySelector(`[data-chip="${CSS.escape(next)}"] .staging-remove`) ?? inputRef.current)?.focus({ preventScroll: true });
   });
   const remove = (key) => {
     const next = items[items.findIndex((i) => i.key === key) + 1]?.key ?? null;
     // (After the last chip the row goes with it: the box takes the focus now.)
-    if (next === null) inputRef.current?.focus();
+    if (next === null) inputRef.current?.focus({ preventScroll: true });
     focusNext.current = next;
     actions.unstage(conv.id, key);
   };
