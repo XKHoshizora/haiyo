@@ -572,6 +572,37 @@ export async function loadStep(q: Queryable, o: { errandId: string; revision: nu
   };
 }
 
+/** What `loadExtension` read: X's extension's whole input (D7) — a step's at revision R, and the extension's own instruction apart. */
+export interface ExtensionLoad extends StepLoad {
+  /**
+   * The extension's own instruction: the text of A's messages its `errand_extensions` row names (`call_seqs`, in A's own conversation, A's
+   * own), joined by a line break; null when it names none (a 说 on the vault card: no words of A's).
+   */
+  instruction: string | null;
+}
+
+/**
+ * Milestone 2, R7 (D7, "publish before first use"): X's extension run's input — and NOTHING else. The run is at revision R + 1 (`revision`,
+ * its own `errand_revision`), which nothing has published yet: everything of the errand is read at R (`loadStep` at `revision - 1`: the
+ * opening as displayed, the notes A's committed card lists at R, A's released instructions of revisions 1 to R, this errand's thread
+ * through `upTo`), so a note staged at R + 1 by the extension's pass is not there, nor is the instruction row stored at R + 1. The
+ * extension's own instruction is read apart (`instruction`) from its `errand_extensions` row: the text of A's messages at its call seqs in
+ * A's own conversation (A's own messages only). SQL only, nothing logged; the caller reads it in ONE snapshot with `guardState` at R.
+ */
+export async function loadExtension(q: Queryable, o: { errandId: string; revision: number; conversationId: string; upTo: number; maxWeight: number }): Promise<ExtensionLoad> {
+  const step = await loadStep(q, { ...o, revision: o.revision - 1 });
+  const { rows } = await q.query<{ text: string | null }>(
+    `select (select string_agg(coalesce(m.body ->> 'text', ''), E'\\n' order by m.seq)
+               from messages m
+              where m.conversation_id = e.own_conversation_id and m.seq = any(x.call_seqs) and m.sender_id = e.owner_id) as text
+       from errand_extensions x join errands e on e.id = x.errand_id
+      where x.errand_id = $1 and x.revision = $2`,
+    [o.errandId, o.revision],
+  );
+  const text = rows[0]?.text ?? null;
+  return { ...step, instruction: text === null || text.trim() === "" ? null : text };
+}
+
 /**
  * The opening's input (plan B4a; v2 §3.2): the disclosed set at `revision` (the run's own `errand_revision`); the full instruction (the
  * text of A's messages at the instructions' `call_seqs`, up to that revision); and, on attempt 1 only, the history: walking A's own

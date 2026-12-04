@@ -10,7 +10,8 @@ import { lockPots } from "../metering/wallet.ts";
 import { resolveModel } from "../models/resolve.ts";
 import type { RunEnd } from "../agents/runtime/port.ts";
 import type { Tx } from "../db.ts";
-import { BUILT, type Built, type QueueClamp } from "./basis.ts";
+import { BUILT, extensionsBuilt, type Built, type QueueClamp } from "./basis.ts";
+import { recoverExtension } from "./extension.ts";
 import { unreadInThread, unreportedSpeech } from "./loaders.ts";
 import type { Route, RunEnded } from "./seams.ts";
 import { addDelivery, cardVersion, countMessage, countRoute, endErrand, endOrHalt, isHalted, lineFor, lockErrand, owe, oweFinal, owedKey, queueSummary, queueTurn, requeueOnce, settleErrand, takeOwed } from "./store.ts";
@@ -828,7 +829,8 @@ export async function endCancelled(
  *   `"spent"` → `unavailable` (`lost`);
  * - a `report` its state still admits → `requeueOnce` of its kind; `"spent"` → nothing more is tried, and for the initiator's `final`
  *   the `done` line is delivered;
- * - an `extension` (M2, B10) → nothing here.
+ * - an `extension` → milestone 1: nothing here. Milestone 2, R7 (D9), once extensions are built: on an `open` errand, its `passed` row owed
+ *   again once (`recoverExtension`), the second death `unavailable` (`lost`, X's side).
  * Then what is owed of that Agent in that conversation (`takeOwed`), when nothing was queued above.
  *
  * `clamp` (milestone 2, S0b fix round 2, item C): what every queue here is held to — the caller's override (basis.ts `queueClamp`: the
@@ -964,6 +966,16 @@ export const runEnded = (async (
           queued = r;
           if (lateBehind) await queueTurn(t, e.id, "initiator", "late", clamp);
         }
+        break;
+      }
+      case "extension": {
+        // Milestone 2, R7 (D9): X's extension that ended without its post (lost, refused at its post, interrupted) while its thread is still
+        // open and its row `passed` — the obligation its queueing took is owed again EXACTLY ONCE (extension.ts `recoverExtension`, the one
+        // retry the sweep's recovery shares; `takeOwed` below queues it); its second death ends the thread lost on X's side, as a turn lost
+        // twice does (`lost`, then both finals below). Anything else (not built, not open, the row not `passed`, something still keeping it)
+        // changes nothing here.
+        if (!extensionsBuilt(clamp.built) || e.state !== "open") break;
+        if ((await recoverExtension(t, e, clamp.built!)) === "spent") await lost();
         break;
       }
       default:
