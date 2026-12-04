@@ -2,7 +2,8 @@ import type http from "node:http";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { guardedFetch } from "../src/providers/guard.ts";
 import type { SiblingTable } from "../src/providers/listing-siblings.ts";
-import { createProviderProbe, DETECT_DEADLINE_MS, PROBE_GUARD, type DetectTarget, type Detected } from "../src/providers/probe.ts";
+import { modelHints } from "../src/providers/hints.ts";
+import { createProviderProbe, DETECT_DEADLINE_MS, PROBE_GUARD, type DetectTarget, type Detected, type ProviderCallError } from "../src/providers/probe.ts";
 import { createSlots } from "../src/slots.ts";
 import { protocolStub, type ProtocolStub, type StubHandler } from "./helpers/models.ts";
 
@@ -253,11 +254,13 @@ describe("detect: where the key may go", () => {
     expect(detected.filter((d) => d.protocol !== "anthropic").map((d) => d.result)).toEqual(["present", "present", "present"]);
   });
 
-  it("the listing's origin not among the key's origins: nothing at all is sent, and every interface on that origin is blocked", async () => {
+  it("the listing's origin not among the key's origins: nothing at all is sent; no candidate, so not_detected, and the listing's refusal is handed over", async () => {
     stub.answer(allServed());
-    const detected = await probeWith().detect(at({ keyOrigins: [origin(other)] }));
+    const handed: Array<[string, string]> = [];
+    const detected = await probeWith().detect(at({ keyOrigins: [origin(other)] }), { onListingFailure: (f, address) => void handed.push([f.code, address]) });
     expect(stub.requests).toEqual([]);
-    expect(detected.map((d) => d.result)).toEqual(["blocked", "blocked", "blocked", "blocked"]);
+    expect(detected.map((d) => d.result)).toEqual(["not_detected", "not_detected", "not_detected", "not_detected"]);
+    expect(handed).toEqual([["address_not_allowed", `${origin(stub)}/v1`]]);
   });
 
   it("without keyOrigins, the key goes only to the typed origins: the main address and the overrides", async () => {
@@ -404,5 +407,55 @@ describe("detect: one deadline", () => {
     const detected = await probeWith().detect(at(), { signal: AbortSignal.timeout(200) });
     expect(performance.now() - started).toBeLessThan(500);
     expect(detected.map((d) => d.result)).toEqual(["not_detected", "not_detected", "not_detected", "not_detected"]);
+  });
+});
+
+describe("detect: the review's findings (fix round 1)", () => {
+  it("a model that declares the interface is its candidate whatever its name says: a declared Chat alias with audio in its name is asked", async () => {
+    expect(modelHints("my-audio-alias").chat).toBe(false);
+    stub.answer(allServed(list({ ...gateway("my-audio-alias", "custom"), supported_endpoint_types: ["openai"] })));
+    await probeWith().detect(at());
+    expect(stub.requests.find((r) => r.path === "/v1/chat/completions")?.body.model).toBe("my-audio-alias");
+  });
+
+  it("no declaration of P: a model of P's native family is a candidate even when it declares another interface", async () => {
+    stub.answer(allServed(list({ ...gateway("claude-3-5-haiku-20241022", "anthropic"), supported_endpoint_types: ["openai"] })));
+    await probeWith().detect(at());
+    expect(stub.requests.find((r) => r.path === "/v1/messages")?.body.model).toBe("claude-3-5-haiku-20241022");
+  });
+
+  it("no candidate is not_detected before anything else: an override the key may not go to, with an empty listing, is not blocked", async () => {
+    stub.answer(byRoute({ "GET /v1/models": (res) => send(res, 200, list()) }));
+    const detected = await probeWith().detect(at({ overrides: { anthropic: `${origin(other)}/v1` }, keyOrigins: [origin(stub)] }));
+    expect(detected.find((d) => d.protocol === "anthropic")).toEqual({ protocol: "anthropic", result: "not_detected" });
+    expect(other.requests).toEqual([]);
+  });
+
+  it("the probes wait for a free slot of the guard within the deadline: with one slot, all four are still asked and answered", async () => {
+    stub.answer(allServed());
+    const one = createProviderProbe(guardedFetch({ ...PROBE_GUARD, calls: createSlots(1), allowInsecureLocal: true }), NO_SIBLINGS);
+    const detected = await one.detect(at());
+    expect(detected.map((d) => d.result)).toEqual(["present", "present", "present", "present"]);
+    expect(posts()).toHaveLength(4);
+  });
+
+  it("a listing that failed is handed over with its status, for the listing address (401, a guard refusal); a listing that answered hands nothing", async () => {
+    stub.answer(byRoute({ "GET /v1/models": (res) => send(res, 401, { error: { message: "bad key" } }) }));
+    const handed: Array<[string, number | undefined, string]> = [];
+    const onListingFailure = (f: ProviderCallError, address: string) => void handed.push([f.code, f.upstreamStatus, address]);
+    const detected = await probeWith().detect(at(), { onListingFailure });
+    expect(detected.map((d) => d.result)).toEqual(["not_detected", "not_detected", "not_detected", "not_detected"]);
+    expect(handed).toEqual([["provider_rejected", 401, `${origin(stub)}/v1`]]);
+
+    handed.length = 0;
+    const strict = createProviderProbe(guardedFetch({ ...PROBE_GUARD, calls: createSlots(8) }), NO_SIBLINGS);
+    await strict.detect({ baseUrl: "https://10.0.0.5", baseAsTyped: false, apiKey: KEY }, { onListingFailure });
+    expect(handed).toEqual([["address_not_allowed", undefined, "https://10.0.0.5/v1"]]);
+
+    handed.length = 0;
+    stub.reset();
+    stub.answer(allServed());
+    await probeWith().detect(at(), { onListingFailure });
+    expect(handed).toEqual([]);
   });
 });
