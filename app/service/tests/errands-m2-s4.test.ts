@@ -5,7 +5,9 @@ import type { Config } from "../src/config.ts";
 import type { Db, Tx } from "../src/db.ts";
 import type { Built } from "../src/errands/basis.ts";
 import { bumpCard, cardPushKey, deliver, markCardPush, ownerCardOf, type DeliverDeps } from "../src/errands/deliver.ts";
-import { acceptExtension, type ExtensionDeps } from "../src/errands/extension.ts";
+import type { ExtensionDeps } from "../src/errands/extension.ts";
+// (R7x, finding 2: the post compares the run's own basis; these hand-made runs record it as an admission would, just before the post.)
+import { acceptAdmitted as acceptExtension } from "./helpers/extension-basis.ts";
 import { NAMED_QUESTION } from "../src/errands/judge.ts";
 import { extensionPass, type NotesDeps } from "../src/errands/notes.ts";
 import { answerVault, endThread, type PostDeps } from "../src/errands/opening.ts";

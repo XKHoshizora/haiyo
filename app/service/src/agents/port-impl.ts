@@ -109,6 +109,7 @@ import { lockAgent, lockAgentsOf, type AgentRow } from "./store.ts";
 import type { ErrandsDeps, RouteChecks } from "../errands/seams.ts";
 import { basisHash, clampForbids, clampForbidsSql, clampParams, effectiveTurns, extensionsBuilt, queueClamp, type Built } from "../errands/basis.ts";
 import { bumpCard } from "../errands/deliver.ts";
+import { recoverExtension } from "../errands/extension.ts";
 import { closingLine, closingOf, endCancelled, fuseMet, pastLifetime, takeFinals, settleAtPost, type NextAdmissible, oweUnread, reportEnded, reportsBuilt, runEnded, type CancelledRun, type ThreadTurns } from "../errands/engine.ts";
 import { exactTs } from "../memory/write.ts";
 import { guardHit, guardState, reveals, type GuardItem } from "../errands/guard.ts";
@@ -700,6 +701,31 @@ async function errandAfterEnd(
       if (moved % 2 === 1) {
         const again = await requeueOnce(t, errand.id, "initiator", "step", { ...clamp, free: true });
         return again === "deferred" || again === "spent" ? null : { errandId: errand.id, queued: again };
+      }
+    }
+    // R7x, finding 2 (D6): X's extension whose post found its basis moved (errands/extension.ts `acceptExtension`: the record of the snapshot
+    // its input was read in is not revision R's state under the post's locks) — regenerated EXACTLY as a step's above: counted per attempt
+    // over the extension's runs at its revision, odd → owed again free (`recoverExtension` free: its one retry untouched) and queued; even →
+    // the engine's rules (`runEnded`: the one retry, then lost).
+    if (
+      extensionsBuilt(built) &&
+      state.errand_step === "extension" &&
+      side === "initiator" &&
+      end.status === "cancelled" &&
+      end.error === "notes_changed" &&
+      errand.state === "open" &&
+      errand.conversationId !== null
+    ) {
+      const ends = await t.query<{ error: string | null }>(
+        "select error from agent_runs where errand_id = $1 and errand_step = 'extension' and errand_revision = $2 and status not in ('queued', 'running') order by created_at desc, id desc",
+        [errand.id, state.errand_revision],
+      );
+      const chain = ends.rows.findIndex((r) => r.error !== "notes_changed");
+      const moved = chain === -1 ? ends.rows.length : chain;
+      if (moved % 2 === 1) {
+        if ((await recoverExtension(t, errand, built!, { free: true })) !== "restored") return null;
+        const again = await takeOwed(t, { agentId: errand.initiatorId, conversationId: errand.conversationId }, clamp);
+        return again === null ? null : { errandId: errand.id, queued: again };
       }
     }
     // Milestone 2 (R1, R5; D12): X's final and late reports — and across owners, Y's — go by obligation once built (engine.ts

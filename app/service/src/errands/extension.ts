@@ -115,7 +115,7 @@ export interface ExtensionDeps extends GuardDeps {
   built?: Built;
 }
 
-type PostOutcome = "posted" | "refused" | "private" | "moved" | "ended";
+type PostOutcome = "posted" | "refused" | "private" | "moved" | "regenerate" | "ended";
 
 /** The post's locks, in basis.ts's order (pair locks → S → both Agents → contacts → the errand → A's and X's memory locks): S and the errand. */
 async function lockPost(t: Tx, head: ErrandRow): Promise<{ s: string | null; e: ErrandRow | null }> {
@@ -151,8 +151,23 @@ const SETTLE_RAISED = `with settled as (
      owed as (delete from errand_owed o using settled where o.errand_id = settled.id and o.kind not in ('final', 'late'))
      select id from settled`;
 
-const markRun = (t: Tx, runId: string, reason: "access_ended" | "errand_ended") =>
+const markRun = (t: Tx, runId: string, reason: "access_ended" | "errand_ended" | "notes_changed") =>
   t.query("update agent_runs set interrupted = coalesce(interrupted, $2) where id = $1", [runId, reason]);
+
+/**
+ * R7x, finding 2 (D6, as a step's post: agents/conversation.ts `errandRefusal`): under the post's locks, whether what the run WROTE its text
+ * against — the record of the snapshot its input was read in (`agent_runs.errand_basis`, written with its admission) — is no longer the
+ * guard state of revision R as it stands now (a listed note deleted or edited, a permission withdrawn, an item released or added while the
+ * text was written; a run with no record is moved too). Moved → the run marked `notes_changed`: nothing is posted, and its end regenerates
+ * it as a step's (port-impl.ts `errandAfterEnd`: free once, then the one retry, then lost). Two statements.
+ */
+async function basisMoved(t: Tx, runId: string, errandId: string, revision: number): Promise<boolean> {
+  const admitted = await t.query<{ basis: string | null }>("select errand_basis as basis from agent_runs where id = $1", [runId]);
+  const wrote = admitted.rows[0]?.basis ?? null;
+  if (wrote !== null && basisHash(await guardState(t, errandId, revision)) === wrote) return false;
+  await markRun(t, runId, "notes_changed");
+  return true;
+}
 
 /**
  * The extension's text could not pass its privacy checks (fix round 1, #3; D2's pre-emption: privacy is an ending at a post): in ONE
@@ -161,19 +176,27 @@ const markRun = (t: Tx, runId: string, reason: "access_ended" | "errand_ended") 
  * `peer_stopped` (never the privacy reason; deliver.ts `closeOpenedErrand`); the run marked. So the refusal is recorded before the run ends
  * — a crash after it loses nothing — and the `passed` row never wedges the thread (the next ask finds no open thread to extend).
  */
-async function endForPrivacy(deps: ExtensionDeps, head: ErrandRow, runId: string, revision: number, cause: "hit" | "judge", built: Built): Promise<void> {
+async function endForPrivacy(deps: ExtensionDeps, head: ErrandRow, runId: string, revision: number, cause: "hit" | "judge", built: Built): Promise<"private" | "refused"> {
   const ended = await deps.db.tx(async (t) => {
     const { s, e } = await lockPost(t, head);
     if (!e || e.state !== "open" || s === null || e.conversationId !== s || e.revision !== revision || !(await stillRunning(t, runId, e, s, revision))) return null;
+    // R7x, finding 2 (D6, as a step's post: a moved basis comes before its checks' verdict): what the run wrote against is gone → no ending
+    // here; the run is marked `notes_changed` and regenerated from the state as it is now.
+    if (await basisMoved(t, runId, e.id, revision)) return "moved" as const;
     await markRun(t, runId, "errand_ended");
     const out = cause === "hit" ? await endErrand(t, e.id, "private") : await endErrand(t, e.id, "unavailable", { cause: "judge" });
     await closeOpenedErrand(t, e.id, { line: "peer_stopped", built });
     return { ended: out };
   });
-  if (ended === null) return;
+  if (ended === null) return "private";
+  if (ended === "moved") {
+    deps.log.info({ metric: "errand_extension", outcome: "regenerate" }, "an errand's extension was posted or refused");
+    return "refused";
+  }
   deps.log.info({ metric: "errand_extension", outcome: cause === "hit" ? "private" : "privacy_spent" }, "an errand's extension could not pass its privacy checks");
   await republishCards(deps, head.id);
   deps.afterCommit?.(head.id, { ended: ended.ended });
+  return "private";
 }
 
 /**
@@ -187,7 +210,9 @@ async function endForPrivacy(deps: ExtensionDeps, head: ErrandRow, runId: string
  *     locks): the errand still `open` at R in S, the run still running, not interrupted; then, as every post of the thread (fix round 1, #2
  *     and #5; agents/conversation.ts `errandRefusal`): a switch off (`ERRANDS.enabled`, `SOCIAL.enabled`, `crossOwner` for a cross-owner
  *     thread) → ended `unavailable (switch)`, X's way to Y closed (`reach`) → ended `declined` (`endClosed`), the run marked
- *     `access_ended`; the far fuse (D3; the clock read after every lock) — 72 hours since `opened_at`, or either side's fuse at
+ *     `access_ended`; the basis the run wrote its text against (`errand_basis`) no longer revision R's as it stands (R7x, finding 2;
+ *     `basisMoved`, also checked before a privacy ending) → nothing posted, the run marked `notes_changed` and regenerated as a step's
+ *     (port-impl.ts `errandAfterEnd`) → `refused`; the far fuse (D3; the clock read after every lock) — 72 hours since `opened_at`, or either side's fuse at
  *     `turnsPerSide` → settled with its `fuse`, A and B reading `fuse_hours` / `fuse_turns`, the run marked — each with both finals owed
  *     (`closeOpenedErrand`) → `refused`, nothing posted. The snapshot's record (`basisHash`) still what was checked (a difference → the
  *     checks once more from the new state; a second → `refused`); then the row `posted` with the revision raised to R + 1, its count and X's
@@ -216,14 +241,10 @@ export async function acceptExtension(deps: ExtensionDeps, runId: string, cleane
     const snapshot = await guardState(deps.db, head.id, revision);
     if (guardHit(cleanedText, snapshot.items)) {
       deps.log.info({ metric: "errand_guard", at: "extension" }, "an errand's text met the verbatim guard");
-      await endForPrivacy(deps, head, runId, revision, "hit", built);
-      return "private";
+      return endForPrivacy(deps, head, runId, revision, "hit", built);
     }
     const checked = (await reveals(deps, head, cleanedText, revision, { items: snapshot.items })).verdict;
-    if (checked !== "clean") {
-      await endForPrivacy(deps, head, runId, revision, checked === "hit" ? "hit" : "judge", built);
-      return "private";
-    }
+    if (checked !== "clean") return endForPrivacy(deps, head, runId, revision, checked === "hit" ? "hit" : "judge", built);
     const basis = basisHash(snapshot);
     const out = await deps.db.tx(async (t): Promise<PostOutcome> => {
       queued = null;
@@ -245,6 +266,9 @@ export async function acceptExtension(deps: ExtensionDeps, runId: string, cleane
         await closeOpenedErrand(t, e.id, { line: null, built });
         return "ended";
       }
+      // R7x, finding 2 (D6): the basis the run wrote its text against, compared with revision R's as it stands under these locks — moved →
+      // nothing posted, the run marked `notes_changed` and regenerated as a step is (before the fuse, as a step's post decides it).
+      if (await basisMoved(t, runId, e.id, revision)) return "regenerate";
       // Fix round 1, #5: the far fuse (D3), the clock read after every lock — no extension is posted past it; the thread settles by it.
       const fuse: Fuse | null =
         e.openedAt !== null && e.openedAt.getTime() + E.lifetimeHours * 3_600_000 <= Date.now()
@@ -293,6 +317,7 @@ export async function acceptExtension(deps: ExtensionDeps, runId: string, cleane
     });
     if (out === "moved") continue;
     deps.log.info({ metric: "errand_extension", outcome: out }, "an errand's extension was posted or refused");
+    if (out === "regenerate") return "refused";
     if (out === "ended") {
       await republishCards(deps, head.id);
       deps.afterCommit?.(head.id, { ended: ended as EndedRuns | null });
@@ -329,8 +354,15 @@ export const EXTENSION_RETRY = "errand-extension-retry:";
  * is `spent`: the caller ends the thread so that both owners see it (`endLostExtension`) — never an obligation and an ending both, never
  * neither. `live` while something keeps it (owed, or a run queued or running); `none` for anything else (no such row, not `passed`, the
  * thread not open, extensions not built — then not one statement). Two statements at most, three when restored.
+ * `o.free` (R7x, finding 2: a moved basis's regeneration, port-impl.ts `errandAfterEnd`, as a step's `requeueOnce` free): owed again
+ * without the retry — its mark neither read nor written; never `spent`.
  */
-export async function recoverExtension(t: Tx, e: Pick<ErrandRow, "id" | "state" | "revision" | "initiatorId">, built: Built): Promise<"none" | "live" | "restored" | "spent"> {
+export async function recoverExtension(
+  t: Tx,
+  e: Pick<ErrandRow, "id" | "state" | "revision" | "initiatorId">,
+  built: Built,
+  o: { free?: boolean } = {},
+): Promise<"none" | "live" | "restored" | "spent"> {
   if (!extensionsBuilt(built) || e.state !== "open") return "none";
   const revision = e.revision + 1;
   const { rows } = await t.query<{ state: string; kept: boolean }>(
@@ -344,8 +376,10 @@ export async function recoverExtension(t: Tx, e: Pick<ErrandRow, "id" | "state" 
   const x = rows[0];
   if (!x || x.state !== "passed") return "none";
   if (x.kept) return "live";
-  const retry = await t.query("insert into errand_marks (key) values ($1) on conflict (key) do nothing", [extensionRetryKey(e.id, revision)]);
-  if ((retry.rowCount ?? 0) === 0) return "spent";
+  if (o.free !== true) {
+    const retry = await t.query("insert into errand_marks (key) values ($1) on conflict (key) do nothing", [extensionRetryKey(e.id, revision)]);
+    if ((retry.rowCount ?? 0) === 0) return "spent";
+  }
   await t.query("insert into errand_owed (errand_id, side, kind, revision) values ($1, 'initiator', 'extension', $2) on conflict do nothing", [e.id, revision]);
   return "restored";
 }

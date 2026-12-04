@@ -8,7 +8,9 @@ import type { Db, Tx } from "../src/db.ts";
 import { createAskTool } from "../src/errands/ask.ts";
 import type { Built } from "../src/errands/basis.ts";
 import { cardPushKey, deliver, errandWireOf, ownerCardOf, vaultOfferPrefix } from "../src/errands/deliver.ts";
-import { acceptExtension, type ExtensionDeps } from "../src/errands/extension.ts";
+import type { ExtensionDeps } from "../src/errands/extension.ts";
+// (R7x, finding 2: the post compares the run's own basis; these hand-made runs record it as an admission would, just before the post.)
+import { acceptAdmitted as acceptExtension } from "./helpers/extension-basis.ts";
 import { INTENT_QUESTION } from "../src/errands/judge.ts";
 import { askerAdmissible, stepCovered, stopByLimit, summaryPress } from "../src/errands/limits.ts";
 import { endThread } from "../src/errands/opening.ts";

@@ -9,7 +9,7 @@ import { lockConversation } from "../src/conversations/store.ts";
 import type { Built, QueueClamp } from "../src/errands/basis.ts";
 import { deliver, ownerCardOf } from "../src/errands/deliver.ts";
 import { runEnded } from "../src/errands/engine.ts";
-import { createAcceptExtension } from "../src/errands/extension.ts";
+import { createAcceptExtension, extensionRetryKey } from "../src/errands/extension.ts";
 import { loadExtension } from "../src/errands/loaders.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
 import { addDelivery, addExtension, passExtension, readErrand, readExtension, takeOwed } from "../src/errands/store.ts";
@@ -369,12 +369,76 @@ describe("R7 fix round 1 (errm2-R7-review-codex.md)", () => {
 
   // ---- Real, in lane S's files (written needs 1, 2, 5 and 6 of the fix round): shown here, registered expected-fail until lane S lands them.
 
-  test.fails("finding 2 (need, extension.ts): a listed note A deletes while the extension's text is written is never posted to Y", async () => {
+  test("finding 2: a listed note A deletes while the extension's text is written is never posted to Y — the run is regenerated free, as a step's", async () => {
     const r = await extensionReady("moved");
-    const w = rig(LIFTED, { beforeCall: async () => void (await db.query("delete from owner_notes where owner_id = $1 and text = $2", [r.a.id, ALWAYS.listed])) });
-    w.gateway.reply(`我主人说：${ALWAYS.listed}。`).reply(`我主人说：${ALWAYS.listed}。`);
-    await w.worker.runOnce();
+    let calls = 0;
+    const w = rig(LIFTED, {
+      beforeCall: async () => {
+        if (calls++ === 0) await db.query("delete from owner_notes where owner_id = $1 and text = $2", [r.a.id, ALWAYS.listed]);
+      },
+    });
+    w.gateway.reply(`我主人说：${ALWAYS.listed}。`).reply("我主人补充一下：五月二号到六号他都有空。");
+    expect(await w.worker.runOnce()).toBe(true);
     expect((await xMessages(r.s, r.x)).join("")).not.toContain(ALWAYS.listed);
+    // (R7x: nothing posted, no ending — the run marked `notes_changed` and owed again FREE: queued at R + 1, its one retry untouched.)
+    expect(await extensionRuns(r.errand.id)).toEqual([
+      { status: "cancelled", error: "notes_changed" },
+      { status: "queued", error: null },
+    ]);
+    expect((await readErrand(db, r.errand.id))!).toMatchObject({ state: "open", revision: 1 });
+    expect((await readExtension(db, r.errand.id, 2))!.state).toBe("passed");
+    expect((await db.query("select 1 from errand_marks where key = $1", [extensionRetryKey(r.errand.id, 2)])).rowCount).toBe(0);
+    // The regeneration reads the state as it is now and posts.
+    expect(await w.worker.runOnce()).toBe(true);
+    expect(await xMessages(r.s, r.x)).toEqual([ALWAYS.opening, "我主人补充一下：五月二号到六号他都有空。"]);
+    expect((await readErrand(db, r.errand.id))!.revision).toBe(2);
+    await dropQueued(r.errand.id);
+  });
+
+  test("finding 2: a moved basis comes before the privacy checks' ending, as at a step's post — regenerated, the thread still open", async () => {
+    const r = await extensionReady("movedhit");
+    let calls = 0;
+    const w = rig(LIFTED, {
+      beforeCall: async () => {
+        if (calls++ === 0) await db.query("delete from owner_notes where owner_id = $1 and text = $2", [r.a.id, ALWAYS.listed]);
+      },
+    });
+    w.gateway.reply(`我主人说：${NEVER.vault}。`).reply("我主人补充一下：五月二号到六号他都有空。");
+    expect(await w.worker.runOnce()).toBe(true);
+    expect(await xMessages(r.s, r.x)).toEqual([ALWAYS.opening]);
+    expect((await readErrand(db, r.errand.id))!.state).toBe("open");
+    expect(await extensionRuns(r.errand.id)).toEqual([
+      { status: "cancelled", error: "notes_changed" },
+      { status: "queued", error: null },
+    ]);
+    await dropQueued(r.errand.id);
+  });
+
+  test("finding 2: the regeneration's own moved basis is a lost attempt — the one retry (`recoverExtension`), then its own free regeneration", async () => {
+    const r = await extensionReady("moved2");
+    let calls = 0;
+    const w = rig(LIFTED, {
+      beforeCall: async () => {
+        calls++;
+        if (calls === 1) await db.query("delete from owner_notes where owner_id = $1 and text = $2", [r.a.id, ALWAYS.listed]);
+        // (A vault note of A's typed meanwhile: an unreleased item more, so the basis moves again.)
+        if (calls === 2) await db.query("insert into owner_notes (owner_id, text, vault) values ($1, $2, true)", [r.a.id, "新加的保险箱笔记"]);
+      },
+    });
+    w.gateway.reply("第一次").reply("第二次").reply("第三次");
+    expect(await w.worker.runOnce()).toBe(true);
+    expect(await w.worker.runOnce()).toBe(true);
+    // Run 1: free; run 2 (its regeneration, moved again): the engine's rule — the one retry spent, owed and queued again; nothing posted.
+    expect(await extensionRuns(r.errand.id)).toEqual([
+      { status: "cancelled", error: "notes_changed" },
+      { status: "cancelled", error: "notes_changed" },
+      { status: "queued", error: null },
+    ]);
+    expect((await db.query("select 1 from errand_marks where key = $1", [extensionRetryKey(r.errand.id, 2)])).rowCount).toBe(1);
+    expect(await xMessages(r.s, r.x)).toEqual([ALWAYS.opening]);
+    expect(await w.worker.runOnce()).toBe(true);
+    expect(await xMessages(r.s, r.x)).toEqual([ALWAYS.opening, "第三次"]);
+    await dropQueued(r.errand.id);
   });
 
   test.fails("finding 8 (need, extension.ts): `reveals` that cannot run is no privacy hit — the thread ends unavailable and A reads `privacy_spent`", async () => {
