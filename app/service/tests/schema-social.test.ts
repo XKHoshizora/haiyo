@@ -170,6 +170,10 @@ describe("073: others' columns and the social skeleton", () => {
       const later = /alter table agent_contacts add column barred_by[^;]*;/.exec(readFileSync(new URL("../migrations/075_agent_social_access.sql", import.meta.url), "utf8"));
       expect(later).not.toBeNull();
       await client.query(later![0]);
+      // (And 083's `agent_contacts.approval_owed`, the same way.)
+      const owed = /alter table agent_contacts add column approval_owed[^;]*;/.exec(readFileSync(new URL("../migrations/083_contact_policy_friends.sql", import.meta.url), "utf8"));
+      expect(owed).not.toBeNull();
+      await client.query(owed![0]);
       expect(await rows()).toEqual(old);
       expect(await shape()).toEqual(before);
       // 074 (lane B) dropped 020's default of 20 points: it is whatever the live database has, which 073 does not touch.
