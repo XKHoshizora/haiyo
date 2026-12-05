@@ -136,7 +136,7 @@ command stops and says so.
 `DATABASE_URL`, `APP_ORIGIN`, `AUTH_SECRET` (>= 32 chars), `BLOB_DIR`, `PORT` (default 3000, also when set empty: an empty
 value is never port 0),
 `PROVIDER_KEY_SECRET` (**required**, >= 32 chars: encrypts users' provider API keys at rest; the service refuses to start without it, and changing it makes stored keys unreadable:
-every call with such a key — a reply, a persona draft, a provider's test, model list and refresh — is then `provider_rejected`, as a key
+every call with such a key — a reply, a persona draft, a provider's test, model list, refresh and detection — is then `provider_rejected`, as a key
 the provider refused, and the log says why, until its owner saves the key again with `PATCH`; keep the secret with the database backups),
 `SITE_MODELS` (the models the site offers: a JSON array, default none; each entry has `id`, `label`, `tier` `free`|`paid`, `protocol`
 `openai_chat`|`openai_responses`|`anthropic`|`gemini`, `baseUrl` (a provider's `baseUrl` rule, Model providers: `https`, no
@@ -313,7 +313,7 @@ registration's and a reset request's success answer takes at least (see those ro
 configuration, and only tests change it. So is `allowInsecureLocal` (default off; no variable can turn it on): with it,
 providers and the judgement model may also be reached at loopback addresses, and over plain `http:` there, so tests can
 stand up a local stub.
-`Deps.providerProbe` is how the provider test, model list and refresh routes reach a provider (default: through the address guard).
+`Deps.providerProbe` is how the provider test, model list, refresh and detection routes reach a provider (default: through the address guard; a probe without `listEntries` or `detect`, as a test's stub may be, is read through its `listModels` names and detects nothing).
 `Deps.models` is how the service talks to a language model (default: the model gateway, see Calling a model); tests
 inject a scripted one (`scriptedGateway()` in `tests/helpers/models.ts`). `agentWorker: false` (tests only) turns the
 reply worker's background loop off: replies then run only when the test calls `app.agentWorker.runOnce()` (claims the
@@ -479,6 +479,43 @@ answered as before). It ships with `ATTACHMENTS_PER_MESSAGE` unset (1), where th
    answers 409, and a step-1 tab gives its draft back after asking the sender's lookup whether its send was stored.
 Retiring the album's compatibility field `attachment` is not part of this list: only by a recorded decision, no earlier than
 30 days after switch-on and after the web ships a version check (design 2026-12-01 §3).
+
+**The provider-interfaces migration (`083_provider_endpoints.sql`; one provider, several interfaces): stop first.** Stop the
+instance and its workers before it runs, and start them on the new code after it. The code from before it cannot run on
+the new schema (it reads `providers.protocol`, which is gone), and the new code cannot run on the old one. The migration
+keeps no shape for the old code. What its Up does (`tests/migration-083-provider-endpoints.test.ts`):
+- It adds the table `provider_endpoints` (a provider's interfaces, Model providers) and, on `providers`, `base_as_typed`,
+  `key_origins`, `listing` and `listing_rev`; and `agent_runs.route` (the route a run was admitted on, Run; null for every
+  earlier run). Then it drops `providers.protocol`.
+- Every provider keeps exactly its interface and the URL it was called at, byte for byte, with no own address: it gets
+  one interface, its old protocol, and a main address that gives that interface its old URL (`legacyMainAddress`,
+  `src/providers/interfaces.ts`, which the SQL mirrors). An old URL that ends in its protocol's version, when what is left
+  names no version, gives what is left (`…/team//v1` gives `…/team/`); else an old URL that names a version gives itself;
+  else (it was typed with `#`) it gives itself, used as typed. The last statement checks every provider and raises if
+  one would not keep its URL; then nothing is applied (one transaction).
+- The key's origins are the origin of the old URL.
+- Every model gets `interface: <old protocol>` and `interfaceBy: "migration"`: a pin that holds only while the provider
+  has one interface. A `tools` a model held becomes what was learned on that interface (`learned.<old protocol>.tools`).
+- Token ratios are re-keyed from `provider:<id>:<model>` to `provider:<id>:<old protocol>:<model>` (Metering), also on
+  replies queued or running; every value is checked to have moved.
+
+So every existing provider, and every Agent on it, is called as before: the same interface at the same URL. What differs
+from the start: the Provider view (no `protocol`; `baseUrl` is the main address; `endpoints`), what is learned of tools is
+kept apart from the owner's `tools` (Model providers, Models), an edit that moves a live Agent needs `confirm`, and an
+Anthropic-only or Gemini-only provider whose own model list is not offered no longer gets sibling or catalogue names.
+
+Taking it back: `node dist/cli.js migrate:down --name 083_provider_endpoints --i-understand-this-deletes-data
+--in-production`, with the instance and its workers stopped. It must be undone before 081. Its Down puts every provider
+back to one protocol and one URL: its first interface (in `ENDPOINT_ORDER`) at the URL it is called at now (its own
+address, else the one the main address gives; an address used as typed is stored without its `#`, as before). It moves
+what was learned of tools on that interface back to `tools` (the owner's own `tools` wins), takes the new keys off every
+model, gives that interface's ratios their old keys and deletes the other interfaces' ratios. It **refuses**, and undoes
+nothing, while a provider has more than one interface, an interface has an own address other than the one the main
+address gives, or a model has an interface its owner chose, sources, or something learned on an interface other than
+its provider's first. To undo anyway, run it with `PGOPTIONS='-c app.provider_endpoints_force=on'`; then these are lost
+for good: the other interfaces, every per-model choice, every declaration, the listing snapshot, what was learned on
+other interfaces, and the recorded routes of runs (a run its model's interface refused can no longer be told from one
+whose model was switched since). `DOWN_REMOVES` (`src/migrate.ts`) says the same when the command prints it.
 
 **Rehearse before the deploy**, against the site's database, from where the take-back would be run:
 `node dist/cli.js migrate:down --name 076_others_reasoning` with NO confirmation flag must print what 076's Down removes and
@@ -655,12 +692,14 @@ too — and holds the reply worker's loop until the truncate has ended; the hub'
 ### Errors
 
 Every error body is `{"error": "<snake_case_code>"}`, sometimes with details next to it: strings (`reason`,
-`resetsAt`), or — the one exception — for `provider_in_use` the list `agents`. Shared codes, by status:
+`resetsAt`), or — the exceptions — for `provider_in_use` the list `agents` and for `route_change` the list `changes`
+(Model providers, Destination changes are confirmed). Shared codes, by status:
 
 | Status | `error` | Meaning |
 |---|---|---|
 | 400 | `invalid_request` | Malformed or not acceptable input (also 414 for an over-long path parameter, 415 for an unsupported content type) |
-| 400 | `address_not_allowed` | A call to a provider refused by the address guard: not `https`, credentials in the URL, or an address that is not public (see Model providers) |
+| 400 | `address_not_allowed` | A call to a provider refused by the address guard: not `https`, credentials in the URL, or an address that is not public; or on an origin the provider's saved key was not entered for (see Model providers) |
+| 400 | `key_required` | An edit of a provider without `apiKey` after which its main address or an interface's address is on an origin the saved key was not entered for: send the key again (Model providers) |
 | 400 | `context_too_small` | A run's error (not an HTTP answer there): the model's context, less its output limit and the system text (the persona), cannot hold your newest message, or 200 tokens of it; no call was made. Not retryable: shorten the persona, choose a lower reasoning level (at a level the output limit includes its thinking allowance, so a long persona on a small-context model can fail so where `none` works) or a model with a larger context. As an HTTP answer only from `POST /api/agents/draft-persona`, when the model's context cannot hold the draft's instruction and data |
 | 401 | `unauthenticated` | No valid session (or a WebSocket ticket that is unknown, used or expired) |
 | 402 | `no_quota` | A site-model call cannot start: nothing is left to pay for it (see Metering). `reason` `free_and_balance` (a free-tier model: today's free allowance and the balance are both used up; `resetsAt`, the next midnight in `SITE_TIMEZONE`, ISO instant) or `balance` (a paid-tier model: no balance) |
@@ -675,6 +714,9 @@ Every error body is `{"error": "<snake_case_code>"}`, sometimes with details nex
 | 409 | `busy_run` | Retrying while a reply of that Agent is already queued or running |
 | 409 | `nothing_to_retry` | Retrying a failure nothing of which is left to answer: each of its calls refused since, or a later reply took it on (the web closes the failure quietly) |
 | 409 | `model_gone` | Retrying while the Agent's model is not there to call (its `modelUsable` is false); also a run's error (Run): its model was not there to call, so no call was made |
+| 409 | `model_refused` | Retrying a reply whose model the provider refused on the interface it was called through, while the Agent's model is still called the same way (Run); also a run's error, and 502 from `POST /api/agents/draft-persona`: the provider does not serve that model on that interface (Calling a model, Failures) |
+| 409 | `route_change` | A provider edit or refresh that would change where a live Agent's next turn goes, sent without `"confirm": true`; `changes` lists them (Model providers). Nothing was written |
+| 409 | `listing_stale` | Applying a provider's model list with a `listingRev` that is not the stored one, or one read at addresses the provider no longer has; also a list or refresh that an address edit overtook. List again (Model providers) |
 | 409 | `stale_proposal` | Confirming or discarding a persona proposal that can no longer be acted on: confirmed already, discarded (confirming), superseded by a newer one, or made against a persona that has changed since (see Persona proposals) |
 | 409 | `provider_in_use` | Deleting a provider that Agents still use; `agents: [{"id", "name"}]` names them |
 | 409 | `proactive_unavailable` | Turning an Agent's `proactive` on (`"proactive": true` on `POST /api/agents` or `PATCH /api/agents/:id`) while the site has no judgement model (`JUDGE` unset; `GET /api/models` says `proactiveAvailable: false`). Nothing is changed. Turning it off, and every other field, are never refused for this |
@@ -689,7 +731,7 @@ Every error body is `{"error": "<snake_case_code>"}`, sometimes with details nex
 Feature codes (`handle_taken`, `invalid_invite`, `already_member`, `request_not_pending`, Better Auth's
 `invalid_email_or_password`, …) are listed with their routes. Three belong to several attachments in one message (design
 2026-12-01 §4.4; Messages, `POST /api/conversations/:id/albums`): 400 `attachment_unavailable` with
-`ids: [{"id", "state": "sent" | "expired" | "not_yours"}]` (the second exception to string details), 409 `albums_unavailable`
+`ids: [{"id", "state": "sent" | "expired" | "not_yours"}]` (another exception to string details), 409 `albums_unavailable`
 (the album route while the site allows one file a message), and 409 `client_txn_reused` — a repeated `clientTxn` whose
 message you can no longer read, or whose request differs from the one it was stored for (both send routes). An album as a run's newest message (design §6.2): its speaker, every
 file's label and its whole caption must fit, or the run ends `context_too_small` as above. Every route can also answer 400, 403 (cross-site),
@@ -718,7 +760,7 @@ ones the route then refuses. Over a limit: 429 `rate_limited`. Only
 | `POST /api/agents`, `PATCH`, `DELETE` + `POST …/pause`, `…/resume` + `PUT …/avatar` + `PUT`, `DELETE …/appellations/:principalId` + `POST …/proposals/:proposalId/confirm`, `…/discard` of `/api/agents/:id`, `POST /api/conversations/:id/topic` | 30 together | principal |
 | `POST /api/agents/draft-persona` | 5 (a budget of its own); besides, it is one of the model calls you may have running at once (`AGENT_MAX_CONCURRENT_RUNS`, replies, drafts and memory calls together: over it 429; a draft and a reply starting at the same moment may briefly exceed it by one) | principal |
 | `POST /api/providers`, `PATCH` + `DELETE /api/providers/:id` | 20 together | principal |
-| `POST /api/providers/:id/test` + `POST /api/providers/:id/models/list` + `POST /api/providers/:id/models/refresh` (they call the provider; a test with a model calls that model once) | 10 together | principal |
+| `POST /api/providers/:id/test` + `POST /api/providers/:id/models/list` + `POST /api/providers/:id/models/refresh` + `POST /api/providers/detect` + `POST /api/providers/:id/detect` (they call the provider; a test with a model calls that model once) | 10 together | principal |
 | `POST /api/friend-requests` | 20 | principal |
 | `PUT` + `DELETE /api/blocks/:principalId` | 20 together | principal |
 | `POST /api/conversations` | 10 | principal |
@@ -993,8 +1035,9 @@ principals, as for people; a changed avatar, or a handle its owner's rename chan
 "always" | "mention", "groupMentions": "members" | "owner", "chainBudget", "proactive", "proactiveLevel": "less" | "normal" | "more", "operatorDisabled": boolean, "othersReasoning", "proactiveReasoning", "memory", "memoryAsk", "sharedNotes", "whisperElsewhere", "webSearch"?, "ownerAppellation": string | null, "appellations": [{"principalId", "kind": "human" | "agent", "handle", "name", "appellation"}], "reasoning": "none" | "low" | "medium" | "high" |
 "xhigh" | "max", "model": {"source": "site", "id"} | {"source": "provider", "providerId", "model"} | null, "modelUsable", "paused",
 "deleted", "conversationId", "createdAt"}`. `conversationId` is the Agent's dedicated conversation. `modelUsable` is
-false when its model is not there to call any more — taken off its provider's list, or a site model the site no longer
-offers — and with no model chosen: its replies then fail `model_gone`, and none of its failed replies can be retried
+false when its model is not there to call any more — taken off its provider's list, unavailable there (no interface of
+its provider can call it: Model providers, Which interface a model is called through), or a site model the site no
+longer offers — and with no model chosen: its replies then fail `model_gone`, and none of its failed replies can be retried
 (`retryable`, Run), until you choose another (the web: the tag 模型不可用, the action 换一个模型, and 这个模型不可用，换一个模型。 where a sentence is needed). It is not offered for a reply
 nobody asked for meanwhile (Proactive replies). `groupMentions` says
 who may call the Agent with `@` in a group it is in: `members` (any member, and other Agents there) or `owner` (you
@@ -1085,8 +1128,9 @@ save the Agent to keep it.
   `context_too_small` when the model's context, less its output limit and the instruction, cannot hold the data; 429
   `rate_limited` when you already have `AGENT_MAX_CONCURRENT_RUNS` (4) model calls running (replies, drafts and memory
   calls together); 502 `provider_unavailable` when the model cannot be called (a site model whose key variable is unset); 502
-  `provider_rejected` when your provider's saved key cannot be opened (Model providers: save it again).
-- The call failing: 502 `provider_rejected` / `provider_unavailable` / `thinking_exhausted`, 400
+  `provider_rejected` when your provider's saved key cannot be opened (Model providers: save it again); 400
+  `address_not_allowed` when the model's interface address is on an origin the saved key was not entered for.
+- The call failing: 502 `provider_rejected` / `provider_unavailable` / `thinking_exhausted` / `model_refused`, 400
   `address_not_allowed`, charged as a failed reply is (only what the upstream reported). An answer with nothing usable in it is 502 `provider_unavailable`. After
   its deadline — `AGENT_RUN_TIMEOUT_MS`, but at most `HTTP_CONNECTION_TIMEOUT_MS` less 10 s, so it answers before the
   server closes the idle connection (110 s with the defaults) — the call is ended: what it had written is the answer
@@ -1272,8 +1316,8 @@ passing either, whatever had come: its model was reached and was still working, 
 wait as long again, and its owner's provider may bill each attempt's thinking — the failure is shown at once, with 重试.
 An answer that finished with nothing in it (a content refusal, only
 thinking, a persona block cut at the limit, a group reply that was only its mark) is the provider's answer and is not
-retried; nor is anything else (no money, a model gone, a key or request refused, a context too small, a stop, a pause,
-a delete). Which runs (the table): an ordinary reply in the Agent's own conversation or in a
+retried; nor is anything else (no money, a model gone, a model its interface refused — `model_refused`, Calling a
+model —, a key or request refused, a context too small, a stop, a pause, a delete). Which runs (the table): an ordinary reply in the Agent's own conversation or in a
 group, whoever called it (an Agent's relayed call included) — never a reply nobody asked for (lane `proactive`), a
 told reply (`告诉他们`: its owner has just pressed it; its whisper reads open again and offers 重试; a member's call that
 waited behind it gets its own reply as it ends), a new Agent's greeting (what its owner wrote while it ran always gets an
@@ -1313,7 +1357,9 @@ reported; retry, or choose a lower reasoning level —, `took_too_long` — the 
 working; a reply of one call is charged only what its upstream reported, so as a rule nothing, and a reply with tools
 what its finished rounds reported and, for the round that was under way, its input as estimated and what it had
 written (Metering); never tried again by itself (Automatic retry); retry, or choose a lower reasoning level —, `model_gone` — the Agent's model is not there to call any more (someone else's call on it is recorded so at once, queuing nothing; your own call queues a reply that ends so as it begins)
-(`modelUsable` false, Agent): no call was made; choose another model —, or
+(`modelUsable` false, Agent): no call was made; choose another model —, `model_refused` — the provider does not serve
+the model on the interface it was called through (Calling a model, Failures); never tried again by itself; choose another
+interface for the model on its provider, tick the interface it is served on, or choose another model —, or
 `busy`: the service's own trouble — the reply could not be started or stored, its attachments could not be read, or
 there was nothing to answer — which costs you nothing; `provider_unavailable` is also what a reply that was under way
 when the service restarted ends with, and one the stale-run sweep released; `rate_limited`: you had started
@@ -1332,13 +1378,21 @@ such a person is dropped and the others are still answered; with none left nothi
 `retryable`: it failed and trying again as it is may work (false
 after `provider_rejected`, `address_not_allowed` and `context_too_small`, while the Agent's model is not there to call —
 `modelUsable` false (Agent): a `model_gone` failure is retryable again once it is, as read now by `GET …/run` and
-`GET …/runs` —, and for every run that did not fail; true
+`GET …/runs` —, after `model_refused` while the Agent's model is still called the same way, and for every run that did
+not fail; true
 after `rate_limited`, which a retry within the same minute meets again as 429). `retryableUntil` (ISO instant): for a
 told reply (`告诉他们`, Whispers) offered `retryable`, the moment that stops — its whisper is a day old then
 (`WHISPERS.elsewhereTtlHours` after it was made, the moment the service's own rule turns): stop offering 重试 at that
 moment yourself, without waiting for a push (the slot is pushed again without it within the sweep's interval; a retry that
 crosses it is refused 409 `stale_whisper`). Only ever on its owner's wire. `resetsAt` (ISO instant): for
 `no_quota` on a free-tier model, the next midnight in `SITE_TIMEZONE`, when the free allowance starts again.
+
+**The route a run was admitted on** (`agent_runs.route`, never on the wire; `routeOf`, `src/models/resolve.ts`): the
+upstream its call went to (a site model's id; or the provider, the interface and that interface's address), the protocol
+and the model's name, written when the run is admitted (`admitRun`). It holds no key. A run that failed `model_refused` is
+`retryable` again once the Agent's model would now be called another way — another model, another interface, or another
+address for that interface — and not while it is the same; a run from before the provider-interfaces migration has no
+route and stays not retryable (Deployment).
 
 **In a group.** What an Agent's replies there show is decided per reader from its **latest run in the group during its
 current stay** (a run covering a message after it last joined; nothing is stored per member). Its owner sees that Run.
@@ -1396,7 +1450,9 @@ current member of that of a conversation that does not exist); 409 `busy_run` wh
 409 `agent_paused` / `agent_deleted`; 409 `model_gone` while the Agent's model is not there to call (`modelUsable` false); 400
 `invalid_request` without `runId`, when the run did not fail, or when the Agent has no model — in a group also when the Agent is
 not in the group now or the run is from an earlier stay; 409 `nothing_to_retry` when a later reply took it on since (it was
-retried, or its calls answered) or no call of it still stands (each blocked, refused by a limit, or a relay from before a halt since): the web closes that failure quietly.
+retried, or its calls answered) or no call of it still stands (each blocked, refused by a limit, or a relay from before a halt since): the web closes that failure quietly;
+409 `model_refused` for a run its model's interface refused, while the Agent's model is still called the same way (The route
+a run was admitted on, above) — `nothing_to_retry` comes before `model_gone` and `model_refused`.
 A reply cancelled by a halt
 (`halted`) or by the Agent's leaving (`agent_removed`) is not retried; 409 `stale_whisper` for a told reply (`告诉他们`) whose
 whisper no longer reads open — declined, expired (a day old included), told, or with no hit left (Whispers: the one rule a told
@@ -2057,10 +2113,11 @@ own push says so (one place does both, whatever ended it; 409 `stale_whisper` st
 that). `告诉他们` is held to what a retry of yours is: 409 `agent_paused`, 400 `invalid_request` (no model), 409
 `busy_run` (a reply of it queued or running there), 429 `rate_limited` (your own replies a minute) — each leaves the
 whisper open, to answer again. `不用` (decline) does nothing more. Vault notes are not involved: hits are messages.
-`tools_off` — a reply found its provider model unable to use tools and the model was marked so
-(Model providers, Models: `tools`): `这个模型不支持查东西，已改为普通聊天。可以在模型设置里重新打开再试。`, in that reply's
+`tools_off` — a reply found its provider model unable to use tools through its interface and the model was marked so
+there, its owner having said nothing of `tools` (Model providers, Models: What was learned):
+`这个模型不支持查东西，已改为普通聊天。可以在模型设置里重新打开再试。`, in that reply's
 conversation after the message it was answering, no button (nothing to answer: it stays open until it expires), once per
-model each time it is turned off; not made when its owner or the Agent is no longer a member there (the model is marked
+model and interface each time it is turned off there; not made when its owner or the Agent is no longer a member there (the model is marked
 all the same). `allowance` — a reminder about your money (Metering, Reminders): in the replying Agent's own conversation
 (after a persona draft, or a reply whose Agent was deleted, the conversation of the Agent you used last), no button, once
 per threshold and site day (`余额用完了。` once each time the balance falls to zero or below).
@@ -2102,8 +2159,12 @@ A provider is a person's own account at a model service, which their Agents can 
 `/api/providers/:id…` route answers the JSON 404 `not_found` byte for byte as for an id that does not exist, and an
 Agent cannot be pointed at their provider (400).
 
-**Provider** (owner only): `{"id", "name", "protocol": "openai_chat" | "openai_responses" | "anthropic" | "gemini",
-"baseUrl", "keyLast4", "models": [{"name", "vision", "pdf", "reasoning", "contextTokens", "reasoningLevels"?, "reportedLevels"?, "tools"?, "reportedTools"?, "audioIn"?, "videoIn"?, "imageOut"?, "videoOut"?, "audioOut"?}]}`.
+**Provider** (owner only): `{"id", "name", "baseUrl", "keyLast4", "endpoints": [{"protocol", "baseUrl", "override"}],
+"models": [{"name", "vision", "pdf", "reasoning", "contextTokens", "reasoningLevels"?, "reportedLevels"?, "tools"?, "reportedTools"?, "audioIn"?, "videoIn"?, "imageOut"?, "videoOut"?, "audioOut"?, "interface"?, "interfaceBy"?, "via"?, "basis"?, "unavailable"?, "declared"?, "learnedTools"?}]}`.
+A provider has no `protocol` of its own any more: it has one to four **interfaces** (Interfaces, below). `baseUrl` is its
+main address as the form shows it; `endpoints` are its interfaces in the order `openai_chat`, `openai_responses`,
+`anthropic`, `gemini` (`ENDPOINT_ORDER`, `src/providers/interfaces.ts`), each with the address it is called at and
+whether that address is its own (`override`).
 
 - **The API key** is sealed when saved (AES-256-GCM, a key derived from `PROVIDER_KEY_SECRET` with HKDF-SHA-256,
   `src/providers/crypto.ts`) and never shown again: no answer, push, error or log line carries it; `keyLast4` is its
@@ -2113,58 +2174,168 @@ Agent cannot be pointed at their provider (400).
   `PROVIDER_KEY_SECRET`) is `provider_rejected`, nothing is sent, and the log says why; the owner saves the key again.
   No provider keys had been stored anywhere before this layout, so no stored data needed migrating (a value in the
   earlier layout, version 1, would read as one that cannot be opened).
-- **`baseUrl`** must be `https:`, without credentials (no `@` before the host), with a plain DNS name or an IP address as
-  host and any port from 1 to 65535. It is stored without query, fragment or trailing slash (`https://API.example.com:443/v1/?x`
-  is `https://api.example.com/v1`), and with an API version: unless a segment of its path already names one (`/v1`,
-  `/v2`, `/v4`, `/v1beta`…: `v`, digits, then letters, the whole segment, anywhere in the path), the protocol's own is
-  appended — `/v1` for the OpenAI protocols and Anthropic, `/v1beta` for Gemini (`https://api.deepseek.com` is
-  `https://api.deepseek.com/v1`; `https://open.bigmodel.cn/api/paas/v4` stays as it is). An address typed with a
-  trailing `#` is stored as typed instead: the `#` taken off, nothing added (`https://api.longcat.chat/openai#` is
-  `https://api.longcat.chat/openai`). One function makes it (`providerBaseUrl`, `src/providers/base-url.ts`); the web
-  form previews the same rule (`storedBaseUrl`, `app/web/src/pages/Providers.jsx`), and both test files hold one table
-  of cases. A provider saved before this rule keeps its address as it was, until its address is edited. Saving checks
-  only that; the address is checked at every call (below).
+- **Every address typed** (the main address, an interface's own address) must be `https:`, without credentials (no `@`
+  before the host), with a plain DNS name or an IP address as host and any port from 1 to 65535. Its query, fragment and
+  trailing slash are dropped and its host lower-cased before the rules below (`https://API.example.com:443/team/?x` is
+  read as `https://api.example.com/team`). Saving checks only that; the address is checked again at every call (below).
+- **The main address** (`providers.base_url`; `rootUrl`, `src/providers/base-url.ts`) is typed once for the whole
+  provider. Typed with a trailing `#`, it is used as typed: the `#` is taken off and nothing else changes
+  (`providers.base_as_typed`). Otherwise a trailing `/` and then one trailing `/v1` or `/v1beta` are taken off, and
+  nothing more: `https://api.example.com/v1` is stored `https://api.example.com`, and `https://api.example.com/team//v1`
+  is stored `https://api.example.com/team/`.
+- **Each interface's address** (`endpoints[].baseUrl`) is its own address when it has one (`override: true`). Otherwise it
+  comes from the main address (`derivedBaseUrl`, `src/providers/interfaces.ts`): the main address as it is when it was
+  typed with `#`, or when a segment of its path names an API version (`/v1`, `/v2`, `/v4`, `/v1beta`…: `v`, digits, then
+  letters, the whole segment, anywhere in the path); else the main address with the interface's own version — `/v1` for
+  the OpenAI interfaces and Anthropic, `/v1beta` for Gemini. So `https://api.example.com` gives
+  `https://api.example.com/v1` to Chat and `https://api.example.com/v1beta` to Gemini, and
+  `https://api.example.com/api/paas/v4` gives itself to every interface. An interface's own address is stored by the
+  rule of one address for one interface (`providerBaseUrl`, `src/providers/base-url.ts`): the interface's version is
+  appended unless a segment names one, and a trailing `#` means as typed. `providerBaseUrl` and the web form's preview
+  (`storedBaseUrl`, `app/web/src/pages/Providers.jsx`) hold one table of cases in their test files.
+- **The `baseUrl` a provider is shown with** (`shownMainAddress`, `src/providers/interfaces.ts`) is the main address so
+  that saving it back unchanged stores the same main address: with a `#` after it when it is used as typed, and only
+  then; with `/v1` after it when it is not used as typed and ends in `/`, `/v1` or `/v1beta` (`rootUrl` takes that `/v1`
+  off again); else as stored.
 - **Models**: at most 100; `name` 1–100 characters, one line, trimmed, unique within the provider; `vision`, `pdf` and
   `reasoning` default to false and `contextTokens` (1 000–2 000 000) to `PROVIDER_DEFAULT_CONTEXT_TOKENS` (default 16 000).
   `reasoningLevels` (optional, only on a model flagged `reasoning`): the thinking levels it supports, 1–5 distinct ones of
   `low`, `medium`, `high`, `xhigh`, `max`, in that order; without it the model takes every level. (Stored with the
-  models, in the provider's `models` JSON: nothing to migrate.) An Agent may use only a listed model, and a
-  reasoning level other than `none` only on a model flagged `reasoning`, and one of its `reasoningLevels` when it lists
-  them (checked when the Agent is created or edited; a run sends the saved level, see Replies). Removing a model from the
-  list, or narrowing its levels, does not change the Agents that use it.
+  models, in the provider's `models` JSON.) An Agent may use only a listed model that one of the provider's interfaces
+  can call (not `unavailable`, below), and a reasoning level other than `none` only on a model flagged `reasoning`, and
+  one of its `reasoningLevels` when it lists them, as the interface it is called through sends them (`sendableLevels`,
+  Calling a model) — checked when the Agent is created or edited, 400 `invalid_request` otherwise; a run sends the saved
+  level, see Replies. Removing a model from the list, or narrowing its levels, does not change the Agents that use it.
+  `interface` (optional): the interface the owner chose for the model (the form's 高级). A body may send a protocol (stored
+  with `interfaceBy: "owner"`), `null` (自动: the choice is cleared) or leave it out (what is stored stays).
+  `interfaceBy` (read only): `"owner"`, or `"migration"` for the pin the provider-interfaces migration gave every model
+  it found (Deployment), which holds only while the provider has one interface. `via` and `basis` (read only): the
+  interface the model is called through now and why (`owner`, `declared`, `family`, `default`: Which interface a model
+  is called through, below); or, instead, `unavailable` (`interface_off` | `address_changed`): no interface can call it.
+  `declared` (read only): for a model with `via`, the declared interfaces it was routed by, when there are any; for an
+  unavailable model, every interface its listings declare. Where a model was listed (`sources`) and what was learned of
+  it per interface (`learned`) are stored and never shown; a body that sends either, or any read-only field, is 400.
   `reportedLevels` (read only, never accepted: a body that has it is 400): the levels the catalogue lists for this model (`modelHints`)
   when it reasons and the catalogue lists the model itself (the name as it is, or without its `-latest` and date — never a name that
   merely starts with a known id: `o1-mini` is not reported `o1`'s levels, see Hints, From the catalogue); absent otherwise. It is read when the provider is shown, not stored, so a model set to every
   level (no `reasoningLevels`) still shows what the catalogue lists for it and can be put back to it, also after a reload.
-  `tools` (optional, a boolean): whether its replies may be offered tools (Agents and runs, Tools in a reply). Absent: not
-  known yet, so they are — every model is given them until it is found unable. The service writes `false` itself the first
-  time a reply finds the model cannot use them (its upstream refused them, or it called them garbled twice), on that model
-  only, and tells you once with a whisper in that reply's conversation (Whispers: kind `tools_off`, the text
-  `这个模型不支持查东西，已改为普通聊天。可以在模型设置里重新打开再试。`, no button); from the next reply on it is
-  offered none and replies as a model without tools always did. You can turn it on again (`true`); if it is again found
-  unable, it is turned off again and you are told again. An edit whose model does not
-  name `tools` keeps what is stored for that name, and a refresh (`…/models/refresh`) never changes it. (So a client
-  names `tools` only where its user changed it, as the web form does: a page read earlier then cannot write the value
-  it read over one found since.)
-  The other half: after a reply in which the model made a tool call that ran, the service stores `true` on a model whose
-  entry says nothing (`markToolsOn`) — once, never over a `false` or a `true` already there, never for a site model, and
-  nobody is told; a reply of a model whose entry says either writes nothing.
-  `tools` on the wire is only ever what is stored. Shown only when the entry says it.
+  `tools` (optional, a boolean): the owner's word on whether its replies may be offered tools (Agents and runs, Tools in
+  a reply). It is only ever what the owner sent; the service never writes it. An edit whose model does not name `tools`
+  keeps what is stored for that name, and a refresh (`…/models/refresh`) never changes it. Once sent it cannot be
+  cleared again, only set to the other value. (So a client names `tools` only where its user changed it, as the web form
+  does.)
+  **What was learned** is kept per interface (`learned.<interface>.tools`, never shown as such). The first time a reply
+  through an interface finds the model cannot use tools (its upstream refused them, or it called them garbled twice), the
+  service stores `false` there (`markToolsOff`), on that model and interface only, unless `false` is there already. It
+  tells you once with a whisper in that reply's conversation (Whispers: kind `tools_off`, the text
+  `这个模型不支持查东西，已改为普通聊天。可以在模型设置里重新打开再试。`, no button) — only when you said nothing of
+  `tools`, since only then does what replies are offered change. After a reply through an interface in which the model
+  made a tool call that ran, the service stores `true` there (`markToolsOn`) — only when neither you nor what was learned
+  there says anything; never for a site model, and nobody is told. The interface written is the one the reply was
+  resolved to when it began, even if an edit has moved the model since.
+  `learnedTools` (read only): what was learned on the model's `via`, when anything was. **Whether a reply is offered
+  tools**: your `tools` when you said it; else what was learned on the interface the reply goes through; else yes, until
+  it is found unable (`toolsOf`, `src/providers/store.ts`). So with your `tools: true` a model stays offered tools even
+  after a reply found them refused, and you are not told again.
   `reportedTools` (read only, never accepted: a body that has it is 400): `true` when the catalogue (below) knows the
   model itself to use tools, present whatever `tools` stores, absent otherwise — the catalogue never says `false`. Like
   `reportedLevels` it is read when the provider is shown and never stored, so an old row has it too and a catalogue
   update reaches the page at once; and because the service never merges it into `tools`, a client that sends back what
-  it read cannot turn the catalogue's word into a stored one, nor undo a failure found since.
-  **Whoever draws the mark for "can use tools" applies this order, in one place**: stored `tools: false` → no; stored
-  `tools: true` → yes; else `reportedTools` → yes; else unknown. (Stored `false`/`true` is your choice or a failure
-  found; stored `true` may also be a success found.) A client sends `tools` only when its owner chose it, never because
-  `reportedTools` was there. Whether a reply is offered tools is as before and does not look at the catalogue: every
-  model whose entry does not say `false`.
+  it read cannot turn the catalogue's word into a stored one. Whether a reply is offered tools never looks at the
+  catalogue. A client sends `tools` only when its owner chose it, never because `reportedTools` or `learnedTools` was
+  there.
   `audioIn`, `videoIn`, `imageOut`, `videoOut`, `audioOut` (read only, never accepted: a body that has one is 400):
   what the catalogue knows the model to take (audio, video) and answer with (images, video, audio), each present only
   as `true` and only for a model the catalogue knows itself (`modelHints`; nothing is guessed from a name's wording).
   Read when the provider is shown, not stored — nothing of them is ever stored, which is why they need no `reported`
   twin. Nothing is done with them yet beyond showing them.
+
+**Interfaces** (`src/providers/interfaces.ts`; design `docs/design/2026-12-04-provider-endpoints.md`). One provider can
+serve several interfaces: `openai_chat` (OpenAI Chat Completions), `openai_responses` (OpenAI Responses), `anthropic`
+(Anthropic Messages) and `gemini` (Gemini API). A provider has one to four of them, one row each in
+`provider_endpoints` (its own address, or null to follow the main address). The owner ticks them; on an edit that does
+not send the set, giving an interface its own address ticks it too. A provider always has at least one.
+
+**Where the saved key may go** (`keyMaySend`, `providers.key_origins`). The key is sent only to the origins it was
+entered for (scheme, host and port). They are set when the provider is created, and on every edit that sends `apiKey`:
+the main address's origin and every interface's address's origin. An edit without `apiKey` after which the main address
+or an interface's address is on another origin is 400 `key_required`, and nothing is written (another path on the same
+origin keeps the key). The check comes before the address guard, and nothing is sent when it refuses:
+- a reply or an owner call (a persona draft, a memory call): the model's interface address when the model is resolved
+  (`resolveModel`), and then every request of the call on the URL it is sent to (the gateway, `ModelCall.keyOrigins`:
+  first round, later rounds, and every retry inside the call);
+- the test, the model list, the refresh and detection: every request on the URL it is sent to (`src/providers/probe.ts`,
+  siblings included); the test with a model checks its interface's address before the call.
+
+A refusal is `address_not_allowed`. Only an entry that is a bare origin counts
+(an entry with a path, credentials, a query, a fragment or spaces allows nothing); a URL with credentials never passes.
+A site model's call carries no origins: its key is the operator's.
+
+**Which interface a model is called through** (`modelRoute`, `src/providers/interfaces.ts`). The first rule that applies
+wins:
+
+1. **The owner's choice**: the model's `interface` with `interfaceBy: "owner"`, when the provider has that interface.
+   The migration's pin (`interfaceBy: "migration"`) counts only while the provider has one interface; once a second is
+   ticked, the model is 自动. A choice of an interface the provider does not have counts for nothing. `basis: "owner"`
+   (also for a pin that holds).
+2. **What its listings declare** (`supported_endpoint_types`, below). A declaration counts only where the interface's
+   address is the address that listed the model: the same address for the address's own list, the same origin for a
+   sibling listing. The catalogue declares nothing. When the model declares anything: the first declared interface the
+   provider has on such an address, in the order its family prefers (`basis: "declared"`); when the provider has none
+   of the declared interfaces, it is unavailable, `interface_off`; when it has one but not on an address that listed the
+   model (an address changed since the last sync), it is unavailable, `address_changed`.
+3. **Its family's own interface**, only for a model that declares nothing: Anthropic's models → `anthropic`, Google's →
+   `gemini`, every other maker's → `openai_chat`, when the provider has it (`basis: "family"`).
+4. **Default**: `openai_chat` when the provider has it, else its first interface (`basis: "default"`).
+
+The order each family prefers among declared interfaces:
+
+| Family | Preference |
+|---|---|
+| Anthropic | `anthropic`, `openai_chat`, `openai_responses`, `gemini` |
+| Google | `gemini`, `openai_chat`, `openai_responses`, `anthropic` |
+| every other maker (OpenAI included) | `openai_chat`, `openai_responses`, `anthropic`, `gemini` |
+
+A model's family (`familyOf`, `makerFamily` in `src/providers/hints.ts`): what the `owned_by` of its listings says, read
+only from listings that still speak for it here (one at an address that still serves an interface it declared, or any
+interface when it declared none; a catalogue entry on an origin an interface is on). `anthropic` and `claude` are
+Anthropic; `google`, `gemini`, `vertex` and `vertex-ai` are Google; any other value is another maker; `custom`, `system`,
+`organization-owner`, `user` and an empty value name nobody. The values are matched exactly as written (`GOOGLE` is another
+maker). When no listing names a maker, or they disagree, the catalogue decides (`modelHints(name).family`: the family of
+the lab of the catalogue entry the name is found as; never shown and never sent). Else the family is unknown, and rule 4
+applies. `supported_endpoint_types` values: `openai` is `openai_chat`, `openai-response` is `openai_responses`,
+`anthropic` and `gemini` are themselves; other values are ignored, matched exactly as written.
+
+**An unavailable model is unavailable everywhere**: the Agent says `modelUsable: false`, its replies fail `model_gone`
+with no call, it cannot be chosen for an Agent (400), and the view shows `unavailable` with its `declared` interfaces.
+
+A provider with one interface (every provider the migration made) calls every model through that interface at the URL it
+had before.
+
+**Listings and sync** (`POST …/models/list`, then a `PATCH` with `listingRev`; `src/providers/listing-reads.ts`). Each
+distinct interface address is read once, in its interfaces' own forms: the OpenAI form once for Chat and Responses, then
+the Anthropic form, then the Gemini form; the first form that gives a list answers for that address, and later forms
+are not asked. Sibling listings and the catalogue are asked only for the OpenAI form, on the list route. Of each listed
+item only its id, `owned_by` and `supported_endpoint_types` are read; a value holding a piece of the key is dropped (the
+whole entry, for an id), and an `owned_by` is kept to 100 characters. What was read is stored as the provider's listing
+snapshot (`providers.listing`: every name with where it was listed, and every address with whether it gave a list), a
+new revision each time (`providers.listing_rev`). Where a model was listed (`sources`) is set by the service alone, from
+that snapshot, when a sync is applied: on every saved model whose name is in it, new or not. A source from an address
+that gave no list this time is kept; one from an address the provider no longer reads goes. A client never sends
+sources. A sync applied with a revision that is not the stored one, or read at addresses the provider no longer has, is
+409 `listing_stale`, and nothing is written.
+
+**Destination changes are confirmed** (`destinationChanges`, `src/providers/store.ts`). A `PATCH` or a refresh that would
+change where a live Agent's next turn goes — its model's interface, the origin of that interface's address, or between
+callable and not (a model taken off the list, or put back, included) — is answered 409 `route_change` unless the body
+says `"confirm": true`, and nothing is written: `{"error": "route_change", "changes": [{"model", "agents": [{"id",
+"name"}], "from": {"protocol", "origin"} | null, "to": {"protocol", "origin"} | null}]}` (`null`: not callable). Each
+model once, its Agents oldest first. After a confirmed save, each Agent so moved is pushed to your sockets (`agent`).
+
+**What a gateway operator can do.** List each model's interfaces in `GET /v1/models` as `supported_endpoint_types`, as New
+API and One API do: `{"id": "claude-sonnet-5-5", "owned_by": "anthropic", "supported_endpoint_types": ["anthropic",
+"openai"]}`. Every model is then called on an interface that really serves it. An `owned_by` naming the maker, not
+`custom`, is the next best thing.
 
 **The address guard** (`src/providers/guard.ts`), at every call to a provider, before any connection: the URL must pass
 the `baseUrl` rules; the host name is looked up once, and the call is refused with `address_not_allowed` if any address
@@ -2178,8 +2349,8 @@ benchmarking `2001:2::/48`; so NAT64, IPv4-translated, IPv4-compatible and disca
 address that was checked (the name stays the Host header and the TLS server name), so a name that resolves differently
 a moment later changes nothing. Redirects are never followed (any 3xx is `provider_unavailable`), and a call is given up
 (`provider_unavailable`) after a set time without progress (until the headers, from the headers to the first byte of
-the body, then between body chunks) or once its answer passes a set size: for test, model list and refresh below, 15 s (and 30 s
-in all) and 2 MiB; for a model's answer, see Calling a model. At most `PROVIDER_MAX_CONCURRENT_CALLS` (default 64) calls
+the body, then between body chunks) or once its answer passes a set size: for test, model list, refresh and detection below,
+15 s (and 30 s in all; detection 20 s in all) and 2 MiB; for a model's answer, see Calling a model. At most `PROVIDER_MAX_CONCURRENT_CALLS` (default 64) calls
 to providers and site models are in flight at once in the whole service — one count for these routes and every model
 call — from before the name lookup until the answer is read or abandoned; one more is `provider_unavailable` at once. A
 call stopped by its caller closes its connection at once.
@@ -2193,12 +2364,63 @@ deadline. The command line (`src/cli.ts`) sets it too.
 
 #### `POST /api/providers`
 
-*Session: required.* Body (no other key): `name` (1–40 characters, one line, trimmed), `protocol`, `baseUrl` (at most
-1000 characters), `apiKey` (trimmed, then 8–1000 printable ASCII characters without spaces), and optionally `models`
-(`[{"name", "vision"?, "pdf"?, "reasoning"?, "contextTokens"?, "reasoningLevels"?, "tools"?}]`). → 201 Provider.
+*Session: required.* Body (no other key): `name` (1–40 characters, one line, trimmed), `baseUrl` (the main address, at
+most 1000 characters), `apiKey` (trimmed, then 8–1000 printable ASCII characters without spaces), `interfaces` (1–4 of
+the four, each kept once), optionally `overrides` (`[{"protocol", "baseUrl"}]`: interfaces' own addresses, each
+interface once, each one of `interfaces`) and optionally `models`
+(`[{"name", "vision"?, "pdf"?, "reasoning"?, "contextTokens"?, "reasoningLevels"?, "tools"?, "interface"?}]`). → 201
+Provider. The key's origins are the main address's and every interface's.
 
+- **The shorthand** `{"name", "apiKey", "protocol", "baseUrl", "models"?}` (one `protocol`, no `interfaces`, no
+  `overrides`) means that one interface, at exactly the URL one address for one interface is stored as
+  (`providerBaseUrl`): the main address is chosen as the provider-interfaces migration chooses it for an old row
+  (`legacyMainAddress`, Deployment), with no own address. A body with both `interfaces` and `protocol`, or neither, is
+  400 `invalid_request`.
+- 400 `invalid_request` also for an empty set of interfaces, an override outside the set, an interface given two
+  overrides, or an override that is not an address a provider can have.
 - 400 `provider_limit` when you already have 10 providers (counted under the account lock, so concurrent creates
   cannot pass it); 409 `name_taken` when one of yours has that name.
+
+#### `POST /api/providers/detect`
+
+*Session: required.* Which interfaces a provider serves, before it is saved (design §4). Body (no other key): `baseUrl`
+(the main address), `apiKey` and optionally `overrides` (`[{"protocol", "baseUrl"}]`, as on creation). The typed key is
+sent only to the typed origins: the main address's and each interface's address's. Nothing is stored. → 200
+`{"detected": [{"protocol", "result": "present" | "not_detected" | "key_refused" | "blocked", "upstreamStatus"?}]}`, one
+entry per interface, all four, in `ENDPOINT_ORDER`. A refused override is 400 `invalid_request`. Limit: one of the 10
+provider calls a minute (Rate limits).
+
+How it detects (`detect`, `src/providers/probe.ts`; at most 20 s in all, `DETECT_DEADLINE_MS`, for everything below):
+1. The model list at the address the main address gives OpenAI Chat, with sibling listings and the catalogue as
+   `…/models/list` asks them (at most three requests). No names at all: no interface gets a request.
+2. A model to ask on each interface (`probeModel`): one whose listing declares that interface; else one whose family's
+   own interface it is (OpenAI Chat and Responses for every maker but Anthropic and Google) and whose name hints say it
+   chats. Among those, first one that chats and does not reason, then one that chats, then the first. None: that
+   interface gets no request and is `not_detected`. A Gemini model id goes into the path as one encoded segment.
+3. One small request per interface that has a model, all at once, each to that interface's address, not streamed. A
+   request that finds no free slot of the guard waits for one (every 50 ms), within the deadline.
+
+| Interface | Request | The only answer that is `present` |
+|---|---|---|
+| `openai_chat` | `POST /chat/completions` `{"model", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 1}` | 200, JSON with a `choices` array |
+| `openai_responses` | `POST /responses` `{"model", "input": "hi", "max_output_tokens": 16, "store": false}` | 200, JSON with `object: "response"` |
+| `anthropic` | `POST /messages` `{"model", "max_tokens": 1, "messages": [{"role": "user", "content": "hi"}]}` | 200, JSON with `type: "message"` |
+| `gemini` | `POST /models/{model}:generateContent` `{"contents": [{"parts": [{"text": "hi"}]}], "generationConfig": {"maxOutputTokens": 1}}` | 200, JSON with a `candidates` array |
+
+401 or 403 is `key_refused`; an address the key may not go to, or the guard refuses, is `blocked` (nothing sent); any
+other answer is `not_detected`. `upstreamStatus` is the HTTP status when there was an answer; nothing else of an answer is
+kept. Only `present` means the interface works; the others are shown so that the owner can tick by hand. Cost: up to
+three model-list requests and four generation requests of a few input tokens and at most 1, 16, 1 and 1 output tokens,
+on the owner's key, billed by their provider. No points are charged.
+
+#### `POST /api/providers/:id/detect`
+
+*Session: required.* The same detection for a saved provider, with its saved key, held to the origins that key was
+entered for: an address typed on another origin is `blocked` (or, when it is the listing's own address, every interface
+is `not_detected`) and nothing is sent there. Body: none, `{}`, or `{"baseUrl"?, "overrides"?: [{"protocol", "baseUrl":
+string | null}]}`: what the edit form holds now, laid over the stored addresses (`null`: back to the main address).
+Nothing is stored. → 200 `{"detected"}` as above. 404 when it is not yours; 502 `provider_rejected` when its saved key
+cannot be opened. Same limit.
 
 #### `GET /api/providers`
 
@@ -2207,16 +2429,29 @@ deadline. The command line (`src/cli.ts`) sets it too.
 
 #### `PATCH /api/providers/:id`
 
-*Session: required.* Body (no other key; `protocol` cannot change and is 400 too): any of `name`, `baseUrl`, `apiKey` (sealed
-anew; without it the stored key stays), `models` (replaces the list; a model given without `tools` keeps the stored one
-of that name's), under the rules of creation (a new `baseUrl` is
-stored for the provider's own protocol). → 200 Provider;
-409 `name_taken`; 400 `invalid_request` for a `baseUrl` on another origin — scheme, host or port — than the stored one
-without `apiKey` in the same request: the stored key is never sent to an address it was not saved for (another path on
-the same origin keeps it). 404 comes first: someone else's provider is 404 whatever the body. A `models` that leaves out
-a model your Agents use is accepted: those Agents keep it as their model, say `modelUsable: false` (Agent), and their
-replies fail `model_gone` until you choose another (or put the model back); each live Agent whose model the edit took
-off the list or put back on it is pushed to your sockets (`agent`) — none when the list of names did not change.
+*Session: required.* Body (no other key; `protocol` is no field here and is 400 too): any of `name`; `baseUrl` (a new
+main address); `apiKey` (sealed anew; without it the stored key stays); `interfaces` (the new set, 1–4; absent: the
+interfaces it has, and every interface an override with an address is given for); `overrides` (`[{"protocol",
+"baseUrl": string | null}]`: an interface's own address, or `null` to follow the main address again; each interface
+once, each in the resulting set); `models` (replaces the list; a model given without `tools` keeps its stored `tools`, and
+one without `interface` its stored choice — the migration's pin included; what was learned and where it was listed
+stay); `listingRev` (apply a sync: Listings and sync, above); `confirm` (`true`: the destination changes were shown and
+are saved). Under the rules of creation. → 200 Provider. 404 comes first: someone else's provider is 404 whatever the
+body. Then, in this order, each with nothing written:
+- 400 `invalid_request`: an empty set of interfaces, an override outside the set, or an override that is not an address
+  a provider can have;
+- 400 `key_required`: no `apiKey`, and after the edit the main address or an interface's address is on an origin the
+  saved key was not entered for (Where the saved key may go);
+- 409 `listing_stale`: `listingRev` is not the stored revision, there is no snapshot, or the snapshot was read at other
+  addresses than the provider has after this edit;
+- 409 `route_change` with `changes`: the edit would change where a live Agent's next turn goes, and the body does not
+  say `"confirm": true` (Destination changes are confirmed, above). Taking off the list a model a live Agent uses is
+  such a change: confirmed, those Agents keep it as their model, say `modelUsable: false` (Agent), and their replies fail
+  `model_gone` until you choose another (or put the model back);
+- 409 `name_taken`.
+
+With `apiKey` the key's origins become the main address's and every interface's. Each live Agent whose destination the
+saved edit changed is pushed to your sockets (`agent`).
 
 #### `DELETE /api/providers/:id`
 
@@ -2226,20 +2461,29 @@ so no Agent can take it in the meantime.
 
 #### `POST /api/providers/:id/test`
 
-*Session: required.* Body: none, `{}` or `{"model"}` (other keys are ignored). Without `model`, the model list is asked
-for: one authenticated `GET {baseUrl}/models` through the guard, the key in the protocol's own header (`Authorization:
-Bearer` for the OpenAI protocols; `x-api-key` and `anthropic-version: 2023-06-01` for Anthropic; `x-goog-api-key` for
-Gemini) → 200 `{"ok": true, "mode": "list", "latencyMs"}`. With `model` — one of the provider's saved models (another
-name is 400 `invalid_request`, and nothing is sent), or, while it has none, any name a model may have — one tiny real
-call to that model through the gateway, the way a reply goes (Calling a model): no system text, one user message `hi`,
-reasoning `none` (with the thinking switch when the saved model is flagged `reasoning`), an output limit of 16 tokens,
-given up after 15 s → 200 `{"ok": true, "mode": "chat", "latencyMs"}` (a model that spent those 16 tokens thinking did
-answer: that is a success too). `latencyMs`: how long the call took, whole milliseconds. The call costs no points, as
-any provider model's: nothing is admitted, held, metered or recorded (no usage record, no run).
+*Session: required.* Body: none, `{}`, `null`, or `{"model"?, "protocol"?}` (other keys are ignored): the model to say
+`hi` to, and the interface to go through. An interface the provider does not have is 400 `invalid_request`, and nothing
+is sent. Without `model`, the model list is asked for at that interface's address (absent: the provider's first
+interface): one authenticated `GET {address}/models` through the guard, the key in that interface's own header
+(`Authorization: Bearer` for the OpenAI interfaces; `x-api-key` and `anthropic-version: 2023-06-01` for Anthropic;
+`x-goog-api-key` for Gemini) → 200 `{"ok": true, "mode": "list", "protocol", "latencyMs"}`. With `model` — one of the
+provider's saved models (another name is 400 `invalid_request`, and nothing is sent), or, while it has none, any name a
+model may have — one tiny real call to that model through the gateway, the way a reply goes (Calling a model), through
+`protocol`, else the interface the model is called through (`via`; an unavailable model with no `protocol` is 400
+`invalid_request`): no system text, one user message `hi`, reasoning `none` (with the thinking switch when the saved
+model is flagged `reasoning`), an output limit of 16 tokens, given up after 15 s → 200 `{"ok": true, "mode": "chat",
+"protocol", "latencyMs"}` (a model that spent those 16 tokens thinking did answer: that is a success too). It names its
+upstream as a reply does (`provider:<id>:<interface>@<address>`), so what the gateway remembers an upstream refused is
+shared with replies. `latencyMs`: how long the call took, whole milliseconds. The call costs no points, as any provider
+model's: nothing is admitted, held, metered or recorded (no usage record, no run).
 
-A failure, either way: `{"ok": false, "error": "provider_rejected" | "provider_unavailable" | "address_not_allowed",
-"upstreamStatus"?: "<HTTP status>", "detail"?}`: 401 or 403 is `provider_rejected`; anything else that is not a good
-answer is `provider_unavailable` (for the model list: anything but a 200 with a JSON body). `upstreamStatus` is the
+A failure, either way: `{"ok": false, "error": "provider_rejected" | "provider_unavailable" | "address_not_allowed" |
+"model_refused", "protocol"?, "upstreamStatus"?: "<HTTP status>", "detail"?}`, with `protocol` the interface it went
+through. A saved key that cannot be opened is `provider_rejected`, with `protocol` only when the body named one; nothing
+is sent. An interface address the saved key was not entered for is `address_not_allowed`, and nothing is sent.
+`model_refused` (with a model only): the provider refused the model on that interface (Calling a model, Failures). 401 or
+403 is `provider_rejected`; anything else that is not a good answer is `provider_unavailable` (for the model list:
+anything but a 200 with a JSON body). `upstreamStatus` is the
 provider's HTTP status as a string (`"404"`), present when it answered with one (not for a refused address, an
 unreachable host, a timeout or a redirect): without `model`, a 404 or 405 means the provider has no model list there —
 a client can say so, as chat may still work (the model list then has to be typed in, or taken from the catalogue, see
@@ -2259,16 +2503,30 @@ nothing of an upstream's answer but its status (Calling a model), so there `deta
 
 #### `POST /api/providers/:id/models/list`
 
-*Session: required.* Body: none or `{}`. The provider's model list for its owner to choose from: the same request as the
-test without a model, and the names in its answer read as refresh reads them (below: the first 1 000 entries; names
-that would not be accepted as a model name — trimmed first —, any containing the key, and repeats skipped). **Nothing
-is stored.** → 200 `{"ok": true, "listed": [{"name", "vision", "pdf", "reasoning", "chat", "known", "label"?,
-"contextTokens"?, "reasoningLevels"?, "reportedTools"?, "audioIn"?, "videoIn"?, "imageOut"?, "videoOut"?, "audioOut"?, "added"}], "source": "upstream" | "sibling" | "catalogue"}` in the provider's order, at most 500 entries;
-or a failure exactly as the test answers it, `detail` included: `{"ok": false, "error", "upstreamStatus"?, "detail"?}`,
-with the code refresh would answer. `added`: the provider's saved `models` already has that name.
+*Session: required.* Body: none or `{}`. The provider's model list for its owner to choose from. Each distinct interface
+address is read once, as Listings and sync (above) says: the same request as the test without a model, in each form
+until one lists, and the names in its answer read as refresh reads them (below: the first 1 000 entries; names that
+would not be accepted as a model name — trimmed first —, any containing the key, and repeats skipped). The models are
+not changed. What was read is stored as the listing snapshot, a new revision. → 200 `{"ok": true, "listed": [{"name",
+"vision", "pdf", "reasoning", "chat", "known", "label"?, "contextTokens"?, "reasoningLevels"?, "reportedTools"?,
+"audioIn"?, "videoIn"?, "imageOut"?, "videoOut"?, "audioOut"?, "added", "via"?, "unavailable"?, "declared"?}], "source":
+"upstream" | "sibling" | "catalogue", "unlisted": [interfaces], "listingRev"}`: every name once, by the order of the
+addresses (their first interface in `ENDPOINT_ORDER`) and then of each list, at most 500 entries. `added`: the provider's
+saved `models` already has that name. `via`, or `unavailable` with `declared`: how the model would be called once the
+sync is applied (a saved model with its stored choice and the sources it would keep; a new one with this listing's
+sources). `unlisted`: the interfaces whose address gave no list. `listingRev`: the revision to send back with the `PATCH`
+that applies the owner's choice (`{"models", "listingRev"}`: only the models sent are kept, so only the rows the owner
+selected are added; Listings and sync). `source`: `upstream` when an address's own list named a model (or no address
+named any), else `sibling` when a sibling listing did, else `catalogue`. When no address gave anything, the answer is the
+first such address's failure, exactly as the test answers it, `detail` included: `{"ok": false, "error",
+"upstreamStatus"?, "detail"?}`, with the code refresh would answer; nothing is stored. A saved key that cannot be opened
+is `{"ok": false, "error": "provider_rejected"}`. 409 `listing_stale` when an edit changed the provider's addresses while
+they were read.
 
-**Where the list comes from, in order** (`createProviderProbe`, `src/providers/probe.ts`; the answer's `source` says which):
-1. The address's own `GET {baseUrl}/models`, in the protocol's own headers → `"source": "upstream"`. When it lists (even an
+**Where one address's list comes from, in order** (`createProviderProbe`, `src/providers/probe.ts`; the answer's `source`
+says which). Steps 2 and 3 are only for the OpenAI form (an address with OpenAI Chat or Responses); an address with only
+Anthropic or Gemini on it asks its own list alone:
+1. The address's own `GET {address}/models`, in the form's own headers → `"source": "upstream"`. When it lists (even an
    empty list), that is the answer and it is the only request.
 2. Only when that is *not offered* — 404, 405, or a 200 that is not a usable list in any form (HTML, an empty body, JSON without a `data`/`models` array: all
 the same, answered as a failure with status 200 and the upstream's own words in `detail`) — a short
@@ -2363,12 +2621,21 @@ for that step: `docs/dev/ci.md`, Limits) and no other secret.
 
 #### `POST /api/providers/:id/models/refresh`
 
-*Session: required.* Body: none or `{}`. The same request; the model names in its answer (`data[].id`, or `models[].name` without the
+*Session: required.* Body: none, `{}` or `{"confirm": true | false}`. List and apply in one (for API clients; the web
+uses `…/models/list` and a `PATCH`). Every interface address is read as `…/models/list` reads it, but without sibling
+listings or the catalogue, and each answer is read once. The model names (`data[].id`, or `models[].name` without the
 `models/` prefix for Gemini; the one page the endpoint returns) are merged into `models`: models already there keep
-their flags (`tools` too) and levels, new names get the defaults (nothing said of tools), up to 100 in all. Only the first 1 000 entries of the list are looked at, so
-`listed` holds at most 1 000 names; among them, names that would not be accepted as a model name, any containing the
-key, and repeats are skipped. → 200 `{"listed": [the names it gave], "provider": Provider}`; 502 `provider_rejected`
-or `provider_unavailable`, 400 `address_not_allowed` (then nothing changes).
+their flags (`tools` too), levels and interface choice, new names get the defaults (nothing said of tools), up to 100 in
+all. Only the first 1 000 entries of a list are looked at, so `listed` holds at most 1 000 names; among them, names that
+would not be accepted as a model name, any containing the key, and repeats are skipped. In the same transaction, under
+the provider's row lock, the snapshot is stored as a new revision and applied (Listings and sync). → 200 `{"listed":
+[the names it gave], "provider": Provider}`. An address that answered JSON without a list adds nothing and is no
+failure; it counts as an address that gave no list, so the sources it gave before are kept. An address that failed does
+not hide another address's list. When no address listed: the first
+failing address's failure — 502 `provider_rejected` or `provider_unavailable`, 400 `address_not_allowed` — or, when none
+failed, `{"listed": [], "provider"}` with nothing stored; then nothing changes. 409 `route_change` (Destination changes
+are confirmed: unless `"confirm": true`) and 409 `listing_stale` (an edit changed the addresses meanwhile) change
+nothing either.
 
 ### Calling a model
 
@@ -2391,8 +2658,20 @@ the Agent has then, and the call is sent that level: a level changed while the r
 next reply. The half is of the context less the reply's limit, the system text not counted: so a long persona on a
 model with a small context may leave too little room at a level (`context_too_small`) where `none` works.
 
-**Where it goes.** The stored `baseUrl` is the SDK's base URL as it is; each protocol appends its own path, so a service
-offering all four under `https://host/v1` is reached with `baseUrl` `https://host/v1` for each:
+**Which interface, and where.** A provider model is called through the interface `modelRoute` gives it (`via`; Model
+providers, Which interface a model is called through), at that interface's address (`providerRoute`,
+`src/models/resolve.ts`). The levels it can run at are those `via` sends (`sendableLevels(via, …)`), and its upstream is
+named `provider:<id>:<via>@<address>`, so each interface and each address is an upstream of its own for what the gateway
+remembers (below). A model no interface can call (`unavailable`) resolves to nothing: a reply fails `model_gone` and
+nothing is called, also when the provider's saved key cannot be opened. Before anything is called, the interface's
+address must be on an origin the saved key was entered for; else `resolveModel` throws `KeyOriginError` — a reply ends
+`failed`, `address_not_allowed` (not retryable), a persona draft answers 400 `address_not_allowed`, a memory call is not
+made. The call then carries those origins (`ModelCall.keyOrigins`), and the gateway checks every request of the call on
+the URL it is sent to (`keyBound`, the innermost wrapper of its `fetch`): one on another origin is `address_not_allowed`
+and is not sent. A site model's call carries none.
+
+**Where it goes.** The interface's address is the SDK's base URL as it is; each protocol appends its own path, so a
+service offering all four under `https://host/v1` is reached at `https://host/v1` through each:
 
 | Protocol | Request | Key |
 |---|---|---|
@@ -2429,8 +2708,8 @@ With `thinkingSwitch` (a site model's configuration, or a provider model its own
 other level, next to `reasoning_effort`: the switch that upstreams thinking by default (DeepSeek and others) read —
 without it `none` does not stop them. An upstream that answers 400 or 422 naming `thinking`, or a Responses upstream
 naming the reasoning summary, before anything streamed, is asked once more without it; once that request is answered,
-that site model's later calls, or that provider's at that address, leave it out until the service restarts (at most
-1 000 upstreams remembered; a provider given a new address is asked with it again). A refusal for another reason fails
+that site model's later calls, or that provider's through that interface at that address, leave it out until the
+service restarts (at most 1 000 upstreams remembered; a provider given a new address is asked with it again). A refusal for another reason fails
 the second request too, and nothing is remembered.
 
 **Tools.** A call may offer tools (`tools`: a name, a description and an input JSON Schema each); none is run by the
@@ -2543,13 +2822,36 @@ slots, one of its owner's `AGENT_MAX_CONCURRENT_RUNS` (4) and one of the worker'
 as long as it lasts; with no slot free a call fails `provider_unavailable` at once (tried again by itself), and with
 the owner's runs all taken or the worker full a reply waits queued.
 
-**Failures** are a `ModelError` with one of four codes and a fixed sentence: 401 or 403 is `provider_rejected`; any
-other error status, a network failure, silence, a redirect, an oversized answer, and a stream that is malformed or ends
-without the protocol's completion are `provider_unavailable`; the guard's refusal is `address_not_allowed`; an answer
-cut off at its output limit with no visible text and no tool call with an input, having reasoned (reasoning came, or
-the upstream reported reasoning tokens), is `thinking_exhausted` and carries the usage the upstream reported, which
-the call is charged. Besides the code it keeps only the upstream's HTTP status, for the log; nothing the upstream sent
-is kept, printed or logged.
+**Failures** are a `ModelError` with one of five codes and a fixed sentence: 401 or 403 is `provider_rejected`; a
+refusal of the model on the interface it was called through is `model_refused` (below); any other error status, a
+network failure, silence, a redirect, an oversized answer, and a stream that is malformed or ends without the protocol's
+completion are `provider_unavailable`; the guard's refusal, or a request on an origin the key was not entered for, is
+`address_not_allowed`; an answer cut off at its output limit with no visible text and no tool call with an input, having
+reasoned (reasoning came, or the upstream reported reasoning tokens), is `thinking_exhausted` and carries the usage the
+upstream reported, which the call is charged. Besides the code it keeps only the upstream's HTTP status, for the log;
+nothing the upstream sent is kept, printed or logged.
+
+**`model_refused`** (`interfaceRefusal`, `src/models/gateway.ts`): the upstream says it does not serve this model on this
+interface — a relay that serves a model on Chat may refuse it on Anthropic. It is read from the upstream's error answer,
+on a 4xx other than 401, 403, 408 and 429:
+1. Structured first: `error.code` or `code` is one of `model_not_supported`, `model_not_found`, `unsupported_model`,
+   `model_not_available` → refused. `error.type` with one of those values counts too, when no code stands beside it, or
+   when it is `model_not_supported` beside code `"2020"` (a measured relay answer). Anthropic's `error.type:
+   "not_found_error"` → refused when its message starts `model:`, else not. Any other code → not refused.
+2. Words, only when the answer has no code, on 400, 404 or 422: its message (`error.message`, `message`, a string `error`,
+   a body that is a JSON string, or one that is plain text and not HTML), with the requested model's id taken out where
+   it names the model, must say
+   the model is not supported, not found, not available or does not exist (in English or Chinese, or `无可用渠道`), must
+   not speak of length or of media (image, vision, PDF, audio, video, file, attachment, 图片, 文件), and must not be a
+   rejection of an optional field (tools, thinking, the reasoning summary: those are handled as above, by asking again
+   without the field).
+
+It is checked first, before any retry inside the call (the replay lowered, a field left out): the answer that is a
+refusal ends the call at once, and nothing is lowered, left out or remembered for it. It is permanent: it never passes (Automatic retry), and nothing tries it again by itself. Where it
+ends: a reply fails `model_refused` (Run; a later round refused is not followed by the plain call, Tools in a reply); a
+persona draft answers 502 `model_refused`; a memory call counts it as no model to call (`no_model`, Memory); an errand
+step ends as for a model gone. The fix is the owner's: choose another interface for the model (`interface`, Model
+providers), tick the one it is served on, or give the Agent another model.
 Stopping a call (its abort signal) ends it at once and closes the upstream connection.
 
 #### `GET /api/models`
@@ -2769,7 +3071,8 @@ about the vault (An Agent's memory); only they are ever shown it. So are `memory
 their memory, `{"source": "site", "id"}` or `{"source": "provider", "providerId", "model"}` as an Agent's model is written;
 Memory calls; a paid site model stored before those were refused is no choice and reads `null`, the stored row left as it is)
 and `memoryModelUsable` (`false` when that model cannot be called now: its provider was deleted or its key
-cannot be opened, the model is off the provider's list or no longer on the site; always `true` while `memoryModel` is `null`).
+cannot be opened or was not entered for the model's interface address, the model is off the provider's list or no
+interface of the provider can call it, or it is no longer on the site; always `true` while `memoryModel` is `null`).
 `dream` (a boolean, `true` until chosen) says whether their notes are consolidated while they are away (An Agent's memory, 入梦).
 `memoryLanguage` (`null`, the default: automatic; else one of `zh-Hans`, `zh-Hant`, `ja`, `en`, `ko`, `fr`, `de`, `es`, `pt`, `ru`, `it`, `vi`, `th`, `id`) is the one language their notes are written in (An Agent's memory, *One language*).
 
@@ -4529,7 +4832,9 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
       latest call left — and a run with no call left ends `cancelled` with no error (no call, nothing held or charged, no message,
       nothing to retry; its calls stored as none, a refused one not kept as its), recorded in this step's own transaction with what waited behind it taken, so a process that dies right
       after leaves no running row for recovery to answer or retry. Its lane and caller stay as its row was made. A model that no longer resolves ends `failed`
-      (`model_gone`, not retryable; `provider_rejected`, not retryable, when its provider's saved key cannot be opened). The
+      (`model_gone`, not retryable; `provider_rejected`, not retryable, when its provider's saved key cannot be opened;
+      `address_not_allowed`, not retryable, when the model's interface address is on an origin the saved key was not
+      entered for: Model providers, Where the saved key may go). The
       run takes on nothing that came after its row was made (a call meanwhile waits for a reply of its own: One identity per
       reply) — and a reply nobody had asked for (lane `proactive`) with a call waiting behind it ends here, `cancelled` with no
       error, no call and nothing held or charged, and its end takes the call, in the call's lane (Proactive replies). In a group
@@ -4872,7 +5177,8 @@ pays for that window meanwhile, and a process that dies mid-call gives it back t
   were), the failures start over, the pair waits the normal interval, and the row's `skipped_messages` grows by its
   messages (counted `summary_skipped`: a stuck pair can be found by its row). No model to call — none configured, a
   choice not allowed, a saved key that cannot be opened, a key or an address the provider or the guard refused, or a
-  model or an address the provider does not have (its 404 or 405) — is no fault of the window: it only backs off, never halves and never sets anything aside, and is logged as one warning a
+  model or an address the provider does not have (its 404 or 405), or a model the provider refuses on the interface it
+  was called through (`model_refused`) — is no fault of the window: it only backs off, never halves and never sets anything aside, and is logged as one warning a
   backoff step (`summary: no memory model to call (…); asked again after a backoff`); an input that does not fit is logged
   as the memory call's own warning (also once a step). A streak is its window's: it lasts while the next window starts
   before where the window that failed ended (`failed_upto`) — the same window, or the rest of it once a halved part got
@@ -4983,7 +5289,8 @@ where the Agent may be shown the conversation from, as for a first summary, and 
 `tests/tool-loop-money.test.ts`). `begin` says which tools a reply is offered (`Prepared.tools`, from the port's toolbox:
 the service's offers the three tools below), in this order: none while `TOOLS.enabled` is false; none for a
 model that cannot use them (`Resolved.tools`, `tests/tools-capability.test.ts`: a site model whose `SITE_MODELS` entry says
-`tools: false`, a provider's model whose entry says `tools: false`; every other model is given them); none when the
+`tools: false`, a provider's model whose owner said `tools: false`, or, when its owner said nothing, on which a reply
+through the same interface found them unusable — Model providers, Models; every other model is given them); none when the
 toolbox offers none; and none when the plan has no room for them (below). A reply offered none is the one call it always
 was, its system text saying it has no tools. The tools are part of the context plan, and so is room for what they bring
 back:
@@ -5036,13 +5343,16 @@ call in the last round is not run and no call follows: its text is the reply (wi
 answer). An upstream that refused the tools
 (the first round: Calling a model) marks them unusable (`toolsUnusable`, `refused`); that round's text is the reply, and
 nothing more is called. What marking the model does (`port-impl.ts` `toolsUnusable`, `tests/tools-capability.test.ts`):
-a provider's model gets `tools: false` on its owner's entry — only when it does not say so already, and only then, in the
+a provider's model gets `false` learned on the interface the reply was called through (`learned.<interface>.tools`,
+`markToolsOff`) — only when that does not say so already; and when, besides, its owner said nothing of `tools`, in the
 same transaction, its owner is told by a whisper in the reply's conversation (Whispers: `tools_off`), so once per model
-however many replies find it out at once; where the whisper cannot be made (its owner or the Agent has left) the model is
-marked all the same. A site model's configuration is never changed: one metric line (Metrics in the log,
+and interface however many replies find it out at once; where the whisper cannot be made (its owner or the Agent has
+left) the model is marked all the same. An owner's own `tools: true` wins over what is learned: the model stays offered
+tools, and nobody is told. A site model's configuration is never changed: one metric line (Metrics in the log,
 `tools_refused_site`). Either way the reply goes on as described here, and from the next reply on a marked model is offered
-none. A later round the upstream refuses (400 or 422 — something in the rounds it will not take, which
-nothing of ours can mend; any other failure fails the reply as it fails one call) is followed, once, by the ordinary call
+none. A later round the upstream refuses (400 or 422, `provider_unavailable` — something in the rounds it will not take,
+which nothing of ours can mend; any other failure, `model_refused` included, fails the reply as it fails one call) is
+followed, once, by the ordinary call
 — no tools, no rounds, the conversation alone, under the system text of a reply offered none, its cost held first — and its
 answer follows what the reply wrote; nothing is marked. Money never ends a reply that has started: when what is left no longer covers another round, the next
 call is its last (Metering, Extension), made also below zero. The owner's stop, the reply's time — `TOOLS.runTimeoutMs` in
@@ -5370,7 +5680,8 @@ language (measured, fix round 2). So, in the Agent's own conversation only:
   every tool the replay calls; otherwise lowered — the calls and `tool` turns left out and the turns they split joined —
   which is exactly the request the conversation made before: a request without tools, or any call that sends none (an
   upstream that refused them, the plain call), is byte for byte what it was. An upstream that answers 400 or 422, before
-  anything came back, to a request carrying the replay is asked once more with it lowered, which then gets every handling
+  anything came back, to a request carrying the replay is asked once more with it lowered — unless its answer refuses the
+  model on that interface (`model_refused`, Calling a model, Failures), which ends the call at once —, which then gets every handling
   a call gets (its own refusal of the tools included); nothing is remembered of the first, no tools are taken for refused
   by it, and it is counted (Metrics in the log, `replay_lowered`, by protocol). Only the upstream's own 400 or 422 is
   lowered: the SDK sends these parts without validating them (no SDK-side rejection of the form was found to lower), so
@@ -5391,7 +5702,7 @@ language (measured, fix round 2). So, in the Agent's own conversation only:
 | In a group, another Agent's message called for it, or nobody did (Proactive replies), and a member halted Agents (Agents in a group) | queued: none, no call made, no usage record; running and not yet posted: none, what it had said is discarded, what it used is settled | `cancelled`, `halted` |
 | Paused or deleted while running, before it posted (resumed since or not) | none; what it had said is discarded, what it used is settled | `cancelled`, `agent_paused` / `agent_deleted` |
 | The Agent left the run's group (taken out by the creator or its owner, or along with its owner), or is otherwise no longer a member there when the run begins or posts | queued: none, no call made, no usage record; running and not yet posted (added back since or not): none, what it had said is discarded, what it used is settled | `cancelled`, `agent_removed`; what waited for it there is dropped |
-| The provider failed (key refused, unreachable, address refused), or cut the stream off midway | none; what it had said is discarded | `failed` with that code (a cut-off stream: `provider_unavailable`); charged only what the upstream reported, so as a rule nothing (a reply with tools: and what its rounds before it used) |
+| The provider failed (key refused, unreachable, address refused, the model refused on its interface: `model_refused`, not retryable while the model is called the same way), or cut the stream off midway | none; what it had said is discarded | `failed` with that code (a cut-off stream: `provider_unavailable`); charged only what the upstream reported, so as a rule nothing (a reply with tools: and what its rounds before it used) |
 | The model stopped at its output limit having only thought (no visible text; reasoning came, or the upstream reported reasoning tokens) | none; the reasoning streamed meanwhile is discarded | `failed`, `thinking_exhausted`, retryable; charged what the upstream reported |
 | The reply could not be stored (or the run started) for the service's own reasons | none | `failed`, `busy`, retryable; charged nothing: the usage record keeps the true cost, all of it forgiven |
 | Nothing left to pay for it | none, no call made | `failed`, `no_quota` |
@@ -5463,8 +5774,8 @@ site model (of either tier: the operator chose it), else the free-tier site mode
 is none and no call is made. A site model's cost, whichever the model and its tier, is charged to the owner's memory allowance
 (`usage_records.memory_micro`), a model of their own provider costs no site points and is not limited by the allowance (its
 record, purpose `memory`, still counts tokens).
-A choice that cannot be used now (provider deleted or key unreadable, model off its list or no longer on the site, context too
-small) is never replaced by the site's model: no call is made, nothing is recorded. Only the owner's calls follow the choice;
+A choice that cannot be used now (provider deleted or key unreadable, model off its list, unavailable on its provider or no
+longer on the site, context too small) is never replaced by the site's model: no call is made, nothing is recorded. Only the owner's calls follow the choice;
 the judgement calls (vault sorting, duplicates, flags) stay the site's. A call returns the model's text, or nothing — after settling whatever was used — when there is no model,
 the owner's memory allowance is used up for the site day (402 `no_quota`, `reason` `memory`, inside; nothing recorded;
 `MEMORY.freeDailyPoints` 0 is this always), the owner already has
@@ -5870,8 +6181,9 @@ and PDFs (300 per KB) keep their constants. What one model really counts for a w
 estimate is corrected by its model's *ratio*, learned from replies: admission records on a reply's run its estimate at
 ratio 1 (`agent_runs.input_estimate`, only when the call showed text alone: an image's or a PDF's real tokens are not
 text's) and the key of its model's ratio (`ratio_key`: `site:<id>` for a site model, shared by every owner's calls of
-it; `provider:<provider row id>:<model name>` for a model of an owner's provider — that provider row's own, since its
-usage is whatever the owner's endpoint reports, and never the owner's id, a key or an address; deleting the provider
+it; `provider:<provider row id>:<interface>:<model name>` for a model of an owner's provider — that provider row's own,
+since its usage is whatever the owner's endpoint reports, and the interface's it is called through (`via`: one model
+counts as its interface wraps it; not the address), and never the owner's id, a key or an address; deleting the provider
 deletes its ratios in the same transaction); settlement, when the upstream reported the input tokens, moves that ratio
 (`token_ratios (key, ratio, samples, updated_at)`) by a tenth of the sample `reported / estimated`, from 1 for a first
 sample, each sample held to [0.8, 2] and so the ratio too. So one owner's crafted text can bring a shared site ratio no
@@ -6364,7 +6676,8 @@ across the site. Accepted for now; the limits above bound how much can be learnt
   without touching the test) and sends every route malformed path ids, query values, bodies and content
   types, signed in and signed out; plus the Better Auth mount, malformed multipart, the avatar routes (yours and your
   Agent's) and WebSocket handshakes. Every answer must be < 500, every 4xx a `{"error": "<snake_case>"}` JSON body whose
-  other fields are strings (the one exception, `provider_in_use`'s `agents` list, is named in the test), and
+  other fields are strings (the exceptions, `provider_in_use`'s `agents` list and `route_change`'s `changes` list, are
+  named in the test), and
   `/api/health` must answer afterwards. The routes of Agents, providers, usage and replies are walked with the real ids
   of an Agent with a run and a persona proposal and of a provider in use (a local model and provider answer without a
   network): a malformed path parameter there is always a 4xx, and every one of them answers a probe beyond its checks of
