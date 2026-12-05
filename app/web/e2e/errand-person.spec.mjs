@@ -141,6 +141,17 @@ async function sendNow(card) {
 }
 
 /** P's page loaded again, S (titled X's name) opened from the list; resolves with S's pane and the question card (open, by its name). */
+/** With E2E_SHOTS set (a folder), the walk saves what each person sees — for the owner to look at; never in CI. */
+async function shot(page, size, name) {
+  if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/${size}-${name}.png` });
+}
+
+/** On a phone one pane shows: from an open conversation the list is behind 「返回列表」 (in-app, no reload). */
+async function toList(page) {
+  const up = page.getByRole("button", { name: "返回列表" });
+  if (await up.isVisible().catch(() => false)) await up.click();
+}
+
 async function openQuestion(pat, aName = A_NAME) {
   await pat.page.goto("/");
   const chat = await openChat(pat.page, X_NAME);
@@ -194,6 +205,7 @@ for (const [size, contextOptions] of SIZES) {
     // ── A's preview card for a friend.
     const { chat, card } = await askAndPreview(ann);
     await expectPersonPreview(card, pat);
+    await shot(ann.page, size, "1-a-preview");
     expect(await noSideways(ann.page)).toBe(true);
     // The steps after P's answer, scripted before it is sent: X's step, then X's final (its report to A).
     await modelStub.reply(STEP, SMALL);
@@ -212,6 +224,7 @@ for (const [size, contextOptions] of SIZES) {
     // (The chip is on: the card does not offer 回复这个问题.)
     await expect(question.getByRole("button", { name: "回复这个问题" })).toHaveCount(0);
     expect(await noSideways(pat.page)).toBe(true);
+    await shot(pat.page, size, "2-p-question");
 
     // ── P answers with the chip: the message carries the thread's tag.
     await sendText(pat.page, X_NAME, ANSWER);
@@ -224,6 +237,7 @@ for (const [size, contextOptions] of SIZES) {
       .toBe(true);
     await expect(messageList(chat)).toContainText(REPORT, { timeout: 60_000 });
     await expect(messageList(chat)).toContainText("已办完");
+    await shot(ann.page, size, "3-a-report");
     // X's step was posted in S, tagged; nothing was posted there for X's report (A's own chat only).
     const thread = await historyOf(pat, s);
     expect(thread.find((m) => m.text === STEP)?.errandReplyOf, "X's step in S is tagged").toBeTruthy();
@@ -231,13 +245,14 @@ for (const [size, contextOptions] of SIZES) {
 
     // ── P's card reads ended: nothing to press, the chip gone.
     // (Loaded again so the state is S's as the service has it now, whatever the socket brought before.)
-    await pat.page.reload();
+    await pat.page.goto("/");
     const pChatAgain = await openChat(pat.page, X_NAME);
     const ended = pChatAgain.getByRole("group", { name: questionHead(X_NAME, A_NAME) });
     await expect(ended).toContainText(QUESTION_ENDED, { timeout: 30_000 });
     await expect(ended.getByRole("button")).toHaveCount(0);
     await expect(chipOf(pChatAgain)).toHaveCount(0);
     await expect(messagesWith(pChatAgain, STEP)).toHaveCount(1);
+    await shot(pat.page, size, "4-p-ended");
 
     // ── A's card links to S; A reads the thread there as an observer: the card as A reads it, P's answer tagged 你的问题, no chip.
     await card.getByRole("link", { name: "查看对话" }).click();
@@ -248,6 +263,7 @@ for (const [size, contextOptions] of SIZES) {
     await expect(messagesWith(watched, ANSWER).locator(".tag", { hasText: "你的问题" })).toBeVisible();
     await expect(messageList(watched)).toContainText(STEP);
     await expect(chipOf(watched)).toHaveCount(0);
+    await shot(ann.page, size, "5-a-watching");
     await expect(watched.getByRole("button", { name: "不回答" })).toHaveCount(0);
     expect(await noSideways(ann.page)).toBe(true);
     expect(await noSideways(pat.page)).toBe(true);
@@ -337,7 +353,9 @@ test("the chip, 402x874: removed, P's message is ordinary (not of the thread); �
   // A draft with the chip survives switching to P's direct chat with A and back: the words and their destination.
   const draft = "周六应该可以";
   await composer(chat).fill(draft);
+  await toList(pat.page);
   await openChat(pat.page, A_NAME);
+  await toList(pat.page);
   const back = await openChat(pat.page, X_NAME);
   await expect(composer(back)).toHaveValue(draft);
   await expect(chipOf(back)).toContainText(chipText(A_NAME));
