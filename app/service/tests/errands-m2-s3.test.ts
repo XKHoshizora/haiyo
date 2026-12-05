@@ -335,13 +335,14 @@ describe("the continuation (D9): the row with the ask", () => {
     expect(asked[0]!.report).toBe("阿默说酒店他来订");
   });
 
-  test("lifted, unnamed: a report of a thread no longer open → no continuation and no new errand (not_named)", async () => {
+  test("lifted, unnamed: a report of a thread no longer open → no continuation (no extension); F1: the answer goes back as a NEW errand X → Y", async () => {
     const s = await openThread();
     await report(s.errand.id, "阿默问你 5 月哪几天有空");
     await db.query("update errands set state = 'ended', end_reason = 'cancelled' where id = $1", [s.errand.id]);
-    expect((await turn("5 月 2 号到 6 号", { built: LIFTED })).got.state).toBe("not_named");
+    expect((await turn("5 月 2 号到 6 号", { built: LIFTED })).got.state).toBe("started");
     expect(await count("errand_extensions")).toBe(0);
-    expect(await count("errands")).toBe(1);
+    expect(await count("errands")).toBe(2);
+    expect(await count("errands where id <> $1 and initiator_id = $2 and target_id = $3 and state = 'drafting'", [s.errand.id, x.id, y.id])).toBe(1);
   });
 
   test("lifted, unnamed: two open threads whose latest reports the turn follows → `ambiguous` with both recipients, never the incoming peer (D9); nothing staged", async () => {

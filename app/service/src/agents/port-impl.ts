@@ -2174,7 +2174,16 @@ export class DbAgentPort implements AgentPort {
     // the earlier conversation is data in the system text (`openingSystemText`'s `history`).
     const instruction: ContextEntry = { role: "user", text: input.instruction, attachments: [] };
     const systemWith = (tools: string | null, history: OpeningLoad["history"]) =>
-      openingSystemText(agent, { displayName: owner.rows[0]!.display_name }, { to: { name: names.y, handle: names.yHandle }, notes: input.disclosed.notes.map((n) => n.text), history }, now, config.siteTimezone, tools);
+      openingSystemText(
+        agent,
+        { displayName: owner.rows[0]!.display_name },
+        // (F1: the recipient's owner named as such — another owner's; of one's own two Agents there is no third person — and the report the
+        // instruction answers, when it answers one.)
+        { to: { name: names.y, handle: names.yHandle, ...(errand.targetOwnerId !== errand.ownerId ? { owner: names.b } : {}) }, notes: input.disclosed.notes.map((n) => n.text), history, answering: input.answering },
+        now,
+        config.siteTimezone,
+        tools,
+      );
     const loadedWith = (system: SystemText, reserved: number): LoadedContext => ({
       system,
       speakers: [],

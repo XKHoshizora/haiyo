@@ -14,7 +14,8 @@ import type { ErrandRow, Fuse, QueuedTurn } from "./types.ts";
 
 /**
  * Errands (托办), milestone 2, S3 (docs/design/2026-12-01-errands-m2-plan.md, the row S3; D7, D9): A's later instruction on X's own open
- * thread — an extension. What binds it to its thread (`continuationOf`, `latestReportOf`), its row written with the ask (`stageExtension`,
+ * thread — an extension. What binds it to its thread (`continuationOf`, `latestReportOf`; F1: an owner's answer to a report of either side,
+ * open or ended, `newestOfPair`), its row written with the ask (`stageExtension`,
  * ask.ts), and its post (`acceptExtension`, the `AcceptExtension` seam R7 calls). Its notes pass is notes.ts `extensionPass`. Nothing of it
  * runs until extensions are built (basis.ts `EXTENSIONS_BUILT`; lane tests lift it through `built`). Nothing here logs a text: counters only.
  */
@@ -36,46 +37,80 @@ export async function latestReportOf(q: Queryable, errandId: string): Promise<st
   return rows[0]?.report_id ?? null;
 }
 
-/** The thread an unnamed turn continues: the errand, its target, the report the turn answers and that report as A read it. */
+/**
+ * The thread an unnamed turn answers: the errand, the speaker's side of it and whether it is still open, the thread's OTHER Agent, the
+ * report the turn answers, that report's message in this own conversation and its text as the speaker read it.
+ */
 export interface Bound {
   errandId: string;
-  targetId: string;
+  /** The speaker's side: `initiator` (A answering X's report), `target` (B answering Y's report). */
+  side: "initiator" | "target";
+  /** Whether the thread is still `open` (else it has ended: `done` or `ended`). */
+  open: boolean;
+  /** The thread's other Agent: Y for A's turn, X for B's. */
+  otherId: string;
   reportId: string;
-  /** The report's text AS DELIVERED to A (the message's body: links and calls stripped, deliver.ts) — what the judgement reads. */
+  /** The report's message, delivered into this own conversation. */
+  messageId: string;
+  /** The report's text AS DELIVERED to its owner (the message's body: links and calls stripped, deliver.ts) — what the judgement reads. */
   report: string;
 }
 
 /**
- * The thread an UNNAMED turn of A's continues (D9; v2 §3.1 "continuation"): of X's OPEN threads asked by A from this own conversation,
- * each with its LATEST report delivered here before the turn's first message, those the turn —
- *  - REPLIES to (`replyToSeq` on one of the turn's own messages naming any report of that thread delivered before it, an older one too:
- *    the quote names the THREAD), or else
- *  - DIRECTLY FOLLOWS: its latest delivered report, with no message of A's between it and the turn.
- * A reply outranks adjacency (a quote is A pointing at a thread). EXACTLY ONE thread → that thread, bound to its latest report delivered
- * before A spoke (D9: "the latest delivered report", whichever report the quote pointed at; fix round 1, #4); MORE than one → `many` with
- * their recipients (ask.ts answers `ambiguous`, never a guess and never the incoming peer); none → null (the turn is a new ask, read as
- * before). One statement.
+ * The thread an UNNAMED turn of an owner's answers (D9; v2 §3.1 "continuation"; F1: both sides, open or ended): of the threads the
+ * speaking owner's Agent took part in — as initiator (asked by this owner from this own conversation) or as target (of this owner's Agent)
+ * — each with its LATEST report delivered to this owner in this own conversation before the turn's first message, those the turn —
+ *  - REPLIES to (`replyToSeq` on one of the turn's own messages naming a report of that thread delivered before it: of an OPEN thread any
+ *    of its reports, an older one too — the quote names the THREAD —; of an ENDED one only its latest), or else
+ *  - DIRECTLY FOLLOWS: its latest delivered report, with no message of the owner's between it and the turn.
+ * An ENDED thread (`done`, `ended`) counts only while no newer errand between the same two Agents (either direction, any state) was made
+ * since it: the newest thread is the one a reply means. A reply outranks adjacency (a quote is the owner pointing at a thread). EXACTLY ONE
+ * thread → that thread, bound to its latest report delivered before the owner spoke (D9: "the latest delivered report", whichever report the
+ * quote pointed at; fix round 1, #4); MORE than one → `many` with their other Agents (ask.ts answers `ambiguous`, never a guess and never
+ * the incoming peer); none → null (the turn is a new ask, read as before). One statement.
  */
 export async function continuationOf(
   q: Queryable,
   o: { ownerId: string; agentId: string; conversationId: string; seqs: readonly number[] },
 ): Promise<Bound | { many: string[] } | null> {
-  const { rows } = await q.query<{ errand_id: string; target_id: string; report_id: string; report: string | null; replied: boolean }>(
+  const { rows } = await q.query<{
+    errand_id: string;
+    side: "initiator" | "target";
+    open: boolean;
+    other_id: string;
+    report_id: string;
+    message_id: string;
+    report: string | null;
+    replied: boolean;
+  }>(
     `with first as (select min(s) as seq from unnest($4::bigint[]) s),
      reports as (
-       select d.errand_id, e.target_id, d.report_id, m.seq, m.body ->> 'text' as report
+       select d.errand_id, e.state = 'open' as open, e.created_at,
+              case when e.initiator_id = $3 then 'initiator' else 'target' end as side,
+              case when e.initiator_id = $3 then e.target_id else e.initiator_id end as other_id,
+              d.report_id, m.id as message_id, m.seq, m.body ->> 'text' as report
          from errand_deliveries d
-         join errands e on e.id = d.errand_id and e.state = 'open' and e.owner_id = $2 and e.initiator_id = $3 and e.own_conversation_id = $1
+         join errands e on e.id = d.errand_id and e.state in ('open', 'done', 'ended')
+              and ((e.owner_id = $2 and e.initiator_id = $3 and e.own_conversation_id = $1) or (e.target_owner_id = $2 and e.target_id = $3))
          join messages m on m.id = d.message_id and m.conversation_id = $1
         where d.kind = 'report' and d.report_id is not null and d.owner_id = $2 and d.agent_id = $3 and m.seq < (select seq from first)),
-     latest as (select distinct on (errand_id) errand_id, target_id, report_id, seq, report from reports order by errand_id, seq desc),
+     latest as (
+       select distinct on (errand_id) errand_id, open, created_at, side, other_id, report_id, message_id, seq, report from reports
+        order by errand_id, seq desc),
      replied as (
        select (m.body ->> 'replyToSeq')::bigint as seq from messages m
         where m.conversation_id = $1 and m.seq = any($4::bigint[]) and m.sender_id = $2 and jsonb_typeof(m.body -> 'replyToSeq') = 'number'),
      bound as (
-       select l.*, exists (select 1 from reports r where r.errand_id = l.errand_id and r.seq in (select seq from replied)) as replied
-         from latest l)
-     select b.errand_id, b.target_id, b.report_id, b.report, b.replied from bound b
+       select l.*,
+              case when l.open then exists (select 1 from reports r where r.errand_id = l.errand_id and r.seq in (select seq from replied))
+                   else l.seq in (select seq from replied) end as replied
+         from latest l
+        where l.open
+           or not exists (select 1 from errands n
+                           where least(n.initiator_id, n.target_id) = least($3::uuid, l.other_id)
+                             and greatest(n.initiator_id, n.target_id) = greatest($3::uuid, l.other_id)
+                             and n.id <> l.errand_id and n.created_at > l.created_at))
+     select b.errand_id, b.side, b.open, b.other_id, b.report_id, b.message_id, b.report, b.replied from bound b
       where b.replied
          or not exists (select 1 from messages o where o.conversation_id = $1 and o.sender_id = $2
                           and o.seq > b.seq and o.seq < (select seq from first))
@@ -85,9 +120,25 @@ export async function continuationOf(
   const replied = rows.filter((r) => r.replied);
   const threads = replied.length > 0 ? replied : rows;
   if (threads.length === 0) return null;
-  if (threads.length > 1) return { many: threads.map((r) => r.target_id) };
+  if (threads.length > 1) return { many: threads.map((r) => r.other_id) };
   const r = threads[0]!;
-  return { errandId: r.errand_id, targetId: r.target_id, reportId: r.report_id, report: r.report ?? "" };
+  return { errandId: r.errand_id, side: r.side, open: r.open, otherId: r.other_id, reportId: r.report_id, messageId: r.message_id, report: r.report ?? "" };
+}
+
+/**
+ * F1: under the ask's pair locks, whether errand `errandId` (an ENDED thread an unnamed turn answered) is still the newest errand between
+ * its two Agents — no other errand of the pair (either direction, any state) was made after it. One statement.
+ */
+export async function newestOfPair(q: Queryable, errandId: string): Promise<boolean> {
+  const { rows } = await q.query(
+    `select 1 from errands o join errands n
+         on least(n.initiator_id, n.target_id) = least(o.initiator_id, o.target_id)
+        and greatest(n.initiator_id, n.target_id) = greatest(o.initiator_id, o.target_id)
+        and n.id <> o.id and n.created_at > o.created_at
+      where o.id = $1 limit 1`,
+    [errandId],
+  );
+  return rows.length === 0;
 }
 
 /**

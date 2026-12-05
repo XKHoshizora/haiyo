@@ -3,6 +3,7 @@ import type { Queryable } from "../db.ts";
 import { attachmentsSql } from "../messages/model.ts";
 import { cutToWeight, lastToWeight, weight } from "../metering/tokens.ts";
 import { handleOf } from "../principals/store.ts";
+import { readRecord } from "./askback.ts";
 import { disclosedSet } from "./store.ts";
 import { withoutLinksAndCalls, withoutQuoted } from "./text.ts";
 import type { Disclosed, Side } from "./types.ts";
@@ -10,7 +11,8 @@ import type { Disclosed, Side } from "./types.ts";
 /**
  * Errands (托办), lane B: what a run of an errand is given to read (docs/design/2026-11-28-errands-plan.md, B4a, B9; v2 §3.2, §3.5). SQL
  * only; no logging (the caller counts). Nothing here reads notes beyond the disclosed set, hearsay, a summary, a replay, a group, a file
- * or a report; only a report reads S (its own thread), and an opening nothing of S or of anything B wrote.
+ * or a report; only a report reads S (its own thread), and an opening nothing of S or of anything B wrote — except (F1) the one report
+ * its owner answers, as delivered to that owner in this own conversation (`answeringOf`).
  */
 
 /**
@@ -40,6 +42,8 @@ export interface OpeningLoad {
   history: OpeningTurn[];
   /** X's replies in the history's span that were shown (`read`) and left out (`skipped`: not material-free, or before `material_since`). */
   replies: { read: number; skipped: number };
+  /** F1: the report this errand's owner answers (an ended thread's, as delivered to that owner: `answeringOf`), on both attempts; else null. */
+  answering: string | null;
 }
 
 /**
@@ -630,6 +634,24 @@ export async function loadExtension(q: Queryable, o: { errandId: string; revisio
 }
 
 /**
+ * F1: the report errand `errandId`'s opening answers — its starting instruction's record names that report's message (askback.ts
+ * `AskRecord.answers`, written by an unnamed turn bound to an ended thread) — as delivered: the message's text, in this own conversation,
+ * a report. Null for every other errand (no record, no `answers`, the message gone). Two statements, three with a record.
+ */
+async function answeringOf(q: Queryable, errandId: string, ownConversationId: string): Promise<string | null> {
+  const row = await q.query<{ id: string }>("select id from errand_instructions where errand_id = $1 and outcome = 'started' and revision = 0 limit 1", [errandId]);
+  if (!row.rows[0]) return null;
+  const answers = (await readRecord(q, row.rows[0].id))?.answers;
+  if (typeof answers !== "string") return null;
+  const { rows } = await q.query<{ text: string | null }>(
+    "select body ->> 'text' as text from messages where id = $1 and conversation_id = $2 and (body -> 'report') = 'true'::jsonb",
+    [answers, ownConversationId],
+  );
+  const text = rows[0]?.text?.trim() ?? "";
+  return text === "" ? null : text;
+}
+
+/**
  * The opening's input (plan B4a; v2 §3.2): the disclosed set at `revision` (the run's own `errand_revision`); the full instruction (the
  * text of A's messages at the instructions' `call_seqs`, up to that revision); and, on attempt 1 only, the history: walking A's own
  * conversation back from just before the instruction's last message (never past the latest new topic), A's text messages that are not
@@ -651,7 +673,8 @@ export async function loadOpening(
   const instructionSeqs = seqs.rows.map((r) => Number(r.seq));
   const instructionSeq = instructionSeqs.length === 0 ? 0 : Math.max(...instructionSeqs);
   const instruction = disclosed.instructions.filter((t) => t !== "").join("\n");
-  const none = { disclosed, instruction, instructionSeq, history: [], replies: { read: 0, skipped: 0 } };
+  const answering = await answeringOf(q, o.errandId, o.ownConversationId);
+  const none = { disclosed, instruction, instructionSeq, history: [], replies: { read: 0, skipped: 0 }, answering };
   if (o.attempt === 2 || instructionSeq === 0) return none;
   const topic = (await stayOf(q, o.agentId, o.ownConversationId))?.topic ?? 0;
   const history: OpeningTurn[] = [];

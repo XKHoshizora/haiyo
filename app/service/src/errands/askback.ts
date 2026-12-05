@@ -69,6 +69,11 @@ export interface AskRecord {
   /** The other Agents the judged keys denoted when this was decided, with their keys then (R-f's mapping, with S). */
   mapped: AskedAgent[];
   keys: KeyVerdict[];
+  /**
+   * F1: an unnamed turn answering a report of an ended thread (ask.ts `Ask.answering`) — the id of that report's message in the asking
+   * owner's own conversation: what the new errand's opening is given as what its owner answers (loaders.ts `loadOpening`). Absent otherwise.
+   */
+  answers?: string;
 }
 
 export const saidSha256 = (said: string): string => createHash("sha256").update(said, "utf8").digest("hex");

@@ -44,7 +44,7 @@ import {
 import type { AskTool } from "./seams.ts";
 import { BUILT, extensionsBuilt, toPersonBuilt, type Built } from "./basis.ts";
 import { storeAskNames } from "./deliver.ts";
-import { continuationOf, latestReportOf, stageExtension } from "./extension.ts";
+import { continuationOf, latestReportOf, newestOfPair, stageExtension } from "./extension.ts";
 import { addDelivery, lockErrand } from "./store.ts";
 import type { StoredOutcome, ToolState } from "./types.ts";
 
@@ -74,7 +74,8 @@ export interface AskDeps {
   built?: Built;
   /**
    * Milestone 2 (S3 fix round 1, #1; D9, R10, §4): the continuation judgement — whether A's unnamed turn `said` answers the report `report`
-   * (as delivered to A) X brought from its open thread. Its one call is reserved by the caller first (`reserveIntent`; `reserved`). Absent
+   * (as delivered to A) X brought from its open thread (F1: or any report delivered to the speaking owner by its Agent, of either side,
+   * open or ended). Its one call is reserved by the caller first (`reserveIntent`; `reserved`). Absent
    * (J's wording is not built yet): no unnamed turn is taken as an extension — `unavailable`, never a binding on structure alone.
    */
   continues?: ContinuationJudge;
@@ -118,6 +119,15 @@ export interface Ask {
    * it may only extend that thread — never start one. That thread no longer X's own open one with Y → `not_named`, nothing written.
    */
   continuation?: { errandId: string; reportId: string };
+  /**
+   * F1: an UNNAMED turn answering a report of an ENDED thread `errandId` (either side; extension.ts `continuationOf`, judged `continues`):
+   * a NEW errand to that thread's other Agent (`targetId`), the recipient selected by the binding — no name read, no `intent`, no
+   * eligibility re-decided (the pair has history: first contact never applies). Everything else of an ask as it is. Under the locks: the
+   * thread no longer the newest of the pair (`newestOfPair`), or the asking Agent's own open thread with the target there → `unavailable`
+   * (not stored: a retry binds again from the rows as they are). `messageId`: the report's message, kept in the instruction's record
+   * (`AskRecord.answers`) for the opening's input.
+   */
+  answering?: { errandId: string; messageId: string };
 }
 
 /**
@@ -176,6 +186,10 @@ interface AgentFacts {
  * (`latestReportOf`), its instruction stored `extended` at R + 1 → `extended`, and after commit `deps.started` (the extension's pass). Step
  * 5's `busy` is then only for a live thread that is not X's own open one (Y's toward X, or X's own before its post). An unnamed turn
  * (`ask.continuation`) extends its bound thread or nothing: `not_named` otherwise.
+ *
+ * F1: an unnamed turn answering an ENDED thread's report (`ask.answering`) is a new ask of that thread's other Agent, steps 0–6 as above
+ * (no eligibility re-decided: the pair has history), with one more statement after step 1: that thread no longer the newest of the pair,
+ * or the asking Agent's own open thread with the target there → `unavailable`, nothing written.
  */
 export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
   const { config } = deps;
@@ -268,6 +282,9 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
       : null;
     // An unnamed turn bound to a thread extends that thread or nothing: never a new errand from words that named nobody.
     if (ask.continuation !== undefined && continuing !== ask.continuation.errandId) return { state: "not_named" };
+    // F1: an answer to an ended thread's report starts a new errand only while that thread is still the newest of the pair, and never
+    // extends an open thread that appeared since (the binding is read again by a retry).
+    if (ask.answering !== undefined && (continuing !== null || !(await newestOfPair(t, ask.answering.errandId)))) return { state: "unavailable" };
 
     // R-k: Y's relationship with A and X read again HERE, under the pair locks, and the selection's eligibility and strength decided from it
     // (resolve.ts `eligibility`, `strength`): a friendship, a live row or history gone since the decision refuses (whose), or asks first
@@ -892,6 +909,9 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
       return keep({ state: "not_named", reason: "veto" }, { reason: "veto", strong: null, asked: [], mapped: [], keys: [] });
     }
     case "none": {
+      // F1: the binding covers every thread this Agent took part in, on either side, open or ended (`continuationOf`); what a bound,
+      // judged-yes turn does depends on the thread: X's own open one is extended (below, as S3 built it), an ended one starts a new errand
+      // to its other Agent, an open one on the target's side answers `in_thread`.
       // Milestone 2 (S3, D9), once extensions are built: a turn that names nobody continues X's open thread only when it answers a report
       // of it A saw — replying to it, or directly after the thread's latest one with no word of A's between (`continuationOf`) — AND the
       // continuation judgement reads it as that report's answer (fix round 1, #1; R10: "only when the existing intent/continuation judgement
@@ -912,11 +932,11 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
           if (v === "unavailable") return { state: "unavailable", reason: "judge" };
           answers = v === "yes";
         }
-        if (bound !== null && answers) {
+        if (bound !== null && answers && bound.open && bound.side === "initiator") {
           const out = await askAgent(deps, {
             ownerId: run.ownerId,
             agentId: run.agentId,
-            targetId: bound.targetId,
+            targetId: bound.otherId,
             ownConversationId: run.conversationId,
             runId: run.runId,
             maxSeq,
@@ -926,6 +946,32 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
           });
           if (out.state === "extended") return { state: "extended" };
           return keep({ state: out.state, reason: "none" }, { reason: "none", strong: null, asked: [], mapped: [], keys: [] });
+        }
+        // F1: the target's owner answering a report of an OPEN thread — the pair's one open thread is this one, so no new errand can start;
+        // B's words would be B's answer inside that thread (engine.ts `ownerInThread`), which reads them only as a message in S (not built:
+        // F1's report, a need). Answered `in_thread` with that thread's other Agent, stored (B goes to the thread).
+        if (bound !== null && answers && bound.open) {
+          const [peer] = await visibleHandles(deps, run.ownerId, [bound.otherId]);
+          return keep(peer === undefined ? { state: "in_thread" } : { state: "in_thread", peer }, { reason: "none", strong: null, asked: [], mapped: [], keys: [] }, bound.otherId);
+        }
+        // F1: an answer to an ENDED thread's report (either side) — a NEW errand from this owner's Agent to the thread's other Agent, the
+        // recipient selected by the binding (`Ask.answering`), the report's message kept in the record for the opening's input.
+        if (bound !== null && answers) {
+          const record: AskRecord = { v: 2, reason: "none", strong: null, saidSha256: saidSha256(said), turns, asked: [], mapped: [], keys: [], answers: bound.messageId };
+          const out = await askAgent(deps, {
+            ownerId: run.ownerId,
+            agentId: run.agentId,
+            targetId: bound.otherId,
+            ownConversationId: run.conversationId,
+            runId: run.runId,
+            maxSeq,
+            callSeqs: instruction,
+            answering: { errandId: bound.errandId, messageId: bound.messageId },
+            record,
+          });
+          deps.log.info({ metric: "errand_answer_back", side: bound.side, state: out.state }, "an owner's answer to a report was asked back");
+          if (out.state === "started" || out.state === "needs_approval") return { state: out.state };
+          return keep({ state: out.state, reason: "none" }, { reason: "none", strong: null, asked: [], mapped: [], keys: [], answers: bound.messageId }, bound.otherId);
         }
       }
       const peer = await deps.db.query<{ id: string; handle: string }>(
