@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { providerBaseUrl } from "../src/providers/base-url.ts";
+import { legacyMainAddress } from "../src/providers/interfaces.ts";
 import { api, signUp } from "./helpers/actors.ts";
 import { useApp } from "./helpers/harness.ts";
 import { providerBody, useProviderStub } from "./helpers/providers.ts";
@@ -75,25 +76,61 @@ describe("providerBaseUrl (the shared table)", () => {
 const stub = useProviderStub();
 const { app, db } = useApp({ allowInsecureLocal: true });
 
+/**
+ * The view (design §10) shows `baseUrl` = the MAIN address as `shownMainAddress` shows it (a trailing `#` when used as typed,
+ * and only then); where a request goes is each interface's effective address, `endpoints[].baseUrl`. The shorthand
+ * `{ protocol, baseUrl }` stores the URL `providerBaseUrl` gives, with the main address chosen as in the migration (§1,
+ * `legacyMainAddress`): its one interface's effective address is that URL. PATCH `baseUrl` is the main address (§2).
+ */
+type Owner = Awaited<ReturnType<typeof signUp>>;
+type View = { id: string; baseUrl: string; endpoints: Array<{ protocol: string; baseUrl: string; override: boolean }> };
+
+/** Where each interface of the view goes: `[protocol, effective address]`. */
+const effective = (view: View) => view.endpoints.map((e) => [e.protocol, e.baseUrl]);
+
 describe("the routes store what the rule says", () => {
-  const create = async (over: Record<string, unknown>, who?: Awaited<ReturnType<typeof signUp>>) => {
+  const create = async (over: Record<string, unknown>, who?: Owner) => {
     const owner = who ?? (await signUp(app, `bu${Math.floor(Math.random() * 1e6)}`));
     const res = await api(app, owner, "POST", "/api/providers", providerBody(over));
     return { owner, res };
   };
+  /** The stored row as it decides the calls: main address, as typed, key origins, and each interface's override. */
+  const storedRow = async (id: string) => ({
+    provider: (await db.query("select base_url, base_as_typed, key_origins from providers where id = $1", [id])).rows[0],
+    endpoints: (await db.query("select protocol, base_url from provider_endpoints where provider_id = $1 order by protocol", [id])).rows,
+  });
+  const viewOf = async (owner: Owner, id: string): Promise<View> =>
+    (await api(app, owner, "GET", "/api/providers")).json.providers.find((p: View) => p.id === id);
+  /**
+   * The promise of the view's comment: GET the view, PATCH its `baseUrl` back unchanged (no key), and the stored row and
+   * every effective address are exactly what they were. Returns the view.
+   */
+  const roundTrip = async (owner: Owner, id: string): Promise<View> => {
+    const before = await storedRow(id);
+    const view = await viewOf(owner, id);
+    const res = await api(app, owner, "PATCH", `/api/providers/${id}`, { baseUrl: view.baseUrl });
+    expect([view.baseUrl, res.status]).toEqual([view.baseUrl, 200]);
+    expect([view.baseUrl, res.json.baseUrl, effective(res.json)]).toEqual([view.baseUrl, view.baseUrl, effective(view)]);
+    expect([view.baseUrl, await storedRow(id)]).toEqual([view.baseUrl, before]);
+    return view;
+  };
 
   it("POST: per protocol, the version appended or kept, an address ending in # as typed", async () => {
     const owner = await signUp(app, "baseurl");
-    const cases: Array<[string, string, string]> = [
-      ["openai_chat", "https://api.deepseek.com/", "https://api.deepseek.com/v1"],
-      ["anthropic", "https://api.anthropic.com", "https://api.anthropic.com/v1"],
-      ["gemini", "https://generativelanguage.googleapis.com", "https://generativelanguage.googleapis.com/v1beta"],
-      ["openai_responses", "https://open.bigmodel.cn/api/paas/v4", "https://open.bigmodel.cn/api/paas/v4"],
-      ["openai_chat", "https://api.longcat.chat/openai#", "https://api.longcat.chat/openai"],
+    // [protocol, typed, the view's main address, where the interface goes (what providerBaseUrl stores: BASE_URL_CASES)]
+    const cases: Array<[string, string, string, string]> = [
+      ["openai_chat", "https://api.deepseek.com/", "https://api.deepseek.com", "https://api.deepseek.com/v1"],
+      ["anthropic", "https://api.anthropic.com", "https://api.anthropic.com", "https://api.anthropic.com/v1"],
+      ["gemini", "https://generativelanguage.googleapis.com", "https://generativelanguage.googleapis.com", "https://generativelanguage.googleapis.com/v1beta"],
+      ["openai_responses", "https://open.bigmodel.cn/api/paas/v4", "https://open.bigmodel.cn/api/paas/v4", "https://open.bigmodel.cn/api/paas/v4"],
+      ["openai_chat", "https://api.longcat.chat/openai#", "https://api.longcat.chat/openai#", "https://api.longcat.chat/openai"],
     ];
-    for (const [i, [protocol, baseUrl, stored]] of cases.entries()) {
+    for (const [i, [protocol, baseUrl, shown, goes]] of cases.entries()) {
       const { res } = await create({ name: `p${i}`, protocol, baseUrl }, owner);
-      expect([protocol, baseUrl, res.status, res.json.baseUrl]).toEqual([protocol, baseUrl, 201, stored]);
+      expect([protocol, baseUrl, res.status, res.json.baseUrl, effective(res.json)]).toEqual([protocol, baseUrl, 201, shown, [[protocol, goes]]]);
+      expect(goes).toBe(providerBaseUrl(protocol as never, baseUrl));
+      // Saved back as shown, it stores the same thing again.
+      await roundTrip(owner, res.json.id);
     }
     // (This app allows http: for its stub; the table above checks that it is refused otherwise.)
     for (const baseUrl of ["#", "https://exa_mple.com", "ftp://api.example.com", "https://user:pw@api.example.com#"]) {
@@ -106,29 +143,81 @@ describe("the routes store what the rule says", () => {
     const chat = (await create({ name: "chat", protocol: "openai_chat", baseUrl: "https://api.example.com/v1" }, owner)).res.json;
     const gemini = (await create({ name: "gem", protocol: "gemini", baseUrl: "https://api.example.com/v1beta" }, owner)).res.json;
     const patch = (id: string, body: object) => api(app, owner, "PATCH", `/api/providers/${id}`, body);
-    expect((await patch(chat.id, { baseUrl: "https://api.example.com/openai" })).json.baseUrl).toBe("https://api.example.com/openai/v1");
-    expect((await patch(gemini.id, { baseUrl: "https://api.example.com/google" })).json.baseUrl).toBe("https://api.example.com/google/v1beta");
-    expect((await patch(gemini.id, { baseUrl: "https://api.example.com/google#" })).json.baseUrl).toBe("https://api.example.com/google");
+    // [the view's main address, where each interface goes]: the version is the interface's own (Gemini /v1beta), or kept as typed with #.
+    const seen = async (id: string, body: object) => {
+      const res = await patch(id, body);
+      return [res.status, res.json.baseUrl, effective(res.json)];
+    };
+    expect(await seen(chat.id, { baseUrl: "https://api.example.com/openai" })).toEqual([200, "https://api.example.com/openai", [["openai_chat", "https://api.example.com/openai/v1"]]]);
+    expect(await seen(gemini.id, { baseUrl: "https://api.example.com/google" })).toEqual([200, "https://api.example.com/google", [["gemini", "https://api.example.com/google/v1beta"]]]);
+    expect(await seen(gemini.id, { baseUrl: "https://api.example.com/google#" })).toEqual([200, "https://api.example.com/google#", [["gemini", "https://api.example.com/google"]]]);
+    // Typed with the version, the main address is the same and so is every interface's address.
+    expect(await seen(gemini.id, { baseUrl: "https://api.example.com/google/v1beta" })).toEqual([200, "https://api.example.com/google", [["gemini", "https://api.example.com/google/v1beta"]]]);
     expect(await patch(chat.id, { baseUrl: "https://other.example.com" })).toEqual({ status: 400, json: { error: "key_required" } });
-    expect((await patch(chat.id, { baseUrl: "https://other.example.com", apiKey: "sk-test-another-0001" })).json.baseUrl).toBe("https://other.example.com/v1");
+    expect((await storedRow(chat.id)).provider).toEqual({ base_url: "https://api.example.com/openai", base_as_typed: false, key_origins: ["https://api.example.com"] });
+    expect(await seen(chat.id, { baseUrl: "https://other.example.com", apiKey: "sk-test-another-0001" })).toEqual([200, "https://other.example.com", [["openai_chat", "https://other.example.com/v1"]]]);
+    expect((await storedRow(chat.id)).provider.key_origins).toEqual(["https://other.example.com"]);
     expect((await patch(chat.id, { baseUrl: "#" })).status).toBe(400);
+    await roundTrip(owner, chat.id);
+    await roundTrip(owner, gemini.id);
   });
 
   it("a provider stored before the rule keeps its address: nothing rewrites it, and an edit without baseUrl leaves it", async () => {
     const { owner, res } = await create({ baseUrl: "https://api.example.com/v1" });
     // Such a row as migration 083 left it: its URL is the main address, used as typed, and its key is for that origin.
     await db.query("update providers set base_url = 'https://api.deepseek.com', base_as_typed = true, key_origins = '{https://api.deepseek.com}' where id = $1", [res.json.id]);
-    expect((await api(app, owner, "GET", "/api/providers")).json.providers[0].baseUrl).toBe("https://api.deepseek.com");
-    expect((await api(app, owner, "PATCH", `/api/providers/${res.json.id}`, { name: "Renamed" })).json.baseUrl).toBe("https://api.deepseek.com");
+    const before = await storedRow(res.json.id);
+    // The view shows it with the # that says "as typed"; it is still called at exactly that URL.
+    const view = await viewOf(owner, res.json.id);
+    expect([view.baseUrl, effective(view)]).toEqual(["https://api.deepseek.com#", [["openai_chat", "https://api.deepseek.com"]]]);
+    const renamed = (await api(app, owner, "PATCH", `/api/providers/${res.json.id}`, { name: "Renamed" })).json;
+    expect([renamed.baseUrl, effective(renamed)]).toEqual(["https://api.deepseek.com#", [["openai_chat", "https://api.deepseek.com"]]]);
+    expect(await storedRow(res.json.id)).toEqual(before);
+    await roundTrip(owner, res.json.id);
+  });
+
+  it("every row as migration 083 leaves it is called at its old URL, and saving the view back changes nothing", async () => {
+    // [protocol, the old stored URL (also one stored before the rule, with no version and no #)]
+    const olds: Array<[string, string]> = [
+      ["openai_chat", "https://api.deepseek.com/v1"],
+      ["openai_chat", "https://api.deepseek.com"],
+      ["openai_chat", "https://open.bigmodel.cn/api/paas/v4"],
+      ["openai_chat", "https://example.com/v1/openai/v1"],
+      ["openai_chat", "https://example.com/v1beta"],
+      ["openai_chat", "https://example.com/team//v1"],
+      ["openai_chat", "https://example.com//v1"],
+      ["openai_responses", "https://api.openai.com/v1"],
+      ["anthropic", "https://api.minimax.io/anthropic/v1"],
+      ["anthropic", "https://proxy.example.com/claude"],
+      ["gemini", "https://generativelanguage.googleapis.com/v1beta"],
+      ["gemini", "https://generativelanguage.googleapis.com/v1"],
+      ["gemini", "https://proxy.example.com/google"],
+    ];
+    for (const [i, [protocol, old]] of olds.entries()) {
+      const { owner, res } = await create({ name: `old${i}`, protocol, baseUrl: "https://example.com/v1" });
+      expect([old, res.status]).toEqual([old, 201]);
+      const main = legacyMainAddress(protocol as never, old);
+      await db.query("update providers set base_url = $2, base_as_typed = $3, key_origins = array[$4] where id = $1", [res.json.id, main.url, main.asTyped, new URL(old).origin]);
+      const view = await roundTrip(owner, res.json.id);
+      expect([old, effective(view)]).toEqual([old, [[protocol, old]]]);
+      expect([old, view.baseUrl.endsWith("#")]).toEqual([old, main.asTyped]);
+    }
   });
 
   it("calls go to the stored address: the version appended, or the path as typed", async () => {
     const root = stub.baseUrl().replace(/\/v1$/, "");
     const { owner, res } = await create({ baseUrl: root });
-    expect(res.json.baseUrl).toBe(`${root}/v1`);
+    expect([res.json.baseUrl, effective(res.json)]).toEqual([root, [["openai_chat", `${root}/v1`]]]);
     expect((await api(app, owner, "POST", `/api/providers/${res.json.id}/test`)).json.ok).toBe(true);
     const typed = await api(app, owner, "POST", "/api/providers", providerBody({ name: "as typed", baseUrl: `${root}/custom/#` }));
-    expect(typed.json.baseUrl).toBe(`${root}/custom`);
+    expect([typed.json.baseUrl, effective(typed.json)]).toEqual([`${root}/custom#`, [["openai_chat", `${root}/custom`]]]);
+    await api(app, owner, "POST", `/api/providers/${typed.json.id}/test`);
+    expect(stub.requests.map((r) => r.path)).toEqual(["/v1/models", "/custom/models"]);
+    // Saved back as the view shows it, both are called where they were.
+    await roundTrip(owner, res.json.id);
+    await roundTrip(owner, typed.json.id);
+    stub.requests.length = 0;
+    await api(app, owner, "POST", `/api/providers/${res.json.id}/test`);
     await api(app, owner, "POST", `/api/providers/${typed.json.id}/test`);
     expect(stub.requests.map((r) => r.path)).toEqual(["/v1/models", "/custom/models"]);
   });
