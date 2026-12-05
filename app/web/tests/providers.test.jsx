@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { AG1, AG2, MODELS, P1, apiError, deferred, providerOf, syncOf } from "./fixtures.js";
 import { click, dialog, flush, inMain, installBrowser, mainText, openApp, toastText } from "./harness.jsx";
-import { storedBaseUrl } from "../src/pages/Providers.jsx";
+import { derivedAddress, rootAddress, storedBaseUrl } from "../src/pages/Providers.jsx";
 import { draftKeys } from "../src/data/drafts.js";
 
 beforeEach(() => installBrowser());
@@ -21,15 +21,30 @@ const P2 = "00000000-0000-4000-8000-0000000000e2";
 const KEY = "sk-test-SECRET-key-0123456789";
 const NEW_KEY = "sk-another-SECRET-9876";
 
-/** What the service answers for a provider it stored: every model with its flags and a context. */
+/**
+ * What the service answers for a provider it stored: every model with its flags and a context; created with `interfaces`
+ * (design 2026-12-04 §10), its interfaces at the addresses the main one derives.
+ */
 const stored = (id, body, keyLast4) => ({
   id,
   name: body.name,
-  protocol: body.protocol,
+  ...(body.interfaces
+    ? { endpoints: body.interfaces.map((protocol) => ({ protocol, baseUrl: derivedAddress(rootAddress(body.baseUrl).url, rootAddress(body.baseUrl).asTyped, protocol), override: false })) }
+    : { protocol: body.protocol }),
   baseUrl: body.baseUrl,
   keyLast4,
   models: (body.models ?? []).map((m) => ({ vision: false, pdf: false, reasoning: false, contextTokens: 16000, ...m })),
 });
+/** Detection's answer: each interface in the service's order with its result. */
+const detected = (chat, responses, anthropic, gemini) => ({
+  detected: [
+    { protocol: "openai_chat", result: chat },
+    { protocol: "openai_responses", result: responses },
+    { protocol: "anthropic", result: anthropic },
+    { protocol: "gemini", result: gemini },
+  ],
+});
+const NOTHING_DETECTED = detected("not_detected", "not_detected", "not_detected", "not_detected");
 
 const rail = (name) => within(screen.getByRole("navigation", { name: "主导航" })).getByRole("button", { name });
 const settingsRow = (name) => screen.getByText(name, { selector: ".list-col .row-name" });
@@ -67,6 +82,8 @@ async function openProviders({ providers = [providerOf()], api = {}, models = MO
     }),
     testProvider: vi.fn(async (_id, model) => (model === undefined ? { ok: true, mode: "list", latencyMs: 400 } : { ok: true, mode: "chat", latencyMs: 812 })),
     listProviderModels: vi.fn(async () => ({ ok: true, listed: [] })),
+    detectInterfaces: vi.fn(async () => structuredClone(NOTHING_DETECTED)),
+    detectProviderInterfaces: vi.fn(async () => structuredClone(NOTHING_DETECTED)),
     ...api,
   };
   const app = await openApp({ sync: () => syncOf([]), api: routes, handlers: { models: () => models } });
@@ -100,6 +117,21 @@ const sentAnywhere = (api) =>
       .flatMap((fn) => fn.mock.calls),
   );
 const occurrences = (text, part) => text.split(part).length - 1;
+/** 各接口地址: the button that opens and closes it, its rows, a row by its interface's name, and a row's box. */
+const interfacesButton = () => inMain().getByRole("button", { name: /^各接口地址/ });
+const interfaceList = () => inMain().queryByRole("list", { name: "各接口地址" });
+const interfaceRow = (label) => within(interfaceList()).getByText(label, { selector: "strong" }).closest("li");
+const interfaceBox = (label) => within(interfaceRow(label)).getByRole("checkbox", { name: label });
+/** Opens 各接口地址 (when closed). */
+const openInterfaces = async () => {
+  if (interfacesButton().getAttribute("aria-expanded") !== "true") await click(interfacesButton());
+};
+/** Ticks (or unticks) an interface by its name, 各接口地址 opened first. */
+const tickInterface = async (label) => {
+  await openInterfaces();
+  await click(interfaceBox(label));
+};
+const NAMES = { openai_chat: "OpenAI Chat Completions", openai_responses: "OpenAI Responses", anthropic: "Anthropic Messages", gemini: "Gemini API" };
 
 // [protocol, typed, stored (null: refused)] — copied as it is from app/service/tests/provider-base-url.test.ts, which
 // checks the service's rule (providerBaseUrl) against it: change both together.
@@ -149,6 +181,68 @@ const BASE_URL_CASES = [
 describe("storedBaseUrl (the service's rule, for the preview)", () => {
   it("gives what the service stores, for every case of the shared table", () => {
     for (const [protocol, typed, stored] of BASE_URL_CASES) expect([protocol, typed, storedBaseUrl(protocol, typed)]).toEqual([protocol, typed, stored]);
+  });
+});
+
+// [typed, the main address stored and whether it is used as typed (null: refused)] — copied as it is from
+// app/service/tests/provider-interfaces.test.ts `ROOT_CASES`, which checks the service's `rootUrl` against it: change both together.
+const ROOT_CASES = [
+  ["https://api.deepseek.com", { url: "https://api.deepseek.com", asTyped: false }],
+  ["https://api.deepseek.com/", { url: "https://api.deepseek.com", asTyped: false }],
+  ["  https://api.deepseek.com/v1/  ", { url: "https://api.deepseek.com", asTyped: false }],
+  ["https://generativelanguage.googleapis.com/v1beta", { url: "https://generativelanguage.googleapis.com", asTyped: false }],
+  ["https://open.bigmodel.cn/api/paas/v4", { url: "https://open.bigmodel.cn/api/paas/v4", asTyped: false }],
+  ["https://open.bigmodel.cn/api/paas/v4/", { url: "https://open.bigmodel.cn/api/paas/v4", asTyped: false }],
+  ["https://example.com/v2", { url: "https://example.com/v2", asTyped: false }],
+  ["https://example.com/v1/openai", { url: "https://example.com/v1/openai", asTyped: false }],
+  ["https://example.com/v1beta/openai", { url: "https://example.com/v1beta/openai", asTyped: false }],
+  ["https://example.com/v1alpha2", { url: "https://example.com/v1alpha2", asTyped: false }],
+  ["https://example.com/v1beta1", { url: "https://example.com/v1beta1", asTyped: false }],
+  ["https://example.com/v1x2", { url: "https://example.com/v1x2", asTyped: false }],
+  ["https://example.com/v1_2", { url: "https://example.com/v1_2", asTyped: false }],
+  ["https://example.com/version1", { url: "https://example.com/version1", asTyped: false }],
+  ["https://example.com/V1", { url: "https://example.com/V1", asTyped: false }],
+  ["https://example.com/v1beta", { url: "https://example.com", asTyped: false }],
+  ["https://example.com/openai/v1beta", { url: "https://example.com/openai", asTyped: false }],
+  ["https://example.com/v1/v1", { url: "https://example.com/v1", asTyped: false }],
+  ["https://example.com/v1beta/openai/v1beta", { url: "https://example.com/v1beta/openai", asTyped: false }],
+  ["https://v1", { url: "https://v1", asTyped: false }],
+  ["https://v1/v1", { url: "https://v1", asTyped: false }],
+  ["https://example.com/team//v1", { url: "https://example.com/team/", asTyped: false }],
+  ["https://example.com//v1beta/", { url: "https://example.com/", asTyped: false }],
+  ["https://api.longcat.chat/openai#", { url: "https://api.longcat.chat/openai", asTyped: true }],
+  ["https://api.longcat.chat/openai/#", { url: "https://api.longcat.chat/openai", asTyped: true }],
+  [" https://proxy.example.com/claude# ", { url: "https://proxy.example.com/claude", asTyped: true }],
+  ["https://example.com#", { url: "https://example.com", asTyped: true }],
+  ["https://example.com/#", { url: "https://example.com", asTyped: true }],
+  ["https://example.com/v1#", { url: "https://example.com/v1", asTyped: true }],
+  ["https://example.com/v1beta#", { url: "https://example.com/v1beta", asTyped: true }],
+  ["https://API.Example.com:443/v1/?x=1#frag", { url: "https://api.example.com", asTyped: false }],
+  ["https://example.com/openai?x=1", { url: "https://example.com/openai", asTyped: false }],
+  ["https://example.com:8443/x", { url: "https://example.com:8443/x", asTyped: false }],
+  ["https://203.0.113.9", { url: "https://203.0.113.9", asTyped: false }],
+  ["http://api.example.com", null],
+  ["https://user:pw@api.example.com", null],
+  ["https://@api.example.com/v1", null],
+  ["https://exa_mple.com/v1", null],
+  ["not a url", null],
+  ["#", null],
+  ["", null],
+];
+
+describe("rootAddress and derivedAddress (the service's rootUrl and derivedBaseUrl, for each interface's preview)", () => {
+  it("rootAddress gives the main address the service stores, for every case of the shared table", () => {
+    for (const [typed, main] of ROOT_CASES) expect([typed, rootAddress(typed)]).toEqual([typed, main]);
+  });
+
+  it("derivedAddress: as typed or naming a version, the main address itself; else the interface's version after it", () => {
+    expect(derivedAddress("https://relay.example", false, "openai_chat")).toBe("https://relay.example/v1");
+    expect(derivedAddress("https://relay.example", false, "anthropic")).toBe("https://relay.example/v1");
+    expect(derivedAddress("https://relay.example", false, "gemini")).toBe("https://relay.example/v1beta");
+    expect(derivedAddress("https://example.com/team/", false, "openai_responses")).toBe("https://example.com/team//v1");
+    expect(derivedAddress("https://open.bigmodel.cn/api/paas/v4", false, "gemini")).toBe("https://open.bigmodel.cn/api/paas/v4");
+    expect(derivedAddress("https://api.longcat.chat/openai", true, "gemini")).toBe("https://api.longcat.chat/openai");
+    expect(derivedAddress("https://example.com/V1", false, "openai_chat")).toBe("https://example.com/V1/v1");
   });
 });
 
@@ -216,24 +310,21 @@ describe("the provider list", () => {
 });
 
 describe("adding a provider", () => {
+  /** The form filled in, the interface `protocol` ticked by hand (none: nothing ticked). */
   const fillNew = async ({ protocol = "anthropic", baseUrl = "https://api.anthropic.com/v1", key = KEY } = {}) => {
     await click(inMain().getByRole("button", { name: /添加供应商/ }));
     type("名称", " 我的 Claude ");
-    fireEvent.change(inMain().getByLabelText("接口类型"), { target: { value: protocol } });
-    type("接口地址", baseUrl);
+    type("地址", baseUrl);
     fireEvent.change(keyBox(), { target: { value: key } });
+    if (protocol) await tickInterface(NAMES[protocol]);
   };
 
-  it("offers the four interface types by their common names, and says the conversations go to the provider", async () => {
+  it("offers the four interfaces by their common names under 各接口地址, and says the conversations go to the provider", async () => {
     await openProviders({ providers: [] });
     await click(inMain().getByRole("button", { name: /添加供应商/ }));
-    const options = within(inMain().getByLabelText("接口类型")).getAllByRole("option");
-    expect(options.map((o) => [o.value, o.textContent])).toEqual([
-      ["openai_chat", "OpenAI Chat Completions"],
-      ["openai_responses", "OpenAI Responses"],
-      ["anthropic", "Anthropic Messages"],
-      ["gemini", "Gemini API"],
-    ]);
+    expect(inMain().queryByLabelText("接口类型")).toBeNull();
+    await openInterfaces();
+    expect([...interfaceList().querySelectorAll("li strong")].map((s) => s.textContent)).toEqual(["OpenAI Chat Completions", "OpenAI Responses", "Anthropic Messages", "Gemini API"]);
     expect(mainText()).toContain("你和选用这个供应商模型的 Agent 的对话内容，包括发给 Agent 的图片和文件，会发送给这个供应商");
     expect(mainText()).toContain("https://");
   });
@@ -241,7 +332,7 @@ describe("adding a provider", () => {
   it("the privacy notice is inside form.page-body, so it stops at the fields' width", async () => {
     await openProviders({ providers: [] });
     await click(inMain().getByRole("button", { name: /添加供应商/ }));
-    const form = inMain().getByLabelText("接口类型").closest("form");
+    const form = inMain().getByLabelText("地址").closest("form");
     expect(form.classList.contains("page-body")).toBe(true);
     const notice = [...form.querySelectorAll(".notice")].find((n) => n.textContent.includes("会发送给这个供应商"));
     expect(notice.closest("form.page-body")).toBe(form);
@@ -262,9 +353,9 @@ describe("adding a provider", () => {
     expect(createProvider).toHaveBeenCalledTimes(1);
     expect(createProvider).toHaveBeenCalledWith({
       name: "我的 Claude",
-      protocol: "anthropic",
       baseUrl: "https://api.anthropic.com/v1",
       apiKey: KEY,
+      interfaces: ["anthropic"],
     });
     // Sent: the field is empty before the answer comes.
     expect(keyBox().value).toBe("");
@@ -306,7 +397,7 @@ describe("adding a provider", () => {
     expect(mainText()).toContain("请填写名称");
     expect(mainText()).toContain("接口地址需要以 https:// 开头");
     expect(mainText()).toContain("请填写密钥");
-    type("接口地址", "https://user:pw@api.example.com/v1");
+    type("地址", "https://user:pw@api.example.com/v1");
     fireEvent.change(keyBox(), { target: { value: "short" } });
     await click(inMain().getByRole("button", { name: "保存并选择模型" }));
     expect(mainText()).toContain("接口地址里不能包含用户名或密码");
@@ -314,37 +405,51 @@ describe("adding a provider", () => {
     expect(app.api.createProvider).not.toHaveBeenCalled();
   });
 
-  it("under the address, live: where a reply will go (the version added as the service will), and how to keep it as typed", async () => {
+  it("under each interface, live: where a reply will go from the one address (the version added as the service will); the address's hint says how to keep it as typed", async () => {
     const app = await openProviders({ providers: [] });
     await click(inMain().getByRole("button", { name: /添加供应商/ }));
-    const preview = () => inMain().queryByText(/^实际请求地址：/)?.textContent ?? null;
-    expect(mainText()).toContain("地址末尾加 # 表示原样使用，不自动补全版本号。");
-    expect(preview()).toBeNull();
-    type("接口地址", "https://api.deepseek.com/");
-    await flush();
-    expect(preview()).toBe("实际请求地址：https://api.deepseek.com/v1/chat/completions");
-    const as = async (protocol, address, expected) => {
-      fireEvent.change(inMain().getByLabelText("接口类型"), { target: { value: protocol } });
-      type("接口地址", address);
+    const help = () => document.getElementById(inMain().getByLabelText("地址").getAttribute("aria-describedby")).textContent;
+    expect(help()).toBe("https:// 开头；末尾加 # 表示原样使用");
+    await openInterfaces();
+    /** What a row says of where it goes: 跟随主地址 and the request's address, or 跟随主地址 alone while the address is not one. */
+    const where = (protocol) => interfaceRow(NAMES[protocol]).querySelector(".interface-address").textContent;
+    expect(where("openai_chat")).toBe("跟随主地址");
+    const as = async (address, expected) => {
+      type("地址", address);
       await flush();
-      expect([protocol, address, preview()]).toEqual([protocol, address, expected]);
+      const seen = Object.fromEntries(Object.keys(expected).map((p) => [p, where(p)]));
+      expect([address, seen]).toEqual([address, expected]);
     };
-    await as("openai_responses", "https://api.openai.com", "实际请求地址：https://api.openai.com/v1/responses");
-    await as("anthropic", "https://api.minimax.io/anthropic", "实际请求地址：https://api.minimax.io/anthropic/v1/messages");
-    await as("gemini", "https://generativelanguage.googleapis.com", "实际请求地址：https://generativelanguage.googleapis.com/v1beta/models/<模型>:streamGenerateContent");
-    await as("openai_chat", "https://open.bigmodel.cn/api/paas/v4", "实际请求地址：https://open.bigmodel.cn/api/paas/v4/chat/completions");
-    await as("openai_chat", "https://api.longcat.chat/openai#", "实际请求地址：https://api.longcat.chat/openai/chat/completions");
-    // Not an address the service takes: no line, and saving says the address is wrong.
-    await as("openai_chat", "https://exa_mple.com/v1", null);
-    await as("openai_chat", "http://api.example.com", null);
+    await as("https://api.deepseek.com/", {
+      openai_chat: "跟随主地址 · https://api.deepseek.com/v1/chat/completions",
+      openai_responses: "跟随主地址 · https://api.deepseek.com/v1/responses",
+      anthropic: "跟随主地址 · https://api.deepseek.com/v1/messages",
+      gemini: "跟随主地址 · https://api.deepseek.com/v1beta/models/<模型>:streamGenerateContent",
+    });
+    await as("https://generativelanguage.googleapis.com/v1beta", {
+      openai_chat: "跟随主地址 · https://generativelanguage.googleapis.com/v1/chat/completions",
+      gemini: "跟随主地址 · https://generativelanguage.googleapis.com/v1beta/models/<模型>:streamGenerateContent",
+    });
+    await as("https://open.bigmodel.cn/api/paas/v4", {
+      openai_chat: "跟随主地址 · https://open.bigmodel.cn/api/paas/v4/chat/completions",
+      anthropic: "跟随主地址 · https://open.bigmodel.cn/api/paas/v4/messages",
+    });
+    await as("https://api.longcat.chat/openai#", {
+      openai_chat: "跟随主地址 · https://api.longcat.chat/openai/chat/completions",
+      gemini: "跟随主地址 · https://api.longcat.chat/openai/models/<模型>:streamGenerateContent",
+    });
+    // Not an address the service takes: no address under any row, and saving says the address is wrong.
+    await as("https://exa_mple.com/v1", { openai_chat: "跟随主地址", gemini: "跟随主地址" });
+    await as("http://api.example.com", { openai_chat: "跟随主地址" });
     type("名称", "x");
     fireEvent.change(keyBox(), { target: { value: KEY } });
-    type("接口地址", "https://exa_mple.com/v1");
+    await click(interfaceBox("OpenAI Chat Completions"));
+    type("地址", "https://exa_mple.com/v1");
     await click(inMain().getByRole("button", { name: "保存并选择模型" }));
     expect(mainText()).toContain("接口地址的格式不对");
     expect(app.api.createProvider).not.toHaveBeenCalled();
     // What is sent is what was typed (trimmed): the service applies the rule itself.
-    type("接口地址", " https://api.deepseek.com ");
+    type("地址", " https://api.deepseek.com ");
     await click(inMain().getByRole("button", { name: "保存并选择模型" }));
     expect(app.api.createProvider.mock.calls[0][0].baseUrl).toBe("https://api.deepseek.com");
   });
@@ -352,7 +457,9 @@ describe("adding a provider", () => {
   it("create mode is step one: only the connection fields, one line about models, and 保存并选择模型 (no model controls)", async () => {
     await openProviders({ providers: [] });
     await click(inMain().getByRole("button", { name: /添加供应商/ }));
-    for (const label of ["名称", "接口类型", "接口地址", "密钥"]) expect(inMain().getByLabelText(label)).toBeTruthy();
+    for (const label of ["名称", "地址", "密钥"]) expect(inMain().getByLabelText(label)).toBeTruthy();
+    expect(inMain().queryByLabelText("接口类型")).toBeNull();
+    expect(inMain().getByRole("button", { name: "检测接口" })).toBeTruthy();
     expect(mainText()).toContain("保存后从供应商的模型列表里挑选模型。");
     expect(mainText()).toContain("你和选用这个供应商模型的 Agent 的对话内容");
     expect(inMain().getByRole("button", { name: "取消" })).toBeTruthy();
@@ -421,19 +528,20 @@ describe("editing a provider", () => {
 
   it("the preview shows the saved address as it is stored (never rewritten); an edited one as the service will store it", async () => {
     await openEdit({ providers: [providerOf(P1, { baseUrl: "https://api.deepseek.com" })] });
-    const preview = () => inMain().queryByText(/^实际请求地址：/)?.textContent ?? null;
-    expect(preview()).toBe("实际请求地址：https://api.deepseek.com/chat/completions");
-    type("接口地址", "https://api.deepseek.com/");
+    await openInterfaces();
+    const preview = () => interfaceRow("OpenAI Chat Completions").querySelector(".interface-address").textContent;
+    expect(preview()).toBe("跟随主地址 · https://api.deepseek.com/chat/completions");
+    type("地址", "https://api.deepseek.com/");
     await flush();
-    expect(preview()).toBe("实际请求地址：https://api.deepseek.com/v1/chat/completions");
+    expect(preview()).toBe("跟随主地址 · https://api.deepseek.com/v1/chat/completions");
   });
 
-  it("shows the interface type read-only and the saved key as its last four characters, never filled in", async () => {
+  it("names its interfaces under 各接口地址 (no type to choose) and the saved key as its last four characters, never filled in", async () => {
     await openEdit();
     expect(inMain().queryByLabelText("接口类型")).toBeNull();
-    expect(mainText()).toContain("OpenAI Chat Completions（创建后不可修改）");
+    expect(interfacesButton().textContent).toBe("各接口地址 OpenAI Chat Completions");
     expect(keyBox().value).toBe("");
-    expect(mainText()).toContain("…abcd");
+    expect(document.getElementById(keyBox().getAttribute("aria-describedby")).textContent).toBe("留空保持 …abcd");
   });
 
   it("without a key the key is left out: only what changed is sent", async () => {
@@ -449,7 +557,7 @@ describe("editing a provider", () => {
 
   it("another path on the same address needs no key", async () => {
     const app = await openEdit();
-    type("接口地址", "https://API.example.com:443/v2");
+    type("地址", "https://API.example.com:443/v2");
     expect(mainText()).not.toContain("接口地址换了域名");
     await click(inMain().getByRole("button", { name: "保存" }));
     expect(app.api.patchProvider).toHaveBeenCalledWith(P1, { baseUrl: "https://API.example.com:443/v2" });
@@ -457,7 +565,7 @@ describe("editing a provider", () => {
 
   it("another address needs the key again: it says so and sends nothing until the key is filled in", async () => {
     const app = await openEdit();
-    type("接口地址", "https://other.example.com/v1");
+    type("地址", "https://other.example.com/v1");
     expect(mainText()).toContain("接口地址换了域名，需要重新填写密钥。");
     await click(inMain().getByRole("button", { name: "保存" }));
     expect(app.api.patchProvider).not.toHaveBeenCalled();
@@ -537,7 +645,7 @@ describe("a refused save that carried a new key", () => {
     await click(inMain().getByRole("button", { name: "保留原密钥" }));
     expect(keyBox().getAttribute("aria-invalid")).toBeNull();
     expect(mainText()).not.toContain(KEY_NOT_SAVED);
-    expect(mainText()).toContain("已保存的密钥：…abcd");
+    expect(mainText()).toContain("留空保持 …abcd");
     expect(document.activeElement).toBe(keyBox());
     await save();
     expect(patchProvider).toHaveBeenCalledTimes(2);
@@ -569,7 +677,7 @@ describe("a refused save that carried a new key", () => {
 
   it("an address on another origin still needs the key: 保留原密钥 is not offered", async () => {
     const patchProvider = await openRefusingOnce();
-    type("接口地址", "https://other.example.com/v1");
+    type("地址", "https://other.example.com/v1");
     fireEvent.change(keyBox(), { target: { value: NEW_KEY } });
     await save();
     expect(patchProvider).toHaveBeenCalledTimes(1);
@@ -581,18 +689,22 @@ describe("a refused save that carried a new key", () => {
 });
 
 describe("a connection test result never outlives what it tested", () => {
-  /** What the form's 测试连接 shows under its button (a refusal notice elsewhere in the form is not it). */
-  const result = () => inMain().getByRole("button", { name: /测试/ }).closest(".field").querySelector('[role="status"], [role="alert"]');
+  /** What the 测试 of the OpenAI Chat row shows in its row (a refusal notice elsewhere in the form is not it). */
+  const result = () => interfaceList()?.querySelector("li")?.querySelector('[role="status"], [role="alert"]') ?? null;
+  const testChat = async () => {
+    await openInterfaces();
+    await click(inMain().getByRole("button", { name: "测试：OpenAI Chat Completions" }));
+  };
   const openTested = async () => {
     await openProviders();
     await click(inRow("我的 OpenAI").getByRole("button", { name: "编辑" }));
-    await click(inMain().getByRole("button", { name: "测试连接" }));
+    await testChat();
     expect(result().textContent).toBe("用 gpt-x 发了一句话，用时 0.8 秒");
   };
 
   it("is cleared when the address is edited", async () => {
     await openTested();
-    type("接口地址", "https://api.example.com/v2");
+    type("地址", "https://api.example.com/v2");
     await flush();
     expect(result()).toBeNull();
   });
@@ -610,7 +722,7 @@ describe("a connection test result never outlives what it tested", () => {
     });
     await openProviders({ api: { patchProvider } });
     await click(inRow("我的 OpenAI").getByRole("button", { name: "编辑" }));
-    await click(inMain().getByRole("button", { name: "测试连接" }));
+    await testChat();
     expect(result().textContent).toBe("用 gpt-x 发了一句话，用时 0.8 秒");
     type("名称", "工作用");
     await click(inMain().getByRole("button", { name: "保存" }));
@@ -622,8 +734,8 @@ describe("a connection test result never outlives what it tested", () => {
     const pending = deferred();
     await openProviders({ api: { testProvider: vi.fn(() => pending.promise) } });
     await click(inRow("我的 OpenAI").getByRole("button", { name: "编辑" }));
-    await click(inMain().getByRole("button", { name: "测试连接" }));
-    type("接口地址", "https://api.example.com/v2");
+    await testChat();
+    type("地址", "https://api.example.com/v2");
     await act(async () => pending.resolve({ ok: true }));
     await flush();
     expect(result()).toBeNull();
@@ -694,15 +806,24 @@ describe("the models of a provider", () => {
     expect(row().queryByLabelText("上下文容量")).toBeNull();
   });
 
-  it("同步模型 and 测试连接 wait until a new address or key is saved", async () => {
+  it("同步模型 and each interface's 测试 wait until a new address, key or interface is saved", async () => {
     await openProviders();
     await click(inRow("我的 OpenAI").getByRole("button", { name: "编辑" }));
     expect(inMain().queryByRole("button", { name: "从供应商读取" })).toBeNull();
+    await openInterfaces();
+    expect(inMain().getByRole("button", { name: "测试：OpenAI Chat Completions" }).disabled).toBe(false);
     fireEvent.change(keyBox(), { target: { value: NEW_KEY } });
     await flush();
     expect(inMain().getByRole("button", { name: "同步模型" }).disabled).toBe(true);
-    expect(inMain().getByRole("button", { name: "测试连接" }).disabled).toBe(true);
+    expect(inMain().getByRole("button", { name: "测试：OpenAI Chat Completions" }).disabled).toBe(true);
     expect(mainText()).toContain("请先保存新的接口地址或密钥，再测试连接或同步模型。");
+    fireEvent.change(keyBox(), { target: { value: "" } });
+    await flush();
+    expect(inMain().getByRole("button", { name: "同步模型" }).disabled).toBe(false);
+    // A tick not saved yet holds them too.
+    await click(interfaceBox("Anthropic Messages"));
+    expect(inMain().getByRole("button", { name: "同步模型" }).disabled).toBe(true);
+    expect(inMain().getByRole("button", { name: "测试：OpenAI Chat Completions" }).disabled).toBe(true);
   });
 
   it("添加模型 with the name box empty says 请填写模型名称, and that does not stop 保存", async () => {
@@ -1392,8 +1513,9 @@ describe("同步模型", () => {
     await click(inMain().getByRole("button", { name: /添加供应商/ }));
     expect(mainText()).toContain("保存后从供应商的模型列表里挑选模型。");
     type("名称", "新的");
-    type("接口地址", "https://api.example.com/v1");
+    type("地址", "https://api.example.com/v1");
     fireEvent.change(keyBox(), { target: { value: KEY } });
+    await tickInterface("OpenAI Chat Completions");
     await click(inMain().getByRole("button", { name: "保存并选择模型" }));
     expect(mainText()).toContain("已添加。请选择要使用的模型。");
     expect(sync().querySelector(".modal-head h2").textContent).toBe("新的 的模型（7）");
@@ -1714,5 +1836,493 @@ describe("the add and edit forms are pages with addresses", () => {
     const length = window.history.length;
     await stepHistory(() => window.history.back());
     expect(window.history.length).toBeLessThanOrEqual(length);
+  });
+});
+
+describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () => {
+  const RELAY = "https://relay.example";
+  const ep = (protocol, baseUrl = `${RELAY}/${protocol === "gemini" ? "v1beta" : "v1"}`, override = false) => ({ protocol, baseUrl, override });
+  const m = (name, fields = {}) => ({ name, vision: false, pdf: false, reasoning: false, contextTokens: 64000, ...fields });
+  /** A provider as the service lists it now (§10): its main address, its interfaces, each model with how it is called. */
+  const relayOf = (fields = {}) => ({
+    id: P1,
+    name: "中转站",
+    baseUrl: RELAY,
+    keyLast4: "abcd",
+    endpoints: [ep("anthropic")],
+    models: [m("gpt-6-sol", { interface: "anthropic", interfaceBy: "migration", via: "anthropic", basis: "owner" })],
+    ...fields,
+  });
+  const openEdit = async (provider, api = {}) => {
+    const app = await openProviders({ providers: [provider], api });
+    await click(inRow(provider.name).getByRole("button", { name: "编辑" }));
+    return app;
+  };
+  const save = () => click(inMain().getByRole("button", { name: "保存" }));
+  const detectLine = () => document.querySelector(".detect-line")?.textContent ?? null;
+  const keyMessage = () => document.getElementById(keyBox().getAttribute("aria-describedby"))?.textContent;
+  const addressOf = (label) => interfaceRow(label).querySelector(".interface-address")?.textContent ?? null;
+  const ticks = () => Object.values(NAMES).map((label) => interfaceBox(label).checked);
+  const NONE_DETECTED = "没有检测到可用的接口。请在“各接口地址”里勾选供应商提供的接口，再保存。";
+  const KEY_AGAIN = "接口地址换了域名，需要重新填写密钥。";
+
+  it("the list names every interface of a provider and its one address", async () => {
+    await openProviders({ providers: [relayOf({ endpoints: [ep("openai_chat"), ep("anthropic")] })] });
+    expect(providerRow("中转站").textContent).toContain("OpenAI Chat Completions、Anthropic Messages · https://relay.example");
+  });
+
+  describe("adding: one address, detection, the ticks", () => {
+    const start = async (api) => {
+      const app = await openProviders({ providers: [], api });
+      await click(inMain().getByRole("button", { name: /添加供应商/ }));
+      type("名称", "中转站");
+      type("地址", "https://relay.example/v1");
+      fireEvent.change(keyBox(), { target: { value: KEY } });
+      return app;
+    };
+
+    it("检测接口 sends the typed address and key (the pre-save route), says what it found in four words, and pre-ticks what is present; saving sends the ticks", async () => {
+      const detectInterfaces = vi.fn(async () => detected("present", "present", "present", "not_detected"));
+      const app = await start({ detectInterfaces });
+      expect(detectLine()).toBeNull();
+      await click(inMain().getByRole("button", { name: "检测接口" }));
+      expect(detectInterfaces).toHaveBeenCalledTimes(1);
+      expect(detectInterfaces).toHaveBeenCalledWith({ baseUrl: "https://relay.example/v1", apiKey: KEY });
+      expect(detectLine()).toBe("OpenAI Chat Completions 已检测到 · OpenAI Responses 已检测到 · Anthropic Messages 已检测到 · Gemini API 未检测到");
+      // Folded, it names what is ticked.
+      expect(interfacesButton().getAttribute("aria-expanded")).toBe("false");
+      expect(interfacesButton().textContent).toBe("各接口地址 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages");
+      await openInterfaces();
+      expect(ticks()).toEqual([true, true, true, false]);
+      expect(interfaceRow("Gemini API").textContent).toContain("未检测到，可手动勾选");
+      // The key stays in its field (for the save), and nowhere else.
+      expect(keyBox().value).toBe(KEY);
+      expect(document.documentElement.outerHTML).not.toContain(KEY);
+      await click(inMain().getByRole("button", { name: "保存并选择模型" }));
+      expect(detectInterfaces).toHaveBeenCalledTimes(1);
+      expect(app.api.createProvider).toHaveBeenCalledWith({ name: "中转站", baseUrl: "https://relay.example/v1", apiKey: KEY, interfaces: ["openai_chat", "openai_responses", "anthropic"] });
+      expect(occurrences(sentAnywhere(app.api), KEY)).toBe(2);
+      expect(document.documentElement.outerHTML).not.toContain(KEY);
+    });
+
+    it("the other words: a refused key, a blocked address", async () => {
+      const detectInterfaces = vi.fn(async () => detected("key_refused", "key_refused", "blocked", "not_detected"));
+      await start({ detectInterfaces });
+      await click(inMain().getByRole("button", { name: "检测接口" }));
+      expect(detectLine()).toBe("OpenAI Chat Completions 密钥被拒绝 · OpenAI Responses 密钥被拒绝 · Anthropic Messages 地址被阻止 · Gemini API 未检测到");
+      expect(interfacesButton().textContent).toBe("各接口地址");
+    });
+
+    it("a new address or key makes the result stale: its words go, and so do the ticks it made; the owner's own ticks stay", async () => {
+      const detectInterfaces = vi.fn(async () => detected("present", "present", "not_detected", "not_detected"));
+      await start({ detectInterfaces });
+      await click(inMain().getByRole("button", { name: "检测接口" }));
+      await openInterfaces();
+      await click(interfaceBox("Gemini API"));
+      type("地址", "https://relay.example/api/v3");
+      await flush();
+      expect(detectLine()).toBeNull();
+      expect(ticks()).toEqual([false, false, false, true]);
+      await click(inMain().getByRole("button", { name: "检测接口" }));
+      expect(ticks()).toEqual([true, true, false, true]);
+      fireEvent.change(keyBox(), { target: { value: NEW_KEY } });
+      await flush();
+      expect(detectLine()).toBeNull();
+      expect(ticks()).toEqual([false, false, false, true]);
+    });
+
+    it("saving without 检测接口 runs it first, and saves what is present", async () => {
+      const detectInterfaces = vi.fn(async () => detected("present", "not_detected", "not_detected", "not_detected"));
+      const app = await start({ detectInterfaces });
+      await click(inMain().getByRole("button", { name: "保存并选择模型" }));
+      expect(detectInterfaces).toHaveBeenCalledTimes(1);
+      expect(app.api.createProvider).toHaveBeenCalledWith({ name: "中转站", baseUrl: "https://relay.example/v1", apiKey: KEY, interfaces: ["openai_chat"] });
+    });
+
+    it("nothing present: nothing is saved, the page says the next step and opens 各接口地址; ticked by hand, it saves without asking again", async () => {
+      const app = await start();
+      await click(inMain().getByRole("button", { name: "保存并选择模型" }));
+      expect(app.api.detectInterfaces).toHaveBeenCalledTimes(1);
+      expect(app.api.createProvider).not.toHaveBeenCalled();
+      expect(inMain().getByText(NONE_DETECTED).getAttribute("role")).toBe("alert");
+      expect(interfaceList()).not.toBeNull();
+      expect(keyBox().value).toBe(KEY);
+      await click(interfaceBox("Anthropic Messages"));
+      expect(inMain().queryByText(NONE_DETECTED)).toBeNull();
+      await click(inMain().getByRole("button", { name: "保存并选择模型" }));
+      expect(app.api.detectInterfaces).toHaveBeenCalledTimes(1);
+      expect(app.api.createProvider).toHaveBeenCalledWith({ name: "中转站", baseUrl: "https://relay.example/v1", apiKey: KEY, interfaces: ["anthropic"] });
+    });
+
+    it("a key every interface refused: the next step is the key", async () => {
+      const detectInterfaces = vi.fn(async () => detected("key_refused", "key_refused", "not_detected", "not_detected"));
+      const app = await start({ detectInterfaces });
+      await click(inMain().getByRole("button", { name: "保存并选择模型" }));
+      expect(app.api.createProvider).not.toHaveBeenCalled();
+      expect(inMain().getByText("供应商拒绝了这个密钥。请检查密钥是否填对，再保存。").getAttribute("role")).toBe("alert");
+    });
+
+    it("an address of its own typed before saving ticks its row and goes with the ticks; detection is sent it too", async () => {
+      const app = await start();
+      await openInterfaces();
+      await click(within(interfaceRow("Anthropic Messages")).getByRole("button", { name: "填写：Anthropic Messages" }));
+      fireEvent.change(inMain().getByLabelText("Anthropic Messages 的地址"), { target: { value: "https://claude.relay.example" } });
+      await flush();
+      expect(interfaceBox("Anthropic Messages").checked).toBe(true);
+      expect(addressOf("Anthropic Messages")).toBe("https://claude.relay.example/v1/messages");
+      await click(inMain().getByRole("button", { name: "检测接口" }));
+      expect(app.api.detectInterfaces).toHaveBeenCalledWith({ baseUrl: "https://relay.example/v1", apiKey: KEY, overrides: [{ protocol: "anthropic", baseUrl: "https://claude.relay.example" }] });
+      await click(inMain().getByRole("button", { name: "保存并选择模型" }));
+      expect(app.api.createProvider).toHaveBeenCalledWith({
+        name: "中转站",
+        baseUrl: "https://relay.example/v1",
+        apiKey: KEY,
+        interfaces: ["anthropic"],
+        overrides: [{ protocol: "anthropic", baseUrl: "https://claude.relay.example" }],
+      });
+    });
+  });
+
+  it("editing, 检测接口 asks with the saved key (only an address typed over the saved one is sent), or with a new key typed; it ticks nothing", async () => {
+    const detectProviderInterfaces = vi.fn(async () => detected("present", "not_detected", "present", "blocked"));
+    const app = await openEdit(relayOf(), { detectProviderInterfaces });
+    await click(inMain().getByRole("button", { name: "检测接口" }));
+    expect(detectProviderInterfaces.mock.calls[0][0]).toBe(P1);
+    expect(detectProviderInterfaces.mock.calls[0][1]).toBeUndefined();
+    expect(detectLine()).toBe("OpenAI Chat Completions 已检测到 · OpenAI Responses 未检测到 · Anthropic Messages 已检测到 · Gemini API 地址被阻止");
+    await openInterfaces();
+    expect(ticks()).toEqual([false, false, true, false]);
+    type("地址", "https://relay.example/api/v3");
+    await click(inMain().getByRole("button", { name: "检测接口" }));
+    expect(detectProviderInterfaces.mock.calls[1]).toEqual([P1, { baseUrl: "https://relay.example/api/v3" }]);
+    fireEvent.change(keyBox(), { target: { value: NEW_KEY } });
+    await click(inMain().getByRole("button", { name: "检测接口" }));
+    expect(app.api.detectInterfaces).toHaveBeenCalledWith({ baseUrl: "https://relay.example/api/v3", apiKey: NEW_KEY });
+    expect(keyBox().value).toBe(NEW_KEY);
+    expect(document.documentElement.outerHTML).not.toContain(NEW_KEY);
+  });
+
+  it("各接口地址 is folded to its ticks; open, each row follows the main address or has its own: 填写 ticks it, 清除 takes it off; the save sends the ticks and what changed of the addresses", async () => {
+    const provider = relayOf({ endpoints: [ep("openai_chat"), ep("anthropic", "https://other.example/claude/v1", true)] });
+    const app = await openEdit(provider);
+    expect(interfacesButton().textContent).toBe("各接口地址 OpenAI Chat Completions、Anthropic Messages");
+    expect(interfacesButton().getAttribute("aria-expanded")).toBe("false");
+    expect(interfaceList()).toBeNull();
+    await openInterfaces();
+    expect(document.getElementById(interfacesButton().getAttribute("aria-controls"))).toBe(interfaceList());
+    expect(addressOf("OpenAI Chat Completions")).toBe("跟随主地址 · https://relay.example/v1/chat/completions");
+    expect(inMain().getByLabelText("Anthropic Messages 的地址").value).toBe("https://other.example/claude/v1");
+    expect(addressOf("Anthropic Messages")).toBe("https://other.example/claude/v1/messages");
+    expect(interfaceBox("Gemini API").checked).toBe(false);
+    await click(within(interfaceRow("Anthropic Messages")).getByRole("button", { name: "清除：Anthropic Messages" }));
+    expect(inMain().queryByLabelText("Anthropic Messages 的地址")).toBeNull();
+    expect(addressOf("Anthropic Messages")).toBe("跟随主地址 · https://relay.example/v1/messages");
+    await click(within(interfaceRow("Gemini API")).getByRole("button", { name: "填写：Gemini API" }));
+    fireEvent.change(inMain().getByLabelText("Gemini API 的地址"), { target: { value: "not an address" } });
+    await flush();
+    expect(interfaceBox("Gemini API").checked).toBe(true);
+    await save();
+    expect(app.api.patchProvider).not.toHaveBeenCalled();
+    expect(inMain().getByLabelText("Gemini API 的地址").getAttribute("aria-invalid")).toBe("true");
+    fireEvent.change(inMain().getByLabelText("Gemini API 的地址"), { target: { value: "https://relay.example/google#" } });
+    await flush();
+    expect(addressOf("Gemini API")).toBe("https://relay.example/google/models/<模型>:streamGenerateContent");
+    // A new main address moves every row that follows it.
+    type("地址", "https://relay.example/api/v3");
+    await flush();
+    expect(addressOf("OpenAI Chat Completions")).toBe("跟随主地址 · https://relay.example/api/v3/chat/completions");
+    await save();
+    expect(app.api.patchProvider).toHaveBeenCalledWith(P1, {
+      baseUrl: "https://relay.example/api/v3",
+      interfaces: ["openai_chat", "anthropic", "gemini"],
+      overrides: [
+        { protocol: "anthropic", baseUrl: null },
+        { protocol: "gemini", baseUrl: "https://relay.example/google#" },
+      ],
+    });
+  });
+
+  it("the last tick cannot be taken off, and says why", async () => {
+    await openEdit(relayOf());
+    await openInterfaces();
+    expect(interfaceBox("Anthropic Messages").disabled).toBe(true);
+    expect(interfaceRow("Anthropic Messages").textContent).toContain("至少保留一个接口。");
+    await click(interfaceBox("OpenAI Chat Completions"));
+    expect(interfaceBox("Anthropic Messages").disabled).toBe(false);
+    expect(interfaceBox("OpenAI Chat Completions").disabled).toBe(false);
+    await click(interfaceBox("Anthropic Messages"));
+    expect(interfaceBox("OpenAI Chat Completions").disabled).toBe(true);
+    expect(interfacesButton().textContent).toBe("各接口地址 OpenAI Chat Completions");
+  });
+
+  it("key_required: an address on an origin the key was not entered for asks for the key before sending; the service's own 400 says the same at the key", async () => {
+    const patchProvider = vi.fn(async (_id, patch) => ({ ...relayOf(), ...(patch.apiKey ? { keyLast4: patch.apiKey.slice(-4) } : {}) }));
+    patchProvider.mockRejectedValueOnce(apiError(400, "key_required"));
+    await openEdit(relayOf(), { patchProvider });
+    await openInterfaces();
+    await click(within(interfaceRow("Gemini API")).getByRole("button", { name: "填写：Gemini API" }));
+    fireEvent.change(inMain().getByLabelText("Gemini API 的地址"), { target: { value: "https://elsewhere.example/v1beta" } });
+    await flush();
+    expect(keyMessage()).toBe(KEY_AGAIN);
+    await save();
+    expect(patchProvider).not.toHaveBeenCalled();
+    expect(keyBox().getAttribute("aria-invalid")).toBe("true");
+    // Back on the main address's origin; the service still refuses (a key saved before for fewer origins).
+    await click(within(interfaceRow("Gemini API")).getByRole("button", { name: "清除：Gemini API" }));
+    expect(keyBox().getAttribute("aria-invalid")).toBeNull();
+    await save();
+    expect(patchProvider).toHaveBeenCalledTimes(1);
+    expect(patchProvider).toHaveBeenCalledWith(P1, { interfaces: ["anthropic", "gemini"] });
+    expect(keyBox().getAttribute("aria-invalid")).toBe("true");
+    expect(keyMessage()).toBe(KEY_AGAIN);
+    expect(occurrences(mainText(), KEY_AGAIN)).toBe(1);
+    expect(toastText()).toBeNull();
+    fireEvent.change(keyBox(), { target: { value: NEW_KEY } });
+    await save();
+    expect(patchProvider).toHaveBeenLastCalledWith(P1, { interfaces: ["anthropic", "gemini"], apiKey: NEW_KEY });
+    expect(toastText()).toBe("供应商已保存");
+  });
+
+  it("each model says which interface it goes through and why; one that cannot be called says why and the next step", async () => {
+    await openEdit(
+      relayOf({
+        endpoints: [ep("openai_chat"), ep("anthropic")],
+        models: [
+          m("gpt-6-sol", { via: "openai_chat", basis: "declared", declared: ["openai_chat"] }),
+          m("claude-sonnet-5-5", { via: "anthropic", basis: "family" }),
+          m("mine", { interface: "anthropic", interfaceBy: "owner", via: "anthropic", basis: "owner" }),
+          m("house", { via: "openai_chat", basis: "default" }),
+          m("o9-pro", { unavailable: "interface_off", declared: ["openai_responses"] }),
+          m("old-sync", { unavailable: "address_changed" }),
+        ],
+      }),
+    );
+    const route = (name) => modelRow(name).querySelector(".model-route").textContent;
+    expect(route("gpt-6-sol")).toBe("OpenAI Chat Completions（供应商声明）");
+    expect(route("claude-sonnet-5-5")).toBe("Anthropic Messages（模型家族）");
+    expect(route("mine")).toBe("Anthropic Messages（你选的）");
+    expect(route("house")).toBe("OpenAI Chat Completions（默认）");
+    expect(route("o9-pro")).toBe("不可用：供应商说明这个模型要通过 OpenAI Responses 使用，但这个供应商没有启用它。请在“各接口地址”里勾选它，或在这个模型的“高级”里选一个接口。");
+    expect(route("old-sync")).toBe("不可用：接口地址改过以后还没有重新同步，不知道这个模型该走哪个接口。请点“同步模型”，或在这个模型的“高级”里选一个接口。");
+    expect(mainText()).not.toContain("稍后");
+  });
+
+  describe("高级 › 接口", () => {
+    const provider = () =>
+      relayOf({
+        endpoints: [ep("openai_chat"), ep("anthropic")],
+        models: [
+          m("gpt-6-sol", { interface: "anthropic", interfaceBy: "migration", via: "openai_chat", basis: "family" }),
+          m("mine", { interface: "openai_chat", interfaceBy: "owner", via: "openai_chat", basis: "owner" }),
+          m("plain", { via: "openai_chat", basis: "default" }),
+        ],
+      });
+    const select = async (name) => {
+      if (!within(modelRow(name)).queryByLabelText("接口")) await click(within(modelRow(name)).getByRole("button", { name: `高级设置：${name}` }));
+      return within(modelRow(name)).getByLabelText("接口");
+    };
+
+    it("自动 or one of the ticked interfaces; a migration pin reads as 自动; untouched, nothing of it is sent", async () => {
+      const app = await openEdit(provider());
+      const sol = await select("gpt-6-sol");
+      expect([...sol.querySelectorAll("option")].map((o) => [o.value, o.textContent])).toEqual([
+        ["", "自动"],
+        ["openai_chat", "OpenAI Chat Completions"],
+        ["anthropic", "Anthropic Messages"],
+      ]);
+      expect(sol.value).toBe("");
+      expect((await select("mine")).value).toBe("openai_chat");
+      type("名称", "中转站二");
+      await save();
+      expect(app.api.patchProvider).toHaveBeenLastCalledWith(P1, { name: "中转站二" });
+    });
+
+    it("a choice, and a return to 自动 (null), are sent for those models only", async () => {
+      const app = await openEdit(provider());
+      fireEvent.change(await select("gpt-6-sol"), { target: { value: "anthropic" } });
+      fireEvent.change(await select("mine"), { target: { value: "" } });
+      await save();
+      expect(app.api.patchProvider).toHaveBeenCalledWith(P1, {
+        models: [
+          { name: "gpt-6-sol", vision: false, pdf: false, reasoning: false, contextTokens: 64000, interface: "anthropic" },
+          { name: "mine", vision: false, pdf: false, reasoning: false, contextTokens: 64000, interface: null },
+          { name: "plain", vision: false, pdf: false, reasoning: false, contextTokens: 64000 },
+        ],
+      });
+    });
+  });
+
+  describe("route_change: the one question before a save that sends a live Agent's turns elsewhere", () => {
+    const CHANGES = [{ model: "gpt-6-sol", agents: [{ id: AG1, name: "Sol" }], from: { protocol: "anthropic", origin: RELAY }, to: { protocol: "openai_chat", origin: RELAY } }];
+    const QUESTION = "保存后，下面的 Agent 之后的对话会发到新的接口或地址：Sol（gpt-6-sol）：Anthropic Messages · relay.example → OpenAI Chat Completions · relay.example。确定保存吗？";
+    const refusingOnce = () => {
+      const patchProvider = vi.fn(async (_id, patch) => ({ ...relayOf({ endpoints: [ep("openai_chat"), ep("anthropic")] }), ...(patch.apiKey ? { keyLast4: patch.apiKey.slice(-4) } : {}) }));
+      patchProvider.mockRejectedValueOnce(apiError(409, "route_change", null, { changes: CHANGES }));
+      return patchProvider;
+    };
+    const tickChatAndSave = async (patchProvider, key) => {
+      await openEdit(relayOf(), { patchProvider });
+      await tickInterface("OpenAI Chat Completions");
+      if (key) fireEvent.change(keyBox(), { target: { value: key } });
+      await save();
+    };
+
+    it("asks it with the Agents and where they go; 保存 sends the same save again with confirm", async () => {
+      const patchProvider = refusingOnce();
+      await tickChatAndSave(patchProvider);
+      expect(patchProvider).toHaveBeenCalledWith(P1, { interfaces: ["openai_chat", "anthropic"] });
+      expect(dialog().querySelector(".modal-body").textContent).toBe(QUESTION);
+      expect(toastText()).toBeNull();
+      expect(within(dialog().querySelector(".modal-foot")).getAllByRole("button").map((b) => b.textContent)).toEqual(["取消", "保存"]);
+      await click(within(dialog()).getByRole("button", { name: "保存" }));
+      expect(patchProvider).toHaveBeenCalledTimes(2);
+      expect(patchProvider).toHaveBeenLastCalledWith(P1, { interfaces: ["openai_chat", "anthropic"], confirm: true });
+      expect(dialog()).toBeNull();
+      expect(toastText()).toBe("供应商已保存");
+    });
+
+    it("取消 sends nothing more and keeps the form as it was", async () => {
+      const patchProvider = refusingOnce();
+      await tickChatAndSave(patchProvider);
+      await click(within(dialog()).getByRole("button", { name: "取消" }));
+      expect(dialog()).toBeNull();
+      expect(patchProvider).toHaveBeenCalledTimes(1);
+      expect(interfaceBox("OpenAI Chat Completions").checked).toBe(true);
+      expect(inMain().getByRole("button", { name: "保存" })).toBeTruthy();
+    });
+
+    it("with a new key: the key goes again with confirm, and is shown nowhere", async () => {
+      const patchProvider = refusingOnce();
+      await tickChatAndSave(patchProvider, NEW_KEY);
+      expect(keyBox().value).toBe("");
+      expect(document.documentElement.outerHTML).not.toContain(NEW_KEY);
+      await click(within(dialog()).getByRole("button", { name: "保存" }));
+      expect(patchProvider).toHaveBeenLastCalledWith(P1, { interfaces: ["openai_chat", "anthropic"], apiKey: NEW_KEY, confirm: true });
+      expect(document.documentElement.outerHTML).not.toContain(NEW_KEY);
+    });
+
+    it("with a new key, 取消: the key is not kept, and the field asks for it again", async () => {
+      const patchProvider = refusingOnce();
+      await tickChatAndSave(patchProvider, NEW_KEY);
+      await click(within(dialog()).getByRole("button", { name: "取消" }));
+      expect(patchProvider).toHaveBeenCalledTimes(1);
+      expect(keyMessage()).toBe("上次填写的密钥没有保存，请重新填写；如果不想更换，点“保留原密钥”。");
+    });
+  });
+
+  describe("同步模型 applies what was listed (listingRev)", () => {
+    const entry = (name, fields = {}) => ({ name, vision: false, pdf: false, reasoning: false, chat: true, known: false, added: false, ...fields });
+    const answer = (listingRev, fields = {}) => ({
+      ok: true,
+      listed: [entry("gpt-6-sol", { added: true, via: "anthropic" }), entry("house-blend", { via: "openai_chat" }), entry("o9-pro", { unavailable: "interface_off", declared: ["openai_responses"] })],
+      source: "upstream",
+      unlisted: [],
+      listingRev,
+      ...fields,
+    });
+    const provider = () => relayOf({ endpoints: [ep("openai_chat"), ep("anthropic"), ep("gemini")] });
+    const openSync = async (api) => {
+      const app = await openEdit(provider(), api);
+      await click(inMain().getByRole("button", { name: "同步模型" }));
+      return app;
+    };
+    const rowOf = (name) => within(dialog()).getByText(name, { selector: "strong" }).closest("li");
+    const done = () => click(within(dialog()).getByRole("button", { name: "完成" }));
+
+    it("says which interface gave no list, and why a listed model could not be called", async () => {
+      await openSync({ listProviderModels: vi.fn(async () => answer(3, { unlisted: ["gemini"] })) });
+      expect(dialog().textContent).toContain("Gemini API 没有给出模型列表。");
+      expect(rowOf("o9-pro").textContent).toContain("供应商说明这个模型要通过 OpenAI Responses 使用，但这个供应商没有启用它。");
+    });
+
+    it("完成 sends the models with the listing's revision; with nothing added, the revision alone (what was listed is applied to the saved models)", async () => {
+      const app = await openSync({ listProviderModels: vi.fn(async () => answer(3)) });
+      await done();
+      expect(app.api.patchProvider).toHaveBeenCalledWith(P1, { listingRev: 3 });
+      await click(inMain().getByRole("button", { name: "同步模型" }));
+      await click(within(rowOf("house-blend")).getByRole("button", { name: "添加：house-blend" }));
+      await done();
+      expect(app.api.patchProvider).toHaveBeenLastCalledWith(P1, {
+        models: [
+          { name: "gpt-6-sol", vision: false, pdf: false, reasoning: false, contextTokens: 64000 },
+          { name: "house-blend", vision: false, pdf: false, reasoning: false },
+        ],
+        listingRev: 3,
+      });
+    });
+
+    it("listing_stale: the list is read again, the dialog says so and keeps what was added; 完成 then sends the new revision", async () => {
+      const listProviderModels = vi.fn(async () => answer(4));
+      listProviderModels.mockResolvedValueOnce(answer(3));
+      const patchProvider = vi.fn(async () => ({ ...provider(), models: [m("gpt-6-sol"), m("house-blend")] }));
+      patchProvider.mockRejectedValueOnce(apiError(409, "listing_stale"));
+      await openSync({ listProviderModels, patchProvider });
+      await click(within(rowOf("house-blend")).getByRole("button", { name: "添加：house-blend" }));
+      await done();
+      expect(patchProvider.mock.calls[0][1].listingRev).toBe(3);
+      expect(listProviderModels).toHaveBeenCalledTimes(2);
+      expect(dialog()).not.toBeNull();
+      expect(within(dialog()).getByRole("status").textContent).toBe("接口地址刚刚改过，模型列表已经重新读取。请再点一次“完成”。");
+      expect(modelNames()).toEqual(["gpt-6-sol", "house-blend"]);
+      expect(rowOf("house-blend").textContent).toContain("已添加");
+      await done();
+      expect(patchProvider).toHaveBeenCalledTimes(2);
+      expect(patchProvider.mock.calls[1][1].listingRev).toBe(4);
+      expect(dialog()).toBeNull();
+      expect(toastText()).toBe("已保存 2 个模型");
+    });
+
+    it("route_change on 完成: the question takes the dialog's place; 保存 applies it with confirm", async () => {
+      const changes = [{ model: "gpt-6-sol", agents: [{ id: AG1, name: "Sol" }], from: { protocol: "anthropic", origin: RELAY }, to: { protocol: "openai_chat", origin: RELAY } }];
+      const patchProvider = vi.fn(async () => provider());
+      patchProvider.mockRejectedValueOnce(apiError(409, "route_change", null, { changes }));
+      await openSync({ listProviderModels: vi.fn(async () => answer(3)), patchProvider });
+      await done();
+      expect(dialog().querySelector(".modal-body").textContent).toContain("Sol（gpt-6-sol）：Anthropic Messages · relay.example → OpenAI Chat Completions · relay.example");
+      await click(within(dialog()).getByRole("button", { name: "保存" }));
+      expect(patchProvider).toHaveBeenLastCalledWith(P1, { listingRev: 3, confirm: true });
+      expect(dialog()).toBeNull();
+    });
+  });
+
+  it("测试 is per interface, on what is saved: hi to the first saved model called through it, else its model list; a refusal names the interface and the others", async () => {
+    const testProvider = vi.fn(async (_id, model, protocol) => (model === undefined ? { ok: true, mode: "list", protocol, latencyMs: 300 } : { ok: true, mode: "chat", protocol, latencyMs: 812 }));
+    await openEdit(
+      relayOf({
+        endpoints: [ep("openai_chat"), ep("openai_responses"), ep("anthropic")],
+        models: [m("gpt-6-sol", { via: "openai_chat", basis: "family" }), m("claude-sonnet-5-5", { via: "anthropic", basis: "family" })],
+      }),
+      { testProvider },
+    );
+    await openInterfaces();
+    const shown = (label) => interfaceRow(label).querySelector('[role="status"], [role="alert"]')?.textContent ?? null;
+    await click(inMain().getByRole("button", { name: "测试：Anthropic Messages" }));
+    expect(testProvider.mock.calls[0]).toEqual([P1, "claude-sonnet-5-5", "anthropic"]);
+    expect(shown("Anthropic Messages")).toBe("用 claude-sonnet-5-5 发了一句话，用时 0.8 秒");
+    await click(inMain().getByRole("button", { name: "测试：OpenAI Responses" }));
+    expect(testProvider.mock.calls[1]).toEqual([P1, undefined, "openai_responses"]);
+    expect(shown("OpenAI Responses")).toBe("连接成功，供应商正常回应。");
+    testProvider.mockResolvedValueOnce({ ok: false, error: "model_refused", protocol: "openai_chat", upstreamStatus: "400" });
+    await click(inMain().getByRole("button", { name: "测试：OpenAI Chat Completions" }));
+    expect(testProvider.mock.calls[2]).toEqual([P1, "gpt-6-sol", "openai_chat"]);
+    expect(shown("OpenAI Chat Completions")).toBe("供应商不支持通过 OpenAI Chat Completions 调用这个模型。可以在这个模型的“高级”里改用 OpenAI Responses、Anthropic Messages。（供应商返回的状态码：400）");
+    // An interface not saved yet has nothing to test.
+    expect(within(interfaceRow("Gemini API")).queryByRole("button", { name: /^测试/ })).toBeNull();
+  });
+
+  it("an existing provider of one interface (migrated) is edited as before: nothing of interfaces is sent unless changed, nor any model's interface", async () => {
+    const app = await openEdit(relayOf({ models: [m("gpt-6-sol", { interface: "anthropic", interfaceBy: "migration", via: "anthropic", basis: "owner" }), m("plain", { via: "anthropic", basis: "default" })] }));
+    expect(modelRow("gpt-6-sol").querySelector(".model-route").textContent).toBe("Anthropic Messages（原来的接口）");
+    type("名称", "中转站二");
+    await click(within(modelRow("plain")).getByRole("button", { name: "高级设置：plain" }));
+    fireEvent.click(within(modelRow("plain")).getByLabelText(/能看图片/));
+    await save();
+    expect(app.api.patchProvider).toHaveBeenCalledWith(P1, {
+      name: "中转站二",
+      models: [
+        { name: "gpt-6-sol", vision: false, pdf: false, reasoning: false, contextTokens: 64000 },
+        { name: "plain", vision: true, pdf: false, reasoning: false, contextTokens: 64000 },
+      ],
+    });
   });
 });

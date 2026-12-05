@@ -94,6 +94,14 @@ const table = [
   ["patchProvider", () => routes.patchProvider(ID, { name: "q" }), "PATCH", `/api/providers/${ID}`, { name: "q" }],
   ["deleteProvider", () => routes.deleteProvider(ID), "DELETE", `/api/providers/${ID}`, undefined],
   ["testProvider", () => routes.testProvider(ID), "POST", `/api/providers/${ID}/test`, undefined],
+  ["testProvider (model)", () => routes.testProvider(ID, "gpt-x"), "POST", `/api/providers/${ID}/test`, { model: "gpt-x" }],
+  // One provider, several interfaces (design 2026-12-04 §10): the test through one interface, the two detections.
+  ["testProvider (interface)", () => routes.testProvider(ID, undefined, "anthropic"), "POST", `/api/providers/${ID}/test`, { protocol: "anthropic" }],
+  ["testProvider (model, interface)", () => routes.testProvider(ID, "gpt-x", "openai_chat"), "POST", `/api/providers/${ID}/test`, { model: "gpt-x", protocol: "openai_chat" }],
+  ["createProvider (interfaces)", () => routes.createProvider({ name: "p", baseUrl: "https://r.example", apiKey: "k-12345678", interfaces: ["openai_chat", "anthropic"] }), "POST", "/api/providers", { name: "p", baseUrl: "https://r.example", apiKey: "k-12345678", interfaces: ["openai_chat", "anthropic"] }],
+  ["detectInterfaces", () => routes.detectInterfaces({ baseUrl: "https://r.example", apiKey: "k-12345678" }), "POST", "/api/providers/detect", { baseUrl: "https://r.example", apiKey: "k-12345678" }],
+  ["detectProviderInterfaces", () => routes.detectProviderInterfaces(ID, { baseUrl: "https://r.example/v2" }), "POST", `/api/providers/${ID}/detect`, { baseUrl: "https://r.example/v2" }],
+  ["detectProviderInterfaces (as saved)", () => routes.detectProviderInterfaces(ID), "POST", `/api/providers/${ID}/detect`, undefined],
   ["listProviderModels", () => routes.listProviderModels(ID), "POST", `/api/providers/${ID}/models/list`, undefined],
   ["getUsage", () => routes.getUsage(), "GET", "/api/usage", undefined],
   ["getModels", () => routes.getModels(), "GET", "/api/models", undefined],
@@ -199,6 +207,30 @@ describe("ApiError mapping", () => {
     const plain = await request("POST", "/api/x").catch((e) => e);
     expect(plain.resetsAt).toBeNull();
     expect(plain.agents).toBeNull();
+  });
+
+  it("keeps route_change's changes (design 2026-12-04 §6): only well-formed entries, each Agent as {id, name}, a destination or null", async () => {
+    const from = { protocol: "anthropic", origin: "https://relay.example" };
+    const to = { protocol: "openai_chat", origin: "https://relay.example" };
+    fetchMock.mockResolvedValueOnce(
+      reply(409, {
+        error: "route_change",
+        changes: [
+          { model: "gpt-6-sol", agents: [{ id: ID, name: "Sol", extra: 1 }, { id: 7 }], from, to: { ...to, extra: true } },
+          { model: "gone", agents: [{ id: ID2, name: "Two" }], from, to: null },
+          { model: 5, agents: [] },
+          "x",
+        ],
+      }),
+    );
+    const err = await request("PATCH", `/api/providers/${ID}`, {}).catch((e) => e);
+    expect(err).toMatchObject({ status: 409, code: "route_change" });
+    expect(err.changes).toEqual([
+      { model: "gpt-6-sol", agents: [{ id: ID, name: "Sol" }], from, to },
+      { model: "gone", agents: [{ id: ID2, name: "Two" }], from, to: null },
+    ]);
+    fetchMock.mockResolvedValueOnce(reply(409, { error: "busy_run" }));
+    expect((await request("POST", "/api/x").catch((e) => e)).changes).toBeNull();
   });
 
   it("maps a body without a reason, including busy", async () => {
