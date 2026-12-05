@@ -80,6 +80,8 @@ export interface Bound {
  * only: P is no Agent) when the turn quotes its report alone, or its report is the nearest above an unquoted turn — never as one of `many`,
  * never by adjacency to an older thread behind it (P2 fix round 1, B). An ended person thread binds while no newer person errand of this
  * owner's Agent to the same person opened since. P's way is read by the ask (`askPerson`), not here. Told by store.ts `personSql`.)
+ * (The integrated fix round, A — the binding never guesses: a turn quoting ANY message that is no report of a bound thread is bound to
+ * nothing; and a person thread's report that is not bound — superseded — still stops adjacency when it is the nearest report above.)
  */
 export async function continuationOf(
   q: Queryable,
@@ -101,6 +103,7 @@ export async function continuationOf(
     quoted: boolean;
     person: boolean;
     seq: string;
+    stop_seq: string | null;
   }>(
     `with first as (select min(s) as seq from unnest($4::bigint[]) s),
      reports as (
@@ -135,11 +138,10 @@ export async function continuationOf(
                                   and greatest(n.initiator_id, n.target_id) = greatest($3::uuid, l.other_id)
                                   and n.id <> l.errand_id and n.opened_at is not null and n.created_at > l.created_at))
                and ${sendable})),
-     quoted as (
-       select exists (select 1 from errand_deliveries qd join messages qm on qm.id = qd.message_id
-                       where qm.conversation_id = $1 and qd.kind = 'report' and qm.seq in (select seq from replied)) as quoted)
+     quoted as (select exists (select 1 from replied) as quoted),
+     stop as (select max(l.seq) as seq from latest l where l.person and l.errand_id not in (select errand_id from bound))
      select b.errand_id, b.side, b.open, b.other_id, b.report_id, b.message_id, b.report, b.replied, (select quoted from quoted) as quoted,
-            b.person, b.seq::text as seq from bound b
+            b.person, b.seq::text as seq, (select seq from stop)::text as stop_seq from bound b
       where b.replied
          or not exists (select 1 from messages o where o.conversation_id = $1 and o.sender_id = $2
                           and o.seq > b.seq and o.seq < (select seq from first))
@@ -161,10 +163,14 @@ export async function continuationOf(
   // above the turn — and only so: a person thread is never one of `many` (an ambiguity is between Agents), and a quote that names a person
   // thread beside another binds nothing.
   if (replied.some((r) => r.person)) return replied.length === 1 ? toBound(replied[0]!) : null;
-  // A quote of a report whose thread is not bound here: bound to nothing (never to an adjacent thread).
+  // A quote of a report whose thread is not bound here — or of any message that is no report of a bound thread (the integrated fix round,
+  // A i: A's own earlier words, X's ordinary message) — is bound to nothing: never to an adjacent thread (the binding never guesses).
   if (replied.length === 0 && rows.some((r) => r.quoted)) return null;
   if (replied.length === 0) {
     const nearest = rows.reduce<(typeof rows)[number] | null>((n, r) => (n === null || Number(r.seq) > Number(n.seq) ? r : n), null);
+    // (A ii: a report of a person thread that is not bound — superseded by a newer card to the same person — stops adjacency as a bound
+    // person report does: nearer than every candidate → bound to nothing, never to an older thread's report behind it.)
+    if (nearest !== null && nearest.stop_seq !== null && Number(nearest.stop_seq) > Number(nearest.seq)) return null;
     if (nearest?.person) return toBound(nearest);
   }
   const threads = (replied.length > 0 ? replied : rows).filter((r) => !r.person);

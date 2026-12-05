@@ -40,6 +40,12 @@ export interface PersonAsk {
   redecide: (t: Tx) => Promise<Decision>;
   /** What the instruction stores beside its row (askback.ts), written with it (`storePersonInstruction`). */
   record: AskRecord;
+  /**
+   * The integrated fix round, B: the person errand an unnamed turn was bound to (extension.ts `continuationOf`) and the report's message it
+   * answers. Under the locks only THAT errand, still A's open card to P, is extended; anything else — it closed, or another card to P opened
+   * meanwhile — is an ended thread's reply (F1): a NEW errand to P answering the report (`record.answers`), never another card's extension.
+   */
+  bound?: { errandId: string; messageId: string };
 }
 
 /**
@@ -143,6 +149,9 @@ export const askPerson: AskPerson = async (deps, ask) => {
       )
     ).rows[0];
     if (live !== undefined && live.initiator_id !== ask.agentId) return { state: "busy", busyAgentId: live.initiator_id };
+    // B: a bound turn extends only the errand it was bound to. Another live card of X's to P (opened while the turn was judged) is never
+    // extended by it, and no second card can be made beside it (086's index): X is asking P already — `busy`, X named, nothing written.
+    if (live !== undefined && ask.bound !== undefined && live.id !== ask.bound.errandId) return { state: "busy", busyAgentId: live.initiator_id };
     if (live !== undefined && (live.state !== "open" || !extensionsBuilt(deps.built))) return { state: "unavailable" };
     const now = new Date();
     if (live === undefined && (await threadsReached(t, config, ask.ownerId, ask.personId, now))) return { state: "limit" };
@@ -168,7 +177,9 @@ export const askPerson: AskPerson = async (deps, ask) => {
     );
     const errandId = inserted.rows[0]!.id;
     await storeAskNames(t, errandId);
-    await storePersonInstruction(t, ask, { outcome: "started", errandId, revision: 0 });
+    // (B: a bound turn whose errand is no longer open answers its report — the record's `answers`, the opening's `answering`.)
+    const record = ask.bound !== undefined ? { ...ask.record, answers: ask.bound.messageId } : ask.record;
+    await storePersonInstruction(t, { ...ask, record }, { outcome: "started", errandId, revision: 0 });
     await addDelivery(t, { errandId, ownerId: ask.ownerId, agentId: ask.agentId, kind: "card" });
     wrote = true;
     return { state: "started", errandId };

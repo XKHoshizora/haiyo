@@ -1081,6 +1081,8 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
             callSeqs: instruction,
             redecide: async () => ({ outcome: "person", id: p }),
             record: { v: 2, reason: "none", strong: null, saidSha256: saidSha256(said), turns, ...base },
+            // (The integrated fix round, B: the errand bound, carried by id into the locked write — only it is extended.)
+            bound: { errandId: bound.errandId, messageId: bound.messageId },
           });
           return personAnswered(asked.redecided !== undefined ? { state: "unreachable" } : asked, p, base);
         }
