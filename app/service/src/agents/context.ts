@@ -4,6 +4,7 @@ import { isMissingBlob, type BlobStore } from "../attachments/blob.ts";
 import { findDownloadable, type Downloadable } from "../attachments/store.ts";
 import { currentMembership, VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Queryable } from "../db.ts";
+import { toPersonBuilt } from "../errands/built.ts";
 import { IMAGE_TOKENS, pdfTokens } from "../metering/prices.ts";
 import { attachmentsSql, notAcknowledgement, notReport, type AttachmentCoverage, type AttachmentRef, type CoverageReason } from "../messages/model.ts";
 import { postingRun } from "../messages/read.ts";
@@ -683,6 +684,14 @@ function askedOf(f: AskRow, asked: boolean): AskedFacts {
  * same statement gives the owner's file messages the run was addressed (`ContextRun.addressed`) older than it (`unreadSql`, on its oldest row) — every one,
  * however many — for the coverage record of a reading that stops here (`loadContext`). No statement more, for any turn.
  */
+/**
+ * SQL (spliced after a `where`'s last predicate): message `m` is not a message of an errand to a person's thread (`messages.errand_reply_of`,
+ * errands/person-thread.ts) — X's opening and posts there, P's card answers, A's words while the card is open. No ordinary run in S reads
+ * one, as a message or as a quote (P3 fix round 1, A; R2-5: the thread is read only by its errand's own runs, errands/loaders.ts). Empty —
+ * the statement's text as it was — until errands to a person are built (`BUILT.toPerson`): before that no message is tagged.
+ */
+const notThread = (m: string): string => (toPersonBuilt() ? ` and ${m}.errand_reply_of is null` : "");
+
 async function loadPage(
   q: Queryable,
   run: ContextRun,
@@ -719,7 +728,7 @@ async function loadPage(
        left join agent_runs r on m.sender_id = $1 and ${postingRun("m", "r")}
        left join persona_proposals pp on pp.message_id = m.id and pp.agent_id = $1 and m.sender_id = $1 and not $8::boolean
       where m.conversation_id = $2 and ($4::bigint is null or m.seq < $4::bigint)
-        and m.kind in ('text', 'file') and (m.body -> 'fixed') is distinct from 'true'::jsonb and ${notReport("m")}
+        and m.kind in ('text', 'file') and (m.body -> 'fixed') is distinct from 'true'::jsonb and ${notReport("m")}${notThread("m")}
         and ((m.seq > $3 and (coalesce(r.covers_seq, m.seq) > $3 or r.greets is true)) or m.seq = any($9::bigint[]))
         and (m.sender_id = $6 or ($8::boolean and m.sender_id <> $1) or coalesce(r.covers_seq, m.seq) <= $5)
         and ($10::bigint is null or m.seq <= $10::bigint or (m.sender_id = $1 and r.covers_seq is not null and r.covers_seq <= $10::bigint))
@@ -759,7 +768,7 @@ async function loadPage(
       `select m.seq::text as seq, m.body ->> 'text' as text, ${attachmentsSql("m")} as attachments,
               case when $5::boolean and m.kind = 'file' then ${ownFilesSql("m")} end as own_files
          from messages m ${VISIBLE_JOIN}
-        where m.conversation_id = $2 and m.seq = any($3::bigint[]) and m.seq > $4 and ${notReport("m")}`,
+        where m.conversation_id = $2 and m.seq = any($3::bigint[]) and m.seq > $4 and ${notReport("m")}${notThread("m")}`,
       [run.agentId, run.conversationId, quotedSeqs, run.group?.after ?? 0, run.refs !== undefined],
     );
     for (const r of quoted.rows) {
