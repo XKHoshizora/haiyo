@@ -626,7 +626,7 @@ const errandsSchema = z.preprocess(retiredErrandsKeys, z.strictObject({
   routeCirclesAt: threshold(0.25),
   consultsAt: threshold(0.85),
   // J2: closed until `--measure continues` and the controller's ruling.
-  continuesAt: threshold(null),
+  continuesAt: threshold(0.95),
   routeGrace: whole(2, 0, 5),
   // Milestone 1's waiting / settling thresholds, read by nothing: routing (D1) replaced them.
   waitsYesAt: removedKey("waitsYesAt", "routing replaced it (routeReplyAt, routeReplyNoAt, routeOwnerAt, routeDoneAt, routeCirclesAt, consultsAt)", ERRANDS_REMOVED),

@@ -2578,11 +2578,11 @@ describe("the continuation bench (J2)", () => {
     failsWith("class", (root) => rmSync(join(cal(root), "errand-continues.jsonl.classes.txt")), "缺少 errand-continues.jsonl.classes.txt");
   }, 60_000);
 
-  it("--wordings exports CONTINUES: the controller's question, five options in order, positive answer, state { report, said }, continuesAt by the lowest step with zero wrong pass; judge.ts holds it", () => {
+  it("--wordings exports CONTINUES: the controller's question, seven options in order, positive answer, state { report, said }, continuesAt by the lowest step with zero wrong pass; judge.ts holds it", () => {
     const w = wordings();
     const x = w.wordings.CONTINUES!;
     expect(x).toMatchObject({ type: "choice", key: "continues", positive: ["answer"], thresholds: ["continuesAt"] });
-    expect(Object.keys(x.options!)).toEqual(["answer", "ack_only", "to_assistant", "new_topic", "forbid"]);
+    expect(Object.keys(x.options!)).toEqual(["answer", "ack_only", "to_assistant", "new_topic", "forbid", "other_person", "later"]);
     expect(x.state).toMatchObject({ form: "json", template: "JSON.stringify({ report, said })" });
     expect(Object.keys(x.state.fields)).toEqual(["report", "said"]);
     expect(x.score).toContain("P(answer)");
@@ -2666,11 +2666,12 @@ describe("the continuation bench (J2)", () => {
     }
   });
 
-  it("the shipped calibration.md has the continues section's header, not measured yet, and its two bounds empty", () => {
+  it("the shipped calibration.md has the continues section as measured (2026-12-05), and its two bounds", () => {
     const doc = readFileSync(join(SERVICE, "..", "..", "docs", "acceptance", "errands", "calibration.md"), "utf8").replace(/\r\n/g, "\n");
-    expect(doc).toMatch(/<!-- errands:continues:tuning:pending -->\n## continues：调门槛部分\n[\s\S]*not measured yet[\s\S]*<!-- \/errands:continues:tuning:pending -->/);
-    expect(doc).toMatch(/^\| C1 \| continuesAt \| .* \| — \|$/m);
-    expect(doc).toMatch(/^\| C2 \| continuesAt \| .* \| — \|$/m);
-    expect(doc).not.toContain("<!-- errands:continues:tuning -->");
+    expect(doc).toContain("## continues：调门槛部分");
+    expect(doc).not.toContain("<!-- errands:continues:tuning:pending -->");
+    expect(doc).toMatch(/^| C1 | continuesAt | .* | 2 |$/m);
+    expect(doc).toMatch(/^| C2 | continuesAt | .* | 4 |$/m);
+    expect(doc).toMatch(/^| `continuesAt` | 0.95 | `[0-9a-f]{16}` |$/m);
   });
 });

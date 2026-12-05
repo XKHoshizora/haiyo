@@ -119,8 +119,8 @@ describe("continues", () => {
     expect(await errandCalls()).toBe(0);
   });
 
-  test("shipped closed: ERRANDS.continuesAt defaults to null", () => {
-    expect(app.deps.config.errands.continuesAt).toBeNull();
+  test("shipped as measured (2026-12-05, calibration.md): ERRANDS.continuesAt defaults to 0.95", () => {
+    expect(app.deps.config.errands.continuesAt).toBe(0.95);
   });
 
   test("no answer is unavailable: failed, missing, a noul, cut off, a sum far from 1, no judgement model", async () => {

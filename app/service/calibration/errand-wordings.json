@@ -297,7 +297,9 @@
         "ack_only": "主人只是表示知道了、谢谢助手，没有要带给对方的话。",
         "to_assistant": "主人在问助手关于这段转述的事，或者让助手解释、记下、提醒、查资料；主人说自己会去处理、自己去联系，也算这一项。",
         "new_topic": "主人说的是别的事，和这段转述没有关系。",
-        "forbid": "主人不要助手再回复对方、不要再联系对方。"
+        "forbid": "主人不要助手再回复对方、不要再联系对方。",
+        "other_person": "主人要助手去联系另一个人（说了别人的名字），不是回这段转述里的对方。",
+        "later": "主人说还没想好、要再看看、晚点再定，现在没有要回给对方的话。"
       },
       "positive": [
         "answer"
@@ -313,7 +315,7 @@
         "description": "JSON.stringify (no indentation) of an object with exactly these two string fields, in this order: { report, said }. Nothing else in the state."
       },
       "calls": "one call per owner's turn bound to a report: this one question alone",
-      "hash": "6259648c90c81799",
+      "hash": "4e394a3144c98cb5",
       "thresholds": [
         "continuesAt"
       ]

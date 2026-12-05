@@ -72,7 +72,7 @@ const DEFAULTS = {
   routeCirclesAt: 0.25,
   consultsAt: 0.85,
   // J2: closed until the continuation bench is measured.
-  continuesAt: null,
+  continuesAt: 0.95,
   routeGrace: 2,
 };
 

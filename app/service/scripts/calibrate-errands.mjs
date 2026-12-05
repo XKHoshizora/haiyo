@@ -223,7 +223,7 @@ const ROUTE_FIELDS = F('ROUTE_STATE', {
 const routeState = (u) => JSON.stringify({ topic: u.topic, previous: u.previous, text: u.text })
 
 // The continuation question (J2, M2): state = JSON {report, said} — the report as the owner's Agent delivered it, and the
-// owner's turn bound to it (extension.ts `continuationOf`). One choice question of five options, key `continues`; score =
+// owner's turn bound to it (extension.ts `continuationOf`). One choice question of seven options, key `continues`; score =
 // P(answer). Not measured yet: the first run of `--measure continues` measures this wording as it stands.
 const CONTINUES_TEXT = S(
   'CONTINUES',
@@ -235,6 +235,8 @@ const CONTINUES_OPTIONS = O('CONTINUES', {
   to_assistant: '主人在问助手关于这段转述的事，或者让助手解释、记下、提醒、查资料；主人说自己会去处理、自己去联系，也算这一项。',
   new_topic: '主人说的是别的事，和这段转述没有关系。',
   forbid: '主人不要助手再回复对方、不要再联系对方。',
+  other_person: '主人要助手去联系另一个人（说了别人的名字），不是回这段转述里的对方。',
+  later: '主人说还没想好、要再看看、晚点再定，现在没有要回给对方的话。',
 })
 const CONTINUES_FIELDS = F('CONTINUES_STATE', {
   report: "the report the turn is bound to, as the owner's Agent delivered it to the owner (`Bound.report`: links and calls already stripped)",
