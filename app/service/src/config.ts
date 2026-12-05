@@ -539,6 +539,11 @@ export interface ErrandsConfig {
   routeDoneAt: number | null;
   routeCirclesAt: number | null;
   consultsAt: number | null;
+  /**
+   * J2: whether an owner's turn bound to a report answers it (judge.ts `continues`, P(answer)). Null — closed, every bound turn answers
+   * `unavailable (judge)` — until the bench (calibration/errand-continues.jsonl) is measured and the controller sets it.
+   */
+  continuesAt: number | null;
   /** D2: unsure posts answered past the first before a thread settles provisionally (`routeGrace` + 2 consecutive unsure posts end it). */
   routeGrace: number;
 }
@@ -620,6 +625,8 @@ const errandsSchema = z.preprocess(retiredErrandsKeys, z.strictObject({
   routeDoneAt: threshold(0.3),
   routeCirclesAt: threshold(0.25),
   consultsAt: threshold(0.85),
+  // J2: closed until `--measure continues` and the controller's ruling.
+  continuesAt: threshold(null),
   routeGrace: whole(2, 0, 5),
   // Milestone 1's waiting / settling thresholds, read by nothing: routing (D1) replaced them.
   waitsYesAt: removedKey("waitsYesAt", "routing replaced it (routeReplyAt, routeReplyNoAt, routeOwnerAt, routeDoneAt, routeCirclesAt, consultsAt)", ERRANDS_REMOVED),

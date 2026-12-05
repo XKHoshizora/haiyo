@@ -13,7 +13,7 @@ import type { Judge } from "../judge/client.ts";
 import { handleOf } from "../principals/store.ts";
 import { closedBySubject, discoverable, discoverableSql, reach } from "../social/reach.ts";
 import { type AskedAgent, type AskRecord, type KeyVerdict, readRecord, saidSha256, storeRecord } from "./askback.ts";
-import { intentScored, reserveIntent } from "./judge.ts";
+import { intentScored, reserveContinues, reserveIntent } from "./judge.ts";
 import { askerAdmissible, threadsReached } from "./limits.ts";
 import { ownerMayErrand } from "./owners.ts";
 import { type FriendNamed, friendRows, friendsAgents, friendsNamed, PERSON_HANDLES_MAX, vetoIsFriends } from "./person.ts";
@@ -75,8 +75,9 @@ export interface AskDeps {
   /**
    * Milestone 2 (S3 fix round 1, #1; D9, R10, §4): the continuation judgement — whether A's unnamed turn `said` answers the report `report`
    * (as delivered to A) X brought from its open thread (F1: or any report delivered to the speaking owner by its Agent, of either side,
-   * open or ended). Its one call is reserved by the caller first (`reserveIntent`; `reserved`). Absent
-   * (J's wording is not built yet): no unnamed turn is taken as an extension — `unavailable`, never a binding on structure alone.
+   * open or ended). Its one call is reserved by the caller first (`reserveContinues`, bucket `continues`; `reserved`). `createErrands`
+   * passes J2's (judge.ts `continues`, closed while `ERRANDS.continuesAt` is null). Absent: no unnamed turn is taken as an extension —
+   * `unavailable`, never a binding on structure alone.
    */
   continues?: ContinuationJudge;
   /**
@@ -86,7 +87,7 @@ export interface AskDeps {
   askPerson?: AskPerson;
 }
 
-/** S3 fix round 1, #1: the continuation judgement's shape (J builds the wording; service.ts wires it). Fails closed: `unavailable`. */
+/** S3 fix round 1, #1: the continuation judgement's shape (J2: judge.ts `continues`; service.ts wires it). Fails closed: `unavailable`. */
 export type ContinuationJudge = (ownerId: string, state: { said: string; report: string }, o: { reserved: true }) => Promise<"yes" | "no" | "unavailable">;
 
 /** One ask, as the tool resolved it: who asks (A, through X), whom (Y), from which instruction (the asking run's calls in A's own conversation). */
@@ -996,7 +997,7 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
         }
         let answers = false;
         if (bound !== null) {
-          if (deps.continues === undefined || !(await reserveIntent(deps, run.ownerId, 1))) return { state: "unavailable", reason: "judge" };
+          if (deps.continues === undefined || !(await reserveContinues(deps, run.ownerId))) return { state: "unavailable", reason: "judge" };
           const v = await deps.continues(run.ownerId, { said, report: bound.report }, { reserved: true });
           if (v === "unavailable") return { state: "unavailable", reason: "judge" };
           answers = v === "yes";

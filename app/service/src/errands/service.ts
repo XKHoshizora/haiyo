@@ -1,7 +1,7 @@
 import type { EndedRuns } from "../agents/group-leave.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
 import type { Notifier } from "../push/notify.ts";
-import { createAskTool, type AskToolDeps } from "./ask.ts";
+import { createAskTool, type AskToolDeps, type ContinuationJudge } from "./ask.ts";
 import type { Built } from "./basis.ts";
 import { createConsultOwner } from "./consult.ts";
 import { endDeferred } from "./deferred.ts";
@@ -9,6 +9,7 @@ import { deliver, republishCards, type DeliverDeps } from "./deliver.ts";
 import { reportsBuilt, runEnded } from "./engine.ts";
 import { acceptExtension } from "./extension.ts";
 import { createGuardText } from "./guard.ts";
+import { continues } from "./judge.ts";
 import { askerAdmissible } from "./limits.ts";
 import { startNotesPass } from "./notes.ts";
 import { acceptOpening, postOpening, withdraw, type PostDeps, type PostOutcome } from "./opening.ts";
@@ -155,7 +156,9 @@ export function createErrands(deps: ErrandsServiceDeps): Errands {
       ),
     );
   };
-  errands.ask = createAskTool({ ...deps, started });
+  // J2: the continuation judgement over the service's judge (judge.ts `continues`; closed while `continuesAt` is null); a test's own kept.
+  const continuation: ContinuationJudge = deps.continues ?? ((ownerId, state, o) => continues(deps, ownerId, state, o));
+  errands.ask = createAskTool({ ...deps, started, continues: continuation });
   // The sweep (A12): what a crash, a restart or a lost timer left — passes started again (tracked, not waited for), owed runs queued,
   // due holds posted, lost drafts and turns ended or queued again once, expired threads ended, the outbox healed; with either switch off,
   // only the switch condition (errands off: nothing else).
