@@ -2,7 +2,7 @@ import type { EndedRuns } from "../agents/group-leave.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { standingBarsSql } from "../social/reach.ts";
 import { blockedEitherWay } from "../social/relations.ts";
-import { endErrand } from "./store.ts";
+import { endErrand, personSql } from "./store.ts";
 
 /**
  * Errands (托办): whether an owner's Agent may reach a PERSON for an errand (docs/design/2026-12-04-errand-to-person.md, R2-8; build notes
@@ -13,6 +13,12 @@ import { endErrand } from "./store.ts";
  */
 
 export type PersonReach = "ok" | "unreachable";
+
+/**
+ * P2 fix round 1, D (review 11): whether an ending from outside looks for person errands at all — only while errands AND Agent social are
+ * on (the routes pass it to `unfriend`, `blockPrincipal`, `setBar`). Off: an ordinary unfriend, block or bar makes no statement P2 added.
+ */
+export const personEndingsOn = (c: { errands: { enabled: boolean }; social: { enabled: boolean } }): boolean => c.errands.enabled && c.social.enabled;
 
 /**
  * SQL text for an expression evaluating to `ok` or `unreachable` (`owner` A, `agent` X, `person` P: SQL expressions — parameters with their
@@ -54,11 +60,15 @@ export async function personReach(q: Queryable, o: { ownerId: string; agentId: s
  * where there is one (its Agents' rows first: the lock order). It takes neither S's row nor an Agent's: like `endGrants`' own errands, an
  * open one's frozen endpoint (`end_seq`) is S's last seq at this ending, which nothing reads for a person errand that owes no final.
  */
-export async function endUnreachable(t: Tx, a: string, b: string): Promise<EndedRuns & { ids: string[] }> {
+export async function endUnreachable(t: Tx, a: string, b: string, on = true): Promise<EndedRuns & { ids: string[] }> {
   const out: EndedRuns & { ids: string[] } = { cancelled: [], running: [], idle: [], ids: [] };
+  // P2 fix round 1, D (review 11): with errands or Agent social off (`personEndingsOn`, the caller's), no statement at all; and a person
+  // errand is told by store.ts `personSql` (target_id = target_owner_id), never by the column `target_kind` — this runs on every ordinary
+  // unfriend, block and bar, and on a schema before 086 too.
+  if (!on) return out;
   const { rows } = await t.query<{ id: string; owner_id: string; initiator_id: string; target_id: string }>(
     `select e.id, e.owner_id, e.initiator_id, e.target_id from errands e
-      where e.target_kind = 'person' and e.state in ('drafting', 'holding', 'open')
+      where ${personSql("e")} and e.state in ('drafting', 'holding', 'open')
         and ((e.target_id = $1 and $2::uuid in (e.owner_id, e.initiator_id)) or (e.target_id = $2 and $1::uuid in (e.owner_id, e.initiator_id)))
       order by e.id for update of e`,
     [a, b],

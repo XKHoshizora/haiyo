@@ -154,6 +154,8 @@ export async function unfriend(
   actor: string,
   other: string,
   built?: Built,
+  /** Whether person errands are looked for (errands/person-reach.ts `personEndingsOn`; the route passes the configuration's). */
+  people = true,
 ): Promise<Outcome<{ conversationId: string | null; notices: StoredMessage[]; ended: EndedRuns & { errands?: string[] } }>> {
   await lockPair(t, actor, other);
   const [lo, hi] = orderedPair(actor, other);
@@ -187,7 +189,7 @@ export async function unfriend(
       ...(done?.idle?.length ? { idle: done.idle } : {}),
       ...(done?.errands?.length ? { errands: done.errands } : {}),
     },
-    await endUnreachable(t, actor, other),
+    await endUnreachable(t, actor, other, people),
   );
   return { ok: true, conversationId: notice?.conversationId ?? null, notices: notice ? [notice] : [], ended };
 }

@@ -2,6 +2,7 @@ import { socialCanSendMany, VISIBLE_JOIN, type ConversationType } from "../conve
 import type { Config } from "../config.ts";
 import { BUILT, type Built } from "../errands/basis.ts";
 import { m2Wire } from "../errands/deliver.ts";
+import { personSql } from "../errands/store.ts";
 import type { ErrandState, Side } from "../errands/types.ts";
 import { onSnapshot, type Db, type Tx } from "../db.ts";
 import { MESSAGE_COLUMNS, notAcknowledgement, toStored, type MessageRow, type StoredMessage, type WireMessage } from "../messages/model.ts";
@@ -293,7 +294,9 @@ async function errandFields(
   const thread = new Map<string, NonNullable<SyncConversation["errand"]>>();
   const own = new Map<string, NonNullable<SyncConversation["errands"]>>();
   if (ids.length === 0) return { thread, own };
-  // P2: an errand to a person is shown to its person P too — P is a speaker of S (not an observer) and the errand's target owner.
+  // P2: an errand to a person is shown to its person P too — P is a speaker of S (not an observer) and the errand's target owner. (P2 fix
+  // round 1, D: a person errand told by errands/store.ts `personSql`, never by the column `target_kind` — every Agent errand's sync reads
+  // this statement, on a schema before 086 too.)
   const threads = await t.query<{
     conversation_id: string;
     id: string;
@@ -308,11 +311,11 @@ async function errandFields(
   }>(
     `select distinct on (e.conversation_id) e.conversation_id, e.id, e.state, e.initiator_id, e.target_id, e.next_side,
             (e.state = 'open' and e.idle_since is not null) as idle, (e.state = 'done' and coalesce(e.listening_until > now(), false)) as listening${m2 ? ", case when e.state = 'open' then e.consulting end as consulting" : ""},
-            case when e.target_kind = 'person' then json_build_object('ownerId', e.owner_id, 'ownerName', coalesce(e.owner_name, pa.display_name),
+            case when ${personSql("e")} then json_build_object('ownerId', e.owner_id, 'ownerName', coalesce(e.owner_name, pa.display_name),
                  'agentName', coalesce(e.initiator_name, px.display_name), 'openedAt', e.opened_at, 'consulting', case when e.state = 'open' then e.consulting end) end as person
        from errands e
        join memberships me on me.conversation_id = e.conversation_id and me.principal_id = $1 and me.left_seq is null
-            and (me.role = 'observer' or (e.target_kind = 'person' and e.target_id = $1))
+            and (me.role = 'observer' or (${personSql("e")} and e.target_id = $1))
        join principals pa on pa.id = e.owner_id
        join principals px on px.id = e.initiator_id
       where e.conversation_id = any($2::uuid[]) and $1 in (e.owner_id, e.target_owner_id)

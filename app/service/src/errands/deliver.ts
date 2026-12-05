@@ -12,7 +12,7 @@ import { personReachSql } from "./person-reach.ts";
 import { discoverableSql } from "../social/reach.ts";
 import { BUILT, type Built } from "./basis.ts";
 import { guardHit } from "./guard.ts";
-import { lockErrand, oweFinal, takeOwed } from "./store.ts";
+import { lockErrand, oweFinal, personSql, takeOwed } from "./store.ts";
 import { withoutLinksAndCalls } from "./text.ts";
 import type { DeliveryKind, EndCause, EndReason, ErrandCardM2, ErrandState, Fuse, LineCode, ReceivedCardM2, ReportKind, Side, VaultCardWire as FrozenVaultCardWire } from "./types.ts";
 
@@ -988,8 +988,9 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
             case when e.target_owner_id = e.owner_id or ${discoverableSql({ agent: "e.target_id", viewer: "e.owner_id", socialOn })} then
             (select row_to_json(c) from (select ${AGENT_CARD_COLUMNS} from principals ag join principals o on o.id = ag.owner_id
                                           join agents a on a.principal_id = ag.id where ag.id = e.target_id) c) end as card,
-            -- An errand to a person (P2): P's card while X may still reach P (person-reach.ts, the one rule); an Agent's errand: null.
-            case when e.target_kind = 'person' and ${personReachSql({ owner: "e.owner_id", agent: "e.initiator_id", person: "e.target_id" })} = 'ok'
+            -- An errand to a person (P2): P's card while X may still reach P (person-reach.ts, the one rule); an Agent's errand: null. (P2 fix
+            -- round 1, D: told by store.ts personSql, not the column target_kind — every Agent errand's card reads this statement.)
+            case when ${personSql("e")} and ${personReachSql({ owner: "e.owner_id", agent: "e.initiator_id", person: "e.target_id" })} = 'ok'
                  then json_build_object('kind', 'person', 'id', py.id, 'name', py.display_name, 'handle', py.handle::text) end as person${m2 ? M2_FACTS : ""}
        from errands e
        join principals pa on pa.id = e.owner_id

@@ -33,7 +33,7 @@ const SAME_PAIR =
  * Nothing changes (and nothing is to be announced) when the block existed already: `created` is false and
  * no request is cancelled, since none can be sent while it exists.
  */
-export async function blockPrincipal(t: Tx, blocker: string, blocked: string, built?: Built): Promise<BlockResult> {
+export async function blockPrincipal(t: Tx, blocker: string, blocked: string, built?: Built, people = true): Promise<BlockResult> {
   await lockPair(t, blocker, blocked);
   const ins = await t.query(
     "insert into blocks (blocker_id, blocked_id) values ($1, $2) on conflict do nothing",
@@ -63,9 +63,10 @@ export async function blockPrincipal(t: Tx, blocker: string, blocked: string, bu
     // do that Agent's live errands toward the blocker's Agents (fix round 5); the rows of the blocker's Agents on it are left as they were —
     // see the lane report on D22. The blocker is the actor: for the other errands' owners it is the other side's ending, fix round 5 item 1.)
     // (An errand to a person, P2: a person's block of the asking Agent ends it at once, after the grants — errands/person-reach.ts; a
-    // block between two people goes through `setBar`, which ends it the same way.)
-    if (kind === "agent") ended = withPersonEndings(await endGrants(t, { agentId: blocked, subjectIds: [blocker] }, "left", { errandsOf: blocker, actor: blocker, ...(built ? { built } : {}) }), await endUnreachable(t, blocker, blocked));
-    else if (kind === "human") ended = await setBar(t, blocker, blocked, "block", built);
+    // block between two people goes through `setBar`, which ends it the same way. `people`: whether person errands are looked for at all —
+    // errands/person-reach.ts `personEndingsOn`, the route's; off, no statement of theirs.)
+    if (kind === "agent") ended = withPersonEndings(await endGrants(t, { agentId: blocked, subjectIds: [blocker] }, "left", { errandsOf: blocker, actor: blocker, ...(built ? { built } : {}) }), await endUnreachable(t, blocker, blocked, people));
+    else if (kind === "human") ended = await setBar(t, blocker, blocked, "block", built, people);
   }
   return { created, cancelledRequestIds: cancelled.rows.map((r) => r.id), notices: notice ? [notice] : [], ended };
 }

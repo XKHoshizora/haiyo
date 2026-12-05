@@ -403,7 +403,7 @@ type BarKind = "stop" | "block";
  * row between the two sides, `barred` (a block: see `endGrants` for what it leaves to `begin`). Lifting a bar brings no row
  * back. Run it after the pair's direct chat's notice (the lock order); the caller announces the ended runs after commit.
  */
-export async function setBar(t: Tx, setterId: string, otherId: string, kind: BarKind, built?: Built): Promise<GrantsEnded> {
+export async function setBar(t: Tx, setterId: string, otherId: string, kind: BarKind, built?: Built, people = true): Promise<GrantsEnded> {
   await lockPair(t, setterId, otherId);
   await t.query(
     // A stop that stands keeps its `since` (pressing 停止往来 again must not restart the other person's wait); a block's is renewed as before.
@@ -412,7 +412,8 @@ export async function setBar(t: Tx, setterId: string, otherId: string, kind: Bar
   );
   const ended = await endGrantsIn(t, { between: [setterId, otherId] }, "barred", { eager: kind !== "block", by: setterId, ...(built ? { built } : {}) });
   // An errand to a person (P2, N9): a bar between the person and the asking Agent's owner ends it at once, after the grants (the lock order).
-  return withPersonEndings(ended, await endUnreachable(t, setterId, otherId));
+  // (`people`: whether person errands are looked for at all — errands/person-reach.ts `personEndingsOn`, the route's; P2 fix round 1, D.)
+  return withPersonEndings(ended, await endUnreachable(t, setterId, otherId, people));
 }
 
 /** `ended` with what `endUnreachable` ended beside it (its runs and its errands' ids); `ended` itself when that ended nothing. */
