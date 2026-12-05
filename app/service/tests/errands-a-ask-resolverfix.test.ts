@@ -156,13 +156,14 @@ describe("R-f: the 30 minutes run from the ask-back's delivery to the reply as s
     const bot = await agentOf(kai, "bot", "Bot");
     await settle();
     const first = await turn(`请联系 @${bot.handle}，把过敏情况告诉它`);
-    expect(first.got).toEqual({ state: "whose", handles: [bot.handle], reason: "first_contact" });
+    // (P7b, errands to a person built: with `named`, the Agent by name, handle and owner — P1 item 3.)
+    expect(first.got).toEqual({ state: "whose", handles: [bot.handle], named: [{ name: "Bot", handle: `@${bot.handle}`, type: "Agent", owner: "kai" }], reason: "first_contact" });
     // The owner's confirmation is stored first, the asking run's reply after it.
     const early = await message(a.id, `对，就联系 @${bot.handle}`);
     await reply(first.runId);
     const runId = await run([early]);
     const got = await ask(runId);
-    expect(got).toEqual({ state: "whose", handles: [bot.handle], reason: "first_contact" });
+    expect(got).toEqual({ state: "whose", handles: [bot.handle], named: [{ name: "Bot", handle: `@${bot.handle}`, type: "Agent", owner: "kai" }], reason: "first_contact" });
     expect(await lastRecord()).toMatchObject({ turns: 1, reason: "first_contact" });
   });
 });
@@ -273,7 +274,8 @@ describe("R-a: a first contact reaches the asking Agent, and its replay", () => 
     const bot = await agentOf(kai, "bot", "Bot");
     await settle();
     const first = await turn(`请联系 @${bot.handle}`);
-    expect(first.got).toEqual({ state: "whose", handles: [bot.handle], reason: "first_contact" });
+    // (P7b, errands to a person built: with `named`, the Agent by name, handle and owner — P1 item 3.)
+    expect(first.got).toEqual({ state: "whose", handles: [bot.handle], named: [{ name: "Bot", handle: `@${bot.handle}`, type: "Agent", owner: "kai" }], reason: "first_contact" });
     expect(await retry(first.runId)).toEqual(first.got);
     // Any other ask-back carries no reason.
     await agentOf(a, "yy", "阿默");

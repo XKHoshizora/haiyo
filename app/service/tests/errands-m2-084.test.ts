@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { recoverRuns } from "../src/agents/port-impl.ts";
 import { ensureSocial } from "../src/conversations/store.ts";
+import type { Built } from "../src/errands/built.ts";
 import { readErrand } from "../src/errands/store.ts";
 import { sweep, type SweepDeps } from "../src/errands/sweep.ts";
 import { DOWN_REMOVES, runMigrations, undoMigration } from "../src/migrate.ts";
@@ -74,9 +75,14 @@ const sweepDeps = (): SweepDeps => ({
  * queued final stays bound as its obligation until its report, which Down's markers here would have to refuse first.
  */
 async function startUp(): Promise<void> {
-  await recoverRuns(db, app.deps.config, silent, undefined, CLAMPED);
-  await sweep({ ...sweepDeps(), built: CLAMPED });
+  await recoverRuns(db, app.deps.config, silent, undefined, M1_RULES);
+  await sweep({ ...sweepDeps(), built: M1_RULES });
 }
+/**
+ * P7b: errands to a person are built and shipped (`BUILT.toPerson`), and their sweep reads columns of migrations after 084 (086's, the held
+ * supplement's) — which this walk has taken back. Milestone 1's rules on 084's schema have no errand to a person: `toPerson` false, named.
+ */
+const M1_RULES: Built = { ...CLAMPED, toPerson: false };
 
 /**
  * Fix round 1, finding 8: milestone 1's OWN start-up code, for the database after Down. The last commit before 084 on this branch

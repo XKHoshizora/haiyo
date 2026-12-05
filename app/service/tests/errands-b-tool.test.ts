@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAgentPort, type DbAgentPort } from "../src/agents/port-impl.ts";
-import { ASK_RULES } from "../src/agents/runtime/prompt.ts";
+import { ASK_RULES, ASK_RULES_TO_PERSON } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
-import { ASK_AGENT, ASK_MATERIAL, ASK_NOTES, askSpec } from "../src/agents/tools/ask.ts";
+import { ASK_AGENT, ASK_DESCRIPTION, ASK_MATERIAL, ASK_NOTES, ASK_NOTES_TO_PERSON, askSpec } from "../src/agents/tools/ask.ts";
 import { createToolbox, SEARCH_WEB } from "../src/agents/tools/index.ts";
 import type { WebEngine, WebResult } from "../src/agents/tools/web/engine.ts";
 import type { Config } from "../src/config.ts";
@@ -88,7 +88,7 @@ describe("ask_agent in a reply's rounds", () => {
     expect(await worker.runOnce()).toBe(true);
     expect(toolNames(gateway.calls[0]!)).toContain(ASK_AGENT);
     expect(asked).toEqual([]);
-    expect(resultOf(gateway.calls[2]!, ASK_AGENT)).toEqual({ about: ASK_MATERIAL, state: "not_now", note: ASK_NOTES.not_now });
+    expect(resultOf(gateway.calls[2]!, ASK_AGENT)).toEqual({ about: ASK_MATERIAL, state: "not_now", note: ASK_NOTES_TO_PERSON.not_now });
   });
 
   it("after a round whose only result the worker made itself (a malformed call's error) → not_now too, the service not called (fix round 1, ruling h)", async () => {
@@ -105,7 +105,7 @@ describe("ask_agent in a reply's rounds", () => {
       // The first round's result was the worker's own error, handed to the model as any result is.
       expect(JSON.stringify(gateway.calls[1]!.steps![0]!.results[0]!.output)).toContain("error");
       expect([name, asked]).toEqual([name, []]);
-      expect(resultOf(gateway.calls[2]!, ASK_AGENT)).toEqual({ about: ASK_MATERIAL, state: "not_now", note: ASK_NOTES.not_now });
+      expect(resultOf(gateway.calls[2]!, ASK_AGENT)).toEqual({ about: ASK_MATERIAL, state: "not_now", note: ASK_NOTES_TO_PERSON.not_now });
     }
   });
 
@@ -119,7 +119,7 @@ describe("ask_agent in a reply's rounds", () => {
     expect(await worker.runOnce()).toBe(true);
     const run = (await db.query<{ id: string }>("select id from agent_runs where agent_id = $1 order by created_at desc limit 1", [agent.id])).rows[0]!.id;
     expect(asked).toEqual([{ runId: run, agentId: agent.id, ownerId: owner.id, conversationId: own }]);
-    expect(resultOf(gateway.calls[1]!, ASK_AGENT)).toEqual({ about: ASK_MATERIAL, state: "ambiguous", note: ASK_NOTES.ambiguous, handles: ["@lin.amo", "@mia.amo"] });
+    expect(resultOf(gateway.calls[1]!, ASK_AGENT)).toEqual({ about: ASK_MATERIAL, state: "ambiguous", note: ASK_NOTES_TO_PERSON.ambiguous, handles: ["@lin.amo", "@mia.amo"] });
     // What the reply's message keeps of its tools counts no ask (what an ask is goes back only through the replay, B11).
     const body = (await db.query<{ body: Record<string, unknown> }>("select body from messages where client_txn = $1", [run])).rows[0]!.body;
     expect(body.lookups).toEqual({ web: 1 });
@@ -150,13 +150,23 @@ describe("ask_agent in a reply's rounds", () => {
   });
 
   it("when to call it (user test 2026-12-04, fix round 1): an explicit request by the owner to contact a NAMED recipient, Agent or not known to be one — the system answers which", () => {
-    expect(askSpec.description).toBe(
+    // (The words while errands to a person were not built — kept byte for byte for `built: { toPerson: false }`.)
+    expect(ASK_DESCRIPTION).toBe(
       "主人在这条消息里明确让你去找一个点了名的对象说一件事、转告或商量时用：对方是另一个 Agent，或者你看不出对方是 Agent 还是人，都可以用，系统会答复是哪种。不需要参数：找谁、说什么，由系统从主人亲手写的话里读出来。结果里的 state 是这次的状态，note 是它的意思。",
     );
     expect(ASK_RULES[0]).toBe(
       "还有一个工具 ask_agent：只有主人在这条消息里明确让你去找一个点了名的对象说一件事、转告或商量时才用——对方是另一个 Agent（别人的，或主人自己的另一个），或者你看不出对方是 Agent 还是人，都可以用，系统会答复是哪种；主人没这样要求、或者没说找谁时不要用。",
     );
-    for (const text of [askSpec.description, ASK_RULES[0]]) for (const must of ["明确让你", "点了名", "看不出对方是 Agent 还是人", "系统会答复"]) expect([must, text.includes(must)]).toEqual([must, true]);
+    for (const text of [ASK_DESCRIPTION, ASK_RULES[0]]) for (const must of ["明确让你", "点了名", "看不出对方是 Agent 还是人", "系统会答复"]) expect([must, text.includes(must)]).toEqual([must, true]);
+    // P7b: errands to a person are built and shipped — the tool's description and first rule are P1's (R2-4): the recipient is another
+    // Agent or one of the owner's friends, a person.
+    expect(askSpec.description).toBe(
+      "主人在这条消息里明确让你去找一个点了名的对象说一件事、转告或商量时用：对方可以是另一个 Agent，也可以是你主人的一位好友（一个人）。不需要参数：找谁、说什么，由系统从主人亲手写的话里读出来。结果里的 state 是这次的状态，note 说明这个状态是什么意思。",
+    );
+    expect(ASK_RULES_TO_PERSON[0]).toBe(
+      "还有一个工具 ask_agent：只有主人在这条消息里明确让你去找一个点了名的对象说一件事、转告或商量时才用——对方可以是另一个 Agent（别人的，或主人自己的另一个），也可以是你主人的一位好友（一个人）；主人这条消息是在回答你刚才问的「要找哪一个」时，也用这个工具；主人没这样要求、或者没说找谁时不要用。",
+    );
+    for (const text of [askSpec.description, ASK_RULES_TO_PERSON[0]]) for (const must of ["明确让你", "点了名", "另一个 Agent", "好友（一个人）"]) expect([must, text.includes(must)]).toEqual([must, true]);
   });
 
   it("every state has its own fixed note; none calls an Agent 「它」 or holds an exclamation mark", () => {
@@ -193,7 +203,8 @@ describe("where ask_agent is offered", () => {
     await say(owner, own, "去跟阿默说一声");
     const [off, on] = await bothWays(agent.id, own, configWith({ onlyOwners: [owner.id] }), configWith({ errands: false }));
     expect(off.includes(ASK_AGENT)).toBe(false);
-    expect([on.includes(`"name":"${ASK_AGENT}"`), on.includes(JSON.stringify(ASK_RULES[0]).slice(1, -1))]).toEqual([true, true]);
+    // (P7b: errands to a person built — the rules offered are `ASK_RULES_TO_PERSON`.)
+    expect([on.includes(`"name":"${ASK_AGENT}"`), on.includes(JSON.stringify(ASK_RULES_TO_PERSON[0]).slice(1, -1))]).toEqual([true, true]);
   });
 
   it("not offered with either switch off, or to an owner onlyOwners does not list → the call is byte-identical", async () => {

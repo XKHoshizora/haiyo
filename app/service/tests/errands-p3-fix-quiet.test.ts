@@ -1,7 +1,7 @@
 import pg from "pg";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { ensureSocial } from "../src/conversations/store.ts";
-import { BUILT } from "../src/errands/basis.ts";
+import { BUILT, type Built } from "../src/errands/basis.ts";
 import { personSend } from "../src/errands/person-thread.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
@@ -15,11 +15,14 @@ vi.mock("../src/errands/person-thread.ts", async (importOriginal) => {
 });
 
 /**
- * An errand to a person, P3 fix round 1, G and E (etp-P3-review-codex.md 7 and 10) — as shipped: `BUILT.toPerson` false (NOT pinned here).
- * The hot route stays as it was: a send and a message read make no statement and no call of the person thread's; `/decline` and P's 结束
- * on a person card that survived answer 404 — no press counted, nothing changed. Synthetic data.
+ * An errand to a person, P3 fix round 1, G and E (etp-P3-review-codex.md 7 and 10) — NOT built: `toPerson` false. The hot route stays as it
+ * was: a send and a message read make no statement and no call of the person thread's; `/decline` and P's 结束 on a person card that
+ * survived answer 404 — no press counted, nothing changed. Synthetic data.
+ * (P7b: errands to a person are built and shipped, `BUILT.toPerson` true. What this file pins is still the code's for an app whose `built`
+ * says `toPerson: false` — the whole app's world here, `errandsBuilt`.)
  */
-const { app, db } = useApp({ env: { ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true, crossOwner: true }) }, agentWorker: false, config: SOCIAL_ON });
+const NOT_BUILT: Built = { ...BUILT, toPerson: false };
+const { app, db } = useApp({ env: { ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true, crossOwner: true }) }, agentWorker: false, config: SOCIAL_ON, errandsBuilt: NOT_BUILT });
 
 let a: Actor;
 let zhou: Actor;
@@ -70,7 +73,7 @@ beforeEach(async () => {
   await db.query(`insert into agent_contacts (agent_id, subject_id, person_id, state, basis) values ($1, $2, $2, 'live', 'approved')`, [x.id, zhou.id]);
 });
 
-test("as shipped: BUILT.toPerson is false", () => expect(BUILT.toPerson).toBe(false));
+test("as shipped: BUILT.toPerson is true (P7b); this file's app is given toPerson false", () => expect([BUILT.toPerson, app.deps.built?.toPerson]).toEqual([true, false]));
 
 describe("G — the hot route as it was", () => {
   test("sends in S (P's, A's with a card open), a group, a direct chat, A's own conversation, and history reads: no call of personSend, no statement reading errands or the tag", async () => {

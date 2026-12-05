@@ -5,6 +5,7 @@ import type { RunScope } from "../src/agents/tools/index.ts";
 import type { Config } from "../src/config.ts";
 import { createAskTool } from "../src/errands/ask.ts";
 import { readRecord } from "../src/errands/askback.ts";
+import { BUILT, type Built } from "../src/errands/built.ts";
 import { INTENT_QUESTION } from "../src/errands/judge.ts";
 import { errandsNotBuilt } from "../src/errands/seams.ts";
 import { befriend, signUp, type Actor } from "./helpers/actors.ts";
@@ -37,7 +38,10 @@ const config = (errands: Partial<Config["errands"]> = {}): Config => ({
   social: { ...app.deps.config.social, enabled: true },
   errands: { ...app.deps.config.errands, enabled: true, crossOwner: true, intentAt: 0.5, ...errands },
 });
-const tool = (c: Config = config()) => createAskTool({ db, judge, config: c, log });
+// P7b: errands to a person are built and shipped (`BUILT.toPerson`); this file pins the INTERIM — the answer while they were not — which
+// stays in the code for `built: { toPerson: false }`, passed explicitly here. The built answers: errands-a-ask-to-person.test.ts.
+const INTERIM: Built = { ...BUILT, toPerson: false };
+const tool = (c: Config = config()) => createAskTool({ db, judge, config: c, log, built: INTERIM });
 
 let a: Actor;
 let zhou: Actor;

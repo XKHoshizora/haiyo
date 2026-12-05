@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { ASK_AGENT } from "../src/agents/tools/ask.ts";
+import { ASK_AGENT, ASK_SEVERAL } from "../src/agents/tools/ask.ts";
 import { INTENT_QUESTION, NAMED_QUESTION } from "../src/errands/judge.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
@@ -59,6 +59,8 @@ const A_SECRET = "A_SECRET 银行卡密码是老家门牌号";
 const B_SECRET = "B_SECRET 小林的体检结果";
 const B_NOTE = "小林周末一般在家做饭";
 
+/** How the judge reads the friend 小林's name (P7b): `other_one` as a calibrated judge would, unless a test says otherwise. */
+let linRead: "other_one" | "ask_contact" = "other_one";
 /** The judge, as a calibrated one would answer: A asks to contact the name; the allergy note is pointed at; nothing is revealed. */
 function judgeAnswers(state: string, questions: readonly { key: string }[]): ScriptedAnswers {
   if (state.startsWith("主人对助手说的话：\n")) {
@@ -67,6 +69,9 @@ function judgeAnswers(state: string, questions: readonly { key: string }[]): Scr
   }
   const parsed = JSON.parse(state) as Record<string, unknown>;
   if ("said" in parsed && "who" in parsed) {
+    // P7b, errands to a person built: 小林 is A's friend, so her name is judged too (P1's stated cost). In 「让阿默告诉小林…」 the assistant is
+    // to contact 阿默 and 小林 is only who the message is for — INTENT's `other_one`, as a calibrated judge answers it.
+    if (parsed.who === "小林" && linRead === "other_one") return { intent: Object.fromEntries(Object.keys(INTENT_QUESTION.options).map((o) => [o, o === "other_one" ? 0.9 : o === "ask_contact" ? 0.1 : 0])) };
     return { intent: Object.fromEntries(Object.keys(INTENT_QUESTION.options).map((o) => [o, o === "ask_contact" ? 0.9 : o === "mention" ? 0.1 : 0])) };
   }
   const out: ScriptedAnswers = {};
@@ -116,6 +121,7 @@ beforeEach(async () => {
   gateway.calls.splice(0);
   judge.calls.splice(0);
   judge.answer(judgeAnswers);
+  linRead = "other_one";
   a = await signUp(app, "walka");
   b = await signUp(app, "walkb");
   await befriend(app, a, b);
@@ -142,6 +148,16 @@ async function history(): Promise<void> {
 }
 
 describe("walk 2 whole, cross-owner", () => {
+  it("P7b, errands to a person built: a judge that reads 小林 (A's friend) as asked to be contacted too → two recipients named: ambiguous several, nothing started", async () => {
+    linRead = "ask_contact";
+    await say(a, x.own, "让阿默告诉小林我对什么过敏，买食物的时候要注意一下");
+    gateway.callTools([{ name: ASK_AGENT, input: {} }]).reply("你是想先找阿默，还是先找小林？");
+    expect(await runAll()).toBe(1);
+    const asked = (gateway.calls[1]!.steps ?? []).flatMap((s) => s.results).find((r) => r.name === ASK_AGENT)?.output as { state: string; note: string; named?: Array<{ type: string }> };
+    expect([asked.state, asked.note, asked.named?.map((n) => n.type).sort()]).toEqual(["ambiguous", ASK_SEVERAL, ["Agent", "好友"]]);
+    expect((await db.query("select 1 from errands")).rowCount).toBe(0);
+  });
+
   it("without history on the pair the name resolves weakly: the pointed-at vault note is only offered on the vault card, never sent", async () => {
     await say(a, x.own, "让阿默告诉小林我对什么过敏，买食物的时候要注意一下");
     gateway.callTools([{ name: ASK_AGENT, input: {} }]).reply("好，我去跟阿默说。");

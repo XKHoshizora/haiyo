@@ -48,6 +48,9 @@ function judgeAnswers(state: string, questions: readonly { key: string }[]): Scr
   // (I3's flip: the routing is shipped — Y's answer says it all, thanks and no question: `done`, consulting nobody.)
   if ("topic" in parsed && "text" in parsed) return { next: { circles: 0, reply: 0.05, owner: 0, done: 0.95 }, consults: 0.02 };
   if ("said" in parsed && "who" in parsed) {
+    // P7b, errands to a person built: 小林 is A's friend, so her name is judged too (P1's stated cost). In 「让阿默告诉小林…」 the assistant is
+    // to contact 阿默 and 小林 is only who the message is for — INTENT's `other_one`, as a calibrated judge (and the browser's stub) answers.
+    if (parsed.who === "小林") return { intent: Object.fromEntries(Object.keys(INTENT_QUESTION.options).map((o) => [o, o === "other_one" ? 0.9 : o === "ask_contact" ? 0.1 : 0])) };
     return { intent: Object.fromEntries(Object.keys(INTENT_QUESTION.options).map((o) => [o, o === "ask_contact" ? 0.9 : o === "mention" ? 0.1 : 0])) };
   }
   const out: ScriptedAnswers = {};

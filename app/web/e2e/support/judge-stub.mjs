@@ -98,6 +98,16 @@ const routeLatest = (state) => {
     return "";
   }
 };
+/** Whether the intent question's `who` is only the one a message is relayed to: `said` holds 「让<another>告诉<who>」. */
+const relayedTo = (state) => {
+  try {
+    const { said, who } = JSON.parse(String(state ?? ""));
+    const at = String(said ?? "").indexOf(`告诉${who}`);
+    return typeof who === "string" && who !== "" && at > 0 && /让[^让]+$/.test(String(said).slice(0, at));
+  } catch {
+    return false;
+  }
+};
 function errandAnswer(state, question) {
   const text = String(question?.instructions ?? "");
   const choice = (names, pick) => {
@@ -105,7 +115,9 @@ function errandAnswer(state, question) {
     return { type: "choice", choice: pick, confidence: SURE, probabilities: Object.fromEntries(names.map((n) => [n, n === pick ? SURE : rest])) };
   };
   const names = Object.keys(question?.criteria ?? question?.options ?? {});
-  if (question?.type === "choice" && text.includes("就 who 这一位来说")) return choice(names, "ask_contact");
+  // (Errands to a person, P7b: a friend's name is judged too. In 「让阿默告诉小林…」 the assistant is to contact 阿默, and 小林 is only who
+  // the message is for — `other_one`, as a calibrated judge answers it; every other name, `ask_contact`.)
+  if (question?.type === "choice" && text.includes("就 who 这一位来说")) return choice(names, relayedTo(state) ? "other_one" : "ask_contact");
   if (question?.type === "choice" && text.includes("就这条笔记来说")) {
     const note = String(state ?? "").split("助手笔记里的一条：\n").pop() ?? "";
     return choice(names, note.includes(ERRAND_POINTED) ? "pointed" : "unrelated");

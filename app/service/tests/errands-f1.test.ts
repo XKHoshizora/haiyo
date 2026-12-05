@@ -63,7 +63,7 @@ const continuesDouble: ContinuationJudge = async (_ownerId, state) => {
   asked.push(state);
   return continues;
 };
-const tool = (c: Config = config()) => createAskTool({ db, judge, config: c, log, started: (id) => void started.push(id), built: LIFTED, continues: continuesDouble });
+const tool = (c: Config = config(), built: Built = LIFTED) => createAskTool({ db, judge, config: c, log, started: (id) => void started.push(id), built, continues: continuesDouble });
 
 let a: Actor;
 let b: Actor;
@@ -88,7 +88,7 @@ async function message(conversation: string, sender: string, text: string, extra
 }
 
 /** A turn of `owner`'s in `agent`'s own conversation, and the tool asked from its asking run. */
-async function turn(owner: Actor, agent: AgentOf, text: string, o: { c?: Config; extra?: Record<string, unknown> } = {}) {
+async function turn(owner: Actor, agent: AgentOf, text: string, o: { c?: Config; extra?: Record<string, unknown>; built?: Built } = {}) {
   const seq = await message(agent.own, owner.id, text, o.extra);
   await db.query("update agent_runs set status = 'done', finished_at = now() where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running')", [agent.id, agent.own]);
   const { rows } = await db.query<{ id: string }>(
@@ -97,7 +97,7 @@ async function turn(owner: Actor, agent: AgentOf, text: string, o: { c?: Config;
     [agent.own, agent.id, owner.id, seq, [seq]],
   );
   const runId = rows[0]!.id;
-  const ask = () => tool(o.c)({ runId, agentId: agent.id, ownerId: owner.id, conversationId: agent.own });
+  const ask = () => tool(o.c, o.built)({ runId, agentId: agent.id, ownerId: owner.id, conversationId: agent.own });
   return { seq, runId, ask, got: await ask() };
 }
 
@@ -390,7 +390,8 @@ describe("F1 fix round 1", () => {
     const carol = await signUp(app, "carolf");
     await db.query("update principals set display_name = '陈卡罗' where id = $1", [carol.id]);
     await befriend(app, b, carol);
-    const { got } = await turn(b, y, "告诉陈卡罗我能来");
+    // (P7b: errands to a person are built and shipped; the interim is still the code's for `toPerson: false`, passed explicitly here.)
+    const { got } = await turn(b, y, "告诉陈卡罗我能来", { built: { ...LIFTED, toPerson: false } });
     expect(got.state).toBe("person");
     expect(asked).toEqual([]);
     expect((await errandsOf(y.id)).rows).toEqual([]);

@@ -1,7 +1,7 @@
 import type { FastifyBaseLogger } from "fastify";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createAgentPort } from "../src/agents/port-impl.ts";
-import { ASK_AGENT, ASK_AMBIGUOUS_UNLISTED, ASK_NOTES, askAgentTool } from "../src/agents/tools/ask.ts";
+import { ASK_AGENT, ASK_AMBIGUOUS_UNLISTED_TO_PERSON, ASK_NOTES, ASK_NOTES_TO_PERSON, askAgentTool } from "../src/agents/tools/ask.ts";
 import type { RunScope } from "../src/agents/tools/index.ts";
 import { createAgentWorker } from "../src/agents/runtime/worker.ts";
 import { createToolbox } from "../src/agents/tools/index.ts";
@@ -111,11 +111,12 @@ describe("the ask_agent tool over the real resolver", () => {
     const first = await turn("Ask North and South about noon.", 10);
     expect(first.shown.state).toBe("ambiguous");
     expect((first.shown.handles as string[]).length).toBe(2);
-    expect(first.shown.note).toBe(ASK_NOTES.ambiguous);
+    // (P7b, errands to a person built: the built notes — ASK_NOTES_TO_PERSON, ASK_AMBIGUOUS_UNLISTED_TO_PERSON, P1's audit.)
+    expect(first.shown.note).toBe(ASK_NOTES_TO_PERSON.ambiguous);
     await db.query("delete from errand_marks where key like $1", [`errand-ask:${await lastInstruction()}:%`]);
     await delivered(first.runId, 9);
     const { shown } = await turn("Ask North", 2);
-    expect(shown).toEqual({ about: expect.any(String), state: "ambiguous", note: ASK_AMBIGUOUS_UNLISTED });
+    expect(shown).toEqual({ about: expect.any(String), state: "ambiguous", note: ASK_AMBIGUOUS_UNLISTED_TO_PERSON });
     expect(String(shown.note)).not.toMatch(/handles/);
   });
 
@@ -128,7 +129,7 @@ describe("the ask_agent tool over the real resolver", () => {
     await delivered(first.runId, 9);
     await db.query("update agents set deleted_at = now() where principal_id = $1", [north.id]);
     const { shown } = await turn("Ask North", 2);
-    expect(shown).toEqual({ about: expect.any(String), state: "not_named", note: ASK_NOTES.not_named });
+    expect(shown).toEqual({ about: expect.any(String), state: "not_named", note: ASK_NOTES_TO_PERSON.not_named });
     expect((await db.query("select 1 from errands")).rowCount).toBe(0);
   });
 
@@ -139,7 +140,7 @@ describe("the ask_agent tool over the real resolver", () => {
     const handle = `${kai.handle}.bot`;
     expect(bot.id).toBeTruthy();
     const { shown } = await turn(`请联系 @${handle}`);
-    expect(shown).toEqual({ about: expect.any(String), state: "whose", note: ASK_NOTES.whose, handles: [handle] });
+    expect(shown).toEqual({ about: expect.any(String), state: "whose", note: ASK_NOTES_TO_PERSON.whose, handles: [handle], named: [{ name: "Bot", handle: `@${handle}`, type: "Agent", owner: "kai" }] });
   });
 });
 

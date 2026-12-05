@@ -13,7 +13,7 @@ export const EXTENSIONS_BUILT = true;
  * An errand to a person (docs/design/2026-12-04-errand-to-person.md, Revision 2) is built: the ask tool reads the owner's friends as
  * candidates and hands a person to `askPerson` (to-person.ts). Until then the interim of lane fix-askperson (person.ts) answers.
  */
-export const TO_PERSON_BUILT = false;
+export const TO_PERSON_BUILT = true;
 
 /** What is built, as the errands' and the runs' dependencies carry it (`built`): the constants, unless a lane test lifts them. */
 export interface Built {

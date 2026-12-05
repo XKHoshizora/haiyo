@@ -298,7 +298,8 @@ describe("the ask tool", () => {
     await message(x.own, x.id, "好的");
     // (P1 fix round 1, E: Y by its bare unique name is eligible now; a name typed tainted is still `whose`.)
     const whose = await turn("让 /阿默 去问问");
-    expect(whose.got).toEqual({ state: "whose", handles: [y.handle] });
+    // (P7b, errands to a person built: with `named`, the Agent by name, handle and owner — P1 item 3.)
+    expect(whose.got).toEqual({ state: "whose", handles: [y.handle], named: [{ name: "阿默", handle: `@${y.handle}`, type: "Agent", owner: "小林" }] });
     expect(await retry(whose.runId)).toEqual(whose.got);
 
     const s = await db.query<{ id: string }>("insert into conversations (type, creator_id) values ('agent_social', $1) returning id", [x.id]);
