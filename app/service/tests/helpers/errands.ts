@@ -34,6 +34,14 @@ export function pinMilestone1(): void {
   Object.assign(BUILT as Built, CLAMPED);
 }
 
+/**
+ * An errand to a person (P1; basis.ts `TO_PERSON_BUILT`, not built): called once at the top of a file, before its app is built, it makes
+ * that file's `BUILT.toPerson` true — the ask tool reads the owner's friends as candidates and the tool's words say so. One file only.
+ */
+export function pinToPerson(): void {
+  Object.assign(BUILT as Built, { toPerson: true });
+}
+
 export interface SeededErrand {
   errand: ErrandRow;
   /** A's Agent (the initiator). */

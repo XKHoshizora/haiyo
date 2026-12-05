@@ -304,7 +304,8 @@ const sweepDeps = (built: Built = CLAMPED) => ({ db, config: twenty(), log, post
 describe("the clamp's constants", () => {
   // I3's flip: the constants are lifted — was "steps and extensions are not built; effectiveTurns is 1 … until lifted".
   test("as shipped steps and extensions are built: effectiveTurns is turnsPerSide; the clamp (CLAMPED) still gives 1 whatever it says", () => {
-    expect([STEPS_BUILT, EXTENSIONS_BUILT, BUILT]).toEqual([true, true, { steps: true, extensions: true }]);
+    // (An errand to a person, P1: `toPerson` is not built yet.)
+    expect([STEPS_BUILT, EXTENSIONS_BUILT, BUILT]).toEqual([true, true, { steps: true, extensions: true, toPerson: false }]);
     expect([effectiveTurns(1), effectiveTurns(20), effectiveTurns(20, BUILT)]).toEqual([1, 20, 20]);
     expect([effectiveTurns(1, CLAMPED), effectiveTurns(20, CLAMPED)]).toEqual([1, 1]);
     expect(effectiveTurns(20, LIFTED)).toBe(20);
