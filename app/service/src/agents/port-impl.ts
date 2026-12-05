@@ -1728,6 +1728,10 @@ export class DbAgentPort implements AgentPort {
         upTo: covers,
         // A reply nobody asked for and its retries answer no call (its origin is none): their coverage record names nobody.
         ...(unasked ? { answersNoCall: true } : {}),
+        // An errand to a person (P7b): only a social conversation can hold a person thread's tagged messages, and only while errands and
+        // errands to a person are on; there they are left out of what an ordinary run reads (context.ts `notThread`). Elsewhere, and with
+        // errands off, the page statement is as it was.
+        ...(social && config.errands.enabled && toPersonBuilt(this.deps.built) ? { notThreads: true } : {}),
         // In its own conversation, the calls it accepted (`call_seqs`; `covers_seq` when not known, as runs.ts reads them): the only messages
         // its coverage record names — one its owner sent without calling an Agent that answers only when called is not addressed to it.
         ...(!unasked && !away ? { addressed: state.call_seqs !== null ? state.call_seqs.map(Number) : state.covers_seq !== null ? [Number(state.covers_seq)] : [] } : {}),

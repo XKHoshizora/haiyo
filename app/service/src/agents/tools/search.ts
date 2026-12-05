@@ -303,7 +303,8 @@ async function look(t: Tx, deps: ToolDeps, scope: RunScope, o: { term: string; f
   // An errand to a person (the integrated fix round, G): in a social conversation never a message of a person thread (`withoutThreads`,
   // open or closed card), as no ordinary run's context holds one (agents/context.ts `notThread`). No errand run of a person thread is
   // offered this tool: its thread is its loader's (errands/loaders.ts). Until errands to a person are built, the statement is as it was.
-  const withoutThreads = scope.place === "social" && toPersonBuilt() ? { withoutThreads: true } : {};
+  // (P7b: and only with errands on, as the context's page — with errands off the statement is as it was.)
+  const withoutThreads = scope.place === "social" && deps.config.errands.enabled && toPersonBuilt() ? { withoutThreads: true } : {};
   const rows = await searchRows(t, scope.agentId, {
     conversationIds,
     ...o,

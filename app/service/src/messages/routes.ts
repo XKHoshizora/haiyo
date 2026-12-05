@@ -139,7 +139,8 @@ export function registerMessageRoutes(app: FastifyInstance): void {
         // step only (`after`), never X's ordinary replies in S or the calls waiting there.
         const triggered: Triggered =
           sent.duplicate ? noneTriggered() : thread !== null ? { ...noneTriggered(), runs: thread.cancelled, stopped: thread.stopped } : await maybeTrigger(t, sent.lock, sent.message, config, app.deps.built);
-        const [rendered] = await toWireFor(t, me.id, [sent.message], config);
+        // (P7b: rendered by the app's `built`, as the gate above reads it — not the constant's, when a deployment's `built` differs.)
+        const [rendered] = await toWireFor(t, me.id, [sent.message], config, app.deps.built);
         if (!rendered) throw new Error("sendMessage: sender cannot read the message it just stored");
         return { ...sent, wire: rendered, triggered, thread };
       });

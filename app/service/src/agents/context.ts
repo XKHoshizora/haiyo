@@ -4,7 +4,6 @@ import { isMissingBlob, type BlobStore } from "../attachments/blob.ts";
 import { findDownloadable, type Downloadable } from "../attachments/store.ts";
 import { currentMembership, VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Queryable } from "../db.ts";
-import { toPersonBuilt } from "../errands/built.ts";
 import { IMAGE_TOKENS, pdfTokens } from "../metering/prices.ts";
 import { attachmentsSql, notAcknowledgement, notReport, type AttachmentCoverage, type AttachmentRef, type CoverageReason } from "../messages/model.ts";
 import { postingRun } from "../messages/read.ts";
@@ -153,6 +152,12 @@ export interface ContextRun {
    * shown its owner's other messages of the turn, never addressed to it (T4 part 3, item 2). Absent: every message of the current turn.
    */
   addressed?: readonly number[];
+  /**
+   * An errand to a person (P7b): the run reads a social conversation while errands, Agent social and errands to a person are on
+   * (port-impl.ts `begin`) — only there can a message carry a person thread's tag, so only there is it left out (`notThread`). Absent: every
+   * page statement is as it was before the feature (errands-b-quiet.test.ts: an own, group or social reply with errands off).
+   */
+  notThreads?: boolean;
   /**
    * The pair's summary and what of it may be shown (`readPairSummary`, held to `MEMORY.summaryMaxWeight` as shown), read
    * once for the run however many times its context is planned (port-impl.ts `begin`, round 2 N-4).
@@ -688,9 +693,10 @@ function askedOf(f: AskRow, asked: boolean): AskedFacts {
  * SQL (spliced after a `where`'s last predicate): message `m` is not a message of an errand to a person's thread (`messages.errand_reply_of`,
  * errands/person-thread.ts) — X's opening and posts there, P's card answers, A's words while the card is open. No ordinary run in S reads
  * one, as a message or as a quote (P3 fix round 1, A; R2-5: the thread is read only by its errand's own runs, errands/loaders.ts). Empty —
- * the statement's text as it was — until errands to a person are built (`BUILT.toPerson`): before that no message is tagged.
+ * the statement's text as it was — unless the run reads a social conversation with errands to a person on (`ContextRun.notThreads`, P7b):
+ * nowhere else is a message tagged, and with errands off every ordinary reply makes the statements it made before the feature.
  */
-const notThread = (m: string): string => (toPersonBuilt() ? ` and ${m}.errand_reply_of is null` : "");
+const notThread = (run: Pick<ContextRun, "notThreads">, m: string): string => (run.notThreads === true ? ` and ${m}.errand_reply_of is null` : "");
 
 async function loadPage(
   q: Queryable,
@@ -728,7 +734,7 @@ async function loadPage(
        left join agent_runs r on m.sender_id = $1 and ${postingRun("m", "r")}
        left join persona_proposals pp on pp.message_id = m.id and pp.agent_id = $1 and m.sender_id = $1 and not $8::boolean
       where m.conversation_id = $2 and ($4::bigint is null or m.seq < $4::bigint)
-        and m.kind in ('text', 'file') and (m.body -> 'fixed') is distinct from 'true'::jsonb and ${notReport("m")}${notThread("m")}
+        and m.kind in ('text', 'file') and (m.body -> 'fixed') is distinct from 'true'::jsonb and ${notReport("m")}${notThread(run, "m")}
         and ((m.seq > $3 and (coalesce(r.covers_seq, m.seq) > $3 or r.greets is true)) or m.seq = any($9::bigint[]))
         and (m.sender_id = $6 or ($8::boolean and m.sender_id <> $1) or coalesce(r.covers_seq, m.seq) <= $5)
         and ($10::bigint is null or m.seq <= $10::bigint or (m.sender_id = $1 and r.covers_seq is not null and r.covers_seq <= $10::bigint))
@@ -768,7 +774,7 @@ async function loadPage(
       `select m.seq::text as seq, m.body ->> 'text' as text, ${attachmentsSql("m")} as attachments,
               case when $5::boolean and m.kind = 'file' then ${ownFilesSql("m")} end as own_files
          from messages m ${VISIBLE_JOIN}
-        where m.conversation_id = $2 and m.seq = any($3::bigint[]) and m.seq > $4 and ${notReport("m")}${notThread("m")}`,
+        where m.conversation_id = $2 and m.seq = any($3::bigint[]) and m.seq > $4 and ${notReport("m")}${notThread(run, "m")}`,
       [run.agentId, run.conversationId, quotedSeqs, run.group?.after ?? 0, run.refs !== undefined],
     );
     for (const r of quoted.rows) {
