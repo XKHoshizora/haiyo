@@ -76,6 +76,19 @@ function memoryAnswer(state, question) {
  */
 export const ERRAND_POINTED = "过敏";
 export const ERRAND_SETTLED = "就这么说定了";
+/**
+ * The continuation question (judge.ts `CONTINUES`, M2: does the owner's turn after a report answer it?): `answer` when the owner's words
+ * (`said` of its state JSON) hold `ERRAND_ANSWERS` (errand-person.spec.mjs: 「那就改到周日」); anything else is left to the rules below it,
+ * as before this rule (no option is `nobody`'s first pick, so it reads as no answer).
+ */
+export const ERRAND_ANSWERS = "改到";
+const continuesSaid = (state) => {
+  try {
+    return String(JSON.parse(String(state ?? "")).said ?? "");
+  } catch {
+    return "";
+  }
+};
 /** The latest line of a route question's thread before the post: the last of its state's `previous` ("" when there is none). */
 const routeLatest = (state) => {
   try {
@@ -98,6 +111,7 @@ function errandAnswer(state, question) {
     return choice(names, note.includes(ERRAND_POINTED) ? "pointed" : "unrelated");
   }
   if (question?.type === "choice" && text.includes("就 text 这一条来说") && routeLatest(state).includes(ERRAND_SETTLED)) return choice(names, "done");
+  if (question?.type === "choice" && text.includes("said 属于下面哪一种") && continuesSaid(state).includes(ERRAND_ANSWERS)) return choice(names, "answer");
   if (question?.type !== "noul") return null;
   if (text.includes("要办好 instruction 交代的这件事")) return { noul: SURE };
   if (text.includes("对方知道了会对这件事有帮助")) return { noul: 0.05 };
