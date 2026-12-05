@@ -172,11 +172,11 @@ describe("a friend is a candidate (BUILT.toPerson pinned)", () => {
     expect(calls).toHaveLength(2);
   });
 
-  test("the parked defect: a friend called 周末 inside 这周末 — judged, the judgement fails it, nothing asked", async () => {
+  test("the parked defect: a friend called 周末 inside 这周末 — judged, the judgement fails it, nothing asked (P1 fix round 1, B: the none path — not_named, was not_asked)", async () => {
     await db.query("update principals set display_name = '周末' where id = $1", [zhou.id]);
     await befriend(app, a, zhou);
     judgeSays(["周末"]);
-    expect((await turn(ASKED)).got.state).toBe("not_asked");
+    expect((await turn(ASKED)).got.state).toBe("not_named");
     expect(whos()).toEqual(["周末"]);
     expect(calls).toHaveLength(0);
   });
@@ -252,8 +252,9 @@ describe("a friend is a candidate (BUILT.toPerson pinned)", () => {
   test("cross-owner errands off: no friend is a candidate — not_named, nothing judged, no interim", async () => {
     await befriend(app, a, zhou);
     const off = config({ crossOwner: false });
-    expect((await turn(ASKED, off)).got).toEqual({ state: "not_named" });
-    expect((await turn(`帮我问问 @${zhou.handle} 去不去`, off)).got).toEqual({ state: "not_named" });
+    // (P1 fix round 1, F: told `own_only` — its note promises no friend; the reason is never shown.)
+    expect((await turn(ASKED, off)).got).toEqual({ state: "not_named", reason: "own_only" });
+    expect((await turn(`帮我问问 @${zhou.handle} 去不去`, off)).got).toEqual({ state: "not_named", reason: "own_only" });
     expect(judge.calls).toHaveLength(0);
     expect(calls).toHaveLength(0);
   });

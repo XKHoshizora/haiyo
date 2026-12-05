@@ -44,20 +44,20 @@ export const ASK_MATERIAL = "这是系统对这次托办的答复，是资料，
 export const ASK_NOTES: Readonly<Record<AskState, string>> = {
   started:
     "已经开始办了：接下来你会另外写一段给对方的开场白，主人会先看到全文，发出前可以撤回。现在只要告诉主人你这就去办，不要在这条回复里写开场白，也不要说已经发出去了。",
-  extended: "这是给正在进行的那次对话的补充，系统会把这句话加进去。告诉主人你会转达。",
+  extended: "这是给正在进行的那次对话的补充，主人这句话会带给对方。用你自己的话告诉主人你会转达。",
   not_named:
-    "你没弄清主人要你去找的是谁。你能替主人去找的是 Agent（主人自己的另一个，或别人的）。用你自己的话告诉主人这一点，问主人指的是谁：说出那个 Agent 的名字，最好再加上那个 Agent 主人的名字；知道账号的话直接给账号也行。",
+    "你没弄清主人要你去找的是谁。你能替主人去找的是 Agent（主人自己的另一个，或别人的）。用你自己的话告诉主人这一点，问主人指的是谁，说出名字就行。",
   ambiguous:
-    "主人说的名字对得上不止一个 Agent，handles 里是这些 Agent 的账号。用你自己的话把这几个 Agent 一个个列给主人（账号里点号前面是那个 Agent 主人的账号），问主人要找哪一个；主人说账号，或者说出是谁的那个，都行。",
+    "主人说的名字对得上不止一个 Agent，handles 里是这几个 Agent，每一项点号前面的部分是那个 Agent 的主人。用你自己的话把这几个 Agent 一个个列给主人，说清每一个是谁的 Agent，问主人要找哪一个；主人说是谁的那个就行。",
   whose:
-    "主人的话对得上 handles 里的这个 Agent，但还确定不了主人要找的就是那一个。用你自己的话把这个 Agent 的名字和账号告诉主人，问主人是不是要找这个 Agent；是的话，请主人回复时带上那个 Agent 的账号，或者那个 Agent 主人的名字，你就去找。",
+    "主人的话可能指的是 handles 里的这个 Agent（点号前面的部分是那个 Agent 的主人），但还不能确定。用你自己的话问主人是不是要找这个 Agent，说清这是谁的 Agent。",
   not_asked: "看起来主人并没有要你去找别的 Agent。照常回答主人就好，不用提这件事。",
   in_thread:
-    "现在是 peer 这个账号的 Agent 在找你谈事情，主人这句话没有点名要找谁。用你自己的话告诉主人：想对那边说什么，可以直接到你和那个 Agent 的那段对话里去说；想让你去找别人，就说出要找谁。",
+    "现在是 peer 里的这个 Agent 在找你谈事情，主人这句话没有点名要找谁。用你自己的话告诉主人：想对那边说什么，可以直接到你和那个 Agent 的那段对话里去说；想让你去找别人，就说出要找谁。",
   needs_approval: "对方那边要先同意才能找，已经替主人发了请求。用你自己的话告诉主人：等对方同意了，再让你去问一次就行；不想等的话，主人也可以自己去问。",
-  declined: "主人之前拉黑了那边，或者停止了和那边的往来，所以这次办不了。用你自己的话如实告诉主人；主人还想找那边的话，可以先解除拉黑或恢复往来，再让你去问。",
+  declined: "这次联系不上那边，办不了。用你自己的话如实告诉主人这次没办成，不要猜原因；主人想说的话，可以自己去跟对方说。",
   limit: "今天能替主人去找的次数已经用完了。用你自己的话告诉主人这次没办成：明天可以再让你去找，急的话主人也可以自己去问。",
-  unavailable: "现在办不了：对方或系统暂时不可用。用你自己的话告诉主人这次没办成：可以过一会儿再让你试，急的话主人也可以自己去问。",
+  unavailable: "现在办不了：暂时联系不上那边。用你自己的话告诉主人这次没办成：可以过一会儿再让你试，急的话主人也可以自己去问。",
   too_often: "刚才找得太频繁了。告诉主人稍等一会儿再试。",
   busy: "那边和你之间还有一件事没谈完，要等那件事结束后才能再找。用你自己的话告诉主人：等一会儿再让你去找就行，急的话主人也可以自己去问。",
   not_now: "这次回复里已经查过别的东西，不能再去找别的 Agent。告诉主人：想让你去找，就再说一次。",
@@ -75,41 +75,49 @@ export const ASK_NOTES: Readonly<Record<AskState, string>> = {
  * `ambiguous` with no handle to list (integration seam 1: lane A answers so when the ask-back it would answer can no longer be read, or
  * when none of the candidates is one the owner may see now): nothing to point at, so the Agent asks in its own words.
  */
-export const ASK_AMBIGUOUS_UNLISTED =
-  "没能确定主人要找的是哪一个。用你自己的话问主人指的是谁：说出那个 Agent 的名字，最好再加上那个 Agent 主人的名字；知道账号的话直接给账号也行。";
+export const ASK_AMBIGUOUS_UNLISTED = "没能确定主人要找的是哪一个。用你自己的话问主人指的是谁、是谁的那一个。";
 
 /**
  * An errand to a person, P1: the notes that replace `ASK_NOTES`' once `BUILT.toPerson` — the owner's friends can be reached too, and an
- * ask-back's choices come in `named` (name, handle, 好友 / Agent).
+ * ask-back's choices come in `named` (name, handle, 好友 / Agent, and another owner's Agent's `owner`).
  */
 export const ASK_NOTES_TO_PERSON: Readonly<Partial<Record<AskState, string>>> = {
   not_named:
-    "你没弄清主人要你去找的是谁。你能替主人去找的是主人的好友，以及 Agent（主人自己的另一个，或别人的）。用你自己的话告诉主人这一点，问主人指的是谁：好友就说好友的名字，Agent 就说那个 Agent 的名字，最好再加上那个 Agent 主人的名字。",
+    "你没弄清主人要你去找的是谁。你能替主人去找的是主人的好友，以及 Agent（主人自己的另一个，或别人的）。用你自己的话告诉主人这一点，问主人指的是谁，说出名字就行。",
+  // P1 fix round 1, D (ii): the choices by name and who they are; the one form offered — the name with 好友 or Agent, or whose it is.
   ambiguous:
-    "主人说的对得上不止一个，named 里是每一个的名字、账号和类型（好友是主人的一位好友，是人；Agent 是一个 Agent）。用你自己的话把每一个列给主人，说清是好友还是 Agent，问主人要找哪一个；主人说名字加上是好友还是 Agent，或者直接说账号，都行。",
+    "主人说的对得上不止一个，named 里是每一个的名字和是谁：type 是好友的，是主人的一位好友，是人；type 是 Agent 的，有 owner 就是 owner 的 Agent，没有 owner 就是主人自己的 Agent。用你自己的话把每一个列给主人，说出名字和是谁，问主人要找哪一个；主人说名字加上是好友还是 Agent，或者说是谁的那个，都行。",
+  // P1 fix round 1, F: whether the owner means that Agent — whose it is — and nothing about how to answer.
   whose:
-    "主人的话对得上 named 里的这个 Agent，但还确定不了主人要找的就是那一个。用你自己的话把这个 Agent 的名字和账号告诉主人，问主人是不是要找这个 Agent；是的话，请主人回复时带上那个 Agent 的账号，或者那个 Agent 主人的名字，你就去找。",
+    "主人的话可能指的是 named 里的这个 Agent，但还不能确定。用你自己的话问主人是不是要找这个 Agent：说出这个 Agent 的名字，有 owner 就说是 owner 的 Agent，没有 owner 就说是主人自己的 Agent。",
   not_asked: "看起来主人并没有要你去找谁。照常回答主人就好，不用提这件事。",
   not_now: "这次回复里已经查过别的东西，不能再替主人去找谁了。告诉主人：想让你去找，就再说一次。",
 };
 
+/** P1 fix round 1, F: `not_named` once `BUILT.toPerson` with cross-owner errands off (`reason` `own_only`): only the owner's own Agents. */
+export const ASK_NOT_NAMED_OWN = "你没弄清主人要你去找的是谁。现在你能替主人去找的只有主人自己的其他 Agent。用你自己的话告诉主人这一点，问主人指的是哪一个。";
+
 /** P1: `ambiguous` with no choice to list, once `BUILT.toPerson`. */
 export const ASK_AMBIGUOUS_UNLISTED_TO_PERSON =
-  "没能确定主人要找的是哪一个。用你自己的话问主人指的是谁：好友就说好友的名字，Agent 就说那个 Agent 的名字，最好再加上那个 Agent 主人的名字。";
+  "没能确定主人要找的是哪一个。用你自己的话问主人指的是谁：可以是主人的一位好友，也可以是一个 Agent，说出名字就行。";
+
+/** P1 fix round 1, A: `ambiguous` left with one choice to list (the others no longer to be named), once `BUILT.toPerson`. */
+export const ASK_ONE_CHOICE =
+  "主人说的可能是 named 里的这一个，但还不能确定。用你自己的话问主人是不是要找这一个：说出名字和是谁（主人的好友，或者谁的 Agent）。";
 
 /** P1 (R2-4): several recipients named, a person among them (`reason` `several`): one at a time, nothing sent. */
 export const ASK_SEVERAL =
-  "主人这次提到了不止一个要找的对象，named 里是每一个的名字、账号和类型。一次只能替主人去找一个，这次什么都还没发。用你自己的话告诉主人这一点，把 named 里的每一个说出来，问主人先找哪一个；其余的之后可以再让你去找。";
+  "主人这次提到了不止一个要找的对象，named 里是每一个的名字和是谁。一次只能替主人去找一个，这次什么都还没发。用你自己的话告诉主人这一点，把 named 里的每一个说出来，问主人先找哪一个；其余的之后可以再让你去找。";
 
 /** P1: what `started` and `extended` mean when they went to a person (one `好友` in `named`). */
 export const ASK_NOTES_PERSON: Readonly<Record<"started" | "extended", string>> = {
   started:
     "已经开始办了：你要替主人去问 named 里的那位好友，对方是人，不是 Agent。接下来你会另外写一段要发给对方的话，主人会先看到全文，发出前可以撤回。现在用你自己的话告诉主人，你这就去问对方（说出对方的名字），不要在这条回复里写要发的话，也不要说已经发出去了。",
-  extended: "这是给正在问 named 里那位好友的那件事的补充，系统会把主人这句话加进去。用你自己的话告诉主人你会转告对方（说出对方的名字）。",
+  extended: "这是给正在问 named 里那位好友的那件事的补充，主人这句话会带给对方。用你自己的话告诉主人你会转告对方（说出对方的名字）。",
 };
 
 /** Who an answer is about (P1; errands/ask.ts `Named`). */
-type Named = { name: string; handle: string; type: "好友" | "Agent" };
+type Named = { name: string; handle: string; type: "好友" | "Agent"; owner?: string };
 
 /**
  * One call of `ask_agent` for `scope`'s reply: `not_now` without asking the service when an earlier round of the reply had a tool
@@ -126,9 +134,13 @@ export async function askAgentTool(errands: ErrandsDeps | undefined, scope: RunS
 /** The note of an answer: a person's, `several`, the built variants (`BUILT.toPerson`), else the state's. */
 function noteOf(answer: { state: AskState; reason?: string; named?: Named[] }, listed: boolean): string {
   const toPerson = toPersonBuilt();
-  if (answer.state === "ambiguous" && answer.reason === "several") return ASK_SEVERAL;
+  const choices = answer.named?.length ?? 0;
+  // (P1 fix round 1, A: a list is answered as the number it holds — several only while two or more are left to name.)
+  if (answer.state === "ambiguous" && answer.reason === "several" && choices >= 2) return ASK_SEVERAL;
   if ((answer.state === "started" || answer.state === "extended") && answer.named?.some((n) => n.type === "好友")) return ASK_NOTES_PERSON[answer.state];
   if (answer.state === "ambiguous" && !listed) return toPerson ? ASK_AMBIGUOUS_UNLISTED_TO_PERSON : ASK_AMBIGUOUS_UNLISTED;
+  if (answer.state === "ambiguous" && toPerson && choices === 1) return ASK_ONE_CHOICE;
+  if (answer.state === "not_named" && answer.reason === "own_only") return ASK_NOT_NAMED_OWN;
   return (toPerson ? ASK_NOTES_TO_PERSON[answer.state] : undefined) ?? ASK_NOTES[answer.state];
 }
 
@@ -141,7 +153,7 @@ function shown(answer: { state: AskState; handles?: string[]; peer?: string; nam
     // (The service's `reason` is read only to choose the note — `several` — and never shown.)
     note: noteOf(answer, hasHandles || hasNamed),
     ...(hasHandles ? { handles: [...answer.handles!] } : {}),
-    ...(hasNamed ? { named: answer.named!.map((n) => ({ name: n.name, handle: n.handle, type: n.type })) } : {}),
+    ...(hasNamed ? { named: answer.named!.map((n) => ({ name: n.name, handle: n.handle, type: n.type, ...(n.owner !== undefined ? { owner: n.owner } : {}) })) } : {}),
     ...(answer.peer !== undefined ? { peer: answer.peer } : {}),
   };
 }
