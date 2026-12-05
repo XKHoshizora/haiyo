@@ -1,7 +1,8 @@
 // A local stand-in for a model service, and how a test scripts it. The runner process (system.mjs) runs the server on
 // 127.0.0.1; the service under test reaches it as its site models and as a person's own provider. It speaks OpenAI Chat
 // Completions, streamed (`POST …/chat/completions`), Anthropic Messages, streamed (`POST …/messages`, the protocol whose
-// thinking the service shows), and the model list both have (`GET …/models`); the wire shapes are those of
+// thinking the service shows), the model list both have (`GET …/models`), and 检测接口's one-token probe on each of the
+// two, not streamed (so a provider at the stub is detected as serving exactly those two); the wire shapes are those of
 // app/service/tests/helpers/models.ts `protocolStub()`. Tests script it through the control endpoint (control.mjs):
 // what the next calls answer, and what each call was sent. A step may end in tool calls (`toolCalls`: an OpenAI `tool_calls`
 // delta, an Anthropic `tool_use` block), which is how a spec makes an Agent look something up (`modelStub.callTools`).
@@ -29,6 +30,12 @@ function chunks(text, size) {
 }
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+/** The answers to 检测接口's probes: Chat Completions and Messages, not streamed, one token. */
+const PROBE_ANSWERS = {
+  openai: (model) => ({ id: "chatcmpl-e2e-probe", object: "chat.completion", model, choices: [{ index: 0, message: { role: "assistant", content: "h" }, finish_reason: "length" }] }),
+  anthropic: (model) => ({ id: "msg_e2e_probe", type: "message", role: "assistant", model, content: [{ type: "text", text: "h" }], stop_reason: "max_tokens" }),
+};
 
 /**
  * A new Agent's greeting before its owner has written (app/service src/agents/runtime/prompt.ts `GREETING_LINE` and
@@ -306,6 +313,14 @@ export function startModelStub() {
         res.end('{"error":{"message":"no such endpoint"}}');
         return;
       }
+      // 检测接口's probes (app/service src/providers/probe.ts `PROBES`): one call, not streamed, for one output token. Answered
+      // with what the service counts as present on that interface, taking no scripted step; not among `calls()`.
+      if (body && typeof body === "object" && body.stream !== true && body.max_tokens === 1) {
+        record.probe = true;
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(protocol === "openai" ? PROBE_ANSWERS.openai(body.model) : PROBE_ANSWERS.anthropic(body.model)));
+        return;
+      }
       const greeting = textsOf(body);
       if (greeting.system.includes(GREETING_MARK) && greeting.user === GREETING_ALONE) {
         record.greeting = true;
@@ -411,9 +426,13 @@ export const modelStub = {
   release: (text = "") => call("release", { text }),
   /** `{requests, pending, holding}`. */
   state: () => call("state"),
-  /** The streaming calls received so far (model calls, not model lists, not the memory feature's nor a greeting), oldest first. */
+  /** The streaming calls received so far (model calls, not model lists, not the memory feature's, a greeting nor a probe), oldest first. */
   async calls() {
-    return (await call("state")).requests.filter((r) => r.method === "POST" && !r.memory && !r.greeting);
+    return (await call("state")).requests.filter((r) => r.method === "POST" && !r.memory && !r.greeting && !r.probe);
+  },
+  /** 检测接口's probes received so far, oldest first: `[path, model]`. */
+  async probes() {
+    return (await call("state")).requests.filter((r) => r.probe).map((r) => [r.path, r.body.model]);
   },
   /**
    * The calls of the memory feature so far, oldest first: `kind` "review" or "hearsay" (all when omitted). Each is a recorded
