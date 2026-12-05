@@ -958,9 +958,17 @@ async function errandAccess(
   if ((admitted.rowCount ?? 0) === 0) return "no_access";
   if (!config.errands.enabled || !config.social.enabled) return "switch";
   // (F1 fix round 1, item 7: an answer errand's way, errands/ground.ts `errandReach`.)
-  if (e.conversationId !== null && (await errandReach(t, e, config)) !== "ok") return "reach";
+  // (The integrated fix round, F: X's final of an errand to a PERSON goes to A alone — it needs no way to P, whatever `personReach` says now.)
+  if (e.conversationId !== null && !personFinal(e, side, step, state.errand_report) && (await errandReach(t, e, config)) !== "ok") return "reach";
   return "ok";
 }
+
+/**
+ * The integrated fix round, F (review 15): X's (the initiator's) final report of an errand to a PERSON — written to A only, after a decline,
+ * an expiry, an unreachable ending or a settling; nothing of it reaches P, so P's way (`personReach`) is not asked of it.
+ */
+const personFinal = (e: ErrandRow, side: "initiator" | "target" | null, step: ErrandStep | null, report: ReportKind | null): boolean =>
+  isPerson(e) && side === "initiator" && step === "report" && report === "final";
 
 /**
  * Errands milestone 2, R6 fix round 1 (finding 1; D11): the texts A's card lists for errand `errandId` at `revision` (errands/deliver.ts
@@ -2720,7 +2728,13 @@ export class DbAgentPort implements AgentPort {
       // marked `access_ended` and the errand gets the one outcome of an access ending — a live one ends (`unavailable (switch)` or
       // `declined`) here; a `done` one stops listening and, for X's final, closes on A's screen with the done line at the run's end
       // (errands/engine.ts `runEnded`). A report written and delivered before is history and stays.
-      const access = !config.errands.enabled || !config.social.enabled ? "switch" : (await errandReach(t, e, config)) !== "ok" ? "reach" : null;
+      // (The integrated fix round, F: a person errand's final for A asks no way to P — `personFinal`.)
+      const access =
+        !config.errands.enabled || !config.social.enabled
+          ? "switch"
+          : !personFinal(e, side, "report", r.errand_report) && (await errandReach(t, e, config)) !== "ok"
+            ? "reach"
+            : null;
       if (access !== null) {
         await t.query("update agent_runs set interrupted = coalesce(interrupted, 'access_ended') where id = $1", [run.id]);
         const closing = closingOf(this.deps.built);
