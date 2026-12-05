@@ -179,7 +179,10 @@ export const underReplyNotes = (y, count) => `${y} 这次能参考 ${count} 条�
 export const cardTitlePerson = (n) => (n.yHandle ? `托办 · ${n.y} @${n.yHandle}` : `托办 · ${n.y}`);
 export const PERSON_WHOSE = "好友";
 /** The question card's header, as P reads it in S (R2-10): who asks for whom, and that A sees the conversation. */
-export const questionHead = (n) => `${n.x} 替 ${n.a} 来问 · ${n.a} 看得到这里的对话`;
+export const questionHead = (n) => `${questionLead(n)} · ${questionSees(n)}`;
+/** Its two parts, the card head's two lines. */
+export const questionLead = (n) => `${n.x} 替 ${n.a} 来问`;
+export const questionSees = (n) => `${n.a} 看得到这里的对话`;
 /** The same card as A reads it in S (an observer). */
 export const questionHeadOwner = (n) => `${n.x} 替你问 ${n.y}`;
 /** While the card is open, how long P can still answer (rounded up, as a request's 「… 内有效」). `ms`: what is left. */

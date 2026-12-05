@@ -2,7 +2,7 @@
 import { isPast } from "../data/deadline.js";
 import { ME } from "../data/identities.js";
 import { nameOf } from "./selectors.js";
-import { BANNER_DONE, BANNER_DONE_LISTENING, BANNER_ENDED, BANNER_OPEN, bannerTurn, headerMine, headerTwoOwners } from "../data/errandCopy.js";
+import { BANNER_DONE, BANNER_DONE_LISTENING, BANNER_ENDED, BANNER_IDLE, BANNER_OPEN, bannerTurn, headerMine, headerTwoOwners } from "../data/errandCopy.js";
 
 const FROM_ME = `${ME}|`;
 const TO_ME = `|${ME}`;
@@ -143,7 +143,8 @@ export const errandOfConv = (conv) => (isObserved(conv) && conv.errand ? conv.er
  */
 export function errandHeaderText(state, conv) {
   const errand = errandOfConv(conv);
-  if (!errand) return "";
+  // (An errand to a person: P reads everything in S — the observer's own supervision line says so, not 「只有你能看到」.)
+  if (!errand || errand.targetKind === "person") return "";
   const agents = conv.social?.agents ?? [];
   const mine = agents.filter((a) => aliasOf(state, a.ownerId) === ME);
   if (mine.length === 0) return "";
@@ -164,6 +165,7 @@ export function errandHeaderText(state, conv) {
 export function errandBanner(state, conv) {
   const errand = errandOfConv(conv);
   if (!errand) return null;
+  if (errand.targetKind === "person") return personBanner(state, errand);
   if (errand.state === "open") {
     if (errand.idle) return null;
     // No turn due and not idle (between a post and what follows it): still open, and 结束 ends it (re-review M2, second half).
@@ -172,6 +174,22 @@ export function errandBanner(state, conv) {
     return agentId ? { text: bannerTurn(nameOf(state, agentId)), end: true } : null;
   }
   if (errand.state === "done") return { text: errand.listening === true ? BANNER_DONE_LISTENING : BANNER_DONE, end: false };
+  if (errand.state === "ended") return { text: BANNER_ENDED, end: false };
+  return null;
+}
+
+/**
+ * The banner of an errand to a person, as A watches S: open — X passed it on to A and waits (`consulting`, shown as an Agent thread's
+ * waiting for its owner: BANNER_IDLE), X writing (`nextSide` initiator), else still open; 结束 while it is open. Done is only done (no other
+ * owner is told anything); ended, ended. P is a person: no turn of theirs is ever said as 「正在回复…」.
+ */
+function personBanner(state, errand) {
+  if (errand.state === "open") {
+    if (errand.consulting) return { text: BANNER_IDLE, end: true };
+    if (errand.nextSide === "initiator" && errand.initiatorId) return { text: bannerTurn(nameOf(state, errand.initiatorId)), end: true };
+    return { text: BANNER_OPEN, end: true };
+  }
+  if (errand.state === "done") return { text: BANNER_DONE, end: false };
   if (errand.state === "ended") return { text: BANNER_ENDED, end: false };
   return null;
 }

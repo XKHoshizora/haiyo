@@ -56,6 +56,7 @@
 import { INTERFACE_NAMES, isInterface } from "./errorTexts.js";
 import { isMemoryLanguage } from "./memoryLanguages.js";
 import { mentionsIn } from "./mentions.js";
+import { personErrandFields } from "./personErrand.js";
 import { reportedOf } from "./reported.js";
 import { lostFilesText } from "./uploadErrors.js";
 
@@ -369,7 +370,19 @@ function errandField(errand) {
     idle: errand.idle === true,
     // A done errand still listens: what is written in S now is passed on (the service's word; never guessed from a time).
     listening: errand.listening === true,
+    // An errand to a person (S is P's conversation with X): its own fields (data/personErrand.js); none for an Agent errand.
+    ...personErrandFields(errand),
   };
+}
+
+/**
+ * A question this page learned is closed (its 不回答 answered, or a reply or 不回答 refused `errand_closed`): S's errand reads ended until
+ * the service's next word on S says what it is. Nothing for another errand, or a conversation without it.
+ */
+export function closeErrandHere(state, conversationId, errandId) {
+  const conv = state.conversations[conversationId];
+  if (!conv?.errand || conv.errand.id !== errandId || conv.errand.state === "ended") return state;
+  return { ...state, conversations: { ...state.conversations, [conversationId]: { ...conv, errand: { ...conv.errand, state: "ended" } } } };
 }
 
 // ───────── avatar versions
@@ -907,12 +920,25 @@ export function positionsOf(state, ids) {
 // ───────── optimistic sends, keyed by clientTxn
 
 /** A new unsent message, or a retry of one (it keeps its clientTxn, time and place). */
-export function markSending(state, { clientTxn, conversationId, text = "", replyToSeq = null, attachment = null, mentions = [], at }) {
+export function markSending(state, { clientTxn, conversationId, text = "", replyToSeq = null, attachment = null, mentions = [], at, errandReplyOf = null }) {
   const conv = state.conversations[conversationId];
   const old = state.pending[clientTxn];
   const entry = old
     ? { ...old, status: "sending", error: null }
-    : { clientTxn, conversationId, text, replyToSeq, attachment, mentions, at, afterSeq: conv ? conv.position : 0, status: "sending", error: null };
+    : {
+        clientTxn,
+        conversationId,
+        text,
+        replyToSeq,
+        attachment,
+        mentions,
+        at,
+        afterSeq: conv ? conv.position : 0,
+        status: "sending",
+        error: null,
+        // (A reply to a person's question card, sent with the composer's chip: the key only then.)
+        ...(typeof errandReplyOf === "string" ? { errandReplyOf } : {}),
+      };
   return { ...state, pending: { ...state.pending, [clientTxn]: entry } };
 }
 

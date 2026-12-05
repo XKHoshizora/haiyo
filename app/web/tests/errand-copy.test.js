@@ -76,6 +76,7 @@ describe("errandCopy", () => {
   test("an errand to a person: the question card, the chip and A's card for a friend say the design's words (Revision 2)", () => {
     const n = { a: "阿梅", x: "小林", y: "小周", yHandle: "zhou" };
     expect(copy.questionHead(n)).toBe("小林 替 阿梅 来问 · 阿梅 看得到这里的对话");
+    expect([copy.questionLead(n), copy.questionSees(n)]).toEqual(["小林 替 阿梅 来问", "阿梅 看得到这里的对话"]);
     expect(copy.questionHeadOwner(n)).toBe("小林 替你问 小周");
     expect(copy.DECLINE).toBe("不回答");
     expect(copy.QUESTION_ENDED).toBe("这个问题已经结束");

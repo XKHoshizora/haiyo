@@ -5,6 +5,7 @@ import { attachmentUrl, avatarUrl, groupAvatarUrl } from "../api/routes.js";
 import { isPast } from "./deadline.js";
 import { ME } from "./identities.js";
 import { mentionsIn } from "./mentions.js";
+import { questionOf, replyOfMessage } from "./personErrand.js";
 import { LINE_CODES } from "./errandCopy.js";
 import { albumOffers, composerEmpty, ownsAgent, stagedFileOffers } from "./model.js";
 import { attachmentsPerMessage } from "./sync.js";
@@ -744,6 +745,14 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
   }
   // A file or picture from the other side in S: the file is drawn as any, its caption as plain text — no mention chip (re-review M5).
   if (errandThread && attachment && m.senderId !== meId) view.mentions = [];
+  // An errand to a person (data/personErrand.js reads the wire): X's opening, drawn as the question card (`question`: its errand), and every
+  // message of its thread (`errandReplyOf`). Only in a social conversation, and no key on any other message, so an old view is unchanged.
+  if (socialChat) {
+    const question = questionOf(m);
+    const replyOf = replyOfMessage(m);
+    if (question !== null) view.question = question;
+    if (replyOf !== null) view.errandReplyOf = replyOf;
+  }
   // An Agent's acknowledgement: shown as any message, but never the chat list's preview (state/selectors.js).
   if (m.ack === true) view.ack = true;
   if (kind === "image") view.src = attachment.url;

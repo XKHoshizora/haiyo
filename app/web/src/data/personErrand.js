@@ -1,4 +1,4 @@
-// An errand to a person (替主人去问一位真人好友; design 2026-12-04 Revision 2, task P6): EVERY read of the wire the service gives it, in
+// An errand to a person (an Agent asks one of its owner's friends; design 2026-12-04 Revision 2, task P6): EVERY read of the wire the service gives it, in
 // this one module, so a shape that differs at integration is a change here alone. The wire (etp-build-notes N12, etp-P2-report "Exact wire
 // shapes", etp-P3-prompt):
 // - sync's `errand` on S (the P–X conversation) for a person errand adds `targetKind: "person"`, `ownerId`, `ownerName`, `agentName`,
