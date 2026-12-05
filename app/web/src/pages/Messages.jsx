@@ -26,6 +26,8 @@ import { PersonaFactCard } from "./SocialCards.jsx";
 import { ErrandCard } from "./ErrandCard.jsx";
 import { ErrandVaultCard } from "./ErrandVaultCard.jsx";
 import { ErrandReceivedCard } from "./ErrandReceivedCard.jsx";
+import { ErrandQuestion } from "./ErrandQuestion.jsx";
+import { isQuestionCard, threadTagOf } from "../state/question.js";
 import { ErrandLine, ErrandReportBody, drawnLine } from "./ErrandBits.jsx";
 import { ReplyLookups } from "./ReplyLookups.jsx";
 import { ShownNotes } from "./ShownNotes.jsx";
@@ -289,6 +291,8 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
   if (msg.kind === "system" && msg.system?.event === "errand_vault") return conv.type === "agent" && msg.system.card ? <ErrandVaultCard key={errandKey} msg={msg} conv={conv} /> : null;
   // An errand's line (W3): its sentence, in my own conversation with the Agent; a code this page does not know draws nothing.
   if (msg.kind === "system" && msg.system?.event === "errand_line") return conv.type === "agent" && drawnLine(msg.system) ? <ErrandLine msg={msg} conv={conv} /> : null;
+  // An errand to a person: X's opening in S is the question card (state/question.js; never in an Agent errand's S, nor anywhere else).
+  if (isQuestionCard(conv, msg)) return <ErrandQuestion key={`${conv.id}:${msg.question}:${msg.seq}`} msg={msg} conv={conv} />;
   // A notice of an event this client does not know shows nothing.
   if (msg.hidden) return null;
   if (msg.kind === "system") {
@@ -313,6 +317,8 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
   const thinking = ownChat || (agent && (conv.type === "group" || conv.type === "social") && isMyAgent(state, msg.from));
   // A supervising owner's words are marked 主人 (Agent social): decided by the membership role of the sender alone, never by a name.
   const supervisor = supervisorLabel(state, conv, msg.from);
+  // A message of a person's question thread (`errandReplyOf`): one quiet tag saying whose question it belongs to; none on any other.
+  const thread = threadTagOf(state, conv, msg);
   // Read state in direct chats and in an Agent's (by its marker); "sending" is shown wherever it happens.
   const showReceipt = mine && (conv.type === "human" || conv.type === "agent");
   // Why my message to my own Agent may get no reply (shown after 已发送, nothing else changes): it is paused, or it
@@ -352,6 +358,7 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
           {supervisor && <Tag tone="muted">{supervisor}</Tag>}
           {agent && <Tag>Agent</Tag>}
           {agent && <span className="owner">主人：{nameOf(state, ownerOf(state, msg.from))}</span>}
+          {thread && <Tag tone="muted">{thread}</Tag>}
           {!mine && stamp}
         </div>
         {thinking && <Thinking text={msg.reasoning} startOpen={thinkingOpen} />}

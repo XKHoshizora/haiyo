@@ -6,6 +6,7 @@ import { PROPOSAL_ONLY } from "../data/viewmodel.js";
 import { Avatar, Btn, IconBtn } from "../ui/primitives.jsx";
 import { composing, isEnter, isEscape } from "../ui/keys.js";
 import { useStageFiles } from "./useSendFiles.js";
+import { QUESTION_ENDED, REPLY_TEXT_ONLY, replyChip, replyChipRemove } from "../data/errandCopy.js";
 import { replyTarget } from "./messageActions.js";
 import { hasVisibleText, messageText } from "../auth/validation.js";
 import { MENTION_LIMIT, afterEdit, capped, caretOutside, mentionName, mentionSegments, mentionsIn, settleEdits, tagEndingAt, tagStartingAt, withoutAddressed, withoutStale } from "../data/mentions.js";
@@ -77,8 +78,17 @@ const draftOf = (kept) => ({
  * `stageFiles(files)` stages what is picked or pasted (the chat's, which also hears drops; else the composer's own); `said`
  * (`{n, text}`) a line the chat asks the live region to say (what a pick or a drop staged); `note` is a line under the composer
  * (the image hint of an Agent conversation).
+ *
+ * `question` (an errand to a person; state/question.js `composerQuestion`): P's composer in S. The question its next message answers is a
+ * card's id, chosen once and kept with the draft (`replyTo`, data/model.js `setReplyTo`): put on by itself when a card opens over an empty
+ * box (never over words already begun, never twice for the same card), or by 「回复这个问题」 on the card; taken off by the chip's ×.
+ * While that card is open (state/questionOpen.js, the card's own rule) the chip 「回复 {A} 的问题」 is above the box and the send carries
+ * `errandReplyOf` (text only: 发送 waits while files are staged with it). Once it is not, the chip is gone and the send is ordinary; with
+ * words in the box 「这个问题已经结束」 is said under it (a reply refused `errand_closed` comes back so, its words and its card), and an
+ * empty box lets the closed card go. `answerOnly`: the conversation is closed to ordinary messages but P's card is open — only text, and
+ * 发送 only with the chip. Null everywhere else: nothing of it is drawn.
  */
-export function Composer({ conv, block, stageFiles: stageThrough = null, said = null, note = null }) {
+export function Composer({ conv, block, stageFiles: stageThrough = null, said = null, note = null, question = null, answerOnly = false }) {
   const { state, actions } = useStore();
   const staged = state.staged?.[conv.id] ?? null;
   const chips = staged?.items ?? [];
@@ -103,6 +113,9 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
   const shown = useRef(conv.id);
   shown.current = conv.id;
   const [staleNote, setStaleNote] = useState("");
+  /** The card the next message answers is open (the chip is on, the send carries it), or it has ended. */
+  const chipOn = question !== null && question.replyTo !== null && question.status === "open";
+  const replyEnded = question !== null && question.replyTo !== null && question.status === "closed";
   const inputRef = useRef(null);
   const mirrorRef = useRef(null);
   const imagePicker = useRef(null);
@@ -216,6 +229,22 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     caretAfter.current = shift + refill.text.length;
     focusField(inputRef.current);
   }, [refill?.n]);
+  // The question the next message answers (an errand to a person), after what the box holds now (the effects above ran first: a refill's
+  // words are in it). A card that has ended goes once the box is empty (nothing was meant for it any more); a card that opens is put on
+  // by itself over an empty box — never over words begun for another card or for ordinary chat, never twice (its × is kept).
+  const boxEmpty = () => current.current.text === "" && !refill;
+  useEffect(() => {
+    if (question === null) return;
+    if (replyEnded && boxEmpty()) actions.setReplyTo(conv.id, null);
+    else if (question.replyTo === null && question.openId !== null && question.offered !== question.openId && boxEmpty()) actions.setReplyTo(conv.id, question.openId, { offered: true });
+  }, [conv.id, question?.replyTo, question?.status, question?.openId, question?.offered, text === "", refill?.n]);
+  // 「回复这个问题」 pressed on a card: the box takes the focus (never when a chip goes on by itself).
+  const pressedSeen = useRef({ convId: conv.id, n: question?.pressed ?? 0 });
+  useEffect(() => {
+    const was = pressedSeen.current;
+    pressedSeen.current = { convId: conv.id, n: question?.pressed ?? 0 };
+    if (was.convId === conv.id && (question?.pressed ?? 0) > was.n) focusField(inputRef.current);
+  }, [conv.id, question?.pressed]);
   // A message chosen to reply to here puts the caret in the box (not a quote found again on coming back to the conversation).
   const quoted = useRef({ convId: conv.id, seq: quoteSeq });
   useEffect(() => {
@@ -357,7 +386,10 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     // With an IME composition still open (a tap on 发送): what is left of a tag it cut into goes first (fix round 2, M-3).
     const ready = settleEdits(current.current);
     // The words, their picked mentions, the quote and the chips: one message (the chips and the quote clear at once, in the data layer).
-    const sending = actions.sendStaged(conv.id, ready.text, { mentions: ready.tags.filter(t => !t.broken) });
+    // (The card chosen for it, while it is open; else an ordinary message — and a card that has ended lets go of the composer.)
+    const errandReplyOf = chipOn ? question.replyTo : null;
+    const sending = actions.sendStaged(conv.id, ready.text, { mentions: ready.tags.filter(t => !t.broken), ...(errandReplyOf ? { errandReplyOf } : {}) });
+    if (replyEnded) actions.setReplyTo(conv.id, null);
     const from = conv.id;
     if (chips.length > 0) Promise.resolve(sending).then((res) => { if (res?.ok && shown.current === from) setTold("已发送"); });
     picking.current = null;
@@ -408,12 +440,21 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
   const sendNote = tooLong ? `消息最多 ${TEXT_LIMIT} 字，当前 ${length} 字，请删减后再发送` : invisible ? "消息里没有看得见的文字，无法发送" : null;
   // Why the chips hold 发送 back (still uploading, failed, more than the site allows a message), or null.
   const chipsHold = staged?.block ?? null;
-  const canSend = !disabled && !tooLong && !invisible && chipsHold === null && (Boolean(body) || Boolean(staged?.ready));
+  // (A reply to a person's question is text: with its chip on, staged files hold 发送 until the chip or the files go.)
+  const replyHold = chipOn && chips.length > 0 ? REPLY_TEXT_ONLY : null;
+  // (Closed to ordinary messages, a card open: the chip is the only way — 发送 is off without it, nothing more is said.)
+  const canSend = !disabled && !tooLong && !invisible && chipsHold === null && replyHold === null && (!answerOnly || chipOn) && (Boolean(body) || Boolean(staged?.ready));
+  const removeChip = () => {
+    actions.setReplyTo(conv.id, null);
+    // (Its × is gone: the box takes the focus, never the page.)
+    focusField(inputRef.current);
+  };
   // Sending is impossible (a deleted Agent, a group left, a block, ...: `block`): the reason is said once, by the notice above the messages, and nothing
   // here is offered — no tools, no box, no send button (one rule for every reason; the hooks above all ran).
   if (disabled) return null;
   return <footer className="composer" ref={rootRef} onKeyDown={e=>{if(isEscape(e)){closeEmoji();setMention(null);}}}>
     {replyTo && <div className="reply-chip"><span>{replyTo.from===null?"回复":`回复 ${senderName(state,replyTo.from)}`}：{replyTo.kind==="image"?"[图片]":replyTo.proposal&&!replyTo.text?PROPOSAL_ONLY:drawnTextOf(state,replyTo)}</span><IconBtn label="取消回复" onClick={()=>setReplyTo(null)}><X size={14}/></IconBtn></div>}
+    {chipOn && <div className="reply-chip errand-reply-chip"><span>{replyChip(question.names)}</span><IconBtn label={replyChipRemove(question.names)} onClick={removeChip}><X size={14}/></IconBtn></div>}
     {chips.length > 0 && <StagedChips conv={conv} items={chips} inputRef={inputRef} />}
     <div className="composer-tools">
       <div className="menu-anchor" ref={emojiAnchor}>
@@ -424,10 +465,13 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
           <div className="emoji-grid">{EMOJI[category].map(emoji=><button key={emoji} type="button" aria-label={`插入表情 ${emoji}`} onClick={()=>replace(emoji)}>{emoji}</button>)}</div>
         </div>}
       </div>
+      {/* (Only an answer to an open card may be sent here: it is text, so no file is offered.) */}
+      {!answerOnly && <>
       <IconBtn label="发送图片或视频" data-takes-focus="" disabled={disabled} onClick={()=>imagePicker.current?.click()}><Image size={22}/></IconBtn>
       <IconBtn label="发送文件" data-takes-focus="" disabled={disabled} onClick={()=>filePicker.current?.click()}><Paperclip size={22}/></IconBtn>
       <input ref={imagePicker} type="file" accept="image/*,video/*" multiple hidden tabIndex={-1} aria-label="选择图片或视频" onChange={picked}/>
       <input ref={filePicker} type="file" multiple hidden tabIndex={-1} aria-label="选择文件" onChange={picked}/>
+      </>}
       {people.length>0 && <IconBtn label="@ 会话成员" disabled={disabled} aria-expanded={Boolean(mention)} onClick={openMentions}><AtSign size={22}/></IconBtn>}
     </div>
     <div className="composer-row">
@@ -472,10 +516,12 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
           on it blurred the field and closed the keyboard; its press is held by the footer's guard (ui/composerKeyboard.js), its click refused by `send`.
           In the other modes (ui/kbdFlags.js) `disabled`, as before design 3. */}
       {design3
-        ? <Btn variant="primary" className="send" aria-disabled={!canSend || undefined} reason={block?.text ?? sendNote ?? chipsHold} onClick={()=>send()}>发送</Btn>
-        : <Btn variant="primary" className="send" disabled={!canSend} reason={block?.text ?? sendNote ?? chipsHold} onClick={()=>send()}>发送</Btn>}
+        ? <Btn variant="primary" className="send" aria-disabled={!canSend || undefined} reason={block?.text ?? sendNote ?? chipsHold ?? replyHold} onClick={()=>send()}>发送</Btn>
+        : <Btn variant="primary" className="send" disabled={!canSend} reason={block?.text ?? sendNote ?? chipsHold ?? replyHold} onClick={()=>send()}>发送</Btn>}
     </div>
     {chipsHold && <p className="composer-hint">{chipsHold}</p>}
+    {replyHold && <p className="composer-hint">{replyHold}</p>}
+    {replyEnded && (text !== "" || refill) && <p className="composer-hint" role="status">{QUESTION_ENDED}</p>}
     {staged?.notice && <p className="composer-hint">{staged.notice.text}</p>}
     {staleNote && <p className="composer-hint">{staleNote}</p>}
     {(disabled || sendNote || !touch) && <p className="composer-hint">{disabled?block.text:sendNote?<span className="failed">{sendNote}</span>:"Enter 发送 · Shift+Enter 换行"}</p>}

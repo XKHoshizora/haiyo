@@ -5,6 +5,8 @@ import { ME } from "../data/identities.js";
 import { convTitle, convSubtitle, drawnTextOf, groupCounts, isAgent, nameOf, publishBlock } from "../state/selectors.js";
 import { disclosureOf, errandBanner, isObserved, isSocialConv, pictureConv, socialOn, supervisionText } from "../state/social.js";
 import { END } from "../data/errandCopy.js";
+import { composerQuestion } from "../state/question.js";
+import { useExpiryTick } from "./ErrandQuestion.jsx";
 import { socialErrorText } from "../data/errorTexts.js";
 import { ConvAvatar, Btn, HeadCounts, IconBtn, Notice, Tag } from "../ui/primitives.jsx";
 import { isEscape } from "../ui/keys.js";
@@ -101,7 +103,8 @@ function AgentModel({ agentId, deleted = false }) {
 function ErrandBanner({ conv }) {
   const { state, actions } = useStore();
   const { busy, refusal, decide } = useDecision();
-  const [pressed, setPressed] = useState(false);
+  /** The errand whose 结束 was pressed here (by its id: a later errand in the same S offers its own 结束). */
+  const [pressed, setPressed] = useState(null);
   const banner = errandBanner(state, conv);
   if (!banner) return null;
   const errandId = conv.errand.id;
@@ -110,7 +113,7 @@ function ErrandBanner({ conv }) {
       "end",
       actions.endErrand(errandId).then(
         () => {
-          setPressed(true);
+          setPressed(errandId);
           return { ok: true };
         },
         (err) => {
@@ -119,7 +122,7 @@ function ErrandBanner({ conv }) {
         },
       ),
     );
-  const offered = banner.end && socialOn(state) && !pressed;
+  const offered = banner.end && socialOn(state) && pressed !== errandId;
   return (
     <div className="errand-banner" data-testid="errand-banner">
       <Notice
@@ -180,7 +183,15 @@ export function ChatView({ conv }) {
   /** The seq of the message just jumped to, highlighted for FLASH_MS. */
   const [flash, setFlash] = useState(null);
   const [dropping, setDropping] = useState(false);
-  const block = publishBlock(state, conv);
+  const sendBlock = publishBlock(state, conv);
+  // An errand to a person, as P (state/question.js): the question the composer answers, the card open now. Redrawn at the open card's
+  // expiry, so the card, the chip and the send change together (state/questionOpen.js); a 不回答 still in its 撤销 window goes when P leaves.
+  useExpiryTick(conv.errand?.targetKind === "person" ? conv.errand.expiresAt : null);
+  useEffect(() => () => actions.declineNow(conv.id), [conv.id]);
+  const question = composerQuestion(state, conv);
+  // Closed to ordinary messages (`canSend.ok` false) while P's card is open: the composer stays, for the answer alone (text, with the chip).
+  const answerOnly = sendBlock?.kind === "social" && question?.openId != null;
+  const block = answerOnly ? null : sendBlock;
   const group = conv.type === "group";
   const q = query.trim();
   // A detached window (around a search hit) is shown instead of the newest messages while it exists.
@@ -282,7 +293,7 @@ export function ChatView({ conv }) {
   // Files picked, pasted or dropped are staged the same way, as chips above the box until 发送 (design 2026-12-01 §5;
   // nothing is staged where sending is held), and the composer's live region says how many were added. A staged image
   // waiting for an Agent whose model cannot see images gets one line under the composer, for as long as it is staged.
-  const stageFiles = useStageFiles(conv, block);
+  const stageFiles = useStageFiles(conv, sendBlock);
   const [stagedSaid, setStagedSaid] = useState(null);
   const stageAndSay = useCallback(
     (list) => {
@@ -588,7 +599,7 @@ export function ChatView({ conv }) {
     onDragOver: (e) => {
       if (!hasFiles(e)) return;
       e.preventDefault();
-      if (!block) setDropping(true); // a chat that cannot send does not invite the drop (it still answers it with the hold notice)
+      if (!sendBlock) setDropping(true); // a chat that cannot send does not invite the drop (it still answers it with the hold notice)
     },
     onDragLeave: (e) => {
       if (!e.currentTarget.contains(e.relatedTarget)) setDropping(false);
@@ -650,6 +661,7 @@ export function ChatView({ conv }) {
           <IconBtn label="关闭会话搜索" onClick={()=>{setQuery("");setSearching(false);}}><X size={16}/></IconBtn>
         </div>
       )}
+      {/* (While P's question card is open in a conversation closed to ordinary messages, nothing says a rule: the chip is simply the way.) */}
       {block && (
         <Notice tone="pause">
           <strong>{block.text}</strong>
@@ -733,7 +745,7 @@ export function ChatView({ conv }) {
       {isObserved(conv) && <ErrandBanner key={conv.id} conv={conv} />}
       {paused && <Notice tone="pause">{AGENT_PAUSED_TEXT}</Notice>}
       {group && conv.agentsTalking && <HaltBar key={conv.id} conv={conv} />}
-      <Composer conv={conv} block={block} stageFiles={stageAndSay} said={stagedSaid} note={imageHint} />
+      <Composer conv={conv} block={block} stageFiles={stageAndSay} said={stagedSaid} note={imageHint} question={question} answerOnly={answerOnly} />
       {agentChat && (
         <p className="sr-only" aria-live="polite">
           {announcement}

@@ -9,6 +9,7 @@ import * as routes from "../api/routes.js";
 import { hasVisibleText, messageText } from "../auth/validation.js";
 import { ME } from "./identities.js";
 import { cleanWithMentions } from "./mentions.js";
+import { isErrandClosed, withReplyOf } from "./personErrand.js";
 import { reportedOf } from "./reported.js";
 import { agentErrorText, commonErrorText, isInterface, otherInterfaces, profileErrorText, providerErrorText, replyErrorText, whisperErrorText } from "./errorTexts.js";
 import { attachmentsPerMessage } from "./sync.js";
@@ -51,6 +52,10 @@ import {
   applyWhispers,
   bumpAvatar,
   closeWindow,
+  clearDeclining,
+  closeQuestion,
+  markDeclining,
+  setReplyTo,
   discardPending,
   refillComposer,
   takeRefill,
@@ -103,6 +108,8 @@ export const WHISPER_PAGE = 100;
 export const WHISPER_PAGES = 3;
 /** A page of them refused for going too fast (429) is asked for once more, this long after. */
 export const WHISPER_RETRY_MS = 1000;
+/** How long 不回答 on a person's question card can be taken back (撤销) before its request is sent. */
+export const DECLINE_UNDO_MS = 5000;
 
 /** Lone surrogates → U+FFFD (`String.prototype.toWellFormed`, by hand where a browser lacks it). */
 function wellFormed(text) {
@@ -165,7 +172,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     // The mentions picked from the @ list: who each means, and its range of the text sent (Task M).
     if (Array.isArray(p.mentions) && p.mentions.length > 0) body.mentions = p.mentions;
     try {
-      const res = await api.sendMessage(p.conversationId, body);
+      const res = await api.sendMessage(p.conversationId, withReplyOf(body, p.errandReplyOf));
       const why = staleness(token);
       if (why) return { ok: false, clientTxn, error: dropped(why) };
       setModel(markSent(getModel(), clientTxn, res.message));
@@ -179,7 +186,16 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
   function failed(clientTxn, conversationId, token, error) {
     if (token.epoch === epoch() && error.status === 401) signedOut();
     if (staleness(token)) return { ok: false, clientTxn, error };
+    const errandReplyOf = getModel().pending[clientTxn]?.errandReplyOf ?? null;
     setModel(markFailed(getModel(), clientTxn, error));
+    // A reply to a person's question that closed meanwhile (`errand_closed`): no failed message — its words go back to the composer, the
+    // question reads ended here, and S is fetched for what it is now (the composer says 「这个问题已经结束」).
+    if (errandReplyOf !== null && isErrandClosed(error)) {
+      // (Its words come back with the card they answered: the composer reads that card closed and says so, its chip gone.)
+      setModel(refillComposer(closeQuestion(getModel(), conversationId, errandReplyOf), clientTxn));
+      request({ conversation: conversationId });
+      return { ok: false, clientTxn, error, refilled: true };
+    }
     if (error.code === "cannot_send") {
       setModel(setCanSend(getModel(), conversationId, { ok: false, reason: error.reason ?? "not_friends" }));
       request({ social: true, conversation: conversationId });
@@ -190,11 +206,11 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
   /** What I send goes to the end of the conversation: a detached window is left first. */
   const toNewest = (conversationId) => setModel(closeWindow(getModel(), conversationId));
 
-  function send(conversationId, { text = "", replyToSeq = null, attachment = null, mentions = [] }) {
+  function send(conversationId, { text = "", replyToSeq = null, attachment = null, mentions = [], errandReplyOf = null }) {
     if (!getModel().conversations[conversationId]) return refused("not_found");
     toNewest(conversationId);
     const clientTxn = uuid();
-    setModel(markSending(getModel(), { clientTxn, conversationId, text, replyToSeq, attachment, mentions, at: now() }));
+    setModel(markSending(getModel(), { clientTxn, conversationId, text, replyToSeq, attachment, mentions, at: now(), errandReplyOf }));
     return deliver(clientTxn);
   }
 
@@ -717,7 +733,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
    * message; the composer's chips and quote clear at once. 0 chips: the text, as `sendText`; 1 chip: today's route, today's body; 2-10:
    * the album route (refused without a request while the site allows 1). → {ok, clientTxn, duplicate?, error?, refilled?}.
    */
-  function sendStaged(conversationId, text = "", { mentions = [] } = {}) {
+  function sendStaged(conversationId, text = "", { mentions = [], errandReplyOf = null } = {}) {
     const model = getModel();
     if (!model.conversations[conversationId]) return refused("not_found");
     const held = stagedOf(model, conversationId);
@@ -733,8 +749,10 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     if (items.length === 0) {
       if (!visible) return refused("invalid_request");
       setModel(clearStaged(getModel(), conversationId));
-      return send(conversationId, { text: body, replyToSeq: quote, mentions: picked });
+      // (`errandReplyOf`: the composer's chip on a person's open question card — text only; the composer holds 发送 while files are staged.)
+      return send(conversationId, { text: body, replyToSeq: quote, mentions: picked, errandReplyOf });
     }
+    if (typeof errandReplyOf === "string") return refused("invalid_request");
     const caption = visible ? body : "";
     setModel(clearStaged(getModel(), conversationId));
     toNewest(conversationId);
@@ -1095,6 +1113,65 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       throw err;
     }
   }
+  // ── 不回答 on a person's question card (R2-9; fix round 1, item 10): seamless and undoable. The card reads 「已选择不回答」 at once, with
+  // 撤销; the request goes when DECLINE_UNDO_MS have passed — or at once when P leaves the conversation (`declineNow`, ChatView) or the tab
+  // is hidden or the page goes (`visibilitychange` / `pagehide`, listened to only while one waits). 撤销 sends nothing.
+  /** errand id → {conversationId, timer} of a 不回答 waiting for its 撤销 window. */
+  const declines = new Map();
+  const onHidden = () => {
+    if (typeof document === "undefined" || document.visibilityState === "hidden") declineNow();
+  };
+  const listenHidden = (on) => {
+    if (typeof document === "undefined" || typeof window === "undefined") return;
+    const method = on ? "addEventListener" : "removeEventListener";
+    document[method]("visibilitychange", onHidden);
+    window[method]("pagehide", declineNow);
+  };
+  /** 不回答 pressed on card `errandId` of S `conversationId`: the card reads declined here at once; the request waits (above). */
+  function declineErrand(errandId, conversationId) {
+    if (declines.has(errandId)) return;
+    setModel(markDeclining(getModel(), conversationId, errandId));
+    if (declines.size === 0) listenHidden(true);
+    declines.set(errandId, { conversationId, timer: setTimeout(() => sendDecline(errandId), DECLINE_UNDO_MS) });
+  }
+  /** 撤销: the card is open again; nothing was sent. */
+  function undoDecline(errandId) {
+    const held = declines.get(errandId);
+    if (!held) return;
+    forgetDecline(errandId);
+    setModel(clearDeclining(getModel(), held.conversationId, errandId));
+  }
+  function forgetDecline(errandId) {
+    clearTimeout(declines.get(errandId)?.timer);
+    declines.delete(errandId);
+    if (declines.size === 0) listenHidden(false);
+  }
+  /** Every 不回答 still waiting (of `conversationId` only, when given) is sent now: P left the conversation, the tab was hidden. */
+  function declineNow(conversationId = null) {
+    const which = typeof conversationId === "string" ? conversationId : null;
+    for (const [errandId, held] of [...declines]) if (which === null || held.conversationId === which) sendDecline(errandId);
+  }
+  /**
+   * The request of a 不回答 whose window is over: answered, or refused `errand_closed` (it closed meanwhile), the card is closed here for
+   * the session and S is fetched for what it is now; any other refusal opens the card again and is said on it (`declineError`).
+   */
+  async function sendDecline(errandId) {
+    const held = declines.get(errandId);
+    if (!held) return;
+    forgetDecline(errandId);
+    const { conversationId } = held;
+    try {
+      await call(() => api.declineErrand(errandId));
+    } catch (err) {
+      if (!isErrandClosed(err)) {
+        setModel(clearDeclining(getModel(), conversationId, errandId, err));
+        return;
+      }
+    }
+    setModel(closeQuestion(getModel(), conversationId, errandId));
+    request({ conversation: conversationId });
+  }
+
   /** A refusal that says the other side or the request is not what the screen showed: fetch the real state. */
   const staleSocial = (err) => {
     if (err?.status === 404 || err?.status === 409 || err?.status === 403) request({ social: true });
@@ -1704,6 +1781,14 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     // Errands (托办, Step 0): thin, as the social ones are. Each route answers 404 until errands are built; nothing calls these yet.
     withdrawErrand: (errandId) => call(() => api.withdrawErrand(errandId)),
     endErrand: (errandId) => call(() => api.endErrand(errandId)),
+    declineErrand,
+    undoDecline,
+    declineNow,
+    /**
+     * The question card the composer of `conversationId` answers (`errandId`), or none (null: the chip's ×). `offered`: put on by itself;
+     * `pressed`: by 「回复这个问题」 (the composer takes the focus).
+     */
+    setReplyTo: (conversationId, errandId, { offered = false, pressed = false } = {}) => setModel(setReplyTo(getModel(), conversationId, errandId, { offered, pressed })),
     /**
      * 立即发送 on A's held card (`seq` in `conversationId`; `version` the card version it shows): the answer's card (A's card now) is put in
      * place of the copy held at once (`applyMessageUpdate`: never over a newer copy), before the service's re-publish arrives. Resolves
@@ -1769,6 +1854,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
   return {
     actions,
     reset() {
+      // (A 不回答 still in its 撤销 window was P's decision: it goes now, never lost with the page's state.)
+      declineNow();
       olderInFlight.clear();
       newerInFlight.clear();
       jumps.clear();

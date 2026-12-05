@@ -659,6 +659,8 @@ export function start(
         if (r.unknown) need.sync = true; // I was just added
         else if (r.gap) need.catchup.add(r.gap.conversationId);
         else if (message.senderId && !(message.senderId in r.state.principals)) need.convs.add(message.conversationId);
+        // A question's opening came before S's word on its errand (an errand to a person): S is fetched now, the card waits for it.
+        else if (r.state.questions?.[message.conversationId]?.awaiting && r.state.questions[message.conversationId] !== model.questions?.[message.conversationId]) need.convs.add(message.conversationId);
         return;
       }
       case "conversation":

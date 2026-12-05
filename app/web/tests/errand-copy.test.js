@@ -53,16 +53,54 @@ describe("errandCopy", () => {
 
   test("lineText says the service's sentence for every LineCode (the two lists compared)", () => {
     const { lines, codes } = serviceLines();
-    // (13 since integration part 2, seam 5: `too_long`; 27 since milestone 2's S0a, its 14 new lines.)
-    expect(codes.length).toBe(27);
-    for (const code of ["provisional", "provisional_b", "fuse_turns", "fuse_hours", "done_b", "ended_b", "points_self", "share_self", "privacy_spent", "peer_stopped", "stopped_b", "no_summary", "no_summary_b", "late_spent"]) {
+    // (13 since integration part 2, seam 5: `too_long`; 27 since milestone 2's S0a, its 14 new lines; 28 since the errand to a person's P2,
+    // `unreachable`. P3 adds `declined_by_person`, P5 `no_reply`: the web says both already (task P6), so until the service has them they
+    // are the web's only codes the service lacks — and their sentences are the build notes' own.)
+    expect(codes.length).toBeGreaterThanOrEqual(28);
+    for (const code of ["provisional", "provisional_b", "fuse_turns", "fuse_hours", "done_b", "ended_b", "points_self", "share_self", "privacy_spent", "peer_stopped", "stopped_b", "no_summary", "no_summary_b", "late_spent", "unreachable"]) {
       expect([code, codes.includes(code)]).toEqual([code, true]);
     }
+    const ahead = { declined_by_person: "{Y} 没有回答。", no_reply: "{Y} 还没回复，这次已结束。" };
+    const notYet = Object.keys(ahead).filter((code) => !codes.includes(code));
     expect(Object.keys(lines).sort()).toEqual([...codes].sort());
-    expect([...copy.LINE_CODES].sort()).toEqual([...codes].sort());
+    expect([...copy.LINE_CODES].sort()).toEqual([...codes, ...notYet].sort());
     const fill = (t) => t.replace(/\{([ABXY])\}/g, (_, k) => NAMES[k.toLowerCase()]);
     for (const code of codes) expect([code, copy.lineText(code, NAMES)]).toEqual([code, fill(lines[code])]);
+    for (const code of notYet) expect([code, copy.lineText(code, NAMES)]).toEqual([code, fill(ahead[code])]);
+    expect(copy.lineText("unreachable", NAMES)).toBe("联系不上 小米，这次已结束。");
+    expect(copy.lineText("declined_by_person", NAMES)).toBe("小米 没有回答。");
+    expect(copy.lineText("no_reply", NAMES)).toBe("小米 还没回复，这次已结束。");
     expect(copy.lineText("surprise", NAMES)).toBe("托办有了新进展");
+  });
+
+  test("an errand to a person: the question card, the chip and A's card for a friend say the design's words (Revision 2)", () => {
+    const n = { a: "阿梅", x: "小林", y: "小周", yHandle: "zhou" };
+    expect(copy.questionHead(n)).toBe("小林 替 阿梅 来问 · 阿梅 看得到这里的对话");
+    expect([copy.questionLead(n), copy.questionSees(n)]).toEqual(["小林 替 阿梅 来问", "阿梅 看得到这里的对话"]);
+    expect(copy.questionHeadOwner(n)).toBe("小林 替你问 小周");
+    expect(copy.DECLINE).toBe("不回答");
+    expect(copy.QUESTION_ENDED).toBe("这个问题已经结束");
+    expect(copy.replyChip(n)).toBe("回复 阿梅 的问题");
+    expect(copy.replyChipRemove(n)).toBe("取消回复 阿梅 的问题");
+    expect(copy.threadTag(n)).toBe("阿梅 的问题");
+    expect(copy.THREAD_TAG_MINE).toBe("你的问题");
+    expect(copy.REPLY_TEXT_ONLY).toBe("回复问题时只能发文字，附件请去掉上面的回复再发");
+    expect(copy.PERSON_WHOSE).toBe("好友");
+    expect(copy.cardTitlePerson(n)).toBe("托办 · 小周 @zhou");
+    expect(copy.cardTitlePerson({ ...n, yHandle: "" })).toBe("托办 · 小周");
+    const H = 3600_000;
+    expect(copy.answerWithin(72 * H)).toBe("3 天内可以回答");
+    // (Rounded DOWN, fix round 1 item 7: never a promise past the end — 49 hours left is 2 days.)
+    expect(copy.answerWithin(49 * H)).toBe("2 天内可以回答");
+    expect(copy.answerWithin(48 * H)).toBe("2 天内可以回答");
+    expect(copy.answerWithin(48 * H - 1)).toBe("47 小时内可以回答");
+    expect(copy.answerWithin(H + 1)).toBe("1 小时内可以回答");
+    expect(copy.answerWithin(H)).toBe("1 小时内可以回答");
+    expect(copy.answerWithin(H - 1)).toBe("59 分钟内可以回答");
+    expect(copy.answerWithin(1)).toBe("1 分钟内可以回答");
+    expect(copy.personWhose({ yHandle: "ann" })).toBe("@ann · 好友");
+    expect(copy.personWhose({ yHandle: "" })).toBe("好友");
+    expect([copy.DECLINED_HERE, copy.UNDO_DECLINE, copy.REPLY_THIS]).toEqual(["已选择不回答", "撤销", "回复这个问题"]);
   });
 
   test("the small functions put the names where the plan's table has them", () => {

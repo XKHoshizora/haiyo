@@ -5,6 +5,7 @@ import { attachmentUrl, avatarUrl, groupAvatarUrl } from "../api/routes.js";
 import { isPast } from "./deadline.js";
 import { ME } from "./identities.js";
 import { mentionsIn } from "./mentions.js";
+import { isPersonThread, openingOf, replyOfMessage } from "./personErrand.js";
 import { LINE_CODES } from "./errandCopy.js";
 import { albumOffers, composerEmpty, ownsAgent, stagedFileOffers } from "./model.js";
 import { attachmentsPerMessage } from "./sync.js";
@@ -650,7 +651,7 @@ function errandThreads(model) {
   return ids;
 }
 
-function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf, agentId, keepsOwners, proposalAt, social, socialChat = false, errandThread = false }) {
+function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf, agentId, keepsOwners, proposalAt, social, socialChat = false, errandThread = false, convSocial: social_ = null }) {
   const { m, files } = readFiles(wireMessage);
   if (files) return albumView(m, files, { alias, meId, pair, peerReadSeq, now, nameOf, proposalAt, errandThread });
   const attachment = m.kind === "file" ? attachmentView(m.attachment) : null;
@@ -744,6 +745,14 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
   }
   // A file or picture from the other side in S: the file is drawn as any, its caption as plain text — no mention chip (re-review M5).
   if (errandThread && attachment && m.senderId !== meId) view.mentions = [];
+  // An errand to a person (data/personErrand.js reads the wire): X's opening, drawn as the question card (`question`: its errand), and every
+  // message of its thread (`errandReplyOf`). Only in a social conversation, and no key on any other message, so an old view is unchanged.
+  if (socialChat) {
+    const question = openingOf(m, social_);
+    const replyOf = replyOfMessage(m);
+    if (question !== null) view.question = question;
+    if (replyOf !== null) view.errandReplyOf = replyOf;
+  }
   // An Agent's acknowledgement: shown as any message, but never the chat list's preview (state/selectors.js).
   if (m.ack === true) view.ack = true;
   if (kind === "image") view.src = attachment.url;
@@ -1209,8 +1218,12 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
       typeof senderId === "string" && (agentChat ? senderId === conv.agentId : (conv.type === "group" || socialChat) && ownsAgent(model, senderId));
     // Which held messages are replies that are only a persona proposal (what a quote of one says).
     const proposalOnly = new Set(held.filter((m) => m.proposal && !m.text).map((m) => m.seq));
+    // A person's conversation with an Agent (an errand to a person's S): only the question (X's opening) and its thread's messages
+    // (`errandReplyOf`) are the errand's, drawn inert; everything else said there is ordinary conversation, drawn as ever.
+    const personS = socialChat && isPersonThread(conv);
+    const errandsOf = (m) => (personS ? errandThread && (openingOf(m, conv.social) !== null || replyOfMessage(m) !== null) : errandThread);
     const viewOf = (m) =>
-      messageView(m, { alias, meId, pair: direct || agentChat, peerReadSeq: conv.peerReadSeq, now, nameOf, agentId: conv.agentId, keepsOwners, proposalAt: (seq) => proposalOnly.has(seq), social: model.socialOn === true, socialChat, errandThread });
+      messageView(m, { alias, meId, pair: direct || agentChat, peerReadSeq: conv.peerReadSeq, now, nameOf, agentId: conv.agentId, keepsOwners, proposalAt: (seq) => proposalOnly.has(seq), social: model.socialOn === true, socialChat, errandThread: errandsOf(m), convSocial: conv.social ?? null });
     const messages = held.map(viewOf);
     const win = model.windows?.[conv.id] ?? null;
     const claimed = new Set();
@@ -1315,6 +1328,9 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     blocks,
     drafts: model.drafts,
     refills: model.refills ?? {},
+    /** conversation id → the question card its composer answers (an errand to a person), and what is remembered of S's cards (model.js). */
+    replyTo: model.replyTo ?? {},
+    questions: model.questions ?? {},
     /** conversation id → its staged files and quote (`stagedView`); a conversation with nothing staged has no entry. */
     staged,
     /** How many files one message may carry here now (1 until the site said 10: sync.js). */
