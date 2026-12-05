@@ -4202,7 +4202,17 @@ so until they are built nothing can be pressed.
 the thread keeps its messages, and each owner gets the ending's line (`ended_self` / `ended_other`).
 
 An errand to a person: the person's own 结束 on the card is 不回答 (`POST /api/errands/:id/decline`, below) — the same ending
-and line; refused, this route's 404.
+and line; refused, this route's 404. The asking owner's 结束 on a person card (P5) stops the Agent's step for it (queued: cancelled;
+running: interrupted), drops what it owed, and closes the card for the person (sync's `errand.state`; a tagged reply after it is
+`errand_closed`); the Agent's final report is owed only when the person had replied on the card. The person is told nothing else.
+
+The sweep and an errand to a person (P5): while the card waits for the person's reply the sweep never treats it as a lost turn — no
+retry, no ending, for the card's whole lifetime (`ERRANDS.lifetimeHours` from its post, the one test the send route's refusal reads
+too). Past it with no reply of the person's the errand ends `expired`, cause `no_reply`, and its owner reads the line `no_reply`
+(「{P} 还没回复，这次已结束。」) — nothing is sent to the person and no final is written; with replies it settles by the far fuse
+(`fuse_hours`) with the Agent's final. A person errand never listens after settling, never gets a second owner's card, line, final
+or report, and every line its owner reads is neutral about the person's side (anything there that could not go on reads
+`unreachable`, 「联系不上 {P}」).
 
 #### `POST /api/errands/:id/decline`
 

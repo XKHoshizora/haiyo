@@ -198,6 +198,21 @@ export const isPerson = (e: Pick<ErrandRow, "targetKind">): boolean => e.targetK
 export const personSql = (alias?: string): string => (alias ? `(${alias}.target_id = ${alias}.target_owner_id)` : "(target_id = target_owner_id)");
 const PERSON_SQL = personSql();
 
+/**
+ * P5 (N10): whether the person of person errand `errandId` has replied to its card — a message of P's (`target_id`) in S tagged with
+ * the errand (`messages.errand_reply_of`, 086), at any time since the opening. THE test of "something to summarise": a closing owes X's
+ * final only then (deliver.ts `closeOpenedErrand`), and the lifetime's end is `no_reply` without one (sweep.ts). Called for a person
+ * errand ONLY (`isPerson`, `personSql`): the column exists only from 086 on. One statement.
+ */
+export async function personReplied(q: Queryable, errandId: string): Promise<boolean> {
+  const { rows } = await q.query<{ replied: boolean }>(
+    `select exists (select 1 from errands e join messages m on m.conversation_id = e.conversation_id and m.errand_reply_of = e.id and m.sender_id = e.target_id
+                     where e.id = $1) as replied`,
+    [errandId],
+  );
+  return rows[0]?.replied === true;
+}
+
 /** A side as a column prefix: only these two literals are ever spliced into SQL. */
 function prefix(side: Side): "initiator" | "target" {
   if (side !== "initiator" && side !== "target") throw new Error("errands: not a side");
@@ -593,6 +608,7 @@ export async function cardVersion(q: Queryable, errandId: string): Promise<numbe
 
 /** A's line for an ending (the plan's table, Task 0.2 `endErrand`). */
 function endLine(e: ErrandRow, reason: EndReason, o: { by?: string; cause?: EndCause; side?: Side }): LineCode {
+  if (isPerson(e)) return personEndLine(e, reason, o);
   switch (reason) {
     case "cancelled":
       return o.by === e.ownerId ? "ended_self" : "ended_other";
@@ -605,6 +621,31 @@ function endLine(e: ErrandRow, reason: EndReason, o: { by?: string; cause?: EndC
     case "declined":
       // An errand to a person (P3, N10): P's 不回答 — 「{P} 没有回答。」.
       return o.cause === "declined" ? "declined_by_person" : "declined";
+    default:
+      return reason;
+  }
+}
+
+/**
+ * P5 (N9, N10; R2-8): A's line for an ending of an errand to a PERSON — never a word of an "Agent" of P's, never a cause P would not want
+ * told (a block, a bar, a stop, a closed way): whatever on the person's side could not go on reads the one neutral 「联系不上 {P}」
+ * (`unreachable`). P's 不回答 → `declined_by_person`; no reply within the lifetime (`expired`, cause `no_reply`) → `no_reply`; A's 结束 →
+ * `ended_self`; X's own side (lost, paused, deleted, disabled, a switch) → `unavailable_self`; a privacy stop, a withdrawal, an
+ * instruction too long → their own lines, as for an Agent. (A line the caller names — `points_self`, `privacy_spent` — is its own;
+ * `share_self`, a target's budget, names P's "额度" and reads `unreachable` for a person: `endErrand`.)
+ */
+function personEndLine(e: ErrandRow, reason: EndReason, o: { by?: string; cause?: EndCause; side?: Side }): LineCode {
+  switch (reason) {
+    case "cancelled":
+      return o.by === e.ownerId ? "ended_self" : "ended_other";
+    case "declined":
+      // (X disabled by the operator is X's own side — `end_side` initiator, as opening.ts ends it.)
+      return o.cause === "declined" ? "declined_by_person" : o.side === "initiator" ? "unavailable_self" : "unreachable";
+    case "expired":
+      return o.cause === "no_reply" ? "no_reply" : "expired";
+    case "unavailable":
+      if (o.cause === "too_long") return "too_long";
+      return o.cause === "unreachable" || o.side === "target" || o.cause === "asker_share" || o.cause === "others_limit" ? "unreachable" : "unavailable_self";
     default:
       return reason;
   }
@@ -655,7 +696,9 @@ export async function endErrand(
   const halted = await haltRuns(t, id);
   // (`o.line`, R2 fix round 2, F3: the line an ending tells A when its reason and cause alone do not say it — a lifted step's privacy
   // judgement refused for A's spent count, §4's `privacy_spent`. Milestone 1 passes none: `endLine`'s.)
-  await addDelivery(t, { errandId: id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: o.line ?? endLine(e, reason, o) });
+  // (P5: an errand to a person never reads `share_self` — the budget of a target's Agent it names is none of a person's.)
+  const line = o.line !== undefined && !(o.line === "share_self" && isPerson(e)) ? o.line : endLine(e, reason, o);
+  await addDelivery(t, { errandId: id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: line });
   if (o.built) await closeOpenedErrand(t, id, { line: o.targetLine !== undefined ? o.targetLine : targetLineOf(e, reason, o), built: o.built });
   return halted;
 }
@@ -742,7 +785,7 @@ export async function endOrHalt(
 }
 
 /**
- * An open errand settles: `done`, listening until `lifetimeHours` after it opened, `end_seq` frozen at S's last seq (D12; the caller holds
+ * An open errand settles: `done`, listening until `lifetimeHours` after it opened (an errand to a person: never, P5), `end_seq` frozen at S's last seq (D12; the caller holds
  * S's row). Milestone 2: `o.provisional` (D2: settled by the grace or by unanswered consultations) and `o.fuse` (D3) are recorded with it.
  * True iff a row changed.
  */
@@ -753,9 +796,11 @@ export async function settleErrand(
   o: { provisional?: boolean; fuse?: Fuse; built?: Built; targetLine?: TargetLineCode | null; raised?: boolean } = {},
 ): Promise<boolean> {
   const { rows } = await t.query(
-    // Only a report can still run on a done errand: anything else owed goes with the settling.
+    // Only a report can still run on a done errand: anything else owed goes with the settling. (P5: an errand to a person never listens —
+    // a tagged reply after its card closed is refused, anything else P writes in S is ordinary chat no errand ever reads, R2-5.)
     `with settled as (
-       update errands set state = 'done', next_side = null, idle_since = null, listening_until = opened_at + make_interval(hours => $2),
+       update errands set state = 'done', next_side = null, idle_since = null,
+              listening_until = case when ${PERSON_SQL} then null else opened_at + make_interval(hours => $2) end,
               end_seq = ${S_END}, provisional = $3, fuse = $4, consulting = null
         where id = $1 and state = 'open'
         returning id),

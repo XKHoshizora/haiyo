@@ -130,6 +130,8 @@ export const ERRAND_LINES: Readonly<Record<string, string>> = {
   unreachable: "联系不上 {Y}，这次已结束。",
   // An errand to a person (P3, N10; {Y} is the person): the person pressed 不回答 on the card.
   declined_by_person: "{Y} 没有回答。",
+  // An errand to a person (P5, N10; {Y} is the person): no reply within the card's lifetime — nothing more is sent to the person.
+  no_reply: "{Y} 还没回复，这次已结束。",
 };
 /** What a line whose code is not in `ERRAND_LINES` says. */
 export const ERRAND_LINE_OTHER = "托办有了新进展";
