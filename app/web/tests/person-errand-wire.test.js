@@ -13,14 +13,14 @@ describe("S's `errand`: the fields a person errand adds", () => {
   const agentErrand = { id: E1, state: "open", initiatorId: "x", targetId: "y", nextSide: "target", idle: false, listening: false };
   test("an Agent errand (no `targetKind`) adds nothing", () => {
     expect(W.personErrandFields(agentErrand)).toEqual({});
-    expect(W.personErrandFields({ ...agentErrand, consulting: true })).toEqual({});
+    expect(W.personErrandFields({ ...agentErrand, consulting: "initiator" })).toEqual({});
     expect(W.personErrandFields({ ...agentErrand, targetKind: "agent" })).toEqual({});
     expect(W.personErrandFields(null)).toEqual({});
   });
 
   test("a person errand: targetKind, ownerId, ownerName, agentName, expiresAt, consulting", () => {
     const at = "2026-12-08T10:00:00.000Z";
-    expect(W.personErrandFields({ ...agentErrand, targetKind: "person", ownerId: A, ownerName: "阿波", agentName: "小帮手", expiresAt: at, consulting: true })).toEqual({
+    expect(W.personErrandFields({ ...agentErrand, targetKind: "person", ownerId: A, ownerName: "阿波", agentName: "小帮手", expiresAt: at, consulting: "initiator" })).toEqual({
       targetKind: "person",
       ownerId: A,
       ownerName: "阿波",
@@ -31,7 +31,7 @@ describe("S's `errand`: the fields a person errand adds", () => {
   });
 
   test("a field out of its shape reads as its safe value: no name, no time, not consulting", () => {
-    expect(W.personErrandFields({ ...agentErrand, targetKind: "person", ownerId: 3, ownerName: null, agentName: 7, expiresAt: 5, consulting: "yes" })).toEqual({
+    expect(W.personErrandFields({ ...agentErrand, targetKind: "person", ownerId: 3, ownerName: null, agentName: 7, expiresAt: 5, consulting: 7 })).toEqual({
       targetKind: "person",
       ownerId: null,
       ownerName: null,
@@ -39,6 +39,9 @@ describe("S's `errand`: the fields a person errand adds", () => {
       expiresAt: null,
       consulting: false,
     });
+    // (The service sends the consulting side, "initiator", or null: a non-empty value means consulting — nothing else does.)
+    for (const c of [null, "", true, 1]) expect(W.personErrandFields({ ...agentErrand, targetKind: "person", consulting: c }).consulting).toBe(false);
+    expect(W.personErrandFields({ ...agentErrand, targetKind: "person", consulting: "initiator" }).consulting).toBe(true);
   });
 });
 

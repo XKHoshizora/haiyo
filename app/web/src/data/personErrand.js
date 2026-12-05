@@ -28,7 +28,8 @@ export function personErrandFields(errand) {
     ownerName: text(errand.ownerName),
     agentName: text(errand.agentName),
     expiresAt: text(errand.expiresAt),
-    consulting: errand.consulting === true,
+    // (The service sends the side consulted — `"initiator"` — or null: a non-empty value means consulting.)
+    consulting: text(errand.consulting) !== null,
   };
 }
 

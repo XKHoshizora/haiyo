@@ -40,7 +40,7 @@ const personErrand = (fields = {}) => ({
   nextSide: null,
   idle: false,
   listening: false,
-  consulting: false,
+  consulting: null,
   targetKind: "person",
   ownerId: BO,
   ownerName: "阿波",

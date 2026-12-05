@@ -40,7 +40,7 @@ const personErrand = (fields = {}) => ({
   nextSide: null,
   idle: false,
   listening: false,
-  consulting: false,
+  consulting: null,
   targetKind: "person",
   ownerId: BO,
   ownerName: "阿波",
@@ -129,7 +129,7 @@ describe("P's question card (R2-10)", () => {
   });
 
   it("consulting (X passed it on to A): still open — P may still reply", async () => {
-    await openAsP(sOf({ errand: personErrand({ consulting: true }) }));
+    await openAsP(sOf({ errand: personErrand({ consulting: "initiator" }) }));
     expect(within(questionCard()).getByRole("button", { name: "不回答" })).toBeTruthy();
     expect(chip()).toBeTruthy();
   });
@@ -375,7 +375,7 @@ describe("A in S (an observer)", () => {
   });
 
   it("consulting is shown as an Agent thread's waiting for its owner: 「在等主人回话。你可以直接在这里说。」 with 结束", async () => {
-    await openAsA(watchedS({ consulting: true }));
+    await openAsA(watchedS({ consulting: "initiator" }));
     expect(banner().textContent).toContain("在等主人回话。你可以直接在这里说。");
     expect(within(banner()).getByRole("button", { name: "结束" })).toBeTruthy();
   });
