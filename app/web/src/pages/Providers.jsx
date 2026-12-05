@@ -1104,6 +1104,8 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
   };
   /** The page's own 返回 and 取消: what was typed (a key among it) is forgotten at once; only the browser's Back and Forward keep it. */
   const cancel = () => {
+    // (A detection or a first save still on its way is about a form the owner has left: its answer creates nothing.)
+    edited();
     pendingSave.current = null;
     if (keyRef.current) keyRef.current.value = "";
     forgetDraft(draftKey);
@@ -1196,6 +1198,14 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
       return [];
     });
 
+  /**
+   * The interfaces a detection found present AT THE ADDRESS IT ASKED: a row left unticked that holds an own address was not asked there
+   * (only ticked rows' own addresses are sent: typedOwnAddresses) — its answer came from the main address, so it ticks nothing for that
+   * row, and the key is never sent on to an address the owner turned off.
+   */
+  const presentAtAsked = (found) =>
+    found.filter((d) => d.result === "present" && (f.ticks.includes(d.protocol) || ownOf(d.protocol) === null)).map((d) => d.protocol);
+
   /** What a detection when adding is asked about, the key as the count of its edits (never the key itself). */
   const detectionInputs = () => JSON.stringify([address, typedOwnAddresses(), keyEdits.current]);
 
@@ -1224,7 +1234,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     if (edits.current !== asked) return null;
     if (res.ok || res.error?.code !== "busy_here") {
       // This detection's answer replaces the last one's, ticks included (the owner's own ticks stay), also when it failed.
-      const present = res.ok ? (res.value?.detected ?? []).filter((d) => d.result === "present").map((d) => d.protocol) : [];
+      const present = res.ok ? presentAtAsked(res.value?.detected ?? []) : [];
       setDetection(res.ok ? { found: res.value?.detected ?? [], inputs } : null);
       if (!editing) {
         setF((cur) => {
@@ -1321,7 +1331,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
       found = await detect();
       if (edits.current !== asked) return;
       const own = f.ticks.filter((p) => !f.autoTicks.includes(p));
-      ticks = inOrder([...new Set([...own, ...(found ?? []).filter((d) => d.result === "present").map((d) => d.protocol)])]);
+      ticks = inOrder([...new Set([...own, ...presentAtAsked(found ?? [])])]);
     }
     if (ticks.length === 0) {
       // (Detection refused: its own sentence is already shown.)

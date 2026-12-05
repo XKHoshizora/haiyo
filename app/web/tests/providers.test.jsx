@@ -2587,6 +2587,21 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
         expect(app.api.createProvider).toHaveBeenCalledWith({ name: "中转站", baseUrl: "https://relay.example/v1", apiKey: KEY, interfaces: ["openai_chat", "gemini"] });
       });
 
+      it("a row unticked that holds an own address: found present at the MAIN address, it is not ticked again and its address is not saved (the key goes nowhere the owner turned off)", async () => {
+        const detectInterfaces = vi.fn(async () => detected("present", "not_detected", "present", "not_detected"));
+        const app = await startAdding({ detectInterfaces });
+        await openInterfaces();
+        await click(within(interfaceRow("Anthropic Messages")).getByRole("button", { name: "填写：Anthropic Messages" }));
+        fireEvent.change(inMain().getByLabelText("Anthropic Messages 的地址"), { target: { value: "https://claude.relay.example" } });
+        await flush();
+        // (Another tick first: the last one cannot be taken off.)
+        await tickInterface("Gemini API");
+        await click(interfaceBox("Anthropic Messages"));
+        expect(interfaceBox("Anthropic Messages").checked).toBe(false);
+        await click(inMain().getByRole("button", { name: "保存并选择模型" }));
+        expect(app.api.createProvider).toHaveBeenCalledWith({ name: "中转站", baseUrl: "https://relay.example/v1", apiKey: KEY, interfaces: ["openai_chat", "gemini"] });
+      });
+
       it("detected already for exactly what is typed: not asked again (a tick by hand since changes nothing it was asked)", async () => {
         const detectInterfaces = vi.fn(async () => detected("present", "not_detected", "not_detected", "not_detected"));
         const app = await startAdding({ detectInterfaces });
