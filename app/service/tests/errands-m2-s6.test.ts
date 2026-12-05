@@ -188,8 +188,10 @@ describe("K2: a failed End final", () => {
     const s = await delivered();
     await db.query("update agents set model_source = 'site', site_model_id = 'fast', provider_id = null, provider_model = null where principal_id = any($1::uuid[])", [[s.x, s.y]]);
     expect(await endThread({ db, config: app.deps.config, log, built: LIFTED }, s.errand.id, a.id)).toBe("ended");
-    await sweep(deps());
     const finals = async (agentId: string) => (await finalRunsOf(s.errand.id, agentId)).map((r) => r.status);
+    // End queues both finals in its own transaction (both Agents idle here): no wait for the sweep, which then adds nothing.
+    expect([await finals(s.x), await finals(s.y)]).toEqual([["queued"], ["queued"]]);
+    await sweep(deps());
     expect([await finals(s.x), await finals(s.y)]).toEqual([["queued"], ["queued"]]);
     const fail = async () => {
       gateway.fail("provider_unavailable", { status: 503 });

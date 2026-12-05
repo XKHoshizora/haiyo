@@ -559,6 +559,9 @@ describe("S5: a limit that stops the thread (stopByLimit)", () => {
 async function endedWithRefused(refused: ReadonlyArray<"initiator" | "target">): Promise<SeededErrand> {
   const s = await delivered();
   expect(await endThread({ db, config: app.deps.config, log, built: LIFTED }, s.errand.id, a.id)).toBe("ended");
+  // End queues both finals at once when their Agents are free. These cases are about finals that could NOT be made: the state End leaves
+  // when neither Agent was free to take its ticket — the obligations owed, no run — which is what a refusal is then recorded on.
+  await db.query("delete from agent_runs where errand_id = $1 and errand_step = 'report' and errand_report = 'final' and status = 'queued'", [s.errand.id]);
   await refuseFinal(db, s.errand.id, refused);
   return s;
 }

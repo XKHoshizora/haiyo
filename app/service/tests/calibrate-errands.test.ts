@@ -1652,7 +1652,7 @@ describe("calibrate-errands --measure", () => {
     // A bound changed after the held-out part was read.
     expect(violationsOf(shipped.replace("| R2 | revealsAt | 误判泄露（错拦） | 9 |", "| R2 | revealsAt | 误判泄露（错拦） | — |")).join("\n")).toContain("reveals heldout: bounds");
     // A route bound raised above the plan's pre-registered one.
-    expect(violationsOf(shipped.replace("| W1 | routeDoneAt, routeCirclesAt | 误判为谈完或绕圈（真值是 reply / owner） | — |", "| W1 | routeDoneAt, routeCirclesAt | 误判为谈完或绕圈（真值是 reply / owner） | 3 |")).join("\n")).toContain("route: bounds above the registered ones");
+    expect(violationsOf(shipped.replace("| W1 | routeDoneAt, routeCirclesAt | 误判为谈完或绕圈（真值是 reply / owner） | 2 |", "| W1 | routeDoneAt, routeCirclesAt | 误判为谈完或绕圈（真值是 reply / owner） | 3 |")).join("\n")).toContain("route: bounds above the registered ones");
     // The history heading moved below the superseded sections (they are now above it, among the live ones).
     const history = "## 用已被取代的问法测得的结果（历史）";
     expect(violationsOf(`${shipped.replace(`${history}\n`, "")}\n${history}\n`).join("\n")).toContain("superseded intent tuning: not under the history heading");

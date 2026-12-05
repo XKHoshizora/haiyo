@@ -13,6 +13,7 @@ import type { SocialEvents } from "../social/events.ts";
 import { closedBySubject, reach } from "../social/reach.ts";
 import { acceptedPrefix, basisHash, BUILT, extensionsBuilt, lockContacts, lockForPost, lockMemoryOf, queueClamp, type Built } from "./basis.ts";
 import { bumpCard, deliverCardIn, m2Wire, publishDelivered, republishCards, VAULT_OFFER, vaultOfferKey, vaultOfferPrefix, type DeliverDeps } from "./deliver.ts";
+import { takeFinals } from "./engine.ts";
 import { endLostExtension, latestReportOf, recoverExtension, stageExtension } from "./extension.ts";
 import { guardHit, guardState, reveals, type GuardDeps, type GuardItem } from "./guard.ts";
 import type { AfterCommit } from "./seams.ts";
@@ -320,6 +321,7 @@ export async function endThread(deps: PostDeps, errandId: string, byId: string):
   if (!head || (byId !== head.ownerId && byId !== head.targetOwnerId) || head.conversationId === null) return "not_found";
   const s = head.conversationId;
   let ended: EndedRuns | null = null;
+  let queued: QueuedTurn | null = null;
   const outcome = await deps.db.tx(async (t): Promise<"ended" | "not_found"> => {
     await lockConversation(t, s);
     await lockAgents(t, [head.initiatorId, head.targetId]);
@@ -328,11 +330,14 @@ export async function endThread(deps: PostDeps, errandId: string, byId: string):
     ended = await endErrand(t, errandId, "cancelled", { by: byId, ...(deps.built ? { built: deps.built } : {}) });
     // Milestone 2 (D12; S2 fix round 2, #1): the closing's obligations and B's line in End's own transaction — nothing until built. B's line
     // is the actor's (S4 K3): A pressed → `ended_b` (「{A} 结束了这次对话。」); B pressed → `ended_self` (「已结束。」, as A reads its own).
+    // The two finals the closing owed are queued here, under S's row (taker 1, as every other closing does): with both Agents idle —
+    // waiting on an owner, say — nothing else would queue them before the sweep. Clamped (milestone 1): null, nothing owed this way.
+    queued = await takeFinals(t, errandId, queueClamp(deps.config.errands.turnsPerSide, deps.built ?? BUILT, deps.config.errands.lifetimeHours));
     return "ended";
   });
   if (outcome === "ended") {
     await republishCards(deps, errandId);
-    deps.afterCommit?.(errandId, { ended });
+    deps.afterCommit?.(errandId, { ended, queued });
   }
   return outcome;
 }
