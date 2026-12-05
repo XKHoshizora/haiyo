@@ -7,8 +7,9 @@ import { basisHash, BUILT, effectiveTurns, lockContacts, lockForPost, lockMemory
 import { closingOf, fuseReached, pastLifetime, takeFinals, postTurn, routeCounters, settleAtPost, type RoutedPost, type ThreadTurns, type TurnPosted } from "../errands/engine.ts";
 import { guardHit, guardState } from "../errands/guard.ts";
 import type { Route, RouteChecks } from "../errands/seams.ts";
-import { errandReach } from "../errands/ground.ts";
-import { claimTurn, endClosed, endErrand, errandOfRun, lockErrand } from "../errands/store.ts";
+import { endWayClosed, errandReach } from "../errands/ground.ts";
+import { tagMessage } from "../errands/person-thread.ts";
+import { claimTurn, endErrand, errandOfRun, isPerson, lockErrand, personSql } from "../errands/store.ts";
 import type { ErrandStep, QueuedTurn } from "../errands/types.ts";
 import type { EndedRuns } from "./group-leave.ts";
 import { appendSystem } from "../conversations/system.ts";
@@ -401,7 +402,9 @@ export async function postAsAgent(
     parties =
       (
         await t.query<Parties>(
-          `select owner_id as "ownerId", target_owner_id as "targetOwnerId", initiator_id as "initiatorId", target_id as "targetId" from errands where id = $1`,
+          // (A person errand told by store.ts `personSql`, never the column `target_kind`: this runs on a schema before 086 too.)
+          `select owner_id as "ownerId", target_owner_id as "targetOwnerId", initiator_id as "initiatorId", target_id as "targetId",
+                  case when ${personSql()} then 'person' else 'agent' end as "targetKind" from errands where id = $1`,
           [errandId],
         )
       ).rows[0] ?? null;
@@ -622,6 +625,8 @@ export async function postAsAgent(
   // those they can see, messages/read.ts) — where a link can be drawn, in its plain and its rendered text alike.
   Object.assign(body, citedFields(text, placed.cites, refs, read.mentions ?? []));
   const message = await insertMessage(t, conversationId, agentId, "text", body, runId, read);
+  // (P4, N3: X's post on a person thread carries the errand's tag, as its opening did.)
+  if (claim?.person === true) await tagMessage(t, message.id, claim.errandId);
   if (proposal && proposalId !== null) await storeProposal(t, agent, proposalId, message.id, proposal.proposal);
   // An Agent posts only in its own conversation and in groups it is a member of: elsewhere than its own is a group. Who
   // is behind its message there is decided by this run's caller and lane (read above; a run's never change); the calls it
@@ -667,8 +672,11 @@ export type ErrandRefused = {
   ended?: { errandId: string; ended: EndedRuns | null; queued?: QueuedTurn | null; thread?: ThreadTurns };
 };
 
-/** The four parties of an errand (written once with it): what basis.ts's locks are taken by. */
-type Parties = { ownerId: string; targetOwnerId: string; initiatorId: string; targetId: string };
+/**
+ * The four parties of an errand (written once with it): what basis.ts's locks are taken by. `targetKind` (P4, N9): a person's — no
+ * `agent_contacts` row is locked or read for P (basis.ts `lockContacts`).
+ */
+type Parties = { ownerId: string; targetOwnerId: string; initiatorId: string; targetId: string; targetKind: "agent" | "person" };
 
 /**
  * Milestone 2, R2 (D6): what a lifted step's post is handed by the port — the record of the snapshot its input was read in (`basis`, as
@@ -791,7 +799,7 @@ async function shownNoteChanged(t: Tx, runId: string, ownerId: string, agentId: 
  * The claim an errand's turn makes with its message (errands/store.ts `claimTurn`); `budget` (R4, carried K4): the post's next turn could
  * not be paid — read by `postTurn` after the message, never written by the claim.
  */
-type ErrandClaim = Parameters<typeof claimTurn>[1] & { budget?: "asker_share" };
+type ErrandClaim = Parameters<typeof claimTurn>[1] & { budget?: "asker_share"; person?: true };
 
 /**
  * An errand run's last look before its post (plan B2b; T14, T16), under the conversation's row, both Agents' and now the errand's: only
@@ -848,8 +856,8 @@ async function errandRefusal(
   // (F1 fix round 1, item 7: an answer errand's way, errands/ground.ts `errandReach`.)
   if ((await errandReach(t, e, config)) !== "ok") {
     await mark("access_ended");
-    // Integration part 3, item 2: the side by whose setting closed the way (`endClosed`).
-    return { refused: "access_ended", ended: { errandId: e.id, ended: await endClosed(t, e, closingOf(built).built) } };
+    // Integration part 3, item 2: the side by whose setting closed the way (`endClosed`); a person's (P4, N9) — `unavailable`, `unreachable`.
+    return { refused: "access_ended", ended: { errandId: e.id, ended: await endWayClosed(t, e, closingOf(built).built) } };
   }
   // THE CLAMP (S0b): a turn past `effectiveTurns` is never posted.
   const turns = effectiveTurns(config.errands.turnsPerSide, built);
@@ -879,7 +887,16 @@ async function errandRefusal(
   // transaction (`verdict`) — ends the thread `private` (the judge's count used up: `unavailable (judge)`), X's final owed.
   if (step !== undefined) {
     const turns = side === "initiator" ? e.initiatorTurns : e.targetTurns;
-    if (e.state !== "open" || e.nextSide !== side || turns !== run.errand_turn - 1 || e.revision !== run.errand_revision || e.threadSeq !== Number(run.errand_thread_seq)) {
+    const same = e.state === "open" && e.nextSide === side && turns === run.errand_turn - 1 && e.revision === run.errand_revision;
+    // P4 (N7; the brief's item 4): X's step on a PERSON thread, everything still its turn but the thread moved on — P replied again while it
+    // was written (P's reply counts, `thread_seq`, and passes the turn to X, who already has it). Nothing is posted; the run is marked a
+    // moved basis (`notes_changed`), so its end regenerates it ONCE on the thread as it is now (port-impl.ts `errandAfterEnd`); a second
+    // miss posts nothing and leaves the step owed. (An Agent's thread never moves under its own step: Y waits for X's turn.)
+    if (same && isPerson(e) && side === "initiator" && e.threadSeq !== Number(run.errand_thread_seq)) {
+      await t.query("update agent_runs set interrupted = coalesce(interrupted, 'notes_changed') where id = $1", [runId]);
+      return { refused: "errand_ended" };
+    }
+    if (!same || e.threadSeq !== Number(run.errand_thread_seq)) {
       await mark("errand_ended");
       return { refused: "errand_ended", stale: true };
     }
@@ -914,8 +931,9 @@ async function errandRefusal(
   // number and A's share would admit it now (`routed.nextAdmissible`, the `AskerAdmissible` seam). Refused: this step, admitted, still posts
   // (an admitted answer runs to its end) and the thread ends at it with the budget's sentence (engine.ts `stopForBudget`) — the fuse below
   // is then not read (its sentence would not be the first that applies).
+  // (P4, N7: a person's thread has no next turn to pay — P is no Agent and nothing is queued for P: never asked.)
   const nextUnpaid =
-    lifted && e.state === "open" && side === "initiator" && e.ownerId !== e.targetOwnerId && routed?.nextAdmissible !== undefined
+    lifted && e.state === "open" && side === "initiator" && e.ownerId !== e.targetOwnerId && !isPerson(e) && routed?.nextAdmissible !== undefined
       ? await routed.nextAdmissible(t, e, new Date(clock))
       : "ok";
   if (lifted && e.state === "open" && nextUnpaid === "ok") {
@@ -946,6 +964,8 @@ async function errandRefusal(
     ...(lifted && routed !== undefined ? { counters: routeCounters(routed, side) } : {}),
     // (R4, carried K4: the next turn unpaid — for `postTurn`, after the message.)
     ...(nextUnpaid !== "ok" ? { budget: nextUnpaid } : {}),
+    // (P4, N3: a person thread's post is tagged with the errand, `tagMessage`.)
+    ...(isPerson(e) ? { person: true as const } : {}),
   };
 }
 

@@ -3,7 +3,7 @@ import type { Config } from "../config.ts";
 import { onSnapshot, type Db, type Queryable } from "../db.ts";
 import { askRoute, type ErrandJudgeDeps } from "./judge.ts";
 import type { AskRoute, Route, RouteChecks } from "./seams.ts";
-import { readErrand } from "./store.ts";
+import { isPerson, readErrand } from "./store.ts";
 import { withoutLinksAndCalls } from "./text.ts";
 import type { CounterChange, ErrandRow, ErrandStep, RouteOutcome, RouteScores, Side } from "./types.ts";
 
@@ -80,6 +80,9 @@ export function decideRoute(e: Thresholds, s: RouteScores): Route {
  * None while the opening is not in S.
  */
 async function previousOf(q: Queryable, e: ErrandRow): Promise<string[]> {
+  // (P4, N3: a person errand's thread is its tagged messages alone — never P's untagged chat with X. Spliced only for a person errand, so
+  // an Agent's statement names no column a schema before 086 lacks.)
+  const person = isPerson(e) ? "\n          and m.errand_reply_of = $1::uuid" : "";
   const found: string[] = [];
   let before: string | null = null;
   for (;;) {
@@ -97,7 +100,7 @@ async function previousOf(q: Queryable, e: ErrandRow): Promise<string[]> {
           and ($5::bigint is null or m.seq < $5::bigint)
           and m.kind in ('text', 'file') and (m.body -> 'fixed') is distinct from 'true'::jsonb
           and m.sender_id = any($4::uuid[])
-          and nullif(btrim(m.body ->> 'text'), '') is not null
+          and nullif(btrim(m.body ->> 'text'), '') is not null${person}
         order by m.seq desc
         limit 20`,
       [e.id, e.conversationId, e.initiatorId, [e.initiatorId, e.targetId, e.ownerId, e.targetOwnerId], before],

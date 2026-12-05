@@ -15,7 +15,7 @@ import { CLOSING } from "./deliver.ts";
 import { endLostExtension, recoverExtension } from "./extension.ts";
 import { unreadInThread, unreportedSpeech } from "./loaders.ts";
 import type { Route, RunEnded } from "./seams.ts";
-import { addDelivery, cardVersion, countMessage, countRoute, endErrand, endOrHalt, isHalted, lineFor, lockErrand, owe, oweFinal, owedKey, queueSummary, queueTurn, requeueOnce, settleErrand, takeOwed } from "./store.ts";
+import { addDelivery, cardVersion, countMessage, countRoute, endErrand, endOrHalt, isHalted, isPerson, lineFor, lockErrand, owe, oweFinal, owedKey, queueSummary, queueTurn, requeueOnce, settleErrand, takeOwed } from "./store.ts";
 import type { CounterChange, EndCause, ErrandRow, ErrandStep, Fuse, LineCode, Owed, QueuedTurn, ReportKind, RouteOutcome, RunErrand, Side } from "./types.ts";
 
 /**
@@ -247,6 +247,9 @@ export async function postTurn(
         else await owe(t, e.id, "initiator", "interim", { keep: true, ...clamp });
       }
       const other: Side = side === "initiator" ? "target" : "initiator";
+      // An errand to a PERSON (P4, N7): after X's post NOTHING is queued for the target — P answers when P likes (a tagged reply owes X its
+      // next step, person-thread.ts). P has no Agent: `endIfUnavailable` would read P's missing `agents` row as a deleted Agent.
+      if (isPerson(e)) return posted;
       if (e.nextSide === other && e.conversationId !== null) {
         const otherAgent = other === "target" ? e.targetId : e.initiatorId;
         const unavail = await endIfUnavailable(t, e, other, otherAgent, clamp);
@@ -758,7 +761,9 @@ export async function oweUnread(
   if ((busy.rowCount ?? 0) > 0) return null;
   const run = await t.query<{ covers: string | null }>("select covers_seq::text as covers from agent_runs where id = $1", [runId]);
   // (By obligation, fix round 1, findings 6 and 7: unread past what the reports cover; past the cap, `late_spent` for A, nothing for B.)
-  if (!(await unreadInThread(t, { errandId, upTo: Number(run.rows[0]?.covers ?? 0), ...(byObligation ? { byObligation } : {}), ...(side === "target" ? { side } : {}) }))) return null;
+  // (P4, N3: a person errand's thread is its tagged messages — P's untagged chat with X after a settling is never a report's.)
+  const person = isPerson(e) ? { person: true } : {};
+  if (!(await unreadInThread(t, { errandId, upTo: Number(run.rows[0]?.covers ?? 0), ...(byObligation ? { byObligation } : {}), ...(side === "target" ? { side } : {}), ...person }))) return null;
   if (!(await oweLate(t, e, config, clamp, side))) return null;
   // (R1S: under the same clamp — once reports go by obligation a ticket never takes the late one's row.)
   return (

@@ -9,7 +9,7 @@ import { AppError } from "../errors.ts";
 import { admitRun, classSql, HeldBack, olderMarkSql, raiseHold, type ChargeTo } from "../metering/admit.ts";
 import { placeOf, type Place } from "../social/place.ts";
 import { reach } from "../social/reach.ts";
-import { errandReach } from "../errands/ground.ts";
+import { endWayClosed, errandReach } from "../errands/ground.ts";
 import { OthersLimit, othersLimitOf, othersWanted } from "../metering/others.ts";
 import { assertCount, costMicro, isCount, maxCostMicro, type Price } from "../metering/prices.ts";
 import { deliverReminder, remindInSettlement } from "../metering/reminders.ts";
@@ -119,7 +119,7 @@ import { closingLine, closingOf, endCancelled, fuseMet, pastLifetime, takeFinals
 import { exactTs } from "../memory/write.ts";
 import { guardHit, guardState, reveals, type GuardItem } from "../errands/guard.ts";
 import { stepCovered } from "../errands/limits.ts";
-import { addDelivery, addReport, endClosed, endErrand, endOrHalt, lockErrand, owedSql, readErrand, reportWritten, requeueOnce, takeOwed } from "../errands/store.ts";
+import { addDelivery, addReport, endErrand, endOrHalt, isPerson, lockErrand, owe, owedSql, readErrand, reportWritten, requeueOnce, takeOwed } from "../errands/store.ts";
 import type { Judge } from "../judge/client.ts";
 import { onSnapshot } from "../db.ts";
 import { ownerMayErrand } from "../errands/owners.ts";
@@ -652,6 +652,8 @@ interface StepPending {
    * the guard state too. Absent: a step.
    */
   extension?: true;
+  /** P4 (N7): an errand to a PERSON — its thread is its tagged messages, its system text the person one. Absent: an Agent's, unchanged. */
+  person?: true;
 }
 
 /**
@@ -744,6 +746,14 @@ async function errandAfterEnd(
       if (moved % 2 === 1) {
         const again = await requeueOnce(t, errand.id, "initiator", "step", { ...clamp, free: true });
         return again === "deferred" || again === "spent" ? null : { errandId: errand.id, queued: again };
+      }
+      // P4 (N7; the brief's item 4): on a PERSON thread the second miss posts nothing and leaves the step OWED — never a lost turn, never
+      // queued here. It cannot loop: a regeneration is made only on an odd chain (above), and nothing here queues a run; the owed step is
+      // taken again only by what takes any owed row — P's next tagged reply (counted on P's fuse, person-thread.ts `personSend`) or the
+      // sweep's pass — and that run's own misses are counted from its turn's chain again (one more free regeneration, then owed again).
+      if (isPerson(errand)) {
+        await owe(t, errand.id, "initiator", "step", { keep: true, ...clamp });
+        return null;
       }
     }
     // R7x, finding 2 (D6): X's extension whose post found its basis moved (errands/extension.ts `acceptExtension`: the record of the snapshot
@@ -1317,7 +1327,8 @@ export class DbAgentPort implements AgentPort {
     await t.query("update agent_runs set interrupted = coalesce(interrupted, 'access_ended') where id = $1", [run.id]);
     // (A refusal by `reach`: the side by whose setting closed the way, integration part 3 item 2, `endClosed`.)
     const closing = closingOf(this.deps.built);
-    const ended = access === "switch" ? await endErrand(t, errand.id, "unavailable", { cause: "switch", ...closing }) : await endClosed(t, errand, closing.built);
+    // (P4, N9: a person errand's way lost ends `unavailable (unreachable)` — `endWayClosed`; an Agent's as before.)
+    const ended = access === "switch" ? await endErrand(t, errand.id, "unavailable", { cause: "switch", ...closing }) : await endWayClosed(t, errand, closing.built);
     this.deps.log.info({ metric: "errand_access_ended", at: "begin", why: access }, "errand run: refused at its begin; the errand ended");
     return { end: ACCESS_ENDED, ended: { errandId: errand.id, ended } };
   }
@@ -2160,6 +2171,10 @@ export class DbAgentPort implements AgentPort {
     const key = ratioKey(resolved);
     const ratio = await readRatio(t, key);
     const planned = planRatio(ratio);
+    // An errand to a PERSON (P4; P2 review, findings 1 and 8): X is given the instruction(s) and the listed notes (and the report the
+    // instruction answers) — no history of the owner's conversation, no tool (`search_own_words` reads the owner's own words) — and is told it
+    // writes to the friend directly (`openingSystemText` with `person`). An Agent's opening: exactly as before.
+    const person = isPerson(errand);
     const input = await loadOpening(t, {
       errandId: errand.id,
       revision: state.errand_revision ?? errand.revision,
@@ -2170,6 +2185,7 @@ export class DbAgentPort implements AgentPort {
       maxWeight: config.errands.openingWeight,
       // (F1 fix round 1, item 6: the report answered is read only once extensions are built.)
       ...(this.deps.built ? { built: this.deps.built } : {}),
+      ...(person ? { person: true } : {}),
     });
     log.info({ metric: "errand_opening_replies", read: input.replies.read, skipped: input.replies.skipped }, "errand opening: the Agent's earlier replies it reads");
     if (input.instruction === "") return { end: BUSY };
@@ -2184,7 +2200,9 @@ export class DbAgentPort implements AgentPort {
         { displayName: owner.rows[0]!.display_name },
         // (F1: the recipient's owner named as such — another owner's; of one's own two Agents there is no third person — and the report the
         // instruction answers, when it answers one.)
-        { to: { name: names.y, handle: names.yHandle, ...(errand.targetOwnerId !== errand.ownerId ? { owner: names.b } : {}) }, notes: input.disclosed.notes.map((n) => n.text), history, answering: input.answering },
+        person
+          ? { to: { name: names.y, handle: names.yHandle }, notes: input.disclosed.notes.map((n) => n.text), answering: input.answering, person: true }
+          : { to: { name: names.y, handle: names.yHandle, ...(errand.targetOwnerId !== errand.ownerId ? { owner: names.b } : {}) }, notes: input.disclosed.notes.map((n) => n.text), history, answering: input.answering },
         now,
         config.siteTimezone,
         tools,
@@ -2210,7 +2228,7 @@ export class DbAgentPort implements AgentPort {
     const plain = { basis, resolved, key, ratio, covers, told: false, forOthers: false, social: null };
     // Its one tool (B4b): `search_own_words`, on attempt 1 only, where a reply may be offered tools at all (`TOOLS.enabled`, a model
     // that can use them, a toolbox), reserved in the plan as any reply's tools are; when they do not fit, none.
-    let offer: Offer | null = errand.openingAttempt === 1 && config.tools.enabled && resolved.tools && this.deps.toolbox ? this.deps.toolbox.offer(run, { place: "own", errand: "opening" }) : null;
+    let offer: Offer | null = !person && errand.openingAttempt === 1 && config.tools.enabled && resolved.tools && this.deps.toolbox ? this.deps.toolbox.offer(run, { place: "own", errand: "opening" }) : null;
     if (offer !== null && offer.tools.length === 0) offer = null;
     // What fits, in this order: the history with the tool, the history alone, then (when there was a history) the same without it. The
     // first that leaves the instruction whole is made; none → no call, and the errand ends (engine.ts `causeOf`: `context_too_small`).
@@ -2278,6 +2296,7 @@ export class DbAgentPort implements AgentPort {
         conversationId: errand.conversationId,
         agent,
         ...(extension ? { extension: true as const } : {}),
+        ...(isPerson(errand) ? { person: true as const } : {}),
       },
     };
   }
@@ -2326,14 +2345,16 @@ export class DbAgentPort implements AgentPort {
       const fits = (loaded: LoadedContext): boolean => holdsNewest(loaded.entries, loaded.budget, loaded.planRatio);
       const plain = { basis: p.basis, resolved, key: p.key, ratio: p.ratio, covers: p.covers, told: false, forOthers: false, social: null, step };
       for (let weight = Number.POSITIVE_INFINITY; ; ) {
-        const range = { errandId: p.errandId, revision: p.revision, conversationId: p.conversationId, upTo: p.covers, maxWeight: weight };
+        // (P4, N7: a person errand reads its tagged thread alone, and is told of a person on the other side.)
+        const person = p.person === true ? { person: true as const } : {};
+        const range = { errandId: p.errandId, revision: p.revision, conversationId: p.conversationId, upTo: p.covers, maxWeight: weight, ...person };
         // R7 (D7): an extension reads revision R and its own instruction (`loadExtension` at its revision R + 1), nothing staged.
         const extended = p.extension ? await loadExtension(s, { ...range, revision: p.revision + 1 }) : null;
         const input = extended ?? (await loadStep(s, range));
         const systemWith = (tool: boolean): SystemText =>
           extended !== null
-            ? extensionSystemText({ name: x.name, persona: x.persona }, { displayName: x.owner }, extended, now, config.siteTimezone, tool)
-            : stepSystemText({ name: x.name, persona: x.persona }, { displayName: x.owner }, input, now, config.siteTimezone, tool);
+            ? extensionSystemText({ name: x.name, persona: x.persona }, { displayName: x.owner }, { ...extended, ...person }, now, config.siteTimezone, tool)
+            : stepSystemText({ name: x.name, persona: x.persona }, { displayName: x.owner }, { ...input, ...person }, now, config.siteTimezone, tool);
         const withTool = p.offer === null ? null : systemWith(true);
         const without = systemWith(false);
         // The mark the post takes out of the reply: one that occurs nowhere in what the request says.
@@ -2436,6 +2457,8 @@ export class DbAgentPort implements AgentPort {
       side: "initiator" as const,
       upTo,
       maxWeight: config.errands.stepThreadWeight,
+      // (P4, N3: a person errand's report reads its tagged thread alone.)
+      ...(isPerson(errand) ? { person: true } : {}),
     };
     if (paged) return this.pagedReportPlan(t, run, agent, state, errand, now, { resolved, key, ratio, planned, covers, kind, range, before });
     const input = await loadReport(t, range);
@@ -2448,7 +2471,7 @@ export class DbAgentPort implements AgentPort {
     // a later attempt of the same begin, from the same range.
     await t.query("update agent_runs set errand_thread_seq = $2 where id = $1", [run.id, input.endpoint]);
     const owner = await t.query<{ display_name: string }>("select display_name from principals where id = $1", [agent.ownerId]);
-    const loaded = this.reportLoaded(agent,owner.rows[0]!.display_name, state, input, null, resolved, planned, covers, now, config.siteTimezone);
+    const loaded = this.reportLoaded(agent,owner.rows[0]!.display_name, state, input, null, resolved, planned, covers, now, config.siteTimezone, isPerson(errand));
     if (!holdsNewest(loaded.entries, loaded.budget, loaded.planRatio)) return { end: TOO_SMALL };
     const basis = basisOf(state, agent, levelOf(agent, state.lane, false));
     return { basis, resolved, key, ratio, covers, loaded, offer: null, reserved: 0, withoutTools: null, tools: null, told: false, forOthers: false, social: null };
@@ -2490,7 +2513,7 @@ export class DbAgentPort implements AgentPort {
       const input = await loadReport(t, { ...range, maxWeight: weight, whole: true, after, from: before?.from ?? null });
       // (By obligation a late one reads past what the reports cover even before X's first is written — its final refused: nothing new.)
       if (input.thread.length === 0 && kind !== "final") return { end: NOTHING_NEW };
-      const loaded = this.reportLoaded(agent,owner.rows[0]!.display_name, state, input, before, resolved, planned, covers, now, config.siteTimezone);
+      const loaded = this.reportLoaded(agent,owner.rows[0]!.display_name, state, input, before, resolved, planned, covers, now, config.siteTimezone, isPerson(errand));
       const fits =
         holdsNewest(loaded.entries, loaded.budget, loaded.planRatio) && (before === null || loaded.entries.reduce((n, e) => n + minimalTokens(e, loaded.planRatio), 0) <= loaded.budget);
       if (fits) {
@@ -2526,6 +2549,7 @@ export class DbAgentPort implements AgentPort {
   covers: number,
   now: Date,
   timeZone: string,
+  person = false,
 ): LoadedContext {
     const names = input.disclosed.names;
     const system = reportSystemText(
@@ -2542,6 +2566,8 @@ export class DbAgentPort implements AgentPort {
         instructions: input.disclosed.instructions.slice(1),
         notes: input.disclosed.notes.map((n) => n.text),
         thread: input.thread,
+        // (P4: X's report of a person errand is of what the friend said — `PERSON_REPORT_TASK`; an Agent's text unchanged.)
+        ...(person ? { person: true as const } : {}),
       },
       now,
       timeZone,
@@ -2699,7 +2725,7 @@ export class DbAgentPort implements AgentPort {
         await t.query("update agent_runs set interrupted = coalesce(interrupted, 'access_ended') where id = $1", [run.id]);
         const closing = closingOf(this.deps.built);
         const ended =
-          e.state === "done" || e.state === "ended" ? null : access === "switch" ? await endErrand(t, e.id, "unavailable", { cause: "switch", ...closing }) : await endClosed(t, e, closing.built);
+          e.state === "done" || e.state === "ended" ? null : access === "switch" ? await endErrand(t, e.id, "unavailable", { cause: "switch", ...closing }) : await endWayClosed(t, e, closing.built);
         this.deps.log.info({ metric: "errand_access_ended", at: "report", why: access }, "errand report: refused at its post; nothing written");
         return { refused: { errandId: e.id, ended } };
       }

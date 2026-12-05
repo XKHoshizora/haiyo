@@ -112,6 +112,16 @@ const IN_THREAD = (m: string): string => `${m}.seq >= ${OPENING_SEQ}
                                                   and o.client_txn = 'errand:' || n.id::text || ':opening'
                                   where n.conversation_id = e.conversation_id and n.id <> e.id and o.seq > ${OPENING_SEQ}), ${NO_SEQ})`;
 
+/**
+ * An errand to a PERSON (P4; build notes N3, N7; R2-5): SQL, whether message `m` is of errand `e`'s thread — its tag (`errand_reply_of`)
+ * and nothing else: X's opening and posts, P's chip replies, A's words while the card was open. Nothing else of S (P's untagged chat with
+ * X, X's visitor replies, another card's thread) is ever read by an errand run. Needs `e`.
+ */
+const TAGGED = (m: string): string => `${m}.errand_reply_of = e.id`;
+
+/** SQL: the thread of errand `e` as a loader reads it — a person errand's tag (`TAGGED`), else `IN_THREAD` (an Agent's: unchanged). */
+const THREAD = (m: string, person?: boolean): string => (person === true ? TAGGED(m) : IN_THREAD(m));
+
 /** SQL: what of message `m` a report may read — text and file messages (a file's caption), never fixed ones, of the errand's four principals. */
 const READABLE = (m: string): string => `${m}.kind in ('text', 'file') and (${m}.body -> 'fixed') is distinct from 'true'::jsonb
         and ${m}.sender_id in (e.initiator_id, e.target_id, e.owner_id, e.target_owner_id)`;
@@ -207,7 +217,7 @@ export async function loadReport(q: Queryable, o: ReportRange | (ReportRange & W
        join messages m on m.conversation_id = e.conversation_id
       where e.id = $1 and m.conversation_id = $2 and m.seq <= $3 and ($4::bigint is null or m.seq > $4::bigint)
         and ${READABLE("m")}
-        and ${IN_THREAD("m")}
+        and ${THREAD("m", o.person)}
       order by m.seq
       limit ${LIMIT}`,
     [o.errandId, o.conversationId, o.upTo, since],
@@ -260,6 +270,8 @@ export interface ReportRange {
   side: "initiator";
   upTo: number;
   maxWeight: number;
+  /** An errand to a PERSON (P4): its thread is its tagged messages (`TAGGED`); absent, an Agent's statements exactly. */
+  person?: boolean;
 }
 
 /** What `loadEndReport` read (milestone 2, R5; D12; v2 §3.6): Y's report input — the thread only, labels reversed, never `disclosedSet`. */
@@ -342,7 +354,7 @@ const whoSql = (side: Side): string =>
  */
 async function reportPage(
   q: Queryable,
-  o: { errandId: string; conversationId: string; side: Side; upTo: number; maxWeight: number; after: number | null; from?: number | null },
+  o: { errandId: string; conversationId: string; side: Side; upTo: number; maxWeight: number; after: number | null; from?: number | null; person?: boolean },
 ): Promise<Page> {
   const BATCH = 200;
   const thread: ReportTurn[] = [];
@@ -358,7 +370,7 @@ async function reportPage(
          join messages m on m.conversation_id = e.conversation_id
         where e.id = $1 and m.conversation_id = $2 and m.seq <= $3 and ($4::bigint is null or m.seq > $4::bigint)
           and ${READABLE("m")}
-          and ${IN_THREAD("m")}
+          and ${THREAD("m", o.person)}
         order by m.seq
         limit ${BATCH}`,
       [o.errandId, o.conversationId, o.upTo, after],
@@ -405,7 +417,7 @@ async function reportPage(
 }
 
 /** Whether report range `o` holds a readable message with something in it after `seq` (to `o.upTo`): `reportPage`'s reading. */
-async function readableAfter(q: Queryable, o: { errandId: string; conversationId: string; upTo: number }, seq: number): Promise<boolean> {
+async function readableAfter(q: Queryable, o: { errandId: string; conversationId: string; upTo: number; person?: boolean }, seq: number): Promise<boolean> {
   let after = seq;
   for (;;) {
     const { rows } = await q.query<{ seq: string; text: string | null; files: number }>(
@@ -415,7 +427,7 @@ async function readableAfter(q: Queryable, o: { errandId: string; conversationId
          join messages m on m.conversation_id = e.conversation_id
         where e.id = $1 and m.conversation_id = $2 and m.seq <= $3 and m.seq > $4::bigint
           and ${READABLE("m")}
-          and ${IN_THREAD("m")}
+          and ${THREAD("m", o.person)}
         order by m.seq
         limit 100`,
       [o.errandId, o.conversationId, o.upTo, after],
@@ -490,7 +502,7 @@ export async function unreportedSpeech(q: Queryable, errandId: string, after: nu
  * `loadEndReport`, so what it finds a next report is given. For `side: "target"`, only A's own words across owners (B never needs Y to
  * relay B's own words).
  */
-export async function unreadInThread(q: Queryable, o: { errandId: string; upTo: number; byObligation?: boolean; side?: Side }): Promise<boolean> {
+export async function unreadInThread(q: Queryable, o: { errandId: string; upTo: number; byObligation?: boolean; side?: Side; person?: boolean }): Promise<boolean> {
   const side = o.side ?? "initiator";
   // (By obligation, fix round 1: past what the reports cover, `coveredSince`.)
   const since = o.byObligation === true ? await coveredSince(q, o.errandId, side) : side === "initiator" ? await initiatorSince(q, o.errandId) : await targetSince(q, o.errandId);
@@ -506,7 +518,7 @@ export async function unreadInThread(q: Queryable, o: { errandId: string; upTo: 
           and (m.seq <= $3 or coalesce(e.listening_until > now(), false))
           and (nullif(btrim(m.body ->> 'text'), '') is not null or m.kind = 'file')${onlyOtherOwner}
           and ${READABLE("m")}
-          and ${IN_THREAD("m")}
+          and ${THREAD("m", o.person)}
         order by m.seq
         limit 100`,
       [o.errandId, after, o.upTo],
@@ -544,7 +556,11 @@ export interface StepLoad {
  * vault, no summary, no replay, no other conversation, no file. SQL only, nothing logged; the caller reads it in ONE snapshot with
  * `guardState` (port-impl.ts `stepPlan`).
  */
-export async function loadStep(q: Queryable, o: { errandId: string; revision: number; conversationId: string; upTo: number; maxWeight: number }): Promise<StepLoad> {
+export async function loadStep(
+  q: Queryable,
+  o: { errandId: string; revision: number; conversationId: string; upTo: number; maxWeight: number; person?: boolean },
+): Promise<StepLoad> {
+  // (P4, N7: a person errand's thread is its tagged messages alone — `THREAD`; everything else read here is the same for it.)
   const disclosed = await disclosedSet(q, o.errandId, { revision: o.revision });
   const instructions = await q.query<{ text: string | null }>(
     `select (select string_agg(coalesce(m.body ->> 'text', ''), E'\\n' order by m.seq)
@@ -569,7 +585,7 @@ export async function loadStep(q: Queryable, o: { errandId: string; revision: nu
          join messages m on m.conversation_id = e.conversation_id
         where e.id = $1 and m.conversation_id = $2 and m.seq <= $3 and ($4::bigint is null or m.seq < $4::bigint)
           and ${READABLE("m")}
-          and ${IN_THREAD("m")}
+          and ${THREAD("m", o.person)}
         order by m.seq desc
         limit 200`,
       [o.errandId, o.conversationId, o.upTo, before],
@@ -620,7 +636,10 @@ export interface ExtensionLoad extends StepLoad {
  * A's own conversation (A's own TEXT messages only — fix round 1, finding 1: a file's caption sharing those seqs is never an instruction,
  * as the notes pass never read it, notes.ts; so are the released instructions, `loadStep`). SQL only, nothing logged; the caller reads it in ONE snapshot with `guardState` at R.
  */
-export async function loadExtension(q: Queryable, o: { errandId: string; revision: number; conversationId: string; upTo: number; maxWeight: number }): Promise<ExtensionLoad> {
+export async function loadExtension(
+  q: Queryable,
+  o: { errandId: string; revision: number; conversationId: string; upTo: number; maxWeight: number; person?: boolean },
+): Promise<ExtensionLoad> {
   const step = await loadStep(q, { ...o, revision: o.revision - 1 });
   const { rows } = await q.query<{ text: string | null }>(
     `select (select string_agg(coalesce(m.body ->> 'text', ''), E'\\n' order by m.seq)
@@ -663,7 +682,21 @@ async function answeringOf(q: Queryable, errandId: string, ownConversationId: st
  */
 export async function loadOpening(
   q: Queryable,
-  o: { errandId: string; revision: number; attempt: 1 | 2; ownConversationId: string; ownerId: string; agentId: string; maxWeight: number; built?: Pick<Built, "extensions"> },
+  o: {
+    errandId: string;
+    revision: number;
+    attempt: 1 | 2;
+    ownConversationId: string;
+    ownerId: string;
+    agentId: string;
+    maxWeight: number;
+    built?: Pick<Built, "extensions">;
+    /**
+     * An errand to a PERSON (P4; P2 review, finding 1): no history — nothing of the owner's conversation with X but the instruction (and
+     * the report it answers) is read, on either attempt. Absent: an Agent's opening, its statements exactly.
+     */
+    person?: boolean;
+  },
 ): Promise<OpeningLoad> {
   const disclosed = await disclosedSet(q, o.errandId, { revision: o.revision });
   const seqs = await q.query<{ seq: string }>(
@@ -678,7 +711,7 @@ export async function loadOpening(
   // theirs) — until then no statement is added to an opening's load.
   const answering = (o.built ?? BUILT).extensions ? await answeringOf(q, o.errandId, o.ownConversationId) : null;
   const none = { disclosed, instruction, instructionSeq, history: [], replies: { read: 0, skipped: 0 }, answering };
-  if (o.attempt === 2 || instructionSeq === 0) return none;
+  if (o.attempt === 2 || instructionSeq === 0 || o.person === true) return none;
   const topic = (await stayOf(q, o.agentId, o.ownConversationId))?.topic ?? 0;
   const history: OpeningTurn[] = [];
   let read = 0;

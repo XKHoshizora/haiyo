@@ -190,22 +190,24 @@ describe("A: a person once selected is never re-selected", () => {
   });
 });
 
+// (P4, the brief's item 5, changed these from "bound to nothing": an unnamed turn under a person report now binds to THAT person errand. What
+// fix B guarded stays — the turn is never bound to the older Agent thread behind the person's report.)
 describe("B: a person thread's report stops adjacency (F1's binding)", () => {
-  async function both(): Promise<{ agentErrand: string; agentSeq: number; personSeq: number }> {
+  async function both(): Promise<{ agentErrand: string; agentSeq: number; personErrand: string; personSeq: number }> {
     const s = await seedErrand(app, { a, state: "open", x: x.id });
     const agentSeq = await reported(s.errand.id, "对方说周六可以");
     const person = await personErrand();
     const personSeq = await reported(person, "小周说周日更好");
-    return { agentErrand: s.errand.id, agentSeq, personSeq };
+    return { agentErrand: s.errand.id, agentSeq, personErrand: person, personSeq };
   }
   const bind = async (replyToSeq?: number) => {
     const { seq } = await message(x.own, a.id, { text: "好的，就周六吧", ...(replyToSeq !== undefined ? { replyToSeq } : {}) });
     return continuationOf(db, { ownerId: a.id, agentId: x.id, conversationId: x.own, seqs: [seq], socialOn: true });
   };
 
-  test("an Agent thread's report, then a person thread's: A's unquoted reply is bound to nothing", async () => {
-    await both();
-    expect(await bind()).toBeNull();
+  test("an Agent thread's report, then a person thread's: A's unquoted reply is bound to the person thread, never the Agent one", async () => {
+    const { personErrand } = await both();
+    expect(await bind()).toMatchObject({ errandId: personErrand, side: "initiator", open: true, otherId: zhou.id, person: true });
   });
 
   test("quoting the Agent thread's report still binds it", async () => {
@@ -213,19 +215,20 @@ describe("B: a person thread's report stops adjacency (F1's binding)", () => {
     expect(await bind(agentSeq)).toMatchObject({ errandId: agentErrand, side: "initiator", open: true });
   });
 
-  test("quoting the person thread's report: bound to nothing", async () => {
-    const { personSeq } = await both();
-    expect(await bind(personSeq)).toBeNull();
+  test("quoting the person thread's report: bound to the person thread", async () => {
+    const { personErrand, personSeq } = await both();
+    expect(await bind(personSeq)).toMatchObject({ errandId: personErrand, person: true });
   });
 
-  test("through the tool: the unquoted reply — no continuation judgement, no errand, no extension", async () => {
-    await both();
+  test("through the tool: the unquoted reply — judged once, the person errand extended through askPerson; no new errand, the Agent thread untouched", async () => {
+    const { agentErrand, personErrand } = await both();
     const { got } = await turn("好的，就周六吧");
-    expect(got.state).toBe("not_named");
-    expect(continued).toBe(0);
-    expect(judge.calls).toHaveLength(0);
+    expect(got.state).toBe("extended");
+    expect(continued).toBe(1);
+    expect(asked).toEqual([zhou.id]);
     expect(await count("errands")).toBe(2);
-    expect(await count("errand_extensions")).toBe(0);
+    expect(await count("errand_extensions where errand_id = $1", [personErrand])).toBe(1);
+    expect(await count("errand_extensions where errand_id = $1", [agentErrand])).toBe(0);
   });
 
   test("the Agent thread's report nearest above (the person's older): the Agent thread binds, as adjacency always did", async () => {
