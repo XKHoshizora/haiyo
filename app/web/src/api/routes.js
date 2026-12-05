@@ -251,22 +251,43 @@ export const sayErrandNotes = (errandId, say) => request("POST", `/api/errands/$
 export const sayErrandNote = (errandId, kind, noteId, say) =>
   request("POST", `/api/errands/${seg(errandId)}/notes/${seg(kind)}/${seg(noteId)}`, { say });
 
-export const listProviders = () => request("GET", "/api/providers"); // → {providers: [Provider]}
-/** body: {name, protocol, baseUrl, apiKey, models?} → Provider */
+/**
+ * → {providers: [Provider]}. A Provider (docs/design/2026-12-04-provider-endpoints.md §10): {id, name, keyLast4, baseUrl (the main
+ * address), endpoints: [{protocol, baseUrl (effective), override}], models: [… & {interface?, interfaceBy?, via?, basis?,
+ * unavailable?, declared?, learnedTools?}]}.
+ */
+export const listProviders = () => request("GET", "/api/providers");
+/** body: {name, apiKey, baseUrl (the main address), interfaces: [protocol] (1–4), overrides?: [{protocol, baseUrl}], models?} → Provider */
 export const createProvider = (body) => request("POST", "/api/providers", body);
-/** patch: any of {name, baseUrl, apiKey, models} → Provider */
+/**
+ * patch: any of {name, baseUrl, apiKey, interfaces, overrides: [{protocol, baseUrl | null}], models (each may say `interface`:
+ * a protocol, or null for 自动), listingRev (applies the listing read by `listProviderModels`), confirm (the destination changes
+ * a 409 `route_change` listed were seen)} → Provider
+ */
 export const patchProvider = (providerId, patch) => request("PATCH", `/api/providers/${seg(providerId)}`, patch);
 export const deleteProvider = (providerId) => request("DELETE", `/api/providers/${seg(providerId)}`);
 /**
- * With `model`: one tiny real call to that model; without: the model list is asked for. → {ok: true, mode: "chat" |
- * "list", latencyMs} or {ok: false, error: "provider_rejected" | "provider_unavailable" | "address_not_allowed",
- * upstreamStatus?, detail?: {upstreamStatus?, message?, redacted?}} (a 200 either way)
+ * With `model`: one tiny real call to that model; without: the model list is asked for; through `protocol` when given (else
+ * the model's own interface, or the provider's first). → {ok: true, mode: "chat" | "list", protocol, latencyMs} or {ok: false,
+ * error: "provider_rejected" | "provider_unavailable" | "address_not_allowed" | "model_refused", protocol?, upstreamStatus?,
+ * detail?: {upstreamStatus?, message?, redacted?}} (a 200 either way)
  */
-export const testProvider = (providerId, model) =>
-  request("POST", `/api/providers/${seg(providerId)}/test`, model === undefined ? undefined : { model });
+export const testProvider = (providerId, model, protocol) => {
+  const body = { ...(model === undefined ? {} : { model }), ...(protocol === undefined ? {} : { protocol }) };
+  return request("POST", `/api/providers/${seg(providerId)}/test`, Object.keys(body).length > 0 ? body : undefined);
+};
 /**
- * The provider's model list, nothing stored → {ok: true, listed: [{name, vision, pdf, reasoning, chat, added}], source:
- * "upstream" | "catalogue"} or a failure as testProvider's
+ * Detection before saving (design §4), with the typed key, at the typed addresses only; nothing stored. body: {baseUrl,
+ * apiKey, overrides?: [{protocol, baseUrl}]} → {detected: [{protocol, result: "present" | "not_detected" | "key_refused" |
+ * "blocked", upstreamStatus?}]}
+ */
+export const detectInterfaces = (body) => request("POST", "/api/providers/detect", body);
+/** The same for a saved provider, with its saved key; `body` (optional): {baseUrl?, overrides?: [{protocol, baseUrl | null}]} typed over the saved ones. */
+export const detectProviderInterfaces = (providerId, body) => request("POST", `/api/providers/${seg(providerId)}/detect`, body);
+/**
+ * The provider's model list, read at each of its addresses → {ok: true, listed: [{name, vision, pdf, reasoning, chat, added,
+ * via? | unavailable? & declared?}], source: "upstream" | "sibling" | "catalogue", unlisted: [protocol], listingRev} (the
+ * listing is kept by the service until a PATCH with its `listingRev` applies it) or a failure as testProvider's
  */
 export const listProviderModels = (providerId) => request("POST", `/api/providers/${seg(providerId)}/models/list`);
 

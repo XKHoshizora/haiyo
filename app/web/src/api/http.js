@@ -6,8 +6,9 @@ export class ApiError extends Error {
    * @param {number} status HTTP status, or 0 when no response arrived (network failure).
    * @param {string} code the service's snake_case `error` code.
    * @param {string|null} reason the service's optional `reason` detail.
-   * @param {{resetsAt?: string|null, agents?: {id: string, name: string}[]|null, ids?: unknown}} [details] the other details a client
-   *   shows: `resetsAt` of `no_quota`, the `agents` of `provider_in_use`, the `ids` of `attachment_unavailable` (null when absent).
+   * @param {{resetsAt?: string|null, agents?: {id: string, name: string}[]|null, ids?: unknown, changes?: unknown}} [details] the other details a client
+   *   shows: `resetsAt` of `no_quota`, the `agents` of `provider_in_use`, the `ids` of `attachment_unavailable`, the `changes` of
+   *   `route_change` (null when absent).
    */
   constructor(status, code, reason = null, details = {}) {
     super(reason ? `${code}: ${reason}` : code);
@@ -25,7 +26,29 @@ export class ApiError extends Error {
     this.availableAt = typeof details?.availableAt === "string" ? details.availableAt : null;
     /** The ids a 400 `attachment_unavailable` refused, each `{id, state: "sent" | "expired" | "not_yours"}`; null for any other answer. */
     this.ids = refusedIds(details?.ids);
+    /** What a 409 `route_change` lists (docs/design/2026-12-04-provider-endpoints.md §6); null for any other answer. */
+    this.changes = routeChanges(details?.changes);
   }
+}
+
+/** A destination of `route_change`: `{protocol, origin}`, or null (not called at all). */
+const destinationOf = (d) => (d && typeof d.protocol === "string" && typeof d.origin === "string" ? { protocol: d.protocol, origin: d.origin } : null);
+/**
+ * A `route_change`'s `changes` as the service gives them: `{model, agents: [{id, name}], from, to}` entries with a model name and
+ * at least one Agent; null when none.
+ */
+function routeChanges(changes) {
+  if (!Array.isArray(changes)) return null;
+  const out = changes
+    .filter((c) => c && typeof c.model === "string" && Array.isArray(c.agents))
+    .map((c) => ({
+      model: c.model,
+      agents: c.agents.filter((a) => a && typeof a.id === "string" && typeof a.name === "string").map((a) => ({ id: a.id, name: a.name })),
+      from: destinationOf(c.from),
+      to: destinationOf(c.to),
+    }))
+    .filter((c) => c.agents.length > 0);
+  return out.length > 0 ? out : null;
 }
 
 const ID_STATES = new Set(["sent", "expired", "not_yours"]);
@@ -198,7 +221,7 @@ function apiErrorOf(status, data, path, epoch) {
     : null;
   const left = Number.isFinite(data?.left) ? data.left : null;
   const availableAt = typeof data?.availableAt === "string" ? data.availableAt : null;
-  const error = new ApiError(status, code, reason, { resetsAt, agents, left, count: data?.count === true, availableAt, ids: data?.ids });
+  const error = new ApiError(status, code, reason, { resetsAt, agents, left, count: data?.count === true, availableAt, ids: data?.ids, changes: data?.changes });
   if (status === 401 && onUnauthenticated && epoch === sessionEpoch && !path.startsWith(AUTH_PREFIX)) {
     try {
       onUnauthenticated(error);

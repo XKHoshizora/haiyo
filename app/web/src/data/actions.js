@@ -10,7 +10,7 @@ import { hasVisibleText, messageText } from "../auth/validation.js";
 import { ME } from "./identities.js";
 import { cleanWithMentions } from "./mentions.js";
 import { reportedOf } from "./reported.js";
-import { agentErrorText, commonErrorText, profileErrorText, providerErrorText, replyErrorText, whisperErrorText } from "./errorTexts.js";
+import { agentErrorText, commonErrorText, isInterface, otherInterfaces, profileErrorText, providerErrorText, replyErrorText, whisperErrorText } from "./errorTexts.js";
 import { attachmentsPerMessage } from "./sync.js";
 import { heldAlbumTwin } from "./viewmodel.js";
 import { ALBUMS_OFF_REFILL_TEXT, ignoredText, retryHopeless } from "./uploadErrors.js";
@@ -1127,6 +1127,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     if (Number.isFinite(err?.left)) error.left = err.left;
     if (err?.count === true) error.count = true;
     if (err?.availableAt) error.availableAt = err.availableAt;
+    if (Array.isArray(err?.changes)) error.changes = err.changes;
     return error;
   };
   const failure = (error, text) => ({ ok: false, error, text });
@@ -1218,21 +1219,41 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       // What the catalogue reports of a model it knows (`reportedTools`, what it takes and answers with), each only as true: for the row's marks.
       ...(known ? reportedOf(m) : {}),
       added: m.added === true,
+      // How it would be called with what this listing says of it (design 2026-12-04 §5): its interface, or why none.
+      ...(isInterface(m.via) ? { via: m.via } : {}),
+      ...(m.unavailable === "interface_off" || m.unavailable === "address_changed"
+        ? { unavailable: m.unavailable, declared: Array.isArray(m.declared) ? m.declared.filter(isInterface) : [] }
+        : {}),
     };
   };
   /**
-   * A call to my provider (`action`: test | list): the service answers 200 either way, `{ok: false, error,
-   * upstreamStatus?}` when the provider failed. That failure resolves as a refused action's, with the provider's own
-   * HTTP status as `upstreamStatus` when it answered with one (a 404 or 405: it has no model list).
+   * A call to my provider (`action`: test | chat | list): the service answers 200 either way, `{ok: false, error,
+   * protocol?, upstreamStatus?}` when the provider failed. That failure resolves as a refused action's, with the provider's own
+   * HTTP status as `upstreamStatus` when it answered with one (a 404 or 405: it has no model list) and the interface it went
+   * through (`protocol`), whose sentence names the provider's other interfaces (`otherInterfaces`, of the provider held here).
    */
-  const providerCall = async (action, sent) => {
+  const providerCall = async (action, sent, providerId = null) => {
     const result = await attempt(() => sent, { text: providerText(action) });
     if (!result.ok || result.value?.ok !== false) return result;
     const error = { code: typeof result.value.error === "string" ? result.value.error : "unknown", reason: null, status: 200 };
+    if (isInterface(result.value.protocol)) error.protocol = result.value.protocol;
     if (typeof result.value.upstreamStatus === "string") error.upstreamStatus = result.value.upstreamStatus;
     const detail = upstreamDetail(result.value.detail);
     if (detail) error.detail = detail;
-    return failure(error, providerErrorText(action, error));
+    const others = providerId === null ? [] : otherInterfaces(getModel().providers[providerId], error.protocol);
+    return failure(error, providerErrorText(action, error, others));
+  };
+  /** What detection found (design 2026-12-04 §4), only as the service may say it: each interface once, a known result. */
+  const DETECTION_RESULTS = ["present", "not_detected", "key_refused", "blocked"];
+  const detectedOf = (answer) => {
+    const seen = new Set();
+    const detected = [];
+    for (const d of Array.isArray(answer?.detected) ? answer.detected : []) {
+      if (!isInterface(d?.protocol) || seen.has(d.protocol) || !DETECTION_RESULTS.includes(d.result)) continue;
+      seen.add(d.protocol);
+      detected.push({ protocol: d.protocol, result: d.result, ...(typeof d.upstreamStatus === "string" && /^\d{3}$/.test(d.upstreamStatus) ? { upstreamStatus: d.upstreamStatus } : {}) });
+    }
+    return { detected };
   };
   /**
    * What the provider itself said about a failed call (its owner's only, batch 2C): its status (three digits) and its
@@ -1489,12 +1510,25 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
 
     loadProviders: () => attempt(() => api.listProviders(), { after: (res) => setModel(applyProviders(getModel(), res?.providers)), text: commonErrorText }),
     /**
-     * body: {name, protocol, baseUrl, apiKey, models?}. The key is sent once and kept nowhere: neither the model nor the
+     * body: {name, baseUrl, apiKey, interfaces, overrides?, models?}. The key is sent once and kept nowhere: neither the model nor the
      * value resolved holds it (value: the provider's public fields, `keyLast4` only).
      */
     createProvider: (body) =>
       attempt(() => api.createProvider(body), { map: publicProvider, ...providerWrite("create", (p) => setModel(applyProvider(getModel(), p))) }),
-    /** patch: any of {name, baseUrl, apiKey, models}; the same as createProvider for a new key. */
+    /**
+     * Which interfaces answer (design 2026-12-04 §4), nothing stored → value {detected: [{protocol, result, upstreamStatus?}]}.
+     * With `providerId`: the saved provider's key, `baseUrl` and `overrides` (when given) typed over its saved addresses; without:
+     * the typed `apiKey`, sent to the typed addresses only (the key is kept nowhere here either).
+     */
+    detectInterfaces: ({ providerId = null, baseUrl, apiKey, overrides } = {}) => {
+      const typed = { ...(baseUrl === undefined ? {} : { baseUrl }), ...(overrides && overrides.length > 0 ? { overrides } : {}) };
+      const send =
+        providerId === null
+          ? () => api.detectInterfaces({ baseUrl, apiKey, ...typed })
+          : () => api.detectProviderInterfaces(providerId, Object.keys(typed).length > 0 ? typed : undefined);
+      return attempt(send, { map: detectedOf, text: providerText(providerId === null ? "create" : "edit") });
+    },
+    /** patch: any of {name, baseUrl, apiKey, interfaces, overrides, models, listingRev, confirm}; the same as createProvider for a new key. */
     patchProvider: (providerId, patch) =>
       attempt(() => api.patchProvider(providerId, patch), {
         map: publicProvider,
@@ -1509,21 +1543,28 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
      * with the provider's own HTTP status as `upstreamStatus` when it answered with one (without a model, a 404 or 405:
      * it has no model list) and `detail`, what it said (`upstreamDetail`).
      */
-    testProvider: (providerId, model) => providerCall(model === undefined ? "test" : "chat", api.testProvider(providerId, model)),
+    testProvider: (providerId, model, protocol) =>
+      providerCall(model === undefined ? "test" : "chat", protocol === undefined ? api.testProvider(providerId, model) : api.testProvider(providerId, model, protocol), providerId),
     /**
-     * The provider's own model list, for its owner to choose from (nothing is stored, nothing kept here) → value:
-     * {listed: [{name, vision, pdf, reasoning, chat, known, label?, contextTokens?, reasoningLevels?, added}]}: hints,
-     * the catalogue's when `known` (with its display name, context and levels), else guesses from the name; a failure
-     * as testProvider's.
+     * The provider's own model list, for its owner to choose from (nothing kept here; the service keeps what it read until a
+     * save with its `listingRev` applies it) → value: {listed: [{name, vision, pdf, reasoning, chat, known, label?, contextTokens?,
+     * reasoningLevels?, added, via? | unavailable? & declared?}], source?, unlisted?, listingRev?}: hints, the catalogue's when
+     * `known` (with its display name, context and levels), else guesses from the name; `unlisted`, the interfaces whose address
+     * gave no list; a failure as testProvider's.
      */
     listProviderModels: async (providerId) => {
-      const result = await providerCall("list", api.listProviderModels(providerId));
+      const result = await providerCall("list", api.listProviderModels(providerId), providerId);
       if (!result.ok) return result;
       const listed = Array.isArray(result.value?.listed) ? result.value.listed : [];
       // `source: "catalogue"`: the provider has no model list there, these are the public catalogue's models at its host.
       // `source: "sibling"`: the list came from another address of the same provider (the service's listing-siblings table).
       const source = result.value?.source === "catalogue" || result.value?.source === "sibling" ? { source: result.value.source } : {};
-      return { ok: true, value: { listed: listed.filter((m) => typeof m?.name === "string").map(listedModel), ...source } };
+      const unlisted = Array.isArray(result.value?.unlisted) ? result.value.unlisted.filter(isInterface) : [];
+      const rev = Number.isSafeInteger(result.value?.listingRev) && result.value.listingRev >= 0 ? { listingRev: result.value.listingRev } : {};
+      return {
+        ok: true,
+        value: { listed: listed.filter((m) => typeof m?.name === "string").map(listedModel), ...source, ...(unlisted.length > 0 ? { unlisted } : {}), ...rev },
+      };
     },
 
     loadUsage: () => attempt(() => api.getUsage(), { after: (usage) => setModel(applyUsage(getModel(), usage)), text: commonErrorText }),

@@ -3,30 +3,26 @@ import { useStore } from "../data/store.jsx";
 import { modelLevels } from "../data/model.js";
 import { Btn, Field, Modal, Notice, Reason, Tag, focusInvalid } from "../ui/primitives.jsx";
 import { isEnter } from "../ui/keys.js";
-import { ChevronDown, ChevronLeft, Lock, Plus, Search } from "../icons.js";
+import { ChevronDown, ChevronLeft, Plus, Search } from "../icons.js";
 import { refusalText, settled, useAction } from "./useAction.js";
 import { forgetDraft, peekDraft, saveDraft } from "../data/drafts.js";
 import { useUp } from "../state/appHistory.js";
 import { levelLabel } from "./ModelPicker.jsx";
 import { LabLogo, labOfModel } from "../ui/LabLogo.jsx";
 import { ModelMarks, abilityMarks, reportedOf } from "../ui/ModelMarks.jsx";
-import { noModelList } from "../data/errorTexts.js";
+import { DETECTION_WORDS, INTERFACE_NAMES, interfaceName, modelUnavailableText, noModelList, routeChangeText, unlistedText } from "../data/errorTexts.js";
 
-/** The four interface types (the service's `protocol`), by the names people know them by. Fixed once created. */
-export const PROTOCOLS = [
-  ["openai_chat", "OpenAI Chat Completions"],
-  ["openai_responses", "OpenAI Responses"],
-  ["anthropic", "Anthropic Messages"],
-  ["gemini", "Gemini API"],
-];
-export const protocolLabel = (protocol) => PROTOCOLS.find(([id]) => id === protocol)?.[1] ?? protocol;
-/** The vendors' own addresses for each type (app/service/README.md, "Calling a model"): the address field's example. */
-const EXAMPLE_ADDRESS = {
-  openai_chat: "https://api.openai.com/v1",
-  openai_responses: "https://api.openai.com/v1",
-  anthropic: "https://api.anthropic.com/v1",
-  gemini: "https://generativelanguage.googleapis.com/v1beta",
-};
+/**
+ * The four interfaces a provider can have (the service's `protocol`s), in the service's order (`ENDPOINT_ORDER`), named as
+ * errorTexts.js names them everywhere (docs/design/2026-12-04-provider-endpoints.md §11).
+ */
+const ENDPOINT_ORDER = Object.keys(INTERFACE_NAMES);
+const protocolLabel = (protocol) => interfaceName(protocol) ?? protocol;
+/** The interfaces in `list`, each once, in the service's order. */
+const inOrder = (list) => ENDPOINT_ORDER.filter((p) => list.includes(p));
+/** A provider's interfaces as the service lists them (§10); an answer of before several interfaces: its one protocol at its address. */
+const endpointsOf = (provider) =>
+  Array.isArray(provider?.endpoints) && provider.endpoints.length > 0 ? provider.endpoints : provider ? [{ protocol: provider.protocol, baseUrl: provider.baseUrl, override: false }] : [];
 
 /** A path segment that names an API version (`v1`, `v4`, `v1beta`, `v1beta1`…): the whole segment. */
 const VERSION_SEGMENT = /^v\d+(?:[a-z]+\d*)?$/;
@@ -50,6 +46,16 @@ const REQUEST_PATH = {
  * version, the type's version is appended (`/v1`; `/v1beta` for Gemini).
  */
 export function storedBaseUrl(protocol, typed) {
+  const { base, asTyped } = typedAddress(typed);
+  if (base === null || asTyped) return base;
+  return namesVersion(base) ? base : `${base}/${DEFAULT_VERSION[protocol] ?? "v1"}`;
+}
+
+/**
+ * What was typed, checked and normalised as the service does (`normaliseBaseUrl`): `base` (null when the service would refuse
+ * it) and whether a trailing `#` asked for it to be used as typed.
+ */
+function typedAddress(typed) {
   const raw = String(typed ?? "").trim();
   const asTyped = raw.endsWith("#");
   const text = (asTyped ? raw.slice(0, -1) : raw).trim();
@@ -57,16 +63,44 @@ export function storedBaseUrl(protocol, typed) {
   try {
     url = new URL(text);
   } catch {
-    return null;
+    return { base: null, asTyped };
   }
-  if (url.protocol !== "https:" || url.username || url.password) return null;
+  if (url.protocol !== "https:" || url.username || url.password) return { base: null, asTyped };
   // `https://@host` parses with empty credentials: an `@` anywhere before the host is refused too.
-  if ((/^[a-z][a-z0-9+.-]*:[\\/]*([^\\/?#]*)/i.exec(text)?.[1] ?? "").includes("@")) return null;
-  if (!url.hostname.startsWith("[") && !DNS_NAME.test(url.hostname)) return null;
-  if (url.port !== "" && Number(url.port) < 1) return null;
-  const base = `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
-  if (asTyped) return base;
-  return url.pathname.split("/").some((s) => VERSION_SEGMENT.test(s)) ? base : `${base}/${DEFAULT_VERSION[protocol] ?? "v1"}`;
+  if ((/^[a-z][a-z0-9+.-]*:[\\/]*([^\\/?#]*)/i.exec(text)?.[1] ?? "").includes("@")) return { base: null, asTyped };
+  if (!url.hostname.startsWith("[") && !DNS_NAME.test(url.hostname)) return { base: null, asTyped };
+  if (url.port !== "" && Number(url.port) < 1) return { base: null, asTyped };
+  return { base: `${url.origin}${url.pathname.replace(/\/+$/, "")}`, asTyped };
+}
+
+/** Whether a segment of `base`'s path names an API version (the service's `namesVersion`). */
+function namesVersion(base) {
+  try {
+    return new URL(base).pathname.split("/").some((s) => VERSION_SEGMENT.test(s));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The main address the service stores for what was typed (app/service/src/providers/base-url.ts `rootUrl`, the same rule; both
+ * test files share one table of cases): `{url, asTyped}`, or null when the service would refuse it. Typed with a trailing `#`,
+ * it is kept as typed; else one trailing `/v1` or `/v1beta` is taken off (a `/` before it stays).
+ */
+export function rootAddress(typed) {
+  const { base, asTyped } = typedAddress(typed);
+  if (base === null) return null;
+  if (asTyped) return { url: base, asTyped: true };
+  const url = new URL(base);
+  return { url: `${url.origin}${url.pathname.replace(/\/+$/, "").replace(/\/v1(?:beta)?$/, "")}`, asTyped: false };
+}
+
+/**
+ * The address an interface has from the main address alone (app/service/src/providers/interfaces.ts `derivedBaseUrl`): the main
+ * address itself when it is used as typed or names a version, else the main address with the interface's version.
+ */
+export function derivedAddress(main, asTyped, protocol) {
+  return asTyped || namesVersion(main) ? main : `${main}/${DEFAULT_VERSION[protocol] ?? "v1"}`;
 }
 
 // The service's limits (app/service/README.md, "Model providers").
@@ -92,8 +126,22 @@ const FAILED_BY_HAND = "有的供应商不提供模型列表。关闭这个窗�
 const FROM_SIBLING = "这些模型是从供应商的另一个地址读到的，这个地址不一定都能用，请只添加你确实能用的模型。";
 /** In the 同步模型 dialog: the address has no model list, so these come from the public catalogue (models.dev). */
 const FROM_CATALOGUE = "这个接口没有模型列表，以下来自公开的模型目录，请只添加你确实能用的模型。";
-/** Under the address field. */
-const AS_TYPED_HINT = "地址末尾加 # 表示原样使用，不自动补全版本号。";
+/** Under the address field (design §11). */
+const ADDRESS_HINT = "https:// 开头；末尾加 # 表示原样使用";
+/** Saving a new provider when detection found no interface that answers, and none is ticked: the next step. */
+const NONE_DETECTED = "没有检测到可用的接口。请在“各接口地址”里勾选供应商提供的接口，再保存。";
+/** The same when the provider refused the key on every interface it was asked on. */
+const KEY_REFUSED_ON_DETECT = "供应商拒绝了这个密钥。请检查密钥是否填对，再保存。";
+/** Under the last ticked interface, whose box cannot be unticked. */
+const LAST_TICK = "至少保留一个接口。";
+/** In the 同步模型 dialog, after 完成 met a listing read before the addresses changed (409 `listing_stale`): it was read again. */
+const LISTING_RELISTED = "接口地址刚刚改过，模型列表已经重新读取。请再点一次“完成”。";
+/** A save that carried what an earlier 同步模型 read, refused as stale: it is dropped, and the save can be made again. */
+const LISTING_DROPPED = "接口地址改过以后，之前读取的模型列表已经过期，没有保存。请再点一次“保存”，然后重新点“同步模型”。";
+/** Why a model goes through its interface (the service's `basis`, design §3). */
+const BASIS_WORDS = { owner: "你选的", declared: "供应商声明", family: "模型家族", default: "默认" };
+/** A migration's pin (the interface it had before several interfaces) while it is the only one. */
+const MIGRATION_BASIS = "原来的接口";
 
 const chars = (text) => [...text].length;
 const grouped = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
@@ -179,7 +227,16 @@ const formModel = (m) => ({
   reported: m.reasoning ? modelLevels(m.reportedLevels) : null,
   ...(typeof m.tools === "boolean" ? { tools: m.tools, loadedTools: m.tools } : {}),
   ...reportedOf(m),
+  // 高级 › 接口 (design §3, §10): the interface its owner chose (null: 自动; a migration's pin is no choice of theirs), sent only
+  // when changed from what was loaded; and how it is called now, as the service said, for its row.
+  iface: ownChoice(m),
+  loadedIface: ownChoice(m),
+  route: { via: m.via ?? null, basis: m.basis ?? null, unavailable: m.unavailable ?? null, declared: m.declared ?? [], interfaceBy: m.interfaceBy ?? null },
 });
+/** The interface a saved model's owner chose for it, or null (自动). */
+const ownChoice = (m) => (m.interfaceBy === "owner" && typeof m.interface === "string" ? m.interface : null);
+/** A model new to the form (typed by hand, or from the list): 自动, and nothing said yet of how it is called. */
+const NEW_MODEL_ROUTE = { iface: null, loadedIface: null, route: null };
 /**
  * As it is sent: the flags always, the context only when one is given, the levels only on a model that reasons, and `tools`
  * ONLY when its owner's click left it other than the form loaded it (`loadedTools`). A stored true or false that was not
@@ -197,15 +254,17 @@ const wireModel = (m) => {
     ...(n === null ? {} : { contextTokens: n }),
     ...(m.reasoning && m.levels ? { reasoningLevels: m.levels } : {}),
     ...(typeof m.tools === "boolean" && m.tools !== m.loadedTools ? { tools: m.tools } : {}),
+    // Its interface only when its owner changed it here (null: back to 自动); left out, the service keeps what is stored.
+    ...((m.iface ?? null) !== (m.loadedIface ?? null) ? { interface: m.iface ?? null } : {}),
   };
 };
 const modelsKey = (list) => JSON.stringify(list.map((m) => [m.name, m.vision, m.pdf, m.reasoning, m.contextTokens ?? null, m.reasoningLevels ?? null]));
 /**
  * Whether the list as it would be sent (`wire`: `wireModel` of each) says anything the saved one does not: a model more or
- * fewer, a flag, a context, the levels — or a `tools`, which is on the wire only where its box was changed. The saved
- * list's own `tools` are not compared: they may have changed since the form read them, and that is not the form's edit.
+ * fewer, a flag, a context, the levels — or a `tools` or an `interface`, which are on the wire only where they were changed. The
+ * saved list's own `tools` are not compared: they may have changed since the form read them, and that is not the form's edit.
  */
-const listChanged = (wire, saved) => modelsKey(wire) !== modelsKey(saved) || wire.some((m) => "tools" in m);
+const listChanged = (wire, saved) => modelsKey(wire) !== modelsKey(saved) || wire.some((m) => "tools" in m || "interface" in m);
 /**
  * A model from the provider's own list (同步模型) as the form adds it: its hints as flags, a known model's context and levels.
  * Nothing of `tools`: adding stores none (its mark comes from what the catalogue reports, carried along for the row).
@@ -220,6 +279,7 @@ const syncedModel = (m) => ({
   levels: m.reasoning ? (m.reasoningLevels ?? null) : null,
   reported: m.reasoning ? (m.reasoningLevels ?? null) : null,
   ...reportedOf(m),
+  ...NEW_MODEL_ROUTE,
 });
 
 /**
@@ -268,23 +328,24 @@ function TestResult({ result }) {
 }
 
 /**
- * 测试连接 of a saved provider (its saved address and key), through the caller's `run` so it waits for the other actions:
- * with `model` (its first saved model) one tiny real call to it, else its model list is asked for. `clear()` drops the
- * result (and the answer of a test still on its way), once it may no longer be about what is shown.
+ * 测试连接 of a saved provider (its saved address and key), through the caller's `run` so it waits for the other actions (as
+ * `key`): with `model` (its first saved model) one tiny real call to it, else its model list is asked for; through `protocol`
+ * when given (one of its interfaces, design §11), else as the service chooses. `clear()` drops the result (and the answer of a
+ * test still on its way), once it may no longer be about what is shown.
  */
-function useConnectionTest(providerId, model, run) {
+function useConnectionTest(providerId, model, run, protocol = undefined, key = "test") {
   const { actions } = useStore();
   const [result, setResult] = useState(null);
   const generation = useRef(0);
-  const clear = () => {
+  const clear = useCallback(() => {
     generation.current += 1;
     setResult(null);
-  };
+  }, []);
   const test = async () => {
     clear();
     const mine = generation.current;
     const chat = typeof model === "string" && model !== "";
-    const res = await run("test", () => settled(actions.testProvider(providerId, chat ? model : undefined)), () => "");
+    const res = await run(key, () => settled(actions.testProvider(providerId, chat ? model : undefined, protocol)), () => "");
     if (generation.current !== mine) return;
     if (res.ok) setResult({ ok: true, mode: res.value?.mode === "chat" ? "chat" : "list", model: chat ? model : null, latencyMs: res.value?.latencyMs });
     else if (res.error?.code !== "busy_here") setResult({ ok: false, chat, error: res.error?.error ?? null, text: refusalText(res.error) });
@@ -300,8 +361,8 @@ function ProviderRow({ provider, onEdit, onDelete }) {
     <li>
       <div className="member-body">
         <strong>{provider.name}</strong>
-        <p>
-          {protocolLabel(provider.protocol)} · {provider.baseUrl}
+        <p style={{ overflowWrap: "anywhere" }}>
+          {endpointsOf(provider).map((e) => protocolLabel(e.protocol)).join("、")} · {provider.baseUrl}
         </p>
         <p>
           密钥 …{provider.keyLast4} · {count > 0 ? `${count} 个模型` : "还没有模型"}
@@ -373,8 +434,24 @@ const LEVEL_IDS = ["low", "medium", "high", "xhigh", "max"];
 /** Whether the levels in use are the reported ones (the first option is checked only then; otherwise neither is, and a tap on either decides). */
 const sameLevels = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((level, i) => level === b[i]);
 
-/** One model of the form: what it can do, its context, and the 高级 disclosure to change them. */
-function ModelRow({ model, open, error, defaults, onToggle, onChange, onRemove }) {
+/**
+ * How a saved model is called, as the service said (design §3, §9): its interface and why, or why it cannot be called and the
+ * next step; nothing for a model the service has said nothing of (new in the form, or an answer of before several interfaces).
+ */
+function routeLine(route) {
+  if (!route) return null;
+  if (route.unavailable) {
+    const sentence = modelUnavailableText(route.unavailable, route.declared);
+    return sentence ? { unavailable: true, text: `不可用：${sentence}` } : null;
+  }
+  const name = interfaceName(route.via);
+  if (!name) return null;
+  const why = route.basis === "owner" && route.interfaceBy === "migration" ? MIGRATION_BASIS : BASIS_WORDS[route.basis];
+  return { unavailable: false, text: why ? `${name}（${why}）` : name };
+}
+
+/** One model of the form: how it is called, what it can do, its context, and the 高级 disclosure to change them (its interface among them). */
+function ModelRow({ model, open, error, defaults, interfaces, onToggle, onChange, onRemove }) {
   const panelId = useId();
   const context = contextNumber(model.context);
   const shownContext = context ?? defaults?.contextTokens ?? null;
@@ -445,11 +522,19 @@ function ModelRow({ model, open, error, defaults, onToggle, onChange, onRemove }
   // as its helper says), and yes on the click after; for a model nothing is reported of it is yes. By mouse, touch or Space alike.
   const toolsKnown = typeof model.tools === "boolean";
   const clickTools = () => onChange({ ...model, tools: toolsKnown ? !model.tools : model.reportedTools !== true });
+  const route = routeLine(model.route);
+  // 高级 › 接口: 自动, or one of the interfaces ticked in the form; the one chosen before stays offered when it is no longer ticked.
+  const choices = [...interfaces, ...(model.iface && !interfaces.includes(model.iface) ? [model.iface] : [])];
   return (
     <li>
       <div className="member-body">
         <strong><LabLogo lab={labOfModel(model.name)} size={16} />{model.name}</strong>
         <ModelMarks className="model-marks-row" marks={marks} />
+        {route && (
+          <p className={`model-route ${route.unavailable ? "field-msg" : "muted"}`} style={{ overflowWrap: "anywhere" }}>
+            {route.text}
+          </p>
+        )}
         <p>
           {parts.map((part, i) => (
             <React.Fragment key={i}>
@@ -461,6 +546,16 @@ function ModelRow({ model, open, error, defaults, onToggle, onChange, onRemove }
         </p>
         {open && (
           <div id={panelId} className="model-panel">
+            <Field label="接口" hint="自动：按供应商的说明和模型家族选择接口。">
+              <select value={model.iface ?? ""} onChange={(e) => onChange({ ...model, iface: e.target.value === "" ? null : e.target.value })}>
+                <option value="">自动</option>
+                {choices.map((p) => (
+                  <option key={p} value={p}>
+                    {interfaces.includes(p) ? protocolLabel(p) : `${protocolLabel(p)}（未勾选）`}
+                  </option>
+                ))}
+              </select>
+            </Field>
             <fieldset className="checks">
               <legend className="sr-only">{model.name} 能做什么</legend>
               <label>
@@ -544,6 +639,8 @@ function SyncRow({ model, added, stored, full, onAdd, onRemove }) {
             {!model.known && <Tag tone="muted">未收录</Tag>}
           </span>
         )}
+        {/* What the listing says of how it would be called: one it could not be called through any ticked interface says why. */}
+        {model.unavailable && <p className="field-msg" style={{ overflowWrap: "anywhere" }}>{modelUnavailableText(model.unavailable, model.declared)}</p>}
       </div>
       <div className="member-actions">
         {added ? (
@@ -560,13 +657,15 @@ function SyncRow({ model, added, stored, full, onAdd, onRemove }) {
 }
 
 /**
- * 同步模型: the provider's own model list (`listProviderModels`, its saved address and key), to search and add from.
- * Adding and removing edit the form's list (`models`, through `onAdd` / `onRemove`); `onDone` is 完成 (the form decides
- * whether that saves), `onClose` closes it as it is. `saving` and `saveError` are 完成's.
+ * 同步模型: the provider's own model list (`listProviderModels`, its saved addresses and key), to search and add from.
+ * Adding and removing edit the form's list (`models`, through `onAdd` / `onRemove`); `onDone(listingRev)` is 完成 (the form
+ * decides whether that saves; `listingRev`, the revision of the listing shown, null when none was read), `onClose` closes it as
+ * it is. `saving` and `saveError` are 完成's; a change of `relist` reads the list again (after a 409 `listing_stale`), and
+ * `notice` says so.
  */
-function SyncDialog({ provider, models, onAdd, onRemove, onDone, onClose, saving, saveError }) {
+function SyncDialog({ provider, models, onAdd, onRemove, onDone, onClose, saving, saveError, relist = 0, notice = null }) {
   const { actions } = useStore();
-  /** {status: "loading"} | {status: "ok", listed} | {status: "failed", text, noList} */
+  /** {status: "loading"} | {status: "ok", listed, unlisted, listingRev} | {status: "failed", text, noList} */
   const [load, setLoad] = useState({ status: "loading" });
   const [query, setQuery] = useState("");
   const [othersOpen, setOthersOpen] = useState(false);
@@ -579,15 +678,23 @@ function SyncDialog({ provider, models, onAdd, onRemove, onDone, onClose, saving
     setLoad({ status: "loading" });
     const res = await actions.listProviderModels(provider.id);
     if (generation.current !== mine) return;
-    if (res.ok) setLoad({ status: "ok", listed: res.value.listed, catalogue: res.value.source === "catalogue", sibling: res.value.source === "sibling" });
-    else setLoad({ status: "failed", text: res.text, noList: noModelList(res.error), detail: res.error?.detail ?? null });
+    if (res.ok) {
+      setLoad({
+        status: "ok",
+        listed: res.value.listed,
+        catalogue: res.value.source === "catalogue",
+        sibling: res.value.source === "sibling",
+        unlisted: res.value.unlisted ?? [],
+        listingRev: res.value.listingRev ?? null,
+      });
+    } else setLoad({ status: "failed", text: res.text, noList: noModelList(res.error), detail: res.error?.detail ?? null });
   }, [actions, provider.id]);
   useEffect(() => {
     fetchList();
     return () => {
       generation.current += 1;
     };
-  }, [fetchList]);
+  }, [fetchList, relist]);
 
   const have = new Set(models.map((m) => m.name));
   const full = models.length >= MAX_MODELS;
@@ -618,11 +725,12 @@ function SyncDialog({ provider, models, onAdd, onRemove, onDone, onClose, saving
       title={`${provider.name} 的模型${load.status === "ok" ? `（${listed.length}）` : ""}`}
       onClose={onClose}
       footer={
-        <Btn variant="primary" disabled={saving} onClick={onDone}>
+        <Btn variant="primary" disabled={saving} onClick={() => onDone(load.status === "ok" ? load.listingRev : null)}>
           {saving ? "保存中…" : "完成"}
         </Btn>
       }
     >
+      {notice && <p className="field-hint" role="status">{notice}</p>}
       {load.status === "loading" && <p className="muted">正在读取供应商的模型列表…</p>}
       {load.status === "failed" &&
         (load.noList ? (
@@ -639,6 +747,8 @@ function SyncDialog({ provider, models, onAdd, onRemove, onDone, onClose, saving
           </div>
         ))}
       {load.status === "ok" && listed.length === 0 && <p className="field-hint" role="status">供应商没有列出任何模型，可以手动添加。</p>}
+      {/* The interfaces whose address gave no list this time (what was learned there before is kept). */}
+      {load.status === "ok" && load.unlisted.map((p) => <p key={p} className="muted">{unlistedText(p)}</p>)}
       {load.status === "ok" && listed.length > 0 && (
         <>
           {load.catalogue && <p className="muted">{FROM_CATALOGUE}</p>}
@@ -675,6 +785,78 @@ function SyncDialog({ provider, models, onAdd, onRemove, onDone, onClose, saving
 }
 
 /**
+ * One interface under 各接口地址 (design §11): its box (the last one ticked cannot be unticked), where it goes — 跟随主地址 and the
+ * request's address, or its own address in a field (填写 opens it, 清除 takes it off) —, what detection said of it, and, for an
+ * interface that is saved, 测试 on the saved values (`test`: `{providerId, model, run, busy, disabled}`, null for one not saved;
+ * a change of `stamp` drops its result).
+ */
+function InterfaceRow({ protocol, ticked, last, own, ownError, address, detected, test, stamp, onTick, onOpenOwn, onOwn, onClearOwn }) {
+  const name = protocolLabel(protocol);
+  const lastId = useId();
+  const busyKey = `test:${protocol}`;
+  const tested = useConnectionTest(test?.providerId ?? null, test?.model, test?.run ?? noRun, protocol, busyKey);
+  const { clear } = tested;
+  useEffect(() => clear(), [stamp, clear]);
+  const path = REQUEST_PATH[protocol] ?? "";
+  const where = own === undefined ? `跟随主地址${address ? ` · ${address}${path}` : ""}` : address ? `${address}${path}` : "";
+  const word = detected ? `${DETECTION_WORDS[detected]}${!ticked && detected !== "present" ? "，可手动勾选" : ""}` : null;
+  return (
+    <li>
+      <div className="member-body">
+        <label className="check">
+          <input type="checkbox" checked={ticked} disabled={last} aria-describedby={last ? lastId : undefined} onChange={onTick} />
+          <strong>{name}</strong>
+        </label>
+        {own !== undefined && (
+          <Field label={`${name} 的地址`} error={ownError}>
+            <input value={own} onChange={(e) => onOwn(e.target.value)} autoComplete="off" autoCapitalize="none" spellCheck={false} inputMode="url" />
+          </Field>
+        )}
+        {where && <p className="muted interface-address" style={{ overflowWrap: "anywhere" }}>{where}</p>}
+        {word && <p className="muted">{word}</p>}
+        {last && <small id={lastId} className="muted">{LAST_TICK}</small>}
+        {test && <TestResult result={tested.result} />}
+      </div>
+      <div className="member-actions">
+        {own === undefined ? (
+          <Btn small aria-label={`填写：${name}`} onClick={onOpenOwn}>填写</Btn>
+        ) : (
+          <Btn small aria-label={`清除：${name}`} onClick={onClearOwn}>清除</Btn>
+        )}
+        {test && (
+          <Btn small aria-label={`测试：${name}`} disabled={test.busy !== null || test.disabled} reason="新的接口地址或密钥还没保存" onClick={tested.test}>
+            {test.busy === busyKey ? "测试中…" : "测试"}
+          </Btn>
+        )}
+      </div>
+    </li>
+  );
+}
+/** No action to run (an interface that is not saved has no 测试). */
+const noRun = async () => ({ ok: false, error: { code: "busy_here" } });
+
+/** The one question before a save that would send a live Agent's next turns elsewhere (409 `route_change`, design §6, §9). */
+function RouteChangeModal({ changes, saving, onConfirm, onCancel }) {
+  return (
+    <Modal
+      title="确认保存"
+      onClose={onCancel}
+      locked={saving}
+      footer={
+        <>
+          <Btn data-autofocus onClick={onCancel}>取消</Btn>
+          <Btn variant="primary" disabled={saving} onClick={onConfirm}>
+            {saving ? "保存中…" : "保存"}
+          </Btn>
+        </>
+      }
+    >
+      <p style={{ overflowWrap: "anywhere" }}>{routeChangeText(changes)}</p>
+    </Modal>
+  );
+}
+
+/**
  * Add (no `provider`) or edit one of my providers. The key is typed into an uncontrolled password field: it is never
  * held in React state, never written back into the page, read once when the request is built, and the field is emptied
  * as soon as that request is sent (whatever its answer). Editing sends only what changed; an empty key keeps the saved one.
@@ -686,11 +868,22 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
   const { busy, run } = useAction();
   const formRef = useRef(null);
   const keyRef = useRef(null);
+  const interfacesId = useId();
   // What was typed here before (an accidental Back, a way out and in again): in memory only, keyed by the page's address.
   const draft = useRef(peekDraft(draftKey)).current;
   /** The page's address (from the page, not from the browser: the form is drawn before the address is written): a close or a move after an await is made only if the person is still here. */
   const at = `/settings/providers/${draftKey}`;
-  const [f, setF] = useState(() => draft?.f ?? { name: provider?.name ?? "", protocol: provider?.protocol ?? PROTOCOLS[0][0], baseUrl: provider?.baseUrl ?? "" });
+  const editing = provider !== null;
+  // The interfaces as saved, and their own addresses (overrides) as saved, by interface (design §10).
+  const saved = endpointsOf(provider);
+  const savedTicks = inOrder(saved.map((e) => e.protocol));
+  const savedOwn = Object.fromEntries(saved.filter((e) => e.override).map((e) => [e.protocol, e.baseUrl]));
+  /**
+   * The form: the name, the main address, the interfaces ticked (`ticks`), the address of their own being typed (`own`, by
+   * interface: present while its field is open), and the ticks detection made (`autoTicks`: they go when what was detected
+   * changes; the owner's own ticks stay).
+   */
+  const [f, setF] = useState(() => draft?.f ?? { name: provider?.name ?? "", baseUrl: provider?.baseUrl ?? "", ticks: savedTicks, own: { ...savedOwn }, autoTicks: [] });
   const [models, setModels] = useState(() => draft?.models ?? (provider?.models ?? []).map(formModel));
   const latestModels = useRef(models);
   latestModels.current = models;
@@ -708,39 +901,81 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
   const [keyCleared, setKeyCleared] = useState(false);
   /** The owner chose 保留原密钥 (and has not typed a key since): a save that then changes nothing says the key was kept. */
   const keptKey = useRef(false);
+  /** The service answered `key_required`: an address the saved key was not entered for (design §2); the key field says so. */
+  const [keyRequired, setKeyRequired] = useState(false);
   const [touched, setTouched] = useState(false);
   const [refusal, setRefusal] = useState(null);
   const [newModel, setNewModel] = useState("");
   const [newModelError, setNewModelError] = useState("");
   /** Names of the models whose 高级 is open. */
   const [open, setOpen] = useState(() => new Set());
+  /** 各接口地址 open (folded to its summary otherwise). */
+  const [interfacesOpen, setInterfacesOpen] = useState(false);
+  /** What 检测接口 found for the addresses and key as they are now (`[{protocol, result}]`), or null. */
+  const [detection, setDetection] = useState(null);
+  /** Why a save stopped at detection, or why detection could not be asked: the next step, in a sentence. */
+  const [detectStop, setDetectStop] = useState("");
   /**
    * The 同步模型 dialog while open: `{dirtyBefore}`, whether the model list already differed from the saved one when it
    * opened. A provider just added without models opens it at once (this form is new for it, so only once).
    */
   const [sync, setSync] = useState(() => (created && provider !== null && provider.models.length === 0 ? { dirtyBefore: false } : null));
   const [syncError, setSyncError] = useState(null);
-  // 测试连接 says hi to the first saved model (not one only added in this form: it is not saved yet).
-  const { result: testResult, test, clear: clearTest } = useConnectionTest(provider?.id ?? null, provider?.models[0]?.name, run);
+  /** The dialog's word after it read the list again (`listing_stale`), and the count that makes it read again. */
+  const [syncNotice, setSyncNotice] = useState(null);
+  const [relist, setRelist] = useState(0);
+  /** The revision of a listing 同步模型 read whose models wait for 保存 (design §5): 保存 applies it. */
+  const [pendingRev, setPendingRev] = useState(null);
+  /**
+   * A save the service answered 409 `route_change` (design §6), held while its question is open: `{patch, kind}`. In a ref, never
+   * in React state and never drawn: a new key it carries is sent again on 保存 and dropped on 取消.
+   */
+  const pendingSave = useRef(null);
+  const [question, setQuestion] = useState(null);
+  /** A change of it drops every 测试 result shown (they were about what was saved and typed before). */
+  const [testStamp, setTestStamp] = useState(0);
+  const clearTests = () => setTestStamp((n) => n + 1);
 
-  const editing = provider !== null;
   const address = f.baseUrl.trim();
   const addressChanged = editing && address !== provider.baseUrl;
-  const originChanged = addressChanged && originOf(address) !== originOf(provider.baseUrl);
-  // 测试连接 and 同步模型 use the saved address and key: not while new ones wait to be saved.
-  const unsaved = addressChanged || key.given;
-  // Where a reply will go: the saved address as it is stored (never rewritten), or what the service will store for the
-  // one typed, with the type's own path; nothing while it is not an address the service takes.
-  const protocol = editing ? provider.protocol : f.protocol;
-  const base = editing && !addressChanged ? provider.baseUrl : storedBaseUrl(protocol, address);
-  const requestUrl = base ? `${base}${REQUEST_PATH[protocol] ?? ""}` : null;
+  /** The address of its own typed for interface `p` (trimmed), or null: it follows the main address. */
+  const ownOf = (p) => (typeof f.own[p] === "string" && f.own[p].trim() !== "" ? f.own[p].trim() : null);
+  const ticksChanged = editing && f.ticks.join() !== savedTicks.join();
+  /** The ticked interfaces whose own address is other than saved (a new one, another, or none any more). */
+  const ownChanges = editing ? inOrder(f.ticks).filter((p) => ownOf(p) !== (savedOwn[p] ?? null)) : [];
+  // 测试 and 同步模型 use the saved addresses and key: not while new ones wait to be saved.
+  const unsaved = addressChanged || key.given || ticksChanged || ownChanges.length > 0;
+  /** The origins the saved key was entered for, as far as the page knows them: the main address's and every interface's. */
+  const savedOrigins = new Set(editing ? [provider.baseUrl, ...saved.map((e) => e.baseUrl)].map(originOf).filter(Boolean) : []);
+  const originChanged =
+    editing &&
+    ((addressChanged && !savedOrigins.has(originOf(address))) ||
+      f.ticks.some((p) => {
+        const own = ownOf(p);
+        const origin = own === null ? null : originOf(own);
+        return origin !== null && !savedOrigins.has(origin);
+      }));
+  /** Where interface `p` is called: its own address, the saved one while nothing changed it, else what the main address derives. */
+  const rowAddress = (p) => {
+    const own = f.own[p];
+    if (own !== undefined) {
+      if (own === savedOwn[p]) return saved.find((e) => e.protocol === p)?.baseUrl ?? null;
+      return own.trim() === "" ? null : storedBaseUrl(p, own);
+    }
+    if (!addressChanged) {
+      const kept = saved.find((e) => e.protocol === p && !e.override);
+      if (kept) return kept.baseUrl;
+    }
+    const main = rootAddress(address);
+    return main ? derivedAddress(main.url, main.asTyped, p) : null;
+  };
 
-  // Adding needs a key. Editing keeps the saved one, unless the address moved to another origin, or a new key was
-  // refused and the owner has not yet said whether to type it again or keep the saved one.
+  // Adding needs a key. Editing keeps the saved one, unless an address moved to another origin (or the service said so), or
+  // a new key was refused and the owner has not yet said whether to type it again or keep the saved one.
   const keyError = key.given
     ? key.problem
     : editing
-      ? originChanged
+      ? originChanged || keyRequired
         ? KEY_AGAIN
         : keyCleared
           ? KEY_NOT_SAVED
@@ -748,10 +983,11 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
       : keyCleared
         ? KEY_CLEARED
         : "请填写密钥";
-  const offerKeep = editing && keyCleared && !key.given && !originChanged;
+  const offerKeep = editing && keyCleared && !key.given && !originChanged && !keyRequired;
   const contextErrors = Object.fromEntries(models.map((m) => [m.name, contextProblem(m.context)]));
+  const ownErrors = Object.fromEntries(f.ticks.filter((p) => ownOf(p) !== null).map((p) => [p, addressProblem(f.own[p])]));
   const errors = { name: nameProblem(f.name), baseUrl: addressProblem(f.baseUrl), key: keyError };
-  const invalid = Object.values(errors).some(Boolean) || Object.values(contextErrors).some(Boolean);
+  const invalid = [...Object.values(errors), ...Object.values(contextErrors), ...Object.values(ownErrors)].some(Boolean);
   const shown = (field) => (touched ? errors[field] : "");
   const nameError = shown("name") || (refusal?.code === "name_taken" ? refusal.text : "");
 
@@ -759,15 +995,24 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     ? KEY_CLEARED
     : !editing
       ? "保存后不会再显示，之后只显示最后 4 位。"
-      : originChanged
+      : originChanged || keyRequired
         ? KEY_AGAIN
-        : `已保存的密钥：…${provider.keyLast4}。留空则保持不变，填写则替换它。`;
+        : `留空保持 …${provider.keyLast4}`;
 
+  /** What was detected is about the addresses and key it was asked with: once one changes, it goes, with the ticks it made. */
+  const forgetDetection = () => {
+    setDetection(null);
+    setDetectStop("");
+    setF((cur) => (cur.autoTicks.length === 0 ? cur : { ...cur, ticks: cur.ticks.filter((p) => !cur.autoTicks.includes(p)), autoTicks: [] }));
+  };
   const set = (field) => (event) => {
     const value = event.target.value;
     setF((cur) => ({ ...cur, [field]: value }));
     if (field === "name" && refusal?.code === "name_taken") setRefusal(null);
-    if (field === "baseUrl") clearTest();
+    if (field === "baseUrl") {
+      forgetDetection();
+      clearTests();
+    }
   };
   /** The page's own 返回 and 取消: what was typed (a key among it) is forgotten at once; only the browser's Back and Forward keep it. */
   const cancel = () => {
@@ -784,7 +1029,8 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     setKey({ given: value.trim() !== "", problem: value.trim() ? keyFormatProblem(value) : "" });
     setKeyCleared(false);
     keptKey.current = false;
-    clearTest();
+    forgetDetection();
+    clearTests();
   };
   /** The owner does not want to change the key after all: the saved one stays, and saving is possible again. */
   const keepSavedKey = () => {
@@ -799,12 +1045,76 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     setKey({ given: false, problem: "" });
   };
 
+  // 各接口地址: a tick (the last one stays), an address of its own (typing one ticks its row), and taking it off.
+  const toggleTick = (p) => {
+    setDetectStop("");
+    setF((cur) => {
+      const on = cur.ticks.includes(p);
+      if (on && cur.ticks.length === 1) return cur;
+      return { ...cur, ticks: on ? cur.ticks.filter((x) => x !== p) : inOrder([...cur.ticks, p]), autoTicks: cur.autoTicks.filter((x) => x !== p) };
+    });
+  };
+  const openOwn = (p) => setF((cur) => ({ ...cur, own: { ...cur.own, [p]: "" } }));
+  const typeOwn = (p, value) => {
+    forgetDetection();
+    setF((cur) => ({ ...cur, own: { ...cur.own, [p]: value }, ticks: inOrder([...new Set([...cur.ticks, p])]), autoTicks: cur.autoTicks.filter((x) => x !== p) }));
+  };
+  const clearOwn = (p) => {
+    forgetDetection();
+    setF((cur) => {
+      const own = { ...cur.own };
+      delete own[p];
+      return { ...cur, own };
+    });
+  };
+  /** The first saved model a reply sends through `p` (an answer of before several interfaces: its one interface's), for its 测试. */
+  const testModelFor = (p) => {
+    const only = saved.length === 1 ? saved[0].protocol : null;
+    return provider?.models.find((m) => (m.via ?? only) === p)?.name;
+  };
+
+  /**
+   * 检测接口 (design §4): adding, or editing with a new key typed, the typed key to the typed addresses only; editing without
+   * one, the saved key, with what was typed over the saved addresses. What is present is ticked when adding. Resolves with
+   * what was found, or null (nothing asked: a field is wrong, or the request was refused, which is said).
+   */
+  const detect = async () => {
+    const apiKey = keyRef.current?.value.trim() ?? "";
+    const problems = [errors.baseUrl, key.given ? key.problem : editing ? "" : errors.key, ...Object.values(ownErrors)];
+    if (problems.some(Boolean)) {
+      setTouched(true);
+      focusInvalid(formRef.current);
+      return null;
+    }
+    const typedOwn = inOrder(f.ticks).filter((p) => ownOf(p) !== null).map((p) => ({ protocol: p, baseUrl: ownOf(p) }));
+    const request =
+      editing && !apiKey
+        ? { providerId: provider.id, ...(addressChanged ? { baseUrl: address } : {}), overrides: ownChanges.map((p) => ({ protocol: p, baseUrl: ownOf(p) })) }
+        : { baseUrl: address, apiKey, overrides: typedOwn };
+    setDetectStop("");
+    const res = await run("detect", () => settled(actions.detectInterfaces(request)), () => "");
+    if (!res.ok) {
+      if (res.error?.code !== "busy_here") setDetectStop(refusalText(res.error));
+      return null;
+    }
+    const found = res.value?.detected ?? [];
+    setDetection(found);
+    if (!editing) {
+      const present = found.filter((d) => d.result === "present").map((d) => d.protocol);
+      setF((cur) => {
+        const added = present.filter((p) => !cur.ticks.includes(p));
+        return { ...cur, ticks: inOrder([...cur.ticks, ...added]), autoTicks: [...cur.autoTicks, ...added] };
+      });
+    }
+    return found;
+  };
+
   const addModel = () => {
     const name = newModel.trim();
     const problem = modelNameProblem(name, models);
     setNewModelError(problem);
     if (problem) return;
-    setModels((cur) => [...cur, { name, vision: false, pdf: false, reasoning: false, context: "", levels: null }]);
+    setModels((cur) => [...cur, { name, vision: false, pdf: false, reasoning: false, context: "", levels: null, ...NEW_MODEL_ROUTE }]);
     setNewModel("");
   };
   /** 同步模型's 添加 and 添加全部: the models not in the list yet, as far as there is room. */
@@ -829,11 +1139,24 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     setRefusal({ code, text });
     // Gone meanwhile: the page goes back to the list, where this form's notice would not be seen.
     if (code === "not_found") dispatch({ type: "toast", text });
-    if (code === "name_taken") focusInvalid(formRef.current);
+    if (code === "name_taken" || code === "key_required") focusInvalid(formRef.current);
   };
 
   const create = async () => {
-    const body = { name: f.name.trim(), protocol: f.protocol, baseUrl: address, apiKey: keyRef.current.value.trim() };
+    let ticks = inOrder(f.ticks);
+    // Nothing ticked: detection decides (pressed before, or now); nothing present stops the save with the next step (§4: nothing is saved as Chat by default).
+    if (ticks.length === 0) {
+      const found = detection ?? (await detect());
+      if (!found) return;
+      ticks = inOrder(found.filter((d) => d.result === "present").map((d) => d.protocol));
+      if (ticks.length === 0) {
+        setDetectStop(found.some((d) => d.result === "key_refused") ? KEY_REFUSED_ON_DETECT : NONE_DETECTED);
+        setInterfacesOpen(true);
+        return;
+      }
+    }
+    const overrides = ticks.filter((p) => ownOf(p) !== null).map((p) => ({ protocol: p, baseUrl: ownOf(p) }));
+    const body = { name: f.name.trim(), baseUrl: address, apiKey: keyRef.current.value.trim(), interfaces: ticks, ...(overrides.length > 0 ? { overrides } : {}) };
     const pending = run("save", () => settled(actions.createProvider(body)), () => "");
     dropKey();
     const res = await pending;
@@ -843,13 +1166,70 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     else onBack(at);
   };
 
+  const closeSync = () => {
+    setSync(null);
+    setSyncError(null);
+    setSyncNotice(null);
+  };
+  /** The provider was saved by 保存 (or by 保存 of its question): back to the list. */
+  const savedOk = () => {
+    dispatch({ type: "toast", text: "供应商已保存" });
+    forgetDraft(draftKey);
+    onBack(at);
+  };
+  /** 同步模型's 完成 was saved: the form holds the list as saved now (a model without a context has the default one there). */
+  const synced = (value, patch) => {
+    if (Array.isArray(value?.models)) setModels(value.models.map(formModel));
+    setPendingRev(null);
+    dispatch({ type: "toast", text: `已保存 ${value?.models?.length ?? patch.models?.length ?? latestModels.current.length} 个模型` });
+    closeSync();
+  };
+  /**
+   * What a save's answer leads to (`kind`: "save", the form's 保存; "sync", 同步模型's 完成; `inDialog`, whether that dialog is
+   * still open to say a refusal). A `route_change` asks its question first, holding the save (`pendingSave`).
+   */
+  const settle = (res, patch, kind, inDialog) => {
+    if (res.ok) return kind === "sync" ? synced(res.value, patch) : savedOk();
+    if (res.error?.code === "busy_here") return undefined;
+    const code = res.error?.error?.code;
+    if (code === "route_change") {
+      pendingSave.current = { patch, kind };
+      setQuestion({ changes: res.error.error.changes ?? [] });
+      if (kind === "sync") closeSync();
+      return undefined;
+    }
+    if (inDialog) {
+      // Read at addresses the provider no longer has: read again, and the owner chooses 完成 again.
+      if (code === "listing_stale") {
+        setSyncNotice(LISTING_RELISTED);
+        setRelist((n) => n + 1);
+        return undefined;
+      }
+      // Gone meanwhile: the page goes back to the list; the reason is said there.
+      if (code === "not_found") return dispatch({ type: "toast", text: refusalText(res.error) });
+      setSyncError(refusalText(res.error));
+      return undefined;
+    }
+    if (code === "key_required") setKeyRequired(true);
+    if (code === "listing_stale") {
+      setPendingRev(null);
+      if ("apiKey" in patch) setKeyCleared(true);
+      setRefusal({ code, text: LISTING_DROPPED });
+      return undefined;
+    }
+    return refused(res.error, "apiKey" in patch);
+  };
+
   const save = async () => {
     const patch = {};
     const name = f.name.trim();
     if (name !== provider.name) patch.name = name;
     if (addressChanged) patch.baseUrl = address;
+    if (ticksChanged) patch.interfaces = inOrder(f.ticks);
+    if (ownChanges.length > 0) patch.overrides = ownChanges.map((p) => ({ protocol: p, baseUrl: ownOf(p) }));
     const list = models.map(wireModel);
     if (listChanged(list, provider.models)) patch.models = list;
+    if (pendingRev !== null) patch.listingRev = pendingRev;
     const apiKey = keyRef.current.value.trim();
     if (apiKey) patch.apiKey = apiKey;
     if (Object.keys(patch).length === 0) {
@@ -861,12 +1241,27 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     }
     const pending = run("save", () => settled(actions.patchProvider(provider.id, patch)), () => "");
     dropKey();
-    clearTest();
-    const res = await pending;
-    if (!res.ok) return refused(res.error, Boolean(apiKey));
-    dispatch({ type: "toast", text: "供应商已保存" });
-    forgetDraft(draftKey);
-    onBack(at);
+    clearTests();
+    settle(await pending, patch, "save", false);
+  };
+
+  /** The question's 保存: the held save again, with `confirm`. */
+  const confirmQuestion = async () => {
+    const held = pendingSave.current;
+    if (!held) return;
+    const res = await run("confirm", () => settled(actions.patchProvider(provider.id, { ...held.patch, confirm: true })), () => "");
+    if (!res.ok && res.error?.code === "busy_here") return;
+    pendingSave.current = null;
+    setQuestion(null);
+    settle(res, held.patch, held.kind, false);
+  };
+  /** The question's 取消: nothing is saved; a key it held is not kept (the field asks for it again), a listing waits for 保存. */
+  const cancelQuestion = () => {
+    const held = pendingSave.current;
+    pendingSave.current = null;
+    setQuestion(null);
+    if (held && "apiKey" in held.patch) setKeyCleared(true);
+    if (held && held.patch.listingRev !== undefined) setPendingRev(held.patch.listingRev);
   };
 
   const submit = async (event) => {
@@ -875,9 +1270,10 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     setTouched(true);
     setRefusal(null);
     if (invalid) {
-      // A model whose context is wrong shows its 高级, so the field can be seen and focused.
+      // A model whose context is wrong shows its 高级, and an interface whose own address is wrong its row, so the field can be seen and focused.
       const wrong = models.filter((m) => contextErrors[m.name]).map((m) => m.name);
       if (wrong.length > 0) setOpen((cur) => new Set([...cur, ...wrong]));
+      if (Object.values(ownErrors).some(Boolean)) setInterfacesOpen(true);
       focusInvalid(formRef.current);
       return;
     }
@@ -887,34 +1283,28 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
 
   const openSync = () => {
     setSyncError(null);
+    setSyncNotice(null);
     setSync({ dirtyBefore: listChanged(latestModels.current.map(wireModel), provider.models) });
   };
-  const closeSync = () => {
-    setSync(null);
-    setSyncError(null);
-  };
   /**
-   * 完成: what the dialog changed is in the form's list. With nothing else unsaved in the form (name, address, key, a
-   * model list already changed before the dialog opened), that list is saved at once; otherwise it waits for 保存.
+   * 完成 (`rev`: the revision of the listing shown, null when none was read): what the dialog changed is in the form's list. With
+   * nothing else unsaved in the form (name, addresses, key, a model list already changed before the dialog opened), that list is
+   * saved at once with the listing applied (design §5: the listing's sources reach the saved models even when none was added);
+   * otherwise both wait for 保存.
    */
-  const finishSync = async () => {
+  const finishSync = async (rev) => {
     const list = latestModels.current.map(wireModel);
     const changed = listChanged(list, provider.models);
     const otherChanges = sync.dirtyBefore || f.name.trim() !== provider.name || unsaved || keyCleared;
-    if (!changed || otherChanges) return closeSync();
-    setSyncError(null);
-    const res = await run("sync", () => settled(actions.patchProvider(provider.id, { models: list })), () => "");
-    if (!res.ok) {
-      if (res.error?.code === "busy_here") return;
-      // Gone meanwhile: the page goes back to the list; the reason is said there.
-      if (res.error?.error?.code === "not_found") return dispatch({ type: "toast", text: refusalText(res.error) });
-      setSyncError(refusalText(res.error));
-      return;
+    if (otherChanges) {
+      if (rev !== null) setPendingRev(rev);
+      return closeSync();
     }
-    // The form holds the list as saved now (a model without a context has the default one there).
-    if (Array.isArray(res.value?.models)) setModels(res.value.models.map(formModel));
-    dispatch({ type: "toast", text: `已保存 ${res.value?.models?.length ?? list.length} 个模型` });
-    closeSync();
+    if (!changed && rev === null) return closeSync();
+    setSyncError(null);
+    const patch = { ...(changed ? { models: list } : {}), ...(rev !== null ? { listingRev: rev } : {}) };
+    const res = await run("sync", () => settled(actions.patchProvider(provider.id, patch)), () => "");
+    return settle(res, patch, "sync", true);
   };
 
   const syncButton = (
@@ -928,6 +1318,9 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     event.preventDefault();
     addModel();
   };
+
+  const ticked = inOrder(f.ticks);
+  const detectionLine = detection?.map((d) => `${protocolLabel(d.protocol)} ${DETECTION_WORDS[d.result]}`).join(" · ");
 
   return (
     <section className="page" aria-label={editing ? "编辑模型供应商" : "添加模型供应商"}>
@@ -945,31 +1338,9 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
         <Field label="名称" hint="只给你自己看，用来区分不同的供应商。" error={nameError}>
           <input value={f.name} onChange={set("name")} autoComplete="off" placeholder="例如：我的 OpenAI" />
         </Field>
-        {editing ? (
-          <div className="field">
-            <span className="field-label">接口类型</span>
-            <p className="readonly"><Lock size={14} aria-hidden="true" /> {protocolLabel(provider.protocol)}（创建后不可修改）</p>
-          </div>
-        ) : (
-          <Field label="接口类型" hint="供应商的接口和哪一种一样，就选哪一种。创建后不可修改。">
-            <select value={f.protocol} onChange={set("protocol")}>
-              {PROTOCOLS.map(([id, label]) => (
-                <option key={id} value={id}>{label}</option>
-              ))}
-            </select>
-          </Field>
-        )}
-        <Field label="接口地址" hint={`需要以 https:// 开头，例如 ${EXAMPLE_ADDRESS[editing ? provider.protocol : f.protocol] ?? EXAMPLE_ADDRESS.openai_chat}`} error={shown("baseUrl")}>
-          <input value={f.baseUrl} onChange={set("baseUrl")} autoComplete="off" autoCapitalize="none" spellCheck={false} inputMode="url" placeholder={EXAMPLE_ADDRESS[f.protocol]} />
+        <Field label="地址" hint={ADDRESS_HINT} error={shown("baseUrl")}>
+          <input value={f.baseUrl} onChange={set("baseUrl")} autoComplete="off" autoCapitalize="none" spellCheck={false} inputMode="url" placeholder="https://api.example.com/v1" />
         </Field>
-        <div className="address-preview">
-          {requestUrl && (
-            <p className="field-hint" style={{ overflowWrap: "anywhere" }}>
-              实际请求地址：{requestUrl}
-            </p>
-          )}
-          <p className="muted">{AS_TYPED_HINT}</p>
-        </div>
         <Field label="密钥" hint={keyHint} error={shown("key")}>
           <input ref={keyRef} type="password" defaultValue={draft?.keyText ?? ""} onChange={onKey} autoComplete="new-password" autoCapitalize="none" spellCheck={false} />
         </Field>
@@ -978,16 +1349,48 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
             <Btn small onClick={keepSavedKey}>保留原密钥</Btn>
           </div>
         )}
-        {editing && (
-          <div className="field">
-            <div className="member-actions">
-              <Btn small disabled={busy !== null || unsaved} reason="新的接口地址或密钥还没保存" onClick={test}>
-                {busy === "test" ? "测试中…" : "测试连接"}
-              </Btn>
-            </div>
-            <TestResult result={testResult} />
+        <div className="field">
+          <div className="member-actions">
+            <Btn small disabled={busy !== null} onClick={() => detect()}>
+              {busy === "detect" ? "检测中…" : "检测接口"}
+            </Btn>
           </div>
-        )}
+          {detectionLine && (
+            <p className="field-hint detect-line" role="status" style={{ overflowWrap: "anywhere" }}>
+              {detectionLine}
+            </p>
+          )}
+          {detectStop && <p className="field-msg" role="alert">{detectStop}</p>}
+        </div>
+        <div className="field">
+          <Btn small variant="text" aria-expanded={interfacesOpen} aria-controls={interfacesOpen ? interfacesId : undefined} onClick={() => setInterfacesOpen(!interfacesOpen)}>
+            各接口地址
+            {ticked.length > 0 && <span className="muted"> {ticked.map(protocolLabel).join("、")}</span>}
+            <ChevronDown size={14} aria-hidden="true" style={interfacesOpen ? { transform: "rotate(180deg)" } : undefined} />
+          </Btn>
+          {interfacesOpen && (
+            <ul id={interfacesId} className="member-rows" aria-label="各接口地址">
+              {ENDPOINT_ORDER.map((p) => (
+                <InterfaceRow
+                  key={p}
+                  protocol={p}
+                  ticked={f.ticks.includes(p)}
+                  last={f.ticks.length === 1 && f.ticks[0] === p}
+                  own={f.own[p]}
+                  ownError={touched ? (ownErrors[p] ?? "") : ""}
+                  address={rowAddress(p)}
+                  detected={detection?.find((d) => d.protocol === p)?.result ?? null}
+                  test={editing && savedTicks.includes(p) ? { providerId: provider.id, model: testModelFor(p), run, busy, disabled: unsaved } : null}
+                  stamp={testStamp}
+                  onTick={() => toggleTick(p)}
+                  onOpenOwn={() => openOwn(p)}
+                  onOwn={(value) => typeOwn(p, value)}
+                  onClearOwn={() => clearOwn(p)}
+                />
+              ))}
+            </ul>
+          )}
+        </div>
 
         {!editing && <p className="muted">{CREATE_MODELS_HINT}</p>}
         {editing && (
@@ -1008,6 +1411,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
                     open={open.has(m.name)}
                     error={touched ? contextErrors[m.name] : ""}
                     defaults={defaults}
+                    interfaces={ticked}
                     onToggle={() => toggle(m.name)}
                     onChange={(next) => changeModel(m.name, next)}
                     onRemove={() => removeModel(m.name)}
@@ -1028,7 +1432,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
         )}
 
         <Notice tone="info">{PRIVACY_TEXT}</Notice>
-        {refusal && refusal.code !== "name_taken" && <Notice tone="warn">{refusal.text}</Notice>}
+        {refusal && refusal.code !== "name_taken" && refusal.code !== "key_required" && <Notice tone="warn">{refusal.text}</Notice>}
         <div className="form-actions">
           <Btn onClick={cancel}>取消</Btn>
           <Btn variant="primary" type="submit" disabled={busy !== null}>
@@ -1046,8 +1450,11 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
           onClose={closeSync}
           saving={busy === "sync"}
           saveError={syncError}
+          relist={relist}
+          notice={syncNotice}
         />
       )}
+      {question && <RouteChangeModal changes={question.changes} saving={busy === "confirm"} onConfirm={confirmQuestion} onCancel={cancelQuestion} />}
     </section>
   );
 }
