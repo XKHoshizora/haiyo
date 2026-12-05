@@ -302,8 +302,8 @@ describe("R2 (D6): one snapshot, errand_basis, the checks outside the transactio
     expect(await r.worker.runOnce()).toBe(true);
     const e = (await readErrand(db, st.errand.id))!;
     expect([e.state, e.endReason, e.endCause]).toEqual(["ended", "unavailable", "judge"]);
-    const lines = (await db.query<{ code: string }>("select code from errand_deliveries where errand_id = $1 and kind = 'line'", [st.errand.id])).rows.map((l) => l.code);
-    expect(lines).toEqual(["privacy_spent", "peer_stopped"]); // (I3 step 4: B is told the thread stopped — never A's reason)
+    const lines = (await db.query<{ code: string }>("select code from errand_deliveries where errand_id = $1 and kind = 'line' order by code", [st.errand.id])).rows.map((l) => l.code);
+    expect(lines).toEqual(["peer_stopped", "privacy_spent"]); // (I3 step 4: B is told the thread stopped — never A's reason)
   });
 
   test("I3 step 6 (§5): A's pots do not cover the step and a final page → no call; the thread stops, A is told points_self, B peer_stopped", async () => {

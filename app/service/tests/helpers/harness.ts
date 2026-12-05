@@ -322,6 +322,14 @@ export function useApp(
 
   afterAll(async () => {
     await instance?.close();
+    // The database is emptied BEFORE each test, so a file's last test leaves its rows to the next file. An errand to a person, a tagged
+    // message or a held supplement makes 086's and 087's Down refuse — a migration test that rolls back in its beforeAll would be refused
+    // by rows that are none of its business (seen in the cloud's shards, 2026-12-06). A file that leaves such rows empties the errands
+    // (and what hangs on them) as it goes. One cheap look for every file; a schema below 086 has no such column: nothing to do.
+    await database
+      ?.query("select exists (select 1 from errands where target_id = target_owner_id) or exists (select 1 from messages where errand_reply_of is not null) as found")
+      .then((r) => (r.rows[0]?.found === true ? database!.query("truncate errands cascade") : undefined))
+      .catch(() => undefined);
     await database?.close();
     for (const [name, value] of previous) {
       if (value === undefined) delete process.env[name];
