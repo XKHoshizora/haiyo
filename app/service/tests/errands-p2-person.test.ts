@@ -387,10 +387,18 @@ describe("the opening's post to a person", () => {
     expect(await count("errand_owed where errand_id = $1 and side = 'target'", [id])).toBe(0);
   });
 
-  test("a person owes nothing: a target final asked for is not written", async () => {
+  test("a person owes nothing: a target final asked for is not written (on a final-eligible row: ended, with an end_seq)", async () => {
+    // P2 fix round 1, E (review 16): the row is one an Agent's target final WOULD be written for — ended, its endpoint frozen — so that
+    // removing the person guard fails this test. The control: the same row with its target an Agent owes it.
     const open = await personErrand({ state: "open" });
+    await db.query("update errands set state = 'ended', end_reason = 'unavailable', end_cause = 'unreachable', end_side = 'target', ended_at = now(), end_seq = 1 where id = $1", [open.id]);
     expect(await db.tx((t: Tx) => oweFinal(t, open.id, "target"))).toBe(false);
     expect(await count("errand_owed where errand_id = $1 and side = 'target'", [open.id])).toBe(0);
+    const b = await signUp(app, "bob");
+    await befriend(app, a, b);
+    const control = await seedErrand(app, { a, b, state: "open" });
+    await db.query("update errands set state = 'ended', end_reason = 'unavailable', end_side = 'target', ended_at = now(), end_seq = 1 where id = $1", [control.errand.id]);
+    expect(await db.tx((t: Tx) => oweFinal(t, control.errand.id, "target"))).toBe(true);
   });
 });
 
@@ -499,7 +507,9 @@ describe("the wire", () => {
     expect((card.target as { kind: string }).kind).toBe("agent");
     const sync = (await api(app, a, "GET", "/api/sync")).json as { conversations: Array<{ id: string; errand?: Record<string, unknown> }> };
     const thread = sync.conversations.find((c) => c.id === s.s)!.errand!;
-    expect(Object.keys(thread).sort()).toEqual(["id", "state", "initiatorId", "targetId", "nextSide", "idle", "listening", "consulting"].sort());
+    // P2 fix round 1, E (review 16): the VALUES, each id on its own key (an initiator and target swapped fails), not the key set alone.
+    expect(thread).toEqual({ id: s.errand.id, state: "open", initiatorId: s.x, targetId: s.y, nextSide: null, idle: false, listening: false, consulting: null });
+    expect(s.x).not.toBe(s.y);
   });
 
   test("sync's errand on S of a person errand: targetKind, ownerId, ownerName, agentName, expiresAt (the post + the lifetime), consulting — to A and to P", async () => {
