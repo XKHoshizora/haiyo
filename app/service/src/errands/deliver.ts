@@ -12,7 +12,7 @@ import { personReachSql } from "./person-reach.ts";
 import { discoverableSql } from "../social/reach.ts";
 import { BUILT, type Built } from "./basis.ts";
 import { guardHit } from "./guard.ts";
-import { lockErrand, oweFinal, personSql, takeOwed } from "./store.ts";
+import { lockErrand, oweFinal, personReplied, personSql, takeOwed } from "./store.ts";
 import { withoutLinksAndCalls } from "./text.ts";
 import type { DeliveryKind, EndCause, EndReason, ErrandCardM2, ErrandState, Fuse, LineCode, ReceivedCardM2, ReportKind, Side, VaultCardWire as FrozenVaultCardWire } from "./types.ts";
 
@@ -70,6 +70,8 @@ const ENDING: ReadonlySet<string> = new Set<LineCode>([
   "unreachable",
   // An errand to a person (P3, N10): the person pressed 不回答.
   "declined_by_person",
+  // An errand to a person (P5, N10): no reply within the card's lifetime.
+  "no_reply",
 ]);
 
 /**
@@ -686,13 +688,14 @@ export type TargetLineCode = "provisional_b" | "fuse_turns" | "fuse_hours" | "do
  * A, who reads A's own line; B's card is never delivered there, opening.ts). True iff written; written, `bumpCard` in the same transaction
  * (fix round 2, #3). One statement (and `bumpCard`'s when written) — none, writing nothing, until
  * milestone 2's wire is built (`m2Wire(built)`; fix round 1, finding 5: a caller on a path milestone 1 also runs, End's, changes nothing).
+ * Never for an errand to a person (P5: its target owner is the person, who is told nothing; store.ts `personSql`).
  */
 export async function addTargetLine(t: Tx, errandId: string, code: TargetLineCode, built: Built = BUILT): Promise<boolean> {
   if (!m2Wire(built)) return false;
   const { rowCount } = await t.query(
     `insert into errand_deliveries (errand_id, owner_id, agent_id, kind, code, n)
      select e.id, e.target_owner_id, e.target_id, 'line', $2, 0 from errands e
-      where e.id = $1 and e.opened_at is not null and e.target_owner_id <> e.owner_id
+      where e.id = $1 and e.opened_at is not null and e.target_owner_id <> e.owner_id and not ${personSql("e")}
      on conflict (errand_id, owner_id, kind, code, n) do nothing`,
     [errandId, code],
   );
@@ -739,19 +742,25 @@ export async function addAsksYou(t: Tx, errandId: string, seq: number, built: Bu
  * (`CLOSING_HELD`): the obligation is in the same commit as the line, so no delivery can see one without the other. True iff the errand
  * opened and the obligations were written. The caller holds the errand's row (End: S → both Agents → the errand). None of its statements
  * — nothing written, false — until `m2Wire(built)`: as shipped End is milestone 1's.
+ * An errand to a person (P5; N1, N10): no second owner — no target final, no B's line — and X's final only once the person replied.
  */
 export async function closeOpenedErrand(t: Tx, errandId: string, o: { line: TargetLineCode | null; built?: Built }): Promise<boolean> {
   const built = o.built ?? BUILT;
   if (!m2Wire(built)) return false;
   // (An errand to a person, migration 086: its target owner is the person — no second owner's final or line, N1. Read as store.ts
   // `personSql`, target_id = target_owner_id, so that this runs on a schema before 086 too.)
-  const { rows } = await t.query<{ two: boolean }>("select target_owner_id <> owner_id and target_id <> target_owner_id as two from errands where id = $1 and opened_at is not null", [errandId]);
+  const { rows } = await t.query<{ two: boolean; person: boolean }>(
+    `select target_owner_id <> owner_id and target_id <> target_owner_id as two, ${personSql()} as person from errands where id = $1 and opened_at is not null`,
+    [errandId],
+  );
   const e = rows[0];
   if (!e) return false;
   // S5 K2 (S4 re-review #7): the statement that ended or settled the errand (store.ts `endErrand` / `settleErrand`) raised the card version
   // in this transaction: B's line and the closing mark the push without raising it again — one raise a commit.
   await versionRaised(t, errandId);
-  await oweFinal(t, errandId, "initiator");
+  // P5 (N10): an errand to a person owes X's final only when the person replied — with no reply there is nothing to summarise, and A
+  // reads the ending's line alone (store.ts `personReplied`, asked only of a person errand: its column is 086's).
+  if (!e.person || (await personReplied(t, errandId))) await oweFinal(t, errandId, "initiator");
   if (e.two) {
     await oweFinal(t, errandId, "target");
     if (o.line !== null) await addTargetLine(t, errandId, o.line, built);
