@@ -1540,9 +1540,16 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
           {detectStop && <p className="field-msg" role="alert">{detectStop}</p>}
         </div>
         <div className="field">
-          <Btn small variant="text" aria-expanded={interfacesOpen} aria-controls={interfacesOpen ? interfacesId : undefined} onClick={() => setInterfacesOpen(!interfacesOpen)}>
+          <Btn
+            small
+            variant="text"
+            className="interfaces-toggle"
+            aria-expanded={interfacesOpen}
+            aria-controls={interfacesOpen ? interfacesId : undefined}
+            onClick={() => setInterfacesOpen(!interfacesOpen)}
+          >
             各接口地址
-            {ticked.length > 0 && <span className="muted"> {ticked.map(protocolLabel).join("、")}</span>}
+            {ticked.length > 0 && <span className="muted interfaces-summary"> {ticked.map(protocolLabel).join("、")}</span>}
             <ChevronDown size={14} aria-hidden="true" style={interfacesOpen ? { transform: "rotate(180deg)" } : undefined} />
           </Btn>
           {interfacesOpen && (

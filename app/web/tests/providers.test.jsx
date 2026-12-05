@@ -9,6 +9,7 @@ import { AG1, AG2, MODELS, P1, apiError, deferred, providerOf, syncOf } from "./
 import { click, dialog, flush, inMain, installBrowser, mainText, openApp, toastText } from "./harness.jsx";
 import { derivedAddress, rootAddress, storedBaseUrl } from "../src/pages/Providers.jsx";
 import { draftKeys, peekDraft } from "../src/data/drafts.js";
+import { effective, rulesFor, stylesheet } from "./css-rules.js";
 
 beforeEach(() => installBrowser());
 afterEach(() => {
@@ -2746,6 +2747,27 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
       await flush();
       expect(dialog()).toBeNull();
       expect(toastText()).toBe("供应商已保存");
+    });
+
+    it("12. at 375 px: the folded summary with four names wraps inside the form; each row (box, name, address, 填写 / 清除, 测试) wraps rather than going sideways", async () => {
+      const RULES = stylesheet();
+      const all = [ep("openai_chat"), ep("openai_responses"), ep("anthropic", "https://a-much-longer-host-name.example/some/long/path/v1", true), ep("gemini")];
+      await openEdit(relayOf({ endpoints: all }));
+      const toggle = interfacesButton();
+      const summary = toggle.querySelector(".interfaces-summary");
+      expect(summary.textContent).toBe(" OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、Gemini API");
+      // A button keeps its text on one line at a fixed height (.btn, .btn-sm): this one may wrap and grow, no wider than the form.
+      const on = (el, property) => effective(RULES, [...el.classList], property);
+      expect([on(toggle, "white-space"), on(toggle, "height"), on(toggle, "max-width"), on(toggle, "flex-wrap")]).toEqual(["normal", "auto", "100%", "wrap"]);
+      expect([on(summary, "overflow-wrap"), on(summary, "min-width")]).toEqual(["anywhere", "0"]);
+      await openInterfaces();
+      expect(rulesFor(RULES, ".member-rows li", null).some((r) => r.decl["flex-wrap"] === "wrap")).toBe(true);
+      for (const li of interfaceList().querySelectorAll(":scope > li")) {
+        expect(on(li.querySelector(".member-body"), "min-width")).toBe("min(180px, 100%)");
+        expect(on(li.querySelector(".member-body"), "overflow-wrap")).toBe("anywhere");
+        expect(on(li.querySelector(".member-actions"), "flex-wrap")).toBe("wrap");
+      }
+      expect(interfaceRow("Anthropic Messages").querySelector(".interface-address").style.overflowWrap).toBe("anywhere");
     });
 
     it("4. a key brought back by Back and Forward is in the field only; the question's 取消 drops it everywhere: the field, the page, the draft", async () => {

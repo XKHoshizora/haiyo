@@ -976,6 +976,9 @@ form.page-body .member-rows { max-width: var(--field-w); }
   .member-rows li:has(.model-panel) { flex-wrap: wrap; }
   .member-rows li:has(.model-panel) > .member-body { flex: 1 1 100%; }
 }
+/* The provider form's 各接口地址 toggle: folded, it names up to four interfaces, and wraps inside the form (a button keeps one line at a fixed height otherwise). */
+.btn.interfaces-toggle { height: auto; min-height: 30px; padding-top: 5px; padding-bottom: 5px; max-width: 100%; white-space: normal; flex-wrap: wrap; justify-content: flex-start; text-align: start; }
+.interfaces-summary { min-width: 0; overflow-wrap: anywhere; }
 /* A row of actions under a field (帮我起草 and the persona's count, 测试连接): what sits beside a button is centred on it. */
 .field > .member-actions { align-items: center; }
 .kv { border-top: 1px solid var(--line); margin: 8px 0; }
