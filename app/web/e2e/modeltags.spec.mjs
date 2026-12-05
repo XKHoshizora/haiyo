@@ -172,6 +172,7 @@ async function expectRowsFit(page, list) {
       return {
         label: o.getAttribute("aria-label"),
         rowHeight: box.height,
+        reasoned: o.classList.contains("with-reason"),
         inside: marks ? marks.right <= box.right + 0.5 && marks.left >= box.left : true,
         chipHeights: chips.map((c) => Math.round(c.height)),
         spill,
@@ -185,7 +186,8 @@ async function expectRowsFit(page, list) {
   );
   for (const r of rows) {
     expect(r.inside, `${r.label}: marks inside the row`).toBe(true);
-    expect(r.rowHeight, `${r.label}: one line`).toBeLessThanOrEqual(46);
+    // (A row that cannot be chosen says why on a line of its own under the name, which may wrap: provider interfaces, T6a.)
+    if (!r.reasoned) expect(r.rowHeight, `${r.label}: one line`).toBeLessThanOrEqual(46);
     expect(new Set(r.chipHeights).size, `${r.label}: chips on one line`).toBeLessThanOrEqual(1);
     expect(r.spill, `${r.label}: every word exactly fills its chip`).toBe(false);
     expect(r.floor, `${r.label}: at least the first six characters of the name are left`).toBe(true);

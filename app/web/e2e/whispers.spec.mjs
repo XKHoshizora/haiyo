@@ -299,7 +299,7 @@ test("a provider that rejects tools: the reply arrives all the same, the owner i
   await expect
     .poll(async () => {
       const list = await (await ann.request.get("/api/providers")).json();
-      return list.providers.find((p) => p.id === provider.id)?.models.find((m) => m.name === modelName)?.tools;
+      return list.providers.find((p) => p.id === provider.id)?.models.find((m) => m.name === modelName)?.learnedTools;
     })
     .toBe(false);
   await modelStub.reply(`好的。${tag}`);
