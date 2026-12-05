@@ -1963,7 +1963,9 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
     });
 
     it("nothing present: nothing is saved, the page says the next step and opens 各接口地址; ticked by hand, it saves without asking again", async () => {
-      const app = await start();
+      // (Each interface asked and answering 400, the measured refusal: not detected.)
+      const answered = { detected: NOTHING_DETECTED.detected.map((d) => ({ ...d, upstreamStatus: "400" })) };
+      const app = await start({ detectInterfaces: vi.fn(async () => structuredClone(answered)) });
       await click(inMain().getByRole("button", { name: "保存并选择模型" }));
       expect(app.api.detectInterfaces).toHaveBeenCalledTimes(1);
       expect(app.api.createProvider).not.toHaveBeenCalled();
@@ -2686,6 +2688,38 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
       expect(within(modelRow("deepseek-chat")).getByLabelText("会用工具（查聊天记录、看文件）").checked).toBe(true);
       await save();
       expect(app.api.patchProvider.mock.calls[0][1].models[0]).toEqual({ name: "deepseek-chat", vision: false, pdf: false, reasoning: false, contextTokens: 64000, tools: true });
+    });
+
+    describe("11. detection says the next step, never 稍后 on a refusal", () => {
+      const silent = NOTHING_DETECTED;
+      const NO_ANSWER = "供应商没有回答检测，可能是地址或密钥不对。请检查地址和密钥；确认无误后，可以在“各接口地址”里手动勾选供应商提供的接口。";
+
+      it("editing, a saved key that cannot be opened: enter the key again", async () => {
+        const detectProviderInterfaces = vi.fn(async () => {
+          throw apiError(502, "provider_rejected");
+        });
+        await openEdit(relayOf(), { detectProviderInterfaces });
+        await click(inMain().getByRole("button", { name: "检测接口" }));
+        const said = inMain().getByRole("alert").textContent;
+        expect(said).toBe("已保存的密钥无法再使用，这次没有检测。请在“密钥”里重新填写密钥，再点“检测接口”。");
+        expect(said).not.toContain("稍后");
+      });
+
+      it("no interface answered at all (no status anywhere: the list could not be read): said as that, with the next step, not as four plain 未检测到", async () => {
+        const app = await startAdding({ detectInterfaces: vi.fn(async () => structuredClone(silent)) });
+        await click(inMain().getByRole("button", { name: "检测接口" }));
+        expect(inMain().getByRole("alert").textContent).toBe(NO_ANSWER);
+        await saveNew();
+        expect(app.api.createProvider).not.toHaveBeenCalled();
+        expect(inMain().getByRole("alert").textContent).toBe(NO_ANSWER);
+      });
+
+      it("a blocked address, with nothing present: the save stops on the address", async () => {
+        const app = await startAdding({ detectInterfaces: vi.fn(async () => detected("blocked", "blocked", "blocked", "blocked")) });
+        await saveNew();
+        expect(app.api.createProvider).not.toHaveBeenCalled();
+        expect(inMain().getByRole("alert").textContent).toBe("检测时这个地址被阻止了：需要是公网上的 https 地址。请检查地址，再保存。");
+      });
     });
 
     it("4. a key brought back by Back and Forward is in the field only; the question's 取消 drops it everywhere: the field, the page, the draft", async () => {

@@ -132,6 +132,25 @@ const ADDRESS_HINT = "https:// 开头；末尾加 # 表示原样使用";
 const NONE_DETECTED = "没有检测到可用的接口。请在“各接口地址”里勾选供应商提供的接口，再保存。";
 /** The same when the provider refused the key on every interface it was asked on. */
 const KEY_REFUSED_ON_DETECT = "供应商拒绝了这个密钥。请检查密钥是否填对，再保存。";
+/** The same when an address was refused before anything was sent (the guard: not a public https address). */
+const BLOCKED_ON_DETECT = "检测时这个地址被阻止了：需要是公网上的 https 地址。请检查地址，再保存。";
+/**
+ * Detection where no interface gave any answer (no status anywhere: the list it picks its models from could not be read, or no
+ * request went out). The service does not say why, so this claims no more than that.
+ */
+const NO_ANSWER_ON_DETECT = "供应商没有回答检测，可能是地址或密钥不对。请检查地址和密钥；确认无误后，可以在“各接口地址”里手动勾选供应商提供的接口。";
+/** Detection with the saved key, which the service cannot open (`provider_rejected` before anything was sent). */
+const DETECT_KEY_UNUSABLE = "已保存的密钥无法再使用，这次没有检测。请在“密钥”里重新填写密钥，再点“检测接口”。";
+/**
+ * Why a detection with nothing present found nothing, as the next step: a refused key, a blocked address, no answer at all, or
+ * answers that were none of the four (`NONE_DETECTED`).
+ */
+function detectionStop(found) {
+  if (found.some((d) => d.result === "key_refused")) return KEY_REFUSED_ON_DETECT;
+  if (found.some((d) => d.result === "blocked")) return BLOCKED_ON_DETECT;
+  if (found.every((d) => d.result === "not_detected" && d.upstreamStatus === undefined)) return NO_ANSWER_ON_DETECT;
+  return NONE_DETECTED;
+}
 /** Under the last ticked interface, whose box cannot be unticked. */
 const LAST_TICK = "至少保留一个接口。";
 /** In the 同步模型 dialog, a list read while the addresses changed (409 `listing_stale`): it was read again. */
@@ -1211,10 +1230,13 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
       }
     }
     if (!res.ok) {
-      if (res.error?.code !== "busy_here") setDetectStop(refusalText(res.error));
+      if (res.error?.code !== "busy_here") setDetectStop(res.error?.error?.code === "provider_rejected" ? DETECT_KEY_UNUSABLE : refusalText(res.error));
       return null;
     }
-    return res.value?.detected ?? [];
+    const found = res.value?.detected ?? [];
+    // Adding, and nothing answered at all: said now (a refused key or address reads in the line's own words).
+    if (!editing && found.length > 0 && detectionStop(found) === NO_ANSWER_ON_DETECT) setDetectStop(NO_ANSWER_ON_DETECT);
+    return found;
   };
 
   const addModel = () => {
@@ -1298,7 +1320,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     }
     if (ticks.length === 0) {
       // (Detection refused: its own sentence is already shown.)
-      if (found) setDetectStop(found.some((d) => d.result === "key_refused") ? KEY_REFUSED_ON_DETECT : NONE_DETECTED);
+      if (found) setDetectStop(detectionStop(found));
       setInterfacesOpen(true);
       return;
     }
