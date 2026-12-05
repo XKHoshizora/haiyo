@@ -2,6 +2,7 @@
 import { isPast } from "../data/deadline.js";
 import { ME } from "../data/identities.js";
 import { nameOf } from "./selectors.js";
+import { questionIsOpen } from "./questionOpen.js";
 import { BANNER_DONE, BANNER_DONE_LISTENING, BANNER_ENDED, BANNER_IDLE, BANNER_OPEN, bannerTurn, headerMine, headerTwoOwners } from "../data/errandCopy.js";
 
 const FROM_ME = `${ME}|`;
@@ -184,6 +185,8 @@ export function errandBanner(state, conv) {
  * owner is told anything); ended, ended. P is a person: no turn of theirs is ever said as 「正在回复…」.
  */
 function personBanner(state, errand) {
+  // (Open as the question card and P's composer read it — the one rule, state/questionOpen.js: at its expiry all three change together.)
+  if (errand.state === "open" && !questionIsOpen(errand, errand.id, null)) return { text: BANNER_ENDED, end: false };
   if (errand.state === "open") {
     if (errand.consulting) return { text: BANNER_IDLE, end: true };
     if (errand.nextSide === "initiator" && errand.initiatorId) return { text: bannerTurn(nameOf(state, errand.initiatorId)), end: true };

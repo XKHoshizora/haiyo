@@ -185,15 +185,22 @@ export const questionLead = (n) => `${n.x} 替 ${n.a} 来问`;
 export const questionSees = (n) => `${n.a} 看得到这里的对话`;
 /** The same card as A reads it in S (an observer). */
 export const questionHeadOwner = (n) => `${n.x} 替你问 ${n.y}`;
-/** While the card is open, how long P can still answer (rounded up, as a request's 「… 内有效」). `ms`: what is left. */
+/** While the card is open, how long P can still answer — rounded DOWN (49 hours left: 2 天), never a promise past its end. `ms`: what is left. */
 export function answerWithin(ms) {
   const hour = 3600_000;
-  if (ms > 48 * hour) return `${Math.ceil(ms / (24 * hour))} 天内可以回答`;
-  if (ms > hour) return `${Math.ceil(ms / hour)} 小时内可以回答`;
-  return `${Math.max(1, Math.ceil(ms / 60_000))} 分钟内可以回答`;
+  if (ms >= 48 * hour) return `${Math.floor(ms / (24 * hour))} 天内可以回答`;
+  if (ms >= hour) return `${Math.floor(ms / hour)} 小时内可以回答`;
+  return `${Math.max(1, Math.floor(ms / 60_000))} 分钟内可以回答`;
 }
-/** P's one-tap way out (R2-9): the card closes, A reads 「{P} 没有回答。」. */
+/** P's one-tap way out (R2-9): the card closes at once, with 撤销 for a few seconds; then A reads 「{P} 没有回答。」. */
 export const DECLINE = "不回答";
+/** The card while that 不回答 can still be taken back, and the way back. */
+export const DECLINED_HERE = "已选择不回答";
+export const UNDO_DECLINE = "撤销";
+/** On an open card whose chip is not on: the chip goes on for it (R2-1). */
+export const REPLY_THIS = "回复这个问题";
+/** A's card's second line for a friend: the handle in visible text, then 好友. */
+export const personWhose = (n) => (n.yHandle ? `@${n.yHandle} · ${PERSON_WHOSE}` : PERSON_WHOSE);
 /** A closed card (answered and settled, declined, expired, ended by A, unreachable) and a reply refused `errand_closed` (R2-1). */
 export const QUESTION_ENDED = "这个问题已经结束";
 /** The composer's chip while the card is open (R2-1), and its × (by name, for a screen reader). */

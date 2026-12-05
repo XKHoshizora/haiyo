@@ -90,11 +90,17 @@ describe("errandCopy", () => {
     expect(copy.cardTitlePerson({ ...n, yHandle: "" })).toBe("托办 · 小周");
     const H = 3600_000;
     expect(copy.answerWithin(72 * H)).toBe("3 天内可以回答");
-    expect(copy.answerWithin(49 * H)).toBe("3 天内可以回答");
-    expect(copy.answerWithin(48 * H)).toBe("48 小时内可以回答");
-    expect(copy.answerWithin(H + 1)).toBe("2 小时内可以回答");
-    expect(copy.answerWithin(H)).toBe("60 分钟内可以回答");
+    // (Rounded DOWN, fix round 1 item 7: never a promise past the end — 49 hours left is 2 days.)
+    expect(copy.answerWithin(49 * H)).toBe("2 天内可以回答");
+    expect(copy.answerWithin(48 * H)).toBe("2 天内可以回答");
+    expect(copy.answerWithin(48 * H - 1)).toBe("47 小时内可以回答");
+    expect(copy.answerWithin(H + 1)).toBe("1 小时内可以回答");
+    expect(copy.answerWithin(H)).toBe("1 小时内可以回答");
+    expect(copy.answerWithin(H - 1)).toBe("59 分钟内可以回答");
     expect(copy.answerWithin(1)).toBe("1 分钟内可以回答");
+    expect(copy.personWhose({ yHandle: "ann" })).toBe("@ann · 好友");
+    expect(copy.personWhose({ yHandle: "" })).toBe("好友");
+    expect([copy.DECLINED_HERE, copy.UNDO_DECLINE, copy.REPLY_THIS]).toEqual(["已选择不回答", "撤销", "回复这个问题"]);
   });
 
   test("the small functions put the names where the plan's table has them", () => {

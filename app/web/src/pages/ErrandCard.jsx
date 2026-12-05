@@ -15,7 +15,6 @@ import {
   NEVER_SAY,
   NOTE_GROUPS,
   NOT_THIS_TIME,
-  PERSON_WHOSE,
   SEND_NOW,
   VAULT_NOT_SAID,
   VIEW_THREAD,
@@ -25,6 +24,7 @@ import {
   cardTo,
   cardWhose,
   draftingLine,
+  personWhose,
   firstErrandText,
   holdingLine,
   lineText,
@@ -378,7 +378,9 @@ export function ErrandCard({ msg, conv }) {
   const memoryCount = notes.length - vaultCount;
   const targetId = typeof card.target?.id === "string" ? card.target.id : null;
   const mineY = (targetId !== null && isMyAgent(state, targetId)) || (typeof card.target?.ownerId === "string" && card.target.ownerId === state.account?.id);
-  // A friend asked (an errand to a person, R2-4): named 托办 · {P} @handle, its head 发给 {P} / 好友; everything else as an Agent's card.
+  // A friend asked (an errand to a person, R2-4): named 托办 · {P} @handle, its head 发给 {P} / @handle · 好友 (the handle in visible text:
+  // two friends of one name told apart on a phone too); everything else as an Agent's card. With no `target` at all (the recipient no
+  // longer to be found, whoever it is) the head names them as asked and says no kind — neither 「Agent」 nor 「好友」.
   const person = personTargetOf(card) !== null;
   // The ending's own sentence (its line held here, else the card's reason when that is a line's code), said in the footer.
   const endingCode = ended ? (endingCodeOf(conv, errandId) ?? (ENDING_LINES.has(card.reason) ? card.reason : null)) : null;
@@ -496,7 +498,7 @@ export function ErrandCard({ msg, conv }) {
           agentId={targetId}
           name={names.y}
           line1={cardTo(names)}
-          line2={person ? PERSON_WHOSE : cardWhose(names, mineY)}
+          line2={person ? personWhose(names) : card.target ? cardWhose(names, mineY) : null}
           title={names.yHandle ? `@${names.yHandle}` : undefined}
         />
         {card.state === "drafting" && (

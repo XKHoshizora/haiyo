@@ -8,7 +8,7 @@ import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { A1, AG1, ANN, BO, MODELS, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, notice, syncOf, usageOf, wire } from "./fixtures.js";
-import { NOW, click, flush, inMain, installBrowser, openApp } from "./harness.jsx";
+import { NOW, click, elapse, flush, inMain, installBrowser, openApp } from "./harness.jsx";
 import { forgetErrandHintMemory } from "../src/data/errandHint.js";
 import { parseCss, read, rulesFor, stylesheet } from "./css-rules.js";
 
@@ -152,11 +152,16 @@ describe("P's question card (R2-10)", () => {
 
   it("several cards over time: the earlier one is closed, the chip belongs to the open one", async () => {
     const msgs = [opening(1, E0, "上次的问题"), wire(S, 2, ME_ID, "好的", { errandReplyOf: E0 }), opening(3)];
-    await openAsP(sOf({ lastSeq: 3, readSeq: 3 }), msgs);
+    const { api } = await openAsP(sOf({ lastSeq: 3, readSeq: 3 }), msgs);
     expect(within(questionCard(1)).getByText("这个问题已经结束")).toBeTruthy();
     expect(within(questionCard(1)).queryByRole("button")).toBeNull();
     expect(within(questionCard(3)).getByRole("button", { name: "不回答" })).toBeTruthy();
     expect(chip().textContent).toContain("回复 阿波 的问题");
+    // (Fix round 1, item 15: the request itself carries the second card's id, never the first's.)
+    type("这次可以");
+    await click(sendButton());
+    expect(api.sendMessage).toHaveBeenCalledTimes(1);
+    expect(api.sendMessage.mock.calls[0][1]).toMatchObject({ text: "这次可以", errandReplyOf: E1 });
   });
 });
 
@@ -228,16 +233,28 @@ describe("the chip 「回复 {A} 的问题」 (R2-1)", () => {
   });
 
   it("files staged with the chip on: 发送 waits and says why (a reply is text); the chip taken off, the files go as before", async () => {
-    const uploadAttachment = vi.fn(() => new Promise(() => {}));
-    const { layer } = await openAsP(sOf(), [opening()], { api: { uploadAttachment } });
+    // (Fix round 1, item 15: the upload completes and 发送 is pressed — the file's own request, with no `errandReplyOf`.)
+    const uploaded = { id: "00000000-0000-4000-8000-00000000f001", name: "a.pdf", size: 1, inline: false };
+    const uploadAttachment = vi.fn(async () => uploaded);
+    const sendMessage = vi.fn(async (_id, body) => ({ message: { ...wire(S, 2, ME_ID, ""), kind: "file", attachment: uploaded, clientTxn: body.clientTxn } }));
+    const { layer, api } = await openAsP(sOf(), [opening()], { api: { uploadAttachment, sendMessage } });
     await act(async () => {
       layer.actions.stage(S, [new File(["x"], "a.pdf", { type: "application/pdf" })]);
     });
     await flush();
     const hints = () => [...document.querySelectorAll(".composer .composer-hint")].map((p) => p.textContent);
     expect(hints()).toContain("回复问题时只能发文字，附件请去掉上面的回复再发");
+    await click(sendButton());
+    expect(api.sendMessage).not.toHaveBeenCalled();
     await click(within(chip()).getByRole("button", { name: "取消回复 阿波 的问题" }));
     expect(hints()).not.toContain("回复问题时只能发文字，附件请去掉上面的回复再发");
+    await click(sendButton());
+    expect(uploadAttachment).toHaveBeenCalledTimes(1);
+    expect(api.sendMessage).toHaveBeenCalledTimes(1);
+    const [convId, body] = api.sendMessage.mock.calls[0];
+    expect(convId).toBe(S);
+    expect(body.attachmentId).toBe(uploaded.id);
+    expect("errandReplyOf" in body).toBe(false);
   });
 
   it("A (an observer in S) has no chip", async () => {
@@ -251,6 +268,8 @@ describe("不回答 (R2-9)", () => {
     const { api, env } = await openAsP();
     env.convs = [sOf({ errand: personErrand({ state: "ended" }) })];
     await click(within(questionCard()).getByRole("button", { name: "不回答" }));
+    // (Sent once its 撤销 window is over: fix round 1, item 10.)
+    await elapse(5000);
     expect(api.declineErrand).toHaveBeenCalledWith(E1);
     expect(within(questionCard()).getByText("这个问题已经结束")).toBeTruthy();
     expect(within(questionCard()).queryByRole("button")).toBeNull();
@@ -265,6 +284,7 @@ describe("不回答 (R2-9)", () => {
     // (The service's S says what closed it: the fetch that follows reads it so.)
     env.convs = [sOf({ errand: personErrand({ state: "done" }) })];
     await click(within(questionCard()).getByRole("button", { name: "不回答" }));
+    await elapse(5000);
     expect(declineErrand).toHaveBeenCalledWith(E1);
     expect(within(questionCard()).getByText("这个问题已经结束")).toBeTruthy();
     expect(within(questionCard()).queryByRole("alert")).toBeNull();
@@ -277,6 +297,7 @@ describe("不回答 (R2-9)", () => {
     });
     await openAsP(sOf(), [opening()], { api: { declineErrand } });
     await click(within(questionCard()).getByRole("button", { name: "不回答" }));
+    await elapse(5000);
     expect(within(questionCard()).getByRole("alert").textContent).toBe("操作太频繁了，请稍等一分钟再试。");
     expect(within(questionCard()).getByRole("button", { name: "不回答" })).toBeTruthy();
   });
@@ -413,7 +434,8 @@ describe("A's preview card for a friend", () => {
     const { api } = await openAX([ASK, cardMsg(2, personCard())]);
     const card = li(2).querySelector(".errand-card");
     expect(card.getAttribute("aria-label")).toBe("托办 · 小安 @ann");
-    expect(head(2)).toEqual(["发给 小安", "好友"]);
+    // (The handle in visible text: fix round 1, item 9.)
+    expect(head(2)).toEqual(["发给 小安", "@ann · 好友"]);
     expect(within(li(2)).getByText("小安你好，Mei 想问你周末去不去爬山？")).toBeTruthy();
     const foot = li(2).querySelector(".errand-foot");
     expect(foot.querySelector(".errand-countdown").textContent).toBe("10 秒后发出");
@@ -449,8 +471,10 @@ describe("A's preview card for a friend", () => {
 describe("a conversation with no person errand is drawn as before", () => {
   it("a visitor's chat with an Agent (no `errand`): no card, no chip, no tag; a stray `errand` on a message changes nothing", async () => {
     const { errand: _none, ...plain } = sOf();
-    const { api } = await openAsP({ ...plain, lastSeq: 2, readSeq: 2 }, [wire(S, 1, AGB, "你好"), wire(S, 2, ME_ID, "在吗")]);
+    // (Fix round 1, item 14: the stray marker is really there — on my own message.)
+    const { api } = await openAsP({ ...plain, lastSeq: 2, readSeq: 2 }, [wire(S, 1, AGB, "你好"), wire(S, 2, ME_ID, "在吗", { errand: { id: E1 } })]);
     expect(document.querySelector(".errand-question")).toBeNull();
+    expect(li(2).querySelector(".bubble").textContent).toContain("在吗");
     expect(chip()).toBeNull();
     expect(document.querySelectorAll(".msg-meta .tag-muted").length).toBe(0);
     type("hi");

@@ -56,7 +56,7 @@
 import { INTERFACE_NAMES, isInterface } from "./errorTexts.js";
 import { isMemoryLanguage } from "./memoryLanguages.js";
 import { mentionsIn } from "./mentions.js";
-import { personErrandFields } from "./personErrand.js";
+import { openingOf, personErrandFields } from "./personErrand.js";
 import { reportedOf } from "./reported.js";
 import { lostFilesText } from "./uploadErrors.js";
 
@@ -99,6 +99,19 @@ export function initial() {
      * {n, text} | null}`. Not a draft: `setDraft` never touches it, and a sign-out drops it all (`resetKeepingDrafts`).
      */
     staged: {},
+    /**
+     * conversation id → the question card (an errand to a person, in S) the composer's next message answers: its errand id (`replyTo`,
+     * absent = none). Chosen once — when a card opens over an empty box, or by 「回复这个问题」 — and kept with the draft (a switch, a sign-out:
+     * `resetKeepingDrafts`), until the chip's ×. The send carries it only while that card is open (state/questionOpen.js).
+     */
+    replyTo: {},
+    /**
+     * conversation id → what this page remembers of S's question cards for the session (`questionMemory`): `offered` the last card whose
+     * chip was put on by itself (never twice), `closed` the ids it learned are closed (declined, refused `errand_closed`: a later `open`
+     * snapshot does not reopen them), `awaiting` an opening that came before S's word on it, `declining` a 不回答 still to be sent (its
+     * 撤销 window), `declineError` the refusal of the last one sent.
+     */
+    questions: {},
     /** The last /api/social answer. */
     social: null,
     /** The site's Agent social switch, as the last sync said (`sync.social.enabled`); false until it says true. (Not `social`: that is /api/social's.) */
@@ -375,14 +388,64 @@ function errandField(errand) {
   };
 }
 
+// ───────── question cards of S (an errand to a person): the composer's `replyTo` and the page's memory of the cards
+
+const NO_QUESTIONS = { offered: null, pressed: 0, closed: [], awaiting: null, declining: null, declineError: null };
+/** What the page remembers of S's question cards (never null). */
+export const questionMemory = (state, conversationId) => ({ ...NO_QUESTIONS, ...(state.questions?.[conversationId] ?? {}) });
+function putQuestions(state, conversationId, fields) {
+  if (!state.conversations[conversationId]) return state;
+  return { ...state, questions: { ...(state.questions ?? {}), [conversationId]: { ...questionMemory(state, conversationId), ...fields } } };
+}
+
 /**
- * A question this page learned is closed (its 不回答 answered, or a reply or 不回答 refused `errand_closed`): S's errand reads ended until
- * the service's next word on S says what it is. Nothing for another errand, or a conversation without it.
+ * The card the composer's next message answers (`errandId`), or none (null: the chip's ×). `offered`: put on by itself as the card opened
+ * over an empty box (state/questionOpen.js) — remembered, so the chip P took off is never put back on by itself.
  */
-export function closeErrandHere(state, conversationId, errandId) {
-  const conv = state.conversations[conversationId];
-  if (!conv?.errand || conv.errand.id !== errandId || conv.errand.state === "ended") return state;
-  return { ...state, conversations: { ...state.conversations, [conversationId]: { ...conv, errand: { ...conv.errand, state: "ended" } } } };
+export function setReplyTo(state, conversationId, errandId, { offered = false, pressed = false } = {}) {
+  if (!state.conversations[conversationId]) return state;
+  const id = typeof errandId === "string" && errandId !== "" ? errandId : null;
+  const replyTo = id === null ? without(state.replyTo ?? {}, conversationId) : { ...(state.replyTo ?? {}), [conversationId]: id };
+  const next = (state.replyTo?.[conversationId] ?? null) === id ? state : { ...state, replyTo };
+  if (id === null || !(offered || pressed)) return next;
+  // (Pressed: 「回复这个问题」 on the card — counted, so the composer takes the focus for it; it also counts as the card's chip offered.)
+  return putQuestions(next, conversationId, { offered: id, ...(pressed ? { pressed: (questionMemory(state, conversationId).pressed ?? 0) + 1 } : {}) });
+}
+
+/**
+ * A question this page learned is closed (its 不回答 answered, or a reply or 不回答 refused `errand_closed`): closed here for the session,
+ * whatever a later snapshot of S says of it. Its 不回答 window, if any, is over.
+ */
+export function closeQuestion(state, conversationId, errandId) {
+  const held = questionMemory(state, conversationId);
+  if (held.closed.includes(errandId) && held.declining !== errandId) return state;
+  return putQuestions(state, conversationId, {
+    closed: held.closed.includes(errandId) ? held.closed : [...held.closed, errandId],
+    declining: held.declining === errandId ? null : held.declining,
+  });
+}
+
+/** 不回答 pressed: the card reads declined here at once, the request waits for its 撤销 window (actions.js `declineErrand`). */
+export const markDeclining = (state, conversationId, errandId) => putQuestions(state, conversationId, { declining: errandId, declineError: null });
+/** 撤销, or the request refused (`error`, said on the card): the card is open again. */
+export function clearDeclining(state, conversationId, errandId, error = null) {
+  if (questionMemory(state, conversationId).declining !== errandId) return state;
+  return putQuestions(state, conversationId, { declining: null, declineError: error ? { errandId, error } : null });
+}
+
+/**
+ * An opening pushed before S's word on its errand (S's `errand` names another, or none): the card waits for that word (no state yet) and
+ * S is fetched (data/sync.js). Only X's opening (data/personErrand.js `openingOf`), in a social conversation.
+ */
+function awaitOpening(state, conv, wire) {
+  if (conv.type !== "agent_social") return state;
+  const id = openingOf(wire, conv.social);
+  if (id === null || conv.errand?.id === id) return state;
+  return putQuestions(state, conv.id, { awaiting: id });
+}
+/** S's word on its errand came (a fetch of S, a sync): no opening waits for it any more. */
+function noneAwaiting(state, conversationId) {
+  return state.questions?.[conversationId]?.awaiting ? putQuestions(state, conversationId, { awaiting: null }) : state;
 }
 
 // ───────── avatar versions
@@ -604,6 +667,11 @@ export function applySync(state, sync) {
   const pending = sameOwner ? filterValues(state.pending, (p) => p.conversationId in conversations) : {};
   const drafts = sameOwner ? filterValues(state.drafts, (_text, id) => id in conversations) : {};
   const staged = sameOwner ? filterValues(state.staged ?? {}, (_s, id) => id in conversations) : {};
+  // The composer's question and what is remembered of S's cards stay with their conversation; the snapshot says what S's errand is, so no
+  // opening waits for that word any more.
+  const replyTo = sameOwner ? filterValues(state.replyTo ?? {}, (_r, id) => id in conversations) : {};
+  const questions = sameOwner ? filterValues(state.questions ?? {}, (_q, id) => id in conversations) : {};
+  for (const [id, q] of Object.entries(questions)) if (q.awaiting) questions[id] = { ...q, awaiting: null };
   const detached = filterValues(state.windows, (_w, id) => id in conversations);
   // A conversation that is gone takes its run, stream and dismissed run with it.
   const runs = filterValues(state.runs, (_run, id) => id in conversations);
@@ -622,6 +690,8 @@ export function applySync(state, sync) {
     pending,
     drafts,
     staged,
+    replyTo,
+    questions,
     windows: detached,
     stays: bumpStays(state.stays, dropped),
     runs,
@@ -662,7 +732,7 @@ export function applyMessage(state, wire, { pushed = true } = {}) {
   const unread = conv.unread + (wire.seq > conv.readSeq && countsAsUnread(wire, state.me?.id, state.socialOn) ? 1 : 0);
   const next = notePosted(putConversation(state, { ...conv, position, lastSeq: Math.max(conv.lastSeq, position), unread }, list), id, [wire], pushed);
   // (Only a push is in order with the run pushes: a catch-up page may hold a leave from before the Agent came back.)
-  return { state: settleFailedAlbums(pushed ? dropLeaver(next, id, wire) : next, id) };
+  return { state: awaitOpening(settleFailedAlbums(pushed ? dropLeaver(next, id, wire) : next, id), conv, wire) };
 }
 
 /**
@@ -728,6 +798,8 @@ export function applyGone(state, conversationId) {
     pending: filterValues(state.pending, (p) => p.conversationId !== conversationId),
     drafts: without(state.drafts, conversationId),
     staged: without(state.staged ?? {}, conversationId),
+    replyTo: without(state.replyTo ?? {}, conversationId),
+    questions: without(state.questions ?? {}, conversationId),
     windows: without(state.windows, conversationId),
     stays: bumpStays(state.stays, [conversationId]),
     runs: without(state.runs, conversationId),
@@ -758,8 +830,8 @@ export function applyConversation(state, entry) {
     unread: readSeq > prev.readSeq ? unreadAfterReading(prev, list, state.me?.id, prev.readSeq, readSeq, state.socialOn) : prev.unread,
     peerReadSeq,
   });
-  // An Agent no longer among the members has no reply here any more.
-  return pruneGroupSlots(next, entry.id);
+  // An Agent no longer among the members has no reply here any more. (S's word on its errand: no opening waits for it now.)
+  return noneAwaiting(pruneGroupSlots(next, entry.id), entry.id);
 }
 
 /** Member ids of a held conversation that no principal entry names. */
@@ -1040,11 +1112,31 @@ export function discardPending(state, clientTxn) {
 export function refillComposer(state, clientTxn) {
   const p = state.pending[clientTxn];
   if (!p || p.status !== "failed" || p.file || p.attachment) return state;
-  const n = (state.refills?.[p.conversationId]?.n ?? 0) + 1;
-  return {
-    ...discardPending(state, clientTxn),
-    refills: { ...(state.refills ?? {}), [p.conversationId]: { n, text: p.text ?? "", mentions: Array.isArray(p.mentions) ? p.mentions : [] } },
-  };
+  let next = putRefill(discardPending(state, clientTxn), p.conversationId, p.text ?? "", p.mentions);
+  // What it replied to comes back with it — its quote, and the question card it answered (`errandReplyOf`) — unless the composer holds
+  // another already (a draft begun since keeps its own).
+  const busy = Boolean(state.drafts[p.conversationId]);
+  if (Number.isSafeInteger(p.replyToSeq) && stagedOf(next, p.conversationId).quote === null) next = setStagedQuote(next, p.conversationId, p.replyToSeq);
+  if (typeof p.errandReplyOf === "string" && (!busy || !state.replyTo?.[p.conversationId])) next = setReplyTo(next, p.conversationId, p.errandReplyOf);
+  return next;
+}
+
+/**
+ * Words to put back in a composer (`text`, its `mentions`' ranges): after those still waiting there to be taken, on a line of their own —
+ * two refusals before the composer took the first both come back (none lost).
+ */
+function putRefill(state, conversationId, text, mentions) {
+  const was = state.refills?.[conversationId] ?? null;
+  const picked = Array.isArray(mentions) ? mentions : [];
+  const shift = was && was.text !== "" ? was.text.length + 1 : 0;
+  const entry = was
+    ? {
+        n: was.n + 1,
+        text: was.text === "" ? text : text === "" ? was.text : `${was.text}\n${text}`,
+        mentions: [...was.mentions, ...picked.map((m) => ({ ...m, start: m.start + shift }))],
+      }
+    : { n: (state.refills?.[conversationId]?.n ?? 0) + 1, text, mentions: picked };
+  return { ...state, refills: { ...(state.refills ?? {}), [conversationId]: entry } };
 }
 
 /** The composer of `conversationId` took what was put back for it (`refillComposer`). */
@@ -1192,10 +1284,7 @@ export function refillAlbum(state, clientTxn, kept = () => true) {
 function refillWith(state, p, items) {
   const held = stagedOf(state, p.conversationId);
   let next = putStaged(discardPending(state, p.clientTxn), p.conversationId, { ...held, items: [...held.items, ...items], quote: p.replyToSeq ?? held.quote });
-  if (p.text) {
-    const n = (next.refills?.[p.conversationId]?.n ?? 0) + 1;
-    next = { ...next, refills: { ...(next.refills ?? {}), [p.conversationId]: { n, text: p.text, mentions: Array.isArray(p.mentions) ? p.mentions : [] } } };
-  }
+  if (p.text) next = putRefill(next, p.conversationId, p.text, p.mentions);
   return next;
 }
 
@@ -1316,7 +1405,10 @@ export function resetKeepingDrafts(state) {
     // An album's previews were object URLs, revoked at sign-out (actions.js `reset`): none is kept (fix round 1, F1).
     pending[k] = kept.attachments ? { ...kept, attachments: kept.attachments.map((a) => (a.thumb ? { ...a, thumb: null } : a)) } : kept;
   }
-  return { ...initial(), owner: state.owner, drafts: state.drafts, pending };
+  // (The composer's question stays with its draft; what was learned of S's cards stays for the session.)
+  const questions = {};
+  for (const [id, q] of Object.entries(state.questions ?? {})) questions[id] = { ...q, awaiting: null, declining: null };
+  return { ...initial(), owner: state.owner, drafts: state.drafts, replyTo: state.replyTo ?? {}, questions, pending };
 }
 
 // ───────── my profile

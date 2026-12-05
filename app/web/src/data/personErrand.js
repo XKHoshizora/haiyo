@@ -38,6 +38,28 @@ export function questionOf(m) {
   return m.errand && typeof m.errand === "object" ? text(m.errand.id) : null;
 }
 
+/**
+ * The errand a message of S opens when it is X's opening (`questionOf`) AND X's: sent by an Agent of the conversation (`social.agents`, S's
+ * one Agent for a person errand), never a person's — a stray `errand.id` on anyone else's message is ordinary text. Else null.
+ */
+export function openingOf(m, social) {
+  const id = questionOf(m);
+  if (id === null || typeof m.senderId !== "string") return null;
+  return (social?.agents ?? []).some((a) => a?.id === m.senderId) ? id : null;
+}
+
+/**
+ * Whether a social conversation is a person's with an Agent (one participant is no Agent of it): where a person errand's S is — so a
+ * question card of it is drawn as one even while S's `errand` names a later errand or none. An Agent errand's S (two Agents) never is.
+ * `conv`: the page's (or the model's) conversation, `{errand, social}`.
+ */
+export function isPersonThread(conv) {
+  if (conv?.errand?.targetKind === "person") return true;
+  const agents = new Set((conv?.social?.agents ?? []).map((a) => a?.id));
+  const parts = conv?.social?.participants ?? [];
+  return agents.size > 0 && parts.some((id) => !agents.has(id));
+}
+
 /** The errand a message belongs to (`errandReplyOf`), or null. */
 export const replyOfMessage = (m) => text(m?.errandReplyOf);
 
