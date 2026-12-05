@@ -535,7 +535,10 @@ export interface StepLoad {
   to: { name: string; handle: string };
   /** The opening as displayed (`errands.opening_text`), or null. */
   opening: string | null;
-  /** A's released instructions of revisions 1 to the run's (never revision 0's: the raw instruction the opening carried out), in order. */
+  /**
+   * A's released instructions of revisions 1 to the run's (never revision 0's: the raw instruction the opening carried out), in order. An
+   * errand to a person: from revision 0 (the integrated fix round, H).
+   */
   instructions: string[];
   /** The notes A's committed card lists at their permitted versions (`disclosedSet`'s rule at the run's revision): their texts. */
   notes: string[];
@@ -561,13 +564,16 @@ export async function loadStep(
   o: { errandId: string; revision: number; conversationId: string; upTo: number; maxWeight: number; person?: boolean },
 ): Promise<StepLoad> {
   // (P4, N7: a person errand's thread is its tagged messages alone — `THREAD`; everything else read here is the same for it.)
+  // (The integrated fix round, H: a person errand's step and supplement read the WHOLE outward instruction — revision 0, the original ask
+  // the opening carried out, and every later one, in order — so a condition A gave in the first ask ("if he asks when, say two") is there
+  // when P asks. An Agent errand's statement is unchanged: revisions 1 to R.)
   const disclosed = await disclosedSet(q, o.errandId, { revision: o.revision });
   const instructions = await q.query<{ text: string | null }>(
     `select (select string_agg(coalesce(m.body ->> 'text', ''), E'\\n' order by m.seq)
                from messages m
               where m.conversation_id = i.own_conversation_id and m.seq = any(i.call_seqs) and m.sender_id = e.owner_id and m.kind = 'text') as text
        from errand_instructions i join errands e on e.id = i.errand_id
-      where i.errand_id = $1 and i.revision >= 1 and i.revision <= $2
+      where i.errand_id = $1 and i.revision >= ${o.person === true ? 0 : 1} and i.revision <= $2
       order by i.revision, i.created_at, i.id`,
     [o.errandId, o.revision],
   );
