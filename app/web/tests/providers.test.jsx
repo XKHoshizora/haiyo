@@ -8,7 +8,7 @@ import { act, cleanup, fireEvent, screen, within } from "@testing-library/react"
 import { AG1, AG2, MODELS, P1, apiError, deferred, providerOf, syncOf } from "./fixtures.js";
 import { click, dialog, flush, inMain, installBrowser, mainText, openApp, toastText } from "./harness.jsx";
 import { derivedAddress, rootAddress, storedBaseUrl } from "../src/pages/Providers.jsx";
-import { draftKeys } from "../src/data/drafts.js";
+import { draftKeys, peekDraft } from "../src/data/drafts.js";
 
 beforeEach(() => installBrowser());
 afterEach(() => {
@@ -2432,6 +2432,33 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
         await click(inMain().getByRole("button", { name: "检测接口" }));
         expect(app.api.detectInterfaces.mock.calls[0][0].overrides).toEqual([{ protocol: "anthropic", baseUrl: "https://other.example/custom#" }]);
       });
+    });
+
+    it("4. a key brought back by Back and Forward is in the field only; the question's 取消 drops it everywhere: the field, the page, the draft", async () => {
+      const stepHistory = (move) =>
+        act(async () => {
+          move();
+          await vi.advanceTimersByTimeAsync(50);
+        });
+      const patchProvider = vi.fn(async () => relayOf({ endpoints: [ep("openai_chat"), ep("anthropic")] }));
+      patchProvider.mockRejectedValueOnce(apiError(409, "route_change", null, { changes: [{ model: "gpt-6-sol", agents: [{ id: AG1, name: "Sol" }], from: null, to: null }] }));
+      await openEdit(relayOf(), { patchProvider });
+      fireEvent.change(keyBox(), { target: { value: NEW_KEY } });
+      await stepHistory(() => window.history.back());
+      await stepHistory(() => window.history.forward());
+      expect(keyBox().value).toBe(NEW_KEY);
+      expect(document.documentElement.outerHTML).not.toContain(NEW_KEY);
+      await tickInterface("OpenAI Chat Completions");
+      await save();
+      expect(patchProvider).toHaveBeenCalledWith(P1, { interfaces: ["openai_chat", "anthropic"], apiKey: NEW_KEY });
+      await click(within(dialog()).getByRole("button", { name: "取消" }));
+      expect(keyBox().value).toBe("");
+      expect(document.documentElement.outerHTML).not.toContain(NEW_KEY);
+      expect(JSON.stringify(peekDraft(P1))).not.toContain(NEW_KEY);
+      await stepHistory(() => window.history.back());
+      await stepHistory(() => window.history.forward());
+      expect(keyBox().value).toBe("");
+      expect(document.documentElement.outerHTML).not.toContain(NEW_KEY);
     });
   });
 });

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { modelLevels } from "../data/model.js";
 import { Btn, Field, Modal, Notice, Reason, Tag, focusInvalid } from "../ui/primitives.jsx";
@@ -1026,10 +1026,18 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
   };
   /** The page's own 返回 and 取消: what was typed (a key among it) is forgotten at once; only the browser's Back and Forward keep it. */
   const cancel = () => {
+    pendingSave.current = null;
+    if (keyRef.current) keyRef.current.value = "";
     forgetDraft(draftKey);
     onBack(at);
   };
   const remember = (keyText) => saveDraft(draftKey, { f: latestForm.current, models: latestModels.current, keyText });
+  // A key Back or Forward brought back goes into the field's value only (never its markup: `defaultValue` would write it into the
+  // `value` attribute), and the draft read at the start keeps no copy of it.
+  useLayoutEffect(() => {
+    if (keyRef.current && typeof draft?.keyText === "string") keyRef.current.value = draft.keyText;
+    if (draft) delete draft.keyText;
+  }, []);
   useEffect(() => {
     remember(keyRef.current?.value ?? "");
   }, [f, models]);
@@ -1300,7 +1308,10 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     const held = pendingSave.current;
     pendingSave.current = null;
     setQuestion(null);
-    if (held && "apiKey" in held.patch) setKeyCleared(true);
+    if (held && "apiKey" in held.patch) {
+      dropKey();
+      setKeyCleared(true);
+    }
     if (held && held.patch.listingRev !== undefined) setPendingRev(held.patch.listingRev);
   };
 
@@ -1382,7 +1393,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
           <input value={f.baseUrl} onChange={set("baseUrl")} autoComplete="off" autoCapitalize="none" spellCheck={false} inputMode="url" placeholder="https://api.example.com/v1" />
         </Field>
         <Field label="密钥" hint={keyHint} error={shown("key")}>
-          <input ref={keyRef} type="password" defaultValue={draft?.keyText ?? ""} onChange={onKey} autoComplete="new-password" autoCapitalize="none" spellCheck={false} />
+          <input ref={keyRef} type="password" onChange={onKey} autoComplete="new-password" autoCapitalize="none" spellCheck={false} />
         </Field>
         {offerKeep && (
           <div className="member-actions">
