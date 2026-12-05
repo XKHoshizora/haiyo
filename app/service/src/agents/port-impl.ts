@@ -112,14 +112,14 @@ import {
 import { originOnly } from "./origin.ts";
 import { lockAgent, lockAgentsOf, type AgentRow } from "./store.ts";
 import type { ErrandsDeps, RouteChecks } from "../errands/seams.ts";
-import { basisHash, clampForbids, clampForbidsSql, clampParams, effectiveTurns, extensionsBuilt, queueClamp, type Built } from "../errands/basis.ts";
+import { basisHash, clampForbids, clampForbidsSql, clampParams, effectiveTurns, extensionsBuilt, queueClamp, toPersonBuilt, type Built } from "../errands/basis.ts";
 import { bumpCard } from "../errands/deliver.ts";
 import { recoverExtension } from "../errands/extension.ts";
 import { closingLine, closingOf, endCancelled, fuseMet, pastLifetime, takeFinals, settleAtPost, type NextAdmissible, oweUnread, reportEnded, reportsBuilt, runEnded, type CancelledRun, type ThreadTurns } from "../errands/engine.ts";
 import { exactTs } from "../memory/write.ts";
 import { guardHit, guardState, reveals, type GuardItem } from "../errands/guard.ts";
 import { stepCovered } from "../errands/limits.ts";
-import { addDelivery, addReport, endErrand, endOrHalt, isPerson, lockErrand, owe, owedSql, readErrand, reportWritten, requeueOnce, takeOwed } from "../errands/store.ts";
+import { addDelivery, addReport, endErrand, endOrHalt, isPerson, lockErrand, owe, owedSql, personSql, readErrand, reportWritten, requeueOnce, takeOwed } from "../errands/store.ts";
 import type { Judge } from "../judge/client.ts";
 import { onSnapshot } from "../db.ts";
 import { ownerMayErrand } from "../errands/owners.ts";
@@ -829,6 +829,20 @@ async function lockErrandOf(t: Tx, runId: string, errandId?: string | null): Pro
  */
 const OWED_HERE =
   "exists (select 1 from errands e join errand_owed o on o.errand_id = e.id and o.side = 'initiator' and o.kind in ('opening', 'rewrite') where e.own_conversation_id = r.conversation_id and e.initiator_id = r.agent_id) as owes_here";
+/**
+ * The integrated fix round, E (review 13 = P3's finding 9): once errands to a person are built, `OWED_HERE` also learns whether an errand
+ * to a PERSON owes its Agent's step in THIS conversation (S: P's tagged reply came while the Agent was busy there) — so the end of ANY run
+ * of the Agent in S, an ordinary visitor reply too, takes that step next (`errandAfterEnd` → `takeOwed`), before the calls waiting behind
+ * it (`takeDeferred`), as an owed opening is taken in A's own conversation. Not built: `OWED_HERE` exactly.
+ */
+const owedHereSql = (built?: Built): string =>
+  toPersonBuilt(built)
+    ? OWED_HERE.replace(
+        " as owes_here",
+        ` or exists (select 1 from errands e join errand_owed o on o.errand_id = e.id and o.side = 'initiator' and o.kind = 'step'
+                      where e.conversation_id = r.conversation_id and e.initiator_id = r.agent_id and e.state = 'open' and ${personSql("e")}) as owes_here`,
+      )
+    : OWED_HERE;
 
 async function lockOwedHere(t: Tx, agentId: string, conversationId: string): Promise<boolean> {
   const { rowCount } = await t.query(
@@ -3440,7 +3454,7 @@ export class DbAgentPort implements AgentPort {
       // takes it (`errandAfterEnd`), before what waited. Nothing owed: no statement more; errands off: the statement is as it was.
       const askOwed = config.errands.enabled && errand === null && !owes;
       const updated = await t.query<RunRow & { owes_here?: boolean }>(
-        `update agent_runs as r set status = $2, error = $3, resets_at = $4, finished_at = now() where r.id = $1 returning ${RUN_COLUMNS}${askOwed ? `, ${OWED_HERE}` : ""}`,
+        `update agent_runs as r set status = $2, error = $3, resets_at = $4, finished_at = now() where r.id = $1 returning ${RUN_COLUMNS}${askOwed ? `, ${owedHereSql(this.deps.built)}` : ""}`,
         [run.id, kept.status, error, resetsAt],
       );
       const owedHere = owes || updated.rows[0]?.owes_here === true;
