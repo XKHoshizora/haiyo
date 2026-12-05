@@ -160,7 +160,8 @@ describe("ask_agent in a reply's rounds", () => {
   });
 
   it("every state has its own fixed note; none calls an Agent 「它」 or holds an exclamation mark", () => {
-    const states: Array<ToolState | "with_files" | "person"> = ["started", "extended", "not_named", "ambiguous", "whose", "not_asked", "in_thread", "needs_approval", "declined", "limit", "unavailable", "too_often", "busy", "not_now", "with_files", "person"];
+    // (An errand to a person, P1: `unreachable`.)
+    const states: Array<ToolState | "with_files" | "person" | "unreachable"> = ["started", "extended", "not_named", "ambiguous", "whose", "not_asked", "in_thread", "needs_approval", "declined", "limit", "unavailable", "too_often", "busy", "not_now", "with_files", "person", "unreachable"];
     expect(Object.keys(ASK_NOTES).sort()).toEqual([...states].sort());
     expect(new Set(Object.values(ASK_NOTES)).size).toBe(states.length);
     for (const note of [...Object.values(ASK_NOTES), ASK_MATERIAL, ...ASK_RULES]) expect([note, /它|！|!/.test(note)]).toEqual([note, false]);
