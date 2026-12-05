@@ -15,11 +15,13 @@ import {
   NEVER_SAY,
   NOTE_GROUPS,
   NOT_THIS_TIME,
+  PERSON_WHOSE,
   SEND_NOW,
   VAULT_NOT_SAID,
   VIEW_THREAD,
   WITHDRAW,
   cardTitle,
+  cardTitlePerson,
   cardTo,
   cardWhose,
   draftingLine,
@@ -32,6 +34,7 @@ import {
   vaultChipText,
 } from "../data/errandCopy.js";
 import { readErrandHint, writeErrandHint } from "../data/errandHint.js";
+import { personTargetOf } from "../data/personErrand.js";
 import { Check, ChevronRight, Info, Lock, X } from "../icons.js";
 import { isMyAgent, nameOf } from "../state/selectors.js";
 import { socialOn } from "../state/social.js";
@@ -43,12 +46,17 @@ import { Dots, useDecision } from "./AgentChatBits.jsx";
  * The names a sentence of an errand takes, from its card (`card.target` is Y's AgentCard while A may still find Y; else `targetName`, Y's
  * name as stored with the errand) and the conversation's Agent X.
  */
-export const cardNames = (state, conv, card) => ({
-  x: nameOf(state, conv.agentId) ?? "",
-  y: card?.target?.displayName ?? (typeof card?.targetName === "string" ? card.targetName : ""),
-  b: card?.target?.ownerName ?? "",
-  yHandle: card?.target?.handle ?? "",
-});
+export const cardNames = (state, conv, card) => {
+  // An errand to a person: Y is the friend asked (`target` `{kind: "person", id, name, handle}`, data/personErrand.js), whose owner B is none.
+  const person = personTargetOf(card);
+  if (person) return { x: nameOf(state, conv.agentId) ?? "", y: person.name, b: "", yHandle: person.handle };
+  return {
+    x: nameOf(state, conv.agentId) ?? "",
+    y: card?.target?.displayName ?? (typeof card?.targetName === "string" ? card.targetName : ""),
+    b: card?.target?.ownerName ?? "",
+    yHandle: card?.target?.handle ?? "",
+  };
+};
 
 /**
  * The card of errand `errandId` in `conv` as held now (the newest copy), or null when it is not held here. It is the one source of Y's name
@@ -68,7 +76,22 @@ export function errandCardOf(conv, errandId, event = "errand") {
 }
 
 /** The line codes that end an errand (every one but `done`, after which the thread still listens, and the M2 lines that end nothing). */
-const ENDING_LINES = new Set(["withdrawn", "ended_self", "ended_other", "private", "expired", "declined", "needs_approval", "unavailable_other", "unavailable_self", "too_long"]);
+const ENDING_LINES = new Set([
+  "withdrawn",
+  "ended_self",
+  "ended_other",
+  "private",
+  "expired",
+  "declined",
+  "needs_approval",
+  "unavailable_other",
+  "unavailable_self",
+  "too_long",
+  // An errand to a person (etp-build-notes N9, N10): only ever sent for one.
+  "unreachable",
+  "declined_by_person",
+  "no_reply",
+]);
 
 /**
  * Whether errand `errandId` has ended as far as `conv` holds it: its card says `ended`, or one of its ending lines is held (its card's own
@@ -355,6 +378,8 @@ export function ErrandCard({ msg, conv }) {
   const memoryCount = notes.length - vaultCount;
   const targetId = typeof card.target?.id === "string" ? card.target.id : null;
   const mineY = (targetId !== null && isMyAgent(state, targetId)) || (typeof card.target?.ownerId === "string" && card.target.ownerId === state.account?.id);
+  // A friend asked (an errand to a person, R2-4): named 托办 · {P} @handle, its head 发给 {P} / 好友; everything else as an Agent's card.
+  const person = personTargetOf(card) !== null;
   // The ending's own sentence (its line held here, else the card's reason when that is a line's code), said in the footer.
   const endingCode = ended ? (endingCodeOf(conv, errandId) ?? (ENDING_LINES.has(card.reason) ? card.reason : null)) : null;
   const hasOpening = typeof card.opening === "string" && card.opening !== "";
@@ -466,12 +491,12 @@ export function ErrandCard({ msg, conv }) {
   return (
     <li className="msg-memory errand-row" data-msg={msg.id}>
       {/* The card's name keeps 托办 and the recipient with the @handle (the face shows neither the word nor the handle). */}
-      <div className="errand-face errand-card" ref={cardRef} tabIndex={-1} aria-label={cardTitle(names)}>
+      <div className="errand-face errand-card" ref={cardRef} tabIndex={-1} aria-label={person ? cardTitlePerson(names) : cardTitle(names)}>
         <ErrandHead
           agentId={targetId}
           name={names.y}
           line1={cardTo(names)}
-          line2={cardWhose(names, mineY)}
+          line2={person ? PERSON_WHOSE : cardWhose(names, mineY)}
           title={names.yHandle ? `@${names.yHandle}` : undefined}
         />
         {card.state === "drafting" && (
