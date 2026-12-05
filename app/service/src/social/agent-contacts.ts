@@ -3,6 +3,7 @@ import { dropRefusedCalls, dropWaiting, lockActiveRuns, RUN_COLUMNS, standingCal
 import { refusedInGroup } from "../agents/refusal.ts";
 import type { Built } from "../errands/basis.ts";
 import { reportsBuilt } from "../errands/engine.ts";
+import { endUnreachable } from "../errands/person-reach.ts";
 import { endOrHalt } from "../errands/store.ts";
 import type { Config } from "../config.ts";
 import { ensureSocial, lockConversation } from "../conversations/store.ts";
@@ -163,8 +164,10 @@ async function endGrantsIn(
       : ` or (e.owner_id = ${owner} and e.target_id = any($1::uuid[])) or (e.target_owner_id = ${owner} and e.initiator_id = any($1::uuid[]))`;
   const errandsHit = (
     await t.query<{ id: string }>(
+      // (An errand to a person is not this ending's: its way is the person's own, ended by `endUnreachable` after this — errands/person-reach.ts.
+      // Read as store.ts `personSql`: target_id = target_owner_id only for a person, and on a schema before 086 too.)
       `select e.id from errands e
-        where e.state in ('drafting', 'holding', 'open')
+        where e.state in ('drafting', 'holding', 'open') and e.target_id <> e.target_owner_id
           and (${errandsIn}${ofPerson}
                or exists (select 1 from agent_runs r join principals ag on ag.id = r.agent_id
                            where r.errand_id = e.id and r.purpose = 'reply' and r.status = 'queued' and ${runsIn.sql}))
@@ -407,7 +410,22 @@ export async function setBar(t: Tx, setterId: string, otherId: string, kind: Bar
     "insert into access_bars (setter_id, other_id, kind, since) values ($1, $2, $3, clock_timestamp()) on conflict (setter_id, other_id, kind) do update set since = case when access_bars.kind = 'stop' then access_bars.since else clock_timestamp() end",
     [setterId, otherId, kind],
   );
-  return endGrantsIn(t, { between: [setterId, otherId] }, "barred", { eager: kind !== "block", by: setterId, ...(built ? { built } : {}) });
+  const ended = await endGrantsIn(t, { between: [setterId, otherId] }, "barred", { eager: kind !== "block", by: setterId, ...(built ? { built } : {}) });
+  // An errand to a person (P2, N9): a bar between the person and the asking Agent's owner ends it at once, after the grants (the lock order).
+  return withPersonEndings(ended, await endUnreachable(t, setterId, otherId));
+}
+
+/** `ended` with what `endUnreachable` ended beside it (its runs and its errands' ids); `ended` itself when that ended nothing. */
+export function withPersonEndings<T extends EndedRuns & { errands?: string[] }>(ended: T, person: EndedRuns & { ids: string[] }): T {
+  if (person.ids.length === 0) return ended;
+  const idle = [...(ended.idle ?? []), ...(person.idle ?? [])];
+  return {
+    ...ended,
+    cancelled: [...ended.cancelled, ...person.cancelled],
+    running: [...ended.running, ...person.running],
+    ...(idle.length > 0 ? { idle } : {}),
+    errands: [...(ended.errands ?? []), ...person.ids],
+  };
 }
 
 /**

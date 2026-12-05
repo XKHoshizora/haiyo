@@ -3,7 +3,8 @@ import { appendDirectNotice } from "../conversations/store.ts";
 import type { Tx } from "../db.ts";
 import type { Built } from "../errands/basis.ts";
 import type { StoredMessage } from "../messages/model.ts";
-import { endGrants, liftBlockBar, setBar } from "./agent-contacts.ts";
+import { endUnreachable } from "../errands/person-reach.ts";
+import { endGrants, liftBlockBar, setBar, withPersonEndings } from "./agent-contacts.ts";
 import { lockPair } from "./pair.ts";
 
 // The read-only pair questions live in relations.ts (a leaf module conversations can import).
@@ -61,7 +62,9 @@ export async function blockPrincipal(t: Tx, blocker: string, blocked: string, bu
     // (Errands A13a: the blocker's live errands toward that Agent end `declined` with it, whichever of the blocker's Agents asked, and so
     // do that Agent's live errands toward the blocker's Agents (fix round 5); the rows of the blocker's Agents on it are left as they were —
     // see the lane report on D22. The blocker is the actor: for the other errands' owners it is the other side's ending, fix round 5 item 1.)
-    if (kind === "agent") ended = await endGrants(t, { agentId: blocked, subjectIds: [blocker] }, "left", { errandsOf: blocker, actor: blocker, ...(built ? { built } : {}) });
+    // (An errand to a person, P2: a person's block of the asking Agent ends it at once, after the grants — errands/person-reach.ts; a
+    // block between two people goes through `setBar`, which ends it the same way.)
+    if (kind === "agent") ended = withPersonEndings(await endGrants(t, { agentId: blocked, subjectIds: [blocker] }, "left", { errandsOf: blocker, actor: blocker, ...(built ? { built } : {}) }), await endUnreachable(t, blocker, blocked));
     else if (kind === "human") ended = await setBar(t, blocker, blocked, "block", built);
   }
   return { created, cancelledRequestIds: cancelled.rows.map((r) => r.id), notices: notice ? [notice] : [], ended };

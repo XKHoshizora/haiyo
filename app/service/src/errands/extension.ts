@@ -73,6 +73,7 @@ export interface Bound {
  * 1, item 2). EXACTLY ONE thread → that thread, bound to its latest report delivered before the owner spoke (D9: "the latest delivered
  * report", whichever report the quote pointed at; fix round 1, #4); MORE than one → `many` with their other Agents (ask.ts answers
  * `ambiguous`, never a guess and never the incoming peer); none → null (the turn is a new ask, read as before). One statement.
+ * (An errand to a person, P2: its thread is no candidate — `target_kind = 'agent'` only; a person's answer is P3's, never a binding here.)
  */
 export async function continuationOf(
   q: Queryable,
@@ -100,7 +101,7 @@ export async function continuationOf(
               case when e.initiator_id = $3 then e.target_id else e.initiator_id end as other_id,
               d.report_id, m.id as message_id, m.seq, m.body ->> 'text' as report
          from errand_deliveries d
-         join errands e on e.id = d.errand_id and e.state in ('open', 'done', 'ended')
+         join errands e on e.id = d.errand_id and e.state in ('open', 'done', 'ended') and e.target_kind = 'agent'
               and ((e.owner_id = $2 and e.initiator_id = $3 and e.own_conversation_id = $1) or (e.target_owner_id = $2 and e.target_id = $3))
          join messages m on m.id = d.message_id and m.conversation_id = $1
         where d.kind = 'report' and d.report_id is not null and d.owner_id = $2 and d.agent_id = $3 and m.seq < (select seq from first)),

@@ -178,8 +178,25 @@ function toErrand(r: Raw): ErrandRow {
     fuse: r.fuse,
     provisional: r.provisional,
     endSeq: r.end_seq === null ? null : Number(r.end_seq),
+    targetKind: r.target_kind,
   };
 }
+
+/**
+ * An errand to a person (migration 086; docs/design/2026-12-04-errand-to-person.md, R2-3): its target is one of the owner's friends, a
+ * person — `target_id` = `target_owner_id` = P — not an Agent. THE test every place that assumes an Agent target branches on (build notes,
+ * "Approach").
+ */
+export const isPerson = (e: Pick<ErrandRow, "targetKind">): boolean => e.targetKind === "person";
+
+/**
+ * SQL on errands row `alias` (default unaliased): whether it is an errand to a person, read WITHOUT 086's column — `target_id =
+ * target_owner_id` holds exactly for a person errand (086's check `errands_person_target`; an Agent's target is an Agent, its owner a
+ * person). The shared paths every errand passes (obligations, closing, `endGrants`) read this, so they run on a schema before 086 as well
+ * (the migration tests run this tree's recovery and sweep on 084's).
+ */
+export const personSql = (alias?: string): string => (alias ? `(${alias}.target_id = ${alias}.target_owner_id)` : "(target_id = target_owner_id)");
+const PERSON_SQL = personSql();
 
 /** A side as a column prefix: only these two literals are ever spliced into SQL. */
 function prefix(side: Side): "initiator" | "target" {
@@ -390,7 +407,9 @@ export async function owe(t: Tx, errandId: string, side: Side, what: Owed, o: { 
   const s = prefix(side);
   if (!OWED_RANK.includes(what)) throw new Error("errands: not a marker");
   if (s === "target" ? !TARGET_OWED.has(what) : what === "answer") throw new Error(`errands: the ${s}'s side is never owed ${what}`);
-  await t.query("select 1 from errands where id = $1 for update", [errandId]);
+  const kind = await t.query<{ person: boolean }>(`select ${PERSON_SQL} as person from errands where id = $1 for update`, [errandId]);
+  // An errand to a person (migration 086, N1): its target side is a person, who owes nothing — no target obligation is ever written.
+  if (s === "target" && kind.rows[0]?.person === true) return;
   await t.query(
     `with e as (select id, revision, initiator_turns, target_turns from errands where id = $1 and state = any($4::text[]) for update),
           k as (select not ${heldBackSql("$2::text", "$7::int", "$8::boolean")} as runs from e),
@@ -580,6 +599,8 @@ function endLine(e: ErrandRow, reason: EndReason, o: { by?: string; cause?: EndC
     case "unavailable":
       // An instruction too long to be given whole (integration part 2, seam 5): its own line.
       if (o.cause === "too_long") return "too_long";
+      // An errand to a person no longer reachable (P2, N9): the neutral 「联系不上 {P}」, whatever failed.
+      if (o.cause === "unreachable") return "unreachable";
       return o.side === "target" || o.cause === "asker_share" || o.cause === "others_limit" ? "unavailable_other" : "unavailable_self";
     default:
       return reason;
@@ -863,7 +884,9 @@ export async function oweds(q: Queryable, errandId: string): Promise<OwedRow[]> 
  */
 export async function oweFinal(t: Tx, errandId: string, side: Side): Promise<boolean> {
   const s = prefix(side);
-  await t.query("select 1 from errands where id = $1 for update", [errandId]);
+  const kind = await t.query<{ person: boolean }>(`select ${PERSON_SQL} as person from errands where id = $1 for update`, [errandId]);
+  // An errand to a person (migration 086, N1): the person owes no final — no target obligation is ever written.
+  if (s === "target" && kind.rows[0]?.person === true) return false;
   const { rowCount } = await t.query(
     `insert into errand_owed (errand_id, side, kind, revision, upto_seq)
      select e.id, $2, 'final', e.revision, e.end_seq from errands e

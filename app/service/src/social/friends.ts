@@ -4,7 +4,8 @@ import type { Queryable, Tx } from "../db.ts";
 import type { Built } from "../errands/basis.ts";
 import type { StoredMessage } from "../messages/model.ts";
 import { handleOf, type PublicPrincipal } from "../principals/store.ts";
-import { endGrants } from "./agent-contacts.ts";
+import { endUnreachable } from "../errands/person-reach.ts";
+import { endGrants, withPersonEndings } from "./agent-contacts.ts";
 import { lockPair, orderedPair } from "./pair.ts";
 import { areFriends, blockBetween } from "./relations.ts";
 
@@ -177,12 +178,17 @@ export async function unfriend(
   // No group run is touched (A-5 review m8). The unfriend is the actor's act (errands: for the other owner's errands the ending is the
   // other side's — they read `unavailable`; the actor's own read `declined`), and the errands it ended go back for `AfterCommit`.
   const done = grants.length === 0 ? null : await endGrants(t, { grants }, "left", { groups: false, actor, ...(built ? { built } : {}) });
-  const ended: EndedRuns & { errands?: string[] } = {
-    cancelled: done?.cancelled ?? [],
-    running: done?.running ?? [],
-    ...(done?.idle?.length ? { idle: done.idle } : {}),
-    ...(done?.errands?.length ? { errands: done.errands } : {}),
-  };
+  // An errand to a person (P2, N9): the friendship was its ground — A's live errand to the other ends at once, after the grants (the lock
+  // order; errands/person-reach.ts), whether or not any contact row existed.
+  const ended: EndedRuns & { errands?: string[] } = withPersonEndings(
+    {
+      cancelled: done?.cancelled ?? [],
+      running: done?.running ?? [],
+      ...(done?.idle?.length ? { idle: done.idle } : {}),
+      ...(done?.errands?.length ? { errands: done.errands } : {}),
+    },
+    await endUnreachable(t, actor, other),
+  );
   return { ok: true, conversationId: notice?.conversationId ?? null, notices: notice ? [notice] : [], ended };
 }
 

@@ -12,7 +12,11 @@ export type EndReason = "cancelled" | "withdrawn" | "private" | "expired" | "dec
  * `too_long` (integration part 2): an opening's instruction the model's context could not hold whole. `asker_turns` is no longer produced
  * (`askerTurnsPerDay` removed by I3's flip); it stays for errands stored before it, read back (`errands.end_cause`) and shown on B's card.
  */
-export type EndCause = "asker_share" | "asker_turns" | "others_limit" | "paused" | "deleted" | "model" | "money" | "lost" | "switch" | "judge" | "too_long";
+export type EndCause = "asker_share" | "asker_turns" | "others_limit" | "paused" | "deleted" | "model" | "money" | "lost" | "switch" | "judge" | "too_long"
+  // An errand to a person (migration 086, build notes N9, N10): P no longer reachable (reason `unavailable`), P's 不回答, no reply in time.
+  | "unreachable" | "declined" | "no_reply";
+/** What an errand's target is (migration 086): another Agent, or one of the owner's friends — a person, whose target owner is itself. */
+export type TargetKind = "agent" | "person";
 export type StoredOutcome = "started" | "extended" | "not_named" | "ambiguous" | "whose" | "not_asked" | "in_thread" | "needs_approval" | "declined" | "limit";
 export type ToolState = StoredOutcome | "unavailable" | "too_often" | "busy" | "not_now";
 export type Owed = "opening" | "rewrite" | "extension" | "step" | "answer" | "interim" | "final" | "late";
@@ -26,7 +30,9 @@ export type DeliveryKind = "card" | "received" | "vault" | "line" | "report";
 export type LineCode = "done" | "withdrawn" | "ended_self" | "ended_other" | "private" | "expired" | "declined" | "needs_approval"
   | "unavailable_other" | "unavailable_self" | "too_long" | "said" | "asks_you"
   | "provisional" | "provisional_b" | "fuse_turns" | "fuse_hours" | "done_b" | "ended_b" | "points_self" | "share_self" | "privacy_spent"
-  | "peer_stopped" | "stopped_b" | "no_summary" | "no_summary_b" | "late_spent";
+  | "peer_stopped" | "stopped_b" | "no_summary" | "no_summary_b" | "late_spent"
+  // An errand to a person (P2, N9): the person could not be reached (no reason given) — A reads 「联系不上 {P}」.
+  | "unreachable";
 
 /** Why the far fuse stopped a thread (D3): its turns on either side, or its hours since it opened. */
 export type Fuse = "turns" | "hours";
@@ -57,7 +63,9 @@ export interface ErrandRow { id: string; ownerId: string; initiatorId: string; t
   /** D3: the fuse that stopped the thread; D2: whether it settled provisionally. */
   fuse: Fuse | null; provisional: boolean;
   /** D12: S's last seq when the thread ended or settled; null before. */
-  endSeq: number | null }
+  endSeq: number | null;
+  /** Migration 086: an Agent's errand, or a person's (then `targetId` = `targetOwnerId` = P; store.ts `isPerson`). */
+  targetKind: TargetKind }
 
 /** One obligation of a side (`errand_owed`, 084): what it owes, at which revision, how far it is to cover, tried how often, refused when. */
 export interface OwedRow { errandId: string; side: Side; kind: Owed; revision: number; uptoSeq: number | null; tries: number;
