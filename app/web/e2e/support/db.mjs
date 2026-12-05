@@ -111,6 +111,23 @@ export function settleNames(principalIds, days = 30) {
   );
 }
 
+/**
+ * Makes provider `providerId`'s models as migration 083 leaves those of a provider of before (app/service migrations
+ * 083_provider_endpoints.sql): each pinned to `protocol`, its one interface then, with `interfaceBy: "migration"` (design
+ * 2026-12-04 §1, §3: the pin counts only while it is the provider's one interface). Resolves with how many rows changed.
+ */
+export function pinAsMigrated(providerId, protocol) {
+  return withDatabase(
+    async (client) =>
+      (
+        await client.query(
+          "update providers set models = (select coalesce(jsonb_agg(e.m || jsonb_build_object('interface', $2::text, 'interfaceBy', 'migration') order by e.i), '[]'::jsonb) from jsonb_array_elements(models) with ordinality as e(m, i)) where id = $1",
+          [providerId, protocol],
+        )
+      ).rowCount,
+  );
+}
+
 /** Moves `setterId`'s 停止往来 of `otherId` `days` whole days into the past (a stop made then); resolves with its new time (an ISO string). */
 export function backdateStop(setterId, otherId, days) {
   if (!Number.isSafeInteger(days) || days < 1) throw new Error("a whole number of days");

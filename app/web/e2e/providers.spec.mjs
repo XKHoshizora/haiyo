@@ -5,14 +5,16 @@
 // Completions and Anthropic Messages (design 2026-12-04 §4, §11): one address, 检测接口 finds both and ticks them.
 // Everything else is done in the page — 同步模型 (which opens by itself for a provider added without models), 测试连接, an
 // Agent choosing its model and answering with it. The form's own handling of a typed key is then shown on providers at an
-// https address that is never called (their interface ticked by hand: nothing is detected there): a key typed in reaches the
-// service once per request and stays nowhere in the page or the browser's storage. Last, a provider of one interface as the
-// migration left it (§13): ticking Chat asks before the Agent on its GPT model moves (§6), and the next reply goes through Chat.
+// https address that is never called (their interface ticked by hand; the first save's detection is answered in the spec with
+// nothing present): a key typed in reaches the service once per request and stays nowhere in the page or the browser's storage.
+// Last, a provider of one interface as the migration left it (§1: its model pinned there; the page shown its address as https):
+// ticking Chat asks before the Agent on its GPT model moves (§6), and the next reply goes through Chat.
 import { randomBytes } from "node:crypto";
 import { test, expect } from "./support/fixtures.mjs";
 import { uniq } from "./support/accounts.mjs";
 import { chatPane, chooseModelUi, chooseOptionUi, createAgentUi, expectStored, goTo, openAgentDetail, openChat, sendText } from "./support/app.mjs";
 import { canControlService } from "./support/control.mjs";
+import { pinAsMigrated } from "./support/db.mjs";
 import { STUB_MODELS, modelStub } from "./support/model-stub.mjs";
 import { capture } from "./support/shots.mjs";
 import { agentApi } from "./support/tools.mjs";
@@ -52,12 +54,28 @@ async function tickByHand(form, name = "OpenAI Chat Completions") {
   await (await openInterfaces(form)).getByRole("checkbox", { name, exact: true }).check();
 }
 
-/** At 375 px and at 1280 px nothing of the page goes sideways (the viewport is put back after). */
+/**
+ * The first save detects once even with a tick made by hand (design §11). At the address that is never called, its answer is given
+ * here, as the service gives it when that address answers every probe with a 404 (nothing present): the spec does not wait on a
+ * name lookup of a host that does not exist.
+ */
+async function nothingDetectedAt(page) {
+  const detected = ["openai_chat", "openai_responses", "anthropic", "gemini"].map((protocol) => ({ protocol, result: "not_detected", upstreamStatus: "404" }));
+  await page.route("**/api/providers/detect", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ detected }) }));
+}
+
+/**
+ * At 375, 860 and 1280 px nothing of the page goes sideways, the document nor any scrolling part of it (the form scrolls in its own
+ * box: what overflows there does not widen the document). The viewport is put back after.
+ */
 async function holdsWidths(page) {
   const before = page.viewportSize();
   for (const width of [375, 860, 1280]) {
     await page.setViewportSize({ width, height: 800 });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), `nothing sideways at ${width} px`).toBe(true);
+    const wide = await page.evaluate(() =>
+      [document.documentElement, ...document.querySelectorAll(".page-body, .modal-body")].filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.className || el.tagName),
+    );
+    expect(wide, `nothing sideways at ${width} px`).toEqual([]);
   }
   await page.setViewportSize(before);
 }
@@ -93,11 +111,16 @@ test("my own provider from one address: 检测接口 finds the stub's two interf
   await add.getByLabel("地址", { exact: true }).fill(NEVER_CALLED);
   await add.getByLabel("密钥", { exact: true }).fill(key);
 
-  // One address, 检测接口: a word for every interface; the two the stub serves are ticked, each asked once with a model of its own.
+  // One address, 检测接口: a word for every interface; the two the stub serves are ticked, each asked once with a model of its own
+  // (by its maker: the stub's Claude on Messages); Responses is asked too and refused; Gemini has no Google model to ask with.
   await add.getByRole("button", { name: "检测接口", exact: true }).click();
   await expect(add.locator(".detect-line")).toHaveText("OpenAI Chat Completions 已检测到 · OpenAI Responses 未检测到 · Anthropic Messages 已检测到 · Gemini API 未检测到");
   await expect(add.getByRole("button", { name: /^各接口地址/ })).toContainText("OpenAI Chat Completions、Anthropic Messages");
-  expect((await modelStub.probes()).sort()).toEqual([["/v1/chat/completions", "stub-chat"], ["/v1/messages", "claude-sonnet-5-5"]]);
+  expect((await modelStub.probes()).sort()).toEqual([
+    ["/v1/chat/completions", "stub-chat"],
+    ["/v1/messages", "claude-sonnet-5-5"],
+    ["/v1/responses", "stub-chat"],
+  ]);
   const rows = await openInterfaces(add);
   await expect(rows.getByRole("checkbox", { name: "OpenAI Chat Completions", exact: true })).toBeChecked();
   await expect(rows.getByRole("checkbox", { name: "Anthropic Messages", exact: true })).toBeChecked();
@@ -110,6 +133,8 @@ test("my own provider from one address: 检测接口 finds the stub's two interf
 
   await add.getByRole("button", { name: "保存并选择模型", exact: true }).click();
   await expect(editForm(page).getByRole("status").filter({ hasText: "已添加。请选择要使用的模型。" })).toBeVisible();
+  // Detected already for exactly what was typed: the save did not ask again.
+  expect(await modelStub.probes()).toHaveLength(3);
 
   // Added without models: 同步模型 opens by itself with the provider's own list, asked for with the key.
   const sync = page.getByRole("dialog", { name: `${name} 的模型（${STUB_MODELS.length}）` });
@@ -176,6 +201,7 @@ test("keys typed into the form are sent once and kept nowhere; a save refused wi
   const main = `主力供应商${tag}`;
   const spare = `备用供应商${tag}`;
   const keys = [fakeKey(), fakeKey(), fakeKey()];
+  await nothingDetectedAt(ann.page);
   const section = await openProviders(ann.page);
 
   // Two providers added in the form.
@@ -241,6 +267,7 @@ test("思考档位 under 高级 for every model that thinks: one the catalogue d
   const ann = await people.member("Ann");
   const page = ann.page;
   const name = `档位供应商${uniq(4)}`;
+  await nothingDetectedAt(page);
   const section = await openProviders(page);
   await section.getByRole("button", { name: "添加供应商" }).click();
   const add = page.getByRole("region", { name: "添加模型供应商" });
@@ -353,13 +380,22 @@ test("a provider of one interface with a GPT model sent there, as the migration 
   const tag = uniq(4);
   const name = `迁移供应商${tag}`;
   const model = "gpt-4o-e2e";
-  // As the migration leaves a provider of before (design §13): its one interface, Anthropic Messages, and a GPT model that goes
-  // there because it is the only one. (The migration's own pin counts only while there is one interface: from the page, the same.)
+  // As the migration leaves a provider of before (design §1, §3): its one interface, Anthropic Messages, and a GPT model pinned
+  // there by the migration (`interfaceBy: "migration"`), a pin that counts only while it is the one interface.
   const res = await ann.request.post("/api/providers", { data: { name, protocol: "anthropic", baseUrl: modelStub.baseUrl, apiKey: fakeKey(), models: [{ name: model }] } });
   expect(res.status(), await res.text()).toBe(201);
   const provider = await res.json();
+  expect(await pinAsMigrated(provider.id, "anthropic")).toBe(1);
   const agentName = `迁移${tag}`;
   await agentApi(ann, { name: agentName, model: { source: "provider", providerId: provider.id, model } });
+  // The page asks for https before any save, also of an address it does not send (see the header): the providers it reads show
+  // the stub's address as an https one. Ticking an interface sends only `interfaces`, so the stored address is never touched.
+  const stubOrigin = new URL(modelStub.baseUrl).origin;
+  await page.route("**/api/providers", async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const answer = await route.fetch();
+    await route.fulfill({ response: answer, body: (await answer.text()).replaceAll(stubOrigin, "https://stub.example.test") });
+  });
   await page.reload();
 
   // Before: the reply goes through Messages.
@@ -379,7 +415,8 @@ test("a provider of one interface with a GPT model sent there, as the migration 
   await providerRow(section, name).getByRole("button", { name: "编辑" }).click();
   const form = editForm(page);
   const modelRow = form.getByRole("list", { name: "模型列表" }).getByRole("listitem").filter({ hasText: model });
-  await expect(modelRow.locator(".model-route")).toContainText("Anthropic Messages");
+  await expect(modelRow.locator(".model-route")).toHaveText("Anthropic Messages（原来的接口）");
+  await expect(form.getByLabel("地址", { exact: true })).toHaveValue("https://stub.example.test");
   await tickByHand(form);
   await holdsWidths(page);
   await form.getByRole("button", { name: "保存", exact: true }).click();

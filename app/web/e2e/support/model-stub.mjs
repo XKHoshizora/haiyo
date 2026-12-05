@@ -1,8 +1,9 @@
 // A local stand-in for a model service, and how a test scripts it. The runner process (system.mjs) runs the server on
 // 127.0.0.1; the service under test reaches it as its site models and as a person's own provider. It speaks OpenAI Chat
 // Completions, streamed (`POST …/chat/completions`), Anthropic Messages, streamed (`POST …/messages`, the protocol whose
-// thinking the service shows), the model list both have (`GET …/models`), and 检测接口's one-token probe on each of the
-// two, not streamed (so a provider at the stub is detected as serving exactly those two); the wire shapes are those of
+// thinking the service shows), the model list both have (`GET …/models`, each model's maker as its `owned_by`), and 检测接口's
+// one-token probe on each of the two, not streamed (so a provider at the stub is detected as serving exactly those two: the
+// probes of Responses and Gemini get a 404); the wire shapes are those of
 // app/service/tests/helpers/models.ts `protocolStub()`. Tests script it through the control endpoint (control.mjs):
 // what the next calls answer, and what each call was sent. A step may end in tool calls (`toolCalls`: an OpenAI `tool_calls`
 // delta, an Anthropic `tool_use` block), which is how a spec makes an Agent look something up (`modelStub.callTools`).
@@ -30,6 +31,25 @@ function chunks(text, size) {
 }
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+/**
+ * Each listed model's maker as its `owned_by` names it (what a relay such as New API lists): detection picks the model it asks on
+ * an interface by its maker (app/service src/providers/probe.ts `probeModel`), so the stub's Claude is asked on Messages.
+ */
+const makerOf = (id) => (id.startsWith("claude") ? "anthropic" : id.startsWith("gemini") ? "google" : "openai");
+
+/**
+ * Whether a POST is one of 检测接口's probes (probe.ts `PROBES`), by its shape alone: not streamed, and one of the four bodies. Told
+ * apart before anything else is done with it, so that a probe the stub refuses (Responses, Gemini: it serves neither) is not
+ * counted among the calls either. Every other call (a reply, 测试, the memory feature) is streamed.
+ */
+function isProbe(path, body) {
+  if (!body || typeof body !== "object" || body.stream === true) return false;
+  if (path.endsWith("/chat/completions") || path.endsWith("/messages")) return body.max_tokens === 1;
+  if (path.endsWith("/responses")) return body.input === "hi" && body.max_output_tokens === 16 && body.store === false;
+  if (path.endsWith(":generateContent")) return body.generationConfig?.maxOutputTokens === 1;
+  return false;
+}
 
 /** The answers to 检测接口's probes: Chat Completions and Messages, not streamed, one token. */
 const PROBE_ANSWERS = {
@@ -304,21 +324,27 @@ export function startModelStub() {
       requests.push(record);
       if (req.method === "GET" && path.endsWith("/models")) {
         res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ object: "list", data: STUB_MODELS.map((id) => ({ id, object: "model", created: 0, owned_by: "e2e" })) }));
+        res.end(JSON.stringify({ object: "list", data: STUB_MODELS.map((id) => ({ id, object: "model", created: 0, owned_by: makerOf(id) })) }));
         return;
       }
       const protocol = req.method === "POST" && path.endsWith("/chat/completions") ? "openai" : req.method === "POST" && path.endsWith("/messages") ? "anthropic" : null;
+      // 检测接口's probes (app/service src/providers/probe.ts `PROBES`): one call, not streamed. Chat and Messages answer what the
+      // service counts as present there; Responses and Gemini, which the stub does not serve, a 404. None takes a scripted step,
+      // and none is among `calls()` (`probes()` lists them).
+      if (req.method === "POST" && isProbe(path, body)) {
+        record.probe = true;
+        if (!protocol) {
+          res.writeHead(404, { "content-type": "application/json" });
+          res.end('{"error":{"message":"no such endpoint"}}');
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(protocol === "openai" ? PROBE_ANSWERS.openai(body.model) : PROBE_ANSWERS.anthropic(body.model)));
+        return;
+      }
       if (!protocol) {
         res.writeHead(404, { "content-type": "application/json" });
         res.end('{"error":{"message":"no such endpoint"}}');
-        return;
-      }
-      // 检测接口's probes (app/service src/providers/probe.ts `PROBES`): one call, not streamed, for one output token. Answered
-      // with what the service counts as present on that interface, taking no scripted step; not among `calls()`.
-      if (body && typeof body === "object" && body.stream !== true && body.max_tokens === 1) {
-        record.probe = true;
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify(protocol === "openai" ? PROBE_ANSWERS.openai(body.model) : PROBE_ANSWERS.anthropic(body.model)));
         return;
       }
       const greeting = textsOf(body);
