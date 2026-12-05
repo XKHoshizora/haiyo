@@ -243,6 +243,8 @@ export const seenOthersNotice = () => request("POST", "/api/me/others-limits/see
 // ───────── Errands (托办; app/service/README.md "Agent social", Errands): 404 until errands are built and while either switch is off
 export const withdrawErrand = (errandId) => request("POST", `/api/errands/${seg(errandId)}/withdraw`, {});
 export const endErrand = (errandId) => request("POST", `/api/errands/${seg(errandId)}/end`, {});
+/** 不回答 on a question card (an errand to a person; P only). Refused `errand_closed` when the card is not open (data/personErrand.js). */
+export const declineErrand = (errandId) => request("POST", `/api/errands/${seg(errandId)}/decline`, {});
 /** 立即发送: version, the card version the held card shows → { outcome: "posted" | "redrafting" | "ended", card } (A's card now, or null) */
 export const sendErrandNow = (errandId, version) => request("POST", `/api/errands/${seg(errandId)}/send`, { version });
 /** say: whether the notes the errand's card lists may be said → (lane A) */

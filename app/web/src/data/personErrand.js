@@ -1,0 +1,52 @@
+// An errand to a person (替主人去问一位真人好友; design 2026-12-04 Revision 2, task P6): EVERY read of the wire the service gives it, in
+// this one module, so a shape that differs at integration is a change here alone. The wire (etp-build-notes N12, etp-P2-report "Exact wire
+// shapes", etp-P3-prompt):
+// - sync's `errand` on S (the P–X conversation) for a person errand adds `targetKind: "person"`, `ownerId`, `ownerName`, `agentName`,
+//   `expiresAt` (ISO or null) and `consulting`; an Agent errand has no `targetKind` (and adds nothing here);
+// - a message of S: the opening is X's text whose wire carries `errand: { id }` (a report carries `errand` too, with `report: true`: not an
+//   opening); every message of the thread carries `errandReplyOf: <errand id>`;
+// - A's card (`system.card` of an `errand` event): `target` for a person is `{ kind: "person", id, name, handle }` (or null);
+// - the send request takes an optional `errandReplyOf`; a reply or a decline to a card that is not open is refused `errand_closed`;
+// - `POST /api/errands/:id/decline` (P only; its path is built in api/routes.js `declineErrand`, where every path is).
+
+/** The one refusal of a reply or a decline to a question that is not open (closed, expired, another's: one answer for every cause). */
+export const ERRAND_CLOSED = "errand_closed";
+/** Whether a refusal (an ApiError) is `errand_closed`. */
+export const isErrandClosed = (error) => error?.code === ERRAND_CLOSED;
+
+const text = (v) => (typeof v === "string" && v !== "" ? v : null);
+
+/**
+ * What S's `errand` adds for a person errand, read into the page's shape (data/model.js `errandField` spreads it): `{}` for an Agent
+ * errand, so its shape is exactly what it was. A field out of its shape reads as its safe value: no name, no time, not consulting.
+ */
+export function personErrandFields(errand) {
+  if (!errand || typeof errand !== "object" || errand.targetKind !== "person") return {};
+  return {
+    targetKind: "person",
+    ownerId: text(errand.ownerId),
+    ownerName: text(errand.ownerName),
+    agentName: text(errand.agentName),
+    expiresAt: text(errand.expiresAt),
+    consulting: errand.consulting === true,
+  };
+}
+
+/** The errand a message of S opens (X's opening: a text whose wire carries `errand: { id }`, never a report), or null. */
+export function questionOf(m) {
+  if (!m || m.kind !== "text" || m.report === true) return null;
+  return m.errand && typeof m.errand === "object" ? text(m.errand.id) : null;
+}
+
+/** The errand a message belongs to (`errandReplyOf`), or null. */
+export const replyOfMessage = (m) => text(m?.errandReplyOf);
+
+/** A's card's recipient when it is a person (`target.kind === "person"`): `{id, name, handle}`, or null (an Agent, or no target). */
+export function personTargetOf(card) {
+  const t = card?.target;
+  if (!t || typeof t !== "object" || t.kind !== "person" || typeof t.id !== "string") return null;
+  return { id: t.id, name: typeof t.name === "string" ? t.name : "", handle: typeof t.handle === "string" ? t.handle : "" };
+}
+
+/** A send request's body with the chip's errand (`errandReplyOf`), or the body as it was when there is none. */
+export const withReplyOf = (body, errandId) => (typeof errandId === "string" && errandId !== "" ? { ...body, errandReplyOf: errandId } : body);

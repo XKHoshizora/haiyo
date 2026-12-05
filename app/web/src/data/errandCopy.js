@@ -33,6 +33,11 @@ export const LINE_CODES = Object.freeze([
   "no_summary",
   "no_summary_b",
   "late_spent",
+  // An errand to a person (design 2026-12-04 Revision 2; etp-build-notes N9, N10): P2 has `unreachable`; P3 adds `declined_by_person`,
+  // P5 `no_reply` (said here already, task P6).
+  "unreachable",
+  "declined_by_person",
+  "no_reply",
 ]);
 
 /** Each line's sentence, as the service stores it (conversations/system.ts `ERRAND_LINES`; tests/errand-copy.test.js compares the two). */
@@ -64,6 +69,9 @@ const LINES = Object.freeze({
   no_summary: (n) => `对话已结束，今天的额度不够 ${n.x} 写总结了。`,
   no_summary_b: (n) => `对话已结束，今天的额度不够 ${n.y} 写总结了。`,
   late_spent: (n) => `${n.y} 那边后来又说了几句，这次不再转述了。`,
+  unreachable: (n) => `联系不上 ${n.y}，这次已结束。`,
+  declined_by_person: (n) => `${n.y} 没有回答。`,
+  no_reply: (n) => `${n.y} 还没回复，这次已结束。`,
 });
 /** A line whose code this web does not know. */
 export const LINE_OTHER = "托办有了新进展";
@@ -164,6 +172,35 @@ export const BANNER_OPEN = "对话进行中。";
 export const BANNER_IDLE = "在等主人回话。你可以直接在这里说。";
 /** Under Y's messages, for B only (as built: 「以后别说」 on each note). */
 export const underReplyNotes = (y, count) => `${y} 这次能参考 ${count} 条记忆`;
+
+// ── An errand to a person (design 2026-12-04 Revision 2). Names: `a` the asking owner A, `x` A's Agent, `y` the friend asked (P),
+// `yHandle` P's handle. The question is X's own words, drawn whole as plain text; everything else here is the page's.
+/** A's card in A–X for a friend: its label (the handle is not on its face) and the head's second line. */
+export const cardTitlePerson = (n) => (n.yHandle ? `托办 · ${n.y} @${n.yHandle}` : `托办 · ${n.y}`);
+export const PERSON_WHOSE = "好友";
+/** The question card's header, as P reads it in S (R2-10): who asks for whom, and that A sees the conversation. */
+export const questionHead = (n) => `${n.x} 替 ${n.a} 来问 · ${n.a} 看得到这里的对话`;
+/** The same card as A reads it in S (an observer). */
+export const questionHeadOwner = (n) => `${n.x} 替你问 ${n.y}`;
+/** While the card is open, how long P can still answer (rounded up, as a request's 「… 内有效」). `ms`: what is left. */
+export function answerWithin(ms) {
+  const hour = 3600_000;
+  if (ms > 48 * hour) return `${Math.ceil(ms / (24 * hour))} 天内可以回答`;
+  if (ms > hour) return `${Math.ceil(ms / hour)} 小时内可以回答`;
+  return `${Math.max(1, Math.ceil(ms / 60_000))} 分钟内可以回答`;
+}
+/** P's one-tap way out (R2-9): the card closes, A reads 「{P} 没有回答。」. */
+export const DECLINE = "不回答";
+/** A closed card (answered and settled, declined, expired, ended by A, unreachable) and a reply refused `errand_closed` (R2-1). */
+export const QUESTION_ENDED = "这个问题已经结束";
+/** The composer's chip while the card is open (R2-1), and its × (by name, for a screen reader). */
+export const replyChip = (n) => `回复 ${n.a} 的问题`;
+export const replyChipRemove = (n) => `取消回复 ${n.a} 的问题`;
+/** 发送 held while the chip is on and files are staged (a reply to the question is text). */
+export const REPLY_TEXT_ONLY = "回复问题时只能发文字，附件请去掉上面的回复再发";
+/** The quiet tag on a message of the thread (`errandReplyOf`): whose question it belongs to; A reads 你的问题. */
+export const threadTag = (n) => `${n.a} 的问题`;
+export const THREAD_TAG_MINE = "你的问题";
 
 // ── Contacts
 export const CONTACTS_SENT_TITLE = "我的 Agent 发出的申请";
