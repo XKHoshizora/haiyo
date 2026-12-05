@@ -10,7 +10,7 @@ const base = {
 };
 const errands = (v: unknown) => loadConfig({ ...base, ERRANDS: JSON.stringify(v) }).errands;
 
-const THRESHOLDS = ["intentAt", "useAt", "typedAt", "namedAt", "relatedAt", "revealsAt", "routeReplyAt", "routeReplyNoAt", "routeOwnerAt", "routeDoneAt", "routeCirclesAt", "consultsAt"] as const;
+const THRESHOLDS = ["intentAt", "useAt", "typedAt", "namedAt", "relatedAt", "revealsAt", "routeReplyAt", "routeReplyNoAt", "routeOwnerAt", "routeDoneAt", "routeCirclesAt", "consultsAt", "continuesAt"] as const;
 
 /**
  * The plan's Task 0.2 table, with the owner's ruling of 2026-11-29 (integration part 3, item 4: 「应该默认打开」, 「对全站开放」): both switches
@@ -71,6 +71,8 @@ const DEFAULTS = {
   routeDoneAt: 0.3,
   routeCirclesAt: 0.25,
   consultsAt: 0.85,
+  // J2: closed until the continuation bench is measured.
+  continuesAt: null,
   routeGrace: 2,
 };
 
