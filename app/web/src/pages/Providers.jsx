@@ -935,6 +935,15 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
   /** A change of it drops every 测试 result shown (they were about what was saved and typed before). */
   const [testStamp, setTestStamp] = useState(0);
   const clearTests = () => setTestStamp((n) => n + 1);
+  /**
+   * Counts the owner's edits of the form (and the page being left): a detection, or a first save waiting for one, is about the
+   * form as it was when it was asked; an edit since makes its answer stale, and nothing typed after it left is combined with it.
+   */
+  const edits = useRef(0);
+  const edited = () => {
+    edits.current += 1;
+  };
+  useEffect(() => edited, []);
 
   const address = f.baseUrl.trim();
   const addressChanged = editing && address !== provider.baseUrl;
@@ -1007,6 +1016,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
   };
   const set = (field) => (event) => {
     const value = event.target.value;
+    edited();
     setF((cur) => ({ ...cur, [field]: value }));
     if (field === "name" && refusal?.code === "name_taken") setRefusal(null);
     if (field === "baseUrl") {
@@ -1025,6 +1035,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
   }, [f, models]);
   const onKey = (event) => {
     const value = event.target.value;
+    edited();
     remember(value);
     setKey({ given: value.trim() !== "", problem: value.trim() ? keyFormatProblem(value) : "" });
     setKeyCleared(false);
@@ -1047,6 +1058,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
 
   // 各接口地址: a tick (the last one stays), an address of its own (typing one ticks its row), and taking it off.
   const toggleTick = (p) => {
+    edited();
     setDetectStop("");
     setF((cur) => {
       const on = cur.ticks.includes(p);
@@ -1056,10 +1068,12 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
   };
   const openOwn = (p) => setF((cur) => ({ ...cur, own: { ...cur.own, [p]: "" } }));
   const typeOwn = (p, value) => {
+    edited();
     forgetDetection();
     setF((cur) => ({ ...cur, own: { ...cur.own, [p]: value }, ticks: inOrder([...new Set([...cur.ticks, p])]), autoTicks: cur.autoTicks.filter((x) => x !== p) }));
   };
   const clearOwn = (p) => {
+    edited();
     forgetDetection();
     setF((cur) => {
       const own = { ...cur.own };
@@ -1092,7 +1106,10 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
         ? { providerId: provider.id, ...(addressChanged ? { baseUrl: address } : {}), overrides: ownChanges.map((p) => ({ protocol: p, baseUrl: ownOf(p) })) }
         : { baseUrl: address, apiKey, overrides: typedOwn };
     setDetectStop("");
+    const asked = edits.current;
     const res = await run("detect", () => settled(actions.detectInterfaces(request)), () => "");
+    // Edited (or left) meanwhile: the answer is about what is no longer typed, and is dropped.
+    if (edits.current !== asked) return null;
     if (!res.ok) {
       if (res.error?.code !== "busy_here") setDetectStop(refusalText(res.error));
       return null;
@@ -1143,11 +1160,14 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
   };
 
   const create = async () => {
+    // The save is of the form as it is now: what is sent is taken here, and an edit while detection is asked stops it.
+    const asked = edits.current;
+    const typed = { name: f.name.trim(), baseUrl: address, apiKey: keyRef.current.value.trim() };
     let ticks = inOrder(f.ticks);
     // Nothing ticked: detection decides (pressed before, or now); nothing present stops the save with the next step (§4: nothing is saved as Chat by default).
     if (ticks.length === 0) {
       const found = detection ?? (await detect());
-      if (!found) return;
+      if (edits.current !== asked || !found) return;
       ticks = inOrder(found.filter((d) => d.result === "present").map((d) => d.protocol));
       if (ticks.length === 0) {
         setDetectStop(found.some((d) => d.result === "key_refused") ? KEY_REFUSED_ON_DETECT : NONE_DETECTED);
@@ -1156,7 +1176,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
       }
     }
     const overrides = ticks.filter((p) => ownOf(p) !== null).map((p) => ({ protocol: p, baseUrl: ownOf(p) }));
-    const body = { name: f.name.trim(), baseUrl: address, apiKey: keyRef.current.value.trim(), interfaces: ticks, ...(overrides.length > 0 ? { overrides } : {}) };
+    const body = { ...typed, interfaces: ticks, ...(overrides.length > 0 ? { overrides } : {}) };
     const pending = run("save", () => settled(actions.createProvider(body)), () => "");
     dropKey();
     const res = await pending;

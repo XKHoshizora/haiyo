@@ -2325,4 +2325,69 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
       ],
     });
   });
+
+  describe("fix round 1", () => {
+    const startAdding = async (api) => {
+      const app = await openProviders({ providers: [], api });
+      await click(inMain().getByRole("button", { name: /添加供应商/ }));
+      type("名称", "中转站");
+      type("地址", "https://relay.example/v1");
+      fireEvent.change(keyBox(), { target: { value: KEY } });
+      return app;
+    };
+    const saveNew = () => click(inMain().getByRole("button", { name: /^保存并选择模型$|^保存中…$|^检测中…$/ }));
+
+    describe("1. a detection is about what was typed when it was asked", () => {
+      it("the first save's detection still on its way while the owner types another address and key: nothing is saved, nothing of it is shown, and the new key goes nowhere", async () => {
+        const pending = deferred();
+        const app = await startAdding({ detectInterfaces: vi.fn(() => pending.promise) });
+        await click(inMain().getByRole("button", { name: "保存并选择模型" }));
+        expect(app.api.detectInterfaces).toHaveBeenCalledWith({ baseUrl: "https://relay.example/v1", apiKey: KEY });
+        type("地址", "https://other.example/v1");
+        fireEvent.change(keyBox(), { target: { value: NEW_KEY } });
+        await act(async () => pending.resolve(detected("present", "present", "not_detected", "not_detected")));
+        await flush();
+        expect(app.api.createProvider).not.toHaveBeenCalled();
+        expect(detectLine()).toBeNull();
+        await openInterfaces();
+        expect(ticks()).toEqual([false, false, false, false]);
+        expect(occurrences(sentAnywhere(app.api), NEW_KEY)).toBe(0);
+        // Saved now, it is detected again with what is typed now.
+        await saveNew();
+        expect(app.api.detectInterfaces).toHaveBeenLastCalledWith({ baseUrl: "https://other.example/v1", apiKey: NEW_KEY });
+      });
+
+      it("a name typed while it is asked: nothing is saved either (the save was of the form as it was)", async () => {
+        const pending = deferred();
+        const app = await startAdding({ detectInterfaces: vi.fn(() => pending.promise) });
+        await click(inMain().getByRole("button", { name: "保存并选择模型" }));
+        type("名称", "另一个名字");
+        await act(async () => pending.resolve(detected("present", "not_detected", "not_detected", "not_detected")));
+        await flush();
+        expect(app.api.createProvider).not.toHaveBeenCalled();
+      });
+
+      it("检测接口's answer after the key was changed is dropped: no words, no ticks", async () => {
+        const pending = deferred();
+        await startAdding({ detectInterfaces: vi.fn(() => pending.promise) });
+        await click(inMain().getByRole("button", { name: "检测接口" }));
+        fireEvent.change(keyBox(), { target: { value: NEW_KEY } });
+        await act(async () => pending.resolve(detected("present", "present", "present", "present")));
+        await flush();
+        expect(detectLine()).toBeNull();
+        await openInterfaces();
+        expect(ticks()).toEqual([false, false, false, false]);
+      });
+
+      it("the page left while the first save's detection is on its way: nothing is saved", async () => {
+        const pending = deferred();
+        const app = await startAdding({ detectInterfaces: vi.fn(() => pending.promise) });
+        await click(inMain().getByRole("button", { name: "保存并选择模型" }));
+        await click(inMain().getByRole("button", { name: "取消" }));
+        await act(async () => pending.resolve(detected("present", "not_detected", "not_detected", "not_detected")));
+        await flush();
+        expect(app.api.createProvider).not.toHaveBeenCalled();
+      });
+    });
+  });
 });
