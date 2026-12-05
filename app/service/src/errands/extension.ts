@@ -10,7 +10,7 @@ import { basisHash, BUILT, extensionsBuilt, lockContacts, lockForPost, lockMemor
 import { markCardPush, republishCards, versionRaised, type DeliverDeps } from "./deliver.ts";
 import { guardHit, guardState, reveals, type GuardDeps } from "./guard.ts";
 import type { AcceptExtension, AfterCommit, ExtensionCited } from "./seams.ts";
-import { addDelivery, addExtension, endClosed, endErrand, errandOfRun, lockErrand, postExtension, queueTurn, readErrand, settleErrand } from "./store.ts";
+import { addDelivery, addExtension, endClosed, endErrand, errandOfRun, lockErrand, personSql, postExtension, queueTurn, readErrand, settleErrand } from "./store.ts";
 import type { ErrandRow, Fuse, QueuedTurn } from "./types.ts";
 
 /**
@@ -73,7 +73,9 @@ export interface Bound {
  * 1, item 2). EXACTLY ONE thread → that thread, bound to its latest report delivered before the owner spoke (D9: "the latest delivered
  * report", whichever report the quote pointed at; fix round 1, #4); MORE than one → `many` with their other Agents (ask.ts answers
  * `ambiguous`, never a guess and never the incoming peer); none → null (the turn is a new ask, read as before). One statement.
- * (An errand to a person, P2: its thread is no candidate — `target_kind = 'agent'` only; a person's answer is P3's, never a binding here.)
+ * (An errand to a person, P2: its thread is no candidate — a person's answer is P3's, never a binding here. P2 fix round 1, B: but its
+ * report stops adjacency — a quote of a person thread's report, or its report nearest above an unquoted turn, binds the turn to NOTHING,
+ * never to an older Agent thread behind it. A person thread is told by store.ts `personSql`, readable before 086 too.)
  */
 export async function continuationOf(
   q: Queryable,
@@ -93,20 +95,22 @@ export async function continuationOf(
     report: string | null;
     replied: boolean;
     quoted: boolean;
+    person: boolean;
+    seq: string;
   }>(
     `with first as (select min(s) as seq from unnest($4::bigint[]) s),
      reports as (
-       select d.errand_id, e.state = 'open' as open, e.created_at,
+       select d.errand_id, e.state = 'open' as open, e.created_at, ${personSql("e")} as person,
               case when e.initiator_id = $3 then 'initiator' else 'target' end as side,
               case when e.initiator_id = $3 then e.target_id else e.initiator_id end as other_id,
               d.report_id, m.id as message_id, m.seq, m.body ->> 'text' as report
          from errand_deliveries d
-         join errands e on e.id = d.errand_id and e.state in ('open', 'done', 'ended') and e.target_kind = 'agent'
+         join errands e on e.id = d.errand_id and e.state in ('open', 'done', 'ended')
               and ((e.owner_id = $2 and e.initiator_id = $3 and e.own_conversation_id = $1) or (e.target_owner_id = $2 and e.target_id = $3))
          join messages m on m.id = d.message_id and m.conversation_id = $1
         where d.kind = 'report' and d.report_id is not null and d.owner_id = $2 and d.agent_id = $3 and m.seq < (select seq from first)),
      latest as (
-       select distinct on (errand_id) errand_id, open, created_at, side, other_id, report_id, message_id, seq, report from reports
+       select distinct on (errand_id) errand_id, open, created_at, person, side, other_id, report_id, message_id, seq, report from reports
         order by errand_id, seq desc),
      replied as (
        select (m.body ->> 'replyToSeq')::bigint as seq from messages m
@@ -116,26 +120,35 @@ export async function continuationOf(
               case when l.open then exists (select 1 from reports r where r.errand_id = l.errand_id and r.seq in (select seq from replied))
                    else l.seq in (select seq from replied) end as replied
          from latest l
-        where (l.open
-           or not exists (select 1 from errands n
-                           where least(n.initiator_id, n.target_id) = least($3::uuid, l.other_id)
-                             and greatest(n.initiator_id, n.target_id) = greatest($3::uuid, l.other_id)
-                             and n.id <> l.errand_id and n.opened_at is not null and n.created_at > l.created_at))
-          and ${sendable}),
+        where l.person
+           or ((l.open
+                or not exists (select 1 from errands n
+                                where least(n.initiator_id, n.target_id) = least($3::uuid, l.other_id)
+                                  and greatest(n.initiator_id, n.target_id) = greatest($3::uuid, l.other_id)
+                                  and n.id <> l.errand_id and n.opened_at is not null and n.created_at > l.created_at))
+               and ${sendable})),
      quoted as (
        select exists (select 1 from errand_deliveries qd join messages qm on qm.id = qd.message_id
                        where qm.conversation_id = $1 and qd.kind = 'report' and qm.seq in (select seq from replied)) as quoted)
-     select b.errand_id, b.side, b.open, b.other_id, b.report_id, b.message_id, b.report, b.replied, (select quoted from quoted) as quoted from bound b
+     select b.errand_id, b.side, b.open, b.other_id, b.report_id, b.message_id, b.report, b.replied, (select quoted from quoted) as quoted,
+            b.person, b.seq::text as seq from bound b
       where b.replied
          or not exists (select 1 from messages o where o.conversation_id = $1 and o.sender_id = $2
                           and o.seq > b.seq and o.seq < (select seq from first))
       order by b.errand_id`,
     [o.conversationId, o.ownerId, o.agentId, o.seqs],
   );
+  // P2 fix round 1, B (review 3): a person thread is no candidate, but its report is not invisible — a quote of it, or (unquoted) its report
+  // nearest above the turn, binds the turn to nothing, never to an older Agent thread behind it.
+  if (rows.some((r) => r.replied && r.person)) return null;
   const replied = rows.filter((r) => r.replied);
   // A quote of a report whose thread is not bound here: bound to nothing (never to an adjacent thread).
   if (replied.length === 0 && rows.some((r) => r.quoted)) return null;
-  const threads = replied.length > 0 ? replied : rows;
+  if (replied.length === 0) {
+    const nearest = rows.reduce<(typeof rows)[number] | null>((n, r) => (n === null || Number(r.seq) > Number(n.seq) ? r : n), null);
+    if (nearest?.person) return null;
+  }
+  const threads = (replied.length > 0 ? replied : rows).filter((r) => !r.person);
   if (threads.length === 0) return null;
   if (threads.length > 1) return { many: threads.map((r) => r.other_id) };
   const r = threads[0]!;
