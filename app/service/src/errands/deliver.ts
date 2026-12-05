@@ -68,6 +68,8 @@ const ENDING: ReadonlySet<string> = new Set<LineCode>([
   "unavailable_self",
   // An errand to a person (P2): the person could not be reached.
   "unreachable",
+  // An errand to a person (P3, N10): the person pressed 不回答.
+  "declined_by_person",
 ]);
 
 /**

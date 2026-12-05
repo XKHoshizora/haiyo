@@ -602,6 +602,9 @@ function endLine(e: ErrandRow, reason: EndReason, o: { by?: string; cause?: EndC
       // An errand to a person no longer reachable (P2, N9): the neutral 「联系不上 {P}」, whatever failed.
       if (o.cause === "unreachable") return "unreachable";
       return o.side === "target" || o.cause === "asker_share" || o.cause === "others_limit" ? "unavailable_other" : "unavailable_self";
+    case "declined":
+      // An errand to a person (P3, N10): P's 不回答 — 「{P} 没有回答。」.
+      return o.cause === "declined" ? "declined_by_person" : "declined";
     default:
       return reason;
   }

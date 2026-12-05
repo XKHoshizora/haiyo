@@ -32,7 +32,9 @@ export type LineCode = "done" | "withdrawn" | "ended_self" | "ended_other" | "pr
   | "provisional" | "provisional_b" | "fuse_turns" | "fuse_hours" | "done_b" | "ended_b" | "points_self" | "share_self" | "privacy_spent"
   | "peer_stopped" | "stopped_b" | "no_summary" | "no_summary_b" | "late_spent"
   // An errand to a person (P2, N9): the person could not be reached (no reason given) — A reads 「联系不上 {P}」.
-  | "unreachable";
+  | "unreachable"
+  // An errand to a person (P3, N10): the person pressed 不回答 — A reads 「{P} 没有回答。」.
+  | "declined_by_person";
 
 /** Why the far fuse stopped a thread (D3): its turns on either side, or its hours since it opened. */
 export type Fuse = "turns" | "hours";
