@@ -86,11 +86,12 @@ describe("a person's keys", () => {
 describe("the reading with friends as candidates", () => {
   table([
     { name: "a friend by name in the recipient's place: judged, a person", rows: [P_ZHOU], text: "帮我问问小周这周末要不要一起旅行", expected: "person PZ", judged: ["name:小周"] },
-    { name: "the judge says the friend is not the recipient: not asked", rows: [P_ZHOU], text: "小周说这周末下雨", verdicts: { "name:小周": "fail" }, expected: "not_asked" },
-    { name: "the parked defect: a friend called 周末 inside 这周末 — judged, and the judgement fails it", rows: [P_WEEKEND], text: "帮我问问小周这周末要不要一起旅行", verdicts: { "name:周末": "fail" }, expected: "not_asked", judged: ["name:周末"] },
+    // (P1 fix round 1, B: a failed person's key is as if it were not there — `none`, where these two rows and the @handle one said `not_asked`.)
+    { name: "the judge says the friend is not the recipient: nobody named", rows: [P_ZHOU], text: "小周说这周末下雨", verdicts: { "name:小周": "fail" }, expected: "none" },
+    { name: "the parked defect: a friend called 周末 inside 这周末 — judged, and the judgement fails it", rows: [P_WEEKEND], text: "帮我问问小周这周末要不要一起旅行", verdicts: { "name:周末": "fail" }, expected: "none", judged: ["name:周末"] },
     { name: "周末 and 小周 both friends: 周末 fails, 小周 passes — 小周", rows: [P_ZHOU, P_WEEKEND], text: "帮我问问小周这周末要不要一起旅行", verdicts: { "name:周末": "fail" }, expected: "person PZ", judged: ["name:小周", "name:周末"] },
     { name: "a friend's bare @handle: a candidate, no veto, judged", rows: [P_ZHOU], text: "帮我问问 @zhou 这周末去不去", expected: "person PZ", judged: ["handle:@zhou"] },
-    { name: "the same @handle judged no: not asked (never a veto)", rows: [P_ZHOU], text: "帮我问问 @zhou 这周末去不去", verdicts: { "*": "fail" }, expected: "not_asked" },
+    { name: "the same @handle judged no: nobody named (never a veto)", rows: [P_ZHOU], text: "帮我问问 @zhou 这周末去不去", verdicts: { "*": "fail" }, expected: "none" },
     { name: "a friend's name and @handle together: one candidate, a person", rows: [P_ZHOU], text: "问问小周（@zhou）去不去", expected: "person PZ" },
     { name: "an unknown @mention beside a friend: still a veto", rows: [P_ZHOU], text: "帮我问问小周和 @nobody", expected: "veto" },
     { name: "a friend and an Agent of one name: one key, two candidates — ambiguous many, the person among the choices", rows: [P_ZHOU, agent("Z1", "小周", "zz", LIN, { history: true })], text: "帮我问问小周这周末要不要一起旅行", expected: "ambiguous many [PZ,Z1]" },
@@ -119,7 +120,8 @@ describe("an ask-back answered with a person (A8, R-f)", () => {
     const renamed = { ...P_ZHOU, name: "周周", stored: keysOf(P_ZHOU) };
     const parts = ["帮我问问小周", "对，好友那个"];
     const c: Clarify = { asked: new Set(["PZ", "Z1"]), replyAt: fold(parts).partAt[1]!, firstContact: null };
-    expect(summary(resolveText(parts, [X, renamed, { ...Z1, stored: keysOf(Z1) }], judge(), c).decision)).toBe("ambiguous many [PZ,Z1]");
+    // (P1 fix round 1, D (ii): the reply's type word 好友 now chooses the person among the two the stored 小周 denotes — was `ambiguous many`.)
+    expect(summary(resolveText(parts, [X, renamed, { ...Z1, stored: keysOf(Z1) }], judge(), c).decision)).toBe("person PZ");
   });
 });
 

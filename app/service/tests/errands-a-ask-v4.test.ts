@@ -228,13 +228,15 @@ describe("the ask tool over resolver v4", () => {
     expect(rec).toMatchObject({ turns: 2, strong: false, asked: [{ id: bot.id }] });
   });
 
+  // (P1 fix round 1, E: a live row's Agent by a unique name is eligible now, so the ask-back here is the owner's own same-named Agent beside
+  // it — `ambiguous` — where it was `whose`; what these two pin, the 30 minutes, is unchanged.)
   test("R-f: an ask-back expires 30 minutes after its reply was delivered: the answer after that is a fresh evaluation (read alone)", async () => {
     const y = await agentOf(b, "amo", "阿默");
+    await agentOf(a, "amo2", "阿默");
     await db.query("insert into agent_contacts (agent_id, subject_id, person_id, state, basis) values ($1, $2, $3, 'live', 'approved')", [y.id, x.id, a.id]);
     await settle();
     const first = await turn("让阿默去问问明天的安排");
-    expect(first.got.state).toBe("whose");
-    expect(first.got.state).toBe("whose");
+    expect(first.got.state).toBe("ambiguous");
     await reply(first.runId, "是小林的阿默吗？", 31);
     expect((await turn("对，小林的")).got.state).toBe("not_named");
     expect(await count("errands")).toBe(0);
@@ -242,10 +244,11 @@ describe("the ask tool over resolver v4", () => {
 
   test("R-f: … within 29 minutes it is answered", async () => {
     const y = await agentOf(b, "amo", "阿默");
+    await agentOf(a, "amo2", "阿默");
     await db.query("insert into agent_contacts (agent_id, subject_id, person_id, state, basis) values ($1, $2, $3, 'live', 'approved')", [y.id, x.id, a.id]);
     await settle();
     const first = await turn("让阿默去问问明天的安排");
-    expect(first.got.state).toBe("whose");
+    expect(first.got.state).toBe("ambiguous");
     await reply(first.runId, "是小林的阿默吗？", 29);
     expect((await turn("对，小林的")).got.state).toBe("started");
   });

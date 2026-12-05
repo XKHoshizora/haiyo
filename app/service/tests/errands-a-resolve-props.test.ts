@@ -299,7 +299,8 @@ function reference(messages: readonly string[], rows: readonly RRow[], verdictOf
   else if (!nk.occ.some((o) => !o.tainted)) elig = "not_eligible";
   else if (Y.own) elig = "ok";
   else if (Y.comemberOnly) elig = "not_eligible";
-  else elig = Y.history || ((Y.friend || Y.rowLive) && co(y, nk)) ? "ok" : "not_eligible";
+  // P1 fix round 1, E: a friend's or live row's Agent by a name only it has among the candidates is eligible without its owner typed.
+  else elig = Y.history || ((Y.friend || Y.rowLive) && (co(y, nk) || nk.ids.length === 1)) ? "ok" : "not_eligible";
   if (elig !== "ok") return out(`whose ${elig} [${y}]`, K);
   if (clar !== undefined && !clar.asked.has(y)) return out(`ambiguous outside [${y}]`, K);
   const strong = byHandle ? Y.own || Y.history || Y.friend : nk.ids.length === 1 && (Y.own || Y.history);

@@ -139,17 +139,17 @@ describe("circleOf: the circle C and U (A0, R-h)", () => {
     expect(row?.history).toBe(false);
   });
 
-  test("a live row (A's or X's): rowLive — a bare name is not eligible, with its owner's name typed it is (WEAK)", async () => {
+  test("a live row (A's or X's): rowLive — a bare name unique among the candidates is eligible (P1 fix round 1, E), with its owner's name typed too (WEAK)", async () => {
     const lin = await person("lin", "小林");
     const amo = await agent(lin, "阿默", "amo");
     await settleNames();
     await db.query("insert into agent_contacts (agent_id, subject_id, person_id, state, basis) values ($1, $2, $3, 'live', 'approved')", [amo.id, xId, a.id]);
     expect(await rowOf("", amo.id)).toMatchObject({ circle: true, rowLive: true, friend: false, history: false });
-    expect(await resolve("让阿默去问问")).toBe(`whose not_eligible ${amo.id}`);
+    expect(await resolve("让阿默去问问")).toBe(`selected ${amo.id} WEAK`);
     expect(await resolve("让小林的阿默去问问")).toBe(`selected ${amo.id} WEAK`);
   });
 
-  test("a friend's Agent: friend — with its owner's name or handle typed WEAK, bare not eligible; by handle STRONG (R-b)", async () => {
+  test("a friend's Agent: friend — with its owner's name or handle typed WEAK, bare and unique WEAK too (P1 fix round 1, E); by handle STRONG (R-b)", async () => {
     const lin = await person("lin", "小林");
     await befriend(app, a, lin);
     const amo = await agent(lin, "阿默", "amo");
@@ -158,8 +158,8 @@ describe("circleOf: the circle C and U (A0, R-h)", () => {
     expect(await rowOf("", amo.id)).toMatchObject({ circle: true, friend: true });
     expect(await resolve("让小林的阿默去问问")).toBe(`selected ${amo.id} WEAK`);
     expect(await resolve("问问 @lin 的阿默")).toBe(`selected ${amo.id} WEAK`);
-    expect(await resolve("让阿默去问问")).toBe(`whose not_eligible ${amo.id}`);
-    expect(await resolve("明天再说吧")).toBe(`whose not_eligible ${day.id}`);
+    expect(await resolve("让阿默去问问")).toBe(`selected ${amo.id} WEAK`);
+    expect(await resolve("明天再说吧")).toBe(`selected ${day.id} WEAK`);
     expect(await resolve(`让 @${amo.handle} 去问问`)).toBe(`selected ${amo.id} STRONG`);
   });
 
@@ -190,10 +190,10 @@ describe("circleOf: the circle C and U (A0, R-h)", () => {
     await history(tz.id);
     await db.query("update principals set name_changed_at = now() where id in ($1, $2, $3, $4)", [amo.id, lin.id, tz.id, kai.id]);
     expect(Object.hasOwn((await rowOf("", amo.id))!, "fresh")).toBe(false);
-    // History: by its name alone, STRONG; a friend's: with its owner's name, WEAK — bare, still not eligible (no co-occurrence).
+    // History: by its name alone, STRONG; a friend's: with its owner's name, WEAK — bare and unique, WEAK too (P1 fix round 1, E).
     expect(await resolve("让团子去问问")).toBe(`selected ${tz.id} STRONG`);
     expect(await resolve("让小林的阿默去问问")).toBe(`selected ${amo.id} WEAK`);
-    expect(await resolve("让阿默去问问")).toBe(`whose not_eligible ${amo.id}`);
+    expect(await resolve("让阿默去问问")).toBe(`selected ${amo.id} WEAK`);
   });
 
   test("onlyOwners: an Agent of an unlisted owner is read (it still competes) but `only` is false — never selected", async () => {
