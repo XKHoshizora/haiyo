@@ -219,9 +219,13 @@ async function shownLine(t: Tx, d: Pick<DeliveryRow, "errand_id" | "code">): Pro
   return side === "target" ? "unavailable_other" : side === "initiator" ? "unavailable_self" : "declined";
 }
 
-/** A's card's `reason` (fix round 5, item 1; seam 5): a `declined` with an end side — the other side's ending of access, or X disabled — reads `unavailable`, as `shownLine` does. */
-const shownReason = (e: Pick<ErrandFacts, "end_reason" | "end_side">): EndReason | null =>
-  e.end_reason === "declined" && e.end_side !== null ? "unavailable" : e.end_reason;
+/**
+ * A's card's `reason` (fix round 5, item 1; seam 5): a `declined` with an end side — the other side's ending of access, or X disabled — reads
+ * `unavailable`, as `shownLine` does. A person's 不回答 (cause `declined`, P3 fix round 1, F) reads `declined`, as its line
+ * `declined_by_person` says.
+ */
+const shownReason = (e: Pick<ErrandFacts, "end_reason" | "end_side" | "end_cause">): EndReason | null =>
+  e.end_reason === "declined" && e.end_side !== null && e.end_cause !== "declined" ? "unavailable" : e.end_reason;
 
 // ---------- the names an errand was asked with (fix round 4, A7)
 
