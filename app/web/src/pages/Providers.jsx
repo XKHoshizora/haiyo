@@ -134,8 +134,12 @@ const NONE_DETECTED = "没有检测到可用的接口。请在“各接口地址
 const KEY_REFUSED_ON_DETECT = "供应商拒绝了这个密钥。请检查密钥是否填对，再保存。";
 /** Under the last ticked interface, whose box cannot be unticked. */
 const LAST_TICK = "至少保留一个接口。";
+/** In the 同步模型 dialog, a list read while the addresses changed (409 `listing_stale`): it was read again. */
+const LISTING_REREAD = "接口地址刚刚改过，模型列表已经重新读取。";
 /** In the 同步模型 dialog, after 完成 met a listing read before the addresses changed (409 `listing_stale`): it was read again. */
-const LISTING_RELISTED = "接口地址刚刚改过，模型列表已经重新读取。请再点一次“完成”。";
+const LISTING_RELISTED = `${LISTING_REREAD}请再点一次“完成”。`;
+/** In the form, after 保存 met the same: the list was read again, and the form's edits wait for 保存 with it. */
+const LISTING_RELISTED_SAVE = `${LISTING_REREAD}请再点一次“保存”。`;
 /** A save that carried what an earlier 同步模型 read, refused as stale: it is dropped, and the save can be made again. */
 const LISTING_DROPPED = "接口地址改过以后，之前读取的模型列表已经过期，没有保存。请再点一次“保存”，然后重新点“同步模型”。";
 /** Why a model goes through its interface (the service's `basis`, design §3). */
@@ -269,7 +273,9 @@ const listChanged = (wire, saved) => modelsKey(wire) !== modelsKey(saved) || wir
  * A model from the provider's own list (同步模型) as the form adds it: its hints as flags, a known model's context and levels.
  * Nothing of `tools`: adding stores none (its mark comes from what the catalogue reports, carried along for the row).
  */
-const syncedModel = (m) => ({
+const syncedModel = (m, listingRev = null) => ({
+  // Taken from a listing that has a revision: saved only with it (design §5), so its sources come along.
+  ...(Number.isInteger(listingRev) ? { fromListing: true } : {}),
   name: m.name,
   vision: m.vision,
   pdf: m.pdf,
@@ -663,30 +669,41 @@ function SyncRow({ model, added, stored, full, onAdd, onRemove }) {
  * it is. `saving` and `saveError` are 完成's; a change of `relist` reads the list again (after a 409 `listing_stale`), and
  * `notice` says so.
  */
-function SyncDialog({ provider, models, onAdd, onRemove, onDone, onClose, saving, saveError, relist = 0, notice = null }) {
+function SyncDialog({ provider, models, onAdd, onRemove, onDone, onClose, onListed = null, saving, saveError, relist = 0, notice = null }) {
   const { actions } = useStore();
   /** {status: "loading"} | {status: "ok", listed, unlisted, listingRev} | {status: "failed", text, noList} */
   const [load, setLoad] = useState({ status: "loading" });
   const [query, setQuery] = useState("");
   const [othersOpen, setOthersOpen] = useState(false);
   const [note, setNote] = useState(null);
+  /** The list was read again after a read the service answered `listing_stale` (its addresses changed meanwhile). */
+  const [reread, setReread] = useState(false);
   const generation = useRef(0);
+  const listedNow = useRef(onListed);
+  listedNow.current = onListed;
 
   const fetchList = useCallback(async () => {
     generation.current += 1;
     const mine = generation.current;
     setLoad({ status: "loading" });
-    const res = await actions.listProviderModels(provider.id);
+    let res = await actions.listProviderModels(provider.id);
+    // Read while an edit changed the addresses: read again at the addresses it has now (twice at most), and say so.
+    for (let again = 0; again < 2 && !res.ok && res.error?.code === "listing_stale" && generation.current === mine; again += 1) {
+      setReread(true);
+      res = await actions.listProviderModels(provider.id);
+    }
     if (generation.current !== mine) return;
     if (res.ok) {
+      const listingRev = res.value.listingRev ?? null;
       setLoad({
         status: "ok",
         listed: res.value.listed,
         catalogue: res.value.source === "catalogue",
         sibling: res.value.source === "sibling",
         unlisted: res.value.unlisted ?? [],
-        listingRev: res.value.listingRev ?? null,
+        listingRev,
       });
+      listedNow.current?.(listingRev);
     } else setLoad({ status: "failed", text: res.text, noList: noModelList(res.error), detail: res.error?.detail ?? null });
   }, [actions, provider.id]);
   useEffect(() => {
@@ -708,15 +725,17 @@ function SyncDialog({ provider, models, onAdd, onRemove, onDone, onClose, saving
   const othersShown = othersOpen ? others.slice(0, SHOWN_ROWS - chatShown.length) : [];
   // With text in the search box only the chat models it lists are added; with none, every chat model.
   const toAdd = listed.filter((m) => m.chat && !have.has(m.name) && matches(m));
+  // What is added goes with the revision of the listing it was taken from (design §5).
+  const add = (list) => onAdd(list, load.status === "ok" ? load.listingRev : null);
 
   const addAll = () => {
     const room = MAX_MODELS - models.length;
     const taken = toAdd.slice(0, Math.max(0, room));
-    onAdd(taken);
+    add(taken);
     setNote(taken.length < toAdd.length ? ADDED_AT_LIMIT(taken.length) : null);
   };
   const rows = (list) =>
-    list.map((m) => <SyncRow key={m.name} model={m} added={have.has(m.name)} stored={models.find((s) => s.name === m.name)} full={full} onAdd={onAdd} onRemove={onRemove} />);
+    list.map((m) => <SyncRow key={m.name} model={m} added={have.has(m.name)} stored={models.find((s) => s.name === m.name)} full={full} onAdd={add} onRemove={onRemove} />);
   const more = (n) => n > 0 && <p className="muted">还有 {n} 个，请用搜索缩小范围</p>;
 
   return (
@@ -725,12 +744,13 @@ function SyncDialog({ provider, models, onAdd, onRemove, onDone, onClose, saving
       title={`${provider.name} 的模型${load.status === "ok" ? `（${listed.length}）` : ""}`}
       onClose={onClose}
       footer={
-        <Btn variant="primary" disabled={saving} onClick={() => onDone(load.status === "ok" ? load.listingRev : null)}>
+        // (Not while the list is read: what was added from it waits for the revision being read.)
+        <Btn variant="primary" disabled={saving || load.status === "loading"} onClick={() => onDone(load.status === "ok" ? load.listingRev : null)}>
           {saving ? "保存中…" : "完成"}
         </Btn>
       }
     >
-      {notice && <p className="field-hint" role="status">{notice}</p>}
+      {notice ? <p className="field-hint" role="status">{notice}</p> : reread && <p className="field-hint" role="status">{LISTING_REREAD}</p>}
       {load.status === "loading" && <p className="muted">正在读取供应商的模型列表…</p>}
       {load.status === "failed" &&
         (load.noList ? (
@@ -924,8 +944,13 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
   /** The dialog's word after it read the list again (`listing_stale`), and the count that makes it read again. */
   const [syncNotice, setSyncNotice] = useState(null);
   const [relist, setRelist] = useState(0);
-  /** The revision of a listing 同步模型 read whose models wait for 保存 (design §5): 保存 applies it. */
-  const [pendingRev, setPendingRev] = useState(null);
+  /**
+   * The revision of a listing 同步模型 read whose models wait for 保存 (design §5): 保存 applies it. Set as soon as a model is
+   * added from it, kept with the draft for Back and Forward.
+   */
+  const [pendingRev, setPendingRev] = useState(() => (Number.isInteger(draft?.pendingRev) ? draft.pendingRev : null));
+  const latestRev = useRef(pendingRev);
+  latestRev.current = pendingRev;
   /**
    * A save the service answered 409 `route_change` (design §6), held while its question is open: `{patch, kind}`. In a ref, never
    * in React state and never drawn: a new key it carries is sent again on 保存 and dropped on 取消.
@@ -1035,7 +1060,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     forgetDraft(draftKey);
     onBack(at);
   };
-  const remember = (keyText) => saveDraft(draftKey, { f: latestForm.current, models: latestModels.current, keyText });
+  const remember = (keyText) => saveDraft(draftKey, { f: latestForm.current, models: latestModels.current, pendingRev: latestRev.current, keyText });
   // A key Back or Forward brought back goes into the field's value only (never its markup: `defaultValue` would write it into the
   // `value` attribute), and the draft read at the start keeps no copy of it.
   useLayoutEffect(() => {
@@ -1044,7 +1069,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
   }, []);
   useEffect(() => {
     remember(keyRef.current?.value ?? "");
-  }, [f, models]);
+  }, [f, models, pendingRev]);
   const onKey = (event) => {
     const value = event.target.value;
     edited();
@@ -1178,13 +1203,45 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     setModels((cur) => [...cur, { name, vision: false, pdf: false, reasoning: false, context: "", levels: null, ...NEW_MODEL_ROUTE }]);
     setNewModel("");
   };
-  /** 同步模型's 添加 and 添加全部: the models not in the list yet, as far as there is room. */
-  const addSynced = (list) =>
+  /**
+   * 同步模型's 添加 and 添加全部: the models not in the list yet, as far as there is room; the listing's revision (`rev`) waits for
+   * the save that carries them.
+   */
+  const addSynced = (list, rev = null) => {
+    if (Number.isInteger(rev)) setPendingRev(rev);
     setModels((cur) => {
       const have = new Set(cur.map((m) => m.name));
       const fresh = list.filter((m) => !have.has(m.name)).slice(0, Math.max(0, MAX_MODELS - cur.length));
-      return [...cur, ...fresh.map(syncedModel)];
+      return [...cur, ...fresh.map((m) => syncedModel(m, rev))];
     });
+  };
+  /** The list read again (only the newest listing can be applied): a revision that waits becomes the new one. */
+  const relisted = (rev) => {
+    if (Number.isInteger(rev)) setPendingRev((cur) => (cur === null ? null : rev));
+  };
+  /** Names in the form taken from a listing and not saved yet: they go only with a listing's revision. */
+  const fromListing = () => latestModels.current.filter((m) => m.fromListing && !provider?.models.some((s) => s.name === m.name));
+  /**
+   * A save met 409 `listing_stale` (`patch`: what it sent), or would carry names from a listing without its revision: when the save
+   * moves no address, the list is read again at the saved addresses and its revision waits for 保存; otherwise (or when that read
+   * fails) the listing's names leave the form, as the sentence says. The owner's other edits stay.
+   */
+  const recoverListing = async (patch) => {
+    if ("apiKey" in patch) setKeyCleared(true);
+    const moves = "baseUrl" in patch || "interfaces" in patch || "overrides" in patch;
+    if (!moves) {
+      const res = await run("save", () => settled(actions.listProviderModels(provider.id)), () => "");
+      if (res.ok && Number.isInteger(res.value?.listingRev)) {
+        setPendingRev(res.value.listingRev);
+        setRefusal({ code: "listing_stale", text: LISTING_RELISTED_SAVE });
+        return;
+      }
+    }
+    setPendingRev(null);
+    const dropped = new Set(fromListing().map((m) => m.name));
+    setModels((cur) => cur.filter((m) => !dropped.has(m.name)));
+    setRefusal({ code: "listing_stale", text: LISTING_DROPPED });
+  };
   const changeModel = (name, next) => setModels((cur) => cur.map((m) => (m.name === name ? next : m)));
   const removeModel = (name) => {
     setModels((cur) => cur.filter((m) => m.name !== name));
@@ -1279,12 +1336,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
       return undefined;
     }
     if (code === "key_required") setKeyRequired(true);
-    if (code === "listing_stale") {
-      setPendingRev(null);
-      if ("apiKey" in patch) setKeyCleared(true);
-      setRefusal({ code, text: LISTING_DROPPED });
-      return undefined;
-    }
+    if (code === "listing_stale") return recoverListing(patch);
     return refused(res.error, "apiKey" in patch);
   };
 
@@ -1298,6 +1350,8 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     const list = models.map(wireModel);
     if (listChanged(list, provider.models)) patch.models = list;
     if (pendingRev !== null) patch.listingRev = pendingRev;
+    // Names from a listing with no revision waiting (never by the page's own paths): read again first, nothing sent now.
+    if (pendingRev === null && fromListing().length > 0) return recoverListing(patch);
     const apiKey = keyRef.current.value.trim();
     if (apiKey) patch.apiKey = apiKey;
     if (Object.keys(patch).length === 0) {
@@ -1363,7 +1417,9 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
    * saved at once with the listing applied (design §5: the listing's sources reach the saved models even when none was added);
    * otherwise both wait for 保存.
    */
-  const finishSync = async (rev) => {
+  const finishSync = async (shownRev) => {
+    // The list shown could not be read (this time): what was added before waits with its own revision.
+    const rev = shownRev ?? pendingRev;
     const list = latestModels.current.map(wireModel);
     const changed = listChanged(list, provider.models);
     const otherChanges = sync.dirtyBefore || f.name.trim() !== provider.name || unsaved || keyCleared;
@@ -1519,6 +1575,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
           onRemove={removeModel}
           onDone={finishSync}
           onClose={closeSync}
+          onListed={relisted}
           saving={busy === "sync"}
           saveError={syncError}
           relist={relist}

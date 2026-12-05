@@ -2305,6 +2305,124 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
       expect(patchProvider).toHaveBeenLastCalledWith(P1, { listingRev: 3, confirm: true });
       expect(dialog()).toBeNull();
     });
+
+    describe("7. no save carries names from a listing without its revision, nor drops the owner's other edits", () => {
+      const SOL = { name: "gpt-6-sol", vision: false, pdf: false, reasoning: false, contextTokens: 64000 };
+      const BLEND = { name: "house-blend", vision: false, pdf: false, reasoning: false };
+      const RELISTED = "接口地址刚刚改过，模型列表已经重新读取。请再点一次“保存”。";
+      const DROPPED = "接口地址改过以后，之前读取的模型列表已经过期，没有保存。请再点一次“保存”，然后重新点“同步模型”。";
+      const addBlend = () => click(within(rowOf("house-blend")).getByRole("button", { name: "添加：house-blend" }));
+      const closeDialog = () => click(within(dialog()).getByRole("button", { name: "关闭" }));
+      const twoListings = () => {
+        const listProviderModels = vi.fn(async () => answer(4));
+        listProviderModels.mockResolvedValueOnce(answer(3));
+        return listProviderModels;
+      };
+
+      it("a model added from the list, the dialog closed without 完成: 保存 sends it with the listing's revision", async () => {
+        const app = await openSync({ listProviderModels: vi.fn(async () => answer(3)) });
+        await addBlend();
+        await closeDialog();
+        await save();
+        expect(app.api.patchProvider).toHaveBeenCalledWith(P1, { models: [SOL, BLEND], listingRev: 3 });
+      });
+
+      it("the same after Back and Forward: the revision waits with the draft", async () => {
+        const stepHistory = (move) =>
+          act(async () => {
+            move();
+            await vi.advanceTimersByTimeAsync(50);
+          });
+        const app = await openSync({ listProviderModels: vi.fn(async () => answer(3)) });
+        await addBlend();
+        await closeDialog();
+        await stepHistory(() => window.history.back());
+        await stepHistory(() => window.history.forward());
+        expect(modelNames()).toEqual(["gpt-6-sol", "house-blend"]);
+        await save();
+        expect(app.api.patchProvider).toHaveBeenCalledWith(P1, { models: [SOL, BLEND], listingRev: 3 });
+      });
+
+      it("保存 answered listing_stale (no address in the save): the list is read again, the form says so and keeps every edit; 保存 again sends the new revision", async () => {
+        const listProviderModels = twoListings();
+        const patchProvider = vi.fn(async () => provider());
+        patchProvider.mockRejectedValueOnce(apiError(409, "listing_stale"));
+        await openSync({ listProviderModels, patchProvider });
+        await addBlend();
+        await closeDialog();
+        type("名称", "中转站二");
+        await save();
+        expect(patchProvider.mock.calls[0][1]).toEqual({ name: "中转站二", models: [SOL, BLEND], listingRev: 3 });
+        expect(listProviderModels).toHaveBeenCalledTimes(2);
+        expect(mainText()).toContain(RELISTED);
+        expect(mainText()).not.toContain("稍后");
+        expect(modelNames()).toEqual(["gpt-6-sol", "house-blend"]);
+        expect(inMain().getByLabelText("名称").value).toBe("中转站二");
+        await save();
+        expect(patchProvider).toHaveBeenLastCalledWith(P1, { name: "中转站二", models: [SOL, BLEND], listingRev: 4 });
+      });
+
+      it("a save that moves an address answered listing_stale: the listing's names are not kept (they could only go without their revision); the address and the other edits are", async () => {
+        const patchProvider = vi.fn(async () => provider());
+        patchProvider.mockRejectedValueOnce(apiError(409, "listing_stale"));
+        await openSync({ listProviderModels: vi.fn(async () => answer(3)), patchProvider });
+        await addBlend();
+        await closeDialog();
+        type("地址", "https://relay.example/v2");
+        type("名称", "中转站二");
+        await save();
+        expect(patchProvider.mock.calls[0][1]).toEqual({ name: "中转站二", baseUrl: "https://relay.example/v2", models: [SOL, BLEND], listingRev: 3 });
+        expect(mainText()).toContain(DROPPED);
+        expect(modelNames()).toEqual(["gpt-6-sol"]);
+        await save();
+        expect(patchProvider).toHaveBeenLastCalledWith(P1, { name: "中转站二", baseUrl: "https://relay.example/v2" });
+      });
+
+      it("the question's 保存 answered listing_stale: read again, said in the form; 保存 sends the new revision", async () => {
+        const listProviderModels = twoListings();
+        const changes = [{ model: "gpt-6-sol", agents: [{ id: AG1, name: "Sol" }], from: { protocol: "anthropic", origin: RELAY }, to: { protocol: "openai_chat", origin: RELAY } }];
+        const patchProvider = vi.fn(async () => provider());
+        patchProvider.mockRejectedValueOnce(apiError(409, "route_change", null, { changes })).mockRejectedValueOnce(apiError(409, "listing_stale"));
+        await openSync({ listProviderModels, patchProvider });
+        await addBlend();
+        await done();
+        await click(within(dialog()).getByRole("button", { name: "保存" }));
+        expect(patchProvider.mock.calls[1][1]).toEqual({ models: [SOL, BLEND], listingRev: 3, confirm: true });
+        expect(dialog()).toBeNull();
+        expect(mainText()).toContain(RELISTED);
+        expect(modelNames()).toEqual(["gpt-6-sol", "house-blend"]);
+        await save();
+        expect(patchProvider).toHaveBeenLastCalledWith(P1, { models: [SOL, BLEND], listingRev: 4 });
+      });
+
+      it("完成 waits while the list is read again", async () => {
+        const again = deferred();
+        const listProviderModels = vi.fn(() => again.promise);
+        listProviderModels.mockResolvedValueOnce(answer(3));
+        const patchProvider = vi.fn(async () => provider());
+        patchProvider.mockRejectedValueOnce(apiError(409, "listing_stale"));
+        await openSync({ listProviderModels, patchProvider });
+        await addBlend();
+        await done();
+        expect(within(dialog()).getByRole("button", { name: "完成" }).disabled).toBe(true);
+        await done();
+        expect(patchProvider).toHaveBeenCalledTimes(1);
+        await act(async () => again.resolve(answer(4)));
+        await flush();
+        await done();
+        expect(patchProvider).toHaveBeenLastCalledWith(P1, { models: [SOL, BLEND], listingRev: 4 });
+      });
+
+      it("a list read the service answers listing_stale (an edit committed meanwhile) is read again, not shown as a failure", async () => {
+        const listProviderModels = vi.fn(async () => answer(5));
+        listProviderModels.mockRejectedValueOnce(apiError(409, "listing_stale"));
+        await openSync({ listProviderModels });
+        expect(listProviderModels).toHaveBeenCalledTimes(2);
+        expect(within(dialog()).queryByRole("alert")).toBeNull();
+        expect(dialog().textContent).toContain("接口地址刚刚改过，模型列表已经重新读取。");
+        expect(rowOf("house-blend")).toBeTruthy();
+      });
+    });
   });
 
   it("测试 is per interface, on what is saved: hi to the first saved model called through it, else its model list; a refusal names the interface and the others", async () => {
