@@ -60,6 +60,6 @@ describe("an app started with the switch off", () => {
               (select count(*)::int from agent_reports) as reports, (select count(*)::int from conversations where type = 'agent_social') as social`,
     );
     expect(counts.rows[0]).toEqual({ contacts: 0, bars: 0, reports: 0, social: 0 });
-    expect((await db.query<{ policy: string }>("select contact_policy as policy from agents where principal_id = $1", [agent.id])).rows[0]!.policy).toBe("ask");
+    expect((await db.query<{ policy: string }>("select contact_policy as policy from agents where principal_id = $1", [agent.id])).rows[0]!.policy).toBe("contacts");
   });
 });

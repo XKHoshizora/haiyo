@@ -80,6 +80,18 @@ async function openFormPicker(page, count) {
   return list;
 }
 
+/**
+ * Whether the picker that holds `list` is narrow by its own rule (styles.css: `@container modelpop (max-width: 519px)` on `.model-pop`): its content box, measured,
+ * not the window. The popover is as wide as its trigger (ui/popover.js), so in the Agent form's left column it can be narrow at 1280 too.
+ */
+async function pickerNarrow(list) {
+  return list.evaluate((l) => {
+    const pop = l.closest(".model-pop");
+    const s = getComputedStyle(pop);
+    return pop.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) < 520;
+  });
+}
+
 /** For every ability mark of `scope`: exactly one of its word and its icon is on screen; which one the picker's box is wide or narrow. */
 async function expectOneOfEach(scope, narrow) {
   const seen = await scope.locator(".model-mark-ability:not(.model-gap)").evaluateAll((marks) =>
@@ -186,13 +198,15 @@ async function expectRowsFit(page, list) {
 }
 
 for (const size of [...PHONES, { name: "1280", width: 1280, height: 860 }]) {
-  const narrow = size.width < 1280;
-  test(`the Agent form's picker at ${size.name} px: ${narrow ? "icons only with a legend" : "words only"}, a long name cut first, nothing wraps or leaves its row`, async ({ people }) => {
+  const phone = size.width < 1280;
+  test(`the Agent form's picker at ${size.name} px: ${phone ? "icons only with a legend" : "words or icons as the picker's own width says (it is as wide as its field, in the form's column)"}, a long name cut first, nothing wraps or leaves its row`, async ({ people }) => {
     const ann = await setup(people);
     const page = ann.page;
     await page.setViewportSize({ width: size.width, height: size.height });
     const list = await openFormPicker(page, 8);
 
+    const narrow = await pickerNarrow(list);
+    if (phone) expect(narrow, "a phone's sheet is narrow").toBe(true);
     await expectOneOfEach(list, narrow);
     const legend = page.locator(".model-legend");
     if (narrow) {
@@ -218,7 +232,7 @@ for (const size of [...PHONES, { name: "1280", width: 1280, height: 860 }]) {
     expect(long.nameWidth, "something of the name is left").toBeGreaterThan(60);
 
     await shot(page, `picker-${size.name}`);
-    if (!narrow) await shot(page, "popover-1280", { clip: await page.locator(".model-pop").boundingBox() });
+    if (!phone) await shot(page, "popover-1280", { clip: await page.locator(".model-pop").boundingBox() });
   });
 }
 
@@ -302,7 +316,11 @@ test("what the catalogue reports: a provider model with nothing stored is marked
     await expect(label("qwen-plus")).toHaveAttribute("aria-label", "qwen-plus · 思考");
     await expect(label("gpt-4o-mini")).toHaveAttribute("aria-label", "gpt-4o-mini · 看图");
     await expect(label("house-blend-1")).toHaveAttribute("aria-label", "house-blend-1");
-    await expectOneOfEach(list, width < 1280);
+    // (Icons or words by the picker's own measured width: in the form's column it can be narrow at 1280 too.)
+    const narrow = await pickerNarrow(list);
+    if (width < 1280) expect(narrow).toBe(true);
+    await expectOneOfEach(list, narrow);
+    await expect(page.locator(".model-legend")).toBeVisible({ visible: narrow });
     await expectRowsFit(page, list);
     await catalogShot(page, `picker-${width}`);
     await page.keyboard.press("Escape");

@@ -13,6 +13,7 @@ import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { testDatabaseUrl } from "./helpers/env.ts";
 import { CLAMPED, seedErrand, setOwed } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
+import { migrationBefore } from "./helpers/migrations.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
 
 /**
@@ -27,6 +28,8 @@ const { app, db } = useApp({ env: { ...SITE_ENV, ERRANDS: JSON.stringify({ enabl
 const url = testDatabaseUrl();
 const sure = { quiet: true, confirmed: true } as const;
 const NAME = "084_errands_m2";
+/** The migration Down leaves as the last one — read from the folder, so a migration merged in under 084 moves nothing here. */
+const BEFORE = migrationBefore(NAME);
 afterAll(async () => {
   await runMigrations(url, { quiet: true });
 });
@@ -145,7 +148,7 @@ describe("084 on milestone 1's data", () => {
     const schema082 = await schemaNow();
     try {
       await undoMigration(url, NAME, sure);
-      expect(await last()).toBe("081_message_files");
+      expect(await last()).toBe(BEFORE);
       expect(await column("errands", "initiator_owed")).toBe("text");
       expect(await column("errand_deliveries", "n")).toBe("smallint");
 
@@ -239,7 +242,7 @@ describe("084 on milestone 1's data", () => {
       await db.query("update principals set display_name = 'Alice2' where id = $1", [a.id]);
       const versions = (await db.query<{ id: string; v: string }>("select id, version::text as v from errands where version > 0 order by id")).rows;
       await undoMigration(url, NAME, sure);
-      expect(await last()).toBe("081_message_files");
+      expect(await last()).toBe(BEFORE);
       const markers = async () =>
         (await db.query("select id, initiator_owed, target_owed from errands where initiator_owed is not null or target_owed is not null order by id")).rows;
       expect(await markers()).toEqual(
@@ -364,7 +367,7 @@ describe("084's Down refuses, saying how many errands, while errand work is in f
     // The clean case: once every run has ended (finished or ended, the instance stopped), Down goes through, and Up again.
     await endAllRuns();
     await undoMigration(url, NAME, sure);
-    expect(await last()).toBe("081_message_files");
+    expect(await last()).toBe(BEFORE);
     expect(await column("errands", "initiator_owed")).toBe("text");
     await runMigrations(url, { quiet: true });
     expect(await last()).toBe(NAME);

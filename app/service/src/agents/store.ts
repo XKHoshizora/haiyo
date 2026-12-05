@@ -389,7 +389,7 @@ export async function updateAgent(t: Tx, current: AgentRow, patch: AgentPatch): 
       next.proactiveReasoning,
     ],
   );
-  // A new name is a name given now (`name_changed_at`, migration 080: errands hold a fresh name back from matching a recipient).
+  // A new name is a name given now (`name_changed_at`, migration 080: an errand's notes pass reads a rename since the instruction, errands/notes.ts).
   if (next.name !== current.name) await t.query("update principals set display_name = $2, name_changed_at = now() where id = $1", [current.id, next.name]);
   return { ...next, personaVersion };
 }

@@ -680,7 +680,7 @@ describe("the memory configuration", () => {
     judgePerOwnerDay: 300,
     judgeShare: 0.25,
     explicitAt: 0.7,
-    personaFactAt: 0.4,
+    personaFactAt: 0.38,
     mergeAuto: "on",
     roomNotes: 150,
     passageShare: 0.25,

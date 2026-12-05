@@ -9,7 +9,7 @@ import { renderNotice } from "../src/conversations/system.ts";
 import { seedDemo } from "../src/demo.ts";
 import { withoutLinksAndCalls, withoutQuoted } from "../src/errands/text.ts";
 import type { LineCode } from "../src/errands/types.ts";
-import { CONTEXT_ONLY_KEYS, notReport, type SystemEvent } from "../src/messages/model.ts";
+import { attachmentsSql, CONTEXT_ONLY_KEYS, notReport, type SystemEvent } from "../src/messages/model.ts";
 import { searchRows, type SearchRowsOptions } from "../src/messages/search.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent } from "./helpers/agents.ts";
@@ -103,7 +103,23 @@ describe("searchRows' two options", () => {
     let params: unknown[] = [];
     const recording = { query: async (t: string, p: unknown[]) => ((text = t), (params = p), { rows: [] }) } as never;
     await searchRows(recording, "00000000-0000-4000-8000-000000000001", { ...base("00000000-0000-4000-8000-000000000002"), limit: 9 });
-    expect(createHash("sha256").update(text).digest("hex")).toBe("ebb9a993496678d846b98c4bfb0e9a113dfb70e872aa2a6084c3e833c2e2a7d6");
+    // Several attachments in one message, step 0 (T1's S5 and S6; integrated by T4) rewords three parts of the statement — the kind
+    // returned, every file's id and name (T0's attachmentsSql) in place of the one attachment, the names matched through 081's
+    // message_file_names — each written out here exactly as it now reads and turned back into what it read before; anything else that
+    // changes breaks the hash, which is the one recorded before errands.
+    const rewordings: Array<[now: string, before: string]> = [
+      ["m.sender_id, m.kind, m.body ->> 'text' as text,", "m.sender_id, m.body ->> 'text' as text,"],
+      [
+        `case when m.kind = 'file' then (select coalesce(jsonb_agg(jsonb_build_object('id', f ->> 'id', 'name', f ->> 'name') order by o), '[]'::jsonb)
+                                               from jsonb_array_elements(${attachmentsSql("m")}) with ordinality as af (f, o))
+                 else '[]'::jsonb end as attachments,`,
+        "case when m.kind = 'file' then m.body -> 'attachment' end as attachment,",
+      ],
+      ["or message_file_names(m.body) ilike $3", "or ((m.body -> 'attachment') ->> 'name') ilike $3"],
+    ];
+    for (const [now] of rewordings) expect([now.slice(0, 40), text.split(now).length - 1]).toEqual([now.slice(0, 40), 1]);
+    const before = rewordings.reduce((t, [now, was]) => t.split(now).join(was), text);
+    expect(createHash("sha256").update(before).digest("hex")).toBe("ebb9a993496678d846b98c4bfb0e9a113dfb70e872aa2a6084c3e833c2e2a7d6");
     expect(params).toHaveLength(15);
   });
 

@@ -6,8 +6,8 @@ export class ApiError extends Error {
    * @param {number} status HTTP status, or 0 when no response arrived (network failure).
    * @param {string} code the service's snake_case `error` code.
    * @param {string|null} reason the service's optional `reason` detail.
-   * @param {{resetsAt?: string|null, agents?: {id: string, name: string}[]|null}} [details] the other details a client
-   *   shows: `resetsAt` of `no_quota`, the `agents` of `provider_in_use` (null when absent).
+   * @param {{resetsAt?: string|null, agents?: {id: string, name: string}[]|null, ids?: unknown}} [details] the other details a client
+   *   shows: `resetsAt` of `no_quota`, the `agents` of `provider_in_use`, the `ids` of `attachment_unavailable` (null when absent).
    */
   constructor(status, code, reason = null, details = {}) {
     super(reason ? `${code}: ${reason}` : code);
@@ -23,7 +23,17 @@ export class ApiError extends Error {
     this.count = details?.count === true;
     /** When a 429 `handle_change_too_soon` says the handle may change again (an ISO time). */
     this.availableAt = typeof details?.availableAt === "string" ? details.availableAt : null;
+    /** The ids a 400 `attachment_unavailable` refused, each `{id, state: "sent" | "expired" | "not_yours"}`; null for any other answer. */
+    this.ids = refusedIds(details?.ids);
   }
+}
+
+const ID_STATES = new Set(["sent", "expired", "not_yours"]);
+/** A refusal's `ids` as the service gives them (design 2026-12-01 §4.2): only `{id, state}` pairs of a known state; null when none. */
+function refusedIds(ids) {
+  if (!Array.isArray(ids)) return null;
+  const out = ids.filter((x) => x && typeof x.id === "string" && ID_STATES.has(x.state)).map((x) => ({ id: x.id, state: x.state }));
+  return out.length > 0 ? out : null;
 }
 
 const AUTH_PREFIX = "/api/auth/";
@@ -188,7 +198,7 @@ function apiErrorOf(status, data, path, epoch) {
     : null;
   const left = Number.isFinite(data?.left) ? data.left : null;
   const availableAt = typeof data?.availableAt === "string" ? data.availableAt : null;
-  const error = new ApiError(status, code, reason, { resetsAt, agents, left, count: data?.count === true, availableAt });
+  const error = new ApiError(status, code, reason, { resetsAt, agents, left, count: data?.count === true, availableAt, ids: data?.ids });
   if (status === 401 && onUnauthenticated && epoch === sessionEpoch && !path.startsWith(AUTH_PREFIX)) {
     try {
       onUnauthenticated(error);

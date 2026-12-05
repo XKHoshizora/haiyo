@@ -6,7 +6,9 @@ import { isPast } from "./deadline.js";
 import { ME } from "./identities.js";
 import { mentionsIn } from "./mentions.js";
 import { LINE_CODES } from "./errandCopy.js";
-import { ownsAgent } from "./model.js";
+import { albumOffers, composerEmpty, ownsAgent, stagedFileOffers } from "./model.js";
+import { attachmentsPerMessage } from "./sync.js";
+import { ONE_FILE_ONLY_TEXT, albumRefusalText, chipFailureText, failedChipsText, uploadingText } from "./uploadErrors.js";
 
 const pad = (n) => String(n).padStart(2, "0");
 
@@ -72,6 +74,8 @@ function quoteView(replyTo, alias, proposalAt = () => false) {
     text: replyTo.text || ((replyTo.kind ?? "text") === "text" && proposalAt(replyTo.seq) ? PROPOSAL_ONLY : replyTo.text ?? ""),
     kind: replyTo.kind ?? "text",
     attachmentName: replyTo.attachmentName ?? null,
+    // A quote of an album (2-10 files): how many it has (its `text` is then the caption alone); absent for one file.
+    ...(albumCount(replyTo.attachmentCount) ? { attachmentCount: replyTo.attachmentCount } : {}),
     // The quoted message's mentions that lie inside the preview (the wire sends them, to whoever may see the quote), for the one drawn-text function.
     mentions: mentionsIn(replyTo.text ?? "", replyTo.mentions).map((x) => ({ ...x, id: alias(x.id) })),
   };
@@ -80,6 +84,57 @@ function quoteView(replyTo, alias, proposalAt = () => false) {
 function attachmentView(a) {
   return a ? { id: a.id, name: a.name, size: a.size, inline: Boolean(a.inline), url: attachmentUrl(a.id), mime: typeof a.mime === "string" ? a.mime : null } : null;
 }
+
+// ───────── several files in one message (an album: design 2026-12-01 §4.4)
+//
+// The wire of an album: `attachments` (2-10 files, the sender's order), `caption` (the words alone, maybe empty), `text` = caption + a
+// hint for readers older than albums (「（共 N 个附件，刷新页面查看全部）」) and `attachment` = the first file, for those readers too. This
+// client reads `attachments` and `caption` — never `text` — and draws every file. A message of one file is read as before.
+//
+// No service sends a malformed album (T0's `wireAlbumSchema` refuses one), but whatever one holds, a message that HAS the album field
+// is drawn from its caption and its files by T0's rules (app/service/src/messages/model.ts `isFile`, `isAlbum`) and never shows the
+// old readers' hint: 2-10 files an album of them; one file that file with the caption (a one-file message); none, or more than ten,
+// the caption alone (a text).
+
+/** How many files one message may carry (the service's ATTACHMENTS_MAX), and the fewest that make an album. */
+const ALBUM_MAX = 10;
+const ALBUM_MIN = 2;
+const albumCount = (n) => Number.isInteger(n) && n >= ALBUM_MIN && n <= ALBUM_MAX;
+/** T0's FILE: an object whose `id` and `name` are strings, `size` a (finite) number, `inline` a boolean, `mime` absent or a string. */
+const isFile = (a) =>
+  a !== null &&
+  typeof a === "object" &&
+  !Array.isArray(a) &&
+  typeof a.id === "string" &&
+  typeof a.name === "string" &&
+  typeof a.size === "number" &&
+  Number.isFinite(a.size) &&
+  typeof a.inline === "boolean" &&
+  (a.mime === undefined || typeof a.mime === "string");
+
+/**
+ * A wire message `m` as this client reads it: `files` an album's files (2-10, T0's rule) with `m` holding its `caption`, else null
+ * with `m` as before albums — itself when it has no album field; else (a malformed album) its one file as `attachment` and its
+ * caption as `text`, or, with no file (or more than ten), a text of its caption. The compatibility `text` and `attachment` are dropped.
+ */
+function readFiles(m) {
+  if (m.kind !== "file" || m.attachments === undefined) return { m, files: null };
+  const caption = typeof m.caption === "string" ? m.caption : "";
+  const files = Array.isArray(m.attachments) ? m.attachments.filter(isFile) : [];
+  const rest = { ...m, text: caption };
+  delete rest.attachments;
+  delete rest.attachment;
+  delete rest.caption;
+  if (albumCount(files.length)) return { m: { ...rest, caption }, files };
+  if (files.length === 1) return { m: { ...rest, attachment: files[0] }, files: null };
+  return { m: { ...rest, kind: "text" }, files: null };
+}
+
+/** An album's files (`readFiles`), else null. */
+const albumFiles = (m) => readFiles(m).files;
+
+/** What an album reads as where its words are shown outside its bubble (the reply chip): its caption, or how many files it has. */
+const albumWords = (caption, n) => caption || `${n} 个附件`;
 
 function systemView(system, alias) {
   if (!system) return null;
@@ -364,7 +419,7 @@ const CITES_MAX = 20;
 const isLowSurrogate = (code) => code >= 0xdc00 && code <= 0xdfff;
 
 /**
- * A reply's `cites` (its citations, beside its text: those whose message I can see) as `[{at, kind, conversationId, seq}]`
+ * A reply's `cites` (its citations, beside its text: those whose message I can see) as `[{at, kind, conversationId, seq, attachmentId?}]`
  * — each that fits its `text`: a place in it (UTF-16 code units, not inside a surrogate pair), no earlier than the one
  * before, a kind, a message; at most CITES_MAX. [] for anything else (a reply from before citations were kept beside the
  * text has none: what looks like one in its text is text).
@@ -377,7 +432,11 @@ function citesView(cites, text) {
     const at = c?.at;
     if (!Number.isSafeInteger(at) || at < last || at > text.length || (c.kind !== "m" && c.kind !== "f")) continue;
     if (typeof c.ref?.conversationId !== "string" || !isCountAbove0(c.ref.seq) || (at > 0 && isLowSurrogate(text.charCodeAt(at)))) continue;
-    out.push({ at, kind: c.kind, conversationId: c.ref.conversationId, seq: c.ref.seq });
+    const cite = { at, kind: c.kind, conversationId: c.ref.conversationId, seq: c.ref.seq };
+    // A file citation names the file it cites (design 2026-12-01 §7.1): kept end to end, so the chat opens an album at that file. An old
+    // citation has none, and reads as before (no key).
+    if (c.kind === "f" && typeof c.ref.attachmentId === "string" && c.ref.attachmentId !== "") cite.attachmentId = c.ref.attachmentId;
+    out.push(cite);
     last = at;
   }
   return out;
@@ -520,6 +579,58 @@ function refusedLines(refused, nameOf) {
   });
 }
 
+/** Why a reply's model did not look at a file (`coverage[].reasons`, the service's), as the asker's line says it — in this order. */
+const COVERAGE_PHRASES = {
+  budget: "放不下（这次对话内容太多）",
+  call_bytes: "超出一次能看的总量（20 MB）",
+  images_max: "超出一次能看的 10 张图片",
+  image_size: "图片超过 5 MB",
+  image_format: "图片格式看不了",
+  no_vision: "图片当前模型看不了",
+  pdf_size: "PDF 超过 10 MB",
+  no_pdf: "PDF 当前模型读不了",
+  text_budget: "文字超出一次能读的总量",
+  not_text: "内容不是文字，看不了",
+  read_failed: "暂时读不出来",
+  // A group call from before a newcomer joined: its files are kept from the model, still counted for its sender (T4 part 3, item 5).
+  not_visible: "发在新成员进群之前，这次不能看",
+};
+const TRUNCATED_PHRASE = "只看了前一部分";
+const count = (n, min = 0) => Number.isInteger(n) && n >= min;
+
+/** `coverage` as `{n, looked, truncated, omitted, groups}`, or null when it is not one summary (its counts must add up to `n`). */
+function coverageEntry(c) {
+  if (!c || typeof c !== "object" || Array.isArray(c) || !count(c.n, 1) || !count(c.shown) || !count(c.truncated)) return null;
+  if (!c.reasons || typeof c.reasons !== "object" || Array.isArray(c.reasons)) return null;
+  const counts = Object.values(c.reasons);
+  if (!counts.every((k) => count(k, 1))) return null;
+  const omitted = counts.reduce((a, b) => a + b, 0);
+  if (c.shown + c.truncated + omitted !== c.n) return null;
+  const groups = Object.entries(COVERAGE_PHRASES).flatMap(([reason, phrase]) => (count(c.reasons[reason], 1) ? [`${c.reasons[reason]} 个${phrase}`] : []));
+  return { n: c.n, looked: c.shown + c.truncated, truncated: c.truncated, omitted, groups, reasons: c.reasons };
+}
+
+/**
+ * The asker's ONE quiet line under a reply (`coverage`: the service's one summary of what its model looked at of all the files of their
+ * messages it covers, sent to their sender alone, design §6.4; one line per reply, never one per file — the owner's rule, T4 part 2):
+ * 「只看了 k/N 个附件：2 个PDF 超过 10 MB，1 个暂时读不出来」 (differing reasons: the design's groups, joined by 「，」), or
+ * 「N 个附件都看了，其中 t 个只看了前一部分」; for a single file in all 「这个附件没看：…」 / 「这个附件只看了前一部分」. Null — no line — when
+ * every file was looked at, when the counts do not add up, or for anything that is not one summary; a reason this client does not know
+ * is counted, not named.
+ */
+export function coverageLine(coverage) {
+  const c = coverageEntry(coverage);
+  if (!c || (c.omitted === 0 && c.truncated === 0)) return null;
+  if (c.n === 1) {
+    if (c.truncated === 1) return `这个附件${TRUNCATED_PHRASE}`;
+    const [reason] = Object.keys(c.reasons);
+    return Object.hasOwn(COVERAGE_PHRASES, reason) ? `这个附件没看：${COVERAGE_PHRASES[reason]}` : "这个附件没看";
+  }
+  if (c.omitted === 0) return `${c.n} 个附件都看了，其中 ${c.truncated} 个${TRUNCATED_PHRASE}`;
+  const groups = c.truncated > 0 ? [...c.groups, `${c.truncated} 个${TRUNCATED_PHRASE}`] : c.groups;
+  return `只看了 ${c.looked}/${c.n} 个附件${groups.length > 0 ? `：${groups.join("，")}` : ""}`;
+}
+
 /**
  * The ids of the errands' threads (S) my own conversations' cards name (A's card `errand`, B's card `errand_received`, their
  * `conversationId`): a thread is known as one by them even when its own `errand` field has not come (fix round 1, finding 2).
@@ -539,7 +650,9 @@ function errandThreads(model) {
   return ids;
 }
 
-function messageView(m, { alias, meId, pair, peerReadSeq, now, nameOf, agentId, keepsOwners, proposalAt, social, socialChat = false, errandThread = false }) {
+function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf, agentId, keepsOwners, proposalAt, social, socialChat = false, errandThread = false }) {
+  const { m, files } = readFiles(wireMessage);
+  if (files) return albumView(m, files, { alias, meId, pair, peerReadSeq, now, nameOf, proposalAt, errandThread });
   const attachment = m.kind === "file" ? attachmentView(m.attachment) : null;
   const kind = kindOf(m.kind, attachment);
   const system = systemView(m.system, alias);
@@ -600,6 +713,12 @@ function messageView(m, { alias, meId, pair, peerReadSeq, now, nameOf, agentId, 
     // What a social reply of my own Agent could refer to of my notes (ring 1b): only there, only mine, whatever a message carries.
     shownNotes: m.kind === "text" && socialChat && keepsOwners(m.senderId) ? shownNotesView(m.shownNotes) : [],
   };
+  // What a reply's model looked at of the files of my messages (`coverage`: the service sends it to the asker alone, §6.4): the ONE
+  // quiet line under it (pages/Messages.jsx draws it under an Agent's reply). No key on any other message, so an old view is unchanged.
+  if (m.kind === "text" && m.coverage !== undefined) {
+    const line = coverageLine(m.coverage);
+    if (line !== null) view.coverage = line;
+  }
   view.webCites = m.kind === "text" ? webCitesView(m.webCites, view.webSources, m.text ?? "") : [];
   if (hidden) view.hidden = true;
   // An errand's report (托办): an Agent's message the service marks `report: true`, to its owner alone, with `errand: {id, conversationId}`
@@ -628,6 +747,50 @@ function messageView(m, { alias, meId, pair, peerReadSeq, now, nameOf, agentId, 
   // An Agent's acknowledgement: shown as any message, but never the chat list's preview (state/selectors.js).
   if (m.ack === true) view.ack = true;
   if (kind === "image") view.src = attachment.url;
+  return view;
+}
+
+/**
+ * An album's view (kind `album`): `attachments` its files in the sender's order (each as a one-file message's `attachment`, with its
+ * place `index`, 1-based), `caption` its words (the wire's `caption`, never its `text`), and `text` what it reads as outside its bubble
+ * (the caption, or 「N 个附件」). Its mentions lie inside the caption. It carries what any person's message carries, nothing of a reply's.
+ */
+function albumView(m, files, { alias, meId, pair, peerReadSeq, now, nameOf, proposalAt, errandThread }) {
+  const caption = typeof m.caption === "string" ? m.caption : "";
+  const view = {
+    id: `m${m.seq}`,
+    seq: m.seq,
+    from: m.senderId === null || m.senderId === undefined ? null : alias(m.senderId),
+    kind: "album",
+    text: albumWords(caption, files.length),
+    caption,
+    at: formatMessageAt(timeOf(m.createdAt), now),
+    atTitle: formatMessageTitle(timeOf(m.createdAt)),
+    createdAt: m.createdAt,
+    status: m.senderId === meId && pair && peerReadSeq !== null && m.seq <= peerReadSeq ? "read" : "sent",
+    replyTo: m.replyTo ? `m${m.replyTo.seq}` : null,
+    quote: quoteView(m.replyTo, alias, proposalAt),
+    attachment: null,
+    attachments: files.map((a, i) => ({ ...attachmentView(a), index: i + 1 })),
+    system: null,
+    reasoning: null,
+    via: null,
+    stopped: false,
+    truncated: false,
+    proposal: null,
+    lookups: null,
+    found: [],
+    // (A file or picture from the other side in an errand's thread S: its caption as plain text, no mention chip — as for one file.)
+    mentions: errandThread && m.senderId !== meId ? [] : mentionsIn(caption, m.mentions).map((x) => ({ ...x, id: alias(x.id) })),
+    cites: [],
+    webSources: [],
+    plainLinks: false,
+    queries: [],
+    refused: Array.isArray(m.refused) ? refusedLines(m.refused, nameOf) : [],
+    shownNotes: [],
+    webCites: [],
+  };
+  if (m.ack === true) view.ack = true;
   return view;
 }
 
@@ -706,11 +869,48 @@ function agentsTalking(model, conv, held, rows) {
   return mentionsIn(last.text ?? "", last.mentions).some((m) => m.id !== last.senderId && members.has(m.id) && model.principals[m.id]?.kind === "agent");
 }
 
-function pendingView(p, { held, alias, now }) {
+/**
+ * An album of mine not stored yet (design 2026-12-01 §5): drawn as a stored album is (`albumView`'s shape) — each file a card, as an
+ * unsent file always is (its bytes are served only once a message carries it) — with its sending state, and once failed what it offers
+ * (`offers`: "retry" or "revise", and "discard"), whether 编辑 may go now (`reviseReady`: the composer is empty) and why (`failure`).
+ */
+function pendingAlbumView(p, { held, alias, now, model }) {
+  const base = pendingBaseView({ ...p, attachments: undefined, attachment: null, file: null }, { held, alias, now });
+  const caption = typeof p.text === "string" ? p.text : "";
+  const view = {
+    ...base,
+    kind: "album",
+    text: albumWords(caption, p.attachments.length),
+    caption,
+    attachment: null,
+    attachments: p.attachments.map((a, i) => ({ id: a.id ?? null, name: a.name, size: a.size, inline: false, url: null, mime: a.mime ?? null, index: i + 1 })),
+    upload: null,
+  };
+  if (p.status === "failed") {
+    view.offers = albumOffers(p.error);
+    view.reviseReady = composerEmpty(model, p.conversationId);
+    view.failure = albumRefusalText(p.error);
+  }
+  return view;
+}
+
+function pendingView(p, { held, alias, now, model }) {
+  const view = pendingBaseView(p, { held, alias, now });
+  // A failed staged file (fix round 1, F5-F6): 编辑 or 重试, and 删除, as a failed album offers them; any other entry as before.
+  if (p.staged && p.status === "failed") {
+    view.offers = stagedFileOffers(p.error);
+    view.reviseReady = composerEmpty(model, p.conversationId);
+  }
+  return view;
+}
+
+function pendingBaseView(p, { held, alias, now }) {
   // An unsent file is never shown as an image: the service serves its bytes only once a message carries it.
   const file = p.attachment ?? p.file ?? null;
   const attachment = file ? { id: p.attachment?.id ?? null, name: file.name, size: file.size, inline: false, url: null, mime: file.type || null } : null;
-  const quoted = p.replyToSeq !== null && p.replyToSeq !== undefined ? held.find((m) => m.seq === p.replyToSeq) : null;
+  const heldQuoted = p.replyToSeq !== null && p.replyToSeq !== undefined ? held.find((m) => m.seq === p.replyToSeq) : null;
+  // (A quoted album: its caption and how many files, as the service's quote of it says — never its wire `text`; `readFiles`.)
+  const { m: quoted, files: quotedAlbum } = heldQuoted ? readFiles(heldQuoted) : { m: null, files: null };
   return {
     id: `tx:${p.clientTxn}`,
     seq: null,
@@ -734,7 +934,12 @@ function pendingView(p, { held, alias, now }) {
           from: alias(quoted.senderId),
           text: quoted.text ?? "",
           kind: quoted.kind === "file" ? "file" : "text",
-          attachmentName: quoted.attachment?.name ?? null,
+          attachmentName: quotedAlbum ? quotedAlbum[0].name : quoted.attachment?.name ?? null,
+          // An album's: how many files, and its caption's mentions, so the quote reads as its bubble does (@name). A legacy message's
+          // quote carries neither and reads exactly as before albums (its words as typed).
+          ...(quotedAlbum
+            ? { attachmentCount: quotedAlbum.length, mentions: mentionsIn(quoted.text ?? "", quoted.mentions).map((x) => ({ ...x, id: alias(x.id) })) }
+            : {}),
         }
       : null,
     attachment,
@@ -744,8 +949,24 @@ function pendingView(p, { held, alias, now }) {
   };
 }
 
+/**
+ * The held message of mine an unsent album became (its push came, its answer did not): the same files in the same order, after the
+ * entry was made. Null when none is held. (Fix round 1, F4: a failure is not shown beside the message it already is.)
+ */
+export function heldAlbumTwin(model, clientTxn) {
+  const p = model.pending[clientTxn];
+  if (!p?.attachments) return null;
+  const meId = model.me?.id;
+  return (model.messages[p.conversationId] ?? []).find((m) => m.senderId === meId && !m.clientTxn && m.seq > p.afterSeq && sameContent(m, p)) ?? null;
+}
+
 /** The held server message an unsent one turned into, before the HTTP answer said so. */
 function sameContent(m, p) {
+  // An album: the same files, in the same order (only my own message can claim them).
+  if (p.attachments) {
+    const files = albumFiles(m);
+    return files !== null && files.length === p.attachments.length && files.every((f, i) => f.id === p.attachments[i].id);
+  }
   if (p.attachment) return m.attachment?.id === p.attachment.id;
   if (p.file) return false;
   return m.kind === "text" && m.text === p.text && (m.replyTo?.seq ?? null) === (p.replyToSeq ?? null);
@@ -1002,7 +1223,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
           continue;
         }
       }
-      messages.push(pendingView(p, { held, alias, now }));
+      messages.push(p.attachments ? pendingAlbumView(p, { held, alias, now, model }) : pendingView(p, { held, alias, now, model }));
       lastPendingAt = p.at;
     }
 
@@ -1068,6 +1289,10 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
       messages,
     };
   }
+  // The files staged for each conversation's next message, and what it replies to (§5), for its composer.
+  const perMessage = attachmentsPerMessage(model);
+  const staged = {};
+  for (const [id, s] of Object.entries(model.staged ?? {})) if (convs[id]) staged[id] = stagedView(s, convs[id], perMessage);
   const order = ranking.sort((a, b) => b.activity - a.activity || b.index - a.index || (a.id < b.id ? -1 : 1)).map((r) => r.id);
 
   const relations = {};
@@ -1090,6 +1315,10 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     blocks,
     drafts: model.drafts,
     refills: model.refills ?? {},
+    /** conversation id → its staged files and quote (`stagedView`); a conversation with nothing staged has no entry. */
+    staged,
+    /** How many files one message may carry here now (1 until the site said 10: sync.js). */
+    attachmentsPerMessage: perMessage,
     account: model.me,
     loaded: model.synced,
     providers: model.providers ?? {},
@@ -1111,6 +1340,36 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     /** The site's Agent social switch (the sync's `social`): nothing of Agent social is shown, and no route of it called, while `enabled` is false. */
     social: { enabled: model.socialOn === true },
   };
+}
+
+/**
+ * A conversation's staging as its composer reads it (design 2026-12-01 §5): `items` the chips in order (`text`: why one failed),
+ * `quoteSeq` and `quote` (the held message it replies to, as the list shows it; null when none, or not held), `block` why 发送 must
+ * wait for the chips (still uploading, failed, or 2+ where the site allows 1; null when nothing stops it), `ready` whether the chips
+ * may go now (at least one, none in the way), `notice` a line to show and say once (`{n, text}`) or null. The text box is the composer's.
+ */
+function stagedView(s, conv, perMessage) {
+  const items = s.items.map((i) => ({
+    key: i.key,
+    name: i.name,
+    size: i.size,
+    mime: i.mime ?? null,
+    thumb: i.thumb ?? null,
+    status: i.status,
+    progress: i.progress ?? 0,
+    id: i.id ?? null,
+    inline: Boolean(i.inline),
+    error: i.error ?? null,
+    text: i.status === "failed" ? chipFailureText(i.error) : null,
+  }));
+  const done = items.filter((i) => i.status === "done").length;
+  const failed = items.filter((i) => i.status === "failed").length;
+  let block = null;
+  if (done + failed < items.length) block = uploadingText(done, items.length);
+  else if (failed > 0) block = failedChipsText(failed);
+  else if (items.length > 1 && items.length > perMessage) block = ONE_FILE_ONLY_TEXT;
+  const quote = s.quote === null ? null : [...(conv.window?.messages ?? []), ...conv.messages].find((m) => m.seq === s.quote) ?? null;
+  return { quoteSeq: s.quote, quote, items, count: items.length, done, failed, block, ready: items.length > 0 && block === null, notice: s.notice ?? null };
 }
 
 /** Where a whisper sits: after the message it follows, several there by when they were made. */
@@ -1159,7 +1418,26 @@ export function placeWhispers(messages, whispers, { complete, toEnd, bubble = nu
  * One search hit (a WireMessage from either search) for the list: `from` is "me" for my own, the real id otherwise,
  * `text` what the match is looked for in (a file message: its name, then its caption).
  */
-export function searchHitView(m, { meId, now }) {
+export function searchHitView(wireMessage, { meId, now }) {
+  const { m, files } = readFiles(wireMessage);
+  if (files) {
+    const caption = m.caption;
+    const names = files.map((f) => f.name);
+    return {
+      key: `${m.conversationId}:${m.seq}`,
+      conversationId: m.conversationId,
+      seq: m.seq,
+      from: m.senderId === null || m.senderId === undefined ? null : m.senderId === meId ? ME : m.senderId,
+      file: true,
+      // An album (W6): its files' names and its caption; `hitText` puts the names the search matched first.
+      files: names,
+      caption,
+      text: albumHitText(names, caption, names.slice(0, 1)),
+      // Its caption's mentions, ranges of `caption` (not of `text`): the list draws the caption first, then puts the names before it.
+      mentions: mentionsIn(caption, m.mentions).map((x) => ({ ...x, id: x.id === meId ? ME : x.id })),
+      at: formatAt(timeOf(m.createdAt), now),
+    };
+  }
   const attachment = m.kind === "file" ? m.attachment : null;
   const text = attachment ? [attachment.name, m.text].filter(Boolean).join(" · ") : m.text ?? "";
   return {
@@ -1173,6 +1451,20 @@ export function searchHitView(m, { meId, now }) {
     mentions: attachment ? [] : mentionsIn(m.text ?? "", m.mentions).map((x) => ({ ...x, id: x.id === meId ? ME : x.id })),
     at: formatAt(timeOf(m.createdAt), now),
   };
+}
+
+const albumHitText = (names, caption, first) => [`${first.join("、")} 等 ${names.length} 个附件`, caption].filter(Boolean).join(" · ");
+
+/**
+ * What a hit's line says for the term `q`: an album's the names that contain it first (ignoring case; the first file's when none
+ * does — its caption matched), then 「等 N 个附件」 and its caption; any other hit its `text`. `caption` the caption as the list
+ * draws it (its mentions as @name: drawn BEFORE the names are put in front, as `hit.mentions` are ranges of the caption alone).
+ */
+export function hitText(hit, q, caption = hit.caption) {
+  if (!Array.isArray(hit.files)) return hit.text;
+  const term = q.trim().toLowerCase();
+  const matched = term ? hit.files.filter((name) => name.toLowerCase().includes(term)) : [];
+  return albumHitText(hit.files, caption, matched.length > 0 ? matched : hit.files.slice(0, 1));
 }
 
 const MINUTE_MS = 60 * 1000;

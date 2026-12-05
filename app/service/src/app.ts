@@ -350,15 +350,17 @@ export function redactQuery(url: string): string {
  */
 export function redactUrl(url: string, route?: string): string {
   const redacted = redactQuery(url);
-  if (route === "/api/attachments/:id/:name") {
-    // The route is known: its last segment is the name, however the rest of the path was written.
+  // The route is known: its last segment is the name (the attachments route) or the client's retry key (the sender's lookup,
+  // multiattach step 0), however the rest of the path was written.
+  const last = route === "/api/attachments/:id/:name" ? "[name]" : route === "/api/conversations/:id/sent/:clientTxn" ? "[key]" : null;
+  if (last !== null) {
     const q = redacted.indexOf("?");
     const path = q < 0 ? redacted : redacted.slice(0, q);
     const cut = path.lastIndexOf("/");
-    return `${path.slice(0, cut)}/[name]${q < 0 ? "" : redacted.slice(q)}`;
+    return `${path.slice(0, cut)}/${last}${q < 0 ? "" : redacted.slice(q)}`;
   }
-  // (Any other path under the attachments prefix, a 404: by its pattern.)
-  return redacted.replace(/^(\/api\/attachments\/[^/?]+)\/[^?]*/, "$1/[name]");
+  // (Any other path under the attachments prefix, or under the lookup's — a 404 — by its pattern: never a name, never a retry key.)
+  return redacted.replace(/^(\/api\/attachments\/[^/?]+)\/[^?]*/, "$1/[name]").replace(/^(\/api\/conversations\/[^/?]+\/sent)\/[^?]*/, "$1/[key]");
 }
 
 /** Fastify's default request serializer, minus the query string and a file name. */
@@ -826,10 +828,9 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
       },
     },
     // `termsRequired`: whether registration asks for the terms, the privacy policy and the 18+ declaration (`LEGAL.required`).
-    // `attachmentsPerMessage`: the literal 1 in step 0 of several attachments in one message (design 2026-12-01 §3) — this code has
-    // no album route and no setting to read, so a rollback to it can never advertise albums it would refuse. Step 1 reads it from
-    // `ATTACHMENTS_PER_MESSAGE`.
-    async () => ({ mailDelivered: config.mailMode === "resend", termsRequired: config.legal.required, attachmentsPerMessage: 1 }),
+    // `attachmentsPerMessage`: the switch `ATTACHMENTS_PER_MESSAGE` (1 or 10; design 2026-12-01 §3, step 1) — what the album route
+    // (messages/routes.ts) takes. A web tab reads it on every sync connect and on any refusal of the album route.
+    async () => ({ mailDelivered: config.mailMode === "resend", termsRequired: config.legal.required, attachmentsPerMessage: config.attachmentsPerMessage }),
   );
 
   // Apple's universal-links file: its own route, so the web client's wildcard never answers it with the page.

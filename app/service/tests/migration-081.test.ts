@@ -6,6 +6,7 @@ import { signUp } from "./helpers/actors.ts";
 import { mustCreateAgent } from "./helpers/agents.ts";
 import { testDatabaseUrl } from "./helpers/env.ts";
 import { useApp } from "./helpers/harness.ts";
+import { lastMigration, undoAfter } from "./helpers/migrations.ts";
 
 /**
  * Migration 081 (several attachments in one message, design 2026-12-01 §2): `message_file_names(body)` and its trigram index (built
@@ -49,8 +50,9 @@ const upSql = (): string => {
 };
 
 describe("081: the files' names, the coverage record, the fingerprint and the tombstones", () => {
-  it("is applied, under 084 alone, and has added everything; its Down is declared (the lines, the fingerprints, the tombstones)", async () => {
-    expect(await lastTwo()).toEqual([AFTER, NAME]);
+  it("is applied, under the migrations after it (082, 083, …: the folder's), and has added everything; its Down is declared (the lines, the fingerprints, the tombstones)", async () => {
+    expect(await last()).toBe(lastMigration());
+    expect((await db.query("select 1 from pgmigrations where name = $1", [NAME])).rowCount).toBe(1);
     expect(await picture()).toEqual(UP);
     const removes = DOWN_REMOVES[NAME] ?? "";
     expect(removes).toMatch(/attachment_coverage/);
@@ -76,7 +78,9 @@ describe("081: the files' names, the coverage record, the fingerprint and the to
     const conv = agent.conversationId;
     const att = (n: number) => ({ id: `00000000-0000-4000-8000-00000000000${n}`, name: `doc-${n}.pdf`, size: n, inline: false, mime: "application/pdf" });
     try {
-      await undoMigration(url, AFTER, sure);
+      // What was applied after it, taken back first, newest first.
+      await undoAfter(url, NAME);
+      expect(await last()).toBe(NAME);
       await undoMigration(url, NAME, sure);
       expect(await last()).toBe("080_name_changed_at");
       expect(await picture()).toEqual(DOWN);
@@ -102,7 +106,7 @@ describe("081: the files' names, the coverage record, the fingerprint and the to
       expect(await picture()).toEqual(DOWN);
 
       await runMigrations(url, { quiet: true });
-      expect(await lastTwo()).toEqual([AFTER, NAME]);
+      expect(await last()).toBe(lastMigration());
       expect(await picture()).toEqual(UP);
       const names = await db.query<{ seq: string; names: string | null }>(
         "select seq::text, message_file_names(body) as names from messages where conversation_id = $1 and seq = any($2::bigint[]) order by seq",

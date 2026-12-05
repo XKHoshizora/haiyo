@@ -49,6 +49,8 @@ test("a fragment of a name finds a friend's Agent as one types; its card asks th
   await befriend(ann, bo);
   const tag = hanTag(4);
   const agent = await agentApi(ann, { name: `厨师${tag}`, intro: "会做饭" });
+  // Ann chose 需要我同意 for it (an Agent's default since 083 lets its owner's friends in directly): the card asks her.
+  expect((await ann.request.put(`/api/agents/${agent.id}/contact-policy`, { data: { policy: "ask", picked: false, picks: [] } })).status()).toBe(200);
   await bo.page.reload();
 
   const dlg = await openAdd(bo.page);

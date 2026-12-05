@@ -109,12 +109,46 @@ describe("request logging", () => {
     expect(redactUrl("/%61pi/attachments/abc/%E4%BD%A0.png", "/api/attachments/:id/:name")).toBe("/%61pi/attachments/abc/[name]");
     expect(redactUrl("/api/attachments/abc/n.png?x=1", "/api/attachments/:id/:name")).toBe("/api/attachments/abc/[name]?[redacted]");
     expect(redactUrl("/api/conversations/abc/messages")).toBe("/api/conversations/abc/messages");
+    // The sender's lookup (multiattach step 0): its last segment is a key the client minted, kept out of the log as `[key]`.
+    expect(redactUrl("/api/conversations/abc/sent/k3J-x?y=1", "/api/conversations/:id/sent/:clientTxn")).toBe("/api/conversations/abc/sent/[key]?[redacted]");
+    expect(redactUrl("/api/conversations/abc/sent/k3J-x", "/api/conversations/:id/sent/:clientTxn")).toBe("/api/conversations/abc/sent/[key]");
+    // T4 part 3, item 6: a path under the lookup's prefix that matched no route (a 404) is logged by its pattern too — never its key.
+    expect(redactUrl("/api/conversations/abc/sent/k3J-x/more")).toBe("/api/conversations/abc/sent/[key]");
+    expect(redactUrl("/api/conversations/abc/sent/k3J-x/more?y=1")).toBe("/api/conversations/abc/sent/[key]?[redacted]");
+    expect(redactUrl("/api/conversations/abc/sent/k3J-x")).toBe("/api/conversations/abc/sent/[key]");
+    expect(redactUrl("/api/conversations/abc/sent")).toBe("/api/conversations/abc/sent");
   });
 
-  it("every route with a path parameter takes an id or a number, except the attachment's name (the log redacts that one)", () => {
+  it("never writes a retry key under the lookup's prefix that matched no route (T4 part 3, item 6)", async () => {
+    const [a] = [await signUp(app, "dorb")];
+    const agent = (await mustCreateAgent(app, a)) as { conversationId: string };
+    lines.length = 0;
+    expect((await api(app, a, "GET", `/api/conversations/${agent.conversationId}/sent/lookupKey-Unmatched/extra`)).status).toBe(404);
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.join("")).not.toContain("lookupKey");
+  });
+
+  it("never writes a looked-up send's key: the sender's lookup is logged as its pattern, found or not (multiattach step 0)", async () => {
+    const [a] = [await signUp(app, "dora")];
+    const agent = (await mustCreateAgent(app, a)) as { conversationId: string };
+    const KEY = "lookupKey-Zq7x";
+    expect((await api(app, a, "POST", `/api/conversations/${agent.conversationId}/messages`, { text: "找得到吗", clientTxn: KEY })).status).toBe(201);
+    lines.length = 0;
+    expect((await api(app, a, "GET", `/api/conversations/${agent.conversationId}/sent/${KEY}`)).status).toBe(200);
+    expect((await api(app, a, "GET", `/api/conversations/${agent.conversationId}/sent/${KEY}-gone`)).status).toBe(404);
+    expect((await api(app, a, "GET", `/api/conversations/${agent.conversationId}/sent/${KEY}.bad?x=1`)).status).toBe(400);
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.join("")).not.toContain("lookupKey");
+    const urls = lines.map((l) => JSON.parse(l) as { req?: { url: string } }).flatMap((e) => (e.req ? [e.req.url] : []));
+    expect(urls).toContain(`/api/conversations/${agent.conversationId}/sent/[key]`);
+  });
+
+  it("every route with a path parameter takes an id or a number, except the attachment's name and the lookup's key (the log redacts those)", () => {
     const params = new Set(app.routeList.flatMap((r) => [...r.url.matchAll(/:([A-Za-z]+)/g)].map((m) => m[1]!)));
-    expect([...params].sort()).toEqual(["agentId", "changeId", "decision", "hearsayId", "id", "kind", "name", "noteId", "personId", "principalId", "proposalId", "runId", "seq", "subjectId", "verb"].filter((p) => params.has(p)));
-    // (decision, kind and verb are fixed words, not user text; the rest are ids and a sequence number.)
+    expect([...params].sort()).toEqual(["agentId", "changeId", "clientTxn", "decision", "hearsayId", "id", "kind", "name", "noteId", "personId", "principalId", "proposalId", "runId", "seq", "subjectId", "verb"].filter((p) => params.has(p)));
+    // (decision, kind and verb are fixed words, not user text; clientTxn is a client-minted retry key, not user text, and redacted; the
+    // rest are ids and a sequence number.)
+    expect(app.routeList.filter((r) => r.url.includes(":clientTxn")).map((r) => r.url)).toEqual(["/api/conversations/:id/sent/:clientTxn", "/api/conversations/:id/sent/:clientTxn"]);
     expect(params.has("handle")).toBe(false);
     // Only the attachments route has a :name, and it is the one the log redacts.
     expect(app.routeList.filter((r) => r.url.includes(":name")).map((r) => r.url)).toEqual(["/api/attachments/:id/:name", "/api/attachments/:id/:name"]);

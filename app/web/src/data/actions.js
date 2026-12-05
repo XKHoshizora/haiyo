@@ -11,7 +11,25 @@ import { ME } from "./identities.js";
 import { cleanWithMentions } from "./mentions.js";
 import { reportedOf } from "./reported.js";
 import { agentErrorText, commonErrorText, profileErrorText, providerErrorText, replyErrorText, whisperErrorText } from "./errorTexts.js";
+import { attachmentsPerMessage } from "./sync.js";
+import { heldAlbumTwin } from "./viewmodel.js";
+import { ALBUMS_OFF_REFILL_TEXT, ignoredText, retryHopeless } from "./uploadErrors.js";
 import {
+  albumOffers,
+  clearStaged,
+  composerEmpty,
+  markSendingAlbum,
+  refillAlbum,
+  refillFile,
+  replaceAlbumIds,
+  stagedFileOffers,
+  setSiteLimit,
+  setStagedItem,
+  setStagedNotice,
+  setStagedQuote,
+  stageItems,
+  stagedOf,
+  unstageItem,
   applyAgent,
   applyAgents,
   applyGone,
@@ -41,11 +59,13 @@ import {
   dropWhisper,
   forgetShownNote,
   markFailed,
+  markFound,
   markReadDone,
   markReading,
   markSending,
   markSent,
   markUploading,
+  noteGreeting,
   mayWhisper,
   modelLevels,
   openWindow,
@@ -73,6 +93,11 @@ export const JUMP_AFTER = 25;
 
 /** Uploads in flight at once across the app (the service allows 3 per person); the rest wait in order. */
 export const MAX_UPLOADS = 3;
+/** The most files one message may carry, and so the most chips a conversation stages (design 2026-12-01 §9). */
+export const STAGE_MAX = 10;
+/** A chip refused `busy` (another tab of mine holds the upload places) is tried again by itself this long after, at most this often. */
+export const BUSY_RETRY_MS = 2000;
+export const BUSY_RETRIES = 5;
 /** My whispers are asked for this many at a time (the service's most), at most `WHISPER_PAGES` pages for one page of messages. */
 export const WHISPER_PAGE = 100;
 export const WHISPER_PAGES = 3;
@@ -95,7 +120,15 @@ function wellFormed(text) {
   return out;
 }
 
-const errorOf = (err) => ({ code: err?.code ?? "unknown", reason: err?.reason ?? null, status: err?.status ?? 0 });
+/** A refusal's code and what came with it; an album's refusal also its `ids` (design 2026-12-01 §4.2), no other error has the key. */
+const errorOf = (err) => ({
+  code: err?.code ?? "unknown",
+  reason: err?.reason ?? null,
+  status: err?.status ?? 0,
+  ...(Array.isArray(err?.ids) ? { ids: err.ids } : {}),
+});
+/** A file whose bytes cannot be read (a folder some browsers hand over as one). */
+const unreadableFile = () => Object.assign(new Error("unreadable"), { code: "unreadable" });
 const refused = (code, clientTxn = null) => Promise.resolve({ ok: false, clientTxn, error: { code, reason: null, status: 0 } });
 const dropped = (code) => ({ code, reason: null, status: 0 });
 
@@ -217,6 +250,13 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
   function pump() {
     while (uploading < MAX_UPLOADS && waiting.length > 0) {
       const clientTxn = waiting.shift();
+      // A staged file's (or an album's re-upload's) turn: it starts now with a slot, unless it is no longer wanted (`requestSlot`).
+      if (typeof clientTxn !== "string") {
+        if (!clientTxn.wanted()) continue;
+        uploading += 1;
+        clientTxn.start(slotRelease());
+        continue;
+      }
       const job = jobs.get(clientTxn);
       if (!job) continue;
       const p = getModel().pending[clientTxn];
@@ -317,6 +357,14 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     const p = getModel().pending[clientTxn];
     if (!p || p.status !== "failed") return refused("not_found", clientTxn);
     if (p.error?.code === "bad_mentions") return refused("bad_mentions", clientTxn);
+    // An album: the same key and the same payload — unless what refused it would refuse it again (it offers 编辑 instead).
+    if (p.attachments) {
+      if (albumOffers(p.error)[0] !== "retry") return refused(p.error?.code ?? "unknown", clientTxn);
+      setModel(markSending(getModel(), { clientTxn, conversationId: p.conversationId }));
+      return deliverAlbum(clientTxn);
+    }
+    // A staged file refused so that the same id would be refused again (its upload swept): 编辑 instead (F6).
+    if (p.staged && stagedFileOffers(p.error)[0] !== "retry") return refused(p.error?.code ?? "unknown", clientTxn);
     // (An upload of an earlier stay is not reused either: it is uploaded again into this one.)
     if (p.file && (!p.attachment || p.error?.code === "stale")) {
       if (!files.has(clientTxn)) return refused("not_found", clientTxn);
@@ -332,6 +380,455 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     const result = await deliver(clientTxn);
     if (result.ok) files.delete(clientTxn);
     return result;
+  }
+
+  // ───────── files staged for one message, and albums (design 2026-12-01 §5, §4.2-4.3)
+  //
+  // Each conversation stages its own chips and quote (model.js `staged`); every chip uploads at once, in the same MAX_UPLOADS places
+  // as a file sent as before. 发送 sends 0 or 1 file through today's route, exactly as before (the entry is a text's or a file's, and
+  // is retried as one), and 2-10 through the album route under one clientTxn, its payload frozen. Only an album's failure asks the
+  // sender's lookup before anything returns to the composer or is said to have failed for good.
+
+  /** A slot's release: once, and never into the places of an earlier stop() (they were all freed then). */
+  let slotEpoch = 0;
+  const slotRelease = () => {
+    const at = slotEpoch;
+    let done = false;
+    return () => {
+      if (done || at !== slotEpoch) return;
+      done = true;
+      uploading -= 1;
+      pump();
+    };
+  };
+  /** `start(release)` runs as soon as an upload place is free (now, if one is), unless `wanted()` says no by then. */
+  const requestSlot = (wanted, start) => {
+    waiting.push({ wanted, start });
+    pump();
+  };
+
+  /** chip key → `{file, thumb}`: kept while a chip or an unsent album holds it (an expired file goes up again from it). */
+  const stagedFiles = new Map();
+  /** chip key → its upload now: `{key, conversationId, controller, timer, busyTries, epoch}`. */
+  const stagedJobs = new Map();
+  /** The controllers of an album's re-uploads in flight (stop() aborts them). */
+  const keptUploads = new Set();
+  let chips = 0;
+
+  const objectUrl = (file) => {
+    try {
+      return typeof globalThis.URL?.createObjectURL === "function" ? globalThis.URL.createObjectURL(file) ?? null : null;
+    } catch {
+      return null;
+    }
+  };
+  /** The chip's file and its thumbnail are let go. */
+  const releaseFile = (key) => {
+    const held = stagedFiles.get(key);
+    if (!held) return;
+    stagedFiles.delete(key);
+    if (held.thumb) {
+      try {
+        globalThis.URL?.revokeObjectURL?.(held.thumb);
+      } catch {
+        /* nothing to free */
+      }
+    }
+  };
+  /** Whether the file of chip `key` is still held here (a sign-out lets every one go). */
+  const keptFile = (key) => stagedFiles.has(key);
+  /** The keys a chip or an unsent album still holds. */
+  const heldKeys = () => {
+    const model = getModel();
+    const keys = new Set();
+    for (const s of Object.values(model.staged ?? {})) for (const i of s.items) keys.add(i.key);
+    for (const p of Object.values(model.pending)) for (const a of p.attachments ?? []) keys.add(a.key);
+    return keys;
+  };
+  /** Files nothing holds any more (a conversation left, another account, a sent or discarded album) are let go. */
+  const sweepFiles = () => {
+    const keys = heldKeys();
+    for (const key of [...stagedFiles.keys()]) if (!keys.has(key)) releaseFile(key);
+  };
+  const stopChipJob = (key) => {
+    const job = stagedJobs.get(key);
+    if (!job) return;
+    stagedJobs.delete(key);
+    job.controller?.abort();
+    if (job.timer !== null) clearTimeout(job.timer);
+  };
+  const chipAlive = (job) =>
+    stagedJobs.get(job.key) === job && job.epoch === epoch() && stagedOf(getModel(), job.conversationId).items.some((i) => i.key === job.key);
+  const patchChip = (job, patch) => setModel(setStagedItem(getModel(), job.conversationId, job.key, patch));
+
+  /** Whether the bytes can be read at all: a folder some browsers hand over as a file cannot (§5). */
+  async function readable(file) {
+    const head = typeof file.slice === "function" ? file.slice(0, 1) : null;
+    if (typeof head?.arrayBuffer !== "function") return true;
+    try {
+      await head.arrayBuffer();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** A chip's upload, queued for a place (again, after a failure or a `busy` refusal). */
+  function uploadChip(conversationId, key, busyTries = 0) {
+    stopChipJob(key);
+    const job = { key, conversationId, controller: null, timer: null, busyTries, epoch: epoch() };
+    stagedJobs.set(key, job);
+    patchChip(job, { status: "queued", progress: 0, id: null, error: null });
+    requestSlot(() => chipAlive(job), (release) => void runChip(job, release));
+  }
+
+  async function runChip(job, release) {
+    const file = stagedFiles.get(job.key)?.file;
+    job.controller = new AbortController();
+    patchChip(job, { status: "uploading", progress: 0 });
+    let percent = 0;
+    const onProgress = (fraction) => {
+      // A chip gone meanwhile (×, the conversation left, another account): its upload ends here.
+      if (!chipAlive(job)) return job.controller.abort();
+      const next = Math.floor(fraction * 100);
+      if (next === percent) return;
+      percent = next;
+      patchChip(job, { progress: next / 100 });
+    };
+    let attachment;
+    try {
+      if (!file) throw unreadableFile();
+      if (!file.type && !(await readable(file))) throw unreadableFile();
+      if (!chipAlive(job)) return release();
+      attachment = await api.uploadAttachment(job.conversationId, file, { onProgress, signal: job.controller.signal });
+    } catch (err) {
+      release();
+      if (!chipAlive(job)) return;
+      const error = errorOf(err);
+      if (error.status === 401) signedOut();
+      // Another tab of mine holds the places: tried again by itself after a pause, a few times (costing nothing of the hour, §4.4).
+      if (error.code === "rate_limited" && error.reason === "busy" && job.busyTries < BUSY_RETRIES) {
+        patchChip(job, { status: "queued", progress: 0 });
+        job.timer = setTimeout(() => {
+          job.timer = null;
+          if (!chipAlive(job)) return;
+          job.busyTries += 1;
+          requestSlot(() => chipAlive(job), (again) => void runChip(job, again));
+        }, BUSY_RETRY_MS);
+        return;
+      }
+      stagedJobs.delete(job.key);
+      patchChip(job, { status: "failed", progress: 0, error });
+      if (error.code === "cannot_send") {
+        setModel(setCanSend(getModel(), job.conversationId, { ok: false, reason: error.reason ?? "not_friends" }));
+        request({ social: true, conversation: job.conversationId });
+      } else if (error.status === 404) request({ conversation: job.conversationId });
+      return;
+    }
+    release();
+    if (!chipAlive(job)) return;
+    stagedJobs.delete(job.key);
+    // The name and size the service stored (it may clean a name): what the chip, the message being sent and the message say (F7).
+    const stored = {
+      ...(typeof attachment.name === "string" && attachment.name !== "" ? { name: attachment.name } : {}),
+      ...(Number.isFinite(attachment.size) ? { size: attachment.size } : {}),
+    };
+    patchChip(job, { status: "done", progress: 1, id: attachment.id, inline: Boolean(attachment.inline), error: null, ...stored });
+  }
+
+  /**
+   * Pick, paste or drop (§5): one chip per file, in order, after those staged; each uploads at once (MAX_UPLOADS at a time). Past
+   * STAGE_MAX the rest are not staged and the conversation's notice says how many; a file over MAX_FILE_BYTES is a failed chip, never
+   * uploaded. Where sending is held nothing is staged. → {ok, added, ignored, text?} or {ok: false, error}.
+   */
+  function stage(conversationId, picked) {
+    const conv = getModel().conversations[conversationId];
+    if (!conv) return { ok: false, error: dropped("not_found") };
+    if (conv.canSend?.ok === false) return { ok: false, error: { code: "cannot_send", reason: conv.canSend.reason ?? null, status: 0 } };
+    sweepFiles();
+    const list = [...(picked ?? [])].filter((f) => f && typeof f === "object" && Number.isFinite(f.size));
+    const room = Math.max(0, STAGE_MAX - stagedOf(getModel(), conversationId).items.length);
+    const taken = list.slice(0, room);
+    const ignored = list.length - taken.length;
+    const items = taken.map((file) => {
+      const key = `chip-${++chips}`;
+      const mime = typeof file.type === "string" && file.type !== "" ? file.type : null;
+      const thumb = mime?.startsWith("image/") ? objectUrl(file) : null;
+      stagedFiles.set(key, { file, thumb });
+      const tooBig = file.size > MAX_FILE_BYTES;
+      return { key, name: String(file.name ?? ""), size: file.size, mime, thumb, status: tooBig ? "failed" : "queued", progress: 0, id: null, inline: false, error: tooBig ? dropped("too_large") : null };
+    });
+    setModel(stageItems(getModel(), conversationId, items));
+    const text = ignored > 0 ? ignoredText(ignored, STAGE_MAX) : null;
+    if (text) setModel(setStagedNotice(getModel(), conversationId, text));
+    for (const item of items) if (item.status === "queued") uploadChip(conversationId, item.key);
+    return { ok: true, added: items.length, ignored, ...(text ? { text } : {}) };
+  }
+
+  /** × on a chip: it goes; its upload in flight is aborted (an answer still on its way is ignored). */
+  function unstage(conversationId, key) {
+    if (!stagedOf(getModel(), conversationId).items.some((i) => i.key === key)) return { ok: false, error: dropped("not_found") };
+    stopChipJob(key);
+    setModel(unstageItem(getModel(), conversationId, key));
+    sweepFiles();
+    return { ok: true };
+  }
+
+  /** 重试 on a failed chip: its file uploads again (a new upload; the old one, if it was stored, is swept). */
+  function retryStaged(conversationId, key) {
+    const item = stagedOf(getModel(), conversationId).items.find((i) => i.key === key);
+    // (A file over the limit would fail the same way; a full quota may have room again after the sweep, and a file that could not be
+    // read may be readable now — a folder fails again at reading, F9.)
+    const hopeless = retryHopeless(item?.error) && item?.error?.reason !== "quota";
+    if (!item || item.status !== "failed" || hopeless || !stagedFiles.has(key)) {
+      return { ok: false, error: dropped("not_found") };
+    }
+    uploadChip(conversationId, key);
+    return { ok: true };
+  }
+
+  /** The asker's lookup (§4.3): what a send with this clientTxn stored → {message} (null: nothing) or {error} (not known). */
+  async function lookup(conversationId, clientTxn, token) {
+    try {
+      const res = await api.sentByTxn(conversationId, clientTxn);
+      return { message: res?.message?.conversationId === conversationId ? res.message : null };
+    } catch (err) {
+      const error = errorOf(err);
+      if (error.status === 404) return { message: null };
+      if (error.status === 401 && token.epoch === epoch()) signedOut();
+      return { error };
+    }
+  }
+
+  /** The album is stored: it becomes the service's message (one found older than those held only goes, F3), and its files are let go. */
+  function albumSent(clientTxn, message, duplicate = false) {
+    setModel(markFound(getModel(), clientTxn, message));
+    sweepFiles();
+    return { ok: true, clientTxn, duplicate };
+  }
+
+  /** The site said no to albums (404, 409 albums_unavailable): 1 a message until it is read again, now. */
+  function rereadSite() {
+    setModel(setSiteLimit(getModel(), 1));
+    if (typeof api.getSite !== "function") return;
+    const at = epoch();
+    Promise.resolve()
+      .then(() => api.getSite())
+      .then((res) => {
+        if (at === epoch()) setModel(setSiteLimit(getModel(), res?.attachmentsPerMessage === STAGE_MAX ? STAGE_MAX : 1));
+      })
+      .catch(() => {});
+  }
+
+  /** One kept file uploaded once more (an expired file of an album) → {attachment} or {error}. */
+  function uploadKept(conversationId, file) {
+    return new Promise((resolve) => {
+      const at = epoch();
+      requestSlot(
+        () => at === epoch(),
+        (release) => {
+          const controller = new AbortController();
+          keptUploads.add(controller);
+          Promise.resolve()
+            .then(() => api.uploadAttachment(conversationId, file, { signal: controller.signal }))
+            .then(
+              (attachment) => resolve({ attachment }),
+              (err) => resolve({ error: errorOf(err) }),
+            )
+            .finally(() => {
+              keptUploads.delete(controller);
+              release();
+            });
+        },
+      );
+    });
+  }
+
+  /** Every refused file of an album expired: those kept files go up again once, and the album is sent under the same key (§4.3). */
+  async function reuploadExpired(clientTxn, error, token) {
+    const p = getModel().pending[clientTxn];
+    const expired = new Set(error.ids.map((x) => x.id));
+    const targets = p.attachments.filter((a) => expired.has(a.id));
+    if (targets.length === 0 || targets.some((a) => !stagedFiles.has(a.key))) return failed(clientTxn, p.conversationId, token, error);
+    const results = await Promise.all(targets.map((a) => uploadKept(p.conversationId, stagedFiles.get(a.key).file)));
+    if (staleness(token)) return failed(clientTxn, p.conversationId, token, dropped(staleness(token)));
+    if (!getModel().pending[clientTxn]) return { ok: false, clientTxn, error: dropped("not_found") };
+    // The uploads that went through replace their ids even when another failed: 重试 then uploads only what is still missing (F8).
+    setModel(replaceAlbumIds(getModel(), clientTxn, new Map(targets.flatMap((a, i) => (results[i].attachment ? [[a.id, results[i].attachment]] : [])))));
+    const bad = results.find((r) => r.error);
+    if (bad) return failed(clientTxn, p.conversationId, token, bad.error);
+    return deliverAlbum(clientTxn, { reuploaded: true });
+  }
+
+  /** The album failed — unless its push came meanwhile: then it is that message (fix round 1, F4), not also a failed card. */
+  function albumFailed(clientTxn, conversationId, token, error) {
+    const twin = staleness(token) ? null : heldAlbumTwin(getModel(), clientTxn);
+    if (twin) return albumSent(clientTxn, twin);
+    return failed(clientTxn, conversationId, token, error);
+  }
+
+  /** The answer did not come (no answer, a 5xx): the album may be stored. */
+  const lostAnswer = (error) => error.status === 0 || error.status >= 500;
+  /** The album route is not there or not open here. */
+  const albumsOff = (error) => error.status === 404 || error.code === "albums_unavailable";
+
+  /** Sends the frozen album of `clientTxn` (§4.2): the same key and the same payload every time; only expired ids are ever replaced. */
+  async function deliverAlbum(clientTxn, { reuploaded = false } = {}) {
+    const p = getModel().pending[clientTxn];
+    const conversationId = p.conversationId;
+    const token = tokenFor(conversationId);
+    const body = { clientTxn };
+    if (p.text) body.text = p.text;
+    body.attachmentIds = p.attachments.map((a) => a.id);
+    if (p.replyToSeq !== null && p.replyToSeq !== undefined) body.replyToSeq = p.replyToSeq;
+    if (Array.isArray(p.mentions) && p.mentions.length > 0) body.mentions = p.mentions;
+    let error;
+    try {
+      const res = await api.sendAlbum(conversationId, body);
+      const why = staleness(token);
+      if (why) return { ok: false, clientTxn, error: dropped(why) };
+      return albumSent(clientTxn, res.message, Boolean(res.duplicate));
+    } catch (err) {
+      error = errorOf(err);
+    }
+    if (staleness(token) || error.status === 401) return failed(clientTxn, conversationId, token, error);
+    if (error.code === "attachment_unavailable" && !reuploaded && error.ids?.length > 0 && error.ids.every((x) => x.state === "expired")) {
+      return reuploadExpired(clientTxn, error, token);
+    }
+    if (!lostAnswer(error) && !albumsOff(error) && error.code !== "bad_mentions") return albumFailed(clientTxn, conversationId, token, error);
+    // The route said no here: the site is read again whatever the lookup finds (fix round 1, F10).
+    if (albumsOff(error)) rereadSite();
+    // Anything may have been stored by an earlier attempt whose answer was lost: asked before anything is given back (§4.3).
+    const found = await lookup(conversationId, clientTxn, token);
+    if (staleness(token)) return failed(clientTxn, conversationId, token, error);
+    if (!getModel().pending[clientTxn]) return { ok: false, clientTxn, error: dropped("not_found") };
+    if (found.message) return albumSent(clientTxn, found.message);
+    const result = albumFailed(clientTxn, conversationId, token, error);
+    if (result.ok) return result;
+    if (found.error || lostAnswer(error) || !composerEmpty(getModel(), conversationId)) return result;
+    setModel(refillAlbum(getModel(), clientTxn, keptFile));
+    if (albumsOff(error)) setModel(setStagedNotice(getModel(), conversationId, ALBUMS_OFF_REFILL_TEXT));
+    sweepFiles();
+    return { ...result, refilled: true };
+  }
+
+  /**
+   * 发送 (§5): the staged chips (all uploaded), the quote, and `text` with its picked `mentions` (as `sendText` takes them) become one
+   * message; the composer's chips and quote clear at once. 0 chips: the text, as `sendText`; 1 chip: today's route, today's body; 2-10:
+   * the album route (refused without a request while the site allows 1). → {ok, clientTxn, duplicate?, error?, refilled?}.
+   */
+  function sendStaged(conversationId, text = "", { mentions = [] } = {}) {
+    const model = getModel();
+    if (!model.conversations[conversationId]) return refused("not_found");
+    const held = stagedOf(model, conversationId);
+    const items = held.items;
+    if (items.some((i) => i.status === "failed")) return refused("upload_failed");
+    if (items.some((i) => i.status !== "done")) return refused("uploading");
+    if (items.length > 1 && items.length > attachmentsPerMessage(model)) return refused("albums_unavailable");
+    const cleaned = typeof text === "string" ? cleanWithMentions(text, mentions) : { text: "", mentions: [] };
+    const body = messageText(wellFormed(cleaned.text));
+    const visible = hasVisibleText(body);
+    const picked = visible && body === cleaned.text ? cleaned.mentions : [];
+    const quote = held.quote;
+    if (items.length === 0) {
+      if (!visible) return refused("invalid_request");
+      setModel(clearStaged(getModel(), conversationId));
+      return send(conversationId, { text: body, replyToSeq: quote, mentions: picked });
+    }
+    const caption = visible ? body : "";
+    setModel(clearStaged(getModel(), conversationId));
+    toNewest(conversationId);
+    const clientTxn = uuid();
+    if (items.length === 1) {
+      // One file: exactly a file sent as before (its entry, its retry); its File moves to that entry.
+      const [item] = items;
+      const file = stagedFiles.get(item.key)?.file;
+      releaseFile(item.key);
+      if (file) files.set(clientTxn, file);
+      setModel(markUploading(getModel(), { clientTxn, conversationId, text: caption, replyToSeq: quote, file: { name: item.name, size: item.size }, at: now(), mentions: picked, staged: true }));
+      setModel(setUploaded(getModel(), clientTxn, { id: item.id, name: item.name, size: item.size, inline: item.inline }));
+      return deliverFile(clientTxn);
+    }
+    const attachments = items.map((i) => ({ key: i.key, id: i.id, name: i.name, size: i.size, inline: Boolean(i.inline), mime: i.mime ?? null, thumb: i.thumb ?? null }));
+    setModel(markSendingAlbum(getModel(), { clientTxn, conversationId, text: caption, replyToSeq: quote, mentions: picked, attachments, at: now() }));
+    return deliverAlbum(clientTxn);
+  }
+
+  /**
+   * 编辑 on a failed album: the lookup first (an earlier attempt may have been stored: it becomes the message); else, when the composer
+   * is empty, the album goes back into it (model.js `refillAlbum`). → {ok, sent?} or {ok: false, error} (`composer_busy`: it holds
+   * something; the lookup's own failure: nothing is known, nothing returns).
+   */
+  async function reviseAlbum(clientTxn) {
+    const p = getModel().pending[clientTxn];
+    if (!p || p.status !== "failed") return { ok: false, error: dropped("not_found") };
+    const token = tokenFor(p.conversationId);
+    const found = await lookup(p.conversationId, clientTxn, token);
+    if (staleness(token) || getModel().pending[clientTxn]?.status !== "failed") return { ok: false, error: dropped("stale") };
+    if (found.message) return { ...albumSent(clientTxn, found.message), sent: true };
+    if (found.error) return { ok: false, error: found.error };
+    if (!composerEmpty(getModel(), p.conversationId)) return { ok: false, error: dropped("composer_busy") };
+    setModel(refillAlbum(getModel(), clientTxn, keptFile));
+    sweepFiles();
+    return { ok: true };
+  }
+
+  /**
+   * 编辑 on a failed staged file (a stale mention, or its upload swept): as an album's — the lookup first, then, into an empty composer,
+   * its chip (its File kept for a new upload), its quote, caption and mentions (model.js `refillFile`; fix round 1, F5-F6).
+   */
+  async function reviseFile(clientTxn) {
+    const p = getModel().pending[clientTxn];
+    if (!p || p.status !== "failed" || !p.attachment) return { ok: false, error: dropped("not_found") };
+    const token = tokenFor(p.conversationId);
+    const found = await lookup(p.conversationId, clientTxn, token);
+    if (staleness(token) || getModel().pending[clientTxn]?.status !== "failed") return { ok: false, error: dropped("stale") };
+    if (found.message) {
+      setModel(markFound(getModel(), clientTxn, found.message));
+      files.delete(clientTxn);
+      return { ok: true, sent: true };
+    }
+    if (found.error) return { ok: false, error: found.error };
+    if (!composerEmpty(getModel(), p.conversationId)) return { ok: false, error: dropped("composer_busy") };
+    const file = files.get(clientTxn);
+    files.delete(clientTxn);
+    const key = `chip-${++chips}`;
+    const mime = typeof file?.type === "string" && file.type !== "" ? file.type : null;
+    const thumb = file && mime?.startsWith("image/") ? objectUrl(file) : null;
+    if (file) stagedFiles.set(key, { file, thumb });
+    setModel(refillFile(getModel(), clientTxn, { key, mime, thumb }));
+    return { ok: true };
+  }
+
+  /** 删除 on a failed message: it goes, and its files are let go. */
+  function discardFailed(clientTxn) {
+    const p = getModel().pending[clientTxn];
+    if (!p || p.status !== "failed") return { ok: false, error: dropped("not_found") };
+    dropJob(clientTxn, "cancelled");
+    files.delete(clientTxn);
+    setModel(discardPending(getModel(), clientTxn));
+    sweepFiles();
+    return { ok: true };
+  }
+
+  /**
+   * Each failed album is looked up (§4.3): one stored meanwhile (an answer lost before a sign-out, a reload) becomes that message. Call
+   * it when the conversations have loaded after a start (the page loads, or I signed in again). → how many were found.
+   */
+  async function recheckFailed() {
+    const failedAlbums = Object.values(getModel().pending).filter((p) => p.attachments && p.status === "failed");
+    let found = 0;
+    await Promise.all(
+      failedAlbums.map(async (p) => {
+        const token = tokenFor(p.conversationId);
+        const res = await lookup(p.conversationId, p.clientTxn, token);
+        if (res.message && !staleness(token) && getModel().pending[p.clientTxn]?.status === "failed") {
+          albumSent(p.clientTxn, res.message);
+          found += 1;
+        }
+      }),
+    );
+    return found;
   }
 
   /**
@@ -775,12 +1272,14 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     loadAgents: () => attempt(() => api.listAgents(), { after: (res) => setModel(applyAgents(getModel(), res?.agents)), text: commonErrorText }),
     /**
      * body: {handle, name, intro?, field?, persona?, replyMode?, groupMentions?, reasoning?, model?} → value: the Agent. Its
-     * conversation follows by sync.
+     * conversation follows by sync; its greeting's run (`greeting`, when one was queued) is held for it (`noteGreeting`), so the
+     * chat shows it being written from its first frame.
      */
     createAgent: (body) =>
       attempt(() => api.createAgent(body), {
         after: (agent) => {
-          setModel(applyAgent(getModel(), agent));
+          const { greeting, ...view } = agent ?? {};
+          setModel(noteGreeting(applyAgent(getModel(), agent ? view : agent), view.conversationId, greeting));
           request({ sync: true });
         },
         refetch: () => request({ agents: true, sync: true }),
@@ -1069,8 +1568,28 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     /** `before`: the previous page's `nextBefore` (an opaque cursor). */
     searchAll: ({ q, before } = {}) => runSearch(() => api.searchAll({ q, before, limit: SEARCH_PAGE })),
     setDraft: saveDraft,
-    /** A failed text message back into its composer, text and mentions (model.js `refillComposer`; 改一下). */
-    reviseFailed: (clientTxn) => setModel(refillComposer(getModel(), clientTxn)),
+    /**
+     * A failed text message back into its composer, text and mentions (model.js `refillComposer`; 改一下). A failed album (编辑) is
+     * looked up first and comes back only into an empty composer: it resolves {ok, sent?} or {ok: false, error} (`reviseAlbum`).
+     */
+    reviseFailed: (clientTxn) => {
+      const p = getModel().pending[clientTxn];
+      if (p?.attachments) return reviseAlbum(clientTxn);
+      // A staged file comes back the same way (F5-F6); a text as before.
+      if (p?.staged) return reviseFile(clientTxn);
+      return setModel(refillComposer(getModel(), clientTxn));
+    },
+    // Several files in one message (design 2026-12-01 §5; the composer is T8's).
+    stage,
+    unstage,
+    retryStaged,
+    /** The message the next one in `conversationId` replies to (a seq), or null: kept with its conversation, chips beside it. */
+    setQuote: (conversationId, seq) => setModel(setStagedQuote(getModel(), conversationId, seq)),
+    /** The composer showed (and said) the conversation's staging notice. */
+    clearNotice: (conversationId) => setModel(setStagedNotice(getModel(), conversationId, null)),
+    sendStaged,
+    discardFailed,
+    recheckFailed,
     /** The composer of `conversationId` took what was put back for it. */
     takeRefill: (conversationId) => setModel(takeRefill(getModel(), conversationId)),
     // my profile
@@ -1221,6 +1740,14 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       jobs.clear();
       waiting.length = 0;
       uploading = 0;
+      slotEpoch += 1;
+      // Staged chips go with the model (`resetKeepingDrafts`): their uploads end, their files and thumbnails are let go — an unsent
+      // album's too (§5: sign-out releases every File and object URL; fix round 1, F1). Its entry stays (the model drops its previews);
+      // 重试 sends the same ids, and a file that expired meanwhile can no longer go up again by itself.
+      for (const key of [...stagedJobs.keys()]) stopChipJob(key);
+      for (const controller of keptUploads) controller.abort();
+      keptUploads.clear();
+      for (const key of [...stagedFiles.keys()]) releaseFile(key);
     },
   };
 }

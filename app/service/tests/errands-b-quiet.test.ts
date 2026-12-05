@@ -5,6 +5,9 @@ import { describe, expect, it } from "vitest";
 import { createAgentPort } from "../src/agents/port-impl.ts";
 import { interruptRuns } from "../src/agents/runs.ts";
 import { lockAgent } from "../src/agents/store.ts";
+import { VISIBLE_JOIN, visibleJoin } from "../src/conversations/store.ts";
+import { attachmentsSql, notReport } from "../src/messages/model.ts";
+import { postingRun } from "../src/messages/read.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { hermetic } from "./errands-b-config.ts";
@@ -129,7 +132,114 @@ const BEFORE_SHAPES: Record<string, string> = {
   interjection: "7e77e9dc027f274d",
   socialOff: "64031ddbc4b8d7c7",
 };
+/**
+ * Several attachments in one message, step 0 (design 2026-12-01; integrated by T4). Six statements' TEXT changed on these paths; each
+ * scenario still makes 070c83b's (and 40fd7def's) statement count and lock count, measured equal before these entries were added: own
+ * 90/24, ownTool 109/28, ownAsk 90/24, group 121/28, social 116/29, interjection 19/4. None of the new text takes a row lock (no
+ * `for update` / `for share` in it). The fragments are written out here as in the source, with only the helpers that are older than
+ * albums and used unchanged elsewhere (`VISIBLE_JOIN`, `visibleJoin`, `postingRun`, `notReport`) and T0's `attachmentsSql` spelled by
+ * call: any other change to these statements changes the set again.
+ */
+const MULTIATTACH_KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> = [
+  // T1, messages/read.ts `toWireForReaders` (S4): the one visibility statement also returns each reader's coverage of a final reply.
+  ["posting.shown_notes, covered.coverage from unnest", "posting.shown_notes from unnest", "multiattach T1 (S4): the readers' statement returns the coverage column"],
+  [
+    ` ${shapeOf(`left join lateral (
+         -- What the run behind a FINAL reply (never its \`ack:\`) recorded of the albums it was shown, the entries of this reader's own
+         -- albums only, and of those only the ones this reader can see now (an album of theirs, a file message, VISIBLE_JOIN: the reply is
+         -- visible already, by the join above). Shaped into counts in TypeScript (\`coverageOf\`); nothing else of the record leaves here.
+         select jsonb_agg(x.e order by x.o) as coverage
+           from agent_runs cov
+          cross join jsonb_array_elements(case when jsonb_typeof(cov.attachment_coverage) = 'array' then cov.attachment_coverage else '[]'::jsonb end)
+                with ordinality as x (e, o)
+          where m.kind = 'text' and ${postingRun("m", "cov")} and m.client_txn = cov.id::text
+            and jsonb_typeof(x.e) = 'object' and lower(x.e ->> 'senderId') = r.reader_id::text
+            and exists (select 1 from messages m ${visibleJoin("r.reader_id")}
+                         where m.conversation_id = cov.conversation_id and m.kind = 'file' and m.sender_id = r.reader_id
+                           and m.seq = case when jsonb_typeof(x.e -> 'seq') = 'number' then (x.e ->> 'seq')::numeric end)
+       ) covered on true`)}`,
+    "",
+    "multiattach T1 (S4): the coverage projection's lateral join, read-only, inside the same statement",
+  ],
+  // T1, messages/search.ts `searchRows` (S5, S6; the search tool's round in ownTool): the kind, every file's id and name, the names'
+  // match through 081's indexed `message_file_names` in place of 007's single name.
+  ["m.sender_id, m.kind, m.body ->> ? as text,", "m.sender_id, m.body ->> ? as text,", "multiattach T1 (S6): searchRows returns the kind"],
+  [
+    `${shapeOf(`case when m.kind = 'file' then (select coalesce(jsonb_agg(jsonb_build_object('id', f ->> 'id', 'name', f ->> 'name') order by o), '[]'::jsonb)
+                                               from jsonb_array_elements(${attachmentsSql("m")}) with ordinality as af (f, o))
+                 else '[]'::jsonb end as attachments,`)}`,
+    "case when m.kind = ? then m.body -> ? end as attachment,",
+    "multiattach T1 (S6): searchRows returns every file's id and name (attachmentsSql) in place of the one attachment",
+  ],
+  ["or message_file_names(m.body) ilike $", "or ((m.body -> ?) ->> ?) ilike $", "multiattach T1 (S5): the names are matched through 081's message_file_names"],
+  [
+    `conversation_type, ${shapeOf(`coalesce((m.body ->> 'text') ilike $3 escape '\\', false) as text_matched,
+            (select coalesce(jsonb_agg(f ->> 'id' order by o), '[]'::jsonb)
+               from jsonb_array_elements(${attachmentsSql("m")}) with ordinality as af (f, o)
+              where (f ->> 'name') ilike $3 escape '\\') as matched_files`)}`,
+    "conversation_type",
+    "multiattach T4 part 3 item 6: the search tool's statement also says what it matched of each row (searchRows `matched`), read-only",
+  ],
+  // T2, agents/context.ts `loadPage`: the context's page read.
+  [
+    ` as text, ${shapeOf(attachmentsSql("m"))} as attachments,`,
+    " as text, case when m.seq > $3 then m.body -> ? end as attachment,",
+    "multiattach T2 (S11), T4 part 3 item 5: the page reads every file of a message (attachmentsSql) — of a call at or before the line too, recorded, never shown",
+  ],
+  [
+    " case when $14::boolean and m.seq > $3 and m.kind = ? then (select coalesce(array_agg(fa.id::text), ?) from attachments fa where fa.message_id = m.id) end as own_files,",
+    "",
+    "multiattach T2 fix 2: for a reply offered tools, the page returns a file message's own attachments' ids (a number only for those)",
+  ],
+  [
+    `${shapeOf(`select p.*,
+            case when $13::boolean and count(*) over () = $7 and p.seq::bigint = min(p.seq::bigint) over () then (select coalesce(jsonb_agg(jsonb_build_object('seq', m.seq, 'attachments', ${attachmentsSql("m")}) order by m.seq), '[]'::jsonb)
+     from messages m ${VISIBLE_JOIN}
+    where m.conversation_id = $2 and m.sender_id = $6 and m.kind = 'file' and m.seq > $3 and m.seq < p.seq::bigint and ${notReport("m")}
+      and m.seq = any($15::bigint[])) end as unread
+       from (`)}`,
+    "",
+    "multiattach T2 fix 2-3, T4 part 3 item 4: the page is wrapped; a full page's oldest row carries the owner's unread file messages the run was addressed ($13, its calls $15)",
+  ],
+  [" limit $7) p order by p.seq::bigint desc", " limit $7", "multiattach T2 fix 2: the wrapped page keeps its order"],
+  // T2, agents/port-impl.ts `begin`: the admission's update.
+  ["ratio_key = $3, attachment_coverage = $4::jsonb where id = $1", "ratio_key = $3 where id = $1", "multiattach T2 fix 1: the admission's update also writes the coverage record (no statement more)"],
+  // T5 (step 1, design §4.3), messages/send.ts and messages/model.ts `insertMessage`: a person's send is held to the request its clientTxn
+  // was first used for. The lookup of an earlier use returns the stored fingerprint, and the insert writes it — in the SAME two statements
+  // (no statement more, no lock more: measured equal after the separate update of the first version was folded into the insert).
+  [", m.client_fingerprint from messages m where m.conversation_id = $1 and m.sender_id = $2 and m.client_txn = $3", " from messages m where m.conversation_id = $1 and m.sender_id = $2 and m.client_txn = $3", "multiattach T5: the earlier-use lookup also returns the fingerprint"],
+  ["client_txn, mentions, asks_agent, client_fingerprint) select $1, next.seq, $2, $3, $4::jsonb, $5, $6::jsonb, $7, $8 from next", "client_txn, mentions, asks_agent) select $1, next.seq, $2, $3, $4::jsonb, $5, $6::jsonb, $7 from next", "multiattach T5: a person's insert stores the fingerprint in the same statement"],
+];
+// (The multiattach entries come first: they are written with today's helpers, and an older entry — B3's `notReport` — would otherwise
+// rewrite part of them before they are matched.)
+/**
+ * The first meeting's hello and the persona card (lane fix-onboard, owner 2026-12-04, and its fix round): text changed on these paths, no
+ * statement and no lock more (the counts above equal, measured before these entries were added). A column more returned, a predicate
+ * more held; none takes a row lock it did not. First: `RUN_COLUMNS` (runs.ts) is spelled inside older entries' text.
+ */
+const ONBOARD_KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> = [
+  ["r.dismissed_at, r.greets", "r.dismissed_at", "fix-onboard: RUN_COLUMNS also returns `greets` (WireRun.greets)"],
+  ["x.dismissed_at, x.greets, x.lane", "x.dismissed_at, x.lane", "fix-onboard: a member's latest run also returns `greets`"],
+  [" and not r.confirms and r.lane <> ?", " and r.lane <> ?", "fix-onboard: a confirmation's reply is never folded into"],
+  [" and (r.greets or r.confirms) returning", " and r.greets returning", "fix-onboard: an owner's message also cancels a queued confirmation's reply"],
+  ["r.greets, r.confirms, r.owner_retry", "r.greets, r.owner_retry", "fix-onboard: the auto-retry read also returns `confirms`"],
+  ["greets, confirms, retry_of", "greets, retry_of", "fix-onboard: the run's state read also returns `confirms`"],
+  ["origin_seq is not null as origin, greets, confirms,", "origin_seq is not null as origin,", "fix-onboard: the post's run read also returns `greets` and `confirms`"],
+  [" as placed, r.greets is true as greeting,", " as placed,", "fix-onboard fix round (review #6): the page says which row is the greeting"],
+  [
+    " pp.field as proposal_field, pp.appellation as proposal_appellation, pp.about as proposal_about,",
+    " pp.field as proposal_field,",
+    "fix-onboard: the page returns a proposal's 称呼 and 关于你",
+  ],
+  [
+    "(m.seq > $3 and (coalesce(r.covers_seq, m.seq) > $3 or r.greets is true))",
+    "(m.seq > $3 and coalesce(r.covers_seq, m.seq) > $3)",
+    "fix-onboard fix round (review #6): the greeting (covers 0) is read in the first topic",
+  ],
+];
 const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> = [
+  ...ONBOARD_KNOWN,
+  ...MULTIATTACH_KNOWN,
   ["case when $11::boolean and m.sender_id = $1 then r.id::text end as run_id, ", "", "B11: the context's page read also returns the posting run's id"],
   [" and ((m.body -> ?) is distinct from ?::jsonb)", "", "B3: the page, the calls seen and the Agent's search leave out reports (`notReport`)"],
   [" and r.errand_id is null) as foldable", ") as foldable", "B4a: an errand run is never folded into"],
@@ -149,6 +259,11 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     "fix round 4, item 7: the social switch's cleanup says in its first look whether a queued run there serves an errand",
   ],
   [" and r.status = ? and ($2::boolean or r.errand_id is null) returning", " and r.status = ? returning", "fix round 4, item 7: an errand run the cleanup did not look for is left queued"],
+  [
+    ", (not x.with_person and (select pw.owner_id from principals pw where pw.id = x.who) is distinct from (select pk.owner_id from principals pk where pk.id = x.asked) and not exists (select ? from agent_contacts g where g.state = ? and ((g.agent_id = x.asked and g.subject_id = x.who) or (g.agent_id = x.who and g.subject_id = x.asked)))) as ungranted",
+    "",
+    "friends-default review #3: the social write rule also returns whether two owners' Agents have no live grant between them",
+  ],
 ];
 // Integration part 2, seam 7 (measured on the integrated tree, both lanes merged, 2026-11-29): the eight scenarios make exactly 070c83b's
 // statements, locks and shapes with no entry more — lane A's rewordings (A10's `notReport`, A13a's endings select, A13b's `mine`, fix round

@@ -23,6 +23,7 @@ import {
   RunStatusLine,
   StreamBubble,
   forgetRevealed,
+  greetingLine,
   isReplying,
   seesImages,
   thinkingLeftOpen,
@@ -36,9 +37,11 @@ import { placeWhispers, searchHitView } from "../data/viewmodel.js";
 import { Whisper } from "./Whisper.jsx";
 import { Search, Menu, ChevronLeft, X, Users } from "../icons.js";
 import { usePhone } from "../ui/pointer.js";
+import { afterListResize, listGeometry } from "../ui/listFollow.js";
 
 import { Composer } from "./Composer.jsx";
-import { droppedFiles, useSendFiles } from "./useSendFiles.js";
+import { droppedFiles, useStageFiles } from "./useSendFiles.js";
+import { openViewerEntry } from "../state/appHistory.js";
 
 /**
  * This close to the bottom, scrolled to, the list counts as "at the newest message" again and follows new ones. It
@@ -162,7 +165,6 @@ export function ChatView({ conv }) {
   const up = useUp();
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
-  const [replyTo, setReplyTo] = useState(null);
   /** Bumped when the person may have started looking (tab shown, window focused, scrolled to the newest). */
   const [attention, setAttention] = useState(0);
   const listRef = useRef(null);
@@ -206,6 +208,8 @@ export function ChatView({ conv }) {
   const run = agentChat && !detached ? conv.run : null;
   const replying = isReplying(run);
   const failedRun = run?.status === "failed" ? run : null;
+  // Its greeting being written while nothing is in the conversation yet (`greetingLine`).
+  const greeting = agentChat && !detached && replying && run.greets === true && messages.length === 0 && !hasOlder;
   const paused = agentChat && !block && Boolean(agent ? agent.paused : conv.agent?.paused);
   // A reply whose stored message came while its bubble still had some of what it had received to reveal: the bubble
   // stays and finishes (within REVEAL_FINISH_MS: StreamBubble `finishing`), and the stored message waits meanwhile —
@@ -275,23 +279,22 @@ export function ChatView({ conv }) {
   useEffect(() => {
     if (hasAgents && live) actions.loadGroupRuns(conv.id);
   }, [conv.id, hasAgents, live, actions]);
-  // Files picked, pasted or dropped are sent the same way (nothing is uploaded where sending is held). An image on its
-  // way to an Agent whose model cannot see images gets one line under the composer, until its upload settles (sent or
-  // refused) or another conversation is opened: `imagesSending` counts those in flight here.
-  const sendFiles = useSendFiles(conv, block);
-  const [imagesSending, setImagesSending] = useState({ convId: null, n: 0 });
-  const sendAndNote = useCallback(
+  // Files picked, pasted or dropped are staged the same way, as chips above the box until 发送 (design 2026-12-01 §5;
+  // nothing is staged where sending is held), and the composer's live region says how many were added. A staged image
+  // waiting for an Agent whose model cannot see images gets one line under the composer, for as long as it is staged.
+  const stageFiles = useStageFiles(conv, block);
+  const [stagedSaid, setStagedSaid] = useState(null);
+  const stageAndSay = useCallback(
     (list) => {
-      const images = sendFiles(list).filter(({ file }) => file.type?.startsWith("image/"));
-      if (!agentChat || images.length === 0) return;
-      const convId = conv.id;
-      setImagesSending((s) => ({ convId, n: (s.convId === convId ? s.n : 0) + images.length }));
-      const settled = () => setImagesSending((s) => (s.convId === convId ? { convId, n: Math.max(0, s.n - 1) } : s));
-      for (const { done } of images) done.then(settled, settled);
+      const res = stageFiles(list);
+      if (res?.ok && res.added > 0) setStagedSaid((was) => ({ n: (was?.n ?? 0) + 1, text: `已添加 ${res.added} 个附件` }));
+      return res;
     },
-    [sendFiles, agentChat, conv.id],
+    [stageFiles],
   );
-  const imagePending = imagesSending.convId === conv.id && imagesSending.n > 0;
+  // 回复 on a message: the quote is staged with this conversation's chips (it stays across a switch: design §5).
+  const quote = useCallback((msg) => actions.setQuote(conv.id, msg?.seq ?? null), [actions, conv.id]);
+  const imagePending = agentChat && (state.staged?.[conv.id]?.items ?? []).some((item) => item.mime?.startsWith("image/"));
   const imageHint = imagePending && seesImages(state, agent?.model) === false ? IMAGE_HINT : null;
   const providerNeeded = imagePending && agent?.model?.source === "provider" && !state.providers[agent.model.providerId] ? agent.model.providerId : null;
   // (A provider's model is looked up in my providers, read once when they are not held here.)
@@ -312,8 +315,10 @@ export function ChatView({ conv }) {
   useEffect(() => {
     setSearching(false);
     setQuery("");
-    setImagesSending({ convId: null, n: 0 });
   }, [conv.id]);
+
+  // (Each failed album of mine is looked up by the data layer itself once the conversations have loaded after a start, whichever page
+  // is open: data/store.jsx.)
 
   useEffect(() => {
     const seq = newestReply?.seq ?? 0;
@@ -372,14 +377,34 @@ export function ChatView({ conv }) {
     lastTop.current = list.scrollTop;
   };
 
-  // Whatever changes the list's own height — the header's title growing to a second line after the chat is open (a rename, a late load), the
-  // search bar — keeps a list that was at the newest message there.
-  const keepRef = useRef(keepNewestInView);
-  keepRef.current = keepNewestInView;
+  // Whatever changes the list's own height — the keyboard (the chat's height taken and given back), the header's title growing to a second line after
+  // the chat is open (a rename, a late load), the search bar — keeps a list that was at the newest message there, its last message right above the
+  // composer in the same frame; a list scrolled up keeps its first rows where they were (ui/listFollow.js: a grown list at its end is moved by a real
+  // change of position, which iPhone Safari's scroller is sent — the end written again was not).
+  const listGeom = useRef(null);
+  const followResize = () => {
+    const list = listRef.current;
+    if (!list) return;
+    const was = listGeom.current;
+    const now = listGeometry(list);
+    // (A hidden list — no box — is no reading to compare the next one with.)
+    if (now.client > 0) listGeom.current = now;
+    if (detached || showHits) return;
+    const to = afterListResize(was, now, atBottom.current);
+    if (!to) return;
+    if (to.nudge) list.scrollTop = to.top - 1;
+    list.scrollTop = to.top;
+    lastTop.current = list.scrollTop;
+    if (to.end) atBottom.current = true;
+    if (now.client > 0) listGeom.current = { ...now, top: list.scrollTop };
+  };
+  const followRef = useRef(followResize);
+  followRef.current = followResize;
   useEffect(() => {
     const list = listRef.current;
     if (!list || typeof ResizeObserver === "undefined") return undefined;
-    const watcher = new ResizeObserver(() => keepRef.current());
+    listGeom.current = list.clientHeight > 0 ? listGeometry(list) : null;
+    const watcher = new ResizeObserver(() => followRef.current());
     watcher.observe(list);
     return () => watcher.disconnect();
   }, [conv.id]);
@@ -394,19 +419,42 @@ export function ChatView({ conv }) {
     list.scrollTop = atBottom.current && !detached ? list.scrollHeight : lastTop.current;
   }, [showHits]);
 
-  // A jump (nav.focus) scrolls to the message once it is shown, and highlights it for a moment.
+  // A jump (nav.focus) scrolls to the message once it is shown, and highlights it for a moment. A jump to one file of an
+  // album (`attachmentId`, a reply's file citation: design 2026-12-01 §7.1) opens it there: a picture in the viewer, another
+  // file's card scrolled into view and marked for the same moment. A file no longer in the message is the message, as before.
+  const citedCard = useRef(null);
   useLayoutEffect(() => {
     if (!focus || focus.convId !== conv.id) return;
     const node = [...(listRef.current?.children ?? [])].find((li) => li.dataset.msg === `m${focus.seq}`);
     if (!node) return;
     dispatch({ type: "nav", patch: { focus: null } });
+    // (A card an earlier jump marked is not this jump's: its mark goes first, whatever this jump opens.)
+    citedCard.current?.removeAttribute("data-cited");
+    citedCard.current = null;
     node.scrollIntoView({ block: "center" });
     setFlash(focus.seq);
+    const msg = focus.attachmentId ? messages.find((m) => m.seq === focus.seq && m.kind === "album") : null;
+    const item = msg?.attachments.find((a) => a.id === focus.attachmentId) ?? null;
+    if (!item) return;
+    if (item.inline && item.url) {
+      openViewerEntry(`${msg.id}:${item.index}`);
+      return;
+    }
+    // (The album's other files are its cards, in its order: AlbumBody, pages/Messages.jsx.)
+    const card = node.querySelectorAll(".album-files > li")[msg.attachments.filter((a) => !a.inline).indexOf(item)];
+    if (!card) return;
+    card.setAttribute("data-cited", "");
+    citedCard.current = card;
+    card.scrollIntoView({ block: "center" });
   }, [focus, conv.id, messages, dispatch]);
 
   useEffect(() => {
     if (flash === null) return undefined;
-    const timer = window.setTimeout(() => setFlash(null), FLASH_MS);
+    const timer = window.setTimeout(() => {
+      setFlash(null);
+      citedCard.current?.removeAttribute("data-cited");
+      citedCard.current = null;
+    }, FLASH_MS);
     return () => window.clearTimeout(timer);
   }, [flash]);
 
@@ -495,6 +543,9 @@ export function ChatView({ conv }) {
       else if (bottom) atBottom.current = true;
     }
     lastTop.current = top;
+    // Where it is before its box changes (`followResize`) — read only where the heights were read anyway: the list's own follow (still following) needs
+    // no reading, and its box did not change with it.
+    if (!own && list.clientHeight > 0) listGeom.current = listGeometry(list);
     if (top <= TOP_SLACK_PX) loadOlder({ byScroll: true });
     if (bottom) loadNewer({ byScroll: true });
   }
@@ -531,7 +582,7 @@ export function ChatView({ conv }) {
     return () => clearTimeout(timer);
   }, [conv.id, conv.unread, newestSeq, q, detached, attention, pane, actions]);
 
-  // Files dropped anywhere on the chat are sent like picked ones (`sendAndNote`).
+  // Files dropped anywhere on the chat are staged like picked ones (`stageAndSay`).
   const hasFiles = (e) => [...(e.dataTransfer?.types ?? [])].includes("Files");
   const dropHandlers = {
     onDragOver: (e) => {
@@ -546,7 +597,7 @@ export function ChatView({ conv }) {
       if (!hasFiles(e)) return;
       e.preventDefault();
       setDropping(false);
-      sendAndNote(droppedFiles(e.dataTransfer));
+      stageAndSay(droppedFiles(e.dataTransfer));
     },
   };
 
@@ -630,6 +681,14 @@ export function ChatView({ conv }) {
        <GrowContext.Provider value={keepNewestInView}>
         <MarkdownView listRef={listRef} newest={newestAgentTexts} onChange={keepNewestInView}>
           <ol className="messages" data-testid="message-list" ref={listRef} onScroll={onScroll} style={showHits ? { display: "none" } : undefined}>
+            {/* A new Agent greeting its owner (owner, 2026-12-04): one quiet line of the page above the reply being written — never a
+                message, never the Agent speaking; gone with the first message, and once the greeting is no longer being written
+                (a failed set-up greeting then shows the failed-reply line instead). */}
+            {greeting && (
+              <li className="msg-system greeting-wait" role="status">
+                <span>{greetingLine(convTitle(state, conv))}</span>
+              </li>
+            )}
             {rows.map(({ msg, whisper, bubble }) =>
               bubble ? (
                 // One key wherever it is in the list: from written to finishing it is the same bubble, never made again.
@@ -645,7 +704,7 @@ export function ChatView({ conv }) {
               ) : whisper ? (
                 <Whisper key={`w:${whisper.id}`} whisper={whisper} conv={conv} />
               ) : (
-                <MessageItem key={msg.id} msg={msg} conv={conv} thinkingOpen={msg.id === openThinkingOf} flash={flash !== null && msg.seq === flash} onReply={block ? () => dispatch({ type: "toast", text: block.text }) : setReplyTo} onJump={jumpTo} />
+                <MessageItem key={msg.id} msg={msg} conv={conv} thinkingOpen={msg.id === openThinkingOf} flash={flash !== null && msg.seq === flash} onReply={block ? () => dispatch({ type: "toast", text: block.text }) : quote} onJump={jumpTo} />
               ),
             )}
             {failedRun && <RunStatusLine key={failedRun.id} conv={conv} run={failedRun} />}
@@ -674,7 +733,7 @@ export function ChatView({ conv }) {
       {isObserved(conv) && <ErrandBanner key={conv.id} conv={conv} />}
       {paused && <Notice tone="pause">{AGENT_PAUSED_TEXT}</Notice>}
       {group && conv.agentsTalking && <HaltBar key={conv.id} conv={conv} />}
-      <Composer conv={conv} block={block} replyTo={replyTo} setReplyTo={setReplyTo} sendFiles={sendAndNote} note={imageHint} />
+      <Composer conv={conv} block={block} stageFiles={stageAndSay} said={stagedSaid} note={imageHint} />
       {agentChat && (
         <p className="sr-only" aria-live="polite">
           {announcement}

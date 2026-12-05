@@ -264,7 +264,8 @@ async function socialPermission(q: Queryable, conversationId: string, opts: Perm
 /**
  * THE write rule of social conversations, for many at once in ONE statement (the sync asks it for all of a person's): per
  * conversation, whether its relation is open. Person to Agent: `reach(the person, the Agent, 'social')` is `ok`. Agent to Agent:
- * the switch is on and `reach(X, Y, 'group')` and `reach(Y, X, 'group')` both. It is the same for a participant and for a supervising owner, so a
+ * the switch is on and `reach(X, Y, 'group')` and `reach(Y, X, 'group')` both, and, when two owners' Agents, a live row between them
+ * either way. It is the same for a participant and for a supervising owner, so a
  * removal, a bar, a block or the switch shuts the owner's interjection as it shuts the person's own message. Refusals: `blocked`
  * stays `blocked`; `gone` is `agent_deleted` when the Agent asked is deleted, else `agent_unavailable`; `barred` and
  * `no_access` are `no_access`. A conversation that is no social conversation has no entry.
@@ -277,14 +278,21 @@ export async function socialCanSendMany(q: Queryable, conversationIds: readonly 
   const rule = (subject: string, agent: string, where: ReachWhere): string => reachSql({ subject, agent, where, socialOn, endedRefuses: true });
   // `who` asks, `asked` is the Agent asked: the person and their Agent, or the first Agent and the second (then the second asks
   // the first as well).
-  const { rows } = await q.query<{ id: string; with_person: boolean; r1: Reach; d1: boolean; r2: Reach; d2: boolean }>(
+  // Two Agents of different owners (an errand's conversation across owners): a write needs a LIVE grant between them as well, either
+  // way (review #3 of lane friends-default): the grant an unfriending ends `left` — no refusal in a group's sense — shuts the thread
+  // for both Agents and both observing owners; what they already read stays theirs (membership is untouched).
+  const { rows } = await q.query<{ id: string; with_person: boolean; r1: Reach; d1: boolean; r2: Reach; d2: boolean; ungranted: boolean }>(
     `select x.id, x.with_person,
             case when x.with_person then ${rule("x.who", "x.asked", "social")}
                  when not (${socialOn}) then 'gone'
                  else ${rule("x.who", "x.asked", "group")} end as r1,
             coalesce((select a.deleted_at is not null from agents a where a.principal_id = x.asked), true) as d1,
             case when x.with_person then 'ok' else ${rule("x.asked", "x.who", "group")} end as r2,
-            coalesce((select a.deleted_at is not null from agents a where a.principal_id = x.who), true) as d2
+            coalesce((select a.deleted_at is not null from agents a where a.principal_id = x.who), true) as d2,
+            (not x.with_person
+              and (select pw.owner_id from principals pw where pw.id = x.who) is distinct from (select pk.owner_id from principals pk where pk.id = x.asked)
+              and not exists (select 1 from agent_contacts g
+                               where g.state = 'live' and ((g.agent_id = x.asked and g.subject_id = x.who) or (g.agent_id = x.who and g.subject_id = x.asked)))) as ungranted
        from (select sp.conversation_id as id, (pa.kind = 'human' or pb.kind = 'human') as with_person,
                     case when pb.kind = 'human' then sp.b_id else sp.a_id end as who,
                     case when pb.kind = 'human' then sp.a_id else sp.b_id end as asked
@@ -294,7 +302,7 @@ export async function socialCanSendMany(q: Queryable, conversationIds: readonly 
   );
   for (const r of rows) {
     // Agent to Agent with the switch off is `gone` from the first side whichever Agent is deleted.
-    const [why, deleted] = r.r1 !== "ok" ? ([r.r1, r.d1 || (!r.with_person && r.d2)] as const) : ([r.r2, r.d2] as const);
+    const [why, deleted] = r.r1 !== "ok" ? ([r.r1, r.d1 || (!r.with_person && r.d2)] as const) : r.r2 !== "ok" ? ([r.r2, r.d2] as const) : ([r.ungranted ? "no_access" : "ok", false] as const);
     out.set(
       r.id,
       why === "ok"

@@ -90,29 +90,51 @@ export async function createGroupUi(page, title, memberNames) {
 
 /**
  * Presses `opener` (a button that opens the file picker of an avatar: 更换头像, 选择头像), picks `file` ({name, mimeType,
- * buffer}) and resolves with the 调整头像 dialog that opens. Nothing is saved yet.
+ * buffer}) and resolves with the 调整头像 dialog that opens. Nothing is saved yet. `saveName` is what the dialog's own
+ * button says: 保存 where it stores the avatar at once, 确定 on a page where nothing can be stored yet.
  */
-export async function pickAvatarUi(page, opener, file) {
+export async function pickAvatarUi(page, opener, file, saveName = "保存") {
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: opener, exact: true }).click();
   await (await chooser).setFiles(file);
   const dialog = page.getByRole("dialog", { name: "调整头像" });
   await expect(dialog).toBeVisible();
   // The picture is decoded and painted: the controls are on.
-  await expect(dialog.getByRole("button", { name: "保存", exact: true })).toBeEnabled();
+  await expect(dialog.getByRole("button", { name: saveName, exact: true })).toBeEnabled();
   return dialog;
 }
 
-/** 保存 in the 调整头像 dialog; resolves once it is closed (the service took the picture). */
-export async function saveAvatarDialog(dialog) {
-  await dialog.getByRole("button", { name: "保存", exact: true }).click();
+/** 保存 (`saveName`: 确定 where nothing can be stored yet) in the 调整头像 dialog; resolves once it is closed (the service took the picture). */
+export async function saveAvatarDialog(dialog, saveName = "保存") {
+  await dialog.getByRole("button", { name: saveName, exact: true }).click();
   await expect(dialog).toBeHidden();
 }
 
-/** Picks `file` in the open conversation's image or file picker; resolves once sent. */
+/** The staged-attachments chip list above the composer (`待发送的附件，共 N 个`). */
+export const stagedList = (chat) => chat.getByRole("list", { name: /^待发送的附件，共 \d+ 个$/ });
+
+/** The staged-attachment chips in the open conversation's composer, in order. */
+export const stagedChips = (chat) => chat.locator(".staging-chips > .staging-chip");
+
+/** Picks `files` (one file or an array) in the open conversation's picker so they stage as chips, without clicking 发送. */
+export async function stageFiles(page, title, files, picker = "选择文件") {
+  const chat = chatPane(page, title);
+  await chat.getByLabel(picker).setInputFiles(files);
+}
+
+/** Waits until the open conversation holds `count` staged chips and every one of them has finished uploading (`已上传`). */
+export async function waitStagedDone(chat, count) {
+  await expect(chat.locator(".staging-chips > .staging-chip.done")).toHaveCount(count);
+}
+
+/**
+ * Picks `file` in the open conversation's image or file picker and sends it; resolves once sent. Since albums' step 1 (design
+ * 2026-12-01 §5) a picked file is STAGED as a chip and goes with 发送, which is enabled once its upload is done (the click waits for that).
+ */
 export async function sendFile(page, title, file, picker = "选择文件") {
   const chat = chatPane(page, title);
   await chat.getByLabel(picker).setInputFiles(file);
+  await chat.getByRole("button", { name: "发送", exact: true }).click();
   await expectStored(chat, file.name);
 }
 
@@ -212,8 +234,37 @@ export async function chooseOptionUi(page, form, label, option) {
 }
 
 /**
+ * Opens one of the Agent form's setting cards (回复方式, 群聊, 能力, 记忆) when it is closed: on a phone (a window of 860px or less) they
+ * start closed behind their heading's button; anywhere wider they have no button and are always open (then this does nothing).
+ */
+export async function openSettingsCard(form, title) {
+  const toggle = form.locator(".form-card-head").getByRole("button", { name: title, exact: true });
+  if ((await toggle.count()) > 0 && (await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
+}
+
+/**
+ * Waits until a new Agent's greeting — its create answer's `greeting` run: with no persona the set-up's start, with one a hello in its
+ * persona's voice (owner, 2026-12-04) — has ended, posted or ended quietly. So what a spec scripts next is never taken for it (a
+ * greeting still running when its owner writes reads that message, and the stub then answers it with the spec's step), and what a spec
+ * counts and charges afterwards is known. `request`: an API context of its owner's; `created`: the create answer.
+ */
+export async function greetingSettled(request, created) {
+  if (!created.greeting) return;
+  await expect
+    .poll(
+      async () => {
+        const { run } = await (await request.get(`/api/conversations/${created.conversationId}/run`)).json();
+        return run === null || run.id !== created.greeting.id || !["queued", "running"].includes(run.status);
+      },
+      { message: "the new Agent's greeting ended", timeout: 30_000 },
+    )
+    .toBe(true);
+}
+
+/**
  * Agent → 创建 Agent → the form (名称, the model picked by its label, optionally 简介, 擅长领域, 思考程度, 人格文档) →
- * 创建 Agent. `onFilled(form)` runs just before that click. Resolves with the Agent's conversation, which opens by itself.
+ * 创建 Agent. `onFilled(form)` runs just before that click. Resolves with the Agent's conversation, which opens by itself, once its
+ * greeting has ended (`greetingSettled`).
  */
 export async function createAgentUi(page, { name, model = FREE_MODEL, intro, field, reasoning, persona, onFilled }) {
   await goTo(page, "Agent");
@@ -223,12 +274,18 @@ export async function createAgentUi(page, { name, model = FREE_MODEL, intro, fie
   if (intro) await form.getByLabel("简介", { exact: true }).fill(intro);
   if (field) await form.getByLabel("擅长领域", { exact: true }).fill(field);
   await chooseModelUi(page, form, model);
-  if (reasoning) await chooseOptionUi(page, form, "思考程度", reasoning);
+  if (reasoning) {
+    await openSettingsCard(form, "回复方式");
+    await chooseOptionUi(page, form, "思考程度", reasoning);
+  }
   if (persona) await form.getByLabel("人格文档", { exact: true }).fill(persona);
   if (onFilled) await onFilled(form);
+  const answered = page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/agents");
   await form.getByRole("button", { name: "创建 Agent", exact: true }).click();
+  const answer = await answered;
   const chat = chatPane(page, name);
   await expect(chat).toBeVisible();
+  if (answer.status() === 201) await greetingSettled(page.request, await answer.json());
   return chat;
 }
 

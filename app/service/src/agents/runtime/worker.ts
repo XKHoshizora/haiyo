@@ -4,7 +4,7 @@ import { isCount } from "../../metering/prices.ts";
 import { estimateTokens, holdTokens, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR, weightWithin } from "../../metering/tokens.ts";
 import { mayThink, ModelError, type ModelCall, type ModelGateway, type ToolCall, type ToolResult } from "../../models/gateway.ts";
 import { cleanModelText, hasVisibleText } from "../../schemas.ts";
-import { cutResult, FINAL_LINE, fitsSchema, isRefusal, LoopGuard, OVER_CAP, REPEATED, UNUSABLE, withFinalLine } from "./loop.ts";
+import { creditAfterCut, cutResult, FINAL_LINE, fitsSchema, isRefusal, LoopGuard, OVER_CAP, REPEATED, UNUSABLE, withFinalLine } from "./loop.ts";
 import {
   BUSY,
   failedEnd,
@@ -15,6 +15,7 @@ import {
   type Activity,
   type AgentPort,
   type Estimated,
+  type FileCredit,
   type Prepared,
   type Reply,
   type RunEnd,
@@ -26,6 +27,8 @@ import {
   type Usage,
 } from "./port.ts";
 import { partText } from "./context.ts";
+import { OWN_WORDS_TURN } from "./prompt.ts";
+import { parseProposalBlock } from "../persona.ts";
 import { ReplyStream } from "./stream.ts";
 import { fileNumber } from "../tools/refs.ts";
 import { CLOSE, OPEN, tokenRef } from "../tools/tokens.ts";
@@ -564,6 +567,70 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     return finish(run, ended(posted, { status: "done" }), usage, fallback);
   }
 
+  /**
+   * A proposal's card never comes bare (user test of 2026-12-04): a reply in the Agent's own conversation (`Prepared.ownWords`) that
+   * finished whole (not stopped, cut or failed) and whose text is a proposal's block with nothing of its own beside it
+   * (agents/persona.ts `parseProposalBlock`: no visible text) is asked ONCE more, with no tools (`request`), for the sentence the card
+   * comes with: the conversation, the reply as it was, and `OWN_WORDS_TURN` in the system's voice — the call held first (`extend`) at
+   * its text's bytes and its images, and what it used added to `meter`. Nothing of it is streamed: it arrives with the stored message.
+   * What it says, up to any block of its own, goes before the card (`out.text`); a whole proposal of its own WITH words replaces the
+   * first; nothing visible (or a failure, a stop, a refused hold): the reply stays as it was — never a fixed sentence in its place
+   * (principle P2). Whether the call was made.
+   */
+  async function withOwnWords(
+    run: RunTicket,
+    prepared: Prepared,
+    request: Omit<ModelCall, "signal">,
+    out: ReplyStream,
+    last: Pick<Round, "finished" | "failure" | "why">,
+    meter: Meter,
+    shutdown: AbortSignal,
+  ): Promise<boolean> {
+    const room = prepared.ownWords;
+    if (room === undefined || last.failure !== null || last.why !== null || last.finished === null || last.finished.truncated) return false;
+    const text = cleanModelText(out.text);
+    const bare = parseProposalBlock(text);
+    if (bare === null || hasVisibleText(bare.visible)) return false;
+    const texts = request.messages.flatMap((m) => m.parts.flatMap((p) => partText(p) ?? []));
+    let next: "ok" | "final" | "stop";
+    try {
+      next = await port.extend(run, meter.usage(), meter.estimated(), holdTokens([request.system, ...texts, text, OWN_WORDS_TURN], room.contextTokens, request.maxOutputTokens) + room.fixedTokens);
+    } catch (err) {
+      log.error({ err, runId: run.id }, "agent run: could not hold what asking for its own words can cost; its proposal is posted as it is");
+      return false;
+    }
+    if (next === "stop") return false;
+    const said = { text: "", reasoning: "" };
+    const again = await call(
+      run,
+      {
+        ...request,
+        messages: [...request.messages, { role: "assistant", parts: [{ type: "text", text }] }, { role: "user", parts: [{ type: "text", text: OWN_WORDS_TURN }] }],
+      },
+      (kind, delta) => {
+        said[kind] += delta;
+      },
+      shutdown,
+      opts.runTimeoutMs,
+    );
+    const input = prepared.inputChars + estimateTokens(text + OWN_WORDS_TURN);
+    // A failed call counts only what its upstream reported; an answer, or what a stop left, what it said.
+    if (again.finished !== null) meter.add(again.finished.usage, input, estimateTokens(said.text) + estimateTokens(said.reasoning));
+    else if (again.why !== null && again.opened && again.failure === null) meter.add(null, input, estimateTokens(said.text) + estimateTokens(said.reasoning));
+    log.info({ metric: "proposal_own_words", runId: run.id, answered: again.finished !== null }, "agent run: its proposal came with no words of its own; asked once more");
+    if (again.finished === null || again.finished.truncated) return true;
+    const words = cleanModelText(said.text);
+    const whole = parseProposalBlock(words);
+    if (whole !== null && hasVisibleText(whole.visible)) {
+      out.text = words;
+      return true;
+    }
+    const at = words.indexOf("<af-");
+    const before = (at < 0 ? words : words.slice(0, at)).trim();
+    if (hasVisibleText(before)) out.text = `${before}\n\n${text}`;
+    return true;
+  }
+
   async function execute(run: RunTicket): Promise<void> {
     const shutdown = new AbortController();
     shutdowns.set(run.id, shutdown);
@@ -601,6 +668,15 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     const fallback = round.opened ? { inputChars: prepared.inputChars, outputChars: out.outputChars() } : NOTHING;
     // A failed call is charged only what the upstream reported: what it said is discarded and not counted. Whether the reply
     // had produced anything (port.ts `passingEnding`): what its one call streamed.
+    // A card that came bare is asked once more for its words (`withOwnWords`): then settled on both calls.
+    if (round.finished !== null) {
+      const meter = new Meter();
+      meter.add(usage, prepared.inputChars, out.outputChars());
+      if (await withOwnWords(run, prepared, prepared.call, out, round, meter, shutdown)) {
+        const both = meter.estimated();
+        return conclude(run, out, { ...round, progress: true }, meter.usage(), both, both);
+      }
+    }
     // Ended by time, a model that may think was ended by the far ceiling (its only clock): always a failure (`conclude`).
     return conclude(run, out, { ...round, progress: round.said, ceiling: round.why === "timeout" && mayThink(prepared.call) }, usage, fallback, { ...fallback, outputChars: 0 });
   }
@@ -682,6 +758,9 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     const steps: Array<{ assistant: unknown; results: ToolResult[] }> = [];
     /** Each step's calls as they were answered (`ToolTrace`), step for step. */
     const traces: ToolTrace[][] = [];
+    /** Each step's file characters given (`ToolOutcome.credit`, `creditAfterCut`), step for step; the first `credited` steps' were told to the port. */
+    const pages: FileCredit[][] = [];
+    let credited = 0;
     /** The calls of the steps the request that wrote the answer carried: set only when that round finished. */
     let trace: readonly ToolTrace[] = [];
     let stepsTokens = 0;
@@ -762,6 +841,14 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       if (patient) deadline += Date.now() - calledAt;
       const { finished } = round;
       if (round.said) progress = true;
+      // The steps this request carried reached the model, which answered (it finished, or said something before it was stopped): the
+      // file characters given in them are credited now (`AgentPort.credit`) — never on a failed or refused round, never by the
+      // plain call (no steps), never for a step no call carried.
+      if (!plain && carried > credited && round.failure === null && (finished !== null || round.said)) {
+        const given = pages.slice(credited, carried).flat();
+        credited = carried;
+        if (given.length > 0) port.credit?.(run, given);
+      }
       // A round answered with the earlier replies' replayed tool use as the request carried it: not the plain call (it sends none),
       // not one the gateway made again without it (`lowered`), not one whose upstream refused the tools (answered without them).
       if (round.opened && (round.said || finished !== null) && !plain && round.lowered !== true && finished?.toolsRefused !== true) replayed = true;
@@ -819,6 +906,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       tally.rounds++;
       const results: ToolResult[] = [];
       const roundTrace: ToolTrace[] = [];
+      const roundPages: FileCredit[] = [];
       let left = room - stepsTokens - estimateTokens(JSON.stringify({ assistant: finished.assistant, results: [] }), toolRatio);
       let cut: Interruption | null = null;
       for (const toolCall of finished.toolCalls) {
@@ -861,6 +949,10 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
               const framing = estimateTokens(JSON.stringify({ id: toolCall.id, name: toolCall.name, output: "" }), toolRatio);
               try {
                 output = cutResult(ran.outcome.output, Math.min(limits.resultMaxWeight, weightWithin(Math.max(0, left - framing), toolRatio)));
+                // A file page is credited for the characters the model is given of it: all of it sent whole, what came through a cut
+                // to fit, nothing when none did (`creditAfterCut`; T4 part 4, item A).
+                const given = ran.outcome.credit === undefined ? null : creditAfterCut(ran.outcome.credit, ran.outcome.output, output);
+                if (given !== null) roundPages.push(given);
                 // It ran and answered with something usable: what it looked up is the reply's. Its own refusal is not.
                 if (!isRefusal(ran.outcome.output)) {
                   looked.ran(kind, ran.outcome);
@@ -896,6 +988,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       const step = { assistant: finished.assistant, results };
       steps.push(step);
       traces.push(roundTrace);
+      pages.push(roundPages);
       // A tool round has completed: the reply has done something.
       progress = true;
       stepsTokens += estimateTokens(JSON.stringify(step), toolRatio);
@@ -928,6 +1021,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
 
     quiet();
     log.info({ metric: "tool_rounds", runId: run.id, ...tally, final }, "agent run: its tool rounds");
+    // A card that came bare is asked once more for its words, with no tools (`withOwnWords`).
+    if (ending.noAnswer === undefined && (await withOwnWords(run, prepared, ordinary, out, ending.last, meter, shutdown))) progress = true;
     const estimate = meter.estimated();
     return conclude(run, out, { ...ending.last, progress }, meter.usage(), estimate, estimate, ending.noAnswer, looked.fields(), trace, replayed ? {} : { replayed });
   }

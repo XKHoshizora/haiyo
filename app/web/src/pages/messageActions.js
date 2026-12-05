@@ -42,14 +42,25 @@ function save(url, name) {
   link.remove();
 }
 
+/** The kinds of message 回复 is offered for, once stored: a text, a picture, a file, several files (design 2026-12-01 §7.1). */
+const REPLIABLE = new Set(["text", "image", "file", "album"]);
+
+/** Whether 回复 is offered for `msg` (the button under it and its menu alike). */
+export const canReply = (msg) => REPLIABLE.has(msg.kind) && msg.seq !== null && msg.status !== "failed" && msg.status !== "sending";
+
 /**
- * The actions of `msg`: 回复 (a text or a picture that is stored), 复制 (a text), 保存图片 (a picture), 下载 (a file that
- * can be fetched). `onReply(msg)` quotes it; `dispatch` shows the toast.
+ * What 回复 hands the composer for `msg`: the message itself; a file's without its caption's mentions, since what the reply chip
+ * shows of it is its name (`text`), whose characters those ranges are not.
+ */
+export const replyTarget = (msg) => (msg.kind === "file" || msg.kind === "image" ? { ...msg, mentions: [] } : msg);
+
+/**
+ * The actions of `msg`: 回复 (a stored text, picture, file or album), 复制 (a text), 保存图片 (a picture), 下载 (a file that
+ * can be fetched; an album's each file, under its own name). `onReply(msg)` quotes it; `dispatch` shows the toast.
  */
 export function messageActions({ state, dispatch, msg, onReply }) {
   const out = [];
-  const stored = msg.seq !== null && msg.status !== "failed" && msg.status !== "sending";
-  if ((msg.kind === "text" || msg.kind === "image") && stored) out.push({ id: "reply", label: "回复", icon: Reply, run: () => onReply(msg) });
+  if (canReply(msg)) out.push({ id: "reply", label: "回复", icon: Reply, run: () => onReply(replyTarget(msg)) });
   if (msg.kind === "text" && plainText(state, msg).trim() !== "") {
     out.push({
       id: "copy",
@@ -60,5 +71,8 @@ export function messageActions({ state, dispatch, msg, onReply }) {
   }
   if (msg.kind === "image" && msg.src) out.push({ id: "save", label: "保存图片", icon: Download, run: () => save(msg.src, msg.text) });
   if (msg.kind === "file" && msg.attachment?.url && !msg.upload) out.push({ id: "download", label: "下载", icon: Download, run: () => save(msg.attachment.url, msg.text) });
+  if (msg.kind === "album") {
+    for (const item of msg.attachments) out.push({ id: `download:${item.index}`, label: `下载 ${item.name}`, icon: Download, run: () => save(item.url, item.name) });
+  }
   return out;
 }

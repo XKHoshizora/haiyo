@@ -6,7 +6,7 @@ import { readRecord } from "../src/errands/askback.ts";
 import { INTENT_QUESTION } from "../src/errands/judge.ts";
 import { readErrand } from "../src/errands/store.ts";
 import { JudgeError } from "../src/judge/client.ts";
-import { befriend, signUp, type Actor } from "./helpers/actors.ts";
+import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
@@ -131,6 +131,25 @@ describe("the ask tool over resolver v4", () => {
     expect(second.got.state).not.toBe("not_named");
     expect(JSON.parse(judge.calls[0]!.state)).toEqual({ said: "小林的阿默", who: "阿默" });
     expect(y.id).toBeTruthy();
+  });
+
+  test("a rename holds nothing back (the 7-day rule removed, 2026-12-05): B renamed B's Agent a minute ago, A says 「小林的团团」 → by B's policy, needs_approval or started", async () => {
+    const y = await agentOf(b, "amo", "阿默");
+    await befriend(app, a, b);
+    await settle();
+    // B renames it through the real route (its writer sets name_changed_at), a minute before A asks.
+    expect((await api(app, b, "PATCH", `/api/agents/${y.id}`, { name: "团团" })).status).toBe(200);
+    await db.query("update principals set name_changed_at = now() - interval '1 minute' where id = $1", [y.id]);
+    // B's Agent set to 需要我同意 (an Agent's default since 083 is "my friends may use it"): needs_approval by policy — selected, never
+    // whose / not_named.
+    await db.query("update agents set contact_policy = 'ask' where principal_id = $1", [y.id]);
+    expect((await turn("帮我让小林的团团问问周末去不去")).got).toEqual({ state: "needs_approval" });
+    expect(await count("agent_contacts where agent_id = $1 and subject_id = $2 and state = 'requested'", [y.id, x.id])).toBe(1);
+    // 我的联系人, A a friend: started.
+    await db.query("delete from agent_contacts");
+    await db.query("update agents set contact_policy = 'contacts' where principal_id = $1", [y.id]);
+    expect((await turn("再让小林的团团问问下周呢")).got.state).toBe("started");
+    expect(await count("errands where target_id = $1", [y.id])).toBe(1);
   });
 
   test("A9: an ask-back's retry renders the same stored ids, whatever was renamed since (handles from ids; a deleted Agent left out)", async () => {

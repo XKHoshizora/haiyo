@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { LoopGuard } from "../src/agents/runtime/loop.ts";
-import type { Activity, AgentPort, Delta, Estimated, Prepared, Reply, RunEnd, RunTicket, ToolOutcome, ToolRun, Usage } from "../src/agents/runtime/port.ts";
+import type { Activity, AgentPort, Delta, Estimated, FileCredit, Prepared, Reply, RunEnd, RunTicket, ToolOutcome, ToolRun, Usage } from "../src/agents/runtime/port.ts";
 import { createAgentWorker, type ToolLimits, type WorkerLog } from "../src/agents/runtime/worker.ts";
 import { partText } from "../src/agents/runtime/context.ts";
 import { CONTEXT_HEADROOM, estimateTokens, holdTokens, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR, weight } from "../src/metering/tokens.ts";
@@ -59,6 +59,8 @@ interface Fake {
   releasedWith: boolean[];
   /** How often the worker told the port the reply had produced something (`AgentPort.progressed`). */
   progressed: number;
+  /** What the worker credited, in order (`AgentPort.credit`): the characters of each file page an answered model call was given. */
+  credits: FileCredit[];
   stop(): void;
 }
 
@@ -131,6 +133,7 @@ function fakePort(options: FakeOptions = {}): Fake {
     released: 0,
     releasedWith: [],
     progressed: 0,
+    credits: [],
     stop: () => void (stopped = true),
     port: {
       claimNext: async () => (claimed ? null : ((claimed = true), ticket)),
@@ -166,6 +169,7 @@ function fakePort(options: FakeOptions = {}): Fake {
       activity: (_run, activity) => void fake.activities.push(activity),
       toolsUnusable: async (_run, why) => void fake.unusable.push(why),
       toolsWorked: async () => void fake.worked++,
+      credit: (_run, credits) => void fake.credits.push(...credits),
     },
   };
   return fake;
@@ -1412,5 +1416,91 @@ describe("what a reply that ends as an answer hands over of its rounds (Reply.to
     const plain = fakePort({ call: { messages, systemWithoutTools: PLAIN } });
     await runOn(plain, refused);
     expect(plain.extends[1]!.next).toBe(texts.reduce((n, t) => n + Buffer.byteLength(t), Buffer.byteLength(PLAIN)));
+  });
+});
+
+// T4 part 3, item 3 (review finding 3): a page `read_file` returned counts as looked at only once a model call that CARRIED it, whole,
+// was answered — never a result cut to the room, never one a refused later round dropped (the plain call carries no steps), never one
+// no call was made after.
+describe("a file page is credited only once a model call that carried it was answered, for the characters it was given", () => {
+  // As tools/file.ts shapes a page: its text last, so that a cut keeps a prefix of it.
+  const page =
+    (id: string, end: boolean, text = "甲乙丙", name = "a.txt") =>
+    async (): Promise<ToolOutcome> => {
+      const n = Array.from(text).length;
+      return { output: { name, next: end ? null : n, text }, credit: { id, from: 0, to: n, total: end ? n : null } };
+    };
+  const READ_CALL = { name: READ.name, input: { name: "a.txt" } };
+
+  it("the next round answered: credited once, as the tool said, after that round", async () => {
+    const fake = fakePort({ tool: page("file-1", true) });
+    const gateway = scriptedGateway().callTools([READ_CALL]).callTools([{ ...READ_CALL, input: { name: "b.txt" } }]).reply("好。");
+    await runOn(fake, gateway);
+    expect(gateway.calls.length).toBe(3);
+    // Round 2 carried the first page and was answered; round 3 the second.
+    expect(fake.credits).toEqual([
+      { id: "file-1", from: 0, to: 3, total: 3 },
+      { id: "file-1", from: 0, to: 3, total: 3 },
+    ]);
+  });
+
+  // T4 part 4, item A: what a cut kept of the page's text is what was delivered — credited as that many characters, never the page.
+  it("a result cut to fit: only the characters of its text that came through are credited (the end stays known, not reached)", async () => {
+    const fake = fakePort({ tool: page("file-1", true, "长".repeat(400)) });
+    const gateway = scriptedGateway().callTools([READ_CALL]).reply("好。");
+    await runOn(fake, gateway, { tools: { resultMaxWeight: 100 } });
+    const sent = String(outputsOf(gateway.calls[1]!, 0)[0]);
+    expect(sent.endsWith(CUT_MARK)).toBe(true);
+    // (The mark says 太长 itself: only what precedes it is the page.)
+    const kept = Array.from(sent.slice(0, -CUT_MARK.length)).filter((c) => c === "长").length;
+    expect(kept).toBeGreaterThan(0);
+    expect(kept).toBeLessThan(400);
+    expect(fake.credits).toEqual([{ id: "file-1", from: 0, to: kept, total: 400 }]);
+  });
+
+  it("a cut that kept none of the text (a long name): nothing is credited", async () => {
+    const fake = fakePort({ tool: page("file-1", true, "长".repeat(400), "n".repeat(400)) });
+    const gateway = scriptedGateway().callTools([READ_CALL]).reply("好。");
+    await runOn(fake, gateway, { tools: { resultMaxWeight: 100 } });
+    expect(String(outputsOf(gateway.calls[1]!, 0)[0])).toContain(CUT_MARK);
+    expect(fake.credits).toEqual([]);
+  });
+
+  it("the round carrying it refused (422): the plain call answers without it — nothing is credited", async () => {
+    const fake = fakePort({ tool: page("file-1", true) });
+    const gateway = scriptedGateway().callTools([READ_CALL]).fail("provider_unavailable", { status: 422 }).reply("好。");
+    await runOn(fake, gateway);
+    expect(gateway.calls.length).toBe(3);
+    expect(gateway.calls[2]!.steps).toBeUndefined();
+    expect(fake.posted.map((r) => r.text)).toEqual(["好。"]);
+    expect(fake.credits).toEqual([]);
+  });
+
+  it("an earlier page an answered round carried stays credited; the page only the refused (422) round carried never is", async () => {
+    let call = 0;
+    const fake = fakePort({
+      tool: async () => {
+        call++;
+        return call === 1 ? page("file-1", false, "甲乙丙")() : { output: { name: "a.txt", next: null, text: "丁戊" }, credit: { id: "file-1", from: 3, to: 5, total: 5 } };
+      },
+    });
+    const gateway = scriptedGateway().callTools([READ_CALL]).callTools([{ ...READ_CALL, input: { name: "b.txt" } }]).fail("provider_unavailable", { status: 422 }).reply("好。");
+    await runOn(fake, gateway);
+    expect(gateway.calls.length).toBe(4);
+    expect(gateway.calls[3]!.steps).toBeUndefined();
+    expect(fake.credits).toEqual([{ id: "file-1", from: 0, to: 3, total: null }]);
+  });
+
+  it("no call after the tool ran (the port said stop): nothing is credited; the round carrying it failed: nothing either", async () => {
+    const stopped = fakePort({ tool: page("file-1", true), extend: () => "stop" });
+    const once = scriptedGateway().callTools([READ_CALL]);
+    await runOn(stopped, once);
+    expect(once.calls.length).toBe(1);
+    expect(stopped.credits).toEqual([]);
+    const failed = fakePort({ tool: page("file-1", true) });
+    const broken = scriptedGateway().callTools([READ_CALL]).fail("provider_unavailable", { status: 503 });
+    await runOn(failed, broken);
+    expect(broken.calls.length).toBe(2);
+    expect(failed.credits).toEqual([]);
   });
 });

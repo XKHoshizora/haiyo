@@ -49,10 +49,13 @@ html[data-layer-open] body { overflow: hidden; }
    cover the whole window, so a wheel lands on them (checked in Chromium by an e2e), and the locked document does not scroll; a layer opened on a page whose document
    itself scrolls (none today: the public pages open none) would shift that page by its scrollbar's width. */
 @media (hover: none) and (pointer: coarse) {
-  body > [inert] :is(.pills, .rows, .model-list, .select-list, .messages, .whisper.whisper-open .whisper-hits, .md, .md pre, .md-table, .md .katex-display, .composer textarea, textarea, .emoji-grid, .mention-picker, .page-body, .side-body, .modal-body, .auth-page, .social-checklist) { overflow: hidden; }
+  body > [inert] :is(.pills, .rows, .model-list, .select-list, .messages, .whisper.whisper-open .whisper-hits, .md, .md pre, .md-table, .md .katex-display, .composer textarea, textarea, .staging-chips, .emoji-grid, .mention-picker, .page-body, .side-body, .modal-body, .auth-page, .social-checklist, .bubble-menu) { overflow: hidden; }
+  /* (Design 3, `?kbd=3`: the composer's footer and the emoji picker scroll too.) */
+  html[data-kbd="3"] body > [inert] :is(.composer, .emoji-picker) { overflow: hidden; }
 }
 @supports (-webkit-touch-callout: none) {
-  body > [inert] :is(.pills, .rows, .model-list, .select-list, .messages, .whisper.whisper-open .whisper-hits, .md, .md pre, .md-table, .md .katex-display, .composer textarea, textarea, .emoji-grid, .mention-picker, .page-body, .side-body, .modal-body, .auth-page, .social-checklist) { overflow: hidden; }
+  body > [inert] :is(.pills, .rows, .model-list, .select-list, .messages, .whisper.whisper-open .whisper-hits, .md, .md pre, .md-table, .md .katex-display, .composer textarea, textarea, .staging-chips, .emoji-grid, .mention-picker, .page-body, .side-body, .modal-body, .auth-page, .social-checklist, .bubble-menu) { overflow: hidden; }
+  html[data-kbd="3"] body > [inert] :is(.composer, .emoji-picker) { overflow: hidden; }
 }
 /* The only gesture the browser starts inside a layer is scrolling the layer's own scroller: its hosts and the parts that do not scroll take none (a drag there
    cannot pan the page behind, keyboard up or not), the scrollers take the vertical pan. A slider inside a scroller still gets its horizontal drags (pan-y does not claim
@@ -93,6 +96,9 @@ button, a, [role="button"], [role="tab"], [role="option"], label, summary, selec
 }
 button { cursor: pointer; }
 button:disabled { cursor: not-allowed; }
+/* (Design 3, `?kbd=3`: `aria-disabled` is unavailable yet receiving its press — the composer's 发送, whose press must not take the focus from the box:
+   ui/composerKeyboard.js. Its look is a disabled button's.) */
+html[data-kbd="3"] .btn[aria-disabled="true"] { cursor: not-allowed; }
 :focus-visible { outline: 2px solid var(--purple); outline-offset: 2px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .muted { color: var(--ink-3); }
@@ -102,11 +108,20 @@ button:disabled { cursor: not-allowed; }
 
 /* ───────── shell */
 /* The page covers the whole screen (viewport-fit=cover): the shell keeps clear of the notch, the sides and, unless the tab bar
-   stands there (it pads itself), the home indicator. */
+   stands there (it pads itself), the home indicator. Its height is 100dvh (in a browser a root-relative 100% can keep a toolbar-expanded height
+   and leave a strip under the composer once the keyboard closes). */
 .app {
   display: flex; height: 100dvh; width: 100%; overflow: hidden; position: relative;
   padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
 }
+/* Design 3 (`?kbd=3`), inside the iOS app's own shell (shell/bridge.js `startShell` marks <html data-shell> before the first render): the height is the
+   root's (html, body, #root are 100%), not 100dvh: when the shell resizes its web view for the keyboard, `100%` is the new height at the resize event
+   while dvh follows 35–100 ms later (measured 2026-12-04, iOS 27.2) — in that gap the old tall layout made WebKit scroll to reveal the composer and kept
+   it behind the rising keys. */
+html[data-kbd="3"][data-shell] .app { height: 100%; }
+/* The "plain" keyboard mode (ui/kbdFlags.js: our shell from build 4 on, which sizes its web view to the keyboard): the root's height too, and nothing else
+   — the shell is shortened by the web view itself (ui/plainShell.js only drops the home indicator's padding). */
+html[data-kbd="plain"][data-shell] .app { height: 100%; }
 /* The home indicator's room is the containers' own — the scrollers' bottom padding, a chat's composer, the rail's foot — at every width, once (never the
    shell's: a shell padded at the bottom cuts every page at a hard edge over an empty band). With the tab bar below the list, the bar has it. */
 .app:not([data-tabbar="on"]) .list-col > .rows { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
@@ -241,6 +256,9 @@ button.tag { font-family: inherit; line-height: inherit; cursor: pointer; }
 .btn-text { border-color: transparent; background: none; color: var(--purple-dark); }
 .btn:disabled { opacity: 0.5; }
 .btn-primary:disabled { background: #a9a5c9; border-color: #a9a5c9; opacity: 1; }
+/* (Design 3: the same look for `aria-disabled`, hover included — these outweigh the hover rules above.) */
+html[data-kbd="3"] .btn[aria-disabled="true"] { opacity: 0.5; }
+html[data-kbd="3"] .btn-primary[aria-disabled="true"] { background: #a9a5c9; border-color: #a9a5c9; opacity: 1; }
 /* ───────── text links (navigation): the one style of a plain link outside rendered Markdown */
 .text-link {
   display: inline-flex; align-items: center; min-height: 32px; padding: 0 6px; margin: 0 -6px; border-radius: 6px;
@@ -402,6 +420,11 @@ svg.model-brand { color: var(--ink-3); }
 
 /* ───────── chat */
 .chat { flex: 1; display: flex; flex-direction: column; min-height: 0; padding-bottom: env(safe-area-inset-bottom); }
+/* With the iOS keyboard up the shell's bottom is the keyboard's top edge, where no home indicator stands, so the composer sits right on the keyboard. By the
+   keyboard mode (ui/kbdFlags.js): "old" the shell is the visible part (AppShell.jsx, ui/visualViewport.js `screenFrameFor`); "design3" its height follows it
+   at top 0 (ui/composerKeyboard.js `useShellFrame`; the rule, ui/visualViewport.js `paddingDropped`: the visible part is shorter than the layout viewport,
+   or the layout viewport shrank since the composer's focus); "plain" the root itself is shorter than with the keyboard closed (ui/plainShell.js). */
+.app[data-keyboard] .chat { padding-bottom: 0; }
 .chat-head { display: flex; align-items: center; gap: 14px; padding: 12px 22px 10px; }
 .chat-title { flex: 1; min-width: 0; }
 .chat-title h2 { font-size: 23px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -490,16 +513,20 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
   .msg-action:focus-visible { position: static; width: auto; height: 20px; padding: 0 8px; margin: 0; clip: auto; border: 1px solid var(--line); opacity: 1; }
   .bubble, .attachment-image, .attachment-media, .file-card { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 }
-/* The menu of a bubble. */
+/* The menu of a bubble. Its max-width and max-height are the message list's (ui/BubbleMenu.jsx `menuLimits`): a longer one (an album's
+   回复 and ten 下载 {name}) scrolls inside, without moving the page, and a long name wraps; every item stays at least 44 px tall. */
 .bubble-menu {
   position: fixed; z-index: 70; min-width: 148px; padding: 6px; border-radius: 12px; background: #fff; border: 1px solid var(--line);
   box-shadow: 0 12px 32px rgba(50, 40, 110, 0.22); animation: model-pop-in 0.12s ease-out;
+  box-sizing: border-box; display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
 }
 .bubble-menu[data-flipped] { animation-name: model-pop-up; }
 .bubble-menu button {
   width: 100%; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border: 0; background: none; border-radius: 8px;
-  text-align: left; font-size: 16px;
+  text-align: left; font-size: 16px; flex-shrink: 0;
 }
+.bubble-menu button svg { flex-shrink: 0; }
+.bubble-menu button span { min-width: 0; padding-block: 8px; overflow-wrap: anywhere; }
 .bubble-menu button:focus-visible { outline: 2px solid var(--purple); outline-offset: -2px; background: var(--purple-tint); }
 .bubble-menu button:disabled { color: var(--ink-3); }
 @media (hover: hover) { .bubble-menu button:hover:not(:disabled) { background: var(--purple-tint); } }
@@ -605,6 +632,13 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 }
 .thinking-text { margin-top: 4px; padding: 4px 10px; border-left: 3px solid var(--line-strong); white-space: pre-wrap; word-break: break-word; }
 .proposal-persona { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* A proposal's 关于你: what the Agent learned about me (on the card a short list; in the editor one line each, with a remove button). */
+.proposal-about { margin: 0; padding-left: 18px; overflow-wrap: anywhere; }
+.proposal-not-kept { display: block; margin-top: 4px; overflow-wrap: anywhere; }
+.proposal-about-edit { border: 0; margin: 0 0 12px; padding: 0; min-width: 0; }
+.proposal-about-edit legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
+.proposal-about-row { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.proposal-about-row input { flex: 1; min-width: 0; }
 /* Under a reply of my own Agent: which model and thinking level it used (and what it cost, when that is shown). */
 .msg-via { display: flex; align-items: center; font-size: 12px; color: var(--ink-3); overflow-wrap: anywhere; }
 .msg-via .lab-logo { margin-right: 4px; }
@@ -845,6 +879,10 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 
 .quick-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 22px 0; }
 .composer { position: relative; flex-shrink: 0; border-top: 1px solid var(--line); padding: 3px 22px 8px; }
+/* Design 3 (`?kbd=3`): the footer is never taller than what the chat has under its header (a rotated phone with the keyboard up leaves ~190px; the editor
+   drawn tall, a staged photo and the tools need more): it shrinks to it, the message list having given up its room first, and scrolls what does not fit
+   (fix round 1 of fix-kbd3, review #3). Its pickers are fixed above their anchors so that this scroller never cuts them (ui/abovePlacement.js). */
+html[data-kbd="3"] .composer { flex-shrink: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .composer-resize { position: absolute; height: 8px; top: -4px; left: 10px; right: 10px; cursor: ns-resize; touch-action: none; z-index: 5; border-radius: 6px; }
 .composer-resize::after { content: ""; position: absolute; top: 3px; left: 0; right: 0; height: 2px; border-radius: 3px; background: var(--purple); opacity: 0; }
 .composer-resize:focus-visible::after { opacity: .65; }
@@ -878,6 +916,11 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .composer textarea::-webkit-scrollbar-corner { background: transparent; }
 .composer textarea:focus { border-color: var(--purple); }
 .composer textarea:disabled { background: transparent; }
+/* The opening tap's lift (ui/composerKeyboard.js): the box is painted in the upper part of the screen, where WebKit does not scroll the page to reveal it, and
+   is invisible for that moment (the rising keyboard is about to cover its place); a transform, so its layout box, the composer's footprint, stays. Its
+   frame stays drawn on the field behind it. */
+.composer textarea[data-lifted] { transform: translateY(var(--composer-lift, 0px)); opacity: 0; }
+.composer-field:has(> textarea[data-lifted]) { box-shadow: inset 0 0 0 1px var(--purple); }
 /* A stored mention in a message (MentionText.jsx): the current display name on a light tint, no frame; its spoken words are neither seen nor copied. */
 .mention { border-radius: 4px; padding: 1px 4px; background: color-mix(in srgb, var(--purple) 14%, transparent); color: var(--purple-dark); cursor: pointer; }
 /* The reader herself: a stronger tint. */
@@ -904,6 +947,12 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .composer-hint { margin-top: 4px; font-size: 12px; color: var(--ink-2); }
 .emoji-picker, .mention-picker { position: absolute; z-index: 45; bottom: calc(100% + 8px); left: 0; background: #fcfaff; border: 1px solid var(--line-strong); box-shadow: 0 10px 30px #41347524; border-radius: 14px; padding: 10px; }
 .emoji-picker { width: min(300px, calc(100vw - 100px)); }
+/* Design 3 (`?kbd=3`): fixed, placed by ui/abovePlacement.js: its bottom 8px above its anchor, at most as high as the room between the chat's header and
+   the anchor (`--above-room`), scrolling inside past that. */
+html[data-kbd="3"] :is(.emoji-picker, .mention-picker) { position: fixed; top: 0; left: 0; bottom: auto; }
+html[data-kbd="3"] .emoji-picker { max-height: var(--above-room, none); overflow-y: auto; display: flex; flex-direction: column; }
+html[data-kbd="3"] .emoji-picker > * { flex: none; }
+html[data-kbd="3"] .emoji-picker > .emoji-grid { flex: 0 1 auto; min-height: 0; }
 .emoji-heading { display: flex; align-items: center; justify-content: space-between; font-size: 14px; }
 .emoji-heading .icon-btn { width: 24px; height: 24px; }
 .emoji-tabs { display: flex; gap: 4px; padding: 6px 0; }
@@ -914,6 +963,7 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .emoji-grid button:focus-visible { background: var(--purple-soft); }
 @media (hover: hover) { .emoji-grid button:hover { background: var(--purple-soft); } }
 .mention-picker { width: min(340px,100%); max-height: min(300px,36dvh); overflow-y: auto; scrollbar-width: thin; scrollbar-color: #b6a7e4 transparent; padding: 6px; }
+html[data-kbd="3"] .mention-picker { width: min(340px, var(--above-width, 100%)); max-height: min(300px, 36dvh, var(--above-room, 300px)); }
 .mention-heading { padding: 4px 6px 7px; font-size: 12px; color: var(--ink-2); }
 .mention-heading small { display: block; font-size: 11px; color: var(--ink-3); }
 .mention-picker button { display: flex; align-items: center; gap: 9px; width: 100%; padding: 6px; border: 0; border-radius: 8px; background: transparent; text-align: left; }
@@ -1002,9 +1052,65 @@ form.page-body .member-rows { max-width: var(--field-w); }
 .field { display: flex; flex-direction: column; gap: 5px; margin: 10px 0; max-width: var(--field-w); }
 /* A notice inside a form stops at the fields' width, like the inputs around it. */
 form.page-body .notice { max-width: var(--field-w); box-sizing: border-box; }
-/* A titled group of a form's fields (称呼). */
-.form-section { border: 0; padding: 0; margin: 18px 0 0; min-width: 0; }
-.form-section > legend { font-size: 17px; font-weight: 700; padding: 0; margin-bottom: 4px; }
+/* The Agent form (pages/AgentForm.jsx, the owner's layout of 2026-12-05): cards on the page — on the left 基本设置 (the page's anchor) and
+   Agent 档案, on the right the four setting cards; a sticky bar at the foot. Two columns (7:5, the left about 58%) once the form's own
+   content box is 720px wide — a container query, so a 1280px window beside the rail and the list has them — one column below. CSS only:
+   the DOM keeps the one-column order. (Whether the setting cards open and close is the phone's alone, ui/breakpoints.js `ONE_COLUMN_MAX`.)
+   A field reached by Tab or by an error is scrolled clear of the bar (scroll-padding): by the bar's height as drawn and its lift (its
+   `bottom` and the form's own bottom padding), which the form measures (`--form-bar-room`, AgentForm.jsx `BAR_FOCUS_GAP`); 120px until it has. A notice directly in the form (a change elsewhere,
+   a refusal) is as wide as the columns above it — the selector outweighs `form.page-body .notice`. */
+.agent-form { container: agentform / inline-size; scroll-padding-bottom: var(--form-bar-room, 120px); }
+.form-columns { display: flex; flex-direction: column; gap: 14px; max-width: calc(var(--field-w) + 34px); }
+.form-col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(var(--field-w) + 34px); }
+@container agentform (min-width: 720px) {
+  .form-columns { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); align-items: start; gap: 16px; max-width: 1200px; }
+  form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: 1200px; }
+}
+/* An Agent's name (up to 20 Latin letters in one run: 群里谁可以叫…, …怎么称呼你, the 回顾 question) and its account name (read-only on
+   edit) break where they must rather than reach past a narrow card. */
+.form-card, .form-note { overflow-wrap: anywhere; }
+.form-card {
+  min-width: 0; padding: 6px 16px 10px; box-sizing: border-box;
+  border: 1px solid var(--line); border-radius: var(--radius); background: rgba(255, 255, 255, 0.8); box-shadow: 0 6px 20px rgba(50, 40, 110, 0.05);
+}
+.form-card > .form-card-title { display: flex; align-items: center; gap: 8px; margin: 10px 0 2px; font-size: 17px; font-weight: 700; }
+.form-card-icon { flex: none; color: var(--purple); }
+.form-card-sub { font-size: 13px; color: var(--ink-3); }
+.form-later > p + p { margin-top: 2px; }
+.form-first .notice { margin-bottom: 10px; }
+/* A setting card's heading: plain in two columns; in one column its button — the whole row, a 44px target, the title over a one-line
+   summary of what is set (cut with an ellipsis), the chevron at the right pointing up while the card is open. */
+.form-card > .form-card-head { display: flex; align-items: center; min-height: 44px; margin: 2px 0 0; font-size: 17px; font-weight: 700; }
+.form-card-toggle {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-width: 0; min-height: 44px; padding: 4px 0;
+  border: 0; background: none; font: inherit; color: inherit; text-align: left;
+}
+.form-card-label { display: flex; flex-direction: column; min-width: 0; }
+.form-card-summary { font-size: 13px; font-weight: 400; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.form-card-chevron { flex: none; color: var(--ink-2); transition: transform 0.15s; }
+.form-card-toggle[aria-expanded="true"] .form-card-chevron { transform: rotate(180deg); }
+.form-card-body > .field:first-child { margin-top: 2px; }
+/* What happens once it is made: quiet text under the left column's cards. */
+.form-note { padding: 0 4px; font-size: 13px; color: var(--ink-3); max-width: var(--field-w); }
+/* A switch row: the label and its hint on the left, the switch at the right of the label; a hairline between two switch rows. */
+.switch-row { gap: 2px; margin: 0; padding: 12px 0; }
+.form-card .switch-row { border-top: 1px solid var(--line); }
+.form-card-body > .switch-row:first-child, .form-card .field:not(.switch-row) + .switch-row { border-top: 0; }
+.switch-row > .check { display: flex; justify-content: space-between; gap: 16px; font-size: 15px; font-weight: 600; }
+.switch-row > .field-hint { padding-right: 56px; }
+.switch-row > .check input[role="switch"] {
+  order: 1; flex: none; width: 40px; height: 24px; margin: 0; border-radius: 12px; cursor: pointer;
+  -webkit-appearance: none; appearance: none; transition: background-position 0.15s, background-color 0.15s;
+  background: radial-gradient(circle closest-side, #fff 92%, transparent) no-repeat 3px 50% / 18px 18px;
+  background-color: var(--ink-3);
+}
+.switch-row > .check input[role="switch"]:checked { background-color: var(--purple); background-position: 19px 50%; }
+/* The keyboard's ring, away from the track (the fields' own rule takes the outline away, and a focused field's purple border would be
+   the checked track's colour). */
+.switch-row > .check input[role="switch"]:focus-visible { outline: 2px solid var(--purple); outline-offset: 2px; }
+.switch-row > .check input[role="switch"]:disabled { opacity: 0.45; cursor: not-allowed; }
+@media (forced-colors: active) { .switch-row > .check input[role="switch"] { -webkit-appearance: auto; appearance: auto; width: 18px; height: 18px; } }
 .appellation-rows .member-body > input, .appellation-rows .member-body > .select-trigger { margin-top: 6px; }
 .field label, .field-label { font-weight: 600; font-size: 14px; }
 .field input, .field select, .field textarea, .human-input input {
@@ -1018,6 +1124,30 @@ form.page-body .notice { max-width: var(--field-w); box-sizing: border-box; }
 .readonly { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); font-size: 15px; }
 .form-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 16px; max-width: var(--field-w); flex-wrap: wrap; }
 .form-actions .reason { margin-right: auto; }
+/* The live line by the buttons (pages/AgentForm.jsx): what holds the form back, one line each. Never hidden, also when empty
+   (a live region taken out of the page is often not announced when it comes back). */
+.form-actions .form-status { margin-right: auto; display: flex; flex-direction: column; }
+/* The Agent form's bar: a card stuck to the foot of the page's scroll area (clear of the home indicator), in the flow at the end, so
+   scrolled to the bottom it sits under the last field and covers nothing. The status line takes what room the buttons leave, or a row. */
+.form-bar {
+  position: sticky; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 2; margin-top: 16px; padding: 10px 14px;
+  border: 1px solid var(--line); border-radius: var(--radius); background: rgba(255, 255, 255, 0.94); box-shadow: 0 8px 24px rgba(50, 40, 110, 0.1);
+}
+.form-bar .form-status { flex: 1 1 200px; min-width: 0; }
+.form-bar .form-status .reason { margin: 2px 0; }
+/* A phone (the app's mobile width, ui/breakpoints.js `ONE_COLUMN_MAX`): the bar at the very foot (the form keeps no padding under it, so it
+   never lifts off the bottom at the end), the home indicator's room inside it; the status line on a row of its own, 取消 and the primary
+   button side by side across the width, the primary the wider. In the flow after the last card (and its margin), it never covers it. */
+@media (max-width: 860px) {
+  .agent-form { padding-bottom: 0; }
+  .form-bar {
+    bottom: 0; margin-top: 18px; padding-bottom: calc(10px + env(safe-area-inset-bottom));
+    border-bottom: 0; border-radius: var(--radius) var(--radius) 0 0;
+  }
+  .form-bar .form-status { flex: 1 1 100%; margin-right: 0; }
+  .form-bar > .btn { flex: 1 1 0; min-height: 44px; }
+  .form-bar > .btn-primary { flex-grow: 2; }
+}
 .checks { border: 0; padding: 0; margin: 8px 0; display: flex; flex-direction: column; gap: 8px; }
 .checks legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
 .checks label { display: flex; align-items: center; gap: 10px; font-size: 15px; }

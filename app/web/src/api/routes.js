@@ -98,6 +98,15 @@ export const removeMember = (conversationId, principalId) =>
  * message carries `refused: [{agentId, reason: "others_limit" | "too_often"}]` when a limit kept a call of it from an Agent)
  */
 export const sendMessage = (conversationId, body) => request("POST", `/api/conversations/${seg(conversationId)}/messages`, body);
+/**
+ * Two to ten files in one message (design 2026-12-01 §4.2). body: {clientTxn, text?, attachmentIds (2-10, the picker's order),
+ * replyToSeq?, mentions?}; the same clientTxn and the same body when retrying. → {message, duplicate}. 404 on a server without the
+ * route; 409 albums_unavailable while the site allows one file a message; 400 attachment_unavailable {ids: [{id, state}]}; 409
+ * client_txn_reused for the key with another body.
+ */
+export const sendAlbum = (conversationId, body) => request("POST", `/api/conversations/${seg(conversationId)}/albums`, body);
+/** The sender's lookup (§4.3): what my send with this clientTxn stored, if I can read it now → {message}; 404 not_found otherwise. */
+export const sentByTxn = (conversationId, clientTxn) => request("GET", `/api/conversations/${seg(conversationId)}/sent/${seg(clientTxn)}`);
 export const listMessages = (conversationId, { before, limit } = {}) =>
   request("GET", withQuery(`/api/conversations/${seg(conversationId)}/messages`, { before, limit }));
 export const getMessage = (conversationId, seq) => request("GET", `/api/conversations/${seg(conversationId)}/messages/${seg(seq)}`);

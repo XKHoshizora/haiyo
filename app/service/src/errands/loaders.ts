@@ -1,5 +1,6 @@
 import { stayOf } from "../agents/summary/store.ts";
 import type { Queryable } from "../db.ts";
+import { attachmentsSql } from "../messages/model.ts";
 import { cutToWeight, lastToWeight, weight } from "../metering/tokens.ts";
 import { handleOf } from "../principals/store.ts";
 import { disclosedSet } from "./store.ts";
@@ -44,12 +45,15 @@ export interface OpeningLoad {
 /**
  * One message of the thread a report is shown, oldest first: who wrote it (`from`: a label of the system's) and its text, cleaned. A file
  * message's caption is something its writer said (fix round 3, ruling 3): `caption` marks it (the file itself is never read or shown).
+ * A file message also carries `files`, how many files came with it (design 2026-12-01 §7.2) — with no caption too (`text` empty then):
+ * that someone sent files is something to report; their names and contents never are.
  */
 export interface ReportTurn {
   from: "you" | "them" | "your_owner" | "their_owner";
   text: string;
   seq: number;
   caption?: true;
+  files?: number;
 }
 
 /** What `loadReport` read. */
@@ -61,8 +65,9 @@ export interface ReportLoad {
   /** Where the previous report of this side ended (`reportEndSql`): this one covers what came after it; null for the side's first report. */
   since: number | null;
   /**
-   * Fix round 4, item 4: the highest seq such that every message of the range up to it was given (a message with nothing to read — a file
-   * with no caption, a system line — is passed over, never withheld). The report run records it as what its row covers.
+   * Fix round 4, item 4: the highest seq such that every message of the range up to it was given (a message with nothing to read — a text
+   * with nothing left once cleaned, a system line — is passed over, never withheld; a file with no caption is given, design 2026-12-01
+   * §7.2). The report run records it as what its row covers.
    */
   endpoint: number;
   /**
@@ -188,8 +193,9 @@ export async function loadReport(q: Queryable, o: ReportRange | (ReportRange & W
   const since = await initiatorSince(q, o.errandId);
   if ("whole" in o) return { disclosed, since, ...(await reportPage(q, o)) };
   const LIMIT = 500;
-  const { rows } = await q.query<{ seq: string; who: ReportTurn["from"]; text: string | null; caption: boolean }>(
+  const { rows } = await q.query<{ seq: string; who: ReportTurn["from"]; text: string | null; caption: boolean; files: number }>(
     `select m.seq::text as seq, m.body ->> 'text' as text, m.kind = 'file' as caption,
+            case when m.kind = 'file' then jsonb_array_length(${attachmentsSql("m")}) else 0 end as files,
             case when m.sender_id = e.initiator_id then 'you' when m.sender_id = e.target_id then 'them'
                  when m.sender_id = e.owner_id then 'your_owner' else 'their_owner' end as who
        from errands e
@@ -208,16 +214,22 @@ export async function loadReport(q: Queryable, o: ReportRange | (ReportRange & W
   for (const m of rows) {
     const seq = Number(m.seq);
     const text = withoutLinksAndCalls(m.text ?? "").trim();
-    if (text === "") continue;
+    // A file message is given with its count of files (design 2026-12-01 §7.2), a captionless one too: someone sent files.
+    const files = m.caption && m.files > 0 ? { files: m.files } : {};
+    const turn = (said: string): ReportTurn => ({ from: m.who, text: said, seq, ...(m.caption ? { caption: true as const } : {}), ...files });
+    if (text === "" && files.files === undefined) continue;
     const left = o.maxWeight - used;
-    if (weight(text) <= left) {
-      thread.push({ from: m.who, text, seq, ...(m.caption ? { caption: true as const } : {}) });
-      used += weight(text);
+    // A file entry occupies the prompt whether or not it has a caption (its count is written out): it is weighed before its caption is fitted.
+    const fileCost = files.files === undefined ? 0 : weight(`files: ${files.files}`);
+    if (fileCost + weight(text) <= left) {
+      thread.push(turn(text));
+      used += fileCost + weight(text);
       continue;
     }
-    const cut = thread.length === 0 ? cutToWeight(text, left).trim() : "";
-    if (cut !== "") {
-      thread.push({ from: m.who, text: cut, seq, ...(m.caption ? { caption: true as const } : {}) });
+    const cut = thread.length === 0 ? cutToWeight(text, Math.max(0, left - fileCost)).trim() : "";
+    // The first entry is always given (a report must move on): a file entry without room for its caption goes alone.
+    if (cut !== "" || (thread.length === 0 && files.files !== undefined)) {
+      thread.push(turn(cut));
       endpoint = seq;
     } else endpoint = seq - 1;
     break;
@@ -333,8 +345,9 @@ async function reportPage(
   let after = o.after;
   let from = o.from ?? 0;
   for (;;) {
-    const { rows } = await q.query<{ seq: string; who: ReportTurn["from"]; text: string | null; caption: boolean }>(
+    const { rows } = await q.query<{ seq: string; who: ReportTurn["from"]; text: string | null; caption: boolean; files: number }>(
       `select m.seq::text as seq, m.body ->> 'text' as text, m.kind = 'file' as caption,
+              case when m.kind = 'file' then jsonb_array_length(${attachmentsSql("m")}) else 0 end as files,
               ${whoSql(o.side)} as who
          from errands e
          join messages m on m.conversation_id = e.conversation_id
@@ -348,24 +361,32 @@ async function reportPage(
     for (const m of rows) {
       const seq = Number(m.seq);
       const whole = withoutLinksAndCalls(m.text ?? "").trim();
-      if (whole === "") continue;
+      // A file message is given with its count of files (design 2026-12-01 §7.2), a captionless one too: someone sent files.
+      const count = m.caption && m.files > 0 ? m.files : 0;
+      if (whole === "" && count === 0) continue;
       // The first message with something in it, when the page before ended inside it: what it had not given.
       const skip = from;
       from = 0;
       const text = whole.slice(skip);
       const left = o.maxWeight - used;
       const caption = m.caption ? { caption: true as const } : {};
-      if (text.trim() !== "" && weight(text) <= left) {
-        thread.push({ from: m.who, text: text.trim(), seq, ...caption });
-        used += weight(text);
+      // The count goes with the message's beginning only (a page that goes on inside its caption gave the count already). It occupies the
+      // prompt whether or not there is a caption (written out), so it is weighed before the caption is fitted.
+      const files = count > 0 && skip === 0 ? { files: count } : {};
+      const fileCost = files.files === undefined ? 0 : weight(`files: ${files.files}`);
+      const said = text.trim() !== "";
+      if (!said && files.files === undefined) continue;
+      if (fileCost + (said ? weight(text) : 0) <= left || (!said && thread.length === 0)) {
+        // (A file entry with no caption that starts a page is always given: a report must move on.)
+        thread.push({ from: m.who, text: text.trim(), seq, ...caption, ...files });
+        used += fileCost + (said ? weight(text) : 0);
         continue;
       }
-      if (text.trim() === "") continue;
       if (thread.length === 0) {
         // Too heavy alone: its beginning, to the weight (at least one character, so the range always moves); the next page goes on there.
-        const head = cutToWeight(text, left) || Array.from(text)[0]!;
+        const head = cutToWeight(text, Math.max(0, left - fileCost)) || Array.from(text)[0]!;
         const cut = skip + head.length;
-        thread.push({ from: m.who, text: head.trim(), seq, ...caption });
+        thread.push({ from: m.who, text: head.trim(), seq, ...caption, ...files });
         if (cut <= CUT_MAX) return { thread, endpoint: seq - 1, last: false, cut };
         const more = await readableAfter(q, o, seq);
         return { thread, endpoint: more ? seq : o.upTo, last: !more, cut: null };
@@ -382,8 +403,9 @@ async function reportPage(
 async function readableAfter(q: Queryable, o: { errandId: string; conversationId: string; upTo: number }, seq: number): Promise<boolean> {
   let after = seq;
   for (;;) {
-    const { rows } = await q.query<{ seq: string; text: string | null }>(
-      `select m.seq::text as seq, m.body ->> 'text' as text
+    const { rows } = await q.query<{ seq: string; text: string | null; files: number }>(
+      `select m.seq::text as seq, m.body ->> 'text' as text,
+              case when m.kind = 'file' then jsonb_array_length(${attachmentsSql("m")}) else 0 end as files
          from errands e
          join messages m on m.conversation_id = e.conversation_id
         where e.id = $1 and m.conversation_id = $2 and m.seq <= $3 and m.seq > $4::bigint
@@ -393,7 +415,7 @@ async function readableAfter(q: Queryable, o: { errandId: string; conversationId
         limit 100`,
       [o.errandId, o.conversationId, o.upTo, after],
     );
-    if (rows.some((m) => withoutLinksAndCalls(m.text ?? "").trim() !== "")) return true;
+    if (rows.some((m) => m.files > 0 || withoutLinksAndCalls(m.text ?? "").trim() !== "")) return true;
     if (rows.length < 100) return false;
     after = Number(rows.at(-1)!.seq);
   }
@@ -427,27 +449,28 @@ export async function pageBefore(q: Queryable, runId: string): Promise<{ after: 
  * owner (`target_owner_id` B for `side` `"initiator"`, `owner_id` A for `side` `"target"`, across owners: `lateMessage`'s writer of a late
  * one) that no report of `side` covers — past `after` (the endpoint of the late obligation just discharged; null: none) and past what
  * `side`'s reports cover (`coveredSince`) — written while the thread listened (`created_at` at or before `listening_until`; a thread that
- * stopped listening, `null`, has none), readable as a report reads them (`READABLE`, `IN_THREAD`, a cleaned text not empty).
+ * stopped listening, `null`, has none), readable as a report reads them (`READABLE`, `IN_THREAD`, a cleaned text not empty or a file).
  */
 export async function unreportedSpeech(q: Queryable, errandId: string, after: number | null, side: Side = "initiator"): Promise<boolean> {
   const covered = await coveredSince(q, errandId, side);
   const writer = side === "initiator" ? "e.target_owner_id" : "e.owner_id";
   let from = Math.max(after ?? -1, covered ?? -1);
   for (;;) {
-    const { rows } = await q.query<{ seq: string; text: string | null }>(
-      `select m.seq::text as seq, m.body ->> 'text' as text
+    const { rows } = await q.query<{ seq: string; text: string | null; files: number }>(
+      `select m.seq::text as seq, m.body ->> 'text' as text,
+              case when m.kind = 'file' then jsonb_array_length(${attachmentsSql("m")}) else 0 end as files
          from errands e
          join messages m on m.conversation_id = e.conversation_id
         where e.id = $1 and m.seq > $2::bigint and e.owner_id <> e.target_owner_id and m.sender_id = ${writer}
           and m.created_at <= e.listening_until
-          and nullif(btrim(m.body ->> 'text'), '') is not null
+          and (nullif(btrim(m.body ->> 'text'), '') is not null or m.kind = 'file')
           and ${READABLE("m")}
           and ${IN_THREAD("m")}
         order by m.seq
         limit 100`,
       [errandId, from],
     );
-    if (rows.some((m) => withoutLinksAndCalls(m.text ?? "").trim() !== "")) return true;
+    if (rows.some((m) => m.files > 0 || withoutLinksAndCalls(m.text ?? "").trim() !== "")) return true;
     if (rows.length < 100) return false;
     from = Number(rows.at(-1)!.seq);
   }
@@ -455,7 +478,8 @@ export async function unreportedSpeech(q: Queryable, errandId: string, after: nu
 
 /**
  * Fix round 4, items 4 and 5 (and R5 for `side: "target"`): whether `side`'s thread still holds something to read past its latest report's
- * endpoint (none written: from the opening) — a message of the thread whose cleaned text is not empty, in what the run that just ended was
+ * endpoint (none written: from the opening) — a message of the thread whose cleaned text is not empty, or a file message whatever its
+ * caption (design 2026-12-01 §7.2: a captionless album or file sent there is something to report), in what the run that just ended was
  * to cover (`upTo`: a part it was not given) or, while the thread still listens, after it (a message that came while that run was queued or
  * running and was not owed then: e.g. behind an empty late run that was counted against the cap). By the same reading as `loadReport` /
  * `loadEndReport`, so what it finds a next report is given. For `side: "target"`, only A's own words across owners (B never needs Y to
@@ -468,20 +492,21 @@ export async function unreadInThread(q: Queryable, o: { errandId: string; upTo: 
   const onlyOtherOwner = side === "target" ? " and e.owner_id <> e.target_owner_id and m.sender_id = e.owner_id" : "";
   let after = since;
   for (;;) {
-    const { rows } = await q.query<{ seq: string; text: string | null }>(
-      `select m.seq::text as seq, m.body ->> 'text' as text
+    const { rows } = await q.query<{ seq: string; text: string | null; files: number }>(
+      `select m.seq::text as seq, m.body ->> 'text' as text,
+              case when m.kind = 'file' then jsonb_array_length(${attachmentsSql("m")}) else 0 end as files
          from errands e
          join messages m on m.conversation_id = e.conversation_id
         where e.id = $1 and ($2::bigint is null or m.seq > $2::bigint)
           and (m.seq <= $3 or coalesce(e.listening_until > now(), false))
-          and nullif(btrim(m.body ->> 'text'), '') is not null${onlyOtherOwner}
+          and (nullif(btrim(m.body ->> 'text'), '') is not null or m.kind = 'file')${onlyOtherOwner}
           and ${READABLE("m")}
           and ${IN_THREAD("m")}
         order by m.seq
         limit 100`,
       [o.errandId, after, o.upTo],
     );
-    if (rows.some((m) => withoutLinksAndCalls(m.text ?? "").trim() !== "")) return true;
+    if (rows.some((m) => m.files > 0 || withoutLinksAndCalls(m.text ?? "").trim() !== "")) return true;
     if (rows.length < 100) return false;
     after = Number(rows.at(-1)!.seq);
   }

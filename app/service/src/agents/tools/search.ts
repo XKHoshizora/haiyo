@@ -1,6 +1,6 @@
 import type { Tx } from "../../db.ts";
 import type { MessageRef } from "../../messages/lookups.ts";
-import { inSearchBudget, searchRows, type SearchRow } from "../../messages/search.ts";
+import { inSearchBudget, searchRows, type MatchedSearchRow } from "../../messages/search.ts";
 import { cutToWeight, lastToWeight, weight } from "../../metering/tokens.ts";
 import type { ToolSpec } from "../../models/gateway.ts";
 import { askerLine } from "../context.ts";
@@ -47,6 +47,34 @@ export const ASK_ME_AT_HOME = "只有在你和主人的专属会话里才能查�
 /** Who wrote a result that the Agent itself wrote. */
 export const BY_YOU = "你自己";
 
+/**
+ * What every place's search description says of its results before albums (de3c6525, byte for byte), and what a request whose final plan
+ * shows an album is told instead (`albumSearchWording`): an album's `files` and `moreFiles` beside a single file's `file`, in
+ * EXACTLY the bytes of the text it replaces — so what a request reserves (its weight, ceil(bytes / 3)) and holds for its tools, decided
+ * before its context is read, never depends on albums (T4 part 3, item 1; tests/tool-wording-base.test.ts).
+ */
+const RESULTS_BEFORE_ALBUMS = "找包含这些字的消息，不是按意思找。返回最新的几条，每条有编号 ref（引用时把它原样照抄进回复）、谁说的 who、什么时候 when、原文片段 text；";
+const RESULTS_WITH_ALBUMS = "找包含这些字的消息。返回最新几条，各有编号 ref（引用时原样照抄进回复）、谁说的 who、什么时候 when、原文片段 text；";
+const FILES_BEFORE_ALBUMS = "文件消息还有 file（文件编号和文件名，可以用 read_file 读）。more 为 true 时还有更早的，可以换词或加日期再查。";
+const FILES_WITH_ALBUMS = "文件消息有 file，多文件的有 files（3 个以内）和 moreFiles（没列的个数），可以用 read_file 读。more 为 true 有更早的，可换词或加日期再查。";
+/** The search's own pointer to `read_file`, in every place's description (taken out where `read_file` is not offered: index.ts `withoutFileTool`). */
+export const FILE_POINTER = "，可以用 read_file 读";
+
+/**
+ * A search description (`searchSpec`'s, with or without its `FILE_POINTER`) as a request whose final plan shows an album is sent it:
+ * the same bytes. Throws on any other text (a wording changed without its album twin).
+ */
+export function albumSearchWording(description: string): string {
+  for (const pointer of [FILE_POINTER, ""]) {
+    const files = FILES_BEFORE_ALBUMS.replace(FILE_POINTER, pointer);
+    if (description.includes(RESULTS_BEFORE_ALBUMS) && description.includes(files)) {
+      return description.replace(RESULTS_BEFORE_ALBUMS, RESULTS_WITH_ALBUMS).replace(files, FILES_WITH_ALBUMS.replace(FILE_POINTER, pointer));
+    }
+  }
+  throw new Error("albumSearchWording: not a search description as searchSpec writes it");
+}
+
+/** The search as every request is offered it: its text as before albums (de3c6525), character for character. */
 export function searchSpec(place: Place): ToolSpec {
   return {
     name: SEARCH_MESSAGES,
@@ -98,7 +126,7 @@ function sender(from: string | undefined): string | null {
 }
 
 /** Where `term` first is in `text`, case ignored (on `text` itself: a lower-cased copy may differ in length); -1 when nowhere. */
-function findIn(text: string, term: string): number {
+export function findIn(text: string, term: string): number {
   return text.search(new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu"));
 }
 
@@ -142,6 +170,9 @@ export function excerptWindow(text: string, at: number): { line: string; start: 
   return { line, start: at - before.length, end: at + rest.length, head, tail: at + rest.length < line.length };
 }
 
+/** At most this many of an album's files are listed in a result (`files`), those whose name holds the words first. */
+export const RESULT_FILES_MAX = 3;
+
 /** A result as the model is handed it. */
 interface Result {
   ref: string;
@@ -149,12 +180,29 @@ interface Result {
   who: string;
   when: string;
   text: string;
+  /** A one-file message's file. */
   file?: { ref: string; name: string };
+  /** An album's files (design 2026-12-01 §7.1): those whose name holds the words first, then the others in the sender's order, at most `RESULT_FILES_MAX`. */
+  files?: Array<{ ref: string; name: string }>;
+  /** How many of an album's files `files` does not list. */
+  moreFiles?: number;
+}
+
+/**
+ * An album's files as a result lists them: those whose name the search matched first (`matched`: their ids, the statement's
+ * `matched_files` — never JavaScript's case folding; T4 part 3, item 6), so the one a search by a file's name found leads; then the
+ * others, each group in the sender's order; at most `RESULT_FILES_MAX`, and how many are left out.
+ */
+export function listedFiles<F extends { id: string }>(files: readonly F[], matched: readonly string[]): { listed: F[]; more: number } {
+  const hit = files.filter((f) => matched.includes(f.id));
+  const listed = [...hit, ...files.filter((f) => !hit.includes(f))].slice(0, RESULT_FILES_MAX);
+  return { listed, more: files.length - listed.length };
 }
 
 /** What the search read in its transaction. */
 interface Found {
-  rows: SearchRow[];
+  /** With what the statement matched of each (`matched_files`), so an album's matched files lead (`listedFiles`). */
+  rows: MatchedSearchRow[];
   /** In a group: whether everyone the reply answers is the Agent's owner (rule 3's hint). */
   ownerAsked: boolean;
 }
@@ -251,7 +299,7 @@ async function look(t: Tx, deps: ToolDeps, scope: RunScope, o: { term: string; f
   // match itself (item E). Left out in the same statement, so the page and `more` count what is left.
   const answering = { runId: scope.id, conversationId: scope.conversationId, shownFrom: scope.shownFrom ?? null };
   // Never an errand's report (`withoutReports`): a report is inert and in no Agent search (errands B3, T9).
-  const rows = await searchRows(t, scope.agentId, { conversationIds, ...o, timeZone: deps.config.siteTimezone, window, answering, withoutReports: true, limit: SEARCH_RESULTS_MAX + 1 });
+  const rows = await searchRows(t, scope.agentId, { conversationIds, ...o, timeZone: deps.config.siteTimezone, window, answering, withoutReports: true, matched: true, limit: SEARCH_RESULTS_MAX + 1 });
   let ownerAsked = false;
   if (scope.place === "group" && rows.length === 0) {
     const asked = await t.query<{ only: boolean | null }>("select coalesce(asker_ids, '{}') = array[$2::uuid] as only from agent_runs where id = $1", [scope.id, scope.ownerId]);
@@ -282,7 +330,10 @@ function fit(found: Found, deps: ToolDeps, scope: RunScope, term: string): { res
     const role = row.sender_id === scope.agentId ? null : speakerRole(row.sender_id, row.sender_kind, scope.ownerId, scope.place === "social" ? "social" : "group");
     const { date, time } = siteDateTime(row.created_at, deps.config.siteTimezone);
     const elsewhere = scope.place === "own" && row.conversation_id !== scope.conversationId;
-    const file = row.attachment ? { id: row.attachment.id, name: clean(row.attachment.name) } : null;
+    // A one-file message's file (`file`, as before albums); an album's (`files`, matched first, at most RESULT_FILES_MAX, `moreFiles`).
+    const all = row.attachments.map((f) => ({ id: f.id, name: clean(f.name) }));
+    const file = all.length === 1 ? all[0]! : null;
+    const { listed, more: moreFiles } = all.length > 1 ? listedFiles(all, row.matched_files) : { listed: [], more: 0 };
     const result: Result = {
       ref: scope.refs.token(WIDEST_MESSAGE),
       ...(elsewhere ? { where: oneLine(clean(cleanText(row.title ?? ""))) || NO_GROUP_TITLE } : {}),
@@ -290,8 +341,10 @@ function fit(found: Found, deps: ToolDeps, scope: RunScope, term: string): { res
       when: `${date} ${time} ${siteWeekday(row.created_at, deps.config.siteTimezone)}`,
       text: excerpt(clean(row.text ?? ""), term),
       ...(file ? { file: { ref: scope.refs.token(WIDEST_FILE), name: file.name } } : {}),
+      ...(listed.length > 0 ? { files: listed.map((f) => ({ ref: scope.refs.token(WIDEST_FILE), name: f.name })) } : {}),
+      ...(moreFiles > 0 ? { moreFiles } : {}),
     };
-    return { result, at: { conversationId: row.conversation_id, seq }, attachmentId: file?.id ?? null };
+    return { result, at: { conversationId: row.conversation_id, seq }, attachmentId: file?.id ?? null, albumIds: listed.map((f) => f.id) };
   });
   let kept = drafts.length;
   let more = found.rows.length > SEARCH_RESULTS_MAX;
@@ -302,27 +355,48 @@ function fit(found: Found, deps: ToolDeps, scope: RunScope, term: string): { res
     more = true;
   }
   const shown = drafts.slice(0, kept);
-  // One result too heavy alone (a very small `resultMaxWeight`): its text cut to what is left.
+  // One result too heavy alone (a very small `resultMaxWeight`): an album's last listed files go first, whole, counted in `moreFiles`
+  // (the one whose name holds the words, listed first, stays: a file is a number the model can read, never a name cut in two); then
+  // its text is cut to what is left. A one-file message's result is cut as before albums.
   if (kept === 1 && weighs(1, more) > max) {
-    const first = shown[0]!.result;
-    const without = weight(JSON.stringify({ about: TOOL_MATERIAL, more, results: [{ ...first, text: "" }] }));
-    first.text = cutToWeight(first.text, Math.max(0, max - without - 2));
+    const draft = shown[0]!;
+    const first = draft.result;
+    const without = () => weight(JSON.stringify({ about: TOOL_MATERIAL, more, results: [{ ...first, text: "" }] }));
+    while (first.files !== undefined && first.files.length > 1 && without() > max) {
+      first.files.pop();
+      draft.albumIds.pop();
+      first.moreFiles = (first.moreFiles ?? 0) + 1;
+    }
+    first.text = cutToWeight(first.text, Math.max(0, max - without() - 2));
   }
   // What anyone wrote of what is shown is read for numbers they typed before any is minted (refs.ts `RunRefs.plant`): the
   // results' numbers skip them, and one minted earlier in the run that someone typed here is never cited.
-  for (const { result } of shown) for (const said of [result.text, result.who, result.where ?? "", result.file?.name ?? ""]) scope.refs.plant(said);
+  for (const { result } of shown) for (const said of [result.text, result.who, result.where ?? "", result.file?.name ?? "", ...(result.files ?? []).map((f) => f.name)]) scope.refs.plant(said);
   // Past the largest number a token holds none is handed out (refs.ts `MAX_NUMBER`): the results stop there, `more`
-  // saying some were left out, and a file past it is shown with no number of its own.
+  // saying some were left out, and a file past it is shown with no number of its own (an album's: left out of `files`, counted in
+  // `moreFiles`).
   const results: Result[] = [];
-  for (const { result, at, attachmentId } of shown) {
+  for (const { result, at, attachmentId, albumIds } of shown) {
     const ref = scope.refs.message(at.conversationId, at.seq);
     if (ref === null) {
       more = true;
       break;
     }
     const fileRef = result.file && attachmentId !== null ? scope.refs.file(attachmentId, at) : null;
-    const { file: _file, ...rest } = result;
-    results.push({ ...rest, ref, ...(result.file && fileRef !== null ? { file: { ref: fileRef, name: result.file.name } } : {}) });
+    const { file: _file, files: _files, moreFiles: _more, ...rest } = result;
+    const files: Array<{ ref: string; name: string }> = [];
+    (result.files ?? []).forEach((f, k) => {
+      const minted = scope.refs.file(albumIds[k]!, at);
+      if (minted !== null) files.push({ ref: minted, name: f.name });
+    });
+    const moreFiles = (result.moreFiles ?? 0) + (result.files?.length ?? 0) - files.length;
+    results.push({
+      ...rest,
+      ref,
+      ...(result.file && fileRef !== null ? { file: { ref: fileRef, name: result.file.name } } : {}),
+      ...(files.length > 0 ? { files } : {}),
+      ...(moreFiles > 0 ? { moreFiles } : {}),
+    });
   }
   return { results, refs: shown.slice(0, results.length).map((d) => d.at), more };
 }

@@ -11,8 +11,8 @@ import { QUERY_TOO_LONG, QUERY_TOO_SHORT, SEARCH_BUSY, SEARCH_TIMEOUT } from "./
 
 /**
  * Errands (B4b; v2 §3.2): `search_own_words`, the one tool of an errand's opening run — a search scope of its own: the owner's own
- * conversation with the Agent, messages the OWNER sent only (`searchRows` `sentBy`), text messages only (a file's name or caption is not
- * searched), any age up to what the run covers, and of each hit only what is left once its quoted and block-quoted spans are dropped
+ * conversation with the Agent, messages the OWNER sent only (`searchRows` `sentBy`), text messages only (`textOnly`, in the statement, and
+ * every row's kind checked again: a file's name or caption — one file's or an album's — is not searched), any age up to what the run covers, and of each hit only what is left once its quoted and block-quoted spans are dropped
  * (`withoutQuoted`: an earlier paste is not the owner's own words). A hit whose text no longer holds the words once they are dropped is
  * no hit: the search pages back until `SEARCH_RESULTS_MAX` real hits are found or the conversation is read (at most `OWN_WORDS_PAGES`
  * pages of `OWN_WORDS_PAGE`). Never a report, never anything the Agent or anyone else wrote. Its results carry no number (nothing of
@@ -74,6 +74,9 @@ export async function searchOwnWords(deps: ToolDeps, scope: RunScope, input: { q
           window: { conversationId: scope.conversationId, after, upTo },
           withoutReports: true,
           sentBy: scope.ownerId,
+          // Text messages only, in the statement (design 2026-12-01 §3): a file message's caption — an album's too — is never the
+          // owner's own words, and file rows no longer fill the pages.
+          textOnly: true,
           limit,
         });
       let upTo = scope.heardTo;
@@ -91,7 +94,8 @@ export async function searchOwnWords(deps: ToolDeps, scope: RunScope, input: { q
           next = low - 1;
         }
         for (const row of rows) {
-          if (row.attachment !== null) continue;
+          // And again here, by kind (never by a file field, which an album lacks in its singular form): only a text message is.
+          if (row.kind !== "text") continue;
           const text = withoutQuoted(row.text ?? "");
           if (matchAt(text, term) < 0) continue;
           hits.push({ row, text });

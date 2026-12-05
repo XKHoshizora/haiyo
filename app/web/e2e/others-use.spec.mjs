@@ -5,7 +5,7 @@
 // (support/shots.mjs `integShot`).
 import { test, expect } from "./support/fixtures.mjs";
 import { uniq } from "./support/accounts.mjs";
-import { chooseOptionUi, createAgentUi, goTo, openAgentDetail } from "./support/app.mjs";
+import { chooseOptionUi, createAgentUi, goTo, openAgentDetail, openSettingsCard } from "./support/app.mjs";
 import { canControlService } from "./support/control.mjs";
 import { modelStub } from "./support/model-stub.mjs";
 import { integShot } from "./support/shots.mjs";
@@ -97,6 +97,7 @@ for (const [size, contextOptions] of SIZES) {
       onFilled: async (form) => {
         await expect(form).not.toContainText("别人用它的上限");
         await expect(form.getByLabel("每天最多回别人（次）")).toHaveCount(0);
+        await openSettingsCard(form, "群聊");
         const proactive = form.getByRole("switch", { name: "主动参与群聊" });
         await proactive.check();
         await expect(form.getByLabel("主动回复每天最多花", { exact: true })).toHaveCount(0);
@@ -138,6 +139,9 @@ for (const [size, contextOptions] of SIZES) {
     await expect(detail).toContainText("主动回复时不思考");
     await detail.getByRole("button", { name: /编辑/ }).click();
     const form = page.getByRole("region", { name: "编辑 Agent" });
+    // (On a phone the two selects are in closed cards: 回复方式 and 群聊.)
+    await openSettingsCard(form, "回复方式");
+    await openSettingsCard(form, "群聊");
     const others = form.getByLabel("回复别人时的思考程度", { exact: true });
     const proactive = form.getByLabel("主动回复时的思考程度", { exact: true });
     await expect(others).toBeVisible();

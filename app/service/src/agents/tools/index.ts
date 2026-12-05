@@ -9,9 +9,9 @@ import type { Toolbox } from "../port-impl.ts";
 import { UNUSABLE } from "../runtime/loop.ts";
 import type { Activity, RunTicket, ToolOutcome } from "../runtime/port.ts";
 import { clockSpec, CURRENT_TIME, currentTime } from "./clock.ts";
-import { fileSpec, READ_FILE, readFile } from "./file.ts";
+import { albumFileSpec, fileSpec, READ_FILE, readFile } from "./file.ts";
 import type { RunRefs } from "./refs.ts";
-import { SEARCH_MESSAGES, searchMessages, searchSpec } from "./search.ts";
+import { albumSearchWording, FILE_POINTER, SEARCH_MESSAGES, searchMessages, searchSpec } from "./search.ts";
 import type { WebEngine } from "./web/engine.ts";
 import type { HeldSearch } from "./web/hold.ts";
 import { SEARCH_WEB, searchWebTool, webSpec } from "./web/tool.ts";
@@ -71,6 +71,12 @@ export interface RunScope extends RunTicket {
    * `RunFlags.roundsWithResults`). Above 0, an ask is refused `not_now`. Absent: 0.
    */
   readonly roundsWithResults?: number;
+  /**
+   * A run whose record has a file not shown (port-impl.ts `RunFlags.filesRead`): `read_file` returns what its page shows of the file
+   * (`ToolOutcome.credit`, file.ts), which the worker credits only once a model call carrying it was answered, for what it was given of it (`AgentPort.credit`).
+   * The tool itself records nothing. Absent: no credit is returned.
+   */
+  readonly creditsFiles?: true;
 }
 
 export interface ToolDeps {
@@ -116,8 +122,6 @@ export function toolSpecs(where: { place: Place; web?: boolean; ask?: boolean; f
   return [search, clockSpec, ...(where.file === false ? [] : [fileSpec]), ...(where.web === true ? [webSpec] : []), ...(where.ask === true ? [askSpec] : [])];
 }
 
-/** The search's own pointer to `read_file`, in every place's description (search.ts `searchSpec`). */
-const FILE_POINTER = "，可以用 read_file 读";
 
 /**
  * The search as a reply offered no `read_file` is told of it (errands B6b, Y's answer; fix round 2, review finding 7): its description
@@ -128,6 +132,15 @@ function withoutFileTool(spec: ToolSpec): ToolSpec {
   if (description.includes(READ_FILE)) throw new Error("toolSpecs: the search's description names read_file where it is not offered");
   return { ...spec, description };
 }
+
+/**
+ * The tools a request is sent (port-impl.ts `begin`, at admission): when what the request RENDERS holds an album (agents/context.ts
+ * `BuiltContext.albums`), `read_file` in its album wording (file.ts `albumFileSpec`) and the search's description naming `files` /
+ * `moreFiles` (search.ts `albumSearchWording`); else every tool exactly as offered — de3c6525's bytes for a request that shows no album
+ * (T4 part 3, item 1). The same bytes either way, so the same reservation and hold.
+ */
+export const withAlbumWording = (tools: readonly ToolSpec[], albums: boolean): ToolSpec[] =>
+  tools.map((tool) => (!albums ? tool : tool.name === READ_FILE ? albumFileSpec : tool.name === SEARCH_MESSAGES ? { ...tool, description: albumSearchWording(tool.description) } : tool));
 
 /**
  * Errands milestone 2, R2 (D4): `consult_owner({about})` — an errand's `step` (X's) or `answer` (Y's) asks its own owner something only

@@ -89,7 +89,15 @@ export function foundOf(value: unknown): MessageRef[] {
 export interface Cite {
   at: number;
   kind: "m" | "f";
-  ref: MessageRef;
+  ref: CiteRef;
+}
+
+/**
+ * What a citation points at: the message, and for a file's citation (`kind: "f"`) the cited file's `attachmentId` beside it (design
+ * 2026-12-01 §7.1: the reader opens the album at that file). A citation stored before step 1 has none: it points at the message.
+ */
+export interface CiteRef extends MessageRef {
+  attachmentId?: string;
 }
 
 /** The most citations a reply keeps: the first ones (of messages and files; web citations count apart, `WebCite`). */
@@ -210,7 +218,9 @@ export function citesOf(value: unknown, keep: (r: MessageRef) => boolean = () =>
     const { at, kind, ref } = (typeof c === "object" && c !== null ? c : {}) as Partial<Cite>;
     if (!Number.isSafeInteger(at) || at! < last || at! > length || (kind !== "m" && kind !== "f") || !isMessageRef(ref)) continue;
     last = at!;
-    if (keep(ref)) out.push({ at: at!, kind, ref: { conversationId: ref.conversationId, seq: ref.seq } });
+    // A file's citation keeps the cited file's `attachmentId` when it is one (a lower-case uuid); a message's never has one.
+    const file = kind === "f" && typeof ref.attachmentId === "string" && UUID.test(ref.attachmentId) ? { attachmentId: ref.attachmentId } : {};
+    if (keep(ref)) out.push({ at: at!, kind, ref: { conversationId: ref.conversationId, seq: ref.seq, ...file } });
   }
   return out;
 }

@@ -10,11 +10,13 @@ import { failureText, retryHopeless } from "../data/uploadErrors.js";
 import { Avatar, Btn, Tag, TextLink } from "../ui/primitives.jsx";
 import { MentionText } from "../ui/MentionText.jsx";
 import { MediaBody } from "../ui/MediaBody.jsx";
+import { FileCard } from "../ui/FileCard.jsx";
 import { useGrowOnSize } from "../ui/useGrowOnSize.js";
 import { thumbMaxWidth, thumbSize } from "../ui/thumbSize.js";
 import { useTapToOpen } from "../ui/tapOpen.js";
 import { useBubbleMenu } from "../ui/BubbleMenu.jsx";
-import { messageActions } from "./messageActions.js";
+import { canReply, messageActions, replyTarget } from "./messageActions.js";
+import "../styles/album.css";
 import { GrowContext, useImageViewer } from "../ui/ImageViewer.jsx";
 import { LabLogo, labOfModel } from "../ui/LabLogo.jsx";
 import { AgentModelSwitch, everywhereNote, levelLabel } from "./ModelPicker.jsx";
@@ -38,7 +40,9 @@ function Quote({ quote }) {
   if (!quote) return null;
   if (!quote.visible) return <blockquote>引用的消息不在你的可见范围内</blockquote>;
   // The quoted words as the bubble draws them (a mention is @name): the wire sends the quoted message's mentions with its preview.
-  const words = quote.kind === "file" ? quote.attachmentName : drawnTextOf(state, { text: quote.text, mentions: quote.mentions ?? [], from: quote.from });
+  // A file: its name; several files (`attachmentCount`): the caption, or how many files when there is none.
+  const drawn = () => drawnTextOf(state, { text: quote.text, mentions: quote.mentions ?? [], from: quote.from });
+  const words = quote.kind !== "file" ? drawn() : quote.attachmentCount ? (quote.text ? drawn() : `${quote.attachmentCount} 个附件`) : quote.attachmentName;
   return (
     <blockquote>
       <strong>{quote.from ? senderName(state, quote.from) : ""}{quote.report ? ` · ${REPORT_QUOTE}` : ""}</strong>
@@ -106,6 +110,51 @@ function ImageBody({ msg }) {
   );
 }
 
+/** One picture of an album: a square cell of the grid (cropped from the middle), a button that opens the viewer at it. */
+function AlbumCell({ msg, item, place, of }) {
+  const [broken, setBroken] = useState(false);
+  const viewer = useImageViewer();
+  const id = `${msg.id}:${item.index}`;
+  const tap = useTapToOpen((node) => viewer.open(id, node));
+  if (broken) return <UnavailableCard name={item.name} />;
+  return (
+    <button type="button" className="album-cell" aria-haspopup="dialog" aria-label={`图片 ${place}/${of}：${item.name}`} data-image={id} {...tap}>
+      <img src={item.url} alt="" loading="lazy" onError={() => setBroken(true)} />
+    </button>
+  );
+}
+
+/**
+ * Several files in one message (design 2026-12-01 §7.3, styles/album.css): its pictures in a grid (2: two columns; 3: one wide over two;
+ * 4: two by two; 5-10: three columns), each opening the viewer, which steps through them; its other files as cards under the grid,
+ * each downloading under its own name — a video or a sound too (§7.3: the player is a one-file message's alone). The caption is drawn
+ * under it (`Caption`).
+ */
+function AlbumBody({ msg }) {
+  const images = msg.attachments.filter((a) => a.inline);
+  const files = msg.attachments.filter((a) => !a.inline);
+  return (
+    <div className="album" data-count={msg.attachments.length}>
+      {images.length > 0 && (
+        <div className="album-grid" data-cells={images.length}>
+          {images.map((item, i) => (
+            <AlbumCell key={item.index} msg={msg} item={item} place={i + 1} of={images.length} />
+          ))}
+        </div>
+      )}
+      {files.length > 0 && (
+        <ul className="album-files">
+          {files.map((item) => (
+            <li key={item.index}>
+              <FileCard name={item.name} size={item.size} mime={item.mime} url={item.url} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 /**
  * An Agent's text, with its citations (`msg.cites`, beside its text) as links that jump to their messages (`onJump`), and
  * the chips of the web pages it cites (`msg.webCites`), which open them. A reply whose run was handed web pages
@@ -138,6 +187,13 @@ function Body({ msg, conv, agent, onJump }) {
         <Caption msg={msg} />
       </>
     );
+  if (msg.kind === "album")
+    return (
+      <>
+        <AlbumBody msg={msg} />
+        <Caption msg={msg} />
+      </>
+    );
   return (
     <div className="bubble">
       <Quote quote={msg.quote} />
@@ -148,6 +204,8 @@ function Body({ msg, conv, agent, onJump }) {
 
 /** A text the service refused because one of its picked mentions is no longer here (`bad_mentions`): 改一下 puts it back. */
 export const STALE_MENTION_TEXT = "有一个 @ 的对象已经不在这里了，改一下再发。";
+/** Why 编辑 on a failed album waits: what it gives back goes into an empty composer only. */
+export const REVISE_WAITS_TEXT = "输入框清空后才能编辑";
 
 /** How the line under a reply says the thinking level its run was sent: the Agent form's words. */
 const levelWords = (level) => (level === "none" ? "不思考" : `思考：${levelLabel(level)}`);
@@ -271,6 +329,13 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
     if (block) dispatch({ type: "toast", text: block.text });
     else actions.retrySend(msg.clientTxn);
   };
+  // 编辑 on a failed album or staged file: it goes back into the composer (after the sender's lookup); what kept it says so.
+  const revise = async () => {
+    const res = await actions.reviseFailed(msg.clientTxn);
+    if (res && !res.ok && res.error?.code !== "stale") {
+      dispatch({ type: "toast", text: res.error?.code === "composer_busy" ? REVISE_WAITS_TEXT : failureText(res.error) });
+    }
+  };
   const stamp = (
     <time dateTime={msg.createdAt ?? undefined} title={msg.atTitle || undefined}>
       {msg.at}
@@ -299,10 +364,39 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
         {thinking && conv.type === "social" && <ShownNotes key={`notes:${conv.id}:${msg.id}`} msg={msg} conv={conv} />}
         {ownChat && msg.proposal && <ProposalCard msg={msg} conv={conv} />}
         {thinking && msg.via && <ReplyVia via={msg.via} agentId={!ownChat && state.agents[msg.from]?.loaded ? msg.from : null} />}
+        {/* What the reply's model looked at of the files of my messages (`coverage`, sent to me alone when they were mine): ONE quiet
+            line for the whole reply, however many of my files it covers (styles/album.css), above the foot's row. */}
+        {agent && typeof msg.coverage === "string" && <p className="muted msg-coverage">{msg.coverage}</p>}
         <div className="msg-foot">
           {agent && msg.stopped && <Tag tone="muted">已停止</Tag>}
           {agent && msg.truncated && <Tag tone="muted">已截断</Tag>}
-          {msg.status === "failed" ? (
+          {msg.status === "failed" && Array.isArray(msg.offers) ? (
+            // A failed album, or a failed staged file (design 2026-12-01 §5): why (an album's refusal counted by state), and only what
+            // its entry offers — 重试 where sending it again can go, 编辑 (back into the composer, once it is empty) where it would be
+            // refused the same way, and 删除.
+            <>
+              <span className="failed">
+                <CircleAlert size={14} aria-hidden="true" /> 发送失败，未发布
+              </span>
+              <span className="muted">{msg.failure ?? (msg.error?.code === "bad_mentions" ? STALE_MENTION_TEXT : failureText(msg.error))}</span>
+              {msg.offers.includes("retry") && (
+                <Btn small onClick={retry}>
+                  <RotateCw size={14} aria-hidden="true" /> 重试
+                </Btn>
+              )}
+              {msg.offers.includes("revise") && (
+                <Btn small disabled={!msg.reviseReady} reason={REVISE_WAITS_TEXT} onClick={revise}>
+                  编辑
+                </Btn>
+              )}
+              {msg.offers.includes("discard") && (
+                <Btn small onClick={() => actions.discardFailed(msg.clientTxn)}>
+                  删除
+                </Btn>
+              )}
+              {!msg.reviseReady && msg.offers.includes("revise") && <span className="muted">{REVISE_WAITS_TEXT}</span>}
+            </>
+          ) : msg.status === "failed" ? (
             <>
               <span className="failed">
                 <CircleAlert size={14} aria-hidden="true" /> 发送失败，未发布
@@ -354,8 +448,8 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
               {line}
             </span>
           ))}
-          {(msg.kind === "text" || msg.kind === "image") && msg.seq !== null && msg.status !== "failed" && msg.status !== "sending" && (
-            <button type="button" className="msg-action" aria-keyshortcuts="Shift+F10" onClick={() => onReply(msg)}>
+          {canReply(msg) && (
+            <button type="button" className="msg-action" aria-keyshortcuts="Shift+F10" onClick={() => onReply(replyTarget(msg))}>
               <Reply size={15} aria-hidden="true" /> 回复
             </button>
           )}

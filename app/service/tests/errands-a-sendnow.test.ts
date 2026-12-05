@@ -320,9 +320,12 @@ describe("立即发送 (send now)", () => {
     for (let i = 0; i < 4; i++) {
       const s = await holding({ dueIn: "-1 seconds", befriended: i > 0 });
       const { version } = await cardOf(s);
+      // The deadline is seeded on PostgreSQL's clock, the timer reads the service's: pinned to the deadline itself, the timer is due
+      // (never `early` by a clock skew between the two), and the race is the one between the press and the timer.
+      const due = (await db.query<{ at: Date }>("select hold_until as at from errands where id = $1", [s.errand.id])).rows[0]!.at.getTime();
       const [pressed, timer] = await Promise.all([
         post(a, sendUrl(s), { version }),
-        postOpening(postDeps(), s.errand.id),
+        postOpening({ ...postDeps(), now: () => due }, s.errand.id),
       ]);
       const won = [
         pressed.status === 200 && pressed.json.outcome === "posted",

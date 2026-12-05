@@ -7,9 +7,11 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { App } from "../src/App.jsx";
 import { createDataLayer } from "../src/data/store.jsx";
 import { ANN, BO, D1, G1, ME, direct, emptySocial, fakeTimers, fakeTransport, group, syncOf, wire } from "./fixtures.js";
+import { albumWire, storedAlbum } from "./albums.js";
 
 const NOW = new Date(2026, 10, 16, 12, 0).getTime();
-const idOf = (n) => `00000000-0000-4000-8000-0000000d${String(n).padStart(3, "0")}`;
+// (A UUID's last group has 12 hex digits: `0000000d` and four.)
+const idOf = (n) => `00000000-0000-4000-8000-0000000d${String(n).padStart(4, "0")}`;
 const image = (conv, seq, n, sender = ANN) => wire(conv, seq, sender, "", { kind: "file", attachment: { id: idOf(n), name: `照片${n}.png`, size: 1000, inline: true } });
 
 // Twelve pictures in the direct chat (seqs 2, 4 ... 24, between texts), one in the group.
@@ -44,8 +46,8 @@ const flush = () =>
     for (let i = 0; i < 6; i += 1) await vi.advanceTimersByTimeAsync(0);
   });
 
-async function openApp() {
-  const transport = fakeTransport({ sync: baseSync, social: emptySocial });
+async function openApp(sync = baseSync) {
+  const transport = fakeTransport({ sync, social: emptySocial });
   const api = { sendMessage: vi.fn(() => new Promise(() => {})), markRead: vi.fn(async (_id, seq) => ({ readSeq: seq })), listMessages: vi.fn(async () => ({ messages: [], nextBefore: null })) };
   let n = 0;
   const layer = createDataLayer({ transport, api, timers: fakeTimers(), now: () => NOW, random: () => 0.5, uuid: () => `tx-${++n}` });
@@ -727,5 +729,101 @@ describe("the viewer is a key of the conversation's entry (and one entry pushed 
     press("ArrowRight");
     expect(window.history.state.index).toBe(index);
     expect(window.history.state.viewer).not.toBe(first);
+  });
+});
+
+describe("an album's pictures (several files in one message, design 2026-12-01 §7.3)", () => {
+  // (Albums are T0's stored bodies projected to the wire: tests/albums.js.)
+  const png = (n) => ({ id: idOf(n), name: `照片${n}.png`, size: 1000, inline: true, mime: "image/png" });
+  const pdf = (n) => ({ id: idOf(n), name: `文件${n}.pdf`, size: 1000, inline: false, mime: "application/pdf" });
+  const album = (seq, files, caption = "") => albumWire(D1, seq, ANN, storedAlbum(files, caption));
+  // A picture, then an album of a picture, a PDF and two pictures, then a picture.
+  const albumSync = () => syncOf([direct(D1, ANN, { lastSeq: 3, readSeq: 3 })], [image(D1, 1, 1), album(2, [png(2), pdf(3), png(4), png(5)], "这几张"), image(D1, 3, 6)]);
+  const cell = (n) => within(document.querySelector("ol.messages")).getByRole("button", { name: new RegExp(`照片${n}\\.png$`) });
+
+  it("a cell opens the viewer at that picture: its name, its sender, its file", async () => {
+    await openApp(albumSync);
+    await openChat("小安");
+    fireEvent.click(cell(4));
+    loaded();
+    const dialog = document.querySelector(".viewer");
+    expect(document.getElementById(dialog.getAttribute("aria-labelledby")).textContent).toBe("照片4.png");
+    expect(within(dialog).getByText("小安")).toBeTruthy();
+    expect(shownImg().getAttribute("src")).toBe(`/api/attachments/${idOf(4)}`);
+    expect(within(dialog).getByRole("link", { name: "下载 照片4.png" }).getAttribute("download")).toBe("照片4.png");
+    // Each picture of the album is a step of its own, among the conversation's pictures (the PDF is not one).
+    expect(counter()).toBe("3 / 5");
+  });
+
+  it("the arrows step through the album's pictures in its order, and on to the pictures around it", async () => {
+    await openApp(albumSync);
+    await openChat("小安");
+    fireEvent.click(cell(2));
+    loaded();
+    const names = [];
+    for (let i = 0; i < 4; i += 1) {
+      names.push(shownImg().getAttribute("alt"));
+      press("ArrowRight");
+      await flush();
+    }
+    names.push(shownImg().getAttribute("alt"));
+    expect(names).toEqual(["照片2.png", "照片4.png", "照片5.png", "照片6.png", "照片6.png"]);
+    for (let i = 0; i < 4; i += 1) {
+      press("ArrowLeft");
+      await flush();
+    }
+    expect(shownImg().getAttribute("alt")).toBe("照片1.png");
+  });
+
+  it("closing gives the focus back to the cell that opened it", async () => {
+    await openApp(albumSync);
+    await openChat("小安");
+    const opener = cell(5);
+    opener.focus();
+    fireEvent.click(opener);
+    loaded();
+    press("Escape");
+    await flush();
+    expect(document.activeElement.getAttribute("data-image")).toBe("m2:4");
+  });
+
+  it("an album of two files (a picture and a PDF) and one of ten (seven pictures among three PDFs) and a picture between them are stepped through as nine pictures, in order", async () => {
+    const ten = [png(10), pdf(11), png(12), png(13), pdf(14), png(15), png(16), pdf(17), png(18), png(19)];
+    await openApp(() => syncOf([direct(D1, ANN, { lastSeq: 3, readSeq: 3 })], [album(1, [png(1), pdf(2)], "两个"), image(D1, 2, 3), album(3, ten, "十个")]));
+    await openChat("小安");
+    // The two-file album: its picture a cell, its PDF a card (never a step of the viewer).
+    expect(document.querySelectorAll("li[data-msg='m1'] .album-cell")).toHaveLength(1);
+    expect([...document.querySelectorAll("li[data-msg='m1'] .album-files .file-card")].map((c) => c.getAttribute("download"))).toEqual(["文件2.pdf"]);
+    expect(document.querySelectorAll("li[data-msg='m3'] .album-cell")).toHaveLength(7);
+    expect(document.querySelectorAll("li[data-msg='m3'] .album-files .file-card")).toHaveLength(3);
+    fireEvent.click(cell(1));
+    loaded();
+    const seen = [];
+    for (let i = 0; i < 9; i += 1) {
+      seen.push([shownImg().getAttribute("alt"), counter()]);
+      press("ArrowRight");
+      await flush();
+    }
+    expect(seen).toEqual([
+      ["照片1.png", "1 / 9"],
+      ["照片3.png", "2 / 9"],
+      ["照片10.png", "3 / 9"],
+      ["照片12.png", "4 / 9"],
+      ["照片13.png", "5 / 9"],
+      ["照片15.png", "6 / 9"],
+      ["照片16.png", "7 / 9"],
+      ["照片18.png", "8 / 9"],
+      ["照片19.png", "9 / 9"],
+    ]);
+    expect(within(document.querySelector(".viewer")).queryByText(/文件2\.pdf/)).toBeNull();
+    // The focus goes back to the cell it was opened from, however far the arrows went.
+    press("Escape");
+    await flush();
+    expect(document.activeElement.getAttribute("data-image")).toBe("m1:1");
+    // The ten-file album's last picture is its tenth file: it opens as m3:10.
+    fireEvent.click(cell(19));
+    loaded();
+    expect(counter()).toBe("9 / 9");
+    expect(document.querySelector("li[data-msg='m3'] [data-image='m3:10']")).toBe(cell(19));
   });
 });

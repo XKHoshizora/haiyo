@@ -89,6 +89,13 @@ const knownByWire = (state) => (id) => entity(state, id === state.account?.id ? 
 export const drawnTextOf = (state, msg) =>
   drawnText({ text: msg.text, mentions: msg.mentions, fromAgent: msg.agentText === true || (msg.from !== ME && isAgent(state, msg.from)), known: knownByWire(state) });
 
+/** An album's label in a one-line preview: 「[3 张图片]」 (all pictures), 「[3 个文件]」 (none), 「[3 个附件]」 (both). */
+export function albumLabel(files) {
+  const images = files.filter((f) => f.inline).length;
+  if (images === files.length) return `[${files.length} 张图片]`;
+  return images === 0 ? `[${files.length} 个文件]` : `[${files.length} 个附件]`;
+}
+
 /** An errand card's states before its opening leaves (data/errandCopy.js: drafting, holding). */
 const ERRAND_WAITING = new Set(["drafting", "holding"]);
 
@@ -114,6 +121,8 @@ export function lastPreview(state, conv) {
   let body = last.kind !== "system" && isAgent(state, last.from) && typeof drawn === "string" ? previewOfMarkdown(drawn) : drawn;
   if (last.kind === "image") body = "[图片]";
   if (last.kind === "file") body = "[文件]";
+  // Several files in one message: how many and of what kind, then its caption (as drawn: a mention is @name).
+  if (last.kind === "album") body = `${albumLabel(last.attachments)}${last.caption ? drawnTextOf(state, { ...last, text: last.caption }) : ""}`;
   // A reply that is only a persona proposal has no text of its own.
   if (last.kind === "text" && last.proposal && !body) body = PROPOSAL_ONLY;
   const group = conv.type === "group" || conv.type === "social";

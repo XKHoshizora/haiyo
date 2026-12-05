@@ -26,4 +26,4 @@ prototype-v2
 .git
 .claude
 .superpowers
-data
+/data

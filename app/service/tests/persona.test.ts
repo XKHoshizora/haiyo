@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { draftText, parseProposalBlock, renderProposalBlock } from "../src/agents/persona.ts";
+import { DRAFT_INSTRUCTION, draftData, draftText, parseProposalBlock, renderProposalBlock } from "../src/agents/persona.ts";
 import { recoverRuns } from "../src/agents/port-impl.ts";
 import { systemPrompt } from "../src/agents/runtime/prompt.ts";
 import { ReplyStream } from "../src/agents/runtime/stream.ts";
@@ -48,8 +48,10 @@ let txn = 0;
 const say = (owner: Actor, conv: string, text: string, extra: Record<string, unknown> = {}) =>
   api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text, clientTxn: `p${++txn}`, ...extra });
 /** The owner writes, the Agent answers `modelText` (one run). */
-async function answered(owner: Actor, conv: string, modelText: string, options?: ReplyOptions) {
+async function answered(owner: Actor, conv: string, modelText: string, options?: ReplyOptions, then?: () => void) {
   gateway.reply(modelText, options);
+  // What the model says when asked once more (a card that came bare: worker.ts `withOwnWords`).
+  then?.();
   expect((await say(owner, conv, "请整理一下")).status).toBe(201);
   expect(await app.agentWorker.runOnce()).toBe(true);
 }
@@ -76,6 +78,10 @@ const confirm = (who: Actor, agentId: string, proposalId: string, body?: unknown
   api(app, who, "POST", `/api/agents/${agentId}/proposals/${proposalId}/confirm`, body);
 const discard = (who: Actor, agentId: string, proposalId: string) => api(app, who, "POST", `/api/agents/${agentId}/proposals/${proposalId}/discard`);
 const block = (persona: string, head = "") => `${head}<af-persona>${persona}</af-persona>`;
+/** What a proposal says of its card in its own words (user test of 2026-12-04: a card never comes bare, worker.ts `withOwnWords`). */
+const SAID = "这是我整理的设定，你确认之后才会生效。";
+/** A proposal with its words: what a reply here that proposes says, but where a bare card is the point. */
+const said = (persona: string) => block(persona, SAID);
 const isRun = (conv: string, status: string) => (e: Push) => e.type === "run" && e.conversationId === conv && e.run.status === status;
 const deltas = (s: TestSocket, conv: string) => s.events.filter((e) => e.type === "delta" && e.conversationId === conv);
 const callsHere = () => gateway.calls.slice(first);
@@ -111,9 +117,10 @@ describe("a proposal in a reply", () => {
     expect((await api(app, owner, "GET", `/api/search?q=${encodeURIComponent("擅长帮主人")}`)).json.messages).toEqual([]);
   });
 
-  it("a reply that is only the block is stored with no text and its proposal — no sentence is put in the Agent's mouth (P2); without intro and field the proposal has neither", async () => {
+  it("a reply that is only the block, asked once more for its words and still saying none, is stored with no text and its proposal — no sentence is put in the Agent's mouth (P2); without intro and field the proposal has neither", async () => {
     const { owner, agent, conv } = await owned("only");
-    await answered(owner, conv, `  ${block(NEW_PERSONA)}\n`);
+    await answered(owner, conv, `  ${block(NEW_PERSONA)}\n`, undefined, () => gateway.empty());
+    expect(callsHere()).toHaveLength(2);
     const reply = await lastFromAgent(owner, conv, agent.id);
     expect(reply.text).toBe("");
     expect(reply.proposal).toEqual({ id: expect.any(String), status: "open", persona: NEW_PERSONA });
@@ -128,7 +135,7 @@ describe("a proposal in a reply", () => {
 
   it("the next reply is shown a proposal-only reply as the block it wrote (its own output), never an empty turn", async () => {
     const { owner, conv } = await owned("next");
-    await answered(owner, conv, `${block(NEW_PERSONA)}`);
+    await answered(owner, conv, `${block(NEW_PERSONA)}`, undefined, () => gateway.empty());
     await answered(owner, conv, "好的。");
     const call = gateway.calls.at(-1)!;
     const assistant = call.messages.filter((m) => m.role === "assistant");
@@ -154,9 +161,9 @@ describe("a proposal in a reply", () => {
 
   it("a second proposal supersedes the first, which can then not be confirmed", async () => {
     const { owner, agent, conv } = await owned("twice");
-    await answered(owner, conv, block("第一版设定。"));
+    await answered(owner, conv, said("第一版设定。"));
     const firstId = (await lastFromAgent(owner, conv, agent.id)).proposal.id;
-    await answered(owner, conv, block("第二版设定。"));
+    await answered(owner, conv, said("第二版设定。"));
     const [older, newer] = await fromAgent(owner, conv, agent.id);
     expect(older.proposal).toMatchObject({ id: firstId, status: "superseded", persona: "第一版设定。" });
     expect(newer.proposal).toMatchObject({ status: "open", persona: "第二版设定。" });
@@ -405,7 +412,7 @@ describe("confirming and discarding", () => {
   it("confirming sets the persona, intro and field, raises the version, and the next reply is given the new persona", async () => {
     const { owner, agent, conv } = await owned("cora", { persona: "" });
     const s = await connect(app, owner);
-    await answered(owner, conv, `<af-intro>日程助手</af-intro><af-field>日程</af-field>${block(NEW_PERSONA)}`);
+    await answered(owner, conv, `${SAID}<af-intro>日程助手</af-intro><af-field>日程</af-field>${block(NEW_PERSONA)}`);
     // An Agent without a persona is interviewing its owner: its prompt says how to propose.
     const [onboarding] = callsHere();
     expect(onboarding!.system).toContain("<af-persona>");
@@ -430,7 +437,7 @@ describe("confirming and discarding", () => {
 
   it("the owner may edit before confirming; what they leave out comes from the proposal, under the rules of an edit", async () => {
     const { owner, agent, conv } = await owned("edith", { intro: "旧简介", field: "旧领域" });
-    await answered(owner, conv, `<af-intro>新简介</af-intro>${block(NEW_PERSONA)}`);
+    await answered(owner, conv, `${SAID}<af-intro>新简介</af-intro>${block(NEW_PERSONA)}`);
     const { id } = (await lastFromAgent(owner, conv, agent.id)).proposal;
     const edits = [{ persona: "" }, { persona: " " }, { persona: "长".repeat(20_001) }, { intro: "介".repeat(41) }, { field: "x\ny" }, { persona: "a\u0000b" }];
     for (const bad of edits) {
@@ -443,7 +450,7 @@ describe("confirming and discarding", () => {
 
   it("a proposal that does not change the persona text still raises the version when confirmed", async () => {
     const { owner, agent, conv } = await owned("same");
-    await answered(owner, conv, block(PERSONA));
+    await answered(owner, conv, said(PERSONA));
     const { id } = (await lastFromAgent(owner, conv, agent.id)).proposal;
     expect((await confirm(owner, agent.id, id)).json).toMatchObject({ persona: PERSONA, personaVersion: 2 });
   });
@@ -451,7 +458,7 @@ describe("confirming and discarding", () => {
   it("discarding leaves the Agent as it was, is idempotent, and a discarded proposal cannot be confirmed", async () => {
     const { owner, agent, conv } = await owned("dora");
     const s = await connect(app, owner);
-    await answered(owner, conv, block(NEW_PERSONA));
+    await answered(owner, conv, said(NEW_PERSONA));
     const { id } = (await lastFromAgent(owner, conv, agent.id)).proposal;
     const before = (await s.waitFor(isRun(conv, "done"))) + 1;
     expect(await discard(owner, agent.id, id)).toEqual({ status: 200, json: { ok: true } });
@@ -464,7 +471,7 @@ describe("confirming and discarding", () => {
 
   it("after the persona is edited by hand, the proposal is stale: confirming is 409 and the manual text stays", async () => {
     const { owner, agent, conv } = await owned("manual");
-    await answered(owner, conv, block(NEW_PERSONA));
+    await answered(owner, conv, said(NEW_PERSONA));
     const { id } = (await lastFromAgent(owner, conv, agent.id)).proposal;
     expect((await api(app, owner, "PATCH", `/api/agents/${agent.id}`, { persona: "我亲手写的设定。" })).status).toBe(200);
     // Shown as stale at once; stored so once a confirmation runs into it.
@@ -478,7 +485,7 @@ describe("confirming and discarding", () => {
 
   it("a stale proposal is refused by discard too, and an edit that keeps the persona does not make it stale", async () => {
     const { owner, agent, conv } = await owned("keep");
-    await answered(owner, conv, block(NEW_PERSONA));
+    await answered(owner, conv, said(NEW_PERSONA));
     const { id } = (await lastFromAgent(owner, conv, agent.id)).proposal;
     expect((await api(app, owner, "PATCH", `/api/agents/${agent.id}`, { intro: "改了简介", persona: PERSONA })).status).toBe(200);
     expect((await lastFromAgent(owner, conv, agent.id)).proposal.status).toBe("open");
@@ -487,13 +494,13 @@ describe("confirming and discarding", () => {
 
   it("a proposal made before a pause can be confirmed while paused; once the Agent is deleted it is 409 agent_deleted", async () => {
     const { owner, agent, conv } = await owned("paula");
-    await answered(owner, conv, block("第一版。"));
+    await answered(owner, conv, said("第一版。"));
     const firstId = (await lastFromAgent(owner, conv, agent.id)).proposal.id;
     expect((await api(app, owner, "POST", `/api/agents/${agent.id}/pause`)).status).toBe(200);
     expect((await confirm(owner, agent.id, firstId)).json).toMatchObject({ persona: "第一版。", paused: true });
 
     const other = await owned("della");
-    await answered(other.owner, other.conv, block("不会生效。"));
+    await answered(other.owner, other.conv, said("不会生效。"));
     const doomed = (await lastFromAgent(other.owner, other.conv, other.agent.id)).proposal.id;
     expect((await api(app, other.owner, "DELETE", `/api/agents/${other.agent.id}`)).status).toBe(200);
     expect(await confirm(other.owner, other.agent.id, doomed)).toEqual({ status: 409, json: { error: "agent_deleted" } });
@@ -555,6 +562,58 @@ describe("drafting a persona", () => {
     expect(res.json.persona).toBe("字".repeat(20_000));
     const data = callsHere()[0]!.messages[0]!.parts[0]!;
     expect(data.type === "text" && data.text).toContain(JSON.stringify({ 名称: "长篇", 简介: "", 擅长领域: "" }));
+  });
+
+  it("carries how the owner wants to be addressed as data (only when given), and never the model it is written with", async () => {
+    const owner = await signUp(app, "addressed");
+    gateway.reply("你是小橘，叫主人“阿星”。");
+    expect((await draft(owner, { name: "小橘", ownerAppellation: " 阿星 ", model: FAST })).status).toBe(200);
+    const [call] = callsHere();
+    // The appellation is data in the owner's turn, trimmed as on creation; never in the instruction.
+    expect(call!.system).not.toContain("阿星");
+    const data = call!.messages[0]!.parts[0]!;
+    const text = data.type === "text" ? data.text : "";
+    expect(text).toContain(JSON.stringify({ 名称: "小橘", 简介: "", 擅长领域: "", 对主人的称呼: "阿星" }));
+    // The model chosen only writes the draft: neither its id nor the model it calls is anywhere in what it is given.
+    for (const word of ["fast", "fast-1"]) {
+      expect(text).not.toContain(word);
+      expect(call!.system).not.toContain(word);
+    }
+    expect(draftData({ name: "小橘", intro: "", field: "", ownerAppellation: null, model: FAST } as Parameters<typeof draftData>[0])).toBe(
+      `资料（JSON）：\n${JSON.stringify({ 名称: "小橘", 简介: "", 擅长领域: "" })}`,
+    );
+
+    // Its rule is the one of an Agent's ownerAppellation on creation: one line of 1 to 20 characters …
+    const bad = { status: 400, json: { error: "invalid_request" } };
+    expect(await draft(owner, { name: "x", ownerAppellation: "称".repeat(21), model: FAST })).toEqual(bad);
+    expect(await draft(owner, { name: "x", ownerAppellation: "", model: FAST })).toEqual(bad);
+    expect(await draft(owner, { name: "x", ownerAppellation: "阿\n星", model: FAST })).toEqual(bad);
+    expect(callsHere()).toHaveLength(1);
+  });
+
+  it("ownerAppellation null is taken as on creation: the same as not saying it (nothing of it in what the model is given)", async () => {
+    const owner = await signUp(app, "nulladdress");
+    gateway.reply("你是小橘。");
+    expect(await draft(owner, { name: "小橘", ownerAppellation: null, model: FAST })).toEqual({ status: 200, json: { persona: "你是小橘。" } });
+    const data = callsHere()[0]!.messages[0]!.parts[0]!;
+    const text = data.type === "text" ? data.text : "";
+    expect(text).toBe(`资料（JSON）：\n${JSON.stringify({ 名称: "小橘", 简介: "", 擅长领域: "" })}`);
+    // Creation takes the same body key the same way.
+    const created = await api(app, owner, "POST", "/api/agents", { namePart: "xiaoju", name: "小橘", ownerAppellation: null, model: FAST });
+    expect(created.status).toBe(201);
+    expect(created.json.ownerAppellation).toBeNull();
+  });
+
+  it("the instruction says what an Agent can do today, only when its model takes tools; worded for creating and editing alike", () => {
+    expect(DRAFT_INSTRUCTION).not.toContain("没有任何工具");
+    expect(DRAFT_INSTRUCTION).not.toContain("不能上网");
+    expect(DRAFT_INSTRUCTION).toContain("模型支持工具时，它能查找聊天记录、读会话里发给它的文本文件；主人打开联网搜索时还能上网搜索。");
+    expect(DRAFT_INSTRUCTION).toContain("它不能运行程序，也不能改动文件");
+    expect(DRAFT_INSTRUCTION).toContain("不授予任何权限");
+    expect(DRAFT_INSTRUCTION).toContain("对主人的称呼");
+    // The edit form drafts too: nothing says the Agent is only being created.
+    expect(DRAFT_INSTRUCTION).not.toContain("创建");
+    expect(DRAFT_INSTRUCTION).toContain("主人正在为一个个人 Agent 编写人格设定");
   });
 
   it("takes the model as Agent creation does, and fails with the codes a reply fails with", async () => {

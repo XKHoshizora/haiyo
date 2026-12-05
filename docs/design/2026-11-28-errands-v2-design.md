@@ -67,7 +67,7 @@ The product already accepts wider versions of each weakened point: a tooled run 
   - *bare*: A's own Agents; and an Agent **with history** — X holds an S with it in which an errand reached `open`, or A has written in A's own social conversation with it;
   - *with its owner's display name or handle also typed*: an Agent of A's friend, or one A or X has a live row with. Friendship or a fresh row alone never suffices for a bare name;
   - a group co-member: handle only.
-- An Agent whose name, or whose owner's name, was **given or changed** in the last 7 days: handle only (new column `principals.name_changed_at`, back-filled from `created_at`, set by default at creation and at the three places a display name is written; the precedent is `handle_changed_at`, principals/store.ts:71). A's own Agents are never quarantined.
+- ~~An Agent whose name, or whose owner's name, was **given or changed** in the last 7 days: handle only (new column `principals.name_changed_at`, back-filled from `created_at`, set by default at creation and at the three places a display name is written; the precedent is `handle_changed_at`, principals/store.ts:71). A's own Agents are never quarantined.~~ **Removed 2026-12-05** (the owner's rule: a rule the user cannot know of must not stop him — a friend's Agent was "not recognised" right after a rename). A name given or changed lately matches as any other; `principals.name_changed_at` stays, read by the notes pass's `renamed` (§3.2).
 - **Strong or weak**: a handle, a name with its owner's name, or A's own Agent is a *strong* resolution; a bare name of another owner's Agent is *weak* and releases no vault note unasked (§3.2).
 
 **Outcome**: exactly one → the target, fixed on the row. More than one, of any kind → `ambiguous` (the tool lists handles only, as material). None → if a bare name matched only an Agent without history, the state is `whose` (X asks 「是小林的 yyy 吗」 in its own words; A's answer names the owner and the two turns resolve together); otherwise the previous turn is read too **only if** X's previous reply ended in an `ambiguous`, `whose` or `not_named` refusal; otherwise, **continuation**: exactly one open thread of X whose latest report is the message A's turn directly follows (no owner message between) or replies to (`replyToSeq`) → that thread; else `not_named`.
@@ -245,7 +245,7 @@ A pays: the opening and extension runs, X's steps and searches, X's reports. B's
 | Report: X's output, Y's end report; interim reports a side a thread; late reports after `done` | 600, 300 tokens; 3 (the final not counted); 2 |
 | 撤回 window (cross-owner opening) | 10 s |
 | Errand pushes to one phone | 1 per 10 min |
-| Name quarantine (given or changed) | 7 days |
+| Name quarantine (given or changed) | ~~7 days~~ removed 2026-12-05 |
 | `reveals`: items checked at most (ranked, the rest unchecked); the tie's rarity | 300; a run in ≤ 2 of A's notes |
 | `unjudgedVault` (vault notes the site judge has never read) | `send` (default) / `exclude` |
 

@@ -106,6 +106,8 @@ export const wireRunSchema = z.object({
   retryable: z.boolean(),
   retryableUntil: z.string().optional(),
   resetsAt: z.string().optional(),
+  /** A new Agent's first reply (`agent_runs.greets`): the chat says it is being greeted (owner, 2026-12-04). Absent on any other run. */
+  greets: z.literal(true).optional(),
 });
 export type WireRun = z.infer<typeof wireRunSchema>;
 
@@ -122,20 +124,24 @@ export interface RunRow {
   tellable?: boolean | null;
   /** With `tellable` true: the moment it stops (its whisper is a day old), for the wire's `retryableUntil`. */
   tellable_until?: Date | null;
+  /** A new Agent's first reply (`agent_runs.greets`); absent: not read (as false). */
+  greets?: boolean;
 }
 
 /** Columns of `agent_runs r` in the shape of `RunRow`. */
-export const RUN_COLUMNS = "r.id, r.status, r.error, r.resets_at, r.dismissed_at";
+export const RUN_COLUMNS = "r.id, r.status, r.error, r.resets_at, r.dismissed_at, r.greets";
 
 /**
  * `retryable`: by its one rule (`retryable`, with the Agent's model as `modelUsable` says, where known), never for a run
  * that did not fail — nor for a told reply whose whisper may not be told again (`tellable` false: declined, expired, a day
  * old, told; its retry would be refused `stale_whisper`); `retryableUntil`, for a told reply offered it, the moment that
  * stops (its whisper is a day old: fix round 3), so its owner's screen stops offering it then on its own. `resetsAt` only
- * for `no_quota` on a free-tier model.
+ * for `no_quota` on a free-tier model. `greets` only for a new Agent's first reply (owner, 2026-12-04): the chat shows it is being
+ * greeted, and a set-up greeting that failed is never offered 重试 (`retryRun` takes no greeting) — its owner's next message starts the
+ * set-up, which the failed line says.
  */
 export function toWireRun(r: RunRow, modelUsable?: boolean): WireRun {
-  const offered = retryable(r, modelUsable) && r.tellable !== false;
+  const offered = retryable(r, modelUsable) && r.tellable !== false && r.greets !== true;
   return {
     id: r.id,
     status: r.status,
@@ -143,6 +149,7 @@ export function toWireRun(r: RunRow, modelUsable?: boolean): WireRun {
     retryable: offered,
     ...(offered && r.tellable === true && r.tellable_until ? { retryableUntil: r.tellable_until.toISOString() } : {}),
     ...(r.error === "no_quota" && r.resets_at ? { resetsAt: r.resets_at.toISOString() } : {}),
+    ...(r.greets === true ? { greets: true as const } : {}),
   };
 }
 
@@ -184,7 +191,7 @@ export async function runSitePlace(q: Queryable, conversationId: string): Promis
  */
 type StayAlias = "m" | "am";
 const latestInStay = (m: StayAlias): string =>
-  `lateral (select x.id, x.status, x.error, x.resets_at, x.dismissed_at, x.lane from agent_runs x
+  `lateral (select x.id, x.status, x.error, x.resets_at, x.dismissed_at, x.greets, x.lane from agent_runs x
              where x.agent_id = ${m}.principal_id and x.conversation_id = ${m}.conversation_id and x.purpose = 'reply'
                and x.errand_report is null
                and x.covers_seq > ${m}.joined_seq
@@ -1036,7 +1043,7 @@ async function pairsOf(t: Tx, agentIds: readonly string[], conversationId: strin
   const { rows } = await t.query<{ id: string; agent_id: string; foldable: boolean; lane: Lane; caller_id: string | null }>(
     `select r.id, r.agent_id, r.lane, r.caller_id,
             (r.status = 'queued' and r.held_back_by is null and r.retry_of is null and not r.owner_retry and r.whisper_id is null and not r.greets
-             and r.lane <> 'proactive' and r.errand_id is null) as foldable
+             and not r.confirms and r.lane <> 'proactive' and r.errand_id is null) as foldable
        from agent_runs r where r.agent_id = any($1::uuid[]) and r.conversation_id = $2 and r.status in ('queued', 'running')
       order by r.id for update of r`,
     [[...agentIds], conversationId],
@@ -1900,10 +1907,11 @@ export async function maybeTrigger(t: Tx, lock: WriteLock, message: StoredMessag
   const caller = callerOf(agent.ownerId, message.senderId);
   const askers = [message.senderId];
   // A new Agent's greeting still queued gives way: it answers no message, so the owner's gets an ordinary reply (whose
-  // failure is shown, with 重试) — never folded into a greeting that ends quietly.
+  // failure is shown, with 重试) — never folded into a greeting that ends quietly. So does a proposal's confirmation
+  // (`confirms`, conversation.ts `queueConfirmation`): the owner has moved on.
   const greeting = await t.query<RunRow>(
     `update agent_runs as r set status = 'cancelled', finished_at = now()
-      where r.agent_id = $1 and r.conversation_id = $2 and r.status = 'queued' and r.greets returning ${RUN_COLUMNS}`,
+      where r.agent_id = $1 and r.conversation_id = $2 and r.status = 'queued' and (r.greets or r.confirms) returning ${RUN_COLUMNS}`,
     [agent.id, conversationId],
   );
   const gaveWay: Announced[] = greeting.rows.map((r) => ({ ownerId: agent.ownerId, conversationId, run: toWireRun(r) }));
@@ -2203,13 +2211,14 @@ export async function scheduleAutoRetry(
     covers: string | null;
     whisper_id: string | null;
     greets: boolean;
+    confirms: boolean;
     owner_retry: boolean;
     auto_attempt: number;
     original: string;
     original_at: Date;
     errand: boolean;
   }>(
-    `select r.purpose, r.lane, r.caller_id, r.triggered_by, r.asker_ids, r.covers_seq::text as covers, r.whisper_id, r.greets, r.owner_retry, r.auto_attempt,
+    `select r.purpose, r.lane, r.caller_id, r.triggered_by, r.asker_ids, r.covers_seq::text as covers, r.whisper_id, r.greets, r.confirms, r.owner_retry, r.auto_attempt,
             coalesce(r.retry_of, r.id) as original, coalesce(o.created_at, r.created_at) as original_at, r.errand_id is not null as errand
        from agent_runs r left join agent_runs o on o.id = r.retry_of
       where r.id = $1 and r.agent_id = $2 and r.conversation_id = $3`,
@@ -2217,7 +2226,7 @@ export async function scheduleAutoRetry(
   );
   const run = rows[0];
   // (A run that serves an errand is never retried so: its turn is queued again by the errands' own rule, once — errands/engine.ts.)
-  if (!run || run.purpose !== "reply" || run.lane === "proactive" || run.whisper_id !== null || run.greets || run.owner_retry || run.errand) return null;
+  if (!run || run.purpose !== "reply" || run.lane === "proactive" || run.whisper_id !== null || run.greets || run.confirms || run.owner_retry || run.errand) return null;
   const attempt = run.auto_attempt + 1;
   if (attempt > delays.length) return { gaveUp: "attempts" };
   const notBefore = new Date(now.getTime() + delays[attempt - 1]!);

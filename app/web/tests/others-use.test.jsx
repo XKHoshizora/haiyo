@@ -569,7 +569,7 @@ describe("people on the page: links to their profile only while Agent social is 
     expect(within(list).getByRole("link", { name: "小美" }).getAttribute("href")).toBe(`/contacts/${MEI.id}`);
     expect(list.textContent).toMatch(/@mei · (\d+年)?\d+月\d+日停止/);
     expect(inMain().queryAllByRole("button").map((b) => b.textContent)).not.toContain("恢复往来");
-    expect(mainText()).toContain("停止往来后，你们各自的 Agent 都不再回应对方。想恢复，点名字进入对方的资料页。恢复往来后，之前的对话不会自动恢复；想再聊，需要重新添加对方的 Agent，并等对方同意。");
+    expect(mainText()).toContain("停止往来后，你们各自的 Agent 都不再回应对方。想恢复，点名字进入对方的资料页。恢复往来后，之前的对话不会自动恢复；想再聊，需要重新添加对方的 Agent，可能需要对方同意。");
   });
 
   it("with the switch off and nobody stopped there is no stopped section; with it on and nobody stopped it says so", async () => {

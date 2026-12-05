@@ -21,6 +21,13 @@ import { blockedEitherWay } from "./relations.ts";
 //      their Agent.
 // The switch off refuses only social (D3): a group runs as it always did unless the Agent is deleted or disabled.
 
+/**
+ * A new Agent's 「谁可以添加<Agent 名>」 (the owner's decision, 2026-12-05): 「我的好友可以直接添加」 — `contacts` with no picks. Every friend of
+ * the owner is let in directly; anyone else asks (agent-contacts.ts `addContact`). `createAgent` writes it; migration 083 made it the
+ * column's default too, so the two agree.
+ */
+export const DEFAULT_CONTACT_POLICY = "contacts" as const;
+
 export type Reach = "ok" | "gone" | "blocked" | "barred" | "no_access";
 export type ReachWhere = "group" | "social";
 

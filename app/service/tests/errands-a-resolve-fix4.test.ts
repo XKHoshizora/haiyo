@@ -24,7 +24,6 @@ function agent(id: string, name: string, part: string, owner: Owner, flags: Part
     own: owner.ownerId === "A",
     discX: true,
     only: true,
-    fresh: false,
     friend: false,
     rowLive: false,
     history: false,

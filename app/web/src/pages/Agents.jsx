@@ -137,6 +137,32 @@ export function AgentsList() {
   useEffect(() => {
     if (unloaded) actions.loadAgents();
   }, []);
+  const row = (a) => (
+    <li key={a.id}>
+      <button
+        type="button"
+        className={`row ${nav.agentId === a.id && nav.agentView !== "create" ? "active" : ""}${a.deleted ? " quiet" : ""}`}
+        onClick={() => dispatch({ type: "nav", patch: { agentId: a.id, agentView: "detail", pane: "main" } })}
+      >
+        <Avatar id={a.id} size={48} />
+        <span className="row-body">
+          <span className="row-top">
+            <span className="row-name">{a.name}</span>
+            <StatusTag agent={a} />
+          </span>
+          <span className="row-sub">
+            <span className="row-preview">{a.loaded ? (
+                <>
+                  {`${a.field || "未填写擅长领域"} · `}
+                  <LabLogo lab={modelLab(state, a.model)} size={16} />
+                  {modelLabel(state, a.model) ?? "未选择模型"}
+                </>
+              ) : "正在读取…"}</span>
+          </span>
+        </span>
+      </button>
+    </li>
+  );
   return (
     <>
       <ListHeader
@@ -152,41 +178,18 @@ export function AgentsList() {
       {othersStateOf(use) === "reached" && <p className="list-note others-reached" role="status">{OTHERS_STATES.reached}</p>}
       <p className="list-note">这里只列出你拥有的 Agent。</p>
       <ul className="rows agent-rows">
-        {[...live, ...(goneOpen ? gone : [])].map((a) => (
-          <li key={a.id}>
-            <button
-              type="button"
-              className={`row ${nav.agentId === a.id && nav.agentView !== "create" ? "active" : ""}${a.deleted ? " quiet" : ""}`}
-              onClick={() => dispatch({ type: "nav", patch: { agentId: a.id, agentView: "detail", pane: "main" } })}
-            >
-              <Avatar id={a.id} size={48} />
-              <span className="row-body">
-                <span className="row-top">
-                  <span className="row-name">{a.name}</span>
-                  <StatusTag agent={a} />
-                </span>
-                <span className="row-sub">
-                  <span className="row-preview">{a.loaded ? (
-                      <>
-                        {`${a.field || "未填写擅长领域"} · `}
-                        <LabLogo lab={modelLab(state, a.model)} size={16} />
-                        {modelLabel(state, a.model) ?? "未选择模型"}
-                      </>
-                    ) : "正在读取…"}</span>
-                </span>
-              </span>
-            </button>
-          </li>
-        ))}
+        {live.map(row)}
         {agents.length === 0 && !state.loaded && <LoadingRow />}
         {live.length === 0 && state.loaded && <li className="rows-empty">还没有 Agent，点右上角的“+”创建一个</li>}
+        {/* The entry stays where it is: the deleted Agents open below it (so it never moves away from the press, and keeps the focus). */}
         {gone.length > 0 && (
-          <li>
+          <li key="gone-toggle">
             <button type="button" className="row-more" aria-expanded={goneOpen} onClick={() => setShowGone(!goneOpen)}>
               已删除（{gone.length}）
             </button>
           </li>
         )}
+        {goneOpen && gone.map(row)}
       </ul>
     </>
   );
@@ -401,7 +404,7 @@ function AgentDetail({ agent }) {
             )}
             {tab === "convs" && <Conversations agent={agent} />}
             {tab === "memory" && live && <AgentMemory agent={agent} />}
-            {tab === "others" && othersOn && <AgentOthersTab agent={agent} />}
+            {tab === "others" && othersOn && <AgentOthersTab key={agent.id} agent={agent} />}
           </div>
         </>
       )}

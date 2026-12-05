@@ -172,17 +172,18 @@ describe("the wire schema", () => {
       attachment: ref(1),
       replyTo: { seq: 3, visible: true as const, senderId: "p", text: "这些", kind: "file" as const, attachmentName: "file-1.png", attachmentCount: 3 },
       cites: [{ at: 0, kind: "f" as const, ref: { conversationId: "c", seq: 3, attachmentId: ref(2).id } }],
-      coverage: [{ seq: 3, n: 10, shown: 7, truncated: 0, reasons: { pdf_size: 2, read_failed: 1 } }],
+      coverage: { n: 10, shown: 7, truncated: 0, reasons: { pdf_size: 2, read_failed: 1 } },
     };
     expect(wireMessageSchema.parse(wire)).toEqual(wire);
   });
 
   it("a coverage reason outside the list is refused", () => {
-    expect(() => wireMessageSchema.parse({ ...base, text: "", coverage: [{ seq: 1, n: 2, shown: 1, truncated: 0, reasons: { nope: 1 } }] })).toThrow();
+    expect(() => wireMessageSchema.parse({ ...base, text: "", coverage: { n: 2, shown: 1, truncated: 0, reasons: { nope: 1 } } })).toThrow();
   });
 
-  it("the stored record's reasons are the eleven of §6.3", () => {
-    expect([...COVERAGE_REASONS]).toEqual(["budget", "call_bytes", "images_max", "image_size", "image_format", "no_vision", "pdf_size", "no_pdf", "text_budget", "not_text", "read_failed"]);
+  // T4 part 3, item 5: and `not_visible` — a group call's file kept from the model by the asker's line, still its sender's to count.
+  it("the stored record's reasons are the eleven of §6.3 and not_visible", () => {
+    expect([...COVERAGE_REASONS]).toEqual(["budget", "call_bytes", "images_max", "image_size", "image_format", "no_vision", "pdf_size", "no_pdf", "text_budget", "not_text", "read_failed", "not_visible"]);
   });
 
   /** A valid album wire, the one every refusal below changes in one place. */
@@ -224,21 +225,29 @@ describe("the wire schema", () => {
     expect([0, 1, 0.5, 11].map((n) => wireMessageSchema.safeParse(quote(n)).success)).toEqual([false, false, false, false]);
   });
 
-  it("wire coverage: integral, non-negative counts that add up to n (an album's size), reasons above 0", () => {
-    const ok = { seq: 3, n: 4, shown: 1, truncated: 1, reasons: { budget: 2 } };
-    expect(coverageWireSchema.safeParse([ok]).success).toBe(true);
+  // ONE summary per reply (the owner's rule at T4 part 2: the line is quiet and there is one of it): every file of the reader's
+  // messages the reply covers, summed — so n is 1 or more, with no top (a reply can cover many messages' files).
+  it("wire coverage: ONE object, not a list; integral, non-negative counts that add up to n (1 or more: a single file too, and many messages' files summed), reasons above 0", () => {
+    const ok = { n: 4, shown: 1, truncated: 1, reasons: { budget: 2 } };
+    expect(coverageWireSchema.safeParse(ok).success).toBe(true);
+    expect(coverageWireSchema.safeParse({ ...ok, n: 1, shown: 0, truncated: 0, reasons: { budget: 1 } }).success).toBe(true);
+    expect(coverageWireSchema.safeParse({ ...ok, n: 1, shown: 0, truncated: 1, reasons: {} }).success).toBe(true);
+    expect(coverageWireSchema.safeParse({ n: 203, shown: 0, truncated: 0, reasons: { budget: 203 } }).success).toBe(true);
     const bad = [
+      [ok],
       { ...ok, shown: -1, truncated: 3 },
       { ...ok, shown: 0.5, truncated: 1.5 },
       { ...ok, shown: 2 },
-      { ...ok, n: 1, shown: 0, truncated: 0, reasons: { budget: 1 } },
-      { ...ok, seq: 1.5 },
+      { ...ok, n: 0, shown: 0, truncated: 0, reasons: {} },
+      { ...ok, n: 4.5 },
       { ...ok, shown: 3, reasons: { budget: 0 } },
     ];
-    expect(bad.map((c) => coverageWireSchema.safeParse([c]).success)).toEqual(bad.map(() => false));
+    expect(bad.map((c) => coverageWireSchema.safeParse(c).success)).toEqual(bad.map(() => false));
+    // Which messages it sums is never said: no seq leaves.
+    expect(coverageWireSchema.parse({ ...ok, seq: 3 })).toEqual(ok);
   });
 
-  it("the stored record: an omitted item requires its reason; i is the 1-based place in the album, 1..n in order; counts integral", () => {
+  it("the stored record: an omitted item requires its reason; i is the 1-based place in the message, 1..n in order (n 1 to 10); counts integral", () => {
     const record: AttachmentCoverage = [{ seq: 3, senderId: "p", n: 2, items: [{ i: 1, id: "a", state: "shown" }, { i: 2, id: "b", state: "omitted", reason: "budget" }] }];
     expect(attachmentCoverageSchema.parse(record)).toEqual(record);
     // @ts-expect-error — an omitted item without its reason is not a CoverageItem
@@ -248,7 +257,9 @@ describe("the wire schema", () => {
     expect(at([{ i: 1, id: "a", state: "shown" }])).toBe(false);
     expect(at([{ i: 2, id: "b", state: "shown" }, { i: 1, id: "a", state: "shown" }])).toBe(false);
     expect(at([{ i: 0, id: "a", state: "shown" }, { i: 1, id: "b", state: "shown" }])).toBe(false);
-    expect(at([{ i: 1, id: "a", state: "shown" }], 1)).toBe(false);
+    expect(at([{ i: 1, id: "a", state: "omitted", reason: "budget" }], 1)).toBe(true);
+    expect(at([], 0)).toBe(false);
+    expect(at(Array.from({ length: 11 }, (_, k) => ({ i: k + 1, id: `f${k}`, state: "shown" })), 11)).toBe(false);
   });
 });
 

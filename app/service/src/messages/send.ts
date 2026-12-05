@@ -1,20 +1,26 @@
+import { createHash } from "node:crypto";
 import { addressRanges, checkPicked, mentionsAtSend } from "../agents/mentions.ts";
-import { claimAttachment, linkAttachment } from "../attachments/store.ts";
+import { claimAttachment, claimAttachments, linkAttachment, linkAttachments, unclaimableStates } from "../attachments/store.ts";
 import { assertCanSend, lockForWrite, VISIBLE_JOIN, type WriteLock } from "../conversations/store.ts";
 import type { Config } from "../config.ts";
 import type { Tx } from "../db.ts";
-import { AppError } from "../errors.ts";
-import { insertMessage, MESSAGE_COLUMNS, toStored, type Mention, type MessageBody, type MessageRow, type StoredMessage } from "./model.ts";
+import { AppError, attachmentUnavailable, clientTxnReused } from "../errors.ts";
+import { insertMessage, isAlbumFiles, MESSAGE_COLUMNS, toStored, type Mention, type MessageBody, type MessageRow, type StoredMessage } from "./model.ts";
 
 /** The longest text a message holds, in characters: the send schema's limit (people's messages are refused above it; an
  * Agent's reply is cut there). */
 export const MESSAGE_TEXT_MAX = 8000;
 
 export interface SendInput {
-  /** Already trimmed and validated: 0–`MESSAGE_TEXT_MAX` characters, and not empty unless `attachmentId` is given. */
+  /** Already trimmed and validated: 0–`MESSAGE_TEXT_MAX` characters, and not empty unless a file is given. */
   text?: string;
-  /** The sender's own unsent upload in this conversation; makes a `file` message with `text` as caption. */
+  /** The sender's own unsent upload in this conversation; makes a `file` message with `text` as caption (today's route, §4.1). */
   attachmentId?: string;
+  /**
+   * An album (design 2026-12-01 §4.2; the album route only, never beside `attachmentId`): 2–10 of the sender's own unsent uploads
+   * here, lower-cased and without repeats (the route's schema), in the picker's order — the order of the stored body.
+   */
+  attachmentIds?: readonly string[];
   replyToSeq?: number;
   /** The client's retry key: one message per (conversation, sender, clientTxn). */
   clientTxn: string;
@@ -28,13 +34,32 @@ export interface SendInput {
 const invalid = () => new AppError(400, "invalid_request");
 
 /**
+ * The request a `clientTxn` was first used for (design 2026-12-01 §4.3), stored with its message (`messages.client_fingerprint`):
+ * sha-256 (hex) of the canonical JSON `[text ?? "", ids, replyToSeq ?? null, [[id, start, length]…]]` — the text as parsed, the
+ * ordered ids (none, `[attachmentId]` or `attachmentIds`), the quote, and the PICKED mentions as the request gave them (not the
+ * stored list, which adds what was read as typed). The same on both send routes.
+ */
+export function sendFingerprint(input: Pick<SendInput, "text" | "attachmentId" | "attachmentIds" | "replyToSeq" | "mentions">): string {
+  const ids = input.attachmentIds ?? (input.attachmentId === undefined ? [] : [input.attachmentId]);
+  const mentions = (input.mentions ?? []).map((m) => [m.id, m.start, m.length]);
+  return createHash("sha256")
+    .update(JSON.stringify([input.text ?? "", ids, input.replyToSeq ?? null, mentions]))
+    .digest("hex");
+}
+
+/**
  * Sends as `senderId` (always the session principal). Lock order: pair lock (direct), conversation row;
- * then, all in this transaction: membership, idempotency, permission, quote visibility, the attachment
- * (claimed with its row lock), seq assignment, and linking the attachment to the new message.
+ * then, all in this transaction: membership, idempotency, permission, quote visibility, the attachment(s)
+ * (claimed with their row locks, an album's in id order), seq assignment, and linking them to the new message.
  *
  * A repeated `clientTxn` returns the stored message with `duplicate: true` and writes nothing — even if
  * sending is no longer allowed or its attachment is linked by now — provided the sender can still read
- * it; otherwise 409 `client_txn_reused`. `lock` is what the transaction holds (for the reply trigger).
+ * it and the request is the one it was stored for (`sendFingerprint`, stored with every message, held to at any switch;
+ * a message stored without one, by older code, is returned whatever the repeat carries); otherwise 409
+ * `client_txn_reused`. `lock` is what the transaction holds (for the reply trigger).
+ *
+ * An album (`attachmentIds`): every file is claimed or the send fails with nothing stored — 400 `attachment_unavailable`
+ * `{ids:[{id, state}]}` for the ids that could not be (`unclaimableStates`), and 400 if any link fails.
  *
  * Who its mentions mean is decided here, once, under the conversation's lock (Task M): the picked ones are checked
  * against the text and the current members (`checkPicked`, 400 `bad_mentions`, nothing stored), and what is typed and
@@ -49,18 +74,24 @@ export async function sendMessage(
   config: Pick<Config, "social">,
 ): Promise<{ message: StoredMessage; duplicate: boolean; lock: WriteLock }> {
   const lock = await lockForWrite(t, conversationId, senderId);
+  const fingerprint = sendFingerprint(input);
 
-  const prior = await t.query<MessageRow>(
-    `select ${MESSAGE_COLUMNS} from messages m where m.conversation_id = $1 and m.sender_id = $2 and m.client_txn = $3`,
+  const prior = await t.query<MessageRow & { client_fingerprint: string | null }>(
+    `select ${MESSAGE_COLUMNS}, m.client_fingerprint from messages m where m.conversation_id = $1 and m.sender_id = $2 and m.client_txn = $3`,
     [conversationId, senderId, input.clientTxn],
   );
   if (prior.rows[0]) {
     const readable = await t.query(`select 1 from messages m ${VISIBLE_JOIN} where m.id = $2`, [senderId, prior.rows[0].id]);
-    if (readable.rowCount === 0) throw new AppError(409, "client_txn_reused");
+    if (readable.rowCount === 0) throw clientTxnReused();
+    // §4.3: a repeat is held to its request at any switch; a row without a fingerprint (older code) keeps today's answer.
+    const stored = prior.rows[0].client_fingerprint;
+    if (stored !== null && stored !== fingerprint) throw clientTxnReused();
     return { message: toStored(prior.rows[0]), duplicate: true, lock };
   }
 
-  if (input.attachmentId === undefined && !input.text) throw invalid();
+  const album = input.attachmentIds;
+  if (input.attachmentId === undefined && album === undefined && !input.text) throw invalid();
+  if (album !== undefined && input.attachmentId !== undefined) throw invalid();
   await assertCanSend(t, lock, config);
 
   if (input.replyToSeq !== undefined) {
@@ -72,14 +103,24 @@ export async function sendMessage(
     if (quoted.rowCount === 0) throw invalid();
   }
 
-  const body: MessageBody = {};
-  if (input.text) body.text = input.text;
-  if (input.replyToSeq !== undefined) body.replyToSeq = input.replyToSeq;
+  const fields: { text?: string; replyToSeq?: number } = {};
+  if (input.text) fields.text = input.text;
+  if (input.replyToSeq !== undefined) fields.replyToSeq = input.replyToSeq;
+  let body: MessageBody = fields;
   if (input.attachmentId !== undefined) {
     // Unknown, someone else's, another conversation's and already sent all look the same.
     const attachment = await claimAttachment(t, input.attachmentId, conversationId, senderId);
     if (!attachment) throw invalid();
-    body.attachment = attachment;
+    body = { ...fields, attachment };
+  }
+  if (album !== undefined) {
+    const claimed = await claimAttachments(t, album, conversationId, senderId);
+    if (claimed.length !== album.length) {
+      const got = new Set(claimed.map((a) => a.id));
+      throw attachmentUnavailable(await unclaimableStates(t, album.filter((id) => !got.has(id)), conversationId, senderId));
+    }
+    if (!isAlbumFiles(claimed)) throw invalid(); // 2–10 files, by the route's schema
+    body = { ...fields, attachments: claimed };
   }
 
   const text = input.text ?? "";
@@ -89,7 +130,9 @@ export async function sendMessage(
   const addresses = text.includes("@") ? addressRanges(text, picked.map((m) => [m.start, m.start + m.length] as const)) : [];
   await checkPicked(t, conversationId, text, picked, addresses);
   const read = await mentionsAtSend(t, { id: conversationId, type: lock.conversation.type }, text, picked, addresses);
-  const message = await insertMessage(t, conversationId, senderId, body.attachment ? "file" : "text", body, input.clientTxn, read);
+  const isFile = body.attachment !== undefined || album !== undefined;
+  const message = await insertMessage(t, conversationId, senderId, isFile ? "file" : "text", body, input.clientTxn, read, fingerprint);
   if (body.attachment && !(await linkAttachment(t, body.attachment.id, message.id))) throw invalid();
+  if (album !== undefined && (await linkAttachments(t, album, message.id)) !== album.length) throw invalid();
   return { message, duplicate: false, lock };
 }

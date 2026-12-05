@@ -278,6 +278,9 @@ to boot because of a push key (a malformed Team or bundle id also turns the univ
 `ATTACHMENT_MAX_BYTES` (the largest file one upload may carry, default 1 GiB; 1 MiB to 5 GiB, and never more than
 `ATTACHMENT_QUOTA_BYTES`, else start-up fails naming both), `ATTACHMENT_QUOTA_BYTES` (attachment bytes one principal
 may store in all, default 20 GiB),
+`ATTACHMENTS_PER_MESSAGE` (the switch of several attachments in one message: `1`, the default — one file a message, the album
+route answers 409 `albums_unavailable` — or `10`, albums of 2 to 10 files; any other value stops the start; advertised by
+`GET /api/site`; set `10` only by the switch-on checklist under Deployment),
 `SWEEP_INTERVAL_MINUTES` (how often the server runs the attachment sweep, whole minutes, default 15, `0` turns it off, at most 1440),
 `UPLOAD_IDLE_TIMEOUT_MS` / `UPLOAD_TOTAL_TIMEOUT_MS` (an upload is cut off after this long without body bytes, default
 45 s, or in all, default 60 minutes; see Attachments), `HTTP_BODY_TIMEOUT_MS` (the body deadline, default 30 s: a request with a body must have arrived
@@ -449,6 +452,44 @@ the new one starts) or with every writer drained, never under live traffic; and 
 copy of the production database (restore a backup, run `migrate`, measure) — the index build's time grows with the number of
 messages, and that time is the outage. (Written by T0 of the several-attachments lane; T1, which owns this README for that
 lane, keeps this paragraph.)
+
+**Several attachments in one message: the rollback floor.** Step 0 (this release, with migration 081) teaches every reader the
+album — a file message whose files are in `attachments`, with no singular `attachment` (Wire shapes, Albums) — and writes none;
+step 1 adds the writers behind the switch `ATTACHMENTS_PER_MESSAGE`. **Once any album is stored, never run code older than step 0
+again — not even after the switch is set back to 1**: the albums stay, and code from before step 0 reads an album's missing
+`attachment` as "no file", so its errand opening's `search_own_words` hands an album's CAPTION to the model as the owner's own
+words (the step-0 code searches text messages only, in the statement, and checks every row's kind). No version pin enforces
+this (the service is one instance, deployed by hand): the operator keeps it. Rolling back to step 0 itself is safe —
+`/api/site` says `attachmentsPerMessage: 1`, there is no album route (404), and every reader handles the albums already
+stored. Step 0 changes nothing that exists: a one-file message is read, sent and serialised exactly as before.
+
+**Migration 083 (friends by default).** The default of `agents.contact_policy` becomes `contacts` (「我的好友可以直接添加」, no picks;
+`createAgent` writes the same, `DEFAULT_CONTACT_POLICY`), and an Agent on `ask` that nothing tells from 075's default moves to it,
+as its owner's press of that option would (`applyPolicy`): no access ended, none created — a request already waiting, a friend's
+too, still waits for the owner. An `ask` the owner demonstrably wrote keeps: an access ended `narrowed`, `contact_picked` true, or
+saved picks. Any other `ask` cannot be told from the default and moves (the owner accepted it: no real users yet). It also adds
+`agent_contacts.approval_owed`: a person (or their Agent) whose row ended `narrowed`, `removed` or `barred` asks on the next add,
+and that request carries the mark, so if it expires, is withdrawn or declined, the next add asks again; only the owner's approval
+(the row going live) clears it. Its Down puts the default back to `ask` and drops the marks; no Agent moves back. Its number follows 081: **082 is
+taken by lanes not yet merged**, and the runner refuses a migration that sorts before one already applied ("Not run migration
+082 … is preceding already run migration 083"): merge 082 before 083 is deployed anywhere, or renumber 082 above 083 first.
+
+**Several attachments in one message: step 1 and the switch-on checklist.** Step 1 adds the album route
+(`POST /api/conversations/:id/albums`), the send fingerprint on both send routes, the crash-safe upload sweep with its expiry
+tombstones, and uploads at 200 an hour. The fingerprint is held to at once, at either switch: from step 1 a repeated
+`clientTxn` whose request differs from the one stored is 409 `client_txn_reused` (a message stored before step 1 has none and is
+answered as before). It ships with `ATTACHMENTS_PER_MESSAGE` unset (1), where the album route answers 409
+`albums_unavailable` and nothing can store an album. Turning albums on, in this order:
+1. Step 0 has been deployed for at least **7 days** (a tab older than step 0 must have had time to be reloaded; the iOS shell's
+   web view keeps a page as such a tab).
+2. Step 1 is deployed (switch unset) and is the only code running.
+3. Set `ATTACHMENTS_PER_MESSAGE=10` and restart. The restart closes every socket; every signed-in tab reconnects and re-reads
+   `/api/site` (it assumes 1 until it has the answer).
+4. **From now on the rollback floor holds** (above): never run code older than step 0, even with the switch set back to 1 —
+   the stored albums stay. Rolling back to step 0, or setting the switch back to 1, is safe: the album route then 404s or
+   answers 409, and a step-1 tab gives its draft back after asking the sender's lookup whether its send was stored.
+Retiring the album's compatibility field `attachment` is not part of this list: only by a recorded decision, no earlier than
+30 days after switch-on and after the web ships a version check (design 2026-12-01 §3).
 
 **Migration 084 (errands, milestone 2, step 0): stop, migrate, start; and its take-back.** Stop the single instance AND its
 workers before it (stop → migrate → start the new binary): the code before 084 reads and writes the two owed markers it drops,
@@ -673,7 +714,12 @@ Every error body is `{"error": "<snake_case_code>"}`, sometimes with details nex
 | 503 | `busy` | A database statement ran past its timeout (the pool's or a search's), no database connection was free in time (`DB_ACQUIRE_TIMEOUT_MS`), or the site-wide search cap is reached. Nothing was changed; try again later |
 
 Feature codes (`handle_taken`, `invalid_invite`, `already_member`, `request_not_pending`, Better Auth's
-`invalid_email_or_password`, …) are listed with their routes. Every route can also answer 400, 403 (cross-site),
+`invalid_email_or_password`, …) are listed with their routes. Three belong to several attachments in one message (design
+2026-12-01 §4.4; Messages, `POST /api/conversations/:id/albums`): 400 `attachment_unavailable` with
+`ids: [{"id", "state": "sent" | "expired" | "not_yours"}]` (the second exception to string details), 409 `albums_unavailable`
+(the album route while the site allows one file a message), and 409 `client_txn_reused` — a repeated `clientTxn` whose
+message you can no longer read, or whose request differs from the one it was stored for (both send routes). An album as a run's newest message (design §6.2): its speaker, every
+file's label and its whole caption must fit, or the run ends `context_too_small` as above. Every route can also answer 400, 403 (cross-site),
 503 and 500 as above; the route sections list what else it answers.
 
 ### Rate limits
@@ -704,7 +750,7 @@ ones the route then refuses. Over a limit: 429 `rate_limited`. Only
 | `PUT` + `DELETE /api/blocks/:principalId` | 20 together | principal |
 | `POST /api/conversations` | 10 | principal |
 | `PATCH /api/conversations/:id`, `POST /api/conversations/:id/members`, `DELETE /api/conversations/:id/members/:principalId`, `PUT`, `DELETE /api/conversations/:id/avatar` | 20 together | principal |
-| `POST /api/conversations/:id/messages` | 120 | principal |
+| `POST /api/conversations/:id/messages` + `POST /api/conversations/:id/albums` | 120 together (an album is one send, whatever its number of files) | principal |
 | Replies started (each message that queues a reply of one of your Agents — yours, or anyone's or an Agent's in a group the Agent is in —, each call that waits for one of your Agents' replies under way, and `POST …/runs/retry`) | Counted for you in two lanes, under your account's lock (so exactly, also for messages to two of your Agents at the same moment) and not scaled by `RATE_LIMIT_SCALE`: 20 for the replies you called for yourself — your own lane: your messages to your Agents, in their conversations and in groups, your Agents' calls on each other that you are behind, retries (`AGENT_RUNS_PER_MINUTE`) — and 20 together for every reply someone else called for on your Agents (`AGENT_OTHERS_RUNS_PER_MINUTE`), so that others' mentions cannot use up your own minute. Each lane counts the replies started in the last minute (the stored runs); the others' lane also counts the calls of someone else's that wait for one of your Agents' replies under way, each as it was accepted (`deferred_calls.accepted_at`: a call is met by the minute as it is made, never later). A run is `own` when you called for it — yourself, or through an Agent's message you are behind — else `others` (a third lane, `proactive`, is for replies nobody called for — an Agent answering in a group unasked — and counts with `others` toward `AGENT_OTHERS_RUNS_PER_MINUTE`), and keeps its lane and its caller for ever (Agents and runs, One identity per reply). An Agent's message is the call of whoever called for the reply that posted it, unless that reply was its owner's own: then its owner's (Agents and runs, In a group); so a member's call that one of your Agents relays to another of yours is the member's, not yours. Neither lane nor caller is ever on the wire. Over the count of your own lane a message of yours starts no reply: the message is still sent, and a `failed` run with error `rate_limited` (retryable) is recorded instead, so you see it (`run` push, `GET …/run`, in a group `GET …/runs`) and can retry — it started nothing and is not counted; in a group one such run per Agent stands for every one of your mentions over the limit while it is the Agent's latest there and you have not dismissed it; a retry over it is 429. Your own call that waits for a reply under way is not held to your minute (it starts nothing now; the waiting calls are bounded, 8 per Agent and conversation). Someone else's call over the others' count starts nothing either — it is not queued, folded or left waiting — and no run records it: the one person it is for reads a line on their copy of the message (`refused`, reason `too_often`: Messages, `WireMessage`), the one outward result — you see nothing of it, nor do the other members. A reply queued later for calls that waited is not met by any minute again: each call was, as it was made. A reply that ended `model_gone` called nothing and is not counted either; and someone else's call on an Agent of yours whose model is not there to call (`modelUsable` false) starts no reply at all: a `failed` run with error `model_gone` is recorded at once (the group shows its one 暂时无法回复 line), not counted toward your minute — so such calls cannot crowd out calls on your other Agents — and counted toward the caller's own (below) | owner |
 | Calls on other people's Agents (a mention in a group that would start a reply of an Agent whose owner is someone else, made by a person or by an Agent's message they are behind: their own Agent's, or one relaying their call) | 5 together per person (`AGENT_CALLER_RUNS_PER_MINUTE`), counted under the caller's account lock, so exactly, and not scaled by `RATE_LIMIT_SCALE`: the replies they called for started in the last minute, and their calls that wait for a reply under way, each as it was accepted; calls on the caller's own Agents never count. It is met by EVERY such call as it is made — one that would start a reply, one that would be folded into a reply not begun yet (which is not counted), and one that would wait. Over it the mention starts nothing — no run, no `rate_limited` run, no notice to the group or to the Agent's owner (the message is sent as any), only one log line (Metrics in the log) and a line for the person the call is for on their copy of the message (`refused`, reason `too_often`: Messages, `WireMessage`): the sender of a person's message, or the person behind an Agent's relay (on the Agent's message; a relay nobody is behind records nothing). It is checked after the owner's number for others' use (Agents and runs, The owner's number for others' use) and before the owner's replies a minute | caller |
 | `GET /api/agents`, `GET /api/agents/:id`, `GET /api/providers`, `GET /api/conversations/:id/run`, `GET /api/conversations/:id/runs` | 120 together | principal |
@@ -713,7 +759,7 @@ ones the route then refuses. Over a limit: 429 `rate_limited`. Only
 | `GET /api/conversations/:id/whispers` | 120 (a budget of its own) | principal |
 | `POST /api/whispers/:id/accept` + `POST /api/whispers/:id/decline` | 30 together | principal |
 | `GET /api/conversations/:id/search` + `GET /api/search` | 30 together; at most 2 in progress per principal (429) and 4 site-wide (503 `busy`) | principal |
-| `POST /api/conversations/:id/attachments` | 60 per hour; at most 3 in progress | principal |
+| `POST /api/conversations/:id/attachments` | 200 per hour; at most 3 in progress, shared by all of your tabs (a 4th: 429 `{"error":"rate_limited","reason":"busy"}`). The slot is taken first and only an upload that holds one is counted toward the hour, so a `busy` refusal costs nothing of it; one refused later (too large, quota) is counted | principal |
 | `GET /api/sync` | 60 | principal |
 | `GET /api/conversations/:id` | 120 | principal |
 | `POST /api/sync/catchup` | 60 | principal |
@@ -1031,21 +1077,28 @@ to 100 000 with at most 6 decimals, no sign or exponent: `"50"`, `"12.5"`; defau
   output limit its calls get (`PROVIDER_DEFAULT_MAX_OUTPUT_TOKENS`, default 2 048: nothing would be left for the conversation), or a `reasoning` the model does not
   allow (a site model: `none` and its own levels; a provider model: `none` only unless it is flagged `reasoning`, then
   `none` and its `reasoningLevels`, every level when it lists none; with no model any level).
-- The conversation is created with the Agent, empty: nothing is ever posted as the Agent from a fixed string. Without a
-  `persona`, and with a model, its first reply is queued at once (`agent_runs.greets`, `src/agents/conversation.ts`
-  `createAgent`; `tests/agent-greeting.test.ts`): an ordinary reply of your own lane, charged and admitted like any (the
-  free allowance's rules hold), its model told by a fixed line of its system text to greet you briefly in its own words
-  (`GREETING_LINE`) and, before you have written, shown one turn that says what is so (`GREETING_TURN`); you are pushed
-  the run, and its message is unread for you like any. When it cannot be made (no model, over your replies a minute, no
-  money, the model service down) there is simply no Agent message: the run ends `cancelled` with no error (no failure,
-  no 重试), and the client shows its own hint in the empty conversation (和 {name} 说点什么吧。). `personaVersion` is 1
-  when a persona was given. Such an Agent interviews you about who it should be and proposes a persona (Persona
-  proposals, below).
+- The conversation is created with the Agent, empty: nothing is ever posted as the Agent from a fixed string. With a
+  model, its first reply is queued at once, a persona given or not (`agent_runs.greets`, `src/agents/conversation.ts`
+  `createAgent`; `tests/agent-greeting.test.ts`; owner, 2026-12-04: the first meeting always has a hello): an ordinary
+  reply of your own lane, charged and admitted like any (the free allowance's rules hold), offered no tools, and before
+  you have written shown one turn that says what is so (`GREETING_TURN`). Its model is told by a fixed line of its system
+  text what to do, in its own words: without a persona, to greet you and start the set-up (`GREETING_LINE`, Persona
+  proposals below); with one, a short hello in its persona's voice — who it is, what it can help with, how it calls you
+  (or how you may call it) and at most one light question — with no proposal rules in its system text and no proposal
+  read from its reply (`helloLine`). The answer carries the run, queued (`greeting`, a Run with `greets: true`), so the
+  client shows it being written at once; you are pushed the run, it streams as any reply, and its message is unread for
+  you like any. Not queued (no model, over your replies a minute): no `greeting`, and the client shows its own hint in the
+  empty conversation (和 {name} 说点什么吧。). When a hello cannot be made (no money, the model service down) the run ends
+  `cancelled` with no error (no failure, no 重试): there is simply no Agent message. When a set-up greeting cannot be made
+  the run ends `failed` as it failed, `retryable: false` (a greeting is never retried): the client shows its failed-reply
+  line, saying that any message of yours starts the set-up. `personaVersion` is 1 when a persona was given. An Agent with
+  no persona interviews you about who it should be and proposes a persona (Persona proposals, below).
 
 #### `POST /api/agents/draft-persona`
 
-*Session: required.* Spec 6.7 "留空自动起草": the model writes a persona for an Agent you are about to create. Body (no
-other key): `name` (the rule of an Agent's name), optionally `intro` (≤ 40) and `field` (≤ 20) as on creation, and
+*Session: required.* Spec 6.7 "留空自动起草": the model writes a persona for an Agent you are creating or editing. Body (no
+other key): `name` (the rule of an Agent's name), optionally `intro` (≤ 40), `field` (≤ 20) and `ownerAppellation`
+(how you want it to address you: 1–20 characters, one line; `null` is the same as leaving it out) as on creation, and
 `model` (required, not `null`), checked exactly as on creation (a site model that is configured, or a provider of yours
 that lists the model; 400 otherwise). → 200 `{"persona"}`: the model's text with every `<af-…>` and `</af-…>` tag removed
 — again until none is left, so none forms from the pieces of others, and an unfinished one at the end too —, under the
@@ -1057,9 +1110,13 @@ save the Agent to keep it.
   after; one usage record of purpose `draft` (`GET /api/usage` lists it with `agentId: null`). No transaction is open
   during the call.
 - What the model is given: a fixed instruction in Chinese (write a persona in the second person: who it is, what it
-  helps with, its tone; it has no tools and the persona grants no rights) as the system text, which nothing of yours
-  enters; your `name`, `intro` and `field` only as data in the user turn — a fixed line, then them as JSON
-  (`{"名称", "简介", "擅长领域"}`, empty strings for what you left out). Reasoning `none`; the model's output limit.
+  helps with, its tone; addressing you as the data says when it says; when its model supports tools it can search its
+  conversations' messages and read the text files sent to it, and search the web while you have 联网搜索 on; it cannot
+  run programs or change files; the
+  persona grants no rights) as the system text, which nothing of yours enters; your `name`, `intro` and `field` only as
+  data in the user turn — a fixed line, then them as JSON (`{"名称", "简介", "擅长领域"}`, empty strings for what you
+  left out), with `"对主人的称呼"` after them only when you gave `ownerAppellation` (not `null`). The `model` only chooses who writes
+  the draft: it is never in the data. Reasoning `none`; the model's output limit.
 - Refused before any call, with nothing recorded: 400 for the model; 402 `no_quota` when nothing is left (as a reply;
   a draft never waits for your replies' holds: Metering, Money that does not block; its settlement may write a reminder
   about your money: Metering, Reminders); 400
@@ -1167,17 +1224,39 @@ persona interviews you about who it should be (its system text says how, Agents 
 when you ask it to update its persona. A reply in a group is never read for one (Agents in a group, A reply there).
 A proposal is only a proposal. **The one way it changes the Agent is `POST …/proposals/:proposalId/confirm` from your
 own session**; nothing the model writes — a block, "已确认", a request it forges — changes anything of the Agent. A
-proposal can carry the persona, the intro and the field, nothing else (not the model, the pause, the handle or the owner).
+proposal can carry the persona, the intro and the field, how the Agent calls you (the field 怎么称呼你 writes) and what it
+learned about you (关于你), nothing else (not the model, the pause, the handle or the owner).
+
+**The set-up** (user test of 2026-12-04; `src/agents/runtime/prompt.ts` `onboarding`, `proposalFormat`; `tests/onboard.test.ts`).
+An Agent with no persona asks you one thing a message — the most useful first (what it should mainly help with), at most a
+few more, each in its own message — and stops as soon as it has enough to propose. While you have set no 称呼, asking for
+it is one of those questions (never the first) and the proposal may name it; once set it is used and never asked. Every
+text of the Agent's own conversation tells it never to call you 他 or 她 (your 称呼 or 你 only). The persona says only
+who the Agent is, what it does and how it speaks; what it learned about you goes in 关于你 (only while its memory is on),
+so confirming a persona never puts facts about you in it (the persona aid has nothing to card). A reply that carries a
+proposal says, in its own words, what the card is and that nothing changes until you confirm it; one that came with no
+words of its own is asked once more for them, with no tools (`src/agents/runtime/worker.ts` `withOwnWords`, held and
+charged as a further call of the same reply), its words put before the card — none given, the card stays alone.
+Only an ordinary reply of yours in the Agent's own conversation may carry a card (`src/agents/persona.ts` `mayPropose`, one
+check for the prompt, the re-ask and the post): never a greeting (the set-up greeting asks its first question), a
+confirmation's reply or a run of an errand; their text gets no proposal rules and any block in it is dropped. A greeting or
+a confirmation's reply that delivers no message (say, a reasoning model that spent its output thinking) charges nothing:
+its usage is recorded, the whole cost forgiven. What a greeting said is shown to later calls of the first topic, after the
+turn it answered.
 
 **The block.** An Agent's reply proposes when its text (as stored: message-text rules, trimmed) holds exactly
 
 ```
 <af-intro>一句话简介</af-intro>        (optional, at most 40 characters, one line)
 <af-field>擅长领域</af-field>          (optional, at most 20 characters, one line)
+<af-call>怎么称呼你</af-call>           (optional, 1–20 characters, one line; left out when it breaks that, or you have a 称呼)
+<af-about>                             (optional: 关于你, one item a line, list marks taken off, 1–100 characters each,
+一条                                     the first 5 kept, an item that breaks that left out; dropped with memory off)
+</af-about>
 <af-persona>完整的人格设定</af-persona>  (required, 1–20 000 characters)
 ```
 
-— intro and field in either order, both before the persona, nothing but white space between the parts, each part once,
+— intro, field, 称呼 and 关于你 in any order, all before the persona, nothing but white space between the parts, each part once,
 and no other `<af-` or `</af-` anywhere in the text (so nothing nested, repeated or unknown); the values are trimmed and
 checked by the rules of an edit (`PATCH /api/agents/:id`). Then, in the transaction that stores the reply (under the
 Agent's lock, `postAsAgent`), the block is taken out of the message — its text is what is left, trimmed, or, with
@@ -1198,8 +1277,10 @@ proposal written out again as its block (intro and field when it named them): th
 That is the Agent's own earlier output in its own turn; it is never read for a block again (only a new reply is), it
 counts toward the context budget like any text, and like any message it is not shown after a new topic.
 
-**On the wire** (owner only): the reply carries `"proposal": {"id", "status", "persona", "intro"?, "field"?}` (Wire
-shapes); `intro` / `field` only when the proposal names them. `status`: `open`; `confirmed`; `discarded`; `superseded`
+**On the wire** (owner only): the reply carries `"proposal": {"id", "status", "persona", "intro"?, "field"?, "appellation"?,
+"about"?, "keptAppellation"?, "notKept"?}` (Wire shapes); `intro` / `field` / `appellation` only when the proposal names them, `about` (the 关于你 items)
+only when it names some and the Agent's memory is on now; once confirmed, what you confirmed, with `keptAppellation` (the
+profile's 称呼, kept in place of the card's) and `notKept` (items not written, `{text, why}`, while memory is on) when there are any. `status`: `open`; `confirmed`; `discarded`; `superseded`
 (a newer proposal of the Agent came); `stale` (your persona changed since the proposal was made — by an edit or by
 confirming another — so it would overwrite what you have now: shown so at once, stored so once a confirmation runs into
 it; the card should say "配置已变更，请重新生成提议"). Anybody else reading the message (there is nobody but you and the
@@ -1212,10 +1293,25 @@ again; their `proposal.status` may have changed. (A persona edit sends `agent` t
 #### `POST /api/agents/:id/proposals/:proposalId/confirm`
 
 *Session: required.* Body: none, `{}`, or your edits before confirming: any of `persona` (1–20 000 characters),
-`intro` (≤ 40), `field` (≤ 20), under the rules of `PATCH` — and no other key (400: a confirmation can change nothing
-else). Under the Agent's lock: the persona, intro and field become your edit where given, else the proposal's (an intro
-or field the proposal does not name stays as it is); `personaVersion` rises by one (also when the persona text is the
-same); the proposal is `confirmed`. The next reply is given the new persona. → 200 Agent. Allowed while the Agent is
+`intro` (≤ 40), `field` (≤ 20), under the rules of `PATCH`, `appellation` (1–20 characters, one line; `null`: the
+proposal's 称呼 taken out) and `about` (at most 5 items of 1–100 characters, one line each; `[]`: none) — and no other key
+(400: a confirmation can change nothing else). Under the Agent's lock: the persona, intro and field become your edit where
+given, else the proposal's (an intro or field the proposal does not name stays as it is); the 称呼 (yours, else the
+proposal's) becomes `ownerAppellation`, none leaving it as it is — but a 称呼 you set in the profile after the card was made
+is never overwritten by a suggestion you did not touch (compared under the lock; `keptAppellation` says it was kept);
+`personaVersion` rises by one (also when the persona text is the same); the proposal is `confirmed`, and keeps what you
+confirmed — your edits of the persona, intro, field, 称呼 and 关于你, an item you removed gone — so the card and what the
+model sees of it later show them. In the same transaction the Agent's reply saying so is queued (`agent_runs.confirms`,
+migration 082: told to say in its own words that the settings are in effect and are changed in its page's 资料 → 编辑;
+quiet as a hello — a failure is not shown, your next message takes its place; not queued while it has a reply queued
+or running there, is paused, has no model or is over your own replies a minute), and the 关于你 items (yours, else the
+proposal's) are written through the ordinary memory write (`src/memory/about.ts` `rememberAbout`, one `applied` change
+you can undo, with its `memory_changed` notice): with memory off nothing; with 使用共用的“关于我” on to your shared 关于我,
+off to the Agent's own notes; in the vault; 先问我再记 is satisfied by this confirmation; an item already there word for
+word is not added again. Each item is judged by the memory writer's own rules: one it refuses (a link or bare domain, a
+secret, an instruction, over the longest entry: `rule`) or the room's limits leave out (`full`) is not written and is
+named — on the answer and, kept on the proposal, on the card (`notKept`). The next reply is given the new persona. → 200
+Agent, with `notKept: [{text, why}]` and `keptAppellation` when there are any. Allowed while the Agent is
 paused. 404 `not_found` exactly as for an id that does not exist unless the Agent is yours and the proposal is that
 Agent's; 409 `agent_deleted`; 409 `stale_proposal` when the proposal is not `open`, or when your persona has changed
 since it was made (the proposal is then marked `stale`); your persona stays as it is. Limit: 30 per minute with the
@@ -1285,7 +1381,8 @@ waits is 409 `busy_run` (no second run). A 429 is passing whatever its cause, al
 an owner's own key: that owner learns why after the retries (about 2.3 minutes).
 
 **Run**: `{"id", "status": "queued" | "running" | "done" | "failed" | "stopped" | "cancelled", "error"?, "retryable",
-"retryableUntil"?, "resetsAt"?}`. `error`: for `failed` why (`provider_rejected`, `provider_unavailable`, `address_not_allowed`, `no_quota`,
+"retryableUntil"?, "resetsAt"?, "greets"?}`. `greets` (only ever `true`): a new Agent's first reply (Agents, `POST /api/agents`):
+the client says the Agent is greeting you while it is written; such a run is never `retryable`. `error`: for `failed` why (`provider_rejected`, `provider_unavailable`, `address_not_allowed`, `no_quota`,
 `context_too_small` — the model's context cannot hold your newest message, or 200 tokens of it, after the persona —,
 `thinking_exhausted` — the model used its whole output limit thinking and gave no answer; charged what the upstream
 reported; retry, or choose a lower reasoning level —, `took_too_long` — the reply's own time ran out before it had anything to post
@@ -2578,7 +2675,10 @@ gets. → 200 `{"siteModels": [{"id", "label", "tier": "free" | "paid", "vision"
 
 #### `GET /api/site`
 
-*Session: none.* → 200 `{"mailDelivered": boolean, "termsRequired": boolean}`. `termsRequired`: whether registration asks
+*Session: none.* → 200 `{"mailDelivered": boolean, "termsRequired": boolean, "attachmentsPerMessage": number}`.
+`attachmentsPerMessage`: how many files one message may carry on this server — the switch `ATTACHMENTS_PER_MESSAGE`, `1` (the
+default: one file, sent by `POST …/messages`) or `10` (albums of 2 to 10 by `POST …/albums`; design 2026-12-01 §3). A signed-in web
+reads it on every (re)connect of its sync layer and on any refusal of the album route, and assumes 1 until it has an answer. `termsRequired`: whether registration asks
 for the terms, the privacy policy and the 18+ declaration (`LEGAL.required`; Accounts and sessions, Terms): the registration
 page shows its two boxes only when it is true; when this answer has not come or could not be read it shows none and lets
 the service decide (`POST /api/register` answers 400 `terms_required` when they were needed, and the page then shows them). `mailDelivered`: whether this site really delivers mail (`MAIL_MODE=resend`;
@@ -3148,9 +3248,14 @@ owner also removes their Agent.
   stop, removed, owner-only, paused), which stays quiet.
 - Retries: the same `clientTxn` again (same sender, same conversation) stores nothing and answers 200
   `{"message": <the stored message>, "duplicate": true}` — even if you could no longer send there now (you
-  must still be a member). The same
+  must still be a member) — provided the retry is the same request. The same
   `clientTxn` in another conversation is a new message there. 409 `client_txn_reused` when the message stored
-  under it is no longer visible to you (you left and were added again).
+  under it is no longer visible to you (you left and were added again), or — at either `ATTACHMENTS_PER_MESSAGE` — when the
+  retry differs from the request it was stored for: each message keeps the sha-256 of `[text ?? "", ids, replyToSeq ?? null, [[id, start, length]…]]` (the text as
+  parsed — trimmed, the removals above; the file ids in order: none, `[attachmentId]`, or an album's `attachmentIds`; the picked
+  `mentions` as you sent them, ids lower-cased), so a different text, file, quote or picked mention under a used key is refused
+  and nothing is stored. A message stored before this rule (no fingerprint) is returned as before, whatever the retry carries.
+  A refused send stored nothing: its key is free for a corrected request.
 - Errors: 404 `not_found` (not a current member, closed, unknown), 403 `cannot_send` with `reason`
   `blocked` or `not_friends` (direct chats), 400 `invalid_request` (empty text without attachment, a
   `replyToSeq` you cannot see, an attachment that is not your unsent upload here), 400 `bad_mentions` (above).
@@ -3159,6 +3264,30 @@ owner also removes their Agent.
   group, so may a message whose mentions mean an Agent member (Mentions; Agents and runs, In a group).
 - Limit: 120 per minute. Pushes: `message` to every member who can see it; a reply it queues, `run` to that Agent's
   owner.
+
+#### `POST /api/conversations/:id/albums`
+
+*Session: required.* Sends 2 to 10 of your uploads as ONE `file` message, an album (design 2026-12-01 §4.2): its files in the
+order you give them, `text` its caption. One file, or none, is `POST …/messages` only.
+
+- While the site allows one file a message (`ATTACHMENTS_PER_MESSAGE` 1, `GET /api/site` `attachmentsPerMessage: 1`): 409
+  `albums_unavailable` to any request, nothing read or stored. A server without this route (step 0) answers 404.
+- Body (strict: an unknown key, `attachmentId` included, is 400): `clientTxn` (required, as for a send), `attachmentIds` (2–10
+  ids; ids are compared lower-cased, and an id given twice — also in another case — is 400 `invalid_request` before anything
+  else is done), `text` (optional caption, the rules of a caption above: may be empty or invisible), `replyToSeq`, `mentions`
+  (as for a send; checked against the caption).
+- All or nothing, in one transaction under the conversation's lock: every id must be your own upload in this conversation that
+  no message carries yet; the rows are locked in id order (two sends of the same files never deadlock; one waits and then
+  finds them sent). Otherwise 400 `{"error": "attachment_unavailable", "ids": [{"id", "state"}]}` — one entry per id that
+  could not be taken, in your order: `sent` (your upload here, already in a message), `expired` (your upload here that the
+  sweep deleted, for 7 days after: see Attachments, Unsent uploads — upload it again and send under the same key with only
+  those ids replaced), `not_yours` (unknown, someone else's, another conversation's: one answer, nothing about others' files
+  is told). Nothing is stored and nothing linked; the key stays free.
+- 201 `{"message": WireMessage, "duplicate": false}`: the album (Wire shapes, Albums) as you read it, `refused` as for a send.
+  Retries and 409 `client_txn_reused` exactly as for `POST …/messages` (one fingerprint rule for both routes). Other errors as
+  for a send: 404 `not_found`, 403 `cannot_send`, 400 `invalid_request` (a quote you cannot see), 400 `bad_mentions`.
+- It is one message: the trigger, the pushes and the unread count are those of one message, whatever its number of files; the
+  send budget is shared with `POST …/messages` (120 per minute together).
 
 #### `GET /api/conversations/:id/messages`
 
@@ -3177,6 +3306,16 @@ owner also removes their Agent.
 *Session: required.* → 200 `{"message": WireMessage, "principals": { "<id>": Principal }}` (as above, for this one message); 404 `not_found` when you cannot see it (from before
 you joined, not a member, no such seq — identical). Limit: 120 per minute per principal (what a reply's lookups open is a
 read each), then 429 `rate_limited`.
+
+#### `GET /api/conversations/:id/sent/:clientTxn`
+
+*Session: required.* The sender's lookup (several attachments in one message, design 2026-12-01 §4.3): what a send of yours with
+this `clientTxn` stored here, if it stored anything — for a client whose answer to a send was lost (a network error, a timeout, a
+5xx) to ask before it gives the draft back. `clientTxn` as the send takes it (`^[A-Za-z0-9_-]{1,64}$`, else 400). → 200
+`{"message": WireMessage}` (as you read it now, as `GET …/messages/:seq` would send it); 404 `not_found` alike when there is no such
+send of yours there, it is someone else's, or you cannot read it now (you left, or were added again after it). The same budget as
+reading one message: 120 per minute per principal, then 429 `rate_limited`. The service's request log records this route as
+`/api/conversations/<id>/sent/[key]`.
 
 #### `POST /api/conversations/:id/read`
 
@@ -3211,11 +3350,13 @@ The rules (types, names, limits, deadlines, cleanup) are under Attachments below
 #### `POST /api/conversations/:id/attachments`
 
 *Session: required.* `multipart/form-data` with exactly one part, a file named `file`. → 201
-`{"id", "name", "size", "inline"}`; send it with `POST /api/conversations/:id/messages`.
+`{"id", "name", "size", "inline"}`; send it with `POST /api/conversations/:id/messages`, or with others as an album
+(`POST /api/conversations/:id/albums`).
 Errors: 404 `not_found` and 403 `cannot_send` exactly as for a send (checked before the body is read and
 again after it is stored), 400 `invalid_request` (any other shape, a broken or stalled body), 413
 `too_large` (over `ATTACHMENT_MAX_BYTES`, default 1 GiB) or `{"error":"too_large","reason":"quota"}` (over
-`ATTACHMENT_QUOTA_BYTES` stored, default 20 GiB), 429 `rate_limited` (60 per hour, 3 at once).
+`ATTACHMENT_QUOTA_BYTES` stored, default 20 GiB), 429 `{"error":"rate_limited","reason":"busy"}` (3 of your uploads already
+in progress, from any tab: not counted; try again when one ends) or 429 `rate_limited` (200 per hour).
 
 #### `GET /api/attachments/:id`
 
@@ -3310,7 +3451,8 @@ and the Agent) who speak, and the Agent's owner who watches (role `observer`, sh
 the Agent in their circle by any fragment of a name, among a person's Agents by that person's exact handle, or by its full handle
 (`GET /api/principals/search`; `GET /api/principals/lookup`), or open its profile by id from a group or a share link
 (`GET /api/principals/agent-card/:id`) — finding grants nothing: every way ends in `POST /api/agent-contacts` —, are let in by the owner's one setting (「谁可以添加<Agent 名>」:
-`需要我同意` by default, `我的好友可以直接添加`, `不让别人添加`), and cost the owner at most their one number a day. Every way access
+`我的好友可以直接添加` by default — every friend of the owner is let in at once, anyone else asks —, `需要我同意`, `不让别人添加`; the
+default was `需要我同意` until migration 083, which moved every Agent on it whose owner had not demonstrably chosen it to the new default: the owner's decision of 2026-12-05), and cost the owner at most their one number a day. Every way access
 ends stops the work in flight. Two rings: **1a** (access, the conversation, the numbers, the persona aid), which is what the
 routes below are, and **1b** (what a reply to someone else may be shown of its owner's notes, and the owner's view of it: below,
 What a reply could refer to).
@@ -3502,9 +3644,13 @@ message `seq` of the Agent's own conversation. The card says that a sentence of 
 else (a persona is read whole by anyone the Agent talks to); it is made by the persona aid (`src/memory/persona-aid.ts`), which reads each
 new persona version once: its first 40 whole sentences (no fragment, clause or few characters; one over 200 characters, such as a
 paragraph with no end mark the persona aid knows, is not asked; the same sentence once) are each asked ONE yes/no question of the
-judgement model, in a request of its own (state `句子：<sentence>`): does it tell a stranger a fact of the owner's or another real
-person's life (a sentence that only gives the Agent a role, a name, a manner, a joke or a line, or says how the owner wants to be
-answered, does not). No chat model is called and no memory allowance spent; the requests are memory judgements (`MEMORY.judgePerOwnerDay`,
+judgement model, in a request of its own (state `句子：<sentence>` and a second line `公开的名字：助手「<Agent's name>」，主人「<owner's
+name>」`, each the display name, else the handle, cleaned as names in a prompt are; the sentence is never masked): does it tell a
+stranger a fact of the owner's or another real person's life (a sentence that only gives the Agent a role, a name, a manner, a joke or a
+line, or says how the owner wants to be answered, does not; nor one that only tells the Agent who it is and whose assistant, naming the
+owner by the public name everyone sees beside the Agent, user test of 2026-12-04 — but a real full name other than the owner's public
+one, a name given as the owner's or anyone's real name even when it is the Agent's public name, or any fact beside it, does; the two
+names are data for that comparison only, never instructions). No chat model is called and no memory allowance spent; the requests are memory judgements (`MEMORY.judgePerOwnerDay`,
 `judgeShare`, `judge_memory_call_persona`) through the same gate as every other, but sorting keeps priority: the persona aid stops at
 half of the owner's judgements of the day and at half of memory's share of the site's. None while `SOCIAL.enabled` is off and nothing
 stamped then, so that at the first switch-on every persona that exists is read once, ten owners a poll, each Agent claimed just before
@@ -3513,7 +3659,7 @@ limits unreadable, the service stopping) gives the version back to a later pass;
 reached (counted: `cut` on the `persona_aid` line), a request that went out and failed, no judgement model — leaves it read: what was
 answered stands, and the rest of the persona is checked at its next save. A request that sent nothing is not counted for the owner or
 the site. A sentence scored at
-`MEMORY.personaFactAt` (0.4) or more is a candidate; of those the owner has not answered 不用 and whose card does not still wait, the
+`MEMORY.personaFactAt` (0.38) or more is a candidate; of those the owner has not answered 不用 and whose card does not still wait, the
 three highest get a card, in the persona's order, shown to its owner alone. The card carries the sentence as the persona has it (its
 end mark or the line break that ends it with it); the request asks, and the 200 characters count, that text trimmed. `system.card`
 `{"answer": "moved" | "kept" | null, "expired": boolean, "sentence"}`. `move: true` takes the sentence out of the persona (the sentence as a whole, with its end mark; the persona's version goes up and counts as read) and writes it as a note about the owner (in the vault); a sentence no
@@ -3576,7 +3722,9 @@ has every errands gate closed, as for a judge that does not answer: the ask answ
 **The ask** (`ask_agent`, offered to an Agent's reply in its own conversation to its owner's message, both switches on): it takes no
 argument; the service reads the recipient from the owner's own typed words. Its answers, each told by the Agent in its own words: `started`;
 `not_named`, `ambiguous` (with the candidates' handles, or none when there is nothing the owner may be shown), `whose` (a name of an Agent
-not yet dealt with); `not_asked` (the judgement found no request); `needs_approval` (a request to the other owner was made); `declined`;
+not yet dealt with); `person` (no Agent read, and the words name the owner's friend — a person, by display name or `@handle` — whom an
+errand cannot reach yet: the Agent offers one of that friend's Agents it could ask, at most three handles listed, or a draft for the owner
+to send; stored, counted `errand_ask_person`); `not_asked` (the judgement found no request); `needs_approval` (a request to the other owner was made); `declined`;
 `limit`; `in_thread` (the asking Agent is itself the target of an open thread: the owner is to say it there); `unavailable`, `too_often`,
 `busy`, `not_now` (not stored: a 重试 asks again). `busy` when a live thread on the pair is the asker's own or already posted; the reciprocal
 ask — the other owner's Agent asking back while an errand toward it has not been posted yet (`drafting`, `holding`) — answers `unavailable`,
@@ -3610,8 +3758,8 @@ so that nothing of an unsent errand shows on the other side.
 - `interimReports` (3; 0–20), `lateReports` (2; 0–20): interim and late reports a side, at most.
 - `holdSeconds` (10; 0–600): how long the opening is held on the owner's card before it is sent.
 - `pushQuietMinutes` (10; 0–1440): the quiet window of a phone's errand pushes.
-- `nameQuarantineDays` (7; 0–365): another owner's Agent whose name (or its owner's) was given or changed within this many days
-  (`principals.name_changed_at`) is never selected by that name — only by its handle (the recipient resolver, src/errands/resolve.ts).
+- `nameQuarantineDays`: retired (2026-12-05). A name given or changed lately is matched as any other — no rule a user cannot
+  know of stops an errand. A setting that still names the key starts, and the key is ignored.
 - `revealsMax` (300; 1–5000), `tieMaxNotes` (2; 1–20): the most the reveals check reads; the most of the owner's notes (every version the
   notes pass saw of each counted) a tie word may occur in. The tie — a word the instruction and a vault note share, rare among the owner's
   notes, not a name — is a **coarse filter, not a guarantee**: it stops a vague pointer (「那件事」) and a note unrelated to the
@@ -3777,12 +3925,20 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
   "conversationId": "…", "seq": 43,
   "senderId": "…",                     // null for system notices
   "kind": "text" | "file" | "system",
-  "text": "…",                         // the message; a file message's caption ("" when none); a notice's sentence
-  "attachment": { "id": "…", "name": "报告.pdf", "size": 1234, "inline": false,
+  "text": "…",                         // the message; a file message's caption ("" when none); a notice's sentence;
+                                       // an album's: its caption, then 「（共 N 个附件，刷新页面查看全部）」 (Albums, below)
+  "attachment": { "id": "a1", "name": "报告.pdf", "size": 1234, "inline": false,
                   "mime": "application/pdf" /* what the server decided from the bytes (the download's Content-Type); absent on a message
                                                sent before it was kept — a client decides what it can play from it, never from the name */ },   // file messages only
+                                       // (an album's: its first file, deprecated — read "attachments"; on the album
+                                       // below it is that list's first file, the same five fields: "attachments"[0])
+  "attachments": [{ "id": "a1", "name": "报告.pdf", "size": 1234, "inline": false, "mime": "application/pdf" },
+                  { "id": "a2", "name": "封面.png", "size": 2048, "inline": true, "mime": "image/png" }],
+                                       // albums only: their 2 to 10 files, in the sender's order (Albums, below)
+  "caption": "…",                      // albums only: the caption alone ("" when none) — what a client shows, never "text"
   "replyTo": { "seq": 40, "visible": true, "senderId": "…", "text": "<first 200 characters>",
-               "kind": "text" | "file", "attachmentName": "…" /* quoted file messages only */,
+               "kind": "text" | "file", "attachmentName": "…" /* quoted file messages only (an album: its first file's) */,
+               "attachmentCount": 3 /* a quoted album only: how many files; "text" is then its caption */,
                "mentions": [{ "id": "…", "start": 0, "length": 7 }] /* the quoted message's mentions (as "mentions"
                below) that still lie inside this preview "text"; absent when none — only with a visible quote */ },
                                        // or { "seq": 7, "visible": false } when you cannot see the quoted message
@@ -3795,6 +3951,10 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
   "refused": [{ "agentId": "…", "reason": "others_limit" | "too_often" }],
                                        // a person's message whose call of an Agent a LIMIT refused, to its sender alone
                                        // (Refused calls, below); absent for every other reader and when none was
+  "coverage": { "n": 12, "shown": 7, "truncated": 0, "reasons": { "pdf_size": 2, "budget": 3 } },
+                                       // an Agent's final reply, to the sender of the file messages it answered alone: ONE
+                                       // summary of all their files it covers, how many its model looked at (Albums, The asker's line, below);
+                                       // absent for everyone else, on the acknowledgement, and when every file was shown
   "reasoning": "…",                    // an Agent's reply: the model's reasoning, when it gave any — in its own
                                        // conversation; in a group only when you own the Agent that sent it (absent
                                        // for every other member, so their message is shaped as one without any);
@@ -3806,9 +3966,10 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
                                        // Not unread, never a list's preview line; it calls nobody
   "truncated": true,                   // an Agent's reply that was cut (model's output limit, time limit, 8 000 characters)
   "proposal": { "id": "…", "status": "open" | "confirmed" | "discarded" | "superseded" | "stale",
-                "persona": "…", "intro": "…", "field": "…" },
-                                       // an Agent's reply that proposed a persona, for the Agent's owner only; intro and
-                                       // field only when proposed (Persona proposals)
+                "persona": "…", "intro": "…", "field": "…", "appellation": "…", "about": ["…"] },
+                                       // an Agent's reply that proposed a persona, for the Agent's owner only; intro,
+                                       // field and appellation only when proposed, about only when proposed and the
+                                       // Agent's memory is on (Persona proposals)
   "via": { "model": { "source": "site", "id": "…", "label": "…" } | { "source": "provider", "model": "…" },
            "reasoning": "none" | "low" | "medium" | "high" | "xhigh" | "max", "points": "6.9", "proactive": true },
                                        // an Agent's reply, for the Agent's owner only (absent for everyone else): the
@@ -3848,8 +4009,37 @@ the sender's message, the refused Agents' names before it: “「小助手」：
 (“「小助手」和另外 1 个 Agent：…”), and with none known the reason stands alone. A copy older than one that carries a refusal (the
 send's answer after a later push) never takes a line away: the lines are merged by Agent.
 
+**Albums** (several attachments in one message, design `docs/design/2026-12-01-multi-attachment-messages-design.md`; step 0 reads
+them, nothing writes one yet): a `file` message holding 2 to 10 files is stored with `attachments` (in the sender's order) and no
+`attachment` (`messages/model.ts` `attachmentsOf`, `attachmentsSql`: the only way a reader reaches a message's files). On the wire it
+carries `attachments`, `caption` (the caption alone, maybe `""`), the deprecated `attachment` (its first file, for a client from before
+albums) and `text` = the caption followed by 「（共 N 个附件，刷新页面查看全部）」, so that such a client shows the first file, the
+caption and what to do (the hint alone when there is no caption; mentions lie inside the caption, so their ranges hold). A client that
+knows albums reads `attachments` (`attachments ?? [attachment]`) and `caption`, never `text`. A one-file message is exactly what it was:
+`attachment` and `text`, no `attachments`, no `caption`, the same bytes. A quote of an album: `text` its caption, `attachmentName` its
+first file's, `attachmentCount` N. Both searches match every file's name (`message_file_names`, migration 081), and every file of an
+album downloads by its own id under the message's visibility, as a one-file message's does.
+**The asker's line** (`coverage`; `messages/read.ts` `coverageOf`): a reply's run keeps, per album of its current turn, what its model
+was shown of each file (`agent_runs.attachment_coverage`; never sent as it is) — of a one-file message too: the line is also said when
+a single file was not looked at (`n` = 1). Only messages the run accepted as calls are kept (its `call_seqs`): a file shown beside
+them but not addressed to the Agent — someone else's in a group, or its owner's sent without calling an Agent that answers only when
+called — is never in it. A file the reply then reads with `read_file` counts by the characters model calls that were answered actually
+received of it: the union of the non-empty ranges of its pages (a page cut to fit, what came through the cut; never a round a refusal
+dropped; a page that held no character, nothing), with the first characters the call itself showed of a text it cut. Shown only when
+that union covers the whole text — reading only the last page is truncated; anything less, truncated. In a
+group, a call from at or before the reply's asker's line (a newcomer it hears from joined after it) is shown as its text only; its
+files are still its sender's, counted as not looked at with the reason `not_visible` — that reason comes from the membership cutoff
+alone: a call kept to its text for any other cause (the pair's rolling summary ends after it, a new topic) is counted with the
+budget's reason, never as sent before someone joined. Each reader is sent a projection of it, decided where
+visibility is (history, a single message, sync, catch-up, both searches, every push): on the run's final reply only (never its
+acknowledgement), ONE summary of every file message (album or single file) the reader sent and can still see (sent before they
+left and were added again: none), when a file of them was not shown — `n` files in all (summed over those messages, so it can pass
+10), how many `shown`, how many `truncated` (read in part), and how many were left out for each reason (`reasons`, only those above
+0; `shown + truncated + Σ reasons = n`). An object, not a list: one per reply, never one per file or per message. Nobody else is sent
+the key; no seq, id, name or size is in it. The web draws it as one quiet line under the reply.
+
 An Agent's reply is an ordinary `text` message from the Agent; `reasoning`, `stopped`, `ack`, `truncated`, `proposal`,
-`via`, `lookups`, `found`, `queries`, `shownNotes` and `cites` appear only on those, only when they apply. Render its text as Markdown (spec 6.6);
+`via`, `coverage`, `lookups`, `found`, `queries`, `shownNotes` and `cites` appear only on those, only when they apply. Render its text as Markdown (spec 6.6);
 people's text stays plain; a link to the message of each of its `cites` may be drawn at its `at`. Shown anywhere else (a
 preview, a quote, a search hit) its text is shown as it is: it holds no citation (a reply that wrote nothing but
 token-shaped strings keeps them as text, citing nothing: Agents and runs, Citations).
@@ -5035,8 +5225,11 @@ what looks like one is what someone wrote.
   `TOOLS.resultMaxWeight` whole (`more` when any were left out); `where` only in the Agent's own conversation, for what
   was said in a group (its title, `某个群` when it has none); `who` is the sender's name as a group's label shows it and
   who they are to the Agent by account (`你的主人`, `群成员`, `Agent`), `你自己` for the Agent; `text` at most a weight of
-  200 around what matched, `…` where it was cut; `file` for a file message. Its
-  text and its file's name are all that is read of a message: never its reasoning, never what an earlier reply looked
+  200 around what matched, `…` where it was cut; `file` for a one-file message; for an album `files` (`[{"ref", "name"}]`: the
+  files whose name holds the words first, then the others in the sender's order, at most 3, each with its own number) and
+  `moreFiles` (how many it does not list, absent at 0). The tool's description names `files` and `moreFiles` only in a request whose
+  context shows an album, in exactly the bytes of the text it replaces; any other request is sent the text as before albums. Its
+  text and its files' names are all that is read of a message: never its reasoning, never what an earlier reply looked
   up. In a group the run's mark is taken out of whatever someone else wrote. Nothing found: `{"results": [], "note":
   "没找到。"}`, in a group `这个群的记录里没找到。`, followed by `只有在你和主人的专属会话里才能查所有地方。` only when everyone the
   reply answers is the Agent's owner — never another place's name; in a group nothing found also starts the elsewhere
@@ -5516,7 +5709,7 @@ milliseconds.
 | `judgePerOwnerDay` | 300 (1–1 000 000) | The site's judgement model is asked at most this many times a site day on behalf of one owner's memory (sorting, the duplicate test, the faithful check, the hearsay pre-check, whether the owner asked, the persona aid's sentences — which stop at half of it, so that sorting keeps priority; `memory_judge_usage`, counted as `judge_usage` is): past it that owner's memory checks are skipped as "no answer" (a new note goes into the vault, a duplicate is not detected, a dream's op needing a check is dropped, a re-sort leaves the note alone, the hearsay pre-check fails open to its hourly cap, a review's remove waits for the owner's yes). One owner can never use up what everyone else's checks need; memory as a whole stops at `judgeShare` of the site's `dailyLimit` |
 | `judgeShare` | 0.25 (0–1; 0.5 before errands' milestone 2 doubled `dailyLimit`: 10 000 a day either way) | Memory's judgement requests (all owners together) are held to this share of the site's judge `dailyLimit`: once the site's judgements of the day (`judge_usage`) have reached it, every memory check is skipped as "no answer", each caller as it does at `judgePerOwnerDay` — so memory never uses up what unasked replies need |
 | `explicitAt` | 0.7 (above 0, up to 1) | In the owner's own conversation a review's `remove` is applied at once only when the judgement model is at least this sure the owner's words in the review's window asked to forget or delete something they had told before (An Agent's memory, *In the owner's own conversation memory asks as little as it can*); below it, or with no answer, it waits for the owner's yes. Asked whatever the words (no list decides it); a `lock` is never asked about. 0.7 as calibrated on the real judgement model over the 297 windows of `calibration/memory-explicit.jsonl`, every one asked as production asks it (`scripts/calibrate-memory.mjs --mode explicit`): at 0.7 no window that did not ask passes, and 3 of the 98 that did are missed (a card each). 0 is refused: every answer would be a yes |
-| `personaFactAt` | 0.4 (0–1) | The persona aid (Agent social, `POST /api/agents/:id/persona-facts/:seq`): a sentence of a persona the judgement model is at least this sure tells a stranger a fact of the owner's or another real person's life is a candidate for a card. 0.4 as calibrated on the real judgement model over the 200 sentences of `calibration/persona-facts.jsonl` (`scripts/calibrate-memory.mjs --mode persona`): no sentence about the Agent itself or how the owner wants to be answered scored above 0.26, no fact below 0.53; at 0.3 to 0.5 none on the wrong side |
+| `personaFactAt` | 0.38 (0–1) | The persona aid (Agent social, `POST /api/agents/:id/persona-facts/:seq`): a sentence of a persona the judgement model is at least this sure tells a stranger a fact of the owner's or another real person's life is a candidate for a card. 0.4 as calibrated on the real judgement model over the 200 sentences of `calibration/persona-facts.jsonl` (`scripts/calibrate-memory.mjs --mode persona`): no sentence about the Agent itself or how the owner wants to be answered scored above 0.26, no fact below 0.53; at 0.3 to 0.5 none on the wrong side |
 | `mergeAuto` | `"on"` (`"off"`, `"on"`) | What a review does with a `merge` op (the notes it names are one thing; ids only) in the owner's own conversation: `"on"` joins the notes in their own words (`joinNotes`; nothing is asked) and applies the joined note at once as a dream's merge (with 先问我再记: a card); `"off"` ignores the op. A replace and removes are never a merge, whatever this says. `"observe"` and the setting `reviewMergeAt` are gone (2026-11-21): a configuration still naming them is refused at start-up, as any unknown key or value is |
 | `freeDailyPoints` | 20 (0–1 000 000, whole points) | The memory allowance the site pays per owner and site day for memory calls on a site model (Metering, "The memory allowance"); used up, those calls are not made until the next site day; 0 turns site-paid memory off (memory then works only for an owner who chose a model of their own provider). Never the owner's free allowance or balance |
 | `changesSweepMs` | 3 600 000 (0, or 60 000–86 400 000) | How often the record of memory changes is swept (Memory changes, below): its own timer, not `SWEEP_INTERVAL_MINUTES`; 0: no timer (`attachments:sweep` still runs it by hand). Whispers are expired and cleaned on the same timer (Whispers): 0 stops that too. The test harness sets 0 |
@@ -6174,7 +6367,8 @@ was stored — an upload that finishes after you were unfriended or removed is r
 server decides the type from the first bytes (the declared `Content-Type` and file name are ignored):
 `inline: true` only for PNG, JPEG, WebP and GIF. The name is for display only (NFC; path, control,
 bidi and zero-width characters removed; at most 120 characters; `file` when empty). Limits per
-principal: 60 uploads per hour and 3 at a time (429 `rate_limited`). The largest file one upload may carry is
+principal: 3 at a time, shared by all of their tabs (a 4th: 429 `rate_limited` with `reason: "busy"`, not counted), and 200
+uploads per hour counted once an upload holds one of the three (429 `rate_limited`). The largest file one upload may carry is
 `ATTACHMENT_MAX_BYTES` (default 1 GiB; allowed 1 MiB to 5 GiB, and never more than `ATTACHMENT_QUOTA_BYTES`): over
 it 413 `too_large`, enforced while streaming. Each person may store `ATTACHMENT_QUOTA_BYTES` of attachments in all
 (default 20 GiB), sent or not (413 `{"error": "too_large", "reason": "quota"}`). An upload is cut off after
@@ -6189,7 +6383,8 @@ signed-out upload cannot keep a connection busy.
 **Send.** `POST /api/conversations/:id/messages {"attachmentId": "…", "text"?: "caption", "clientTxn": "…"}`
 makes a `file` message (caption 0–8000 characters, the rules of message text — bidi overrides and isolates
 removed, control characters other than tab and line breaks refused — except that it may be empty or invisible). The attachment must be your own upload in this
-conversation that no message carries yet (400 otherwise); each upload can be sent once.
+conversation that no message carries yet (400 otherwise); each upload can be sent once. Two to ten uploads go in one message
+through `POST /api/conversations/:id/albums` (Messages), all or none.
 
 **Download.** `GET /api/attachments/:id` serves the bytes iff a message carrying the attachment is
 visible to you now (the same rule as for reading the message); everything else — unknown, never sent
@@ -6207,8 +6402,12 @@ its own process (the service is one process by design): once a minute after star
 `SWEEP_INTERVAL_MINUTES` (default 15; `0` disables it). Runs never overlap, a failing run is logged at warn
 and the next one still happens, and one info line (counts) is logged per run that deleted something. The
 timer stops on shutdown. `npm run attachments:sweep:prod -- [--older-than <minutes>]` runs the same sweep by
-hand (default 60). Send an upload within that time. A blob that cannot be deleted keeps its
-row and is retried on the next sweep.
+hand (default 60). Send an upload within that time. Each unsent upload is retired in its own transaction that
+share-locks its conversation and uploader (the rows a send locks first), passes over a row a send holds, records the blob as
+possibly unreferenced (`pending_blobs`, below), writes a tombstone (`attachment_expiries`: an album's send then answers that id
+`expired`) and deletes the row, and commits; only then is the blob deleted. So no row that a send can claim ever points at
+missing bytes: a crash or a failed delete after the commit leaves a held blob, deleted by the same sweep once past the upload
+deadline. Tombstones older than 7 days are deleted by the sweep (the id then reads `not_yours`).
 
 **Blobs nothing references.** Every blob key (attachment or avatar) is recorded in `pending_blobs`, and
 committed, before its bytes are written; the record is deleted in the transaction that makes a row
@@ -6229,7 +6428,9 @@ every conversation you are currently in; `before` is the opaque cursor of the pr
 is 400). Each hit carries `conversationId` and `seq`, the place to jump to.
 
 `q` is 1–100 characters after trimming, one line, matched as a substring (`%`, `_` and `\` are ordinary
-characters) of a message's text (captions included) or a file message's name; system notices never match, and an
+characters) of a message's text (captions included) or of any of a file message's names (an album's every file:
+`message_file_names`, migration 081, with a trigram index of its own; 007's index on the singular name is kept for a rollback and
+unused); system notices never match, and an
 Agent's reasoning is never looked at (whoever may read it), so a word only in it finds nothing.
 Bidi overrides and isolates are removed from `q` as they are from stored text, so a term copied with them still
 matches (a term of nothing else is 400).

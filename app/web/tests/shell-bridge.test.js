@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The page's one client of the iOS shell's bridge (src/shell/bridge.js). The shell's README, "Bridge", is the contract.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { HELLO, installShell } from "./shell-fake.js";
+import { HELLO, PICK_HELLO, installShell, jpegBase64 } from "./shell-fake.js";
 
 let bridge;
 beforeEach(async () => {
@@ -80,6 +80,36 @@ describe("hello", () => {
     expect(shell.named("hello")).toHaveLength(3);
   });
 
+  it("a hello that times out ends as null; its answer, should it still come, is published like a fresh one (watchHello, then hello()); never over a newer one", async () => {
+    vi.useFakeTimers();
+    let answer;
+    const shell = installShell({ hello: () => new Promise((done) => (answer = done)) });
+    const heard = vi.fn();
+    bridge.watchHello(heard);
+    const first = bridge.startShell();
+    await vi.advanceTimersByTimeAsync(bridge.TIMEOUT_MS.hello);
+    await expect(first).resolves.toBeNull();
+    expect(heard).not.toHaveBeenCalled();
+    answer({ ...HELLO, build: "4" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(heard).toHaveBeenCalledTimes(1);
+    expect(heard).toHaveBeenCalledWith(expect.objectContaining({ build: "4" }));
+    await expect(bridge.hello()).resolves.toMatchObject({ build: "4" });
+    expect(shell.named("hello")).toHaveLength(1);
+    // A late answer older than a refresh that has answered does not replace it.
+    let stale;
+    shell.replies.hello = () => new Promise((done) => (stale = done));
+    const timedOut = bridge.refreshHello();
+    await vi.advanceTimersByTimeAsync(bridge.TIMEOUT_MS.hello);
+    await expect(timedOut).resolves.toBeNull();
+    shell.replies.hello = { ...HELLO, push: "denied" };
+    await expect(bridge.refreshHello()).resolves.toMatchObject({ push: "denied" });
+    stale({ ...HELLO, push: "granted" });
+    await vi.advanceTimersByTimeAsync(0);
+    await expect(bridge.hello()).resolves.toMatchObject({ push: "denied" });
+    expect(heard).toHaveBeenCalledTimes(2);
+  });
+
   it("a hello the shell refuses ends as null, once, and is not asked again", async () => {
     const shell = installShell({ hello: () => Promise.reject(new Error("forbidden")) });
     await expect(bridge.startShell()).resolves.toBeNull();
@@ -128,6 +158,206 @@ describe("request", () => {
     const quick = bridge.request("badge.set", { n: 1 }).catch((e) => e.code);
     await vi.advanceTimersByTimeAsync(bridge.TIMEOUT_MS.default + 1);
     await expect(quick).resolves.toBe("timeout");
+  });
+});
+
+describe("shellOffers", () => {
+  it("is false in a browser", async () => {
+    await bridge.startShell();
+    expect(bridge.shellOffers("photo.pick")).toBe(false);
+  });
+
+  it("is true once a hello lists the call in `calls`; false before it has answered", async () => {
+    installShell({ hello: PICK_HELLO });
+    expect(bridge.shellOffers("photo.pick")).toBe(false);
+    await bridge.startShell();
+    expect(bridge.shellOffers("photo.pick")).toBe(true);
+    expect(bridge.shellOffers("photo.save")).toBe(false);
+  });
+
+  it("an older shell's hello (no `calls`), `calls` without the name, or `calls` that is no array of strings: not offered", async () => {
+    for (const reply of [HELLO, { ...HELLO, calls: ["badge.set"] }, { ...HELLO, calls: "photo.pick" }, { ...HELLO, calls: [["photo.pick"]] }, { ...HELLO, calls: null }]) {
+      bridge.stopShell();
+      installShell({ hello: reply });
+      await bridge.startShell();
+      expect(bridge.shellOffers("photo.pick")).toBe(false);
+    }
+  });
+
+  it("`calls` with an entry that is not a string is malformed: nothing in it is believed, the name included", async () => {
+    for (const calls of [["photo.pick", null], [7, "photo.pick"], ["photo.pick", { name: "x" }], ["photo.pick", undefined]]) {
+      bridge.stopShell();
+      installShell({ hello: { ...HELLO, calls } });
+      await bridge.startShell();
+      expect(bridge.shellOffers("photo.pick")).toBe(false);
+    }
+  });
+
+  it("an invalid hello that lists it is not believed", async () => {
+    installShell({ hello: { ...PICK_HELLO, bridge: 0 } });
+    await bridge.startShell();
+    expect(bridge.shellOffers("photo.pick")).toBe(false);
+  });
+
+  it("a hello that answers after its request timed out is used; a refresh replaces it; a failed refresh keeps it", async () => {
+    vi.useFakeTimers();
+    let answer;
+    const shell = installShell({ hello: () => new Promise((done) => (answer = done)) });
+    const first = bridge.startShell();
+    await vi.advanceTimersByTimeAsync(bridge.TIMEOUT_MS.hello);
+    await expect(first).resolves.toBeNull();
+    expect(bridge.shellOffers("photo.pick")).toBe(false);
+    answer(PICK_HELLO);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(bridge.shellOffers("photo.pick")).toBe(true);
+    shell.replies.hello = () => Promise.reject("forbidden");
+    await bridge.refreshHello();
+    expect(bridge.shellOffers("photo.pick")).toBe(true);
+    shell.replies.hello = HELLO;
+    await bridge.refreshHello();
+    expect(bridge.shellOffers("photo.pick")).toBe(false);
+  });
+
+  it("is false again once the handler is gone", async () => {
+    const shell = installShell({ hello: PICK_HELLO });
+    await bridge.startShell();
+    shell.remove();
+    expect(bridge.shellOffers("photo.pick")).toBe(false);
+  });
+});
+
+describe("pickPhoto", () => {
+  const pick = async (photo, opts) => {
+    const shell = installShell({ hello: PICK_HELLO, photo });
+    await bridge.startShell();
+    return { shell, result: await bridge.pickPhoto(opts) };
+  };
+
+  it("asks with { maxPixel } (1024 unless a whole number 256–4096 is asked) and gives the photo as a JPEG File, byte for byte", async () => {
+    const { bytes, data } = jpegBase64(5000);
+    const { shell, result } = await pick({ name: "IMG_0042.JPG", type: "image/jpeg", data });
+    expect(shell.named("photo.pick")).toEqual([{ name: "photo.pick", args: { maxPixel: 1024 } }]);
+    expect(result.file).toBeInstanceOf(File);
+    expect(result.file.name).toBe("IMG_0042.JPG");
+    expect(result.file.type).toBe("image/jpeg");
+    expect(new Uint8Array(await result.file.arrayBuffer())).toEqual(bytes);
+    for (const [asked, sent] of [[2048, 2048], [256, 256], [4096, 4096], [255, 1024], [4097, 1024], [1000.5, 1024], ["2048", 1024]]) {
+      shell.calls.length = 0;
+      await bridge.pickPhoto({ maxPixel: asked });
+      expect(shell.named("photo.pick")[0].args).toEqual({ maxPixel: sent });
+    }
+  });
+
+  it.each([
+    ["missing", undefined],
+    ["empty", ""],
+    ["not a string", 42],
+    ["a path", "../../etc/x.jpg"],
+    ["a backslash", "a\\b.jpg"],
+    ["hidden", ".x.jpg"],
+    ["a control character", "a\u0000.jpg"],
+    ["another extension", "IMG_1.HEIC"],
+    ["too long", `${"a".repeat(120)}.jpg`],
+  ])("a name that is %s becomes photo.jpg", async (_, name) => {
+    const { result } = await pick({ name, type: "image/jpeg", data: jpegBase64().data });
+    expect(result.file.name).toBe("photo.jpg");
+  });
+
+  it("decodes a large photo without the platform's fromBase64 too, in steps that yield to the page", async () => {
+    const native = Uint8Array.fromBase64;
+    delete Uint8Array.fromBase64;
+    try {
+      const { bytes, data } = jpegBase64(1_500_000);
+      const steps = vi.spyOn(window, "setTimeout");
+      const { result } = await pick({ name: "big.jpg", type: "image/jpeg", data });
+      expect(new Uint8Array(await result.file.arrayBuffer())).toEqual(bytes);
+      expect(steps.mock.calls.filter(([, ms]) => ms === 0).length).toBeGreaterThan(3);
+      // Broken base64, and base64 of the wrong length, are still refused there.
+      bridge.stopShell();
+      expect((await pick({ name: "x.jpg", type: "image/jpeg", data: "/9j/4A$$" })).result).toEqual({ fallback: true });
+      bridge.stopShell();
+      expect((await pick({ name: "x.jpg", type: "image/jpeg", data: "/9j/4A==" + "AAAA" })).result).toEqual({ fallback: true });
+    } finally {
+      Uint8Array.fromBase64 = native;
+    }
+  });
+
+  it("a buffer that cannot be had (the step decoder's allocation throws) falls back: it never rejects", async () => {
+    const native = Uint8Array.fromBase64;
+    delete Uint8Array.fromBase64;
+    const { data } = jpegBase64(300_000);
+    const Real = Uint8Array;
+    vi.stubGlobal("Uint8Array", new Proxy(Real, {
+      construct(target, args) {
+        if (typeof args[0] === "number" && args[0] > 100_000) throw new RangeError("Array buffer allocation failed");
+        return Reflect.construct(target, args);
+      },
+    }));
+    try {
+      const { result } = await pick({ name: "big.jpg", type: "image/jpeg", data });
+      expect(result).toEqual({ fallback: true });
+    } finally {
+      vi.unstubAllGlobals();
+      Uint8Array.fromBase64 = native;
+    }
+  });
+
+  it("a cancel is { cancelled: true }", async () => {
+    const { result } = await pick({ cancelled: true });
+    expect(result).toEqual({ cancelled: true });
+  });
+
+  it.each([
+    ["busy", { error: "busy" }],
+    ["unreadable", { error: "unreadable" }],
+    ["an error beside a cancel", { cancelled: true, error: "busy" }],
+    ["an error beside a photo", { error: "busy", name: "a.jpg", type: "image/jpeg", data: jpegBase64().data }],
+    ["null", null],
+    ["a string", "photo"],
+    ["an array", [1]],
+    ["an empty object", {}],
+    ["cancelled that is not true", { cancelled: "yes" }],
+    ["a cancel beside a photo", { cancelled: true, name: "a.jpg", type: "image/jpeg", data: jpegBase64().data }],
+    ["a cancel beside a type", { cancelled: true, type: "image/jpeg" }],
+    ["a photo that says it is not cancelled", { cancelled: false, name: "a.jpg", type: "image/jpeg", data: jpegBase64().data }],
+    ["another type", { name: "a.png", type: "image/png", data: jpegBase64().data }],
+    ["no type", { name: "a.jpg", data: jpegBase64().data }],
+    ["no data", { name: "a.jpg", type: "image/jpeg" }],
+    ["empty data", { name: "a.jpg", type: "image/jpeg", data: "" }],
+    ["data that is no string", { name: "a.jpg", type: "image/jpeg", data: [255, 216] }],
+    ["base64 that does not decode", { name: "a.jpg", type: "image/jpeg", data: "/9j/4A$$" }],
+    ["base64 of the wrong length", { name: "a.jpg", type: "image/jpeg", data: "/9j/4AA" }],
+    ["base64 with line breaks", { name: "a.jpg", type: "image/jpeg", data: `${jpegBase64(60).data.slice(0, 40)}\n${jpegBase64(60).data.slice(40)}` }],
+    ["bytes that are not a JPEG", { name: "a.jpg", type: "image/jpeg", data: btoa("GIF89a-not-a-jpeg") }],
+  ])("a reply that is %s falls back to the file input", async (_, reply) => {
+    const { result } = await pick(reply);
+    expect(result).toEqual({ fallback: true });
+  });
+
+  it.each(["forbidden", "malformed"])("a refusal (%s) falls back", async (word) => {
+    const { result } = await pick(() => Promise.reject(new Error(word)));
+    expect(result).toEqual({ fallback: true });
+  });
+
+  it("a shell that does not know the call, and a browser, fall back", async () => {
+    const { result } = await pick(undefined);
+    expect(result).toEqual({ fallback: true });
+    bridge.stopShell();
+    delete window.webkit;
+    await expect(bridge.pickPhoto()).resolves.toEqual({ fallback: true });
+  });
+
+  it("waits while the person looks through their photos (more than the 8 s of other calls), and falls back once its own limit has passed", async () => {
+    vi.useFakeTimers();
+    const shell = installShell({ hello: PICK_HELLO, photo: () => new Promise(() => {}) });
+    await bridge.startShell();
+    let result = null;
+    bridge.pickPhoto().then((r) => (result = r));
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(result).toBeNull();
+    await vi.advanceTimersByTimeAsync(bridge.TIMEOUT_MS["photo.pick"]);
+    expect(result).toEqual({ fallback: true });
+    expect(shell.named("photo.pick")).toHaveLength(1);
   });
 });
 

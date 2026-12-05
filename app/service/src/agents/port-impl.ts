@@ -23,12 +23,13 @@ import { resolveModel, type Resolved } from "../models/resolve.ts";
 import { ASK_AGENT } from "./tools/ask.ts";
 import { toldHits, toldPassage } from "./tools/elsewhere.ts";
 import { RunRefs } from "./tools/refs.ts";
-import { CONSULT_OWNER, SEARCH_WEB, type RunScope } from "./tools/index.ts";
+import { CONSULT_OWNER, SEARCH_WEB, withAlbumWording, type RunScope } from "./tools/index.ts";
 import { KeyUnreadableError } from "../providers/crypto.ts";
 import { markToolsOff, markToolsOn } from "../providers/store.ts";
 import type { Hub } from "../sync/hub.ts";
 import { createWhisper, type WhisperBody } from "../whispers/store.ts";
 import {
+  albumNoted,
   askedByOf,
   askerLine,
   BlobStoreDown,
@@ -47,10 +48,12 @@ import {
   type Speaker,
 } from "./context.ts";
 import { maxCallsOf } from "./replay.ts";
-import { contextBudget, holdsNewest, minimalTokens, partText, type ContextEntry } from "./runtime/context.ts";
+import { addRead, contextBudget, holdsNewest, minimalTokens, partText, withReads, type ContextEntry, type FileReads } from "./runtime/context.ts";
+import { albumCoverageSchema, type AttachmentCoverage } from "../messages/model.ts";
 import { coveredSince, loadEndReport, loadExtension, loadOpening, loadReport, loadStep, pageBefore, type EndReportLoad, type OpeningLoad, type ReportLoad, type ReportRange } from "../errands/loaders.ts";
 import { FINAL_LINE, RESULT_FRAMING_BYTES } from "./runtime/loop.ts";
 import { citedFields, openingText, postAsAgent, routeBeforePost, standingAcknowledgement, turnPlaced, turnText, type AgentReply, type RoutedPost, type StepPost } from "./conversation.ts";
+import { mayPropose } from "./persona.ts";
 import { namePartCalls } from "./mentions.ts";
 import type { Reviewer } from "../memory/reviewer.ts";
 import type { ProactiveScheduler } from "./proactive/scheduler.ts";
@@ -64,6 +67,7 @@ import {
   type AgentPort,
   type Delta,
   type Estimated,
+  type FileCredit,
   type Prepared,
   type Reply,
   type RunEnd,
@@ -72,7 +76,7 @@ import {
   type Usage,
 } from "./runtime/port.ts";
 import { detectLanguage, type ReplyLanguage } from "./runtime/language.ts";
-import { cleanText, drawMark, endReportSystemText, EXTENSION_TURN, extensionSystemText, fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, newMark, NO_NOTES, openingSystemText, OWN_WORDS_RULES, passageBudget, REPORT_TURN, reportSystemText, socialSystemText, STEP_TURN, stepSystemText, systemText, systemTokens, type PromptNotes, type SystemText, type ToolsPrompt, type WebPrompt } from "./runtime/prompt.ts";
+import { cleanText, CONFIRMED_LINE, CONFIRMED_TURN, drawMark, endReportSystemText, EXTENSION_TURN, extensionSystemText, fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, helloLine, newMark, NO_NOTES, openingSystemText, OWN_WORDS_RULES, passageBudget, REPORT_TURN, reportSystemText, socialSystemText, STEP_TURN, stepSystemText, systemText, systemTokens, type PromptNotes, type SystemText, type ToolsPrompt, type WebPrompt } from "./runtime/prompt.ts";
 import { errandSearch, holdSearch as preHoldSearch, SearchRefused, type HeldSearch, type RefusedBy } from "./tools/web/hold.ts";
 import { fuseLine, WEB_NO_MONEY, WEB_QUERY_PRIVATE, WEB_UNAVAILABLE, type ErrandGuard, type WebScope } from "./tools/web/tool.ts";
 import {
@@ -365,6 +369,8 @@ interface RunState {
   told: boolean;
   /** A new Agent's first reply (`agent_runs.greets`, conversation.ts `createAgent`): told to greet its owner. */
   greets: boolean;
+  /** The reply queued as its owner confirmed a proposal (`agent_runs.confirms`, conversation.ts `queueConfirmation`): told to say the settings are in effect. */
+  confirms: boolean;
   /** Whose call it answers (`agent_runs.caller_id`): a social run's one visitor; null when not known. */
   caller_id: string | null;
   /** An automatic retry (runs.ts `scheduleAutoRetry`): the run of its original call; null for an original. */
@@ -387,7 +393,7 @@ interface RunState {
   errand_thread_seq: string | null;
 }
 const RUN_STATE =
-  "status, covers_seq::text, interrupted, lane, call_seqs::text[] as call_seqs, origin_seq::text as origin_seq, held_back_by is not null as marked, stop_asked, whisper_id is not null as told, triggered_by, caller_id, greets, retry_of, auto_attempt, progressed, " +
+  "status, covers_seq::text, interrupted, lane, call_seqs::text[] as call_seqs, origin_seq::text as origin_seq, held_back_by is not null as marked, stop_asked, whisper_id is not null as told, triggered_by, caller_id, greets, confirms, retry_of, auto_attempt, progressed, " +
   "errand_id, errand_step, errand_report, errand_turn, errand_revision, errand_thread_seq::text as errand_thread_seq, " +
   "case when auto_attempt > 0 then (select o.created_at from agent_runs o where o.id = agent_runs.retry_of) end as original_at, " +
   "coalesce((select sc.type = 'agent_social' from conversations sc where sc.id = agent_runs.conversation_id), false) as social";
@@ -416,12 +422,24 @@ function countRetry(log: Partial<Pick<FastifyBaseLogger, "info">>, retried: Auto
 }
 
 /**
- * How a run that ended `end` is recorded: as it ended — but a new Agent's greeting (`greets`) that failed is `cancelled`
- * with no error, so no failure and no 重试 is shown in a conversation where nothing was said yet: there is simply no Agent
- * message, and the client's hint invites its owner to write (principle P2: never a fixed line in its place). Settlement
- * reads the end as it was.
+ * How a run that ended `end` is recorded: as it ended — but a new Agent's hello (`greets`, a persona given: `setUp` false) or a
+ * confirmation's reply (`confirms`) that failed is `cancelled` with no error, so no failure and no 重试 is shown: there is simply no
+ * Agent message, and the client's hint invites its owner to write (principle P2: never a fixed line in its place). A set-up greeting's
+ * failure is recorded as it was (`setUp`). Settlement reads the end as it was.
  */
-const quietGreeting = (end: RunEnd, state: Pick<RunState, "greets">): RunEnd => (state.greets && end.status === "failed" ? { status: "cancelled" } : end);
+const quietGreeting = (end: RunEnd, state: Pick<RunState, "greets" | "confirms">, agent: { persona: string } | null): RunEnd =>
+  ((state.greets && !setUp(agent)) || state.confirms) && end.status === "failed" ? { status: "cancelled" } : end;
+
+/**
+ * Whether a greeting starts the set-up (no persona yet): its failure IS shown (owner, 2026-12-04) — the person who just pressed 创建 is
+ * never left with nothing: the chat's ordinary failed-reply state, which says that any message starts the set-up. A hello (a persona
+ * given) that fails stays quiet (`quietGreeting`): nothing was promised beyond the page's line, which simply goes away. Its Agent not
+ * known: quiet.
+ */
+const setUp = (agent: { persona: string } | null): boolean => agent !== null && agent.persona === "";
+
+/** A new Agent's first reply in its own conversation whose owner gave it a persona at creation: a hello (`helloLine`), not the set-up. */
+const isHello = (state: Pick<RunState, "greets">, agent: { persona: string }, place: string): boolean => state.greets && place === "own" && agent.persona !== "";
 
 
 /**
@@ -494,6 +512,19 @@ interface RunFlags {
    * (`takeOwed`, before what waited: T32). No other ordinary run looks at what is owed (ruling a; the sweep heals the rest).
    */
   asked: boolean;
+  /**
+   * The run's coverage record as `begin` stored it (`agent_runs.attachment_coverage`; design 2026-12-01 §6.3), from its admission;
+   * null when none was stored. Finalised with `filesRead` when the reply posts (`posting`).
+   */
+  coverage: AttachmentCoverage | null;
+  /**
+   * A run whose record has a file not shown: what its `read_file` calls delivered to the model (`credit`: the characters an answered
+   * model call carried, after any cut; tools/file.ts, `RunScope.creditsFiles`), by attachment id; null for every other run (its tools
+   * keep nothing).
+   */
+  filesRead: Map<string, FileReads> | null;
+  /** The first characters the context showed of each file whose text it cut (`BuiltContext.shownChars`), counted with `filesRead`. */
+  shownChars?: ReadonlyMap<string, number>;
   /**
    * Errands milestone 2, R2 (D6): a lifted step's snapshot — the record of the guard state its input was read with (`basisHash`, also on
    * the run as `errand_basis`), the unreleased items of that state (the guard's and `reveals`' items at the post) and the revision both
@@ -950,11 +981,11 @@ function mayAsk(
   config: Pick<Config, "errands" | "social">,
   agent: Pick<AgentRow, "ownerId">,
   place: Place,
-  state: Pick<RunState, "lane" | "triggered_by" | "call_seqs" | "greets" | "errand_id">,
+  state: Pick<RunState, "lane" | "triggered_by" | "call_seqs" | "greets" | "confirms" | "errand_id">,
 ): boolean {
   if (!config.errands.enabled || !config.social.enabled) return false;
   if (!ownerMayErrand(config.errands.onlyOwners, agent.ownerId)) return false;
-  return place === "own" && state.lane === "own" && state.triggered_by === "human" && (state.call_seqs?.length ?? 0) > 0 && !state.greets && state.errand_id === null;
+  return place === "own" && state.lane === "own" && state.triggered_by === "human" && (state.call_seqs?.length ?? 0) > 0 && !state.greets && !state.confirms && state.errand_id === null;
 }
 
 /**
@@ -1586,6 +1617,11 @@ export class DbAgentPort implements AgentPort {
       // The system text with the run's mark and, in a group, its roster of who is there with those who spoke: a group's
       // carries both; the Agent's own conversation has neither (it says what to call the owner, if they set that). A reply
       // offered tools (`tools`) is not told it has none; one offered none is, as always.
+      // A new Agent's first reply whose owner gave it a persona: a hello, with no proposal rules (owner, 2026-12-04).
+      const hello = isHello(state, agent, place);
+      // Whether the reply may carry a proposal's card (persona.ts `mayPropose`, the one check; fix round, review #3): else its system text
+      // has no proposal rules.
+      const proposes = mayPropose(state, run.conversationId === agent.conversationId);
       const system =
         (offered: boolean) =>
         (mark: string, speakers: readonly Speaker[]): SystemText => {
@@ -1597,9 +1633,15 @@ export class DbAgentPort implements AgentPort {
 
             : socialScene
               ? socialSystemText(agent, socialScene.owners, socialScene.other, now, config.siteTimezone, mark, notes, tools, replyLanguage, askedBy ?? undefined)
-              : systemText(agent, { displayName }, now, agent.persona === "" ? "onboarding" : "normal", config.siteTimezone, notes, tools, replyLanguage);
-          // A new Agent's first reply greets its owner in its own words (`greets`): the fixed instruction last.
-          if (state.greets && place === "own") return { text: `${text.text}\n\n${GREETING_LINE}`, rest: `${text.rest}\n\n${GREETING_LINE}`, passage: text.passage };
+              : systemText(agent, { displayName }, now, agent.persona === "" ? "onboarding" : hello ? "hello" : "normal", config.siteTimezone, notes, tools, replyLanguage, proposes);
+          // A new Agent's first reply greets its owner in its own words (`greets`): the fixed instruction last — with no persona yet
+          // the set-up's start (`GREETING_LINE`), with one a hello in its persona's voice (`helloLine`; owner, 2026-12-04).
+          if (state.greets && place === "own") {
+            const line = hello ? helloLine(agent.ownerAppellation) : GREETING_LINE;
+            return { text: `${text.text}\n\n${line}`, rest: `${text.rest}\n\n${line}`, passage: text.passage };
+          }
+          // The reply queued as its owner confirmed a proposal says so in its own words (`confirms`): the fixed instruction last.
+          if (state.confirms && place === "own") return { text: `${text.text}\n\n${CONFIRMED_LINE}`, rest: `${text.rest}\n\n${CONFIRMED_LINE}`, passage: text.passage };
           // What a reply `告诉他们` queued is to tell, after the rest (measured with it: `rest`).
           if (told === null) return text;
           const passage = toldPassage(told);
@@ -1633,6 +1675,11 @@ export class DbAgentPort implements AgentPort {
         summary,
         // Nothing after its assignment's last call (limits redesign, Part 2): what came since is another reply's.
         upTo: covers,
+        // A reply nobody asked for and its retries answer no call (its origin is none): their coverage record names nobody.
+        ...(unasked ? { answersNoCall: true } : {}),
+        // In its own conversation, the calls it accepted (`call_seqs`; `covers_seq` when not known, as runs.ts reads them): the only messages
+        // its coverage record names — one its owner sent without calling an Agent that answers only when called is not addressed to it.
+        ...(!unasked && !away ? { addressed: state.call_seqs !== null ? state.call_seqs.map(Number) : state.covers_seq !== null ? [Number(state.covers_seq)] : [] } : {}),
       };
 
       // The tools the reply is offered, decided in this order: none for a reply `告诉他们` queued (`told`); none while
@@ -1643,7 +1690,7 @@ export class DbAgentPort implements AgentPort {
       // bring back (below).
       // (A social run is offered the tools scoped to its conversation alone: `RunScope.place`.)
       let offer: Offer | null =
-        told === null && !state.greets && config.tools.enabled && resolved.tools && this.deps.toolbox
+        told === null && !state.greets && !state.confirms && config.tools.enabled && resolved.tools && this.deps.toolbox
           ? this.deps.toolbox.offer(run, {
               place,
               ...(mayWeb ? { web: true } : {}),
@@ -1699,12 +1746,17 @@ export class DbAgentPort implements AgentPort {
         ({ loaded, refs } = await planOf(false, 0));
       }
       // A new Agent's greeting before its owner has written: the one turn it is shown is what is so (`GREETING_TURN`).
-      if (state.greets && place === "own" && !hasOwnerTurn(loaded)) loaded.entries.push({ role: "user", text: GREETING_TURN, attachment: null });
+      if (state.greets && place === "own" && !hasOwnerTurn(loaded)) loaded.entries.push({ role: "user", text: GREETING_TURN, attachments: [] });
+      // A proposal's confirmation: the 确认 posts nothing, so the turn it answers is what is so (`CONFIRMED_TURN`), after the reply that
+      // carried the card.
+      if (state.confirms && place === "own" && loaded.entries.at(-1)?.role !== "user") loaded.entries.push({ role: "user", text: CONFIRMED_TURN, attachments: [] });
       if (!hasOwnerTurn(loaded)) return { end: loaded.topicStart > 0 && covers <= loaded.topicStart ? STARTED_OVER : BUSY };
       if (!holdsNewest(loaded.entries, loaded.budget, loaded.planRatio)) return { end: TOO_SMALL };
       // A reply offered tools also carries the text a reply offered none is sent (the same mark and roster), for whenever
       // its tools are not sent: an upstream that refuses them, or the ordinary call after a later round it refused
       // (`ModelCall.systemWithoutTools`). Its plan holds it: the tools' definitions it leaves out are larger.
+      // Without the album's sentence here: it is added, and `read_file` given its album wording, only once the built context says the
+      // call RENDERS an album (`BuiltContext.albums`, at admission below; T2 rereview 3, item B) — never from what was read.
       const withoutTools = offer === null ? null : system(false)(loaded.mark ?? "", loaded.speakers).text;
       // How far its tools reach (`RunScope.heardTo`): its assignment's last call, as what it is shown; nothing later.
       const heardTo = offer === null ? null : covers;
@@ -1751,7 +1803,7 @@ export class DbAgentPort implements AgentPort {
     ): Promise<
       | { end: RunEnd; told?: Told; queued?: Announced; recordedEnd?: Recorded | null; errandEnded?: ErrandNext | null }
       | { stale: true }
-      | { prepared: Prepared; read: number | null; money: RunMoney; wasMarked: boolean }
+      | { prepared: Prepared; read: number | null; money: RunMoney; wasMarked: boolean; coverage: AttachmentCoverage | null; shownChars?: ReadonlyMap<string, number> }
     > => {
       const { agent, state, errand } = await this.lockRun(t, run);
       const halted = this.halted(run, agent, state);
@@ -1792,16 +1844,20 @@ export class DbAgentPort implements AgentPort {
       // reply nobody asked for off.
       const told = refusedAtAdmission(agent, state.lane);
       if (told) return { end: ENDED_QUIETLY, told };
-      const { resolved, loaded, covers, key, ratio, offer, reserved, withoutTools, forOthers } = first;
-      // The tools the reply is offered (step 1).
-      const tools = offer?.tools ?? [];
+      const { resolved, loaded, covers, key, ratio, offer, reserved, forOthers } = first;
+      // The tools the reply is offered (step 1): `read_file` and the search in their album wording when what the call renders holds an album
+      // (tools/index.ts `withAlbumWording`: the same bytes, so the same reservation and hold); else as before albums (de3c6525), byte for
+      // byte. And the text it is sent when its tools are not, with the album's sentence on the same condition, as its own system text has
+      // it (`context.system`).
+      const tools = withAlbumWording(offer?.tools ?? [], context.albums);
+      const withoutTools = first.withoutTools === null ? null : albumNoted(first.withoutTools, context.albums);
       // What admission holds for the input: the most it can cost — its text at its utf-8 bytes, at most what the context
       // leaves beside the output limit (`holdTokens`), images and PDFs at their constants — whatever the model's ratio.
       // Offered tools go with the call too: their definitions are held at their bytes as well, and what providers add
       // around them. Every part is held at the bytes of the text the plan weighed it as (`partText`): an earlier reply's
       // replayed calls and results with the rest, once, and never among the images' and PDFs' constants.
       const messageTexts = context.messages.flatMap((m) => m.parts.flatMap((p) => partText(p) ?? []));
-      const texts = [loaded.system.text, ...messageTexts];
+      const texts = [context.system.text, ...messageTexts];
       const held =
         tools.length === 0
           ? holdTokens(texts, resolved.contextTokens, resolved.call.maxOutputTokens) + context.fixedTokens
@@ -1954,10 +2010,15 @@ export class DbAgentPort implements AgentPort {
       // What settlement learns the ratio from: the estimate at ratio 1 of a call that showed text only (an image's or a
       // PDF's real tokens are not text's), and the ratio's key. A reply that offers tools teaches nothing: its rounds send
       // the tools and the steps, which the estimate does not count, and settle on their summed usage.
-      await t.query("update agent_runs set input_estimate = $2, ratio_key = $3 where id = $1", [
+      // In the same statement, the run's coverage record (design 2026-12-01 §6.3), from the context it built: of each current-turn
+      // message with files, what of it the stored record's schema takes (`storedCoverage`); null for a run about no such file (also
+      // over an earlier attempt's). No statement more for any run, one about files or not.
+      const coverage = storedCoverage(context.coverage);
+      await t.query("update agent_runs set input_estimate = $2, ratio_key = $3, attachment_coverage = $4::jsonb where id = $1", [
         run.id,
         context.fixedTokens === 0 && tools.length === 0 ? context.inputTokensEstimate : null,
         key,
+        coverage === null ? null : JSON.stringify(coverage),
       ]);
       // An automatic retry is counted as run once it is admitted: its call is made now (not at its claim).
       if (state.auto_attempt > 0) log.info({ metric: "auto_retry_ran", attempt: state.auto_attempt }, "agent run: an automatic retry was admitted");
@@ -1972,13 +2033,16 @@ export class DbAgentPort implements AgentPort {
         prepared: {
           call: {
             ...resolved.call,
-            system: loaded.system.text,
+            system: context.system.text,
             ...(tools.length > 0 && withoutTools !== null ? { systemWithoutTools: withoutTools } : {}),
             messages: context.messages,
             reasoning,
           },
           inputChars: input,
           tools,
+          // A reply that may carry a proposal's card (persona.ts `mayPropose`, the one check; fix round, review #3): its card never comes
+          // bare (worker.ts `withOwnWords`). Never a greeting's, a confirmation's or an errand run's.
+          ...(mayPropose(state, run.conversationId === agent.conversationId) ? { ownWords: { contextTokens: resolved.contextTokens, fixedTokens: context.fixedTokens } } : {}),
           toolRun:
             offer === null || tools.length === 0
               ? null
@@ -2004,6 +2068,8 @@ export class DbAgentPort implements AgentPort {
         read: marked && marked.readSeq > marked.previous ? marked.readSeq : null,
         money: { price: resolved.price ?? null, maxOutputTokens: resolved.call.maxOutputTokens, reserveMicro: admission.reserveMicro ?? 0n, roomCapTokens, growthTokens },
         wasMarked: state.marked,
+        coverage,
+        ...(context.shownChars === undefined ? {} : { shownChars: context.shownChars }),
       };
     });
     if ("stale" in result) return STALE_PLAN;
@@ -2030,6 +2096,11 @@ export class DbAgentPort implements AgentPort {
     flags.money = result.money;
     flags.leftOut = first.loaded.leftOut;
     flags.shownNotes = first.social?.shown.length ?? 0;
+    // Its record, and — when a file of it was not shown — what its `read_file` calls reach, to finalise it at the post.
+    flags.coverage = result.coverage;
+    flags.filesRead = result.coverage?.some((e) => e.items.some((it) => it.state !== "shown")) ? new Map() : null;
+    if (flags.filesRead !== null && result.shownChars !== undefined) flags.shownChars = result.shownChars;
+    else delete flags.shownChars;
     // Errands (B3): what the request carried — a replayed web excerpt, reports, a told passage — marks the message it posts (the replayed
     // part only when it reaches the model: `posting`).
     flags.material = carriedMaterial(false, result.prepared.call.messages);
@@ -2096,7 +2167,7 @@ export class DbAgentPort implements AgentPort {
     const names = input.disclosed.names;
     // Fix round 2, ruling 3: the instruction is the request's one turn, whole (never cut, never merged with an earlier message of A's);
     // the earlier conversation is data in the system text (`openingSystemText`'s `history`).
-    const instruction: ContextEntry = { role: "user", text: input.instruction, attachment: null };
+    const instruction: ContextEntry = { role: "user", text: input.instruction, attachments: [] };
     const systemWith = (tools: string | null, history: OpeningLoad["history"]) =>
       openingSystemText(agent, { displayName: owner.rows[0]!.display_name }, { to: { name: names.y, handle: names.yHandle }, notes: input.disclosed.notes.map((n) => n.text), history }, now, config.siteTimezone, tools);
     const loadedWith = (system: SystemText, reserved: number): LoadedContext => ({
@@ -2218,7 +2289,7 @@ export class DbAgentPort implements AgentPort {
       if (x === undefined) return { end: ACCESS_ENDED };
       const step: StepBasis = { basis: basisHash(guard), items: guard.items, revision: p.revision };
       // (R7, D7: an extension's own turn; its post is `acceptExtension`'s, which guards its text against revision R itself.)
-      const turn: ContextEntry = { role: "user", text: p.extension ? EXTENSION_TURN : STEP_TURN, attachment: null };
+      const turn: ContextEntry = { role: "user", text: p.extension ? EXTENSION_TURN : STEP_TURN, attachments: [] };
       const loadedWith = (system: SystemText, reserved: number, mark: string): LoadedContext => ({
         system,
         speakers: [],
@@ -2457,8 +2528,8 @@ export class DbAgentPort implements AgentPort {
     );
     // Milestone 2 (R1, D12): a later page carries the running summary as X's own answer to the same fixed turn on the pages before (no
     // sentence of anyone's; the summary is X's output, at most `reportOutputTokens`), then the turn again for this page.
-    const turn: ContextEntry = { role: "user", text: REPORT_TURN, attachment: null };
-    const entries: ContextEntry[] = before === null ? [turn] : [turn, { role: "assistant", text: before.summary, attachment: null }, turn];
+    const turn: ContextEntry = { role: "user", text: REPORT_TURN, attachments: [] };
+    const entries: ContextEntry[] = before === null ? [turn] : [turn, { role: "assistant", text: before.summary, attachments: [] }, turn];
     const loaded: LoadedContext = {
       system,
       speakers: [],
@@ -2544,8 +2615,8 @@ export class DbAgentPort implements AgentPort {
     timeZone: string,
   ): LoadedContext {
     const system = endReportSystemText(agent, { displayName: ownerName }, { kind, from: input.from, thread: input.thread }, now, timeZone);
-    const turn: ContextEntry = { role: "user", text: REPORT_TURN, attachment: null };
-    const entries: ContextEntry[] = before === null ? [turn] : [turn, { role: "assistant", text: before.summary, attachment: null }, turn];
+    const turn: ContextEntry = { role: "user", text: REPORT_TURN, attachments: [] };
+    const entries: ContextEntry[] = before === null ? [turn] : [turn, { role: "assistant", text: before.summary, attachments: [] }, turn];
     return {
       system,
       speakers: [],
@@ -2761,7 +2832,7 @@ export class DbAgentPort implements AgentPort {
         return Promise.resolve({ output: { error: WEB_QUERY_PRIVATE } });
       }
     }
-    const scope: WebScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, mark: flags.mark, shownFrom: flags.tools.shownFrom, ...web, ...(rounds > 0 ? { roundsWithResults: rounds } : {}) };
+    const scope: WebScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, mark: flags.mark, shownFrom: flags.tools.shownFrom, ...web, ...(rounds > 0 ? { roundsWithResults: rounds } : {}), ...(flags.filesRead ? { creditsFiles: true as const } : {}) };
     if (call.name !== CONSULT_OWNER) return box.run(scope, call, signal);
     // Milestone 2 (R4, carried K1; D4): `consult_owner` answered `noted` — the post's claim counts the consultation once (`RoutedPost`).
     return box.run(scope, call, signal).then((out) => {
@@ -2960,6 +3031,17 @@ export class DbAgentPort implements AgentPort {
   }
 
   /**
+   * `AgentPort.credit`: the characters of files an answered model call was given (T4 part 3, item 3; part 4, item A), kept for the
+   * run's record by attachment id as ranges (`RunFlags.filesRead`, runtime/context.ts `addRead`); `posting` folds their union in when
+   * the final reply posts. A run that keeps none (its record has every file shown, or none) takes nothing.
+   */
+  credit(run: RunTicket, credits: readonly FileCredit[]): void {
+    const read = this.flags.get(run.id)?.filesRead;
+    if (!read) return;
+    for (const credit of credits) addRead(read, credit);
+  }
+
+  /**
    * `postAsAgent` in its own transaction, announced after commit; a reply that proposed a persona (and so superseded
    * the Agent's earlier open proposals) also tells the owner's sockets to look at the Agent's proposals again (`agent`;
    * never in a group, where nothing proposes). In a group the reply loses the run's mark — the port's own copy, kept from
@@ -3024,9 +3106,15 @@ export class DbAgentPort implements AgentPort {
       // has its text taken out here: every other reply (all of milestone 1) is not parsed a second time.
       const routable = as === "reply" && reportsBuilt(this.deps.built) && (flags?.errand === "step" || flags?.errand === "answer");
       const routed = !routable || (step !== undefined && step.verdict !== "clean") ? undefined : await this.routedPost(run, flags, as, step?.text ?? turnText(reply, mark));
-      const posted = await this.deps.db.tx(async (t) =>
-        postAsAgent(t, run.agentId, run.conversationId, run.id, reply, mark, this.deps.config, as, flags?.errandId, this.deps.built, step, routed),
-      );
+      const posted = await this.deps.db.tx(async (t) => {
+        const done = await postAsAgent(t, run.agentId, run.conversationId, run.id, reply, mark, this.deps.config, as, flags?.errandId, this.deps.built, step, routed);
+        // The final reply (never the acknowledgement) finalises the run's record in its own transaction (design 2026-12-01 §6.4): what
+        // `read_file` reached in this run folded in (`withReads`). Only a run that read a file of it pays the statement.
+        if (as === "reply" && done !== null && !("refused" in done) && flags?.coverage && flags.filesRead && flags.filesRead.size > 0) {
+          await t.query("update agent_runs set attachment_coverage = $2::jsonb where id = $1", [run.id, JSON.stringify(withReads(flags.coverage, flags.filesRead, flags.shownChars))]);
+        }
+        return done;
+      });
       // The access ended meanwhile (a social reply), or an errand's turn was refused at its post: the run was marked in that
       // transaction, which committed.
       if (posted !== null && "refused" in posted) {
@@ -3274,13 +3362,17 @@ export class DbAgentPort implements AgentPort {
       const removed = refused && run.conversationId !== agent.conversationId && this.flags.get(run.id)?.place !== "social" && !(await currentMembership(t, run.conversationId, agent.id));
       const final = recorded(end, { posted: reply !== undefined, interrupted: state.rows[0].interrupted, social: state.rows[0].social, agent, removed });
       const ours = final.status === "failed" && final.error === "busy";
-      const settled = await settle(t, config, run.id, usage, fallback, final.status, now, { forgiveAll: ours, log: this.deps.log });
+      // An automatic run — a greeting (either kind) or a confirmation's reply: nobody asked for it — that delivered no message charges its
+      // owner nothing (fix round, review #1): a reasoning model that spent its output thinking, a failure after the upstream reported
+      // usage. Its usage is recorded, the whole cost forgiven, its hold released. An ordinary reply settles as it always did.
+      const undelivered = (state.rows[0].greets || state.rows[0].confirms) && reply === undefined;
+      const settled = await settle(t, config, run.id, usage, fallback, final.status, now, { forgiveAll: ours || undelivered, log: this.deps.log });
       // In the same transaction, under the account lock settlement took: the reminder about money it calls for, if any,
       // recorded (its whisper is made after commit, `finish`) — for the Agent's own conversation, or, its Agent deleted,
       // the conversation of the Agent its owner used last.
       const reminder = await remindInSettlement(t, config, run.ownerId, settled, now, agent.deleted ? null : agent.id);
-      // A new Agent's greeting that could not be made is no failure its owner is shown (`quietGreeting`).
-      const kept = quietGreeting(final, state.rows[0]);
+      // A new Agent's hello that could not be made is no failure its owner is shown; a set-up greeting's is (`quietGreeting`).
+      const kept = quietGreeting(final, state.rows[0], agent);
       const error = kept.status === "failed" || kept.status === "cancelled" ? (kept.error ?? null) : null;
       const resetsAt = kept.status === "failed" && kept.resetsAt !== undefined ? kept.resetsAt : null;
       // Fix round 2, ruling 5: any other reply's end, while errands are on, learns in this statement it makes anyway whether its
@@ -3446,7 +3538,16 @@ const REFUSED_METRIC: Readonly<Record<RefusedBy, string | null>> = {
 };
 
 /** A run's flags as an attempt starts. */
-const freshFlags = (): RunFlags => ({ stop: false, silenced: false, place: "own", mark: null, money: null, model: null, leftOut: null, tools: null, shownNotes: 0, roundsWithResults: 0, material: false, toldMaterial: false, errand: null, asked: false });
+/**
+ * What of a run's record (`BuiltContext.coverage`) is stored: each entry the stored record's schema takes (messages/model.ts
+ * `albumCoverageSchema`, T0) — an album's or a single file's (n = 1, since the step-0 integration) — or null when none is.
+ */
+function storedCoverage(record: AttachmentCoverage): AttachmentCoverage | null {
+  const kept = record.filter((e) => albumCoverageSchema.safeParse(e).success);
+  return kept.length > 0 ? kept : null;
+}
+
+const freshFlags = (): RunFlags => ({ stop: false, silenced: false, place: "own", mark: null, money: null, model: null, leftOut: null, tools: null, shownNotes: 0, roundsWithResults: 0, material: false, toldMaterial: false, errand: null, asked: false, coverage: null, filesRead: null });
 
 export function createAgentPort(deps: AgentPortDeps): DbAgentPort {
   return new DbAgentPort(deps);
@@ -3606,7 +3707,7 @@ async function recoverRun(t: Tx, config: Config, runId: string, log: Pick<Fastif
   // A run settled already had its hold released with its record.
   const settled = (await t.query("select 1 from usage_records where run_id = $1", [runId])).rowCount !== 0;
   if (!settled) await settle(t, config, runId, null, NOTHING, end.status, new Date(), { forgiveAll: true, log });
-  const kept = quietGreeting(end, state);
+  const kept = quietGreeting(end, state, reply?.agent ?? null);
   const error = kept.status === "failed" || kept.status === "cancelled" ? (kept.error ?? null) : null;
   const updated = await t.query<RunRow>(`update agent_runs as r set status = $2, error = $3, finished_at = now() where r.id = $1 returning ${RUN_COLUMNS}`, [
     runId,

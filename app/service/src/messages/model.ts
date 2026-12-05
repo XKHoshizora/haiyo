@@ -237,6 +237,9 @@ export const COVERAGE_REASONS = [
   "text_budget",
   "not_text",
   "read_failed",
+  // A call of the run from at or before its asker's line (a newcomer it hears from joined after it): shown as its text only, never its
+  // files (agents/context.ts `callsSeen`) — still the sender's, so still counted (T4 part 3, item 5).
+  "not_visible",
 ] as const;
 export type CoverageReason = (typeof COVERAGE_REASONS)[number];
 /** `shown` whole; `truncated`: a text cut (`CUT_MARK`) or read in part by `read_file`; `omitted`, with its reason. */
@@ -244,7 +247,12 @@ export type CoverageState = "shown" | "truncated" | "omitted";
 /** An album's size: an integer from `ALBUM_MIN` to `ATTACHMENTS_MAX`. */
 const albumSize = () => z.number().int().min(ALBUM_MIN).max(ATTACHMENTS_MAX);
 /**
- * One file of an album in the record. `i` is its ONE-BASED POSITION IN THE ALBUM (1 for the sender's first file) — NOT the run-wide
+ * A file message's size in the coverage record and on the wire: 1 to `ATTACHMENTS_MAX`. The quiet line is owed for an album AND for a
+ * single file the model did not look at whole (the owner's ruling at the step-0 integration, T4; design §13 question 1).
+ */
+const coveredSize = () => z.number().int().min(1).max(ATTACHMENTS_MAX);
+/**
+ * One file of a file message (an album, or a single file) in the record. `i` is its ONE-BASED POSITION IN THE ALBUM (1 for the sender's first file) — NOT the run-wide
  * file label: `RunRefs.file` (agents/tools/refs.ts) allocates those across the whole run, so an album's first file can be `f2`, or
  * have no label at all. Never derive a label from `i`; reconcile a file with what the run did by its attachment `id`.
  * An `omitted` item always carries its `reason`; a `truncated` one may (a text cut for its budget, when one is known).
@@ -255,11 +263,11 @@ export const coverageItemSchema = z.union([
 ]);
 export type CoverageItem = z.infer<typeof coverageItemSchema>;
 /**
- * One current-turn album of a run: its message `seq`, its sender, its number of files `n` (2 to 10), and every file's item, one per
- * file in album order (`items[k].i === k + 1`).
+ * One current-turn file message of a run (an album, or a single file): its message `seq`, its sender, its number of files `n` (1 to
+ * 10), and every file's item, one per file in the sender's order (`items[k].i === k + 1`). The name says "album" for history.
  */
 export const albumCoverageSchema = z
-  .object({ seq: z.number().int().min(1), senderId: z.string(), n: albumSize(), items: z.array(coverageItemSchema) })
+  .object({ seq: z.number().int().min(1), senderId: z.string(), n: coveredSize(), items: z.array(coverageItemSchema) })
   .refine((a) => a.items.length === a.n && a.items.every((it, k) => it.i === k + 1), { message: "items: one per file, i = 1..n in order" });
 export type AlbumCoverage = z.infer<typeof albumCoverageSchema>;
 /**
@@ -274,23 +282,22 @@ export type AttachmentCoverage = z.infer<typeof attachmentCoverageSchema>;
 /** A count: an integer, 0 or more. */
 const count = () => z.number().int().min(0);
 /**
- * What one reader is sent of a reply's coverage (design §6.4): one entry per album of the record with a file not `shown` — its
- * `seq`, `n` files, how many `shown` and `truncated`, and how many omitted for each reason (only reasons above 0). They add up:
- * `shown + truncated + Σ reasons = n`.
+ * What one reader is sent of a reply's coverage (design §6.4): ONE summary of every file message of theirs the record names, when a
+ * file of them was not `shown` (the owner's rule at the step-0 integration, T4 part 2: the line is quiet and there is one of it, never
+ * one per file or per message): `n` files in all (1 or more: summed over messages, so no top), how many `shown` and `truncated`, and
+ * how many omitted for each reason (only reasons above 0). They add up: `shown + truncated + Σ reasons = n`. Which messages it sums is
+ * never said (no `seq`).
  */
-export const coverageWireSchema = z.array(
-  z
-    .object({
-      seq: z.number().int().min(1),
-      n: albumSize(),
-      shown: count(),
-      truncated: count(),
-      reasons: z.partialRecord(z.enum(COVERAGE_REASONS), z.number().int().min(1)),
-    })
-    .refine((c) => c.shown + c.truncated + Object.values(c.reasons).reduce<number>((s, v) => s + (v ?? 0), 0) === c.n, {
-      message: "shown + truncated + the omitted counts must equal n",
-    }),
-);
+export const coverageWireSchema = z
+  .object({
+    n: z.number().int().min(1),
+    shown: count(),
+    truncated: count(),
+    reasons: z.partialRecord(z.enum(COVERAGE_REASONS), z.number().int().min(1)),
+  })
+  .refine((c) => c.shown + c.truncated + Object.values(c.reasons).reduce<number>((s, v) => s + (v ?? 0), 0) === c.n, {
+    message: "shown + truncated + the omitted counts must equal n",
+  });
 export type WireCoverage = z.infer<typeof coverageWireSchema>;
 
 /**
@@ -404,16 +411,23 @@ export async function insertMessage(
   body: MessageBody,
   clientTxn: string | null,
   read: MentionsRead | null = null,
+  fingerprint: string | null = null,
 ): Promise<StoredMessage> {
   const problem = storedFilesProblem(body);
   if (problem !== null) throw new Error(`insertMessage: ${problem}`);
   const mentions = read?.mentions ?? null;
   const { rows } = await t.query<MessageRow>(
-    `with next as (update conversations set seq = seq + 1 where id = $1 returning seq)
+    // A person's send stores its request's fingerprint in the same statement (design 2026-12-01 §4.3); every other caller's text is unchanged.
+    fingerprint === null
+      ? `with next as (update conversations set seq = seq + 1 where id = $1 returning seq)
      insert into messages as m (conversation_id, seq, sender_id, kind, body, client_txn, mentions, asks_agent)
      select $1, next.seq, $2, $3, $4::jsonb, $5, $6::jsonb, $7 from next
+     returning ${MESSAGE_COLUMNS}`
+      : `with next as (update conversations set seq = seq + 1 where id = $1 returning seq)
+     insert into messages as m (conversation_id, seq, sender_id, kind, body, client_txn, mentions, asks_agent, client_fingerprint)
+     select $1, next.seq, $2, $3, $4::jsonb, $5, $6::jsonb, $7, $8 from next
      returning ${MESSAGE_COLUMNS}`,
-    [conversationId, senderId, kind, JSON.stringify(body), clientTxn, mentions === null || mentions.length === 0 ? null : JSON.stringify(mentions), read?.asksAgent ?? false],
+    [conversationId, senderId, kind, JSON.stringify(body), clientTxn, mentions === null || mentions.length === 0 ? null : JSON.stringify(mentions), read?.asksAgent ?? false, ...(fingerprint === null ? [] : [fingerprint])],
   );
   if (!rows[0]) throw new Error(`insertMessage: conversation ${conversationId} does not exist`);
   return toStored(rows[0]);
@@ -501,9 +515,9 @@ const wireShape = {
    */
   refused: z.array(z.object({ agentId: z.string(), reason: z.enum(["others_limit", "too_often"]) })).optional(),
   /**
-   * An Agent's final reply, to the sender of an album it answered only (absent for everyone else, on the `ack:` message, and when
-   * every file was shown): per album, how many of its files the model looked at (`WireCoverage`, the projection of
-   * `agent_runs.attachment_coverage`, design §6.4). Shown as a quiet line under the reply.
+   * An Agent's final reply, to the sender of the file messages it answered only (absent for everyone else, on the `ack:` message, and
+   * when every file was shown): ONE summary of how many of all those files the model looked at (`WireCoverage`, the projection of
+   * `agent_runs.attachment_coverage`, design §6.4). Shown as one quiet line under the reply.
    */
   coverage: coverageWireSchema.optional(),
   /** An Agent's reply that proposed a persona (agents/persona.ts): shown to the Agent's owner only. */
@@ -514,6 +528,14 @@ const wireShape = {
       persona: z.string(),
       intro: z.string().optional(),
       field: z.string().optional(),
+      /** How the Agent is to call its owner (the 怎么称呼你 field), when the proposal names it. */
+      appellation: z.string().optional(),
+      /** Its 关于你 (1–5 items written to the owner's notes on 确认), while the Agent's memory is on. */
+      about: z.array(z.string()).optional(),
+      /** Confirmed (fix round, review #7): the 称呼 set in the profile after the card was made, kept in place of `appellation`. */
+      keptAppellation: z.string().optional(),
+      /** Confirmed (fix round, review #8): the 关于你 items not written — `rule`, what the memory writer refuses; `full`, no room left. */
+      notKept: z.array(z.object({ text: z.string(), why: z.enum(["rule", "full"]) })).optional(),
     })
     .optional(),
   /**

@@ -507,8 +507,6 @@ export interface ErrandsConfig {
   holdSeconds: number;
   /** The quiet window of a phone's errand pushes, in minutes. */
   pushQuietMinutes: number;
-  /** A name given or changed within this many days is held back from matching a recipient. */
-  nameQuarantineDays: number;
   /** The most characters the reveals check reads; the most notes a tie may name. */
   revealsMax: number;
   tieMaxNotes: number;
@@ -558,7 +556,17 @@ const threshold = (measured: number | null = null) => z.number().min(0).max(1).n
 // Milestone 2, I3's flip (plan §5, "Numbers proposed"): `turnsPerSide` 1 → 20, `judgePerOwnerDay` 3500 → 6000 (50 threads × 120),
 // `judgeShare` 0.2 → 0.3 (with `judge.dailyLimit` 20 000 → 40 000 and MEMORY's `judgeShare` 0.5 → 0.25), `threadSearchesPerSide`
 // 3 → 10, the six route thresholds from J1's tuning half, `askerTurnsPerDay` removed.
-const errandsSchema = z.strictObject({
+/**
+ * `nameQuarantineDays` held a name given or changed within that many days back from matching a recipient — a rule nobody could know
+ * of, removed (the owner's rule, 2026-12-05). A setting that still names it starts, and it is read as nothing.
+ */
+const retiredErrandsKeys = (v: unknown): unknown => {
+  if (typeof v !== "object" || v === null || Array.isArray(v) || !Object.hasOwn(v, "nameQuarantineDays")) return v;
+  const { nameQuarantineDays: _retired, ...rest } = v as Record<string, unknown>;
+  return rest;
+};
+
+const errandsSchema = z.preprocess(retiredErrandsKeys, z.strictObject({
   enabled: z.boolean().default(true),
   crossOwner: z.boolean().optional(),
   onlyOwners: z.array(z.uuid()).max(100).default([]),
@@ -590,7 +598,6 @@ const errandsSchema = z.strictObject({
   lateReports: whole(2, 0, 20),
   holdSeconds: whole(10, 0, 600),
   pushQuietMinutes: whole(10, 0, 1440),
-  nameQuarantineDays: whole(7, 0, 365),
   revealsMax: whole(300, 1, 5000),
   tieMaxNotes: whole(2, 1, 20),
   judgePerOwnerDay: whole(6000, 1, 100_000),
@@ -618,7 +625,7 @@ const errandsSchema = z.strictObject({
   waitsYesAt: removedKey("waitsYesAt", "routing replaced it (routeReplyAt, routeReplyNoAt, routeOwnerAt, routeDoneAt, routeCirclesAt, consultsAt)", ERRANDS_REMOVED),
   waitsNoAt: removedKey("waitsNoAt", "routing replaced it (routeReplyAt, routeReplyNoAt, routeOwnerAt, routeDoneAt, routeCirclesAt, consultsAt)", ERRANDS_REMOVED),
   settledYesAt: removedKey("settledYesAt", "routing replaced it (routeDoneAt, routeCirclesAt)", ERRANDS_REMOVED),
-}).transform(({ waitsYesAt: _y, waitsNoAt: _n, settledYesAt: _s, askerTurnsPerDay: _a, ...e }) => ({ ...e, crossOwner: e.crossOwner ?? e.enabled }));
+}).transform(({ waitsYesAt: _y, waitsNoAt: _n, settledYesAt: _s, askerTurnsPerDay: _a, ...e }) => ({ ...e, crossOwner: e.crossOwner ?? e.enabled })));
 
 /** How a reply that failed for a passing reason is tried again by the system (`AGENTS`; README "Agents and runs", Automatic retry). */
 export interface AgentsConfig {
@@ -832,7 +839,7 @@ const memorySchema = z.preprocess(renamedReviewWeight, z.strictObject({
   // Above 0: at 0 every answer would be a yes. 0.7 as calibrated on the real judgement model (memory/sort.ts `ownerAsked`).
   explicitAt: probability(0.7).refine((p) => p > 0),
   // 0.4 as calibrated on the real judgement model (memory/persona-aid.ts, docs/acceptance/memory/calibration.md).
-  personaFactAt: probability(0.4),
+  personaFactAt: probability(0.38),
   // A review's merge op joins the notes verbatim (the product owner's decision of 2026-11-21): no model text, no judge question.
   mergeAuto: z.enum(["off", "on"]).default("on"),
   roomNotes: positive(150, 100_000),
@@ -1064,6 +1071,15 @@ const envSchema = z.object({
   RATE_LIMIT_SCALE: z.coerce.number().positive().default(1),
   /** Largest file one upload may carry, in bytes (1 MiB to 5 GiB; never more than the quota: checked below). */
   ATTACHMENT_MAX_BYTES: wholeNumber(1024 ** 3, 1024 ** 2, 5 * 1024 ** 3),
+  /**
+   * The switch of several attachments in one message (design 2026-12-01 §3): `1` (unset or empty: the shipped value) — only today's
+   * one-file send, the album route answers 409 `albums_unavailable` — or `10`: the album route takes 2 to 10. Advertised as
+   * `GET /api/site` `attachmentsPerMessage`. Any other value stops the start. Set 10 only by the switch-on checklist (README).
+   */
+  ATTACHMENTS_PER_MESSAGE: optionalString
+    .transform((v) => (v === undefined ? "1" : v))
+    .pipe(z.enum(["1", "10"], "ATTACHMENTS_PER_MESSAGE must be 1 or 10"))
+    .transform((v): 1 | 10 => (v === "10" ? 10 : 1)),
   /** Total attachment bytes one principal may store (sent or not). */
   ATTACHMENT_QUOTA_BYTES: z.coerce.number().int().positive().default(20 * 1024 ** 3),
   /** An upload whose client sends no body bytes for this long is cut off. */
@@ -1270,6 +1286,8 @@ export interface Config {
   /** Largest file one upload may carry (inclusive). */
   attachmentMaxBytes: number;
   attachmentQuotaBytes: number;
+  /** `ATTACHMENTS_PER_MESSAGE`: how many files one message may carry — 1 (no album route) or 10 (design 2026-12-01 §3). */
+  attachmentsPerMessage: 1 | 10;
   /** Per-upload deadlines: no body bytes for `uploadIdleTimeoutMs`, or still receiving after `uploadTotalTimeoutMs`. */
   uploadIdleTimeoutMs: number;
   uploadTotalTimeoutMs: number;
@@ -1470,6 +1488,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     trustProxy: e.TRUST_PROXY,
     attachmentMaxBytes: e.ATTACHMENT_MAX_BYTES,
     attachmentQuotaBytes: e.ATTACHMENT_QUOTA_BYTES,
+    attachmentsPerMessage: e.ATTACHMENTS_PER_MESSAGE,
     uploadIdleTimeoutMs: e.UPLOAD_IDLE_TIMEOUT_MS,
     uploadTotalTimeoutMs: e.UPLOAD_TOTAL_TIMEOUT_MS,
     httpConnectionTimeoutMs: e.HTTP_CONNECTION_TIMEOUT_MS,

@@ -36,6 +36,12 @@ export interface Prepared {
    */
   readonly tools: readonly ToolSpec[];
   readonly toolRun: ToolRun | null;
+  /**
+   * A reply in the Agent's own conversation, where it may carry a persona proposal (agents/persona.ts): one whose card came with no
+   * words of its own is asked once more for them (worker.ts `withOwnWords`; user test of 2026-12-04), that call held first at its
+   * text's bytes within `contextTokens`, plus its images and PDFs (`fixedTokens`). Absent: anywhere else — no proposal is made there.
+   */
+  readonly ownWords?: { readonly contextTokens: number; readonly fixedTokens: number };
 }
 
 /** What bounds a reply's tool rounds besides the site's `TOOLS` (the worker's `ToolLimits`): the run's own numbers. */
@@ -95,6 +101,24 @@ export interface ToolOutcome {
   activity?: Activity;
   found?: ReadonlyArray<{ conversationId: string; seq: number }>;
   query?: string;
+  /**
+   * What the call showed of a file (tools/file.ts `read_file`, in a run whose record has a file not shown): credited to the run
+   * (`AgentPort.credit`) only once a model call that carried this output was answered, for the characters it was given of it
+   * (loop.ts `creditAfterCut`). Never shown to the model.
+   */
+  credit?: FileCredit;
+}
+
+/**
+ * The characters of a file a tool call's page holds (T4 part 4, item A): the file's attachment id, and the range `[from, to)` of the
+ * file's text (as `fileText` gives it, counted in characters), never empty (`to > from`). `total`: where the text ends, when this page
+ * reached the end (else null). The worker credits only what a model call actually received of it (`creditAfterCut`).
+ */
+export interface FileCredit {
+  id: string;
+  from: number;
+  to: number;
+  total: number | null;
 }
 
 /**
@@ -378,6 +402,13 @@ export interface AgentPort {
    * one ran — never in a round that found it unable (`toolsUnusable` "garbled"). Nothing of the call is handed over.
    */
   toolsWorked(run: RunTicket): Promise<void>;
+  /**
+   * File pages the model was given (`ToolOutcome.credit`; design 2026-12-01 §6.4): told only once a model call that carried them,
+   * each whole (never cut to fit), was answered — not a round that failed or was refused, not the plain call after one (it carries
+   * no steps), nothing a reply ended before passing on. What a file never shown to the model never counts as looked at.
+   * Optional: a port that keeps no coverage takes none.
+   */
+  credit?(run: RunTicket, credits: readonly FileCredit[]): void;
   /**
    * Ends a run that will not be finished here (the service is closing) exactly as recovery at start-up ends one: its
    * reply posted → `done` (`stopped` when its message says so); interrupted by its Agent's pause, delete or removal from

@@ -5,13 +5,14 @@ import { findDownloadable, type Downloadable } from "../attachments/store.ts";
 import { currentMembership, VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Queryable } from "../db.ts";
 import { IMAGE_TOKENS, pdfTokens } from "../metering/prices.ts";
-import { notAcknowledgement, notReport, type AttachmentRef } from "../messages/model.ts";
+import { attachmentsSql, notAcknowledgement, notReport, type AttachmentCoverage, type AttachmentRef, type CoverageReason } from "../messages/model.ts";
 import { postingRun } from "../messages/read.ts";
 import type { ModelCall } from "../models/gateway.ts";
 import type { Resolved } from "../models/resolve.ts";
 import { handleOf } from "../principals/store.ts";
 import { renderProposalBlock } from "./persona.ts";
 import {
+  GREETING_TURN,
   GROUP_AGENTS_NAMED,
   GROUP_PEOPLE_NAMED,
   labelName,
@@ -37,14 +38,17 @@ import { withoutLinksAndCalls } from "../errands/text.ts";
 import { siteDateTime } from "./tools/clock.ts";
 import { hasVisibleText } from "../schemas.ts";
 import {
+  ALBUM_NOTE,
   attachmentLabel,
   partText,
   ContextPlan,
   contextBudget,
   entryText,
   FILE_MAX_CHARS,
+  filesOf,
   fileText,
   IMAGE_MAX_BYTES,
+  isAlbumEntry,
   minimalTokens,
   MODEL_IMAGE_MIMES,
   pastBudget,
@@ -137,6 +141,18 @@ export interface ContextRun {
    */
   upTo?: number;
   /**
+   * The run answers no call (port-impl.ts `begin`: a reply nobody asked for, lane `proactive`, or an origin run — its owner's 重试 of
+   * one, agents/origin.ts): its coverage record names nobody (`LoadedContext.recorded` is empty), so no one is shown a line about a
+   * message they never addressed to the Agent. Absent: it answers what it covers.
+   */
+  answersNoCall?: boolean;
+  /**
+   * In the Agent's own conversation, the messages the run accepted as calls (port-impl.ts `begin`: `agent_runs.call_seqs`, its `covers_seq`
+   * when not known): the only ones its coverage record may name (`LoadedContext.recorded`) — an Agent that answers only when called is
+   * shown its owner's other messages of the turn, never addressed to it (T4 part 3, item 2). Absent: every message of the current turn.
+   */
+  addressed?: readonly number[];
+  /**
    * The pair's summary and what of it may be shown (`readPairSummary`, held to `MEMORY.summaryMaxWeight` as shown), read
    * once for the run however many times its context is planned (port-impl.ts `begin`, round 2 N-4).
    */
@@ -167,6 +183,11 @@ export async function readPairSummary(
 export interface LoadedContext {
   /** The run's system text, with its notes passage known apart (what the budget and the estimate measure). */
   system: SystemText;
+  /**
+   * When `system` carries `ALBUM_NOTE` (an album was read: `loadContext`), the same text without it — what the call is sent when its
+   * final plan renders no album after all (`buildContext`, `BuiltContext.system`; T2 rereview 3, item B). Absent otherwise.
+   */
+  systemWithoutAlbumNote?: SystemText;
   /** Who spoke in what was read and is in the group now (`speakersOf`), as `system`'s roster lists them; none in the Agent's own conversation. */
   speakers: Speaker[];
   /**
@@ -186,7 +207,10 @@ export interface LoadedContext {
    * has none.
    */
   places: number[];
-  /** The records of the attachments that may be shown, by id, as the download's permission gave them to the Agent. */
+  /**
+   * The records of the attachments that may be shown, by their message's seq and id (`fileKey`), as the download's permission gave
+   * them to the Agent — each as a file of that message (`loadContext`).
+   */
   attachments: Map<string, Downloadable>;
   /** The seq of the latest `topic_reset` notice the Agent can see; 0 when there is none. */
   topicStart: number;
@@ -204,6 +228,25 @@ export interface LoadedContext {
   summary: Summary | null;
   /** A reply offered tools: its numbers (`ContextRun.refs`), which a file's text is read into as `buildContext` shows it. */
   refs: RunRefs | null;
+  /**
+   * The messages the run's coverage record may name (`BuiltContext.coverage`), by seq: in a group (or a social conversation) the calls
+   * the run answers — the messages addressed to it, not one somebody posted beside them; none for a run that answers no call
+   * (`ContextRun.answersNoCall`: its origin is no call); in the Agent's own conversation the calls the run accepted (`ContextRun.addressed`).
+   * Absent: every message of the current turn.
+   */
+  recorded?: readonly number[];
+  /**
+   * Of the current turn, the owner's messages with files that were never read — the reading stopped at the budget before reaching
+   * them (`loadContext`) — oldest first, every file `omitted` for the budget. Absent: none.
+   */
+  unread?: AttachmentCoverage;
+  /**
+   * In a group, the run's calls from where what is shown begins or before that carry files (`Loaded.hidden`): shown as their text only,
+   * their files never given to the model — recorded apart from what it is shown, every file `omitted`, so that no addressed file leaves
+   * its sender's count (T4 part 3, item 5): `not_visible` for a call at or before the asker's line (the membership cutoff) and for no
+   * other, the budget's otherwise (T4 part 4, item C). Absent: none.
+   */
+  hidden?: AttachmentCoverage;
 }
 
 /** What a conversation part left out (`LoadedContext.leftOut`). */
@@ -231,6 +274,29 @@ export interface BuiltContext {
    * at or before a group's asker's line). Null when it shows no message that has a place.
    */
   shownFrom: number | null;
+  /**
+   * What became of each file of the current turn's messages (runtime/context.ts `ContextPlan.coverage`; design 2026-12-01 §6.3):
+   * one entry per message with files, oldest first; none when the turn holds no file. The port stores what of it the stored
+   * record's schema takes (port-impl.ts `begin`) and finalises it when the reply posts.
+   */
+  coverage: AttachmentCoverage;
+  /**
+   * The first characters the call shows of each file whose text it cut (`ContextPlan.shownChars`), by attachment id: what every model
+   * call of the run receives of it, counted with what `read_file` delivers when the record is finalised (runtime/context.ts `withReads`;
+   * T4 part 4, item A). Absent: none.
+   */
+  shownChars?: ReadonlyMap<string, number>;
+  /**
+   * Whether what the call renders holds an album (`ContextPlan.showsAlbum`; T2 rereview 3, item B): then, and only then, its system
+   * text carries `ALBUM_NOTE` (`system`), the text it is sent without tools too, and `read_file` its album wording (port-impl.ts).
+   */
+  albums: boolean;
+  /**
+   * The system text the call is sent and weighed by: `LoadedContext.system`, but without `ALBUM_NOTE` when an album was read and
+   * the plan renders none (`LoadedContext.systemWithoutAlbumNote`) — so an older album the budget drops leaves the request as it was
+   * before albums. Its plan was made with the sentence's room: only text is taken away.
+   */
+  system: SystemText;
 }
 
 /**
@@ -412,6 +478,13 @@ interface Loaded {
    * the run's mark is drawn (`shown`).
    */
   speaker: (Speaker & { present: boolean; quoted: boolean; called: boolean }) | null;
+  /**
+   * A call of the run from where what is shown begins or before (`callsSeen`), shown as its text only: its files, which the model is
+   * never given or named, its sender, and why (T4 part 3, item 5; part 4, item C) — `not_visible` only when it is at or before the
+   * asker's line (the membership cutoff, `ContextRun.group.after`); any other cause (a rolling summary's end, a new topic) is the
+   * budget's, as a message left out is, never a claim about who joined. Recorded apart from what the model is shown. Null otherwise.
+   */
+  hidden: { senderId: string; files: AttachmentRef[]; reason: "not_visible" | "budget" } | null;
 }
 
 interface MessageRow {
@@ -426,15 +499,28 @@ interface MessageRow {
   sender_kind: "human" | "agent";
   sender_present: boolean;
   text: string | null;
-  attachment: AttachmentRef | null;
+  /**
+   * Its files (messages/model.ts `attachmentsSql`: an album's, or its one), in the sender's order. Of a call at or before `from` (the
+   * asker's line) they are never shown: only recorded (`Loaded.hidden`).
+   */
+  attachments: AttachmentRef[] | null;
+  /**
+   * For a reply offered tools, the ids of the attachments that ARE this message's (`attachments.message_id`, `ownFilesSql`): only
+   * those of its files get a number (`toAttachment`). Null otherwise.
+   */
+  own_files: string[] | null;
   reply_to: unknown;
   answers: string | null;
   /** Not an acknowledgement (`notAcknowledgement`): a message a summary is made of. */
   placed: boolean;
+  /** Posted by a new Agent's greeting (`agent_runs.greets`): it answers the creation (covers 0), not a message. */
+  greeting: boolean;
   /** The persona proposal the Agent's reply made, if any (`persona_proposals` by `message_id`). */
   proposal_persona: string | null;
   proposal_intro: string | null;
   proposal_field: string | null;
+  proposal_appellation: string | null;
+  proposal_about: string[] | null;
   /**
    * Only for a run with `ContextRun.replay`, and only of the Agent's own messages: what its replay is built from — the
    * message's id, when it was posted, and its body's `toolCalls`, `webSources` and `webCites` as stored. Null otherwise.
@@ -446,21 +532,56 @@ interface MessageRow {
   tool_calls: unknown;
   web_sources: unknown;
   web_cites: unknown;
+  /**
+   * Only on the oldest row of a full page read with `unread` (`loadPage`): the owner's file messages of the current turn older than
+   * it, oldest first, each with its files (`unreadSql`); null on every other row.
+   */
+  unread: Array<{ seq: number; attachments: AttachmentRef[] }> | null;
 }
 
 /** A label's number, when there is one (none past the largest a token holds: refs.ts `MAX_NUMBER`). */
 const withRef = (ref: string | null): { ref?: string } => (ref === null ? {} : { ref });
 
+/** Whether `id` is an attachment's id as the server writes one (a uuid): any other string in a body names no file that can be read. */
+const isUuid = (id: string): boolean => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+
+/** What `LoadedContext.attachments` holds a file under: its message's seq and its id (`loadContext`, `buildContext`). */
+const fileKey = (seq: number, id: string): string => `${seq}:${id}`;
+
+/**
+ * SQL: the ids of the attachments that are message `m`'s own (claimed by it: `attachments.message_id`, attachments/store.ts
+ * `claimAttachment`), as text — what a body's file must be among to get a number (`toAttachment`). One indexed read
+ * (`attachments_message_idx`), in the statement that reads the message.
+ */
+const ownFilesSql = (m: string): string => `(select coalesce(array_agg(fa.id::text), '{}') from attachments fa where fa.message_id = ${m}.id)`;
+
 /**
  * An attachment of message `seq` of `conversationId` as the context shows it; with `refs` (a reply offered tools), with its
- * number. Without (null: the rolling summary's job, agents/summary/job.ts), no number.
+ * number — only once it is verified as that message's own file (`own`: `ownFilesSql`), so a body naming any other file (a stale
+ * id of one the Agent may read elsewhere, an id that is no uuid) gives no tool a way to it. Without (null: the rolling summary's
+ * job, agents/summary/job.ts), no number.
  */
-export const toAttachment = (a: AttachmentRef, seq: number, conversationId: string, refs: RunRefs | null): ContextAttachment => ({
+export const toAttachment = (a: AttachmentRef, seq: number, conversationId: string, refs: RunRefs | null, own: ReadonlySet<string> | null = null): ContextAttachment => ({
   id: a.id,
   name: a.name,
   image: a.inline === true,
-  ...withRef(refs?.file(a.id, { conversationId, seq }) ?? null),
+  ...withRef(refs !== null && own !== null && isUuid(a.id) && own.has(a.id.toLowerCase()) ? refs.file(a.id, { conversationId, seq }) : null),
 });
+
+/** `text` with `ALBUM_NOTE` after it when `albums`, else exactly as it was (`withAlbumNote`). */
+export const albumNoted = (text: string, albums: boolean): string => (albums ? `${text}\n\n${ALBUM_NOTE}` : text);
+
+/**
+ * A system text as a call is sent it (design 2026-12-01 §6.2): with `ALBUM_NOTE` after it when the call shows an album (`albums`),
+ * else exactly as it was. `loadContext` plans with it once an album was READ; what the call is sent follows what its final plan
+ * RENDERS (`BuiltContext.albums`, `BuiltContext.system`), and so does the text it is sent when its tools are not (port-impl.ts
+ * `begin`, `ModelCall.systemWithoutTools`).
+ */
+export const withAlbumNote = (text: SystemText, albums: boolean): SystemText =>
+  albums ? { ...text, text: albumNoted(text.text, true), rest: albumNoted(text.rest, true) } : text;
+
+/** A quoted album with no caption, as its quote shows it (design §8 S11): how many files, and the first one's name. */
+export const quotedAlbumLabel = (files: readonly Pick<AttachmentRef, "name">[]): string => `[${files.length} 个附件：${files[0]!.name} 等]`;
 
 
 /**
@@ -557,6 +678,10 @@ function askedOf(f: AskRow, asked: boolean): AskedFacts {
  * report shows its own text only, as a quote the Agent cannot see does): a report is inert, never the Agent's own words to a later
  * run (errands; it returns only inside a replayed `ask_agent` call, B11).
  * `more`: as many as `limit` (there may be older ones).
+ * `unread` (the Agent's own conversation, a run that answers its owner; whatever of the Agent's is read — T4 part 4, item B): when the
+ * page is full, the
+ * same statement gives the owner's file messages the run was addressed (`ContextRun.addressed`) older than it (`unreadSql`, on its oldest row) — every one,
+ * however many — for the coverage record of a reading that stops here (`loadContext`). No statement more, for any turn.
  */
 async function loadPage(
   q: Queryable,
@@ -565,18 +690,24 @@ async function loadPage(
   before: number | null,
   limit: number,
   only: readonly number[] | null = null,
-): Promise<{ loaded: Loaded[]; oldest: number | null; more: boolean }> {
+  unread = false,
+): Promise<{ loaded: Loaded[]; oldest: number | null; more: boolean; unread: AttachmentCoverage | null }> {
   const group = run.group !== null;
   // Two calls or more of its assignment: each is labelled as calling it (`speakerLabel` `called`), and kept whatever else is
   // left out (`ContextEntry.pinned`; T2 fix 1, F11). One needs neither: it is the newest message, always shown.
   const calls = run.group !== null && run.group.calls.length > 1 ? new Set(run.group.calls) : null;
+  // The page as it was read before albums, inside: the oldest row of a full page (`more`) carries what of the current turn is older
+  // (`unreadSql`), only when `unread` asks ($13).
   const { rows } = await q.query<MessageRow>(
-    `select m.seq::text as seq, m.sender_id, sp.display_name as sender_name, ${handleOf("sp")} as sender_handle, sp.kind as sender_kind,
+    `select p.*,
+            case when $13::boolean and count(*) over () = $7 and p.seq::bigint = min(p.seq::bigint) over () then (${unreadSql("p.seq::bigint")}) end as unread
+       from (select m.seq::text as seq, m.sender_id, sp.display_name as sender_name, ${handleOf("sp")} as sender_handle, sp.kind as sender_kind,
             $8::boolean and exists (select 1 from memberships sm
                                      where sm.conversation_id = m.conversation_id and sm.principal_id = m.sender_id and ${inGroupNow("sm")}) as sender_present,
-            m.body ->> 'text' as text, case when m.seq > $3 then m.body -> 'attachment' end as attachment,
-            m.body -> 'replyToSeq' as reply_to, r.covers_seq::text as answers, ${notAcknowledgement("m")} as placed,
-            pp.persona as proposal_persona, pp.intro as proposal_intro, pp.field as proposal_field,
+            m.body ->> 'text' as text, ${attachmentsSql("m")} as attachments,
+            case when $14::boolean and m.seq > $3 and m.kind = 'file' then ${ownFilesSql("m")} end as own_files,
+            m.body -> 'replyToSeq' as reply_to, r.covers_seq::text as answers, ${notAcknowledgement("m")} as placed, r.greets is true as greeting,
+            pp.persona as proposal_persona, pp.intro as proposal_intro, pp.field as proposal_field, pp.appellation as proposal_appellation, pp.about as proposal_about,
             case when $11::boolean and m.sender_id = $1 then m.id::text end as message_id,
             case when $11::boolean and m.sender_id = $1 then r.id::text end as run_id,
             case when $11::boolean and m.sender_id = $1 then m.created_at end as created_at,
@@ -589,12 +720,13 @@ async function loadPage(
        left join persona_proposals pp on pp.message_id = m.id and pp.agent_id = $1 and m.sender_id = $1 and not $8::boolean
       where m.conversation_id = $2 and ($4::bigint is null or m.seq < $4::bigint)
         and m.kind in ('text', 'file') and (m.body -> 'fixed') is distinct from 'true'::jsonb and ${notReport("m")}
-        and ((m.seq > $3 and coalesce(r.covers_seq, m.seq) > $3) or m.seq = any($9::bigint[]))
+        and ((m.seq > $3 and (coalesce(r.covers_seq, m.seq) > $3 or r.greets is true)) or m.seq = any($9::bigint[]))
         and (m.sender_id = $6 or ($8::boolean and m.sender_id <> $1) or coalesce(r.covers_seq, m.seq) <= $5)
         and ($10::bigint is null or m.seq <= $10::bigint or (m.sender_id = $1 and r.covers_seq is not null and r.covers_seq <= $10::bigint))
         and ($12::bigint[] is null or m.seq = any($12::bigint[]))
       order by m.seq desc
-      limit $7`,
+      limit $7) p
+      order by p.seq::bigint desc`,
     [
       run.agentId,
       run.conversationId,
@@ -608,22 +740,32 @@ async function loadPage(
       run.upTo ?? null,
       !group && run.replay !== undefined,
       only === null ? null : [...only],
+      unread,
+      run.refs !== undefined,
+      run.addressed ?? [],
     ],
   );
   const quotedSeqs = [...new Set(rows.flatMap((r) => (typeof r.reply_to === "number" && Number.isSafeInteger(r.reply_to) ? [r.reply_to] : [])))];
-  /** A quoted message as it is shown: its text, or (when it has none) its attachment, labelled once numbers are known. */
+  /**
+   * A quoted message as it is shown: its text, or (when it has none) its attachment, labelled once numbers are known — an album's
+   * as how many files and the first one's name (`quotedAlbumLabel`).
+   */
   const quotes = new Map<number, string>();
-  const quotedFiles = new Map<number, AttachmentRef>();
+  const quotedFiles = new Map<number, AttachmentRef[]>();
+  /** A quoted file message's own attachments' ids (`ownFilesSql`): only those get a number. */
+  const quotedOwn = new Map<number, ReadonlySet<string>>();
   if (quotedSeqs.length > 0) {
-    const quoted = await q.query<{ seq: string; text: string | null; attachment: AttachmentRef | null }>(
-      `select m.seq::text as seq, m.body ->> 'text' as text, m.body -> 'attachment' as attachment
+    const quoted = await q.query<{ seq: string; text: string | null; attachments: AttachmentRef[]; own_files: string[] | null }>(
+      `select m.seq::text as seq, m.body ->> 'text' as text, ${attachmentsSql("m")} as attachments,
+              case when $5::boolean and m.kind = 'file' then ${ownFilesSql("m")} end as own_files
          from messages m ${VISIBLE_JOIN}
         where m.conversation_id = $2 and m.seq = any($3::bigint[]) and m.seq > $4 and ${notReport("m")}`,
-      [run.agentId, run.conversationId, quotedSeqs, run.group?.after ?? 0],
+      [run.agentId, run.conversationId, quotedSeqs, run.group?.after ?? 0, run.refs !== undefined],
     );
     for (const r of quoted.rows) {
       if (r.text) quotes.set(Number(r.seq), r.text);
-      else if (r.attachment) quotedFiles.set(Number(r.seq), r.attachment);
+      else if (r.attachments.length > 0) quotedFiles.set(Number(r.seq), r.attachments);
+      if (r.own_files !== null) quotedOwn.set(Number(r.seq), new Set(r.own_files));
     }
   }
   // Fix round 3, ruling 6: only a request offered `ask_agent` reads what its asks did. One not offered it (errands off, `onlyOwners`) shows
@@ -636,7 +778,7 @@ async function loadPage(
     const quotedText = replyTo === null ? undefined : quotes.get(replyTo);
     const quotedFile = replyTo === null ? undefined : quotedFiles.get(replyTo);
     const seq = Number(r.seq);
-    const block = role === "assistant" && r.proposal_persona !== null ? renderProposalBlock({ persona: r.proposal_persona, intro: r.proposal_intro, field: r.proposal_field }) : null;
+    const block = role === "assistant" && r.proposal_persona !== null ? renderProposalBlock({ persona: r.proposal_persona, intro: r.proposal_intro, field: r.proposal_field, appellation: r.proposal_appellation, about: r.proposal_about }) : null;
     // An earlier reply that looked something up, with visible text, in a run that replays: its calls (harness design §3),
     // and an acknowledgement marked as one, so that it heads its answer's turn after the results (runtime/context.ts).
     const scope = run.replay;
@@ -646,13 +788,32 @@ async function loadPage(
         : null;
     const ack = scope !== undefined && role === "assistant" && !r.placed;
     const askRow = r.run_id === null ? undefined : asks.get(r.run_id);
+    // A call at or before where what is shown begins (`from`: the asker's line, a new topic, a rolling summary's end) is shown as its text
+    // only: its files are never the model's, only recorded (`hidden`) — as not visible only when the asker's line, the membership cutoff,
+    // is why; else the budget's (T4 part 4, item C).
+    const visible = seq > from;
+    const files = visible ? (r.attachments ?? []) : [];
+    const hidden =
+      !visible && (r.attachments ?? []).length > 0
+        ? { senderId: r.sender_id, files: r.attachments!, reason: seq <= (run.group?.after ?? 0) ? ("not_visible" as const) : ("budget" as const) }
+        : null;
+    const own = r.own_files === null ? null : new Set(r.own_files);
     const build = (refs: RunRefs | null, real = false, asked = false): ContextEntry => {
-      const quote = quotedText ?? (quotedFile && replyTo !== null ? attachmentLabel(toAttachment(quotedFile, replyTo, run.conversationId, refs)) : null);
+      // A quoted file (one) is labelled, numbered with `refs`, before the message's own; a quoted album is named by its first file.
+      const quote =
+        quotedText ??
+        (quotedFile === undefined || replyTo === null
+          ? null
+          : quotedFile.length > 1
+            ? quotedAlbumLabel(quotedFile)
+            : attachmentLabel(toAttachment(quotedFile[0]!, replyTo, run.conversationId, refs, quotedOwn.get(replyTo) ?? null)));
       const text = entryText(r.text ?? "", quote);
       const plain: ContextEntry = {
         role,
         text: block === null ? text : text === "" ? block : `${text}\n\n${block}`,
-        attachment: r.attachment ? toAttachment(r.attachment, seq, run.conversationId, refs) : null,
+        // Its files in the sender's order, numbered with `refs` in that order; with its seq and sender for the run's record.
+        attachments: files.map((a) => toAttachment(a, seq, run.conversationId, refs, own)),
+        ...(files.length > 0 ? { source: { seq, senderId: r.sender_id } } : {}),
         ...(ack ? { ack: true as const } : {}),
       };
       const withAsk = facts === null || askRow === undefined ? facts : { ...facts, asked: askedOf(askRow, asked) };
@@ -674,14 +835,47 @@ async function loadPage(
             called: calls?.has(seq) ?? false,
           }
         : null;
-    return [{ entry: build(null), build, excerpt, real: false, ask, asked: false, seq, answers: r.answers === null ? seq : Number(r.answers), reply: r.answers !== null, placed: r.placed, speaker }];
+    const loadedOne: Loaded = { entry: build(null), build, excerpt, real: false, ask, asked: false, seq, answers: r.answers === null ? seq : Number(r.answers), reply: r.answers !== null, placed: r.placed, speaker, hidden };
+    if (!r.greeting || role !== "assistant") return [loadedOne];
+    // A new Agent's greeting (fix round, review #6): what it said is shown to every later call of the first topic, paired with the turn
+    // its own call was shown (`GREETING_TURN`, what is so, in the system's voice: a call never starts with the Agent's turn) — both
+    // placed before anything its owner wrote (it answers the creation, covers 0), also when the owner wrote while it was being written.
+    // The creation's turn is no message of the owner's (`ContextEntry.created`): it answers nothing and is never "something to answer".
+    const created: ContextEntry = { role: "user", text: GREETING_TURN, attachments: [], created: true };
+    return [{ ...loadedOne, entry: created, build: () => created, excerpt: false, ask: false, reply: false, placed: false, hidden: null }, loadedOne];
   });
-  return { loaded, oldest: rows.length > 0 ? Number(rows[rows.length - 1]!.seq) : null, more: rows.length === limit };
+  const older = rows[rows.length - 1]?.unread ?? null;
+  return { loaded, oldest: rows.length > 0 ? Number(rows[rows.length - 1]!.seq) : null, more: rows.length === limit, unread: older === null ? null : unreadCoverage(run, older) };
 }
 
 /**
+ * SQL, the scalar `loadPage` reads on a full page's oldest row (`before`: its seq): the owner's (`$6`) file messages the Agent (`$1`)
+ * can see in this conversation (`$2`) after `from` (`$3`) and before `before` that the run was addressed — its calls, by seq (`$15`,
+ * `ContextRun.addressed`: fetched directly, never bounded by the Agent's latest message, which may be an errand's notice or report; T4
+ * part 3, item 4) — oldest first, each `{seq, attachments}` (`attachmentsSql`). Never an errand's report. Every one: nothing is left
+ * out for a count.
+ */
+const unreadSql = (before: string): string =>
+  `select coalesce(jsonb_agg(jsonb_build_object('seq', m.seq, 'attachments', ${attachmentsSql("m")}) order by m.seq), '[]'::jsonb)
+     from messages m ${VISIBLE_JOIN}
+    where m.conversation_id = $2 and m.sender_id = $6 and m.kind = 'file' and m.seq > $3 and m.seq < ${before} and ${notReport("m")}
+      and m.seq = any($15::bigint[])`;
+
+/** What `unreadSql` found, as the coverage record has it (`LoadedContext.unread`): each file `omitted` for the budget. */
+const unreadCoverage = (run: ContextRun, found: ReadonlyArray<{ seq: number; attachments: AttachmentRef[] }>): AttachmentCoverage =>
+  found
+    .filter((r) => r.attachments.length > 0)
+    .map((r) => ({
+      seq: Number(r.seq),
+      senderId: run.ownerId,
+      n: r.attachments.length,
+      items: r.attachments.map((a, k) => ({ i: k + 1, id: a.id, state: "omitted" as const, reason: "budget" as const })),
+    }));
+
+/**
  * A message as a reply's model is shown it: in a group, one of someone else's (`speaker`) starts with its label carrying
- * the run's `mark` (`speakerLabel`; a quote goes on the next line); with no speaker or no mark, `entry` as it is. The one
+ * the run's `mark` (`speakerLabel`; a quote goes on the next line) — an album's label is its `lead` instead, shown before its
+ * files (design 2026-12-01 §6.2); with no speaker or no mark, `entry` as it is. The one
  * rule of it: what a reply is shown (`shown`) and what the rolling summary weighs a message it replaces as
  * (agents/summary/job.ts) are both this.
  */
@@ -692,15 +886,17 @@ export function labelledEntry(
 ): ContextEntry {
   if (speaker === null || mark === null) return entry;
   const { name, handle, role, quoted, called } = speaker;
-  return { ...entry, text: `${speakerLabel(mark, labelName(name, handle), role, called === true)}${quoted ? "\n" : ""}${entry.text}` };
+  const label = speakerLabel(mark, labelName(name, handle), role, called === true);
+  if (isAlbumEntry(entry)) return { ...entry, lead: label };
+  return { ...entry, text: `${label}${quoted ? "\n" : ""}${entry.text}` };
 }
 
 /** A loaded message as the model is shown it (`labelledEntry`, with the run's `mark`; with no mark, as loaded). */
 const shown = (l: Loaded, mark: string | null): ContextEntry => labelledEntry(l.entry, l.speaker, mark);
 
-/** Whether `mark` occurs in anything of a loaded message the model is shown: its text, its attachment's name, who said it. */
+/** Whether `mark` occurs in anything of a loaded message the model is shown: its text, its files' names, who said it. */
 const shows = (l: Loaded, mark: string): boolean =>
-  [l.entry.text, l.entry.attachment?.name ?? "", l.speaker === null ? "" : labelName(l.speaker.name, l.speaker.handle)].some((s) => s.includes(mark));
+  [l.entry.text, ...filesOf(l.entry).map((a) => a.name), l.speaker === null ? "" : labelName(l.speaker.name, l.speaker.handle)].some((s) => s.includes(mark));
 
 /**
  * Who said what is loaded and is in the group now (`Loaded.speaker.present`), the latest to speak first, each once: the
@@ -781,7 +977,11 @@ export async function loadContext(
   const owned = stored !== null && base !== null && stored.fromSeq > base ? stored : null;
   const summary = owned !== null && pair.shown !== null && owned.fromSeq > line && owned.uptoSeq < run.coversSeq ? owned : null;
   const reader: PlacedReader = { agentId: run.agentId, ownerId: run.ownerId, conversationId: run.conversationId, group: run.group !== null };
-  const carrying = (shown: ShownSummary | null) => (mark: string, speakers: readonly Speaker[]): SystemText => withSummary(system(mark, speakers), shown);
+  // Once an album is among what was read, the system text says what a file marked as not shown means (`ALBUM_NOTE`; design
+  // 2026-12-01 §6.2), before the summary's passage. A call with no album is sent exactly the system text it was before albums.
+  let albums = false;
+  const noted = (mark: string, speakers: readonly Speaker[]): SystemText => withAlbumNote(system(mark, speakers), albums);
+  const carrying = (shown: ShownSummary | null) => (mark: string, speakers: readonly Speaker[]): SystemText => withSummary(noted(mark, speakers), shown);
   const withPassage = carrying(summary === null ? null : pair.shown);
   const reading = budgetWith(withPassage("", []));
   // In a group, nothing at or before the asker's line either (`askerLine`): what is read starts after the later of the two;
@@ -793,11 +993,19 @@ export async function loadContext(
   let oldest = Number.POSITIVE_INFINITY;
   let more = true;
   let before: number | null = null;
+  // In its own conversation, a reading that stops at the budget may leave calls of the run unread: what of them carries files is
+  // recorded too, as the budget's (design 2026-12-01 §6.2) — given by the page that stops (`loadPage`
+  // `unread`), so no turn, with files or without, makes a statement more. Not for a run that answers no call: it records nothing.
+  let unreadTurn: AttachmentCoverage | null = null;
   while (more) {
     // A group's latest `maxMessages` are one page, read whatever the budget; what is older is not read: it counts as
-    // more left unread.
-    const page = await loadPage(q, run, from, before, run.group === null ? PAGE : run.group.maxMessages);
+    // more left unread. Every page asks for the unread files of the run's addressed calls (`unreadSql`: its assignment, `call_seqs`, the
+    // same for every attempt), whatever of the Agent's is read with it — a reply, a notice, or a failed attempt's acknowledgement a
+    // retry reads (T4 part 4, item B): the seqs bound it, never an Agent message.
+    const asks = run.group === null && run.answersNoCall !== true;
+    const page = await loadPage(q, run, from, before, run.group === null ? PAGE : run.group.maxMessages, null, asks);
     loaded.push(...page.loaded);
+    unreadTurn = page.unread;
     more = page.more;
     if (page.oldest !== null) oldest = page.oldest;
     if (more && (run.group !== null || pastBudget(answeredOrder(loaded.filter((l) => l.answers >= oldest)).reverse(), reading, ratio))) break;
@@ -807,6 +1015,7 @@ export async function loadContext(
   // Every call of its assignment is shown, also one older than the group's page (`maxMessages`): read by its seq (T2 fix 1, F11).
   const unread = (run.group?.calls ?? []).filter((seq) => !kept.some((l) => l.seq === seq));
   if (unread.length > 0) kept.push(...(await loadPage(q, run, from, null, unread.length, unread)).loaded);
+  albums = kept.some((l) => isAlbumEntry(l.entry));
   const speakers = speakersOf(kept);
   const unmarked = withPassage("", speakers);
   const mark = run.group === null ? null : newMark((m) => unmarked.text.includes(m) || kept.some((l) => shows(l, m)), draw);
@@ -846,7 +1055,7 @@ export async function loadContext(
     // order they are shown, the oldest first, so that a later file leaves every label before it as it was, wherever the
     // reading stopped. (The plan is made again with the labels as they are now: they are a little longer.)
     run.refs.plant(text.text);
-    for (const l of kept) for (const said of [l.entry.text, l.entry.attachment?.name ?? "", l.speaker?.name ?? "", l.speaker?.handle ?? ""]) run.refs.plant(said);
+    for (const l of kept) for (const said of [l.entry.text, ...filesOf(l.entry).map((a) => a.name), l.speaker?.name ?? "", l.speaker?.handle ?? ""]) run.refs.plant(said);
     // An earlier reply's replayed calls and results too: their inputs and sentences are text it is shown (R2-m3).
     for (const l of kept) for (const round of l.entry.replay ?? []) for (const p of [...round.calls, ...round.results]) run.refs.plant(partText(p)!);
     for (const at of could.shownAt()) ordered[at]!.entry = ordered[at]!.build(run.refs, ordered[at]!.real, ordered[at]!.asked);
@@ -867,13 +1076,56 @@ export async function loadContext(
     if (messages > 0) leftOut = { to, messages };
   }
   const attachments = new Map<string, Downloadable>();
-  for (const [, a] of [...could.attachments(false), ...could.attachments(true)]) {
+  // Every file of each such message, an album's each (an image not when the model cannot see: `buildContext` records why) — looked
+  // up as a file OF THAT MESSAGE (this conversation, its seq), so that a reference in a body to any other file the Agent may read is
+  // never read into this call; an id that is no uuid is not looked up at all (`buildContext` shows it as not read).
+  for (const [slot, a] of [...could.attachments(false), ...could.attachments(true)]) {
     if (a.image && !resolved.vision) continue;
-    const found = await findDownloadable(q, run.agentId, a.id);
-    if (found) attachments.set(a.id, found);
+    const seq = could.sourceOf(slot);
+    if (seq === null || !isUuid(a.id)) continue;
+    const found = await findDownloadable(q, run.agentId, a.id, { conversationId: run.conversationId, after: seq - 1, upTo: seq });
+    if (found) attachments.set(fileKey(seq, a.id), found);
   }
   const places = ordered.map((l) => l.answers);
-  return { system: text, speakers, mark, budget, planRatio: ratio, entries, places, attachments, topicStart: start, leftOut, summary: carried, refs: run.refs ?? null };
+  // What the stopping page found unread of the run's addressed calls: every one older than what is read (item B: an Agent message kept,
+  // such as the acknowledgement a retry reads, removes none of them).
+  const turnUnread = more ? (unreadTurn ?? []) : [];
+  // The calls whose files where the call begins keeps from the model, each once, oldest first, each with why (`Loaded.hidden`): recorded,
+  // never shown (`LoadedContext.hidden`).
+  const hidden: AttachmentCoverage = [...new Map(kept.flatMap((l) => (l.hidden === null ? [] : [[l.seq, l.hidden] as const]))).entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([seq, { senderId, files, reason }]) => ({
+      seq,
+      senderId,
+      n: files.length,
+      items: files.map((a, k) => ({ i: k + 1, id: a.id, state: "omitted" as const, reason })),
+    }));
+  // The same system text without the album's sentence (`text` is `carrying(...)(mark, speakers)` with it), for a call whose final plan
+  // renders no album after all (`buildContext`; T2 rereview 3, item B).
+  let withoutNote: SystemText | undefined;
+  if (albums) {
+    albums = false;
+    withoutNote = carrying(carried === null ? null : pair.shown)(mark ?? "", speakers);
+    albums = true;
+  }
+  return {
+    system: text,
+    ...(withoutNote !== undefined ? { systemWithoutAlbumNote: withoutNote } : {}),
+    speakers,
+    mark,
+    budget,
+    planRatio: ratio,
+    entries,
+    places,
+    attachments,
+    topicStart: start,
+    leftOut,
+    summary: carried,
+    refs: run.refs ?? null,
+    ...(run.answersNoCall === true ? { recorded: [] } : run.group !== null ? { recorded: run.group.calls } : run.addressed !== undefined ? { recorded: run.addressed } : {}),
+    ...(turnUnread.length > 0 ? { unread: turnUnread } : {}),
+    ...(hidden.length > 0 ? { hidden } : {}),
+  };
 }
 
 /**
@@ -893,7 +1145,7 @@ function leftOutTo(ordered: readonly Loaded[], shownAt: readonly number[], from:
 }
 
 /** Whether there is anything to answer: an owner's message among what may be shown (in a group, anyone else's). */
-export const hasOwnerTurn = (loaded: LoadedContext): boolean => loaded.entries.some((e) => e.role === "user");
+export const hasOwnerTurn = (loaded: LoadedContext): boolean => loaded.entries.some((e) => e.role === "user" && e.created !== true);
 
 /**
  * What `loadGroupScene` read of a group: its scene but for the roster, which waits for who spoke (`withRoster`), and
@@ -1075,41 +1327,71 @@ export async function buildContext(
     if (!got) log.error({ attachmentId: attachment.id }, "the blob of a sent attachment is missing");
     return got;
   }
-  async function show(slot: number, attachment: ContextAttachment): Promise<void> {
-    if (stop()) return;
-    const room = plan.room(slot);
+  /**
+   * File `index` of the message at `slot`: its content offered when it may be shown, else why not kept (`ContextPlan.omit`: an
+   * album's label says it, and the run's record has it; design 2026-12-01 §6.3). The checks, and what is read, are as before albums.
+   */
+  async function show(slot: number, index: number, attachment: ContextAttachment): Promise<void> {
+    const omit = (reason: CoverageReason): void => plan.omit(slot, index, reason);
+    if (stop()) return omit("read_failed");
+    const room = plan.room(slot, index);
     // Nothing could take its name's place: the budget is used up.
-    if (room <= plan.textTokens(attachmentLabel(attachment))) return;
-    const found = loaded.attachments.get(attachment.id);
-    if (!found) return;
+    if (room <= plan.textTokens(attachmentLabel(attachment))) return omit("budget");
+    const seq = plan.sourceOf(slot);
+    const found = seq === null ? undefined : loaded.attachments.get(fileKey(seq, attachment.id));
+    // Not looked up: an image for a model that cannot see (`loadContext`); else one the Agent may not read.
+    if (!found) return omit(attachment.image && !resolved.vision ? "no_vision" : "read_failed");
     if (found.inline) {
-      if (!MODEL_IMAGE_MIMES.has(found.mime) || !resolved.vision || !plan.canShowImage()) return;
-      if (found.size > Math.min(IMAGE_MAX_BYTES, plan.bytesLeft) || room < IMAGE_TOKENS) return;
+      if (!resolved.vision) return omit("no_vision");
+      if (!MODEL_IMAGE_MIMES.has(found.mime)) return omit("image_format");
+      if (!plan.canShowImage()) return omit("images_max");
+      if (found.size > IMAGE_MAX_BYTES) return omit("image_size");
+      if (found.size > plan.bytesLeft) return omit("call_bytes");
+      if (room < IMAGE_TOKENS) return omit("budget");
       const got = await read(attachment, found.blobKey, found.size);
-      if (got?.complete) plan.offer(slot, { type: "image", mime: found.mime, data: got.data });
+      if (got?.complete) plan.offer(slot, { type: "image", mime: found.mime, data: got.data }, index);
+      else omit("read_failed");
     } else if (found.mime === "application/pdf") {
-      if (!resolved.pdf || found.size > Math.min(PDF_MAX_BYTES, plan.bytesLeft) || room < pdfTokens(found.size)) return;
+      if (!resolved.pdf) return omit("no_pdf");
+      if (found.size > PDF_MAX_BYTES) return omit("pdf_size");
+      if (found.size > plan.bytesLeft) return omit("call_bytes");
+      if (room < pdfTokens(found.size)) return omit("budget");
       const got = await read(attachment, found.blobKey, found.size);
-      if (got?.complete) plan.offer(slot, { type: "pdf", data: got.data });
+      if (got?.complete) plan.offer(slot, { type: "pdf", data: got.data }, index);
+      else omit("read_failed");
     } else {
       const maxChars = Math.min(FILE_MAX_CHARS, plan.fileCharsLeft);
+      if (maxChars === 0) return omit("text_budget");
+      if (plan.bytesLeft === 0) return omit("call_bytes");
       // A text costs at least its name, a line break and one character.
-      if (maxChars === 0 || plan.bytesLeft === 0 || room < plan.textTokens(attachmentLabel(attachment)) + 2) return;
+      if (room < plan.textTokens(attachmentLabel(attachment)) + 2) return omit("budget");
       const max = Math.min(found.size, maxChars * UTF8_MAX_BYTES_PER_CHAR, plan.bytesLeft);
       const got = await read(attachment, found.blobKey, max, startsLikeText);
-      const text = got ? fileText(got.data, got.complete, maxChars) : null;
-      if (!text) return;
+      if (!got) return omit("read_failed");
+      const text = fileText(got.data, got.complete, maxChars);
+      if (!text) return omit("not_text");
+      // `fileText` marks a text it cut (or whose bytes were cut) after the characters it shows: the record says `truncated`.
+      const cut = Array.from(text.text).length > text.chars;
       // What it shows of what anyone wrote is read for numbers they typed (refs.ts `RunRefs.plant`): none is cited.
       const shownText = withoutMark(text.text, loaded.mark);
-      if (plan.offer(slot, { type: "text", text: shownText, chars: text.chars })) loaded.refs?.plant(shownText);
+      if (plan.offer(slot, { type: "text", text: shownText, chars: text.chars, ...(cut ? { cut } : {}) }, index)) loaded.refs?.plant(shownText);
     }
   }
 
-  for (const [slot, attachment] of plan.attachments(false)) await show(slot, attachment);
+  for (const [slot, attachment, index] of plan.attachments(false)) await show(slot, index, attachment);
   plan.keepOlder();
-  for (const [slot, attachment] of plan.attachments(true)) await show(slot, attachment);
+  for (const [slot, attachment, index] of plan.attachments(true)) await show(slot, index, attachment);
   const { messages, tokens, fixed } = plan.build();
   const oldest = plan.shownAt()[0];
   const shownFrom = oldest === undefined ? null : (loaded.places[oldest] ?? null);
-  return { messages, inputTokensEstimate: systemTokens(loaded.system) + tokens, fixedTokens: fixed, shownFrom };
+  // The record: what the turn left unread, then the plan's, then the calls kept from the model as their text only (recorded apart from what it
+  // is shown) — of the messages addressed to the run alone (`LoadedContext.recorded`).
+  const recorded = loaded.recorded;
+  const coverage = [...(loaded.unread ?? []), ...plan.coverage(), ...(loaded.hidden ?? [])].filter((e) => recorded === undefined || recorded.includes(e.seq));
+  // What the call says about albums follows what it renders, never what was read (T2 rereview 3, item B): an album read but left out
+  // (an older one the budget drops) leaves its system text as it was before albums.
+  const albums = plan.showsAlbum();
+  const system = !albums && loaded.systemWithoutAlbumNote !== undefined ? loaded.systemWithoutAlbumNote : loaded.system;
+  const shownChars = plan.shownChars();
+  return { messages, inputTokensEstimate: systemTokens(system) + tokens, fixedTokens: fixed, shownFrom, coverage, ...(shownChars.size > 0 ? { shownChars } : {}), albums, system };
 }

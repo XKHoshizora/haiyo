@@ -50,7 +50,6 @@ const DEFAULTS = {
   lateReports: 2,
   holdSeconds: 10,
   pushQuietMinutes: 10,
-  nameQuarantineDays: 7,
   revealsMax: 300,
   tieMaxNotes: 2,
   judgePerOwnerDay: 6000,
@@ -104,7 +103,6 @@ const RANGES: Record<string, [number, number, boolean]> = {
   lateReports: [0, 20, true],
   holdSeconds: [0, 600, true],
   pushQuietMinutes: [0, 1440, true],
-  nameQuarantineDays: [0, 365, true],
   revealsMax: [1, 5000, true],
   tieMaxNotes: [1, 20, true],
   judgePerOwnerDay: [1, 100_000, true],
@@ -170,6 +168,12 @@ describe("ERRANDS", () => {
     expect(() => errands({ [key]: max + step }), `${key} above`).toThrow(/^Invalid configuration: ERRANDS: /);
     expect(() => errands({ [key]: String(min) }), `${key} as text`).toThrow(/ERRANDS/);
     if (whole) expect(() => errands({ [key]: min + 0.5 }), `${key} fraction`).toThrow(/^Invalid configuration: ERRANDS: /);
+  });
+
+  test("the retired nameQuarantineDays (the 7-day rename rule, removed 2026-12-05): a setting that still names it starts, and it is read as nothing", () => {
+    expect(errands({ nameQuarantineDays: 7 })).toEqual(DEFAULTS);
+    expect(errands({ nameQuarantineDays: 30, holdSeconds: 5 })).toEqual({ ...DEFAULTS, holdSeconds: 5 });
+    expect(Object.hasOwn(errands({ nameQuarantineDays: 7 }), "nameQuarantineDays")).toBe(false);
   });
 
   test("the switches, the owners' list and the two choices", () => {

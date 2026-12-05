@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from "vitest";
 import { runMigrations, undoMigration } from "../src/migrate.ts";
 import { testDatabaseUrl } from "./helpers/env.ts";
 import { useApp } from "./helpers/harness.ts";
+import { lastMigration, undoAfter } from "./helpers/migrations.ts";
 
 /**
  * Migrations 079 (the errands' tables and the six `agent_runs` columns) and 080 (`principals.name_changed_at`), errands Step 0. Nothing
@@ -150,9 +151,9 @@ describe("079: errands", () => {
 });
 
 const last = async () => (await db.query<{ name: string }>("select name from pgmigrations order by run_on desc, id desc limit 1")).rows[0]!.name;
-/** The last migration (errands milestone 2, 084), then several attachments (081): applied after 080, so taken back before it each time. */
-const TIP = "084_errands_m2";
-const FILES = "081_message_files";
+/** The last migration, from the folder. Every migration applied after 080 is taken back before it each time, newest first (`undoAfter`). */
+const TIP = lastMigration();
+const undoAbove080 = () => undoAfter(url, "080_name_changed_at");
 /**
  * What `information_schema` (and the catalogue's constraints and indexes) says of the public schema. The columns in their order, but
  * not the raw `ordinal_position`: Postgres never reuses the number of a dropped column, so a Down and an Up move the numbers of the
@@ -177,8 +178,7 @@ describe("080: principals.name_changed_at", () => {
     try {
       for (const count of [12, 105]) {
         expect(await last()).toBe(TIP);
-        await undoMigration(url, TIP, sure);
-        await undoMigration(url, FILES, sure);
+        await undoAbove080();
         await undoMigration(url, "080_name_changed_at", sure);
         const base = Date.UTC(2026, 0, 1);
         for (let i = 0; i < count; i++) await human(new Date(base + i * 3_600_000 + i));
@@ -212,8 +212,7 @@ describe("080: principals.name_changed_at", () => {
       await db.query("insert into errand_deliveries (errand_id, owner_id, agent_id, kind, code, n, report_id) values ($1, $2, $3, 'report', 'initiator', 1, $4)", [e, w.a, w.x, rep]);
       await db.query("insert into errand_judge_usage (owner_id, day) values ($1, current_date)", [w.a]);
       await db.query("insert into errand_marks (key) values ('sweep')");
-      await undoMigration(url, TIP, sure);
-      await undoMigration(url, FILES, sure);
+      await undoAbove080();
       await undoMigration(url, "080_name_changed_at", sure);
       await undoMigration(url, "079_errands", sure);
       expect(await last()).toBe("078_deferred_calls");

@@ -1,6 +1,6 @@
 import { VISIBLE_JOIN } from "../../conversations/store.ts";
 import type { Queryable } from "../../db.ts";
-import { notAcknowledgement, notReport, type AttachmentRef } from "../../messages/model.ts";
+import { attachmentsSql, notAcknowledgement, notReport, type AttachmentRef } from "../../messages/model.ts";
 import { postingRun } from "../../messages/read.ts";
 import { handleOf } from "../../principals/store.ts";
 import { DISPLAY_NAME_MAX } from "../../schemas.ts";
@@ -59,7 +59,7 @@ export async function countPlaced(q: Queryable, r: PlacedReader, after: number, 
 
 /**
  * A message as a summary reads it: its place, who sent it (their account; their name, handle as everyone is shown it —
- * `handleOf` — and kind, as a reply's context reads them to label it), its text and its attachment.
+ * `handleOf` — and kind, as a reply's context reads them to label it), its text and its files (an album's, or its one).
  */
 export interface PlacedMessage {
   at: number;
@@ -69,7 +69,8 @@ export interface PlacedMessage {
   handle: string;
   kind: "human" | "agent";
   text: string;
-  attachment: AttachmentRef | null;
+  /** Its files in the sender's order (messages/model.ts `attachmentsSql`); none for a text. */
+  attachments: AttachmentRef[];
 }
 
 /** The first `limit` messages `r` reads whose place is after `after` and at most `upto`, by place and then seq. */
@@ -83,10 +84,10 @@ export async function readPlaced(q: Queryable, r: PlacedReader, after: number, u
     handle: string;
     kind: "human" | "agent";
     text: string | null;
-    attachment: AttachmentRef | null;
+    attachments: AttachmentRef[];
   }>(
     `select coalesce(r.covers_seq, m.seq)::text as at, m.seq::text as seq, m.sender_id, sp.display_name as name, ${handleOf("sp")} as handle, sp.kind,
-            m.body ->> 'text' as text, m.body -> 'attachment' as attachment
+            m.body ->> 'text' as text, ${attachmentsSql("m")} as attachments
        ${PLACED_FROM}
        join principals sp on sp.id = m.sender_id
       ${PLACED_WHERE}
@@ -102,7 +103,7 @@ export async function readPlaced(q: Queryable, r: PlacedReader, after: number, u
     handle: row.handle,
     kind: row.kind,
     text: row.text ?? "",
-    attachment: row.attachment,
+    attachments: row.attachments,
   }));
 }
 
