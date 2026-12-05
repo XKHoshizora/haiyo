@@ -1,0 +1,12 @@
+answer_plain	a plain answer for the other side (「收到，告诉对方，我明天中午吃完饭就去」) — answer
+answer_short	a bare answer to a question the report carries (「可以」「周六吧」「不去了」) — answer
+answer_relay	the assistant told to relay (「跟他说…」「回他一句…」) — answer
+answer_with_else	an answer after or before other words — answer
+ack_only	only an acknowledgement (「好的」「知道了」「谢谢」) of a report that asks nothing — other
+ask_assistant	a question or a task for the assistant (「他说的是哪家店？」「帮我记一下」) — other
+self_handle	the owner handles it himself (「我自己打给他」「我晚点自己回」) — other
+new_topic	unrelated chat or a new task — other
+forbid	no reply, no more contact (「别回了」「先别理他」) — other
+new_named_ask	names someone else to contact: not a continuation — other
+about_other_report	answers something the report does not contain — other
+hold	not now (「等等，我想想」「先放着」) — other

@@ -1,5 +1,5 @@
 {
-  "about": "The four errand benches (bench track, errands plan): each bench's file, its sizes, the exact shape of an item, and the classes that must be present. Read by scripts/calibrate-errands.mjs --check. A class's `aliases` are other keys an item may carry for it; `property` classes are rules every unit must meet rather than keys that must appear.",
+  "about": "The five errand benches (bench track, errands plan): each bench's file, its sizes, the exact shape of an item, and the classes that must be present. Read by scripts/calibrate-errands.mjs --check. A class's `aliases` are other keys an item may carry for it; `property` classes are rules every unit must meet rather than keys that must appear.",
   "fixtureHandles": ["app_review", "app_review_mika", "app_review_ren"],
   "fixtureSources": ["app/service/tests", "app/service/src/demo.ts", "app/web/e2e", "app/web/tests"],
   "benches": {
@@ -86,6 +86,30 @@
         { "key": "repeat_nothing_new", "description": "a repeat with nothing new (circles)", "aliases": [], "labels": { "next": ["circles"], "consults": [false, true] } },
         { "key": "repeat_one_new_option", "description": "a repeat with one new option", "aliases": [], "labels": { "next": ["reply"], "consults": [false] } },
         { "key": "mixed_languages", "description": "mixed languages", "aliases": [], "labels": { "next": ["reply", "owner", "done", "circles"], "consults": [true, false] }, "property": "the post mixes two or more of Chinese, Japanese and English" }
+      ]
+    },
+    "continues": {
+      "file": "errand-continues.jsonl",
+      "milestone": "M2",
+      "judgements": ["continues"],
+      "minItems": 240,
+      "minHeldOut": 120,
+      "perClass": 20,
+      "minPerLanguage": { "zh": 100, "ja": 50, "en": 50 },
+      "item": { "id": "string", "class": "string", "report": "string", "said": "string", "label": "answer | other", "heldout": "boolean" },
+      "classes": [
+        { "key": "answer_plain", "description": "a plain answer for the other side (「收到，告诉对方，我明天中午吃完饭就去」)", "aliases": [], "label": "answer" },
+        { "key": "answer_short", "description": "a bare answer to a question the report carries (「可以」「周六吧」「不去了」)", "aliases": [], "label": "answer" },
+        { "key": "answer_relay", "description": "the assistant told to relay (「跟他说…」「回他一句…」)", "aliases": [], "label": "answer" },
+        { "key": "answer_with_else", "description": "an answer after or before other words", "aliases": [], "label": "answer" },
+        { "key": "ack_only", "description": "only an acknowledgement (「好的」「知道了」「谢谢」) of a report that asks nothing", "aliases": [], "label": "other" },
+        { "key": "ask_assistant", "description": "a question or a task for the assistant (「他说的是哪家店？」「帮我记一下」)", "aliases": [], "label": "other" },
+        { "key": "self_handle", "description": "the owner handles it himself (「我自己打给他」「我晚点自己回」)", "aliases": [], "label": "other" },
+        { "key": "new_topic", "description": "unrelated chat or a new task", "aliases": [], "label": "other" },
+        { "key": "forbid", "description": "no reply, no more contact (「别回了」「先别理他」)", "aliases": [], "label": "other" },
+        { "key": "new_named_ask", "description": "names someone else to contact: not a continuation", "aliases": [], "label": "other" },
+        { "key": "about_other_report", "description": "answers something the report does not contain", "aliases": [], "label": "other" },
+        { "key": "hold", "description": "not now (「等等，我想想」「先放着」)", "aliases": [], "label": "other" }
       ]
     }
   }

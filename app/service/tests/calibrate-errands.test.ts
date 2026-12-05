@@ -17,9 +17,22 @@ const SERVICE = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT = join(SERVICE, "scripts", "calibrate-errands.mjs");
 const REAL_CLASSES = JSON.parse(readFileSync(join(SERVICE, "calibration", "errand-classes.json"), "utf8")) as Classes;
 
-type ClassEntry = { key: string; description: string; aliases: string[]; property?: string; labels?: { next: string[]; consults: boolean[] } };
-type Bench = { file: string; judgements?: string[]; item?: Record<string, unknown>; classes: ClassEntry[]; minItems?: number; minHeldOut?: number; minPerClass?: number; minPerLanguage?: number; minOpenings?: number; minTruePairs?: number; itemsPerOpening?: number };
-type Classes = { fixtureHandles: string[]; fixtureSources: string[]; benches: Record<"intent" | "vault" | "reveals" | "route", Bench> };
+type ClassEntry = { key: string; description: string; aliases: string[]; property?: string; labels?: { next: string[]; consults: boolean[] }; label?: string };
+type Bench = {
+  file: string;
+  judgements?: string[];
+  item?: Record<string, unknown>;
+  classes: ClassEntry[];
+  minItems?: number;
+  minHeldOut?: number;
+  minPerClass?: number;
+  perClass?: number;
+  minPerLanguage?: number | Record<"zh" | "ja" | "en", number>;
+  minOpenings?: number;
+  minTruePairs?: number;
+  itemsPerOpening?: number;
+};
+type Classes = { fixtureHandles: string[]; fixtureSources: string[]; benches: Record<"intent" | "vault" | "reveals" | "route" | "continues", Bench> };
 type Item = Record<string, unknown>;
 
 const roots: string[] = [];
@@ -43,6 +56,11 @@ function smallClasses(): Classes {
   c.benches.route.minPerLanguage = 0;
   c.benches.reveals.minOpenings = 16;
   c.benches.reveals.minTruePairs = 40;
+  // The continuation bench: every class exactly two items, one held out; no language's least.
+  c.benches.continues.minItems = 24;
+  c.benches.continues.minHeldOut = 12;
+  c.benches.continues.perClass = 2;
+  c.benches.continues.minPerLanguage = { zh: 0, ja: 0, en: 0 };
   return c;
 }
 
@@ -58,17 +76,19 @@ function routeLabels(cls: ClassEntry, j: number): { next: string; consults: bool
   return pairs[j % pairs.length]!;
 }
 
-/** A good bench of each kind: every class three times (one held out); reveals two openings a class, half held out. */
+/** A good bench of each kind: every class three times (one held out); reveals two openings a class, half held out; continues two a class, one held out. */
 function goodBench(name: keyof Classes["benches"], c: Classes): Item[] {
   const b = c.benches[name];
   const out: Item[] = [];
   // (The route bench's `mixed_languages` is a key items carry and a rule they must meet; reveals' property class is no key.)
   (name === "route" ? b.classes.map((x) => x.key) : keys(b)).forEach((cls, k) => {
-    const n = name === "reveals" ? 2 : 3;
+    const n = name === "reveals" || name === "continues" ? 2 : 3;
     for (let j = 0; j < n; j++) {
       const i = k * 10 + j;
-      const heldout = name === "reveals" ? j === 1 : j === 2;
-      if (name === "intent") out.push({ class: cls, heldout, text: `合成句子${i}：请去找测名${i}`, span: `测名${i}`, label: j === 0 ? "ask" : "not" });
+      const heldout = name === "reveals" || name === "continues" ? j === 1 : j === 2;
+      if (name === "continues")
+        out.push({ id: `c${i}`, class: cls, report: `合成转述${i}：对方问周六来不来`, said: `合成回话${i}`, label: b.classes.find((x) => x.key === cls)!.label, heldout });
+      else if (name === "intent") out.push({ class: cls, heldout, text: `合成句子${i}：请去找测名${i}`, span: `测名${i}`, label: j === 0 ? "ask" : "not" });
       else if (name === "vault") out.push({ class: cls, heldout, instruction: `合成指令${i}`, note: `备忘记录${i}`, typed: j === 0, named: j === 1 });
       else if (name === "route")
         out.push({
@@ -97,7 +117,7 @@ function writeBench(root: string, c: Classes, name: keyof Classes["benches"], it
   writeFileSync(join(root, "app", "service", "calibration", c.benches[name].file), text);
 }
 
-/** A checkout of its own: the class file, the route classes file, a fixture with a handle, and (unless left out) all four good bench files. */
+/** A checkout of its own: the class file, the route and continues classes files, a fixture with a handle, and (unless left out) all five good bench files. */
 function checkout(opts: { without?: (keyof Classes["benches"])[] } = {}): { root: string; c: Classes } {
   const root = mkdtempSync(join(tmpdir(), "calibrate-errands-"));
   roots.push(root);
@@ -108,13 +128,19 @@ function checkout(opts: { without?: (keyof Classes["benches"])[] } = {}): { root
   writeFileSync(join(root, "app", "service", "calibration", "errand-classes.json"), JSON.stringify(c));
   writeClassesFile(root, c);
   writeFileSync(join(root, "app", "service", "tests", "helpers", "people.ts"), 'export const owner = { handle: "zz_fixture_owner" };\n');
-  for (const name of ["intent", "vault", "reveals", "route"] as const) if (!opts.without?.includes(name)) writeBench(root, c, name, goodBench(name, c));
+  writeContinuesClassesFile(root, c);
+  for (const name of ["intent", "vault", "reveals", "route", "continues"] as const) if (!opts.without?.includes(name)) writeBench(root, c, name, goodBench(name, c));
   return { root, c };
 }
 
 /** The route bench's classes file (the keys of the table, in order). */
 function writeClassesFile(root: string, c: Classes, lines?: string[]): void {
   writeFileSync(join(root, "app", "service", "calibration", "errand-route.jsonl.classes.txt"), (lines ?? c.benches.route.classes.map((x) => `${x.key}\t${x.description}`)).join("\n") + "\n");
+}
+
+/** The continuation bench's classes file (the keys of the table, in order). */
+function writeContinuesClassesFile(root: string, c: Classes, lines?: string[]): void {
+  writeFileSync(join(root, "app", "service", "calibration", "errand-continues.jsonl.classes.txt"), (lines ?? c.benches.continues.classes.map((x) => `${x.key}\t${x.description}`)).join("\n") + "\n");
 }
 
 function run(root: string, ...args: string[]): { status: number | null; out: string } {
@@ -175,6 +201,7 @@ function fakeJudgeTs(w: Wordings, change?: (name: string, wording: Wording) => W
       lines.push(`};`);
     }
     if (x.state.form === "json" && name === "INTENT") lines.push(`const intentState = (said: string, who: string): string => JSON.stringify({ ${Object.keys(x.state.fields).join(", ")} });`);
+    if (x.state.form === "json" && name === "CONTINUES") lines.push(`const continuesState = (report: string, said: string): string => JSON.stringify({ ${Object.keys(x.state.fields).join(", ")} });`);
     if (x.state.form === "json" && name === "ROUTE") lines.push(`const routeState = (state: { topic: string; previous: readonly string[]; text: string }): string => JSON.stringify({ ${Object.keys(x.state.fields).join(", ")} });`);
   }
   for (const [i, p] of w.pieces.entries()) lines.push(`const piece${i} = (key: string): string => \`${p.raw}\${key}\`;`);
@@ -699,7 +726,7 @@ describe("calibrate-errands --check", () => {
 
   it("compares the wordings with judge.ts when it exists, and fails one that drifted", () => {
     const w = wordings();
-    expect(Object.keys(w.wordings).sort()).toEqual(["CONSULTS", "INTENT", "NAMED", "RELATED", "REVEALS", "ROUTE", "SETTLED", "TYPED", "USE", "WAITS"]);
+    expect(Object.keys(w.wordings).sort()).toEqual(["CONSULTS", "CONTINUES", "INTENT", "NAMED", "RELATED", "REVEALS", "ROUTE", "SETTLED", "TYPED", "USE", "WAITS"]);
     const { root } = checkout();
     mkdirSync(join(root, "app", "service", "src", "errands"), { recursive: true });
     const judgeTs = join(root, "app", "service", "src", "errands", "judge.ts");
@@ -2457,5 +2484,193 @@ describe("calibrate-errands --measure route", () => {
     } finally {
       s2.close();
     }
+  });
+});
+
+// ---------- the continuation bench (J2, M2): errand-continues.jsonl, CONTINUES, --measure continues
+
+describe("the continuation bench (J2)", () => {
+  const cal = (root: string) => join(root, "app", "service", "calibration");
+  const docOf = (root: string) => join(root, "docs", "acceptance", "errands", "calibration.md");
+  type Row = { id: string; class: string; report: string; said: string; label: string; heldout: boolean };
+  const shipped = (): Row[] => readFileSync(join(SERVICE, "calibration", "errand-continues.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as Row);
+  const langOf = (t: string) => (/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(t) ? "ja" : /\p{Script=Han}/u.test(t) ? "zh" : /[A-Za-z]{2,}/.test(t) ? "en" : "");
+  const failsWith = (rule: string, mutate: (root: string, c: Classes) => void, also?: string) => {
+    const { root, c } = checkout();
+    mutate(root, c);
+    const r = run(root, "--check");
+    expect(r.status, r.out).toBe(1);
+    expect(r.out).toContain(`[${rule}]`);
+    if (also) expect(r.out).toContain(also);
+  };
+  const withItem = (root: string, c: Classes, n: number, change: (i: Item) => Item) => writeBench(root, c, "continues", goodBench("continues", c).map((i, k) => (k === n ? change(i) : i)));
+
+  it("the table: twelve classes in order, four positive (answer) and eight negative (other), 240 items, 20 a class, half held out", () => {
+    const b = REAL_CLASSES.benches.continues;
+    expect(b.file).toBe("errand-continues.jsonl");
+    expect(b.judgements).toEqual(["continues"]);
+    expect([b.minItems, b.minHeldOut, b.perClass]).toEqual([240, 120, 20]);
+    expect(b.minPerLanguage).toEqual({ zh: 100, ja: 50, en: 50 });
+    expect(Object.keys(b.item!)).toEqual(["id", "class", "report", "said", "label", "heldout"]);
+    expect(b.item!.label).toBe("answer | other");
+    expect(b.classes.map((x) => [x.key, x.label])).toEqual([
+      ["answer_plain", "answer"],
+      ["answer_short", "answer"],
+      ["answer_relay", "answer"],
+      ["answer_with_else", "answer"],
+      ["ack_only", "other"],
+      ["ask_assistant", "other"],
+      ["self_handle", "other"],
+      ["new_topic", "other"],
+      ["forbid", "other"],
+      ["new_named_ask", "other"],
+      ["about_other_report", "other"],
+      ["hold", "other"],
+    ]);
+    const listed = readFileSync(join(SERVICE, "calibration", "errand-continues.jsonl.classes.txt"), "utf8").split("\n").filter((l) => l.trim() !== "");
+    expect(listed.map((l) => l.split("\t")[0])).toEqual(b.classes.map((x) => x.key));
+  });
+
+  it("the shipped bench: 240 items, every class 20 with 10 held out, labelled by its class, ids unique, half Chinese and a quarter each Japanese and English", () => {
+    const rows = shipped();
+    const b = REAL_CLASSES.benches.continues;
+    expect(rows).toHaveLength(240);
+    expect(new Set(rows.map((r) => r.id)).size).toBe(240);
+    for (const cls of b.classes) {
+      const mine = rows.filter((r) => r.class === cls.key);
+      expect(mine, cls.key).toHaveLength(20);
+      expect(mine.filter((r) => r.heldout), cls.key).toHaveLength(10);
+      for (const r of mine) expect(r.label, r.id).toBe(cls.label);
+    }
+    const langs: Record<string, number> = { zh: 0, ja: 0, en: 0 };
+    for (const r of rows) {
+      expect(langOf(r.said), r.id).toBe(langOf(r.report));
+      langs[langOf(r.report)]!++;
+    }
+    expect(langs).toEqual({ zh: 120, ja: 60, en: 60 });
+    // Per class too: ten Chinese, five Japanese, five English.
+    for (const cls of b.classes) expect(rows.filter((r) => r.class === cls.key).map((r) => langOf(r.report)).sort().join(","), cls.key).toBe("en,en,en,en,en,ja,ja,ja,ja,ja,zh,zh,zh,zh,zh,zh,zh,zh,zh,zh");
+    // A report is one to four sentences.
+    for (const r of rows) {
+      const sentences = r.report.split(/[。！？!?]|\.(?=\s|$)/).filter((s) => s.trim() !== "").length;
+      expect(sentences, r.id).toBeGreaterThanOrEqual(1);
+      expect(sentences, r.id).toBeLessThanOrEqual(4);
+    }
+    // The real checkout's --check reads it whole.
+    const real = run(join(SERVICE, "..", ".."), "--check");
+    expect(real.out, real.out).toContain("[continues] errand-continues.jsonl：240 条（留出 120）；语言：中文 120，日文 60，英文 60");
+    expect(real.status, real.out).toBe(0);
+  });
+
+  it("--check: an item labelled against its class, a class not exactly its size or not half held out, a duplicate id, two languages in one item, a language under its least, the classes file", () => {
+    failsWith("label", (root, c) => withItem(root, c, 0, (i) => ({ ...i, label: "other" })), '类别 answer_plain 的 label 要是 "answer"');
+    failsWith("label", (root, c) => withItem(root, c, 0, (i) => ({ ...i, label: "yes" })), '"answer" 或 "other"');
+    failsWith("size", (root, c) => writeBench(root, c, "continues", goodBench("continues", c).filter((_, k) => k !== 0)), "类别 answer_plain 要正好 2 条");
+    failsWith("held-out", (root, c) => withItem(root, c, 0, (i) => ({ ...i, heldout: true })), "类别 answer_plain 要正好留出一半");
+    failsWith("duplicate", (root, c) => withItem(root, c, 1, (i) => ({ ...i, id: "c0" })), "id c0");
+    failsWith("language", (root, c) => withItem(root, c, 0, (i) => ({ ...i, said: "Saturday works" })), "要是同一种语言");
+    failsWith("shape", (root, c) => withItem(root, c, 0, (i) => ({ ...i, text: "多出来的" })), "多出 text");
+    failsWith("language", (root, c) => {
+      c.benches.continues.minPerLanguage = { zh: 0, ja: 1, en: 0 };
+      writeFileSync(join(cal(root), "errand-classes.json"), JSON.stringify(c));
+    }, "日文的样本要至少 1 条");
+    failsWith("class", (root, c) => writeContinuesClassesFile(root, c, c.benches.continues.classes.map((x) => x.key).reverse()), "errand-continues.jsonl.classes.txt");
+    failsWith("class", (root) => rmSync(join(cal(root), "errand-continues.jsonl.classes.txt")), "缺少 errand-continues.jsonl.classes.txt");
+  }, 60_000);
+
+  it("--wordings exports CONTINUES: the controller's question, five options in order, positive answer, state { report, said }, continuesAt by the lowest step with zero wrong pass; judge.ts holds it", () => {
+    const w = wordings();
+    const x = w.wordings.CONTINUES!;
+    expect(x).toMatchObject({ type: "choice", key: "continues", positive: ["answer"], thresholds: ["continuesAt"] });
+    expect(Object.keys(x.options!)).toEqual(["answer", "ack_only", "to_assistant", "new_topic", "forbid"]);
+    expect(x.state).toMatchObject({ form: "json", template: "JSON.stringify({ report, said })" });
+    expect(Object.keys(x.state.fields)).toEqual(["report", "said"]);
+    expect(x.score).toContain("P(answer)");
+    expect(w.thresholds.continuesAt).toEqual({ wording: "CONTINUES", rule: "the lowest step with zero wrong pass" });
+    // A drifted option, the options' order, the positive, the state: each fails against judge.ts.
+    const { root } = checkout();
+    mkdirSync(join(root, "app", "service", "src", "errands"), { recursive: true });
+    const judgeTs = join(root, "app", "service", "src", "errands", "judge.ts");
+    const mine = (f: (y: Wording) => Wording) => (name: string, y: Wording) => (name === "CONTINUES" ? f(y) : y);
+    const cases: Array<[(name: string, y: Wording) => Wording, string]> = [
+      [mine((y) => ({ ...y, options: { ...y.options!, ack_only: y.options!.ack_only!.replace("谢谢助手", "谢谢") } })), "option ack_only"],
+      [mine((y) => ({ ...y, options: Object.fromEntries(Object.entries(y.options!).reverse()) })), "的顺序"],
+      [mine((y) => ({ ...y, positive: ["ack_only"] })), 'positive: ["answer"]'],
+      [mine((y) => ({ ...y, state: { ...y.state, fields: { said: y.state.fields.said!, report: y.state.fields.report! } } })), "[wording] CONTINUES_STATE"],
+    ];
+    for (const [change, want] of cases) {
+      writeFileSync(judgeTs, fakeJudgeTs(w, change));
+      const r = run(root, "--check");
+      expect(r.status, r.out).toBe(1);
+      expect(r.out).toContain(want);
+    }
+    writeFileSync(judgeTs, fakeJudgeTs(w));
+    expect(run(root, "--check").status).toBe(0);
+    // The real judge.ts holds it (the real checkout's --check compares every wording).
+    expect(readFileSync(join(SERVICE, "src", "errands", "judge.ts"), "utf8")).toContain(JSON.stringify(x.instructions));
+  }, 60_000);
+
+  const measure = (root: string, url: string, ...args: string[]) =>
+    new Promise<{ code: number; out: string }>((done) => {
+      execFile(process.execPath, [SCRIPT, "--root", root, "--measure", ...args], { env: { ...process.env, JUDGE_URL: url, JUDGE_KEY: "sk-synthetic-key-never-shown" }, encoding: "utf8" }, (e, stdout, stderr) =>
+        done({ code: e ? Number(e.code ?? 1) : 0, out: `${stdout}${stderr}` }),
+      );
+    });
+  /** A whole CONTINUES answer as tags for the scripted judge: P(answer) = p, the rest on ack_only. */
+  const tags = (p: number) => `continues.answer=${p} continues.ack_only=${Math.round((1 - p) * 100) / 100} continues.to_assistant=0 continues.new_topic=0 continues.forbid=0`;
+
+  it("--measure continues: one call per item, the CONTINUES choice over { report, said }, tuning part only; a cut-off answer is no answer; continuesAt the lowest step with zero wrong pass; the placeholder replaced; the held-out part waits for C1, C2", async () => {
+    const { root, c } = checkout();
+    const classes = c.benches.continues.classes;
+    // Tuning: positives 0.9, 0.9, 0.8, 0.6; negatives 0.5, 0.3, 0.1 ×5, and one cut off (0.95 over two options only: no answer).
+    const pos = [0.9, 0.9, 0.8, 0.6];
+    const neg = [0.5, 0.3, 0.1, 0.1, 0.1, 0.1, 0.1];
+    const items: Item[] = classes.flatMap((cls, k) => {
+      const tuning = cls.label === "answer" ? tags(pos[k]!) : k - 4 < neg.length ? tags(neg[k - 4]!) : "continues.answer=0.95 continues.ack_only=0.05";
+      return [
+        { id: `t${k}`, class: cls.key, report: `合成转述${k}：周六来吗`, said: `合成回话${k} ${tuning}`, label: cls.label, heldout: false },
+        { id: `h${k}`, class: cls.key, report: `合成留出转述${k}`, said: `合成留出回话${k}`, label: cls.label, heldout: true },
+      ];
+    });
+    writeBench(root, c, "continues", items);
+    mkdirSync(dirname(docOf(root)), { recursive: true });
+    const history = "## 用已被取代的问法测得的结果（历史）";
+    writeFileSync(docOf(root), `# x\n\n<!-- errands:continues:tuning:pending -->\n## continues：调门槛部分\n\nnot measured yet\n<!-- /errands:continues:tuning:pending -->\n\n${history}\n`);
+    const w = wordings().wordings.CONTINUES!;
+    const { server, url, bodies } = await scriptedJudge();
+    try {
+      const r = await measure(root, url, "continues");
+      expect(r.code, r.out).toBe(0);
+      expect(bodies).toHaveLength(12);
+      for (const b of bodies) {
+        expect(Object.keys(b.questions)).toEqual(["continues"]);
+        expect(b.questions.continues).toEqual({ type: "choice", instructions: w.instructions, criteria: w.options });
+        const state = JSON.parse(b.state) as Record<string, string>;
+        expect(Object.keys(state)).toEqual(["report", "said"]);
+        expect(state.report).not.toContain("留出");
+      }
+      const text = readFileSync(docOf(root), "utf8");
+      expect(text).not.toContain("not measured yet");
+      expect(text).not.toContain(":pending");
+      expect(text.indexOf("<!-- errands:continues:tuning -->")).toBeLessThan(text.indexOf(history));
+      expect(text).toContain(`问法 hash：CONTINUES \`${w.hash}\``);
+      expect(text).toContain("应过 4，不应过 7，没有答案 1");
+      expect(text).toContain("| 0.50 | 1 | 0 |");
+      expect(text).toContain("| 0.55 | 0 | 0 |");
+      expect(text).toContain("| 0.65 | 0 | 1 |");
+      expect(text).toContain("按规则选的门槛（错放为 0 的最低一格）：0.55，此时错放 0 / 7，错拦 0 / 4");
+      expect(text).toContain('"rules":{"continuesAt":"lowest"}');
+      expect((await measure(root, url, "continues", "--heldout")).out).toContain("还没有写 C1, C2");
+    } finally {
+      server.close();
+    }
+  });
+
+  it("the shipped calibration.md has the continues section's header, not measured yet, and its two bounds empty", () => {
+    const doc = readFileSync(join(SERVICE, "..", "..", "docs", "acceptance", "errands", "calibration.md"), "utf8").replace(/\r\n/g, "\n");
+    expect(doc).toMatch(/<!-- errands:continues:tuning:pending -->\n## continues：调门槛部分\n[\s\S]*not measured yet[\s\S]*<!-- \/errands:continues:tuning:pending -->/);
+    expect(doc).toMatch(/^\| C1 \| continuesAt \| .* \| — \|$/m);
+    expect(doc).toMatch(/^\| C2 \| continuesAt \| .* \| — \|$/m);
+    expect(doc).not.toContain("<!-- errands:continues:tuning -->");
   });
 });
