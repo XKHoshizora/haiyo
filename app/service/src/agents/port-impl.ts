@@ -547,6 +547,12 @@ interface StepBasis {
   basis: string;
   items: Array<GuardItem & { version: string }>;
   revision: number;
+  /**
+   * The integrated fix round, D — a PERSON thread's step or supplement: the seq of P's latest tagged reply its input held (0 for none),
+   * read in the snapshot that loaded it; written to the run with its admission (`errand_wrote_on`), read by every post of it
+   * (person-thread.ts `personReplyNewer`). Absent for an Agent's thread.
+   */
+  wroteOn?: number;
 }
 
 /**
@@ -779,6 +785,12 @@ async function errandAfterEnd(
         if ((await recoverExtension(t, errand, built!, { free: true })) !== "restored") return null;
         const again = await takeOwed(t, { agentId: errand.initiatorId, conversationId: errand.conversationId }, clamp);
         return again === null ? null : { errandId: errand.id, queued: again };
+      }
+      // The integrated fix round, D: on a PERSON thread the second miss leaves the supplement OWED (free: its retry untouched) and queues
+      // nothing — as a person step's (above): P's next reply or the sweep takes it; never the engine's lost ending for a thread P moves.
+      if (isPerson(errand)) {
+        await recoverExtension(t, errand, built!, { free: true });
+        return null;
       }
     }
     // Milestone 2 (R1, R5; D12): X's final and late reports — and across owners, Y's — go by obligation once built (engine.ts
@@ -2046,7 +2058,11 @@ export class DbAgentPort implements AgentPort {
         ]);
       }
       // Milestone 2, R2 (D6): a lifted step's basis — the record of the guard state its input was read with — on the run, with its admission.
-      if (first.step !== undefined) await t.query("update agent_runs set errand_basis = $2 where id = $1", [run.id, first.step.basis]);
+      // (The integrated fix round, D: a person thread's run with what its input was written on, read where the input was loaded.)
+      if (first.step !== undefined) {
+        if (first.step.wroteOn === undefined) await t.query("update agent_runs set errand_basis = $2 where id = $1", [run.id, first.step.basis]);
+        else await t.query("update agent_runs set errand_basis = $2, errand_wrote_on = $3 where id = $1", [run.id, first.step.basis, first.step.wroteOn]);
+      }
       // What settlement learns the ratio from: the estimate at ratio 1 of a call that showed text only (an image's or a
       // PDF's real tokens are not text's), and the ratio's key. A reply that offers tools teaches nothing: its rounds send
       // the tools and the steps, which the estimate does not count, and settle on their summed usage.
@@ -2347,7 +2363,22 @@ export class DbAgentPort implements AgentPort {
       );
       const x = who.rows[0];
       if (x === undefined) return { end: ACCESS_ENDED };
-      const step: StepBasis = { basis: basisHash(guard), items: guard.items, revision: p.revision };
+      // The integrated fix round, D (review 10, 11): a PERSON thread is read through S's latest message as it stands in THIS snapshot — P's
+      // reply that came after the run was queued (claimed, not yet loaded; or while A was consulted) is part of what it reads — and what it
+      // was written on is recorded from the same snapshot: the seq of P's latest tagged reply it holds (`wroteOn`, `errand_wrote_on`).
+      const thread =
+        p.person === true && toPersonBuilt(this.deps.built)
+          ? (
+              await s.query<{ upto: string; wrote: string }>(
+                `select greatest($3::bigint, coalesce((select max(m.seq) from messages m where m.conversation_id = $2), 0))::text as upto,
+                        coalesce((select max(m.seq) from messages m join errands e on e.id = $1
+                                   where m.conversation_id = $2 and m.errand_reply_of = e.id and m.sender_id = e.target_id), 0)::text as wrote`,
+                [p.errandId, p.conversationId, p.covers],
+              )
+            ).rows[0]!
+          : null;
+      const upTo = thread === null ? p.covers : Number(thread.upto);
+      const step: StepBasis = { basis: basisHash(guard), items: guard.items, revision: p.revision, ...(thread === null ? {} : { wroteOn: Number(thread.wrote) }) };
       // (R7, D7: an extension's own turn; its post is `acceptExtension`'s, which guards its text against revision R itself.)
       const turn: ContextEntry = { role: "user", text: p.extension ? EXTENSION_TURN : STEP_TURN, attachments: [] };
       const loadedWith = (system: SystemText, reserved: number, mark: string): LoadedContext => ({
@@ -2369,7 +2400,7 @@ export class DbAgentPort implements AgentPort {
       for (let weight = Number.POSITIVE_INFINITY; ; ) {
         // (P4, N7: a person errand reads its tagged thread alone, and is told of a person on the other side.)
         const person = p.person === true ? { person: true as const } : {};
-        const range = { errandId: p.errandId, revision: p.revision, conversationId: p.conversationId, upTo: p.covers, maxWeight: weight, ...person };
+        const range = { errandId: p.errandId, revision: p.revision, conversationId: p.conversationId, upTo, maxWeight: weight, ...person };
         // R7 (D7): an extension reads revision R and its own instruction (`loadExtension` at its revision R + 1), nothing staged.
         const extended = p.extension ? await loadExtension(s, { ...range, revision: p.revision + 1 }) : null;
         const input = extended ?? (await loadStep(s, range));

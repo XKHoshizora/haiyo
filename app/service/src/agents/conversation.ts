@@ -8,7 +8,7 @@ import { closingOf, fuseReached, pastLifetime, takeFinals, postTurn, routeCounte
 import { guardHit, guardState } from "../errands/guard.ts";
 import type { Route, RouteChecks } from "../errands/seams.ts";
 import { endWayClosed, errandReach } from "../errands/ground.ts";
-import { tagMessage } from "../errands/person-thread.ts";
+import { personReplyNewer, tagMessage } from "../errands/person-thread.ts";
 import { claimTurn, endErrand, errandOfRun, isPerson, lockErrand, personSql } from "../errands/store.ts";
 import type { ErrandStep, QueuedTurn } from "../errands/types.ts";
 import type { EndedRuns } from "./group-leave.ts";
@@ -626,7 +626,12 @@ export async function postAsAgent(
   Object.assign(body, citedFields(text, placed.cites, refs, read.mentions ?? []));
   const message = await insertMessage(t, conversationId, agentId, "text", body, runId, read);
   // (P4, N3: X's post on a person thread carries the errand's tag, as its opening did.)
-  if (claim?.person === true) await tagMessage(t, message.id, claim.errandId);
+  if (claim?.person === true) {
+    await tagMessage(t, message.id, claim.errandId);
+    // (The integrated fix round, D: this step was written on every reply of P's — `personReplyNewer` found none newer under these locks —
+    // so a step owed by a reply it read is answered by this post: not owed again.)
+    await t.query("delete from errand_owed where errand_id = $1 and side = 'initiator' and kind = 'step'", [claim.errandId]);
+  }
   if (proposal && proposalId !== null) await storeProposal(t, agent, proposalId, message.id, proposal.proposal);
   // An Agent posts only in its own conversation and in groups it is a member of: elsewhere than its own is a group. Who
   // is behind its message there is decided by this run's caller and lane (read above; a run's never change); the calls it
@@ -839,6 +844,8 @@ async function errandRefusal(
   };
   const side = e === null ? null : agentId === e.initiatorId ? "initiator" : agentId === e.targetId ? "target" : null;
   const turn = run.errand_step === "step" || run.errand_step === "answer";
+  // (The integrated fix round, D: X's lifted step on a person thread — its staleness is P's newer reply, `personReplyNewer`.)
+  const personStep = step !== undefined && e !== null && isPerson(e) && side === "initiator";
   if (e === null || side === null || !turn || e.conversationId !== conversationId || run.errand_turn === null || run.errand_revision === null || run.errand_thread_seq === null) {
     await mark("errand_ended");
     return { refused: "errand_ended" };
@@ -888,15 +895,18 @@ async function errandRefusal(
   if (step !== undefined) {
     const turns = side === "initiator" ? e.initiatorTurns : e.targetTurns;
     const same = e.state === "open" && e.nextSide === side && turns === run.errand_turn - 1 && e.revision === run.errand_revision;
-    // P4 (N7; the brief's item 4): X's step on a PERSON thread, everything still its turn but the thread moved on — P replied again while it
-    // was written (P's reply counts, `thread_seq`, and passes the turn to X, who already has it). Nothing is posted; the run is marked a
-    // moved basis (`notes_changed`), so its end regenerates it ONCE on the thread as it is now (port-impl.ts `errandAfterEnd`); a second
-    // miss posts nothing and leaves the step owed. (An Agent's thread never moves under its own step: Y waits for X's turn.)
-    if (same && isPerson(e) && side === "initiator" && e.threadSeq !== Number(run.errand_thread_seq)) {
+    // P4 (N7; the brief's item 4): X's step on a PERSON thread, everything still its turn but the thread moved on — P replied again after
+    // what it was written on. Nothing is posted; the run is marked a moved basis (`notes_changed`), so its end regenerates it ONCE on the
+    // thread as it is now (port-impl.ts `errandAfterEnd`); a second miss posts nothing and leaves the step owed. (An Agent's thread never
+    // moves under its own step: Y waits for X's turn.) The integrated fix round, D (review 10): "moved on" is P's tagged reply NEWER than
+    // what the run's input held when it was LOADED (`errand_wrote_on`; person-thread.ts `personReplyNewer`, the one rule) — never the
+    // thread's count at the claim, which a reply between the claim and the load passed unseen. A reply its input held moved the count
+    // since the claim, and still posts: claimed at the count as it is now (`threadSeq`, below), under these locks.
+    if (same && personStep && (await personReplyNewer(t, runId, e))) {
       await t.query("update agent_runs set interrupted = coalesce(interrupted, 'notes_changed') where id = $1", [runId]);
       return { refused: "errand_ended" };
     }
-    if (!same || e.threadSeq !== Number(run.errand_thread_seq)) {
+    if (!same || (!personStep && e.threadSeq !== Number(run.errand_thread_seq))) {
       await mark("errand_ended");
       return { refused: "errand_ended", stale: true };
     }
@@ -957,7 +967,7 @@ async function errandRefusal(
     side,
     turn: run.errand_turn,
     revision: run.errand_revision,
-    threadSeq: Number(run.errand_thread_seq),
+    threadSeq: personStep ? e.threadSeq : Number(run.errand_thread_seq),
     next: otherTurns < turns ? other : null,
     idle: false,
     // Milestone 2, R3 (D2): the route's counters, written by the claim itself (store.ts `claimTurn`) — once steps are built, with a route.

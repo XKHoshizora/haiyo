@@ -6,7 +6,7 @@ import { insertMessage, type StoredMessage } from "../messages/model.ts";
 import type { EndedRuns } from "../agents/group-leave.ts";
 import { discoverableSql, reachSql } from "../social/reach.ts";
 import { endWayClosed, errandReach } from "./ground.ts";
-import { tagMessage } from "./person-thread.ts";
+import { personReplyNewer, tagMessage } from "./person-thread.ts";
 import { basisHash, BUILT, extensionsBuilt, lockContacts, lockForPost, lockMemoryOf, queueClamp, toPersonBuilt, type Built } from "./basis.ts";
 import { bumpCard, markCardPush, republishCards, versionRaised, type DeliverDeps } from "./deliver.ts";
 import { guardHit, guardState, reveals, type GuardDeps } from "./guard.ts";
@@ -436,6 +436,12 @@ export async function acceptExtension(deps: ExtensionDeps, runId: string, cleane
       // R7x, finding 2 (D6): the basis the run wrote its text against, compared with revision R's as it stands under these locks — moved →
       // nothing posted, the run marked `notes_changed` and regenerated as a step is (before the fuse, as a step's post decides it).
       if (await basisMoved(t, runId, e.id, revision)) return "regenerate";
+      // The integrated fix round, D (review 11): a supplement to a PERSON written before P's latest tagged reply (person-thread.ts
+      // `personReplyNewer`: newer than what its input held when loaded) → nothing held or posted; regenerated once as a moved basis is.
+      if (isPerson(e) && (await personReplyNewer(t, runId, e))) {
+        await markRun(t, runId, "notes_changed");
+        return "regenerate";
+      }
       // Fix round 1, #5: the far fuse (D3), the clock read after every lock — no extension is posted past it; the thread settles by it.
       const fuse: Fuse | null =
         e.openedAt !== null && e.openedAt.getTime() + E.lifetimeHours * 3_600_000 <= Date.now()
@@ -589,7 +595,8 @@ export async function postHeldSupplement(
     }
     const wrote = (await t.query<{ basis: string | null }>("select errand_basis as basis from agent_runs where id = $1", [held.run])).rows[0]?.basis ?? null;
     const state = await guardState(t, e.id, revision);
-    if (wrote === null || basisHash(state) !== wrote || guardHit(held.text, state.items)) {
+    // (D: P replied after what the supplement was written on — during its hold too — → written again, as a moved basis.)
+    if (wrote === null || basisHash(state) !== wrote || guardHit(held.text, state.items) || (await personReplyNewer(t, held.run, e))) {
       await clearHold(t, e.id, revision + 1);
       await bumpCard(t, e.id, built);
       await recoverExtension(t, e, built, { free: true });

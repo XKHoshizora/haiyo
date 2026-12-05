@@ -299,6 +299,73 @@ describe("C: a supplement to a person is held like an opening (its own preview: 
   });
 });
 
+describe("D: every outward post of X's on a person thread checks P's latest tagged reply (what a run is written on: recorded when its input is loaded)", () => {
+  const queuedRun = async (s: string, step: string) =>
+    (await db.query<{ id: string }>("select id from agent_runs where conversation_id = $1 and agent_id = $2 and errand_step = $3 and status = 'queued'", [s, x.id, step])).rows[0]!.id;
+  const heldText = async (id: string) =>
+    (await db.query<{ t: string | null }>("select held_text as t from errand_extensions where errand_id = $1 order by revision desc limit 1", [id])).rows[0]?.t ?? null;
+
+  test("a step claimed before its input is read: P's correction meanwhile is in what it reads, and it is not owed again after it posts", async () => {
+    const { id, s } = await openCard();
+    await reply(id, s, "周六可以，几点？");
+    const run = await queuedRun(s, "step");
+    // (The claimed window: the run taken, its input not yet loaded — P corrects.)
+    await db.query("update agent_runs set status = 'running', started_at = now() where id = $1", [run]);
+    await reply(id, s, "改成周日吧");
+    await db.query("update agent_runs set status = 'queued', started_at = null where id = $1", [run]);
+    expect(await runWith("周日几点都行？")).toBe(true);
+    expect(lastRequest()).toContain("改成周日吧");
+    expect((await xPosts(s)).at(-1)).toEqual({ text: "周日几点都行？", tag: id });
+    expect((await runsIn(s)).filter((r) => r.status === "queued")).toEqual([]);
+  });
+
+  test("P corrects while X writes its supplement: nothing held or posted; regenerated once, reading the correction", async () => {
+    const { id, s } = await openCard();
+    await reply(id, s, "周六可以");
+    expect(await runWith("那就周六早上八点见？")).toBe(true);
+    const before = await xPosts(s);
+    expect((await ask("跟小周说油钱我出一半")).state).toBe("extended");
+    const held = gateway.hang();
+    const running = app.agentWorker.runOnce();
+    await held.reached;
+    await reply(id, s, "八点太早了，九点吧");
+    held.release(SUPPLEMENT);
+    expect(await running).toBe(true);
+    await idle();
+    expect(await heldText(id)).toBeNull();
+    expect(await xPosts(s)).toEqual(before);
+    expect((await runsIn(s)).filter((r) => r.status === "queued").map((r) => r.step)).toEqual(["extension"]);
+    expect(await runWith("阿丽说油钱她出一半，九点也行。")).toBe(true);
+    expect(lastRequest()).toContain("九点吧");
+    expect(await heldText(id)).toBe("阿丽说油钱她出一半，九点也行。");
+  });
+
+  test("a reply that came while A was consulted, after the supplement was queued, is part of what the supplement reads", async () => {
+    const { id, s } = await consulting();
+    expect((await ask("跟小周说油钱我出一半")).state).toBe("extended");
+    await queuedRun(s, "extension");
+    await reply(id, s, "其实周日我也有空");
+    expect(await runWith(SUPPLEMENT)).toBe(true);
+    expect(lastRequest()).toContain("其实周日我也有空");
+  });
+
+  test("P replies while the supplement is held: 立即发送 posts nothing; it is written again", async () => {
+    const { id, s } = await consulting();
+    const before = await xPosts(s);
+    expect((await ask("跟小周说油钱我出一半")).state).toBe("extended");
+    expect(await runWith(SUPPLEMENT)).toBe(true);
+    expect(await heldText(id)).toBe(SUPPLEMENT);
+    await reply(id, s, "其实周日我也有空");
+    const sent = await sendNow(id);
+    expect(sent.status).toBe(200);
+    expect(sent.json.outcome).toBe("redrafting");
+    expect(await xPosts(s)).toEqual(before);
+    expect((await runsIn(s)).filter((r) => r.status === "queued").map((r) => r.step)).toEqual(["extension"]);
+    expect(await runWith("阿丽说油钱她出一半，周日也行。")).toBe(true);
+    expect(lastRequest()).toContain("其实周日我也有空");
+  });
+});
+
 describe("H: X's step and supplement read the whole outward instruction, revision 0 included", () => {
   test("pinned for this file only: BUILT.toPerson", () => expect(BUILT.toPerson).toBe(true));
 

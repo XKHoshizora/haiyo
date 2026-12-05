@@ -3,7 +3,7 @@ import { lockActiveRuns, RUN_COLUMNS, toWireRun, type Announced, type RunRow } f
 import { lockAgents } from "../agents/store.ts";
 import type { Config } from "../config.ts";
 import type { WriteLock } from "../conversations/store.ts";
-import type { Tx } from "../db.ts";
+import type { Queryable, Tx } from "../db.ts";
 import { AppError } from "../errors.ts";
 import type { StoredMessage } from "../messages/model.ts";
 import { lockPairs } from "../social/pair.ts";
@@ -41,6 +41,24 @@ export const personThreadOn = (config: { errands: { enabled: boolean }; social: 
  */
 export async function tagMessage(t: Tx, messageId: string, errandId: string): Promise<void> {
   await t.query("update messages set errand_reply_of = $2 where id = $1", [messageId, errandId]);
+}
+
+/**
+ * The integrated fix round, D (review 10, 11; N7's rule, in ONE place): whether person errand `e` has a tagged reply of P's in S NEWER than
+ * what run `runId` was written on (`agent_runs.errand_wrote_on`, recorded from the snapshot that loaded its input; a run with no record
+ * is written on nothing: any reply of P's is newer). Read by every outward post of X's on a person thread, under its locks: a step's
+ * (agents/conversation.ts `errandRefusal`), a supplement's (extension.ts `acceptExtension`) and a held supplement's
+ * (`postHeldSupplement`, against the run that wrote it). True → nothing is posted; the draft is written again once (port-impl.ts
+ * `errandAfterEnd`). One statement.
+ */
+export async function personReplyNewer(q: Queryable, runId: string, e: Pick<ErrandRow, "id" | "targetId" | "conversationId">): Promise<boolean> {
+  const { rows } = await q.query<{ newer: boolean }>(
+    `select exists (select 1 from messages m
+                     where m.conversation_id = $2 and m.errand_reply_of = $3 and m.sender_id = $4
+                       and m.seq > coalesce((select r.errand_wrote_on from agent_runs r where r.id = $1), -1)) as newer`,
+    [runId, e.conversationId, e.id, e.targetId],
+  );
+  return rows[0]?.newer === true;
 }
 
 /** Whether an OPEN card is still inside its lifetime (`opened_at` + `ERRANDS.lifetimeHours`) on `now` (ms). */
