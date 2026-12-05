@@ -5,6 +5,7 @@ import { notFound } from "../errors.ts";
 import { perPrincipalLimit } from "../limits.ts";
 import { uuidParam } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
+import { toPersonBuilt } from "./basis.ts";
 import { m2Wire, ownerCardOf } from "./deliver.ts";
 import { summaryPress } from "./limits.ts";
 import { answerVault, endThread, postOpening, withdraw, type PostDeps, type VaultConsent } from "./opening.ts";
@@ -117,9 +118,12 @@ export function registerErrandRoutes(app: FastifyInstance): void {
   /**
    * 不回答 (an errand to a person, P3; R2-9, N10): P, the person asked, while the card is `open` and inside its lifetime → 200 `{ok: true}`
    * (person-thread.ts `declineErrand`: ended `declined`, A reads `declined_by_person`). Anyone else, an Agent's errand, any other state,
-   * past the lifetime → 409 `errand_closed` (the send route's one answer for a card not open to its sender), nothing changed.
+   * past the lifetime, `ERRANDS.crossOwner` off → 409 `errand_closed` (the send route's one answer for a card not open to its sender),
+   * nothing changed. Until errands to a person are built (`BUILT.toPerson`, P3 fix round 1, E): 404 before anything — no session read, no
+   * press counted, no statement.
    */
   api.post("/api/errands/:id/decline", { schema: { params: errandParams, querystring: empty, body: empty } }, async (req) => {
+    if (!toPersonBuilt(app.deps.built)) throw notFound();
     const me = await admit(req);
     if ((await declineErrand(deps(), req.params.id, me)) !== "declined") throw errandClosed();
     return { ok: true as const };

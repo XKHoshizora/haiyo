@@ -465,8 +465,9 @@ export async function toWireForReaders(
   const out = new Map<string, WireMessage[]>(readers.map((r) => [r, []]));
   if (readers.length === 0 || msgs.length === 0) return out;
 
-  const shown = await q.query<{ reader_id: string; id: string; with_reasoning: boolean; with_queries: boolean; refused: WireMessage["refused"] | null; shown_notes: unknown; coverage: unknown } & ViaRow>(
-    `select r.reader_id, m.id,
+  const threads = config.errands?.enabled === true && toPersonBuilt(built);
+  const shown = await q.query<{ reader_id: string; id: string; with_reasoning: boolean; with_queries: boolean; refused: WireMessage["refused"] | null; shown_notes: unknown; coverage: unknown; thread_of?: string | null } & ViaRow>(
+    `select r.reader_id, m.id,${threads ? "\n            case when c.type = 'agent_social' and m.kind <> 'system' then m.errand_reply_of::text end as thread_of," : ""}
             coalesce(c.type = 'agent' or (c.type in ('group', 'agent_social') and sender.owner_id = r.reader_id), false) as with_reasoning,
             coalesce(c.type = 'agent' and sender.owner_id = r.reader_id, false) as with_queries,
             posting.source as via_source, posting.model as via_model, posting.reasoning as via_reasoning, posting.points as via_points,
@@ -600,17 +601,11 @@ export async function toWireForReaders(
           ...(built ? { built } : {}),
         });
 
-  // An errand to a person (P3; errands/person-thread.ts): the thread's tag of each message shown (`messages.errand_reply_of`) — one read,
-  // only while errands are on and errands to a person are built, and only when a person's or an Agent's message is shown; else none.
+  // An errand to a person (P3; errands/person-thread.ts): the thread's tag of each message shown (`messages.errand_reply_of`), read by the
+  // visibility statement itself (`thread_of`, an Agent-social conversation's non-system message only) — no statement of its own, and the
+  // statement's text as it was unless errands are on and errands to a person built (P3 fix round 1, G).
   const threadOf = new Map<string, string>();
-  const spoken = msgs.filter((m) => m.kind !== "system" && shownToAnyone.has(m.id));
-  if (config.errands?.enabled === true && toPersonBuilt(built) && spoken.length > 0) {
-    const { rows } = await q.query<{ id: string; of: string }>(
-      "select m.id::text as id, m.errand_reply_of::text as of from messages m where m.id = any($1::bigint[]) and m.errand_reply_of is not null",
-      [spoken.map((m) => m.id)],
-    );
-    for (const r of rows) threadOf.set(r.id, r.of);
-  }
+  for (const r of shown.rows) if (typeof r.thread_of === "string") threadOf.set(r.id, r.thread_of);
 
   for (const reader of readers) {
     const list = out.get(reader)!;

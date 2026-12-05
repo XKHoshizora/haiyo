@@ -1,4 +1,5 @@
 import type { EndedRuns } from "../agents/group-leave.ts";
+import { lockActiveRuns, RUN_COLUMNS, toWireRun, type Announced, type RunRow } from "../agents/runs.ts";
 import { lockAgents } from "../agents/store.ts";
 import type { Config } from "../config.ts";
 import type { WriteLock } from "../conversations/store.ts";
@@ -7,7 +8,7 @@ import { AppError } from "../errors.ts";
 import type { StoredMessage } from "../messages/model.ts";
 import { lockPairs } from "../social/pair.ts";
 import { BUILT, lockForPost, queueClamp, toPersonBuilt, type Built } from "./basis.ts";
-import { republishCards } from "./deliver.ts";
+import { bumpCard, republishCards } from "./deliver.ts";
 import { pastLifetime, takeFinals } from "./engine.ts";
 import type { PostDeps } from "./opening.ts";
 import { personReach } from "./person-reach.ts";
@@ -45,11 +46,25 @@ export async function tagMessage(t: Tx, messageId: string, errandId: string): Pr
 /** Whether an OPEN card is still inside its lifetime (`opened_at` + `ERRANDS.lifetimeHours`) on `now` (ms). */
 const insideLifetime = (e: Pick<ErrandRow, "openedAt">, lifetimeHours: number, now: number): boolean => e.openedAt !== null && !pastLifetime(e, lifetimeHours, now);
 
-/** What a send of a person thread did, for the route: the errand, whether it was P's reply (no trigger then), the step it queued. */
+/**
+ * P3 fix round 1, E (review 7): the switches a person thread's admission reads UNDER its locks — errands, Agent social, and `crossOwner` (a
+ * person errand is always across owners: `target_owner_id` = P ≠ A). Off: P's tagged send is `errand_closed`, A's message goes by today's
+ * rule, 不回答 is `closed`.
+ */
+const switchesOn = (c: Pick<Config, "errands" | "social">): boolean => c.errands.enabled && c.social.enabled && c.errands.crossOwner;
+
+/**
+ * What a send of a person thread did, for the route: the errand, whether it was P's reply, the step it queued; for A's interjection the
+ * runs it ended (this card's step only: `cancelled` to announce, `stopped` to abandon); and whether the card's turns changed (`changed`:
+ * its version was raised and its push marked in the send's transaction — the route has it delivered after commit).
+ */
 export interface ThreadSent {
   errandId: string;
   reply: boolean;
   queued: QueuedTurn | null;
+  cancelled: Announced[];
+  stopped: string[];
+  changed: boolean;
 }
 
 /**
@@ -129,7 +144,8 @@ export async function personSend(t: Tx, deps: PersonSendDeps, o: { conversationI
       if (reply) {
         if (candidate === null) throw errandClosed();
         const e = await lockOpen(t, candidate.id, candidate.initiatorId, lock);
-        if (e === null || e.targetId !== o.senderId) throw errandClosed();
+        // (E: the switches read under the locks, after the errand's row — a switch turned off since the send began refuses it.)
+        if (e === null || e.targetId !== o.senderId || !switchesOn(deps.config)) throw errandClosed();
         if ((await personReach(t, { ownerId: e.ownerId, agentId: e.initiatorId, personId: e.targetId })) !== "ok") {
           lostId = e.id;
           throw errandClosed();
@@ -147,7 +163,7 @@ export async function personSend(t: Tx, deps: PersonSendDeps, o: { conversationI
       const row = found.rows[0];
       if (row === undefined) return null;
       const e = await lockOpen(t, row.id, row.initiator_id, lock);
-      if (e === null || e.ownerId !== o.senderId) return null;
+      if (e === null || e.ownerId !== o.senderId || !switchesOn(deps.config)) return null;
       if ((await personReach(t, { ownerId: e.ownerId, agentId: e.initiatorId, personId: e.targetId })) !== "ok") return null;
       admitted = e;
       return e.id;
@@ -155,25 +171,54 @@ export async function personSend(t: Tx, deps: PersonSendDeps, o: { conversationI
     async after(t, message) {
       const e: ErrandRow | null = admitted;
       if (e === null) return null;
+      const built = deps.built ?? BUILT;
       await tagMessage(t, message.id, e.id);
       if (!reply) {
+        // A's interjection (N6; P3 fix round 1, B): it ends THIS card's step and nothing else — X's queued step of this errand cancelled
+        // (`owner_spoke`, not requeued), a running one interrupted; never an ordinary reply of X's in S, another errand's run or final, or
+        // the calls waiting in S (the route runs no trigger for it). The errand's row is held (`admit`): the errand → its runs, the order.
         await countMessage(t, e.id, "initiator", "target");
         await t.query("delete from errand_owed where errand_id = $1 and side = 'initiator' and kind = 'step'", [e.id]);
-        return { errandId: e.id, reply: false, queued: null };
-      }
-      await countMessage(t, e.id, "target", "initiator");
-      if (e.consulting !== null) return { errandId: e.id, reply: true, queued: null };
-      const clamp = queueClamp(E.turnsPerSide, deps.built ?? BUILT, E.lifetimeHours);
-      await owe(t, e.id, "initiator", "step", { keep: true, ...clamp });
-      const queued = await takeOwed(t, { agentId: e.initiatorId, conversationId: message.conversationId }, clamp);
-      if (queued === null) {
-        await t.query(
-          `update agent_runs set covers_seq = $3
-            where errand_id = $1 and agent_id = $2 and errand_step = 'step' and status = 'queued' and covers_seq < $3`,
-          [e.id, e.initiatorId, message.seq],
+        const ids = await lockActiveRuns(t, "r.errand_id = $1 and r.agent_id = $2 and r.conversation_id = $3 and r.errand_step = 'step'", [e.id, e.initiatorId, message.conversationId]);
+        const cancelled = await t.query<RunRow & { owner_id: string }>(
+          `update agent_runs r set status = 'cancelled', error = 'owner_spoke', finished_at = now()
+            where r.id = any($1::uuid[]) and r.status = 'queued' returning ${RUN_COLUMNS}, r.owner_id`,
+          [ids],
         );
+        const running = await t.query<{ id: string }>(
+          "update agent_runs r set interrupted = coalesce(r.interrupted, 'owner_spoke') where r.id = any($1::uuid[]) and r.status = 'running' returning r.id",
+          [ids],
+        );
+        // (H: the card's turns and `next_side` changed — its version raised and its push marked, delivered after commit.)
+        await bumpCard(t, e.id, built);
+        return {
+          errandId: e.id,
+          reply: false,
+          queued: null,
+          cancelled: cancelled.rows.map((r) => ({ ownerId: r.owner_id, conversationId: message.conversationId, run: toWireRun(r) })),
+          stopped: running.rows.map((r) => r.id),
+          changed: true,
+        };
       }
-      return { errandId: e.id, reply: true, queued };
+      // D (review 5): a reply while A is consulted changes nothing but the stored message (its tag): `next_side`, idle and the turn counts
+      // stay as they were, so no sweep reads it as anybody's lost turn; P4's supplement reads the tagged replies when it runs.
+      if (e.consulting !== null) return { errandId: e.id, reply: true, queued: null, cancelled: [], stopped: [], changed: false };
+      await countMessage(t, e.id, "target", "initiator");
+      const clamp = queueClamp(E.turnsPerSide, built, E.lifetimeHours);
+      // C (review 3): replies of P's before X starts are ONE step — a queued step of this errand covers the later reply, and nothing more
+      // is owed. Only when none is queued is the step owed and taken (`takeOwed`; X busy in S: left owed for that run's end).
+      const moved = await t.query(
+        `update agent_runs set covers_seq = greatest(covers_seq, $3)
+          where errand_id = $1 and agent_id = $2 and conversation_id = $4 and errand_step = 'step' and status = 'queued'`,
+        [e.id, e.initiatorId, message.seq, message.conversationId],
+      );
+      let queued: QueuedTurn | null = null;
+      if ((moved.rowCount ?? 0) === 0) {
+        await owe(t, e.id, "initiator", "step", { keep: true, ...clamp });
+        queued = await takeOwed(t, { agentId: e.initiatorId, conversationId: message.conversationId }, clamp);
+      }
+      await bumpCard(t, e.id, built);
+      return { errandId: e.id, reply: true, queued, cancelled: [], stopped: [], changed: true };
     },
     lost: () => lostId,
   };
@@ -212,6 +257,9 @@ export async function endPersonUnreachable(deps: PostDeps, errandId: string): Pr
  * to P. Anyone else, another state, past the lifetime → `closed`, nothing changed.
  */
 export async function declineErrand(deps: PostDeps, errandId: string, byId: string): Promise<"declined" | "closed"> {
+  // P3 fix round 1, E (review 7): nothing of a person card is answered until errands to a person are built — not even a surviving one; no
+  // statement. The switches are read again under the locks below.
+  if (!toPersonBuilt(deps.built)) return "closed";
   const head = await readErrand(deps.db, errandId);
   if (!head || !isPerson(head) || head.targetId !== byId || head.conversationId === null) return "closed";
   const s = head.conversationId;
@@ -224,6 +272,7 @@ export async function declineErrand(deps: PostDeps, errandId: string, byId: stri
     await lockForPost(t, head);
     const e = await lockErrand(t, errandId);
     if (!e || e.state !== "open" || e.conversationId !== s || e.targetId !== byId || !insideLifetime(e, E.lifetimeHours, (deps.now ?? Date.now)())) return "closed";
+    if (!switchesOn(deps.config)) return "closed";
     const replied = await t.query("select 1 from messages where conversation_id = $1 and errand_reply_of = $2 and sender_id = $3 limit 1", [s, errandId, byId]);
     const built = deps.built ?? BUILT;
     const owesFinal = (replied.rowCount ?? 0) > 0;

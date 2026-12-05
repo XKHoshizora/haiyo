@@ -2,8 +2,9 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { actOnTriggered, maybeTrigger, noneTriggered, type Triggered } from "../agents/runs.ts";
+import { toPersonBuilt } from "../errands/built.ts";
 import type { PostDeps } from "../errands/opening.ts";
-import { endPersonUnreachable, personSend, type PersonSend } from "../errands/person-thread.ts";
+import { endPersonUnreachable, errandClosed, personSend, type PersonSend } from "../errands/person-thread.ts";
 import { albumsUnavailable, notFound } from "../errors.ts";
 import { perPrincipalLimit } from "../limits.ts";
 import { hasVisibleText, messageText, positiveInt, positiveIntString, searchTerm, uuidParam } from "../schemas.ts";
@@ -122,15 +123,22 @@ export function registerMessageRoutes(app: FastifyInstance): void {
     // the pair locks first). P's tagged reply runs no trigger — never the visitor's path —, it owes X's step (queued here, announced after
     // commit); A's tagged message is an owner's interjection, the trigger's as today. A reply refused because P's way is lost rolled back
     // with nothing stored; the card is then ended in a transaction of its own, and the refusal answered.
+    // (P3 fix round 1, G: until errands to a person are built, the send is today's exactly — no call of the person thread's, no statement;
+    // a tagged send is refused at once, before any lock.)
     let gate: PersonSend | null = null;
     const errandReplyOf = "errandReplyOf" in input ? input.errandReplyOf : undefined;
+    const toPerson = toPersonBuilt(app.deps.built);
+    if (errandReplyOf !== undefined && !toPerson) throw errandClosed();
     let sentAll;
     try {
       sentAll = await db.tx(async (t) => {
-        gate = await personSend(t, { config, built: app.deps.built }, { conversationId: req.params.id, senderId: me.id, ...(errandReplyOf === undefined ? {} : { errandReplyOf }) });
+        if (toPerson) gate = await personSend(t, { config, built: app.deps.built }, { conversationId: req.params.id, senderId: me.id, ...(errandReplyOf === undefined ? {} : { errandReplyOf }) });
         const sent = await sendMessage(t, req.params.id, me.id, input, config, gate ?? undefined);
         const thread = sent.duplicate || gate === null ? null : await (gate as PersonSend).after(t, sent.message);
-        const triggered = sent.duplicate || thread?.reply === true ? noneTriggered() : await maybeTrigger(t, sent.lock, sent.message, config, app.deps.built);
+        // A message of the person thread runs no trigger (B): P's reply is never the visitor's path, and A's interjection ended this card's
+        // step only (`after`), never X's ordinary replies in S or the calls waiting there.
+        const triggered: Triggered =
+          sent.duplicate ? noneTriggered() : thread !== null ? { ...noneTriggered(), runs: thread.cancelled, stopped: thread.stopped } : await maybeTrigger(t, sent.lock, sent.message, config, app.deps.built);
         const [rendered] = await toWireFor(t, me.id, [sent.message], config);
         if (!rendered) throw new Error("sendMessage: sender cannot read the message it just stored");
         return { ...sent, wire: rendered, triggered, thread };
@@ -141,7 +149,8 @@ export function registerMessageRoutes(app: FastifyInstance): void {
       throw err;
     }
     const { message, duplicate, wire, triggered, lock, thread } = sentAll;
-    if (thread?.queued) app.deps.errands.afterCommit(thread.errandId, { queued: thread.queued });
+    // (H: a card whose turns changed — P's reply, A's interjection — is delivered again: its version was raised and its push marked.)
+    if (thread !== null && (thread.queued !== null || thread.changed)) app.deps.errands.afterCommit(thread.errandId, thread.queued ? { queued: thread.queued } : {});
     if (!duplicate) conversations.publish({ messages: [message, ...triggered.notices], conversations: [] }, req.log);
     // (The message itself, published now, is rendered for its sender with what was refused: it is not pushed to them again.)
     const own = { ...triggered, refused: triggered.refused.filter((r) => !(r.conversationId === message.conversationId && r.seq === message.seq)) };
