@@ -11,7 +11,7 @@
 // at a time; the four names are settled as the in-process walk settles them (`settleNames`; since 2026-12-05 no name is held back from
 // matching, so this only keeps the two walks alike); the scripted steps start only once Y's reply to 你好 is stored.
 import { test, expect } from "./support/fixtures.mjs";
-import { befriend, sendApi } from "./support/accounts.mjs";
+import { befriend, grantPoints, sendApi } from "./support/accounts.mjs";
 import { composer, messageList, openChat, sendText } from "./support/app.mjs";
 import { canControlService, restartService } from "./support/control.mjs";
 import { settleNames } from "./support/db.mjs";
@@ -27,6 +27,8 @@ const noSideways = (page) => page.evaluate(() => document.documentElement.scroll
 const ALLERGY = "我对花生和虾过敏";
 /** A scripted step's usage: one output token, so a reply costs about 0.01 of the suite's 1-point day (DEFAULT_USAGE's 10 cost 0.1). */
 const SMALL = { usage: { input: 20, output: 1 } };
+/** What each side's final report says in the walk (one text for both). */
+const REPORT = "说定了: 买菜时会避开花生和虾.";
 
 test.beforeAll(async () => {
   if (!canControlService) return;
@@ -52,6 +54,9 @@ for (const [size, contextOptions] of SIZES) {
     const ann = await people.member("errA", { displayName: "阿夏", contextOptions });
     const bo = await people.member("errB", { displayName: "小林", contextOptions });
     await befriend(ann, bo);
+    // Milestone 2: X takes a further step only while A's points cover that step and one final page at their largest (limits.ts
+    // `stepCovered`; with the stub's prices about 17 points) — far above the suite's 1-point day, so A is given points for it.
+    await grantPoints(ann, "100");
     const x = await agentApi(ann, { name: "小记" });
     const y = await agentApi(bo, { name: "阿默" });
     expect((await bo.request.put(`/api/agents/${y.id}/contact-policy`, { data: { policy: "contacts", picked: false, picks: [] } })).status()).toBe(200);
@@ -94,15 +99,15 @@ for (const [size, contextOptions] of SIZES) {
 
     // ── Second run: 立即发送 instead of waiting out the window; posted at once. Then milestone 2's thread: Y answers (its answer closes the
     // matter: ERRAND_SETTLED), X takes a step, the route judge reads it as done (judge-stub.mjs), the thread settles, both sides report.
-    // The model calls in the order the service makes them. NOT YET MEASURED: the lane that wrote this could not run the browser suite (its
-    // permissions refused it), so the order below is read from the design, not run; the first run's model-stub log decides it.
+    // The model calls in the order the service makes them (measured by running it).
     await modelStub.callTools([{ name: "ask_agent", input: {} }], SMALL);
     await modelStub.reply("好，这次直接发。", SMALL);
     await modelStub.reply(`阿默你好, 我主人${ALLERGY}. 麻烦转告小林.`, SMALL);
     await modelStub.reply(`好的, 我会转告小林, 买菜时避开花生和虾. ${ERRAND_SETTLED}.`, SMALL);
     await modelStub.reply("谢谢阿默, 那就拜托了.", SMALL);
-    await modelStub.reply("阿默说会转告小林, 买菜时会避开花生和虾.", SMALL);
-    await modelStub.reply("小记替阿夏来说阿夏对花生和虾过敏, 我答应转告你买菜时避开.", SMALL);
+    // The two finals are queued in one commit and either may be claimed first (measured: Y's was): both are scripted the same text.
+    await modelStub.reply(REPORT, SMALL);
+    await modelStub.reply(REPORT, SMALL);
     await sendText(ann.page, "小记", "再让阿默告诉小林我对什么过敏");
     const second = messageList(chat).locator(".errand-card").last();
     await expect(second).toContainText(/\d+ 秒后发出/, { timeout: 30_000 });
@@ -123,7 +128,7 @@ for (const [size, contextOptions] of SIZES) {
       .toBe(true);
     // X's report to A (转述, its text) and the ending line.
     await expect(messageList(chat)).toContainText("转述", { timeout: 60_000 });
-    await expect(messageList(chat)).toContainText("阿默说会转告小林", { timeout: 60_000 });
+    await expect(messageList(chat)).toContainText(REPORT, { timeout: 60_000 });
     await expect(messageList(chat)).toContainText("已办完");
     await expect(composer(chat)).toBeVisible();
     // B's side. (B's page shows that conversation since the first run — on a phone without the list or the tab bar —, so the list is loaded
@@ -136,7 +141,7 @@ for (const [size, contextOptions] of SIZES) {
     await expect(bCard).toContainText("替 阿夏 来找 阿默 谈一件事");
     await expect(bCard).toContainText("已谈完", { timeout: 60_000 });
     await expect(messageList(bChat)).toContainText("转述 · 阿夏 的 小记 来谈的事", { timeout: 60_000 });
-    await expect(messageList(bChat)).toContainText("我答应转告你买菜时避开");
+    await expect(messageList(bChat)).toContainText(REPORT);
     expect(await noSideways(ann.page)).toBe(true);
     expect(await noSideways(bo.page)).toBe(true);
     // Every scripted step was taken.
