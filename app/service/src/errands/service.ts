@@ -3,6 +3,7 @@ import type { ConversationEvents } from "../conversations/events.ts";
 import type { Notifier } from "../push/notify.ts";
 import { createAskTool, type AskToolDeps } from "./ask.ts";
 import type { Built } from "./basis.ts";
+import { createConsultOwner } from "./consult.ts";
 import { endDeferred } from "./deferred.ts";
 import { deliver, republishCards, type DeliverDeps } from "./deliver.ts";
 import { reportsBuilt, runEnded } from "./engine.ts";
@@ -137,6 +138,8 @@ export function createErrands(deps: ErrandsServiceDeps): Errands {
       ),
     acceptOpening: (runId, cleanedText) => acceptOpening({ ...deps, afterCommit, held, now, ...(deps.realtime ? { realtime: deps.realtime } : {}) }, runId, cleanedText),
     afterCommit,
+    // Milestone 2, D4 (F1): `consult_owner`'s answer — noted for a step or answer of an open thread whose message will post.
+    consultOwner: createConsultOwner(deps),
     // Milestone 2, S1 (D2): a post's routing, for R3's post; over J1's judgement when given.
     routeChecks: createRouteChecks({ db: deps.db, config: deps.config, log: deps.log, askRoute: deps.askRoute ?? createAskRoute(deps) }),
     withdraw: (errandId, byId) => withdraw(postDeps, errandId, byId),
