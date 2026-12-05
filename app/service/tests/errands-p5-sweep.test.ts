@@ -35,6 +35,13 @@ const postDeps = (): PostDeps => ({ db, config: config(), log, now: () => T0 + 1
 const sweepDeps = (): SweepDeps => ({ db, config: config(), log, post: async () => {}, notesPass: () => {}, built: BUILT });
 const clamp = () => queueClamp(config().errands.turnsPerSide, BUILT, config().errands.lifetimeHours);
 const HOURS = () => config().errands.lifetimeHours;
+/**
+ * `opened_at` placed `ms` from the lifetime's end ON THE CLOCK THE LIFETIME IS READ BY (engine.ts `pastLifetime`'s `now`, the process's
+ * `Date.now()`, as the send's check and the sweep read it) — never the database's `now()`: the two clocks may be seconds apart (the test
+ * database's ran ~1.5 s ahead), more than the one second this file's edges sit from the end. Negative: past the end; positive: inside.
+ */
+const openedFromEnd = (id: string, ms: number) =>
+  db.query("update errands set opened_at = $2 where id = $1", [id, new Date(Date.now() - HOURS() * 3_600_000 + ms)]);
 
 let a: Actor;
 let zhou: Actor;
@@ -141,7 +148,7 @@ describe("1. a waiting person card keeps its whole lifetime (P2 review, finding 
 
   test("an hour before the lifetime: still open through the sweeps", async () => {
     const { id } = await openCard();
-    await db.query("update errands set opened_at = now() - make_interval(hours => $2 - 1) where id = $1", [id, HOURS()]);
+    await openedFromEnd(id, 3_600_000);
     await sweep(sweepDeps());
     await sweep(sweepDeps());
     expect(await errandRow(id)).toMatchObject({ state: "open", requeued: false });
@@ -177,7 +184,7 @@ describe("2. no_reply: past the lifetime with no reply of P's", () => {
   test("ended expired, cause no_reply, side target; A reads no_reply (delivered at once: no final is owed); nothing sent or pushed to P", async () => {
     const { id, s } = await openCard();
     const inS = await count("messages where conversation_id = $1", [s]);
-    await db.query("update errands set opened_at = now() - make_interval(hours => $2) - interval '1 second' where id = $1", [id, HOURS()]);
+    await openedFromEnd(id, -1_000);
     const swept = await sweep(sweepDeps());
     expect(swept.expired).toBe(1);
     expect(await errandRow(id)).toMatchObject({ state: "ended", end_reason: "expired", end_cause: "no_reply", end_side: "target", listening_until: null });
@@ -197,14 +204,14 @@ describe("2. no_reply: past the lifetime with no reply of P's", () => {
 
   test("ONE lifetime: the send's check and the sweep agree — just inside, the reply is admitted and the sweep leaves the card; just past, the reply is refused and the sweep ends it", async () => {
     const { id, s } = await openCard();
-    await db.query("update errands set opened_at = now() - make_interval(hours => $2) + interval '2 minutes' where id = $1", [id, HOURS()]);
+    await openedFromEnd(id, 120_000);
     await sweep(sweepDeps());
     expect((await errandRow(id)).state).toBe("open");
     await reply(id, s);
     // Another card, just past.
     await db.query("update errands set state = 'ended', end_reason = 'cancelled', ended_at = now(), next_side = null where id = $1", [id]);
     const late = await openCard();
-    await db.query("update errands set opened_at = now() - make_interval(hours => $2) - interval '1 second' where id = $1", [late.id, HOURS()]);
+    await openedFromEnd(late.id, -1_000);
     const refused = await say(zhou, late.s, "在的", { errandReplyOf: late.id });
     expect([refused.status, refused.json.error]).toEqual([409, "errand_closed"]);
     await sweep(sweepDeps());
@@ -216,7 +223,7 @@ describe("2. no_reply: past the lifetime with no reply of P's", () => {
     await reply(id, s);
     await loseRuns(id);
     const inS = await count("messages where conversation_id = $1", [s]);
-    await db.query("update errands set opened_at = now() - make_interval(hours => $2) - interval '1 second' where id = $1", [id, HOURS()]);
+    await openedFromEnd(id, -1_000);
     await sweep(sweepDeps());
     expect(await errandRow(id)).toMatchObject({ state: "done", fuse: "hours", end_cause: null, listening_until: null });
     expect(await obligations(id)).toEqual([{ side: "initiator", kind: "final" }]);
