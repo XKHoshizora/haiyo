@@ -1,7 +1,11 @@
+import type { EndedRuns } from "../agents/group-leave.ts";
 import type { Config } from "../config.ts";
-import type { Queryable } from "../db.ts";
+import type { Queryable, Tx } from "../db.ts";
 import { reach, type Reach } from "../social/reach.ts";
 import { readRecord } from "./askback.ts";
+import type { Built } from "./built.ts";
+import { personReach } from "./person-reach.ts";
+import { endClosed, endErrand } from "./store.ts";
 import type { ErrandRow } from "./types.ts";
 
 /**
@@ -34,7 +38,27 @@ export async function answerGround(q: Queryable, errandId: string): Promise<bool
  * is created or changed by it. Every place that re-reads an errand's way (the post, a turn's post, the run's admission, a report's post,
  * an extension's post) reads it here.
  */
-export async function errandReach(q: Queryable, e: Pick<ErrandRow, "id" | "initiatorId" | "targetId">, config: Pick<Config, "social">): Promise<Reach> {
+export async function errandReach(
+  q: Queryable,
+  e: Pick<ErrandRow, "id" | "initiatorId" | "targetId"> & Partial<Pick<ErrandRow, "ownerId" | "targetKind">>,
+  config: Pick<Config, "social">,
+): Promise<Reach> {
+  // An errand to a PERSON (P4; build notes N9): its way is `personReach` (A–P friends, no block either way A–P or P–X, no bar), never
+  // `reach` — which reads P as an Agent, answers `gone` and would close a healthy errand (P2 review, finding 6). No reason leaves it.
+  if (e.targetKind === "person") {
+    if (e.ownerId === undefined) throw new Error("errandReach: a person errand's way needs its owner");
+    return (await personReach(q, { ownerId: e.ownerId, agentId: e.initiatorId, personId: e.targetId })) === "ok" ? "ok" : "gone";
+  }
   const r = await reach(q, e.initiatorId, e.targetId, "social", config);
   return r === "no_access" && (await answerGround(q, e.id)) ? "ok" : r;
+}
+
+/**
+ * The ending of an errand found with its way closed at a post or a begin (`errandReach` not `ok`), in the caller's transaction under its
+ * locks: an Agent's — `endClosed` (the side by whose setting closed it, integration part 3, item 2); a PERSON's (P4, N9) — `unavailable`,
+ * cause `unreachable`, side `target` (A reads the neutral 「联系不上 {P}」, whatever failed), as every lost way to P ends.
+ */
+export async function endWayClosed(t: Tx, e: Pick<ErrandRow, "id" | "initiatorId" | "targetId" | "targetKind">, built?: Built): Promise<EndedRuns | null> {
+  if (e.targetKind === "person") return endErrand(t, e.id, "unavailable", { cause: "unreachable", side: "target", ...(built ? { built } : {}) });
+  return endClosed(t, e, built);
 }
