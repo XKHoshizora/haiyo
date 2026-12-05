@@ -1915,6 +1915,7 @@ export class DbAgentPort implements AgentPort {
               resolved,
               // (As admission holds it, metering/admit.ts: the last call's room is reserved on a free-tier model only.)
               stepHoldMicro: maxCostMicro(resolved, held) + (resolved.tier === "free" ? lastCall : 0n),
+              stepHeldTokens: held,
               now: at,
               ...(this.deps.built ? { built: this.deps.built } : {}),
             });

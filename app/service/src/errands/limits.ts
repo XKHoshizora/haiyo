@@ -131,8 +131,9 @@ export async function askerAdmissible(
  * Whether A's pots cover X's step (§5, "A's spending"): checked at the step's admission, under A's account lock (`lockPots`; the caller —
  * the admission of X's `step` or `extension` run, R lane — holds the run's row; lock order: the run's row, then the account), against the
  * step's hold `o.stepHoldMicro` (what admission will hold for it: `maxCostMicro` of its input bound, plus its last call's room) plus ONE
- * final page's hold on the same model: its input at most what the model's context leaves beside the page's output (fix round 1 #3: the
- * persona, D5's set, the running summary and a page of the thread together) and its output `reportOutputTokens` (at most the model's own). The pots
+ * final page's hold on the same model: its input what a page can carry (`pageInputTokens`: the step's own held input — the persona, D5's
+ * set and its frame are in it —, a whole page of the thread, the running summary and the report's frame; never more than the model's context
+ * leaves beside the page's output) and its output `reportOutputTokens` (at most the model's own). The pots
  * are read by the model's class (admission's `classOfCall` rule: a free-tier model the free allowance then the balance, a paid-tier one
  * the balance alone), beside everything A's other running runs hold (`readParts`, the run `o.runId` aside): `ok` while the step and the
  * page fit in that room (pool.ts `room`), else `points_self` — the caller (agents/port-impl.ts `begin`, the admission of X's step or
@@ -140,6 +141,24 @@ export async function askerAdmissible(
  * (`no_summary`, 「让 {X} 总结一下」). On A's own provider key nothing is debited and nothing is checked → `ok`. As shipped (steps not built,
  * `o.built` absent: the constants) → `ok` with not one statement.
  */
+/** Bytes a token of a running summary is held at (a hold counts a byte a token, tokens.ts `holdTokens`; a CJK character is 3 bytes). */
+const SUMMARY_BYTES_PER_TOKEN = 8;
+/** Bytes of a report's own frame (its instructions and labels) beyond a step's. */
+const PAGE_FRAME_BYTES = 2000;
+
+/**
+ * The input a final page is held at, as far as a step can tell (2026-12-05: the bound was the model's WHOLE context, so a paid model
+ * asked for some 300 points of balance before a second exchange). A page's request is the persona, D5's set, the running summary carried
+ * in and one page of the thread (`stepThreadWeight`, 3 bytes a weight) in a report's frame; the step's own held input `stepHeld` already
+ * holds the persona, the set and a frame, so: that, a whole page, a summary (`reportOutputTokens`) and a frame's difference — capped by
+ * what one call of the model carries beside the page's output (tokens.ts `holdTokens` caps every hold there). An estimate from above in
+ * the ordinary case, not a reservation: a final that still does not fit its owner's points is refused with its own line (`no_summary`).
+ */
+export function pageInputTokens(config: Pick<Config, "errands">, stepHeld: number, contextTokens: number, output: number): number {
+  const page = stepHeld + 3 * config.errands.stepThreadWeight + SUMMARY_BYTES_PER_TOKEN * config.errands.reportOutputTokens + PAGE_FRAME_BYTES;
+  return Math.max(0, Math.min(page, contextTokens - output));
+}
+
 export async function stepCovered(
   t: Tx,
   config: Pick<Config, "errands" | "freeDailyMicro" | "siteTimezone">,
@@ -148,6 +167,8 @@ export async function stepCovered(
     runId: string | null;
     resolved: Pick<Resolved, "source" | "tier" | "price" | "call" | "contextTokens">;
     stepHoldMicro: bigint;
+    /** The input tokens the step's hold was worked out from (agents/port-impl.ts `begin`: `held`). */
+    stepHeldTokens: number;
     now: Date;
     built?: Built;
   },
@@ -157,10 +178,7 @@ export async function stepCovered(
   const { pots } = await lockPots(t, config, o.ownerId, o.now);
   const parts = await readParts(t, o.ownerId, o.runId);
   const output = Math.min(o.resolved.call.maxOutputTokens, config.errands.reportOutputTokens);
-  // Fix round 1 #3: the page's whole input — the persona, D5's set (or Y's persona alone), the running summary carried in, and a page of the
-  // thread — is not known at a step; its bound is what one call of the model can carry beside the page's output (tokens.ts `holdTokens`
-  // caps every hold there; the ceiling others.ts `othersReplyCeilingMicro` reads the same bound). Never below the hold the page will take.
-  const input = Math.max(0, o.resolved.contextTokens - output);
+  const input = pageInputTokens(config, o.stepHeldTokens, o.resolved.contextTokens, output);
   const page = maxCostMicro({ price: o.resolved.price, call: { ...o.resolved.call, maxOutputTokens: output } }, input);
   return o.stepHoldMicro + page <= room(pots, parts, cls) ? "ok" : "points_self";
 }

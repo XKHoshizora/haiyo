@@ -334,18 +334,19 @@ describe("S5: B's answer threshold and report admission (§5)", () => {
 // ---------- A's step only while A's pots cover the step and one final page.
 
 const PRICE = { inputMicroPerToken: 1, outputMicroPerToken: 2 };
-const model = (o: { source?: "site" | "provider"; tier?: "free" | "paid" } = {}) =>
-  ({ source: o.source ?? "site", tier: o.tier ?? "free", price: o.source === "provider" ? undefined : PRICE, contextTokens: 100_000, call: { maxOutputTokens: 1000 } }) as unknown as Pick<
+const model = (o: { source?: "site" | "provider"; tier?: "free" | "paid"; contextTokens?: number } = {}) =>
+  ({ source: o.source ?? "site", tier: o.tier ?? "free", price: o.source === "provider" ? undefined : PRICE, contextTokens: o.contextTokens ?? 100_000, call: { maxOutputTokens: 1000 } }) as unknown as Pick<
     Resolved,
     "source" | "tier" | "price" | "call" | "contextTokens"
   >;
 /**
- * One final page's hold on `model()` (config: `reportOutputTokens` 600): fix round 1 #3 — its input is bounded by what one call of the model
- * can carry beside the page's output (the persona, D5's set, the running summary and a page of the thread together: 100 000 − 600 = 99 400
- * tokens at 1), its output min(1000, 600) = 600 at 2 → 100 600. (Was 19 200: the thread page alone, which a page with a 1 000-byte persona
- * already exceeded.)
+ * One final page's hold on `model()` (config: `reportOutputTokens` 600, `stepThreadWeight` 6000), 2026-12-05 (`pageInputTokens`): its
+ * input is the step's held input (`HELD`, 5 000: the persona, D5's set and a frame are in it), a whole page of the thread (3 × 6 000 bytes),
+ * a running summary (8 × 600) and a report's frame (2 000) = 29 800 tokens at 1 — well inside what the model carries beside the page's
+ * output (99 400) —, its output min(1000, 600) = 600 at 2 → 31 000. (Was 100 600: the model's whole context, some 300 points on a paid model.)
  */
-const PAGE = 100_600n;
+const HELD = 5_000;
+const PAGE = 31_000n;
 const STEP = 10_000n;
 const setBalance = async (ownerId: string, micro: bigint) => {
   await db.tx((t) => lockAccount(t, ownerId));
@@ -353,7 +354,7 @@ const setBalance = async (ownerId: string, micro: bigint) => {
 };
 const covered = (o: { free: bigint; resolved?: ReturnType<typeof model>; built?: Built; runId?: string | null; q?: Db }) =>
   (o.q ?? db).tx((t) =>
-    stepCovered(t, { ...app.deps.config, freeDailyMicro: o.free }, { ownerId: a.id, runId: o.runId ?? null, resolved: o.resolved ?? model(), stepHoldMicro: STEP, now: new Date(), ...(o.built ? { built: o.built } : {}) }),
+    stepCovered(t, { ...app.deps.config, freeDailyMicro: o.free }, { ownerId: a.id, runId: o.runId ?? null, resolved: o.resolved ?? model(), stepHoldMicro: STEP, stepHeldTokens: HELD, now: new Date(), ...(o.built ? { built: o.built } : {}) }),
   );
 
 describe("S5: A's step only while A's pots cover it and one final page (§5)", () => {
@@ -363,6 +364,14 @@ describe("S5: A's step only while A's pots cover it and one final page (§5)", (
     expect(await covered({ free: STEP + PAGE - 1n, built: LIFTED })).toBe("points_self");
     await setBalance(a.id, 1n);
     expect(await covered({ free: STEP + PAGE - 1n, built: LIFTED })).toBe("ok");
+  });
+
+  test("a model whose context is smaller than a page's estimate: the page is what one call carries beside its output", async () => {
+    // 10 000 − 600 = 9 400 tokens at 1, and 600 at 2 → 10 600.
+    await setBalance(a.id, 0n);
+    const small = model({ contextTokens: 10_000 });
+    expect(await covered({ free: STEP + 10_600n, resolved: small, built: LIFTED })).toBe("ok");
+    expect(await covered({ free: STEP + 10_600n - 1n, resolved: small, built: LIFTED })).toBe("points_self");
   });
 
   test("a paid-tier model: the balance alone (the free allowance pays nothing of it)", async () => {
