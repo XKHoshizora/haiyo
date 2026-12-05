@@ -4,6 +4,7 @@ import type { Config, ReasoningLevel } from "../config.ts";
 import { VISIBLE_JOIN, visibleJoin, type ConversationType } from "../conversations/store.ts";
 import type { Queryable } from "../db.ts";
 import type { Built } from "../errands/basis.ts";
+import { toPersonBuilt } from "../errands/built.ts";
 import type { ErrandWire } from "../errands/deliver.ts";
 import type { StoredOp } from "../memory/apply.ts";
 import { dreamLines, linesOf } from "../memory/lines.ts";
@@ -599,6 +600,18 @@ export async function toWireForReaders(
           ...(built ? { built } : {}),
         });
 
+  // An errand to a person (P3; errands/person-thread.ts): the thread's tag of each message shown (`messages.errand_reply_of`) — one read,
+  // only while errands are on and errands to a person are built, and only when a person's or an Agent's message is shown; else none.
+  const threadOf = new Map<string, string>();
+  const spoken = msgs.filter((m) => m.kind !== "system" && shownToAnyone.has(m.id));
+  if (config.errands?.enabled === true && toPersonBuilt(built) && spoken.length > 0) {
+    const { rows } = await q.query<{ id: string; of: string }>(
+      "select m.id::text as id, m.errand_reply_of::text as of from messages m where m.id = any($1::bigint[]) and m.errand_reply_of is not null",
+      [spoken.map((m) => m.id)],
+    );
+    for (const r of rows) threadOf.set(r.id, r.of);
+  }
+
   for (const reader of readers) {
     const list = out.get(reader)!;
     for (const m of msgs) {
@@ -680,6 +693,14 @@ export async function toWireForReaders(
       if (report && report.ownerId === reader) {
         wire.report = true;
         if (report.report?.errand) wire.errand = report.report.errand;
+      }
+      // A message of a person errand's thread, to every reader of it: its errand (`errandReplyOf`); X's opening also `errand: { id }` (the
+      // card), told by its stored body naming the same errand.
+      const thread = threadOf.get(m.id);
+      if (thread !== undefined) {
+        wire.errandReplyOf = thread;
+        const opening = m.body.errand;
+        if (typeof opening === "object" && opening !== null && (opening as { id?: unknown }).id === thread) wire.errand = { id: thread };
       }
       list.push(wire);
     }

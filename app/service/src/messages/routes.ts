@@ -2,6 +2,8 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { actOnTriggered, maybeTrigger, noneTriggered, type Triggered } from "../agents/runs.ts";
+import type { PostDeps } from "../errands/opening.ts";
+import { endPersonUnreachable, personSend, type PersonSend } from "../errands/person-thread.ts";
 import { albumsUnavailable, notFound } from "../errors.ts";
 import { perPrincipalLimit } from "../limits.ts";
 import { hasVisibleText, messageText, positiveInt, positiveIntString, searchTerm, uuidParam } from "../schemas.ts";
@@ -37,11 +39,15 @@ const sendBody = z
     // Mentions picked from the @ list (Task M): ranges of `text` as stored; checked against it and the members in the
     // send (400 `bad_mentions`). More than a hundred is no list a client makes.
     mentions: z.array(z.strictObject({ id: uuidParam, start: z.number().int(), length: z.number().int() })).max(100).optional(),
+    // An errand to a person (P3; errands/person-thread.ts): the card a person's message answers (the chip 「回复 {A} 的问题」). A text
+    // message only; a card not open to the sender → 409 `errand_closed`, nothing stored.
+    errandReplyOf: uuidParam.optional(),
   })
   .refine(
     (b) => b.attachmentId !== undefined || (b.text !== undefined && hasVisibleText(b.text)),
     "a text message needs a visible character; a file message an attachmentId",
-  );
+  )
+  .refine((b) => b.errandReplyOf === undefined || b.attachmentId === undefined, "a reply to an errand's card is a text message");
 
 /**
  * An album's send (design 2026-12-01 §4.2): strict — an unknown key (`attachmentId` too) is 400, never stripped; 2–10 ids, each
@@ -82,6 +88,17 @@ export function registerMessageRoutes(app: FastifyInstance): void {
   const api = app.withTypeProvider<ZodTypeProvider>();
 
   const sendLimit = perPrincipalLimit(app, 120);
+  /** What ending a person errand's card needs (errands/person-thread.ts `endPersonUnreachable`), from the app. */
+  const errandPostDeps = (): PostDeps => ({
+    db,
+    config,
+    log: app.log,
+    conversations,
+    social: app.deps.social,
+    realtime: app.realtime,
+    afterCommit: (errandId, o) => app.deps.errands.afterCommit(errandId, o),
+    built: app.deps.built,
+  });
   /** Reads of one message: what a reply's lookups open, a row each, and a jump to a message. */
   const oneMessageLimit = perPrincipalLimit(app, 120);
 
@@ -101,13 +118,30 @@ export function registerMessageRoutes(app: FastifyInstance): void {
     // to its sender alone, on their copy of the message (`refused`: in this answer, rendered after the calls were decided, and
     // in every later read of theirs); the owner whose number refused is told once a day. Nothing is told the group.
     // An album is one message: one trigger, one publish, one note, whatever its number of files (design 2026-12-01 §6.1).
-    const { message, duplicate, wire, triggered, lock } = await db.tx(async (t) => {
-      const sent = await sendMessage(t, req.params.id, me.id, input, config);
-      const triggered = sent.duplicate ? noneTriggered() : await maybeTrigger(t, sent.lock, sent.message, config, app.deps.built);
-      const [rendered] = await toWireFor(t, me.id, [sent.message], config);
-      if (!rendered) throw new Error("sendMessage: sender cannot read the message it just stored");
-      return { ...sent, wire: rendered, triggered };
-    });
+    // An errand to a person (P3; errands/person-thread.ts `personSend`): its part is made before the send takes S's row (P's reply takes
+    // the pair locks first). P's tagged reply runs no trigger — never the visitor's path —, it owes X's step (queued here, announced after
+    // commit); A's tagged message is an owner's interjection, the trigger's as today. A reply refused because P's way is lost rolled back
+    // with nothing stored; the card is then ended in a transaction of its own, and the refusal answered.
+    let gate: PersonSend | null = null;
+    const errandReplyOf = "errandReplyOf" in input ? input.errandReplyOf : undefined;
+    let sentAll;
+    try {
+      sentAll = await db.tx(async (t) => {
+        gate = await personSend(t, { config, built: app.deps.built }, { conversationId: req.params.id, senderId: me.id, ...(errandReplyOf === undefined ? {} : { errandReplyOf }) });
+        const sent = await sendMessage(t, req.params.id, me.id, input, config, gate ?? undefined);
+        const thread = sent.duplicate || gate === null ? null : await (gate as PersonSend).after(t, sent.message);
+        const triggered = sent.duplicate || thread?.reply === true ? noneTriggered() : await maybeTrigger(t, sent.lock, sent.message, config, app.deps.built);
+        const [rendered] = await toWireFor(t, me.id, [sent.message], config);
+        if (!rendered) throw new Error("sendMessage: sender cannot read the message it just stored");
+        return { ...sent, wire: rendered, triggered, thread };
+      });
+    } catch (err) {
+      const lost = (gate as PersonSend | null)?.lost() ?? null;
+      if (lost !== null) await endPersonUnreachable(errandPostDeps(), lost);
+      throw err;
+    }
+    const { message, duplicate, wire, triggered, lock, thread } = sentAll;
+    if (thread?.queued) app.deps.errands.afterCommit(thread.errandId, { queued: thread.queued });
     if (!duplicate) conversations.publish({ messages: [message, ...triggered.notices], conversations: [] }, req.log);
     // (The message itself, published now, is rendered for its sender with what was refused: it is not pushed to them again.)
     const own = { ...triggered, refused: triggered.refused.filter((r) => !(r.conversationId === message.conversationId && r.seq === message.seq)) };

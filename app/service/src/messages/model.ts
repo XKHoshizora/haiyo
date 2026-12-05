@@ -581,8 +581,16 @@ const wireShape = {
   queries: z.array(z.string()).optional(),
   /** Errands (托办): an Agent's report of an errand, in its owner's own conversation, to that owner only. Never false. */
   report: z.literal(true).optional(),
-  /** Errands: of a report, the errand it is of and that errand's thread S (the 转述 link), to the report's owner only. */
-  errand: z.object({ id: z.string(), conversationId: z.string() }).optional(),
+  /**
+   * Errands: of a report, the errand it is of and that errand's thread S (the 转述 link), to the report's owner only. Of an errand to a
+   * person (P3): X's opening in S, `{ id }` alone — the card the web draws — to every reader of it (A and P).
+   */
+  errand: z.object({ id: z.string(), conversationId: z.string().optional() }).optional(),
+  /**
+   * An errand to a person (P3; `messages.errand_reply_of`): a message of a person errand's thread — X's opening and later posts, P's replies
+   * sent with the card's chip, A's own messages while the card was open — and the errand's id, to every reader of it. Absent otherwise.
+   */
+  errandReplyOf: z.string().optional(),
   /**
    * An Agent's reply in a social conversation, to the Agent's owner only (absent for everyone else, and when it was shown no note): the
    * notes its run could refer to (`agent_runs.shown_notes`, ring 1b), in that order — each a note about the owner (`owner`) or one of the

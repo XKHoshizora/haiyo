@@ -29,6 +29,20 @@ export interface SendInput {
    * checked here (agents/mentions.ts `checkPicked`: 400 `bad_mentions`).
    */
   mentions?: readonly Mention[];
+  /**
+   * An errand to a person (P3; errands/person-thread.ts): the card this message answers — P's chip 「回复 {A} 的问题」. Decided by the send's
+   * `SendGate`; part of the request's fingerprint when given.
+   */
+  errandReplyOf?: string;
+}
+
+/**
+ * What decides, under the send's locks, whether a message is a person errand's tagged message (errands/person-thread.ts `personSend`):
+ * after the duplicate check, in place of the write rule — the errand's id (stored with no write rule asked; the caller tags it), null for
+ * today's rule, or a throw (`errand_closed`), nothing stored.
+ */
+export interface SendGate {
+  admit(t: Tx, lock: WriteLock): Promise<string | null>;
 }
 
 const invalid = () => new AppError(400, "invalid_request");
@@ -37,14 +51,15 @@ const invalid = () => new AppError(400, "invalid_request");
  * The request a `clientTxn` was first used for (design 2026-12-01 §4.3), stored with its message (`messages.client_fingerprint`):
  * sha-256 (hex) of the canonical JSON `[text ?? "", ids, replyToSeq ?? null, [[id, start, length]…]]` — the text as parsed, the
  * ordered ids (none, `[attachmentId]` or `attachmentIds`), the quote, and the PICKED mentions as the request gave them (not the
- * stored list, which adds what was read as typed). The same on both send routes.
+ * stored list, which adds what was read as typed). The same on both send routes. A reply to a person errand's card (`errandReplyOf`, P3)
+ * appends the card's id as a fifth element; every other request's fingerprint is what it was.
  */
-export function sendFingerprint(input: Pick<SendInput, "text" | "attachmentId" | "attachmentIds" | "replyToSeq" | "mentions">): string {
+export function sendFingerprint(input: Pick<SendInput, "text" | "attachmentId" | "attachmentIds" | "replyToSeq" | "mentions" | "errandReplyOf">): string {
   const ids = input.attachmentIds ?? (input.attachmentId === undefined ? [] : [input.attachmentId]);
   const mentions = (input.mentions ?? []).map((m) => [m.id, m.start, m.length]);
-  return createHash("sha256")
-    .update(JSON.stringify([input.text ?? "", ids, input.replyToSeq ?? null, mentions]))
-    .digest("hex");
+  const fields: unknown[] = [input.text ?? "", ids, input.replyToSeq ?? null, mentions];
+  if (input.errandReplyOf !== undefined) fields.push(input.errandReplyOf);
+  return createHash("sha256").update(JSON.stringify(fields)).digest("hex");
 }
 
 /**
@@ -72,6 +87,7 @@ export async function sendMessage(
   senderId: string,
   input: SendInput,
   config: Pick<Config, "social">,
+  gate?: SendGate,
 ): Promise<{ message: StoredMessage; duplicate: boolean; lock: WriteLock }> {
   const lock = await lockForWrite(t, conversationId, senderId);
   const fingerprint = sendFingerprint(input);
@@ -92,7 +108,9 @@ export async function sendMessage(
   const album = input.attachmentIds;
   if (input.attachmentId === undefined && album === undefined && !input.text) throw invalid();
   if (album !== undefined && input.attachmentId !== undefined) throw invalid();
-  await assertCanSend(t, lock, config);
+  // A person errand's tagged message (P3): admitted by its gate in place of the write rule; otherwise (no gate, or null) today's rule.
+  const tagged = gate === undefined ? null : await gate.admit(t, lock);
+  if (tagged === null) await assertCanSend(t, lock, config);
 
   if (input.replyToSeq !== undefined) {
     const quoted = await t.query(`select 1 from messages m ${VISIBLE_JOIN} where m.conversation_id = $2 and m.seq = $3`, [

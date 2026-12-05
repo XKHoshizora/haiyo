@@ -3555,7 +3555,19 @@ owner also removes their Agent.
   (Mentions: at most 1 + 49 characters, no space at its ends, no line break) not ending inside a surrogate pair and not
   in an address, at most 20, each `id` a current member of the conversation (a person, or an Agent that is not
   deleted); anything else 400 `bad_mentions` and nothing is stored. What is typed outside them is
-  read once now (Mentions); the message is stored, and answered, with `mentions` as decided.
+  read once now (Mentions); the message is stored, and answered, with `mentions` as decided. `errandReplyOf` (optional uuid;
+  an errand to a person, P3 — not offered until errands to a person are built): the card of a person errand you were asked in
+  this conversation (the chip 「回复 {A} 的问题」); a text message only (with `attachmentId`: 400). While that card is open (its
+  errand is to you, this conversation is its thread, it has not ended, `ERRANDS.lifetimeHours` from its post have not passed, and
+  its Agent may still reach you) the message is stored with the card's id (`errandReplyOf` on the wire) and goes to that errand
+  only: no contact row and no visitor policy is asked, nothing is counted on the owner's others' budget, no visitor's reply is
+  queued — the errand's Agent owes its next step (its owner's own run). Anything else — ended, expired, another person's card,
+  another conversation's, an Agent errand's, no errand — is 409 `errand_closed`, one answer for every cause, nothing stored,
+  nothing queued, nothing counted (a card found with its way to you lost is ended then, as an unfriending ends it). Without
+  `errandReplyOf` a message in that conversation goes by the rules below as before. The owner whose Agent asked writes there
+  while the card is open without a contact row too: the service stores their message with the card's id (an owner's
+  interjection: the Agent's step under way for the card stops and is not owed again; the Agent does not answer it); `errandReplyOf`
+  sent by them is `errand_closed`. `errandReplyOf` is part of the retry fingerprint when given (a fifth element, the card's id).
 - 201 `{"message": WireMessage, "duplicate": false}`. When a LIMIT refused a call of the message on an Agent (the owner's number
   for others' use; your calls a minute on other people's Agents; the owner's others' replies a minute), the message as you read it
   says so (`refused`, `WireMessage`): yours alone, never in anyone else's copy, and never for a call refused for access (a block, a
@@ -4142,7 +4154,10 @@ verbatim guard reads it. At milestone 1 every 说 is staged, so `"told"` is neve
 
 **Errand fields elsewhere** (all optional, absent when not given): an Agent's report message carries, to its owner only,
 `"report": true, "errand": {"id", "conversationId"}` (the errand and its thread S, for the 转述 link); a quote of a report (`replyTo`) carries `"report": true` and `"errand": {"id", "conversationId"}` beside its text,
-to the report's owner only (anyone else is sent it as a quote not shown, `"visible": false`). In `GET /api/sync`'s
+to the report's owner only (anyone else is sent it as a quote not shown, `"visible": false`). A message of an errand to a person's
+thread (its Agent's opening and later posts, the person's replies on the card, the asking owner's messages while the card was open)
+carries `"errandReplyOf": "<errand id>"` to every reader of it, and the opening also `"errand": {"id"}` (the card), in every read —
+sends, history, sync, catch-up and the socket. In `GET /api/sync`'s
 `conversations` and `GET /api/conversations/:id`: S, to an owner observing it, `"errand": {"id", "state", "initiatorId", "targetId",
 "nextSide": "initiator" | "target" | null, "idle", "listening"}` (`state` `drafting` | `holding` | `open` | `done` | `ended`; `listening`:
 a done errand still listens); an own conversation, to its owner, `"errands": [{"id", "targetId", "state"}]` (its Agent's live errands,
@@ -4185,6 +4200,18 @@ so until they are built nothing can be pressed.
 
 *Session: required.* Body `{}`. 结束: A or B, while the errand is `open` → 200 `{"ok": true}`; it ends `cancelled`, the turn under way stops,
 the thread keeps its messages, and each owner gets the ending's line (`ended_self` / `ended_other`).
+
+An errand to a person: the person's own 结束 on the card is 不回答 (`POST /api/errands/:id/decline`, below) — the same ending
+and line; refused, this route's 404.
+
+#### `POST /api/errands/:id/decline`
+
+*Session: required.* Body `{}`. 不回答 (an errand to a person, P3): the person asked, while the card is `open` and inside its
+lifetime (`ERRANDS.lifetimeHours` from its post) → 200 `{"ok": true}`; it ends `declined` (cause `declined`), the Agent's step under
+way for it stops, the asking owner reads the line `declined_by_person` (「{P} 没有回答。」), the person is told nothing. When the
+person had replied on the card, the Agent's final report to its owner is owed as after any ending; otherwise none. Anyone else (the
+asking owner, a stranger), an Agent's errand, any other state, past the lifetime → 409 `errand_closed` (the send route's answer for a
+card not open to its sender), nothing changed. 404 while either switch is off, as every route here.
 
 #### `POST /api/errands/:id/notes`
 
