@@ -65,7 +65,8 @@ export async function blockPrincipal(t: Tx, blocker: string, blocked: string, bu
     // (An errand to a person, P2: a person's block of the asking Agent ends it at once, after the grants — errands/person-reach.ts; a
     // block between two people goes through `setBar`, which ends it the same way. `people`: whether person errands are looked for at all —
     // errands/person-reach.ts `personEndingsOn`, the route's; off, no statement of theirs.)
-    if (kind === "agent") ended = withPersonEndings(await endGrants(t, { agentId: blocked, subjectIds: [blocker] }, "left", { errandsOf: blocker, actor: blocker, ...(built ? { built } : {}) }), await endUnreachable(t, blocker, blocked, people));
+    // (P3 fix round 1, I: the person errands between the two are locked inside `endGrants`, before any run row — `persons` —, then ended.)
+    if (kind === "agent") ended = withPersonEndings(await endGrants(t, { agentId: blocked, subjectIds: [blocker] }, "left", { errandsOf: blocker, actor: blocker, ...(built ? { built } : {}), ...(people ? { persons: [blocker, blocked] as const } : {}) }), await endUnreachable(t, blocker, blocked, people));
     else if (kind === "human") ended = await setBar(t, blocker, blocked, "block", built, people);
   }
   return { created, cancelledRequestIds: cancelled.rows.map((r) => r.id), notices: notice ? [notice] : [], ended };

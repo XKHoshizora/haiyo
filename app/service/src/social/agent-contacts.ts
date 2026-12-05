@@ -67,12 +67,13 @@ export function endGrants(
   t: Tx,
   scope: GrantScope,
   reason: "left" | "narrowed" | "removed" | "barred",
-  opts: { groups?: boolean; errandsOf?: string; actor?: string; built?: Built } = {},
+  opts: { groups?: boolean; errandsOf?: string; actor?: string; built?: Built; persons?: readonly [string, string] } = {},
 ): Promise<GrantsEnded> {
   return endGrantsIn(t, scope, reason, {
     eager: true,
     groups: opts.groups !== false,
     ...(opts.built ? { built: opts.built } : {}),
+    ...(opts.persons ? { persons: opts.persons } : {}),
     ...(opts.errandsOf ? { errandsOf: opts.errandsOf } : {}),
     ...(opts.actor ? { actor: opts.actor } : {}),
   });
@@ -91,7 +92,7 @@ async function endGrantsIn(
   t: Tx,
   scope: GrantScope,
   reason: "left" | "narrowed" | "removed" | "barred",
-  o: { eager: boolean; by?: string; groups?: boolean; errandsOf?: string; actor?: string; built?: Built },
+  o: { eager: boolean; by?: string; groups?: boolean; errandsOf?: string; actor?: string; built?: Built; persons?: readonly [string, string] },
 ): Promise<GrantsEnded> {
   const barredBy = reason === "barred" ? (o.by ?? null) : null;
   // An Agent's grants, or several Agents' (`grants`): as pairs (Agent, subject), one per subject.
@@ -162,19 +163,34 @@ async function endGrantsIn(
     o.errandsOf === undefined || "between" in scope
       ? ""
       : ` or (e.owner_id = ${owner} and e.target_id = any($1::uuid[])) or (e.target_owner_id = ${owner} and e.initiator_id = any($1::uuid[]))`;
+  // P3 fix round 1, I (review 4): `o.persons` — the two people of an ending that may cut a person errand off (an unfriend, a block of an
+  // Agent, a bar; errands/person-reach.ts `endUnreachable` ends those after this) — the live person errands between them are locked HERE
+  // too, in the same ordered statement, after the Agents' rows and BEFORE any run row: every outside ending takes a person errand's row
+  // before its runs, so an unfriend (A–P) and a block (P–X) never hold one each of the other's rows. Not given: the statement as it was.
+  const errandParams = ofPerson === "" ? runsIn.params : [...runsIn.params, o.errandsOf];
+  const p1 = `$${errandParams.length + 1}::uuid`;
+  const p2 = `$${errandParams.length + 2}::uuid`;
+  const personHit =
+    o.persons === undefined
+      ? ""
+      : `
+           or (e.target_id = e.target_owner_id
+               and ((e.target_id = ${p1} and ${p2} in (e.owner_id, e.initiator_id)) or (e.target_id = ${p2} and ${p1} in (e.owner_id, e.initiator_id))))`;
   const errandsHit = (
-    await t.query<{ id: string }>(
+    await t.query<{ id: string; person?: boolean }>(
       // (An errand to a person is not this ending's: its way is the person's own, ended by `endUnreachable` after this — errands/person-reach.ts.
       // Read as store.ts `personSql`: target_id = target_owner_id only for a person, and on a schema before 086 too.)
-      `select e.id from errands e
-        where e.state in ('drafting', 'holding', 'open') and e.target_id <> e.target_owner_id
+      `select e.id${o.persons === undefined ? "" : ", e.target_id = e.target_owner_id as person"} from errands e
+        where e.state in ('drafting', 'holding', 'open') and ${o.persons === undefined ? "" : "("}e.target_id <> e.target_owner_id
           and (${errandsIn}${ofPerson}
                or exists (select 1 from agent_runs r join principals ag on ag.id = r.agent_id
-                           where r.errand_id = e.id and r.purpose = 'reply' and r.status = 'queued' and ${runsIn.sql}))
+                           where r.errand_id = e.id and r.purpose = 'reply' and r.status = 'queued' and ${runsIn.sql}))${personHit}${o.persons === undefined ? "" : ")"}
         order by e.id for update of e`,
-      ofPerson === "" ? runsIn.params : [...runsIn.params, o.errandsOf],
+      o.persons === undefined ? errandParams : [...errandParams, o.persons[0], o.persons[1]],
     )
-  ).rows.map((r) => r.id);
+  ).rows
+    .filter((r) => r.person !== true)
+    .map((r) => r.id);
 
   // Every run row it may write, social and (unless `groups` is false) in groups, and every active run of the errands above, locked first
   // as ONE set in ascending run id (runs.ts `lockActiveRuns`: the one order of every write of several active runs). `groupAgents` names its
@@ -410,7 +426,8 @@ export async function setBar(t: Tx, setterId: string, otherId: string, kind: Bar
     "insert into access_bars (setter_id, other_id, kind, since) values ($1, $2, $3, clock_timestamp()) on conflict (setter_id, other_id, kind) do update set since = case when access_bars.kind = 'stop' then access_bars.since else clock_timestamp() end",
     [setterId, otherId, kind],
   );
-  const ended = await endGrantsIn(t, { between: [setterId, otherId] }, "barred", { eager: kind !== "block", by: setterId, ...(built ? { built } : {}) });
+  // (P3 fix round 1, I: the person errands between the two locked with the Agents' errands, before any run row — `persons`.)
+  const ended = await endGrantsIn(t, { between: [setterId, otherId] }, "barred", { eager: kind !== "block", by: setterId, ...(built ? { built } : {}), ...(people ? { persons: [setterId, otherId] as const } : {}) });
   // An errand to a person (P2, N9): a bar between the person and the asking Agent's owner ends it at once, after the grants (the lock order).
   // (`people`: whether person errands are looked for at all — errands/person-reach.ts `personEndingsOn`, the route's; P2 fix round 1, D.)
   return withPersonEndings(ended, await endUnreachable(t, setterId, otherId, people));

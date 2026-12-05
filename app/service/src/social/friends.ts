@@ -179,7 +179,9 @@ export async function unfriend(
   const grants = [...byAgent].map(([agentId, subjectIds]) => ({ agentId, subjectIds }));
   // No group run is touched (A-5 review m8). The unfriend is the actor's act (errands: for the other owner's errands the ending is the
   // other side's — they read `unavailable`; the actor's own read `declined`), and the errands it ended go back for `AfterCommit`.
-  const done = grants.length === 0 ? null : await endGrants(t, { grants }, "left", { groups: false, actor, ...(built ? { built } : {}) });
+  // (P3 fix round 1, I: the person errands between the two are locked inside `endGrants`, after the Agents' rows and before any run row —
+  // `persons`; without grants `endUnreachable` takes each errand's row before its runs on its own.)
+  const done = grants.length === 0 ? null : await endGrants(t, { grants }, "left", { groups: false, actor, ...(built ? { built } : {}), ...(people ? { persons: [actor, other] as const } : {}) });
   // An errand to a person (P2, N9): the friendship was its ground — A's live errand to the other ends at once, after the grants (the lock
   // order; errands/person-reach.ts), whether or not any contact row existed.
   const ended: EndedRuns & { errands?: string[] } = withPersonEndings(
