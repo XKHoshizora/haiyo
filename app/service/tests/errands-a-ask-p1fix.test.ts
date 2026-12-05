@@ -160,17 +160,26 @@ beforeEach(async () => {
 const ASKED = "帮我问问小周这周末要不要一起旅行";
 
 describe("A: nobody who is not a current friend is named", () => {
-  for (const [label, gone] of [
+  test("a stored started replayed after the friendship is gone: not_named, nobody named", async () => {
+    await befriend(app, a, zhou);
+    const { runId } = await turn(ASKED);
+    await db.query("delete from friendships");
+    expect(await retry(runId)).toEqual({ state: "not_named" });
+    expect(await shown({ retryOf: runId })).toEqual({ about: ASK_MATERIAL, state: "not_named", note: ASK_NOTES_TO_PERSON.not_named });
+    expect(calls).toHaveLength(1);
+  });
+
+  // P2 fix round 1, C (review 9; the controller's ruling): a block either way is no part of the candidate rule — a current friend is
+  // named whatever blocks stand (a friend's name is no secret to its friend). Was: not_named.
+  for (const [label, cut] of [
     ["the person blocks the owner", () => block(zhou, a)],
     ["the owner blocks the person", () => block(a, zhou)],
-    ["the friendship is gone", () => db.query("delete from friendships")],
   ] as const) {
-    test(`a stored started replayed after ${label}: not_named, nobody named`, async () => {
+    test(`a stored started replayed after ${label}: still a current friend — named (P2 fix round 1, C; was not_named)`, async () => {
       await befriend(app, a, zhou);
       const { runId } = await turn(ASKED);
-      await gone();
-      expect(await retry(runId)).toEqual({ state: "not_named" });
-      expect(await shown({ retryOf: runId })).toEqual({ about: ASK_MATERIAL, state: "not_named", note: ASK_NOTES_TO_PERSON.not_named });
+      await cut();
+      expect(await retry(runId)).toEqual({ state: "started", named: [zhouNamed()] });
       expect(calls).toHaveLength(1);
     });
   }
@@ -184,12 +193,14 @@ describe("A: nobody who is not a current friend is named", () => {
     expect(await retry(runId)).toEqual({ state: "not_named" });
   });
 
-  test("a stored unreachable replayed after a block: not_named (the same whatever the cause)", async () => {
+  test("a stored unreachable replayed after a block: still unreachable, named (P2 fix round 1, C: one answer for every lost way to a current friend; was not_named); after an unfriending: not_named", async () => {
     await befriend(app, a, zhou);
     next = async () => ({ state: "unreachable" });
     const { runId, got } = await turn(ASKED);
     expect(got).toEqual({ state: "unreachable", named: [zhouNamed()] });
     await block(zhou, a);
+    expect(await retry(runId)).toEqual({ state: "unreachable", named: [zhouNamed()] });
+    await db.query("delete from friendships");
     expect(await retry(runId)).toEqual({ state: "not_named" });
   });
 
@@ -205,9 +216,9 @@ describe("A: nobody who is not a current friend is named", () => {
     expect(await retry(runId)).toEqual({ state: "not_named" });
   });
 
-  test("a fresh started for a person blocked once askPerson stored it: not named, not confirmed — not_named", async () => {
+  test("a fresh started for a person unfriended once askPerson stored it: not named, not confirmed — not_named (P2 fix round 1, C: was a block; a blocked current friend is named)", async () => {
     await befriend(app, a, zhou);
-    next = storing("started", async (t) => void (await t.query("insert into blocks (blocker_id, blocked_id) values ($1, $2)", [zhou.id, a.id])));
+    next = storing("started", async (t) => void (await t.query("delete from friendships")));
     expect((await turn(ASKED)).got).toEqual({ state: "not_named" });
   });
 
@@ -217,14 +228,15 @@ describe("A: nobody who is not a current friend is named", () => {
     expect(await retry(runId, config({ crossOwner: false }))).toMatchObject({ state: "not_named" });
   });
 
-  test("a stored list drops a choice that is no friend now: two friends of one name, one blocks — one choice, the one-choice note; both — none, the unlisted note", async () => {
+  test("a stored list drops a choice that is no friend now: two friends of one name, one unfriends — one choice, the one-choice note; both — none, the unlisted note (P2 fix round 1, C: was a block — a blocked current friend stays listed)", async () => {
     const zhou2 = await friendNamed("zhou2", "小周");
     await befriend(app, a, zhou);
     const { runId } = await turn(ASKED);
-    await block(zhou2, a);
+    const unfriended = (p: Actor) => db.query("delete from friendships where a_id = least($1::uuid, $2::uuid) and b_id = greatest($1::uuid, $2::uuid)", [a.id, p.id]);
+    await unfriended(zhou2);
     expect(await retry(runId)).toEqual({ state: "ambiguous", handles: [], named: [zhouNamed()] });
     expect(await shown({ retryOf: runId })).toEqual({ about: ASK_MATERIAL, state: "ambiguous", note: ASK_ONE_CHOICE, named: [zhouNamed()] });
-    await block(a, zhou);
+    await unfriended(zhou);
     expect(await retry(runId)).toEqual({ state: "ambiguous", handles: [], named: [] });
     expect(await shown({ retryOf: runId })).toEqual({ about: ASK_MATERIAL, state: "ambiguous", note: ASK_AMBIGUOUS_UNLISTED_TO_PERSON });
   });

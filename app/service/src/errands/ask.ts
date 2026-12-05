@@ -17,8 +17,7 @@ import { intentScored, reserveContinues, reserveIntent } from "./judge.ts";
 import { askerAdmissible, threadsReached } from "./limits.ts";
 import { ownerMayErrand } from "./owners.ts";
 import { type FriendNamed, friendRows, friendsAgents, friendsNamed, PERSON_HANDLES_MAX, vetoIsFriends } from "./person.ts";
-import { type AskPerson, askPersonNotBuilt } from "./to-person.ts";
-import { blockedEitherWay } from "../social/relations.ts";
+import { type AskPerson, askPersonNotBuilt, type PersonOutcome } from "./to-person.ts";
 import { circleOf, flagsNow } from "./recipient.ts";
 import {
   answersAskBack,
@@ -601,8 +600,8 @@ async function storedAnswer(deps: AskToolDeps, run: Run, row: StoredRow): Promis
     const record = await readRecord(deps.db, row.id);
     const ids = record ? record.asked.map((a) => a.id) : row.matched_id ? [row.matched_id] : [];
     const handles = await visibleHandles(deps, run.ownerId, ids);
-    // P1: the choices, people among them, rendered now. P1 fix round 1, A: a person only while a candidate now (a friend, no block either
-    // way, cross-owner errands on) — one who is not is dropped, as a hidden Agent is.
+    // P1: the choices, people among them, rendered now. P1 fix round 1, A: a person only while a candidate now (a current friend — P2 fix
+    // round 1, C: blocked or not —, cross-owner errands on) — one who is not is dropped, as a hidden Agent is.
     const choices = toPerson ? await choicesOf(deps, run.ownerId, ids) : null;
     const named = choices !== null ? { named: choices } : {};
     // R-a: a first contact is answered as such on a retry too; and (P1) several recipients — while two or more are left to name (fix
@@ -635,19 +634,22 @@ async function storedAnswer(deps: AskToolDeps, run: Run, row: StoredRow): Promis
 }
 
 /**
- * P1 fix round 1, A: the rule of a person candidate, read now (SQL, true for principal `person` and owner `owner`): A's current friend with
- * no block either way. The caller adds the rest of it (`toPerson` built, cross-owner errands on).
+ * P1 fix round 1, A: the rule of a person candidate, read now (SQL, true for principal `person` and owner `owner`): A's CURRENT FRIEND. The
+ * caller adds the rest of it (`toPerson` built, cross-owner errands on). P2 fix round 1, C (review 9; the controller's ruling): nothing else
+ * — a block either way A–P is no part of it: a friend whose way is lost (a block either way A–P or P–X, a bar) is answered `unreachable`
+ * with the friend named, one answer for every lost way (to-person.ts `personReach`); a friend's name is no secret to its friend. One who is
+ * no current friend is `not_named`. So for one `@handle` the answer differs only by friendship, which the owner sees in the owner's own friend list.
  */
 const friendNowSql = (owner: string, person: string): string =>
-  `(exists (select 1 from friendships f where f.a_id = least(${owner}, ${person}) and f.b_id = greatest(${owner}, ${person})) and not ${blockedEitherWay(owner, person)})`;
+  `exists (select 1 from friendships f where f.a_id = least(${owner}, ${person}) and f.b_id = greatest(${owner}, ${person}))`;
 
 /** Whether a person may be named in an answer at all now (the rest of a candidate's rule): `toPerson` built and cross-owner errands on. */
 const peopleNow = (deps: AskDeps): boolean => toPersonBuilt(deps.built) && deps.config.errands.crossOwner;
 
 /**
  * P1: the choices `ids` as the owner may see them now, in the order given, the first `SHOWN_MAX` — an Agent of A's own or discoverable to
- * A (not deleted; another owner's with that owner's name, fix round 1 F), a person while a candidate now (fix round 1, A: a friend with no
- * block either way, cross-owner errands on). One statement.
+ * A (not deleted; another owner's with that owner's name, fix round 1 F), a person while a candidate now (fix round 1, A: a current friend —
+ * P2 fix round 1, C: blocked or not —, cross-owner errands on). One statement.
  */
 async function choicesOf(deps: AskDeps, ownerId: string, ids: readonly string[]): Promise<Named[]> {
   if (ids.length === 0) return [];
@@ -692,8 +694,8 @@ async function askedAgentsOf(deps: AskDeps, ids: readonly string[]): Promise<Ask
 }
 
 /**
- * P1 fix round 1, A: principal `id` — whether it is a human, and as `Named` while it is a person candidate now (A's friend with no block
- * either way, cross-owner errands on, `toPerson` built), else null. One statement.
+ * P1 fix round 1, A: principal `id` — whether it is a human, and as `Named` while it is a person candidate now (A's current friend — P2
+ * fix round 1, C: blocked or not —, cross-owner errands on, `toPerson` built), else null. One statement.
  */
 async function principalNow(deps: AskDeps, ownerId: string, id: string): Promise<{ human: boolean; named: Named | null }> {
   const { rows } = await deps.db.query<{ kind: string; name: string; handle: string; candidate: boolean }>(
@@ -1153,7 +1155,7 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
       // `matched_id` the person); `unreachable` is stored here (a `not_named` row whose record says so); `unavailable` is not stored.
       const p = d.id;
       const record: AskRecord = { v: 2, reason: null, strong: null, saidSha256: saidSha256(said), turns, asked: askedOf([p]), mapped: mappedBesides([p]), keys: keyRecord() };
-      const out = await (deps.askPerson ?? askPersonNotBuilt)(deps, {
+      const asked = await (deps.askPerson ?? askPersonNotBuilt)(deps, {
         ownerId: run.ownerId,
         agentId: run.agentId,
         personId: p,
@@ -1164,14 +1166,10 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
         redecide,
         record,
       });
-      if (out.redecided !== undefined) {
-        // R-k, as for an Agent: what the rows say now decides.
-        if (attempt >= 3) return { state: "unavailable", reason: "judge" };
-        const latest = reread as Reading | null;
-        if (latest !== null) reading = latest;
-        d = out.redecided;
-        continue;
-      }
+      // P2 fix round 1, A (review 2): a person once selected is never re-selected — the decision made again no longer P ends the ask with
+      // the neutral answer below (`unreachable`: P named while a current friend, else `not_named`), never back through recipient selection,
+      // where a namesake could inherit P's verdict.
+      const out: PersonOutcome = asked.redecided !== undefined ? { state: "unreachable" } : asked;
       // Counted, with its state only — no name, no handle, no text.
       deps.log.info({ metric: "errand_to_person", state: out.state }, "an errand to a person was asked for");
       if (out.state === "unavailable" || out.state === "too_often") return { state: out.state };
@@ -1183,8 +1181,9 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
         const both = out.busyAgentId === undefined ? [] : await choicesOf(deps, run.ownerId, [p, out.busyAgentId]);
         return both.length === 2 ? { state: "busy", named: both } : { state: "unavailable" };
       }
-      // P1 fix round 1, A: the person read NOW under a candidate's rule — one who no longer is one (a block either way, no friendship,
-      // cross-owner errands off) is not named nor confirmed: `not_named`, what a turn naming nobody reachable gets, whatever the cause.
+      // P1 fix round 1, A: the person read NOW under a candidate's rule — one who no longer is one (no friendship, cross-owner errands
+      // off) is not named nor confirmed: `not_named`, what a turn naming nobody reachable gets, whatever the cause. P2 fix round 1, C: a
+      // current friend whose way is lost (a block either way A–P or P–X, a bar) is `unreachable`, named — one answer for every lost way.
       const named = await personNow(deps, run.ownerId, p);
       if (out.state === "started" || out.state === "extended") return named === null ? { state: "not_named" } : { state: out.state, named: [named] };
       return keep(

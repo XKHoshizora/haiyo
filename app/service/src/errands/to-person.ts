@@ -34,7 +34,8 @@ export interface PersonAsk {
   callSeqs: readonly number[];
   /**
    * R-k, as `askAgent`'s (`Ask.redecide`): the decision made again IN askPerson's transaction from the rows as they are then (the friends
-   * re-read too). When it is not `{ outcome: "person", id: personId }` nothing is written and it is answered as `redecided`.
+   * re-read too). When it is not `{ outcome: "person", id: personId }` nothing is written and it is answered `unreachable` (P2 fix round 1,
+   * A: a person once selected is never re-selected).
    */
   redecide: (t: Tx) => Promise<Decision>;
   /** What the instruction stores beside its row (askback.ts), written with it (`storePersonInstruction`). */
@@ -45,7 +46,8 @@ export interface PersonAsk {
  * What `askPerson` answers. `started`: the person errand was written and its instruction stored `started` (`storePersonInstruction`, in
  * the same transaction); `extended`: A's open card to P was supplemented (R2-6), its instruction stored `extended`; `unreachable`: P cannot
  * be reached now (no longer a friend, a block either way, X barred — R2-8), nothing written, the tool stores it; `unavailable`: not now
- * (not stored, 重试 tries again). `redecided`: as `askAgent`'s — the decision made again no longer selects P; nothing was written.
+ * (not stored, 重试 tries again). `redecided`: never answered by `askPerson` (P2 fix round 1, A: the decision made again no longer
+ * selecting P is `unreachable`); a caller's own implementation that answers it is read by the tool as `unreachable` too.
  */
 export interface PersonOutcome {
   /**
@@ -82,7 +84,8 @@ export const askPersonNotBuilt: AskPerson = () => Promise.reject(new Error("erra
  * Then:
  *  - an instruction stored already → its outcome, nothing written;
  *  - X deleted, paused or not A's → throws (as `askAgent`);
- *  - R-k: the decision made again HERE (`ask.redecide`) no longer P → `unavailable` with `redecided`, nothing written;
+ *  - R-k: the decision made again HERE (`ask.redecide`) no longer P → `unreachable`, nothing written (fix round 1, A: P is never
+ *    re-selected, and nobody else is selected in P's place);
  *  - `personReach(A, X, P)` not `ok` → `unreachable`, whatever failed (no reason leaves it; the tool stores it);
  *  - A's live person errand to P (at most one, 086): X's `open` one, extensions built → the extension (`extended`: staged at R + 1, bound to
  *    the latest report it delivered to A; one not yet posted → `unavailable`); X's before its post (`drafting`, `holding`) → `unavailable`
@@ -127,8 +130,10 @@ export const askPerson: AskPerson = async (deps, ask) => {
     ).rows[0];
     if (!x || x.deleted || x.paused || x.owner_id !== ask.ownerId) throw new Error("errands: the asking Agent cannot ask now");
 
+    // P2 fix round 1, A (review 2): a person once selected is never re-selected — the decision made again no longer P (P unfriended
+    // meanwhile, a namesake come) ends the ask as a lost way does (`unreachable`), never back through recipient selection.
     const d = await ask.redecide(t);
-    if (d.outcome !== "person" || d.id !== ask.personId) return { state: "unavailable", redecided: d };
+    if (d.outcome !== "person" || d.id !== ask.personId) return { state: "unreachable" };
     if ((await personReach(t, { ownerId: ask.ownerId, agentId: ask.agentId, personId: ask.personId })) !== "ok") return { state: "unreachable" };
 
     const live = (

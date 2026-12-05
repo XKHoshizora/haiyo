@@ -235,18 +235,22 @@ describe("a friend is a candidate (BUILT.toPerson pinned)", () => {
     expect(await retry(runId)).toEqual(got);
   });
 
-  test("a blocked friend (either way) and a former friend are no candidates: not_named, nothing judged", async () => {
+  test("a blocked friend (either way) is a candidate — askPerson answers its lost way (unreachable, named); a former friend is none: not_named, nothing judged (P2 fix round 1, C; was not_named for a block)", async () => {
     await befriend(app, a, zhou);
+    // (The fake stands for P2's askPerson: a block either way makes `personReach` unreachable.)
+    next = async () => ({ state: "unreachable" });
     await db.query("insert into blocks (blocker_id, blocked_id) values ($1, $2)", [zhou.id, a.id]);
-    expect((await turn(ASKED)).got.state).toBe("not_named");
+    expect((await turn(ASKED)).got).toEqual({ state: "unreachable", named: [zhouNamed()] });
     await db.query("delete from blocks");
     await db.query("insert into blocks (blocker_id, blocked_id) values ($1, $2)", [a.id, zhou.id]);
-    expect((await turn(`${ASKED}吗`)).got.state).toBe("not_named");
+    expect((await turn(`${ASKED}吗`)).got).toEqual({ state: "unreachable", named: [zhouNamed()] });
+    expect(calls.map((c) => c.personId)).toEqual([zhou.id, zhou.id]);
     await db.query("delete from blocks");
     await db.query("delete from friendships");
+    judge.calls.splice(0);
     expect((await turn(`${ASKED}呀`)).got.state).toBe("not_named");
     expect(judge.calls).toHaveLength(0);
-    expect(calls).toHaveLength(0);
+    expect(calls).toHaveLength(2);
   });
 
   test("cross-owner errands off: no friend is a candidate — not_named, nothing judged, no interim", async () => {
@@ -283,7 +287,7 @@ describe("a friend is a candidate (BUILT.toPerson pinned)", () => {
     expect(calls).toHaveLength(2);
   });
 
-  test("redecided, as the Agent path: the friendship gone in askPerson's transaction → the decision made again answers (not_named), nothing stored by it", async () => {
+  test("redecided: the friendship gone in askPerson's transaction → not_named (P2 fix round 1, A: never re-selected — the neutral answer, stored as an unreachable ask)", async () => {
     await befriend(app, a, zhou);
     next = storing("started", async (t) => void (await t.query("delete from friendships")));
     expect((await turn(ASKED)).got).toEqual({ state: "not_named" });
@@ -291,16 +295,15 @@ describe("a friend is a candidate (BUILT.toPerson pinned)", () => {
     expect((await instructions()).map((r) => r.outcome)).toEqual(["not_named"]);
   });
 
-  test("redecided: a same-named Agent appeared meanwhile → ambiguous, with both choices", async () => {
+  test("redecided: a same-named Agent appeared meanwhile → not back through selection: unreachable, P named (P2 fix round 1, A; was ambiguous with both choices)", async () => {
     await befriend(app, a, zhou);
-    let zz: { handle: string } | null = null;
     next = storing("started", async () => {
-      zz = await agentOf(a, "zz", "小周");
+      await agentOf(a, "zz", "小周");
     });
     const { got } = await turn(ASKED);
-    expect(got.state).toBe("ambiguous");
-    expect(new Set((got as { named?: unknown[] }).named)).toEqual(new Set([zhouNamed(), { name: "小周", handle: `@${zz!.handle}`, type: "Agent" }]));
+    expect(got).toEqual({ state: "unreachable", named: [zhouNamed()] });
     expect(calls).toHaveLength(1);
+    expect((await instructions()).map((r) => [r.outcome, r.matched_id])).toEqual([["not_named", zhou.id]]);
   });
 });
 
