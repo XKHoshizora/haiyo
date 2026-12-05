@@ -12,10 +12,10 @@ import { addContact } from "../social/agent-contacts.ts";
 import type { SocialEvents } from "../social/events.ts";
 import { closedBySubject, reach } from "../social/reach.ts";
 import { errandReach } from "./ground.ts";
-import { acceptedPrefix, basisHash, BUILT, extensionsBuilt, lockContacts, lockForPost, lockMemoryOf, queueClamp, type Built } from "./basis.ts";
+import { acceptedPrefix, basisHash, BUILT, extensionsBuilt, lockContacts, lockForPost, lockMemoryOf, queueClamp, toPersonBuilt, type Built } from "./basis.ts";
 import { bumpCard, deliverCardIn, m2Wire, publishDelivered, republishCards, VAULT_OFFER, vaultOfferKey, vaultOfferPrefix, type DeliverDeps } from "./deliver.ts";
 import { takeFinals } from "./engine.ts";
-import { endLostExtension, latestReportOf, recoverExtension, stageExtension } from "./extension.ts";
+import { endLostExtension, latestReportOf, postHeldSupplement, recoverExtension, stageExtension, withdrawSupplement } from "./extension.ts";
 import { guardHit, guardState, reveals, type GuardDeps, type GuardItem } from "./guard.ts";
 import { personReach } from "./person-reach.ts";
 import { declineErrand, tagMessage } from "./person-thread.ts";
@@ -135,6 +135,8 @@ export type PostOutcome = "posted" | "early" | "not_holding" | "needs_approval" 
 export async function postOpening(deps: PostDeps, errandId: string, press?: SendNow): Promise<PostOutcome> {
   const head = await readErrand(deps.db, errandId);
   if (!head || (press !== undefined && head.ownerId !== press.by)) return "not_holding";
+  // The integrated fix round, C: an OPEN person errand's hold is its supplement's — the same timer, sweep and 立即发送 post it.
+  if (head.state === "open" && isPerson(head) && toPersonBuilt(deps.built)) return postHeldSupplement(deps, head, press);
   const E = deps.config.errands;
   const cross = head.targetOwnerId !== head.ownerId;
   let ended: EndedRuns | null = null;
@@ -349,6 +351,8 @@ export async function postOpening(deps: PostDeps, errandId: string, press?: Send
 export async function withdraw(deps: PostDeps, errandId: string, byId: string): Promise<"withdrawn" | "not_found"> {
   const head = await readErrand(deps.db, errandId);
   if (!head || head.ownerId !== byId) return "not_found";
+  // The integrated fix round, C: 撤回 on an OPEN person card withdraws its held supplement (the card stays as it was).
+  if (head.state === "open" && isPerson(head) && toPersonBuilt(deps.built)) return withdrawSupplement(deps, head, byId);
   let ended: EndedRuns | null = null;
   const outcome = await deps.db.tx(async (t): Promise<"withdrawn" | "not_found"> => {
     await lockForPost(t, head);

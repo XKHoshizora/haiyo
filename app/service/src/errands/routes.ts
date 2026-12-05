@@ -68,7 +68,7 @@ export function registerErrandRoutes(app: FastifyInstance): void {
     built: app.deps.built,
   });
 
-  /** 撤回: A, while the errand is `drafting` or `holding` (opening.ts `withdraw`). */
+  /** 撤回: A, while the errand is `drafting` or `holding` (opening.ts `withdraw`) — or an open person card's held supplement (the integrated fix round, C). */
   api.post("/api/errands/:id/withdraw", { schema: { params: errandParams, querystring: empty, body: empty } }, async (req) => {
     const me = await admit(req);
     if ((await withdraw(deps(), req.params.id, me)) !== "withdrawn") throw notFound();

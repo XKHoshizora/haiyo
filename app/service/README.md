@@ -552,6 +552,15 @@ with one of the three new causes (the old code cannot read them): end and remove
 `node dist/cli.js migrate:down --name 086_errand_person --i-understand-this-deletes-data --in-production`. It must be undone
 before 085.
 
+**Migration 087 (a person errand's held supplement: `087_errand_person_hold.sql`).** It adds `errand_extensions.held_text`,
+`held_cited`, `held_run` and `hold_until` (a supplement to a person is held like an opening, its text on its extension's row
+until it is posted or withdrawn; all four or none) with a check and an index, and `agent_runs.errand_wrote_on` (the latest
+tagged reply of the person a person thread's run was written on) (`tests/migration-087-errand-person-hold.test.ts`). Nothing
+writes any of it while an errand to a person is not built. Its Down **refuses**, saying how many and changing nothing, while a
+supplement is held on an open errand: post or withdraw it (or end the errand) first, then
+`node dist/cli.js migrate:down --name 087_errand_person_hold --i-understand-this-deletes-data --in-production`. It must be
+undone before 086.
+
 **Rehearse before the deploy**, against the site's database, from where the take-back would be run:
 `node dist/cli.js migrate:down --name 076_others_reasoning` with NO confirmation flag must print what 076's Down removes and
 then answer "the last migration applied is 073_others_columns_and_social_skeleton, not 076_others_reasoning: nothing was

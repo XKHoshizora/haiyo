@@ -133,7 +133,8 @@ export function createErrands(deps: ErrandsServiceDeps): Errands {
     // Milestone 2, S3 (I3's flip): X's extension, posted under the same guard as the opening.
     acceptExtension: (runId, cleanedText, cited) =>
       acceptExtension(
-        { ...deps, afterCommit, ...(deps.conversations ? { conversations: deps.conversations } : {}), ...(deps.realtime ? { realtime: deps.realtime } : {}), ...(deps.built ? { built: deps.built } : {}) },
+        // (The integrated fix round, C: a supplement to a person is held — the opening's hold timer and clock post it.)
+        { ...deps, afterCommit, held, now, ...(deps.conversations ? { conversations: deps.conversations } : {}), ...(deps.realtime ? { realtime: deps.realtime } : {}), ...(deps.built ? { built: deps.built } : {}) },
         runId,
         cleanedText,
         cited,

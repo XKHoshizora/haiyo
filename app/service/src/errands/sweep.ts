@@ -5,7 +5,7 @@ import type { Config } from "../config.ts";
 import { lockConversation } from "../conversations/store.ts";
 import type { Db, Tx } from "../db.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../messages/model.ts";
-import { BUILT, clampParams, extensionsBuilt, heldBackSql, queueClamp, type Built, type QueueClamp } from "./basis.ts";
+import { BUILT, clampParams, extensionsBuilt, heldBackSql, queueClamp, toPersonBuilt, type Built, type QueueClamp } from "./basis.ts";
 import { endDeferred, lockForEnding } from "./deferred.ts";
 import { deliverPending, endingCounted, isEndingLine, m2Wire, republishCards, type DeliverDeps, type TargetLineCode } from "./deliver.ts";
 import { closingOf, DERIVES_LATER, fuseMet, pastLifetime, refuseReports, reportsBuilt, settleAtPost, takeTargetReport } from "./engine.ts";
@@ -357,7 +357,7 @@ async function deadExtensions(deps: SweepDeps, swept: Swept): Promise<void> {
       where x.state = 'passed' and e.state = 'open' and e.revision = x.revision - 1 and e.conversation_id is not null
         and not exists (select 1 from errand_owed o where o.errand_id = e.id and o.side = 'initiator' and o.kind = 'extension')
         and not exists (select 1 from agent_runs r where r.errand_id = e.id and r.agent_id = e.initiator_id and r.errand_step = 'extension'
-                          and r.errand_revision = x.revision and r.status in ('queued', 'running'))
+                          and r.errand_revision = x.revision and r.status in ('queued', 'running'))${toPersonBuilt(built) ? "\n        and x.held_text is null" : ""}
       order by x.created_at, e.id`,
   );
   for (const h of rows) {
@@ -412,9 +412,21 @@ async function retryHousekeeping(deps: SweepDeps): Promise<void> {
   );
 }
 
-/** 4. Held openings that fell due while nothing posted them (a restart lost the timer): the service's post. */
+/**
+ * 4. Held openings that fell due while nothing posted them (a restart lost the timer): the service's post. (The integrated fix round, C:
+ * once errands to a person are built, a held supplement of an open person errand that fell due too — the same post, opening.ts
+ * `postOpening`, hands it to extension.ts `postHeldSupplement`.)
+ */
 async function dueHolds(deps: SweepDeps, now: Date, swept: Swept): Promise<void> {
-  const { rows } = await deps.db.query<{ id: string }>("select id from errands where state = 'holding' and hold_until <= $1 order by hold_until, id", [now]);
+  const supplements = toPersonBuilt(deps.built)
+    ? ` union all
+       select e.id, x.hold_until from errand_extensions x join errands e on e.id = x.errand_id
+        where x.hold_until <= $1 and x.state = 'passed' and e.state = 'open' and e.revision = x.revision - 1 and ${personSql("e")}`
+    : "";
+  const { rows } = await deps.db.query<{ id: string }>(
+    `select id from (select id, hold_until from errands where state = 'holding' and hold_until <= $1${supplements}) h order by hold_until, id`,
+    [now],
+  );
   for (const r of rows) {
     await deps.post(r.id);
     swept.posted++;

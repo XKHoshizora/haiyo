@@ -10,7 +10,7 @@ import { insertMessage, MESSAGE_COLUMNS, toStored, type MessageBody, type Messag
 import { AGENT_CARD_COLUMNS, agentCardOf, type AgentCard, type AgentCardRow } from "../principals/store.ts";
 import { personReachSql } from "./person-reach.ts";
 import { discoverableSql } from "../social/reach.ts";
-import { BUILT, type Built } from "./basis.ts";
+import { BUILT, toPersonBuilt, type Built } from "./basis.ts";
 import { guardHit } from "./guard.ts";
 import { lockErrand, oweFinal, personReplied, personSql, takeOwed } from "./store.ts";
 import { withoutLinksAndCalls } from "./text.ts";
@@ -803,6 +803,12 @@ export interface ErrandCardWire {
   first: boolean;
   /** The errand's card version (`errands.version`, store.ts `bumpVersion`): monotonic; a client applies only a copy not older than the one it holds. */
   version: number;
+  /**
+   * The integrated fix round, C — a PERSON card only, once errands to a person are built (absent otherwise, so an Agent's card is as it
+   * was): X's supplement held for its preview — `text` X's exact text, `holdUntil` (ISO) when it posts — or null when none is held.
+   * 立即发送 is `POST /api/errands/:id/send` with this card's `version`; 撤回 is `POST /api/errands/:id/withdraw` (both the opening's).
+   */
+  supplement?: { text: string; holdUntil: string } | null;
 }
 
 /** B's card (`errand_received`). */
@@ -898,7 +904,17 @@ interface ErrandFacts {
   asked_y: string | null;
   /** Milestone 2 (`m2Wire` only; absent from the statement otherwise). */
   m2?: M2Facts;
+  /** The integrated fix round, C (only once errands to a person are built; absent otherwise): the held supplement, or null. */
+  supplement?: { text: string; holdUntil: string } | null;
 }
+
+/**
+ * SQL: the select-list item `supplement` of the cards' statement, only once errands to a person are built (the integrated fix round, C):
+ * an open errand's supplement held at R + 1 (extension.ts `acceptExtension`) — X's exact text and when its post is due — or null.
+ */
+const HELD_SUPPLEMENT = `,
+            (select json_build_object('text', x.held_text, 'holdUntil', x.hold_until) from errand_extensions x
+              where x.errand_id = e.id and x.revision = e.revision + 1 and x.held_text is not null and e.state = 'open') as supplement`;
 
 /** What milestone 2's cards read of the errand (`M2_FACTS`, one `json` column): the counts, the routing state and the summaries. */
 interface M2Facts {
@@ -1006,7 +1022,7 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
             -- An errand to a person (P2): P's card while X may still reach P (person-reach.ts, the one rule); an Agent's errand: null. (P2 fix
             -- round 1, D: told by store.ts personSql, not the column target_kind — every Agent errand's card reads this statement.)
             case when ${personSql("e")} and ${personReachSql({ owner: "e.owner_id", agent: "e.initiator_id", person: "e.target_id" })} = 'ok'
-                 then json_build_object('kind', 'person', 'id', py.id, 'name', py.display_name, 'handle', py.handle::text) end as person${m2 ? M2_FACTS : ""}
+                 then json_build_object('kind', 'person', 'id', py.id, 'name', py.display_name, 'handle', py.handle::text) end as person${m2 ? M2_FACTS : ""}${toPersonBuilt(o.built) ? HELD_SUPPLEMENT : ""}
        from errands e
        join principals pa on pa.id = e.owner_id
        join principals px on px.id = e.initiator_id
@@ -1036,6 +1052,10 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
           conversationId: e.conversation_id,
           first: e.first,
           version: Number(e.version),
+          // (The integrated fix round, C: a PERSON card only, once built — X's held supplement while its hold runs, else null.)
+          ...(e.supplement !== undefined && e.target_id === e.target_owner_id
+            ? { supplement: live && e.supplement !== null ? { text: e.supplement.text, holdUntil: new Date(e.supplement.holdUntil).toISOString() } : null }
+            : {}),
         };
         out.set(m.id, { ownerId: e.owner_id, card: e.m2 ? { ...card, ...ownerCardM2(e.m2) } : card });
         break;
