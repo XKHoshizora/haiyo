@@ -81,6 +81,16 @@ async function run(owner: Actor, agent: AgentOf, seqs: number[]): Promise<string
   return rows[0]!.id;
 }
 
+/**
+ * P1 fix round 1, E: a live row's Agent named bare with a unique name is eligible now, so the ask-back these tests answer is made by A's own
+ * Agent of the same name beside Y (`ambiguous`, both handles) where it was Y alone (`whose`); 「对，小林的」 narrows to Y as before.
+ */
+async function twin(): Promise<AgentOf> {
+  const z = await agentOf(a, "zz", "阿默");
+  await db.query("update principals set name_changed_at = now() - interval '30 days'");
+  return z;
+}
+
 /** X's final reply of asking run `runId` (its client_txn the run's id): what A8 needs before a turn can answer an ask-back. */
 async function reply(runId: string, text: string): Promise<number> {
   const seq = await message(x.own, x.id, text);
@@ -169,9 +179,11 @@ describe("the ask tool", () => {
     expect(await count("errands")).toBe(0);
   });
 
-  test("whose, then 「对，小林的」: the two turns resolve together — started, WEAK (a name with its owner's name, resolver v4)", async () => {
+  test("an ask-back (was whose; P1 fix round 1, E), then 「对，小林的」: the two turns resolve together — started, WEAK (a name with its owner's name, resolver v4)", async () => {
+    const z = await twin();
     const first = await turn("让阿默去问问明天的安排");
-    expect(first.got).toEqual({ state: "whose", handles: [y.handle] });
+    expect(first.got.state).toBe("ambiguous");
+    expect([...(first.got.handles ?? [])].sort()).toEqual([y.handle, z.handle].sort());
     // v4: the key is judged before eligibility (A7.5 before A7.9).
     expect(judge.calls).toHaveLength(1);
     expect(JSON.parse(judge.calls[0]!.state)).toEqual({ said: "让阿默去问问明天的安排", who: "阿默" });
@@ -185,9 +197,10 @@ describe("the ask tool", () => {
   });
 
   test("the started instruction is BOTH turns (fix round 1, I-2): its call seqs, and the full instruction the notes pass reads", async () => {
+    await twin();
     const one = await message(x.own, a.id, "让阿默去问问明天的安排");
     const firstRun = await run(a, x, [one]);
-    expect((await tool()({ runId: firstRun, agentId: x.id, ownerId: a.id, conversationId: x.own })).state).toBe("whose");
+    expect((await tool()({ runId: firstRun, agentId: x.id, ownerId: a.id, conversationId: x.own })).state).toBe("ambiguous");
     await reply(firstRun, "是小林的阿默吗？");
     const second = await turn("对，小林的");
     expect(second.got.state).toBe("started");
@@ -203,8 +216,9 @@ describe("the ask tool", () => {
     expect(JSON.parse(judge.calls[0]!.state).instruction).toBe("让阿默去问问明天的安排\n对，小林的");
   });
 
-  test("a refusal whose reply never reached the owner is not read back (fix round 1, I-2): X posted nothing after `whose`", async () => {
-    expect((await turn("让阿默去问问明天的安排")).got.state).toBe("whose");
+  test("a refusal whose reply never reached the owner is not read back (fix round 1, I-2): X posted nothing after the ask-back", async () => {
+    await twin();
+    expect((await turn("让阿默去问问明天的安排")).got.state).toBe("ambiguous");
     // X's reply failed: the owner never saw 「是谁的阿默？」, and writes again.
     expect((await turn("对，小林的")).got.state).toBe("not_named");
     expect(await count("errands")).toBe(0);
@@ -213,26 +227,29 @@ describe("the ask tool", () => {
   });
 
   test("a message of X's that is not the asking run's own reply does not open the ask-back (A8)", async () => {
-    expect((await turn("让阿默去问问明天的安排")).got.state).toBe("whose");
+    await twin();
+    expect((await turn("让阿默去问问明天的安排")).got.state).toBe("ambiguous");
     await message(x.own, x.id, "是小林的阿默吗？");
     expect((await turn("对，小林的")).got.state).toBe("not_named");
     expect(judge.calls).toHaveLength(1);
   });
 
-  test("whose, then an unrelated message: not_named; and the turn after reads back one turn only", async () => {
+  test("an ask-back, then an unrelated message: not_named; and the turn after reads back one turn only", async () => {
+    await twin();
     const first = await turn("让阿默去问问");
-    expect(first.got.state).toBe("whose");
+    expect(first.got.state).toBe("ambiguous");
     await reply(first.runId, "是谁的阿默？");
     const second = await turn("今天天气不错");
     expect(second.got.state).toBe("not_named");
     await reply(second.runId, "好的");
     expect((await turn("对，小林的")).got.state).toBe("not_named");
     expect(judge.calls).toHaveLength(1);
-    expect((await db.query("select outcome from errand_instructions order by max_seq")).rows.map((r) => r.outcome)).toEqual(["whose", "not_named", "not_named"]);
+    expect((await db.query("select outcome from errand_instructions order by max_seq")).rows.map((r) => r.outcome)).toEqual(["ambiguous", "not_named", "not_named"]);
   });
 
   test("an owner's message between: the previous turn is not read back", async () => {
-    expect((await turn("让阿默去问问")).got.state).toBe("whose");
+    await twin();
+    expect((await turn("让阿默去问问")).got.state).toBe("ambiguous");
     await message(x.own, a.id, "等一下");
     expect((await turn("对，小林的")).got.state).toBe("not_named");
   });
@@ -279,7 +296,8 @@ describe("the ask tool", () => {
 
     await db.query("update agents set deleted_at = now() where principal_id = $1", [z.id]);
     await message(x.own, x.id, "好的");
-    const whose = await turn("让阿默去问问");
+    // (P1 fix round 1, E: Y by its bare unique name is eligible now; a name typed tainted is still `whose`.)
+    const whose = await turn("让 /阿默 去问问");
     expect(whose.got).toEqual({ state: "whose", handles: [y.handle] });
     expect(await retry(whose.runId)).toEqual(whose.got);
 
