@@ -563,19 +563,37 @@ describe("editing a provider", () => {
     expect(app.api.patchProvider).toHaveBeenCalledWith(P1, { baseUrl: "https://API.example.com:443/v2" });
   });
 
-  it("another address needs the key again: it says so and sends nothing until the key is filled in", async () => {
-    const app = await openEdit();
+  it("another address asks for the key again; left empty, the save goes and the service decides: its key_required is the same one sentence at the key, then the key is sent", async () => {
+    const KEY_AGAIN = "接口地址换了域名，需要重新填写密钥。";
+    const keyMessage = () => document.getElementById(keyBox().getAttribute("aria-describedby")).textContent;
+    const patchProvider = vi.fn(async (_id, patch) => {
+      const { apiKey, ...rest } = patch;
+      return { ...providerOf(), ...rest, ...(apiKey ? { keyLast4: apiKey.slice(-4) } : {}) };
+    });
+    patchProvider.mockRejectedValueOnce(apiError(400, "key_required"));
+    await openEdit({ api: { patchProvider } });
     type("地址", "https://other.example.com/v1");
-    expect(mainText()).toContain("接口地址换了域名，需要重新填写密钥。");
+    expect(keyMessage()).toBe(KEY_AGAIN);
+    expect(keyBox().getAttribute("aria-invalid")).toBeNull();
     await click(inMain().getByRole("button", { name: "保存" }));
-    expect(app.api.patchProvider).not.toHaveBeenCalled();
+    expect(patchProvider).toHaveBeenCalledWith(P1, { baseUrl: "https://other.example.com/v1" });
     expect(keyBox().getAttribute("aria-invalid")).toBe("true");
-    expect(document.getElementById(keyBox().getAttribute("aria-describedby")).textContent).toBe("接口地址换了域名，需要重新填写密钥。");
+    expect(keyMessage()).toBe(KEY_AGAIN);
+    expect(occurrences(mainText(), KEY_AGAIN)).toBe(1);
+    expect(toastText()).toBeNull();
     fireEvent.change(keyBox(), { target: { value: NEW_KEY } });
     await click(inMain().getByRole("button", { name: "保存" }));
-    expect(app.api.patchProvider).toHaveBeenCalledWith(P1, { baseUrl: "https://other.example.com/v1", apiKey: NEW_KEY });
+    expect(patchProvider).toHaveBeenLastCalledWith(P1, { baseUrl: "https://other.example.com/v1", apiKey: NEW_KEY });
     expect(document.documentElement.outerHTML).not.toContain(NEW_KEY);
     expect(providerRow("我的 OpenAI").textContent).toContain("…9876");
+  });
+
+  it("an address the saved key was entered for before (not among the addresses shown): the service takes it without a key, and so does the page", async () => {
+    const app = await openEdit();
+    type("地址", "https://earlier.example.com/v1");
+    await click(inMain().getByRole("button", { name: "保存" }));
+    expect(app.api.patchProvider).toHaveBeenCalledWith(P1, { baseUrl: "https://earlier.example.com/v1" });
+    expect(toastText()).toBe("供应商已保存");
   });
 
 });
@@ -675,16 +693,19 @@ describe("a refused save that carried a new key", () => {
     expect(providerRow("我的 OpenAI").textContent).toContain("…abcd");
   });
 
-  it("an address on another origin still needs the key: 保留原密钥 is not offered", async () => {
+  it("an address on another origin: the key's sentence first; 保留原密钥 is still offered (the service decides whether the saved key may go there)", async () => {
     const patchProvider = await openRefusingOnce();
     type("地址", "https://other.example.com/v1");
     fireEvent.change(keyBox(), { target: { value: NEW_KEY } });
     await save();
     expect(patchProvider).toHaveBeenCalledTimes(1);
-    expect(keyMessage()).toBe("接口地址换了域名，需要重新填写密钥。");
-    expect(inMain().queryByRole("button", { name: "保留原密钥" })).toBeNull();
+    expect(keyMessage()).toBe(KEY_NOT_SAVED);
     await save();
     expect(patchProvider).toHaveBeenCalledTimes(1);
+    await click(inMain().getByRole("button", { name: "保留原密钥" }));
+    expect(keyMessage()).toBe("接口地址换了域名，需要重新填写密钥。");
+    await save();
+    expect(patchProvider).toHaveBeenLastCalledWith(P1, { baseUrl: "https://other.example.com/v1" });
   });
 });
 
@@ -2055,7 +2076,7 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
     expect(interfacesButton().textContent).toBe("各接口地址 OpenAI Chat Completions");
   });
 
-  it("key_required: an address on an origin the key was not entered for asks for the key before sending; the service's own 400 says the same at the key", async () => {
+  it("key_required: an address on an origin the key was not entered for asks for the key, but the service decides; its own 400 says the same at the key", async () => {
     const patchProvider = vi.fn(async (_id, patch) => ({ ...relayOf(), ...(patch.apiKey ? { keyLast4: patch.apiKey.slice(-4) } : {}) }));
     patchProvider.mockRejectedValueOnce(apiError(400, "key_required"));
     await openEdit(relayOf(), { patchProvider });
@@ -2063,10 +2084,9 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
     await click(within(interfaceRow("Gemini API")).getByRole("button", { name: "填写：Gemini API" }));
     fireEvent.change(inMain().getByLabelText("Gemini API 的地址"), { target: { value: "https://elsewhere.example/v1beta" } });
     await flush();
+    // Asked (the hint), not decided: the page does not know every origin the key was entered for.
     expect(keyMessage()).toBe(KEY_AGAIN);
-    await save();
-    expect(patchProvider).not.toHaveBeenCalled();
-    expect(keyBox().getAttribute("aria-invalid")).toBe("true");
+    expect(keyBox().getAttribute("aria-invalid")).toBeNull();
     // Back on the main address's origin; the service still refuses (a key saved before for fewer origins).
     await click(within(interfaceRow("Gemini API")).getByRole("button", { name: "清除：Gemini API" }));
     expect(keyBox().getAttribute("aria-invalid")).toBeNull();

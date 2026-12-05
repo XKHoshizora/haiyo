@@ -979,12 +979,13 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     return main ? derivedAddress(main.url, main.asTyped, p) : null;
   };
 
-  // Adding needs a key. Editing keeps the saved one, unless an address moved to another origin (or the service said so), or
-  // a new key was refused and the owner has not yet said whether to type it again or keep the saved one.
+  // Adding needs a key. Editing keeps the saved one, unless the service said an address needs it (`key_required`: the page does
+  // not know every origin the key was entered for, so an address that leaves the origins shown only asks, in the hint), or a new
+  // key was refused and the owner has not yet said whether to type it again or keep the saved one.
   const keyError = key.given
     ? key.problem
     : editing
-      ? originChanged || keyRequired
+      ? keyRequired
         ? KEY_AGAIN
         : keyCleared
           ? KEY_NOT_SAVED
@@ -992,7 +993,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
       : keyCleared
         ? KEY_CLEARED
         : "请填写密钥";
-  const offerKeep = editing && keyCleared && !key.given && !originChanged && !keyRequired;
+  const offerKeep = editing && keyCleared && !key.given && !keyRequired;
   const contextErrors = Object.fromEntries(models.map((m) => [m.name, contextProblem(m.context)]));
   const ownErrors = Object.fromEntries(f.ticks.filter((p) => ownOf(p) !== null).map((p) => [p, addressProblem(f.own[p])]));
   const errors = { name: nameProblem(f.name), baseUrl: addressProblem(f.baseUrl), key: keyError };
@@ -1020,6 +1021,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     setF((cur) => ({ ...cur, [field]: value }));
     if (field === "name" && refusal?.code === "name_taken") setRefusal(null);
     if (field === "baseUrl") {
+      setKeyRequired(false);
       forgetDetection();
       clearTests();
     }
@@ -1067,6 +1069,8 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
   // 各接口地址: a tick (the last one stays), an address of its own (typing one ticks its row), and taking it off.
   const toggleTick = (p) => {
     edited();
+    // (What the service said of the key was about the addresses as they were.)
+    setKeyRequired(false);
     setDetectStop("");
     setF((cur) => {
       const on = cur.ticks.includes(p);
@@ -1077,11 +1081,13 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
   const openOwn = (p) => setF((cur) => ({ ...cur, own: { ...cur.own, [p]: "" } }));
   const typeOwn = (p, value) => {
     edited();
+    setKeyRequired(false);
     forgetDetection();
     setF((cur) => ({ ...cur, own: { ...cur.own, [p]: value }, ticks: inOrder([...new Set([...cur.ticks, p])]), autoTicks: cur.autoTicks.filter((x) => x !== p) }));
   };
   const clearOwn = (p) => {
     edited();
+    setKeyRequired(false);
     forgetDetection();
     setF((cur) => {
       const own = { ...cur.own };
