@@ -1,6 +1,6 @@
 import { randomInt } from "node:crypto";
 import { PRODUCT_NAME } from "../../brand.ts";
-import { toPersonBuilt } from "../../errands/built.ts";
+import { BUILT, toPersonBuilt } from "../../errands/built.ts";
 import { estimateTokens } from "../../metering/tokens.ts";
 import type { Place } from "../../social/place.ts";
 import { INSIDE_MAX, pendingStart, tokenRef } from "../tools/tokens.ts";
@@ -106,9 +106,22 @@ const isSocial = (place: Place): boolean => place === "social";
  */
 export function toolsPassage(place: Place, web?: WebPrompt, ask = false, noFile = false, consult = false): string {
   const passage = noFile && isSocial(place) ? noFilePassage(web, consult) : toolsPassageOf(place, web);
-  // Errands: a reply offered `ask_agent` (only ever in its Agent's own conversation) is told its rules after everything else.
-  return ask ? `${passage}\n${(toPersonBuilt() ? ASK_RULES_TO_PERSON : ASK_RULES).join("\n")}` : passage;
+  // Errands: a reply offered `ask_agent` (only ever in its Agent's own conversation) is told its rules after everything else. F1 fix
+  // round 1, item 1: once extensions are built (an unnamed turn may answer a report, errands/extension.ts `continuationOf`), also when to
+  // use it for such a turn (`ASK_RULES_ANSWER`, after the first rule).
+  if (!ask) return passage;
+  const [when, ...rest] = toPersonBuilt() ? ASK_RULES_TO_PERSON : ASK_RULES;
+  return `${passage}\n${[when, ...(BUILT.extensions ? [ASK_RULES_ANSWER] : []), ...rest].join("\n")}`;
 }
+
+/**
+ * F1 fix round 1, item 1 (review BLOCK 1): what a reply offered `ask_agent` is told besides `ASK_RULES[0]` once extensions are built — the
+ * tool is used also when the owner's words answer or continue what an errand just brought (a 转述 above, the Agent's report to its owner),
+ * even with nobody named: the tool works out for whom (the binding and the continuation judgement), so the Agent does not, and does not ask
+ * its owner who 对方 is first. Instruction only; no sentence the Agent must say.
+ */
+export const ASK_RULES_ANSWER =
+  "除此之外还有一种情况也用这个工具：主人这条消息是在回应你刚转述给主人的、和另一个 Agent 谈的那件事（回答对方的问题、答应、拒绝、改时间、补充，或者让你回话、转告），哪怕主人没说对方是谁。回给谁由系统按那段转述来定，你不用先弄清，也不要先问主人对方是谁。";
 
 /**
  * What a reply offered `ask_agent` (errands, agents/tools/ask.ts) is told of it, after the rest of its tools' passage: when to use it,
